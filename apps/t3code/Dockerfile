@@ -9,6 +9,20 @@ RUN apt-get update \
       git ca-certificates openssh-client python3 make g++ curl unzip rsync \
   && rm -rf /var/lib/apt/lists/*
 
+# Playwright/Chromium system libraries: the work agent runs headless
+# browser probes (Playwright + chrome-headless-shell), and slim node
+# images ship none of the X11/ATK/audio stack Chromium links against.
+# Headless needs no display server, so no xvfb. Without these the agent
+# falls back to a fragile chrome-headless-shell workaround.
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends \
+      fonts-liberation libasound2 libatk-bridge2.0-0 libatk1.0-0 \
+      libatspi2.0-0 libcairo2 libcups2 libdbus-1-3 libdrm2 libgbm1 \
+      libglib2.0-0 libnspr4 libnss3 libpango-1.0-0 libx11-6 libx11-xcb1 \
+      libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 \
+      libxrandr2 \
+  && rm -rf /var/lib/apt/lists/*
+
 ENV RUSTUP_HOME=/usr/local/rustup \
     CARGO_HOME=/usr/local/cargo \
     PATH=/usr/local/cargo/bin:${PATH}
