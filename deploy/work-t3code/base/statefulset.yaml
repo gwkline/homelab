@@ -84,6 +84,18 @@ spec:
                   name: work-depot-token
                   key: token
                   optional: true
+            # Redirect the big tool caches onto the t3state PVC (the guarded
+            # work SSD). Left at their container-layer defaults (HOME/.cache,
+            # ms-playwright, npm/_cacache, uv cache) they grew the ephemeral
+            # layer past its cap and kubelet evicted the pod (2026-12-03).
+            - name: PLAYWRIGHT_BROWSERS_PATH
+              value: /home/node/.t3/tools/playwright
+            - name: XDG_CACHE_HOME
+              value: /home/node/.t3/cache
+            - name: npm_config_cache
+              value: /home/node/.t3/cache/npm
+            - name: UV_CACHE_DIR
+              value: /home/node/.t3/cache/uv
           volumeMounts:
             - name: docker-client
               mountPath: /docker-client
@@ -101,9 +113,12 @@ spec:
               memory: 4Gi
               ephemeral-storage: 1Gi
             limits:
-              # Native package managers and concurrent agents share this cap.
               memory: 32Gi
-              ephemeral-storage: 8Gi
+              # 8Gi evicted the pod once browser/package caches landed in the
+              # container layer (2026-12-03). The caches are now redirected to
+              # the t3state PVC via env; the layer cap doubles as headroom
+              # for whatever still writes ephemeral.
+              ephemeral-storage: 16Gi
           startupProbe:
             httpGet:
               path: /
