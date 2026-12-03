@@ -96,6 +96,16 @@ spec:
               value: /home/node/.t3/cache/npm
             - name: UV_CACHE_DIR
               value: /home/node/.t3/cache/uv
+            # cursor-agent ships in the image via apps/shared/install-agent-clis.sh
+            # (pinned + sha256-verified). Auth is CURSOR_API_KEY (--api-key also
+            # works). Optional until the key is provisioned: empty means the CLI
+            # stays unauthenticated, the workspace boots fine.
+            - name: CURSOR_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: work-cursor-api-key
+                  key: token
+                  optional: true
           volumeMounts:
             - name: docker-client
               mountPath: /docker-client
