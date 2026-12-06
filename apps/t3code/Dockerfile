@@ -73,8 +73,10 @@ RUN sh /usr/local/lib/install-agent-clis.sh
 
 # t3 ships its binary as an optional npm dep that can lag a nightly publish;
 # `t3 --version` fails the build instead of crash-looping the pod.
+# 0.1.14 stable: Cursor provider via the official Cursor SDK (Settings ->
+# Providers sign-in or CURSOR_API_KEY; no CLI needed) and orchestrator V2.
 # renovate: datasource=npm depName=t3
-ARG T3_VERSION=0.1.10-nightly.20261113.4656
+ARG T3_VERSION=0.1.14
 # renovate: datasource=npm depName=opencode-ai
 ARG OPENCODE_BETA_VERSION=0.0.0-beta-202608110357
 RUN npm install -g "t3@${T3_VERSION}" \
