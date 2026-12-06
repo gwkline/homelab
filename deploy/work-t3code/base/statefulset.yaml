@@ -133,7 +133,12 @@ spec:
             httpGet:
               path: /
               port: http
-            failureThreshold: 30
+            # 30x10s = 5 min was too tight for a runtime-version bump: the
+            # 0.1.14 rollout (2026-12-06) crash-looped 8 restarts while the
+            # new runtime resumed + migrated the ~60G workspace state past
+            # the window. 60x10s = 10 min lets a migration boot succeed once
+            # instead of churn-and-repay.
+            failureThreshold: 60
             periodSeconds: 10
       volumes:
         - name: docker-client
