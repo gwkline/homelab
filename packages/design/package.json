@@ -1,0 +1,19 @@
+{
+  "name": "@homelab/design",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./tokens.css": "./src/tokens.css",
+    "./base.css": "./src/base.css",
+    "./Panel": "./src/panel.ts",
+    "./Status": "./src/status.ts",
+    "./Text": "./src/text.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p . --noEmit"
+  },
+  "dependencies": {
+    "effect": "4.2.1"
+  }
+}

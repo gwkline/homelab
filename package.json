@@ -12,7 +12,7 @@
   ],
   "type": "module",
   "scripts": {
-    "lint": "ultracite check 'packages/**/*.ts' 'apps/console/**/*.ts' && node scripts/ts-slop.mjs && oxlint . && knip --workspace apps/panel",
+    "lint": "ultracite check packages && node scripts/ts-slop.mjs && oxlint . && knip --workspace apps/panel",
     "lint:fix": "ultracite fix",
     "format": "oxfmt .",
     "format:check": "oxfmt --check .",

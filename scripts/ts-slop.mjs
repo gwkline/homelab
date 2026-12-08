@@ -40,7 +40,7 @@ const walk = (dir) => {
     if (entry === "node_modules" || entry === "dist") {
       continue;
     }
-    if (statSync(path).isDirectory()) {
+    if (statSync(filePath).isDirectory()) {
       out.push(...walk(filePath));
     } else if (/\.(?<ext>ts|tsx)$/u.test(entry)) {
       out.push(filePath);
