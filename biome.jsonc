@@ -4,12 +4,19 @@
   "formatter": {
     "enabled": false
   },
+  "assist": {
+    "actions": {
+      "source": {
+        // oxfmt owns import order and numeric separators; the linter must
+        // not fight the formatter over what code looks like.
+        "organizeImports": "off"
+      }
+    }
+  },
   "linter": {
     "enabled": true,
     "rules": {
       "style": {
-        // oxfmt owns numeric separators; the linter must not fight the
-        // formatter over what a literal looks like.
         "useNumericSeparators": "off"
       }
     }

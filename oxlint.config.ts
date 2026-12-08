@@ -47,9 +47,11 @@ export default {
     },
     {
       // Effect Schema's core idiom exports a schema value and its type
-      // under one name; that is declaration merging, not redeclaration.
+      // under one name; that is declaration merging, not redeclaration,
+      // and Effect.gen's inline generator takes its span name from the
+      // wrapper, so it has no name of its own to give.
       files: ["packages/**/*.ts", "apps/console/**/*.ts"],
-      rules: { "no-redeclare": "off" },
+      rules: { "func-names": "off", "no-redeclare": "off" },
     },
   ],
 };
