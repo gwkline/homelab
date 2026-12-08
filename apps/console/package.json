@@ -7,7 +7,7 @@
     "./machines-state": "./server/src/machines-state.ts"
   },
   "scripts": {
-    "dev:server": "node --experimental-strip-types server/src/main.ts",
+    "dev:server": "node --experimental-strip-types server/src/dev.ts",
     "dev:web": "vite dev",
     "build:web": "vite build",
     "test": "vitest run",

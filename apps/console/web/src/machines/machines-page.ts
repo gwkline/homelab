@@ -37,7 +37,7 @@ const UsageCell = <M>(
   return entry === undefined ? "—" : Data(h, read(entry));
 };
 
-export const MachinesPage = MachinesPageDef.make({
+const MachinesPage = MachinesPageDef.make({
   init: () => ({}),
   update: {
     PressedSort: ($, { column }) => {

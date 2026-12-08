@@ -27,7 +27,7 @@ const MAX_COMPLEXITY = 15;
 // decoding: decode.ts at a package boundary.
 const BOUNDARY_FILE = /(?<edge>^|[-.])decode\.ts$/u;
 const ENTRY =
-  /(?<root>^|[/\\])(?:main|entry[.]client|entry[.]server|serve)[.]ts$/u;
+  /(?<root>^|[/\\])(?:main|dev|entry[.]client|entry[.]server|serve)[.]ts$/u;
 const SLOP = /\/\/\s*slop:\s*\S|\/\*\s*slop:\s*\S/u;
 
 const violations = [];

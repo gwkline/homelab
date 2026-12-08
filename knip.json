@@ -16,6 +16,13 @@
     },
     "packages/victoriametrics": {
       "entry": ["src/*.ts", "tests/*.test.ts"]
+    },
+    "apps/console": {
+      "entry": ["server/src/main.ts", "tests/*.test.ts"],
+      "ignoreBinaries": ["vite"]
+    },
+    "packages/api": {
+      "entry": ["src/*.ts", "tests/*.test.ts"]
     }
   }
 }

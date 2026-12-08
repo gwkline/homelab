@@ -12,7 +12,7 @@
   ],
   "type": "module",
   "scripts": {
-    "lint": "ultracite check && node scripts/ts-slop.mjs && knip --workspace apps/panel --workspace packages/design --workspace packages/domain --workspace packages/k8s --workspace packages/victoriametrics",
+    "lint": "ultracite check && node scripts/ts-slop.mjs && knip --workspace apps/panel --workspace apps/console --workspace packages/api --workspace packages/design --workspace packages/domain --workspace packages/k8s --workspace packages/victoriametrics",
     "lint:fix": "ultracite fix",
     "format": "oxfmt .",
     "format:check": "oxfmt --check .",

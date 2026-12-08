@@ -208,7 +208,7 @@ const Pods = MachinePageDef.fragment(
     })
 );
 
-export const MachinePage = MachinePageDef.make({
+const MachinePage = MachinePageDef.make({
   init: () => ({}),
   update: {
     PressedSort: ($, { column }) => ({

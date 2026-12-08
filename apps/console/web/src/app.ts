@@ -33,7 +33,7 @@ const ThemeToggle = Html.component({
       .children(h.reads.theme === "light" ? "Dark" : "Light"),
 });
 
-export const AppDef = Html.component({
+const AppDef = Html.component({
   // The pages are bound children: the machines page keeps its scroll and
   // results while a detail page is open, and the detail page is keyed by
   // machine name, so leaving it ends its pod stream.
@@ -91,7 +91,7 @@ const Sidebar = AppDef.fragment((h, route: AppRoute) =>
     )
 );
 
-export const AppNoDeps = AppDef.make({
+const AppNoDeps = AppDef.make({
   init: ($) => ({ route: $.props.route }),
   subscriptions: ({ model }) => [
     Router.subscription(AppRoute, model.route, (route) =>
