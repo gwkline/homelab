@@ -42,3 +42,4 @@ models/gavin-voice/.judge_env
 __pycache__/
 *.pyc
 .ci-tools/
+.exemplar-screens/

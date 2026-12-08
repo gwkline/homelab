@@ -54,12 +54,16 @@ export const foldPods = (
   event: PodEvent
 ): ReadonlyMap<string, ReadonlyMap<string, PodSummary>> => {
   if (event.type === "SYNC") {
-    return new Map(
-      event.values.map((pod) => [
-        pod.nodeName ?? "",
-        new Map([[pod.name, pod] as const]),
-      ])
-    );
+    // Group the snapshot by node, accumulating every pod per machine —
+    // one bucket per pod would drop all but the last on each machine.
+    const buckets = new Map<string, Map<string, PodSummary>>();
+    for (const entry of event.values) {
+      const key = entry.nodeName ?? "";
+      const bucket = buckets.get(key) ?? new Map<string, PodSummary>();
+      bucket.set(entry.name, entry);
+      buckets.set(key, bucket);
+    }
+    return buckets;
   }
   const key = event.value.nodeName ?? "";
   if (event.type === "DELETED") {
