@@ -140,6 +140,11 @@ json.dump(s, open(p, 'w'), indent=2)
   fi
 fi
 
+# Install opencode api-key auth when OPENCODE_API_KEY is set (an OpenCode
+# Go subscription key); interactive logins keep working when it is absent.
+. /usr/local/lib/opencode-auth.sh
+install_opencode_auth "${OPENCODE_API_KEY:-}"
+
 echo "[t3code] starting server on 0.0.0.0:3773"
 DOCKER_PROXY_PID=''
 if [ "${WORK_RESOURCE_SCOPE:-}" = work ] && [ -n "${DOCKER_VM_HOST:-}" ]; then

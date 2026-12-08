@@ -1,0 +1,115 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: t3code-desktop
+  namespace: agents
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/part-of: homelab
+spec:
+  serviceName: t3code-desktop-headless
+  # Single standalone claims (see t3state below); keep at 1.
+  replicas: 1
+  selector:
+    matchLabels:
+      app: t3code-desktop
+  template:
+    metadata:
+      labels:
+        app: t3code-desktop
+    spec:
+      # The desktop conversion node: 32 cores, 62G RAM, ~860G free on /.
+      nodeSelector:
+        kubernetes.io/hostname: gkline-desktop
+      serviceAccountName: t3code-readonly
+      automountServiceAccountToken: true
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: t3code
+          image: ghcr.io/gwkline/homelab/t3code:latest
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - containerPort: 3773
+              name: http
+          env:
+            - name: GITHUB_TOKEN_FILE
+              value: /secrets/token
+            - name: WORKSPACE_REPOS
+              valueFrom:
+                configMapKeyRef:
+                  name: t3code-workspaces
+                  key: repos
+            - name: EXECUTOR_MCP_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: t3code-executor
+                  key: mcp-url
+            - name: EXECUTOR_CLIENT_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: t3code-executor
+                  key: client-id
+            - name: EXECUTOR_CLIENT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: executor-client
+                  key: token
+                  optional: true
+            # OpenCode Go subscription key: init-workspace writes it into the
+            # opencode CLI's auth.json. Absent until the 1Password item exists.
+            - name: OPENCODE_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: t3code-desktop-opencode
+                  key: token
+                  optional: true
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: t3state
+              mountPath: /home/node/.t3
+            - name: github-token
+              mountPath: /secrets
+              readOnly: true
+          resources:
+            requests:
+              cpu: "1"
+              memory: 4Gi
+              ephemeral-storage: 1Gi
+            limits:
+              memory: 24Gi
+              ephemeral-storage: 8Gi
+          startupProbe:
+            httpGet:
+              path: /
+              port: http
+            failureThreshold: 30
+            periodSeconds: 10
+      volumes:
+        - name: github-token
+          secret:
+            secretName: github-token
+            optional: true
+        # Standalone claims: volumeClaimTemplates are immutable and this
+        # StatefulSet is new, but standalone keeps resize options open.
+        - name: t3state
+          persistentVolumeClaim:
+            claimName: t3state-t3code-desktop
+      volumeClaimTemplates:
+        - metadata:
+            name: data
+          spec:
+            accessModes: ["ReadWriteOnce"]
+            resources:
+              requests:
+                storage: 150Gi
