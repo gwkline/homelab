@@ -1,12 +1,8 @@
 # Effect v4 rebuild — inventory and dispositions
 
-Accounting for every in-scope file before the rebuild (see the draft PR
-description for the plan). Dispositions: **port** (rewritten in the new
-workspace, behaviour proven by ported tests first), **leave** (stays as is,
-with the reason), **replace** (superseded by a new mechanism, named here).
+Accounting for every in-scope file before the rebuild (see the draft PR description for the plan). Dispositions: **port** (rewritten in the new workspace, behaviour proven by ported tests first), **leave** (stays as is, with the reason), **replace** (superseded by a new mechanism, named here).
 
-`bootstrap/bootstrap.sh` and the container entrypoints that must run before a
-JavaScript runtime exists are out of scope by design.
+`bootstrap/bootstrap.sh` and the container entrypoints that must run before a JavaScript runtime exists are out of scope by design.
 
 ## apps/panel (port — required)
 
@@ -25,10 +21,7 @@ JavaScript runtime exists are out of scope by design.
 | `web/src/*` (~2900) | React app: overview, factory dispatch, review queue, jobs table, schedules, knowledge explorer | dashboard-render.test.ts, e2e | port (Effect UI app; React removed) |
 | `Dockerfile`, `vite.config.ts` | image + build | CI | port (Node server serves SSR + hydrated client; Vite via HtmlServerVite) |
 
-`deploy/panel/base`: RBAC widened read-only (new `panel-viewer` ClusterRole:
-get/list/watch for pods, nodes, namespaces, deployments, statefulsets,
-daemonsets, jobs, cronjobs, services, ingresses, pvc, events; pods/log),
-applied manually — listed in the PR description.
+`deploy/panel/base`: RBAC widened read-only (new `panel-viewer` ClusterRole: get/list/watch for pods, nodes, namespaces, deployments, statefulsets, daemonsets, jobs, cronjobs, services, ingresses, pvc, events; pods/log), applied manually — listed in the PR description.
 
 ## apps/knowledge (port — required)
 
@@ -49,9 +42,7 @@ applied manually — listed in the PR description.
 
 ## apps/knowledge-embedder (port — required)
 
-`server.ts`, `src/app.ts` (165), `src/embed.ts` (42), `src/log.ts` —
-OpenAI-compatible /embeddings sidecar; app.test.ts, embed-smoke.test.ts.
-Port: HttpApi surface, same transformers.js pipeline, same model pin.
+`server.ts`, `src/app.ts` (165), `src/embed.ts` (42), `src/log.ts` — OpenAI-compatible /embeddings sidecar; app.test.ts, embed-smoke.test.ts. Port: HttpApi surface, same transformers.js pipeline, same model pin.
 
 ## apps/factory (port — required; behaviour identical, proven by tests)
 
@@ -72,9 +63,7 @@ Port: HttpApi surface, same transformers.js pipeline, same model pin.
 | `worker/brief.schema.json` | the brief contract | entrypoint tests | port (Schema single source; JSON schema generated) |
 | `security/entrypoint.sh` | deterministic scanners | — | port |
 
-ADR-001 D5/D6/D7 and ADR-003 are behaviour contracts; the port must keep exit
-codes (0/65/78/97), marker strings, label names, protected paths and
-credential boundaries byte-identical.
+ADR-001 D5/D6/D7 and ADR-003 are behaviour contracts; the port must keep exit codes (0/65/78/97), marker strings, label names, protected paths and credential boundaries byte-identical.
 
 ## apps/shared, apps/t3code, apps/hermes (scope 2 — port where provable)
 
@@ -115,7 +104,4 @@ credential boundaries byte-identical.
 
 ## Out of scope (unchanged)
 
-Kubernetes manifests, kustomize bases, Helm values (except minimal edits to
-run new images and the panel RBAC widening); `bootstrap/bootstrap.sh`;
-third-party images and pins; `.github/` workflows except where the new gates
-must run.
+Kubernetes manifests, kustomize bases, Helm values (except minimal edits to run new images and the panel RBAC widening); `bootstrap/bootstrap.sh`; third-party images and pins; `.github/` workflows except where the new gates must run.
