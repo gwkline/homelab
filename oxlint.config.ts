@@ -50,8 +50,10 @@ export default {
       // code: Schema's value+type export is declaration merging, the
       // generator in Effect.gen takes its span name from the wrapper,
       // dual data-first calls like Effect.map(fn, arg) look like a
-      // thisArg, handlers are callback-shaped by design, and the watch
-      // loop is mutually recursive by construction.
+      // thisArg, handlers are callback-shaped by design, the watch loop
+      // is mutually recursive by construction, and Schema.TaggedError
+      // builds error classes through a call expression whose unsafe
+      // autofix would corrupt them.
       files: ["packages/**/*.ts", "apps/console/**/*.ts"],
       rules: {
         "func-names": "off",
@@ -59,6 +61,7 @@ export default {
         "no-use-before-define": "off",
         "promise/prefer-await-to-callbacks": "off",
         "unicorn/no-array-method-this-argument": "off",
+        "unicorn/throw-new-error": "off",
       },
     },
   ],

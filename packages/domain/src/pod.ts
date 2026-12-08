@@ -23,3 +23,11 @@ export const PodSummary = Schema.Struct({
   waitingReason: Schema.NullOr(Schema.String),
 });
 export type PodSummary = typeof PodSummary.Type;
+
+// The set the machines detail page shows: every pod the scheduler placed
+// on one machine.
+export const PodsOnMachine = Schema.Struct({
+  machine: Schema.String,
+  pods: Schema.Array(PodSummary),
+});
+export type PodsOnMachine = typeof PodsOnMachine.Type;

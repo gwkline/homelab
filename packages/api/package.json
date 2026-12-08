@@ -1,0 +1,17 @@
+{
+  "name": "@homelab/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./machines": "./src/machines.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "effect-tsgo tsc -p . --noEmit"
+  },
+  "dependencies": {
+    "@homelab/domain": "0.1.0",
+    "effect": "4.2.1"
+  }
+}

@@ -41,6 +41,13 @@
   --r-lg: 8px;
   --r-full: 999px;
 
+  --hairline: 1px;
+  --page-max: 1100px;
+  --sidebar-width: 220px;
+  --table-row: 44px;
+  --spark-width: 240px;
+  --spark-height: 48px;
+
   --bg: #f6f6f7;
   --surface: #ffffff;
   --surface-muted: #f0f0f2;

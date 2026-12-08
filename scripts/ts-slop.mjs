@@ -28,17 +28,21 @@ const MAX_COMPLEXITY = 15;
 const BOUNDARY_FILE = /(?<edge>^|[-.])decode\.ts$/u;
 const ENTRY =
   /(?<root>^|[/\\])(?:main|entry[.]client|entry[.]server|serve)[.]ts$/u;
-const SLOP = /\/\/\s*slop:\s*\S/u;
+const SLOP = /\/\/\s*slop:\s*\S|\/\*\s*slop:\s*\S/u;
 
 const violations = [];
 const report = (file, node, rule, detail) => {
-  const pos = file.getLineAndCharacterOfPosition(node.getStart());
-  const text = file.text.split("\n")[pos.line] ?? "";
-  if (SLOP.test(text)) {
+  // Formatters push a trailing slop marker onto its own line, so the
+  // line above the node counts as marked too.
+  const { line } = file.getLineAndCharacterOfPosition(node.getStart());
+  const lines = file.text.split("\n");
+  const markedHere = SLOP.test(lines[line] ?? "");
+  const markedAbove = line > 0 && SLOP.test(lines[line - 1] ?? "");
+  if (markedHere || markedAbove) {
     return;
   }
   violations.push(
-    `${path.relative(ROOT, file.fileName)}:${pos.line + 1} ${rule}: ${detail}`
+    `${path.relative(ROOT, file.fileName)}:${line + 1} ${rule}: ${detail}`
   );
 };
 
@@ -335,6 +339,10 @@ for (const fileName of cssFiles) {
   const inDesign = isDesignPkg(fileName);
   const lines = text.split("\n");
   for (const [i, line] of lines.entries()) {
+    const markedAbove = i > 0 && SLOP.test(lines[i - 1] ?? "");
+    if (SLOP.test(line) || markedAbove) {
+      continue;
+    }
     if (/#[0-9a-fA-F]{3,8}\b/u.test(line) && !isTokenFile) {
       violations.push(
         `${path.relative(ROOT, fileName)}:${i + 1} ui-token: raw colour outside tokens.css`

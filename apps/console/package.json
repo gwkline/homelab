@@ -1,0 +1,25 @@
+{
+  "name": "@homelab/console",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./machines-state": "./server/src/machines-state.ts"
+  },
+  "scripts": {
+    "dev:server": "node --experimental-strip-types server/src/main.ts",
+    "dev:web": "vite dev",
+    "build:web": "vite build",
+    "test": "vitest run",
+    "typecheck": "effect-tsgo tsc -p . --noEmit"
+  },
+  "dependencies": {
+    "@effect/platform-node": "4.2.1",
+    "@homelab/api": "0.1.0",
+    "@homelab/design": "0.1.0",
+    "@homelab/domain": "0.1.0",
+    "@homelab/k8s": "0.1.0",
+    "@homelab/victoriametrics": "0.1.0",
+    "effect": "4.2.1"
+  }
+}
