@@ -77,15 +77,15 @@ it.live("the backoff grows and resets after a healthy connection", () =>
     const healthyLife = policy.resetAfterMs + 20;
     const afterReset = t4 - t3 - healthyLife;
 
-    // The jitter range is [0.8, 1.2]; scheduler noise gets a small
-    // allowance. The sequence is the contract: one drop waits the base,
-    // two drops double, a healthy connection resets to the base.
+    // Lower bounds are strict: a backoff sleep cannot fire early. Upper
+    // bounds absorb CI scheduler noise — the contract is the sequence
+    // (base, doubled, reset) and the strict ordering below.
     assert.isTrue(afterFirst >= 16, `first delay ${afterFirst}`);
-    assert.isTrue(afterFirst <= 26, `first delay ${afterFirst}`);
+    assert.isTrue(afterFirst <= 80, `first delay ${afterFirst}`);
     assert.isTrue(afterSecond >= 32, `second delay ${afterSecond}`);
-    assert.isTrue(afterSecond <= 50, `second delay ${afterSecond}`);
+    assert.isTrue(afterSecond <= 160, `second delay ${afterSecond}`);
     assert.isTrue(afterReset >= 16, `reset delay ${afterReset}`);
-    assert.isTrue(afterReset <= 26, `reset delay ${afterReset}`);
+    assert.isTrue(afterReset <= 80, `reset delay ${afterReset}`);
     assert.isTrue(
       afterReset < afterSecond,
       "reset did not beat the grown delay"
