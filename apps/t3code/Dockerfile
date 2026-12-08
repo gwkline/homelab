@@ -100,6 +100,7 @@ COPY apps/t3code/systemd-inhibit-stub.sh /usr/local/bin/systemd-inhibit
 RUN chmod 0755 /usr/local/bin/systemd-inhibit \
   && /usr/local/bin/systemd-inhibit --what=sleep /bin/echo inhibit-smoke-ok
 COPY apps/t3code/agent-state.sh /usr/local/lib/agent-state.sh
+COPY apps/t3code/opencode-auth.sh /usr/local/lib/opencode-auth.sh
 COPY apps/t3code/init-workspace.sh /usr/local/bin/init-workspace
 RUN chmod +x /usr/local/bin/init-workspace /usr/local/lib/work-build-shim.py
 

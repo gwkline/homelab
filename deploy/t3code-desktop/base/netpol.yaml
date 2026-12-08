@@ -1,0 +1,65 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-tailscale-to-t3code-desktop
+  namespace: agents
+spec:
+  podSelector:
+    matchLabels:
+      app: t3code-desktop
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: tailscale
+      ports:
+        - protocol: TCP
+          port: 3773
+---
+# Mirrors base/t3code-egress for the desktop instance: DNS, Executor,
+# knowledge retrieval and the public internet. No LAN, tailnet, link-local
+# or other in-cluster services.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: t3code-desktop-egress
+  namespace: agents
+spec:
+  podSelector:
+    matchLabels:
+      app: t3code-desktop
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - podSelector:
+            matchLabels:
+              app: executor
+      ports:
+        - { protocol: TCP, port: 4788 }
+    - to:
+        - podSelector:
+            matchLabels:
+              app: knowledge-retrieval
+      ports:
+        - { protocol: TCP, port: 3000 }
+    # Model APIs (OpenCode Go), GitHub, package registries.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16 # node/LAN
+              - 169.254.0.0/16 # link-local metadata
+              - 100.64.0.0/10 # tailnet

@@ -1,0 +1,68 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: t3state-t3code-desktop
+  namespace: agents
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/part-of: homelab
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 50Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: t3code-desktop-headless
+  namespace: agents
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/part-of: homelab
+spec:
+  clusterIP: None
+  ports:
+    - name: http
+      port: 3773
+      targetPort: http
+  selector:
+    app: t3code-desktop
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: t3code-desktop-0
+  namespace: agents
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/part-of: homelab
+spec:
+  ports:
+    - name: http
+      port: 3773
+      targetPort: http
+  selector:
+    app: t3code-desktop
+    statefulset.kubernetes.io/pod-name: t3code-desktop-0
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: t3code-desktop-0
+  namespace: agents
+  annotations:
+    tailscale.com/tags: tag:k8s-operator
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/part-of: homelab
+spec:
+  defaultBackend:
+    service:
+      name: t3code-desktop-0
+      port:
+        number: 3773
+  ingressClassName: tailscale
+  tls:
+    - hosts:
+        - t3code-desktop-0

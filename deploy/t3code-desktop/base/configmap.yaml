@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: t3code-desktop-workspaces
+  namespace: agents
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/part-of: homelab
+data:
+  # Deliberately a subset of t3code-workspaces: launchpad stays off the
+  # desktop instance for now.
+  repos: |
+    https://github.com/gwkline/homelab.git
+    https://github.com/gwkline/personal-site.git
+    https://github.com/gwkline/plantry.git
