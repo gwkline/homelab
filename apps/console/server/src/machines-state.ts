@@ -1,102 +1,36 @@
+// The one server-side fold of Kubernetes state and metrics: each
+// resource's watch is opened once, folded into whole-collection state
+// (the pure folds live in machines-folds.ts), and broadcast as status
+// envelopes — the collection, why the data is the way it is (live,
+// reconnecting, permission-denied) and how old it is. The RPC layer
+// pushes those envelopes as stream elements, so one Kubernetes
+// connection serves any number of clients.
+import { MachinesWatch, PodsWatch } from "@homelab/api/machines";
+import type { MachineUsage } from "@homelab/api/machines";
 import type { Machine } from "@homelab/domain/machine";
 import type { PodSummary } from "@homelab/domain/pod";
 import type { NodeEvent, PodEvent } from "@homelab/k8s/errors";
 import { Kubernetes } from "@homelab/k8s/kubernetes";
+import type { ReconnectStatus } from "@homelab/k8s/reconnect";
+import { VictoriaMetrics } from "@homelab/victoriametrics/victoriametrics";
 import { Context, Effect, Layer, PubSub, Ref, Stream } from "effect";
 
-// The fold rebuilds its state on every event, so identity says exactly
-// whether anything moved.
-const emitIfChanged = <A>(before: A, after: A): boolean => before !== after;
-
-// A subscription's first element is the current snapshot, so a client
-// that arrives between two events still starts whole.
-const snapshotThen = <A>(
-  ref: Ref.Ref<A>,
-  changes: PubSub.PubSub<A>
-): Stream.Stream<A> =>
-  Stream.unwrap(
-    Effect.map(PubSub.subscribe(changes), (subscription) =>
-      Stream.unwrap(
-        Effect.map(Ref.get(ref), (current) =>
-          Stream.concat(
-            Stream.succeed(current),
-            Stream.fromSubscription(subscription)
-          )
-        )
-      )
-    )
-  );
-
-// The one server-side fold of Kubernetes state: each resource's watch is
-// opened once, folded into whole-collection state, and broadcast to every
-// subscriber. The RPC layer pushes that state as stream elements, so one
-// Kubernetes connection serves any number of clients.
-
-// Whole-collection state after each event: SYNC replaces everything, an
-// event upserts or removes one row. Unchanged row objects keep their
-// identity, so downstream diffing only touches what moved.
-export const foldMachines = (
-  state: ReadonlyMap<string, Machine>,
-  event: NodeEvent
-): ReadonlyMap<string, Machine> => {
-  if (event.type === "SYNC") {
-    return new Map(event.values.map((machine) => [machine.name, machine]));
-  }
-  if (event.type === "DELETED") {
-    return new Map([...state].filter(([name]) => name !== event.value.name));
-  }
-  // ADDED and MODIFIED share the upsert.
-  return new Map(state).set(event.value.name, event.value);
-};
-
-export const foldPods = (
-  state: ReadonlyMap<string, ReadonlyMap<string, PodSummary>>,
-  event: PodEvent
-): ReadonlyMap<string, ReadonlyMap<string, PodSummary>> => {
-  if (event.type === "SYNC") {
-    // Group the snapshot by node, accumulating every pod per machine —
-    // one bucket per pod would drop all but the last on each machine.
-    const buckets = new Map<string, Map<string, PodSummary>>();
-    for (const entry of event.values) {
-      const key = entry.nodeName ?? "";
-      const bucket = buckets.get(key) ?? new Map<string, PodSummary>();
-      bucket.set(entry.name, entry);
-      buckets.set(key, bucket);
-    }
-    return buckets;
-  }
-  const key = event.value.nodeName ?? "";
-  if (event.type === "DELETED") {
-    const bucket = new Map(
-      [...(state.get(key) ?? [])].filter(([name]) => name !== event.value.name)
-    );
-    return new Map(state).set(key, bucket);
-  }
-  // ADDED and MODIFIED share the upsert.
-  const bucket = new Map([
-    ...(state.get(key) ?? []),
-    [event.value.name, event.value] as const,
-  ]);
-  return new Map(state).set(key, bucket);
-};
-
-export const podsOnMachine = (
-  state: ReadonlyMap<string, ReadonlyMap<string, PodSummary>>,
-  machine: string
-): readonly PodSummary[] => {
-  const bucket = state.get(machine);
-  return bucket === undefined ? [] : [...bucket.values()];
-};
+import type { MachineFeed, PodFeed } from "./machines-feeds.ts";
+import {
+  dedupePodEnvelopes,
+  machineFeedToWatch,
+  statusFor,
+} from "./machines-feeds.ts";
+import { foldMachines, foldPods, podsOnMachine } from "./machines-folds.ts";
+import { collectUsageOnce, usageSchedule } from "./machines-usage.ts";
 
 interface MachinesStateShape {
-  readonly machines: Effect.Effect<readonly Machine[]>;
-  readonly machineChanges: Stream.Stream<readonly Machine[]>;
+  readonly machines: Effect.Effect<MachinesWatch>;
+  readonly machineChanges: Stream.Stream<MachinesWatch>;
   readonly podsOnMachine: (
     machine: string
   ) => Effect.Effect<readonly PodSummary[]>;
-  readonly podChanges: (
-    machine: string
-  ) => Stream.Stream<readonly PodSummary[]>;
+  readonly podChanges: (machine: string) => Stream.Stream<PodsWatch>;
 }
 
 export class MachinesState extends Context.Service<
@@ -107,77 +41,210 @@ export class MachinesState extends Context.Service<
     MachinesState,
     Effect.gen(function* () {
       const kubernetes = yield* Kubernetes;
-      const machinesRef = yield* Ref.make<readonly Machine[]>([]);
-      const podsRef = yield* Ref.make<
-        ReadonlyMap<string, ReadonlyMap<string, PodSummary>>
-      >(new Map());
-      // Bounded: a slow client must not hold the fold's progress hostage;
-      // dropped elements for that client are acceptable, because its next
-      // element is the whole collection again.
-      const machineEvents = yield* PubSub.bounded<readonly Machine[]>(64);
-      const podEvents =
-        yield* PubSub.bounded<
-          ReadonlyMap<string, ReadonlyMap<string, PodSummary>>
-        >(64);
+      const vm = yield* VictoriaMetrics;
 
-      const drainNodes = kubernetes.watchNodes.pipe(
+      const machinesRef = yield* Ref.make<ReadonlyMap<string, Machine>>(
+        new Map()
+      );
+      const podsRef = yield* Ref.make<ReadonlyMap<string, PodSummary>>(
+        new Map()
+      );
+      const nodeStatusRef = yield* Ref.make<{
+        readonly since: string | null;
+        readonly status: MachinesWatch["status"];
+      }>({ since: null, status: "live" });
+      const podStatusRef = yield* Ref.make<{
+        readonly since: string | null;
+        readonly status: MachinesWatch["status"];
+      }>({ since: null, status: "live" });
+      const nodeUpdateRef = yield* Ref.make<string | null>(null);
+      const podUpdateRef = yield* Ref.make<string | null>(null);
+      const usageRef = yield* Ref.make<readonly MachineUsage[]>([]);
+      const usageUnavailableRef = yield* Ref.make<boolean>(false);
+
+      // Dropping, not bounded: every element is whole state, so a slow
+      // subscriber loses nothing it cannot recover from the next
+      // element, and the fold never blocks behind it.
+      const machineFeeds = yield* PubSub.dropping<MachineFeed>(64);
+      const podFeeds = yield* PubSub.dropping<PodFeed>(64);
+
+      const publishMachines = Effect.gen(function* () {
+        const machines = yield* Ref.get(machinesRef);
+        const nodeStatus = yield* Ref.get(nodeStatusRef);
+        const lastUpdatedAt = yield* Ref.get(nodeUpdateRef);
+        const usage = yield* Ref.get(usageRef);
+        const usageUnavailable = yield* Ref.get(usageUnavailableRef);
+        yield* PubSub.publish(machineFeeds, {
+          lastUpdatedAt,
+          machines,
+          since: nodeStatus.since,
+          status: nodeStatus.status,
+          usage,
+          usageUnavailable,
+        });
+      });
+
+      const publishPods = Effect.gen(function* () {
+        const pods = yield* Ref.get(podsRef);
+        const podStatus = yield* Ref.get(podStatusRef);
+        const lastUpdatedAt = yield* Ref.get(podUpdateRef);
+        yield* PubSub.publish(podFeeds, {
+          lastUpdatedAt,
+          pods,
+          since: podStatus.since,
+          status: podStatus.status,
+        });
+      });
+
+      const onNodeStatus = (update: ReconnectStatus): Effect.Effect<void> =>
+        Effect.andThen(
+          Ref.update(nodeStatusRef, () => statusFor(update)),
+          publishMachines
+        );
+
+      const onPodStatus = (update: ReconnectStatus): Effect.Effect<void> =>
+        Effect.andThen(
+          Ref.update(podStatusRef, () => statusFor(update)),
+          publishPods
+        );
+
+      const drainNodes = kubernetes.watchNodes({ onStatus: onNodeStatus }).pipe(
         Stream.mapAccum(
           (): ReadonlyMap<string, Machine> => new Map(),
           (state, event: NodeEvent) => {
             const next = foldMachines(state, event);
-            return [next, [next]] as const;
+            return [next, [next] as const] as const;
           }
         ),
-        Stream.mapEffect((state) => {
-          const machines = [...state.values()];
-          return Effect.flatMap(
-            Ref.modify(machinesRef, (previous) => {
-              const changed = emitIfChanged(previous, machines);
-              return [changed, changed ? machines : previous] as const;
-            }),
-            (changed) =>
-              changed ? PubSub.publish(machineEvents, machines) : Effect.void
-          );
-        }),
+        Stream.mapEffect((state) =>
+          Effect.andThen(
+            Ref.set(machinesRef, state),
+            Effect.andThen(
+              Ref.set(nodeUpdateRef, new Date().toISOString()),
+              publishMachines
+            )
+          )
+        ),
+        // A permanent failure was already reported through the status
+        // hook; the drain ends so the fold stops pretending to watch,
+        // and the last true envelope stays on screen.
+        Stream.catchTag("KubernetesError", () => Stream.empty),
         Stream.runDrain,
         Effect.forkScoped
       );
       yield* drainNodes;
 
-      const drainPods = kubernetes.watchPods.pipe(
+      const drainPods = kubernetes.watchPods({ onStatus: onPodStatus }).pipe(
         Stream.mapAccum(
-          (): ReadonlyMap<string, ReadonlyMap<string, PodSummary>> => new Map(),
+          (): ReadonlyMap<string, PodSummary> => new Map(),
           (state, event: PodEvent) => {
             const next = foldPods(state, event);
-            return [next, [next]] as const;
+            return [next, [next] as const] as const;
           }
         ),
         Stream.mapEffect((state) =>
-          Effect.flatMap(
-            Ref.modify(podsRef, (previous) => {
-              const changed = emitIfChanged(previous, state);
-              return [changed, changed ? state : previous] as const;
-            }),
-            (changed) =>
-              changed ? PubSub.publish(podEvents, state) : Effect.void
+          Effect.andThen(
+            Ref.set(podsRef, state),
+            Effect.andThen(
+              Ref.set(podUpdateRef, new Date().toISOString()),
+              publishPods
+            )
           )
         ),
+        Stream.catchTag("KubernetesError", () => Stream.empty),
         Stream.runDrain,
         Effect.forkScoped
       );
       yield* drainPods;
 
+      // The usage poll runs once at boot and on its jittered schedule;
+      // every pass publishes, and a metrics failure flips the whole
+      // usage section to unavailable rather than guessing per machine.
+      const collectUsage = collectUsageOnce(
+        (promql) => vm.queryInstantLabeled({ promql }),
+        { machinesRef, usageRef, usageUnavailableRef }
+      ).pipe(
+        Effect.catchTag("MetricsError", () =>
+          Effect.andThen(
+            Ref.set(usageUnavailableRef, true),
+            Ref.set(usageRef, [])
+          )
+        ),
+        Effect.andThen(publishMachines),
+        Effect.repeat(usageSchedule),
+        Effect.forkScoped
+      );
+      yield* collectUsage;
+
+      const readMachines = (): Effect.Effect<MachinesWatch> =>
+        Effect.map(
+          Effect.all([
+            Ref.get(machinesRef),
+            Ref.get(nodeStatusRef),
+            Ref.get(nodeUpdateRef),
+            Ref.get(usageRef),
+            Ref.get(usageUnavailableRef),
+          ]),
+          ([machines, nodeStatus, lastUpdatedAt, usage, usageUnavailable]) =>
+            MachinesWatch.make({
+              lastUpdatedAt,
+              machines: [...machines.values()],
+              since: nodeStatus.since,
+              status: nodeStatus.status,
+              usage,
+              usageUnavailable,
+            })
+        );
+
+      // The whole-envelope read for one machine, used as the first
+      // element so a subscriber never waits for the next event.
+      const readPods = (machine: string): Effect.Effect<PodsWatch> =>
+        Effect.map(
+          Effect.all([
+            Ref.get(podsRef),
+            Ref.get(podStatusRef),
+            Ref.get(podUpdateRef),
+          ]),
+          ([pods, podStatus, lastUpdatedAt]) =>
+            PodsWatch.make({
+              lastUpdatedAt,
+              pods: podsOnMachine(pods, machine),
+              since: podStatus.since,
+              status: podStatus.status,
+            })
+        );
+
       return MachinesState.of({
-        machineChanges: snapshotThen(machinesRef, machineEvents),
-        machines: Ref.get(machinesRef),
-        podChanges: (machine) =>
-          snapshotThen(podsRef, podEvents).pipe(
-            Stream.map((state) => podsOnMachine(state, machine))
+        machineChanges: Stream.unwrap(
+          Effect.map(PubSub.subscribe(machineFeeds), (subscription) =>
+            Stream.unwrap(
+              Effect.map(readMachines(), (current) =>
+                Stream.concat(
+                  Stream.succeed(current),
+                  // The internal feed carries the fold's map; the
+                  // contract element is the decoded envelope.
+                  Stream.fromSubscription(subscription).pipe(
+                    Stream.map(machineFeedToWatch)
+                  )
+                )
+              )
+            )
+          )
+        ),
+        machines: readMachines(),
+        podChanges: (machine: string) =>
+          Stream.unwrap(
+            Effect.map(PubSub.subscribe(podFeeds), (subscription) =>
+              Stream.concat(
+                Stream.unwrap(Effect.map(readPods(machine), Stream.succeed)),
+                Stream.fromSubscription(subscription).pipe(
+                  dedupePodEnvelopes(machine)
+                )
+              )
+            )
           ),
-        podsOnMachine: (machine) =>
-          Effect.map(Ref.get(podsRef), (state) =>
-            podsOnMachine(state, machine)
-          ),
+        podsOnMachine: (machine: string) =>
+          Effect.map(Ref.get(podsRef), (pods) => podsOnMachine(pods, machine)),
       });
     })
   );

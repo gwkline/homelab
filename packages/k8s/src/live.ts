@@ -1,5 +1,5 @@
-import { Config, Effect, FileSystem, Layer, Stream } from "effect";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { Cause, Effect, FileSystem, Layer, Stream } from "effect";
+import { HttpClient, HttpClientResponse } from "effect/http";
 
 import {
   ListJson,
@@ -8,130 +8,16 @@ import {
   machineFromNodeJson,
   podFromPodJson,
 } from "./decode.ts";
+import { apiRequest, connect, resolveEndpoint } from "./endpoint.ts";
+import type { Connected, Endpoint } from "./endpoint.ts";
 import { kubernetesError } from "./errors.ts";
 import type { KubernetesError, ResourceEvent } from "./errors.ts";
 import { Kubernetes } from "./kubernetes.ts";
-import { withReconnect } from "./reconnect.ts";
+import { defaultPolicy, withReconnect } from "./reconnect.ts";
+import type { ReconnectHooks } from "./reconnect.ts";
 import { eventFor } from "./watch-event.ts";
 
 const REQUEST_TIMEOUT = "10 seconds";
-
-// The API server's address resolves once at startup; the service-account
-// token is re-read on every connection because the projected token file
-// rotates while the pod lives. The CA trust comes from NODE_EXTRA_CA_CERTS
-// in the pod env, so no TLS plumbing lives here.
-interface Endpoint {
-  readonly base: string;
-  readonly mode: "in-cluster" | "override";
-  // Where the per-connection token comes from, resolved once so no
-  // Config read happens while a stream is running.
-  readonly tokenFile: string | null;
-  readonly staticToken: string;
-}
-
-interface Connected {
-  readonly base: string;
-  readonly token: string;
-}
-
-const IN_CLUSTER_TOKEN_FILE =
-  "/var/run/secrets/kubernetes.io/serviceaccount/token";
-
-const withoutTrailingSlash = (url: string): string =>
-  url.endsWith("/") ? url.slice(0, -1) : url;
-
-const resolveEndpoint = Effect.gen(function* () {
-  const configuredFile = yield* Config.String("K8S_TOKEN_FILE").pipe(
-    Config.option
-  );
-  const overrideToken = yield* Config.String("PANEL_K8S_TOKEN").pipe(
-    Config.option
-  );
-  const staticToken = overrideToken._tag === "Some" ? overrideToken.value : "";
-  const override = yield* Config.String("PANEL_K8S_BASE").pipe(Config.option);
-  if (override._tag === "Some") {
-    return {
-      base: withoutTrailingSlash(override.value),
-      mode: "override",
-      staticToken,
-      // An explicitly configured file is held to the same standard
-      // in-cluster; without one, an override (kind, local runs) may
-      // legitimately serve anonymously.
-      tokenFile: configuredFile._tag === "Some" ? configuredFile.value : null,
-    } satisfies Endpoint;
-  }
-  const host = yield* Config.String("KUBERNETES_SERVICE_HOST").pipe(
-    Config.option
-  );
-  const port = yield* Config.String("KUBERNETES_SERVICE_PORT").pipe(
-    Config.option
-  );
-  if (host._tag === "None" || port._tag === "None") {
-    return yield* kubernetesError(
-      "config",
-      "no kubernetes endpoint: not in-cluster and no override"
-    );
-  }
-  return {
-    base: `https://${host.value}:${port.value}`,
-    mode: "in-cluster",
-    staticToken,
-    // In-cluster the projected service-account token is mandatory: an
-    // anonymous request would only look like a permission failure.
-    tokenFile:
-      configuredFile._tag === "Some"
-        ? configuredFile.value
-        : IN_CLUSTER_TOKEN_FILE,
-  } satisfies Endpoint;
-});
-
-// One connection's credentials. The token file is re-read on every
-// connection because the projected file rotates while the pod lives; a
-// missing or empty file is a config error, never a silent anonymous
-// request. An override without a token file (kind, local runs) may
-// legitimately serve anonymously.
-const readToken = (
-  fs: FileSystem.FileSystem,
-  file: string
-): Effect.Effect<string, KubernetesError> =>
-  fs.readFileString(file).pipe(
-    Effect.mapError(() =>
-      kubernetesError(
-        "config",
-        `cannot read the service-account token file ${file}`
-      )
-    ),
-    Effect.flatMap((token) =>
-      token.trim() === ""
-        ? Effect.fail(
-            kubernetesError("config", `the token file ${file} is empty`)
-          )
-        : Effect.succeed(token.trim())
-    )
-  );
-
-const connect = (
-  endpoint: Endpoint
-): Effect.Effect<Connected, KubernetesError, FileSystem.FileSystem> =>
-  Effect.gen(function* () {
-    if (endpoint.tokenFile === null) {
-      return { base: endpoint.base, token: endpoint.staticToken };
-    }
-    const fs = yield* FileSystem.FileSystem;
-    return {
-      base: endpoint.base,
-      token: yield* readToken(fs, endpoint.tokenFile),
-    };
-  });
-
-const apiRequest = (connected: Connected, path: string) =>
-  HttpClientRequest.get(`${connected.base}${path}`).pipe(
-    HttpClientRequest.setHeader("accept", "application/json"),
-    (request) =>
-      connected.token === ""
-        ? request
-        : HttpClientRequest.bearerToken(connected.token)(request)
-  );
 
 // Every response is checked: a 401/403 must surface as itself, never as
 // an empty list or a decode failure.
@@ -165,6 +51,11 @@ const listOnce = (
 ): Effect.Effect<ListResult, KubernetesError> =>
   apiRequest(connected, path).pipe(
     client.execute,
+    // Before the timeout check: a timeout must stay a timeout, not be
+    // relabelled as unreachable by the transport-error mapping below.
+    Effect.mapError(() =>
+      kubernetesError("list", `cannot reach the API server listing ${path}`)
+    ),
     Effect.timeoutOption(REQUEST_TIMEOUT),
     Effect.flatMap((result) => {
       if (result._tag === "None") {
@@ -174,9 +65,6 @@ const listOnce = (
       }
       return Effect.succeed(result.value);
     }),
-    Effect.mapError(() =>
-      kubernetesError("list", `cannot reach the API server listing ${path}`)
-    ),
     Effect.flatMap((response) => checkedStatus(response, "list", path)),
     Effect.flatMap((response) =>
       HttpClientResponse.schemaBodyJson(ListJson)(response).pipe(
@@ -204,9 +92,23 @@ const openAttempt = <A>(
     Effect.gen(function* () {
       const connected = yield* connect(endpoint);
       const listed = yield* listOnce(client, connected, path);
-      const decoded = yield* Effect.forEach(listed.items, decode, {
-        concurrency: "unbounded",
-      });
+      // One undecodable item in the snapshot is skipped with a warning,
+      // exactly like the watch path: a malformed object must never fail
+      // the attempt, because a transient list failure would re-list
+      // forever against the same object.
+      const decoded: A[] = [];
+      for (const item of listed.items) {
+        const outcome = yield* Effect.exit(decode(item));
+        if (outcome._tag === "Success") {
+          decoded.push(outcome.value);
+        } else {
+          const failure = outcome.cause;
+          const message = Cause.squash(failure);
+          yield* Effect.logWarning(
+            `skipping an undecodable object in the ${path} snapshot: ${message}`
+          );
+        }
+      }
       const live = HttpClientResponse.stream(
         apiRequest(
           connected,
@@ -247,9 +149,14 @@ const watchResource = <A>(
   client: HttpClient.HttpClient,
   endpoint: Endpoint,
   path: string,
-  decode: (json: unknown) => Effect.Effect<A, KubernetesError>
+  decode: (json: unknown) => Effect.Effect<A, KubernetesError>,
+  hooks: ReconnectHooks | undefined
 ): Stream.Stream<ResourceEvent<A>, KubernetesError, FileSystem.FileSystem> =>
-  withReconnect(() => openAttempt(client, endpoint, path, decode));
+  withReconnect(
+    () => openAttempt(client, endpoint, path, decode),
+    defaultPolicy,
+    hooks
+  );
 
 export const KubernetesLive = Layer.effect(
   Kubernetes,
@@ -258,20 +165,30 @@ export const KubernetesLive = Layer.effect(
     const endpoint = yield* resolveEndpoint;
     const fs = yield* FileSystem.FileSystem;
     return Kubernetes.of({
-      watchNodes: Stream.provideService(
-        watchResource(client, endpoint, "/api/v1/nodes", (json) =>
-          Effect.map(decodeNodeJson(json), machineFromNodeJson)
+      watchNodes: (hooks) =>
+        Stream.provideService(
+          watchResource(
+            client,
+            endpoint,
+            "/api/v1/nodes",
+            (json) => Effect.map(decodeNodeJson(json), machineFromNodeJson),
+            hooks
+          ),
+          FileSystem.FileSystem,
+          fs
         ),
-        FileSystem.FileSystem,
-        fs
-      ),
-      watchPods: Stream.provideService(
-        watchResource(client, endpoint, "/api/v1/pods", (json) =>
-          Effect.map(decodePodJson(json), podFromPodJson)
+      watchPods: (hooks) =>
+        Stream.provideService(
+          watchResource(
+            client,
+            endpoint,
+            "/api/v1/pods",
+            (json) => Effect.map(decodePodJson(json), podFromPodJson),
+            hooks
+          ),
+          FileSystem.FileSystem,
+          fs
         ),
-        FileSystem.FileSystem,
-        fs
-      ),
     });
   })
 );

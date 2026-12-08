@@ -51,7 +51,7 @@ it.live(
       const events = yield* Stream.runCollect(
         Stream.take(
           Stream.filter(
-            kubernetes.watchNodes,
+            kubernetes.watchNodes(),
             (event) => event.type === "SYNC"
           ),
           2
@@ -84,7 +84,7 @@ it.live(
         Stream.runHead(
           Stream.take(
             Stream.filter(
-              kubernetes.watchNodes,
+              kubernetes.watchNodes(),
               (event) => event.type === "SYNC"
             ),
             5
@@ -117,7 +117,10 @@ it.live("an undecodable object is skipped and the watch carries on", () =>
     );
     const events = yield* Stream.runCollect(
       Stream.take(
-        Stream.filter(kubernetes.watchNodes, (event) => event.type !== "SYNC"),
+        Stream.filter(
+          kubernetes.watchNodes(),
+          (event) => event.type !== "SYNC"
+        ),
         2
       )
     );
@@ -144,7 +147,10 @@ it.live("an ERROR envelope reconnects with a fresh snapshot", () =>
     );
     const events = yield* Stream.runCollect(
       Stream.take(
-        Stream.filter(kubernetes.watchNodes, (event) => event.type === "SYNC"),
+        Stream.filter(
+          kubernetes.watchNodes(),
+          (event) => event.type === "SYNC"
+        ),
         2
       )
     );
@@ -169,7 +175,7 @@ it.live("the service-account token is re-read on every connection", () =>
       (q) => Queue.shutdown(q)
     );
     const drain = yield* Effect.forkScoped(
-      Stream.runForEach(kubernetes.watchNodes, (event) =>
+      Stream.runForEach(kubernetes.watchNodes(), (event) =>
         Queue.offer(queue, event)
       )
     );

@@ -1,171 +1,41 @@
+// The machines list: whole-envelope state from the fold, sortable by any
+// column click, filterable by the search box, every view choice in the
+// URL, virtualised so any cluster size scrolls smoothly, and honest
+// about degraded modes — a reconnecting watch says so, a metrics outage
+// blanks the usage columns rather than guessing zeroes.
+import type { MachineUsage, MachinesWatch } from "@homelab/api/machines";
+import { DataTable } from "@homelab/design/DataTable";
+import { Freshness, PageHeader } from "@homelab/design/Page";
+import { Data } from "@homelab/design/Text";
 import type { Machine } from "@homelab/domain/machine";
-// The machines table: sortable by column click, filterable by the search
-// box, every view choice in the URL, virtualised so any cluster size
-// scrolls smoothly, and live — the stream replaces the whole collection.
-import { Order, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { Command, Component, Router, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
-import { VirtualList } from "effect/ui/kit";
+import { Command, Component, Router } from "effect/ui";
+import type { Html } from "effect/ui/html";
 
 import { AppRoute } from "../routes.ts";
-import { MachineQueries, WatchMachines } from "./queries.ts";
+import type { SortColumn } from "./machines-page-def.ts";
+import {
+  MachinesMessage,
+  MachinesPageDef,
+  ageOf,
+  gib,
+  machineOrder,
+  statusData,
+  statusOf,
+} from "./machines-page-def.ts";
+import { MachineQueries } from "./queries.ts";
 
-const SortColumn = Schema.Literals(["name", "status", "roles", "ip"]);
-type SortColumn = "name" | "status" | "roles" | "ip";
-
-const MachinesMessage = UiSchema.TaggedEnum({
-  PressedSort: { column: SortColumn },
-  UpdatedFilter: { value: Schema.String },
-});
-
-// The row headline: a cordoned ready node is still serving, a not-ready
-// node is the alarm — colour never carries this alone, the word does.
-const statusOf = (machine: Machine): string => {
-  if (!machine.ready) {
-    return "NotReady";
-  }
-  return machine.cordoned ? "Cordon" : "Ready";
+// A usage cell: the reading, or em-dash when this machine has none.
+// Absence is the state; a zero would be a lie with a number's shape.
+const UsageCell = <M>(
+  h: Html.H<M>,
+  machine: Machine,
+  usage: ReadonlyMap<string, MachineUsage>,
+  read: (entry: MachineUsage) => string
+) => {
+  const entry = usage.get(machine.name);
+  return entry === undefined ? "—" : Data(h, read(entry));
 };
-
-const byColumn: Record<SortColumn, (machine: Machine) => string> = {
-  ip: (machine) => machine.internalIp ?? "",
-  name: (machine) => machine.name,
-  roles: (machine) => machine.roles.join(","),
-  status: (machine) => statusOf(machine),
-};
-
-const machineOrder = (
-  column: SortColumn,
-  dir: "asc" | "desc"
-): ((left: Machine, right: Machine) => number) => {
-  const asc = Order.mapInput(Order.String, byColumn[column]);
-  return dir === "asc" ? asc : (left, right) => asc(right, left);
-};
-
-const gib = (machine: Machine): string =>
-  `${(machine.memoryBytes / 1_073_741_824).toFixed(0)} GiB`;
-
-export const MachinesPageDef = Html.component({
-  message: MachinesMessage,
-  model: Schema.Struct({}),
-  name: "MachinesPage",
-  props: Schema.Struct({ route: AppRoute }),
-  queries: {
-    machines: { args: () => ({}), query: WatchMachines },
-  },
-});
-
-const Rows = MachinesPageDef.fragment(
-  (
-    h,
-    rows: readonly Machine[],
-    view: {
-      readonly dir: "asc" | "desc";
-      readonly filter: string;
-      readonly sort: SortColumn;
-    }
-  ) =>
-    VirtualList(h, {
-      props: { count: rows.length, itemSize: 44, overscan: 4 },
-      view: (virtualList) =>
-        virtualList.viewport(h.div.class("table-viewport")).children(
-          virtualList.table(h.table.class("machine-table")).children(
-            h.thead.children(
-              h.tr.children(
-                ColumnHead(h, "name", "Machine", view),
-                ColumnHead(h, "status", "Status", view),
-                ColumnHead(h, "roles", "Roles", view),
-                ColumnHead(h, "ip", "Address", view),
-                h.th.children("Kubelet"),
-                h.th.children("Kernel"),
-                h.th.children("Cores"),
-                h.th.children("Memory")
-              )
-            ),
-            virtualList.list(h.tbody).children(
-              virtualList.items.map((index) => {
-                const machine = rows[index];
-                if (machine === undefined) {
-                  return h.tr;
-                }
-                return virtualList
-                  .item({ element: h.tr.key(machine.name), index })
-                  .children(
-                    h.td.children(
-                      h.a
-                        .attr(
-                          "href",
-                          AppRoute.Machine.href({
-                            params: { name: machine.name },
-                          })
-                        )
-                        .class("machine-link")
-                        .children(machine.name)
-                    ),
-                    h.td.children(
-                      h.span
-                        .attrs({
-                          "data-status": statusOf(machine).toLowerCase(),
-                        })
-                        .class("machine-status")
-                        .children(statusOf(machine))
-                    ),
-                    h.td.children(machine.roles.join(", ") || "—"),
-                    h.td.children(
-                      h.span.class("data").children(machine.internalIp ?? "—")
-                    ),
-                    h.td.children(
-                      h.span.class("data").children(machine.kubeletVersion)
-                    ),
-                    h.td.children(
-                      h.span.class("data").children(machine.kernelVersion)
-                    ),
-                    h.td.children(
-                      h.span.class("data").children(String(machine.cpuCores))
-                    ),
-                    h.td.children(h.span.class("data").children(gib(machine)))
-                  );
-              })
-            )
-          )
-        ),
-    })
-);
-
-const ariaSortFor = (
-  view: { readonly sort: SortColumn; readonly dir: "asc" | "desc" },
-  column: SortColumn
-): "ascending" | "descending" | "none" => {
-  if (view.sort !== column) {
-    return "none";
-  }
-  return view.dir === "asc" ? "ascending" : "descending";
-};
-
-const ColumnHead = MachinesPageDef.fragment(
-  (
-    h,
-    column: SortColumn,
-    label: string,
-    view: { readonly sort: SortColumn; readonly dir: "asc" | "desc" }
-  ) =>
-    h.th.attrs({ "aria-sort": ariaSortFor(view, column) }).children(
-      h.button
-        .attrs({ "aria-label": `Sort by ${label}`, type: "button" })
-        .class("th-sort")
-        .on("click", MachinesMessage.PressedSort({ column }))
-        .children(
-          label,
-          view.sort === column
-            ? h.span
-                .attrs({ "aria-hidden": "true" })
-                .class("sort-arrow")
-                .children(view.dir === "asc" ? "↑" : "↓")
-            : null
-        )
-    )
-);
 
 export const MachinesPage = MachinesPageDef.make({
   init: () => ({}),
@@ -201,9 +71,8 @@ export const MachinesPage = MachinesPageDef.make({
       .attrs({ "aria-label": "Machines" })
       .class("page")
       .children(
-        h.header.class("page-header").children(
-          h.h1.class("page-title").children("Machines"),
-          h.input
+        PageHeader(h, {
+          actions: h.input
             .attrs({
               "aria-label": "Filter machines by name",
               placeholder: "Filter machines",
@@ -212,8 +81,9 @@ export const MachinesPage = MachinesPageDef.make({
             })
             .on("input", ({ value }) =>
               MachinesMessage.UpdatedFilter({ value })
-            )
-        ),
+            ),
+          title: "Machines",
+        }),
         AsyncResult.match(h.queries.machines, {
           onFailure: () =>
             h.p
@@ -223,27 +93,137 @@ export const MachinesPage = MachinesPageDef.make({
               ),
           onInitial: () =>
             h.p.attr("role", "status").children("Connecting to the cluster…"),
-          onSuccess: ({ value, waiting }) => {
-            const rows = value
-              .filter((machine) => machine.name.includes(filter))
-              .toSorted(machineOrder(sort, dir));
-            return h.div.children(
-              waiting
-                ? h.p.attr("role", "status").children("Reconnecting…")
-                : null,
-              rows.length === 0
-                ? h.p
-                    .attr("role", "status")
-                    .children(
-                      filter === "" ? "No machines." : "No machines match."
-                    )
-                : Rows(h, rows, { dir, filter, sort })
-            );
-          },
+          onSuccess: ({ value }) =>
+            listBodyFragment(h, value, { dir, filter, sort }),
         })
       );
   },
 });
+
+const listBodyFragment = MachinesPageDef.fragment(
+  (
+    h,
+    watch: MachinesWatch,
+    view: {
+      readonly dir: "asc" | "desc";
+      readonly filter: string;
+      readonly sort: SortColumn;
+    }
+  ) => {
+    const usage = new Map(watch.usage.map((entry) => [entry.name, entry]));
+    const rows = watch.machines
+      .filter((machine) => machine.name.includes(view.filter))
+      .toSorted(machineOrder(view.sort, view.dir, usage));
+    return h.div.class("page-body").children(
+      Freshness(h, watch),
+      // The usage section degrades as one, never per-machine guesses.
+      watch.usageUnavailable
+        ? h.p
+            .attr("role", "note")
+            .class("muted")
+            .children(
+              "Metrics unavailable — usage columns are blank until VictoriaMetrics answers."
+            )
+        : null,
+      rows.length === 0
+        ? h.p
+            .attr("role", "status")
+            .children(
+              view.filter === "" ? "No machines." : "No machines match."
+            )
+        : DataTable(h, {
+            caption: "Machines in this cluster",
+            columns: [
+              { key: "name", label: "Machine" },
+              { key: "status", label: "Status" },
+              { key: "roles", label: "Roles" },
+              { key: "ip", label: "Address" },
+              { key: "cpu", label: "CPU" },
+              { key: "memory", label: "Memory" },
+              { key: "disk", label: "Disk" },
+              { key: "age", label: "Age" },
+            ],
+            empty: "No machines match.",
+            onSortColumn: (key) => MachinesMessage.PressedSort({ column: key }),
+            row: (
+              rowH,
+              {
+                row: machine,
+              }: { readonly index: number; readonly row: Machine }
+            ) =>
+              rowH.tr.key(machine.name).children(
+                rowH.td.children(
+                  rowH.a
+                    .attr(
+                      "href",
+                      AppRoute.Machine.href({
+                        params: { name: machine.name },
+                      })
+                    )
+                    .class("machine-link")
+                    .children(machine.name)
+                ),
+                rowH.td.children(
+                  rowH.span
+                    .attrs({ "data-status": statusData(machine) })
+                    .class("status")
+                    .children(
+                      rowH.span
+                        .class("status-dot")
+                        .attrs({ "aria-hidden": "true" }),
+                      statusOf(machine)
+                    )
+                ),
+                rowH.td.children(machine.roles.join(", ") || "—"),
+                rowH.td.children(Data(rowH, machine.internalIp ?? "—")),
+                rowH.td.children(
+                  UsageCell(
+                    rowH,
+                    machine,
+                    usage,
+                    (entry) => `${entry.cpuPercent.toFixed(0)}%`
+                  )
+                ),
+                rowH.td.children(
+                  UsageCell(
+                    rowH,
+                    machine,
+                    usage,
+                    (entry) => `${entry.memoryPercent.toFixed(0)}%`
+                  )
+                ),
+                rowH.td.children(
+                  UsageCell(
+                    rowH,
+                    machine,
+                    usage,
+                    (entry) => `${entry.diskPercent.toFixed(0)}%`
+                  )
+                ),
+                rowH.td.children(
+                  rowH.span
+                    .class("data")
+                    .attrs({ title: machine.created })
+                    .children(ageOf(machine.created, watch.lastUpdatedAt))
+                )
+              ),
+            rowKey: (machine) => machine.name,
+            rows,
+            sort: { column: view.sort, dir: view.dir },
+          }),
+      h.p
+        .class("muted")
+        .children(
+          `${gib(
+            watch.machines.reduce(
+              (total, machine) => total + machine.memoryBytes,
+              0
+            )
+          )} of memory across ${watch.machines.length} machines`
+        )
+    );
+  }
+);
 
 // The page owns its query layers; the entry owns only the transport.
 export const MachinesPageLive = MachinesPage.pipe(

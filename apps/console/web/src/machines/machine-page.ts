@@ -1,168 +1,262 @@
-// One machine's page: the facts from Kubernetes, the pods scheduled
-// there, and the load chart. Every panel degrades independently — a
-// metrics outage dims the chart but the page still answers.
-import { Schema } from "effect";
+// One machine's page: the facts from Kubernetes, the load charts over
+// the metrics window, and the pods scheduled there. Every panel
+// degrades independently and says which state it is in — a metrics
+// outage dims the charts but the facts still answer, an unknown
+// machine says so instead of rendering an empty page.
+import { MachineHistoryError } from "@homelab/api/machines";
+import { DataTable } from "@homelab/design/DataTable";
+import { Freshness, PageHeader } from "@homelab/design/Page";
+import { Data } from "@homelab/design/Text";
+import type { Machine } from "@homelab/domain/machine";
+import type { PodSummary } from "@homelab/domain/pod";
 import { AsyncResult } from "effect/reactivity";
-import { Component, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import { Component } from "effect/ui";
+import type { Html } from "effect/ui/html";
+import type { Input } from "effect/ui/View";
 
 import { AppRoute } from "../routes.ts";
-import { GetMachineLoad, MachineQueries, WatchMachinePods } from "./queries.ts";
+import type { PodSort } from "./machine-page-def.ts";
+import {
+  MachineMessage,
+  MachinePageDef,
+  ageOf,
+  chartPanel,
+  gib,
+  machineOrNull,
+  podOrder,
+  podStatusData,
+  scaled,
+} from "./machine-page-def.ts";
+import { MachineQueries } from "./queries.ts";
 
-const MachineMessage = UiSchema.TaggedEnum({});
-
-export const MachinePageDef = Html.component({
-  message: MachineMessage,
-  model: Schema.Struct({}),
-  name: "MachinePage",
-  props: Schema.Struct({ machine: Schema.String }),
-  queries: {
-    load: {
-      args: ({ props }) => ({ machine: props.machine }),
-      query: GetMachineLoad,
-    },
-    pods: {
-      args: ({ props }) => ({ machine: props.machine }),
-      query: WatchMachinePods,
-    },
-  },
-});
-
-const Sparkline = MachinePageDef.fragment(
-  (h, points: readonly { readonly at: number; readonly value: number }[]) => {
-    if (points.length < 2) {
-      return h.p.class("chart-empty").children("Not enough samples yet.");
-    }
-    const width = 240;
-    const height = 48;
-    const values = points.map((point) => point.value);
-    const min = Math.min(...values);
-    const max = Math.max(...values);
-    const span = max - min === 0 ? 1 : max - min;
-    const path = points
-      .map((point, index) => {
-        const x = (index / (points.length - 1)) * width;
-        const y = height - ((point.value - min) / span) * height;
-        return `${index === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`;
-      })
-      .join(" ");
-    return h.svg
-      .attrs({
-        "aria-hidden": "true",
-        class: "sparkline",
-        viewBox: `0 0 ${width} ${height}`,
-      })
+// The Kubernetes facts, straight from the fold's machine record.
+const Facts = MachinePageDef.fragment(
+  (h, machine: Machine, asOf: string | null) =>
+    h.section
+      .attrs({ "aria-label": `Facts for ${machine.name}` })
+      .class("panel")
       .children(
-        h.path.attrs({ class: "sparkline-path", d: path, fill: "none" })
-      );
-  }
+        h.div
+          .class("panel-header")
+          .children(h.h2.class("panel-title").children("Facts")),
+        h.dl.class("panel-body facts").children(
+          fact(h, "Address", machine.internalIp ?? "—"),
+          fact(h, "Role", machine.roles.join(", ") || "—"),
+          fact(h, "Kubelet", machine.kubeletVersion),
+          fact(h, "Kernel", machine.kernelVersion),
+          fact(h, "OS", `${machine.os} (${machine.arch})`),
+          ...fact(h, "Cores", Data(h, machine.cpuCores)),
+          ...fact(h, "Memory", Data(h, gib(machine.memoryBytes))),
+          ...fact(h, "Pods", Data(h, `${machine.podCapacity} capacity`)),
+          ...fact(
+            h,
+            "Created",
+            h.span
+              .class("data")
+              .attrs({ title: machine.created })
+              .children(
+                `${new Date(machine.created).toLocaleDateString()} (${ageOf(machine.created, asOf)})`
+              )
+          )
+        )
+      )
 );
 
+// One dt/dd pair; the caller spreads it into the facts list.
+const fact = <M>(h: Html.H<M>, label: string, value: Input<M>) =>
+  [h.dt.children(label), h.dd.children(value)] as const;
+
+// The three load charts: CPU and memory in use as percent of this
+// machine's capacity, disk as percent of its volumes'. The typed load
+// states say which degraded mode the reader is looking at instead of
+// drawing zeroes; capacity of zero means the charts cannot be scaled
+// honestly and say that instead.
 const Load = MachinePageDef.fragment((h, machine: string) =>
-  AsyncResult.match(h.queries.load, {
+  AsyncResult.match(h.queries.machines, {
+    // The page renders this fragment once the envelope holds the
+    // machine; these arms cover the envelope arriving late or dying.
     onFailure: () =>
-      h.p
-        .attr("role", "status")
-        .children("Metrics unavailable — kubernetes facts still live below."),
-    onInitial: () => h.p.attr("role", "status").children("Loading load…"),
-    onSuccess: ({ value }) =>
-      h.section
-        .attrs({ "aria-label": `Load for ${machine}` })
-        .class("load")
-        .children(
-          h.div
-            .class("load-figures")
-            .children(
-              h.p
-                .class("load-figure")
+      h.p.attr("role", "status").children("Waiting for the machine's facts…"),
+    onInitial: () =>
+      h.p.attr("role", "status").children("Reading this machine's load…"),
+    onSuccess: ({ value: watch }) => {
+      const record = machineOrNull(watch, machine);
+      const capacity = {
+        bytes: record?.memoryBytes ?? 0,
+        cores: record?.cpuCores ?? 0,
+      };
+      return AsyncResult.match(h.queries.load, {
+        onFailure: (error) =>
+          error instanceof MachineHistoryError
+            ? h.p
+                .attr("role", "alert")
                 .children(
-                  "CPU ",
-                  h.span
-                    .class("data")
-                    .children(`${value.cpuPercent.toFixed(0)}%`)
-                ),
-              h.p
-                .class("load-figure")
-                .children(
-                  "Memory ",
-                  h.span
-                    .class("data")
-                    .children(`${value.memoryPercent.toFixed(0)}%`)
+                  `"${machine}" is not one of this cluster's machines — it may have been removed.`
                 )
-            ),
-          value.cpuHistory.length === 0
-            ? h.p.class("chart-empty").children("No CPU history.")
-            : Sparkline(h, value.cpuHistory)
-        ),
+            : h.p
+                .attr("role", "alert")
+                .children("The load query failed; try again."),
+        onInitial: () =>
+          h.p.attr("role", "status").children("Reading this machine's load…"),
+        onSuccess: ({ value }) => {
+          if (value._tag === "unavailable") {
+            return h.p
+              .attr("role", "status")
+              .children(
+                "Metrics are unavailable right now — the facts below are still live."
+              );
+          }
+          if (value._tag === "no-data") {
+            return h.p
+              .attr("role", "status")
+              .children("No samples for this machine in the metrics store.");
+          }
+          // CPU and memory histories arrive as cores and bytes; disk
+          // already arrives as percent. Zero capacity cannot be scaled
+          // and the chart says so instead of inventing numbers.
+          return h.div
+            .class("charts")
+            .children(
+              chartPanel(
+                h,
+                "CPU",
+                scaled(value.cpuHistory, capacity.cores),
+                "CPU in use, percent of capacity"
+              ),
+              chartPanel(
+                h,
+                "Memory",
+                scaled(value.memoryHistory, capacity.bytes),
+                "Memory in use, percent of capacity"
+              ),
+              chartPanel(
+                h,
+                "Disk",
+                value.diskHistory,
+                "Disk in use, percent of volume capacity"
+              )
+            );
+        },
+      });
+    },
   })
 );
 
-const Pods = MachinePageDef.fragment((h) =>
-  AsyncResult.match(h.queries.pods, {
-    onFailure: () => h.p.attr("role", "alert").children("Pods unavailable."),
-    onInitial: () => h.p.attr("role", "status").children("Loading pods…"),
-    onSuccess: ({ value }) => {
-      if (value.pods.length === 0) {
-        return h.p.attr("role", "status").children("Nothing scheduled here.");
-      }
-      return h.table
-        .attrs({ "aria-label": "Pods on this machine" })
-        .class("machine-table")
-        .children(
-          h.thead.children(
-            h.tr.children(
-              h.th.children("Pod"),
-              h.th.children("Namespace"),
-              h.th.children("Phase"),
-              h.th.children("Restarts")
+// The pods table reuses the design package's table: same header
+// semantics, same hover, no page-specific table CSS.
+const Pods = MachinePageDef.fragment(
+  (h, sort: { column: PodSort; dir: "asc" | "desc" } | undefined) =>
+    AsyncResult.match(h.queries.pods, {
+      onFailure: () => h.p.attr("role", "alert").children("Pods unavailable."),
+      onInitial: () => h.p.attr("role", "status").children("Loading pods…"),
+      onSuccess: ({ value }) =>
+        h.section
+          .attrs({ "aria-label": "Pods on this machine" })
+          .class("panel")
+          .children(
+            h.div
+              .class("panel-header")
+              .children(h.h2.class("panel-title").children("Pods")),
+            h.div.class("panel-body").children(
+              // The page header already states the fold's status; this
+              // line appears only when the PODS watch itself degrades.
+              value.status === "live" ? null : Freshness(h, value),
+              value.pods.length === 0
+                ? h.p.attr("role", "status").children("Nothing scheduled here.")
+                : DataTable(h, {
+                    caption: "Pods on this machine",
+                    columns: [
+                      { key: "name", label: "Pod" },
+                      { key: "namespace", label: "Namespace" },
+                      { key: "phase", label: "Phase" },
+                      { key: "restarts", label: "Restarts" },
+                    ],
+                    empty: "Nothing scheduled here.",
+                    onSortColumn: (key) =>
+                      MachineMessage.PressedSort({ column: key }),
+                    row: (
+                      rowH,
+                      {
+                        row: pod,
+                      }: { readonly index: number; readonly row: PodSummary }
+                    ) =>
+                      rowH.tr.key(`${pod.namespace}/${pod.name}`).children(
+                        rowH.td.children(pod.name),
+                        rowH.td.children(pod.namespace),
+                        rowH.td.children(
+                          rowH.span
+                            .attrs({ "data-status": podStatusData(pod) })
+                            .class("status")
+                            .children(
+                              h.span
+                                .class("status-dot")
+                                .attrs({ "aria-hidden": "true" }),
+                              pod.waitingReason ?? pod.phase
+                            )
+                        ),
+                        h.td.children(Data(h, pod.restarts))
+                      ),
+                    rowKey: (pod) => `${pod.namespace}/${pod.name}`,
+                    rows: [...value.pods].toSorted(
+                      sort === undefined
+                        ? undefined
+                        : podOrder(sort.column, sort.dir)
+                    ),
+                  })
             )
           ),
-          h.tbody.children(
-            value.pods.map((pod) =>
-              h.tr.key(pod.namespace + pod.name).children(
-                h.td.children(pod.name),
-                h.td.children(pod.namespace),
-                h.td.children(
-                  h.span
-                    .attrs({
-                      "data-status":
-                        pod.waitingReason === null
-                          ? pod.phase.toLowerCase()
-                          : "waiting",
-                    })
-                    .class("machine-status")
-                    .children(pod.waitingReason ?? pod.phase)
-                ),
-                h.td.children(
-                  h.span.class("data").children(String(pod.restarts))
-                )
-              )
-            )
-          )
-        );
-    },
-  })
+    })
 );
 
 export const MachinePage = MachinePageDef.make({
   init: () => ({}),
-  update: {},
-  view: (h) =>
+  update: {
+    PressedSort: ($, { column }) => ({
+      ...$.model,
+      podDir:
+        $.model.podSort === column && $.model.podDir === "asc" ? "desc" : "asc",
+      podSort: column,
+    }),
+  },
+  view: (h, model) =>
     h.section
       .attrs({ "aria-label": `Machine ${h.props.machine}` })
       .class("page")
       .children(
-        h.header
-          .class("page-header")
-          .children(
-            h.h1.class("page-title").children(h.props.machine),
-            h.a
-              .attr("href", AppRoute.Machines.href())
-              .class("back-link")
-              .children("All machines")
-          ),
-        Load(h, h.props.machine),
-        Pods(h)
+        PageHeader(h, {
+          actions: h.a
+            .attr("href", AppRoute.Machines.href())
+            .class("back-link")
+            .children("All machines"),
+          title: h.props.machine,
+        }),
+        // The machine record decides between the page and its
+        // not-found state; the load query independently reports an
+        // unknown machine through its typed error.
+        AsyncResult.match(h.queries.machines, {
+          onFailure: () =>
+            h.p.attr("role", "alert").children("The cluster is unreachable."),
+          onInitial: () => h.p.attr("role", "status").children("Connecting…"),
+          onSuccess: ({ value }) => {
+            const machine = machineOrNull(value, h.props.machine);
+            if (machine === null) {
+              return h.p
+                .attr("role", "alert")
+                .children(
+                  `"${h.props.machine}" is not one of this cluster's machines.`
+                );
+            }
+            return [
+              Freshness(h, value),
+              Facts(h, machine, value.lastUpdatedAt),
+              Load(h, h.props.machine),
+              Pods(h, {
+                column: model.podSort ?? "name",
+                dir: model.podDir ?? "asc",
+              }),
+            ];
+          },
+        })
       ),
 });
 

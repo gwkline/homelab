@@ -5,13 +5,27 @@
 import { it } from "@effect/vitest";
 import type { PodSummary } from "@homelab/domain/pod";
 import type { NodeEvent, PodEvent } from "@homelab/k8s/errors";
+import { KubernetesFake } from "@homelab/k8s/fake";
+import { VictoriaMetricsFake } from "@homelab/victoriametrics/fake";
+import { Effect, Layer, Option, Stream } from "effect";
 import { assert } from "vitest";
 
 import {
   foldMachines,
   foldPods,
+  podKey,
   podsOnMachine,
-} from "../server/src/machines-state.ts";
+} from "../server/src/machines-folds.ts";
+import { MachinesState } from "../server/src/machines-state.ts";
+
+// Stream.runHead answers in an Option; a test that needs the value
+// fails through the Effect error channel on None instead of silently
+// skipping its assertions.
+const expectSome = <A>(option: Option.Option<A>): Effect.Effect<A, string> =>
+  Option.match(option, {
+    onNone: () => Effect.fail("expected Some from the stream"),
+    onSome: (value) => Effect.succeed(value),
+  });
 
 const machine = (name: string) => ({
   name,
@@ -131,3 +145,106 @@ it("a scheduled-away pod disappears from its old machine only", () => {
     ["other"]
   );
 });
+
+it("pods are keyed by namespace and name: same name, two namespaces, two pods", () => {
+  const synced = foldPods(new Map(), {
+    type: "SYNC",
+    values: [
+      { ...pod("worker-x", "agent-1"), namespace: "sandbox" },
+      { ...pod("worker-x", "agent-1"), namespace: "agents" },
+    ],
+  } satisfies PodEvent);
+  assert.deepEqual([...synced.keys()].toSorted(), [
+    "agents/worker-x",
+    "sandbox/worker-x",
+  ]);
+  assert.deepEqual(podsOnMachine(synced, "agent-1").length, 2);
+});
+
+it("deleting one namespaced pod leaves its same-named twin alone", () => {
+  const synced = foldPods(new Map(), {
+    type: "SYNC",
+    values: [
+      { ...pod("worker-x", "agent-1"), namespace: "sandbox" },
+      { ...pod("worker-x", "agent-1"), namespace: "agents" },
+    ],
+  } satisfies PodEvent);
+  const removed = foldPods(synced, {
+    type: "DELETED",
+    value: { ...pod("worker-x", "agent-1"), namespace: "sandbox" },
+  } satisfies PodEvent);
+  assert.deepEqual([...removed.keys()], ["agents/worker-x"]);
+});
+
+it("a pod that moves between nodes exists only on its new machine", () => {
+  const synced = foldPods(new Map(), {
+    type: "SYNC",
+    values: [pod("worker-x", "agent-1"), pod("other", "server")],
+  } satisfies PodEvent);
+  const moved = foldPods(synced, {
+    type: "MODIFIED",
+    value: pod("worker-x", "server"),
+  } satisfies PodEvent);
+  assert.deepEqual(podsOnMachine(moved, "agent-1"), []);
+  assert.deepEqual(
+    podsOnMachine(moved, "server")
+      .map((entry) => entry.name)
+      .toSorted(),
+    ["other", "worker-x"]
+  );
+});
+
+it("pod keys carry both parts of the identity", () => {
+  assert.deepEqual(
+    podKey({ ...pod("worker-x", "agent-1"), namespace: "agents" }),
+    "agents/worker-x"
+  );
+});
+
+// The service-level facts: one fold over the fake boundaries answers
+// with whole envelopes — live status from the boundary script, pods
+// grouped at read time, and usage merged from the grouped metrics
+// query against the fold's own capacities.
+it.effect("the fold publishes live envelopes with merged usage", () =>
+  Effect.gen(function* () {
+    const state = yield* MachinesState;
+    // Both waits are publish-driven, not clock-driven: the envelope
+    // arrives when the boundary script and the usage poll publish.
+    const live = yield* state.machineChanges.pipe(
+      Stream.filter((watch) => watch.status === "live"),
+      Stream.runHead
+    );
+    expectSome(live);
+
+    const withUsage = yield* state.machineChanges.pipe(
+      Stream.filter((watch) => watch.usage.length > 0),
+      Stream.runHead
+    );
+    const watch = yield* expectSome(withUsage);
+    assert.deepEqual(watch.usageUnavailable, false);
+    assert.deepEqual(watch.machines.map((entry) => entry.name).toSorted(), [
+      "agent-1",
+      "server",
+    ]);
+    const server = watch.usage.find((entry) => entry.name === "server");
+    assert.deepEqual(server?.diskPercent, 42);
+    // 42 "cores" against a 32-core fixture: saturation, clamped.
+    assert.deepEqual(server?.cpuPercent, 100);
+    const agent = watch.usage.find((entry) => entry.name === "agent-1");
+    assert.deepEqual(agent?.cpuPercent, 100);
+
+    const first = yield* Stream.runHead(state.podChanges("server"));
+    const pods = yield* expectSome(first);
+    assert.deepEqual(pods.pods.map((entry) => entry.name).toSorted(), [
+      "knowledge-retrieval",
+      "panel",
+    ]);
+    assert.deepEqual(pods.status, "live");
+  }).pipe(
+    Effect.provide(
+      MachinesState.layer.pipe(
+        Layer.provide(Layer.mergeAll(KubernetesFake, VictoriaMetricsFake))
+      )
+    )
+  )
+);

@@ -55,9 +55,14 @@ export const AppDef = Html.component({
     initialTheme: ThemeKind,
     route: AppRoute,
   }),
+  // The shell reads the hosted theme so a toggle re-themes the whole
+  // page, not just <html>: tokens.css redefines tokens on any
+  // [data-theme] element, so a stale attribute here would pin the
+  // subtree to the initial theme.
+  reads: { theme: Theme },
 });
 
-const Sidebar = AppDef.fragment((h) =>
+const Sidebar = AppDef.fragment((h, route: AppRoute) =>
   h.nav
     .attrs({ "aria-label": "Console" })
     .class("sidebar")
@@ -74,8 +79,7 @@ const Sidebar = AppDef.fragment((h) =>
             .attr("href", AppRoute.Machines.href())
             .attrs({
               "aria-current":
-                h.props.route._tag === "Machines" ||
-                h.props.route._tag === "Machine"
+                route._tag === "Machines" || route._tag === "Machine"
                   ? "page"
                   : undefined,
             })
@@ -100,9 +104,9 @@ export const AppNoDeps = AppDef.make({
   view: (h, model) =>
     h.div
       .class("shell")
-      .attrs({ "data-theme": h.props.initialTheme })
+      .attrs({ "data-theme": h.reads.theme })
       .children(
-        Sidebar(h),
+        Sidebar(h, model.route),
         h.main
           .attrs({ id: "main", tabindex: "-1" })
           .class("main")

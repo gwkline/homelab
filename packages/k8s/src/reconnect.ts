@@ -20,6 +20,15 @@ export const defaultPolicy: ReconnectPolicy = {
   resetAfterMs: 30_000,
 };
 
+// What happened to the last attempt, reported through `onStatus` so the
+// fold can say whether its data is live, ageing through a reconnect, or
+// gone because the API refused us. `attempt` fires when a connection
+// starts producing again.
+export type ReconnectStatus =
+  | { readonly _tag: "live" }
+  | { readonly _tag: "reconnecting"; readonly reason: string }
+  | { readonly _tag: "permanent"; readonly reason: string };
+
 const JITTER_MIN = 0.8;
 const JITTER_MAX = 1.2;
 
@@ -55,14 +64,32 @@ const sleepBackoff = (
     Effect.sleep(Duration.millis(ms))
   );
 
+export interface ReconnectHooks {
+  // Fires once per state transition: reconnecting when an attempt fails
+  // or closes, live when the next attempt produces, permanent when the
+  // stream gives up. The observer sees failures, not data.
+  readonly onStatus?:
+    | ((status: ReconnectStatus) => Effect.Effect<void>)
+    | undefined;
+}
+
 // `open` starts one attempt: a stream that ends in failure when the
 // connection drops. The returned stream never ends on transient failures;
 // each attempt begins after the measured backoff, and every wait is logged
 // so a slow reconnect is visible in the panel's own logs.
 export const withReconnectTuned = <A, R>(
   open: () => Stream.Stream<A, KubernetesError, R>,
-  policy: ReconnectPolicy
+  policy: ReconnectPolicy,
+  hooks: ReconnectHooks = {}
 ): Stream.Stream<A, KubernetesError, R> => {
+  const report = (status: ReconnectStatus): Effect.Effect<void> =>
+    hooks.onStatus === undefined ? Effect.void : hooks.onStatus(status);
+
+  // A live connection is one whose attempt outlived the first element:
+  // signal live only after the attempt produced something, so a flapping
+  // connect/disconnect never claims data is fresh.
+  const attemptLive = () => Stream.tap(open(), () => report({ _tag: "live" }));
+
   const backoff = (
     startedAt: number,
     failures: number,
@@ -88,14 +115,34 @@ export const withReconnectTuned = <A, R>(
       Effect.map(Clock.currentTimeMillis, (startedAt) =>
         Stream.concat(
           Stream.catchTag(
-            open(),
+            attemptLive(),
             "KubernetesError",
             (error: KubernetesError) =>
               isPermanent(error)
-                ? Stream.fail(error)
-                : backoff(startedAt, failures, error.message)
+                ? Stream.unwrap(
+                    Effect.as(
+                      report({ _tag: "permanent", reason: error.message }),
+                      Stream.fail(error)
+                    )
+                  )
+                : Stream.unwrap(
+                    Effect.as(
+                      report({ _tag: "reconnecting", reason: error.message }),
+                      backoff(startedAt, failures, error.message)
+                    )
+                  )
           ),
-          backoff(startedAt, failures, "the watch stream closed")
+          // A clean server close is a drop, not a success: the watch
+          // never ends on purpose.
+          Stream.unwrap(
+            Effect.as(
+              report({
+                _tag: "reconnecting",
+                reason: "the watch stream closed",
+              }),
+              backoff(startedAt, failures, "the watch stream closed")
+            )
+          )
         )
       )
     );
@@ -105,5 +152,7 @@ export const withReconnectTuned = <A, R>(
 
 export const withReconnect = <A, R>(
   open: () => Stream.Stream<A, KubernetesError, R>,
-  policy: ReconnectPolicy = defaultPolicy
-): Stream.Stream<A, KubernetesError, R> => withReconnectTuned(open, policy);
+  policy: ReconnectPolicy = defaultPolicy,
+  hooks: ReconnectHooks = {}
+): Stream.Stream<A, KubernetesError, R> =>
+  withReconnectTuned(open, policy, hooks);

@@ -10,7 +10,8 @@
     "./watch-event": "./src/watch-event.ts",
     "./decode": "./src/decode.ts",
     "./live": "./src/live.ts",
-    "./fake": "./src/fake.ts"
+    "./fake": "./src/fake.ts",
+    "./endpoint": "./src/endpoint.ts"
   },
   "scripts": {
     "test": "vitest run",

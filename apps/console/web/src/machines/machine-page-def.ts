@@ -1,0 +1,136 @@
+// The machine page's component definition and its pure helpers. The
+// def is its own module so the fragments and the page in
+// machine-page.ts can attach to it without a cycle.
+import type { MachinesWatch } from "@homelab/api/machines";
+import { LineChart } from "@homelab/design/LineChart";
+import type { Machine } from "@homelab/domain/machine";
+import type { PodSummary } from "@homelab/domain/pod";
+import { Order, Schema } from "effect";
+import { UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
+
+import { GetMachineLoad, WatchMachinePods, WatchMachines } from "./queries.ts";
+
+export const PodSort = Schema.Literals([
+  "name",
+  "namespace",
+  "phase",
+  "restarts",
+]);
+export type PodSort = typeof PodSort.Type;
+
+export const MachineMessage = UiSchema.TaggedEnum({
+  PressedSort: { column: PodSort },
+});
+
+export const MachinePageDef = Html.component({
+  message: MachineMessage,
+  model: Schema.Struct({
+    podDir: Schema.optional(Schema.Literals(["asc", "desc"])),
+    podSort: Schema.optional(PodSort),
+  }),
+  name: "MachinePage",
+  props: Schema.Struct({ machine: Schema.String }),
+  queries: {
+    load: {
+      args: ({ props }) => ({ machine: props.machine }),
+      query: GetMachineLoad,
+    },
+    machines: { args: () => ({}), query: WatchMachines },
+    pods: {
+      args: ({ props }) => ({ machine: props.machine }),
+      query: WatchMachinePods,
+    },
+  },
+});
+
+export const machineOrNull = (
+  watch: MachinesWatch,
+  name: string
+): Machine | null =>
+  watch.machines.find((entry) => entry.name === name) ?? null;
+
+export const gib = (bytes: number): string =>
+  `${(bytes / 1_073_741_824).toFixed(0)} GiB`;
+
+// Age measured against the data's own timestamp, not the wall clock;
+// "—" until the first event has arrived.
+export const ageOf = (iso: string, asOf: string | null): string => {
+  if (asOf === null) {
+    return "—";
+  }
+  const days = Math.floor(
+    (new Date(asOf).getTime() - new Date(iso).getTime()) / 86_400_000
+  );
+  return days >= 1 ? `${days}d` : "today";
+};
+
+// A pod's status colour class: a container stuck waiting is the alarm,
+// a running pod is fine, anything else is a state worth naming.
+export const podStatusData = (pod: PodSummary): string => {
+  if (pod.waitingReason !== null) {
+    return "danger";
+  }
+  return pod.phase === "Running" ? "ok" : "warn";
+};
+
+export const podOrder = (
+  column: PodSort,
+  dir: "asc" | "desc"
+): ((left: PodSummary, right: PodSummary) => number) => {
+  const keyOf: Record<PodSort, (pod: PodSummary) => string | number> = {
+    name: (pod) => pod.name,
+    namespace: (pod) => pod.namespace,
+    phase: (pod) => pod.waitingReason ?? pod.phase,
+    restarts: (pod) => pod.restarts,
+  };
+  const key = keyOf[column];
+  const asc = (left: PodSummary, right: PodSummary) => {
+    const lv = key(left);
+    const rv = key(right);
+    return typeof lv === "number" && typeof rv === "number"
+      ? lv - rv
+      : Order.String(String(lv), String(rv));
+  };
+  return dir === "asc" ? asc : (left, right) => asc(right, left);
+};
+
+// Cores or bytes become percent of capacity; a machine with no
+// capacity cannot be scaled and reports that instead.
+export const scaled = (
+  points: readonly { readonly at: number; readonly value: number }[],
+  denominator: number
+): readonly { readonly at: number; readonly value: number }[] | null =>
+  denominator <= 0
+    ? null
+    : points.map((point) => ({
+        at: point.at,
+        value: (100 * point.value) / denominator,
+      }));
+
+export const chartPanel = MachinePageDef.fragment(
+  (
+    h,
+    label: string,
+    points: readonly { readonly at: number; readonly value: number }[] | null,
+    subject: string
+  ) =>
+    h.section
+      .attrs({ "aria-label": `${subject} over the last 24 hours` })
+      .class("panel")
+      .children(
+        h.div
+          .class("panel-header")
+          .children(h.h2.class("panel-title").children(label)),
+        h.div
+          .class("panel-body")
+          .children(
+            points === null
+              ? h.p
+                  .attr("role", "status")
+                  .class("chart-empty")
+                  .children("No capacity to scale against.")
+              : LineChart(h, { points, subject })
+          )
+      )
+);

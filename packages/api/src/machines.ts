@@ -1,5 +1,5 @@
 import { Machine } from "@homelab/domain/machine";
-import { PodsOnMachine } from "@homelab/domain/pod";
+import { PodSummary } from "@homelab/domain/pod";
 import { SeriesPoint } from "@homelab/domain/series";
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
@@ -8,37 +8,90 @@ import { Rpc, RpcGroup } from "effect/rpc";
 // server agree without negotiating.
 export const HistoryHours = 24;
 
-// One machine's live load as the detail page reads it: the two series the
-// chart draws and the instant readings the header shows. Values are
-// percentages because that is what the page paints.
-export const MachineLoad = Schema.Struct({
-  cpuHistory: Schema.Array(SeriesPoint),
+// One machine's usage as the list reads it. A machine the metrics query
+// never answered has no entry in the usage list: absence is the state,
+// never a zero wearing the shape of a reading.
+export const MachineUsage = Schema.Struct({
   cpuPercent: Schema.Finite,
-  memoryHistory: Schema.Array(SeriesPoint),
+  diskPercent: Schema.Finite,
   memoryPercent: Schema.Finite,
+  name: Schema.String,
 });
+export type MachineUsage = typeof MachineUsage.Type;
+
+// Why a watch stream last changed: live (events flowing), reconnecting
+// (transport dropped, backoff in progress, data is ageing), or
+// permission-denied (the API refused us; the last data stays on screen
+// with this state so a broken cluster never looks like an empty one).
+export const WatchStatus = Schema.Literals([
+  "live",
+  "reconnecting",
+  "permission-denied",
+]);
+export type WatchStatus = typeof WatchStatus.Type;
+
+// Every stream element is the whole entry: status, the collection, and
+// the age of the data. lastUpdatedAt is the last event's time; since is
+// when the current status began, so the UI can say "reconnecting for 40s".
+export const MachinesWatch = Schema.Struct({
+  lastUpdatedAt: Schema.NullOr(Schema.String),
+  machines: Schema.Array(Machine),
+  since: Schema.NullOr(Schema.String),
+  status: WatchStatus,
+  usage: Schema.Array(MachineUsage),
+  // The usage section degrades as one: when the metrics boundary is
+  // unreachable every usage cell renders the same unavailable state
+  // instead of per-machine guesses.
+  usageUnavailable: Schema.Boolean,
+});
+export type MachinesWatch = typeof MachinesWatch.Type;
+
+export const PodsWatch = Schema.Struct({
+  lastUpdatedAt: Schema.NullOr(Schema.String),
+  pods: Schema.Array(PodSummary),
+  since: Schema.NullOr(Schema.String),
+  status: WatchStatus,
+});
+export type PodsWatch = typeof PodsWatch.Type;
+
+// One machine's load for the detail page. The states are typed, never
+// zeroes: ok (values present), unavailable (VictoriaMetrics
+// unreachable, refused, or slow — say so), no-data (it answered, but
+// this machine has no samples to show).
+export const MachineLoad = Schema.Union([
+  Schema.TaggedStruct("ok", {
+    cpuHistory: Schema.Array(SeriesPoint),
+    cpuPercent: Schema.Finite,
+    diskHistory: Schema.Array(SeriesPoint),
+    diskPercent: Schema.Finite,
+    memoryHistory: Schema.Array(SeriesPoint),
+    memoryPercent: Schema.Finite,
+  }),
+  Schema.TaggedStruct("unavailable", {}),
+  Schema.TaggedStruct("no-data", {}),
+]);
 export type MachineLoad = typeof MachineLoad.Type;
 
+// The machine name is not in the fold's known machines: the load
+// surface fails typed rather than querying for a name that cannot
+// exist.
 export class MachineHistoryError extends Schema.TaggedError<MachineHistoryError>()(
   "MachineHistoryError",
-  {
-    machine: Schema.String,
-  }
+  { machine: Schema.String }
 ) {}
 
-// The panel's machine contract, one RpcGroup shared by server and client.
-// Every stream element replaces the whole entry value: the server folds
-// Kubernetes events once and pushes whole-collection state, so the client
-// never reconciles partial updates.
+// The panel's machine contract, one RpcGroup shared by server and
+// client. Every stream element replaces the entry value: the server
+// folds Kubernetes and metrics once and pushes whole envelopes.
 export const MachinesRpcs = RpcGroup.make(
   Rpc.make("WatchMachines", {
     stream: true,
-    success: Schema.Array(Machine),
+    success: MachinesWatch,
   }),
   Rpc.make("WatchMachinePods", {
     payload: { machine: Schema.String },
     stream: true,
-    success: PodsOnMachine,
+    success: PodsWatch,
   }),
   Rpc.make("GetMachineLoad", {
     error: MachineHistoryError,

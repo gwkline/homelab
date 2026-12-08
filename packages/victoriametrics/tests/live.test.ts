@@ -88,6 +88,18 @@ const instantBody = (value: string): string =>
     data: { resultType: "vector", result: [{ value: [1_700_000_000, value] }] },
   });
 
+const labeledBody = (): string =>
+  JSON.stringify({
+    status: "success",
+    data: {
+      resultType: "vector",
+      result: [
+        { metric: { node: "server" }, value: [1_700_000_000, "3.2"] },
+        { metric: { node: "agent-1" }, value: [1_700_000_000, "1.1"] },
+      ],
+    },
+  });
+
 const rangeBody = (): string =>
   JSON.stringify({
     status: "success",
@@ -168,6 +180,20 @@ it.live("a slow answer is a timeout, not a decode failure", () =>
     const error = yield* firstMetricsError(vm.queryInstant({ promql: "up" }));
     assert.deepEqual(error.kind, "query");
     assert.include(error.message, "timed out");
+    yield* api.close;
+  })
+);
+
+it.live("a labeled instant query answers every series with its labels", () =>
+  Effect.gen(function* () {
+    const api = yield* startFakeVm();
+    api.answers.push({ status: 200, body: labeledBody() });
+    const vm = yield* Effect.provide(VictoriaMetrics, session(api, 5000));
+    const samples = yield* vm.queryInstantLabeled({ promql: "up" });
+    assert.deepEqual(samples, [
+      { labels: { node: "server" }, value: 3.2 },
+      { labels: { node: "agent-1" }, value: 1.1 },
+    ]);
     yield* api.close;
   })
 );

@@ -1,10 +1,27 @@
 import type { Machine } from "@homelab/domain/machine";
 import type { PodSummary } from "@homelab/domain/pod";
-import { Layer, Stream } from "effect";
+import { Effect, Layer, Stream } from "effect";
 
 import { KubernetesError } from "./errors.ts";
 import type { NodeEvent, PodEvent } from "./errors.ts";
 import { Kubernetes } from "./kubernetes.ts";
+import type { ReconnectHooks } from "./reconnect.ts";
+
+// The fold needs a live transition even from a script that replays
+// once: without it a fixture boot would sit in its initial status
+// forever and readiness would never pass.
+const reportsLive = <A, E>(
+  hooks: ReconnectHooks | undefined,
+  stream: Stream.Stream<A, E>
+): Stream.Stream<A, E> => {
+  const onStatus = hooks?.onStatus;
+  if (onStatus === undefined) {
+    return stream;
+  }
+  return Stream.unwrap(
+    Effect.andThen(onStatus({ _tag: "live" }), Effect.succeed(stream))
+  );
+};
 
 // A deterministic fixture: two machines (one ready, one cordoned mid-run),
 // five pods including one whose container is stuck in a restart loop —
@@ -74,8 +91,11 @@ const initialPods: readonly PodEvent[] = [
 
 export const KubernetesFake = Layer.succeed(Kubernetes)(
   Kubernetes.of({
-    watchNodes: Stream.fromIterable(initialNodes),
-    watchPods: Stream.fromIterable(initialPods),
+    // The fake replays its script once; a permanent failure is the only
+    // status transition it can report.
+    watchNodes: (hooks) =>
+      reportsLive(hooks, Stream.fromIterable(initialNodes)),
+    watchPods: (hooks) => reportsLive(hooks, Stream.fromIterable(initialPods)),
   })
 );
 
@@ -83,19 +103,21 @@ export const KubernetesFake = Layer.succeed(Kubernetes)(
 // offline state can be tested without taking a cluster away.
 export const KubernetesDown = Layer.succeed(Kubernetes)(
   Kubernetes.of({
-    watchNodes: Stream.fail(
-      new KubernetesError({
-        kind: "watch",
-        message: "fixture: api server unreachable",
-        status: 0,
-      })
-    ),
-    watchPods: Stream.fail(
-      new KubernetesError({
-        kind: "watch",
-        message: "fixture: api server unreachable",
-        status: 0,
-      })
-    ),
+    watchNodes: () =>
+      Stream.fail(
+        new KubernetesError({
+          kind: "watch",
+          message: "fixture: api server unreachable",
+          status: 0,
+        })
+      ),
+    watchPods: () =>
+      Stream.fail(
+        new KubernetesError({
+          kind: "watch",
+          message: "fixture: api server unreachable",
+          status: 0,
+        })
+      ),
   })
 );

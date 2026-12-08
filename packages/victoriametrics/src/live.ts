@@ -10,7 +10,11 @@ import { VictoriaMetrics } from "./victoriametrics.ts";
 const InstantJson = Schema.Struct({
   data: Schema.Struct({
     result: Schema.Array(
-      Schema.Struct({ value: Schema.Tuple([Schema.Finite, Schema.String]) })
+      Schema.Struct({
+        // The query's by() grouping rides metric labels.
+        metric: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+        value: Schema.Tuple([Schema.Finite, Schema.String]),
+      })
     ),
     resultType: Schema.String,
   }),
@@ -115,6 +119,19 @@ export const VictoriaMetricsLive = Layer.effect(
             const first = answer.data.result[0]?.value;
             return first === undefined ? null : toNumber(first[1]);
           })
+        ),
+      queryInstantLabeled: ({ promql }) =>
+        getJson(`/api/v1/query?query=${encodeURIComponent(promql)}`).pipe(
+          Effect.flatMap(decodeInstant),
+          Effect.map((answer) =>
+            answer.data.result.flatMap((sample) => {
+              const value = toNumber(sample.value[1]);
+              if (value === null) {
+                return [];
+              }
+              return [{ labels: sample.metric ?? {}, value }];
+            })
+          )
         ),
       querySeries: ({ promql, startSeconds, endSeconds, stepSeconds }) =>
         getJson(

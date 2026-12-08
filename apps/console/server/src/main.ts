@@ -47,32 +47,33 @@ const MetricsBoundary: Effect.Effect<
   mode === "1" ? VictoriaMetricsFake : VictoriaMetricsLive
 );
 
-// The fold over the Kubernetes boundary, closed here so every consumer
-// gets an R-free MachinesState; the metrics boundary rides the same
-// outbound HTTP.
-const MachinesStateLive = Layer.unwrap(
-  Effect.map(KubernetesBoundary, (boundary) =>
-    MachinesState.layer.pipe(
-      Layer.provide(boundary),
-      // Outbound HTTP and the node filesystem the token re-read needs.
-      Layer.provide(FetchHttpClient.layer),
-      Layer.provideMerge(NodeFileSystem.layer)
-    )
-  )
-);
-
-// The one dependency set both surfaces share: the fold plus metrics.
+// The fold over both boundaries, closed here so every consumer gets an
+// R-free MachinesState; the metrics boundary rides the same outbound
+// HTTP. The same boundary layers feed the RPC handlers, so a fixture
+// boot and a cluster boot differ by configuration only.
 export const StateDependencies = Layer.unwrap(
-  Effect.map(MetricsBoundary, (metrics) =>
-    Layer.mergeAll(MachinesStateLive, metrics).pipe(
-      Layer.provide(FetchHttpClient.layer),
-      Layer.provideMerge(RpcSerialization.layerNdjson)
-    )
+  Effect.map(
+    Effect.all([KubernetesBoundary, MetricsBoundary]),
+    ([kubernetes, metrics]) =>
+      Layer.mergeAll(
+        MachinesState.layer.pipe(
+          Layer.provide(kubernetes),
+          Layer.provide(metrics)
+        ),
+        metrics
+      ).pipe(
+        // Outbound HTTP and the node filesystem the token re-read needs.
+        Layer.provide(FetchHttpClient.layer),
+        Layer.provideMerge(NodeFileSystem.layer),
+        Layer.provideMerge(RpcSerialization.layerNdjson)
+      )
   )
 );
 
-// Probes answer without an RPC client: liveness says the process answers,
-// readiness says the fold has produced machine state.
+// Probes answer without an RPC client: liveness says the process answers;
+// readiness says the fold is live and has actually produced state — a
+// fold that never connected, or that died and left ageing data behind,
+// fails the probe instead of answering ok.
 const HealthRoutes = HttpRouter.use(
   Effect.fnUntraced(function* (router) {
     yield* router.add("GET", "/healthz", HttpServerResponse.text("ok"));
@@ -80,8 +81,14 @@ const HealthRoutes = HttpRouter.use(
       "GET",
       "/readyz",
       Effect.flatMap(MachinesState, (state) =>
-        Effect.map(state.machines, (machines) =>
-          HttpServerResponse.text(`ok machines=${machines.length}`)
+        Effect.flatMap(state.machines, (watch) =>
+          Effect.succeed(
+            watch.status === "live" && watch.lastUpdatedAt !== null
+              ? HttpServerResponse.text(`ok machines=${watch.machines.length}`)
+              : HttpServerResponse.text(
+                  `fold ${watch.status} lastUpdatedAt=${watch.lastUpdatedAt ?? "never"}`
+                ).pipe(HttpServerResponse.setStatus(503))
+          )
         )
       )
     );
@@ -92,7 +99,7 @@ const HealthRoutes = HttpRouter.use(
 // per-route requirements as opaque markers, and a marker registered for
 // one service cannot be cleared by a layer providing a wider union.
 export const ConsoleLayer = Layer.mergeAll(
-  HealthRoutes.pipe(HttpRouter.provideRequest(MachinesStateLive)),
+  HealthRoutes.pipe(HttpRouter.provideRequest(StateDependencies)),
   RpcServer.layerHttp({
     group: MachinesRpcs,
     path: "/rpc",

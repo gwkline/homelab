@@ -10,7 +10,18 @@ export const AppRoute = Route.union({
     search: {
       dir: Schema.optional(Schema.Literals(["asc", "desc"])),
       filter: Schema.optional(Schema.String),
-      sort: Schema.optional(Schema.Literals(["name", "status", "roles", "ip"])),
+      sort: Schema.optional(
+        Schema.Literals([
+          "name",
+          "status",
+          "roles",
+          "ip",
+          "cpu",
+          "memory",
+          "disk",
+          "age",
+        ])
+      ),
     },
   }),
   NotFound: Route.make("/*", {}),
