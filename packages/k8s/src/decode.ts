@@ -4,11 +4,18 @@ import {
   parseCpuQuantity,
   parseMemoryQuantity,
 } from "@homelab/domain/quantity";
-import { Schema } from "effect";
+// The boundary between raw Kubernetes JSON and the panel's domain. This
+// file is the one place in the package allowed to touch JSON.parse and
+// sync schema decodes; everything downstream receives typed values or
+// typed failures.
+import { Effect, Schema } from "effect";
 
-// The k8s Node JSON, reduced to exactly what the panel reads. Every field
-// the API sometimes omits is optional here and defaulted after the decode,
-// so a node with a stripped status still renders.
+import type { KubernetesError } from "./errors.ts";
+import { kubernetesError } from "./errors.ts";
+
+// A node as the API sends it, reduced to what the panel reads. Everything
+// the API sometimes omits is optional and defaulted after the decode, so a
+// node with a stripped status still renders.
 const NodeJson = Schema.Struct({
   metadata: Schema.Struct({
     creationTimestamp: Schema.String,
@@ -27,7 +34,10 @@ const NodeJson = Schema.Struct({
     capacity: Schema.optional(Schema.Record(Schema.String, Schema.String)),
     conditions: Schema.optional(
       Schema.Array(
-        Schema.Struct({ status: Schema.String, type: Schema.String })
+        Schema.Struct({
+          status: Schema.Literals(["True", "False", "Unknown"]),
+          type: Schema.String,
+        })
       )
     ),
     nodeInfo: Schema.optional(
@@ -53,12 +63,49 @@ const PodJson = Schema.Struct({
   status: Schema.Struct({
     containerStatuses: Schema.optional(
       Schema.Array(
-        Schema.Struct({ restartCount: Schema.optional(Schema.Number) })
+        Schema.Struct({
+          restartCount: Schema.optional(Schema.Finite),
+          state: Schema.optional(
+            Schema.Struct({
+              waiting: Schema.optional(
+                Schema.Struct({ reason: Schema.optional(Schema.String) })
+              ),
+            })
+          ),
+        })
       )
     ),
-    phase: Schema.optional(Schema.String),
+    phase: Schema.optional(
+      Schema.Literals(["Pending", "Running", "Succeeded", "Failed", "Unknown"])
+    ),
   }),
 });
+
+// The list answer: the resourceVersion a watch resumes from, and the raw
+// items to decode and fold.
+export const ListJson = Schema.Struct({
+  items: Schema.Array(Schema.Unknown),
+  metadata: Schema.Struct({
+    resourceVersion: Schema.optional(Schema.String),
+  }),
+});
+
+// One NDJSON line off a watch stream: a live event, or the ERROR envelope
+// the API sends (resourceVersion expired) before closing.
+export const WatchLineJson = Schema.Union([
+  Schema.Struct({
+    object: Schema.Unknown,
+    type: Schema.Literals(["ADDED", "MODIFIED", "DELETED"]),
+  }),
+  Schema.Struct({
+    object: Schema.Struct({
+      code: Schema.optional(Schema.Finite),
+      message: Schema.optional(Schema.String),
+    }),
+    type: Schema.Literals(["ERROR"]),
+  }),
+]);
+export type WatchLine = typeof WatchLineJson.Type;
 
 const NODE_ROLE = /^node-role\.kubernetes\.io\/(?<role>\S+)$/u;
 
@@ -76,10 +123,7 @@ const nodeRoles = (
 };
 
 const nodeInternalIp = (
-  addresses: readonly {
-    readonly type: string;
-    readonly address: string;
-  }[]
+  addresses: readonly { readonly type: string; readonly address: string }[]
 ): string | null => {
   const found = addresses.find((entry) => entry.type === "InternalIP");
   return found?.address ?? null;
@@ -88,7 +132,7 @@ const nodeInternalIp = (
 const isReady = (
   conditions: readonly {
     readonly type: string;
-    readonly status: string;
+    readonly status: "True" | "False" | "Unknown";
   }[]
 ): boolean =>
   conditions.some(
@@ -121,6 +165,9 @@ export const machineFromNodeJson = (json: typeof NodeJson.Type): Machine => {
   };
 };
 
+// A pod's headline: its waiting container's reason when one is stuck
+// (CrashLoopBackOff, ImagePullBackOff), because the phase alone stays
+// "Running" while the container restarts in place.
 export const podFromPodJson = (json: typeof PodJson.Type): PodSummary => ({
   created: json.metadata.creationTimestamp,
   name: json.metadata.name,
@@ -131,14 +178,47 @@ export const podFromPodJson = (json: typeof PodJson.Type): PodSummary => ({
     (total, container) => total + (container.restartCount ?? 0),
     0
   ),
+  waitingReason:
+    (json.status.containerStatuses ?? []).find(
+      (container) => container.state?.waiting !== undefined
+    )?.state?.waiting?.reason ?? null,
 });
 
-// The watch envelope: one NDJSON line off the watch stream.
-export const WatchEventJson = Schema.Struct({
-  object: Schema.Unknown,
-  type: Schema.String,
-});
-export const decodeWatchEventJson = Schema.decodeUnknownSync(WatchEventJson);
+export const decodeNodeJson = (
+  json: unknown
+): Effect.Effect<typeof NodeJson.Type, KubernetesError> =>
+  Schema.decodeUnknownEffect(NodeJson)(json).pipe(
+    Effect.mapError(() =>
+      kubernetesError("decode", "a node object did not match the API contract")
+    )
+  );
 
-export const decodeNodeJson = Schema.decodeUnknownSync(NodeJson);
-export const decodePodJson = Schema.decodeUnknownSync(PodJson);
+export const decodePodJson = (
+  json: unknown
+): Effect.Effect<typeof PodJson.Type, KubernetesError> =>
+  Schema.decodeUnknownEffect(PodJson)(json).pipe(
+    Effect.mapError(() =>
+      kubernetesError("decode", "a pod object did not match the API contract")
+    )
+  );
+
+export const decodeListJson = (
+  json: unknown
+): Effect.Effect<typeof ListJson.Type, KubernetesError> =>
+  Schema.decodeUnknownEffect(ListJson)(json).pipe(
+    Effect.mapError(() =>
+      kubernetesError(
+        "decode",
+        "the list answer did not match the API contract"
+      )
+    )
+  );
+
+export const decodeWatchLine = (
+  line: string
+): Effect.Effect<WatchLine, KubernetesError> =>
+  Schema.decodeEffect(Schema.fromJsonString(WatchLineJson))(line).pipe(
+    Effect.mapError(() =>
+      kubernetesError("decode", "a watch line did not match the API contract")
+    )
+  );

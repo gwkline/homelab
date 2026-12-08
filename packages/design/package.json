@@ -12,7 +12,7 @@
   },
   "scripts": {
     "test": "vitest run",
-    "typecheck": "tsc -p . --noEmit"
+    "typecheck": "effect-tsgo tsc -p . --noEmit"
   },
   "dependencies": {
     "effect": "4.2.1"

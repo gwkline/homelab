@@ -6,16 +6,21 @@
   "exports": {
     "./kubernetes": "./src/kubernetes.ts",
     "./errors": "./src/errors.ts",
+    "./reconnect": "./src/reconnect.ts",
+    "./watch-event": "./src/watch-event.ts",
     "./decode": "./src/decode.ts",
     "./live": "./src/live.ts",
     "./fake": "./src/fake.ts"
   },
   "scripts": {
     "test": "vitest run",
-    "typecheck": "tsc -p . --noEmit"
+    "typecheck": "effect-tsgo tsc -p . --noEmit"
   },
   "dependencies": {
     "@homelab/domain": "0.1.0",
     "effect": "4.2.1"
+  },
+  "devDependencies": {
+    "@effect/platform-node": "^4.2.1"
   }
 }

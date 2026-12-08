@@ -1,8 +1,21 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
+  "ignoreDependencies": ["@effect/language-service"],
   "workspaces": {
     "apps/panel": {
       "ignoreBinaries": ["kubectl"]
+    },
+    "packages/design": {
+      "entry": ["src/*.ts", "tests/*.test.ts"]
+    },
+    "packages/domain": {
+      "entry": ["src/*.ts", "tests/*.test.ts"]
+    },
+    "packages/k8s": {
+      "entry": ["src/*.ts", "tests/*.test.ts"]
+    },
+    "packages/victoriametrics": {
+      "entry": ["src/*.ts", "tests/*.test.ts"]
     }
   }
 }

@@ -11,7 +11,7 @@
   },
   "scripts": {
     "test": "vitest run",
-    "typecheck": "tsc -p . --noEmit"
+    "typecheck": "effect-tsgo tsc -p . --noEmit"
   },
   "dependencies": {
     "@homelab/domain": "0.1.0",

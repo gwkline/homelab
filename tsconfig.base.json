@@ -15,6 +15,36 @@
     "verbatimModuleSyntax": true,
     "allowImportingTsExtensions": true,
     "noEmit": true,
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "plugins": [
+      {
+        // Effect language service: Effect-specific diagnostics, the ones
+        // a cheap worker most plausibly writes, are errors in every
+        // compile of the new packages via `effect-tsgo tsc` (legacy apps
+        // keep their own tsconfigs and plain tsc).
+        "name": "@effect/language-service",
+        "diagnosticSeverity": {
+          "floatingEffect": "error",
+          "missingStarInYieldEffectGen": "error",
+          "missingReturnYieldStar": "error",
+          "effectTryWithoutCatch": "error",
+          "globalConsoleInEffect": "error",
+          "globalJsonInEffect": "error",
+          "catchUnfailableEffect": "error",
+          "asyncFunction": "error",
+          "abortControllerInEffect": "error",
+          "cryptoRandomUUIDInEffect": "error",
+          "schemaNumber": "error",
+          // @effect/vitest's it.effect/it.live are the sanctioned Effect
+          // test entry points in this repo; upstream marks them unstable
+          // as a versioning notice, not a defect.
+          "unstableApiUsage": "off",
+          // Effect UI ships wholesale as experimental (the panel is built
+          // on it by the decision of this rebuild); flagging every
+          // primitive call would be noise, not signal.
+          "experimentalApiUsage": "off"
+        }
+      }
+    ]
   }
 }

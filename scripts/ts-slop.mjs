@@ -1,54 +1,36 @@
 #!/usr/bin/env node
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+import { SyntaxKind as K } from "typescript-api/ast";
 // Anti-slop gate for the Effect v4 code (packages/** and apps/console/**).
-// Every rule here exists because a cheap worker will violate it without
-// noticing. A violation is legal only with an inline marker carrying a
-// written reason:
+// Every rule here exists because a worker (or I) produced the failure it
+// bans. A violation is legal only with an inline marker carrying a written
+// reason:
 //
 //   const x = Date.now() // slop: clock service lives behind this adapter
 //
 // Run: node scripts/ts-slop.mjs   (also part of `npm run lint`)
 //
-// Parses through the TypeScript 7.1 sync API (the 7.0 release shipped no
-// JS API; 7.1 exposes it under typescript/sync and typescript/ast).
-import { createRequire } from "node:module";
-import path from "node:path";
-import { pathToFileURL } from "node:url";
-
-const require = createRequire(import.meta.url);
-const { API } = require("typescript/sync");
-const { SyntaxKind: K } = require("typescript/ast");
-const is = require("typescript/ast/is");
+// Parses through the aliased typescript-api dep (TypeScript 7.1, whose
+// package exposes the sync/ast JS API; the repo's own `typescript` stays
+// 7.0.2 for compiling).
+import * as is from "typescript-api/ast/is";
+import { API } from "typescript-api/sync";
 
 const ROOT = path.join(import.meta.dirname, "..");
 const SCOPE_DIRS = ["packages", "apps/console"];
 const MAX_LINES = 300;
 const MAX_COMPLEXITY = 15;
+// Raw JSON reaching past the edge belongs in a file whose whole job is
+// decoding: decode.ts at a package boundary.
+const BOUNDARY_FILE = /(?<edge>^|[-.])decode\.ts$/u;
 const ENTRY =
   /(?<root>^|[/\\])(?:main|entry[.]client|entry[.]server|serve)[.]ts$/u;
 const SLOP = /\/\/\s*slop:\s*\S/u;
 
 const violations = [];
-
-const walk = (dir) => {
-  const out = [];
-  if (!existsSync(dir)) {
-    return out;
-  }
-  for (const entry of readdirSync(dir)) {
-    const filePath = path.join(dir, entry);
-    if (entry === "node_modules" || entry === "dist") {
-      continue;
-    }
-    if (statSync(filePath).isDirectory()) {
-      out.push(...walk(filePath));
-    } else if (/\.(?<ext>ts|tsx)$/u.test(entry)) {
-      out.push(filePath);
-    }
-  }
-  return out;
-};
-
 const report = (file, node, rule, detail) => {
   const pos = file.getLineAndCharacterOfPosition(node.getStart());
   const text = file.text.split("\n")[pos.line] ?? "";
@@ -60,8 +42,40 @@ const report = (file, node, rule, detail) => {
   );
 };
 
-const isUiFile = (name) => /[\\/]apps[\\/]console[\\/]web[\\/]/u.test(name);
-const isDesignPkg = (name) => /[\\/]packages[\\/]design[\\/]/u.test(name);
+const walk = (dir, suffix) => {
+  const out = [];
+  if (!existsSync(dir)) {
+    return out;
+  }
+  for (const entry of readdirSync(dir)) {
+    const filePath = path.join(dir, entry);
+    if (entry === "node_modules" || entry === "dist") {
+      continue;
+    }
+    if (statSync(filePath).isDirectory()) {
+      out.push(...walk(filePath, suffix));
+    } else if (suffix.test(entry)) {
+      out.push(filePath);
+    }
+  }
+  return out;
+};
+
+const files = SCOPE_DIRS.flatMap((dir) =>
+  walk(path.join(ROOT, dir), /\.(?:ts|tsx)$/u)
+);
+const cssFiles = SCOPE_DIRS.flatMap((dir) =>
+  walk(path.join(ROOT, dir), /\.css$/u)
+);
+const api = new API();
+const program = api.createProgram(
+  files.map((f) => ({ uri: pathToFileURL(f).href })),
+  { noResolve: true, skipLibCheck: true, target: 99 }
+);
+
+const isUiFile = (name) => /[/\\]apps[/\\]console[/\\]web[/\\]/u.test(name);
+const isDesignPkg = (name) => /[/\\]packages[/\\]design[/\\]/u.test(name);
+const isBoundary = (name) => BOUNDARY_FILE.test(path.basename(name));
 
 const DECISION_KINDS = new Set([
   K.IfStatement,
@@ -72,6 +86,12 @@ const DECISION_KINDS = new Set([
   K.DoStatement,
   K.CaseClause,
 ]);
+
+const FUNCTION_KINDS = (node) =>
+  is.isFunctionDeclaration(node) ||
+  is.isArrowFunction(node) ||
+  is.isMethodDeclaration(node) ||
+  is.isFunctionExpression(node);
 
 const checkTypes = (file, node) => {
   if (node.kind === K.AnyKeyword) {
@@ -123,6 +143,24 @@ const checkAccess = (file, node) => {
   }
 };
 
+const checkCall = (file, node, fileName) => {
+  const callee = node.expression;
+  if (is.isIdentifier(callee)) {
+    checkIdentifierCall(file, node, callee.text, fileName);
+  } else if (
+    is.isPropertyAccessExpression(callee) &&
+    is.isIdentifier(callee.expression)
+  ) {
+    checkMethodCall(
+      file,
+      node,
+      callee.expression.text,
+      callee.name.text,
+      fileName
+    );
+  }
+};
+
 const checkIdentifierCall = (file, node, name) => {
   if (name === "fetch") {
     report(
@@ -144,31 +182,31 @@ const checkMethodCall = (file, node, lhs, name, fileName) => {
   if (lhs === "Math" && name === "random") {
     report(file, node, "no-math-random", "use the Random service");
   }
-  const isEffectRun =
+  if (
     lhs === "Effect" &&
     /^run(?:Fork|Promise|PromiseExit|Sync|SyncExit|Callback)/u.test(name) &&
-    !ENTRY.test(fileName);
-  if (isEffectRun) {
+    !ENTRY.test(fileName)
+  ) {
     report(file, node, "no-effect-run", "entry points only");
   }
-};
-
-const checkCall = (file, node, fileName) => {
-  const callee = node.expression;
-  if (is.isIdentifier(callee)) {
-    checkIdentifierCall(file, node, callee.text);
-    return;
-  }
-  if (
-    is.isPropertyAccessExpression(callee) &&
-    is.isIdentifier(callee.expression)
-  ) {
-    checkMethodCall(
+  if (lhs === "JSON" && name === "parse" && !isBoundary(fileName)) {
+    report(
       file,
       node,
-      callee.expression.text,
-      callee.name.text,
-      fileName
+      "no-json-parse",
+      "raw JSON belongs in a decode.ts boundary with a Schema"
+    );
+  }
+  if (
+    lhs === "Schema" &&
+    (name === "decodeUnknownSync" || name === "decodeSync") &&
+    !isBoundary(fileName)
+  ) {
+    report(
+      file,
+      node,
+      "no-sync-decode",
+      "decode in the error channel (decodeUnknownEffect) in a decode.ts boundary"
     );
   }
 };
@@ -178,7 +216,7 @@ const checkImports = (file, node, fileName) => {
     return;
   }
   const spec = node.moduleSpecifier.text;
-  if (isUiFile(fileName) && /[\\/]server[\\/]/u.test(spec)) {
+  if (isUiFile(fileName) && /[/\\]server[/\\]/u.test(spec)) {
     report(file, node, "boundary", "the web app must not import server code");
   }
   const escapesDesign =
@@ -201,12 +239,15 @@ const checkUiLiteral = (file, node, fileName) => {
       file,
       node,
       "ui-token",
-      `raw color ${node.text}; use a design token`
+      `raw colour ${node.text}; use a design token`
     );
   }
 };
 
-const countComplexity = (node) => {
+const checkFunctionShape = (file, node) => {
+  if (!FUNCTION_KINDS(node)) {
+    return;
+  }
   let complexity = 0;
   const count = (n) => {
     if (DECISION_KINDS.has(n.kind) || is.isConditionalExpression(n)) {
@@ -218,18 +259,6 @@ const countComplexity = (node) => {
     n.forEachChild(count);
   };
   node.forEachChild(count);
-  return complexity;
-};
-
-const checkFunctionShape = (file, node) => {
-  const isFunction =
-    is.isFunctionDeclaration(node) ||
-    is.isArrowFunction(node) ||
-    is.isMethodDeclaration(node);
-  if (!isFunction) {
-    return;
-  }
-  const complexity = countComplexity(node);
   if (complexity <= MAX_COMPLEXITY) {
     return;
   }
@@ -267,13 +296,6 @@ const checkLine = (fileName, i, text) => {
   }
 };
 
-const files = SCOPE_DIRS.flatMap((dir) => walk(path.join(ROOT, dir)));
-const api = new API();
-const program = api.createProgram(
-  files.map((f) => ({ uri: pathToFileURL(f).href })),
-  { noResolve: true, skipLibCheck: true, target: 99 }
-);
-
 for (const fileName of files) {
   const file = program.getSourceFile(fileName);
   if (file === undefined) {
@@ -302,6 +324,27 @@ for (const fileName of files) {
   const lines = file.text.split("\n");
   for (const [i, text] of lines.entries()) {
     checkLine(fileName, i, text);
+  }
+}
+
+// Raw values in stylesheets: the design package owns every literal; colour
+// values live only in the token file itself.
+for (const fileName of cssFiles) {
+  const text = readFileSync(fileName, "utf-8");
+  const isTokenFile = fileName.endsWith("tokens.css");
+  const inDesign = isDesignPkg(fileName);
+  const lines = text.split("\n");
+  for (const [i, line] of lines.entries()) {
+    if (/#[0-9a-fA-F]{3,8}\b/u.test(line) && !isTokenFile) {
+      violations.push(
+        `${path.relative(ROOT, fileName)}:${i + 1} ui-token: raw colour outside tokens.css`
+      );
+    }
+    if (/\b\d+(?:\.\d+)?px\b/u.test(line) && !inDesign) {
+      violations.push(
+        `${path.relative(ROOT, fileName)}:${i + 1} ui-token: raw px value; use a spacing token`
+      );
+    }
   }
 }
 

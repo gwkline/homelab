@@ -1,113 +1,184 @@
 import { it } from "@effect/vitest";
 import {
   decodeNodeJson,
-  machineFromNodeJson,
   decodePodJson,
+  decodeWatchLine,
+  machineFromNodeJson,
   podFromPodJson,
 } from "@homelab/k8s/decode";
+import { Effect, Exit } from "effect";
 import { assert } from "vitest";
 
 // A node exactly as the API sends it: every optional field present, the
 // shape the fold sees against the seeded kind cluster.
 const nodeJson = {
   metadata: {
+    name: "server",
     creationTimestamp: "2026-11-01T09:00:00Z",
     labels: {
-      "kubernetes.io/arch": "amd64",
       "node-role.kubernetes.io/control-plane": "true",
+      "kubernetes.io/arch": "amd64",
     },
-    name: "server",
   },
   spec: {},
   status: {
     addresses: [
-      { address: "server", type: "Hostname" },
-      { address: "10.0.0.10", type: "InternalIP" },
+      { type: "Hostname", address: "server" },
+      { type: "InternalIP", address: "10.0.0.10" },
+    ],
+    conditions: [
+      { type: "MemoryPressure", status: "False" },
+      { type: "Ready", status: "True" },
     ],
     capacity: { cpu: "32", memory: "65536Mi", pods: "110" },
-    conditions: [
-      { status: "False", type: "MemoryPressure" },
-      { status: "True", type: "Ready" },
-    ],
     nodeInfo: {
       architecture: "amd64",
-      kernelVersion: "6.8.0-49-generic",
-      kubeletVersion: "v1.36.4+k3s1",
       osImage: "Ubuntu 24.04.1 LTS",
+      kubeletVersion: "v1.36.4+k3s1",
+      kernelVersion: "6.8.0-49-generic",
     },
   },
 };
 
-it("a full node decodes into the machine projection", () => {
-  const machine = machineFromNodeJson(decodeNodeJson(nodeJson));
-  assert.deepStrictEqual(machine.name, "server");
-  assert.deepStrictEqual(machine.roles, ["control-plane"]);
-  assert.deepStrictEqual(machine.internalIp, "10.0.0.10");
-  assert.deepStrictEqual(machine.ready, true);
-  assert.deepStrictEqual(machine.cpuCores, 32);
-  assert.deepStrictEqual(machine.memoryBytes, 68_719_476_736);
-  assert.deepStrictEqual(machine.podCapacity, 110);
-  assert.deepStrictEqual(machine.kubeletVersion, "v1.36.4+k3s1");
-});
+it.effect("a full node decodes into the machine projection", () =>
+  Effect.gen(function* () {
+    const decoded = yield* decodeNodeJson(nodeJson);
+    const machine = machineFromNodeJson(decoded);
+    assert.deepEqual(machine.name, "server");
+    assert.deepEqual(machine.roles, ["control-plane"]);
+    assert.deepEqual(machine.internalIp, "10.0.0.10");
+    assert.deepEqual(machine.ready, true);
+    assert.deepEqual(machine.cpuCores, 32);
+    assert.deepEqual(machine.memoryBytes, 68_719_476_736);
+    assert.deepEqual(machine.podCapacity, 110);
+    assert.deepEqual(machine.kubeletVersion, "v1.36.4+k3s1");
+  })
+);
 
-it("a stripped node still renders: every default is showable", () => {
-  const machine = machineFromNodeJson(
-    decodeNodeJson({
-      metadata: { creationTimestamp: "2026-11-01T09:00:00Z", name: "agent-1" },
+it.effect("a stripped node still renders: every default is showable", () =>
+  Effect.gen(function* () {
+    const decoded = yield* decodeNodeJson({
+      metadata: { name: "agent-1", creationTimestamp: "2026-11-01T09:00:00Z" },
       spec: {},
       status: {},
-    })
-  );
-  assert.deepStrictEqual(machine.ready, false);
-  assert.deepStrictEqual(machine.internalIp, null);
-  assert.deepStrictEqual(machine.os, "unknown");
-  assert.deepStrictEqual(machine.cpuCores, 0);
-  assert.deepStrictEqual(machine.conditions, []);
-});
+    });
+    const machine = machineFromNodeJson(decoded);
+    assert.deepEqual(machine.ready, false);
+    assert.deepEqual(machine.internalIp, null);
+    assert.deepEqual(machine.os, "unknown");
+    assert.deepEqual(machine.cpuCores, 0);
+    assert.deepEqual(machine.conditions, []);
+  })
+);
 
-it("a cordoned node reports cordoned beside ready", () => {
-  const machine = machineFromNodeJson(
-    decodeNodeJson({
-      metadata: { creationTimestamp: "2026-11-01T09:00:00Z", name: "agent-1" },
+it.effect("a cordoned node reports cordoned beside ready", () =>
+  Effect.gen(function* () {
+    const decoded = yield* decodeNodeJson({
+      metadata: { name: "agent-1", creationTimestamp: "2026-11-01T09:00:00Z" },
       spec: { unschedulable: true },
-      status: { conditions: [{ status: "True", type: "Ready" }] },
-    })
-  );
-  assert.deepStrictEqual(machine.cordoned, true);
-  assert.deepStrictEqual(machine.ready, true);
-});
+      status: { conditions: [{ type: "Ready", status: "True" }] },
+    });
+    const machine = machineFromNodeJson(decoded);
+    assert.deepEqual(machine.cordoned, true);
+    assert.deepEqual(machine.ready, true);
+  })
+);
 
-it("a pod decodes with its restarts summed across containers", () => {
-  const pod = podFromPodJson(
-    decodePodJson({
-      metadata: {
-        creationTimestamp: "2026-12-01T08:00:00Z",
-        name: "worker-x",
-        namespace: "sandbox",
-      },
-      spec: { nodeName: "agent-1" },
-      status: {
-        containerStatuses: [{ restartCount: 3 }, { restartCount: 2 }],
-        phase: "CrashLoopBackOff",
-      },
-    })
-  );
-  assert.deepStrictEqual(pod.restarts, 5);
-  assert.deepStrictEqual(pod.nodeName, "agent-1");
-});
+it.effect("a malformed node fails in the error channel, not by throwing", () =>
+  Effect.gen(function* () {
+    const exit = yield* Effect.exit(decodeNodeJson({ metadata: 4 }));
+    assert.isTrue(Exit.isFailure(exit));
+  })
+);
 
-it("a pending pod has no node and an unknown phase defaults sanely", () => {
-  const pod = podFromPodJson(
-    decodePodJson({
+it.effect(
+  "a pod decodes with restarts summed and its waiting reason carried",
+  () =>
+    Effect.gen(function* () {
+      const decoded = yield* decodePodJson({
+        metadata: {
+          name: "worker-x",
+          namespace: "sandbox",
+          creationTimestamp: "2026-12-01T08:00:00Z",
+        },
+        spec: { nodeName: "agent-1" },
+        status: {
+          phase: "Running",
+          containerStatuses: [
+            {
+              restartCount: 3,
+              state: { waiting: { reason: "CrashLoopBackOff" } },
+            },
+            { restartCount: 2, state: { running: {} } },
+          ],
+        },
+      });
+      const pod = podFromPodJson(decoded);
+      assert.deepEqual(pod.restarts, 5);
+      assert.deepEqual(pod.waitingReason, "CrashLoopBackOff");
+      assert.deepEqual(pod.phase, "Running");
+      assert.deepEqual(pod.nodeName, "agent-1");
+    })
+);
+
+it.effect("a pending pod has no node, and an unknown phase is stated", () =>
+  Effect.gen(function* () {
+    const decoded = yield* decodePodJson({
       metadata: {
-        creationTimestamp: "2026-12-01T08:00:00Z",
         name: "pending-x",
         namespace: "sandbox",
+        creationTimestamp: "2026-12-01T08:00:00Z",
       },
       spec: {},
       status: {},
-    })
-  );
-  assert.deepStrictEqual(pod.nodeName, null);
-  assert.deepStrictEqual(pod.phase, "Unknown");
+    });
+    const pod = podFromPodJson(decoded);
+    assert.deepEqual(pod.nodeName, null);
+    assert.deepEqual(pod.phase, "Unknown");
+    assert.deepEqual(pod.waitingReason, null);
+  })
+);
+
+it.effect("a phase outside the API's literal set is rejected at the edge", () =>
+  Effect.gen(function* () {
+    // CrashLoopBackOff is a container waiting reason, never a pod phase;
+    // the schema says so.
+    const exit = yield* Effect.exit(
+      decodePodJson({
+        metadata: {
+          name: "wrong",
+          namespace: "sandbox",
+          creationTimestamp: "2026-12-01T08:00:00Z",
+        },
+        spec: {},
+        status: { phase: "CrashLoopBackOff" },
+      })
+    );
+    assert.isTrue(Exit.isFailure(exit));
+  })
+);
+
+const ADDED_LINE = JSON.stringify({
+  type: "ADDED",
+  object: { anything: true },
 });
+const ERROR_LINE = JSON.stringify({
+  type: "ERROR",
+  object: { code: 410, message: "gone" },
+});
+
+it.effect("watch lines decode as events and ERROR envelopes", () =>
+  Effect.gen(function* () {
+    const event = yield* decodeWatchLine(ADDED_LINE);
+    assert.deepEqual(event.type, "ADDED");
+
+    const error = yield* Effect.exit(decodeWatchLine(ERROR_LINE));
+    assert.isTrue(Exit.isSuccess(error));
+    const line = Exit.isSuccess(error) ? error.value : null;
+    if (line !== null && line.type === "ERROR") {
+      assert.deepEqual(line.object.code, 410);
+    } else {
+      assert.fail("the ERROR envelope should decode");
+    }
+  })
+);

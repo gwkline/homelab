@@ -2,13 +2,14 @@ import type { Machine } from "@homelab/domain/machine";
 import type { PodSummary } from "@homelab/domain/pod";
 import { Layer, Stream } from "effect";
 
-import type { NodeEvent, PodEvent } from "./errors.ts";
 import { KubernetesError } from "./errors.ts";
+import type { NodeEvent, PodEvent } from "./errors.ts";
 import { Kubernetes } from "./kubernetes.ts";
 
-// A deterministic fixture: two machines (one ready, one not), four pods,
-// then a live edit — the shape the panel sees against the seeded kind
-// cluster, replayable in unit tests and Plays without a cluster.
+// A deterministic fixture: two machines (one ready, one cordoned mid-run),
+// five pods including one whose container is stuck in a restart loop —
+// every object is exactly the shape the real API produces, so the fold and
+// the UI render fixture data the same way they render a live cluster.
 export const machineFixture = (name: string, ready: boolean): Machine => ({
   arch: "amd64",
   conditions: [
@@ -18,7 +19,7 @@ export const machineFixture = (name: string, ready: boolean): Machine => ({
   cordoned: false,
   cpuCores: 32,
   created: "2026-11-01T09:00:00Z",
-  internalIp: `10.0.0.${name === "server" ? 10 : 11}`,
+  internalIp: name === "server" ? "10.0.0.10" : "10.0.0.11",
   kernelVersion: "6.8.0-49-generic",
   kubeletVersion: "v1.36.4+k3s1",
   memoryBytes: 68_719_476_736,
@@ -33,7 +34,8 @@ export const podFixture = (
   name: string,
   namespace: string,
   nodeName: string,
-  phase: PodSummary["phase"]
+  phase: PodSummary["phase"],
+  waitingReason: string | null
 ): PodSummary => ({
   created: "2026-12-01T08:00:00Z",
   name,
@@ -41,43 +43,44 @@ export const podFixture = (
   nodeName,
   phase,
   restarts: 0,
+  waitingReason,
 });
 
-// The fake: the seed snapshot, then one edit, matching the real layer's
-// snapshot-then-events contract.
+const initialNodes: readonly NodeEvent[] = [
+  {
+    type: "SYNC",
+    values: [machineFixture("server", true), machineFixture("agent-1", true)],
+  },
+  {
+    type: "MODIFIED",
+    value: { ...machineFixture("agent-1", true), cordoned: true },
+  },
+];
+
+const initialPods: readonly PodEvent[] = [
+  {
+    type: "SYNC",
+    values: [
+      podFixture("panel", "agents", "server", "Running", null),
+      podFixture("knowledge-retrieval", "agents", "server", "Running", null),
+      podFixture("worker-x", "sandbox", "agent-1", "Running", null),
+      // A crash-looping container: the pod phase stays Running while the
+      // container waits; the reason is the headline.
+      podFixture("crashy", "sandbox", "agent-1", "Running", "CrashLoopBackOff"),
+      podFixture("done-job", "sandbox", "agent-1", "Succeeded", null),
+    ],
+  },
+];
+
 export const KubernetesFake = Layer.succeed(Kubernetes)(
   Kubernetes.of({
-    watchNodes: Stream.fromIterable([
-      { type: "ADDED", value: machineFixture("server", true) },
-      { type: "ADDED", value: machineFixture("agent-1", true) },
-      {
-        type: "MODIFIED",
-        value: { ...machineFixture("agent-1", true), cordoned: true },
-      },
-    ] satisfies readonly NodeEvent[]),
-    watchPods: Stream.fromIterable([
-      {
-        type: "ADDED",
-        value: podFixture("panel", "agents", "server", "Running"),
-      },
-      {
-        type: "ADDED",
-        value: podFixture("knowledge", "agents", "server", "Running"),
-      },
-      {
-        type: "ADDED",
-        value: podFixture("worker-x", "sandbox", "agent-1", "Running"),
-      },
-      {
-        type: "ADDED",
-        value: podFixture("crashy", "sandbox", "agent-1", "CrashLoopBackOff"),
-      },
-    ] satisfies readonly PodEvent[]),
+    watchNodes: Stream.fromIterable(initialNodes),
+    watchPods: Stream.fromIterable(initialPods),
   })
 );
 
-// The degraded fake: the boundary is unreachable, so the UI's offline
-// state can be tested without taking a cluster away.
+// The degraded boundary: the API server is unreachable, so the UI's
+// offline state can be tested without taking a cluster away.
 export const KubernetesDown = Layer.succeed(Kubernetes)(
   Kubernetes.of({
     watchNodes: Stream.fail(

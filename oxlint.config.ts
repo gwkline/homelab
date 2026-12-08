@@ -46,12 +46,20 @@ export default {
       rules: { "no-bitwise": "off" },
     },
     {
-      // Effect Schema's core idiom exports a schema value and its type
-      // under one name; that is declaration merging, not redeclaration,
-      // and Effect.gen's inline generator takes its span name from the
-      // wrapper, so it has no name of its own to give.
+      // Effect idioms read as violations to rules written for plain async
+      // code: Schema's value+type export is declaration merging, the
+      // generator in Effect.gen takes its span name from the wrapper,
+      // dual data-first calls like Effect.map(fn, arg) look like a
+      // thisArg, handlers are callback-shaped by design, and the watch
+      // loop is mutually recursive by construction.
       files: ["packages/**/*.ts", "apps/console/**/*.ts"],
-      rules: { "func-names": "off", "no-redeclare": "off" },
+      rules: {
+        "func-names": "off",
+        "no-redeclare": "off",
+        "no-use-before-define": "off",
+        "promise/prefer-await-to-callbacks": "off",
+        "unicorn/no-array-method-this-argument": "off",
+      },
     },
   ],
 };
