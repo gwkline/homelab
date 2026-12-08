@@ -45,5 +45,11 @@ export default {
       files: ["apps/knowledge/eval/rank.ts"],
       rules: { "no-bitwise": "off" },
     },
+    {
+      // Effect Schema's core idiom exports a schema value and its type
+      // under one name; that is declaration merging, not redeclaration.
+      files: ["packages/**/*.ts", "apps/console/**/*.ts"],
+      rules: { "no-redeclare": "off" },
+    },
   ],
 };

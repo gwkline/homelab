@@ -2,6 +2,16 @@
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
   "extends": ["ultracite/biome/core"],
   "formatter": {
-    "enabled": false,
+    "enabled": false
   },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "style": {
+        // oxfmt owns numeric separators; the linter must not fight the
+        // formatter over what a literal looks like.
+        "useNumericSeparators": "off"
+      }
+    }
+  }
 }
