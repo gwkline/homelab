@@ -60,7 +60,7 @@ const PodJson = Schema.Struct({
   }),
 });
 
-const NODE_ROLE = /^node\.role\.kubernetes\.io\/(?<role>\S+)$/u;
+const NODE_ROLE = /^node-role\.kubernetes\.io\/(?<role>\S+)$/u;
 
 const nodeRoles = (
   labels: Readonly<Record<string, string>>

@@ -10,6 +10,7 @@
     "./fake": "./src/fake.ts"
   },
   "scripts": {
+    "test": "vitest run",
     "typecheck": "tsc -p . --noEmit"
   },
   "dependencies": {
