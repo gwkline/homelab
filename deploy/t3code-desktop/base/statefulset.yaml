@@ -47,7 +47,7 @@ spec:
             - name: WORKSPACE_REPOS
               valueFrom:
                 configMapKeyRef:
-                  name: t3code-workspaces
+                  name: t3code-desktop-workspaces
                   key: repos
             - name: EXECUTOR_MCP_URL
               valueFrom:
@@ -112,4 +112,4 @@ spec:
             accessModes: ["ReadWriteOnce"]
             resources:
               requests:
-                storage: 150Gi
+                storage: 250Gi
