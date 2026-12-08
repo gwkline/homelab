@@ -2,23 +2,23 @@
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
   "extends": ["ultracite/biome/core"],
   "formatter": {
-    "enabled": false
+    "enabled": false,
   },
   "assist": {
     "actions": {
       "source": {
         // oxfmt owns import order and numeric separators; the linter must
         // not fight the formatter over what code looks like.
-        "organizeImports": "off"
-      }
-    }
+        "organizeImports": "off",
+      },
+    },
   },
   "linter": {
     "enabled": true,
     "rules": {
       "style": {
-        "useNumericSeparators": "off"
-      }
-    }
-  }
+        "useNumericSeparators": "off",
+      },
+    },
+  },
 }
