@@ -947,7 +947,7 @@ port("KN", 5, [
   ],
   [
     "Batched, retrying embedding engine (embedder.ts, part 2)",
-    "apps/knowledge/src/embed/engine.ts",
+    "apps/knowledge/src/embed/engine.ts apps/knowledge/tests/engine.test.ts",
     "KN-06",
   ],
   [
