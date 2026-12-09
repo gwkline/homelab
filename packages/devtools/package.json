@@ -1,0 +1,29 @@
+{
+  "name": "@homelab/devtools",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./catalogue": "./src/catalogue.ts",
+    "./devtools": "./src/devtools.ts",
+    "./errors": "./src/errors.ts",
+    "./evaluate": "./src/evaluate.ts",
+    "./source": "./src/source.ts",
+    "./probe": "./src/probe.ts",
+    "./decode": "./src/decode.ts",
+    "./live": "./src/live.ts",
+    "./fake": "./src/fake.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "effect-tsgo tsc -p . --noEmit"
+  },
+  "dependencies": {
+    "@homelab/domain": "0.1.0",
+    "effect": "4.2.1"
+  },
+  "devDependencies": {
+    "@effect/platform-node": "^4.2.1",
+    "@effect/vitest": "4.2.1"
+  }
+}
