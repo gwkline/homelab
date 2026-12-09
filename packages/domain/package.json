@@ -7,7 +7,18 @@
     "./machine": "./src/machine.ts",
     "./pod": "./src/pod.ts",
     "./quantity": "./src/quantity.ts",
-    "./series": "./src/series.ts"
+    "./series": "./src/series.ts",
+    "./ingress": "./src/ingress.ts",
+    "./caller": "./src/caller.ts",
+    "./deployment": "./src/deployment.ts",
+    "./job": "./src/job.ts",
+    "./namespace": "./src/namespace.ts",
+    "./cronjob": "./src/cronjob.ts",
+    "./service": "./src/service.ts",
+    "./daemonset": "./src/daemonset.ts",
+    "./node": "./src/node.ts",
+    "./replicaset": "./src/replicaset.ts",
+    "./statefulset": "./src/statefulset.ts"
   },
   "scripts": {
     "test": "vitest run",
