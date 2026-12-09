@@ -12,10 +12,11 @@ import { DataTable } from "@homelab/design/DataTable";
 import { Freshness, PageHeader } from "@homelab/design/Page";
 import { Data } from "@homelab/design/Text";
 import type { Machine } from "@homelab/domain/machine";
-import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Router } from "effect/ui";
 import type { Html } from "effect/ui/html";
 
+import { readStream } from "../data/reading.ts";
+import { StaleBanner } from "../data/stale-banner.ts";
 import { AppRoute } from "../routes.ts";
 import type { SortColumn } from "./machines-page-def.ts";
 import {
@@ -119,18 +120,23 @@ const MachinesPage = MachinesPageDef.make({
             ),
           title: "Machines",
         }),
-        AsyncResult.match(h.queries.machines, {
-          onFailure: () =>
-            h.p
-              .attr("role", "alert")
-              .children(
-                "The cluster is unreachable — showing nothing until it answers."
-              ),
-          onInitial: () =>
-            h.p.attr("role", "status").children("Connecting to the cluster…"),
-          onSuccess: ({ value }) =>
-            listBodyFragment(h, value, { dir, filter, sort }),
-        })
+        (() => {
+          // The shared reading: last-known data survives a transport
+          // failure, the banner says why the page is stale, and the
+          // fold's own status rides inside the data.
+          const reading = readStream(h.queries.machines);
+          return [
+            reading.data === null
+              ? null
+              : listBodyFragment(h, reading.data, { dir, filter, sort }),
+            StaleBanner(h, reading, "machines"),
+            reading.data === null && reading.state === "connecting"
+              ? h.p
+                  .attr("role", "status")
+                  .children("Connecting to the cluster…")
+              : null,
+          ];
+        })()
       );
   },
 });
