@@ -41,6 +41,11 @@ echo '==> TypeScript gates (self-tested)'
 # script before `npm ci`, and its check job runs the same gate in `npm run
 # lint`, so a skip here loses no coverage in CI.
 node scripts/boundaries.mjs || fail 'package boundary gate'
+# A workspace whose package.json gained a dependency after the last
+# npm install passes npm ci locally through hoisting and fails only in
+# a clean CI install — twice now. This compares every workspace's
+# declared dependency sets against its lockfile entry.
+node scripts/lock-sync.mjs || fail 'lockfile completeness gate'
 if [[ -d node_modules/typescript-api ]]; then
   node scripts/ts-slop.mjs || fail 'anti-slop gate'
 else
