@@ -30,7 +30,8 @@
     "./factory-run": "./src/factory-run.ts",
     "./topology": "./src/topology.ts",
     "./cron": "./src/cron.ts",
-    "./devtool": "./src/devtool.ts"
+    "./devtool": "./src/devtool.ts",
+    "./deploy": "./src/deploy.ts"
   },
   "scripts": {
     "test": "vitest run",
