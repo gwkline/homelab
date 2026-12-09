@@ -18,7 +18,8 @@
     "./daemonset": "./src/daemonset.ts",
     "./node": "./src/node.ts",
     "./replicaset": "./src/replicaset.ts",
-    "./statefulset": "./src/statefulset.ts"
+    "./statefulset": "./src/statefulset.ts",
+    "./metrics": "./src/metrics.ts"
   },
   "scripts": {
     "test": "vitest run",
