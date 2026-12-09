@@ -3,14 +3,13 @@ import { Result, Schema } from "effect";
 import { assert } from "vitest";
 
 import { CronJob, CronJobConcurrencyPolicy } from "../src/cronjob.ts";
+// The cluster's CronJob projections, with the live suspension readings
+// from docs/security-audit-2026-11-19.md, live in cronjob-samples.ts
+// to keep this file readable.
+import { collector, deployer } from "./cronjob-samples.ts";
 
 const decode = (input: unknown) => Schema.decodeUnknownResult(CronJob)(input);
 const encode = Schema.encodeSync(CronJob);
-
-// Projections of the CronJobs this cluster runs, with the live
-// suspension readings from docs/security-audit-2026-11-19.md; the
-// fixtures live in cronjob-samples.ts to keep this file readable.
-import { collector, deployer } from "./cronjob-samples.ts";
 
 const samples = [collector, deployer];
 
