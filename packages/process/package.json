@@ -4,9 +4,9 @@
   "private": true,
   "type": "module",
   "exports": {
+    ".": "./src/process.ts",
     "./command": "./src/command.ts",
     "./errors": "./src/errors.ts",
-    "./process": "./src/process.ts",
     "./live": "./src/live.ts",
     "./fake": "./src/fake.ts"
   },
