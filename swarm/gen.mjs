@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
@@ -1478,6 +1479,11 @@ for (const x of T) {
   visit(x.id);
 }
 writeFileSync(path.join(HERE, "tasks.json"), JSON.stringify(T, null, 1));
+// The repo's format gate checks this file, so the generator formats its
+// own output — a regenerated task list can never fail CI on shape.
+execFileSync("npx", ["oxfmt", path.join(HERE, "tasks.json")], {
+  stdio: "ignore",
+});
 const WAVES = [
   "Wave 0 — Spine",
   "Wave 1 — Design system",
