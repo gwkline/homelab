@@ -7,7 +7,11 @@
     "./victoriametrics": "./src/victoriametrics.ts",
     "./errors": "./src/errors.ts",
     "./live": "./src/live.ts",
-    "./fake": "./src/fake.ts"
+    "./fake": "./src/fake.ts",
+    "./client": "./src/client/victoriametrics.ts",
+    "./client/promql": "./src/client/promql.ts",
+    "./client/live": "./src/client/live.ts",
+    "./client/fake": "./src/client/fake.ts"
   },
   "scripts": {
     "test": "vitest run",
