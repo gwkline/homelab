@@ -43,3 +43,6 @@ __pycache__/
 *.pyc
 .ci-tools/
 .exemplar-screens/
+
+# Generated tables and stats from swarm/gen.mjs
+swarm/.generated/
