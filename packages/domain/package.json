@@ -18,7 +18,15 @@
     "./daemonset": "./src/daemonset.ts",
     "./node": "./src/node.ts",
     "./replicaset": "./src/replicaset.ts",
-    "./statefulset": "./src/statefulset.ts"
+    "./statefulset": "./src/statefulset.ts",
+    "./metrics": "./src/metrics.ts",
+    "./logline": "./src/logline.ts",
+    "./event": "./src/event.ts",
+    "./factory-github": "./src/factory-github.ts",
+    "./pv": "./src/pv.ts",
+    "./networkpolicy": "./src/networkpolicy.ts",
+    "./pvc": "./src/pvc.ts",
+    "./workload": "./src/workload.ts"
   },
   "scripts": {
     "test": "vitest run",
