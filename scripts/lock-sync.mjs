@@ -40,6 +40,23 @@ for (const workspace of workspaces) {
     failures.push(`${workspace}: no lockfile entry — run npm install`);
     continue;
   }
+  // The export map is a contract the same install depends on: every
+  // entry must point at a file that exists. A renamed or removed
+  // target fails here, not three pages downstream.
+  const exports = pkg.exports ?? {};
+  for (const [specifier, target] of Object.entries(exports)) {
+    if (typeof target !== "string") {
+      failures.push(
+        `${workspace}: export ${specifier} must map to one file path`
+      );
+      continue;
+    }
+    if (!existsSync(path.join(workspace, target))) {
+      failures.push(
+        `${workspace}: export ${specifier} points at ${target}, which does not exist`
+      );
+    }
+  }
   for (const field of [
     "dependencies",
     "devDependencies",
