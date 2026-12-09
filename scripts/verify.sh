@@ -30,6 +30,11 @@ echo "==> shellcheck ($(git ls-files '*.sh' | wc -l | tr -d ' ') scripts)"
 # `# shellcheck shell=sh`.
 git ls-files -z '*.sh' | xargs -0 shellcheck -S warning || fail 'shell script lint'
 
+echo '==> package boundaries (self-tested)'
+# The allowed dependency directions from docs/console/architecture.md,
+# proven against deliberate fixture violations on every run.
+node scripts/boundaries.mjs || fail 'package boundary gate'
+
 echo '==> hadolint (Dockerfiles)'
 if optional_tool hadolint; then
   git ls-files -z '*Dockerfile' | xargs -0 hadolint --config .hadolint.yaml || fail 'Dockerfile lint'
