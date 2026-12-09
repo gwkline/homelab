@@ -131,7 +131,7 @@ const SP = [
   ],
   [
     "Telemetry package: Effect OpenTelemetry layer, JSON logs, metrics endpoint, span-naming convention; exports to the cluster's Loki and VictoriaMetrics",
-    "packages/telemetry/src/**",
+    "packages/telemetry/** package-lock.json",
     "SP-01",
     "A request through the console server produces a trace with client spans",
   ],
@@ -427,7 +427,7 @@ const CL2 = [
   ],
   [
     "Loki client: range query, live tail, labels; a LogQL builder that escapes inputs",
-    "packages/loki/src/**",
+    "packages/loki/** package-lock.json",
     "SP-26",
   ],
   [
@@ -457,12 +457,12 @@ const CL2 = [
   ],
   [
     "Knowledge API client (port of panel/server/knowledge.ts; Schema replaces hand parsing; tests ported first)",
-    "packages/knowledge-client/src/**",
+    "packages/knowledge-client/** package-lock.json",
     "DM-22",
   ],
   [
     "Dev tools catalogue and health evaluation (port of panel/server/devtools.ts; tests ported first)",
-    "packages/devtools/src/**",
+    "packages/devtools/** package-lock.json",
     "DM-23",
   ],
   [
@@ -1056,13 +1056,13 @@ port("FA", 5, [
   ],
   [
     "Factory core: labels, markers, check classification, verify_for and protected paths, byte-identical strings (lib/factory.sh)",
-    "packages/factory-core/src/**",
+    "packages/factory-core/** package-lock.json",
     "FA-01",
     "lead",
   ],
   [
     "Factory GitHub operations on the GitHub client, with the same token narrowing",
-    "packages/factory-core/src/github/**",
+    "packages/factory-core/github/** package-lock.json",
     "FA-02 CL-26 CL-27",
   ],
   [
