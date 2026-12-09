@@ -1,8 +1,9 @@
 // The tokens are a contract: every pair the UI paints as text on a
 // background must meet WCAG AA (4.5:1) in both themes. This computes real
-// contrast from tokens.css — including the alpha-composited status
-// surfaces in the dark theme — so a token that quietly slips under the
-// line fails CI instead of shipping.
+// contrast from tokens.css — resolving the semantic tokens' references
+// into the neutral ramp, alpha-compositing the status surfaces in the
+// dark theme — so a token that quietly slips under the line fails CI
+// instead of shipping.
 import { readFileSync } from "node:fs";
 
 import { it } from "@effect/vitest";
@@ -38,9 +39,20 @@ const parseBlock = (block: string): TokenBlock => {
 };
 
 const darkStart = tokensCss.indexOf('[data-theme="dark"]');
-const motionStart = tokensCss.indexOf("--dur-fast");
+const densityStart = tokensCss.indexOf('[data-density="compact"]');
 const light = parseBlock(tokensCss.slice(0, darkStart));
-const dark = parseBlock(tokensCss.slice(darkStart, motionStart));
+const dark = parseBlock(tokensCss.slice(darkStart, densityStart));
+
+// The ramp is one reference deep: a semantic token points at a ramp
+// step, and the step is a literal colour.
+const resolveRef = (block: TokenBlock, value: string): string => {
+  const match = /^var\(--(?<name>[\w-]+)\)$/u.exec(value);
+  const name = match?.groups?.name;
+  if (name === undefined) {
+    return value;
+  }
+  return block.colors[name] ?? value;
+};
 
 const hexToRgb = (value: string): Rgb | null => {
   const match =
@@ -62,12 +74,13 @@ const RGBA =
   /^rgba?\(\s*(?<r>\d+)[\s,]+(?<g>\d+)[\s,]+(?<b>\d+)(?:[\s/]+(?<a>[\d.]+)%?)?\)$/u;
 
 // Alpha values composite over the theme background, as the browser does.
-const toRgb = (value: string, over: Rgb): Rgb | null => {
-  const hex = hexToRgb(value);
+const toRgb = (block: TokenBlock, value: string, over: Rgb): Rgb | null => {
+  const resolved = resolveRef(block, value);
+  const hex = hexToRgb(resolved);
   if (hex !== null) {
     return hex;
   }
-  const match = RGBA.exec(value);
+  const match = RGBA.exec(resolved);
   if (match?.groups === undefined) {
     return null;
   }
@@ -100,8 +113,10 @@ const contrast = (a: Rgb, b: Rgb): number => {
 
 const AA = 4.5;
 
-// Every token used as a text colour, against both page surfaces and its
-// own status surface where one exists.
+// Every token used as a text colour, and the backgrounds it is painted
+// on. Text sits on the page, on a surface, and on a muted surface; a
+// status colour also sits on its own status surface; a filled
+// control's text sits on its fill.
 const textTokens = [
   "fg",
   "fg-muted",
@@ -113,45 +128,52 @@ const textTokens = [
   "info",
 ] as const;
 
+const backgroundsFor = (token: string): readonly string[] => {
+  if (token === "accent-fg") {
+    return ["accent"];
+  }
+  const own = [`${token}-surface`];
+  return ["bg", "surface", "surface-muted", ...own];
+};
+
 const checkTheme = (theme: TokenBlock, label: string): [string, number][] => {
   const results: [string, number][] = [];
-  const bg = toRgb(theme.colors.bg ?? "", [255, 255, 255]);
-  const surface = toRgb(theme.colors.surface ?? "", [255, 255, 255]);
-  if (bg === null || surface === null) {
-    assert.fail(`${label} bg/surface must be a colour`);
+  const bg = toRgb(theme, theme.colors.bg ?? "", [255, 255, 255]);
+  if (bg === null) {
+    assert.fail(`${label} bg must be a colour`);
   }
   const bgRgb = bg;
-  const surfaceRgb = surface;
 
-  for (const token of textTokens) {
+  const paint = (token: string): Rgb => {
     const value = theme.colors[token];
     assert.isDefined(value, `${label} --${token} must exist`);
-    const fg = toRgb(value ?? "", bgRgb);
+    const fg = toRgb(theme, value ?? "", bgRgb);
     if (fg === null) {
       assert.fail(`${label} --${token} must be a colour`);
     }
-    const fgRgb = fg;
-    results.push(
-      [`${label} --${token} on bg`, contrast(fgRgb, bgRgb)],
-      [`${label} --${token} on surface`, contrast(fgRgb, surfaceRgb)]
-    );
+    return fg;
+  };
 
-    const surfaceName = `${token}-surface`;
-    const surfaceValue = theme.surfaces[surfaceName];
-    if (surfaceValue !== undefined) {
-      const own = toRgb(surfaceValue, bgRgb);
-      if (own !== null) {
-        results.push([
-          `${label} --${token} on --${surfaceName}`,
-          contrast(fgRgb, own),
-        ]);
+  const ground = (name: string): Rgb | null =>
+    toRgb(theme, theme.colors[name] ?? "", bgRgb);
+
+  for (const token of [...textTokens, "accent-fg"] as const) {
+    const fgRgb = paint(token);
+    for (const background of backgroundsFor(token)) {
+      const backRgb = ground(background);
+      if (backRgb === null) {
+        continue;
       }
+      results.push([
+        `${label} --${token} on --${background}`,
+        contrast(fgRgb, backRgb),
+      ]);
     }
   }
   return results;
 };
 
-it("every text token meets WCAG AA against every surface it is painted on", () => {
+it("every text token meets WCAG AA against every background it is painted on", () => {
   const results = [...checkTheme(light, "light"), ...checkTheme(dark, "dark")];
   const failing = results.filter(([, ratio]) => ratio < AA);
   const report = failing
