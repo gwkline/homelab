@@ -47,13 +47,13 @@ if (Number.isNaN(port) || Number.isNaN(maxBatch) || Number.isNaN(threads)) {
 let ready = false;
 let embed: ((inputs: string[]) => Promise<number[][]>) | null = null;
 void (async (): Promise<void> => {
-  const started = Date.now();
+  const started = performance.now();
   try {
     embed = await createEmbed(modelDir, { threads });
     ready = true;
     logger.info("model loaded", {
       dir: modelDir,
-      ms: Date.now() - started,
+      ms: Math.round(performance.now() - started),
       threads,
     });
   } catch (error) {
@@ -95,6 +95,7 @@ const shutdown = async (signal: string): Promise<void> => {
   try {
     server.close();
     await once(server, "close");
+    await app.dispose();
     process.exit(0);
   } catch (error) {
     logger.error("shutdown failed", {
