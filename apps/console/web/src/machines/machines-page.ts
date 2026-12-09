@@ -3,7 +3,11 @@
 // URL, virtualised so any cluster size scrolls smoothly, and honest
 // about degraded modes — a reconnecting watch says so, a metrics outage
 // blanks the usage columns rather than guessing zeroes.
-import type { MachineUsage, MachinesWatch } from "@homelab/api/machines";
+import type {
+  MachineUsage,
+  MachineUsageIssue,
+  MachinesWatch,
+} from "@homelab/api/machines";
 import { DataTable } from "@homelab/design/DataTable";
 import { Freshness, PageHeader } from "@homelab/design/Page";
 import { Data } from "@homelab/design/Text";
@@ -25,16 +29,47 @@ import {
 } from "./machines-page-def.ts";
 import { MachineQueries } from "./queries.ts";
 
-// A usage cell: the reading, or em-dash when this machine has none.
-// Absence is the state; a zero would be a lie with a number's shape.
+// Each reading is looked up alone: presence is per reading, so a node
+// without a disk claim still shows its CPU and memory.
+const percentOf = (
+  entry: MachineUsage | undefined,
+  field: "cpu" | "memory" | "disk"
+): number | undefined => {
+  if (entry === undefined) {
+    return undefined;
+  }
+  if (field === "cpu") {
+    return entry.cpuPercent;
+  }
+  if (field === "memory") {
+    return entry.memoryPercent;
+  }
+  return entry.diskPercent;
+};
+
+// A usage cell: the reading, em-dash when this reading did not answer,
+// and the issue mark when the reading could not be true (over
+// capacity). Absence is the state; a zero or a clamped number would be
+// a lie with a number's shape.
 const UsageCell = <M>(
   h: Html.H<M>,
   machine: Machine,
   usage: ReadonlyMap<string, MachineUsage>,
-  read: (entry: MachineUsage) => string
+  issues: ReadonlyMap<string, MachineUsageIssue>,
+  field: "cpu" | "memory" | "disk"
 ) => {
-  const entry = usage.get(machine.name);
-  return entry === undefined ? "—" : Data(h, read(entry));
+  const issue = issues.get(`${machine.name}:${field}`);
+  if (issue !== undefined) {
+    return h.span
+      .attrs({
+        "data-status": "danger",
+        title: `${issue.value.toFixed(0)}% of ${issue.field} capacity — the query or the node's capacity is wrong`,
+      })
+      .class("usage-issue")
+      .children(`⚠ ${issue.value.toFixed(0)}%`);
+  }
+  const percent = percentOf(usage.get(machine.name), field);
+  return percent === undefined ? "—" : Data(h, `${percent.toFixed(0)}%`);
 };
 
 const MachinesPage = MachinesPageDef.make({
@@ -111,6 +146,9 @@ const listBodyFragment = MachinesPageDef.fragment(
     }
   ) => {
     const usage = new Map(watch.usage.map((entry) => [entry.name, entry]));
+    const issues = new Map(
+      watch.usageIssues.map((issue) => [`${issue.name}:${issue.field}`, issue])
+    );
     const rows = watch.machines
       .filter((machine) => machine.name.includes(view.filter))
       .toSorted(machineOrder(view.sort, view.dir, usage));
@@ -177,28 +215,13 @@ const listBodyFragment = MachinesPageDef.fragment(
                 rowH.td.children(machine.roles.join(", ") || "—"),
                 rowH.td.children(Data(rowH, machine.internalIp ?? "—")),
                 rowH.td.children(
-                  UsageCell(
-                    rowH,
-                    machine,
-                    usage,
-                    (entry) => `${entry.cpuPercent.toFixed(0)}%`
-                  )
+                  UsageCell(rowH, machine, usage, issues, "cpu")
                 ),
                 rowH.td.children(
-                  UsageCell(
-                    rowH,
-                    machine,
-                    usage,
-                    (entry) => `${entry.memoryPercent.toFixed(0)}%`
-                  )
+                  UsageCell(rowH, machine, usage, issues, "memory")
                 ),
                 rowH.td.children(
-                  UsageCell(
-                    rowH,
-                    machine,
-                    usage,
-                    (entry) => `${entry.diskPercent.toFixed(0)}%`
-                  )
+                  UsageCell(rowH, machine, usage, issues, "disk")
                 ),
                 rowH.td.children(
                   rowH.span

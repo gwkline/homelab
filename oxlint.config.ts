@@ -46,6 +46,16 @@ export default {
       rules: { "no-bitwise": "off" },
     },
     {
+      // The metrics fixture's seeded integer hash is bitwise by
+      // definition, and its magic constants are one word each — it is
+      // what makes the fixture deterministic.
+      files: ["packages/victoriametrics/src/fake.ts"],
+      rules: {
+        "no-bitwise": "off",
+        "unicorn/numeric-separators-style": "off",
+      },
+    },
+    {
       // Effect idioms read as violations to rules written for plain async
       // code: Schema's value+type export is declaration merging, the
       // generator in Effect.gen takes its span name from the wrapper,

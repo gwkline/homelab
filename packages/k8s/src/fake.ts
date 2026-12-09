@@ -23,23 +23,36 @@ const reportsLive = <A, E>(
   );
 };
 
-// A deterministic fixture: two machines (one ready, one cordoned mid-run),
-// five pods including one whose container is stuck in a restart loop —
-// every object is exactly the shape the real API produces, so the fold and
-// the UI render fixture data the same way they render a live cluster.
-export const machineFixture = (name: string, ready: boolean): Machine => ({
+// A deterministic fixture: five machines — a control plane, a cordoned
+// agent draining, a busy one, one that is NotReady with no claim, and a
+// builder whose disk is filling — plus pods that include a container in
+// a real restart loop and a finished job. Capacities match the metrics
+// fixture's load profiles by hand, so usage percentages are believable.
+// Every object is exactly the shape the real API produces, so the fold
+// and the UI render fixture data the way they render a live cluster.
+const fullCapacity = { cores: 32, memoryGiB: 64 };
+
+export const machineFixture = (
+  name: string,
+  ready: boolean,
+  capacities: { cores: number; memoryGiB: number } = fullCapacity
+): Machine => ({
   arch: "amd64",
   conditions: [
     { status: ready ? "True" : "False", type: "Ready" },
     { status: "False", type: "MemoryPressure" },
   ],
   cordoned: false,
-  cpuCores: 32,
+  cpuCores: capacities.cores,
   created: "2026-11-01T09:00:00Z",
-  internalIp: name === "server" ? "10.0.0.10" : "10.0.0.11",
+  internalIp: `10.0.0.${
+    { "agent-1": 11, "agent-2": 12, "agent-3": 13, "build-1": 14, server: 10 }[
+      name
+    ] ?? 15
+  }`,
   kernelVersion: "6.8.0-49-generic",
   kubeletVersion: "v1.36.4+k3s1",
-  memoryBytes: 68_719_476_736,
+  memoryBytes: capacities.memoryGiB * 1_073_741_824,
   name,
   os: "Ubuntu 24.04.1 LTS",
   podCapacity: 110,
@@ -52,25 +65,37 @@ export const podFixture = (
   namespace: string,
   nodeName: string,
   phase: PodSummary["phase"],
-  waitingReason: string | null
+  waitingReason: string | null,
+  restarts: number,
+  created: string
 ): PodSummary => ({
-  created: "2026-12-01T08:00:00Z",
+  created,
   name,
   namespace,
   nodeName,
   phase,
-  restarts: 0,
+  restarts,
   waitingReason,
 });
 
 const initialNodes: readonly NodeEvent[] = [
   {
     type: "SYNC",
-    values: [machineFixture("server", true), machineFixture("agent-1", true)],
+    values: [
+      machineFixture("server", true),
+      machineFixture("agent-1", true, { cores: 16, memoryGiB: 32 }),
+      machineFixture("agent-2", true, { cores: 16, memoryGiB: 32 }),
+      // NotReady: the alarm state the list must headline.
+      machineFixture("agent-3", false, { cores: 8, memoryGiB: 16 }),
+      machineFixture("build-1", true, { cores: 16, memoryGiB: 32 }),
+    ],
   },
   {
     type: "MODIFIED",
-    value: { ...machineFixture("agent-1", true), cordoned: true },
+    value: {
+      ...machineFixture("agent-1", true, { cores: 16, memoryGiB: 32 }),
+      cordoned: true,
+    },
   },
 ];
 
@@ -78,13 +103,72 @@ const initialPods: readonly PodEvent[] = [
   {
     type: "SYNC",
     values: [
-      podFixture("panel", "agents", "server", "Running", null),
-      podFixture("knowledge-retrieval", "agents", "server", "Running", null),
-      podFixture("worker-x", "sandbox", "agent-1", "Running", null),
-      // A crash-looping container: the pod phase stays Running while the
-      // container waits; the reason is the headline.
-      podFixture("crashy", "sandbox", "agent-1", "Running", "CrashLoopBackOff"),
-      podFixture("done-job", "sandbox", "agent-1", "Succeeded", null),
+      podFixture(
+        "panel",
+        "agents",
+        "server",
+        "Running",
+        null,
+        0,
+        "2026-11-02T09:00:00Z"
+      ),
+      podFixture(
+        "knowledge-retrieval",
+        "agents",
+        "server",
+        "Running",
+        null,
+        2,
+        "2026-11-05T09:00:00Z"
+      ),
+      podFixture(
+        "worker-x",
+        "sandbox",
+        "agent-2",
+        "Running",
+        null,
+        0,
+        "2026-12-01T08:00:00Z"
+      ),
+      // A crash-looping container: the pod phase stays Running, the
+      // container waits, and it has actually restarted to get there.
+      podFixture(
+        "crashy",
+        "sandbox",
+        "agent-2",
+        "Running",
+        "CrashLoopBackOff",
+        4,
+        "2026-12-06T14:00:00Z"
+      ),
+      // A finished job: a normal state, not a warning.
+      podFixture(
+        "done-job",
+        "sandbox",
+        "agent-2",
+        "Succeeded",
+        null,
+        0,
+        "2026-12-07T03:00:00Z"
+      ),
+      podFixture(
+        "builder-7",
+        "sandbox",
+        "build-1",
+        "Running",
+        null,
+        1,
+        "2026-12-08T02:00:00Z"
+      ),
+      podFixture(
+        "builder-8",
+        "sandbox",
+        "build-1",
+        "Running",
+        null,
+        0,
+        "2026-12-08T04:00:00Z"
+      ),
     ],
   },
 ];

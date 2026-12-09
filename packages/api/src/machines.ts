@@ -8,16 +8,28 @@ import { Rpc, RpcGroup } from "effect/rpc";
 // server agree without negotiating.
 export const HistoryHours = 24;
 
-// One machine's usage as the list reads it. A machine the metrics query
-// never answered has no entry in the usage list: absence is the state,
-// never a zero wearing the shape of a reading.
+// One machine's usage as the list reads it. Each reading is
+// independently present or absent — a node whose kubelet reports CPU
+// and memory but has no PersistentVolumeClaim still shows two of the
+// three. Absence is the state, never a zero wearing the shape of a
+// reading.
 export const MachineUsage = Schema.Struct({
-  cpuPercent: Schema.Finite,
-  diskPercent: Schema.Finite,
-  memoryPercent: Schema.Finite,
+  cpuPercent: Schema.optional(Schema.Finite),
+  diskPercent: Schema.optional(Schema.Finite),
+  memoryPercent: Schema.optional(Schema.Finite),
   name: Schema.String,
 });
 export type MachineUsage = typeof MachineUsage.Type;
+
+// A reading that cannot be true: over capacity means the query or the
+// capacity is wrong, so it is surfaced here instead of being clamped
+// into a number that was never measured.
+export const MachineUsageIssue = Schema.Struct({
+  field: Schema.Literals(["cpu", "memory", "disk"]),
+  name: Schema.String,
+  value: Schema.Finite,
+});
+export type MachineUsageIssue = typeof MachineUsageIssue.Type;
 
 // Why a watch stream last changed: live (events flowing), reconnecting
 // (transport dropped, backoff in progress, data is ageing), or
@@ -39,6 +51,7 @@ export const MachinesWatch = Schema.Struct({
   since: Schema.NullOr(Schema.String),
   status: WatchStatus,
   usage: Schema.Array(MachineUsage),
+  usageIssues: Schema.Array(MachineUsageIssue),
   // The usage section degrades as one: when the metrics boundary is
   // unreachable every usage cell renders the same unavailable state
   // instead of per-machine guesses.

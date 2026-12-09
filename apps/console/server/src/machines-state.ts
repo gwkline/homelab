@@ -6,7 +6,7 @@
 // pushes those envelopes as stream elements, so one Kubernetes
 // connection serves any number of clients.
 import { MachinesWatch, PodsWatch } from "@homelab/api/machines";
-import type { MachineUsage } from "@homelab/api/machines";
+import type { MachineUsage, MachineUsageIssue } from "@homelab/api/machines";
 import type { Machine } from "@homelab/domain/machine";
 import type { PodSummary } from "@homelab/domain/pod";
 import type { NodeEvent, PodEvent } from "@homelab/k8s/errors";
@@ -60,6 +60,7 @@ export class MachinesState extends Context.Service<
       const nodeUpdateRef = yield* Ref.make<string | null>(null);
       const podUpdateRef = yield* Ref.make<string | null>(null);
       const usageRef = yield* Ref.make<readonly MachineUsage[]>([]);
+      const usageIssuesRef = yield* Ref.make<readonly MachineUsageIssue[]>([]);
       const usageUnavailableRef = yield* Ref.make<boolean>(false);
 
       // Dropping, not bounded: every element is whole state, so a slow
@@ -73,6 +74,7 @@ export class MachinesState extends Context.Service<
         const nodeStatus = yield* Ref.get(nodeStatusRef);
         const lastUpdatedAt = yield* Ref.get(nodeUpdateRef);
         const usage = yield* Ref.get(usageRef);
+        const usageIssues = yield* Ref.get(usageIssuesRef);
         const usageUnavailable = yield* Ref.get(usageUnavailableRef);
         yield* PubSub.publish(machineFeeds, {
           lastUpdatedAt,
@@ -80,6 +82,7 @@ export class MachinesState extends Context.Service<
           since: nodeStatus.since,
           status: nodeStatus.status,
           usage,
+          usageIssues,
           usageUnavailable,
         });
       });
@@ -162,7 +165,7 @@ export class MachinesState extends Context.Service<
       // usage section to unavailable rather than guessing per machine.
       const collectUsage = collectUsageOnce(
         (promql) => vm.queryInstantLabeled({ promql }),
-        { machinesRef, usageRef, usageUnavailableRef }
+        { machinesRef, usageIssuesRef, usageRef, usageUnavailableRef }
       ).pipe(
         Effect.catchTag("MetricsError", () =>
           Effect.andThen(
@@ -183,15 +186,24 @@ export class MachinesState extends Context.Service<
             Ref.get(nodeStatusRef),
             Ref.get(nodeUpdateRef),
             Ref.get(usageRef),
+            Ref.get(usageIssuesRef),
             Ref.get(usageUnavailableRef),
           ]),
-          ([machines, nodeStatus, lastUpdatedAt, usage, usageUnavailable]) =>
+          ([
+            machines,
+            nodeStatus,
+            lastUpdatedAt,
+            usage,
+            usageIssues,
+            usageUnavailable,
+          ]) =>
             MachinesWatch.make({
               lastUpdatedAt,
               machines: [...machines.values()],
               since: nodeStatus.since,
               status: nodeStatus.status,
               usage,
+              usageIssues,
               usageUnavailable,
             })
         );

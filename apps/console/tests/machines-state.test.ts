@@ -222,16 +222,42 @@ it.effect("the fold publishes live envelopes with merged usage", () =>
     );
     const watch = yield* expectSome(withUsage);
     assert.deepEqual(watch.usageUnavailable, false);
+    // The fixture is a believable cluster: five machines, each with the
+    // readings its own metrics can answer, none clamped, none over
+    // capacity.
     assert.deepEqual(watch.machines.map((entry) => entry.name).toSorted(), [
       "agent-1",
+      "agent-2",
+      "agent-3",
+      "build-1",
       "server",
     ]);
-    const server = watch.usage.find((entry) => entry.name === "server");
-    assert.deepEqual(server?.diskPercent, 42);
-    // 42 "cores" against a 32-core fixture: saturation, clamped.
-    assert.deepEqual(server?.cpuPercent, 100);
-    const agent = watch.usage.find((entry) => entry.name === "agent-1");
-    assert.deepEqual(agent?.cpuPercent, 100);
+    assert.deepEqual(watch.usageIssues, []);
+    for (const entry of watch.usage) {
+      for (const percent of [
+        entry.cpuPercent,
+        entry.diskPercent,
+        entry.memoryPercent,
+      ]) {
+        if (percent !== undefined) {
+          assert.deepEqual(percent <= 100, true);
+        }
+      }
+    }
+    // agent-3 has no PersistentVolumeClaim: kubelet_volume_stats never
+    // answers for it, so its disk reading is absent — and only that one.
+    const agent3 = watch.usage.find((entry) => entry.name === "agent-3");
+    assert.deepEqual(agent3?.cpuPercent !== undefined, true);
+    assert.deepEqual(agent3?.memoryPercent !== undefined, true);
+    assert.deepEqual(agent3?.diskPercent === undefined, true);
+    // The builder's disk is filling toward the eviction threshold.
+    const builder = watch.usage.find((entry) => entry.name === "build-1");
+    assert.deepEqual(
+      builder !== undefined &&
+        builder.diskPercent !== undefined &&
+        builder.diskPercent > 85,
+      true
+    );
 
     const first = yield* Stream.runHead(state.podChanges("server"));
     const pods = yield* expectSome(first);

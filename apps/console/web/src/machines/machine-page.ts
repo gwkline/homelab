@@ -114,28 +114,28 @@ const Load = MachinePageDef.fragment((h, machine: string) =>
           // CPU and memory histories arrive as cores and bytes; disk
           // already arrives as percent. Zero capacity cannot be scaled
           // and the chart says so instead of inventing numbers.
-          return h.div
-            .class("charts")
-            .children(
-              chartPanel(
-                h,
-                "CPU",
-                scaled(value.cpuHistory, capacity.cores),
-                "CPU in use, percent of capacity"
-              ),
-              chartPanel(
-                h,
-                "Memory",
-                scaled(value.memoryHistory, capacity.bytes),
-                "Memory in use, percent of capacity"
-              ),
-              chartPanel(
-                h,
-                "Disk",
-                value.diskHistory,
-                "Disk in use, percent of volume capacity"
-              )
-            );
+          return h.div.class("charts").children(
+            chartPanel(
+              h,
+              "CPU",
+              scaled(value.cpuHistory, capacity.cores),
+              "CPU in use, percent of capacity"
+            ),
+            chartPanel(
+              h,
+              "Memory",
+              scaled(value.memoryHistory, capacity.bytes),
+              "Memory in use, percent of capacity"
+            ),
+            // Disk history is already a percent; scaling it would
+            // multiply the axis into nonsense.
+            chartPanel(
+              h,
+              "Disk",
+              value.diskHistory,
+              "Disk in use, percent of volume capacity"
+            )
+          );
         },
       });
     },

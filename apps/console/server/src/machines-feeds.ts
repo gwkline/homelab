@@ -2,7 +2,11 @@
 // plus the watch status, and the shaping of those feeds into the
 // contract's envelopes.
 import { MachinesWatch, PodsWatch } from "@homelab/api/machines";
-import type { MachineUsage, WatchStatus } from "@homelab/api/machines";
+import type {
+  MachineUsage,
+  MachineUsageIssue,
+  WatchStatus,
+} from "@homelab/api/machines";
 import type { Machine } from "@homelab/domain/machine";
 import type { PodSummary } from "@homelab/domain/pod";
 import type { ReconnectStatus } from "@homelab/k8s/reconnect";
@@ -18,6 +22,7 @@ export const machineFeedToWatch = (feed: MachineFeed): MachinesWatch =>
     since: feed.since,
     status: feed.status,
     usage: feed.usage,
+    usageIssues: feed.usageIssues,
     usageUnavailable: feed.usageUnavailable,
   });
 
@@ -27,6 +32,7 @@ export interface MachineFeed {
   readonly since: string | null;
   readonly status: WatchStatus;
   readonly usage: readonly MachineUsage[];
+  readonly usageIssues: readonly MachineUsageIssue[];
   readonly usageUnavailable: boolean;
 }
 

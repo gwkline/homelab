@@ -66,12 +66,19 @@ export const ageOf = (iso: string, asOf: string | null): string => {
 };
 
 // A pod's status colour class: a container stuck waiting is the alarm,
-// a running pod is fine, anything else is a state worth naming.
+// a running pod is fine, a finished job is a normal outcome — only the
+// genuinely unusual states carry a warning.
 export const podStatusData = (pod: PodSummary): string => {
   if (pod.waitingReason !== null) {
     return "danger";
   }
-  return pod.phase === "Running" ? "ok" : "warn";
+  if (pod.phase === "Running") {
+    return "ok";
+  }
+  if (pod.phase === "Succeeded") {
+    return "neutral";
+  }
+  return "warn";
 };
 
 export const podOrder = (
