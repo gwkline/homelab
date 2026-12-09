@@ -3,9 +3,10 @@ import type { PodSummary } from "@homelab/domain/pod";
 import { Effect, Layer, Stream } from "effect";
 
 import { KubernetesError } from "./errors.ts";
-import type { NodeEvent, PodEvent } from "./errors.ts";
+import type { NodeEvent, PodEvent, ResourceEvent } from "./errors.ts";
 import { Kubernetes } from "./kubernetes.ts";
 import type { ReconnectHooks } from "./reconnect.ts";
+import type { KindSpec } from "./registry.ts";
 
 // The fold needs a live transition even from a script that replays
 // once: without it a fixture boot would sit in its initial status
@@ -176,7 +177,15 @@ const initialPods: readonly PodEvent[] = [
 export const KubernetesFake = Layer.succeed(Kubernetes)(
   Kubernetes.of({
     // The fake replays its script once; a permanent failure is the only
-    // status transition it can report.
+    // status transition it can report. A generic watchKind answers with
+    // the same empty-SYNC story, so every registered kind serves here.
+    // The fake answers any registered kind with an empty snapshot:
+    // its job is the connection story, not the kind's data.
+    watchKind: <A>(_spec: KindSpec<A>, hooks?: ReconnectHooks | undefined) =>
+      reportsLive<ResourceEvent<A>, never>(
+        hooks,
+        Stream.succeed<ResourceEvent<A>>({ type: "SYNC", values: [] })
+      ),
     watchNodes: (hooks) =>
       reportsLive(hooks, Stream.fromIterable(initialNodes)),
     watchPods: (hooks) => reportsLive(hooks, Stream.fromIterable(initialPods)),
@@ -187,6 +196,14 @@ export const KubernetesFake = Layer.succeed(Kubernetes)(
 // offline state can be tested without taking a cluster away.
 export const KubernetesDown = Layer.succeed(Kubernetes)(
   Kubernetes.of({
+    watchKind: () =>
+      Stream.fail(
+        new KubernetesError({
+          kind: "watch",
+          message: "fixture: api server unreachable",
+          status: 0,
+        })
+      ),
     watchNodes: () =>
       Stream.fail(
         new KubernetesError({

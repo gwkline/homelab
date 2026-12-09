@@ -11,7 +11,9 @@
     "./decode": "./src/decode.ts",
     "./live": "./src/live.ts",
     "./fake": "./src/fake.ts",
-    "./endpoint": "./src/endpoint.ts"
+    "./endpoint": "./src/endpoint.ts",
+    "./watch-kind": "./src/watch-kind.ts",
+    "./registry": "./src/registry.ts"
   },
   "scripts": {
     "test": "vitest run",
