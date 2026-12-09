@@ -17,12 +17,12 @@ import {
   ConsoleConfigTest,
   consoleDefaults,
   consoleVariables,
-} from "./console.ts";
+} from "../src/console.ts";
 import {
   auditDocumentation,
   recordingProvider,
   Variable,
-} from "./documented.ts";
+} from "../src/documented.ts";
 
 const documented = Object.values(consoleVariables);
 
