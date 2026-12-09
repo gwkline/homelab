@@ -1139,7 +1139,7 @@
     "deps": ["CL-25", "SP-03"],
     "done": "Live layer tested against a fake server; test layer provided; typed errors with distinct kinds",
     "id": "CL-28",
-    "owns": "packages/github/src/actions.ts packages/github/src/packages.ts",
+    "owns": "packages/github/src/actions.ts packages/github/src/packages.ts packages/github/src/client/tests/actions.test.ts packages/github/src/client/tests/packages.test.ts",
     "tier": "worker",
     "title": "GitHub endpoints: workflow runs and container packages",
     "wave": 2
@@ -1976,7 +1976,7 @@
     "deps": ["CL-33", "SP-01", "SP-03"],
     "done": "Existing tests ported first and passing against the new code; where none existed, characterisation tests written against the old code first",
     "id": "KN-02",
-    "owns": "apps/knowledge/src/git/plumbing.ts",
+    "owns": "apps/knowledge/src/git/plumbing.ts apps/knowledge/tests/plumbing.test.ts",
     "tier": "worker",
     "title": "Git plumbing service for knowledge: clone, fetch, diff, cat-file through the process service",
     "wave": 5
@@ -2021,7 +2021,7 @@
     "deps": ["KN-06", "SP-01", "SP-03"],
     "done": "Existing tests ported first and passing against the new code; where none existed, characterisation tests written against the old code first",
     "id": "KN-07",
-    "owns": "apps/knowledge/src/embed/engine.ts",
+    "owns": "apps/knowledge/src/embed/engine.ts apps/knowledge/tests/engine.test.ts",
     "tier": "worker",
     "title": "Batched, retrying embedding engine (embedder.ts, part 2)",
     "wave": 5
