@@ -1,10 +1,9 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 // Anchor outputs to this script's own folder so the generator writes
 // swarm/tasks.json and swarm/.generated no matter where it runs from.
-const HERE = path.dirname(fileURLToPath(import.meta.url));
+const HERE = import.meta.dirname;
 
 const T = [];
 const t = (id, tier, wave, title, owns, deps, done) =>
