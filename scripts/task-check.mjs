@@ -106,11 +106,14 @@ if (touched.length > 0) {
     failures.push(`oxfmt: formatting issues in the task's files`);
   }
   // Lint: repo-wide; the branch was green when the task forked, so any
-  // finding is this task's.
+  // finding is this task's. The slop gate is part of lint, so it runs
+  // here too — CL-27 passed task-check with a 455-line file because
+  // only ultracite ran, and the repo gate caught it at merge.
   try {
     run("npx", ["ultracite", "check"]);
+    run("node", [path.join(ROOT, "scripts/ts-slop.mjs")]);
   } catch (error) {
-    failures.push(`ultracite: ${String(error.stdout ?? "").trim()}`);
+    failures.push(`lint gates: ${String(error.stdout ?? "").trim()}`);
   }
 }
 
