@@ -40,6 +40,21 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --no-audit --no-fund
+      # Diagnostics only: the fixtures integration tests import the
+      # workspace clients by package name, and one CI run failed to
+      # resolve links that an identical local install resolves. This
+      # step changes no gate — it prints the link state so a red run
+      # explains itself.
+      - name: Workspace link state (diagnostic)
+        run: |
+          ls -la node_modules/@homelab || true
+          for pkg in github k8s victoriametrics; do
+            if [[ -e "node_modules/@homelab/$pkg" ]]; then
+              echo "resolves: @homelab/$pkg -> $(readlink "node_modules/@homelab/$pkg")"
+            else
+              echo "MISSING LINK: node_modules/@homelab/$pkg"
+            fi
+          done
       # ultracite, then knip on the panel (package.json `lint`).
       - run: npm run lint
       - run: npx oxfmt --check .
