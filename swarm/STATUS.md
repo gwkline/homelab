@@ -8,11 +8,11 @@ Nothing from the two reviews was dropped; the work already pushed counts where i
 
 | ID | State | Evidence |
 | --- | --- | --- |
-| SP-01 | **open** | `docs/console/architecture.md` does not exist |
-| SP-02 | **open** | `docs/console/cutover.md` does not exist; the apps/console default is recorded in the task list, not the doc Gavin can overrule |
-| SP-03 | **partial** | ts-slop already bans `JSON.parse` outside boundary files and `Date.now`/`Date.parse`; missing: `decodeUnknownSync` ban, complexity count in generator bodies, raw-value check in CSS, numeric-clamp ban, and the failing/passing fixture set |
-| SP-04 | **open** | no `scripts/boundaries.mjs` |
-| SP-05 | **open** | no `scripts/task-check.mjs` |
+| SP-01 | **done** | `docs/console/architecture.md`: package list, dependency arrows, naming, where every kind of code lives |
+| SP-02 | **done, awaiting Gavin** | `docs/console/cutover.md` records the default (apps/console replaces apps/panel at delivery, keeps the `panel` deploy name) and the three questions; his written answer closes it |
+| SP-03 | **done** | the gate proves itself: every rule has a failing fixture that names its rule and a passing counterpart, verified on every run; new `no-clamp` rule bans literal-bound Math.min/max against a reading |
+| SP-04 | **done** | `scripts/boundaries.mjs` enforces the architecture's arrows, self-tested against five deliberate fixture violations, wired into verify.sh |
+| SP-05 | **done** | `scripts/task-check.mjs`: owns-only diff against the fork point, format, lint, per-workspace typecheck and tests; self-tested (a stray file outside owns fails it, the scoped change passes) |
 | SP-06 | **partial (b57f47f)** | Inter + JetBrains Mono self-hosted as woff2 in `packages/design/src/fonts/`, loaded by the app, verified in the headless browser (both faces render, data cells mono); missing: a preload link, and macOS verification, which this host cannot do — needs Gavin's browser or a macOS runner |
 | SP-07 | **open** | tokens v1 only; no contrast test |
 | SP-08 | **partial (e063916 area)** | `MachinesWatch`/`PodsWatch` carry status/lastUpdatedAt/since for machines and pods, but the generic `Live<A>`/`Change<A>` contracts and the client fold helper do not exist |
@@ -32,7 +32,7 @@ Nothing from the two reviews was dropped; the work already pushed counts where i
 | SP-22 | **partial (b280600)** | `server.ts` assembly with CONSOLE_PORT, readyz that fails when the fold is not live, SIGTERM graceful drain verified; missing: static serving of the built web app |
 | SP-23 | **open** | no Dockerfile, no manifests |
 | SP-24 | **open** | no budget tooling |
-| SP-25 | **blocked (evidence recorded)** | live verification refused: the API Service `10.43.0.1:443` and VictoriaMetrics `10.43.73.168:8428` both refuse connections from this pod (DNS resolves, the data plane refuses — NetworkPolicy). The catalogue `docs/console/metrics.md` still has to be written with the refusal and the three queries for Gavin to run in Grafana |
+| SP-25 | **catalogue written, verification blocked** | `docs/console/metrics.md` records the three queries, their labels, their pages, and the exact refusal (DNS resolves; `Connection refused` to 10.43.0.1:443 and 10.43.73.168:8428 — NetworkPolicy); each query is marked BLOCKED until Gavin pastes them into Grafana |
 | SP-26 | **open** | same expected block as SP-25; not yet tried against Loki `10.43.x:3100` |
 | SP-27 | **open** | formatting lives ad hoc in pages; no `format/**` module |
 | SP-28 | **open** | no error catalogue |
