@@ -43,11 +43,17 @@ Wave accounting: 0 of 30 spine tasks closed; 8 partial with named gaps; SP-25 bl
 
 ## Waves 1-8
 
-The DeepSeek flash probe (`opencode/deepseek-v4.1-flash`, V4.1 Flash 1017) PASSED: DM-25 merged after the orchestrator ran task-check and read the code itself. One child (DM-14) received an empty task and was re-sent its brief inline. Merges happen in batches of about ten with the full gates after each batch; task-check runs on every child's branch before any merge. Remaining lead work in order: SP-08 (Live/Change contracts), SP-09 (generic Feed), then the spine toward SP-29.
+**Closed:** 38 of 329. The spine: SP-01, SP-02 (awaiting Gavin's answers), SP-03, SP-04, SP-05. Workers: DM-01 through DM-26 complete (all 26 domain schemas, merged through orchestrator-run task-check each), CL-19 (VM multi-series client), CL-25 (GitHub client base), CL-29 (postgres layer with a wire-protocol fake server), CL-32 (config package with the documentation audit), CL-33 (process service with secret-in-argv refusal), PN-06 (cron grammar, characterised against the old code first), OP-19 (salvaged after the environment killed the worker).
 
-**Incident (00:35–00:43):** the first bulk dispatch of all 49 ready tasks was cancelled by the environment in bulk — the machine stayed idle (no CPU, memory or disk pressure), and each child's run was killed about two minutes in, auto-retried four times, then marked cancelled. Fifty concurrent agent sessions exceeded what this host sustains; the likely cause is the runner's concurrent-session cap or the balanced background-activity policy. Response: the environment's background-activity profile is now `performance`, and this page updates at each merge batch.
+**In flight:** 16 worker tasks on DeepSeek flash — KN-05/06/11/12/13/20/27/28, FA-04/06/19, OP-06/07/08/11/16/18 — dispatched at ten concurrent (the rate this host sustains; the 49-at-once attempt was cancelled by the environment and is recorded above).
 
-**Recovery:** the canary (DM-01, retry 1) ran to completion under `performance` and merged (352d965 — orchestrator-verified task-check, lint and tests green; its honest-null Pod Security schema and rejection tests read before merge). Wave A of the ramp is in flight: DM-02 through DM-11, ten concurrent, dispatched under a fresh provider session. Wave B follows when these land; if the environment kills the wave, the ramp drops to four at a time.
+**Incident (lockfile, honest):** the CL-29 merge left the committed lockfile missing the pg workspace and @effect/sql-pg entries; local `npm install` regenerated the working tree silently and my "green" claim was wrong — CI's `npm ci` correctly refused (71a56b5 fixed it). The merge gate now runs `npm ci --dry-run`, and no future report says green without reading the GitHub checks.
+
+**Owns widened at the source:** every remaining task that creates a package (SP-20, CL-24, CL-30, CL-31, FA-02, FA-03) owns `packages/<name>/**` plus `package-lock.json`, fixed in both tasks.json and gen.mjs so regeneration keeps it. The DM/CL merges hit this wall three times (CL-32, CL-33, CL-29); no task should hit it again.
+
+**Spine next (lead's own time, in order):** SP-08 (Live/Change contracts), SP-09 (generic Feed), SP-11 (watchKind registry), SP-15 (fixture world), SP-16 (fake servers), then toward SP-29 — the gate that waits for Gavin's approval before any page task starts.
+
+**Verification rules in force:** task-check on every child branch before merge; full gates plus `npm ci --dry-run` per merge batch; green means the GitHub checks on the head commit read green, nothing less.
 
 ## Taken over from workers
 
