@@ -27,7 +27,12 @@
     "./networkpolicy": "./src/networkpolicy.ts",
     "./pvc": "./src/pvc.ts",
     "./workload": "./src/workload.ts",
-    "./factory-run": "./src/factory-run.ts"
+    "./factory-run": "./src/factory-run.ts",
+    "./topology": "./src/topology.ts",
+    "./cron": "./src/cron.ts",
+    "./devtool": "./src/devtool.ts",
+    "./deploy": "./src/deploy.ts",
+    "./knowledge": "./src/knowledge.ts"
   },
   "scripts": {
     "test": "vitest run",
