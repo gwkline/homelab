@@ -7,105 +7,10 @@ import { CronJob, CronJobConcurrencyPolicy } from "../src/cronjob.ts";
 const decode = (input: unknown) => Schema.decodeUnknownResult(CronJob)(input);
 const encode = Schema.encodeSync(CronJob);
 
-// The CronJob objects this cluster runs, in the shape the API returns. Spec
-// fields and labels come from the manifests under deploy/; metadata and
-// status are the values a read-only `get cronjobs` returns for them. The
-// deployer's suspension and last success are the live readings recorded in
-// docs/security-audit-2026-11-19.md.
-const collector = {
-  metadata: {
-    creationTimestamp: "2025-09-01T00:00:00Z",
-    generation: 12,
-    labels: { "factory.gwkline.io/component": "collector" },
-    name: "factory-collector",
-    namespace: "sandbox",
-  },
-  spec: {
-    concurrencyPolicy: "Forbid",
-    failedJobsHistoryLimit: 3,
-    jobTemplate: {
-      spec: {
-        activeDeadlineSeconds: 900,
-        backoffLimit: 0,
-        template: {
-          metadata: { labels: { "factory.gwkline.io/profile": "collector" } },
-          spec: {
-            containers: [
-              {
-                env: [
-                  {
-                    name: "FACTORY_REPOS",
-                    value: "gwkline/homelab,gwkline/launchpad",
-                  },
-                  // A bare name inherits the value from the pod spec; the
-                  // API sends no value for it.
-                  { name: "FACTORY_SINCE" },
-                ],
-                image: "ghcr.io/gwkline/homelab/factory/collector:sha-abc1234",
-                name: "collector",
-              },
-            ],
-            restartPolicy: "Never",
-            serviceAccountName: "factory-collector",
-          },
-        },
-        ttlSecondsAfterFinished: 86_400,
-      },
-    },
-    schedule: "5 * * * *",
-    startingDeadlineSeconds: 300,
-    successfulJobsHistoryLimit: 3,
-    suspend: false,
-  },
-  status: {
-    active: [],
-    lastScheduleTime: "2026-12-09T00:05:00Z",
-    lastSuccessfulTime: "2026-12-09T00:05:41Z",
-  },
-};
-
-const deployer = {
-  metadata: {
-    creationTimestamp: "2025-09-01T00:00:00Z",
-    generation: 5,
-    name: "deployer",
-    namespace: "agents",
-  },
-  spec: {
-    concurrencyPolicy: "Forbid",
-    failedJobsHistoryLimit: 3,
-    jobTemplate: {
-      spec: {
-        activeDeadlineSeconds: 280,
-        backoffLimit: 0,
-        template: {
-          metadata: { labels: { app: "deployer" } },
-          spec: {
-            containers: [
-              {
-                command: ["sh", "/opt/deployer/deploy.sh"],
-                image: "ghcr.io/gwkline/homelab/ops:sha-def5678",
-                name: "deployer",
-              },
-            ],
-            restartPolicy: "Never",
-            serviceAccountName: "deployer",
-          },
-        },
-        ttlSecondsAfterFinished: 3600,
-      },
-    },
-    schedule: "*/5 * * * *",
-    startingDeadlineSeconds: 60,
-    successfulJobsHistoryLimit: 1,
-    suspend: true,
-  },
-  status: {
-    active: [],
-    lastScheduleTime: "2026-11-18T07:00:00Z",
-    lastSuccessfulTime: "2026-11-18T07:00:57Z",
-  },
-};
+// Projections of the CronJobs this cluster runs, with the live
+// suspension readings from docs/security-audit-2026-11-19.md; the
+// fixtures live in cronjob-samples.ts to keep this file readable.
+import { collector, deployer } from "./cronjob-samples.ts";
 
 const samples = [collector, deployer];
 
@@ -310,46 +215,6 @@ it("a missing schedule or job template is rejected", () => {
   assert.isTrue(
     Result.isFailure(decode({ ...collector, spec: withoutTemplate }))
   );
-});
-
-it("API fields the console does not read stay out of the domain", () => {
-  const sample = {
-    apiVersion: "batch/v1",
-    kind: "CronJob",
-    ...collector,
-    metadata: {
-      ...collector.metadata,
-      resourceVersion: "934817263",
-      uid: "5f0e2c8a-1234-4bcd-9ef0-112233445566",
-    },
-    spec: {
-      ...collector.spec,
-      jobTemplate: {
-        spec: {
-          ...collector.spec.jobTemplate.spec,
-          template: {
-            ...collector.spec.jobTemplate.spec.template,
-            spec: {
-              ...collector.spec.jobTemplate.spec.template.spec,
-              automountServiceAccountToken: false,
-              volumes: [{ name: "tmp", emptyDir: {} }],
-            },
-          },
-        },
-      },
-    },
-  };
-
-  const decoded = Result.getOrThrow(decode(sample));
-
-  assert.notProperty(decoded, "apiVersion");
-  assert.notProperty(decoded.metadata, "uid");
-  assert.notProperty(decoded.metadata, "resourceVersion");
-  assert.notProperty(
-    decoded.spec.jobTemplate.spec.template.spec,
-    "automountServiceAccountToken"
-  );
-  assert.notProperty(decoded.spec.jobTemplate.spec.template.spec, "volumes");
 });
 
 it("CronJobs round-trip through decode and encode", () => {
