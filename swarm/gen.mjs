@@ -1,4 +1,10 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+
+// Anchor outputs to this script's own folder so the generator writes
+// swarm/tasks.json and swarm/.generated no matter where it runs from.
+const HERE = import.meta.dirname;
 
 const T = [];
 const t = (id, tier, wave, title, owns, deps, done) =>
@@ -936,7 +942,7 @@ port("KN", 5, [
   ],
   [
     "Embedding providers (embedder.ts, part 1)",
-    "apps/knowledge/src/embed/providers.ts",
+    "apps/knowledge/src/embed/providers.ts apps/knowledge/tests/providers.test.ts",
     "",
   ],
   [
@@ -1196,7 +1202,11 @@ port("OP", 5, [
     "tools/t3code/init-workspace.ts",
     "OP-02",
   ],
-  ["t3code agent state (agent-state.sh)", "tools/t3code/agent-state.ts", ""],
+  [
+    "t3code agent state (agent-state.sh)",
+    "tools/t3code/agent-state.ts tools/t3code/tests/agent-state.test.ts",
+    "",
+  ],
   [
     "Docker port client TCP relay (docker-port-client.py)",
     "tools/t3code/docker-port-client.ts",
@@ -1472,7 +1482,12 @@ const visit = (id, stack = []) => {
 for (const x of T) {
   visit(x.id);
 }
-writeFileSync("tasks.json", JSON.stringify(T, null, 1));
+writeFileSync(path.join(HERE, "tasks.json"), JSON.stringify(T, null, 1));
+// The repo's format gate checks this file, so the generator formats its
+// own output — a regenerated task list can never fail CI on shape.
+execFileSync("npx", ["oxfmt", path.join(HERE, "tasks.json")], {
+  stdio: "ignore",
+});
 const WAVES = [
   "Wave 0 — Spine",
   "Wave 1 — Design system",
@@ -1494,8 +1509,8 @@ for (const [i, w] of WAVES.entries()) {
 }
 // Scratch outputs for a human diffing the generated tables; ignored,
 // never committed.
-mkdirSync("swarm/.generated", { recursive: true });
-writeFileSync("swarm/.generated/tasks-body.md", md);
+mkdirSync(path.join(HERE, ".generated"), { recursive: true });
+writeFileSync(path.join(HERE, ".generated/tasks-body.md"), md);
 const by = (k) => {
   const counts = {};
   for (const x of T) {
@@ -1533,7 +1548,7 @@ const spineNeeded = [
   ...new Set(preGate.flatMap(closure).filter((d) => d.startsWith("SP-"))),
 ].toSorted();
 writeFileSync(
-  "swarm/.generated/stats.json",
+  path.join(HERE, ".generated/stats.json"),
   JSON.stringify(
     {
       clashes,
