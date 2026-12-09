@@ -7,9 +7,10 @@ import { LabelSelector, ReplicaSet } from "../src/replicaset.ts";
 const decode = Schema.decodeUnknownResult(ReplicaSet);
 const encode = Schema.encodeSync(ReplicaSet);
 
-// Projections of ReplicaSets the cluster's Deployments create, one row per
-// shape the panel has to read. The timestamps stand in for the API's
-// creationTimestamp on those objects.
+// ReplicaSet projections derived from the Deployments committed under
+// deploy/, one row per shape the panel has to read. This environment cannot
+// reach the API, so the names and timestamps are the only synthesized parts;
+// the field shapes follow the stored objects those Deployments produce.
 const panel = {
   availableReplicas: 1,
   conditions: [],
