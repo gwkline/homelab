@@ -6,8 +6,13 @@ import { it } from "@effect/vitest";
 import { Deferred, Effect, Option, Ref, Stream } from "effect";
 import { assert } from "vitest";
 
-import type { FeedEnvelope } from "../server/src/feed/feed.ts";
-import { makeFeed } from "../server/src/feed/feed.ts";
+import type {
+  FeedEnvelope,
+  FeedPolicy,
+  FeedSource,
+  FeedStatus,
+} from "../server/src/feed/feed.ts";
+import { defaultFeedPolicy, makeFeed } from "../server/src/feed/feed.ts";
 
 interface Event {
   readonly name: string;
@@ -22,7 +27,7 @@ const fold = (state: readonly string[], event: Event): readonly string[] => [
   event.name,
 ];
 
-const fastPolicy = { baseMs: 1, capMs: 2, resetAfterMs: 60_000 };
+const fastPolicy: FeedPolicy = { baseMs: 1, capMs: 2, resetAfterMs: 60_000 };
 
 // A read retried until it satisfies the predicate: the tests race the
 // feed's async progress instead of sleeping a fixed schedule.
@@ -36,11 +41,12 @@ const waitFor = <S>(
       : Effect.andThen(Effect.sleep("5 millis"), () => waitFor(read, satisfies))
   );
 
-// The first status that differs from `not`.
+// The first status that differs from `not`, typed as the feed's own
+// vocabulary so every assertion names the contract it checks.
 const nextStatus = (
   changes: Stream.Stream<FeedEnvelope<readonly string[]>>,
-  not: string
-): Effect.Effect<string, string> =>
+  not: FeedStatus
+): Effect.Effect<FeedStatus, string> =>
   changes.pipe(
     Stream.filter((envelope) => envelope.status !== not),
     Stream.map((envelope) => envelope.status),
@@ -53,6 +59,15 @@ const nextStatus = (
     )
   );
 
+it("the default backoff stays bounded", () => {
+  // The growth doubles per failure, capped: the shape the reconnect
+  // tests rely on, pinned here so a change to the defaults is a
+  // deliberate one.
+  assert.ok(defaultFeedPolicy.baseMs > 0);
+  assert.ok(defaultFeedPolicy.baseMs <= defaultFeedPolicy.capMs);
+  assert.ok(defaultFeedPolicy.resetAfterMs > 0);
+});
+
 it.live("a dropped source reconnects and says so", () =>
   Effect.gen(function* () {
     // Attempt 1 delivers two events then drops; attempt 2 delivers one.
@@ -63,7 +78,7 @@ it.live("a dropped source reconnects and says so", () =>
       source: {
         describe: (error) => `attempt failed (${error.kind})`,
         isPermanent: (error) => error.kind === "refused",
-        open: () =>
+        open: (): Stream.Stream<Event, SourceError> =>
           Stream.unwrap(
             Effect.map(
               Ref.updateAndGet(attempts, (i) => i + 1),
@@ -101,15 +116,16 @@ it.live("a dropped source reconnects and says so", () =>
 
 it.live("a permanent failure surfaces instead of retrying forever", () =>
   Effect.gen(function* () {
+    const refused: FeedSource<Event, SourceError> = {
+      describe: (error) => `refused (${error.kind})`,
+      isPermanent: (error) => error.kind === "refused",
+      open: () => Stream.fail<SourceError>({ kind: "refused" }),
+      policy: fastPolicy,
+    };
     const feed = yield* makeFeed<Event, SourceError, readonly string[]>({
       fold,
       initial: [],
-      source: {
-        describe: (error) => `refused (${error.kind})`,
-        isPermanent: (error) => error.kind === "refused",
-        open: () => Stream.fail<SourceError>({ kind: "refused" }),
-        policy: fastPolicy,
-      },
+      source: refused,
     });
     const denied = yield* Effect.timeout(
       nextStatus(feed.changes, "reconnecting"),
