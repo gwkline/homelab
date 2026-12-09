@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # Repo static checks; CI's `validate` job runs this. It does not cover the
 # `check` job (ultracite, oxfmt, typecheck, npm test), shell fixture tests,
-# or the panel e2e.
+# or the panel e2e. The TypeScript gates parse the code through the workspace
+# devDependencies, which the validate job installs only after this script, so
+# the anti-slop gate skips there and the check job's `npm run lint` runs it.
 #
 # Usage: ./scripts/verify.sh
-# Needs bash, git, shellcheck, kubectl, jq, openssl and gitleaks. actionlint,
+# Needs bash, git, shellcheck, kubectl, jq, openssl and gitleaks, plus
+# `npm ci` for the TypeScript gates. actionlint,
 # zizmor and hadolint are skipped when absent, except in CI, which installs
 # every tool at a pinned version with scripts/install-ci-tools.sh.
 set -euo pipefail
@@ -30,10 +33,19 @@ echo "==> shellcheck ($(git ls-files '*.sh' | wc -l | tr -d ' ') scripts)"
 # `# shellcheck shell=sh`.
 git ls-files -z '*.sh' | xargs -0 shellcheck -S warning || fail 'shell script lint'
 
-echo '==> package boundaries (self-tested)'
-# The allowed dependency directions from docs/console/architecture.md,
-# proven against deliberate fixture violations on every run.
+echo '==> TypeScript gates (self-tested)'
+# The allowed dependency directions from docs/console/architecture.md and the
+# anti-slop rules, each proven against deliberate fixture violations on every
+# run. The anti-slop gate parses through `typescript-api`, so it can only run
+# where the workspace dependencies are installed; CI's validate job runs this
+# script before `npm ci`, and its check job runs the same gate in `npm run
+# lint`, so a skip here loses no coverage in CI.
 node scripts/boundaries.mjs || fail 'package boundary gate'
+if [[ -d node_modules/typescript-api ]]; then
+  node scripts/ts-slop.mjs || fail 'anti-slop gate'
+else
+  echo '  SKIP: anti-slop gate (run npm ci; the check job runs it too)'
+fi
 
 echo '==> hadolint (Dockerfiles)'
 if optional_tool hadolint; then
