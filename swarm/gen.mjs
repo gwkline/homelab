@@ -1,4 +1,10 @@
 import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+// Anchor outputs to this script's own folder so the generator writes
+// swarm/tasks.json and swarm/.generated no matter where it runs from.
+const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 const T = [];
 const t = (id, tier, wave, title, owns, deps, done) =>
@@ -936,7 +942,7 @@ port("KN", 5, [
   ],
   [
     "Embedding providers (embedder.ts, part 1)",
-    "apps/knowledge/src/embed/providers.ts",
+    "apps/knowledge/src/embed/providers.ts apps/knowledge/tests/providers.test.ts",
     "",
   ],
   [
@@ -1472,7 +1478,7 @@ const visit = (id, stack = []) => {
 for (const x of T) {
   visit(x.id);
 }
-writeFileSync("tasks.json", JSON.stringify(T, null, 1));
+writeFileSync(path.join(HERE, "tasks.json"), JSON.stringify(T, null, 1));
 const WAVES = [
   "Wave 0 — Spine",
   "Wave 1 — Design system",
@@ -1494,8 +1500,8 @@ for (const [i, w] of WAVES.entries()) {
 }
 // Scratch outputs for a human diffing the generated tables; ignored,
 // never committed.
-mkdirSync("swarm/.generated", { recursive: true });
-writeFileSync("swarm/.generated/tasks-body.md", md);
+mkdirSync(path.join(HERE, ".generated"), { recursive: true });
+writeFileSync(path.join(HERE, ".generated/tasks-body.md"), md);
 const by = (k) => {
   const counts = {};
   for (const x of T) {
@@ -1533,7 +1539,7 @@ const spineNeeded = [
   ...new Set(preGate.flatMap(closure).filter((d) => d.startsWith("SP-"))),
 ].toSorted();
 writeFileSync(
-  "swarm/.generated/stats.json",
+  path.join(HERE, ".generated/stats.json"),
   JSON.stringify(
     {
       clashes,
