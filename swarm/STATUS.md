@@ -49,4 +49,8 @@ The DeepSeek flash probe (`opencode/deepseek-v4.1-flash`, V4.1 Flash 1017) PASSE
 
 ## Taken over from workers
 
-None yet.
+- **OP-19 (verify.sh TypeScript gates)** — taken over by the lead, not because the worker failed but because the environment killed it mid-task before it could commit. Its worktree held a coherent, nearly-complete diff (the anti-slop gate beside the boundary gate, with an availability guard for CI's validate job, which runs before `npm ci`); the orchestrator recovered it, ran task-check (after fixing the checker's oxfmt step to ignore files oxfmt does not format), and merged it with verify.sh green.
+
+## Salvage record
+
+No other child committed anything: all 36 worker branches are empty pointers, and the only worktree with an uncommitted diff was OP-19's.
