@@ -43,7 +43,7 @@ Wave accounting: 0 of 30 spine tasks closed; 8 partial with named gaps; SP-25 bl
 
 ## Waves 1-8
 
-Not started: every wave waits on the spine or on SP-29 approval. Dispatch begins when SP-01, SP-03, SP-04 and SP-05 land.
+The DeepSeek flash probe (`opencode/deepseek-v4.1-flash`, V4.1 Flash 1017) PASSED: DM-25 merged after the orchestrator ran task-check and read the code itself. **49 worker tasks are in flight** — every ready task: DM-01..DM-24 and DM-26, CL-19/25/29/32/33, PN-06, KN-05/06/11/12/13/20/27/28, FA-04/06/19, OP-06/07/08/11/16/18/19. One child (DM-14) received an empty task and was re-sent its brief inline. Merges happen in batches of about ten with the full gates after each batch; task-check runs on every child's branch before any merge. Remaining lead work in order: SP-08 (Live/Change contracts), SP-09 (generic Feed), then the spine toward SP-29.
 
 ## Taken over from workers
 
