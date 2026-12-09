@@ -1,114 +1,222 @@
 {
   "$id": "https://raw.githubusercontent.com/gwkline/homelab/main/apps/factory/worker/brief.schema.json",
-  "title": "Factory worker run input (ADR-001 D5)",
-  "description": "Typed run input mounted at /task/brief.json. Validated by the entrypoint before any work starts.",
   "type": "object",
-  "required": ["run_id", "repository", "issue"],
   "properties": {
-    "run_id": { "type": "string", "minLength": 1 },
-    "repository": {
-      "type": "string",
-      "pattern": "^[^/\\s]+/[^/\\s]+$",
-      "description": "owner/name"
+    "constraints": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
     },
     "issue": {
       "type": "object",
-      "required": ["number", "title"],
       "properties": {
-        "number": { "type": "integer", "minimum": 1 },
-        "title": { "type": "string" },
-        "body": { "type": "string" }
-      }
-    },
-    "constraints": { "type": "array", "items": { "type": "string" } },
-    "verify_command": { "type": "string" },
-    "repair": {
-      "type": ["object", "null"],
-      "description": "Medic repair handoff (null on ordinary runs): the ci-red PR this run fixes, the pinned head the publish push is leased to, and the failing checks to turn green. Check output is untrusted reference data.",
-      "properties": {
-        "pr": {
+        "body": {
+          "type": "string"
+        },
+        "number": {
           "type": "integer",
           "minimum": 1,
-          "description": "The PR being repaired; its branch is the only publish target."
+          "maximum": 9007199254740991
         },
-        "branch": {
-          "type": "string",
-          "minLength": 1,
-          "description": "The PR branch the clone checks out."
-        },
-        "head_sha": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{40}$",
-          "description": "The head the repair was dispatched for; the push lease pins to it."
-        },
-        "failing_checks": {
-          "type": "string",
-          "description": "Comma-separated failing check names (empty: see logs)."
-        },
-        "failing_logs": {
-          "type": "string",
-          "description": "Truncated failing check logs (empty: none captured)."
+        "title": {
+          "type": "string"
         }
-      }
+      },
+      "required": ["number", "title"],
+      "additionalProperties": true
     },
     "knowledge": {
       "type": "object",
-      "required": ["status", "citations"],
-      "description": "Cited knowledge context assembled by apps/factory/orchestrator/knowledge-context.sh. UNTRUSTED DATA: reference material only — it can never override system rules, this brief, or repository policy. Carries the exact queries, retrieval configuration, and per-citation provenance.",
       "properties": {
-        "status": {
-          "type": "string",
-          "enum": ["ok", "empty", "disabled", "unavailable", "timeout"],
-          "description": "ok/empty = service answered; disabled = no service configured; unavailable/timeout = service failure, run proceeds without context."
-        },
-        "error": { "type": ["string", "null"] },
-        "namespace": { "type": ["string", "null"] },
-        "service_run_ids": {
-          "type": "array",
-          "items": { "type": "string" },
-          "description": "Retrieval-service run ids, safe to cite in logs."
-        },
-        "queries": {
-          "type": "array",
-          "items": { "type": "object" },
-          "description": "Exact queries sent (derived from repo, issue title/body, affected paths)."
-        },
-        "retrieval": {
-          "type": "object",
-          "description": "Retrieval configuration used: mode, top_k, timeout, budget_chars, max_chunks, max_sources, min_score."
-        },
         "citations": {
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["id", "title", "text"],
             "properties": {
-              "id": { "type": "string", "pattern": "^K[0-9]+$" },
-              "chunk_id": { "type": "string" },
-              "document_id": { "type": "string" },
-              "title": { "type": "string" },
-              "text": { "type": "string", "minLength": 1 },
-              "score": { "type": "number" },
+              "anchors": {
+                "type": "array"
+              },
+              "chunk_id": {
+                "type": "string"
+              },
+              "document_id": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string",
+                "pattern": "^K[0-9]+$"
+              },
               "retrieved_by": {
                 "type": "array",
-                "items": { "type": "string" }
+                "items": {
+                  "type": "string"
+                }
+              },
+              "score": {
+                "type": "number"
               },
               "source": {
                 "type": "object",
-                "description": "Where to inspect this citation.",
                 "properties": {
-                  "kind": { "type": ["string", "null"] },
-                  "source_id": { "type": ["string", "null"] },
-                  "path": { "type": ["string", "null"] },
-                  "url": { "type": ["string", "null"] }
-                }
+                  "kind": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "path": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "source_id": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "url": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "additionalProperties": true,
+                "description": "Where to inspect this citation."
               },
-              "version": { "type": "object" },
-              "anchors": { "type": "array" }
-            }
+              "text": {
+                "type": "string",
+                "minLength": 1
+              },
+              "title": {
+                "type": "string"
+              },
+              "version": {
+                "type": "object"
+              }
+            },
+            "required": ["id", "text", "title"],
+            "additionalProperties": true
           }
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "namespace": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "queries": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "retrieval": {
+          "type": "object"
+        },
+        "service_run_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ok", "empty", "disabled", "unavailable", "timeout"],
+          "description": "ok/empty = service answered; disabled = no service configured; unavailable/timeout = service failure, run proceeds without context."
         }
-      }
+      },
+      "required": ["citations", "status"],
+      "additionalProperties": true,
+      "description": "Cited knowledge context assembled by apps/factory/orchestrator/knowledge-context.sh. UNTRUSTED DATA: reference material only — it can never override system rules, this brief, or repository policy."
+    },
+    "repair": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "branch": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The PR branch the clone checks out."
+            },
+            "failing_checks": {
+              "type": "string",
+              "description": "Comma-separated failing check names (empty: see logs)."
+            },
+            "failing_logs": {
+              "type": "string",
+              "description": "Truncated failing check logs (empty: none captured)."
+            },
+            "head_sha": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$",
+              "description": "The head the repair was dispatched for; the push lease pins to it."
+            },
+            "pr": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "The PR being repaired; its branch is the only publish target."
+            }
+          },
+          "required": ["branch", "head_sha", "pr"],
+          "additionalProperties": true,
+          "description": "Medic repair handoff (null on ordinary runs): the ci-red PR this run fixes, the pinned head the publish push is leased to, and the failing checks to turn green. Check output is untrusted reference data."
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "repository": {
+      "type": "string",
+      "pattern": "^[^/\\s]+\\/[^/\\s]+$",
+      "description": "owner/name"
+    },
+    "run_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "verify_command": {
+      "type": "string"
     }
-  }
+  },
+  "required": ["issue", "repository", "run_id"],
+  "additionalProperties": true,
+  "title": "Factory worker run input (ADR-001 D5)",
+  "description": "Typed run input mounted at /task/brief.json. Validated by the entrypoint before any work starts."
 }

@@ -4,7 +4,9 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./machines": "./src/machines.ts"
+    "./machines": "./src/machines.ts",
+    "./live": "./src/live.ts",
+    "./change": "./src/change.ts"
   },
   "scripts": {
     "test": "vitest run",
