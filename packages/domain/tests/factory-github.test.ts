@@ -22,7 +22,9 @@ const decodePullRequest = Schema.decodeUnknownResult(FactoryPullRequest);
 const encodePullRequest = Schema.encodeSync(FactoryPullRequest);
 const decodeMarker = Schema.decodeUnknownResult(FactoryRunMarker);
 const encodeMarker = Schema.encodeSync(FactoryRunMarker);
+const decodeLabel = Schema.decodeUnknownResult(FactoryLabel);
 const encodeLabel = Schema.encodeSync(FactoryLabel);
+const decodeWorkflow = Schema.decodeUnknownResult(FactoryWorkflow);
 const encodeWorkflow = Schema.encodeSync(FactoryWorkflow);
 
 // Rows as the GitHub REST endpoints return them: an admitted issue, a draft
@@ -245,10 +247,7 @@ it.prop(
   "factory labels round-trip through decode and encode",
   { label: FactoryLabel },
   ({ label }) => {
-    assert.deepEqual(
-      encodeLabel(Schema.decodeSync(FactoryLabel)(label)),
-      label
-    );
+    assert.deepEqual(encodeLabel(Result.getOrThrow(decodeLabel(label))), label);
   }
 );
 
@@ -257,7 +256,7 @@ it.prop(
   { workflow: FactoryWorkflow },
   ({ workflow }) => {
     assert.deepEqual(
-      encodeWorkflow(Schema.decodeSync(FactoryWorkflow)(workflow)),
+      encodeWorkflow(Result.getOrThrow(decodeWorkflow(workflow))),
       workflow
     );
   }
