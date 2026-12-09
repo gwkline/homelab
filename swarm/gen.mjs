@@ -453,7 +453,7 @@ const CL2 = [
   ],
   [
     "GitHub endpoints: workflow runs and container packages",
-    "packages/github/src/actions.ts packages/github/src/packages.ts",
+    "packages/github/src/actions.ts packages/github/src/packages.ts packages/github/src/client/tests/actions.test.ts packages/github/src/client/tests/packages.test.ts",
     "CL-25",
   ],
   [
@@ -922,7 +922,7 @@ port("KN", 5, [
   ],
   [
     "Git plumbing service for knowledge: clone, fetch, diff, cat-file through the process service",
-    "apps/knowledge/src/git/plumbing.ts",
+    "apps/knowledge/src/git/plumbing.ts apps/knowledge/tests/plumbing.test.ts",
     "CL-33",
   ],
   [
