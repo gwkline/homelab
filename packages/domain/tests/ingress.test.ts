@@ -9,9 +9,11 @@ const decode = Schema.decodeUnknownResult(IngressJson);
 const project = (sample: unknown) =>
   ingressFromJson(Result.getOrThrow(decode(sample)));
 
-// Captured read-only from the cluster: the panel Ingress carries a single
-// default backend and one TLS host, and the operator has assigned a
-// hostname.
+// Derived from the committed panel Ingress manifest
+// (deploy/panel/base) with the operator's status shape; the live API is
+// unreachable from this host (the SP-25 refusal), so the manifest is
+// the ground truth. The panel Ingress carries a single default backend
+// and one TLS host, and the operator has assigned a hostname.
 const panel = {
   metadata: {
     annotations: { "tailscale.com/tags": "tag:k8s-operator" },
