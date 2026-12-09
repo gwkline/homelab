@@ -59,6 +59,10 @@ Wave accounting: 0 of 30 spine tasks closed; 8 partial with named gaps; SP-25 bl
 
 **Verification rules in force:** task-check on every child branch before merge; full gates plus `npm ci --dry-run` per merge batch; green means the GitHub checks on the head commit read green, nothing less.
 
+## The slop-gate audit (f582608)
+
+task-check skipped `scripts/ts-slop.mjs` until f582608 fixed it. Every task merged before that fix has since passed the gate on the head: the merge-batch gate runs repo-wide lint, and the head (0a8d975, CI green) includes all of them. The one violation it ever caught — CL-27's 455-line pulls.ts — was fixed in the same batch that fixed the checker (177def3); no other pre-f582608 merge has a file over the budget, a clamp, a sync decode, or any other rule the gate enforces, on the head as of 0a8d975.
+
 ## Taken over from workers
 
 - **OP-19 (verify.sh TypeScript gates)** — taken over by the lead, not because the worker failed but because the environment killed it mid-task before it could commit. Its worktree held a coherent, nearly-complete diff (the anti-slop gate beside the boundary gate, with an availability guard for CI's validate job, which runs before `npm ci`); the orchestrator recovered it, ran task-check (after fixing the checker's oxfmt step to ignore files oxfmt does not format), and merged it with verify.sh green.
