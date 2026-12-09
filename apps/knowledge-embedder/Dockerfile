@@ -6,7 +6,11 @@ FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b
 WORKDIR /src
 COPY package.json package-lock.json ./
 COPY apps/knowledge-embedder/package.json apps/knowledge-embedder/
-RUN npm ci -w apps/knowledge-embedder --no-audit --no-fund
+# onnxruntime-node's postinstall pulls the CUDA execution-provider
+# libraries from NuGet by default — dead weight in a CPU-only sidecar,
+# and a network dependency that once 301'd mid-build. The npm package
+# already bundles the CPU binding for every platform; skip the download.
+RUN ONNXRUNTIME_NODE_INSTALL=skip npm ci -w apps/knowledge-embedder --no-audit --no-fund
 COPY apps/knowledge-embedder/ apps/knowledge-embedder/
 RUN npm run build -w apps/knowledge-embedder
 
@@ -31,7 +35,7 @@ ENV NODE_ENV=production
 # knowledge services: esbuild cannot inline the native onnxruntime binding.
 COPY package.json package-lock.json ./
 COPY apps/knowledge-embedder/package.json apps/knowledge-embedder/
-RUN npm ci -w apps/knowledge-embedder --omit=dev --no-audit --no-fund \
+RUN ONNXRUNTIME_NODE_INSTALL=skip npm ci -w apps/knowledge-embedder --omit=dev --no-audit --no-fund \
   && npm cache clean --force \
   # The node package ships binaries for every platform (~350 MiB of dead
   # weight here) and pulls the browser WASM runtime, which the node entry
