@@ -14,7 +14,11 @@
     "./job": "./src/job.ts",
     "./namespace": "./src/namespace.ts",
     "./cronjob": "./src/cronjob.ts",
-    "./service": "./src/service.ts"
+    "./service": "./src/service.ts",
+    "./daemonset": "./src/daemonset.ts",
+    "./node": "./src/node.ts",
+    "./replicaset": "./src/replicaset.ts",
+    "./statefulset": "./src/statefulset.ts"
   },
   "scripts": {
     "test": "vitest run",
