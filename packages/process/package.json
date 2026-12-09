@@ -8,7 +8,8 @@
     "./command": "./src/command.ts",
     "./errors": "./src/errors.ts",
     "./live": "./src/live.ts",
-    "./fake": "./src/fake.ts"
+    "./fake": "./src/fake.ts",
+    "./process": "./src/process.ts"
   },
   "scripts": {
     "test": "vitest run",
