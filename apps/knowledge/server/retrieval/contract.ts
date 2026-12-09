@@ -1,28 +1,115 @@
 import { z } from "@hono/zod-openapi";
+import { Schema } from "effect";
 
+import { RetrievalModeSchema } from "./config.ts";
 import type { RetrievalConfig } from "./config.ts";
 
-export type ApiErrorCode =
-  | "invalid_request"
-  | "unauthorized"
-  | "forbidden"
-  | "not_found"
-  | "internal_error"
-  | "store_unavailable"
-  | "timeout";
+const API_ERROR_CODES = [
+  "invalid_request",
+  "unauthorized",
+  "forbidden",
+  "not_found",
+  "internal_error",
+  "store_unavailable",
+  "timeout",
+] as const;
+const SOURCE_KINDS = ["github", "file", "url", "web", "git", "note"] as const;
+const VERSION_STATUSES = ["current", "superseded"] as const;
+
+// ── The contract, as Effect Schemas ────────────────────────────────────────
+// These are the definitions the new HttpApi app decodes with. The Zod mirror
+// below stays until that app replaces the Hono one; both read the same
+// literal sets so a new error code or source kind cannot land in only one.
+
+export const ApiErrorCodeSchema = Schema.Literals(API_ERROR_CODES);
+export type ApiErrorCode = typeof ApiErrorCodeSchema.Type;
+
+export const ApiErrorSchema = Schema.Struct({
+  error: Schema.Struct({
+    code: ApiErrorCodeSchema,
+    message: Schema.String,
+    runId: Schema.NullOr(Schema.String),
+  }),
+});
+export type ApiError = typeof ApiErrorSchema.Type;
+
+const ChannelScoreSchema = Schema.Struct({
+  rank: Schema.Int.check(Schema.isGreaterThan(0)),
+  score: Schema.Finite,
+});
+
+const ScoreBreakdownSchema = Schema.Struct({
+  bm25: Schema.NullOr(ChannelScoreSchema),
+  fused: ChannelScoreSchema,
+  vector: Schema.NullOr(ChannelScoreSchema),
+});
+
+const CitationAnchorSchema = Schema.Union([
+  Schema.Struct({
+    end: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+    start: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+    type: Schema.Literal("offset"),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("heading"),
+    value: Schema.NonEmptyString,
+  }),
+]);
+export type CitationAnchor = typeof CitationAnchorSchema.Type;
+
+const DocumentVersionSchema = Schema.Struct({
+  commit: Schema.NullOr(Schema.String),
+  createdAt: Schema.String,
+  status: Schema.Literals(VERSION_STATUSES),
+  versionId: Schema.NonEmptyString,
+});
+
+const SourceRefSchema = Schema.Struct({
+  kind: Schema.Literals(SOURCE_KINDS),
+  path: Schema.NullOr(Schema.String),
+  sourceId: Schema.NonEmptyString,
+  url: Schema.NullOr(Schema.String),
+});
+
+const ProvenanceSchema = Schema.Struct({
+  ingestedAt: Schema.String,
+  ingestionEventId: Schema.NonEmptyString,
+});
+
+export const SearchResultSchema = Schema.Struct({
+  anchors: Schema.NonEmptyArray(CitationAnchorSchema),
+  chunkId: Schema.NonEmptyString,
+  documentId: Schema.NonEmptyString,
+  namespace: Schema.String,
+  provenance: ProvenanceSchema,
+  scores: ScoreBreakdownSchema,
+  source: SourceRefSchema,
+  tags: Schema.Array(Schema.String),
+  text: Schema.NonEmptyString,
+  title: Schema.String,
+  version: DocumentVersionSchema,
+});
+export type SearchResult = typeof SearchResultSchema.Type;
+
+export const SearchResponseSchema = Schema.Struct({
+  mode: RetrievalModeSchema,
+  namespace: Schema.String,
+  results: Schema.Array(SearchResultSchema),
+  runId: Schema.String,
+  topK: Schema.Int.check(Schema.isGreaterThan(0)),
+  totalCandidates: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+});
+export type SearchResponse = typeof SearchResponseSchema.Type;
+
+// ── The Hono/OpenAPI mirror ────────────────────────────────────────────────
+// The current app still validates and documents with Zod, so these schemas
+// describe the same wire shapes for it. They are deleted with the app in
+// KN-23; the Schema definitions above are the source of truth.
 
 export const errorSchema = z
   .object({
     error: z.object({
-      code: z.enum([
-        "invalid_request",
-        "unauthorized",
-        "forbidden",
-        "not_found",
-        "internal_error",
-        "store_unavailable",
-        "timeout",
-      ]),
+      code: z.enum(API_ERROR_CODES),
       message: z.string(),
       runId: z.string().nullable(),
     }),
@@ -88,12 +175,12 @@ const versionSchema = z.object({
   createdAt: z
     .string()
     .describe("When this document version was ingested (ISO-8601)."),
-  status: z.enum(["current", "superseded"]),
+  status: z.enum(VERSION_STATUSES),
   versionId: z.string(),
 });
 
 const sourceSchema = z.object({
-  kind: z.enum(["github", "file", "url", "web", "git", "note"]),
+  kind: z.enum(SOURCE_KINDS),
   path: z
     .string()
     .nullable()
@@ -156,30 +243,59 @@ export const searchResponseSchema = z.object({
     .describe("Fused candidates before applying topK."),
 });
 
-// Schemas depend on deployment limits, so they are built per config. The same
-// instances validate requests and generate the OpenAPI document.
+const searchFiltersSchema = z
+  .object({
+    includeSuperseded: z
+      .boolean()
+      .optional()
+      .describe(
+        "Re-include superseded document versions. Deleted versions are never returned."
+      ),
+    sourceIds: z
+      .array(z.string().min(1))
+      .max(50)
+      .optional()
+      .describe("Restrict to these source identities."),
+    tags: z
+      .array(z.string().min(1))
+      .max(10)
+      .optional()
+      .describe("Chunk must carry every listed tag."),
+  })
+  .optional();
+
+// Schemas depend on deployment limits, so they are built per config. The
+// Schema is what the new app decodes with; the Zod instance documents and
+// validates requests on the current Hono app.
 export const buildContract = (config: RetrievalConfig) => {
-  const searchRequestSchema = z.object({
-    filters: z
-      .object({
-        includeSuperseded: z
-          .boolean()
-          .optional()
-          .describe(
-            "Re-include superseded document versions. Deleted versions are never returned."
-          ),
-        sourceIds: z
-          .array(z.string().min(1))
-          .max(50)
-          .optional()
-          .describe("Restrict to these source identities."),
-        tags: z
-          .array(z.string().min(1))
-          .max(10)
-          .optional()
-          .describe("Chunk must carry every listed tag."),
+  const searchRequest = Schema.Struct({
+    filters: Schema.optionalKey(
+      Schema.Struct({
+        includeSuperseded: Schema.optionalKey(Schema.Boolean),
+        sourceIds: Schema.optionalKey(
+          Schema.Array(Schema.NonEmptyString).check(Schema.isMaxLength(50))
+        ),
+        tags: Schema.optionalKey(
+          Schema.Array(Schema.NonEmptyString).check(Schema.isMaxLength(10))
+        ),
       })
-      .optional(),
+    ),
+    mode: Schema.optionalKey(RetrievalModeSchema),
+    namespace: Schema.optionalKey(
+      Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,63}$/u))
+    ),
+    query: Schema.NonEmptyString.check(
+      Schema.isMaxLength(config.maxQueryLength)
+    ),
+    topK: Schema.optionalKey(
+      Schema.Int.check(
+        Schema.isGreaterThan(0),
+        Schema.isLessThanOrEqualTo(config.maxTopK)
+      )
+    ),
+  });
+  const searchRequestSchema = z.object({
+    filters: searchFiltersSchema,
     mode: retrievalModeSchema.optional(),
     namespace: z
       .string()
@@ -205,11 +321,9 @@ export const buildContract = (config: RetrievalConfig) => {
         `Results to return (1-${config.maxTopK}); defaults to ${config.defaultTopK}.`
       ),
   });
-  return { searchRequestSchema };
+  return { searchRequest, searchRequestSchema };
 };
 
-export type SearchRequest = z.infer<
-  ReturnType<typeof buildContract>["searchRequestSchema"]
->;
-export type SearchResponse = z.infer<typeof searchResponseSchema>;
-export type SearchResult = z.infer<typeof searchResultSchema>;
+export type SearchRequest = ReturnType<
+  typeof buildContract
+>["searchRequest"]["Type"];
