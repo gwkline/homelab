@@ -8,7 +8,11 @@
     "./pod": "./src/pod.ts",
     "./quantity": "./src/quantity.ts",
     "./series": "./src/series.ts",
-    "./ingress": "./src/ingress.ts"
+    "./ingress": "./src/ingress.ts",
+    "./caller": "./src/caller.ts",
+    "./deployment": "./src/deployment.ts",
+    "./job": "./src/job.ts",
+    "./namespace": "./src/namespace.ts"
   },
   "scripts": {
     "test": "vitest run",
