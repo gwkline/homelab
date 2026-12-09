@@ -1202,7 +1202,7 @@ port("OP", 5, [
     "tools/t3code/init-workspace.ts",
     "OP-02",
   ],
-  ["t3code agent state (agent-state.sh)", "tools/t3code/agent-state.ts", ""],
+  ["t3code agent state (agent-state.sh)", "tools/t3code/agent-state.ts tools/t3code/tests/agent-state.test.ts", ""],
   [
     "Docker port client TCP relay (docker-port-client.py)",
     "tools/t3code/docker-port-client.ts",

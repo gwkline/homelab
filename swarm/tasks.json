@@ -2489,7 +2489,7 @@
     "deps": ["SP-01", "SP-03"],
     "done": "Existing tests ported first and passing against the new code; where none existed, characterisation tests written against the old code first",
     "id": "OP-06",
-    "owns": "tools/t3code/agent-state.ts",
+    "owns": "tools/t3code/agent-state.ts tools/t3code/tests/agent-state.test.ts",
     "tier": "worker",
     "title": "t3code agent state (agent-state.sh)",
     "wave": 5
