@@ -12,7 +12,8 @@
     "./DataTable": "./src/data-table.ts",
     "./LineChart": "./src/chart.ts",
     "./Page": "./src/page.ts",
-    "./fonts.css": "./src/fonts.css"
+    "./fonts.css": "./src/fonts.css",
+    "./Icon": "./src/icon/icon.ts"
   },
   "scripts": {
     "test": "vitest run",
@@ -20,5 +21,8 @@
   },
   "dependencies": {
     "effect": "4.2.1"
+  },
+  "devDependencies": {
+    "lucide-static": "1.89.0"
   }
 }

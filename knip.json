@@ -6,7 +6,8 @@
       "ignoreBinaries": ["kubectl"]
     },
     "packages/design": {
-      "entry": ["src/*.ts", "tests/*.test.ts"]
+      "entry": ["src/*.ts", "tests/*.test.ts"],
+      "ignoreDependencies": ["lucide-static"]
     },
     "packages/domain": {
       "entry": ["src/*.ts", "tests/*.test.ts"]

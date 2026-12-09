@@ -1,13 +1,14 @@
 // The machines page's component definition and its pure helpers: the
 // sort model, the status vocabulary, and the age/usage formatting every
-// render shares. The view lives in machines-page.ts.
+// render shares. The view lives in machines-page.ts; the route piece
+// and nav entry live in machines-route.ts (leaves).
 import type { MachineUsage } from "@homelab/api/machines";
 import type { Machine } from "@homelab/domain/machine";
 import { Order, Schema } from "effect";
 import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
-import { AppRoute } from "../routes.ts";
+import { AppRoute } from "../registry/routes.ts";
 import { WatchMachines } from "./queries.ts";
 
 export const SortColumn = Schema.Literals([

@@ -13,7 +13,7 @@ import { App } from "./app.ts";
 
 import "./styles.css";
 import { MachinesClient } from "./client.ts";
-import { AppRoute } from "./routes.ts";
+import { AppRoute } from "./registry/routes.ts";
 import { savedTheme } from "./theme.ts";
 
 // Same-origin WebSocket; the tailnet ingress upgrades it.

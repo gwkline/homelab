@@ -9,6 +9,7 @@ import { Html } from "effect/ui/html";
 import { TestHost } from "effect/ui/testing";
 import { assert, describe } from "vitest";
 
+import type { Reading } from "../web/src/data/reading.ts";
 import { readQuery, readStream } from "../web/src/data/reading.ts";
 import { StaleBanner } from "../web/src/data/stale-banner.ts";
 
@@ -80,7 +81,9 @@ describe("readStream", () => {
 
 describe("readQuery", () => {
   it("keeps the previous value on failure and reads down", () => {
-    const reading = readQuery<number, string>(failureWithPrevious(42));
+    const reading = readQuery<number, string>(
+      failureWithPrevious(42, "the transport is down")
+    );
     assert.equal(reading.state, "down");
     assert.equal(reading.data, 42);
   });
@@ -89,32 +92,34 @@ describe("readQuery", () => {
 // The banner, mounted the way a page mounts it: a down transport with
 // cached data renders the stale story — what happened, what is shown,
 // and how old it is.
-const BannerProbe = Html.component({
-  model: Schema.Null,
-  name: "BannerProbe",
-}).make({
-  init: () => null,
-  update: () => null,
-  view: (h) =>
-    h.div.children(
-      StaleBanner(
-        h,
-        {
-          asOf: STAMP,
-          data: envelope("live", STAMP),
-          state: "down",
-        },
-        "machines"
-      )
-    ),
-});
+const BannerProbe = (name: string, reading: Reading<unknown>, what: string) =>
+  Html.component({
+    message: Schema.Never,
+    model: Schema.Null,
+    name,
+  }).make({
+    init: () => null,
+    update: (_$, message) => message,
+    view: (h) => h.div.children(StaleBanner(h, reading, what)),
+  });
 
 describe("the stale banner", () => {
   it.effect(
     "renders cached data plus why it is stale when the transport is down",
     () =>
       Effect.gen(function* () {
-        const root = yield* TestHost.mount(BannerProbe, {});
+        const root = yield* TestHost.mount(
+          BannerProbe(
+            "StaleProbe",
+            {
+              asOf: STAMP,
+              data: envelope("live", STAMP),
+              state: "down",
+            },
+            "machines"
+          ),
+          {}
+        );
         const text = root.text();
         assert.include(text, "The server is unreachable.");
         assert.include(text, "showing the last known machines");
@@ -125,21 +130,11 @@ describe("the stale banner", () => {
   it.effect("without data the banner says only what happened", () =>
     Effect.gen(function* () {
       const root = yield* TestHost.mount(
-        Html.component({
-          model: Schema.Null,
-          name: "EmptyProbe",
-        }).make({
-          init: () => null,
-          update: () => null,
-          view: (h) =>
-            h.div.children(
-              StaleBanner(
-                h,
-                { asOf: null, data: null, state: "down" },
-                "machines"
-              )
-            ),
-        }),
+        BannerProbe(
+          "EmptyProbe",
+          { asOf: null, data: null, state: "down" },
+          "machines"
+        ),
         {}
       );
       const text = root.text();
@@ -151,25 +146,15 @@ describe("the stale banner", () => {
   it.effect("a live reading renders no banner at all", () =>
     Effect.gen(function* () {
       const root = yield* TestHost.mount(
-        Html.component({
-          model: Schema.Null,
-          name: "LiveProbe",
-        }).make({
-          init: () => null,
-          update: () => null,
-          view: (h) =>
-            h.div.children(
-              StaleBanner(
-                h,
-                {
-                  asOf: STAMP,
-                  data: envelope("live", STAMP),
-                  state: "live",
-                },
-                "machines"
-              )
-            ),
-        }),
+        BannerProbe(
+          "LiveProbe",
+          {
+            asOf: STAMP,
+            data: envelope("live", STAMP),
+            state: "live",
+          },
+          "machines"
+        ),
         {}
       );
       const text = root.text();

@@ -1,0 +1,15 @@
+// The app's route union, composed from each page module's route piece.
+// This module imports only the defs — it is the leaf every page and the
+// bindings can depend on, so no cycle can reach it.
+import { Route } from "effect/ui";
+
+import { MachineRoute } from "../machines/machine-route.ts";
+import { MachinesRoute } from "../machines/machines-route.ts";
+
+// The 404 catch-all stays last — Route.union tries members in order.
+export const AppRoute = Route.union({
+  Machine: MachineRoute,
+  Machines: MachinesRoute,
+  NotFound: Route.make("/*", {}),
+});
+export type AppRoute = typeof AppRoute.Type;

@@ -214,7 +214,8 @@ it.effect("the fold publishes live envelopes with merged usage", () =>
       Stream.filter((watch) => watch.status === "live"),
       Stream.runHead
     );
-    expectSome(live);
+    const liveWatch = yield* expectSome(live);
+    assert.equal(liveWatch.status, "live");
 
     const withUsage = yield* state.machineChanges.pipe(
       Stream.filter((watch) => watch.usage.length > 0),

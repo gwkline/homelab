@@ -1,12 +1,13 @@
 // The app shell: the sidebar, the theme toggle, and the routed pages.
 // The theme provider is hosted here so any depth can read and toggle it.
+// Every page, route and nav entry comes from the registry — this file
+// composes the shell and nothing else; a new page never edits it.
 import { Schema } from "effect";
 import { Component, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
-import { MachinePageLive } from "./machines/machine-page.ts";
-import { MachinesPageLive } from "./machines/machines-page.ts";
-import { AppRoute } from "./routes.ts";
+import { childrenOf, navEntries } from "./registry/index.ts";
+import { AppRoute } from "./registry/routes.ts";
 import { Theme, ThemeLayers, ThemeMessage, ThemeKind } from "./theme.ts";
 
 const AppMessage = UiSchema.TaggedEnum({
@@ -34,20 +35,11 @@ const ThemeToggle = Html.component({
 });
 
 const AppDef = Html.component({
-  // The pages are bound children: the machines page keeps its scroll and
-  // results while a detail page is open, and the detail page is keyed by
-  // machine name, so leaving it ends its pod stream.
-  children: ($) => ({
-    machine:
-      $.model.route._tag === "Machine" &&
-      Component.child(MachinePageLive, {
-        key: $.model.route.params.name,
-        props: { machine: $.model.route.params.name },
-      }),
-    machines: Component.child(MachinesPageLive, {
-      props: { route: $.model.route },
-    }),
-  }),
+  // The pages are bound children, composed by the registry: the list
+  // keeps its scroll and results while a detail page is open, and the
+  // detail page is keyed by machine name, so leaving it ends its pod
+  // stream.
+  children: ($) => childrenOf($.model.route),
   message: AppMessage,
   model: Schema.Struct({ route: AppRoute }),
   name: "App",
@@ -74,17 +66,16 @@ const Sidebar = AppDef.fragment((h, route: AppRoute) =>
           h.span.class("sidebar-sub").children("console")
         ),
       h.ul.class("sidebar-nav").children(
-        h.li.key("machines").children(
-          h.a
-            .attr("href", AppRoute.Machines.href())
-            .attrs({
-              "aria-current":
-                route._tag === "Machines" || route._tag === "Machine"
-                  ? "page"
-                  : undefined,
-            })
-            .class("sidebar-link")
-            .children("Machines")
+        navEntries.map((entry) =>
+          h.li.key(entry.label).children(
+            h.a
+              .attr("href", entry.href())
+              .attrs({
+                "aria-current": entry.active(route) ? "page" : undefined,
+              })
+              .class("sidebar-link")
+              .children(entry.label)
+          )
         )
       ),
       h.div.class("sidebar-foot").children(ThemeToggle(h, {}))
@@ -117,22 +108,20 @@ const AppNoDeps = AppDef.make({
 // The route picks the placed child; the nested branches name themselves.
 const pageFor = AppDef.fragment((h, model: { route: AppRoute }) => {
   if (model.route._tag === "Machine") {
-    return h.children.machine({
+    return h.children.detail({
       fallback: () => h.p.attr("role", "status").children("Opening machine…"),
     });
   }
   if (model.route._tag === "NotFound") {
-    return h.section
-      .class("page")
-      .children(
-        h.h1.class("page-title").children("Not found"),
-        h.a
-          .attr("href", AppRoute.Machines.href())
-          .class("back-link")
-          .children("Machines")
-      );
+    return h.section.class("page").children(
+      h.h1.class("page-title").children("Not found"),
+      h.a
+        .attr("href", navEntries[0]?.href() ?? "/")
+        .class("back-link")
+        .children(navEntries[0]?.label ?? "home")
+    );
   }
-  return h.children.machines();
+  return h.children.list();
 });
 
 // Theme takes a required prop, so it is listed with the host's props

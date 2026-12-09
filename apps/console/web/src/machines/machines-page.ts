@@ -17,7 +17,7 @@ import type { Html } from "effect/ui/html";
 
 import { readStream } from "../data/reading.ts";
 import { StaleBanner } from "../data/stale-banner.ts";
-import { AppRoute } from "../routes.ts";
+import { AppRoute } from "../registry/routes.ts";
 import type { SortColumn } from "./machines-page-def.ts";
 import {
   MachinesMessage,

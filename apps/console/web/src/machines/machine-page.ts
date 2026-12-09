@@ -14,7 +14,7 @@ import { Component } from "effect/ui";
 import type { Html } from "effect/ui/html";
 import type { Input } from "effect/ui/View";
 
-import { AppRoute } from "../routes.ts";
+import { AppRoute } from "../registry/routes.ts";
 import type { PodSort } from "./machine-page-def.ts";
 import {
   MachineMessage,
