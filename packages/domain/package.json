@@ -12,7 +12,9 @@
     "./caller": "./src/caller.ts",
     "./deployment": "./src/deployment.ts",
     "./job": "./src/job.ts",
-    "./namespace": "./src/namespace.ts"
+    "./namespace": "./src/namespace.ts",
+    "./cronjob": "./src/cronjob.ts",
+    "./service": "./src/service.ts"
   },
   "scripts": {
     "test": "vitest run",
