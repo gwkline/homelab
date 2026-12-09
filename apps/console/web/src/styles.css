@@ -1,6 +1,7 @@
 /* The console's own layout rules, on the design package's tokens: every
  * colour, spacing and size here is a token; raw values live only in the
  * design package. */
+@import "@homelab/design/fonts.css";
 @import "@homelab/design/tokens.css";
 @import "@homelab/design/base.css";
 
@@ -78,6 +79,7 @@
   border-radius: var(--r-sm);
   background: var(--surface);
   color: var(--fg-muted);
+  font: inherit;
   font-size: var(--text-xs);
 }
 

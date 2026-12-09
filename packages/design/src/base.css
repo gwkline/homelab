@@ -101,6 +101,14 @@ body {
   --status: var(--fg-subtle);
 }
 
+/* A usage reading that cannot be true: shown, named, and red — never
+ * clamped into a plausible number. */
+.usage-issue {
+  color: var(--danger);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
 /* Secondary prose. */
 .muted {
   color: var(--fg-muted);

@@ -6,12 +6,11 @@
  */
 :root,
 [data-theme="light"] {
-  --font-sans:
-    system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", Roboto,
-    "Helvetica Neue", sans-serif;
-  --font-mono:
-    ui-monospace, "SF Mono", "Cascadia Mono", "Segoe UI Mono", Menlo, Consolas,
-    monospace;
+  /* Self-hosted (fonts.css) so every browser and every CI screenshot
+   * host renders the same faces; the system stack is only the
+   * last-resort fallback. */
+  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
 
   --text-xs: 12px;
   --text-xs-line: 1.45;
