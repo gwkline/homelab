@@ -35,6 +35,20 @@ describe("fixture world", () => {
     ]);
   });
 
+  it("spaces its samples one hour apart", () => {
+    const { world } = scenarioWorld("healthy");
+    const series = world.metricSeries.find(
+      (candidate) => candidate.labels.node === "server"
+    );
+    const stamps = series?.samples.map((sample) => sample.at) ?? [];
+    const [first] = stamps;
+    expect(first).toBe(FIXTURE_WINDOW_START_MS);
+    for (let index = 1; index < stamps.length; index += 1) {
+      const gap = stamps[index] - (stamps[index - 1] ?? 0);
+      expect(gap).toBe(3_600_000);
+    }
+  });
+
   it("healthy: five Ready machines and pods that are all Running or done", () => {
     const { world } = scenarioWorld("healthy");
     expect(world.machines).toHaveLength(5);

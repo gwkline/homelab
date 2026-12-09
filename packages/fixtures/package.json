@@ -7,6 +7,11 @@
     "./catalog": "./src/catalog.ts",
     "./scenario": "./src/scenario.ts",
     "./seed": "./src/seed.ts",
+    "./servers/github": "./src/servers/github.ts",
+    "./servers/http": "./src/servers/http.ts",
+    "./servers/kubernetes": "./src/servers/kubernetes.ts",
+    "./servers/loki": "./src/servers/loki.ts",
+    "./servers/victoriametrics": "./src/servers/victoriametrics.ts",
     "./types": "./src/types.ts",
     "./world": "./src/world.ts"
   },
@@ -19,6 +24,10 @@
     "effect": "4.2.1"
   },
   "devDependencies": {
-    "@effect/vitest": "4.2.1"
+    "@effect/platform-node": "4.2.1",
+    "@effect/vitest": "4.2.1",
+    "@homelab/github": "0.1.0",
+    "@homelab/k8s": "0.1.0",
+    "@homelab/victoriametrics": "0.1.0"
   }
 }

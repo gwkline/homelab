@@ -82,7 +82,10 @@ export const fixtureWorld = (): FixtureWorld => {
   for (const machine of MACHINES) {
     const samples: { at: number; value: number }[] = [];
     for (let step = 0; step < 12; step += 1) {
-      const atSeconds = windowStart + step * HOUR_MS;
+      // One sample per hour: HOUR_MS is milliseconds, and this
+      // counter is seconds — mixing them once spread the samples a
+      // thousand hours apart.
+      const atSeconds = windowStart + step * (HOUR_MS / 1000);
       samples.push({
         at: atSeconds * 1000,
         value: Number(cpuSeries(machine, atSeconds).toFixed(6)),

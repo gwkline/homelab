@@ -40,7 +40,16 @@ const ALLOWED = {
   "packages/design": ["@homelab/domain", "@homelab/api"],
   "packages/domain": [],
   "packages/factory-core": ["@homelab/domain", "@homelab/github"],
-  "packages/fixtures": ["@homelab/domain"],
+  // The fixtures package is a test and dev boundary, not a runtime
+  // one: its servers exist to be exercised by the real clients, so it
+  // may depend on them in its tests. No client depends on fixtures, so
+  // the direction stays one-way and cycle-free.
+  "packages/fixtures": [
+    "@homelab/domain",
+    "@homelab/github",
+    "@homelab/k8s",
+    "@homelab/victoriametrics",
+  ],
   "packages/github": ["@homelab/domain"],
   "packages/k8s": ["@homelab/domain"],
   "packages/loki": ["@homelab/domain"],
