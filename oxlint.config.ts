@@ -46,6 +46,18 @@ export default {
       rules: { "no-bitwise": "off" },
     },
     {
+      // Specimen files for the anti-slop gate: each one deliberately
+      // contains the violation its rule bans, so the ordinary linter
+      // would flag the point of the file. ts-slop's self-test is the
+      // only judge that matters for them.
+      files: ["scripts/ts-slop-fixtures/**"],
+      rules: {
+        "typescript/no-explicit-any": "off",
+        "typescript/no-non-null-assertion": "off",
+        "unicorn/no-empty-file": "off",
+      },
+    },
+    {
       // The metrics fixture's seeded integer hash is bitwise by
       // definition, and its magic constants are one word each — it is
       // what makes the fixture deterministic.

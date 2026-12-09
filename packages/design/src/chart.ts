@@ -19,7 +19,9 @@ const yAt = (value: number, max: number): number =>
 
 // Percent charts are anchored to 0–100: a line that only fills its own
 // min–max would lie about where saturation begins.
-const maxOf = (values: readonly number[]): number => Math.max(100, ...values);
+const maxOf = (values: readonly number[]): number =>
+  // slop: an axis floor, not a clamp on a reading
+  Math.max(100, ...values);
 
 const formatValue = (value: number): string => `${value.toFixed(0)}%`;
 
