@@ -12,6 +12,7 @@ export const PodPhase = Schema.Literals([
   "Failed",
   "Unknown",
 ]);
+export type PodPhase = typeof PodPhase.Type;
 
 export const PodSummary = Schema.Struct({
   created: Schema.String,
@@ -31,3 +32,90 @@ export const PodsOnMachine = Schema.Struct({
   pods: Schema.Array(PodSummary),
 });
 export type PodsOnMachine = typeof PodsOnMachine.Type;
+
+// The scheduler assigns exactly one QoS class from the containers' requests
+// and limits; the strings are the API's, so the detail page can branch on
+// them instead of re-deriving the class from resources.
+export const PodQosClass = Schema.Literals([
+  "BestEffort",
+  "Burstable",
+  "Guaranteed",
+]);
+export type PodQosClass = typeof PodQosClass.Type;
+
+// An amount a container declares for CPU or memory. A container that sets
+// no request or limit has no amount; null keeps that distinct from a
+// declared zero.
+const ResourceAmounts = Schema.Struct({
+  cpuCores: Schema.NullOr(Schema.Finite),
+  memoryBytes: Schema.NullOr(Schema.Finite),
+});
+export type PodResourceAmounts = typeof ResourceAmounts.Type;
+
+export const PodContainerResources = Schema.Struct({
+  limits: ResourceAmounts,
+  requests: ResourceAmounts,
+});
+export type PodContainerResources = typeof PodContainerResources.Type;
+
+// A container is in exactly one of the three states the kubelet reports.
+// A waiting or terminated reason is an open string (CrashLoopBackOff,
+// OOMKilled, ...) and is carried as the API sends it; the state itself is
+// the closed set the UI branches on.
+export const PodContainerState = Schema.TaggedUnion({
+  Running: { startedAt: Schema.String },
+  Terminated: {
+    exitCode: Schema.Finite,
+    finishedAt: Schema.NullOr(Schema.String),
+    reason: Schema.NullOr(Schema.String),
+    startedAt: Schema.NullOr(Schema.String),
+  },
+  Waiting: {
+    message: Schema.NullOr(Schema.String),
+    reason: Schema.NullOr(Schema.String),
+  },
+});
+export type PodContainerState = typeof PodContainerState.Type;
+
+// One container of a pod. name and image are free-form API values, while
+// ready, restarts and state come from the matching containerStatus. A pod
+// the scheduler has not started has no containerStatus yet, so state stays
+// null rather than inventing a waiting state the API never reported.
+export const PodContainer = Schema.Struct({
+  image: Schema.String,
+  name: Schema.String,
+  ready: Schema.Boolean,
+  resources: PodContainerResources,
+  restarts: Schema.Finite,
+  state: Schema.NullOr(PodContainerState),
+});
+export type PodContainer = typeof PodContainer.Type;
+
+// An ownerReference as the detail page follows it. kind is deliberately
+// open: the console tracks ReplicaSet, StatefulSet, DaemonSet and Job today,
+// but a custom resource can own a pod, so a closed set would reject the API.
+export const PodOwner = Schema.Struct({
+  controller: Schema.Boolean,
+  kind: Schema.String,
+  name: Schema.String,
+});
+export type PodOwner = typeof PodOwner.Type;
+
+// The aggregate the pod detail page works from. owners keeps the API's
+// reference order so a caller can walk the chain; PodSummary stays the
+// lighter row the lists and the machines page use.
+export const Pod = Schema.Struct({
+  containers: Schema.Array(PodContainer),
+  // ISO 8601, as the API returns it.
+  created: Schema.String,
+  initContainers: Schema.Array(PodContainer),
+  name: Schema.String,
+  namespace: Schema.String,
+  nodeName: Schema.NullOr(Schema.String),
+  owners: Schema.Array(PodOwner),
+  phase: PodPhase,
+  // A pod whose status the API has not populated yet carries no class, so
+  // null keeps that absence visible instead of choosing one.
+  qosClass: Schema.NullOr(PodQosClass),
+});
+export type Pod = typeof Pod.Type;
