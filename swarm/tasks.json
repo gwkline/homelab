@@ -2021,7 +2021,7 @@
     "deps": ["KN-06", "SP-01", "SP-03"],
     "done": "Existing tests ported first and passing against the new code; where none existed, characterisation tests written against the old code first",
     "id": "KN-07",
-    "owns": "apps/knowledge/src/embed/engine.ts",
+    "owns": "apps/knowledge/src/embed/engine.ts apps/knowledge/tests/engine.test.ts",
     "tier": "worker",
     "title": "Batched, retrying embedding engine (embedder.ts, part 2)",
     "wave": 5
