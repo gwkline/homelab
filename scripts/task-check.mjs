@@ -92,10 +92,16 @@ if (outside.length > 0) {
   );
 }
 
+// oxfmt owns these shapes; shell scripts, YAML and Dockerfiles belong
+// to shellcheck, actionlint and hadolint in scripts/verify.sh instead.
+const oxfmtHandles = /\.(?:m?[jt]sx?|json|css|md)$/u;
 if (touched.length > 0) {
+  const formattable = touched.filter((f) => oxfmtHandles.test(f));
   // Format: only the files this task touched.
   try {
-    run("npx", ["oxfmt", "--check", ...touched]);
+    if (formattable.length > 0) {
+      run("npx", ["oxfmt", "--check", ...formattable]);
+    }
   } catch {
     failures.push(`oxfmt: formatting issues in the task's files`);
   }
