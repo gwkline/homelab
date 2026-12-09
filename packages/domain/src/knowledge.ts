@@ -271,8 +271,3 @@ export const KnowledgeIngestJob = Schema.Struct({
   status: KnowledgeJobState,
 });
 export type KnowledgeIngestJob = typeof KnowledgeIngestJob.Type;
-
-// The panel polls a sync job and the ingest API answers with the same row,
-// so one schema keeps the two views from drifting.
-export const KnowledgeSyncJob = KnowledgeIngestJob;
-export type KnowledgeSyncJob = KnowledgeIngestJob;
