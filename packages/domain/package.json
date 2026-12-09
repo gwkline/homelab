@@ -31,7 +31,8 @@
     "./topology": "./src/topology.ts",
     "./cron": "./src/cron.ts",
     "./devtool": "./src/devtool.ts",
-    "./deploy": "./src/deploy.ts"
+    "./deploy": "./src/deploy.ts",
+    "./knowledge": "./src/knowledge.ts"
   },
   "scripts": {
     "test": "vitest run",
