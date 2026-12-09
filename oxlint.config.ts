@@ -68,6 +68,16 @@ export default {
       },
     },
     {
+      // The fixture world's addressable noise is the same seeded
+      // integer hash, in its own package: bitwise by definition, magic
+      // constants one word each.
+      files: ["packages/fixtures/src/seed.ts"],
+      rules: {
+        "no-bitwise": "off",
+        "unicorn/numeric-separators-style": "off",
+      },
+    },
+    {
       // Effect idioms read as violations to rules written for plain async
       // code: Schema's value+type export is declaration merging, the
       // generator in Effect.gen takes its span name from the wrapper,

@@ -1,0 +1,24 @@
+{
+  "name": "@homelab/fixtures",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./catalog": "./src/catalog.ts",
+    "./scenario": "./src/scenario.ts",
+    "./seed": "./src/seed.ts",
+    "./types": "./src/types.ts",
+    "./world": "./src/world.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "effect-tsgo tsc -p . --noEmit"
+  },
+  "dependencies": {
+    "@homelab/domain": "0.1.0",
+    "effect": "4.2.1"
+  },
+  "devDependencies": {
+    "@effect/vitest": "4.2.1"
+  }
+}
