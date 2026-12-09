@@ -13,13 +13,13 @@
 //
 // The orchestrator runs this itself and never takes a worker's word.
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 const ROOT = path.join(import.meta.dirname, "..");
 const TASKS = JSON.parse(readFileSync(path.join(ROOT, "swarm/tasks.json")));
 
-const taskId = process.argv[2];
+const [taskId] = process.argv.slice(2);
 if (taskId === undefined) {
   console.error("usage: node scripts/task-check.mjs <task-id>");
   process.exit(2);
@@ -50,7 +50,9 @@ const changed = run("git", ["diff", "--name-only", "--diff-filter=ACMRT", fork])
   .filter((line) => line !== "");
 const uncommitted = run("git", ["status", "--porcelain"])
   .split("\n")
-  .map((line) => line.trim().slice(3).trim())
+  // Porcelain is "XY path": two status columns, one space. Trimming
+  // first would eat the space and the path's first letter.
+  .map((line) => line.slice(3).trim())
   .filter((line) => line !== "");
 const touched = [...new Set([...changed, ...uncommitted])];
 
@@ -118,7 +120,14 @@ const workspaceOf = (file) => {
   return `${parts[0]}/${parts[1]}`;
 };
 const workspaces = [
-  ...new Set(touched.filter((f) => !f.startsWith("docs/")).map(workspaceOf)),
+  ...new Set(
+    touched
+      .filter((f) => !f.startsWith("docs/") && !f.startsWith("scripts/"))
+      .filter((f) =>
+        existsSync(path.join(ROOT, workspaceOf(f), "package.json"))
+      )
+      .map(workspaceOf)
+  ),
 ];
 for (const workspace of workspaces) {
   try {
