@@ -38,6 +38,10 @@ const watchOf = (
       status: flags.kubernetesDown ? "permission-denied" : "live",
       usage: [],
       usageIssues: [],
+      // The scenario fixture world carries metric series but this
+      // support projection answers usage-unavailable; the trend rides
+      // empty until a scenario asks for it, never a made-up shape.
+      usageTrend: { cpu: [], memory: [] },
       usageUnavailable: true,
     };
   });

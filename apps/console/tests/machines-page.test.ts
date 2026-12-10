@@ -25,7 +25,13 @@ describe("the page-test harness", () => {
         // real router.
         clients: Layer.mergeAll(
           Layer.succeed(MachinesClient, client),
-          Router.PatchSearch.toLayer(() => Effect.succeed("navigated" as const))
+          Router.PatchSearch.toLayer(() =>
+            Effect.succeed("navigated" as const)
+          ),
+          // The row-link contract's navigation: the harness answers the
+          // push the same way it answers the search patch — honestly
+          // saying "navigated" without a real router.
+          Router.Push.toLayer(() => Effect.succeed("navigated" as const))
         ),
         page: MachinesPageLive,
         props: {

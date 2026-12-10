@@ -2,12 +2,15 @@
 // sort model, the status vocabulary, and the age/usage formatting every
 // render shares. The view lives in machines-page.ts; the route piece
 // and nav entry live in machines-route.ts (leaves).
-import type { MachineUsage } from "@homelab/api/machines";
+import type { MachineUsage, MachinesWatch } from "@homelab/api/machines";
+import type { TableState } from "@homelab/design/DataTable/States";
+import type { FreshnessSource } from "@homelab/design/Freshness";
 import type { Machine } from "@homelab/domain/machine";
 import { Order, Schema } from "effect";
 import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
+import type { Reading } from "../data/reading.ts";
 import { AppRoute } from "../registry/routes.ts";
 import { WatchMachines } from "./queries.ts";
 
@@ -24,6 +27,7 @@ export const SortColumn = Schema.Literals([
 export type SortColumn = typeof SortColumn.Type;
 
 export const MachinesMessage = UiSchema.TaggedEnum({
+  PressedRow: { name: Schema.String },
   PressedSort: { column: SortColumn },
   UpdatedFilter: { value: Schema.String },
 });
@@ -47,7 +51,9 @@ export const statusOf = (machine: Machine): string => {
   return machine.cordoned ? "Cordon" : "Ready";
 };
 
-export const statusData = (machine: Machine): string => {
+// The colour behind the word, as the table's data attribute: the same
+// branch order the word itself speaks, never colour alone.
+export const statusDataOf = (machine: Machine): "danger" | "ok" | "warn" => {
   if (!machine.ready) {
     return "danger";
   }
@@ -109,5 +115,45 @@ export const ageOf = (iso: string, asOf: string | null): string => {
   return `${Math.max(0, Math.floor(ms / 60_000))}m`;
 };
 
-export const gib = (bytes: number): string =>
-  `${(bytes / 1_073_741_824).toFixed(0)} GiB`;
+// The source's story mapped onto the states layer's vocabulary: the
+// fold's own state decides, and the stale sentence carries the data's
+// own "as of", never the wall clock.
+export const tableStateOf = (reading: Reading<MachinesWatch>): TableState => {
+  if (reading.state === "connecting") {
+    return { kind: "loading" };
+  }
+  if (reading.state === "denied") {
+    return {
+      kind: "error",
+      reason:
+        "The Kubernetes API refused this read — the list below is the last known state.",
+    };
+  }
+  if (reading.state === "down" || reading.state === "reconnecting") {
+    return {
+      kind: "stale",
+      since:
+        reading.asOf === null
+          ? undefined
+          : `as of ${new Date(reading.asOf).toLocaleTimeString([], {
+              hour: "2-digit",
+              minute: "2-digit",
+            })}`,
+    };
+  }
+  return { kind: "live" };
+};
+
+// The freshness word the header carries: the fold's own source states,
+// in the freshness vocabulary's terms.
+export const freshnessOf = (
+  reading: Reading<MachinesWatch>
+): FreshnessSource => {
+  if (reading.state === "denied") {
+    return "denied";
+  }
+  if (reading.state === "reconnecting") {
+    return "reconnecting";
+  }
+  return "live";
+};

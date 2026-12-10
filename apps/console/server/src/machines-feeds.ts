@@ -5,6 +5,7 @@ import { MachinesWatch, PodsWatch } from "@homelab/api/machines";
 import type {
   MachineUsage,
   MachineUsageIssue,
+  TrendSample,
   WatchStatus,
 } from "@homelab/api/machines";
 import type { Machine } from "@homelab/domain/machine";
@@ -23,6 +24,7 @@ export const machineFeedToWatch = (feed: MachineFeed): MachinesWatch =>
     status: feed.status,
     usage: feed.usage,
     usageIssues: feed.usageIssues,
+    usageTrend: feed.usageTrend,
     usageUnavailable: feed.usageUnavailable,
   });
 
@@ -33,6 +35,13 @@ export interface MachineFeed {
   readonly status: WatchStatus;
   readonly usage: readonly MachineUsage[];
   readonly usageIssues: readonly MachineUsageIssue[];
+  // The cluster trend rides every envelope: it changes rarely, but the
+  // envelope is whole state and the strip deserves the same freshness
+  // story as the rows.
+  readonly usageTrend: {
+    readonly cpu: readonly TrendSample[];
+    readonly memory: readonly TrendSample[];
+  };
   readonly usageUnavailable: boolean;
 }
 

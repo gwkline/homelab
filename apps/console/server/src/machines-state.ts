@@ -6,7 +6,11 @@
 // pushes those envelopes as stream elements, so one Kubernetes
 // connection serves any number of clients.
 import { MachinesWatch, PodsWatch } from "@homelab/api/machines";
-import type { MachineUsage, MachineUsageIssue } from "@homelab/api/machines";
+import type {
+  MachineUsage,
+  MachineUsageIssue,
+  TrendSample,
+} from "@homelab/api/machines";
 import type { Machine } from "@homelab/domain/machine";
 import type { PodSummary } from "@homelab/domain/pod";
 import type { NodeEvent, PodEvent } from "@homelab/k8s/errors";
@@ -22,7 +26,11 @@ import {
   statusFor,
 } from "./machines-feeds.ts";
 import { foldMachines, foldPods, podsOnMachine } from "./machines-folds.ts";
-import { collectUsageOnce, usageSchedule } from "./machines-usage.ts";
+import {
+  collectUsageOnce,
+  forkTrendPoll,
+  usageSchedule,
+} from "./machines-usage.ts";
 
 interface MachinesStateShape {
   readonly machines: Effect.Effect<MachinesWatch>;
@@ -62,6 +70,10 @@ export class MachinesState extends Context.Service<
       const usageRef = yield* Ref.make<readonly MachineUsage[]>([]);
       const usageIssuesRef = yield* Ref.make<readonly MachineUsageIssue[]>([]);
       const usageUnavailableRef = yield* Ref.make<boolean>(false);
+      const trendRef = yield* Ref.make<{
+        readonly cpu: readonly TrendSample[];
+        readonly memory: readonly TrendSample[];
+      }>({ cpu: [], memory: [] });
 
       // Dropping, not bounded: every element is whole state, so a slow
       // subscriber loses nothing it cannot recover from the next
@@ -76,6 +88,7 @@ export class MachinesState extends Context.Service<
         const usage = yield* Ref.get(usageRef);
         const usageIssues = yield* Ref.get(usageIssuesRef);
         const usageUnavailable = yield* Ref.get(usageUnavailableRef);
+        const usageTrend = yield* Ref.get(trendRef);
         yield* PubSub.publish(machineFeeds, {
           lastUpdatedAt,
           machines,
@@ -83,6 +96,7 @@ export class MachinesState extends Context.Service<
           status: nodeStatus.status,
           usage,
           usageIssues,
+          usageTrend,
           usageUnavailable,
         });
       });
@@ -179,6 +193,11 @@ export class MachinesState extends Context.Service<
       );
       yield* collectUsage;
 
+      // The trend poll: slower than usage, one range query per family,
+      // scaled against the fold's own capacities — the wiring lives
+      // with the collector it runs.
+      yield* forkTrendPoll(vm, { machinesRef, trendRef }, publishMachines);
+
       const readMachines = (): Effect.Effect<MachinesWatch> =>
         Effect.map(
           Effect.all([
@@ -187,6 +206,7 @@ export class MachinesState extends Context.Service<
             Ref.get(nodeUpdateRef),
             Ref.get(usageRef),
             Ref.get(usageIssuesRef),
+            Ref.get(trendRef),
             Ref.get(usageUnavailableRef),
           ]),
           ([
@@ -195,6 +215,7 @@ export class MachinesState extends Context.Service<
             lastUpdatedAt,
             usage,
             usageIssues,
+            usageTrend,
             usageUnavailable,
           ]) =>
             MachinesWatch.make({
@@ -204,6 +225,7 @@ export class MachinesState extends Context.Service<
               status: nodeStatus.status,
               usage,
               usageIssues,
+              usageTrend,
               usageUnavailable,
             })
         );
