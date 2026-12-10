@@ -17,6 +17,7 @@
     "./Icon": "./src/icon/icon.ts",
     "./IconButton": "./src/iconbutton/index.ts",
     "./InlineAlert": "./src/inlinealert/index.ts",
+    "./KeyValueGrid": "./src/keyvaluegrid/index.ts",
     "./LineChart": "./src/chart.ts",
     "./Meter": "./src/meter/meter.ts",
     "./Page": "./src/page.ts",

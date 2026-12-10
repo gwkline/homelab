@@ -1039,3 +1039,54 @@ body {
 .banner[data-status="unknown"] {
   --status: var(--fg-muted);
 }
+
+/* The facts grid (KeyValueGrid): a description list whose caller-supplied
+ * column count rides a custom property so the terms and values keep real
+ * dl semantics. The term is the muted label, the value the foreground; a
+ * value too long for its column ellipsizes, while its full text stays in
+ * the DOM for the accessible name and the clipboard. */
+.keyvaluegrid {
+  display: grid;
+  grid-template-columns: repeat(
+    var(--keyvaluegrid-columns, 1),
+    minmax(0, auto) minmax(0, 1fr)
+  );
+  gap: var(--s2) var(--s4);
+  margin: 0;
+}
+
+.keyvaluegrid-term {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+
+.keyvaluegrid-value {
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.keyvaluegrid-value-text {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.keyvaluegrid-absent {
+  color: var(--fg-subtle);
+}
+
+/* A copyable value keeps its control beside the clipped text: the code
+ * ellipsizes, the button stays visible, and the copied value is the whole
+ * string because the truncation is CSS, not text. */
+.keyvaluegrid-value .copyable-value {
+  max-width: 100%;
+}
+
+.keyvaluegrid-value .copyable-value-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

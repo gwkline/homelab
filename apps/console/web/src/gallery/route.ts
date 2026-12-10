@@ -20,6 +20,7 @@ import { EmptyStateGallery } from "./emptystate.ts";
 import { FreshnessGallery } from "./freshness.ts";
 import { IconButtonGallery } from "./iconbutton.ts";
 import { InlineAlertGallery } from "./inlinealert.ts";
+import { KeyValueGridGallery } from "./keyvaluegrid.ts";
 import { MeterGallery } from "./meter.ts";
 import { PageHeaderGallery } from "./pageheader.ts";
 import { PanelGallery } from "./panel.ts";
@@ -73,7 +74,6 @@ export const GalleryLive = GalleryDef.make({
         CheckboxGallery(h),
         CopyButtonGallery(h),
         IconButtonGallery(h),
-        InlineAlertGallery(h),
         StatusBadgeGallery(h),
         PanelGallery(h),
         PageHeaderGallery(h),
@@ -89,6 +89,8 @@ export const GalleryLive = GalleryDef.make({
         CapacityBarGallery(h),
         ToastGallery(h),
         DataTableStatesGallery(h),
+        InlineAlertGallery(h),
+        KeyValueGridGallery(h),
         h.children.dataTableCore(),
         h.children.dataTableFilter(),
         h.children.timeSeriesChart()
