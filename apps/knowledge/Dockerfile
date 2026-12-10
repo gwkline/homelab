@@ -5,12 +5,18 @@ FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b
 WORKDIR /src
 COPY package.json package-lock.json ./
 COPY apps/knowledge/package.json apps/knowledge/
-# The build bundles @homelab/domain's TS source, so its manifest must
-# exist for npm ci's workspace resolution and its source for esbuild.
+# The build bundles the TS source of @homelab/domain, @homelab/pg and
+# @homelab/process (the ingest entry's git plumbing runs its child
+# processes through it), so each manifest must exist for npm ci's
+# workspace resolution and each package's source for esbuild.
 COPY packages/domain/package.json packages/domain/
+COPY packages/pg/package.json packages/pg/
+COPY packages/process/package.json packages/process/
 RUN npm ci -w apps/knowledge --no-audit --no-fund
 COPY apps/knowledge/ apps/knowledge/
 COPY packages/domain/ packages/domain/
+COPY packages/pg/ packages/pg/
+COPY packages/process/ packages/process/
 RUN npm run build -w apps/knowledge
 
 FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54
