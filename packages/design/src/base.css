@@ -1589,3 +1589,64 @@ body {
 .timeline .event-more {
   padding-inline-start: calc(var(--s4) + var(--s3));
 }
+
+/* Accessibility utilities (DS-41). These formalise conventions the shell
+ * already carried: the ring is keyed to :focus-visible, so a pointer press
+ * stays quiet while a keyboard return still draws it, and the skip link is a
+ * real anchor kept out of sight until it takes focus so it is the first Tab
+ * stop. The visually-hidden text reuses .sr-only above rather than adding a
+ * second spelling of it. */
+.focus-ring:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Off screen, never out of the tab order: a keyboard user's first Tab lands
+ * here and Enter follows the href to the main landmark. The transform is
+ * only the resting position; focus brings it back over the page. */
+.skip-link {
+  position: absolute;
+  inset-block-start: var(--s2);
+  inset-inline-start: var(--s2);
+  z-index: var(--z-overlay);
+  padding: var(--s2) var(--s3);
+  border: var(--hairline) solid var(--accent-border);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--accent);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-line);
+  text-decoration: none;
+  transform: translateY(calc(-1 * (100% + var(--s2))));
+}
+
+/* The gallery shows the focused face without an event; the attribute is the
+ * same state focus paints. */
+.skip-link[data-shown] {
+  transform: translateY(0);
+}
+
+.skip-link:focus {
+  transform: translateY(0);
+}
+
+.skip-link:focus-visible {
+  transform: translateY(0);
+}
+
+/* The gallery's stage is a positioned frame so the focused skip link sits
+ * over its own main-landmark specimen instead of the gallery header. */
+.accessibility-gallery-stage {
+  position: relative;
+  min-height: calc(var(--s12) * 3);
+  padding: calc(var(--s12) + var(--s3)) var(--s4) var(--s4);
+  border: var(--hairline) dashed var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface-muted);
+}
+
+.accessibility-gallery-main {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}

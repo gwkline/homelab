@@ -8,6 +8,7 @@ import { Schema } from "effect";
 import { Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
+import { AccessibilityGallery } from "./accessibility.ts";
 import { BarListGallery } from "./barlist.ts";
 import { ButtonGallery } from "./button.ts";
 import { CapacityBarGallery } from "./capacitybar.ts";
@@ -82,6 +83,7 @@ export const GalleryLive = GalleryDef.make({
             "Every primitive in every state; the theme switch above flips the whole page."
           ),
         TextGallery(h),
+        AccessibilityGallery(h),
         StatusGallery(h),
         ButtonGallery(h),
         CheckboxGallery(h),
