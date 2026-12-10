@@ -1,8 +1,9 @@
 // The machine page's component definition and its pure helpers. The
 // def is its own module so the fragments and the page in
 // machine-page.ts can attach to it without a cycle.
-import type { MachinesWatch } from "@homelab/api/machines";
-import { LineChart } from "@homelab/design/LineChart";
+import type { MachinesWatch, WatchStatus } from "@homelab/api/machines";
+import type { FreshnessSource } from "@homelab/design/Freshness";
+import { TimeSeriesChart } from "@homelab/design/TimeSeriesChart";
 import type { Machine } from "@homelab/domain/machine";
 import type { PodSummary } from "@homelab/domain/pod";
 import { Order, Schema } from "effect";
@@ -43,6 +44,18 @@ export const MachinePageDef = Html.component({
     },
   },
 });
+
+// The envelope's own watch status in the freshness vocabulary's
+// words — the same mapping every page speaks.
+export const sourceOf = (status: WatchStatus): FreshnessSource => {
+  if (status === "reconnecting") {
+    return "reconnecting";
+  }
+  if (status === "permission-denied") {
+    return "denied";
+  }
+  return "live";
+};
 
 export const machineOrNull = (
   watch: MachinesWatch,
@@ -129,15 +142,22 @@ export const chartPanel = MachinePageDef.fragment(
         h.div
           .class("panel-header")
           .children(h.h2.class("panel-title").children(label)),
-        h.div
-          .class("panel-body")
-          .children(
-            points === null
-              ? h.p
-                  .attr("role", "status")
-                  .class("chart-empty")
-                  .children("No capacity to scale against.")
-              : LineChart(h, { points, subject })
-          )
+        // Percent charts are anchored to 0–100 (the LineChart's own
+        // rule, carried into the axis system): a chart that only
+        // fills its own min–max would lie about where saturation
+        // begins.
+        h.div.class("panel-body").children(
+          points === null
+            ? h.p
+                .attr("role", "status")
+                .class("chart-empty")
+                .children("No capacity to scale against.")
+            : TimeSeriesChart(h, {
+                format: (value) => `${value.toFixed(0)}%`,
+                scale: { max: 100, min: 0 },
+                series: [{ label, points }],
+                subject,
+              })
+        )
       )
 );

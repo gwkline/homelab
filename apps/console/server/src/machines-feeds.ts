@@ -13,6 +13,7 @@ import type { PodSummary } from "@homelab/domain/pod";
 import type { ReconnectStatus } from "@homelab/k8s/reconnect";
 import { Stream } from "effect";
 
+import { nowIso } from "./dev-clock.ts";
 import { podsOnMachine } from "./machines-folds.ts";
 
 // The internal machine feed, shaped into the contract's envelope.
@@ -60,7 +61,7 @@ export const statusFor = (
   readonly since: string;
   readonly status: WatchStatus;
 } => {
-  const since = new Date().toISOString();
+  const since = nowIso();
   if (update._tag === "reconnecting") {
     return { since, status: "reconnecting" };
   }

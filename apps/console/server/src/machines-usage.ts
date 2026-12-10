@@ -25,6 +25,7 @@ import type { InstantSample } from "@homelab/victoriametrics/victoriametrics";
 import { Effect, Ref, Schedule } from "effect";
 import type { Scope } from "effect";
 
+import { nowSeconds } from "./dev-clock.ts";
 import { samplesByNode } from "./machines-folds.ts";
 
 // One grouped instant query, as the metrics boundary answers it.
@@ -238,15 +239,14 @@ export const forkTrendPoll = (
   publish: Effect.Effect<void>
 ): Effect.Effect<void, never, Scope.Scope> =>
   collectTrendOnce((promql, window) => {
-    // The window's bounds read the clock BY DESIGN: a server-side
-    // poll asks for "the last six hours"; only a render is forbidden
-    // that read.
-    // slop: a server poll's window bounds, not a render's clock
-    const nowSeconds = Math.floor(Date.now() / 1000);
+    // The window's bounds read the clock BY DESIGN, pinnable for the
+    // archive: a server-side poll asks for "the last six hours"; only
+    // a render is forbidden that read.
+    const endSeconds = nowSeconds();
     return vm.querySeries({
-      endSeconds: nowSeconds,
+      endSeconds,
       promql,
-      startSeconds: nowSeconds - window.hours * 3600 - window.stepSeconds,
+      startSeconds: endSeconds - window.hours * 3600 - window.stepSeconds,
       stepSeconds: window.stepSeconds,
     });
   }, refs).pipe(

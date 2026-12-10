@@ -2,6 +2,7 @@ import type { SeriesPoint } from "@homelab/domain/series";
 import { Effect, Layer } from "effect";
 
 import { MetricsError } from "./errors.ts";
+import { nowSeconds } from "./fake-clock.ts";
 import { VictoriaMetrics } from "./victoriametrics.ts";
 
 // Deterministic metrics for tests, Plays, and the fixture console. The
@@ -182,9 +183,6 @@ const familyOf = (promql: string): "cpu" | "memory" | "disk" | null => {
 // The machine a per-machine query filters to, by its node="" label.
 const machineOf = (promql: string): string | null =>
   /node="(?<name>[^"]+)"/u.exec(promql)?.groups?.name ?? null;
-
-// slop: a fixture stamps its instant queries from the wall clock
-const nowSeconds = (): number => Math.floor(Date.now() / 1000);
 
 const sampleOf = (
   profile: LoadProfile,

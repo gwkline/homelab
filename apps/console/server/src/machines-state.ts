@@ -19,6 +19,7 @@ import type { ReconnectStatus } from "@homelab/k8s/reconnect";
 import { VictoriaMetrics } from "@homelab/victoriametrics/victoriametrics";
 import { Context, Effect, Layer, PubSub, Ref, Stream } from "effect";
 
+import { nowIso } from "./dev-clock.ts";
 import type { MachineFeed, PodFeed } from "./machines-feeds.ts";
 import {
   dedupePodEnvelopes,
@@ -136,10 +137,7 @@ export class MachinesState extends Context.Service<
         Stream.mapEffect((state) =>
           Effect.andThen(
             Ref.set(machinesRef, state),
-            Effect.andThen(
-              Ref.set(nodeUpdateRef, new Date().toISOString()),
-              publishMachines
-            )
+            Effect.andThen(Ref.set(nodeUpdateRef, nowIso()), publishMachines)
           )
         ),
         // A permanent failure was already reported through the status
@@ -162,10 +160,7 @@ export class MachinesState extends Context.Service<
         Stream.mapEffect((state) =>
           Effect.andThen(
             Ref.set(podsRef, state),
-            Effect.andThen(
-              Ref.set(podUpdateRef, new Date().toISOString()),
-              publishPods
-            )
+            Effect.andThen(Ref.set(podUpdateRef, nowIso()), publishPods)
           )
         ),
         Stream.catchTag("KubernetesError", () => Stream.empty),

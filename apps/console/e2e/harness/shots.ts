@@ -19,6 +19,10 @@ const DEV_ENTRY = path.join(APP_ROOT, "server/src/dev.ts");
 const WEB_DIST = path.join(APP_ROOT, "web/dist");
 const OUT_DIR = path.join(REPO_ROOT, "docs/screens/console/shots");
 const MACHINES_ROUTE = "/machines";
+// The fixture world's named machine: the detail page's shot uses the
+// node every scenario keeps, so the archive shows the reference
+// slice's second half too.
+const MACHINE_ROUTE = "/machines/server";
 const GALLERY_ROUTE = "/gallery";
 const THEME_KEY = "console.theme";
 const WIDTHS = [390, 1280, 1920] as const;
@@ -40,9 +44,14 @@ const startServer = (): Promise<{
         env: {
           // The child's own env is the spawn boundary's contract;
           // this harness is an entry point, not a Config consumer.
+          // The archive's pinned instant: the fold's "as of" stamps
+          // and the polls' windows freeze here, so two slow runs
+          // cannot straddle a minute and churn the bytes — a
+          // constant, like every other fixture fact.
           // slop: the spawn env is this entry point's own wiring
           ...process.env,
           CONSOLE_PORT: "0",
+          CONSOLE_SHOTS_NOW: "2026-12-10T11:00:00Z",
           CONSOLE_WEB_DIST: WEB_DIST,
         },
         stdio: ["ignore", "pipe", "pipe"],
@@ -115,6 +124,7 @@ const run = async (): Promise<void> => {
         await page.setViewportSize({ height: 800, width });
         for (const [name, route, ready] of [
           ["machines", MACHINES_ROUTE, "table"],
+          ["machine", MACHINE_ROUTE, '[aria-label="Conditions for server"]'],
           ["gallery", GALLERY_ROUTE, '[aria-label="Design gallery"]'],
         ] as const) {
           await page.goto(`http://127.0.0.1:${server.port}${route}`);
