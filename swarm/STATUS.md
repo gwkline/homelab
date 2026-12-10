@@ -41,6 +41,10 @@ Nothing from the two reviews was dropped; the work already pushed counts where i
 
 Wave accounting: 0 of 30 spine tasks closed; 8 partial with named gaps; SP-25 blocked with the exact refusal recorded.
 
+## The SP-29 verdict (reviewer, 10 Dec 2026, at 0c2b20f): NOT approved
+
+Stopping at the gate was correct; the gate holds. Sixteen defects, all sighted-reviewable in seconds: contradictory freshness indicators, live badges over dashes, inconsistent tiles, a floating filter label, the narrow layout unused, charts not filling their panels with misaligned ticks, a legend over a single series, a clipped label, the brief's forbidden three-stacked-panels layout, a short sidebar, a browser-default conditions list with False red, a second "no data" contradiction, an unused 1920 width, loose copy text with a US-format date, unbelievable pod data with non-linked names, a disabled Palette button. The process finding stands recorded here plainly: **no vision model reviewed the final PNGs** — opencode/claude-sonnet-5-5 reviewed SP-14's shell in four rounds, but SP-29's own shots went to the commit without a vision pass. From this verdict on, a UI task is not closed until an image-capable model has answered a written checklist against the actual PNGs — the reviewer's own list is the seed — and its answers are committed beside the shots. The 43 gallery sections get the same pass; the reviewer has not seen them and does not trust them yet. The SV feeds are ungated (server-side, no look to them): dispatched ten concurrent while the slice is fixed.
+
 ## Current state (0b1ac8d, after the spend-outage restart)
 
 One table, updated at each merge batch. "Closed" counts what is on the branch and gate-clean; the spine counts SP-02 (done, awaiting Gavin's answers) and not SP-06 (blocked on macOS verification this host cannot do).
