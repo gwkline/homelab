@@ -1,10 +1,9 @@
-import type { Html } from "effect/ui/html";
-
-export type StatusKind = "ok" | "warn" | "danger" | "info" | "neutral";
-
-// A dot beside its label: colour never carries the meaning alone.
-export const Status = <M>(h: Html.H<M>, status: StatusKind, label: string) =>
-  h.span
-    .attrs({ "data-status": status })
-    .class("status")
-    .children(h.span.attr("aria-hidden", "true").class("status-dot"), label);
+// The status vocabulary and both renderings now live in statusbadge/. This
+// path stays as the import the shell and the old gallery already use.
+export {
+  Status,
+  StatusBadge,
+  StatusDot,
+  StatusKind,
+  statusKinds,
+} from "./statusbadge/index.ts";

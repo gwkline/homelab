@@ -1,0 +1,46 @@
+/* Status surfaces come from the status token family, so a badge reads as
+ * a status in either theme without the component naming a colour. The
+ * word inside is always the real signal. */
+.status-badge {
+  display: inline-flex;
+  gap: var(--s1);
+  align-items: center;
+  padding: var(--s1) var(--s2);
+  border: var(--hairline) solid var(--status-border, var(--border));
+  border-radius: var(--r-full);
+  background: var(--status-surface, var(--surface-muted));
+  color: var(--status, var(--fg-muted));
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-line);
+  white-space: nowrap;
+}
+
+.status-badge[data-status="ok"] {
+  --status: var(--ok);
+  --status-surface: var(--ok-surface);
+}
+
+.status-badge[data-status="warn"] {
+  --status: var(--warn);
+  --status-surface: var(--warn-surface);
+}
+
+.status-badge[data-status="danger"] {
+  --status: var(--danger);
+  --status-surface: var(--danger-surface);
+}
+
+.status-badge[data-status="info"] {
+  --status: var(--info);
+  --status-surface: var(--info-surface);
+}
+
+.status-badge[data-status="neutral"] {
+  --status: var(--fg-subtle);
+  --status-surface: var(--surface-muted);
+}
+
+.status-badge[data-status="unknown"] {
+  --status: var(--fg-muted);
+  --status-surface: var(--surface-muted);
+}

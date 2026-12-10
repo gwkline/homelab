@@ -10,6 +10,7 @@ import { Html } from "effect/ui/html";
 
 import { IconButtonGallery } from "./iconbutton.ts";
 import { StatusGallery } from "./status.ts";
+import { StatusBadgeGallery } from "./statusbadge.ts";
 import { TextGallery } from "./text.ts";
 
 export const GalleryMessage = UiSchema.TaggedEnum({});
@@ -39,6 +40,7 @@ export const GalleryLive = GalleryDef.make({
           ),
         TextGallery(h),
         StatusGallery(h),
-        IconButtonGallery(h)
+        IconButtonGallery(h),
+        StatusBadgeGallery(h)
       ),
 });
