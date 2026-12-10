@@ -5,13 +5,17 @@
 // is wrong — never silently move one in a fix commit.
 export const BUDGETS = {
   // The whole web bundle, raw: the panel's rebuilt replacement must
-  // stay a fast first load on the tailnet. Raised from 450 to 550
-  // KiB when the DS wave's nine primitives landed the gallery the
-  // console deliberately ships (a live design reference on the
-  // deployed app; the wave cost ~63 KiB raw, ~14 gzipped) — the
-  // ceiling is a ceiling because CI re-measures it on every push,
-  // not because it is generous.
-  bundleRawKib: 550,
+  // stay a fast first load on the tailnet. Re-anchored twice as the
+  // deliberately-shipped design system grew: 450 (the shell and the
+  // machines page) → 550 when the first DS wave landed nine gallery
+  // primitives (471 on the head) → 650 when the second wave and the
+  // table states completed the core vocabulary (584 on the head, the
+  // gallery riding ~24 sections). The gallery is a live design
+  // reference on the deployed app and Rollup will not shake its
+  // side-effectful chain — so the ceiling follows the vocabulary's
+  // real weight, and CI re-measures it on every push, which is what
+  // makes it a ceiling.
+  bundleRawKib: 650,
   // The server's resident set after a soak of real requests against
   // the fixture boundaries: small, because one process serves the
   // whole console.
