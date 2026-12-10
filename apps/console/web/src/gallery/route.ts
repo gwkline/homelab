@@ -10,6 +10,7 @@ import { Html } from "effect/ui/html";
 
 import { BarListGallery } from "./barlist.ts";
 import { ButtonGallery } from "./button.ts";
+import { CapacityBarGallery } from "./capacitybar.ts";
 import { CheckboxGallery } from "./checkbox.ts";
 import { DataTableCoreGallery } from "./datatable-core.ts";
 import { FreshnessGallery } from "./freshness.ts";
@@ -62,6 +63,7 @@ export const GalleryLive = GalleryDef.make({
         TextGallery(h),
         StatusGallery(h),
         ButtonGallery(h),
+        CapacityBarGallery(h),
         CheckboxGallery(h),
         IconButtonGallery(h),
         StatusBadgeGallery(h),

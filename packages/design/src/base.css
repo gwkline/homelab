@@ -519,31 +519,31 @@ body {
   padding: 0;
   list-style: none;
 }
-
 .barlist-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) max-content;
   gap: var(--s1) var(--s3);
   align-items: baseline;
-}
-
 .barlist-label {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
 .barlist-value {
   color: var(--fg-muted);
   font-size: var(--text-sm);
-}
-
 .barlist-track {
   grid-column: 1 / -1;
   height: var(--s2);
-  overflow: hidden;
-  background: var(--surface-muted);
+/* The CapacityBar: one segmented track with a worded legend under it.
+ * The track is decorative (aria-hidden); the legend carries every word
+ * and number, so a colour never has to be read on its own. The track
+ * does not clip, so an over-full capacity draws past the pill instead
+ * of being quietly shortened. */
+.capacity {
+  gap: var(--s2);
+.capacity-track {
+  height: var(--s3);  background: var(--surface-muted);
   border-radius: var(--r-full);
 }
 
@@ -553,31 +553,87 @@ body {
   background: var(--accent);
   border-radius: var(--r-full);
 }
-
 .barlist-bar[data-status="ok"] {
   background: var(--ok);
-}
-
 .barlist-bar[data-status="warn"] {
   background: var(--warn);
-}
-
 .barlist-bar[data-status="danger"] {
   background: var(--danger);
-}
-
 .barlist-bar[data-status="info"] {
   background: var(--info);
-}
-
 .barlist-bar[data-status="neutral"] {
   background: var(--fg-subtle);
-}
-
 .barlist-bar[data-status="unknown"] {
   background: var(--fg-muted);
-}
-
 .barlist-empty {
   margin: 0;
-}
+.capacity-segment {
+  flex: none;
+.capacity-segment:first-child {
+  border-start-start-radius: var(--r-full);
+  border-end-start-radius: var(--r-full);
+.capacity-segment:last-child {
+  border-start-end-radius: var(--r-full);
+  border-end-end-radius: var(--r-full);
+/* Default segment colours: used is the emphasised share, reserved is
+ * neutral, free is the quiet remainder. A threshold status on used
+ * overrides the default in the status rules below. */
+.capacity-segment[data-segment="used"] {
+.capacity-segment[data-segment="reserved"] {
+.capacity-segment[data-segment="free"] {
+  background: var(--border);
+.capacity-segment[data-status="ok"] {
+.capacity-segment[data-status="warn"] {
+.capacity-segment[data-status="danger"] {
+.capacity-segment[data-status="info"] {
+.capacity-segment[data-status="neutral"] {
+.capacity-segment[data-status="unknown"] {
+.capacity-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s4);
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-line);
+.capacity-item {
+  display: inline-flex;
+  gap: var(--s1);
+  align-items: baseline;
+.capacity-swatch {
+  align-self: center;
+  width: var(--s2);
+  height: var(--s2);
+  border-radius: var(--r-sm);
+.capacity-item[data-segment="used"] .capacity-swatch {
+.capacity-item[data-segment="reserved"] .capacity-swatch {
+.capacity-item[data-segment="free"] .capacity-swatch {
+.capacity-item[data-status="ok"] .capacity-swatch {
+.capacity-item[data-status="warn"] .capacity-swatch {
+.capacity-item[data-status="danger"] .capacity-swatch {
+.capacity-item[data-status="info"] .capacity-swatch {
+.capacity-item[data-status="neutral"] .capacity-swatch {
+.capacity-item[data-status="unknown"] .capacity-swatch {
+/* An absent reading is a word plus an absent mark, and its swatch is an
+ * outline so it cannot pass for a measured, zero-width segment. */
+.capacity-item[data-absent="true"] .capacity-swatch {
+  background: transparent;
+  border: var(--hairline) dashed var(--fg-subtle);
+.capacity-word {
+  color: var(--fg-muted);
+.capacity-value {
+  color: var(--fg);
+.capacity-item[data-absent="true"] .capacity-value {
+  color: var(--fg-subtle);
+.capacity-status {
+.capacity-status[data-status="ok"] {
+  color: var(--ok);
+.capacity-status[data-status="warn"] {
+  color: var(--warn);
+.capacity-status[data-status="danger"] {
+  color: var(--danger);
+.capacity-status[data-status="info"] {
+  color: var(--info);
+.capacity-gallery-example {
+  flex-direction: column;
+  gap: var(--s2);}

@@ -6,6 +6,7 @@
   "exports": {
     "./BarList": "./src/barlist/index.ts",
     "./Button": "./src/button/index.ts",
+    "./CapacityBar": "./src/capacitybar/index.ts",
     "./Checkbox": "./src/checkbox/index.ts",
     "./DataTable": "./src/data-table.ts",
     "./Freshness": "./src/freshness/index.ts",
