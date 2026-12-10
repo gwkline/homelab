@@ -37,7 +37,10 @@ const Block = <M>(h: Html.H<M>, options: BlockOptions<M>) =>
 export const CodeBlock = <M>(h: Html.H<M>, options: CodeBlockOptions) =>
   Block(h, {
     ...options,
+    // A horizontally scrollable region belongs to the keyboard too:
+    // axe refuses the pre without focus access, and rightly.
     body: h.pre
+      .attrs({ tabindex: "0" })
       .class("codeblock-pre")
       .children(h.code.class("codeblock-code").children(options.value)),
   });
@@ -72,6 +75,7 @@ export const YamlViewer = <M>(h: Html.H<M>, options: YamlViewerOptions) =>
   Block(h, {
     ...options,
     body: h.pre
+      .attrs({ tabindex: "0" })
       .class("codeblock-pre", "yaml-pre")
       .children(
         h.code
