@@ -14,8 +14,9 @@ import { CapacityBarGallery } from "./capacitybar.ts";
 import { CheckboxGallery } from "./checkbox.ts";
 import { CopyButtonGallery } from "./copybutton.ts";
 import { DataTableCoreGallery } from "./datatable-core.ts";
-        import { FreshnessGallery } from "./freshness.ts";,
-        import { EmptyStateGallery } from "./emptystate.ts";
+import { DataTableFilterGallery } from "./datatable-filter.ts";
+import { EmptyStateGallery } from "./emptystate.ts";
+import { FreshnessGallery } from "./freshness.ts";
 import { IconButtonGallery } from "./iconbutton.ts";
 import { MeterGallery } from "./meter.ts";
 import { PageHeaderGallery } from "./pageheader.ts";
@@ -28,8 +29,8 @@ import { StatusBadgeGallery } from "./statusbadge.ts";
 import { TabsGallery } from "./tabs.ts";
 import { TextGallery } from "./text.ts";
 import { TextFieldGallery } from "./textfield.ts";
-        import { TimeSeriesChartGallery } from "./timeserieschart.ts";,
-        import { ToastGallery } from "./toast.ts";
+import { TimeSeriesChartGallery } from "./timeserieschart.ts";
+import { ToastGallery } from "./toast.ts";
 
 export const GalleryMessage = UiSchema.TaggedEnum({});
 
@@ -42,6 +43,7 @@ export const GalleryDef = Html.component({
   // rather than a stateless fragment like every other entry.
   children: () => ({
     dataTableCore: Component.child(DataTableCoreGallery, {}),
+    dataTableFilter: Component.child(DataTableFilterGallery, {}),
     timeSeriesChart: Component.child(TimeSeriesChartGallery, {}),
   }),
   message: GalleryMessage,
@@ -78,6 +80,8 @@ export const GalleryLive = GalleryDef.make({
         SkeletonGallery(h),
         TextFieldGallery(h),
         ToastGallery(h),
-        h.children.dataTableCore()
+        h.children.dataTableCore(),
+        h.children.dataTableFilter(),
+        h.children.timeSeriesChart()
       ),
 });

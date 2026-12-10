@@ -679,3 +679,37 @@ body {
 /* The gallery lines the specimens up one per row with the state named
  * beside them. */
 .copybutton-gallery-row {
+/* The DataTable filter bar above a table: the search field and the
+ * per-column facet groups. Facet chips use the StatusBadge pill language
+ * so a facet reads as one vocabulary with the status cells in the rows;
+ * the active set is spelled back as chips whose remove button names the
+ * filter it clears. */
+.datatable-filter {
+.filter-search {
+  max-width: calc(var(--s12) * 8);
+.filter-active,
+.filter-facet,
+.filter-facet-values {
+.filter-active-chip {
+  border: var(--hairline) solid var(--accent-border);
+  background: var(--accent-surface);
+  color: var(--accent);
+.filter-active-word {
+  font-weight: var(--weight-medium);
+.filter-chip-remove {
+  justify-content: center;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+.filter-chip-remove:hover {
+.filter-facets {
+.filter-facet {
+.filter-facet-label {
+.facet-chip {
+.facet-chip:hover {
+  border-color: var(--border-strong);
+.facet-chip[aria-pressed="true"] {
+  border-color: var(--accent-border);
+.facet-count {
+  font-variant-numeric: tabular-nums;
+.facet-chip[aria-pressed="true"] .facet-count {

@@ -12,6 +12,7 @@
     "./DataTable": "./src/data-table.ts",
     "./Freshness": "./src/freshness/index.ts",
     "./EmptyState": "./src/emptystate/index.ts",
+    "./DataTable/Filter": "./src/datatable/filter/index.ts",
     "./Icon": "./src/icon/icon.ts",
     "./IconButton": "./src/iconbutton/index.ts",
     "./LineChart": "./src/chart.ts",
