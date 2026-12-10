@@ -8,6 +8,7 @@ import { Schema } from "effect";
 import { Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
+import { BarListGallery } from "./barlist.ts";
 import { ButtonGallery } from "./button.ts";
 import { CheckboxGallery } from "./checkbox.ts";
 import { DataTableCoreGallery } from "./datatable-core.ts";
@@ -67,6 +68,7 @@ export const GalleryLive = GalleryDef.make({
         PanelGallery(h),
         PageHeaderGallery(h),
         MeterGallery(h),
+        BarListGallery(h),
         SparklineGallery(h),
         SkeletonGallery(h),
         TextFieldGallery(h),

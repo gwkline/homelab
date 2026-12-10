@@ -504,3 +504,80 @@ body {
 .data-table tr[data-activate] {
   cursor: pointer;
 }
+
+/* BarList: a ranked row puts its label and value on one line above a
+ * full-width track, so a long label never squeezes the bar. The bar is
+ * the accent by default; an entry that carries a status borrows that
+ * status token instead, so colour reinforces a word the row already
+ * says. The track is decorative — the value text beside it is the
+ * accessible figure. */
+.barlist {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.barlist-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  gap: var(--s1) var(--s3);
+  align-items: baseline;
+}
+
+.barlist-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.barlist-value {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+
+.barlist-track {
+  grid-column: 1 / -1;
+  height: var(--s2);
+  overflow: hidden;
+  background: var(--surface-muted);
+  border-radius: var(--r-full);
+}
+
+.barlist-bar {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: var(--r-full);
+}
+
+.barlist-bar[data-status="ok"] {
+  background: var(--ok);
+}
+
+.barlist-bar[data-status="warn"] {
+  background: var(--warn);
+}
+
+.barlist-bar[data-status="danger"] {
+  background: var(--danger);
+}
+
+.barlist-bar[data-status="info"] {
+  background: var(--info);
+}
+
+.barlist-bar[data-status="neutral"] {
+  background: var(--fg-subtle);
+}
+
+.barlist-bar[data-status="unknown"] {
+  background: var(--fg-muted);
+}
+
+.barlist-empty {
+  margin: 0;
+}

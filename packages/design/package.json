@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./BarList": "./src/barlist/index.ts",
     "./Button": "./src/button/index.ts",
     "./Checkbox": "./src/checkbox/index.ts",
     "./DataTable": "./src/data-table.ts",
