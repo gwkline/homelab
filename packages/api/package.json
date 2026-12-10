@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     "./machines": "./src/machines.ts",
+    "./errors/catalogue": "./src/errors/catalogue.ts",
     "./live": "./src/live.ts",
     "./change": "./src/change.ts"
   },
