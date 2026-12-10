@@ -20,6 +20,7 @@ import { DataTableFilterGallery } from "./datatable-filter.ts";
 import { DataTableNarrowGallery } from "./datatable-narrow.ts";
 import { DataTableStatesGallery } from "./datatable-states.ts";
 import { DataTableUrlGallery } from "./datatable-url.ts";
+import { DrawerGallery } from "./drawer.ts";
 import { EmptyStateGallery } from "./emptystate.ts";
 import { FreshnessGallery } from "./freshness.ts";
 import { IconButtonGallery } from "./iconbutton.ts";
@@ -101,6 +102,7 @@ export const GalleryLive = GalleryDef.make({
         KeyValueGridGallery(h),
         DataTableUrlGallery(h),
         DataTableNarrowGallery(h),
+        DrawerGallery(h),
         h.children.dataTableColumn(),
         h.children.dataTableCore(),
         h.children.dataTableFilter(),

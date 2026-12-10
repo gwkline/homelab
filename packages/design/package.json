@@ -16,6 +16,7 @@
     "./DataTable/Narrow": "./src/datatable/narrow/index.ts",
     "./DataTable/States": "./src/datatable/states/index.ts",
     "./DataTable/Url": "./src/datatable/url/index.ts",
+    "./Drawer": "./src/drawer/index.ts",
     "./EmptyState": "./src/emptystate/index.ts",
     "./Freshness": "./src/freshness/index.ts",
     "./Icon": "./src/icon/icon.ts",

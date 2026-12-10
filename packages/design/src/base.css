@@ -1171,10 +1171,47 @@ body {
 }
 
 .codeblock-header {
+}
+
+/* The preview drawer: a non-modal sheet over the list from the inline
+ * end. The overlay is pointer-transparent so the list behind stays
+ * usable — only the panel takes presses; the backdrop is a visual dim,
+ * never a click-away. Width is the widest spacing step times eight, so a
+ * narrow viewport still gets the full width. */
+.drawer {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-overlay);
+  pointer-events: none;
+}
+
+.drawer-backdrop {
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--fg) 12%, transparent);
+  animation: drawer-fade-in var(--dur-base) var(--ease);
+}
+
+.drawer-panel {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  display: flex;
+  flex-direction: column;
+  width: min(100%, calc(var(--s12) * 8));
+  border-inline-start: var(--hairline) solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-overlay);
+  pointer-events: auto;
+  animation: drawer-slide-in var(--dur-base) var(--ease);
+}
+
+.drawer-header {
   display: flex;
   gap: var(--s2);
   align-items: center;
   justify-content: space-between;
+<<<<<<< HEAD
   padding: var(--s1) var(--s2) var(--s1) var(--s3);
   border-bottom: var(--hairline) solid var(--border);
   background: var(--surface-muted);
@@ -1254,4 +1291,96 @@ body {
 .datatable-column {
   display: flex;
   align-items: flex-start;
+=======
+  padding: var(--s3) var(--s4);
+  border-bottom: var(--hairline) solid var(--border);
+}
+
+.drawer-title {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  line-height: var(--text-lg-line);
+}
+
+/* The body scrolls on its own and never carries the page's scroll: a
+ * gesture at its edge must not move the list behind. */
+.drawer-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--s3);
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--s4);
+}
+
+@keyframes drawer-slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(100%);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes drawer-fade-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+/* The gallery stage contains the fixed drawer so the specimen sits over
+ * its own hinted list instead of the whole gallery page. */
+.drawer-gallery-stage {
+  position: relative;
+  overflow: hidden;
+  contain: paint;
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+}
+
+.drawer-gallery-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.drawer-gallery-row {
+  display: flex;
+  gap: var(--s3);
+  justify-content: space-between;
+  padding: var(--s3) var(--s4);
+  border-bottom: var(--hairline) solid var(--border);
+  font-size: var(--text-sm);
+}
+
+.drawer-gallery-row:last-child {
+  border-bottom: none;
+}
+
+.drawer-gallery-row-name {
+  font-weight: var(--weight-medium);
+}
+
+.drawer-gallery-row-meta {
+  color: var(--fg-muted);
+}
+
+/* The slide and fade are decoration: state and position stay true with
+ * the motion turned off. */
+@media (prefers-reduced-motion: reduce) {
+  .drawer-panel,
+  .drawer-backdrop {
+    animation: none;
+  }
+>>>>>>> da93fc6 (feat(design): DS-30 the drawer — a preview over a live list)
 }
