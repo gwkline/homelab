@@ -302,12 +302,25 @@ for (const [i, [title, tier]] of DS.entries()) {
           .toLowerCase()
           .replaceAll(/[^a-z]/gu, "")}`
       : first;
+  // base.css is every DS task's shared append-only stylesheet: each
+  // primitive adds its own classes at the end, never edits another's.
+  // package.json carries each primitive's export-map line, and route.ts
+  // is the gallery registry every task registers in with one import
+  // and one child — both shared, both append-only, both listed as a
+  // known clash like package-lock.json. The absorption map names the
+  // seed file a task takes over — its old import path must keep
+  // compiling through a re-export shim.
+  const ABSORB = {
+    "DS-07": "packages/design/src/status.ts",
+    "DS-09": "packages/design/src/panel.ts",
+    "DS-18": "packages/design/src/data-table.ts",
+  };
   t(
     id,
     tier,
     1,
     title,
-    `packages/design/src/${slug}/** packages/design/tests/${slug.replace("/", "-")}.test.ts apps/console/web/src/gallery/${slug.replace("/", "-")}.ts`,
+    `packages/design/src/${slug}/** packages/design/tests/${slug.replace("/", "-")}.test.ts apps/console/web/src/gallery/${slug.replace("/", "-")}.ts packages/design/src/base.css packages/design/package.json apps/console/web/src/gallery/route.ts ${ABSORB[id] ?? ""}`.trimEnd(),
     "DS-00",
     "Page tests for every state; gallery screenshots pass vision review in both themes"
   );
