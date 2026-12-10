@@ -15,6 +15,7 @@
     "./Page": "./src/page.ts",
     "./fonts.css": "./src/fonts.css",
     "./Icon": "./src/icon/icon.ts",
+    "./Checkbox": "./src/checkbox/index.ts",
     "./IconButton": "./src/iconbutton/index.ts",
     "./Sparkline": "./src/sparkline/index.ts"
   },
