@@ -104,14 +104,21 @@ else
   [ -n "${NODE}" ] || fail "no worker node found to stop"
   docker stop "${NODE}" > /dev/null
   i=0
+  ready=""
   while [ "$i" -lt "${WAIT}" ]; do
-    ready="$(kubectl get node "${NODE}" -o jsonpath \
-      '{range .status.conditions[?(@.type=="Ready")]}{.status}{end}' 2>/dev/null || true)"
+    # Direct array filter, no range: the Ready condition's status, or
+    # empty when the node object or its conditions are not there.
+    ready="$(kubectl get node "${NODE}" -o \
+      'jsonpath={.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)"
     [ "${ready}" = "False" ] && { pass "${NODE} is NotReady"; break; }
     i=$((i + 5))
     sleep 5
   done
-  [ "${ready}" = "False" ] || fail "timed out waiting for ${NODE} NotReady (last: ${ready:-none})"
+  if [ "${ready}" != "False" ]; then
+    echo "  node state at failure:" >&2
+    kubectl get node "${NODE}" -o wide >&2 2>&1 || true
+    fail "timed out waiting for ${NODE} NotReady (last: ${ready:-none})"
+  fi
 fi
 
 echo "PASS: every seeded scenario is observable in the cluster"
