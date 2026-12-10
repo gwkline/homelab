@@ -18,7 +18,6 @@ import { DataTableColumnGallery } from "./datatable-column.ts";
 import { DataTableCoreGallery } from "./datatable-core.ts";
 import { DataTableFilterGallery } from "./datatable-filter.ts";
 import { DataTableNarrowGallery } from "./datatable-narrow.ts";
-import { DataTableNarrowGallery } from "./datatable-narrow.ts";
 import { DataTableStatesGallery } from "./datatable-states.ts";
 import { DataTableUrlGallery } from "./datatable-url.ts";
 import { EmptyStateGallery } from "./emptystate.ts";
