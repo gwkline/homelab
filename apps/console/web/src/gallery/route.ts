@@ -35,6 +35,7 @@ import { SelectGallery } from "./select.ts";
 import { SkeletonGallery } from "./skeleton.ts";
 import { SparklineGallery } from "./sparkline.ts";
 import { StackedAreaChartGallery } from "./stackedareachart.ts";
+import { StatTileGallery } from "./stattile.ts";
 import { StatusGallery } from "./status.ts";
 import { StatusBadgeGallery } from "./statusbadge.ts";
 import { TabsGallery } from "./tabs.ts";
@@ -93,6 +94,7 @@ export const GalleryLive = GalleryDef.make({
         BarListGallery(h),
         SparklineGallery(h),
         StackedAreaChartGallery(h),
+        StatTileGallery(h),
         SkeletonGallery(h),
         TextFieldGallery(h),
         ThemeGallery(h),

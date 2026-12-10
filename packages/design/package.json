@@ -34,6 +34,7 @@
     "./Skeleton": "./src/skeleton/index.ts",
     "./Sparkline": "./src/sparkline/index.ts",
     "./StackedAreaChart": "./src/stackedareachart/index.ts",
+    "./StatTile": "./src/stattile/index.ts",
     "./Status": "./src/status.ts",
     "./Tabs": "./src/tabs/index.ts",
     "./Text": "./src/text.ts",
