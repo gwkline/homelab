@@ -545,14 +545,10 @@ body {
 .capacity-track {
   height: var(--s3);  background: var(--surface-muted);
   border-radius: var(--r-full);
-}
-
 .barlist-bar {
   display: block;
   height: 100%;
   background: var(--accent);
-  border-radius: var(--r-full);
-}
 .barlist-bar[data-status="ok"] {
   background: var(--ok);
 .barlist-bar[data-status="warn"] {
@@ -566,7 +562,6 @@ body {
 .barlist-bar[data-status="unknown"] {
   background: var(--fg-muted);
 .barlist-empty {
-  margin: 0;
 .capacity-segment {
   flex: none;
 .capacity-segment:first-child {
@@ -589,21 +584,16 @@ body {
 .capacity-segment[data-status="neutral"] {
 .capacity-segment[data-status="unknown"] {
 .capacity-legend {
-  display: flex;
   flex-wrap: wrap;
   gap: var(--s2) var(--s4);
-  padding: 0;
-  list-style: none;
   font-size: var(--text-xs);
   line-height: var(--text-xs-line);
 .capacity-item {
   display: inline-flex;
   gap: var(--s1);
-  align-items: baseline;
 .capacity-swatch {
   align-self: center;
   width: var(--s2);
-  height: var(--s2);
   border-radius: var(--r-sm);
 .capacity-item[data-segment="used"] .capacity-swatch {
 .capacity-item[data-segment="reserved"] .capacity-swatch {
@@ -620,7 +610,6 @@ body {
   background: transparent;
   border: var(--hairline) dashed var(--fg-subtle);
 .capacity-word {
-  color: var(--fg-muted);
 .capacity-value {
   color: var(--fg);
 .capacity-item[data-absent="true"] .capacity-value {
@@ -635,5 +624,18 @@ body {
 .capacity-status[data-status="info"] {
   color: var(--info);
 .capacity-gallery-example {
-  flex-direction: column;
   gap: var(--s2);}
+/* The EmptyState region: a reason, its decorative icon, and the one way
+ * out. Centered so the sentence reads as a status rather than a table
+ * cell; the action keeps a gap above it. */
+.empty-state {
+  align-items: center;
+  padding: var(--s8) var(--s4);
+  text-align: center;
+.empty-state .icon {
+  width: var(--s6);
+  height: var(--s6);
+.empty-state-reason {
+  line-height: var(--text-sm-line);
+.empty-state .button {
+  margin-top: var(--s2);

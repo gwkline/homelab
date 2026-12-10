@@ -13,7 +13,8 @@ import { ButtonGallery } from "./button.ts";
 import { CapacityBarGallery } from "./capacitybar.ts";
 import { CheckboxGallery } from "./checkbox.ts";
 import { DataTableCoreGallery } from "./datatable-core.ts";
-import { FreshnessGallery } from "./freshness.ts";
+        import { FreshnessGallery } from "./freshness.ts";,
+        import { EmptyStateGallery } from "./emptystate.ts";
 import { IconButtonGallery } from "./iconbutton.ts";
 import { MeterGallery } from "./meter.ts";
 import { PageHeaderGallery } from "./pageheader.ts";
@@ -63,7 +64,6 @@ export const GalleryLive = GalleryDef.make({
         TextGallery(h),
         StatusGallery(h),
         ButtonGallery(h),
-        CapacityBarGallery(h),
         CheckboxGallery(h),
         IconButtonGallery(h),
         StatusBadgeGallery(h),
@@ -74,6 +74,7 @@ export const GalleryLive = GalleryDef.make({
         SparklineGallery(h),
         SkeletonGallery(h),
         TextFieldGallery(h),
+        EmptyStateGallery(h),
         FreshnessGallery(h),
         SelectGallery(h),
         h.children.timeSeriesChart(),
