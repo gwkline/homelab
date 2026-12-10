@@ -29,7 +29,10 @@ const ROWS: readonly DemoRow[] = [
   { cpu: 8, memory: 22, name: "agent-3", status: "unknown" },
 ];
 
-const SORT_COLUMNS = Schema.Literals(["cpu", "memory"]);
+// Every column of the demo table is sortable, so the message's
+// column is exactly the table's own key union — the core's sort
+// constraint and the demo's data stay one type.
+const SORT_COLUMNS = Schema.Literals(["cpu", "memory", "name", "status"]);
 
 export const DataTableCoreMessage = UiSchema.TaggedEnum({
   PressedRow: { name: Schema.String },
@@ -71,7 +74,11 @@ export const DataTableCoreGallery = Html.component({
     // state to aria-sort, never reorders data — so this gallery derives
     // its row order here, purely, from the model.
     const rows = ROWS.toSorted((left, right) => {
-      const compared = left[model.column] - right[model.column];
+      const key = model.column;
+      const compared =
+        key === "cpu" || key === "memory"
+          ? left[key] - right[key]
+          : left[key].localeCompare(right[key]);
       return model.dir === "asc" ? compared : -compared;
     });
     return h.section
@@ -104,15 +111,22 @@ export const DataTableCoreGallery = Html.component({
               DataTableCoreMessage.PressedRow({ name: row.name }),
             onSortColumn: (column) =>
               DataTableCoreMessage.PressedSort({ column }),
-            row: (rowH, { row }) =>
-              rowH.tr
+            // The row-link contract's page half, in full types: the
+            // affordance attribute and the click both ride this row's
+            // own builder, exactly as every page will write it.
+            row: (rowH, { activate, row }) => {
+              const base = rowH.tr
                 .key(row.name)
-                .children(
-                  rowH.td.children(row.name),
-                  rowH.td.children(StatusBadge(rowH, row.status)),
-                  Num(rowH, `${row.cpu}`),
-                  Num(rowH, `${row.memory}`)
-                ),
+                .attrs(activate === undefined ? {} : { "data-activate": "" });
+              const wired =
+                activate === undefined ? base : base.on("click", activate);
+              return wired.children(
+                rowH.td.children(row.name),
+                rowH.td.children(StatusBadge(rowH, row.status)),
+                Num(rowH, `${row.cpu}`),
+                Num(rowH, `${row.memory}`)
+              );
+            },
             rowKey: (row) => row.name,
             rows,
             sort: { column: model.column, dir: model.dir },

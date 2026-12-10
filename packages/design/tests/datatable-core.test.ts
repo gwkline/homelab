@@ -46,10 +46,21 @@ const Probe = Html.component({
         onRowActivate: (machine: Machine) =>
           ProbeMessage.PressedRow({ name: machine.name }),
         onSortColumn: () => ProbeMessage.PressedSort(),
-        row: (rowH, { row }) =>
-          rowH.tr
+        // The row-link contract's page half: the affordance attribute
+        // rides this row's own builder, exactly as the gallery and
+        // every page writes it — the core supplies the message and
+        // never touches the built element.
+        row: (rowH, { activate, row }) => {
+          const base = rowH.tr
             .key(row.name)
-            .children(rowH.td.children(row.name), Num(rowH, `${row.quota}`)),
+            .attrs(activate === undefined ? {} : { "data-activate": "" });
+          const wired =
+            activate === undefined ? base : base.on("click", activate);
+          return wired.children(
+            rowH.td.children(row.name),
+            Num(rowH, `${row.quota}`)
+          );
+        },
         rowKey: (machine) => machine.name,
         rows: [{ name: "agent-1", quota: 8 }],
         sort: { column: "quota", dir: "desc" },

@@ -34,12 +34,15 @@ export const Num = <M>(h: Html.H<M>, content: string) =>
   h.td.class("num").children(content);
 
 // The row entry the page's renderer receives. `activate` is the
-// message to emit when the row is clicked anywhere — the core marks
-// the row with the affordance (data-activate, styled as a pointer with
-// a hover wash in base.css) and the page wires the click itself, so
-// the row link is one line of page code, not a convention every page
-// reinvents. The keyboard path is unchanged: the primary cell's own
-// anchor remains the focusable, announced link.
+// message to emit when the row is clicked anywhere: the page wires it
+// onto the row it builds — the click through .on, the pointer
+// affordance through a data-activate attribute (styled in base.css) —
+// so a row link is two lines of page code with full types, not a
+// convention every page reinvents. The core deliberately does NOT
+// touch the page's returned element: the kit types a built element's
+// own .attr as any, and that any rides the whole view's inference
+// into every mount. The keyboard path is unchanged: the primary
+// cell's own anchor remains the focusable, announced link.
 export interface DataTableRowEntry<A, M> {
   readonly activate: M | undefined;
   readonly index: number;
@@ -90,37 +93,38 @@ export const DataTable = <M, A, K extends string, Row extends PartTarget<"tr">>(
               h.caption.class("sr-only").children(options.caption),
               h.thead.children(
                 h.tr.children(
-                  ...options.columns.map((column) => {
-                    // The unaligned header takes no class call at all:
-                    // the real renderer treats an empty class string
-                    // differently from no class, so only the aligned
-                    // column is ever marked.
-                    const head = h.th.attrs({
-                      "aria-sort": sortAria(options.sort, column.key),
-                    });
-                    const marked =
-                      column.align === "end" ? head.class("num") : head;
-                    return marked.children(
-                      h.button
-                        .attrs({
-                          "aria-label": `Sort by ${column.label}`,
-                          type: "button",
-                        })
-                        .class("th-sort")
-                        .on("click", options.onSortColumn(column.key))
-                        .children(
-                          column.label,
-                          options.sort?.column === column.key
-                            ? h.span
-                                .attrs({ "aria-hidden": "true" })
-                                .class("sort-arrow")
-                                .children(
-                                  options.sort.dir === "asc" ? "↑" : "↓"
-                                )
-                            : null
-                        )
-                    );
-                  })
+                  // One class call with a conditional argument — never
+                  // a conditional between two different builder
+                  // types, whose union collapses the view's element
+                  // inference to any and rides every mount. The
+                  // empty class is inert in both renderers.
+                  ...options.columns.map((column) =>
+                    h.th
+                      .attrs({
+                        "aria-sort": sortAria(options.sort, column.key),
+                      })
+                      .class(column.align === "end" ? "num" : "")
+                      .children(
+                        h.button
+                          .attrs({
+                            "aria-label": `Sort by ${column.label}`,
+                            type: "button",
+                          })
+                          .class("th-sort")
+                          .on("click", options.onSortColumn(column.key))
+                          .children(
+                            column.label,
+                            options.sort?.column === column.key
+                              ? h.span
+                                  .attrs({ "aria-hidden": "true" })
+                                  .class("sort-arrow")
+                                  .children(
+                                    options.sort.dir === "asc" ? "↑" : "↓"
+                                  )
+                              : null
+                          )
+                      )
+                  )
                 )
               ),
               virtualList.list(h.tbody).children(
@@ -129,22 +133,16 @@ export const DataTable = <M, A, K extends string, Row extends PartTarget<"tr">>(
                   if (row === undefined) {
                     return h.tr;
                   }
-                  const activate = options.onRowActivate?.(row) ?? undefined;
                   const element = options.row(h, {
-                    activate,
+                    activate: options.onRowActivate?.(row) ?? undefined,
                     index,
                     row,
                   });
-                  return virtualList.item({
-                    // The affordance attribute is the core's half of the
-                    // row-link contract; the page's half is wiring
-                    // entry.activate onto the row it builds.
-                    element:
-                      activate === undefined
-                        ? element
-                        : element.attr("data-activate", ""),
-                    index,
-                  });
+                  // The page's returned element is used exactly as the
+                  // page built it: the kit types a built element's own
+                  // .attr as any, and marking it here would ride that
+                  // any through the whole view into every mount.
+                  return virtualList.item({ element, index });
                 })
               )
             ),

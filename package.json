@@ -16,7 +16,7 @@
     "lint:fix": "ultracite fix",
     "format": "oxfmt .",
     "format:check": "oxfmt --check .",
-    "typecheck": "npm run typecheck --workspaces",
+    "typecheck": "npm run typecheck --workspaces && npm --prefix apps/console run typecheck",
     "test": "npm test --workspaces"
   },
   "dependencies": {
