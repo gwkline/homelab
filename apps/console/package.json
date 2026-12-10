@@ -19,6 +19,7 @@
     "@homelab/design": "0.1.0",
     "@homelab/domain": "0.1.0",
     "@homelab/k8s": "0.1.0",
+    "@homelab/telemetry": "0.1.0",
     "@homelab/victoriametrics": "0.1.0",
     "effect": "4.2.1"
   }

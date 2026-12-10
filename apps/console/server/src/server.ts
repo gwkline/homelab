@@ -3,15 +3,15 @@
 // and fixture entries (main.ts, dev.ts) differ only in the boundary
 // layers they hand to consoleServer.
 import { createServer } from "node:http";
+import nodePath from "node:path";
 
 import { NodeFileSystem, NodeHttpServer } from "@effect/platform-node";
 import { MachinesRpcs } from "@homelab/api/machines";
 import type { KubernetesError } from "@homelab/k8s/errors";
 import type { Kubernetes } from "@homelab/k8s/kubernetes";
 import type { VictoriaMetrics } from "@homelab/victoriametrics/victoriametrics";
-import type { FileSystem } from "effect";
-import { Config, Effect, Layer } from "effect";
-import type { HttpClient } from "effect/http";
+import { Config, Effect, FileSystem, Layer } from "effect";
+import type { HttpClient, HttpServerRequest } from "effect/http";
 import { FetchHttpClient, HttpRouter, HttpServerResponse } from "effect/http";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 import type { RpcSerialization as SerializationService } from "effect/rpc/RpcSerialization";
@@ -22,6 +22,79 @@ import { MachinesState } from "./machines-state.ts";
 // The port answers the cluster: probes and the tailnet ingress point
 // here, so it is configuration, never a constant.
 const port = Config.Number("CONSOLE_PORT").pipe(Config.withDefault(8788));
+
+// The content types the built app's assets carry; the router builds
+// per request, so the table lives outside it.
+const contentTypeOf = (file: string): string => {
+  if (file.endsWith(".html")) {
+    return "text/html";
+  }
+  if (file.endsWith(".js")) {
+    return "text/javascript";
+  }
+  if (file.endsWith(".css")) {
+    return "text/css";
+  }
+  if (file.endsWith(".svg")) {
+    return "image/svg+xml";
+  }
+  if (file.endsWith(".woff2")) {
+    return "font/woff2";
+  }
+  return "application/octet-stream";
+};
+
+// The static file story: the built app served from disk, the index for
+// directory roots and misses (so client routes resolve), a 404 only for
+// assets the build never produced. The dist root answers to
+// configuration so a packaged image can point it anywhere the build
+// copied the assets to; plain reads and byte bodies, no platform file
+// plumbing, so the routes never grow a service the entries must learn.
+const staticRoutes = Layer.unwrap(
+  Effect.map(
+    Config.String("CONSOLE_WEB_DIST").pipe(Config.withDefault("web/dist")),
+    (root) =>
+      HttpRouter.use(
+        Effect.fnUntraced(function* (router) {
+          const serve = (request: HttpServerRequest.HttpServerRequest) =>
+            Effect.gen(function* () {
+              const fs = yield* FileSystem.FileSystem;
+              const requested = new URL(request.url, "http://fixture").pathname;
+              // Normalize inside the dist root: a request can never
+              // climb out of the asset directory it is served from.
+              const within = nodePath.posix
+                .normalize(requested)
+                .replace(/^\.\./u, "");
+              const file = nodePath.posix.join(root, within);
+              // Files answer as themselves; directories and misses
+              // fall back to the index so client routes resolve, and a
+              // read failure of even the index is an honest 404.
+              const stats = yield* Effect.orElseSucceed(
+                fs.stat(file),
+                () => null
+              );
+              const asFile =
+                stats !== null && stats.type === "File"
+                  ? file
+                  : nodePath.posix.join(root, "index.html");
+              const body = yield* Effect.orElseSucceed(
+                fs.readFile(asFile),
+                () => null
+              );
+              if (body === null) {
+                return HttpServerResponse.text("not found").pipe(
+                  HttpServerResponse.setStatus(404)
+                );
+              }
+              return HttpServerResponse.uint8Array(body, {
+                contentType: contentTypeOf(asFile),
+              });
+            });
+          yield* router.add("GET", "/*", serve);
+        })
+      ).pipe(HttpRouter.provideRequest(NodeFileSystem.layer))
+  )
+);
 
 // The fold over both boundaries, closed so it only ever provides
 // MachinesState. It is built ONCE per server and passed to both the
@@ -116,6 +189,7 @@ const consoleLayer = (
 ) =>
   Layer.mergeAll(
     healthRoutes(fold),
+    staticRoutes,
     RpcServer.layerHttp({
       group: MachinesRpcs,
       path: "/rpc",
