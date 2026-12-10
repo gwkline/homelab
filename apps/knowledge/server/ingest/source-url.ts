@@ -4,9 +4,49 @@
  * to point it at another host, plain http, or the local filesystem.
  */
 
+import { Data, Result, Schema } from "effect";
+
+// The ways a source-url check can fail. `prefix` names a configured allowlist
+// entry that is not a normalized https prefix; no other shape is refused.
+export const SourceUrlErrorKindSchema = Schema.Literals(["prefix"]);
+export type SourceUrlErrorKind = typeof SourceUrlErrorKindSchema.Type;
+
+export class SourceUrlError extends Data.TaggedError("SourceUrlError")<{
+  readonly kind: SourceUrlErrorKind;
+  readonly message: string;
+}> {}
+
+export const sourceUrlError = (
+  kind: SourceUrlErrorKind,
+  message: string
+): SourceUrlError => new SourceUrlError({ kind, message });
+
 export const DEFAULT_SOURCE_URL_PREFIXES: readonly string[] = [
   "https://github.com/",
 ];
+
+// A prefix without its trailing slash would admit look-alike hosts such as
+// github.com.example.net, and a host that does not round-trip through `URL`
+// would admit dot segments or case tricks.
+const isNormalizedHttpsPrefix = (prefix: string): boolean => {
+  if (!prefix.endsWith("/")) {
+    return false;
+  }
+  try {
+    const { href } = new URL(prefix);
+    return href.startsWith("https://") && href === prefix;
+  } catch {
+    return false;
+  }
+};
+
+const SourceUrlPrefixSchema = Schema.String.check(
+  Schema.makeFilter(isNormalizedHttpsPrefix, {
+    expected: 'a normalized https URL ending in "/"',
+  })
+);
+
+const decodePrefix = Schema.decodeUnknownResult(SourceUrlPrefixSchema);
 
 /** `KNOWLEDGE_INGEST_SOURCE_URL_PREFIXES`: comma-separated https prefixes. */
 export const sourceUrlPrefixesFromEnv = (
@@ -21,20 +61,9 @@ export const sourceUrlPrefixesFromEnv = (
     .map((prefix) => prefix.trim())
     .filter((prefix) => prefix.length > 0);
   for (const prefix of prefixes) {
-    let href = "";
-    try {
-      ({ href } = new URL(prefix));
-    } catch {
-      href = "";
-    }
-    // A prefix without its trailing slash would admit look-alike hosts
-    // such as github.com.example.net.
-    if (
-      !href.startsWith("https://") ||
-      !prefix.endsWith("/") ||
-      href !== prefix
-    ) {
-      throw new Error(
+    if (Result.isFailure(decodePrefix(prefix))) {
+      throw sourceUrlError(
+        "prefix",
         `KNOWLEDGE_INGEST_SOURCE_URL_PREFIXES entries must be normalized https URLs ending in "/", got ${JSON.stringify(prefix)}`
       );
     }
