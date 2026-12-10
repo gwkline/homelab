@@ -40,6 +40,7 @@ import { StatusBadgeGallery } from "./statusbadge.ts";
 import { TabsGallery } from "./tabs.ts";
 import { TextGallery } from "./text.ts";
 import { TextFieldGallery } from "./textfield.ts";
+import { ThemeGallery } from "./theme.ts";
 import { TimeSeriesChartGallery } from "./timeserieschart.ts";
 import { ToastGallery } from "./toast.ts";
 
@@ -94,6 +95,7 @@ export const GalleryLive = GalleryDef.make({
         StackedAreaChartGallery(h),
         SkeletonGallery(h),
         TextFieldGallery(h),
+        ThemeGallery(h),
         SelectGallery(h),
         TabsGallery(h),
         FreshnessGallery(h),
