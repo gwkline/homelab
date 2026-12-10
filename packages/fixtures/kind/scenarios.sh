@@ -23,7 +23,7 @@ NS_SANDBOX=sandbox
 WAIT="${CONSOLE_E2E_TIMEOUT:-300}"
 KEEP="${CONSOLE_E2E_KEEP:-0}"
 
-cd "$(dirname "$0")/../.."
+cd "$(dirname "$0")/../../.."
 
 fail() {
   echo "FAIL: $1" >&2

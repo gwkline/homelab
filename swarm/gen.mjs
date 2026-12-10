@@ -927,12 +927,12 @@ port("KN", 5, [
   ],
   [
     "Git source: incremental sync and change detection (git-source.ts, part 1)",
-    "apps/knowledge/src/git/sync.ts",
+    "apps/knowledge/src/git/sync.ts apps/knowledge/tests/git/sync.test.ts",
     "KN-02",
   ],
   [
     "Git source: document versioning and rename handling (git-source.ts, part 2)",
-    "apps/knowledge/src/git/versions.ts",
+    "apps/knowledge/src/git/versions.ts apps/knowledge/tests/git/versions.test.ts",
     "KN-03",
   ],
   [
@@ -952,13 +952,17 @@ port("KN", 5, [
   ],
   [
     "processDocumentVersion pipeline (ingest.ts)",
-    "apps/knowledge/src/ingest/**",
+    "apps/knowledge/src/ingest/** apps/knowledge/tests/ingest/pipeline.test.ts",
     "KN-05 KN-07",
   ],
-  ["BM25 channel (bm25.ts)", "apps/knowledge/src/search/bm25.ts", "CL-29"],
+  [
+    "BM25 channel (bm25.ts)",
+    "apps/knowledge/src/search/bm25.ts apps/knowledge/tests/search/bm25.test.ts",
+    "CL-29",
+  ],
   [
     "Vector channel (pgvector.ts)",
-    "apps/knowledge/src/search/pgvector.ts",
+    "apps/knowledge/src/search/pgvector.ts apps/knowledge/tests/search/pgvector.test.ts",
     "CL-29",
   ],
   [
@@ -976,25 +980,29 @@ port("KN", 5, [
     "apps/knowledge/server/ingest/contract.ts apps/knowledge/server/ingest/config.ts",
     "",
   ],
-  ["Ingest queue", "apps/knowledge/server/ingest/queue.ts", "KN-13"],
+  [
+    "Ingest queue",
+    "apps/knowledge/server/ingest/queue.ts apps/knowledge/tests/ingest/queue.test.ts",
+    "KN-13",
+  ],
   [
     "Ingest store interface and in-memory store",
-    "apps/knowledge/server/ingest/store.ts apps/knowledge/server/ingest/memory-store.ts",
+    "apps/knowledge/server/ingest/store.ts apps/knowledge/server/ingest/memory-store.ts apps/knowledge/tests/ingest/store.test.ts",
     "KN-13",
   ],
   [
     "Ingest Postgres store",
-    "apps/knowledge/server/ingest/pg-store.ts",
+    "apps/knowledge/server/ingest/pg-store.ts apps/knowledge/tests/ingest/pg-store.test.ts",
     "KN-15 KN-01",
   ],
   [
     "Ingest worker and pipeline worker",
-    "apps/knowledge/server/ingest/worker.ts apps/knowledge/server/ingest/pipeline-worker.ts",
+    "apps/knowledge/server/ingest/worker.ts apps/knowledge/server/ingest/pipeline-worker.ts apps/knowledge/tests/ingest/worker.test.ts",
     "KN-14 KN-08",
   ],
   [
     "Git sync, fetch, source URL handling and knowledge sink",
-    "apps/knowledge/server/ingest/git-sync.ts apps/knowledge/server/ingest/git-fetch.ts apps/knowledge/server/ingest/source-url.ts apps/knowledge/server/ingest/knowledge-sink.ts",
+    "apps/knowledge/server/ingest/git-sync.ts apps/knowledge/server/ingest/git-fetch.ts apps/knowledge/server/ingest/source-url.ts apps/knowledge/server/ingest/knowledge-sink.ts apps/knowledge/tests/ingest/git-sync.test.ts",
     "KN-04",
   ],
   [
@@ -1009,17 +1017,17 @@ port("KN", 5, [
   ],
   [
     "Retrieval stores: interface, in-memory, Postgres",
-    "apps/knowledge/server/retrieval/store.ts apps/knowledge/server/retrieval/memory-store.ts apps/knowledge/server/retrieval/pg-store.ts",
+    "apps/knowledge/server/retrieval/store.ts apps/knowledge/server/retrieval/memory-store.ts apps/knowledge/server/retrieval/pg-store.ts apps/knowledge/tests/retrieval/store.test.ts",
     "KN-20 KN-09 KN-10",
   ],
   [
     "Retrieval ranking and metrics",
-    "apps/knowledge/server/retrieval/rank.ts apps/knowledge/server/retrieval/metrics.ts",
+    "apps/knowledge/server/retrieval/rank.ts apps/knowledge/server/retrieval/metrics.ts apps/knowledge/tests/retrieval/rank.test.ts",
     "KN-11",
   ],
   [
     "Retrieval HttpApi app and entrypoint",
-    "apps/knowledge/server/retrieval/app.ts apps/knowledge/server/retrieval.ts",
+    "apps/knowledge/server/retrieval/app.ts apps/knowledge/server/retrieval.ts apps/knowledge/tests/retrieval/app.test.ts",
     "KN-21 KN-22",
   ],
   [

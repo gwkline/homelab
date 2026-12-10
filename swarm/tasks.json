@@ -1985,7 +1985,7 @@
     "deps": ["KN-02", "SP-01", "SP-03"],
     "done": "Existing tests ported first and passing against the new code; where none existed, characterisation tests written against the old code first",
     "id": "KN-03",
-    "owns": "apps/knowledge/src/git/sync.ts",
+    "owns": "apps/knowledge/src/git/sync.ts apps/knowledge/tests/git/sync.test.ts",
     "tier": "worker",
     "title": "Git source: incremental sync and change detection (git-source.ts, part 1)",
     "wave": 5
@@ -1994,7 +1994,7 @@
     "deps": ["KN-03", "SP-01", "SP-03"],
     "done": "Existing tests ported first and passing against the new code; where none existed, characterisation tests written against the old code first",
     "id": "KN-04",
-    "owns": "apps/knowledge/src/git/versions.ts",
+    "owns": "apps/knowledge/src/git/versions.ts apps/knowledge/tests/git/versions.test.ts",
     "tier": "worker",
     "title": "Git source: document versioning and rename handling (git-source.ts, part 2)",
     "wave": 5
@@ -2030,7 +2030,7 @@
     "deps": ["KN-05", "KN-07", "SP-01", "SP-03"],
     "done": "Existing tests ported first and passing against the new code; where none existed, characterisation tests written against the old code first",
     "id": "KN-08",
-    "owns": "apps/knowledge/src/ingest/**",
+    "owns": "apps/knowledge/src/ingest/** apps/knowledge/tests/ingest/pipeline.test.ts",
     "tier": "worker",
     "title": "processDocumentVersion pipeline (ingest.ts)",
     "wave": 5
@@ -2039,7 +2039,7 @@
     "deps": ["CL-29", "SP-01", "SP-03"],
     "done": "Existing tests ported first and passing against the new code; where none existed, characterisation tests written against the old code first",
     "id": "KN-09",
-    "owns": "apps/knowledge/src/search/bm25.ts",
+    "owns": "apps/knowledge/src/search/bm25.ts apps/knowledge/tests/search/bm25.test.ts",
     "tier": "worker",
     "title": "BM25 channel (bm25.ts)",
     "wave": 5
@@ -2048,7 +2048,7 @@
     "deps": ["CL-29", "SP-01", "SP-03"],
     "done": "Existing tests ported first and passing against the new code; where none existed, characterisation tests written against the old code first",
     "id": "KN-10",
-    "owns": "apps/knowledge/src/search/pgvector.ts",
+    "owns": "apps/knowledge/src/search/pgvector.ts apps/knowledge/tests/search/pgvector.test.ts",
     "tier": "worker",
     "title": "Vector channel (pgvector.ts)",
     "wave": 5
@@ -2084,7 +2084,7 @@
     "deps": ["KN-13", "SP-01", "SP-03"],
     "done": "Existing tests ported first and passing against the new code; where none existed, characterisation tests written against the old code first",
     "id": "KN-14",
-    "owns": "apps/knowledge/server/ingest/queue.ts",
+    "owns": "apps/knowledge/server/ingest/queue.ts apps/knowledge/tests/ingest/queue.test.ts",
     "tier": "worker",
     "title": "Ingest queue",
     "wave": 5
@@ -2093,7 +2093,7 @@
     "deps": ["KN-13", "SP-01", "SP-03"],
     "done": "Existing tests ported first and passing against the new code; where none existed, characterisation tests written against the old code first",
     "id": "KN-15",
-    "owns": "apps/knowledge/server/ingest/store.ts apps/knowledge/server/ingest/memory-store.ts",
+    "owns": "apps/knowledge/server/ingest/store.ts apps/knowledge/server/ingest/memory-store.ts apps/knowledge/tests/ingest/store.test.ts",
     "tier": "worker",
     "title": "Ingest store interface and in-memory store",
     "wave": 5
@@ -2102,7 +2102,7 @@
     "deps": ["KN-15", "KN-01", "SP-01", "SP-03"],
     "done": "Existing tests ported first and passing against the new code; where none existed, characterisation tests written against the old code first",
     "id": "KN-16",
-    "owns": "apps/knowledge/server/ingest/pg-store.ts",
+    "owns": "apps/knowledge/server/ingest/pg-store.ts apps/knowledge/tests/ingest/pg-store.test.ts",
     "tier": "worker",
     "title": "Ingest Postgres store",
     "wave": 5
@@ -2111,7 +2111,7 @@
     "deps": ["KN-14", "KN-08", "SP-01", "SP-03"],
     "done": "Existing tests ported first and passing against the new code; where none existed, characterisation tests written against the old code first",
     "id": "KN-17",
-    "owns": "apps/knowledge/server/ingest/worker.ts apps/knowledge/server/ingest/pipeline-worker.ts",
+    "owns": "apps/knowledge/server/ingest/worker.ts apps/knowledge/server/ingest/pipeline-worker.ts apps/knowledge/tests/ingest/worker.test.ts",
     "tier": "worker",
     "title": "Ingest worker and pipeline worker",
     "wave": 5
@@ -2120,7 +2120,7 @@
     "deps": ["KN-04", "SP-01", "SP-03"],
     "done": "Existing tests ported first and passing against the new code; where none existed, characterisation tests written against the old code first",
     "id": "KN-18",
-    "owns": "apps/knowledge/server/ingest/git-sync.ts apps/knowledge/server/ingest/git-fetch.ts apps/knowledge/server/ingest/source-url.ts apps/knowledge/server/ingest/knowledge-sink.ts",
+    "owns": "apps/knowledge/server/ingest/git-sync.ts apps/knowledge/server/ingest/git-fetch.ts apps/knowledge/server/ingest/source-url.ts apps/knowledge/server/ingest/knowledge-sink.ts apps/knowledge/tests/ingest/git-sync.test.ts",
     "tier": "worker",
     "title": "Git sync, fetch, source URL handling and knowledge sink",
     "wave": 5
@@ -2147,7 +2147,7 @@
     "deps": ["KN-20", "KN-09", "KN-10", "SP-01", "SP-03"],
     "done": "Existing tests ported first and passing against the new code; where none existed, characterisation tests written against the old code first",
     "id": "KN-21",
-    "owns": "apps/knowledge/server/retrieval/store.ts apps/knowledge/server/retrieval/memory-store.ts apps/knowledge/server/retrieval/pg-store.ts",
+    "owns": "apps/knowledge/server/retrieval/store.ts apps/knowledge/server/retrieval/memory-store.ts apps/knowledge/server/retrieval/pg-store.ts apps/knowledge/tests/retrieval/store.test.ts",
     "tier": "worker",
     "title": "Retrieval stores: interface, in-memory, Postgres",
     "wave": 5
@@ -2156,7 +2156,7 @@
     "deps": ["KN-11", "SP-01", "SP-03"],
     "done": "Existing tests ported first and passing against the new code; where none existed, characterisation tests written against the old code first",
     "id": "KN-22",
-    "owns": "apps/knowledge/server/retrieval/rank.ts apps/knowledge/server/retrieval/metrics.ts",
+    "owns": "apps/knowledge/server/retrieval/rank.ts apps/knowledge/server/retrieval/metrics.ts apps/knowledge/tests/retrieval/rank.test.ts",
     "tier": "worker",
     "title": "Retrieval ranking and metrics",
     "wave": 5
@@ -2165,7 +2165,7 @@
     "deps": ["KN-21", "KN-22", "SP-01", "SP-03"],
     "done": "Existing tests ported first and passing against the new code; where none existed, characterisation tests written against the old code first",
     "id": "KN-23",
-    "owns": "apps/knowledge/server/retrieval/app.ts apps/knowledge/server/retrieval.ts",
+    "owns": "apps/knowledge/server/retrieval/app.ts apps/knowledge/server/retrieval.ts apps/knowledge/tests/retrieval/app.test.ts",
     "tier": "worker",
     "title": "Retrieval HttpApi app and entrypoint",
     "wave": 5
