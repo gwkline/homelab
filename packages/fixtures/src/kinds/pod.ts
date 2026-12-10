@@ -44,7 +44,7 @@ const containerState = (pod: FixturePod) => {
   return {};
 };
 
-const podObject = (pod: FixturePod) => ({
+export const podObject = (pod: FixturePod) => ({
   metadata: {
     creationTimestamp: pod.created,
     name: pod.name,

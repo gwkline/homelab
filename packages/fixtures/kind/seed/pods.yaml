@@ -7,9 +7,9 @@ metadata:
     seeded-by: console-e2e
 spec:
   containers:
-  - name: main
-    image: busybox:1.37
-    command: ["/bin/sh", "-c", "sleep infinity"]
+    - name: main
+      image: busybox:1.37
+      command: ["/bin/sh", "-c", "sleep infinity"]
 
 ---
 apiVersion: v1
@@ -21,9 +21,9 @@ metadata:
     seeded-by: console-e2e
 spec:
   containers:
-  - name: main
-    image: busybox:1.37
-    command: ["/bin/sh", "-c", "sleep infinity"]
+    - name: main
+      image: busybox:1.37
+      command: ["/bin/sh", "-c", "sleep infinity"]
 
 ---
 apiVersion: v1
@@ -35,9 +35,9 @@ metadata:
     seeded-by: console-e2e
 spec:
   containers:
-  - name: main
-    image: busybox:1.37
-    command: ["/bin/sh", "-c", "sleep infinity"]
+    - name: main
+      image: busybox:1.37
+      command: ["/bin/sh", "-c", "sleep infinity"]
 
 ---
 apiVersion: v1
@@ -49,9 +49,9 @@ metadata:
     seeded-by: console-e2e
 spec:
   containers:
-  - name: main
-    image: busybox:1.37
-    command: ["/bin/sh", "-c", "exit 1"]
+    - name: main
+      image: busybox:1.37
+      command: ["/bin/sh", "-c", "exit 1"]
 
 ---
 apiVersion: v1
@@ -63,9 +63,9 @@ metadata:
     seeded-by: console-e2e
 spec:
   containers:
-  - name: main
-    image: busybox:1.37
-    command: ["/bin/sh", "-c", "exit 0"]
+    - name: main
+      image: busybox:1.37
+      command: ["/bin/sh", "-c", "exit 0"]
 
 ---
 apiVersion: v1
@@ -77,9 +77,9 @@ metadata:
     seeded-by: console-e2e
 spec:
   containers:
-  - name: main
-    image: busybox:1.37
-    command: ["/bin/sh", "-c", "sleep infinity"]
+    - name: main
+      image: busybox:1.37
+      command: ["/bin/sh", "-c", "sleep infinity"]
 
 ---
 apiVersion: v1
@@ -91,7 +91,6 @@ metadata:
     seeded-by: console-e2e
 spec:
   containers:
-  - name: main
-    image: busybox:1.37
-    command: ["/bin/sh", "-c", "sleep infinity"]
-
+    - name: main
+      image: busybox:1.37
+      command: ["/bin/sh", "-c", "sleep infinity"]

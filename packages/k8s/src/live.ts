@@ -17,7 +17,6 @@ import { resolveEndpoint } from "./endpoint.ts";
 import { Kubernetes } from "./kubernetes.ts";
 import type { ReconnectHooks } from "./reconnect.ts";
 import type { KindSpec } from "./registry.ts";
-import { registerKind } from "./registry.ts";
 import { watchKind } from "./watch-kind.ts";
 
 // The two registered kinds. Decoding is the API object to the domain
@@ -32,8 +31,12 @@ const podSpec: KindSpec<PodSummary> = {
   name: "pods",
   path: "/api/v1/pods",
 };
-registerKind(nodeSpec);
-registerKind(podSpec);
+// The registry belongs to the kinds (src/kinds/*.ts, the CL wave): one
+// registration per kind name, decoded into its domain schema. These
+// two serving specs stay LOCAL and unregistered — the fold they feed
+// still consumes Machine/PodSummary, so they keep their own decoders
+// until SP-29's fold rebuild switches the console onto the registered
+// domain kinds and deletes this file's inline decoders.
 
 export const KubernetesLive = Layer.effect(
   Kubernetes,

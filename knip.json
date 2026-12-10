@@ -13,7 +13,7 @@
       "entry": ["src/*.ts", "tests/*.test.ts"]
     },
     "packages/k8s": {
-      "entry": ["src/*.ts", "tests/*.test.ts"]
+      "entry": ["src/*.ts", "tests/*.test.ts", "src/kinds/*.ts"]
     },
     "packages/victoriametrics": {
       "entry": ["src/*.ts", "tests/*.test.ts"]
@@ -26,7 +26,12 @@
       "entry": ["src/*.ts", "tests/*.test.ts"]
     },
     "packages/fixtures": {
-      "entry": ["src/*.ts", "tests/*.test.ts", "kind/gen-seed.mjs"],
+      "entry": [
+        "src/*.ts",
+        "tests/*.test.ts",
+        "kind/gen-seed.mjs",
+        "src/kinds/*.ts"
+      ],
       "ignoreDependencies": ["lucide-static"]
     }
   }

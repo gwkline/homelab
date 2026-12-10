@@ -4,7 +4,6 @@
 import type {
   FixtureLogLine,
   FixtureMachine,
-  FixtureNamespace,
   FixturePod,
   FixtureVolume,
 } from "./types.ts";
@@ -19,48 +18,9 @@ export const ANCHOR_SECONDS = epochMs("2026-11-01T09:00:00Z") / 1000;
 
 export const HOUR_MS = 3_600_000;
 
-export const NAMESPACES: readonly FixtureNamespace[] = [
-  {
-    created: "2026-11-19T18:24:07Z",
-    name: "agents",
-    phase: "Active",
-    podSecurity: {
-      audit: "restricted",
-      enforce: "restricted",
-      warn: "restricted",
-    },
-  },
-  {
-    created: "2026-10-07T18:18:41Z",
-    name: "kube-system",
-    phase: "Active",
-    podSecurity: {
-      audit: null,
-      enforce: "privileged",
-      warn: null,
-    },
-  },
-  {
-    created: "2026-11-06T09:12:55Z",
-    name: "cosign-system",
-    phase: "Active",
-    podSecurity: {
-      audit: "restricted",
-      enforce: "baseline",
-      warn: "restricted",
-    },
-  },
-  {
-    created: "2026-11-24T07:03:20Z",
-    name: "sandbox",
-    phase: "Active",
-    podSecurity: {
-      audit: "restricted",
-      enforce: "restricted",
-      warn: "restricted",
-    },
-  },
-];
+// The namespace kind's fixtures are the catalog's single source; the
+// re-export keeps every existing import path stable.
+export { NAMESPACES } from "./kinds/namespace.ts";
 
 // Five machines: a control-plane with the memory, three agents, and a
 // builder whose disk fills — the real fleet's shape.

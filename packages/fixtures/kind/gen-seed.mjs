@@ -8,7 +8,6 @@
 //   node --experimental-strip-types packages/fixtures/kind/gen-seed.mjs
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
-import path from "node:path";
 import url from "node:url";
 
 const { NAMESPACES, PODS } = await import(
@@ -17,11 +16,16 @@ const { NAMESPACES, PODS } = await import(
   ).href
 );
 
-const out = (name, body) =>
-  writeFileSync(
-    url.fileURLToPath(new URL(`seed/${name}`, import.meta.url)),
-    body
-  );
+const out = (name, body) => {
+  const file = url.fileURLToPath(new URL(`seed/${name}`, import.meta.url));
+  writeFileSync(file, body);
+  // The drift guard compares this file byte-for-byte with what CI
+  // regenerates, and the format gate requires the repo's formatting —
+  // both hold only if the generator formats its own output, the
+  // gen.mjs precedent. A hand-format step here would make the
+  // committed seed drift from a raw regeneration.
+  execFileSync("npx", ["oxfmt", file], { stdio: "ignore" });
+};
 
 mkdirSync(url.fileURLToPath(new URL("seed", import.meta.url)), {
   recursive: true,
