@@ -614,17 +614,18 @@ const handleReady = (
   typeof StatusOk.Type | HttpServerResponse.HttpServerResponse
 > =>
   Effect.gen(function* handleReadyEffect() {
-    // ping is called through the store, never destructured: the pg
+    // ping is bound to the store, never called destructured: the pg
     // store's ping reads its own this.pool, and a detached copy reads
     // undefined — a regression the live-database boot-order suite
     // caught when the mirrored suite's stateless fake could not.
-    const { ping } = deps.store;
-    if (ping === undefined) {
+    const boundPing =
+      deps.store.ping === undefined ? null : deps.store.ping.bind(deps.store);
+    if (boundPing === null) {
       return { status: "ok" as const };
     }
     const attempt = Effect.tryPromise({
       catch: (error) => reasonOf(error),
-      try: () => deps.store.ping?.(),
+      try: () => boundPing(),
     }).pipe(
       Effect.match({
         onFailure: (reason) => reason,
