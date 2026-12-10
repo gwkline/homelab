@@ -86,6 +86,7 @@ const userCaller = (authDir: string, login: string): string | null =>
 
 // The Origin header's host, null when it names none.
 const hostOf = (origin: string): string | null => {
+  // slop: parsing untrusted header bytes is an adapter edge
   try {
     return new URL(origin).host;
   } catch {
@@ -104,7 +105,7 @@ const requestSite = (
   if (fetchSite !== undefined) {
     return fetchSite === "same-origin" ? "same-origin" : "cross-site";
   }
-  const origin = headers.origin;
+  const { origin } = headers;
   if (origin === undefined) {
     return "unknown";
   }
