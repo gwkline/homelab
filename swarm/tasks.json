@@ -1031,7 +1031,7 @@
     "deps": ["SP-11", "SP-03"],
     "done": "Live layer tested against a fake server; test layer provided; typed errors with distinct kinds",
     "id": "CL-16",
-    "owns": "packages/k8s/src/actions/**",
+    "owns": "packages/k8s/src/actions/** packages/k8s/tests/actions.test.ts",
     "tier": "worker",
     "title": "Kubernetes actions: create Job, delete Job, suspend and resume CronJob, each with dry-run support",
     "wave": 2

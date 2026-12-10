@@ -393,7 +393,7 @@ for (const [i, [k, label]] of DM2.entries()) {
 const CL2 = [
   [
     "Kubernetes actions: create Job, delete Job, suspend and resume CronJob, each with dry-run support",
-    "packages/k8s/src/actions/**",
+    "packages/k8s/src/actions/** packages/k8s/tests/actions.test.ts",
     "SP-11",
   ],
   [
