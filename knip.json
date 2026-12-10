@@ -24,6 +24,10 @@
     },
     "packages/api": {
       "entry": ["src/*.ts", "tests/*.test.ts"]
+    },
+    "packages/fixtures": {
+      "entry": ["src/*.ts", "tests/*.test.ts", "kind/gen-seed.mjs"],
+      "ignoreDependencies": ["lucide-static"]
     }
   }
 }
