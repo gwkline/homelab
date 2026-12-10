@@ -7,12 +7,12 @@
 // trusted tailnet login that proves same-origin, a cross-site refusal, and
 // a typed reason for every other caller.
 //
-// Two panel protections are not carried by server/src/auth/caller.ts yet:
-// a browser without Sec-Fetch-Site is not judged by its Origin, and ambient
-// identity with no same-origin proof is accepted. Their tests assert the
-// panel's refusal and stay marked `.fails` so the gap is loud in the source;
-// each must lose the mark when the middleware learns Origin. The panel's
-// application/json refusal (415) has no analogue: it kept a cross-site HTML
+// The panel's two origin protections ride the caller's own requestSite:
+// Origin judges browsers without Fetch Metadata, and ambient identity needs
+// same-origin proof, not merely the absence of cross-site proof. The
+// matching-Origin case carries the host header the panel's HTTP layer set.
+// The panel's application/json refusal (415) has no analogue: it kept a
+// cross-site HTML
 // form's simple text/plain POST from a handler, while the console's
 // mutations ride one framed WebSocket.
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -90,7 +90,7 @@ it.effect("a cross-site page cannot spend a tailnet login", () =>
   })
 );
 
-it.effect.fails(
+it.effect(
   "a browser without Fetch Metadata is refused by its Origin (gap: Origin is not consulted)",
   () =>
     Effect.gen(function* () {
@@ -110,7 +110,7 @@ it.effect.fails(
     })
 );
 
-it.effect.fails(
+it.effect(
   "ambient identity without same-origin proof is refused (gap: unknown is accepted)",
   () =>
     Effect.gen(function* () {
@@ -214,13 +214,15 @@ it.effect("the console page's same-origin request names its caller", () =>
 
 it.effect("a matching Origin is accepted when Fetch Metadata is absent", () =>
   Effect.gen(function* () {
-    // Both stacks accept this; today the console accepts it because it
-    // reads neither header on this path, not because the Origin matched —
-    // see the gap above.
+    // Both stacks accept this: the Origin's host matches the host the
+    // request is served on — the header the panel's HTTP layer always
+    // set, carried explicitly here because the middleware sees headers
+    // only.
     const decision = yield* decide(
       trusted,
       Headers.fromInput({
         ...json,
+        host: "console.example",
         origin: "https://console.example",
         "tailscale-user-login": ALLOWED_LOGIN,
       })

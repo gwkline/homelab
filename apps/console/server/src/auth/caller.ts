@@ -84,16 +84,35 @@ const userCaller = (authDir: string, login: string): string | null =>
     ({ credential }) => credential.toLowerCase() === login.toLowerCase()
   )?.name ?? null;
 
-// "same-origin" only on proof from the browser; "unknown" for clients
-// that send neither header (curl, Executor).
+// The Origin header's host, null when it names none.
+const hostOf = (origin: string): string | null => {
+  try {
+    return new URL(origin).host;
+  } catch {
+    return null;
+  }
+};
+
+// "same-origin" only on proof from the browser: Sec-Fetch-Site first,
+// then Origin matched against the host this request actually served —
+// exactly the panel's rule, which the parity suite pins. "unknown" is
+// for clients that send neither header (curl, Executor).
 const requestSite = (
   headers: HeadersModule.Headers
 ): "same-origin" | "cross-site" | "unknown" => {
   const fetchSite = headers["sec-fetch-site"];
-  if (fetchSite === undefined) {
+  if (fetchSite !== undefined) {
+    return fetchSite === "same-origin" ? "same-origin" : "cross-site";
+  }
+  const origin = headers.origin;
+  if (origin === undefined) {
     return "unknown";
   }
-  return fetchSite === "same-origin" ? "same-origin" : "cross-site";
+  const host = hostOf(origin);
+  const served = headers.host ?? null;
+  return host !== null && served !== null && host === served
+    ? "same-origin"
+    : "cross-site";
 };
 
 const bearerOf = (headers: HeadersModule.Headers): string | null => {
@@ -145,7 +164,7 @@ export const callerFrom = (
         });
       }
       const site = requestSite(headers);
-      if (site === "cross-site") {
+      if (site !== "same-origin") {
         return yield* new Unauthorized({
           reason: "browser requests must come from the console page",
         });
