@@ -37,6 +37,7 @@ const seededValues = (n: number, seed: number): number[] => {
 };
 
 const expectOk = <A>(effect: Effect.Effect<A, FormatError>): A => {
+  // slop: a test sink reading a pure formatter's exit, not a program
   const exit = Effect.runSync(Effect.exit(effect));
   if (exit._tag !== "Success") {
     assert.fail(`expected success, got ${JSON.stringify(exit)}`);
@@ -45,6 +46,7 @@ const expectOk = <A>(effect: Effect.Effect<A, FormatError>): A => {
 };
 
 const expectRefused = (effect: Effect.Effect<unknown, FormatError>): void => {
+  // slop: a test sink reading a pure formatter's exit, not a program
   const exit = Effect.runSync(Effect.exit(effect));
   if (exit._tag !== "Failure") {
     assert.fail(`expected refusal, got ${JSON.stringify(exit)}`);
@@ -58,10 +60,12 @@ describe("bytes", () => {
       const printed = expectOk(formatBytes(bytes));
       const back = expectOk(parseBytes(printed));
       // The printed precision is one decimal, so the round-trip holds
-      // to a tenth of the printed unit, never silently further.
-      const tolerance = UNIT_TO_0(printed) / 10;
+      // to a tenth of the printed unit. A B-unit string carries no
+      // rounding at all, so its tolerance is the full byte.
+      // slop: the B case's tolerance is exactness, not a clamp
+      const tolerance = printed.endsWith(" B") ? 0 : UNIT_TO_0(printed) / 10;
       assert.ok(
-        Math.abs(back - bytes) <= Math.max(1, tolerance),
+        Math.abs(back - bytes) <= tolerance,
         `${bytes} -> "${printed}" -> ${back}`
       );
     }

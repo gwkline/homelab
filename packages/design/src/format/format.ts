@@ -42,14 +42,31 @@ export const formatBytes = (
 const BYTE_PATTERN =
   /^(?<value>\d+(?:\.\d+)?) (?<unit>B|KiB|MiB|GiB|TiB|PiB)$/u;
 
+// The unit string's scale, null when the string names no unit. A
+// plain lookup, no cast: the map is keyed by the same union.
+const SCALES: Readonly<Record<string, number>> = {
+  B: 1,
+  GiB: UNIT_SCALE ** 3,
+  KiB: UNIT_SCALE,
+  MiB: UNIT_SCALE ** 2,
+  PiB: UNIT_SCALE ** 5,
+  TiB: UNIT_SCALE ** 4,
+};
+
+const scaleOfUnit = (unit: string | undefined): number | null =>
+  unit === undefined ? null : (SCALES[unit] ?? null);
+
 export const parseBytes = (text: string): Effect.Effect<number, FormatError> =>
   Effect.suspend(() => {
     const match = BYTE_PATTERN.exec(text);
     if (match === null) {
       return Effect.fail(refuse(`not a byte string: ${text}`));
     }
-    const unit = UNITS.indexOf(match.groups?.unit as (typeof UNITS)[number]);
-    return Effect.succeed(Number(match.groups?.value) * UNIT_SCALE ** unit);
+    const scale = scaleOfUnit(match.groups?.unit);
+    if (scale === null) {
+      return Effect.fail(refuse(`not a byte unit: ${text}`));
+    }
+    return Effect.succeed(Number(match.groups?.value) * scale);
   });
 
 // Cores the way capacity reads: whole cores below ten, one decimal
