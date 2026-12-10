@@ -12,12 +12,15 @@ import { HttpRouter, HttpServerResponse } from "effect/http";
 import { CRONJOBS } from "../kinds/cronjob.ts";
 import { DAEMONSETS } from "../kinds/daemonset.ts";
 import { DEPLOYMENTS } from "../kinds/deployment.ts";
+import { EVENTS } from "../kinds/event.ts";
 import { INGRESSES } from "../kinds/ingress.ts";
 import { JOBS } from "../kinds/job.ts";
 import { NAMESPACES } from "../kinds/namespace.ts";
 import { NETWORK_POLICIES } from "../kinds/networkpolicy.ts";
 import { nodeObject } from "../kinds/node.ts";
 import { podObject } from "../kinds/pod.ts";
+import { PERSISTENT_VOLUMES } from "../kinds/pv.ts";
+import { PVCS } from "../kinds/pvc.ts";
 import { REPLICASETS } from "../kinds/replicaset.ts";
 import { SERVICES } from "../kinds/service.ts";
 import { STATEFULSETS } from "../kinds/statefulset.ts";
@@ -124,6 +127,21 @@ export const kubernetesRoutes = (scenario: ScenarioName): Routes => {
         "GET",
         "/apis/networking.k8s.io/v1/networkpolicies",
         serveKind(() => NETWORK_POLICIES, flags.kubernetesDown)
+      );
+      yield* router.add(
+        "GET",
+        "/api/v1/persistentvolumeclaims",
+        serveKind(() => PVCS, flags.kubernetesDown)
+      );
+      yield* router.add(
+        "GET",
+        "/api/v1/persistentvolumes",
+        serveKind(() => PERSISTENT_VOLUMES, flags.kubernetesDown)
+      );
+      yield* router.add(
+        "GET",
+        "/api/v1/events",
+        serveKind(() => EVENTS, flags.kubernetesDown)
       );
     })
   );
