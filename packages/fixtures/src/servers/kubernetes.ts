@@ -17,6 +17,7 @@ import { NAMESPACES } from "../kinds/namespace.ts";
 import { nodeObject } from "../kinds/node.ts";
 import { podObject } from "../kinds/pod.ts";
 import { REPLICASETS } from "../kinds/replicaset.ts";
+import { SERVICES } from "../kinds/service.ts";
 import { STATEFULSETS } from "../kinds/statefulset.ts";
 import type { ScenarioName } from "../scenario.ts";
 import { scenarioWorld } from "../scenario.ts";
@@ -106,6 +107,11 @@ export const kubernetesRoutes = (scenario: ScenarioName): Routes => {
         "GET",
         "/apis/batch/v1/jobs",
         serveKind(() => JOBS, flags.kubernetesDown)
+      );
+      yield* router.add(
+        "GET",
+        "/api/v1/services",
+        serveKind(() => SERVICES, flags.kubernetesDown)
       );
     })
   );
