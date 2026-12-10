@@ -20,6 +20,13 @@ concurrency:
 permissions: {}
 
 env:
+  # The onnxruntime-node postinstall downloads a native binary no CI
+  # job ever loads — the embedder's transformers pipeline only runs
+  # under the opt-in model smoke test, and the image skips it too. The
+  # download is pure flake surface (this exact timeout has failed runs
+  # before), so every job's npm ci skips it, the way the embedder's
+  # Dockerfile already does.
+  ONNXRUNTIME_NODE_INSTALL: skip
   # BuildKit runs every build and, in `publish`, holds the push credential.
   # renovate: datasource=docker depName=moby/buildkit
   BUILDKIT_IMAGE: moby/buildkit:v0.35.0@sha256:aa632b921ef07411d2cb77292cd34213d4f7b384001d6fceef1e1f25bf9752bb
