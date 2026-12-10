@@ -8,7 +8,11 @@ import { Schema } from "effect";
 import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
+<<<<<<< HEAD
 import { IconButtonGallery } from "./iconbutton.ts";
+=======
+import { PanelGallery } from "./panel.ts";
+>>>>>>> fe7bac9 (feat(design): DS-09 Panel, Card and SectionHeader)
 import { StatusGallery } from "./status.ts";
 import { StatusBadgeGallery } from "./statusbadge.ts";
 import { TextGallery } from "./text.ts";
@@ -40,7 +44,11 @@ export const GalleryLive = GalleryDef.make({
           ),
         TextGallery(h),
         StatusGallery(h),
+<<<<<<< HEAD
         IconButtonGallery(h),
         StatusBadgeGallery(h)
+=======
+        PanelGallery(h)
+>>>>>>> fe7bac9 (feat(design): DS-09 Panel, Card and SectionHeader)
       ),
 });

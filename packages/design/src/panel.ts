@@ -1,11 +1,15 @@
-import type { Html } from "effect/ui/html";
-
-// The one container this design uses: a surface with a border. The caller
-// chains attributes and children onto the returned builder.
-export const Panel = <M>(h: Html.H<M>) => h.section.class("panel");
-
-export const PanelHeader = <M>(h: Html.H<M>) => h.div.class("panel-header");
-
-export const PanelTitle = <M>(h: Html.H<M>) => h.h2.class("panel-title");
-
-export const PanelBody = <M>(h: Html.H<M>) => h.div.class("panel-body");
+// The Panel family lives in ./panel; this stays the package's entry so
+// every existing import of @homelab/design/Panel keeps resolving.
+export {
+  Card,
+  Panel,
+  PanelBody,
+  PanelHeader,
+  PanelTitle,
+  SectionHeader,
+} from "./panel/index.ts";
+export type {
+  CardOptions,
+  PanelOptions,
+  SectionHeaderOptions,
+} from "./panel/index.ts";
