@@ -1312,3 +1312,67 @@ body {
     animation: none;
   }
 }
+
+/* Row selection: the table core keeps its own header for sortable
+ * columns, so selection is a strip above the table and a cell inside
+ * each row. The header carries the honest tri-state; the bar appears
+ * only once a key is selected and always says the count in words. */
+.datatable-selection-header {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin-bottom: var(--s2);
+}
+
+.datatable-selection-header .checkbox {
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-line);
+}
+
+.datatable-select {
+  inline-size: var(--s8);
+  padding-inline: var(--s2);
+}
+
+.datatable-select .checkbox {
+  align-items: center;
+}
+
+/* The row's checkbox needs a name but not a visible label in every
+ * row; the name stays for assistive tech through the sr-only rules. */
+.datatable-select .checkbox-text {
+  position: absolute;
+  inline-size: var(--hairline);
+  block-size: var(--hairline);
+  padding: 0;
+  margin: calc(-1 * var(--hairline));
+  overflow: hidden;
+  white-space: nowrap;
+  border: 0;
+  clip: rect(0 0 0 0);
+}
+
+.datatable-bulk-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  margin-bottom: var(--s2);
+  padding: var(--s2) var(--s3);
+  border: var(--hairline) solid var(--accent-border);
+  border-radius: var(--r-md);
+  background: var(--accent-surface);
+}
+
+.datatable-bulk-count {
+  color: var(--accent);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  line-height: var(--text-sm-line);
+}
+
+.datatable-bulk-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}

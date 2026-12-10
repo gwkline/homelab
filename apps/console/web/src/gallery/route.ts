@@ -18,6 +18,7 @@ import { DataTableColumnGallery } from "./datatable-column.ts";
 import { DataTableCoreGallery } from "./datatable-core.ts";
 import { DataTableFilterGallery } from "./datatable-filter.ts";
 import { DataTableNarrowGallery } from "./datatable-narrow.ts";
+import { DataTableRowGallery } from "./datatable-row.ts";
 import { DataTableStatesGallery } from "./datatable-states.ts";
 import { DataTableUrlGallery } from "./datatable-url.ts";
 import { DrawerGallery } from "./drawer.ts";
@@ -54,6 +55,7 @@ export const GalleryDef = Html.component({
     dataTableColumn: Component.child(DataTableColumnGallery, {}),
     dataTableCore: Component.child(DataTableCoreGallery, {}),
     dataTableFilter: Component.child(DataTableFilterGallery, {}),
+    dataTableRow: Component.child(DataTableRowGallery, {}),
     timeSeriesChart: Component.child(TimeSeriesChartGallery, {}),
   }),
   message: GalleryMessage,
@@ -106,6 +108,7 @@ export const GalleryLive = GalleryDef.make({
         h.children.dataTableColumn(),
         h.children.dataTableCore(),
         h.children.dataTableFilter(),
+        h.children.dataTableRow(),
         h.children.timeSeriesChart()
       ),
 });

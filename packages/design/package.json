@@ -14,6 +14,7 @@
     "./DataTable/Column": "./src/datatable/column/index.ts",
     "./DataTable/Filter": "./src/datatable/filter/index.ts",
     "./DataTable/Narrow": "./src/datatable/narrow/index.ts",
+    "./DataTable/Row": "./src/datatable/row/index.ts",
     "./DataTable/States": "./src/datatable/states/index.ts",
     "./DataTable/Url": "./src/datatable/url/index.ts",
     "./Drawer": "./src/drawer/index.ts",
