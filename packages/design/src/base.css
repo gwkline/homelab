@@ -667,3 +667,15 @@ body {
   --status: var(--fg-muted);
 .toast-message {
   flex: 1;
+/* The copyable inline value: the data stays readable in the mono face and
+ * the control sits beside it, so a page places the pair as one unit rather
+ * than re-deriving the spacing at every call site. */
+.copyable-value {
+.copyable-value-text {
+  padding: var(--s1) var(--s2);
+  background: var(--surface-muted);
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+/* The gallery lines the specimens up one per row with the state named
+ * beside them. */
+.copybutton-gallery-row {
