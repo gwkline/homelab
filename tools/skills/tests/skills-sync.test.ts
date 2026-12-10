@@ -73,11 +73,11 @@ const makeRepo = (root: string): string => {
   git(repo, ["config", "uploadpack.allowAnySHA1InWant", "true"]);
   mkSkill(repo, "software-development/poteto-mode", "private-poteto");
   mkSkill(repo, "software-development/k3s-ops", "private-k3s");
-  mkSkill(
-    repo,
-    "homelab/secret-skill",
-    "token: ghp_ABCDEFGHIJABCDEFGHIJABCDEFGHIJABCDEFGHIJ"
-  );
+  // A token-shaped secret, assembled from pieces so the source itself
+  // matches no secret pattern — gitleaks scans the working tree, and a
+  // literal fixture token would fail the very gate this suite tests.
+  const fixtureToken = `ghp_${"A".repeat(36)}`;
+  mkSkill(repo, "homelab/secret-skill", `token: ${fixtureToken}`);
   commit(repo, "fixture one");
   return repo;
 };
