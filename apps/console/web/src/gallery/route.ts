@@ -13,10 +13,12 @@ import { CheckboxGallery } from "./checkbox.ts";
 import { IconButtonGallery } from "./iconbutton.ts";
 import { MeterGallery } from "./meter.ts";
 import { PanelGallery } from "./panel.ts";
+import { SkeletonGallery } from "./skeleton.ts";
 import { SparklineGallery } from "./sparkline.ts";
 import { StatusGallery } from "./status.ts";
 import { StatusBadgeGallery } from "./statusbadge.ts";
 import { TextGallery } from "./text.ts";
+import { TextFieldGallery } from "./textfield.ts";
 
 export const GalleryMessage = UiSchema.TaggedEnum({});
 
@@ -50,6 +52,8 @@ export const GalleryLive = GalleryDef.make({
         StatusBadgeGallery(h),
         PanelGallery(h),
         MeterGallery(h),
-        SparklineGallery(h)
+        SparklineGallery(h),
+        SkeletonGallery(h),
+        TextFieldGallery(h)
       ),
 });

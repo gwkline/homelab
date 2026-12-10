@@ -1,13 +1,9 @@
+import { SearchField, TextField } from "@homelab/design/TextField";
 // The TextField and SearchField gallery entry: every state the pair can be
 // in, once. The theme switch above the gallery flips both themes over these
 // specimens; the handlers are left out because a specimen shows a state, it
 // does not run a page.
 import type { Html } from "effect/ui/html";
-
-import {
-  SearchField,
-  TextField,
-} from "../../../../../packages/design/src/textfield/index.ts";
 
 export const TextFieldGallery = <M>(h: Html.H<M>) =>
   h.section
