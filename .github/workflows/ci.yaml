@@ -56,8 +56,17 @@ jobs:
       - run: npm test
       - name: Knowledge retrieval eval (deterministic subset)
         run: npm run eval -w apps/knowledge -- --json --subset
+      # The fps budget drives Chromium, so its browser must exist on
+      # the runner; everything else the perf checks need is already
+      # installed by npm ci at the root.
+      - run: npx playwright install chromium
+      # apps/console is deliberately not an npm workspace (the
+      # symlinked-link resolution broke on these runners), so the perf
+      # command runs from the app directory, resolving the hoisted
+      # vite and the root node_modules like every other console script.
       - name: Console performance budgets
-        run: npm run perf -w apps/console
+        working-directory: apps/console
+        run: npx vite build && npm run perf
 
   # The knowledge suites gated on DATABASE_URL (schema, channels, queue,
   # service lifecycle), against the cluster's Postgres extensions.
