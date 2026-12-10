@@ -979,3 +979,63 @@ body {
   background: var(--warn-surface);
   color: var(--warn);
 }
+
+/* InlineAlert and Banner (DS-27): the table-state/toast frame generalised
+ * to any degraded source. The frame stays neutral and the left bar carries
+ * the status colour; the badge's word carries the fact, so the tint is
+ * never the only signal. The inline form sits in a sentence's flow, while
+ * the banner spans its region and may end with one action. */
+.inline-alert,
+.banner {
+  display: flex;
+  gap: var(--s3);
+  align-items: center;
+  margin: 0;
+  padding: var(--s2) var(--s3);
+  border: var(--hairline) solid var(--border);
+  border-left: var(--s1) solid var(--status, var(--border-strong));
+  border-radius: var(--r-md);
+  background: var(--surface);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-line);
+}
+
+.banner {
+  width: 100%;
+}
+
+.inline-alert-reason,
+.banner-reason {
+  flex: 1;
+  min-width: 0;
+}
+
+.inline-alert[data-status="ok"],
+.banner[data-status="ok"] {
+  --status: var(--ok);
+}
+
+.inline-alert[data-status="warn"],
+.banner[data-status="warn"] {
+  --status: var(--warn);
+}
+
+.inline-alert[data-status="danger"],
+.banner[data-status="danger"] {
+  --status: var(--danger);
+}
+
+.inline-alert[data-status="info"],
+.banner[data-status="info"] {
+  --status: var(--info);
+}
+
+.inline-alert[data-status="neutral"],
+.banner[data-status="neutral"] {
+  --status: var(--fg-subtle);
+}
+
+.inline-alert[data-status="unknown"],
+.banner[data-status="unknown"] {
+  --status: var(--fg-muted);
+}

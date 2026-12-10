@@ -19,6 +19,7 @@ import { DataTableStatesGallery } from "./datatable-states.ts";
 import { EmptyStateGallery } from "./emptystate.ts";
 import { FreshnessGallery } from "./freshness.ts";
 import { IconButtonGallery } from "./iconbutton.ts";
+import { InlineAlertGallery } from "./inlinealert.ts";
 import { MeterGallery } from "./meter.ts";
 import { PageHeaderGallery } from "./pageheader.ts";
 import { PanelGallery } from "./panel.ts";
@@ -72,6 +73,7 @@ export const GalleryLive = GalleryDef.make({
         CheckboxGallery(h),
         CopyButtonGallery(h),
         IconButtonGallery(h),
+        InlineAlertGallery(h),
         StatusBadgeGallery(h),
         PanelGallery(h),
         PageHeaderGallery(h),
