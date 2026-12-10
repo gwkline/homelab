@@ -4,57 +4,66 @@
 // own mapper — so a page test renders exactly what the live fold
 // would. Test support, not shipped code.
 import type { MachinesWatch, PodsWatch } from "@homelab/api/machines";
-import type { Machine } from "@homelab/domain/machine";
 import { nodeObject } from "@homelab/fixtures/kinds/node";
 import { scenarioWorld } from "@homelab/fixtures/scenario";
 import type { ScenarioName } from "@homelab/fixtures/scenario";
 import type { FixtureMachine } from "@homelab/fixtures/types";
 import { decodeNodeJson, machineFromNodeJson } from "@homelab/k8s/decode";
+import type { KubernetesError } from "@homelab/k8s/errors";
 import { Effect, Stream } from "effect";
 
 import type { MachinesClient } from "../../web/src/client.ts";
 
-// The production projection applied to the fixture kind's node
-// object: fixture machine -> API node object -> the boundary's decode
-// -> the fold's machine. No parallel mapper to drift.
-const machineOfFixture = (fixture: FixtureMachine): Machine => {
-  const decoded = Effect.runSync(decodeNodeJson(nodeObject(fixture)));
-  return machineFromNodeJson(decoded);
-};
-
 // The watch envelope a chosen scenario serves: the machines through
-// the production projection, honest usage (absent until the fixture
+// the production projection (fixture machine -> the kind's node
+// object -> the boundary's decode -> the fold's machine — no
+// parallel mapper to drift), honest usage (absent until the fixture
 // world carries per-machine readings, never zeroes), and the status
 // the scenario's flags name.
-const watchOf = (scenario: ScenarioName): MachinesWatch => {
-  const { flags, world } = scenarioWorld(scenario);
-  const machines = world.machines.map(machineOfFixture);
-  return {
-    lastUpdatedAt: "2026-12-08T10:00:00Z",
-    machines,
-    since: null,
-    status: flags.kubernetesDown ? "permission-denied" : "live",
-    usage: [],
-    usageIssues: [],
-    usageUnavailable: true,
-  };
-};
+const watchOf = (
+  scenario: ScenarioName
+): Effect.Effect<MachinesWatch, KubernetesError> =>
+  Effect.gen(function* () {
+    const { flags, world } = scenarioWorld(scenario);
+    const machines = yield* Effect.forEach(
+      world.machines,
+      (fixture: FixtureMachine) =>
+        Effect.map(decodeNodeJson(nodeObject(fixture)), machineFromNodeJson),
+      { discard: false }
+    );
+    return {
+      lastUpdatedAt: "2026-12-08T10:00:00Z",
+      machines,
+      since: null,
+      status: flags.kubernetesDown ? "permission-denied" : "live",
+      usage: [],
+      usageIssues: [],
+      usageUnavailable: true,
+    };
+  });
 
 // The fake client the harness provides: each RPC tag answered from
-// the scenario, through the same call shape UiRpc uses.
+// the scenario, through the same call shape UiRpc uses. The envelope
+// is built inside the Effect the test yields.
 export const machinesClientOf = (
   scenario: ScenarioName
-): MachinesClient["Service"] => {
-  const watch = watchOf(scenario);
-  const pods: PodsWatch = {
-    lastUpdatedAt: null,
-    pods: [],
-    since: null,
-    status: "live",
-  };
-  return {
-    GetMachineLoad: () => Effect.succeed({ _tag: "unavailable" }),
-    WatchMachines: () => Stream.succeed(watch),
-    WatchMachinePods: () => Stream.succeed(pods),
-  } as MachinesClient["Service"];
-};
+): Effect.Effect<MachinesClient["Service"], KubernetesError> =>
+  Effect.gen(function* () {
+    const watch = yield* watchOf(scenario);
+    const pods: PodsWatch = {
+      lastUpdatedAt: null,
+      pods: [],
+      since: null,
+      status: "live",
+    };
+    // The RPC client's methods are generic over queueing and discard
+    // options a page never asks this fake for; a hand-written fake
+    // cannot match that conditional signature without one reasoned,
+    // marked cast at the adapter edge.
+    // slop: the fake serves the plain call shape pages use
+    return {
+      GetMachineLoad: () => Effect.succeed({ _tag: "unavailable" }),
+      WatchMachines: () => Stream.succeed(watch),
+      WatchMachinePods: () => Stream.succeed(pods),
+    } as MachinesClient["Service"];
+  });

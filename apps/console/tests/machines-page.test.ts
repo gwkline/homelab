@@ -3,6 +3,7 @@
 // world's table in under a second, no browser anywhere.
 import { it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
+import { Router } from "effect/ui";
 import { assert, describe } from "vitest";
 
 import { MachinesClient } from "../web/src/client.ts";
@@ -15,8 +16,17 @@ describe("the page-test harness", () => {
   it.live("mounts the machines page on a scenario in under a second", () => {
     const startedAt = performance.now();
     return Effect.gen(function* () {
+      // The fake client is itself an Effect: it builds the watch
+      // envelope through the production projection.
+      const client = yield* machinesClientOf("healthy");
       const text = yield* mountPage({
-        clients: Layer.succeed(MachinesClient, machinesClientOf("healthy")),
+        // The page patches the route's search when a column is sorted;
+        // the harness's no-op answer keeps the mount honest without a
+        // real router.
+        clients: Layer.mergeAll(
+          Layer.succeed(MachinesClient, client),
+          Router.PatchSearch.toLayer(() => Effect.succeed("navigated" as const))
+        ),
         page: MachinesPageLive,
         props: {
           route: AppRoute.Machines({ params: {}, search: {} }),
