@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { fakeLayer, fakePostgres } from "@homelab/pg/fake";
+import type { FakeAnswer, FakePostgres, FakeResponder } from "@homelab/pg/fake";
+import { Effect } from "effect";
+
 import { createMemoryManifestStore } from "../../server/ingest/git-sync.ts";
 import { createMemoryIngestStore } from "../../server/ingest/memory-store.ts";
 import type {
@@ -20,6 +24,14 @@ import type {
 } from "../../server/ingest/store.ts";
 import { runWorkerCycle } from "../../server/ingest/worker.ts";
 import type { WorkerDeps } from "../../server/ingest/worker.ts";
+import { sha256Hex as sha256Content } from "../../src/chunk.ts";
+import { resolveEmbeddingWorkerConfig } from "../../src/embed/engine.ts";
+import {
+  createFakeEmbeddingProvider,
+  DEFAULT_EMBEDDING_DIMENSIONS,
+  embeddingProviderError,
+} from "../../src/embed/providers.ts";
+import type { EmbeddingProvider } from "../../src/embed/providers.ts";
 import type {
   GitSourceConfig,
   GitSourceDocument,
@@ -27,6 +39,18 @@ import type {
   GitSyncReport,
 } from "../../src/git-source.ts";
 import { buildIngestJob } from "../../src/git-source.ts";
+import {
+  buildChunkUpsertQuery,
+  buildDocumentCurrentVersionQuery,
+  buildDocumentVersionIdQuery,
+  buildSupersedeChunksQuery,
+  IngestError,
+  processDocumentVersion,
+} from "../../src/ingest/index.ts";
+import type {
+  DocumentIngestOutcome,
+  IngestLogEntry,
+} from "../../src/ingest/index.ts";
 import { makeIngestInput, makeWorkerConfig, noopLogger } from "./helpers.ts";
 
 /** Recording sink: what the pipeline would persist, without a database. */
@@ -463,4 +487,722 @@ test("a declared Content-Length over the cap fails before the body is read", asy
   const failed = await store.getJob(job.jobId);
   assert.match(failed?.error ?? "", /byte cap/u);
   assert.ok(stream.pulled() <= 64 * 1024, `read ${stream.pulled()} bytes`);
+});
+
+// --- new ingest pipeline (src/ingest/**) --------------------------------
+
+// A body with a distinctive token proves the pipeline never logs it.
+const PARAGRAPHS = [
+  "first paragraph guards the distinctive S3cr3tBody token",
+  "second paragraph is ordinary filler text here",
+  "third paragraph adds more ordinary filler text",
+].join("\n\n");
+
+// Ported from tests/ingest.test.ts's processDocumentVersion cases. The
+// pipeline drives the Effect chunker, embedding engine, and statement
+// builders, so these exercise the new code paths through the in-memory
+// PostgreSQL wire fake.
+
+interface IngestScriptEntry {
+  readonly answer: FakeAnswer;
+  readonly text: string;
+}
+
+interface IngestStub {
+  readonly fake: FakePostgres;
+  readonly layer: ReturnType<typeof fakeLayer>;
+}
+
+const ingestRowAnswer = (
+  columns: readonly string[],
+  rows: readonly (readonly (string | null)[])[]
+): FakeAnswer => ({
+  _tag: "rows",
+  columns: columns.map((name) => ({ name })),
+  rows,
+});
+
+/**
+ * Records every statement. Defaults mimic a fresh database; each scripted
+ * entry (matched by substring) overrides one response, once.
+ */
+const ingestStub = (script: IngestScriptEntry[] = []): IngestStub => {
+  const scripted = [...script];
+  const responder: FakeResponder = (query) => {
+    const override = scripted.findIndex((entry) =>
+      query.text.includes(entry.text)
+    );
+    if (override !== -1) {
+      const [entry] = scripted.splice(override, 1);
+      if (entry !== undefined) {
+        return entry.answer;
+      }
+    }
+    if (query.text.includes("ON CONFLICT (namespace, source, external_id)")) {
+      const id = query.parameters[0] ?? "";
+      return ingestRowAnswer(["id", "version"], [[id, "1"]]);
+    }
+    if (query.text.includes("INSERT INTO document_version (id,")) {
+      return ingestRowAnswer(["id"], [[query.parameters[0] ?? ""]]);
+    }
+    if (query.text.includes("INSERT INTO document_version (document_id,")) {
+      return ingestRowAnswer(["id"], [["v-generated"]]);
+    }
+    return ingestRowAnswer([], []);
+  };
+  const fake = fakePostgres(responder);
+  return { fake, layer: fakeLayer(fake) };
+};
+
+const ingestDoc = (
+  overrides: Record<string, unknown> = {}
+): Record<string, unknown> => ({
+  content: PARAGRAPHS,
+  documentId: "doc-1",
+  externalId: "docs/readme.md",
+  format: "text",
+  namespace: "homelab-docs",
+  source: "file",
+  title: "Readme",
+  url: null,
+  versionId: "v7",
+  ...overrides,
+});
+
+const ingestConfig = async (
+  options: {
+    baseDelayMs?: number;
+    batchSize?: number;
+    concurrency?: number;
+    maxChars?: number;
+    maxRetries?: number;
+    provider?: EmbeddingProvider;
+  } = {}
+) =>
+  Effect.runPromise(
+    resolveEmbeddingWorkerConfig({
+      ...options,
+      provider:
+        options.provider ??
+        (await Effect.runPromise(
+          createFakeEmbeddingProvider("fake/test-model")
+        )),
+    })
+  );
+
+const runIngest = (
+  document: unknown,
+  config: Awaited<ReturnType<typeof ingestConfig>>,
+  stub: IngestStub,
+  options: {
+    jobId?: string;
+    log?: (entry: IngestLogEntry) => void;
+  } = {}
+): Promise<DocumentIngestOutcome> =>
+  Effect.runPromise(
+    Effect.provide(
+      processDocumentVersion(document, { config, ...options }),
+      stub.layer
+    )
+  );
+
+const chunkUpsertIndices = (fake: FakePostgres): number[] =>
+  fake
+    .queries()
+    .map((query, index) =>
+      query.text.startsWith("INSERT INTO chunks") ? index : -1
+    )
+    .filter((index) => index >= 0);
+
+const fakeProviderThat = async (
+  poison: (input: string) => readonly number[] | null
+): Promise<EmbeddingProvider> => {
+  const base = await Effect.runPromise(
+    createFakeEmbeddingProvider("fake/test-model")
+  );
+  return {
+    ...base,
+    embed: (inputs) =>
+      Effect.map(base.embed(inputs), (vectors) =>
+        vectors.map((vector, index) => poison(inputs[index] ?? "") ?? vector)
+      ),
+  };
+};
+
+const rejectsChunkUpsert = async (input: unknown, label: RegExp) => {
+  const error = await Effect.runPromise(
+    Effect.flip(buildChunkUpsertQuery(input))
+  );
+  assert.equal(error.kind, "statement");
+  assert.match(error.message, label);
+};
+
+test("ingest: happy path writes the document model before chunks", async () => {
+  const stub = ingestStub();
+  const logs: IngestLogEntry[] = [];
+  const outcome = await runIngest(
+    ingestDoc(),
+    await ingestConfig({ maxChars: 60 }),
+    stub,
+    { jobId: "job-1", log: (entry) => logs.push(entry) }
+  );
+
+  assert.equal(outcome.status, "ok");
+  assert.equal(outcome.totalChunks, 3);
+  assert.equal(outcome.embeddedCount, 3);
+  assert.equal(outcome.model, "fake/test-model");
+  assert.equal(outcome.documentId, "doc-1");
+  assert.equal(outcome.versionId, "v7");
+  assert.deepEqual(
+    logs.map((entry) => entry.event),
+    ["chunked", "embedded", "persisted"]
+  );
+
+  const [begin, namespace, document, lookup, version] = stub.fake.queries();
+  assert.equal(begin?.text, "BEGIN");
+  assert.equal(stub.fake.queries().at(-1)?.text, "COMMIT");
+  assert.match(namespace?.text ?? "", /^INSERT INTO knowledge_namespace/u);
+  assert.match(
+    document?.text ?? "",
+    /ON CONFLICT \(namespace, source, external_id\) DO UPDATE/u
+  );
+  assert.match(
+    lookup?.text ?? "",
+    /^SELECT id, document_id, version FROM document_version/u
+  );
+  assert.match(version?.text ?? "", /^INSERT INTO document_version/u);
+  assert.match(
+    stub.fake.queries().at(-2)?.text ?? "",
+    /^UPDATE chunks\s+SET valid_to = now\(\)/u
+  );
+
+  assert.deepEqual(document?.parameters.slice(0, 6), [
+    "doc-1",
+    "homelab-docs",
+    "file",
+    "docs/readme.md",
+    "Readme",
+    null,
+  ]);
+  assert.equal(document?.parameters[6], sha256Content(PARAGRAPHS));
+  assert.deepEqual(lookup?.parameters, ["v7"]);
+  assert.equal(version?.parameters[0], "v7");
+  assert.equal(version?.parameters[1], "doc-1");
+  assert.equal(version?.parameters[3], sha256Content(PARAGRAPHS));
+  assert.equal(version?.parameters.length, 4);
+});
+
+test("ingest: chunk upserts carry the full chunk contract", async () => {
+  const stub = ingestStub();
+  const outcome = await runIngest(
+    ingestDoc(),
+    await ingestConfig({ maxChars: 60 }),
+    stub
+  );
+  const indices = chunkUpsertIndices(stub.fake);
+  assert.equal(indices.length, outcome.totalChunks);
+
+  const upsertText = stub.fake.queries()[indices[0] ?? 0]?.text ?? "";
+  for (const column of [
+    "chunk_id",
+    "document_id",
+    "version_id",
+    "namespace",
+    "idx",
+    "text",
+    "content_hash",
+    "anchors",
+    "embedding",
+    "embedding_model",
+    "chunker_version",
+  ]) {
+    assert.ok(upsertText.includes(column), `upsert must write ${column}`);
+  }
+  assert.match(
+    upsertText,
+    /ON CONFLICT \(document_id, content_hash\) DO UPDATE SET/u
+  );
+  assert.match(
+    upsertText,
+    /embedding = COALESCE\(EXCLUDED.embedding, chunks.embedding\)/u
+  );
+  assert.match(
+    upsertText,
+    /embedding_model = COALESCE\(EXCLUDED.embedding_model, chunks.embedding_model\)/u
+  );
+
+  for (const [position, index] of indices.entries()) {
+    const row = stub.fake.queries()[index]?.parameters ?? [];
+    assert.match(String(row[0]), /^k_[0-9a-f]{32}$/u);
+    assert.equal(row[1], "doc-1");
+    assert.equal(row[2], "v7");
+    assert.equal(row[3], "homelab-docs");
+    const text = String(row[5]);
+    assert.ok(text.length > 0);
+    assert.equal(row[6], sha256Content(text));
+    const anchors: unknown = JSON.parse(String(row[7]));
+    assert.ok(Array.isArray(anchors));
+    assert.ok(
+      anchors.some(
+        (anchor) =>
+          typeof anchor === "object" &&
+          anchor !== null &&
+          "type" in anchor &&
+          anchor.type === "offset"
+      ),
+      `chunk ${position} must carry an offset anchor`
+    );
+    assert.match(String(row[8]), /^\[[\d.,-]+\]$/u);
+    assert.equal(
+      String(row[8]).split(",").length,
+      DEFAULT_EMBEDDING_DIMENSIONS
+    );
+    assert.equal(row[9], "fake/test-model");
+    assert.equal(row[10], "chunk-v1");
+  }
+});
+
+test("ingest: reprocessing the same version derives identical chunk rows", async () => {
+  const rowsFor = async () => {
+    const stub = ingestStub();
+    await runIngest(ingestDoc(), await ingestConfig({ maxChars: 60 }), stub);
+    return chunkUpsertIndices(stub.fake).map(
+      (index) => stub.fake.queries()[index]?.parameters
+    );
+  };
+  const first = await rowsFor();
+  const second = await rowsFor();
+  assert.deepEqual(second, first);
+});
+
+test("ingest: unchanged content resolves the existing document and version rows", async () => {
+  const stub = ingestStub([
+    {
+      answer: ingestRowAnswer(["id", "version"], []),
+      text: "ON CONFLICT (namespace, source, external_id)",
+    },
+    {
+      answer: ingestRowAnswer(["id", "version"], [["doc-existing", "3"]]),
+      text: "SELECT id, version FROM document",
+    },
+    {
+      answer: ingestRowAnswer(["id"], []),
+      text: "INSERT INTO document_version (id,",
+    },
+    {
+      answer: ingestRowAnswer(["id"], [["v-existing"]]),
+      text: "SELECT id FROM document_version",
+    },
+  ]);
+  const outcome = await runIngest(
+    ingestDoc({ documentId: "doc-fresh", versionId: "v-fresh" }),
+    await ingestConfig({ maxChars: 60 }),
+    stub
+  );
+  assert.equal(outcome.documentId, "doc-existing");
+  assert.equal(outcome.versionId, "v-existing");
+  for (const index of chunkUpsertIndices(stub.fake)) {
+    const row = stub.fake.queries()[index]?.parameters ?? [];
+    assert.equal(row[1], "doc-existing");
+    assert.equal(row[2], "v-existing");
+  }
+  const supersede = stub.fake.queries().at(-2);
+  assert.equal(supersede?.parameters[0], "doc-existing");
+  const versionInsert = stub.fake
+    .queries()
+    .find((query) =>
+      query.text.startsWith("INSERT INTO document_version (id,")
+    );
+  assert.equal(versionInsert?.parameters[0], "v-fresh");
+  assert.equal(versionInsert?.parameters[1], "doc-existing");
+  assert.equal(versionInsert?.parameters[3], sha256Content(PARAGRAPHS));
+});
+
+test("ingest: a replay that recomputes a claimed version id uses a generated id", async () => {
+  const stub = ingestStub([
+    {
+      answer: ingestRowAnswer(
+        ["id", "document_id", "version"],
+        [["v7", "doc-1", "3"]]
+      ),
+      text: "SELECT id, document_id, version FROM document_version WHERE id = $1",
+    },
+    {
+      answer: ingestRowAnswer(["id"], [["v-generated"]]),
+      text: "INSERT INTO document_version (document_id,",
+    },
+  ]);
+  const outcome = await runIngest(
+    ingestDoc(),
+    await ingestConfig({ maxChars: 60 }),
+    stub
+  );
+  assert.equal(outcome.status, "ok");
+  assert.ok(
+    !stub.fake
+      .queries()
+      .some((query) => query.text.includes("INSERT INTO document_version (id,"))
+  );
+  const generated = stub.fake
+    .queries()
+    .find((query) =>
+      query.text.startsWith("INSERT INTO document_version (document_id,")
+    );
+  assert.equal(generated?.parameters[0], "doc-1");
+  assert.equal(generated?.parameters[2], sha256Content(PARAGRAPHS));
+  for (const index of chunkUpsertIndices(stub.fake)) {
+    const row = stub.fake.queries()[index]?.parameters ?? [];
+    assert.equal(row[2], "v-generated");
+  }
+});
+
+test("ingest: a version id claimed by this exact row is cited without inserting", async () => {
+  const stub = ingestStub([
+    {
+      answer: ingestRowAnswer(
+        ["id", "document_id", "version"],
+        [["v7", "doc-1", "1"]]
+      ),
+      text: "SELECT id, document_id, version FROM document_version WHERE id = $1",
+    },
+  ]);
+  const outcome = await runIngest(
+    ingestDoc(),
+    await ingestConfig({ maxChars: 60 }),
+    stub
+  );
+  assert.equal(outcome.status, "ok");
+  assert.ok(
+    !stub.fake
+      .queries()
+      .some((query) => query.text.includes("INSERT INTO document_version"))
+  );
+  for (const index of chunkUpsertIndices(stub.fake)) {
+    const row = stub.fake.queries()[index]?.parameters ?? [];
+    assert.equal(row[2], "v7");
+  }
+});
+
+test("ingest: one invalid vector fails only its chunk; valid batchmates still embed", async () => {
+  const provider = await fakeProviderThat((input) =>
+    input.includes("S3cr3tBody") ? [0.1, 0.2, 0.3] : null
+  );
+  const stub = ingestStub();
+  const outcome = await runIngest(
+    ingestDoc(),
+    await ingestConfig({ maxChars: 60, provider }),
+    stub,
+    { jobId: "job-poison" }
+  );
+  assert.equal(outcome.status, "partial");
+  assert.equal(outcome.failedChunks.length, 1);
+  assert.match(
+    outcome.failedChunks[0]?.reason ?? "",
+    /3 dimensions, expected 384/u
+  );
+  assert.match(outcome.failedChunks[0]?.chunkId ?? "", /^k_[0-9a-f]{32}$/u);
+  assert.equal(outcome.embeddedCount, 2);
+
+  const upserts = chunkUpsertIndices(stub.fake).map(
+    (index) => stub.fake.queries()[index]?.parameters ?? []
+  );
+  const poisonedRow = upserts.find((row) =>
+    String(row[5]).includes("S3cr3tBody")
+  );
+  assert.ok(poisonedRow, "the failed chunk's text row is still persisted");
+  assert.equal(poisonedRow[8], null, "no embedding for the invalid chunk");
+  assert.equal(poisonedRow[9], null, "no model tag without an embedding");
+  for (const row of upserts) {
+    if (row !== poisonedRow) {
+      assert.match(String(row[8]), /^\[/u);
+      assert.equal(row[9], "fake/test-model");
+    }
+  }
+});
+
+test("ingest: logs carry identifiers but never document bodies", async () => {
+  const logs: IngestLogEntry[] = [];
+  const outcome = await runIngest(
+    ingestDoc(),
+    await ingestConfig({ maxChars: 60 }),
+    ingestStub(),
+    { jobId: "job-1", log: (entry) => logs.push(entry) }
+  );
+  const serialized = JSON.stringify(logs);
+  assert.ok(logs.every((entry) => entry.jobId === "job-1"));
+  assert.ok(serialized.includes("doc-1"));
+  assert.ok(serialized.includes("v7"));
+  assert.ok(
+    !serialized.includes("S3cr3tBody"),
+    "chunk text must never be logged"
+  );
+  assert.equal(outcome.jobId, "job-1");
+});
+
+test("ingest: provider requests are batched and concurrency is capped", async () => {
+  let inFlight = 0;
+  let peak = 0;
+  const sizes: number[] = [];
+  const base = await Effect.runPromise(
+    createFakeEmbeddingProvider("fake/test-model")
+  );
+  const provider: EmbeddingProvider = {
+    ...base,
+    embed: (inputs) =>
+      Effect.gen(function* tracked() {
+        inFlight += 1;
+        peak = Math.max(peak, inFlight);
+        sizes.push(inputs.length);
+        try {
+          return yield* base.embed(inputs);
+        } finally {
+          inFlight -= 1;
+        }
+      }),
+  };
+  const stub = ingestStub();
+  const outcome = await runIngest(
+    ingestDoc({
+      content: ["aaaa", "bbbb", "cccc", "dddd", "eeee"].join("\n\n"),
+      documentId: "doc-batches",
+      versionId: "v1",
+    }),
+    await ingestConfig({
+      batchSize: 2,
+      concurrency: 2,
+      maxChars: 5,
+      provider,
+    }),
+    stub
+  );
+  assert.equal(outcome.status, "ok");
+  assert.equal(outcome.totalChunks, 5);
+  assert.deepEqual(sizes, [2, 2, 1], "batchSize bounds every request");
+  assert.ok(peak <= 2, `concurrency must stay <= 2, peaked at ${peak}`);
+});
+
+test("ingest: retryable provider failures back off and recover", async () => {
+  const base = await Effect.runPromise(
+    createFakeEmbeddingProvider("fake/test-model")
+  );
+  let calls = 0;
+  const flaky: EmbeddingProvider = {
+    ...base,
+    embed: (inputs) =>
+      Effect.suspend(() => {
+        calls += 1;
+        if (calls <= 2) {
+          return Effect.fail(
+            embeddingProviderError(
+              "server",
+              "embedding provider returned HTTP 503"
+            )
+          );
+        }
+        return base.embed(inputs);
+      }),
+  };
+  const outcome = await runIngest(
+    ingestDoc({ content: "retry me please", documentId: "doc-retry" }),
+    await ingestConfig({
+      baseDelayMs: 1,
+      maxChars: 5,
+      maxRetries: 3,
+      provider: flaky,
+    }),
+    ingestStub()
+  );
+  assert.equal(outcome.status, "ok");
+  assert.equal(calls, 3, "two retries then success");
+});
+
+test("ingest: a non-retryable 4xx fails fast; text rows still persist", async () => {
+  const base = await Effect.runPromise(
+    createFakeEmbeddingProvider("fake/test-model")
+  );
+  let calls = 0;
+  const stubborn: EmbeddingProvider = {
+    ...base,
+    embed: () =>
+      Effect.suspend(() => {
+        calls += 1;
+        return Effect.fail(
+          embeddingProviderError(
+            "http",
+            "embedding provider returned HTTP 400",
+            { retryable: false, status: 400 }
+          )
+        );
+      }),
+  };
+  const stub = ingestStub();
+  const outcome = await runIngest(
+    ingestDoc({ content: "doomed content", documentId: "doc-400" }),
+    await ingestConfig({
+      maxChars: 100,
+      maxRetries: 5,
+      provider: stubborn,
+    }),
+    stub
+  );
+  assert.equal(calls, 1, "4xx must not be retried");
+  assert.equal(outcome.status, "partial");
+  assert.equal(outcome.failedChunks.length, outcome.totalChunks);
+  for (const index of chunkUpsertIndices(stub.fake)) {
+    const row = stub.fake.queries()[index]?.parameters ?? [];
+    assert.equal(row[8], null, "no embedding for failed chunks");
+    assert.equal(row[9], null, "no model tag without an embedding");
+  }
+});
+
+test("ingest: a database failure rolls the whole version swap back", async () => {
+  const stub = ingestStub([
+    {
+      answer: {
+        _tag: "error",
+        code: "42P01",
+        message: 'relation "chunks" does not exist',
+      },
+      text: "INSERT INTO chunks",
+    },
+  ]);
+  await assert.rejects(
+    runIngest(
+      ingestDoc({ content: "alpha beta" }),
+      await ingestConfig({}),
+      stub
+    ),
+    (error: unknown) =>
+      error instanceof IngestError && error.kind === "database"
+  );
+  assert.equal(stub.fake.queries().at(-1)?.text, "ROLLBACK");
+});
+
+test("ingest: changed content re-hashes every chunk and supersedes the old version", async () => {
+  const first = ingestStub();
+  const firstOutcome = await runIngest(
+    ingestDoc(),
+    await ingestConfig({ maxChars: 60 }),
+    first
+  );
+  const firstHashes = chunkUpsertIndices(first.fake).map((index) =>
+    String(first.fake.queries()[index]?.parameters[6])
+  );
+
+  const second = ingestStub();
+  const secondOutcome = await runIngest(
+    ingestDoc({
+      content: "totally different content now",
+      versionId: "v8",
+    }),
+    await ingestConfig({ maxChars: 500 }),
+    second,
+    { jobId: "job-2" }
+  );
+  assert.equal(secondOutcome.versionId, "v8");
+  assert.ok(secondOutcome.totalChunks >= 1);
+  const supersede = second.fake.queries().at(-2);
+  assert.equal(supersede?.parameters[0], "doc-1");
+  const secondHashes = chunkUpsertIndices(second.fake).map((index) =>
+    String(second.fake.queries()[index]?.parameters[6])
+  );
+  assert.equal(secondHashes.length, secondOutcome.totalChunks);
+  assert.ok(secondHashes.every((hash) => /^[0-9a-f]{64}$/u.test(hash)));
+  const firstHashSet = new Set(firstHashes);
+  assert.ok(
+    secondHashes.every((hash) => !firstHashSet.has(hash)),
+    "changed content re-hashes every chunk"
+  );
+  assert.ok(firstOutcome.totalChunks >= 1);
+});
+
+test("ingest: chunk upsert and supersede builders validate their inputs", async () => {
+  const valid = {
+    anchors: [],
+    chunkId: "k_abc",
+    chunkerVersion: "chunk-v1",
+    contentHash: "a".repeat(64),
+    documentId: "d",
+    embedding: null,
+    embeddingModel: null,
+    idx: 0,
+    namespace: "n",
+    text: "t",
+    versionId: "v",
+  };
+  await rejectsChunkUpsert(
+    { ...valid, embedding: [0, 0] },
+    /together or neither/u
+  );
+  await rejectsChunkUpsert(
+    { ...valid, embeddingModel: "m" },
+    /together or neither/u
+  );
+  await rejectsChunkUpsert({ ...valid, chunkerVersion: "" }, /chunk upsert/u);
+  await rejectsChunkUpsert({ ...valid, contentHash: "nope" }, /chunk upsert/u);
+  await rejectsChunkUpsert({ ...valid, idx: -1 }, /chunk upsert/u);
+  await rejectsChunkUpsert({ ...valid, text: "" }, /chunk upsert/u);
+  await rejectsChunkUpsert({ ...valid, namespace: "bad ns" }, /chunk upsert/u);
+
+  const built = await Effect.runPromise(buildChunkUpsertQuery(valid));
+  assert.match(built.text, /embedding = COALESCE/u);
+  assert.deepEqual(built.params.slice(0, 4), ["k_abc", "d", "v", "n"]);
+
+  const supersede = await Effect.runPromise(
+    buildSupersedeChunksQuery({
+      documentId: "doc-1",
+      keepContentHashes: ["b".repeat(64)],
+    })
+  );
+  assert.match(supersede.text, /NOT \(content_hash = ANY\(\$2\)\)/u);
+  assert.deepEqual(supersede.params, ["doc-1", ["b".repeat(64)]]);
+  await assert.rejects(
+    Effect.runPromise(
+      buildSupersedeChunksQuery({
+        documentId: "doc-1",
+        keepContentHashes: ["not-a-hash"],
+      })
+    )
+  );
+  await assert.rejects(
+    Effect.runPromise(
+      buildSupersedeChunksQuery({ documentId: "", keepContentHashes: [] })
+    )
+  );
+
+  const current = await Effect.runPromise(
+    buildDocumentCurrentVersionQuery({
+      externalId: "a.md",
+      namespace: "ns",
+      source: "file",
+    })
+  );
+  assert.deepEqual(current.params, ["ns", "file", "a.md"]);
+  assert.match(
+    current.text,
+    /SELECT id, version FROM document\s+WHERE namespace = \$1 AND source = \$2 AND external_id = \$3/u
+  );
+  await assert.rejects(
+    Effect.runPromise(
+      buildDocumentCurrentVersionQuery({
+        externalId: "a.md",
+        namespace: "bad ns!",
+        source: "file",
+      })
+    )
+  );
+
+  const versionId = await Effect.runPromise(
+    buildDocumentVersionIdQuery({ documentId: "doc-1", version: 3 })
+  );
+  assert.deepEqual(versionId.params, ["doc-1", 3]);
+  assert.match(
+    versionId.text,
+    /SELECT id FROM document_version\s+WHERE document_id = \$1 AND version = \$2/u
+  );
+  await assert.rejects(
+    Effect.runPromise(
+      buildDocumentVersionIdQuery({ documentId: "doc-1", version: 0 })
+    )
+  );
 });
