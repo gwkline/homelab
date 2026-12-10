@@ -30,7 +30,7 @@ export const GalleryLive = GalleryDef.make({
       .attrs({ "aria-label": "Design gallery" })
       .class("page")
       .children(
-        h.h2.class("page-title").children("Design gallery"),
+        h.h1.class("page-title").children("Design gallery"),
         h.p
           .class("muted")
           .children(
