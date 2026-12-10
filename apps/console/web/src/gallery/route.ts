@@ -14,6 +14,7 @@ import { DataTableCoreGallery } from "./datatable-core.ts";
 import { IconButtonGallery } from "./iconbutton.ts";
 import { MeterGallery } from "./meter.ts";
 import { PanelGallery } from "./panel.ts";
+import { SelectGallery } from "./select.ts";
 import { SkeletonGallery } from "./skeleton.ts";
 import { SparklineGallery } from "./sparkline.ts";
 import { StatusGallery } from "./status.ts";
@@ -65,7 +66,8 @@ export const GalleryLive = GalleryDef.make({
         SparklineGallery(h),
         SkeletonGallery(h),
         TextFieldGallery(h),
-        h.children.dataTableCore(),
-        h.children.timeSeriesChart()
+        SelectGallery(h),
+        h.children.timeSeriesChart(),
+        h.children.dataTableCore()
       ),
 });
