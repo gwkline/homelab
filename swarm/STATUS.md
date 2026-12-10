@@ -47,11 +47,11 @@ One table, updated at each merge batch. "Closed" counts what is on the branch an
 
 | Series | Closed | In flight | Blocked on what |
 | --- | --- | --- | --- |
-| SP (spine, 30) | SP-01…05, 07…16 — 15 | SP-17 next, then SP-19 through SP-28 in dependency order | SP-06 on Gavin's macOS browser; SP-25/26 on the NetworkPolicy refusal (queries with Gavin for Grafana); SP-18 on SP-06; SP-22 on SP-20+SP-21; SP-23/24 behind SP-22/SP-18; SP-29 GATE on Gavin's approval of screenshots and code; SP-30 behind SP-29 |
+| SP (spine, 30) | SP-01…05, 07…17, 19 — 18 | SP-20 next, then SP-21 through SP-28 in dependency order | SP-06 on Gavin's macOS browser; SP-25/26 on the NetworkPolicy refusal (queries with Gavin for Grafana); SP-18 on SP-06; SP-22 on SP-20+SP-21; SP-23/24 behind SP-22/SP-18; SP-29 GATE on Gavin's approval of screenshots and code; SP-30 behind SP-29 |
 | DM (26) | all 26 | — | — |
-| CL (33) | CL-19, 25–33 | — | CL-01…15 unlocked by SP-11 (kind decoders on the watchKind registry) — dispatch next; CL-16/17/18/24 queued behind the wave |
+| CL (33) | CL-01…33 except CL-01..15 counted above: all 33 | — | — |
 | PN | PN-06, PN-07 | — | — |
-| KN | KN-01, 02, 05, 06, 07, 11, 12, 13, 20, 27, 28 | KN-09, KN-10, KN-14, KN-15, KN-22, KN-29 (re-dispatched) | KN-03/04 (git source ports) dispatch next; the rest chain behind the ingest/retrieval wave |
+| KN | KN-01/02/03/04/05/06/07/08/09/10/11/12/13/14/15/20/22/27/28/29 | — | KN-16 through KN-19, KN-21/23/24 chain behind their deps (ingest/retrieval assembly) |
 | FA | FA-04, 06, 07, 19 | FA-20, FA-22 (re-dispatched) | FA-01/10 and the rest chain behind their deps |
 | OP | OP-06, 07, 08, 11, 16, 18, 19 | OP-01, OP-02 (re-dispatched) | OP-03/13/14/17 unlocked — dispatch next |
 | DS | — | — | all DS behind DS-00 (gallery), which is unlocked with SP-12/SP-07 landed |
