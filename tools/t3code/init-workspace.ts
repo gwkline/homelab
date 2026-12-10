@@ -1,0 +1,246 @@
+import path from "node:path";
+
+import type { Process } from "@homelab/process/process";
+import { Data, Effect, FileSystem, Option, Result, Schema } from "effect";
+import type { Path } from "effect";
+
+import type { WorkspaceSettings } from "../workspace/src/workspace.ts";
+import {
+  decodeSettings,
+  formatSyncReport,
+  setupGitAuth,
+  syncRepos,
+} from "../workspace/src/workspace.ts";
+import { agentStateRestore, agentStateSave } from "./agent-state.ts";
+
+// The provable half of apps/t3code/init-workspace.sh. The shell entrypoint
+// also supervises the pod, registers repositories with `t3`, seeds the
+// agent CLIs' trust/settings JSON and runs the server with a save timer.
+// Those need binaries outside the admitted Process set (t3, python3, a
+// re-exec of the guard) or are process-lifecycle concerns, so they stay in
+// shell. What is left here is the boot sequence whose semantics the ported
+// agent-state and workspace modules can prove: authenticate git, restore the
+// SQLite-and-file state from the PVC, and fast-forward the repositories.
+
+export const DEFAULT_HOME_DIR = "/home/node";
+export const AGENT_STATE_DIRECTORY = "agent-state";
+export const DEFAULT_AGENT_STATE_LOCK = "/tmp/agent-state.lock";
+
+export const InitErrorKindSchema = Schema.Literals([
+  "decode",
+  "io",
+  "workspace",
+]);
+export type InitErrorKind = typeof InitErrorKindSchema.Type;
+
+// Messages name the operation and, at worst, a path the caller already
+// supplied. They never carry a token or a child's captured output.
+export class InitError extends Data.TaggedError("InitError")<{
+  readonly kind: InitErrorKind;
+  readonly message: string;
+}> {}
+
+const initError = (kind: InitErrorKind, message: string): InitError =>
+  new InitError({ kind, message });
+
+export const SaveOutcomeSchema = Schema.Literals([
+  "disabled",
+  "failed",
+  "saved",
+]);
+export type SaveOutcome = typeof SaveOutcomeSchema.Type;
+
+const RawEnvironment = Schema.Struct({
+  HOME: Schema.optional(Schema.String),
+});
+
+export interface InitSettings {
+  readonly dataDir: string;
+  readonly homeDir: string;
+  // The save lock is injectable so a test never has to claim the pod's fixed
+  // path; the entrypoint decodes the same default the shell used.
+  readonly lockPath: string;
+  readonly stateDir: string;
+  readonly workspace: WorkspaceSettings;
+}
+
+// The old entrypoint hardcoded /home/node for agent state but read $HOME for
+// the CLI config files. The image sets HOME to the same directory, so one
+// decoded home keeps a restore and a later write from pointing at different
+// trees when HOME is absent in a test.
+export const decodeInitEnvironment = (
+  environment: Readonly<Record<string, string | undefined>>
+): Effect.Effect<InitSettings, InitError> =>
+  Effect.gen(function* decodeInitEnvironmentProgram() {
+    const workspace = yield* decodeSettings(environment).pipe(
+      Effect.mapError(() =>
+        initError("decode", "the workspace environment is invalid")
+      )
+    );
+    const raw = yield* Schema.decodeEffect(RawEnvironment)(environment).pipe(
+      Effect.mapError(() =>
+        initError("decode", "the workspace environment is invalid")
+      )
+    );
+    const homeDir =
+      raw.HOME === undefined || raw.HOME.length === 0
+        ? DEFAULT_HOME_DIR
+        : raw.HOME;
+    return {
+      dataDir: workspace.dataDir,
+      homeDir,
+      lockPath: DEFAULT_AGENT_STATE_LOCK,
+      stateDir: path.join(workspace.dataDir, AGENT_STATE_DIRECTORY),
+      workspace,
+    };
+  });
+
+const lstatType = (
+  fs: FileSystem.FileSystem,
+  where: string
+): Effect.Effect<FileSystem.File.Type | undefined> =>
+  fs.lstat(where).pipe(
+    Effect.map((info) => info.type),
+    Effect.option,
+    Effect.map(Option.getOrUndefined)
+  );
+
+// Older images symlinked the whole opencode share directory onto the PVC.
+// A restore must write into a real directory, so the link is removed first;
+// an ordinary directory or file is left for the restore to reconcile.
+const removeSymlinkedShare = (
+  fs: FileSystem.FileSystem,
+  homeDir: string
+): Effect.Effect<void, InitError> =>
+  Effect.gen(function* removeSymlinkedShareProgram() {
+    const share = path.join(homeDir, ".local", "share", "opencode");
+    if ((yield* lstatType(fs, share)) !== "SymbolicLink") {
+      return;
+    }
+    yield* fs
+      .remove(share, { force: true })
+      .pipe(
+        Effect.mapError(() =>
+          initError("io", "cannot replace the symlinked opencode share")
+        )
+      );
+  });
+
+// A lock directory is the save's mutex. A killed process can leave one
+// behind, and the next save would then wait forever, so the old entrypoint
+// cleared it before restoring. `rmdir` only ever removed an empty directory;
+// a non-empty one is left alone and reported by the save instead.
+const removeStaleLock = (
+  fs: FileSystem.FileSystem,
+  lockPath: string
+): Effect.Effect<void> =>
+  Effect.gen(function* removeStaleLockProgram() {
+    if ((yield* lstatType(fs, lockPath)) !== "Directory") {
+      return;
+    }
+    yield* fs.remove(lockPath, { force: true }).pipe(Effect.ignore);
+  });
+
+interface RestoredState {
+  readonly savesEnabled: boolean;
+  readonly warnings: readonly string[];
+}
+
+const restoreState = (
+  settings: InitSettings
+): Effect.Effect<RestoredState, InitError, FileSystem.FileSystem> =>
+  Effect.gen(function* restoreStateProgram() {
+    const fs = yield* FileSystem.FileSystem;
+    yield* removeSymlinkedShare(fs, settings.homeDir);
+    yield* removeStaleLock(fs, settings.lockPath);
+    const restored = yield* Effect.result(
+      agentStateRestore({
+        home: settings.homeDir,
+        stateDir: settings.stateDir,
+      })
+    );
+    if (Result.isSuccess(restored)) {
+      return { savesEnabled: true, warnings: [] };
+    }
+    // Saving after a failed restore would mirror the partial copy over the
+    // good one on the PVC, so this boot stays read-only for agent state.
+    return {
+      savesEnabled: false,
+      warnings: [
+        `[t3code] WARNING: agent-state restore failed; state will NOT be saved this boot (${settings.stateDir} untouched)`,
+      ],
+    };
+  });
+
+const syncRepositories = (
+  workspace: WorkspaceSettings
+): Effect.Effect<
+  readonly string[],
+  InitError,
+  FileSystem.FileSystem | Path.Path | Process
+> =>
+  syncRepos(workspace).pipe(
+    Effect.mapError(() =>
+      initError("workspace", "cannot synchronise the workspace repositories")
+    ),
+    Effect.map((report) => formatSyncReport(report))
+  );
+
+// The old entrypoint exported GIT_ASKPASS into its own environment because
+// the workspace sync it runs next inherits that environment when it spawns
+// git. Only the helper's path travels; the token stays inside the temporary
+// file the workspace module wrote.
+const applyGitEnvironment = (
+  environment: Readonly<Record<string, string>>
+): Effect.Effect<void> =>
+  Effect.sync(() => {
+    for (const [name, value] of Object.entries(environment)) {
+      process.env[name] = value;
+    }
+  });
+
+export const WorkspaceInitSchema = Schema.Struct({
+  repositoryLines: Schema.Array(Schema.String),
+  savesEnabled: Schema.Boolean,
+  warnings: Schema.Array(Schema.String),
+});
+export type WorkspaceInit = typeof WorkspaceInitSchema.Type;
+
+export const initialiseWorkspace = (
+  settings: InitSettings
+): Effect.Effect<
+  WorkspaceInit,
+  InitError,
+  FileSystem.FileSystem | Path.Path | Process
+> =>
+  Effect.gen(function* initialiseWorkspaceProgram() {
+    const auth = yield* setupGitAuth(settings.workspace).pipe(
+      Effect.mapError(() =>
+        initError("workspace", "cannot set up git authentication")
+      )
+    );
+    yield* applyGitEnvironment(auth.environment);
+    const state = yield* restoreState(settings);
+    const repositoryLines = yield* syncRepositories(settings.workspace);
+    return { ...state, repositoryLines };
+  });
+
+// Port of the shell's `save_state`: when the restore failed this boot, a
+// save is skipped rather than allowed to copy a partial home over the PVC.
+// A save failure is reported, never fatal: the pod keeps serving with the
+// last good copy, as the old warning-only path did.
+export const saveWorkspaceState = (
+  settings: InitSettings,
+  savesEnabled: boolean
+): Effect.Effect<SaveOutcome, never, FileSystem.FileSystem> =>
+  savesEnabled
+    ? Effect.result(
+        agentStateSave({
+          home: settings.homeDir,
+          lockPath: settings.lockPath,
+          stateDir: settings.stateDir,
+        })
+      ).pipe(
+        Effect.map((saved) => (Result.isSuccess(saved) ? "saved" : "failed"))
+      )
+    : Effect.succeed("disabled");
