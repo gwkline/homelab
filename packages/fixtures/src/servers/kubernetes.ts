@@ -15,6 +15,7 @@ import { DEPLOYMENTS } from "../kinds/deployment.ts";
 import { INGRESSES } from "../kinds/ingress.ts";
 import { JOBS } from "../kinds/job.ts";
 import { NAMESPACES } from "../kinds/namespace.ts";
+import { NETWORK_POLICIES } from "../kinds/networkpolicy.ts";
 import { nodeObject } from "../kinds/node.ts";
 import { podObject } from "../kinds/pod.ts";
 import { REPLICASETS } from "../kinds/replicaset.ts";
