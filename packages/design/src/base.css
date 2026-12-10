@@ -462,3 +462,14 @@ body {
     transform: rotate(360deg);
   }
 }
+
+/* The loading affordance must survive motion reduction: a stopped
+ * spinner beside the label still reads as busy, so the animation —
+ * never the state — is what turns off. The screenshot harness also
+ * captures under reduced motion, so this contract is enforced by
+ * every regeneration. */
+@media (prefers-reduced-motion: reduce) {
+  .button-spinner {
+    animation: none;
+  }
+}

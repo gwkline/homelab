@@ -1,7 +1,6 @@
 import { spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 
 // SP-18: one command regenerates every screenshot deterministically.
 // Boots the assembled console server (the fixture boundaries, the
@@ -105,6 +104,13 @@ const run = async (): Promise<void> => {
         [THEME_KEY, theme]
       );
       const page = await context.newPage();
+      // Every capture runs with motion reduced: the repo's own
+      // contract is that every animation turns off under
+      // prefers-reduced-motion, so this both freezes the frame for a
+      // byte-deterministic screenshot and mechanically enforces that
+      // contract — an animation without its off-switch shows up here
+      // as regeneration churn.
+      await page.emulateMedia({ reducedMotion: "reduce" });
       for (const width of WIDTHS) {
         await page.setViewportSize({ height: 800, width });
         for (const [name, route, ready] of [
@@ -115,7 +121,23 @@ const run = async (): Promise<void> => {
           // The page must answer before a screenshot is honest: a
           // connecting page is a state, not the one we archive.
           await waitForText(page, ready);
-          await sleep(200);
+          // The capture must also be deterministic: the self-hosted
+          // woff2 faces swap in asynchronously, and a screenshot taken
+          // mid-swap rasterises fallback glyphs — different bytes on
+          // every run. Fonts ready, then two frames so the swapped
+          // text has painted, THEN the shot.
+          await page.evaluate(async () => {
+            await document.fonts.ready;
+            await new Promise<void>((resolve) => {
+              // slop: in-page paint settle, one frame is the page's own
+              // primitive and Effect does not exist inside the browser
+              requestAnimationFrame(() => {
+                requestAnimationFrame(() => {
+                  resolve();
+                });
+              });
+            });
+          });
           const file = `${OUT_DIR}/${theme}-${width}-${name}.png`;
           await page.screenshot({ fullPage: true, path: file });
           process.stdout.write(`shot ${file}\n`);

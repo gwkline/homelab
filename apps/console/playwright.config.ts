@@ -4,6 +4,8 @@
 // shots harness's own invocations).
 import { defineConfig } from "playwright/test";
 
+// Playwright entry configs are loaded as the default export.
+// slop: entry configs are loaded as the default export
 export default defineConfig({
   testDir: "e2e",
 });

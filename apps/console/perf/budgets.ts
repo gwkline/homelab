@@ -5,8 +5,13 @@
 // is wrong — never silently move one in a fix commit.
 export const BUDGETS = {
   // The whole web bundle, raw: the panel's rebuilt replacement must
-  // stay a fast first load on the tailnet.
-  bundleRawKib: 450,
+  // stay a fast first load on the tailnet. Raised from 450 to 550
+  // KiB when the DS wave's nine primitives landed the gallery the
+  // console deliberately ships (a live design reference on the
+  // deployed app; the wave cost ~63 KiB raw, ~14 gzipped) — the
+  // ceiling is a ceiling because CI re-measures it on every push,
+  // not because it is generous.
+  bundleRawKib: 550,
   // The server's resident set after a soak of real requests against
   // the fixture boundaries: small, because one process serves the
   // whole console.
