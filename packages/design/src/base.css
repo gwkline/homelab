@@ -1457,3 +1457,135 @@ body {
 .summary-strip-link:hover .stat-tile {
   border-color: var(--accent-border);
 }
+
+/* The EventList and Timeline: one caller-ordered sequence of events drawn
+ * either as chronological rows or as a rail with a marker per event.
+ * Neither shape sorts — chronology is the caller's fact — so the rules
+ * only place what is given. The kind word is the badge's, the time is the
+ * mono data face, and truncation is the caller's own line. */
+.event-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.event-list-item {
+  display: flex;
+  gap: var(--s2);
+  align-items: baseline;
+  padding-block: var(--s2);
+  border-bottom: var(--hairline) solid var(--border);
+}
+
+.event-list > .event-list-item:last-of-type {
+  border-bottom: none;
+}
+
+.event-reason {
+  flex: 1;
+  min-width: 0;
+}
+
+.event-time {
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.event-more {
+  padding-block: var(--s2);
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+}
+
+/* The rail is one line behind every marker; each event's marker punches a
+ * surface-coloured ring through it so the sequence reads as a timeline
+ * rather than a stack of dots. A marker's fill borrows the status token
+ * while the badge beside it carries the word. */
+.timeline {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.timeline::before {
+  content: "";
+  position: absolute;
+  inset-block: var(--s2);
+  inset-inline-start: var(--s2);
+  width: var(--hairline);
+  background: var(--border);
+}
+
+.timeline-event {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: var(--s4) minmax(0, 1fr);
+  gap: var(--s1) var(--s3);
+  padding-block: var(--s1) var(--s3);
+}
+
+.timeline-marker {
+  grid-column: 1;
+  justify-self: center;
+  width: var(--s2);
+  height: var(--s2);
+  margin-block-start: var(--s1);
+  border: var(--hairline) solid var(--surface);
+  border-radius: var(--r-full);
+  background: var(--status, var(--fg-subtle));
+}
+
+.timeline-event[data-status="ok"] {
+  --status: var(--ok);
+}
+
+.timeline-event[data-status="warn"] {
+  --status: var(--warn);
+}
+
+.timeline-event[data-status="danger"] {
+  --status: var(--danger);
+}
+
+.timeline-event[data-status="info"] {
+  --status: var(--info);
+}
+
+.timeline-event[data-status="neutral"] {
+  --status: var(--fg-subtle);
+}
+
+.timeline-event[data-status="unknown"] {
+  --status: var(--fg-muted);
+}
+
+.timeline-body {
+  grid-column: 2;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  min-width: 0;
+}
+
+.timeline-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  align-items: baseline;
+}
+
+.timeline-head .event-reason {
+  flex: 1;
+  min-width: 0;
+}
+
+.timeline .event-more {
+  padding-inline-start: calc(var(--s4) + var(--s3));
+}

@@ -42,6 +42,7 @@ import { TabsGallery } from "./tabs.ts";
 import { TextGallery } from "./text.ts";
 import { TextFieldGallery } from "./textfield.ts";
 import { ThemeGallery } from "./theme.ts";
+import { TimelineGallery } from "./timeline.ts";
 import { TimeSeriesChartGallery } from "./timeserieschart.ts";
 import { ToastGallery } from "./toast.ts";
 
@@ -108,6 +109,7 @@ export const GalleryLive = GalleryDef.make({
         DataTableStatesGallery(h),
         InlineAlertGallery(h),
         KeyValueGridGallery(h),
+        TimelineGallery(h),
         DataTableUrlGallery(h),
         DataTableNarrowGallery(h),
         DrawerGallery(h),

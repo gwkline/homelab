@@ -40,6 +40,7 @@
     "./Text": "./src/text.ts",
     "./TextField": "./src/textfield/index.ts",
     "./Theme": "./src/theme/index.ts",
+    "./Timeline": "./src/timeline/index.ts",
     "./TimeSeriesChart": "./src/timeserieschart/index.ts",
     "./Toast": "./src/toast/index.ts",
     "./base.css": "./src/base.css",
