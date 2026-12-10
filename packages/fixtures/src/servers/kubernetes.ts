@@ -14,6 +14,7 @@ import { DEPLOYMENTS } from "../kinds/deployment.ts";
 import { NAMESPACES } from "../kinds/namespace.ts";
 import { nodeObject } from "../kinds/node.ts";
 import { podObject } from "../kinds/pod.ts";
+import { REPLICASETS } from "../kinds/replicaset.ts";
 import { STATEFULSETS } from "../kinds/statefulset.ts";
 import type { ScenarioName } from "../scenario.ts";
 import { scenarioWorld } from "../scenario.ts";
@@ -88,6 +89,11 @@ export const kubernetesRoutes = (scenario: ScenarioName): Routes => {
         "GET",
         "/apis/apps/v1/daemonsets",
         serveKind(() => DAEMONSETS, flags.kubernetesDown)
+      );
+      yield* router.add(
+        "GET",
+        "/apis/apps/v1/replicasets",
+        serveKind(() => REPLICASETS, flags.kubernetesDown)
       );
     })
   );
