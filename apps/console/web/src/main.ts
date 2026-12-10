@@ -10,9 +10,10 @@ import { Query, QueryPersistence, Router } from "effect/ui";
 import { BrowserRouter, BrowserHost } from "effect/ui/html";
 
 import { App } from "./app.ts";
+import { MachinesClient } from "./client.ts";
 
 import "./styles.css";
-import { MachinesClient } from "./client.ts";
+import { MachineQueries } from "./machines/queries.ts";
 import { AppRoute } from "./registry/routes.ts";
 import { savedTheme } from "./theme.ts";
 
@@ -44,7 +45,15 @@ const mount = (
   ).pipe(
     Layer.provide([
       BrowserRouter.layer({ routes: AppRoute }),
-      MachinesClient.layer.pipe(Layer.provide(Transport)),
+      // The status bar reads the machines watch the pages read: one
+      // UiRpc entry serves every watcher, so the whole app mounts one
+      // query stack. The client stays in the context alongside the
+      // queries — the pages provide their own MachineQueries layer,
+      // which the same client serves through the memo map.
+      Layer.provideMerge(
+        MachineQueries,
+        MachinesClient.layer.pipe(Layer.provide(Transport))
+      ),
       Query.layer().pipe(
         Layer.provide(
           QueryPersistence.layerKvs({ maxAge: "7 days", prefix: "console" })

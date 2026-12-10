@@ -2,36 +2,21 @@
 // The theme provider is hosted here so any depth can read and toggle it.
 // Every page, route and nav entry comes from the registry — this file
 // composes the shell and nothing else; a new page never edits it.
+import { IconSprite } from "@homelab/design/Icon";
 import { Schema } from "effect";
 import { Component, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { childrenOf, navEntries } from "./registry/index.ts";
 import { AppRoute } from "./registry/routes.ts";
-import { Theme, ThemeLayers, ThemeMessage, ThemeKind } from "./theme.ts";
+import { ShellSidebar } from "./shell/sidebar.ts";
+import { ShellStatusbar } from "./shell/statusbar.ts";
+import { Theme, ThemeLayers, ThemeKind } from "./theme.ts";
+
+import "./shell/shell.css";
 
 const AppMessage = UiSchema.TaggedEnum({
   ChangedRoute: { route: AppRoute },
-});
-
-const ThemeToggle = Html.component({
-  message: ThemeMessage,
-  model: Schema.Null,
-  name: "ThemeToggle",
-  reads: { theme: Theme },
-}).make({
-  init: () => null,
-  update: ($, message) => $.send(Theme, message),
-  view: (h) =>
-    h.button
-      .attrs({
-        "aria-label": `Switch to ${h.reads.theme === "light" ? "dark" : "light"} theme`,
-        "aria-pressed": `${h.reads.theme === "dark"}`,
-        type: "button",
-      })
-      .class("theme-toggle")
-      .on("click", ThemeMessage.PressedThemeToggle())
-      .children(h.reads.theme === "light" ? "Dark" : "Light"),
 });
 
 const AppDef = Html.component({
@@ -39,7 +24,10 @@ const AppDef = Html.component({
   // keeps its scroll and results while a detail page is open, and the
   // detail page is keyed by machine name, so leaving it ends its pod
   // stream.
-  children: ($) => childrenOf($.model.route),
+  children: ($) => ({
+    ...childrenOf($.model.route),
+    statusbar: Component.child(ShellStatusbar, {}),
+  }),
   message: AppMessage,
   model: Schema.Struct({ route: AppRoute }),
   name: "App",
@@ -55,31 +43,7 @@ const AppDef = Html.component({
 });
 
 const Sidebar = AppDef.fragment((h, route: AppRoute) =>
-  h.nav
-    .attrs({ "aria-label": "Console" })
-    .class("sidebar")
-    .children(
-      h.div
-        .class("sidebar-brand")
-        .children(
-          h.span.class("sidebar-mark").children("homelab"),
-          h.span.class("sidebar-sub").children("console")
-        ),
-      h.ul.class("sidebar-nav").children(
-        navEntries.map((entry) =>
-          h.li.key(entry.label).children(
-            h.a
-              .attr("href", entry.href())
-              .attrs({
-                "aria-current": entry.active(route) ? "page" : undefined,
-              })
-              .class("sidebar-link")
-              .children(entry.label)
-          )
-        )
-      ),
-      h.div.class("sidebar-foot").children(ThemeToggle(h, {}))
-    )
+  ShellSidebar(h, { entries: navEntries, route })
 );
 
 const AppNoDeps = AppDef.make({
@@ -97,11 +61,12 @@ const AppNoDeps = AppDef.make({
       .class("shell")
       .attrs({ "data-theme": h.reads.theme })
       .children(
+        IconSprite(h),
         Sidebar(h, model.route),
         h.main
           .attrs({ id: "main", tabindex: "-1" })
           .class("main")
-          .children(pageFor(h, model))
+          .children(h.children.statusbar(), pageFor(h, model))
       ),
 });
 

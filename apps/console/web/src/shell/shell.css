@@ -1,0 +1,231 @@
+/* The shell's own layout: the sidebar, the status bar, and the three
+ * widths they live at. Every colour, spacing and size is a token. */
+
+.shell {
+  display: grid;
+  /* minmax(0, …): the track must shrink below its content's min width —
+   * the wide data table and the charts scroll inside their own
+   * viewports instead of widening the page. */
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+  min-height: 100vh;
+}
+
+.sidebar {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+  height: 100vh;
+  overflow-y: auto;
+  padding: var(--s4) var(--s3);
+  border-right: var(--hairline) solid var(--border);
+  background: var(--surface);
+}
+
+.sidebar-brand {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  padding: 0 var(--s1);
+}
+
+.sidebar-mark {
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+}
+
+.sidebar-sub {
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+}
+
+.sidebar-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+
+.sidebar-group-label {
+  color: var(--fg-subtle);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  padding: 0 var(--s2);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.sidebar-nav {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sidebar-link {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s1) var(--s2);
+  border-radius: var(--r-sm);
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  text-decoration: none;
+}
+
+.sidebar-link:hover {
+  background: var(--surface-muted);
+  color: var(--fg);
+}
+
+.sidebar-link[aria-current="page"] {
+  background: var(--accent-surface);
+  color: var(--accent);
+  font-weight: var(--weight-medium);
+}
+
+.statusbar {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s2) var(--s4);
+  border-bottom: var(--hairline) solid var(--border);
+  background: var(--surface);
+  font-size: var(--text-sm);
+}
+
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  color: var(--fg);
+}
+
+.status-pill[data-status="ok"] .status-dot {
+  background: var(--ok);
+}
+
+.status-pill[data-status="warn"] .status-dot {
+  background: var(--warn);
+}
+
+.status-pill[data-status="danger"] .status-dot {
+  background: var(--danger);
+}
+
+.status-pill[data-status="info"] .status-dot {
+  background: var(--border-strong);
+}
+
+.status-dot {
+  width: var(--s2);
+  height: var(--s2);
+  border-radius: var(--r-full);
+}
+
+.status-asof {
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+}
+
+.statusbar-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin-left: auto;
+}
+
+.palette-trigger,
+.theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  padding: var(--s1) var(--s2);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: var(--text-xs);
+}
+
+.palette-trigger:hover:not([disabled]),
+.theme-toggle:hover {
+  background: var(--surface-muted);
+  color: var(--fg);
+}
+
+.palette-trigger[disabled] {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.palette-trigger kbd {
+  padding: 0 var(--s1);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+/* Phone: the nav collapses into a horizontal band above the status
+ * bar; the brand sits with it. The band sizes to its content. */
+/* slop: media queries cannot read var() tokens */
+@media (max-width: 720px) {
+  .shell {
+    grid-template-columns: minmax(0, 1fr);
+    /* The band sizes to its content; the page takes the rest. Without
+     * this the grid stretches the band to share the leftover height. */
+    grid-template-rows: auto auto minmax(0, 1fr);
+  }
+
+  .sidebar {
+    position: static;
+    flex-direction: row;
+    align-items: center;
+    gap: var(--s3);
+    height: auto;
+    overflow-x: auto;
+    padding: var(--s2) var(--s4);
+    border-right: none;
+    border-bottom: var(--hairline) solid var(--border);
+  }
+
+  .sidebar-brand {
+    flex-direction: row;
+    align-items: baseline;
+    gap: var(--s1);
+    white-space: nowrap;
+  }
+
+  .sidebar-group {
+    flex-direction: row;
+    gap: var(--s3);
+  }
+
+  .sidebar-group-label {
+    display: none;
+  }
+
+  .sidebar-nav {
+    flex-direction: row;
+    gap: var(--s2);
+    white-space: nowrap;
+  }
+
+  .main {
+    padding: var(--s4);
+  }
+}
+
+/* Wide: a little more air around the page, the content still capped by
+ * --page-max so tables never sprawl. */
+/* slop: media queries cannot read var() tokens */
+@media (min-width: 1600px) {
+  .main {
+    padding: var(--s8) var(--s10);
+  }
+}

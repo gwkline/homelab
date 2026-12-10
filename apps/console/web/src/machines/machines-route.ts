@@ -32,5 +32,6 @@ export const MachinesRoute = Route.make("/machines", {
 export const MachinesNav: Omit<NavEntry, "href"> = {
   active: (route) => route._tag === "Machine" || route._tag === "Machines",
   group: "Infrastructure",
+  icon: "server",
   label: "Machines",
 };

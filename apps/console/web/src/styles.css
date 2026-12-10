@@ -1,87 +1,10 @@
-/* The console's own layout rules, on the design package's tokens: every
- * colour, spacing and size here is a token; raw values live only in the
- * design package. */
+/* The console's page-level rules, on the design package's tokens; the
+ * shell's own layout lives in shell/shell.css. Every colour, spacing
+ * and size here is a token; raw values live only in the design
+ * package. */
 @import "@homelab/design/fonts.css";
 @import "@homelab/design/tokens.css";
 @import "@homelab/design/base.css";
-
-.shell {
-  display: grid;
-  /* minmax(0, …): the track must shrink below its content's min width —
-   * the wide data table and the charts scroll inside their own
-   * viewports instead of widening the page. */
-  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
-  min-height: 100vh;
-}
-
-.sidebar {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s4);
-  padding: var(--s4) var(--s3);
-  border-right: var(--hairline) solid var(--border);
-  background: var(--surface);
-}
-
-.sidebar-brand {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s1);
-  padding: 0 var(--s1);
-}
-
-.sidebar-mark {
-  font-size: var(--text-md);
-  font-weight: var(--weight-semibold);
-}
-
-.sidebar-sub {
-  color: var(--fg-muted);
-  font-size: var(--text-xs);
-}
-
-.sidebar-nav {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s1);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.sidebar-link {
-  display: block;
-  padding: var(--s1) var(--s2);
-  border-radius: var(--r-sm);
-  color: var(--fg-muted);
-  font-size: var(--text-sm);
-  text-decoration: none;
-}
-
-.sidebar-link:hover {
-  background: var(--surface-muted);
-  color: var(--fg);
-}
-
-.sidebar-link[aria-current="page"] {
-  background: var(--accent-surface);
-  color: var(--accent);
-  font-weight: var(--weight-medium);
-}
-
-.sidebar-foot {
-  margin-top: auto;
-}
-
-.theme-toggle {
-  padding: var(--s1) var(--s2);
-  border: var(--hairline) solid var(--border);
-  border-radius: var(--r-sm);
-  background: var(--surface);
-  color: var(--fg-muted);
-  font: inherit;
-  font-size: var(--text-xs);
-}
 
 .main {
   padding: var(--s6);
@@ -120,28 +43,6 @@
 @media (max-width: 720px) {
   .page-header input[type="search"] {
     flex: 1 1 100%;
-  }
-
-  .shell {
-    grid-template-columns: minmax(0, 1fr);
-    /* The band sizes to its content; the page takes the rest. Without
-     * this the grid stretches the band to share the leftover height. */
-    grid-template-rows: auto minmax(0, 1fr);
-  }
-
-  .sidebar {
-    flex-direction: row;
-    align-items: center;
-    border-right: none;
-    border-bottom: var(--hairline) solid var(--border);
-  }
-
-  .sidebar-nav {
-    flex-direction: row;
-  }
-
-  .sidebar-foot {
-    margin: 0 0 0 auto;
   }
 
   .main {
