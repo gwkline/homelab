@@ -119,6 +119,11 @@ export const kubernetesRoutes = (scenario: ScenarioName): Routes => {
         "/apis/batch/v1/cronjobs",
         serveKind(() => CRONJOBS, flags.kubernetesDown)
       );
+      yield* router.add(
+        "GET",
+        "/apis/networking.k8s.io/v1/networkpolicies",
+        serveKind(() => NETWORK_POLICIES, flags.kubernetesDown)
+      );
     })
   );
 };
