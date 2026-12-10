@@ -14,10 +14,10 @@ import { afterAll, assert } from "vitest";
 import {
   CallerMiddleware,
   CallerMiddlewareLive,
-} from "../server/src/caller-middleware.ts";
-import type { CallerAuth, CallerShape } from "../server/src/caller.ts";
-import { callerFrom } from "../server/src/caller.ts";
-import type { Unauthorized } from "../server/src/unauthorized.ts";
+} from "../server/src/auth/caller-middleware.ts";
+import type { CallerAuth, CallerShape } from "../server/src/auth/caller.ts";
+import { callerFrom } from "../server/src/auth/caller.ts";
+import type { Unauthorized } from "../server/src/auth/unauthorized.ts";
 
 const authDir = mkdtempSync(path.join(tmpdir(), "console-auth-"));
 
