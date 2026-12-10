@@ -639,3 +639,31 @@ body {
   line-height: var(--text-sm-line);
 .empty-state .button {
   margin-top: var(--s2);
+/* Toast notifications: a stack of status messages. The region itself is
+ * invisible; each toast is a small card with a status accent and the word
+ * from the shared badge, so colour never carries the meaning alone. The
+ * stack is in normal flow so a page decides where the region sits (a
+ * fixed corner, a layout slot) without the primitive guessing. */
+.toast-region {
+.toast {
+  align-items: flex-start;
+  padding: var(--s3);
+  border: var(--hairline) solid var(--border);
+  border-left: var(--s1) solid var(--status, var(--border-strong));
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-raised);
+.toast[data-status="ok"] {
+  --status: var(--ok);
+.toast[data-status="warn"] {
+  --status: var(--warn);
+.toast[data-status="danger"] {
+  --status: var(--danger);
+.toast[data-status="info"] {
+  --status: var(--info);
+.toast[data-status="neutral"] {
+  --status: var(--fg-subtle);
+.toast[data-status="unknown"] {
+  --status: var(--fg-muted);
+.toast-message {
+  flex: 1;

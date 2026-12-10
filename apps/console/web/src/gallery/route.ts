@@ -27,7 +27,8 @@ import { StatusBadgeGallery } from "./statusbadge.ts";
 import { TabsGallery } from "./tabs.ts";
 import { TextGallery } from "./text.ts";
 import { TextFieldGallery } from "./textfield.ts";
-import { TimeSeriesChartGallery } from "./timeserieschart.ts";
+        import { TimeSeriesChartGallery } from "./timeserieschart.ts";,
+        import { ToastGallery } from "./toast.ts";
 
 export const GalleryMessage = UiSchema.TaggedEnum({});
 
@@ -74,10 +75,7 @@ export const GalleryLive = GalleryDef.make({
         SparklineGallery(h),
         SkeletonGallery(h),
         TextFieldGallery(h),
-        EmptyStateGallery(h),
-        FreshnessGallery(h),
-        SelectGallery(h),
-        h.children.timeSeriesChart(),
+        ToastGallery(h),
         h.children.dataTableCore()
       ),
 });
