@@ -1,0 +1,27 @@
+{
+  "name": "@homelab/personal-skills",
+  "version": "0.1.0",
+  "private": true,
+  "bin": {
+    "install-personal-skills": "./src/main.ts"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./src/install.ts",
+    "./manifest": "./src/manifest.ts",
+    "./status": "./src/status.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "effect-tsgo tsc -p . --noEmit"
+  },
+  "dependencies": {
+    "@effect/platform-node": "4.2.1",
+    "@homelab/process": "0.1.0",
+    "effect": "4.2.1",
+    "yaml": "2.9.1"
+  },
+  "devDependencies": {
+    "@effect/vitest": "4.2.1"
+  }
+}
