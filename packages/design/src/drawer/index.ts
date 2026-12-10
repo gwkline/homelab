@@ -5,7 +5,9 @@
 // title and the body; the drawer owns only the frame (header, close,
 // scrollable body) and reports Escape and the close affordance as the
 // caller's own message.
+import { Component, Mount } from "effect/ui";
 import type { Html } from "effect/ui/html";
+import { Dismissal } from "effect/ui/kit";
 import type { Input } from "effect/ui/View";
 
 import { IconButton } from "../iconbutton/index.ts";
@@ -49,8 +51,21 @@ export const Drawer = <M>(h: Html.H<M>, options: DrawerOptions<M>) => {
         tabindex: "-1",
       })
       .class("drawer-panel")
-      .on("keydown", (event: Html.KeyPayload) =>
-        event.key === "Escape" ? close("escape-key") : undefined
+      // The cancel keeps an Escape the panel handled from also reaching
+      // the document layer below, so one press sends one message.
+      .on(
+        "keydown",
+        (event: Html.KeyPayload) =>
+          event.key === "Escape" ? close("escape-key") : undefined,
+        { preventDefault: true }
+      )
+      // The list stays live, so focus may sit on the row behind the
+      // preview. The kit's dismissal layer still hears Escape there and
+      // reports it as the same caller-owned request.
+      .onMount(
+        Dismissal.TrackDismissal({ reasons: ["escape-key"] }).pipe(
+          Mount.map(() => close("escape-key") ?? Component.noop)
+        )
       )
       .children(
         h.div.class("drawer-header").children(
