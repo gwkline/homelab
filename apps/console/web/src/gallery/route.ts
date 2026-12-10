@@ -12,6 +12,7 @@ import { BarListGallery } from "./barlist.ts";
 import { ButtonGallery } from "./button.ts";
 import { CapacityBarGallery } from "./capacitybar.ts";
 import { CheckboxGallery } from "./checkbox.ts";
+import { CodeBlockGallery } from "./codeblock.ts";
 import { CopyButtonGallery } from "./copybutton.ts";
 import { DataTableCoreGallery } from "./datatable-core.ts";
 import { DataTableFilterGallery } from "./datatable-filter.ts";
@@ -72,6 +73,7 @@ export const GalleryLive = GalleryDef.make({
         StatusGallery(h),
         ButtonGallery(h),
         CheckboxGallery(h),
+        CodeBlockGallery(h),
         CopyButtonGallery(h),
         IconButtonGallery(h),
         StatusBadgeGallery(h),

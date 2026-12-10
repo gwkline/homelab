@@ -1090,3 +1090,76 @@ body {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* The CodeBlock: a labelled figure whose body is preformatted data. The
+ * caption carries the region's name and the copy control, so the same
+ * words identify the listing and the action on it. The pre scrolls on
+ * the x axis because wrapping a document changes what it says. */
+.codeblock {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.codeblock-header {
+  display: flex;
+  gap: var(--s2);
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--s1) var(--s2) var(--s1) var(--s3);
+  border-bottom: var(--hairline) solid var(--border);
+  background: var(--surface-muted);
+}
+
+.codeblock-label {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  line-height: var(--text-xs-line);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.codeblock-pre {
+  margin: 0;
+  padding: var(--s3);
+  overflow-x: auto;
+  background: var(--surface);
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-line);
+  tab-size: 2;
+  white-space: pre;
+}
+
+.codeblock-code {
+  font-family: inherit;
+  font-size: inherit;
+  white-space: pre;
+}
+
+/* Line numbers are a caller-chosen convenience, so they are muted,
+ * non-selecting and hidden from the accessible name: the document is the
+ * text beside them, and its structure also rides the mono face and the
+ * regular weight rather than a colour that may not render. */
+.yaml-line-number {
+  display: inline-block;
+  min-width: var(--s6);
+  margin-right: var(--s3);
+  color: var(--fg-subtle);
+  font-weight: var(--weight-regular);
+  text-align: end;
+  user-select: none;
+}
+
+.yaml-line-text {
+  font-weight: var(--weight-regular);
+}
