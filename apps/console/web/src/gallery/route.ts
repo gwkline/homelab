@@ -101,11 +101,8 @@ export const GalleryLive = GalleryDef.make({
         StatTileGallery(h),
         SkeletonGallery(h),
         TextFieldGallery(h),
-<<<<<<< HEAD
         ThemeGallery(h),
-=======
         TimeRangePickerGallery(h),
->>>>>>> ca32ea0 (feat(design): DS-36 the TimeRangePicker — caller presets, typed picks, URL state)
         SelectGallery(h),
         TabsGallery(h),
         FreshnessGallery(h),
