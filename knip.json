@@ -33,6 +33,9 @@
         "src/kinds/*.ts"
       ],
       "ignoreDependencies": ["lucide-static"]
+    },
+    "packages/telemetry": {
+      "entry": ["src/*.ts", "tests/*.test.ts"]
     }
   }
 }
