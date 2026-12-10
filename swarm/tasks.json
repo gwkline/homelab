@@ -266,7 +266,7 @@
     ],
     "done": "GATE: Gavin approves the screenshots and the code before any page task starts",
     "id": "SP-29",
-    "owns": "apps/console/web/src/pages/machines/** apps/console/server/src/feeds/machines/**",
+    "owns": "apps/console/web/src/machines/** apps/console/server/src/machines-*.ts packages/api/src/machines.ts",
     "tier": "lead",
     "title": "Rebuild the Machines list and detail on the spine as the reference slice, to final quality on believable fixture data",
     "wave": 0

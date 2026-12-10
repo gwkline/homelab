@@ -191,7 +191,7 @@ const SP = [
   ],
   [
     "Rebuild the Machines list and detail on the spine as the reference slice, to final quality on believable fixture data",
-    "apps/console/web/src/pages/machines/** apps/console/server/src/feeds/machines/**",
+    "apps/console/web/src/machines/** apps/console/server/src/machines-*.ts packages/api/src/machines.ts",
     "SP-07 SP-09 SP-10 SP-12 SP-14 SP-18 SP-19 DS-14 DS-18 DS-22",
     "GATE: Gavin approves the screenshots and the code before any page task starts",
   ],
