@@ -952,3 +952,30 @@ body {
 .facet-chip[aria-pressed="true"] .facet-count {
   color: inherit;
 }
+
+/* The table's state banners (DS-22): thin strips above the table, one
+ * word-class per state, never colour alone — the words carry the fact,
+ * the surface carries the attention. */
+/* The frame is the toast's: a neutral box whose left bar carries
+ * the status colour, and the words carry the fact. */
+.table-state {
+  margin: 0 0 var(--s2);
+  padding: var(--s2) var(--s3);
+  border: var(--hairline) solid var(--border);
+  border-left: var(--s1) solid var(--border-strong);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  font-size: var(--text-sm);
+}
+
+.table-state-error {
+  border-left-color: var(--danger);
+  background: var(--danger-surface);
+  color: var(--danger);
+}
+
+.table-state-stale {
+  border-left-color: var(--warn);
+  background: var(--warn-surface);
+  color: var(--warn);
+}
