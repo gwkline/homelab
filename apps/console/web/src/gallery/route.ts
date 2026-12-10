@@ -30,6 +30,7 @@ import { IconButtonGallery } from "./iconbutton.ts";
 import { InlineAlertGallery } from "./inlinealert.ts";
 import { KeyboardGallery } from "./keyboard.ts";
 import { KeyValueGridGallery } from "./keyvaluegrid.ts";
+import { LogViewerGallery } from "./logviewer.ts";
 import { MeterGallery } from "./meter.ts";
 import { PageHeaderGallery } from "./pageheader.ts";
 import { PanelGallery } from "./panel.ts";
@@ -96,6 +97,7 @@ export const GalleryLive = GalleryDef.make({
         PanelGallery(h),
         PageHeaderGallery(h),
         MeterGallery(h),
+        LogViewerGallery(h),
         BarListGallery(h),
         SparklineGallery(h),
         StackedAreaChartGallery(h),
