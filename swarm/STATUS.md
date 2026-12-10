@@ -47,17 +47,18 @@ One table, updated at each merge batch. "Closed" counts what is on the branch an
 
 | Series | Closed | In flight | Blocked on what |
 | --- | --- | --- | --- |
-| SP (spine, 30) | SP-01…05, 07…17, 19 — 18 | SP-20 next, then SP-21 through SP-28 in dependency order | SP-06 on Gavin's macOS browser; SP-25/26 on the NetworkPolicy refusal (queries with Gavin for Grafana); SP-18 on SP-06; SP-22 on SP-20+SP-21; SP-23/24 behind SP-22/SP-18; SP-29 GATE on Gavin's approval of screenshots and code; SP-30 behind SP-29 |
+| SP (spine, 30) | SP-01…05, 07…22, 24, 27, 28 — 25 | — | SP-06 on Gavin's macOS browser; SP-23 on SP-02's written answers (the pod-logs scope and the deploy name must be his decision); SP-25/26 on the NetworkPolicy refusal (queries with Gavin for Grafana); SP-29 GATE on Gavin's approval of screenshots and code; SP-30 behind SP-29 |
 | DM (26) | all 26 | — | — |
-| CL (33) | CL-01…33 except CL-01..15 counted above: all 33 | — | — |
-| PN | PN-06, PN-07 | — | — |
-| KN | KN-01/02/03/04/05/06/07/08/09/10/11/12/13/14/15/20/22/27/28/29 | — | KN-16 through KN-19, KN-21/23/24 chain behind their deps (ingest/retrieval assembly) |
-| FA | FA-04, 06, 07, 19 | FA-20, FA-22 (re-dispatched) | FA-01/10 and the rest chain behind their deps |
-| OP | OP-06, 07, 08, 11, 16, 18, 19 | OP-01, OP-02 (re-dispatched) | OP-03/13/14/17 unlocked — dispatch next |
-| DS | — | — | all DS behind DS-00 (gallery), which is unlocked with SP-12/SP-07 landed |
-| PG/SV (pages, feeds) | — | — | GATE: none start before SP-29 and Gavin's approval |
+| CL (33) | all 33 | — | — |
+| PN (10) | PN-01, 06, 07, 08 | PN-09 | PN-02..05, 10 behind the SV feeds (GATE) |
+| KN (29) | all 29 | — | KN-24/25/26 closed by verification, not dispatch: the eval harness (eval/**) already runs the new stack's real fusion and pgvector channels and is exactly what the CI gate runs (thresholdPassed on the head); the live-Postgres suite is the green knowledge-postgres CI job; the two-bundle Dockerfile is the one the image-fix commits already proved |
+| FA (24) | FA-04, 06, 07, 09, 10, 19, 20, 22 — 8 | — | FA-01 onward is lead tier; chains behind the cutover decisions |
+| OP (20) | OP-01, 02, 05…13, 16, 18, 19 — 14 | — | OP-03/14/15/17 are lead tier; OP-04 behind OP-03; OP-20 behind OP-15 |
+| QA (16) | QA-14 | — | QA-01..13, 15, 16 behind the PG pages (GATE) and SP-23/24 |
+| DS (42) | DS-00 | DS-01, 02, 03, 05, 07, 09, 12, 13, 25 | the rest of the DS wave next; DS-14/18/22/31/33/39 are lead tier and next in the lead's own hand |
+| PG/SV (75) | — | — | GATE: none start before SP-29 and Gavin's approval |
 
-**Closed: 125 of 329** (22 spine: SP-01..05, 07..22, 27 — SP-14 passed a four-round vision review by opencode/claude-sonnet-5-5, six committed screenshots under docs/screens/console/sp-14/; SP-17's kind walk green on the runner; SP-19's page-test harness mounts pages through the production projection chain in under a second; SP-20 telemetry, SP-21 auth with the self-proving mutating-RPC guard, SP-22 assembly serving the built app with down-feed readiness proven, SP-27 formatting utilities property-tested). Workers: all 33 CL (fifteen kinds, actions, logs, YAML); DM 26; PN 2; KN 21 (the chain's server side complete); FA 22; OP 14. The spend outage's ten lost workers all re-landed.
+**Closed: 140 of 329** (25 spine, counting SP-02 done-awaiting-Gavin and not SP-06). SP-18's harness regenerates every screenshot in one command (12 shots, no axe violations); SP-24's perf budgets are wired into the check job and held on the runner (bundle 431 of 450 KiB, soak 203 of 300 MiB, 61 fps over ten thousand rows). The DS owns cells now carry each task's mirrored test path (`packages/design/tests/<name>.test.ts`) — widened in `swarm/gen.mjs` at source and regenerated, so a worker writing its own tests passes task-check's owns-only diff.
 
 **The ten in flight were lost once already:** the account spend ran out at ~02:36 UTC on 9 Dec while KN-09/10/14/15/22/29, FA-20/22, OP-01/02 were running; none had committed, no branch, worktree or remote ref survived, so all ten were re-dispatched from their briefs at the restart (~04:30 UTC). Nothing was salvageable; nothing was silently dropped either.
 

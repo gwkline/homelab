@@ -293,7 +293,7 @@
     "deps": ["DS-00"],
     "done": "Page tests for every state; gallery screenshots pass vision review in both themes",
     "id": "DS-01",
-    "owns": "packages/design/src/button/** apps/console/web/src/gallery/button.ts",
+    "owns": "packages/design/src/button/** packages/design/tests/button.test.ts apps/console/web/src/gallery/button.ts",
     "tier": "worker",
     "title": "Button: variants, sizes, loading, disabled, with icon",
     "wave": 1
@@ -302,7 +302,7 @@
     "deps": ["DS-00"],
     "done": "Page tests for every state; gallery screenshots pass vision review in both themes",
     "id": "DS-02",
-    "owns": "packages/design/src/iconbutton/** apps/console/web/src/gallery/iconbutton.ts",
+    "owns": "packages/design/src/iconbutton/** packages/design/tests/iconbutton.test.ts apps/console/web/src/gallery/iconbutton.ts",
     "tier": "worker",
     "title": "IconButton and Tooltip",
     "wave": 1
@@ -311,7 +311,7 @@
     "deps": ["DS-00"],
     "done": "Page tests for every state; gallery screenshots pass vision review in both themes",
     "id": "DS-03",
-    "owns": "packages/design/src/textfield/** apps/console/web/src/gallery/textfield.ts",
+    "owns": "packages/design/src/textfield/** packages/design/tests/textfield.test.ts apps/console/web/src/gallery/textfield.ts",
     "tier": "worker",
     "title": "TextField and SearchField with clear and shortcut hint",
     "wave": 1
@@ -320,7 +320,7 @@
     "deps": ["DS-00"],
     "done": "Page tests for every state; gallery screenshots pass vision review in both themes",
     "id": "DS-04",
-    "owns": "packages/design/src/select/** apps/console/web/src/gallery/select.ts",
+    "owns": "packages/design/src/select/** packages/design/tests/select.test.ts apps/console/web/src/gallery/select.ts",
     "tier": "worker",
     "title": "Select and Menu on the Effect UI kit's headless parts",
     "wave": 1
@@ -329,7 +329,7 @@
     "deps": ["DS-00"],
     "done": "Page tests for every state; gallery screenshots pass vision review in both themes",
     "id": "DS-05",
-    "owns": "packages/design/src/checkbox/** apps/console/web/src/gallery/checkbox.ts",
+    "owns": "packages/design/src/checkbox/** packages/design/tests/checkbox.test.ts apps/console/web/src/gallery/checkbox.ts",
     "tier": "worker",
     "title": "Checkbox and Switch",
     "wave": 1
@@ -338,7 +338,7 @@
     "deps": ["DS-00"],
     "done": "Page tests for every state; gallery screenshots pass vision review in both themes",
     "id": "DS-06",
-    "owns": "packages/design/src/tabs/** apps/console/web/src/gallery/tabs.ts",
+    "owns": "packages/design/src/tabs/** packages/design/tests/tabs.test.ts apps/console/web/src/gallery/tabs.ts",
     "tier": "worker",
     "title": "Tabs with URL-synced selection",
     "wave": 1
@@ -347,7 +347,7 @@
     "deps": ["DS-00"],
     "done": "Page tests for every state; gallery screenshots pass vision review in both themes",
     "id": "DS-07",
-    "owns": "packages/design/src/statusbadge/** apps/console/web/src/gallery/statusbadge.ts",
+    "owns": "packages/design/src/statusbadge/** packages/design/tests/statusbadge.test.ts apps/console/web/src/gallery/statusbadge.ts",
     "tier": "worker",
     "title": "StatusBadge and StatusDot with one status vocabulary (ok, warn, danger, info, neutral, unknown); never colour alone",
     "wave": 1
@@ -356,7 +356,7 @@
     "deps": ["DS-00"],
     "done": "Page tests for every state; gallery screenshots pass vision review in both themes",
     "id": "DS-08",
-    "owns": "packages/design/src/freshness/** apps/console/web/src/gallery/freshness.ts",
+    "owns": "packages/design/src/freshness/** packages/design/tests/freshness.test.ts apps/console/web/src/gallery/freshness.ts",
     "tier": "worker",
     "title": "Freshness indicator: live, reconnecting, stale since, denied, with ticking relative time",
     "wave": 1
@@ -365,7 +365,7 @@
     "deps": ["DS-00"],
     "done": "Page tests for every state; gallery screenshots pass vision review in both themes",
     "id": "DS-09",
-    "owns": "packages/design/src/panel/** apps/console/web/src/gallery/panel.ts",
+    "owns": "packages/design/src/panel/** packages/design/tests/panel.test.ts apps/console/web/src/gallery/panel.ts",
     "tier": "worker",
     "title": "Panel, Card and SectionHeader",
     "wave": 1
@@ -374,7 +374,7 @@
     "deps": ["DS-00"],
     "done": "Page tests for every state; gallery screenshots pass vision review in both themes",
     "id": "DS-10",
-    "owns": "packages/design/src/pageheader/** apps/console/web/src/gallery/pageheader.ts",
+    "owns": "packages/design/src/pageheader/** packages/design/tests/pageheader.test.ts apps/console/web/src/gallery/pageheader.ts",
     "tier": "worker",
     "title": "PageHeader with breadcrumbs, status slot and actions slot",
     "wave": 1
@@ -383,7 +383,7 @@
     "deps": ["DS-00"],
     "done": "Page tests for every state; gallery screenshots pass vision review in both themes",
     "id": "DS-11",
-    "owns": "packages/design/src/keyvaluegrid/** apps/console/web/src/gallery/keyvaluegrid.ts",
+    "owns": "packages/design/src/keyvaluegrid/** packages/design/tests/keyvaluegrid.test.ts apps/console/web/src/gallery/keyvaluegrid.ts",
     "tier": "worker",
     "title": "KeyValueGrid for facts, multi-column, copyable values",
     "wave": 1
@@ -392,7 +392,7 @@
     "deps": ["DS-00"],
     "done": "Page tests for every state; gallery screenshots pass vision review in both themes",
     "id": "DS-12",
-    "owns": "packages/design/src/meter/** apps/console/web/src/gallery/meter.ts",
+    "owns": "packages/design/src/meter/** packages/design/tests/meter.test.ts apps/console/web/src/gallery/meter.ts",
     "tier": "worker",
     "title": "Meter: usage bar with thresholds and a number",
     "wave": 1
@@ -401,7 +401,7 @@
     "deps": ["DS-00"],
     "done": "Page tests for every state; gallery screenshots pass vision review in both themes",
     "id": "DS-13",
-    "owns": "packages/design/src/sparkline/** apps/console/web/src/gallery/sparkline.ts",
+    "owns": "packages/design/src/sparkline/** packages/design/tests/sparkline.test.ts apps/console/web/src/gallery/sparkline.ts",
     "tier": "worker",
     "title": "Sparkline with unavailable and no-data states",
     "wave": 1
@@ -410,7 +410,7 @@
     "deps": ["DS-00"],
     "done": "Page tests for every state; gallery screenshots pass vision review in both themes",
     "id": "DS-14",
-    "owns": "packages/design/src/timeserieschart/** apps/console/web/src/gallery/timeserieschart.ts",
+    "owns": "packages/design/src/timeserieschart/** packages/design/tests/timeserieschart.test.ts apps/console/web/src/gallery/timeserieschart.ts",
     "tier": "lead",
     "title": "TimeSeriesChart: axes, sensible time ticks, hover readout, multiple series, fixed or auto scale, text alternative, unavailable and no-data states",
     "wave": 1
@@ -419,7 +419,7 @@
     "deps": ["DS-00"],
     "done": "Page tests for every state; gallery screenshots pass vision review in both themes",
     "id": "DS-15",
-    "owns": "packages/design/src/stackedareachart/** apps/console/web/src/gallery/stackedareachart.ts",
+    "owns": "packages/design/src/stackedareachart/** packages/design/tests/stackedareachart.test.ts apps/console/web/src/gallery/stackedareachart.ts",
     "tier": "worker",
     "title": "StackedAreaChart on the same axis system",
     "wave": 1
@@ -428,7 +428,7 @@
     "deps": ["DS-00"],
     "done": "Page tests for every state; gallery screenshots pass vision review in both themes",
     "id": "DS-16",
-    "owns": "packages/design/src/barlist/** apps/console/web/src/gallery/barlist.ts",
+    "owns": "packages/design/src/barlist/** packages/design/tests/barlist.test.ts apps/console/web/src/gallery/barlist.ts",
     "tier": "worker",
     "title": "BarList for top-N rankings",
     "wave": 1
@@ -437,7 +437,7 @@
     "deps": ["DS-00"],
     "done": "Page tests for every state; gallery screenshots pass vision review in both themes",
     "id": "DS-17",
-    "owns": "packages/design/src/capacitybar/** apps/console/web/src/gallery/capacitybar.ts",
+    "owns": "packages/design/src/capacitybar/** packages/design/tests/capacitybar.test.ts apps/console/web/src/gallery/capacitybar.ts",
     "tier": "worker",
     "title": "CapacityBar: segmented used/reserved/free",
     "wave": 1
@@ -446,7 +446,7 @@
     "deps": ["DS-00"],
     "done": "Page tests for every state; gallery screenshots pass vision review in both themes",
     "id": "DS-18",
-    "owns": "packages/design/src/datatable/core/** apps/console/web/src/gallery/datatable-core.ts",
+    "owns": "packages/design/src/datatable/core/** packages/design/tests/datatable-core.test.ts apps/console/web/src/gallery/datatable-core.ts",
     "tier": "lead",
     "title": "DataTable core: typed columns, sort, virtualised rows, row links, numeric alignment, density",
     "wave": 1
@@ -455,7 +455,7 @@
     "deps": ["DS-00"],
     "done": "Page tests for every state; gallery screenshots pass vision review in both themes",
     "id": "DS-19",
-    "owns": "packages/design/src/datatable/filter/** apps/console/web/src/gallery/datatable-filter.ts",
+    "owns": "packages/design/src/datatable/filter/** packages/design/tests/datatable-filter.test.ts apps/console/web/src/gallery/datatable-filter.ts",
     "tier": "worker",
     "title": "DataTable filter bar and faceted filters",
     "wave": 1
@@ -464,7 +464,7 @@
     "deps": ["DS-00"],
     "done": "Page tests for every state; gallery screenshots pass vision review in both themes",
     "id": "DS-20",
-    "owns": "packages/design/src/datatable/column/** apps/console/web/src/gallery/datatable-column.ts",
+    "owns": "packages/design/src/datatable/column/** packages/design/tests/datatable-column.test.ts apps/console/web/src/gallery/datatable-column.ts",
     "tier": "worker",
     "title": "DataTable column visibility and ordering, remembered per table",
     "wave": 1
@@ -473,7 +473,7 @@
     "deps": ["DS-00"],
     "done": "Page tests for every state; gallery screenshots pass vision review in both themes",
     "id": "DS-21",
-    "owns": "packages/design/src/datatable/url/** apps/console/web/src/gallery/datatable-url.ts",
+    "owns": "packages/design/src/datatable/url/** packages/design/tests/datatable-url.test.ts apps/console/web/src/gallery/datatable-url.ts",
     "tier": "worker",
     "title": "DataTable URL state codec: sort, filters, columns, selection in the query string",
     "wave": 1
@@ -482,7 +482,7 @@
     "deps": ["DS-00"],
     "done": "Page tests for every state; gallery screenshots pass vision review in both themes",
     "id": "DS-22",
-    "owns": "packages/design/src/datatable/states/** apps/console/web/src/gallery/datatable-states.ts",
+    "owns": "packages/design/src/datatable/states/** packages/design/tests/datatable-states.test.ts apps/console/web/src/gallery/datatable-states.ts",
     "tier": "lead",
     "title": "DataTable states: loading skeleton, empty, error, stale banner",
     "wave": 1
@@ -491,7 +491,7 @@
     "deps": ["DS-00"],
     "done": "Page tests for every state; gallery screenshots pass vision review in both themes",
     "id": "DS-23",
-    "owns": "packages/design/src/datatable/narrow/** apps/console/web/src/gallery/datatable-narrow.ts",
+    "owns": "packages/design/src/datatable/narrow/** packages/design/tests/datatable-narrow.test.ts apps/console/web/src/gallery/datatable-narrow.ts",
     "tier": "worker",
     "title": "DataTable narrow layout: priority columns and card mode",
     "wave": 1
@@ -500,7 +500,7 @@
     "deps": ["DS-00"],
     "done": "Page tests for every state; gallery screenshots pass vision review in both themes",
     "id": "DS-24",
-    "owns": "packages/design/src/datatable/row/** apps/console/web/src/gallery/datatable-row.ts",
+    "owns": "packages/design/src/datatable/row/** packages/design/tests/datatable-row.test.ts apps/console/web/src/gallery/datatable-row.ts",
     "tier": "worker",
     "title": "DataTable row selection and bulk-action bar",
     "wave": 1
@@ -509,7 +509,7 @@
     "deps": ["DS-00"],
     "done": "Page tests for every state; gallery screenshots pass vision review in both themes",
     "id": "DS-25",
-    "owns": "packages/design/src/skeleton/** apps/console/web/src/gallery/skeleton.ts",
+    "owns": "packages/design/src/skeleton/** packages/design/tests/skeleton.test.ts apps/console/web/src/gallery/skeleton.ts",
     "tier": "worker",
     "title": "Skeleton shapes for text, rows, charts",
     "wave": 1
@@ -518,7 +518,7 @@
     "deps": ["DS-00"],
     "done": "Page tests for every state; gallery screenshots pass vision review in both themes",
     "id": "DS-26",
-    "owns": "packages/design/src/emptystate/** apps/console/web/src/gallery/emptystate.ts",
+    "owns": "packages/design/src/emptystate/** packages/design/tests/emptystate.test.ts apps/console/web/src/gallery/emptystate.ts",
     "tier": "worker",
     "title": "EmptyState with a reason and one action",
     "wave": 1
@@ -527,7 +527,7 @@
     "deps": ["DS-00"],
     "done": "Page tests for every state; gallery screenshots pass vision review in both themes",
     "id": "DS-27",
-    "owns": "packages/design/src/inlinealert/** apps/console/web/src/gallery/inlinealert.ts",
+    "owns": "packages/design/src/inlinealert/** packages/design/tests/inlinealert.test.ts apps/console/web/src/gallery/inlinealert.ts",
     "tier": "worker",
     "title": "InlineAlert and Banner for degraded data sources",
     "wave": 1
@@ -536,7 +536,7 @@
     "deps": ["DS-00"],
     "done": "Page tests for every state; gallery screenshots pass vision review in both themes",
     "id": "DS-28",
-    "owns": "packages/design/src/toast/** apps/console/web/src/gallery/toast.ts",
+    "owns": "packages/design/src/toast/** packages/design/tests/toast.test.ts apps/console/web/src/gallery/toast.ts",
     "tier": "worker",
     "title": "Toast notifications with a live region",
     "wave": 1
@@ -545,7 +545,7 @@
     "deps": ["DS-00"],
     "done": "Page tests for every state; gallery screenshots pass vision review in both themes",
     "id": "DS-29",
-    "owns": "packages/design/src/dialog/** apps/console/web/src/gallery/dialog.ts",
+    "owns": "packages/design/src/dialog/** packages/design/tests/dialog.test.ts apps/console/web/src/gallery/dialog.ts",
     "tier": "worker",
     "title": "Dialog and ConfirmDialog; destructive confirm requires typing the name",
     "wave": 1
@@ -554,7 +554,7 @@
     "deps": ["DS-00"],
     "done": "Page tests for every state; gallery screenshots pass vision review in both themes",
     "id": "DS-30",
-    "owns": "packages/design/src/drawer/** apps/console/web/src/gallery/drawer.ts",
+    "owns": "packages/design/src/drawer/** packages/design/tests/drawer.test.ts apps/console/web/src/gallery/drawer.ts",
     "tier": "worker",
     "title": "Drawer for previewing a row without leaving the list",
     "wave": 1
@@ -563,7 +563,7 @@
     "deps": ["DS-00"],
     "done": "Page tests for every state; gallery screenshots pass vision review in both themes",
     "id": "DS-31",
-    "owns": "packages/design/src/commandpalette/** apps/console/web/src/gallery/commandpalette.ts",
+    "owns": "packages/design/src/commandpalette/** packages/design/tests/commandpalette.test.ts apps/console/web/src/gallery/commandpalette.ts",
     "tier": "lead",
     "title": "CommandPalette: fuzzy search over a provided index, keyboard-first, recent items",
     "wave": 1
@@ -572,7 +572,7 @@
     "deps": ["DS-00"],
     "done": "Page tests for every state; gallery screenshots pass vision review in both themes",
     "id": "DS-32",
-    "owns": "packages/design/src/keyboard/** apps/console/web/src/gallery/keyboard.ts",
+    "owns": "packages/design/src/keyboard/** packages/design/tests/keyboard.test.ts apps/console/web/src/gallery/keyboard.ts",
     "tier": "worker",
     "title": "Keyboard shortcut layer and help overlay",
     "wave": 1
@@ -581,7 +581,7 @@
     "deps": ["DS-00"],
     "done": "Page tests for every state; gallery screenshots pass vision review in both themes",
     "id": "DS-33",
-    "owns": "packages/design/src/logviewer/** apps/console/web/src/gallery/logviewer.ts",
+    "owns": "packages/design/src/logviewer/** packages/design/tests/logviewer.test.ts apps/console/web/src/gallery/logviewer.ts",
     "tier": "lead",
     "title": "LogViewer: virtualised, follow tail, wrap toggle, search highlight, ANSI colours, copy",
     "wave": 1
@@ -590,7 +590,7 @@
     "deps": ["DS-00"],
     "done": "Page tests for every state; gallery screenshots pass vision review in both themes",
     "id": "DS-34",
-    "owns": "packages/design/src/codeblock/** apps/console/web/src/gallery/codeblock.ts",
+    "owns": "packages/design/src/codeblock/** packages/design/tests/codeblock.test.ts apps/console/web/src/gallery/codeblock.ts",
     "tier": "worker",
     "title": "CodeBlock and YAML viewer with copy",
     "wave": 1
@@ -599,7 +599,7 @@
     "deps": ["DS-00"],
     "done": "Page tests for every state; gallery screenshots pass vision review in both themes",
     "id": "DS-35",
-    "owns": "packages/design/src/timeline/** apps/console/web/src/gallery/timeline.ts",
+    "owns": "packages/design/src/timeline/** packages/design/tests/timeline.test.ts apps/console/web/src/gallery/timeline.ts",
     "tier": "worker",
     "title": "Timeline and EventList",
     "wave": 1
@@ -608,7 +608,7 @@
     "deps": ["DS-00"],
     "done": "Page tests for every state; gallery screenshots pass vision review in both themes",
     "id": "DS-36",
-    "owns": "packages/design/src/timerangepicker/** apps/console/web/src/gallery/timerangepicker.ts",
+    "owns": "packages/design/src/timerangepicker/** packages/design/tests/timerangepicker.test.ts apps/console/web/src/gallery/timerangepicker.ts",
     "tier": "worker",
     "title": "TimeRangePicker with presets and URL state",
     "wave": 1
@@ -617,7 +617,7 @@
     "deps": ["DS-00"],
     "done": "Page tests for every state; gallery screenshots pass vision review in both themes",
     "id": "DS-37",
-    "owns": "packages/design/src/stattile/** apps/console/web/src/gallery/stattile.ts",
+    "owns": "packages/design/src/stattile/** packages/design/tests/stattile.test.ts apps/console/web/src/gallery/stattile.ts",
     "tier": "worker",
     "title": "StatTile and SummaryStrip",
     "wave": 1
@@ -626,7 +626,7 @@
     "deps": ["DS-00"],
     "done": "Page tests for every state; gallery screenshots pass vision review in both themes",
     "id": "DS-38",
-    "owns": "packages/design/src/copybutton/** apps/console/web/src/gallery/copybutton.ts",
+    "owns": "packages/design/src/copybutton/** packages/design/tests/copybutton.test.ts apps/console/web/src/gallery/copybutton.ts",
     "tier": "worker",
     "title": "CopyButton and copyable inline value",
     "wave": 1
@@ -635,7 +635,7 @@
     "deps": ["DS-00"],
     "done": "Page tests for every state; gallery screenshots pass vision review in both themes",
     "id": "DS-39",
-    "owns": "packages/design/src/topology/** apps/console/web/src/gallery/topology.ts",
+    "owns": "packages/design/src/topology/** packages/design/tests/topology.test.ts apps/console/web/src/gallery/topology.ts",
     "tier": "lead",
     "title": "Topology primitives: node and edge layout with animated flow, pan and zoom, reduced-motion fallback",
     "wave": 1
@@ -644,7 +644,7 @@
     "deps": ["DS-00"],
     "done": "Page tests for every state; gallery screenshots pass vision review in both themes",
     "id": "DS-40",
-    "owns": "packages/design/src/theme/** apps/console/web/src/gallery/theme.ts",
+    "owns": "packages/design/src/theme/** packages/design/tests/theme.test.ts apps/console/web/src/gallery/theme.ts",
     "tier": "worker",
     "title": "Theme: follow system preference, manual override, no flash on load",
     "wave": 1
@@ -653,7 +653,7 @@
     "deps": ["DS-00"],
     "done": "Page tests for every state; gallery screenshots pass vision review in both themes",
     "id": "DS-41",
-    "owns": "packages/design/src/accessibility/** apps/console/web/src/gallery/accessibility.ts",
+    "owns": "packages/design/src/accessibility/** packages/design/tests/accessibility.test.ts apps/console/web/src/gallery/accessibility.ts",
     "tier": "worker",
     "title": "Accessibility utilities: focus ring, skip link, visually-hidden, roving tabindex helper",
     "wave": 1

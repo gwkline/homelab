@@ -307,7 +307,7 @@ for (const [i, [title, tier]] of DS.entries()) {
     tier,
     1,
     title,
-    `packages/design/src/${slug}/** apps/console/web/src/gallery/${slug.replace("/", "-")}.ts`,
+    `packages/design/src/${slug}/** packages/design/tests/${slug.replace("/", "-")}.test.ts apps/console/web/src/gallery/${slug.replace("/", "-")}.ts`,
     "DS-00",
     "Page tests for every state; gallery screenshots pass vision review in both themes"
   );
