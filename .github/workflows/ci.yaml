@@ -138,6 +138,33 @@ jobs:
       - name: Panel list-and-launch e2e against the real Kubernetes API
         run: ./scripts/panel-e2e-smoke.sh
 
+  # The console's fixture world against a real API server (SP-17):
+  # the seed manifests are generated from the same catalog the fake
+  # HTTP servers serve, the drift guard regenerates them before each
+  # run, and the walk asserts every K8S-side failure scenario is
+  # observable the way the console will read it.
+  console-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          cluster_name: console-e2e
+          # Pinned to the production Kubernetes version (k3s v1.36.4+k3s1).
+          version: v0.33.0
+          node_image: kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed
+          kubectl_version: v1.36.6
+      - name: Seed the fixture world and walk the failure scenarios
+        run: ./packages/fixtures/kind/scenarios.sh
+
   # Rendered manifests against a real API server (issue #16): RoleBinding
   # roleRef resolution, referenced ServiceAccounts, permission probes, and a
   # running sandbox Job. Node image pinned to the production Kubernetes
@@ -374,6 +401,7 @@ jobs:
       - validate
       - panel-e2e
       - manifest-smoke
+      - console-e2e
       - changes
       - renovate
       - build
