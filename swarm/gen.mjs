@@ -610,7 +610,7 @@ for (const [i, [k, label, deps]] of SV.entries()) {
     "worker",
     3,
     `Feed and RPC: ${label}`,
-    `packages/api/src/${k}.ts apps/console/server/src/feeds/${k}/**`,
+    `packages/api/src/${k}.ts apps/console/server/src/feeds/${k}/** apps/console/server/src/server.ts`,
     `${deps} SP-09 SP-28 SP-30`,
     "Contract uses Live or Change envelopes; tests cover degraded sources; no number invented when a reading is missing"
   );

@@ -1193,7 +1193,7 @@
     "deps": ["CL-01", "SP-09", "SP-28", "SP-30"],
     "done": "Contract uses Live or Change envelopes; tests cover degraded sources; no number invented when a reading is missing",
     "id": "SV-01",
-    "owns": "packages/api/src/namespaces.ts apps/console/server/src/feeds/namespaces/**",
+    "owns": "packages/api/src/namespaces.ts apps/console/server/src/feeds/namespaces/** apps/console/server/src/server.ts",
     "tier": "worker",
     "title": "Feed and RPC: Namespaces with pod and workload counts",
     "wave": 3
@@ -1202,7 +1202,7 @@
     "deps": ["CL-04", "CL-05", "CL-06", "DM-17", "SP-09", "SP-28", "SP-30"],
     "done": "Contract uses Live or Change envelopes; tests cover degraded sources; no number invented when a reading is missing",
     "id": "SV-02",
-    "owns": "packages/api/src/workloads.ts apps/console/server/src/feeds/workloads/**",
+    "owns": "packages/api/src/workloads.ts apps/console/server/src/feeds/workloads/** apps/console/server/src/server.ts",
     "tier": "worker",
     "title": "Feed and RPC: Workloads: controllers aggregated into apps with health and version",
     "wave": 3
@@ -1211,7 +1211,7 @@
     "deps": ["CL-03", "SP-09", "SP-28", "SP-30"],
     "done": "Contract uses Live or Change envelopes; tests cover degraded sources; no number invented when a reading is missing",
     "id": "SV-03",
-    "owns": "packages/api/src/pods.ts apps/console/server/src/feeds/pods/**",
+    "owns": "packages/api/src/pods.ts apps/console/server/src/feeds/pods/** apps/console/server/src/server.ts",
     "tier": "worker",
     "title": "Feed and RPC: Pods as a delta stream, filterable by namespace, node and owner",
     "wave": 3
@@ -1220,7 +1220,7 @@
     "deps": ["CL-03", "CL-14", "SP-09", "SP-28", "SP-30"],
     "done": "Contract uses Live or Change envelopes; tests cover degraded sources; no number invented when a reading is missing",
     "id": "SV-04",
-    "owns": "packages/api/src/pod-detail.ts apps/console/server/src/feeds/pod-detail/**",
+    "owns": "packages/api/src/pod-detail.ts apps/console/server/src/feeds/pod-detail/** apps/console/server/src/server.ts",
     "tier": "worker",
     "title": "Feed and RPC: One pod: containers, states, resources, events, owner chain",
     "wave": 3
@@ -1229,7 +1229,7 @@
     "deps": ["CL-17", "SP-09", "SP-28", "SP-30"],
     "done": "Contract uses Live or Change envelopes; tests cover degraded sources; no number invented when a reading is missing",
     "id": "SV-05",
-    "owns": "packages/api/src/pod-logs.ts apps/console/server/src/feeds/pod-logs/**",
+    "owns": "packages/api/src/pod-logs.ts apps/console/server/src/feeds/pod-logs/** apps/console/server/src/server.ts",
     "tier": "worker",
     "title": "Feed and RPC: Pod log stream with backpressure and cancellation on unsubscribe",
     "wave": 3
@@ -1238,7 +1238,7 @@
     "deps": ["CL-08", "SP-09", "SP-28", "SP-30"],
     "done": "Contract uses Live or Change envelopes; tests cover degraded sources; no number invented when a reading is missing",
     "id": "SV-06",
-    "owns": "packages/api/src/jobs.ts apps/console/server/src/feeds/jobs/**",
+    "owns": "packages/api/src/jobs.ts apps/console/server/src/feeds/jobs/** apps/console/server/src/server.ts",
     "tier": "worker",
     "title": "Feed and RPC: Jobs and their pods",
     "wave": 3
@@ -1247,7 +1247,7 @@
     "deps": ["CL-09", "SP-09", "SP-28", "SP-30"],
     "done": "Contract uses Live or Change envelopes; tests cover degraded sources; no number invented when a reading is missing",
     "id": "SV-07",
-    "owns": "packages/api/src/cronjobs.ts apps/console/server/src/feeds/cronjobs/**",
+    "owns": "packages/api/src/cronjobs.ts apps/console/server/src/feeds/cronjobs/** apps/console/server/src/server.ts",
     "tier": "worker",
     "title": "Feed and RPC: CronJobs with last and next run",
     "wave": 3
@@ -1256,7 +1256,7 @@
     "deps": ["CL-16", "SP-21", "SP-09", "SP-28", "SP-30"],
     "done": "Contract uses Live or Change envelopes; tests cover degraded sources; no number invented when a reading is missing",
     "id": "SV-08",
-    "owns": "packages/api/src/cron-actions.ts apps/console/server/src/feeds/cron-actions/**",
+    "owns": "packages/api/src/cron-actions.ts apps/console/server/src/feeds/cron-actions/** apps/console/server/src/server.ts",
     "tier": "worker",
     "title": "Feed and RPC: Suspend, resume and delete actions, caller required, audited in logs",
     "wave": 3
@@ -1265,7 +1265,7 @@
     "deps": ["CL-10", "CL-11", "SP-09", "SP-28", "SP-30"],
     "done": "Contract uses Live or Change envelopes; tests cover degraded sources; no number invented when a reading is missing",
     "id": "SV-09",
-    "owns": "packages/api/src/services.ts apps/console/server/src/feeds/services/**",
+    "owns": "packages/api/src/services.ts apps/console/server/src/feeds/services/** apps/console/server/src/server.ts",
     "tier": "worker",
     "title": "Feed and RPC: Services and ingresses with their backing pods",
     "wave": 3
@@ -1274,7 +1274,7 @@
     "deps": ["CL-14", "SP-09", "SP-28", "SP-30"],
     "done": "Contract uses Live or Change envelopes; tests cover degraded sources; no number invented when a reading is missing",
     "id": "SV-10",
-    "owns": "packages/api/src/events.ts apps/console/server/src/feeds/events/**",
+    "owns": "packages/api/src/events.ts apps/console/server/src/feeds/events/** apps/console/server/src/server.ts",
     "tier": "worker",
     "title": "Feed and RPC: Cluster events as a delta stream with rate limiting",
     "wave": 3
@@ -1283,7 +1283,7 @@
     "deps": ["CL-12", "CL-13", "CL-22", "SP-09", "SP-28", "SP-30"],
     "done": "Contract uses Live or Change envelopes; tests cover degraded sources; no number invented when a reading is missing",
     "id": "SV-11",
-    "owns": "packages/api/src/storage.ts apps/console/server/src/feeds/storage/**",
+    "owns": "packages/api/src/storage.ts apps/console/server/src/feeds/storage/** apps/console/server/src/server.ts",
     "tier": "worker",
     "title": "Feed and RPC: Volumes joined with usage and growth; which fills first",
     "wave": 3
@@ -1292,7 +1292,7 @@
     "deps": ["CL-23", "SP-09", "SP-28", "SP-30"],
     "done": "Contract uses Live or Change envelopes; tests cover degraded sources; no number invented when a reading is missing",
     "id": "SV-12",
-    "owns": "packages/api/src/network.ts apps/console/server/src/feeds/network/**",
+    "owns": "packages/api/src/network.ts apps/console/server/src/feeds/network/** apps/console/server/src/server.ts",
     "tier": "worker",
     "title": "Feed and RPC: Traffic by namespace, workload and node",
     "wave": 3
@@ -1301,7 +1301,7 @@
     "deps": ["CL-02", "CL-03", "CL-20", "SP-09", "SP-28", "SP-30"],
     "done": "Contract uses Live or Change envelopes; tests cover degraded sources; no number invented when a reading is missing",
     "id": "SV-13",
-    "owns": "packages/api/src/overview.ts apps/console/server/src/feeds/overview/**",
+    "owns": "packages/api/src/overview.ts apps/console/server/src/feeds/overview/** apps/console/server/src/server.ts",
     "tier": "worker",
     "title": "Feed and RPC: Cluster summary: readiness, capacity in use, attention list, recent activity",
     "wave": 3
@@ -1310,7 +1310,7 @@
     "deps": ["DM-26", "CL-23", "SP-09", "SP-28", "SP-30"],
     "done": "Contract uses Live or Change envelopes; tests cover degraded sources; no number invented when a reading is missing",
     "id": "SV-14",
-    "owns": "packages/api/src/topology.ts apps/console/server/src/feeds/topology/**",
+    "owns": "packages/api/src/topology.ts apps/console/server/src/feeds/topology/** apps/console/server/src/server.ts",
     "tier": "worker",
     "title": "Feed and RPC: Topology graph of machines, workloads and traffic for the centrepiece",
     "wave": 3
@@ -1319,7 +1319,7 @@
     "deps": ["CL-20", "CL-21", "SP-09", "SP-28", "SP-30"],
     "done": "Contract uses Live or Change envelopes; tests cover degraded sources; no number invented when a reading is missing",
     "id": "SV-15",
-    "owns": "packages/api/src/usage.ts apps/console/server/src/feeds/usage/**",
+    "owns": "packages/api/src/usage.ts apps/console/server/src/feeds/usage/** apps/console/server/src/server.ts",
     "tier": "worker",
     "title": "Feed and RPC: Per-machine and per-pod usage readings with independent presence",
     "wave": 3
@@ -1328,7 +1328,7 @@
     "deps": ["CL-18", "SP-09", "SP-28", "SP-30"],
     "done": "Contract uses Live or Change envelopes; tests cover degraded sources; no number invented when a reading is missing",
     "id": "SV-16",
-    "owns": "packages/api/src/object-yaml.ts apps/console/server/src/feeds/object-yaml/**",
+    "owns": "packages/api/src/object-yaml.ts apps/console/server/src/feeds/object-yaml/** apps/console/server/src/server.ts",
     "tier": "worker",
     "title": "Feed and RPC: Any object's YAML on demand",
     "wave": 3
@@ -1337,7 +1337,7 @@
     "deps": ["DM-20", "DM-21", "CL-26", "CL-27", "SP-09", "SP-28", "SP-30"],
     "done": "Contract uses Live or Change envelopes; tests cover degraded sources; no number invented when a reading is missing",
     "id": "SV-17",
-    "owns": "packages/api/src/factory-runs.ts apps/console/server/src/feeds/factory-runs/**",
+    "owns": "packages/api/src/factory-runs.ts apps/console/server/src/feeds/factory-runs/** apps/console/server/src/server.ts",
     "tier": "worker",
     "title": "Feed and RPC: Factory runs list and detail from the GitHub ledger and cluster Jobs",
     "wave": 3
@@ -1346,7 +1346,7 @@
     "deps": ["SV-17", "SP-21", "SP-09", "SP-28", "SP-30"],
     "done": "Contract uses Live or Change envelopes; tests cover degraded sources; no number invented when a reading is missing",
     "id": "SV-18",
-    "owns": "packages/api/src/factory-actions.ts apps/console/server/src/feeds/factory-actions/**",
+    "owns": "packages/api/src/factory-actions.ts apps/console/server/src/feeds/factory-actions/** apps/console/server/src/server.ts",
     "tier": "worker",
     "title": "Feed and RPC: Factory actions: dispatch, cancel, retry, review, ready, merge; caller required",
     "wave": 3
@@ -1355,7 +1355,7 @@
     "deps": ["CL-27", "SP-09", "SP-28", "SP-30"],
     "done": "Contract uses Live or Change envelopes; tests cover degraded sources; no number invented when a reading is missing",
     "id": "SV-19",
-    "owns": "packages/api/src/factory-stats.ts apps/console/server/src/feeds/factory-stats/**",
+    "owns": "packages/api/src/factory-stats.ts apps/console/server/src/feeds/factory-stats/** apps/console/server/src/server.ts",
     "tier": "worker",
     "title": "Feed and RPC: Factory weekly stats and rollups (port of panel/server/stats.ts; tests ported first)",
     "wave": 3
@@ -1364,7 +1364,7 @@
     "deps": ["SV-17", "SV-18", "SP-09", "SP-28", "SP-30"],
     "done": "Contract uses Live or Change envelopes; tests cover degraded sources; no number invented when a reading is missing",
     "id": "SV-20",
-    "owns": "packages/api/src/factory-http.ts apps/console/server/src/feeds/factory-http/**",
+    "owns": "packages/api/src/factory-http.ts apps/console/server/src/feeds/factory-http/** apps/console/server/src/server.ts",
     "tier": "worker",
     "title": "Feed and RPC: Factory HttpApi surface that keeps producing the OpenAPI document executor consumes",
     "wave": 3
@@ -1373,7 +1373,7 @@
     "deps": ["CL-30", "SP-09", "SP-28", "SP-30"],
     "done": "Contract uses Live or Change envelopes; tests cover degraded sources; no number invented when a reading is missing",
     "id": "SV-21",
-    "owns": "packages/api/src/knowledge.ts apps/console/server/src/feeds/knowledge/**",
+    "owns": "packages/api/src/knowledge.ts apps/console/server/src/feeds/knowledge/** apps/console/server/src/server.ts",
     "tier": "worker",
     "title": "Feed and RPC: Knowledge proxy: sources, search, documents, ingest queue",
     "wave": 3
@@ -1382,7 +1382,7 @@
     "deps": ["CL-31", "SP-09", "SP-28", "SP-30"],
     "done": "Contract uses Live or Change envelopes; tests cover degraded sources; no number invented when a reading is missing",
     "id": "SV-22",
-    "owns": "packages/api/src/devtools.ts apps/console/server/src/feeds/devtools/**",
+    "owns": "packages/api/src/devtools.ts apps/console/server/src/feeds/devtools/** apps/console/server/src/server.ts",
     "tier": "worker",
     "title": "Feed and RPC: Dev tools with health",
     "wave": 3
@@ -1391,7 +1391,7 @@
     "deps": ["DM-24", "CL-28", "SP-09", "SP-28", "SP-30"],
     "done": "Contract uses Live or Change envelopes; tests cover degraded sources; no number invented when a reading is missing",
     "id": "SV-23",
-    "owns": "packages/api/src/deploys.ts apps/console/server/src/feeds/deploys/**",
+    "owns": "packages/api/src/deploys.ts apps/console/server/src/feeds/deploys/** apps/console/server/src/server.ts",
     "tier": "worker",
     "title": "Feed and RPC: Deploy history from the deployer's records and workflow runs",
     "wave": 3
@@ -1400,7 +1400,7 @@
     "deps": ["CL-24", "SP-09", "SP-28", "SP-30"],
     "done": "Contract uses Live or Change envelopes; tests cover degraded sources; no number invented when a reading is missing",
     "id": "SV-24",
-    "owns": "packages/api/src/logs.ts apps/console/server/src/feeds/logs/**",
+    "owns": "packages/api/src/logs.ts apps/console/server/src/feeds/logs/** apps/console/server/src/server.ts",
     "tier": "worker",
     "title": "Feed and RPC: Log search and live tail across workloads",
     "wave": 3
@@ -1409,7 +1409,7 @@
     "deps": ["SV-02", "SV-03", "SP-09", "SP-28", "SP-30"],
     "done": "Contract uses Live or Change envelopes; tests cover degraded sources; no number invented when a reading is missing",
     "id": "SV-25",
-    "owns": "packages/api/src/search.ts apps/console/server/src/feeds/search/**",
+    "owns": "packages/api/src/search.ts apps/console/server/src/feeds/search/** apps/console/server/src/server.ts",
     "tier": "worker",
     "title": "Feed and RPC: Search index for the command palette: machines, workloads, pods, pages, actions",
     "wave": 3
@@ -1418,7 +1418,7 @@
     "deps": ["SP-09", "SP-09", "SP-28", "SP-30"],
     "done": "Contract uses Live or Change envelopes; tests cover degraded sources; no number invented when a reading is missing",
     "id": "SV-26",
-    "owns": "packages/api/src/system-status.ts apps/console/server/src/feeds/system-status/**",
+    "owns": "packages/api/src/system-status.ts apps/console/server/src/feeds/system-status/** apps/console/server/src/server.ts",
     "tier": "worker",
     "title": "Feed and RPC: Health of every data source the console depends on",
     "wave": 3
