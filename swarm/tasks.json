@@ -201,9 +201,9 @@
     "deps": ["SP-22", "SP-02"],
     "done": "manifest-smoke and verify.sh green; no Secrets access; pod logs scope matches Gavin's decision",
     "id": "SP-23",
-    "owns": "apps/console/Dockerfile deploy/panel/base/**",
+    "owns": "apps/console/Dockerfile deploy/console/base/**",
     "tier": "lead",
-    "title": "Console image and manifests: Dockerfile, minimal deploy/panel edits (image, env, probes), read-only viewer ClusterRole, NetworkPolicy to VictoriaMetrics and Loki; list every manual apply",
+    "title": "Console image and manifests: Dockerfile, deploy/console/base fresh (Deployment, Service, ServiceAccount, read-only RBAC, NetworkPolicy to VictoriaMetrics and Loki, probes, tailnet ingress), namespaced pod-log Roles for agents and sandbox; list every manual apply",
     "wave": 0
   },
   {
@@ -2921,9 +2921,9 @@
     "deps": ["RV-10", "RV-16"],
     "done": "Gavin can review the PR from the description alone",
     "id": "DL-01",
-    "owns": "apps/panel/** package.json",
+    "owns": "apps/panel/** deploy/panel/** package.json",
     "tier": "lead",
-    "title": "Cutover: remove apps/panel, React and Hono; point the panel image at the console",
+    "title": "Cutover: remove apps/panel, React, Hono, deploy/panel/** and the panel image; deploy/console is already live by then — rewrite every panel reference the cutover doc lists",
     "wave": 8
   },
   {

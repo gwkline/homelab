@@ -154,8 +154,8 @@ const SP = [
     "Readiness fails when a required feed is permanently down",
   ],
   [
-    "Console image and manifests: Dockerfile, minimal deploy/panel edits (image, env, probes), read-only viewer ClusterRole, NetworkPolicy to VictoriaMetrics and Loki; list every manual apply",
-    "apps/console/Dockerfile deploy/panel/base/**",
+    "Console image and manifests: Dockerfile, deploy/console/base fresh (Deployment, Service, ServiceAccount, read-only RBAC, NetworkPolicy to VictoriaMetrics and Loki, probes, tailnet ingress), namespaced pod-log Roles for agents and sandbox; list every manual apply",
+    "apps/console/Dockerfile deploy/console/base/**",
     "SP-22 SP-02",
     "manifest-smoke and verify.sh green; no Secrets access; pod logs scope matches Gavin's decision",
   ],
@@ -1431,8 +1431,8 @@ for (const [i, [title, tier]] of RV.entries()) {
 // ───────── Wave 8: delivery ─────────
 const DL = [
   [
-    "Cutover: remove apps/panel, React and Hono; point the panel image at the console",
-    "apps/panel/** package.json",
+    "Cutover: remove apps/panel, React, Hono, deploy/panel/** and the panel image; deploy/console is already live by then — rewrite every panel reference the cutover doc lists",
+    "apps/panel/** deploy/panel/** package.json",
     "RV-10 RV-16",
   ],
   [

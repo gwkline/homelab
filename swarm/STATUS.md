@@ -47,7 +47,7 @@ One table, updated at each merge batch. "Closed" counts what is on the branch an
 
 | Series | Closed | In flight | Blocked on what |
 | --- | --- | --- | --- |
-| SP (spine, 30) | SP-01…05, 07…22, 24, 27, 28 + SP-29 built-awaiting-Gavin — 26 | — | SP-06 on Gavin's macOS browser; SP-23 on SP-02's written answers (the pod-logs scope and the deploy name must be his decision); SP-25/26 on the NetworkPolicy refusal (queries with Gavin for Grafana); SP-29 GATE on Gavin's approval of screenshots and code; SP-30 behind SP-29 |
+| SP (spine, 30) | SP-01…05, 07…22, 24, 27, 28 + SP-29 built — 26 | — | SP-06 on Gavin's macOS browser; SP-23 on SP-02's written answers (the pod-logs scope and the deploy name must be his decision); SP-25/26 on the NetworkPolicy refusal (queries with Gavin for Grafana); SP-29 GATE on Gavin's approval of screenshots and code; SP-30 behind SP-29 |
 | DM (26) | all 26 | — | — |
 | CL (33) | all 33 | — | — |
 | PN (10) | PN-01, 06, 07, 08, 09 — 5 | — | PN-02..05, 10 behind the SV feeds (GATE) |
