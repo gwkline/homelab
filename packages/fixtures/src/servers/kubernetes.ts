@@ -12,6 +12,7 @@ import { HttpRouter, HttpServerResponse } from "effect/http";
 import { DAEMONSETS } from "../kinds/daemonset.ts";
 import { DEPLOYMENTS } from "../kinds/deployment.ts";
 import { INGRESSES } from "../kinds/ingress.ts";
+import { JOBS } from "../kinds/job.ts";
 import { NAMESPACES } from "../kinds/namespace.ts";
 import { nodeObject } from "../kinds/node.ts";
 import { podObject } from "../kinds/pod.ts";
@@ -100,6 +101,11 @@ export const kubernetesRoutes = (scenario: ScenarioName): Routes => {
         "GET",
         "/apis/networking.k8s.io/v1/ingresses",
         serveKind(() => INGRESSES, flags.kubernetesDown)
+      );
+      yield* router.add(
+        "GET",
+        "/apis/batch/v1/jobs",
+        serveKind(() => JOBS, flags.kubernetesDown)
       );
     })
   );
