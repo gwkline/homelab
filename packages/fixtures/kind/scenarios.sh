@@ -103,18 +103,21 @@ else
   NODE="$(kubectl get nodes --no-headers -o custom-columns=NAME:.metadata.name | grep worker | head -n 1 || true)"
   [ -n "${NODE}" ] || fail "no worker node found to stop"
   docker stop "${NODE}" > /dev/null
+  # A node whose kubelet stopped answering never passes through
+  # Ready=False on the way down — the node-lifecycle controller marks
+  # the condition Unknown, which kubectl renders as NotReady. The
+  # honest assertion is what the column means: Ready is no longer
+  # True.
   i=0
   ready=""
   while [ "$i" -lt "${WAIT}" ]; do
-    # Direct array filter, no range: the Ready condition's status, or
-    # empty when the node object or its conditions are not there.
     ready="$(kubectl get node "${NODE}" -o \
       'jsonpath={.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)"
-    [ "${ready}" = "False" ] && { pass "${NODE} is NotReady"; break; }
+    [ -n "${ready}" ] && [ "${ready}" != "True" ] && { pass "${NODE} is NotReady (${ready})"; break; }
     i=$((i + 5))
     sleep 5
   done
-  if [ "${ready}" != "False" ]; then
+  if [ -z "${ready}" ] || [ "${ready}" = "True" ]; then
     echo "  node state at failure:" >&2
     kubectl get node "${NODE}" -o wide >&2 2>&1 || true
     fail "timed out waiting for ${NODE} NotReady (last: ${ready:-none})"
