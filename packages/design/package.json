@@ -10,6 +10,7 @@
     "./CapacityBar": "./src/capacitybar/index.ts",
     "./Checkbox": "./src/checkbox/index.ts",
     "./CodeBlock": "./src/codeblock/index.ts",
+    "./CommandPalette": "./src/commandpalette/index.ts",
     "./CopyButton": "./src/copybutton/index.ts",
     "./DataTable": "./src/data-table.ts",
     "./DataTable/Column": "./src/datatable/column/index.ts",

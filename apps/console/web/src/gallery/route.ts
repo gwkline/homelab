@@ -14,6 +14,7 @@ import { ButtonGallery } from "./button.ts";
 import { CapacityBarGallery } from "./capacitybar.ts";
 import { CheckboxGallery } from "./checkbox.ts";
 import { CodeBlockGallery } from "./codeblock.ts";
+import { CommandPaletteGallery } from "./commandpalette.ts";
 import { CopyButtonGallery } from "./copybutton.ts";
 import { DataTableColumnGallery } from "./datatable-column.ts";
 import { DataTableCoreGallery } from "./datatable-core.ts";
@@ -60,6 +61,7 @@ export const GalleryDef = Html.component({
   // activates rows and flips density, so it rides as a bound child
   // rather than a stateless fragment like every other entry.
   children: () => ({
+    commandPalette: Component.child(CommandPaletteGallery, {}),
     dataTableColumn: Component.child(DataTableColumnGallery, {}),
     dataTableCore: Component.child(DataTableCoreGallery, {}),
     dataTableFilter: Component.child(DataTableFilterGallery, {}),
@@ -121,6 +123,7 @@ export const GalleryLive = GalleryDef.make({
         DataTableUrlGallery(h),
         DataTableNarrowGallery(h),
         DrawerGallery(h),
+        h.children.commandPalette(),
         h.children.dataTableColumn(),
         h.children.dataTableCore(),
         h.children.dataTableFilter(),
