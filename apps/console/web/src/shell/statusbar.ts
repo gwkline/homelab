@@ -59,46 +59,48 @@ export const ShellStatusbar = Html.component({
       .attrs({ "aria-label": "Cluster status" })
       .class("statusbar")
       .children(
-        h.span
-          .attrs({ "data-status": status.data })
-          .class("status-pill")
-          .children(
-            h.span.class("status-dot").attrs({ "aria-hidden": "true" }),
-            status.word
-          ),
-        asOf === null
-          ? null
-          : h.span.class("status-asof").children(`data as of ${asOf}`),
-        // The command palette arrives with a later slice; the trigger
-        // is placed and disabled now so the layout is final — a button
-        // that did something half-built would be worse than one that
-        // says what it waits for.
-        h.button
-          .attrs({
-            "aria-disabled": "true",
-            "aria-label": "Open the command palette (not available yet)",
-            class: "palette-trigger",
-            disabled: "",
-            title: "The command palette arrives with a later slice",
-            type: "button",
-          })
-          .children(
-            Icon(h, { name: "command" }),
-            h.span.children("Palette"),
-            h.kbd.children("⌘K")
-          ),
-        h.button
-          .attrs({
-            "aria-label": `Switch to ${h.reads.theme === "light" ? "dark" : "light"} theme`,
-            "aria-pressed": `${h.reads.theme === "dark"}`,
-            class: "theme-toggle",
-            type: "button",
-          })
-          .on("click", ThemeMessage.PressedThemeToggle())
-          .children(
-            Icon(h, { name: h.reads.theme === "dark" ? "sun" : "moon" }),
-            h.span.children(h.reads.theme === "light" ? "Dark" : "Light")
-          )
+        h.div.class("statusbar-inner").children(
+          h.span
+            .attrs({ "data-status": status.data })
+            .class("status-pill")
+            .children(
+              h.span.class("status-dot").attrs({ "aria-hidden": "true" }),
+              status.word
+            ),
+          asOf === null
+            ? null
+            : h.span.class("status-asof").children(`data as of ${asOf}`),
+          // The command palette arrives with a later slice; the
+          // trigger is placed and disabled now so the layout is
+          // final — a button that did something half-built would be
+          // worse than one that says what it waits for. The command
+          // icon carries the keyboard hint; there is no ⌘ glyph
+          // chip because the bundled font lacks that codepoint and
+          // a broken glyph in the one disabled control reads as an
+          // error, not a deliberate state.
+          h.button
+            .attrs({
+              "aria-disabled": "true",
+              "aria-label": "Open the command palette (not available yet)",
+              class: "palette-trigger",
+              disabled: "",
+              title: "The command palette arrives with a later slice",
+              type: "button",
+            })
+            .children(Icon(h, { name: "command" }), h.span.children("Palette")),
+          h.button
+            .attrs({
+              "aria-label": `Switch to ${h.reads.theme === "light" ? "dark" : "light"} theme`,
+              "aria-pressed": `${h.reads.theme === "dark"}`,
+              class: "theme-toggle",
+              type: "button",
+            })
+            .on("click", ThemeMessage.PressedThemeToggle())
+            .children(
+              Icon(h, { name: h.reads.theme === "dark" ? "sun" : "moon" }),
+              h.span.children(h.reads.theme === "light" ? "Dark" : "Light")
+            )
+        )
       );
   },
 });

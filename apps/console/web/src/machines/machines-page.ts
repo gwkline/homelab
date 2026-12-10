@@ -9,7 +9,7 @@ import type {
   MachinesWatch,
 } from "@homelab/api/machines";
 import { DataTable } from "@homelab/design/DataTable";
-import { Freshness, PageHeader } from "@homelab/design/Page";
+import { PageHeader } from "@homelab/design/Page";
 import { Data } from "@homelab/design/Text";
 import type { Machine } from "@homelab/domain/machine";
 import { Command, Component, Router } from "effect/ui";
@@ -159,7 +159,8 @@ const listBodyFragment = MachinesPageDef.fragment(
       .filter((machine) => machine.name.includes(view.filter))
       .toSorted(machineOrder(view.sort, view.dir, usage));
     return h.div.class("page-body").children(
-      Freshness(h, watch),
+      // The connection story is told once, by the shell's status bar;
+      // this page tells only its own: usage, and the rows.
       // The usage section degrades as one, never per-machine guesses.
       watch.usageUnavailable
         ? h.p

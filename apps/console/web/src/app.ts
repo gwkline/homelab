@@ -63,10 +63,15 @@ const AppNoDeps = AppDef.make({
       .children(
         IconSprite(h),
         Sidebar(h, model.route),
-        h.main
-          .attrs({ id: "main", tabindex: "-1" })
-          .class("main")
-          .children(h.children.statusbar(), pageFor(h, model))
+        h.div
+          .class("main-col")
+          .children(
+            h.children.statusbar(),
+            h.main
+              .attrs({ id: "main", tabindex: "-1" })
+              .class("main")
+              .children(pageFor(h, model))
+          )
       ),
 });
 

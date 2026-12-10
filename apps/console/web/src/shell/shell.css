@@ -27,7 +27,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--s1);
-  padding: 0 var(--s1);
+  padding: 0 var(--s2);
 }
 
 .sidebar-mark {
@@ -86,20 +86,41 @@
   font-weight: var(--weight-medium);
 }
 
-.statusbar {
+/* The main column: the status bar is a full-bleed strip with its own
+ * inner alignment to the page content, so wide screens cap both to
+ * the same width and the bar never floats past the page it speaks
+ * for. */
+.main-col {
   display: flex;
-  align-items: center;
-  gap: var(--s3);
-  padding: var(--s2) var(--s4);
+  flex-direction: column;
+  min-height: 100vh;
+}
+
+.statusbar {
   border-bottom: var(--hairline) solid var(--border);
   background: var(--surface);
   font-size: var(--text-sm);
+}
+
+.statusbar-inner {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  /* The page content begins at .main's padding and is capped by
+   * --page-max; the bar's content matches both, so the two share a
+   * left edge and a right edge at every width. */
+  max-width: calc(var(--page-max) + 2 * var(--s6));
+  padding: var(--s2) var(--s6);
 }
 
 .status-pill {
   display: inline-flex;
   align-items: center;
   gap: var(--s1);
+  padding: var(--s1) var(--s2);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-full);
+  background: var(--surface-muted);
   color: var(--fg);
 }
 
@@ -128,6 +149,7 @@
 .status-asof {
   color: var(--fg-muted);
   font-size: var(--text-xs);
+  white-space: nowrap;
 }
 
 .statusbar-actions {
@@ -162,15 +184,6 @@
   opacity: 0.6;
 }
 
-.palette-trigger kbd {
-  padding: 0 var(--s1);
-  border: var(--hairline) solid var(--border);
-  border-radius: var(--r-sm);
-  background: var(--surface-muted);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-}
-
 /* Phone: the nav collapses into a horizontal band above the status
  * bar; the brand sits with it. The band sizes to its content. */
 /* slop: media queries cannot read var() tokens */
@@ -198,7 +211,12 @@
     flex-direction: row;
     align-items: baseline;
     gap: var(--s1);
+    padding: 0;
     white-space: nowrap;
+  }
+
+  .statusbar-inner {
+    padding: var(--s2) var(--s4);
   }
 
   .sidebar-group {
@@ -207,6 +225,10 @@
   }
 
   .sidebar-group-label {
+    display: none;
+  }
+
+  .palette-trigger {
     display: none;
   }
 
