@@ -16,6 +16,7 @@ import { FetchHttpClient, HttpRouter, HttpServerResponse } from "effect/http";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 import type { RpcSerialization as SerializationService } from "effect/rpc/RpcSerialization";
 
+import { servicesRpc } from "./feeds/services/services-rpc.ts";
 import { MachinesRpcHandlers } from "./machines-rpc.ts";
 import { MachinesState } from "./machines-state.ts";
 
@@ -185,7 +186,8 @@ const consoleLayer = (
   dependencies: Layer.Layer<
     MachinesState | SerializationService | VictoriaMetrics,
     Config.ConfigError | KubernetesError
-  >
+  >,
+  services: ReturnType<typeof servicesRpc>
 ) =>
   Layer.mergeAll(
     healthRoutes(fold),
@@ -194,7 +196,8 @@ const consoleLayer = (
       group: MachinesRpcs,
       path: "/rpc",
       protocol: "websocket",
-    }).pipe(Layer.provide(MachinesRpcHandlers), Layer.provide(dependencies))
+    }).pipe(Layer.provide(MachinesRpcHandlers), Layer.provide(dependencies)),
+    services
   );
 
 // The whole server. SIGTERM interrupts the launch fiber (NodeRuntime
@@ -216,7 +219,13 @@ export const consoleServer = (
     Effect.map(port, (listenPort) => {
       const fold = foldDependencies(kubernetes, metrics);
       return Layer.provide(
-        HttpRouter.serve(consoleLayer(fold, stateDependencies(fold, metrics))),
+        HttpRouter.serve(
+          consoleLayer(
+            fold,
+            stateDependencies(fold, metrics),
+            servicesRpc(kubernetes)
+          )
+        ),
         NodeHttpServer.layerServer(createServer, {
           // WebSockets get a close frame (1001) and stragglers are
           // ended after the wait; the default 20 seconds is longer
