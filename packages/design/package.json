@@ -17,6 +17,7 @@
     "./DataTable/Row": "./src/datatable/row/index.ts",
     "./DataTable/States": "./src/datatable/states/index.ts",
     "./DataTable/Url": "./src/datatable/url/index.ts",
+    "./Dialog": "./src/dialog/index.ts",
     "./Drawer": "./src/drawer/index.ts",
     "./EmptyState": "./src/emptystate/index.ts",
     "./Freshness": "./src/freshness/index.ts",

@@ -21,6 +21,7 @@ import { DataTableNarrowGallery } from "./datatable-narrow.ts";
 import { DataTableRowGallery } from "./datatable-row.ts";
 import { DataTableStatesGallery } from "./datatable-states.ts";
 import { DataTableUrlGallery } from "./datatable-url.ts";
+import { DialogGallery } from "./dialog.ts";
 import { DrawerGallery } from "./drawer.ts";
 import { EmptyStateGallery } from "./emptystate.ts";
 import { FreshnessGallery } from "./freshness.ts";
@@ -99,6 +100,7 @@ export const GalleryLive = GalleryDef.make({
         EmptyStateGallery(h),
         CapacityBarGallery(h),
         ToastGallery(h),
+        DialogGallery(h),
         DataTableStatesGallery(h),
         InlineAlertGallery(h),
         KeyValueGridGallery(h),
