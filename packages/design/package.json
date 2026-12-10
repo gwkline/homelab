@@ -11,6 +11,7 @@
     "./Text": "./src/text.ts",
     "./DataTable": "./src/data-table.ts",
     "./LineChart": "./src/chart.ts",
+    "./Meter": "./src/meter/meter.ts",
     "./Page": "./src/page.ts",
     "./fonts.css": "./src/fonts.css",
     "./Icon": "./src/icon/icon.ts",
