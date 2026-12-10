@@ -21,6 +21,6 @@ roleRef:
   kind: Role
   name: console-denied-nothing
 subjects:
-  - kind: ServiceAccount
-    name: console-denied
-    namespace: sandbox
+- kind: ServiceAccount
+  name: console-denied
+  namespace: sandbox

@@ -6,7 +6,9 @@
 // names so fold output and screenshots look like the fixture world.
 // The seed files are committed; rerun this when the catalog changes:
 //   node --experimental-strip-types packages/fixtures/kind/gen-seed.mjs
+import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import url from "node:url";
 
 const { NAMESPACES, PODS } = await import(
