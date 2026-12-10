@@ -27,6 +27,7 @@
     "./Select": "./src/select/index.ts",
     "./Skeleton": "./src/skeleton/index.ts",
     "./Sparkline": "./src/sparkline/index.ts",
+    "./StackedAreaChart": "./src/stackedareachart/index.ts",
     "./Status": "./src/status.ts",
     "./Tabs": "./src/tabs/index.ts",
     "./Text": "./src/text.ts",
