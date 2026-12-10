@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
+<<<<<<< HEAD
     "./Checkbox": "./src/checkbox/index.ts",
     "./DataTable": "./src/data-table.ts",
     "./Icon": "./src/icon/icon.ts",
@@ -11,6 +12,11 @@
     "./LineChart": "./src/chart.ts",
     "./Meter": "./src/meter/meter.ts",
     "./Page": "./src/page.ts",
+=======
+    "./tokens.css": "./src/tokens.css",
+    "./base.css": "./src/base.css",
+    "./Button": "./src/button/index.ts",
+>>>>>>> 015db59 (feat(design): DS-01 the Button primitive)
     "./Panel": "./src/panel.ts",
     "./Skeleton": "./src/skeleton/index.ts",
     "./Sparkline": "./src/sparkline/index.ts",

@@ -8,7 +8,7 @@ import { Schema } from "effect";
 import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
-import { CheckboxGallery } from "./checkbox.ts";
+import { ButtonGallery } from "./button.ts";
 import { CheckboxGallery } from "./checkbox.ts";
 import { IconButtonGallery } from "./iconbutton.ts";
 import { MeterGallery } from "./meter.ts";
@@ -47,6 +47,7 @@ export const GalleryLive = GalleryDef.make({
           ),
         TextGallery(h),
         StatusGallery(h),
+        ButtonGallery(h),
         CheckboxGallery(h),
         IconButtonGallery(h),
         StatusBadgeGallery(h),

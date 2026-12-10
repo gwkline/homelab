@@ -355,3 +355,110 @@ body {
     padding: var(--s2) var(--s3);
   }
 }
+
+/* The Button primitive. Every value is a token: the variant fills are
+ * the semantic surfaces the contrast test already checks, and the sizes
+ * ride the 4px spacing and type scales. Disabled swaps to the muted
+ * surface instead of dimming the fill, so it is visibly distinct without
+ * a raw colour. Loading keeps the label and spins a token-sized ring;
+ * the pointer is taken away while the control is busy. */
+.button {
+  display: inline-flex;
+  gap: var(--s2);
+  align-items: center;
+  justify-content: center;
+  border: var(--hairline) solid transparent;
+  border-radius: var(--r-md);
+  font-family: var(--font-sans);
+  font-weight: var(--weight-medium);
+  line-height: var(--text-sm-line);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
+}
+
+.button:hover {
+  box-shadow: var(--shadow-raised);
+}
+
+.button-sm {
+  padding: var(--s1) var(--s2);
+  font-size: var(--text-xs);
+}
+
+.button-md {
+  padding: var(--s2) var(--s3);
+  font-size: var(--text-sm);
+}
+
+.button-lg {
+  padding: var(--s3) var(--s4);
+  font-size: var(--text-md);
+}
+
+.button-primary {
+  color: var(--accent-fg);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.button-secondary {
+  color: var(--fg);
+  background: var(--surface);
+  border-color: var(--border-strong);
+}
+
+.button-ghost {
+  color: var(--fg);
+  background: transparent;
+  border-color: transparent;
+}
+
+.button-danger {
+  color: var(--accent-fg);
+  background: var(--danger);
+  border-color: var(--danger);
+}
+
+/* A disabled control keeps its label readable but cannot be mistaken for
+ * an enabled one; the cursor says it will not act too. */
+.button:disabled {
+  color: var(--fg-subtle);
+  background: var(--surface-muted);
+  border-color: var(--border);
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+.button-loading {
+  cursor: progress;
+  pointer-events: none;
+}
+
+.button-spinner {
+  width: 1em;
+  height: 1em;
+  border: var(--hairline) solid currentColor;
+  border-top-color: transparent;
+  border-radius: var(--r-full);
+  animation: button-spin calc(var(--dur-base) * 5) linear infinite;
+}
+
+/* The gallery lays the matrix out one row per variant and size; the
+ * design package owns it because that is where this primitive's styles
+ * live. */
+.button-gallery-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  align-items: center;
+}
+
+@keyframes button-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
