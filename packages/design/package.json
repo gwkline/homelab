@@ -13,7 +13,8 @@
     "./LineChart": "./src/chart.ts",
     "./Page": "./src/page.ts",
     "./fonts.css": "./src/fonts.css",
-    "./Icon": "./src/icon/icon.ts"
+    "./Icon": "./src/icon/icon.ts",
+    "./IconButton": "./src/iconbutton/index.ts"
   },
   "scripts": {
     "test": "vitest run",

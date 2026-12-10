@@ -8,6 +8,7 @@ import { Schema } from "effect";
 import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
+import { IconButtonGallery } from "./iconbutton.ts";
 import { StatusGallery } from "./status.ts";
 import { TextGallery } from "./text.ts";
 
@@ -37,6 +38,7 @@ export const GalleryLive = GalleryDef.make({
             "Every primitive in every state; the theme switch above flips the whole page."
           ),
         TextGallery(h),
-        StatusGallery(h)
+        StatusGallery(h),
+        IconButtonGallery(h)
       ),
 });
