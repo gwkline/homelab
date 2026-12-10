@@ -69,6 +69,10 @@ const commandOf = (pod) => {
 
 const podYaml = PODS.map((pod) => {
   const body = commandOf(pod);
+  // A bare pod restarts on ANY exit by default, so a done job would
+  // run its "exit 0" forever and never report Succeeded — the done
+  // pod alone opts out of restarting.
+  const restart = pod.phase === "Succeeded" ? "  restartPolicy: Never\n" : "";
   return `apiVersion: v1
 kind: Pod
 metadata:
@@ -77,7 +81,7 @@ metadata:
   labels:
     seeded-by: console-e2e
 spec:
-  containers:
+${restart}  containers:
   - name: main
     image: busybox:1.37
     command: ["/bin/sh", "-c", ${JSON.stringify(body)}]

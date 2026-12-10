@@ -94,6 +94,7 @@ metadata:
   labels:
     seeded-by: console-e2e
 spec:
+  restartPolicy: Never
   containers:
     - name: main
       image: busybox:1.37
