@@ -19,6 +19,7 @@ import { SkeletonGallery } from "./skeleton.ts";
 import { SparklineGallery } from "./sparkline.ts";
 import { StatusGallery } from "./status.ts";
 import { StatusBadgeGallery } from "./statusbadge.ts";
+import { TabsGallery } from "./tabs.ts";
 import { TextGallery } from "./text.ts";
 import { TextFieldGallery } from "./textfield.ts";
 import { TimeSeriesChartGallery } from "./timeserieschart.ts";
@@ -61,6 +62,7 @@ export const GalleryLive = GalleryDef.make({
         CheckboxGallery(h),
         IconButtonGallery(h),
         StatusBadgeGallery(h),
+        TabsGallery(h),
         PanelGallery(h),
         MeterGallery(h),
         SparklineGallery(h),

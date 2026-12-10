@@ -17,6 +17,7 @@
     "./Skeleton": "./src/skeleton/index.ts",
     "./Sparkline": "./src/sparkline/index.ts",
     "./Status": "./src/status.ts",
+    "./Tabs": "./src/tabs/index.ts",
     "./Text": "./src/text.ts",
     "./TextField": "./src/textfield/index.ts",
     "./TimeSeriesChart": "./src/timeserieschart/index.ts",
