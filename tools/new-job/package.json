@@ -1,0 +1,23 @@
+{
+  "name": "@homelab/new-job",
+  "version": "0.1.0",
+  "private": true,
+  "bin": {
+    "new-job": "./src/main.ts"
+  },
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "effect-tsgo tsc -p . --noEmit"
+  },
+  "dependencies": {
+    "@effect/platform-node": "4.2.1",
+    "@homelab/process": "0.1.0",
+    "effect": "4.2.1",
+    "yaml": "2.9.1"
+  },
+  "devDependencies": {
+    "@effect/vitest": "4.2.1",
+    "@types/node": "26.6.6"
+  }
+}
