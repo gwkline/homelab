@@ -155,6 +155,9 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
+      # The walk regenerates the seed and formats it with the repo's
+      # own oxfmt — the tooling needs node_modules like every other job.
+      - run: npm ci --no-audit --no-fund
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           cluster_name: console-e2e
