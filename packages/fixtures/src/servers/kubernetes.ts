@@ -9,6 +9,7 @@ import { Effect } from "effect";
 import type { HttpServerRequest } from "effect/http";
 import { HttpRouter, HttpServerResponse } from "effect/http";
 
+import { CRONJOBS } from "../kinds/cronjob.ts";
 import { DAEMONSETS } from "../kinds/daemonset.ts";
 import { DEPLOYMENTS } from "../kinds/deployment.ts";
 import { INGRESSES } from "../kinds/ingress.ts";
@@ -112,6 +113,11 @@ export const kubernetesRoutes = (scenario: ScenarioName): Routes => {
         "GET",
         "/api/v1/services",
         serveKind(() => SERVICES, flags.kubernetesDown)
+      );
+      yield* router.add(
+        "GET",
+        "/apis/batch/v1/cronjobs",
+        serveKind(() => CRONJOBS, flags.kubernetesDown)
       );
     })
   );
