@@ -10,6 +10,9 @@
     "typecheck": "tsc -p . --noEmit"
   },
   "dependencies": {
+    "@homelab/domain": "0.1.0",
+    "@homelab/pg": "0.1.0",
+    "@homelab/process": "0.1.0",
     "pg": "^8.23.1"
   },
   "devDependencies": {
