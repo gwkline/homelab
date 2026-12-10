@@ -1,0 +1,80 @@
+/* The TimeRangePicker's own skin: the active range as a sentence, the
+ * preset Select and the custom span form stacked in one quiet column.
+ * Every size and colour is a token, so both themes paint from these rules. */
+.time-range {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  min-inline-size: 0;
+}
+
+.time-range-current {
+  display: flex;
+  gap: var(--s2);
+  align-items: baseline;
+  min-inline-size: 0;
+}
+
+.time-range-current-label {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-line);
+}
+
+.time-range-current-value {
+  color: var(--fg);
+  font-weight: var(--weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+.time-range-custom {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  margin: 0;
+}
+
+.time-range-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s3);
+  padding: 0;
+  border: 0;
+  margin: 0;
+}
+
+.time-range-legend {
+  padding: 0;
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  line-height: var(--text-sm-line);
+}
+
+.time-range-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  min-inline-size: 0;
+}
+
+.time-range-field-label {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-line);
+}
+
+.time-range-input {
+  padding: var(--s2) var(--s3);
+  border: var(--hairline) solid var(--border-strong);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+}
+
+.time-range-input:focus-visible {
+  border-color: var(--accent);
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}

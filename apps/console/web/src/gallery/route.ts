@@ -43,6 +43,7 @@ import { TabsGallery } from "./tabs.ts";
 import { TextGallery } from "./text.ts";
 import { TextFieldGallery } from "./textfield.ts";
 import { ThemeGallery } from "./theme.ts";
+import { TimeRangePickerGallery } from "./timerangepicker.ts";
 import { TimelineGallery } from "./timeline.ts";
 import { TimeSeriesChartGallery } from "./timeserieschart.ts";
 import { ToastGallery } from "./toast.ts";
@@ -100,7 +101,11 @@ export const GalleryLive = GalleryDef.make({
         StatTileGallery(h),
         SkeletonGallery(h),
         TextFieldGallery(h),
+<<<<<<< HEAD
         ThemeGallery(h),
+=======
+        TimeRangePickerGallery(h),
+>>>>>>> ca32ea0 (feat(design): DS-36 the TimeRangePicker — caller presets, typed picks, URL state)
         SelectGallery(h),
         TabsGallery(h),
         FreshnessGallery(h),
