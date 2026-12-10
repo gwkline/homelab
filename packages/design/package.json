@@ -11,6 +11,7 @@
     "./CodeBlock": "./src/codeblock/index.ts",
     "./CopyButton": "./src/copybutton/index.ts",
     "./DataTable": "./src/data-table.ts",
+    "./DataTable/Column": "./src/datatable/column/index.ts",
     "./DataTable/Filter": "./src/datatable/filter/index.ts",
     "./DataTable/States": "./src/datatable/states/index.ts",
     "./DataTable/Url": "./src/datatable/url/index.ts",

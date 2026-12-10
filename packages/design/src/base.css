@@ -1182,3 +1182,11 @@ body {
 .url-state-label {
   color: var(--fg-muted);
 }
+
+/* The column control beside a table: the landed Menu carries the trigger
+ * and the popup, so the wrapper only keeps the trigger from stretching
+ * to the width of the table it sits over. */
+.datatable-column {
+  display: flex;
+  align-items: flex-start;
+}
