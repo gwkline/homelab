@@ -15,7 +15,8 @@
     "./Page": "./src/page.ts",
     "./fonts.css": "./src/fonts.css",
     "./Icon": "./src/icon/icon.ts",
-    "./IconButton": "./src/iconbutton/index.ts"
+    "./IconButton": "./src/iconbutton/index.ts",
+    "./Sparkline": "./src/sparkline/index.ts"
   },
   "scripts": {
     "test": "vitest run",
