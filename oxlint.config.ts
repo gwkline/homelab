@@ -96,5 +96,17 @@ export default {
         "unicorn/throw-new-error": "off",
       },
     },
+    {
+      // The screenshot harness is a sequential driver by contract:
+      // screenshots must regenerate in one fixed order (determinism),
+      // and the child-process boundary (spawn/exit) is callback-shaped
+      // by design.
+      files: ["apps/console/e2e/harness/**"],
+      rules: {
+        "no-await-in-loop": "off",
+        "promise/avoid-new": "off",
+        "promise/param-names": "off",
+      },
+    },
   ],
 };
