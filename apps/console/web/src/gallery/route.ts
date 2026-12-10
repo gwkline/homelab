@@ -5,11 +5,12 @@
 // apart on the same page. Each primitive task adds one file beside
 // this one; the registry composes them here and nowhere else.
 import { Schema } from "effect";
-import { UiSchema } from "effect/ui";
+import { Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { ButtonGallery } from "./button.ts";
 import { CheckboxGallery } from "./checkbox.ts";
+import { DataTableCoreGallery } from "./datatable-core.ts";
 import { IconButtonGallery } from "./iconbutton.ts";
 import { MeterGallery } from "./meter.ts";
 import { PanelGallery } from "./panel.ts";
@@ -26,6 +27,12 @@ export const GalleryMessage = UiSchema.TaggedEnum({});
 // entry is a plain view fragment over the caller's h, so the gallery
 // is pure rendering — no queries, no scenario wiring of its own.
 export const GalleryDef = Html.component({
+  // The one interactive piece: the DataTable core's own demo sorts,
+  // activates rows and flips density, so it rides as a bound child
+  // rather than a stateless fragment like every other entry.
+  children: () => ({
+    dataTableCore: Component.child(DataTableCoreGallery, {}),
+  }),
   message: GalleryMessage,
   model: Schema.Null,
   name: "Gallery",
@@ -55,6 +62,7 @@ export const GalleryLive = GalleryDef.make({
         MeterGallery(h),
         SparklineGallery(h),
         SkeletonGallery(h),
-        TextFieldGallery(h)
+        TextFieldGallery(h),
+        h.children.dataTableCore()
       ),
 });

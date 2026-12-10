@@ -473,3 +473,26 @@ body {
     animation: none;
   }
 }
+
+/* Numeric columns align end so figures compare down the rows, and
+ * tabular figures keep digits from dancing cell to cell. The header
+ * declares its column's alignment (DS-18); cells opt in with the same
+ * class through the Num helper. */
+.data-table th.num,
+.data-table td.num {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Compact density: the row height alone cannot express the tighter
+ * cell padding, so the wrap carries the class the padding keys on. */
+.density-compact .data-table td {
+  padding-block: var(--s1);
+}
+
+/* A row that activates on click anywhere: the primary cell's own
+ * anchor stays the keyboard path; this is the pointer affordance the
+ * core marks with data-activate. */
+.data-table tr[data-activate] {
+  cursor: pointer;
+}
