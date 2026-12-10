@@ -14,6 +14,7 @@ import { DataTableCoreGallery } from "./datatable-core.ts";
 import { FreshnessGallery } from "./freshness.ts";
 import { IconButtonGallery } from "./iconbutton.ts";
 import { MeterGallery } from "./meter.ts";
+import { PageHeaderGallery } from "./pageheader.ts";
 import { PanelGallery } from "./panel.ts";
 import { SelectGallery } from "./select.ts";
 import { SkeletonGallery } from "./skeleton.ts";
@@ -64,6 +65,7 @@ export const GalleryLive = GalleryDef.make({
         IconButtonGallery(h),
         StatusBadgeGallery(h),
         PanelGallery(h),
+        PageHeaderGallery(h),
         MeterGallery(h),
         SparklineGallery(h),
         SkeletonGallery(h),

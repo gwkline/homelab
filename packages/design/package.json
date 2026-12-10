@@ -13,6 +13,7 @@
     "./LineChart": "./src/chart.ts",
     "./Meter": "./src/meter/meter.ts",
     "./Page": "./src/page.ts",
+    "./PageHeader": "./src/pageheader/index.ts",
     "./Panel": "./src/panel.ts",
     "./Select": "./src/select/index.ts",
     "./Skeleton": "./src/skeleton/index.ts",
