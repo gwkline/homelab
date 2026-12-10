@@ -100,7 +100,7 @@ else
   echo "==> node-down: one worker stops answering"
   # Kind nodes are containers on the host; stopping one is the honest
   # way a node goes NotReady — no patching Ready=False by hand.
-  NODE="$(kubectl get nodes -o jsonpath='{range .items[?(@.spec.unschedulable!=true)]}{.metadata.name}{"\n"}{end}' | grep worker | head -n 1 || true)"
+  NODE="$(kubectl get nodes --no-headers -o custom-columns=NAME:.metadata.name | grep worker | head -n 1 || true)"
   [ -n "${NODE}" ] || fail "no worker node found to stop"
   docker stop "${NODE}" > /dev/null
   i=0
