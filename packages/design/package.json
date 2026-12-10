@@ -13,6 +13,7 @@
     "./DataTable": "./src/data-table.ts",
     "./DataTable/Filter": "./src/datatable/filter/index.ts",
     "./DataTable/States": "./src/datatable/states/index.ts",
+    "./DataTable/Url": "./src/datatable/url/index.ts",
     "./EmptyState": "./src/emptystate/index.ts",
     "./Freshness": "./src/freshness/index.ts",
     "./Icon": "./src/icon/icon.ts",
