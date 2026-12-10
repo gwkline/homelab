@@ -1102,7 +1102,7 @@ port("FA", 5, [
   ],
   [
     "Worker Job manifest builder from a RunProfile Schema (worker-job.jq)",
-    "apps/factory/orchestrator/worker-job.ts",
+    "apps/factory/orchestrator/worker-job.ts apps/factory/orchestrator/tests/worker-job.test.ts",
     "DM-20 CL-16",
   ],
   [
