@@ -1650,3 +1650,42 @@ body {
   color: var(--fg-muted);
   font-size: var(--text-sm);
 }
+
+/* The keyboard help overlay: the registry as a definition list. The key
+ * column stays narrow and the descriptions line up, so a long sequence
+ * beside a short one still scans as a table of bindings. */
+.keyboard-help-list {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--s2) var(--s4);
+  margin: 0;
+}
+
+.keyboard-help-key {
+  margin: 0;
+}
+
+.keyboard-help-key kbd,
+.keyboard-gallery-key {
+  display: inline-block;
+  padding: var(--s1) var(--s2);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface-muted);
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-line);
+  white-space: nowrap;
+}
+
+.keyboard-help-description {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-line);
+}
+
+.keyboard-gallery-note {
+  margin: 0;
+}

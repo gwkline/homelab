@@ -28,6 +28,7 @@ import { EmptyStateGallery } from "./emptystate.ts";
 import { FreshnessGallery } from "./freshness.ts";
 import { IconButtonGallery } from "./iconbutton.ts";
 import { InlineAlertGallery } from "./inlinealert.ts";
+import { KeyboardGallery } from "./keyboard.ts";
 import { KeyValueGridGallery } from "./keyvaluegrid.ts";
 import { MeterGallery } from "./meter.ts";
 import { PageHeaderGallery } from "./pageheader.ts";
@@ -43,8 +44,8 @@ import { TabsGallery } from "./tabs.ts";
 import { TextGallery } from "./text.ts";
 import { TextFieldGallery } from "./textfield.ts";
 import { ThemeGallery } from "./theme.ts";
-import { TimeRangePickerGallery } from "./timerangepicker.ts";
 import { TimelineGallery } from "./timeline.ts";
+import { TimeRangePickerGallery } from "./timerangepicker.ts";
 import { TimeSeriesChartGallery } from "./timeserieschart.ts";
 import { ToastGallery } from "./toast.ts";
 
@@ -113,6 +114,7 @@ export const GalleryLive = GalleryDef.make({
         DataTableStatesGallery(h),
         InlineAlertGallery(h),
         KeyValueGridGallery(h),
+        KeyboardGallery(h),
         TimelineGallery(h),
         DataTableUrlGallery(h),
         DataTableNarrowGallery(h),
