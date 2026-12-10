@@ -50,6 +50,7 @@ import { TimelineGallery } from "./timeline.ts";
 import { TimeRangePickerGallery } from "./timerangepicker.ts";
 import { TimeSeriesChartGallery } from "./timeserieschart.ts";
 import { ToastGallery } from "./toast.ts";
+import { TopologyGallery } from "./topology.ts";
 
 export const GalleryMessage = UiSchema.TaggedEnum({});
 
@@ -114,6 +115,7 @@ export const GalleryLive = GalleryDef.make({
         EmptyStateGallery(h),
         CapacityBarGallery(h),
         ToastGallery(h),
+        TopologyGallery(h),
         DialogGallery(h),
         DataTableStatesGallery(h),
         InlineAlertGallery(h),
