@@ -31,17 +31,22 @@ RUN apt-get update \
 FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54
 WORKDIR /app
 ENV NODE_ENV=production
-# @huggingface/transformers is the one runtime dependency, like pg for the
-# knowledge services: esbuild cannot inline the native onnxruntime binding.
+# @huggingface/transformers is the one package the bundle cannot inline: its
+# native onnxruntime binding is resolved at runtime. Everything else the
+# server imports (effect, hono) is compiled into dist/server.js by esbuild.
 COPY package.json package-lock.json ./
 COPY apps/knowledge-embedder/package.json apps/knowledge-embedder/
 RUN ONNXRUNTIME_NODE_INSTALL=skip npm ci -w apps/knowledge-embedder --omit=dev --no-audit --no-fund \
   && npm cache clean --force \
+  # effect is declared as a dependency because the build type-checks against
+  # it and esbuild inlines it, but no runtime import reaches the package:
+  # shipping its ~88 MiB tree would be dead weight.
   # The node package ships binaries for every platform (~350 MiB of dead
   # weight here) and pulls the browser WASM runtime, which the node entry
   # point never imports (verified by tests/embed-smoke.test.ts running
   # against this layout).
   && rm -rf \
+       node_modules/effect \
        node_modules/onnxruntime-node/bin/napi-v6/darwin \
        node_modules/onnxruntime-node/bin/napi-v6/win32 \
        node_modules/onnxruntime-web
