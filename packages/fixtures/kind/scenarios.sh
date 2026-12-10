@@ -59,12 +59,17 @@ kubectl apply -f packages/fixtures/kind/seed/namespaces.yaml
 kubectl apply -f packages/fixtures/kind/seed/pods.yaml
 kubectl apply -f packages/fixtures/kind/seed/rbac-denied.yaml
 
+# wait_for <description> <namespace> <pod> <jsonpath> <expected> — one
+# pod's field, polled until it matches or the budget runs out. The
+# jsonpath goes through kubectl's Go parser, which wants double-quoted
+# string literals; every check here reads one named pod's own field,
+# so no filter expressions at all.
 wait_for() {
-  # wait_for <description> <jsonpath> <expected> [namespace]
-  desc="$1" jsonpath="$2" expected="$3" ns="${4:-}"
+  desc="$1" ns="$2" pod="$3" jsonpath="$4" expected="$5"
   i=0
+  got=""
   while [ "$i" -lt "${WAIT}" ]; do
-    got="$(kubectl get pods -n "${ns}" -o jsonpath="{${jsonpath}}" 2>/dev/null || true)"
+    got="$(kubectl get pod "${pod}" -n "${ns}" -o "jsonpath=${jsonpath}" 2>/dev/null || true)"
     [ "${got}" = "${expected}" ] && { pass "${desc}"; return 0; }
     i=$((i + 5))
     sleep 5
@@ -73,21 +78,15 @@ wait_for() {
 }
 
 echo "==> healthy: the catalog's pods reach their states"
-wait_for "panel is Running" \
-  "range .items[?(@.metadata.name=='panel')].status.phase}" Running agents
-wait_for "knowledge-retrieval is Running" \
-  "range .items[?(@.metadata.name=='knowledge-retrieval')].status.phase}" Running agents
-wait_for "worker-x is Running" \
-  "range .items[?(@.metadata.name=='worker-x')].status.phase}" Running sandbox
-wait_for "done-job has Succeeded" \
-  "range .items[?(@.metadata.name=='done-job')].status.phase}" Succeeded sandbox
-wait_for "builder pods are Running" \
-  "range .items[?(@.metadata.name=='builder-7')].status.phase}" Running sandbox
+wait_for "panel is Running" agents panel "{.status.phase}" Running
+wait_for "knowledge-retrieval is Running" agents knowledge-retrieval "{.status.phase}" Running
+wait_for "worker-x is Running" sandbox worker-x "{.status.phase}" Running
+wait_for "done-job has Succeeded" sandbox done-job "{.status.phase}" Succeeded
+wait_for "builder pods are Running" sandbox builder-7 "{.status.phase}" Running
 
 echo "==> crashloop: the API server reports it, not a label"
-wait_for "crashy waits in CrashLoopBackOff" \
-  "range .items[?(@.metadata.name=='crashy')].status.containerStatuses[0].state.waiting.reason}" \
-  CrashLoopBackOff sandbox
+wait_for "crashy waits in CrashLoopBackOff" sandbox crashy \
+  "{.status.containerStatuses[0].state.waiting.reason}" CrashLoopBackOff
 
 echo "==> api-denied: the console-denied identity is refused"
 denied="$(kubectl auth can-i list pods -n "${NS_SANDBOX}" \
