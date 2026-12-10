@@ -20,7 +20,8 @@
     },
     "apps/console": {
       "entry": ["server/src/main.ts", "tests/*.test.ts"],
-      "ignoreBinaries": ["vite"]
+      "ignoreBinaries": ["vite"],
+      "ignore": ["tests/.sp22-dist/**"]
     },
     "packages/api": {
       "entry": ["src/*.ts", "tests/*.test.ts"]
