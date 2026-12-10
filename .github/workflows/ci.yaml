@@ -56,6 +56,8 @@ jobs:
       - run: npm test
       - name: Knowledge retrieval eval (deterministic subset)
         run: npm run eval -w apps/knowledge -- --json --subset
+      - name: Console performance budgets
+        run: npm run perf -w apps/console
 
   # The knowledge suites gated on DATABASE_URL (schema, channels, queue,
   # service lifecycle), against the cluster's Postgres extensions.

@@ -97,11 +97,11 @@ export default {
       },
     },
     {
-      // The screenshot harness is a sequential driver by contract:
-      // screenshots must regenerate in one fixed order (determinism),
-      // and the child-process boundary (spawn/exit) is callback-shaped
-      // by design.
-      files: ["apps/console/e2e/harness/**"],
+      // The screenshot harness and the perf checks are sequential
+      // drivers by contract: screenshots and budget steps must run in
+      // one fixed order (determinism), and the child-process boundary
+      // (spawn/exit) is callback-shaped by design.
+      files: ["apps/console/e2e/harness/**", "apps/console/perf/**"],
       rules: {
         "no-await-in-loop": "off",
         "promise/avoid-new": "off",

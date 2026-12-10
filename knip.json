@@ -22,7 +22,8 @@
       "entry": [
         "server/src/main.ts",
         "tests/*.test.ts",
-        "web/src/gallery/*.ts"
+        "web/src/gallery/*.ts",
+        "perf/*.ts"
       ],
       "ignoreBinaries": ["vite"],
       "ignore": ["tests/.sp22-dist/**"]
