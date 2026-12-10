@@ -11,6 +11,7 @@ import { Html } from "effect/ui/html";
 import { ButtonGallery } from "./button.ts";
 import { CheckboxGallery } from "./checkbox.ts";
 import { DataTableCoreGallery } from "./datatable-core.ts";
+import { FreshnessGallery } from "./freshness.ts";
 import { IconButtonGallery } from "./iconbutton.ts";
 import { MeterGallery } from "./meter.ts";
 import { PanelGallery } from "./panel.ts";
@@ -62,12 +63,12 @@ export const GalleryLive = GalleryDef.make({
         CheckboxGallery(h),
         IconButtonGallery(h),
         StatusBadgeGallery(h),
-        TabsGallery(h),
         PanelGallery(h),
         MeterGallery(h),
         SparklineGallery(h),
         SkeletonGallery(h),
         TextFieldGallery(h),
+        FreshnessGallery(h),
         SelectGallery(h),
         h.children.timeSeriesChart(),
         h.children.dataTableCore()

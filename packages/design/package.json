@@ -7,6 +7,7 @@
     "./Button": "./src/button/index.ts",
     "./Checkbox": "./src/checkbox/index.ts",
     "./DataTable": "./src/data-table.ts",
+    "./Freshness": "./src/freshness/index.ts",
     "./Icon": "./src/icon/icon.ts",
     "./IconButton": "./src/iconbutton/index.ts",
     "./LineChart": "./src/chart.ts",

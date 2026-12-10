@@ -215,6 +215,14 @@ body {
   font-size: var(--text-xs);
 }
 
+/* The caller's ticking age: tabular figures so a label that changes width
+ * on every tick does not shift the status word beside it. */
+.freshness-age {
+  color: var(--fg-subtle);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
 /* What a page renders below its header: status line, content, notes. */
 .page-body {
   display: flex;
