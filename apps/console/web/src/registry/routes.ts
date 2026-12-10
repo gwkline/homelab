@@ -3,11 +3,13 @@
 // bindings can depend on, so no cycle can reach it.
 import { Route } from "effect/ui";
 
+import { GalleryRoute } from "../gallery/route-file.ts";
 import { MachineRoute } from "../machines/machine-route.ts";
 import { MachinesRoute } from "../machines/machines-route.ts";
 
 // The 404 catch-all stays last — Route.union tries members in order.
 export const AppRoute = Route.union({
+  Gallery: GalleryRoute,
   Machine: MachineRoute,
   Machines: MachinesRoute,
   NotFound: Route.make("/*", {}),

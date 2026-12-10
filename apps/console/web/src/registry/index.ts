@@ -6,6 +6,7 @@
 // shell from what these modules export and never changes again.
 import { Component } from "effect/ui";
 
+import { GalleryLive } from "../gallery/route.ts";
 import { MachinePageLive } from "../machines/machine-page.ts";
 import { MachinesPageLive } from "../machines/machines-page.ts";
 import { MachinesNav } from "../machines/machines-route.ts";
@@ -22,6 +23,7 @@ export const childrenOf = (route: AppRoute) => ({
       key: route.params.name,
       props: { machine: route.params.name },
     }),
+  gallery: route._tag === "Gallery" && Component.child(GalleryLive, {}),
   list: Component.child(MachinesPageLive, { props: { route } }),
 });
 

@@ -19,7 +19,11 @@
       "entry": ["src/*.ts", "tests/*.test.ts"]
     },
     "apps/console": {
-      "entry": ["server/src/main.ts", "tests/*.test.ts"],
+      "entry": [
+        "server/src/main.ts",
+        "tests/*.test.ts",
+        "web/src/gallery/*.ts"
+      ],
       "ignoreBinaries": ["vite"],
       "ignore": ["tests/.sp22-dist/**"]
     },

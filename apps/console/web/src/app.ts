@@ -82,6 +82,9 @@ const pageFor = AppDef.fragment((h, model: { route: AppRoute }) => {
       fallback: () => h.p.attr("role", "status").children("Opening machine…"),
     });
   }
+  if (model.route._tag === "Gallery") {
+    return h.children.gallery();
+  }
   if (model.route._tag === "NotFound") {
     return h.section.class("page").children(
       h.h1.class("page-title").children("Not found"),
