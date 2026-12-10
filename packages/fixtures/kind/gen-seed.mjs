@@ -81,6 +81,14 @@ spec:
   - name: main
     image: busybox:1.37
     command: ["/bin/sh", "-c", ${JSON.stringify(body)}]
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop: ["ALL"]
+      runAsNonRoot: true
+      runAsUser: 1000
+      seccompProfile:
+        type: RuntimeDefault
 `;
 }).join("\n---\n");
 out("pods.yaml", `${podYaml}\n`);
