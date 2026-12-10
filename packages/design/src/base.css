@@ -496,71 +496,6 @@ body {
 .data-table tr[data-activate] {
   cursor: pointer;
 }
-
-/* The narrow card view: one card per row, the title first and the
- * remaining priority fields as term/value pairs. A card that activates
- * carries the same data-activate affordance as a table row, so the
- * pointer contract survives the layout change. */
-.data-table-cards {
-  display: grid;
-  gap: var(--s3);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.data-table-card {
-  padding: var(--s3);
-  border: var(--hairline) solid var(--border);
-  border-radius: var(--r-lg);
-  background: var(--surface);
-}
-
-.data-table-card[data-activate] {
-  cursor: pointer;
-}
-
-.data-table-card-title {
-  margin: 0 0 var(--s2);
-  font-size: var(--text-lg);
-  font-weight: var(--weight-semibold);
-  line-height: var(--text-lg-line);
-}
-
-.data-table-card-fields {
-  display: grid;
-  gap: var(--s2) var(--s3);
-  margin: 0;
-}
-
-.data-table-card-field {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--s3);
-}
-
-.data-table-card-field dt {
-  color: var(--fg-muted);
-  font-size: var(--text-xs);
-}
-
-.data-table-card-field dd {
-  margin: 0;
-  font-size: var(--text-sm);
-  text-align: end;
-}
-
-.data-table-card-field dd.num {
-  font-variant-numeric: tabular-nums;
-}
-
-.data-table-card-more {
-  margin: var(--s2) 0 0;
-  color: var(--fg-muted);
-  font-size: var(--text-xs);
-}
-
 /* The caller's ticking age: tabular figures so a label that changes width
  * on every tick does not shift the status word beside it. */
 .freshness-age {
@@ -1171,47 +1106,10 @@ body {
 }
 
 .codeblock-header {
-}
-
-/* The preview drawer: a non-modal sheet over the list from the inline
- * end. The overlay is pointer-transparent so the list behind stays
- * usable — only the panel takes presses; the backdrop is a visual dim,
- * never a click-away. Width is the widest spacing step times eight, so a
- * narrow viewport still gets the full width. */
-.drawer {
-  position: fixed;
-  inset: 0;
-  z-index: var(--z-overlay);
-  pointer-events: none;
-}
-
-.drawer-backdrop {
-  position: absolute;
-  inset: 0;
-  background: color-mix(in srgb, var(--fg) 12%, transparent);
-  animation: drawer-fade-in var(--dur-base) var(--ease);
-}
-
-.drawer-panel {
-  position: absolute;
-  inset-block: 0;
-  inset-inline-end: 0;
-  display: flex;
-  flex-direction: column;
-  width: min(100%, calc(var(--s12) * 8));
-  border-inline-start: var(--hairline) solid var(--border);
-  background: var(--surface);
-  box-shadow: var(--shadow-overlay);
-  pointer-events: auto;
-  animation: drawer-slide-in var(--dur-base) var(--ease);
-}
-
-.drawer-header {
   display: flex;
   gap: var(--s2);
   align-items: center;
   justify-content: space-between;
-<<<<<<< HEAD
   padding: var(--s1) var(--s2) var(--s1) var(--s3);
   border-bottom: var(--hairline) solid var(--border);
   background: var(--surface-muted);
@@ -1285,13 +1183,44 @@ body {
   color: var(--fg-muted);
 }
 
-/* The column control beside a table: the landed Menu carries the trigger
- * and the popup, so the wrapper only keeps the trigger from stretching
- * to the width of the table it sits over. */
-.datatable-column {
+/* The preview drawer: a non-modal sheet over the list from the inline
+ * end. The overlay is pointer-transparent so the list behind stays
+ * usable — only the panel takes presses; the backdrop is a visual dim,
+ * never a click-away. Width is the widest spacing step times eight, so a
+ * narrow viewport still gets the full width. */
+.drawer {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-overlay);
+  pointer-events: none;
+}
+
+.drawer-backdrop {
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--fg) 12%, transparent);
+  animation: drawer-fade-in var(--dur-base) var(--ease);
+}
+
+.drawer-panel {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
   display: flex;
-  align-items: flex-start;
-=======
+  flex-direction: column;
+  width: min(100%, calc(var(--s12) * 8));
+  border-inline-start: var(--hairline) solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-overlay);
+  pointer-events: auto;
+  animation: drawer-slide-in var(--dur-base) var(--ease);
+}
+
+.drawer-header {
+  display: flex;
+  gap: var(--s2);
+  align-items: center;
+  justify-content: space-between;
   padding: var(--s3) var(--s4);
   border-bottom: var(--hairline) solid var(--border);
 }
@@ -1382,5 +1311,4 @@ body {
   .drawer-backdrop {
     animation: none;
   }
->>>>>>> da93fc6 (feat(design): DS-30 the drawer — a preview over a live list)
 }
