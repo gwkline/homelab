@@ -8,9 +8,13 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 
+import { Result, Schema } from "effect";
+
 import type { Logger } from "../../src/log.ts";
+import { WorkerConfigSchema } from "./config.ts";
 import type { WorkerConfig } from "./config.ts";
 import { retryDelaySeconds } from "./queue.ts";
+import { JobOutcomeSchema } from "./store.ts";
 import type { ClaimedJob, IngestStore, JobOutcome } from "./store.ts";
 
 export interface JobHandlerContext {
@@ -26,6 +30,11 @@ export interface WorkerDeps {
   config: WorkerConfig;
   handler: JobHandler;
   logger: Logger;
+  /**
+   * Monotonic clock for the prune interval. Elapsed time is a duration, not a
+   * timestamp, so this is `performance.now` and never the wall clock.
+   */
+  now?: () => number;
   store: IngestStore;
   workerId?: string;
 }
@@ -38,8 +47,49 @@ export interface CycleResult {
   recovered: number;
 }
 
+// The config and the handler's answer both cross this module's edge: the
+// config comes from the environment or a test helper, and the answer comes
+// from a handler this module does not own. Decoding them here means a bad
+// value fails as an issue instead of being written to the queue.
+const decodeConfig = Schema.decodeUnknownSync(WorkerConfigSchema);
+const decodeOutcome = Schema.decodeUnknownResult(JobOutcomeSchema);
+
+const messageOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
+const nextWorkerId = (): string => `worker_${randomUUID()}`;
+
+const failedAttempt = async (
+  deps: WorkerDeps,
+  config: WorkerConfig,
+  workerId: string,
+  job: ClaimedJob,
+  reason: string
+): Promise<"failed"> => {
+  const delaySeconds = retryDelaySeconds(
+    job.attempts,
+    config.retryBaseMs,
+    config.retryMaxMs
+  );
+  const state = await deps.store.fail(
+    workerId,
+    job.jobId,
+    reason,
+    delaySeconds
+  );
+  deps.logger.warn("job attempt failed", {
+    attempt: job.attempts,
+    jobId: job.jobId,
+    kind: job.kind,
+    next: state ?? "claim-lost",
+    reason,
+  });
+  return "failed";
+};
+
 const processJob = async (
   deps: WorkerDeps,
+  config: WorkerConfig,
   workerId: string,
   job: ClaimedJob
 ): Promise<"completed" | "failed" | "lost"> => {
@@ -50,55 +100,53 @@ const processJob = async (
       } catch (error) {
         deps.logger.warn("heartbeat failed", {
           jobId: job.jobId,
-          reason: error instanceof Error ? error.message : String(error),
+          reason: messageOf(error),
         });
       }
     })();
-  }, deps.config.heartbeatIntervalMs);
+  }, config.heartbeatIntervalMs);
   heartbeatTimer.unref();
   try {
-    const outcome = await deps.handler(job, { store: deps.store });
-    const kept = await deps.store.complete(workerId, job.jobId, outcome);
-    return kept ? "completed" : "lost";
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    const delaySeconds = retryDelaySeconds(
-      job.attempts,
-      deps.config.retryBaseMs,
-      deps.config.retryMaxMs
-    );
-    const state = await deps.store.fail(
+    const answer = await deps.handler(job, { store: deps.store });
+    const outcome = decodeOutcome(answer);
+    if (Result.isFailure(outcome)) {
+      // Completing with an unreadable result would strand the job as
+      // succeeded with no counts; treat the attempt as failed instead.
+      return await failedAttempt(
+        deps,
+        config,
+        workerId,
+        job,
+        `handler returned an invalid outcome: ${outcome.failure.message}`
+      );
+    }
+    const kept = await deps.store.complete(
       workerId,
       job.jobId,
-      message,
-      delaySeconds
+      outcome.success
     );
-    deps.logger.warn("job attempt failed", {
-      attempt: job.attempts,
-      jobId: job.jobId,
-      kind: job.kind,
-      next: state ?? "claim-lost",
-      reason: message,
-    });
-    return "failed";
+    return kept ? "completed" : "lost";
+  } catch (error) {
+    return await failedAttempt(deps, config, workerId, job, messageOf(error));
   } finally {
     clearInterval(heartbeatTimer);
   }
 };
 
-export const runWorkerCycle = async (
-  deps: WorkerDeps
+const runCycle = async (
+  deps: WorkerDeps,
+  config: WorkerConfig,
+  workerId: string
 ): Promise<CycleResult> => {
-  const workerId = deps.workerId ?? `worker_${randomUUID()}`;
-  const recovered = await deps.store.recoverStale(deps.config.leaseSeconds);
+  const recovered = await deps.store.recoverStale(config.leaseSeconds);
   const jobs = await deps.store.claim({
-    limit: deps.config.claimBatchSize,
+    limit: config.claimBatchSize,
     workerId,
   });
   const results: ("completed" | "failed" | "lost")[] = [];
   for (const job of jobs) {
     // Sequential on purpose: a batch is a lease-holding unit, not a fan-out.
-    const outcome = await processJob(deps, workerId, job);
+    const outcome = await processJob(deps, config, workerId, job);
     results.push(outcome);
   }
   return {
@@ -108,6 +156,13 @@ export const runWorkerCycle = async (
     lost: results.filter((outcome) => outcome === "lost").length,
     recovered,
   };
+};
+
+export const runWorkerCycle = async (
+  deps: WorkerDeps
+): Promise<CycleResult> => {
+  const config = decodeConfig(deps.config);
+  return await runCycle(deps, config, deps.workerId ?? nextWorkerId());
 };
 
 export interface RunningWorker {
@@ -120,20 +175,22 @@ export interface RunningWorker {
  * when a cycle found no work. `stop()` halts after the in-flight cycle settles.
  */
 export const startWorker = (deps: WorkerDeps): RunningWorker => {
-  const workerId = deps.workerId ?? `worker_${randomUUID()}`;
+  const config = decodeConfig(deps.config);
+  const now = deps.now ?? ((): number => performance.now());
+  const workerId = deps.workerId ?? nextWorkerId();
   let stopped = false;
   let settled: Promise<void> = Promise.resolve();
   let prunedAt = Number.NEGATIVE_INFINITY;
   const prune = async (): Promise<void> => {
-    if (Date.now() - prunedAt < deps.config.pruneIntervalMs) {
+    if (now() - prunedAt < config.pruneIntervalMs) {
       return;
     }
-    prunedAt = Date.now();
-    const pruned = await deps.store.pruneFinished(deps.config.jobRetentionDays);
+    prunedAt = now();
+    const pruned = await deps.store.pruneFinished(config.jobRetentionDays);
     if (pruned > 0) {
       deps.logger.info("pruned finished jobs", {
         pruned,
-        retentionDays: deps.config.jobRetentionDays,
+        retentionDays: config.jobRetentionDays,
       });
     }
   };
@@ -144,7 +201,7 @@ export const startWorker = (deps: WorkerDeps): RunningWorker => {
       }
       try {
         await prune();
-        const cycle = await runWorkerCycle({ ...deps, workerId });
+        const cycle = await runCycle(deps, config, workerId);
         if (cycle.recovered > 0) {
           deps.logger.info("recovered stale claims", {
             recovered: cycle.recovered,
@@ -152,14 +209,14 @@ export const startWorker = (deps: WorkerDeps): RunningWorker => {
           });
         }
         if (cycle.claimed === 0) {
-          await sleep(deps.config.pollIntervalMs);
+          await sleep(config.pollIntervalMs);
         }
       } catch (error) {
         deps.logger.error("worker cycle failed", {
-          reason: error instanceof Error ? error.message : String(error),
+          reason: messageOf(error),
           workerId,
         });
-        await sleep(deps.config.pollIntervalMs);
+        await sleep(config.pollIntervalMs);
       }
     }
   };
