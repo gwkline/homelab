@@ -18,9 +18,11 @@
     "./Status": "./src/status.ts",
     "./Text": "./src/text.ts",
     "./TextField": "./src/textfield/index.ts",
+    "./TimeSeriesChart": "./src/timeserieschart/index.ts",
     "./base.css": "./src/base.css",
     "./fonts.css": "./src/fonts.css",
     "./skeleton.css": "./src/skeleton/skeleton.css",
+    "./timeserieschart.css": "./src/timeserieschart/timeserieschart.css",
     "./tokens.css": "./src/tokens.css"
   },
   "scripts": {

@@ -20,6 +20,7 @@ import { StatusGallery } from "./status.ts";
 import { StatusBadgeGallery } from "./statusbadge.ts";
 import { TextGallery } from "./text.ts";
 import { TextFieldGallery } from "./textfield.ts";
+import { TimeSeriesChartGallery } from "./timeserieschart.ts";
 
 export const GalleryMessage = UiSchema.TaggedEnum({});
 
@@ -32,6 +33,7 @@ export const GalleryDef = Html.component({
   // rather than a stateless fragment like every other entry.
   children: () => ({
     dataTableCore: Component.child(DataTableCoreGallery, {}),
+    timeSeriesChart: Component.child(TimeSeriesChartGallery, {}),
   }),
   message: GalleryMessage,
   model: Schema.Null,
@@ -63,6 +65,7 @@ export const GalleryLive = GalleryDef.make({
         SparklineGallery(h),
         SkeletonGallery(h),
         TextFieldGallery(h),
-        h.children.dataTableCore()
+        h.children.dataTableCore(),
+        h.children.timeSeriesChart()
       ),
 });
