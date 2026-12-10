@@ -1,32 +1,31 @@
 import path from "node:path";
 
-import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
-import { createMiddleware } from "hono/factory";
-import { HTTPException } from "hono/http-exception";
+import { DateTime, Duration, Effect, Layer, Option, Schema } from "effect";
+import type { HttpServerRequest } from "effect/http";
+import { HttpRouter, HttpServer, HttpServerResponse } from "effect/http";
+import {
+  HttpApi,
+  HttpApiBuilder,
+  HttpApiEndpoint,
+  HttpApiGroup,
+  HttpApiSchema,
+} from "effect/http-api";
 
 import {
   classifyContent,
   documentIdFor as gitDocumentIdFor,
   GIT_SOURCE_KIND,
 } from "../../src/git-source.ts";
-import {
-  bearerTokenMatches,
-  requestIdMiddleware,
-  requestLogMiddleware,
-} from "../../src/http.ts";
-import type { RequestEnv } from "../../src/http.ts";
 import type { Logger } from "../../src/log.ts";
+import { bearerTokenMatches } from "../../src/shared/auth-token.ts";
 import type { IngestConfig } from "./config.ts";
+import type { ApiErrorCodeSchema } from "./contract.ts";
 import {
-  errorBody,
-  errorSchema,
-  ingestRequestSchema,
-  ingestResponseSchema,
-  ingestVersionRequestSchema,
-  readinessSchema,
-  sourcesResponseSchema,
-  syncJobResponseSchema,
-  syncTriggerResponseSchema,
+  IngestRequestSchema,
+  IngestVersionRequestSchema,
+  IngestResponseSchema,
+  Readiness,
+  SourcesResponseSchema,
 } from "./contract.ts";
 import { DEFAULT_MAX_CONTENT_BYTES, sha256Hex } from "./pipeline-worker.ts";
 import { isAllowedSourceUrl } from "./source-url.ts";
@@ -37,25 +36,75 @@ import type {
 } from "./store.ts";
 import { SourceNotFoundError, StoreUnavailableError } from "./store.ts";
 
-const withPingTimeout = async (
-  store: IngestStore,
-  timeoutMs: number
-): Promise<void> => {
-  const { promise: timeout, reject } = Promise.withResolvers<never>();
-  const timer = setTimeout(
-    () => reject(new Error(`readiness probe exceeded ${timeoutMs}ms`)),
-    timeoutMs
-  );
-  try {
-    return await Promise.race([store.ping(), timeout]);
-  } finally {
-    clearTimeout(timer);
-  }
-};
+type ApiErrorCode = typeof ApiErrorCodeSchema.Type;
+
+// The error envelope is one shape with a closed code set, and each code maps
+// to exactly one status. Spelling each status as its own schema lets the
+// framework encode a failure by matching the code literal.
+interface ErrorEnvelope<Code extends ApiErrorCode> {
+  readonly error: {
+    readonly code: Code;
+    readonly message: string;
+    readonly runId: string | null;
+  };
+}
+
+const errorEnvelopeSchema = <Code extends ApiErrorCode>(code: Code) =>
+  Schema.Struct({
+    error: Schema.Struct({
+      code: Schema.Literal(code),
+      message: Schema.String,
+      runId: Schema.NullOr(Schema.String),
+    }),
+  });
+
+const UnauthorizedApiError = errorEnvelopeSchema("unauthorized").pipe(
+  HttpApiSchema.status(401)
+);
+const InvalidRequestApiError = errorEnvelopeSchema("invalid_request").pipe(
+  HttpApiSchema.status(422)
+);
+const NotFoundApiError = errorEnvelopeSchema("not_found").pipe(
+  HttpApiSchema.status(404)
+);
+const InternalApiError = errorEnvelopeSchema("internal_error").pipe(
+  HttpApiSchema.status(500)
+);
+const StoreUnavailableApiError = errorEnvelopeSchema("store_unavailable").pipe(
+  HttpApiSchema.status(503)
+);
+
+const apiErrors = [
+  UnauthorizedApiError,
+  InvalidRequestApiError,
+  NotFoundApiError,
+  InternalApiError,
+  StoreUnavailableApiError,
+] as const;
+
+const apiError = <Code extends ApiErrorCode>(
+  code: Code,
+  message: string,
+  runId: string | null = null
+): ErrorEnvelope<Code> => ({ error: { code, message, runId } });
+
+const internalError = (
+  message = "unexpected server error"
+): ErrorEnvelope<"internal_error"> => apiError("internal_error", message);
+
+const storeFailure = (
+  cause: unknown,
+  runId: string | null
+): ErrorEnvelope<"store_unavailable"> | ErrorEnvelope<"internal_error"> =>
+  cause instanceof StoreUnavailableError
+    ? apiError("store_unavailable", "ingest store unavailable", runId)
+    : apiError("internal_error", "unexpected server error", runId);
+
+const READY_TIMEOUT_MS = 2000;
 
 /** Normalize a validated body into the storage input (nullish → null). */
-export const ingestInputFromBody = (
-  body: z.infer<typeof ingestRequestSchema>,
+const ingestInputFromBody = (
+  body: typeof IngestRequestSchema.Type,
   receivedAt: string
 ): IngestRequestInput => ({
   contentHash: body.contentHash,
@@ -82,6 +131,8 @@ export const ingestInputFromBody = (
   },
 });
 
+// The job record carries an idempotency key the panel never reads; the
+// response schema drops it, and `duplicate` appears only on enqueue answers.
 const jobBody = (
   job: IngestJobRecord,
   duplicate?: boolean
@@ -110,592 +161,352 @@ export interface AppDeps {
   logger: Logger;
 }
 
-const READY_TIMEOUT_MS = 2000;
+export interface IngestApp {
+  readonly dispose: () => Promise<void>;
+  readonly fetch: (request: globalThis.Request) => Promise<globalThis.Response>;
+  readonly request: (
+    path: string,
+    init?: RequestInit
+  ) => Promise<globalThis.Response>;
+}
 
-export const createApp = (deps: AppDeps): OpenAPIHono<RequestEnv> => {
-  const { config, store, logger } = deps;
-  const app = new OpenAPIHono<RequestEnv>({
-    defaultHook: (result, c) => {
-      if (!result.success) {
-        logger.warn("request validation failed", {
-          issues: result.error.issues.length,
-          path: c.req.path,
-          requestId: c.get("requestId"),
-        });
-        return c.json(
-          errorBody(
-            "invalid_request",
-            "request failed schema validation",
-            c.get("requestId")
-          ),
-          422
-        );
-      }
-    },
-  });
+// Network policy limits reachability; this constant-time bearer check is the
+// application-layer gate, and a missing or wrong token is the same answer.
+const authorize = (
+  request: HttpServerRequest.HttpServerRequest,
+  token: string
+): Effect.Effect<void, ErrorEnvelope<"unauthorized">> => {
+  const header = request.headers["authorization"] ?? "";
+  return bearerTokenMatches(header, token)
+    ? Effect.void
+    : Effect.fail(apiError("unauthorized", "missing or invalid bearer token"));
+};
 
-  app.use("*", requestIdMiddleware());
-  app.use("*", requestLogMiddleware(logger));
-
-  // Network policy limits reachability; this constant-time bearer check is
-  // the application-layer gate.
-  app.use(
-    "/v1/*",
-    createMiddleware<RequestEnv>(async (c, next) => {
-      const header = c.req.header("authorization") ?? "";
-      if (!bearerTokenMatches(header, config.token)) {
-        logger.warn("unauthorized", {
-          path: c.req.path,
-          requestId: c.get("requestId"),
-        });
-        return c.json(
-          errorBody("unauthorized", "missing or invalid bearer token", null),
-          401
-        );
-      }
-      return await next();
-    })
-  );
-
-  const ingestRoute = createRoute({
-    method: "post",
-    operationId: "ingest",
-    path: "/v1/ingest",
-    request: {
-      body: {
-        content: {
-          "application/json": { schema: ingestRequestSchema },
-        },
-        required: true,
-      },
-    },
-    responses: {
-      200: {
-        content: { "application/json": { schema: ingestResponseSchema } },
-        description:
-          "Duplicate request: an existing job already covers this source event/version.",
-      },
-      202: {
-        content: { "application/json": { schema: ingestResponseSchema } },
-        description: "Accepted; a fresh job was enqueued for the worker pool.",
-      },
-      401: {
-        content: { "application/json": { schema: errorSchema } },
-        description: "Missing or invalid bearer token.",
-      },
-      422: {
-        content: { "application/json": { schema: errorSchema } },
-        description:
-          "Body failed schema validation (bad namespace, malformed hash, oversized field, invalid JSON).",
-      },
-      500: {
-        content: { "application/json": { schema: errorSchema } },
-        description: "Unexpected failure; the job was not enqueued.",
-      },
-      503: {
-        content: { "application/json": { schema: errorSchema } },
-        description: "Ingest store (database) failed or is unreachable.",
-      },
-    },
-    summary: "Enqueue one document-ingest event",
-    tags: ["ingestion"],
-  });
-
-  app.openapi(ingestRoute, async (c) => {
-    const requestId = c.get("requestId");
-    const input = ingestInputFromBody(
-      c.req.valid("json"),
-      new Date().toISOString()
+// JSON parsing stays inside the schema layer: the body is text at the HTTP
+// boundary and `fromJsonString` narrows it once, so invalid JSON and a body
+// that fails the contract reach the same 422.
+const decodeJsonBody = <A>(
+  request: HttpServerRequest.HttpServerRequest,
+  schema: Schema.ConstraintCodec<A, unknown, never, unknown>
+): Effect.Effect<
+  A,
+  ErrorEnvelope<"invalid_request"> | ErrorEnvelope<"internal_error">
+> =>
+  Effect.gen(function* decodeRequestBody() {
+    const text = yield* request.text.pipe(
+      Effect.mapError(() => internalError("request body could not be read"))
     );
-    if (
-      input.source.url !== null &&
-      !isAllowedSourceUrl(input.source.url, config.sourceUrlPrefixes)
-    ) {
-      logger.warn("source url refused", {
-        requestId,
-        sourceId: input.source.sourceId,
-      });
-      return c.json(
-        errorBody(
-          "invalid_request",
-          `source url must be https under ${config.sourceUrlPrefixes.join(", ")}`,
-          requestId
-        ),
-        422
-      );
-    }
-    try {
-      const { duplicate, job } = await store.enqueueIngest(input);
-      logger.info("ingest accepted", {
-        duplicate,
-        jobId: job.jobId,
-        namespace: job.namespace,
-        requestId,
-        sourceId: job.sourceId,
-        status: job.status,
-      });
-      return c.json(
-        ingestResponseSchema.parse(jobBody(job, duplicate)),
-        duplicate ? 200 : 202
-      );
-    } catch (error) {
-      if (error instanceof StoreUnavailableError) {
-        logger.warn("store failure", { requestId });
-        return c.json(
-          errorBody("store_unavailable", "ingest store unavailable", requestId),
-          503
-        );
-      }
-      logger.error("enqueue failed", {
-        reason: error instanceof Error ? error.message : String(error),
-        requestId,
-      });
-      return c.json(
-        errorBody("internal_error", "failed to enqueue ingest job", requestId),
-        500
-      );
-    }
+    return yield* Schema.decodeUnknownEffect(Schema.fromJsonString(schema))(
+      text
+    ).pipe(
+      Effect.mapError(() =>
+        apiError("invalid_request", "request failed schema validation")
+      )
+    );
   });
 
-  // Inline-content publish. The extractor owns the file set and POSTs each
-  // document's text; the server derives the identity git-source would have
-  // (documentId, `source: "git"` label, path-keyed format and title), so the
-  // API path updates the same corpus rows a git sync wrote. The version id is
-  // content-keyed, so a re-POST of identical text is a queue-level duplicate
-  // and a changed file publishes a fresh version.
-  const ingestVersionRoute = createRoute({
-    method: "post",
-    operationId: "ingestVersion",
-    path: "/v1/ingest/version",
-    request: {
-      body: {
-        content: {
-          "application/json": { schema: ingestVersionRequestSchema },
-        },
-        required: true,
-      },
-    },
-    responses: {
-      200: {
-        content: { "application/json": { schema: ingestResponseSchema } },
-        description:
-          "Duplicate request: an existing job already covers this document version.",
-      },
-      202: {
-        content: { "application/json": { schema: ingestResponseSchema } },
-        description: "Accepted; a fresh document-version job was enqueued.",
-      },
-      401: {
-        content: { "application/json": { schema: errorSchema } },
-        description: "Missing or invalid bearer token.",
-      },
-      404: {
-        content: { "application/json": { schema: errorSchema } },
-        description: "No source is registered under this source id.",
-      },
-      422: {
-        content: { "application/json": { schema: errorSchema } },
-        description:
-          "Body failed schema validation, the content is over the byte cap, or the namespace does not match the registered source.",
-      },
-      500: {
-        content: { "application/json": { schema: errorSchema } },
-        description: "Unexpected failure; the job was not enqueued.",
-      },
-      503: {
-        content: { "application/json": { schema: errorSchema } },
-        description: "Ingest store (database) failed or is unreachable.",
-      },
-    },
-    summary: "Publish one inline document version",
-    tags: ["ingestion"],
+const jsonResponse = (
+  status: number,
+  body: unknown
+): HttpServerResponse.HttpServerResponse =>
+  HttpServerResponse.jsonUnsafe(body, { status });
+
+// The response contract is decoded before it is written, so a store row that
+// drifts from the domain shape is a server fault rather than a bad response.
+const jobResponse = (
+  job: IngestJobRecord,
+  status: number,
+  duplicate?: boolean
+): Effect.Effect<
+  HttpServerResponse.HttpServerResponse,
+  ErrorEnvelope<"internal_error">
+> =>
+  Effect.gen(function* encodeJobResponse() {
+    const body = yield* Schema.decodeUnknownEffect(IngestResponseSchema)(
+      jobBody(job, duplicate)
+    ).pipe(
+      Effect.mapError(() =>
+        internalError("ingest job failed response schema validation")
+      )
+    );
+    return jsonResponse(status, body);
   });
 
-  app.openapi(ingestVersionRoute, async (c) => {
-    const requestId = c.get("requestId");
-    const body = c.req.valid("json");
-    const contentBytes = Buffer.byteLength(body.content, "utf-8");
-    if (contentBytes > DEFAULT_MAX_CONTENT_BYTES) {
-      logger.warn("ingest version refused: content over cap", {
-        bytes: contentBytes,
-        requestId,
-        sourceId: body.sourceId,
-      });
-      return c.json(
-        errorBody(
-          "invalid_request",
-          `content is over the ${DEFAULT_MAX_CONTENT_BYTES} byte cap`,
-          requestId
-        ),
-        422
-      );
-    }
-    try {
-      const source = await store.getSource(body.sourceId);
-      if (source === null) {
-        logger.warn("ingest version for unknown source", {
-          requestId,
-          sourceId: body.sourceId,
-        });
-        return c.json(
-          errorBody("not_found", `no source ${body.sourceId}`, requestId),
-          404
-        );
-      }
-      if (source.namespace !== body.namespace) {
-        logger.warn("ingest version namespace mismatch", {
-          requestId,
-          sourceId: body.sourceId,
-        });
-        return c.json(
-          errorBody(
-            "invalid_request",
-            `namespace ${body.namespace} does not match source ${body.sourceId} (namespace ${source.namespace})`,
-            requestId
-          ),
-          422
-        );
-      }
-      const contentHash = sha256Hex(body.content);
-      const documentId = gitDocumentIdFor(body.namespace, body.externalId);
-      const { duplicate, job } = await store.enqueueDocumentVersion(
-        {
-          content: body.content,
-          documentId,
-          externalId: body.externalId,
-          format: classifyContent(body.externalId).contentKind,
-          namespace: body.namespace,
-          provenance: { contentHash, path: body.externalId },
-          source: GIT_SOURCE_KIND,
-          title: path.basename(body.externalId),
-          url: null,
-          versionId: `${documentId}-c${contentHash.slice(0, 12)}`,
-        },
-        body.sourceId
-      );
-      logger.info("ingest version accepted", {
-        duplicate,
-        jobId: job.jobId,
-        namespace: job.namespace,
-        requestId,
-        sourceId: job.sourceId,
-        status: job.status,
-      });
-      return c.json(
-        ingestResponseSchema.parse(jobBody(job, duplicate)),
-        duplicate ? 200 : 202
-      );
-    } catch (error) {
-      if (error instanceof StoreUnavailableError) {
-        logger.warn("store failure", { requestId });
-        return c.json(
-          errorBody("store_unavailable", "ingest store unavailable", requestId),
-          503
-        );
-      }
-      logger.error("enqueue failed", {
-        reason: error instanceof Error ? error.message : String(error),
-        requestId,
-      });
-      return c.json(
-        errorBody("internal_error", "failed to enqueue ingest job", requestId),
-        500
-      );
-    }
+const listSourcesResponse = (
+  store: IngestStore
+): Effect.Effect<
+  HttpServerResponse.HttpServerResponse,
+  ErrorEnvelope<"store_unavailable"> | ErrorEnvelope<"internal_error">
+> =>
+  Effect.gen(function* encodeSourcesResponse() {
+    const sources = yield* Effect.tryPromise({
+      catch: (cause) => storeFailure(cause, null),
+      try: () => store.listSources(),
+    });
+    const body = yield* Schema.decodeUnknownEffect(SourcesResponseSchema)({
+      sources,
+    }).pipe(
+      Effect.mapError(() =>
+        internalError("source list failed response schema validation")
+      )
+    );
+    return jsonResponse(200, body);
   });
 
-  const syncJobRoute = createRoute({
-    method: "get",
-    operationId: "getSyncJob",
-    path: "/v1/sync-jobs/{jobId}",
-    request: {
-      params: z.object({
-        jobId: z
-          .string()
-          .regex(/^[\w.:-]{1,128}$/u)
-          .describe("Ingestion job id."),
-      }),
-    },
-    responses: {
-      200: {
-        content: { "application/json": { schema: syncJobResponseSchema } },
-        description: "Current job record.",
-      },
-      401: {
-        content: { "application/json": { schema: errorSchema } },
-        description: "Missing or invalid bearer token.",
-      },
-      404: {
-        content: { "application/json": { schema: errorSchema } },
-        description: "No job with this id.",
-      },
-      500: {
-        content: { "application/json": { schema: errorSchema } },
-        description: "Unexpected failure; the job state is unchanged.",
-      },
-      503: {
-        content: { "application/json": { schema: errorSchema } },
-        description: "Ingest store (database) failed or is unreachable.",
-      },
-    },
-    summary: "Fetch one ingestion job's status",
-    tags: ["ingestion"],
+const readyResponse = (
+  store: IngestStore
+): Effect.Effect<HttpServerResponse.HttpServerResponse> =>
+  Effect.gen(function* encodeReadinessResponse() {
+    const ping = yield* Effect.tryPromise({
+      catch: () => "down" as const,
+      try: () => store.ping(),
+    }).pipe(
+      Effect.timeoutOption(Duration.millis(READY_TIMEOUT_MS)),
+      Effect.orElseSucceed(() => Option.none())
+    );
+    const up = Option.isSome(ping);
+    const value = up
+      ? { backend: store.backend, checks: { database: "up" }, status: "ok" }
+      : {
+          backend: store.backend,
+          checks: { database: "down" },
+          status: "unavailable",
+        };
+    const body = yield* Schema.decodeUnknownEffect(Readiness)(value).pipe(
+      Effect.mapError(() =>
+        internalError("readiness failed response schema validation")
+      ),
+      Effect.orElseSucceed(() => value)
+    );
+    return jsonResponse(up ? 200 : 503, body);
   });
 
-  app.openapi(syncJobRoute, async (c) => {
-    const requestId = c.get("requestId");
-    const { jobId } = c.req.valid("param");
-    try {
-      const job = await store.getJob(jobId);
-      if (job === null) {
-        return c.json(
-          errorBody("not_found", `no job ${jobId}`, requestId),
-          404
-        );
-      }
-      return c.json(syncJobResponseSchema.parse(jobBody(job)), 200);
-    } catch (error) {
-      if (error instanceof StoreUnavailableError) {
-        return c.json(
-          errorBody("store_unavailable", "ingest store unavailable", requestId),
-          503
-        );
-      }
-      logger.error("job lookup failed", {
-        reason: error instanceof Error ? error.message : String(error),
-        requestId,
-      });
-      return c.json(
-        errorBody("internal_error", "unexpected server error", requestId),
-        500
-      );
-    }
-  });
+const Liveness = Schema.Struct({ status: Schema.Literal("ok") });
 
-  const sourcesRoute = createRoute({
-    method: "get",
-    operationId: "listSources",
-    path: "/v1/sources",
-    responses: {
-      200: {
-        content: { "application/json": { schema: sourcesResponseSchema } },
-        description: "Registered sources with ingestion health.",
-      },
-      401: {
-        content: { "application/json": { schema: errorSchema } },
-        description: "Missing or invalid bearer token.",
-      },
-      500: {
-        content: { "application/json": { schema: errorSchema } },
-        description: "Unexpected failure; the source list is not served.",
-      },
-      503: {
-        content: { "application/json": { schema: errorSchema } },
-        description: "Ingest store (database) failed or is unreachable.",
-      },
-    },
-    summary: "List registered sources and their ingestion health",
-    tags: ["ingestion"],
-  });
+const liveness: typeof Liveness.Type = { status: "ok" };
 
-  app.openapi(sourcesRoute, async (c) => {
-    const requestId = c.get("requestId");
-    try {
-      const sources = await store.listSources();
-      return c.json(sourcesResponseSchema.parse({ sources }), 200);
-    } catch (error) {
-      if (error instanceof StoreUnavailableError) {
-        return c.json(
-          errorBody("store_unavailable", "ingest store unavailable", requestId),
-          503
-        );
-      }
-      logger.error("source list failed", {
-        reason: error instanceof Error ? error.message : String(error),
-        requestId,
-      });
-      return c.json(
-        errorBody("internal_error", "unexpected server error", requestId),
-        500
-      );
-    }
-  });
+const IngestAccepted = IngestResponseSchema.pipe(HttpApiSchema.status(202));
+const IngestDuplicate = IngestResponseSchema.pipe(HttpApiSchema.status(200));
 
-  const syncTriggerRoute = createRoute({
-    method: "post",
-    operationId: "triggerSync",
-    path: "/v1/sources/{sourceId}/sync",
-    request: {
-      params: z.object({
-        sourceId: z
-          .string()
-          .regex(/^[\w.:-]{1,128}$/u)
-          .describe("Registered source identity."),
-      }),
-    },
-    responses: {
-      200: {
-        content: { "application/json": { schema: syncTriggerResponseSchema } },
-        description:
-          "A sync job for this source is already active; its existing job is returned.",
-      },
-      202: {
-        content: { "application/json": { schema: syncTriggerResponseSchema } },
-        description: "Accepted; a fresh sync job was enqueued.",
-      },
-      401: {
-        content: { "application/json": { schema: errorSchema } },
-        description: "Missing or invalid bearer token.",
-      },
-      404: {
-        content: { "application/json": { schema: errorSchema } },
-        description: "Unknown source.",
-      },
-      500: {
-        content: { "application/json": { schema: errorSchema } },
-        description: "Unexpected failure; no sync job was enqueued.",
-      },
-      503: {
-        content: { "application/json": { schema: errorSchema } },
-        description: "Ingest store (database) failed or is unreachable.",
-      },
-    },
-    summary: "Trigger a source resync (panel-facing)",
-    tags: ["ingestion"],
-  });
+const IngestGroup = HttpApiGroup.make("ingestion").add(
+  HttpApiEndpoint.post("ingest", "/v1/ingest", {
+    error: apiErrors,
+    payload: IngestRequestSchema,
+    success: [IngestAccepted, IngestDuplicate],
+  }),
+  HttpApiEndpoint.post("ingestVersion", "/v1/ingest/version", {
+    error: apiErrors,
+    payload: IngestVersionRequestSchema,
+    success: [IngestAccepted, IngestDuplicate],
+  }),
+  HttpApiEndpoint.get("getSyncJob", "/v1/sync-jobs/:jobId", {
+    error: apiErrors,
+    params: { jobId: Schema.String },
+    success: IngestResponseSchema,
+  }),
+  HttpApiEndpoint.get("listSources", "/v1/sources", {
+    error: apiErrors,
+    success: SourcesResponseSchema,
+  }),
+  HttpApiEndpoint.post("triggerSync", "/v1/sources/:sourceId/sync", {
+    error: apiErrors,
+    params: { sourceId: Schema.String },
+    success: [IngestAccepted, IngestDuplicate],
+  }),
+  HttpApiEndpoint.get("health", "/healthz", { success: Liveness }),
+  HttpApiEndpoint.get("readiness", "/readyz", { success: Readiness })
+);
 
-  app.openapi(syncTriggerRoute, async (c) => {
-    const requestId = c.get("requestId");
-    const { sourceId } = c.req.valid("param");
-    try {
-      const { duplicate, job } = await store.enqueueSourceSync(sourceId);
-      return c.json(
-        syncTriggerResponseSchema.parse(jobBody(job, duplicate)),
-        duplicate ? 200 : 202
-      );
-    } catch (error) {
-      if (error instanceof SourceNotFoundError) {
-        return c.json(
-          errorBody("not_found", `unknown source ${sourceId}`, requestId),
-          404
-        );
-      }
-      if (error instanceof StoreUnavailableError) {
-        return c.json(
-          errorBody("store_unavailable", "ingest store unavailable", requestId),
-          503
-        );
-      }
-      logger.error("sync trigger failed", {
-        reason: error instanceof Error ? error.message : String(error),
-        requestId,
-      });
-      return c.json(
-        errorBody("internal_error", "unexpected server error", requestId),
-        500
-      );
-    }
-  });
+const IngestApi = HttpApi.make("knowledge-ingest").add(IngestGroup);
 
-  // Liveness only; /readyz reports database availability.
-  app.get("/healthz", (c) => c.json({ status: "ok" }));
+export const createApp = (deps: AppDeps): IngestApp => {
+  const { config, store, logger } = deps;
 
-  app.openapi(
-    createRoute({
-      method: "get",
-      operationId: "readiness",
-      path: "/readyz",
-      responses: {
-        200: {
-          content: { "application/json": { schema: readinessSchema } },
-          description: "The backing store answered the readiness probe.",
-        },
-        503: {
-          content: { "application/json": { schema: readinessSchema } },
-          description:
-            "Database check failed or timed out; the API is not ready.",
-        },
-      },
-      summary: "Readiness with a distinct database check",
-      tags: ["health"],
-    }),
-    async (c) => {
-      try {
-        await withPingTimeout(store, READY_TIMEOUT_MS);
-        return c.json(
-          readinessSchema.parse({
-            backend: store.backend,
-            checks: { database: "up" },
-            status: "ok",
-          }),
-          200
-        );
-      } catch (error) {
-        logger.warn("readiness check failed", {
-          reason: error instanceof Error ? error.message : String(error),
-        });
-        return c.json(
-          readinessSchema.parse({
-            backend: store.backend,
-            checks: { database: "down" },
-            status: "unavailable",
-          }),
-          503
-        );
-      }
-    }
+  const GroupLayer = HttpApiBuilder.group(IngestApi, "ingestion", (handlers) =>
+    handlers
+      .handleRaw("ingest", ({ request }) =>
+        Effect.gen(function* ingestRequest() {
+          yield* authorize(request, config.token);
+          const body = yield* decodeJsonBody(request, IngestRequestSchema);
+          if (body.externalId.trim() === "") {
+            return yield* Effect.fail(
+              apiError("invalid_request", "externalId must not be blank")
+            );
+          }
+          const receivedAt = DateTime.formatIso(yield* DateTime.now);
+          const input = ingestInputFromBody(body, receivedAt);
+          if (
+            input.source.url !== null &&
+            !isAllowedSourceUrl(input.source.url, config.sourceUrlPrefixes)
+          ) {
+            logger.warn("source url refused", {
+              sourceId: input.source.sourceId,
+            });
+            return yield* Effect.fail(
+              apiError(
+                "invalid_request",
+                `source url must be https under ${config.sourceUrlPrefixes.join(", ")}`
+              )
+            );
+          }
+          const { duplicate, job } = yield* Effect.tryPromise({
+            catch: (cause) => storeFailure(cause, null),
+            try: () => store.enqueueIngest(input),
+          });
+          logger.info("ingest accepted", {
+            duplicate,
+            jobId: job.jobId,
+            namespace: job.namespace,
+            sourceId: job.sourceId,
+            status: job.status,
+          });
+          return yield* jobResponse(job, duplicate ? 200 : 202, duplicate);
+        })
+      )
+      .handleRaw("ingestVersion", ({ request }) =>
+        Effect.gen(function* ingestVersionRequest() {
+          yield* authorize(request, config.token);
+          const body = yield* decodeJsonBody(
+            request,
+            IngestVersionRequestSchema
+          );
+          if (body.externalId.trim() === "") {
+            return yield* Effect.fail(
+              apiError("invalid_request", "externalId must not be blank")
+            );
+          }
+          const contentBytes = Buffer.byteLength(body.content, "utf-8");
+          if (contentBytes > DEFAULT_MAX_CONTENT_BYTES) {
+            logger.warn("ingest version refused: content over cap", {
+              bytes: contentBytes,
+              sourceId: body.sourceId,
+            });
+            return yield* Effect.fail(
+              apiError(
+                "invalid_request",
+                `content is over the ${DEFAULT_MAX_CONTENT_BYTES} byte cap`
+              )
+            );
+          }
+          const source = yield* Effect.tryPromise({
+            catch: (cause) => storeFailure(cause, null),
+            try: () => store.getSource(body.sourceId),
+          });
+          if (source === null) {
+            logger.warn("ingest version for unknown source", {
+              sourceId: body.sourceId,
+            });
+            return yield* Effect.fail(
+              apiError("not_found", `no source ${body.sourceId}`)
+            );
+          }
+          if (source.namespace !== body.namespace) {
+            logger.warn("ingest version namespace mismatch", {
+              sourceId: body.sourceId,
+            });
+            return yield* Effect.fail(
+              apiError(
+                "invalid_request",
+                `namespace ${body.namespace} does not match source ${body.sourceId} (namespace ${source.namespace})`
+              )
+            );
+          }
+          const contentHash = sha256Hex(body.content);
+          const documentId = gitDocumentIdFor(body.namespace, body.externalId);
+          const { duplicate, job } = yield* Effect.tryPromise({
+            catch: (cause) => storeFailure(cause, null),
+            try: () =>
+              store.enqueueDocumentVersion(
+                {
+                  content: body.content,
+                  documentId,
+                  externalId: body.externalId,
+                  format: classifyContent(body.externalId).contentKind,
+                  namespace: body.namespace,
+                  provenance: { contentHash, path: body.externalId },
+                  source: GIT_SOURCE_KIND,
+                  title: path.basename(body.externalId),
+                  url: null,
+                  versionId: `${documentId}-c${contentHash.slice(0, 12)}`,
+                },
+                body.sourceId
+              ),
+          });
+          logger.info("ingest version accepted", {
+            duplicate,
+            jobId: job.jobId,
+            namespace: job.namespace,
+            sourceId: job.sourceId,
+            status: job.status,
+          });
+          return yield* jobResponse(job, duplicate ? 200 : 202, duplicate);
+        })
+      )
+      .handle("getSyncJob", ({ params, request }) =>
+        Effect.gen(function* getSyncJob() {
+          yield* authorize(request, config.token);
+          const job = yield* Effect.tryPromise({
+            catch: (cause) => storeFailure(cause, null),
+            try: () => store.getJob(params.jobId),
+          });
+          if (job === null) {
+            return yield* Effect.fail(
+              apiError("not_found", `no job ${params.jobId}`)
+            );
+          }
+          return yield* jobResponse(job, 200);
+        })
+      )
+      .handle("listSources", ({ request }) =>
+        Effect.gen(function* listSources() {
+          yield* authorize(request, config.token);
+          return yield* listSourcesResponse(store);
+        })
+      )
+      .handle("triggerSync", ({ params, request }) =>
+        Effect.gen(function* triggerSync() {
+          yield* authorize(request, config.token);
+          const { duplicate, job } = yield* Effect.tryPromise({
+            catch: (cause) =>
+              cause instanceof SourceNotFoundError
+                ? apiError("not_found", `unknown source ${params.sourceId}`)
+                : storeFailure(cause, null),
+            try: () => store.enqueueSourceSync(params.sourceId),
+          });
+          return yield* jobResponse(job, duplicate ? 200 : 202, duplicate);
+        })
+      )
+      .handle("health", () => Effect.succeed(liveness))
+      .handle("readiness", () => readyResponse(store))
   );
 
-  app.doc31("/openapi.json", {
-    info: {
-      description:
-        "Knowledge ingestion API and durable work queue (#58). Accepts source ingestion events and inline document versions, persists idempotent jobs, and hands them to SKIP LOCKED workers. Authenticated with a secret-backed bearer token and intended for tailnet/internal networks only.",
-      title: "Knowledge Ingest API",
-      version: "0.1.0",
-    },
-    openapi: "3.1.0",
-    tags: [
-      { description: "Enqueue and observe ingestion work", name: "ingestion" },
-      { description: "Liveness and readiness", name: "health" },
-    ],
-  });
-
-  app.notFound((c) =>
-    c.json(
-      errorBody(
-        "not_found",
-        `${c.req.method} ${c.req.path} is not a defined route`,
-        c.get("requestId")
-      ),
-      404
+  const Routes = Layer.mergeAll(
+    HttpApiBuilder.layer(IngestApi, { openapiPath: "/openapi.json" }).pipe(
+      Layer.provide(GroupLayer)
+    ),
+    // Unmatched paths and methods answer the same envelope as every refusal.
+    HttpRouter.add("*", "/*", (request: HttpServerRequest.HttpServerRequest) =>
+      Effect.succeed(
+        jsonResponse(
+          404,
+          apiError(
+            "not_found",
+            `${request.method} ${new URL(request.originalUrl, "http://request.invalid").pathname} is not a defined route`
+          )
+        )
+      )
     )
   );
 
-  app.onError((thrown, c) => {
-    // Malformed JSON is bad input, not a server fault.
-    if (thrown instanceof SyntaxError || thrown instanceof HTTPException) {
-      return c.json(
-        errorBody(
-          "invalid_request",
-          "request body is not valid JSON",
-          c.get("requestId")
-        ),
-        422
-      );
-    }
-    logger.error("unhandled error", {
-      reason: thrown instanceof Error ? thrown.message : String(thrown),
-      requestId: c.get("requestId"),
-    });
-    return c.json(
-      errorBody(
-        "internal_error",
-        "unexpected server error",
-        c.get("requestId")
-      ),
-      500
-    );
-  });
+  const web = HttpRouter.toWebHandler(
+    Routes.pipe(Layer.provide(HttpServer.layerServices)),
+    { disableLogger: true }
+  );
 
-  return app;
+  return {
+    dispose: web.dispose,
+    fetch: web.handler,
+    request: (requestPath, init) =>
+      web.handler(new Request(new URL(requestPath, "http://localhost"), init)),
+  };
 };
