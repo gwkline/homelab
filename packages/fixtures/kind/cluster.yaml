@@ -1,0 +1,7 @@
+# The console-e2e cluster: one control-plane and one worker, because
+# the node-down scenario needs a worker to stop.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+- role: control-plane
+- role: worker

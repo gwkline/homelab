@@ -162,13 +162,9 @@ jobs:
         with:
           cluster_name: console-e2e
           # The node-down scenario needs a worker to stop: the default
-          # single-node cluster has none.
-          config: |
-            kind: Cluster
-            apiVersion: kind.x-k8s.io/v1alpha4
-            nodes:
-            - role: control-plane
-            - role: worker
+          # single-node cluster has none. The kind-action's config
+          # input takes a file path.
+          config: packages/fixtures/kind/cluster.yaml
           # Pinned to the production Kubernetes version (k3s v1.36.4+k3s1).
           version: v0.33.0
           node_image: kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed
