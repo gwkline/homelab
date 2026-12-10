@@ -57,7 +57,7 @@ One table, updated at each merge batch. "Closed" counts what is on the branch an
 | DS | — | — | all DS behind DS-00 (gallery), which is unlocked with SP-12/SP-07 landed |
 | PG/SV (pages, feeds) | — | — | GATE: none start before SP-29 and Gavin's approval |
 
-**Closed: 75 of 329** (15 spine incl. SP-02 awaiting Gavin; 26 DM; 10 CL/PN; 11 KN; 4 FA; 7 OP; SP-14 counted in the spine).
+**Closed: 125 of 329** (22 spine: SP-01..05, 07..22, 27 — SP-14 passed a four-round vision review by opencode/claude-sonnet-5-5, six committed screenshots under docs/screens/console/sp-14/; SP-17's kind walk green on the runner; SP-19's page-test harness mounts pages through the production projection chain in under a second; SP-20 telemetry, SP-21 auth with the self-proving mutating-RPC guard, SP-22 assembly serving the built app with down-feed readiness proven, SP-27 formatting utilities property-tested). Workers: all 33 CL (fifteen kinds, actions, logs, YAML); DM 26; PN 2; KN 21 (the chain's server side complete); FA 22; OP 14. The spend outage's ten lost workers all re-landed.
 
 **The ten in flight were lost once already:** the account spend ran out at ~02:36 UTC on 9 Dec while KN-09/10/14/15/22/29, FA-20/22, OP-01/02 were running; none had committed, no branch, worktree or remote ref survived, so all ten were re-dispatched from their briefs at the restart (~04:30 UTC). Nothing was salvageable; nothing was silently dropped either.
 
