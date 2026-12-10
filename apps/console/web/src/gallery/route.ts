@@ -17,6 +17,8 @@ import { CopyButtonGallery } from "./copybutton.ts";
 import { DataTableColumnGallery } from "./datatable-column.ts";
 import { DataTableCoreGallery } from "./datatable-core.ts";
 import { DataTableFilterGallery } from "./datatable-filter.ts";
+import { DataTableNarrowGallery } from "./datatable-narrow.ts";
+import { DataTableNarrowGallery } from "./datatable-narrow.ts";
 import { DataTableStatesGallery } from "./datatable-states.ts";
 import { DataTableUrlGallery } from "./datatable-url.ts";
 import { EmptyStateGallery } from "./emptystate.ts";
@@ -99,6 +101,7 @@ export const GalleryLive = GalleryDef.make({
         InlineAlertGallery(h),
         KeyValueGridGallery(h),
         DataTableUrlGallery(h),
+        DataTableNarrowGallery(h),
         h.children.dataTableColumn(),
         h.children.dataTableCore(),
         h.children.dataTableFilter(),

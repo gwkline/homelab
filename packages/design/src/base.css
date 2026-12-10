@@ -496,6 +496,71 @@ body {
 .data-table tr[data-activate] {
   cursor: pointer;
 }
+
+/* The narrow card view: one card per row, the title first and the
+ * remaining priority fields as term/value pairs. A card that activates
+ * carries the same data-activate affordance as a table row, so the
+ * pointer contract survives the layout change. */
+.data-table-cards {
+  display: grid;
+  gap: var(--s3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.data-table-card {
+  padding: var(--s3);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+}
+
+.data-table-card[data-activate] {
+  cursor: pointer;
+}
+
+.data-table-card-title {
+  margin: 0 0 var(--s2);
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  line-height: var(--text-lg-line);
+}
+
+.data-table-card-fields {
+  display: grid;
+  gap: var(--s2) var(--s3);
+  margin: 0;
+}
+
+.data-table-card-field {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s3);
+}
+
+.data-table-card-field dt {
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+}
+
+.data-table-card-field dd {
+  margin: 0;
+  font-size: var(--text-sm);
+  text-align: end;
+}
+
+.data-table-card-field dd.num {
+  font-variant-numeric: tabular-nums;
+}
+
+.data-table-card-more {
+  margin: var(--s2) 0 0;
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+}
+
 /* The caller's ticking age: tabular figures so a label that changes width
  * on every tick does not shift the status word beside it. */
 .freshness-age {
