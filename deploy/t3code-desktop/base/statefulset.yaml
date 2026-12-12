@@ -24,8 +24,14 @@ spec:
       serviceAccountName: t3code-readonly
       automountServiceAccountToken: true
       securityContext:
+        # Preserve the node-local browser sandbox profiles already in use;
+        # RuntimeDefault blocks Chromium's user namespaces.
+        appArmorProfile:
+          type: Localhost
+          localhostProfile: cri-containerd-t3
         seccompProfile:
-          type: RuntimeDefault
+          type: Localhost
+          localhostProfile: chrome-sandbox-seccomp.json
         fsGroup: 1000
         fsGroupChangePolicy: OnRootMismatch
       terminationGracePeriodSeconds: 60
@@ -87,7 +93,7 @@ spec:
               memory: 4Gi
               ephemeral-storage: 1Gi
             limits:
-              memory: 24Gi
+              memory: 18Gi
               ephemeral-storage: 8Gi
           startupProbe:
             httpGet:
@@ -105,11 +111,11 @@ spec:
         - name: t3state
           persistentVolumeClaim:
             claimName: t3state-t3code-desktop
-      volumeClaimTemplates:
-        - metadata:
-            name: data
-          spec:
-            accessModes: ["ReadWriteOnce"]
-            resources:
-              requests:
-                storage: 250Gi
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 250Gi

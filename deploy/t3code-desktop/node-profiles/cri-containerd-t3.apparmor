@@ -1,0 +1,33 @@
+# T3 Code desktop pod: containerd-default plus the unprivileged-userns
+# rules Chromium's sandbox needs (Ubuntu 23.10+ AppArmor restrictions).
+# Named profile so the namespace's restricted Pod Security Standard accepts
+# it (Localhost), instead of the forbidden type Unconfined.
+abi <abi/4.0>,
+
+include <tunables/global>
+
+profile cri-containerd-t3 flags=(attach_disconnected,mediate_deleted) {
+  include <abstractions/base>
+
+  file,
+  network,
+  capability,
+  signal,
+  ptrace,
+  unix,
+
+  umount,
+  userns,
+  mount,
+  mount options=(rw, make-slave) -> **,
+  mount options=(rw, make-rslave) -> **,
+  mount options=(rw, make-rshared) -> **,
+  mount options=(rw, make-rprivate) -> **,
+  mount options=(rw, unbindable) -> **,
+  pivot_root,
+
+  # Same host-protection denials containerd's default profile carries.
+  deny /sys/firmware/efi/efivars/** rwklx,
+  deny /sys/kernel/security/ rwklx,
+  deny /sys/kernel/security/** rwklx,
+}
