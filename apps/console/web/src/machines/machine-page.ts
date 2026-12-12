@@ -33,7 +33,7 @@ const MachinePage = MachinePageDef.make({
   view: (h, model) =>
     h.section
       .attrs({ "aria-label": `Machine ${h.props.machine}` })
-      .class("page")
+      .class("page", "machine-detail")
       .children(
         PageHeader(h, {
           // The crumb trail replaces the old back-link: the list is

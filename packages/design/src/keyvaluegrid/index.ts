@@ -47,6 +47,7 @@ const value = <M>(h: Html.H<M>, fact: KeyValueFact) => {
     fact.copyable === true
       ? CopyableValue(h, {
           props: {
+            iconOnly: true,
             label: fact.copyLabel ?? fact.term,
             value: text,
           },

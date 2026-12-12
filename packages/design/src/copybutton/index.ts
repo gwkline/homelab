@@ -12,6 +12,7 @@ import { Html } from "effect/ui/html";
 
 import { Button } from "../button/index.ts";
 import type { IconName } from "../icon/icon.ts";
+import { IconButton } from "../iconbutton/index.ts";
 
 export const copyStatuses = ["idle", "copied", "failed"] as const;
 export type CopyStatus = (typeof copyStatuses)[number];
@@ -44,6 +45,7 @@ const CopyText = Command.make(
 );
 
 export const CopyButtonProps = Schema.Struct({
+  iconOnly: Schema.optional(Schema.Boolean),
   // A gallery or story seeds the state it wants to show; clicks own it after
   // mount, and the next press resets it.
   initialStatus: Schema.optional(Schema.Literals(copyStatuses)),
@@ -75,6 +77,14 @@ export const CopyButton = Html.component({
       failed: { icon: "triangleAlert", label: "Copy failed" },
       idle: { icon: undefined, label: `Copy ${h.props.label}` },
     };
+    if (h.props.iconOnly === true) {
+      const label = state[status].label;
+      return IconButton(h, {
+        key: "copy",
+        onEmit: { Pressed: () => CopyButtonMessage.PressedCopy() },
+        props: { icon: state[status].icon ?? "copy", label, tooltip: label },
+      });
+    }
     return Button(h, {
       icon: state[status].icon,
       label: state[status].label,

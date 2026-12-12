@@ -71,7 +71,7 @@ export const Facts = MachinePageDef.fragment(
               { term: "Pods", value: `${machine.podCapacity} capacity` },
               {
                 term: "Created",
-                value: `${new Date(machine.created).toLocaleDateString()} (${ageOf(
+                value: `${machine.created.slice(0, 10)} (${ageOf(
                   machine.created,
                   asOf
                 )})`,

@@ -4,7 +4,11 @@
   gap: var(--s4);
 }
 
-.machine-charts .panel-title {
+.machine-detail .panel-header {
+  padding-block: var(--s2);
+}
+
+.machine-detail .panel-title {
   margin: 0;
 }
 

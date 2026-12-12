@@ -144,12 +144,12 @@ describe("the KeyValueGrid copyable value", () => {
           assert.equal(code.tag, "code");
           assert.equal(Locator.textOf(code), "10.0.0.12");
           const button = root.get(Locator.tag("button"));
-          assert.equal(Locator.textOf(button), "Copy Address");
+          assert.equal(button.attrs?.["aria-label"], "Copy Address");
           Locator.fire(button, "click");
           yield* TestHost.settle;
           assert.deepEqual(written, ["10.0.0.12"]);
           assert.equal(
-            Locator.textOf(root.get(Locator.tag("button"))),
+            root.get(Locator.tag("button")).attrs?.["aria-label"],
             "Copied"
           );
         })
