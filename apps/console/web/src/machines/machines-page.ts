@@ -57,6 +57,7 @@ const MachinesPage = MachinesPageDef.make({
       .children(
         PageHeader(h, {
           actions: SearchField(h, {
+            hideLabel: true,
             id: "machines-filter",
             label: "Filter machines",
             onClear: () => MachinesMessage.UpdatedFilter({ value: "" }),

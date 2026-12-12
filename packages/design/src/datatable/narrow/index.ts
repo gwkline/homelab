@@ -1,5 +1,7 @@
 import type { Html } from "effect/ui/html";
 
+import "./narrow.css";
+
 import { Num } from "../core/table.ts";
 
 // A table cannot shrink below its columns without cutting them off, so
@@ -28,6 +30,7 @@ export interface DataTableNarrowOptions<M, A, K extends string> {
   readonly empty: string;
   readonly mode: DataTableNarrowMode;
   readonly onRowActivate?: ((row: A) => M) | undefined;
+  readonly rowHref?: ((row: A) => string) | undefined;
   readonly rowKey: (row: A) => string;
   readonly rows: readonly A[];
   // How many priority-ordered fields a card shows in full, the title
@@ -81,7 +84,13 @@ const card = <M, A, K extends string>(
   return wired.children(
     title === undefined
       ? null
-      : h.h3.class("data-table-card-title").children(title.cell(row)),
+      : h.h3
+          .class("data-table-card-title")
+          .children(
+            options.rowHref === undefined
+              ? title.cell(row)
+              : h.a.attr("href", options.rowHref(row)).children(title.cell(row))
+          ),
     rest.length === 0
       ? null
       : h.dl
@@ -135,11 +144,16 @@ const tableRow = <M, A, K extends string>(
       ? base
       : base.attrs({ "data-activate": "" }).on("click", activate);
   return wired.children(
-    ...options.columns.map((column) =>
-      column.align === "end"
+    ...options.columns.map((column, index) => {
+      if (index === 0 && options.rowHref !== undefined) {
+        return h.td.children(
+          h.a.attr("href", options.rowHref(row)).children(column.cell(row))
+        );
+      }
+      return column.align === "end"
         ? Num(h, column.cell(row))
-        : h.td.children(column.cell(row))
-    )
+        : h.td.children(column.cell(row));
+    })
   );
 };
 

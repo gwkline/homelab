@@ -14,6 +14,7 @@ import "./textfield.css";
 
 export interface TextFieldOptions<M> {
   // The caller owns the id: it is the label's `for` and the input's `id`.
+  readonly hideLabel?: boolean | undefined;
   readonly id: string;
   readonly label: string;
   readonly value: string;
@@ -53,7 +54,10 @@ export const TextField = <M>(h: Html.H<M>, options: TextFieldOptions<M>) => {
     .children(
       h.label
         .attr("for", options.id)
-        .class("field-label")
+        .class(
+          "field-label",
+          ...(options.hideLabel === true ? ["sr-only"] : [])
+        )
         .children(options.label),
       h.div.class("field-control").children(
         options.leading,
@@ -104,6 +108,7 @@ export const SearchField = <M>(
     TextField(h, {
       disabled: options.disabled,
       error: options.error,
+      hideLabel: options.hideLabel,
       id: options.id,
       label: options.label,
       leading: Icon(h, { name: "search" }),

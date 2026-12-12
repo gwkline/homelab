@@ -82,7 +82,44 @@ const Probe = Html.component({
     ),
 });
 
+const LinkProbe = Html.component({
+  message: ProbeMessage,
+  model: Schema.Null,
+  name: "LinkProbe",
+}).make({
+  init: () => null,
+  update: { PressedRow: ($) => $ },
+  view: (h) =>
+    h.div.children(
+      ...(["table", "cards"] as const).map((mode) =>
+        DataTableNarrow(h, {
+          caption: "Machines",
+          columns: COLUMNS,
+          empty: "Empty",
+          mode,
+          rowHref: (row: Machine) => `/machines/${row.name}`,
+          rowKey: (row: Machine) => row.name,
+          rows: ROWS,
+        })
+      )
+    ),
+});
+
 describe("the DataTable narrow layout", () => {
+  it.effect("renders real links in both modes when requested", () =>
+    Effect.gen(function* () {
+      const root = yield* TestHost.mount(LinkProbe, {});
+      const links = Locator.all(root.container, Locator.tag("a"));
+      assert.equal(links.length, 2);
+      for (const link of links) {
+        assert.equal(
+          Locator.all(link, Locator.attr("href", "/machines/agent-1")).length,
+          1
+        );
+      }
+    }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
+  );
+
   it.effect("titles the card with the first-priority field", () =>
     Effect.gen(function* () {
       const root = yield* TestHost.mount(Probe, {});
