@@ -10,7 +10,6 @@ import type {
 import { DataTable } from "@homelab/design/DataTable";
 import { TableStates } from "@homelab/design/DataTable/States";
 import { Meter } from "@homelab/design/Meter";
-import { SummaryStrip } from "@homelab/design/StatTile";
 import type { Machine } from "@homelab/domain/machine";
 import type { Html } from "effect/ui/html";
 
@@ -22,7 +21,6 @@ import {
   MachinesPageDef,
   ageOf,
   machineOrder,
-  freshnessOf,
   statusDataOf,
   statusOf,
   tableStateOf,
@@ -84,11 +82,35 @@ const UsageCell = <M>(
   });
 };
 
-// The last trend sample as the tile's number: one source for the
-// cluster reading and its sparkline, capacity-weighted on the server.
-const lastOf = (
-  samples: readonly { readonly at: number; readonly value: number }[]
-): number | undefined => samples.at(-1)?.value;
+// Weight only observed, valid readings by the capacity they describe.
+export const clusterUsage = (
+  machines: readonly Machine[],
+  usage: ReadonlyMap<string, MachineUsage>,
+  issues: ReadonlyMap<string, MachineUsageIssue>,
+  field: "cpu" | "memory"
+): { readonly value: number | undefined; readonly covered: number } => {
+  let weighted = 0;
+  let capacity = 0;
+  let covered = 0;
+  for (const machine of machines) {
+    const size = field === "cpu" ? machine.cpuCores : machine.memoryBytes;
+    const percent = percentOf(usage.get(machine.name), field);
+    if (
+      size <= 0 ||
+      percent === undefined ||
+      issues.has(`${machine.name}:${field}`)
+    ) {
+      continue;
+    }
+    weighted += percent * size;
+    capacity += size;
+    covered += 1;
+  }
+  return {
+    covered,
+    value: capacity > 0 ? weighted / capacity / 100 : undefined,
+  };
+};
 
 export const listBodyFragment = MachinesPageDef.fragment(
   (
@@ -109,62 +131,61 @@ export const listBodyFragment = MachinesPageDef.fragment(
       .filter((machine) => machine.name.includes(view.filter))
       .toSorted(machineOrder(view.sort, view.dir, usage));
     const ready = watch.machines.filter((machine) => machine.ready).length;
-    const clusterState = freshnessOf(reading);
+    const unready = watch.machines.filter((machine) => !machine.ready);
+    const cpu = clusterUsage(watch.machines, usage, issues, "cpu");
+    const memory = clusterUsage(watch.machines, usage, issues, "memory");
     return h.div.class("page-body").children(
-      // The strip reads the cluster through the fold's own trend: the
-      // tiles' numbers are the trend's last samples, so the number and
-      // its sparkline are one story, capacity-weighted on the server.
-      SummaryStrip(h, {
-        label: "Cluster summary",
-        tiles: [
-          {
-            href: AppRoute.Machines.href(),
-            label: "Machines",
-            state: clusterState,
-            value: `${watch.machines.length}`,
-          },
-          {
-            label: "Ready",
-            value: `${ready}`,
-          },
-          {
-            label: "Cluster CPU",
-            state: clusterState,
-            trend:
-              watch.usageTrend.cpu.length === 0
-                ? undefined
-                : {
-                    _tag: "ok",
-                    readings: watch.usageTrend.cpu.map(
-                      (sample) => sample.value
-                    ),
-                  },
-            unit: "%",
-            value:
-              lastOf(watch.usageTrend.cpu) === undefined
-                ? undefined
-                : `${lastOf(watch.usageTrend.cpu)?.toFixed(0)}`,
-          },
-          {
-            label: "Cluster memory",
-            state: clusterState,
-            trend:
-              watch.usageTrend.memory.length === 0
-                ? undefined
-                : {
-                    _tag: "ok",
-                    readings: watch.usageTrend.memory.map(
-                      (sample) => sample.value
-                    ),
-                  },
-            unit: "%",
-            value:
-              lastOf(watch.usageTrend.memory) === undefined
-                ? undefined
-                : `${lastOf(watch.usageTrend.memory)?.toFixed(0)}`,
-          },
-        ],
-      }),
+      h.ul
+        .class("machines-summary")
+        .attr("aria-label", "Cluster summary")
+        .children(
+          h.li
+            .class("machines-tile")
+            .children(
+              h.span.class("stat-tile-label").children("Machines"),
+              h.strong
+                .class("stat-tile-number")
+                .children(`${watch.machines.length}`)
+            ),
+          h.li
+            .class("machines-tile")
+            .children(
+              h.span.class("stat-tile-label").children("Ready"),
+              h.strong
+                .class("stat-tile-number")
+                .children(`${ready} of ${watch.machines.length}`),
+              h.span
+                .class("machines-tile-detail")
+                .children(
+                  unready.length === 0
+                    ? "All machines ready"
+                    : `Not ready: ${unready.map((machine) => machine.name).join(", ")}`
+                )
+            ),
+          ...(
+            [
+              ["Cluster CPU", cpu],
+              ["Cluster memory", memory],
+            ] as const
+          ).map(([label, metric]) =>
+            h.li
+              .class("machines-tile")
+              .key(label)
+              .children(
+                h.span.class("stat-tile-label").children(label),
+                Meter(h, {
+                  label,
+                  thresholds: USAGE_THRESHOLDS,
+                  value: metric.value,
+                }),
+                h.span
+                  .class("machines-tile-detail")
+                  .children(
+                    `${metric.covered} of ${watch.machines.length} machines observed`
+                  )
+              )
+          )
+        ),
       // The source's story, in the states layer's words: a skeleton
       // while connecting, a sentence when refused, a banner when the
       // data ages — and nothing at all when the page is live.
@@ -187,76 +208,175 @@ export const listBodyFragment = MachinesPageDef.fragment(
             .children(
               view.filter === "" ? "No machines." : "No machines match."
             )
-        : DataTable(h, {
-            caption: "Machines in this cluster",
-            columns: [
-              { key: "name", label: "Machine" },
-              { key: "status", label: "Status" },
-              { key: "roles", label: "Roles" },
-              { align: "end", key: "ip", label: "Address" },
-              { align: "end", key: "cpu", label: "CPU" },
-              { align: "end", key: "memory", label: "Memory" },
-              { align: "end", key: "disk", label: "Disk" },
-              { key: "age", label: "Age" },
-            ],
-            empty: "No machines match.",
-            onRowActivate: (machine: Machine) =>
-              MachinesMessage.PressedRow({ name: machine.name }),
-            onSortColumn: (key) => MachinesMessage.PressedSort({ column: key }),
-            // The row-link contract's page half, in full types: the
-            // anchor stays the keyboard path, the click rides the row.
-            row: (rowH, { activate, row: machine }) => {
-              const base = rowH.tr
-                .key(machine.name)
-                .attrs(activate === undefined ? {} : { "data-activate": "" });
-              const wired =
-                activate === undefined ? base : base.on("click", activate);
-              return wired.children(
-                rowH.td.children(
-                  rowH.a
-                    .attr(
-                      "href",
-                      AppRoute.Machine.href({
-                        params: { name: machine.name },
+        : h.div.class("machines-results").children(
+            h.div.class("machines-narrow").children(
+              h.div
+                .class("machines-sort")
+                .attr("aria-label", "Sort machines")
+                .children(
+                  ...(
+                    [
+                      "name",
+                      "status",
+                      "roles",
+                      "ip",
+                      "cpu",
+                      "memory",
+                      "disk",
+                      "age",
+                    ] as const
+                  ).map((column) =>
+                    h.button
+                      .attrs({
+                        "aria-label": `Sort by ${column}`,
+                        "aria-pressed": view.sort === column ? "true" : "false",
+                        type: "button",
                       })
-                    )
-                    .class("machine-link")
-                    .children(machine.name)
+                      .on("click", MachinesMessage.PressedSort({ column }))
+                      .children(
+                        `${column}${view.sort === column ? { asc: " ↑", desc: " ↓" }[view.dir] : ""}`
+                      )
+                  )
                 ),
-                rowH.td.children(
-                  rowH.span
-                    .attrs({ "data-status": statusDataOf(machine) })
-                    .class("status")
-                    .children(
-                      rowH.span
-                        .class("status-dot")
-                        .attrs({ "aria-hidden": "true" }),
-                      statusOf(machine)
-                    )
-                ),
-                rowH.td.children(machine.roles.join(", ") || "—"),
-                rowH.td.children(machine.internalIp ?? "—"),
-                rowH.td.children(
-                  UsageCell(rowH, machine, usage, issues, "cpu")
-                ),
-                rowH.td.children(
-                  UsageCell(rowH, machine, usage, issues, "memory")
-                ),
-                rowH.td.children(
-                  UsageCell(rowH, machine, usage, issues, "disk")
-                ),
-                rowH.td.children(
-                  rowH.span
-                    .class("data")
-                    .attrs({ title: machine.created })
-                    .children(ageOf(machine.created, watch.lastUpdatedAt))
+              h.ul
+                .class("data-table-cards")
+                .attr("aria-label", "Machines in this cluster")
+                .children(
+                  ...rows.map((machine) =>
+                    h.li
+                      .key(machine.name)
+                      .class("data-table-card")
+                      .children(
+                        h.h3.class("data-table-card-title").children(
+                          h.a
+                            .class("machine-link")
+                            .attr(
+                              "href",
+                              AppRoute.Machine.href({
+                                params: { name: machine.name },
+                              })
+                            )
+                            .children(machine.name)
+                        ),
+                        h.dl.class("data-table-card-fields").children(
+                          ...(
+                            [
+                              ["Status", statusOf(machine)],
+                              ["Roles", machine.roles.join(", ") || "—"],
+                              ["Address", machine.internalIp ?? "—"],
+                              ...(["cpu", "memory", "disk"] as const).map(
+                                (field) => {
+                                  const issue = issues.get(
+                                    `${machine.name}:${field}`
+                                  );
+                                  const value = percentOf(
+                                    usage.get(machine.name),
+                                    field
+                                  );
+                                  let text =
+                                    value === undefined
+                                      ? "Unavailable"
+                                      : `${Math.round(value)}%`;
+                                  if (issue !== undefined) {
+                                    text = `⚠ ${issue.value.toFixed(0)}% (invalid)`;
+                                  }
+                                  return [field.toUpperCase(), text] as const;
+                                }
+                              ),
+                              [
+                                "Age",
+                                ageOf(machine.created, watch.lastUpdatedAt),
+                              ],
+                            ] as const
+                          ).map(([label, value]) =>
+                            h.div
+                              .class("data-table-card-field")
+                              .children(
+                                h.dt.children(label),
+                                h.dd.children(value)
+                              )
+                          )
+                        )
+                      )
+                  )
                 )
-              );
-            },
-            rowKey: (machine) => machine.name,
-            rows,
-            sort: { column: view.sort, dir: view.dir },
-          })
+            ),
+            h.div.class("machines-wide").children(
+              DataTable(h, {
+                caption: "Machines in this cluster",
+                columns: [
+                  { key: "name", label: "Machine" },
+                  { key: "status", label: "Status" },
+                  { key: "roles", label: "Roles" },
+                  { align: "end", key: "ip", label: "Address" },
+                  { align: "end", key: "cpu", label: "CPU" },
+                  { align: "end", key: "memory", label: "Memory" },
+                  { align: "end", key: "disk", label: "Disk" },
+                  { key: "age", label: "Age" },
+                ],
+                empty: "No machines match.",
+                onRowActivate: (machine: Machine) =>
+                  MachinesMessage.PressedRow({ name: machine.name }),
+                onSortColumn: (key) =>
+                  MachinesMessage.PressedSort({ column: key }),
+                // The row-link contract's page half, in full types: the
+                // anchor stays the keyboard path, the click rides the row.
+                row: (rowH, { activate, row: machine }) => {
+                  const base = rowH.tr
+                    .key(machine.name)
+                    .attrs(
+                      activate === undefined ? {} : { "data-activate": "" }
+                    );
+                  const wired =
+                    activate === undefined ? base : base.on("click", activate);
+                  return wired.children(
+                    rowH.td.children(
+                      rowH.a
+                        .attr(
+                          "href",
+                          AppRoute.Machine.href({
+                            params: { name: machine.name },
+                          })
+                        )
+                        .class("machine-link")
+                        .children(machine.name)
+                    ),
+                    rowH.td.children(
+                      rowH.span
+                        .attrs({ "data-status": statusDataOf(machine) })
+                        .class("status")
+                        .children(
+                          rowH.span
+                            .class("status-dot")
+                            .attrs({ "aria-hidden": "true" }),
+                          statusOf(machine)
+                        )
+                    ),
+                    rowH.td.children(machine.roles.join(", ") || "—"),
+                    rowH.td.children(machine.internalIp ?? "—"),
+                    rowH.td.children(
+                      UsageCell(rowH, machine, usage, issues, "cpu")
+                    ),
+                    rowH.td.children(
+                      UsageCell(rowH, machine, usage, issues, "memory")
+                    ),
+                    rowH.td.children(
+                      UsageCell(rowH, machine, usage, issues, "disk")
+                    ),
+                    rowH.td.children(
+                      rowH.span
+                        .class("data")
+                        .attrs({ title: machine.created })
+                        .children(ageOf(machine.created, watch.lastUpdatedAt))
+                    )
+                  );
+                },
+                rowKey: (machine) => machine.name,
+                rows,
+                sort: { column: view.sort, dir: view.dir },
+              })
+            )
+          )
     );
   }
 );

@@ -1,15 +1,5 @@
-// The machines list — the reference slice every page task copies (SP-29):
-// the whole landed vocabulary composed at final quality. The header
-// carries the freshness word and the search field; the summary strip
-// reads the cluster through the fold's own trend; the table carries
-// meters in the usage columns, numeric alignment, row links whose
-// affordance this page wires; and the states layer tells the source's
-// story — loading is a skeleton, a refused source is a sentence, stale
-// keeps the last good rows on screen under its banner. Every view
-// choice (sort, filter) stays in the URL; no render reads the clock —
-// ages and staleness ride the data's own timestamps.
+// The list keeps its sort and filter in the route and reads freshness from the shared shell.
 
-import { Freshness } from "@homelab/design/Freshness";
 import { PageHeader } from "@homelab/design/PageHeader";
 import { SearchField } from "@homelab/design/TextField";
 import { Command, Component, Router } from "effect/ui";
@@ -18,11 +8,10 @@ import { readStream } from "../data/reading.ts";
 import { AppRoute } from "../registry/routes.ts";
 import { listBodyFragment } from "./machines-list.ts";
 import type { SortColumn } from "./machines-page-def.ts";
-import {
-  MachinesMessage,
-  MachinesPageDef,
-  freshnessOf,
-} from "./machines-page-def.ts";
+import { MachinesMessage, MachinesPageDef } from "./machines-page-def.ts";
+
+import "./machines-list.css";
+
 import { MachineQueries } from "./queries.ts";
 
 const MachinesPage = MachinesPageDef.make({
@@ -64,7 +53,7 @@ const MachinesPage = MachinesPageDef.make({
     const reading = readStream(h.queries.machines);
     return h.section
       .attrs({ "aria-label": "Machines" })
-      .class("page")
+      .class("page", "machines-page")
       .children(
         PageHeader(h, {
           actions: SearchField(h, {
@@ -72,17 +61,9 @@ const MachinesPage = MachinesPageDef.make({
             label: "Filter machines",
             onClear: () => MachinesMessage.UpdatedFilter({ value: "" }),
             onUpdate: (value) => MachinesMessage.UpdatedFilter({ value }),
+            placeholder: "Filter machines…",
             value: filter,
           }),
-          status:
-            reading.data === null
-              ? null
-              : Freshness(h, {
-                  // Without an age the word is the whole story — the
-                  // page never reads the clock to derive one.
-                  staleAfter: Number.MAX_SAFE_INTEGER,
-                  status: freshnessOf(reading),
-                }),
           title: "Machines",
         }),
         reading.data === null

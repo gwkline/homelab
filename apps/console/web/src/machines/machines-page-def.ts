@@ -4,7 +4,6 @@
 // and nav entry live in machines-route.ts (leaves).
 import type { MachineUsage, MachinesWatch } from "@homelab/api/machines";
 import type { TableState } from "@homelab/design/DataTable/States";
-import type { FreshnessSource } from "@homelab/design/Freshness";
 import type { Machine } from "@homelab/domain/machine";
 import { Order, Schema } from "effect";
 import { UiSchema } from "effect/ui";
@@ -142,18 +141,4 @@ export const tableStateOf = (reading: Reading<MachinesWatch>): TableState => {
     };
   }
   return { kind: "live" };
-};
-
-// The freshness word the header carries: the fold's own source states,
-// in the freshness vocabulary's terms.
-export const freshnessOf = (
-  reading: Reading<MachinesWatch>
-): FreshnessSource => {
-  if (reading.state === "denied") {
-    return "denied";
-  }
-  if (reading.state === "reconnecting") {
-    return "reconnecting";
-  }
-  return "live";
 };

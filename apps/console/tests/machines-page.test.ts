@@ -7,6 +7,7 @@ import { Router } from "effect/ui";
 import { assert, describe } from "vitest";
 
 import { MachinesClient } from "../web/src/client.ts";
+import { clusterUsage } from "../web/src/machines/machines-list.ts";
 import { MachinesPageLive } from "../web/src/machines/machines-page.ts";
 import { AppRoute } from "../web/src/registry/routes.ts";
 import { mountPage } from "../web/test/harness/mount-page.ts";
@@ -55,4 +56,46 @@ describe("the page-test harness", () => {
       );
     });
   });
+});
+
+const machine = (name: string, cpuCores: number) => ({
+  arch: "",
+  conditions: [],
+  cordoned: false,
+  cpuCores,
+  created: "",
+  internalIp: null,
+  kernelVersion: "",
+  kubeletVersion: "",
+  memoryBytes: cpuCores,
+  name,
+  os: "",
+  podCapacity: 0,
+  ready: true,
+  roles: [],
+});
+
+it("weights observed usage by capacity and reports partial coverage", () => {
+  const machines = [machine("a", 1), machine("b", 3), machine("c", 2)];
+  const usage = new Map([
+    ["a", { name: "a", cpuPercent: 20 }],
+    ["b", { name: "b", cpuPercent: 60 }],
+  ]);
+  assert.deepEqual(clusterUsage(machines, usage, new Map(), "cpu"), {
+    value: 0.5,
+    covered: 2,
+  });
+  assert.deepEqual(clusterUsage(machines, new Map(), new Map(), "cpu"), {
+    value: undefined,
+    covered: 0,
+  });
+  assert.deepEqual(
+    clusterUsage(
+      machines,
+      usage,
+      new Map([["b:cpu", { name: "b", field: "cpu", value: 120 }]]),
+      "cpu"
+    ),
+    { value: 0.2, covered: 1 }
+  );
 });
