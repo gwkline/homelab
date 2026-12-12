@@ -1,0 +1,11 @@
+# Work T3 desktop
+
+This is the work-only T3 instance pinned to the desktop node. Its existing `data-work-t3code-desktop` and `t3state-work-t3code-desktop` claims are independent single-writer volumes. Claim requests are not local-path filesystem quotas. Keep the namespace's restricted pod-security and default-deny network policy: the pod has no host Docker socket, `/dev/kvm`, service-account token or personal credential mounts.
+
+Docker and the localhost service relay target the desktop's separate work-only VM using the dedicated mTLS client material on the `t3state` PVC. `work-vm` is a non-secret ConfigMap-mounted script; its pinned SSH host key and private client key stay on that PVC. A new empty PVC has none of these credentials: provision the VM and client material using [the VM runbook](../work-docker-vm/README.md) before using Docker or `work-vm`. Missing credentials fail the client connection; they must never be committed to this repo.
+
+The guest has its own filesystem. Docker bind paths are guest paths, not the T3 pod's paths, and Firecracker/ZFS tests run inside the VM with `work-vm`. Transfer a deliberate source snapshot with no real `.env` files, private keys, credentials or tokens. Live T3 worktrees and their git metadata must not be mounted into the guest wholesale.
+
+The deployer manages this StatefulSet and exactly two ConfigMaps (`work-docker-desktop-endpoint`, `work-desktop-vm-cli`). A cluster admin must first create those ConfigMaps and apply the deployer Role from `deploy/deployer/base/rbac.yaml`, then apply `deploy/deployer/base` to update its script. The deployer's namespaced Role can get/patch only those two work ConfigMaps, not Secrets. Services, claims, ingress and network policies remain manual/bootstrap resources. The desktop VM's own tightly scoped egress policy and watcher RBAC live in `deploy/work-docker-vm/base`.
+
+The work desktop's 38 GiB memory limit and personal desktop's 18 GiB limit are Kubernetes ceilings, not physical reservations. The VM's separate 8 GiB guest allocation and host reserve compete for the same node RAM; its 120 GiB loop-backed filesystem shares physical space with the node and retains independent host/free-space guards. Never bypass a low-space refusal to start a build.

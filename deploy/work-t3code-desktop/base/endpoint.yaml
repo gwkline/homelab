@@ -1,0 +1,9 @@
+# This endpoint is only reachable by the work desktop pod; the host also
+# independently checks the live pod's identity before permitting access.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: work-docker-desktop-endpoint
+  namespace: work
+data:
+  host: "10.42.1.1"
