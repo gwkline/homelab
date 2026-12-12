@@ -6,12 +6,15 @@
 // shell from what these modules export and never changes again.
 import { Component } from "effect/ui";
 
-import { GalleryLive } from "../gallery/route.ts";
 import { MachinePageLive } from "../machines/machine-page.ts";
 import { MachinesPageLive } from "../machines/machines-page.ts";
 import { MachinesNav } from "../machines/machines-route.ts";
 import type { NavEntry } from "./page.ts";
 import { AppRoute } from "./routes.ts";
+
+const Gallery = Component.lazy("DesignGallery", () =>
+  import("../gallery/route.ts").then((module) => module.GalleryLive)
+);
 
 // The shell's children, keyed as its view places them. Each entry
 // carries its own condition: the detail page unmounts when its route
@@ -23,7 +26,7 @@ export const childrenOf = (route: AppRoute) => ({
       key: route.params.name,
       props: { machine: route.params.name },
     }),
-  gallery: route._tag === "Gallery" && Component.child(GalleryLive, {}),
+  gallery: route._tag === "Gallery" && Component.child(Gallery, {}),
   list: Component.child(MachinesPageLive, { props: { route } }),
 });
 

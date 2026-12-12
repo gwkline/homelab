@@ -85,7 +85,16 @@ const pageFor = AppDef.fragment((h, model: { route: AppRoute }) => {
     });
   }
   if (model.route._tag === "Gallery") {
-    return h.children.gallery();
+    return h.children.gallery({
+      fallback: (state) =>
+        state._tag === "Failure"
+          ? h.p
+              .attr("role", "alert")
+              .children(
+                "The design gallery could not load. Reload the page to try again."
+              )
+          : h.p.attr("role", "status").children("Opening the design gallery…"),
+    });
   }
   if (model.route._tag === "NotFound") {
     return h.section.class("page").children(
