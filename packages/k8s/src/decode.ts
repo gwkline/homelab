@@ -35,6 +35,7 @@ const NodeJson = Schema.Struct({
     conditions: Schema.optional(
       Schema.Array(
         Schema.Struct({
+          lastTransitionTime: Schema.optional(Schema.NullOr(Schema.String)),
           status: Schema.Literals(["True", "False", "Unknown"]),
           type: Schema.String,
         })
@@ -147,6 +148,7 @@ export const machineFromNodeJson = (json: typeof NodeJson.Type): Machine => {
   return {
     arch: nodeInfo?.architecture ?? "unknown",
     conditions: (json.status.conditions ?? []).map((condition) => ({
+      lastTransitionTime: condition.lastTransitionTime ?? null,
       status: condition.status,
       type: condition.type,
     })),

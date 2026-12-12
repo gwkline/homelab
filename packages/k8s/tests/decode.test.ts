@@ -27,7 +27,11 @@ const nodeJson = {
       { type: "InternalIP", address: "10.0.0.10" },
     ],
     conditions: [
-      { type: "MemoryPressure", status: "False" },
+      {
+        type: "MemoryPressure",
+        status: "False",
+        lastTransitionTime: "2026-10-31T22:12:00Z",
+      },
       { type: "Ready", status: "True" },
     ],
     capacity: { cpu: "32", memory: "65536Mi", pods: "110" },
@@ -52,6 +56,14 @@ it.effect("a full node decodes into the machine projection", () =>
     assert.deepEqual(machine.memoryBytes, 68_719_476_736);
     assert.deepEqual(machine.podCapacity, 110);
     assert.deepEqual(machine.kubeletVersion, "v1.36.4+k3s1");
+    assert.deepEqual(machine.conditions, [
+      {
+        type: "MemoryPressure",
+        status: "False",
+        lastTransitionTime: "2026-10-31T22:12:00Z",
+      },
+      { type: "Ready", status: "True", lastTransitionTime: null },
+    ]);
   })
 );
 

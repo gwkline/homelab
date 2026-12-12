@@ -135,11 +135,38 @@ export const nodeObject = (machine: FixtureMachine): FixtureNodeObject => {
         memory: `${machine.memoryGiB * 1024}Mi`,
         pods: "110",
       },
-      conditions: [readyCondition(machine), pressureCondition(machine)],
+      conditions: [
+        readyCondition(machine),
+        pressureCondition(machine),
+        standardFalseCondition(
+          machine,
+          "DiskPressure",
+          "KubeletHasNoDiskPressure"
+        ),
+        standardFalseCondition(
+          machine,
+          "PIDPressure",
+          "KubeletHasSufficientPID"
+        ),
+        standardFalseCondition(machine, "NetworkUnavailable", "RouteCreated"),
+      ],
       nodeInfo: NODE_INFO,
     },
   };
 };
+
+const standardFalseCondition = (
+  machine: FixtureMachine,
+  type: "DiskPressure" | "PIDPressure" | "NetworkUnavailable",
+  reason: string
+): FixtureNodeCondition => ({
+  lastHeartbeatTime: HEARTBEAT,
+  lastTransitionTime: machine.created,
+  message: "node reports the condition is not present",
+  reason,
+  status: "False",
+  type,
+});
 
 export const NODE_OBJECTS: readonly FixtureNodeObject[] =
   MACHINES.map(nodeObject);

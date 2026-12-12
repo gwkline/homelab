@@ -42,6 +42,9 @@ export const machineFixture = (
   conditions: [
     { status: ready ? "True" : "False", type: "Ready" },
     { status: "False", type: "MemoryPressure" },
+    { status: "False", type: "DiskPressure" },
+    { status: "False", type: "PIDPressure" },
+    { status: "False", type: "NetworkUnavailable" },
   ],
   cordoned: false,
   cpuCores: capacities.cores,

@@ -3,6 +3,7 @@ import { Schema } from "effect";
 // One row of a node's status.conditions as the panel reads it: the API's
 // own literal states, nothing more.
 export const MachineCondition = Schema.Struct({
+  lastTransitionTime: Schema.optional(Schema.NullOr(Schema.String)),
   status: Schema.Literals(["True", "False", "Unknown"]),
   type: Schema.String,
 });
@@ -13,7 +14,8 @@ export type MachineCondition = typeof MachineCondition.Type;
 // anything the API omitted.
 export const Machine = Schema.Struct({
   arch: Schema.String,
-  conditions: Schema.Array(MachineCondition),
+  // Optional for snapshots persisted before condition details were added.
+  conditions: Schema.optional(Schema.Array(MachineCondition)),
   // Cordon holds new pods but the node keeps serving; the UI shows it
   // beside ready rather than folding it in, because both matter.
   cordoned: Schema.Boolean,

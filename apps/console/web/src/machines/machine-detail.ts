@@ -6,13 +6,13 @@ import { MachineHistoryError } from "@homelab/api/machines";
 import { DataTable } from "@homelab/design/DataTable";
 import { Freshness } from "@homelab/design/Freshness";
 import { KeyValueGrid } from "@homelab/design/KeyValueGrid";
-import { StatusBadge } from "@homelab/design/Status";
 import { Data } from "@homelab/design/Text";
-import type { Machine, MachineCondition } from "@homelab/domain/machine";
+import type { Machine } from "@homelab/domain/machine";
 import type { PodSummary } from "@homelab/domain/pod";
 import { AsyncResult } from "effect/reactivity";
 import type { Html } from "effect/ui/html";
 
+import { MachineConditions } from "./machine-conditions.ts";
 import type { PodSort } from "./machine-page-def.ts";
 import {
   MachineMessage,
@@ -83,53 +83,8 @@ export const Facts = MachinePageDef.fragment(
       )
 );
 
-// The node's conditions, each with its own word: the API's True and
-// False and Unknown are statuses in the shared vocabulary's terms, and
-// the type carries the meaning — never colour alone.
-const conditionStatus = (
-  condition: MachineCondition
-): "ok" | "danger" | "warn" => {
-  if (condition.status === "True") {
-    return "ok";
-  }
-  if (condition.status === "False") {
-    return "danger";
-  }
-  return "warn";
-};
-
 export const Conditions = MachinePageDef.fragment((h, machine: Machine) =>
-  h.section
-    .attrs({ "aria-label": `Conditions for ${machine.name}` })
-    .class("panel")
-    .children(
-      h.div
-        .class("panel-header")
-        .children(h.h2.class("panel-title").children("Conditions")),
-      h.div
-        .class("panel-body")
-        .children(
-          machine.conditions.length === 0
-            ? h.p
-                .attr("role", "status")
-                .children("No conditions reported for this node.")
-            : h.ul
-                .class("conditions")
-                .children(
-                  ...machine.conditions.map((condition) =>
-                    h.li
-                      .key(condition.type)
-                      .children(
-                        StatusBadge(
-                          h,
-                          conditionStatus(condition),
-                          `${condition.type}: ${condition.status}`
-                        )
-                      )
-                  )
-                )
-        )
-    )
+  MachineConditions(h, machine)
 );
 
 // The three load charts on the axis system: CPU and memory scaled to
