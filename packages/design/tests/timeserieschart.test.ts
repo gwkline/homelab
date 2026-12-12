@@ -126,6 +126,25 @@ const Probe = Html.component({
   view: (h) => h.div.children(chart(h)),
 });
 
+const SingleSeriesProbe = Html.component({
+  message: ProbeMessage,
+  model: Schema.Null,
+  name: "ChartSingleSeriesProbe",
+}).make({
+  init: () => null,
+  update: () => null,
+  view: (h) =>
+    TimeSeriesChart(h, {
+      format: (value) => `${value}%`,
+      scale: { max: 100, min: 0 },
+      series: [
+        { label: "CPU", points: seriesOf(0) },
+        { label: "Memory", points: [] },
+      ],
+      subject: "Machine load",
+    }),
+});
+
 const HoverProbe = Html.component({
   message: ProbeMessage,
   model: Schema.Null,
@@ -198,6 +217,47 @@ describe("the chart", () => {
       assert.include(words, "now 40%");
       assert.include(words, "CPU");
     }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
+  );
+
+  it.effect(
+    "keeps a single plotted series at 0% visible without a legend",
+    () =>
+      Effect.gen(function* () {
+        const root = yield* TestHost.mount(SingleSeriesProbe, {});
+        assert.isEmpty(
+          Locator.all(root.container, Locator.className("chart-legend"))
+        );
+
+        const svg = root.get(Locator.tag("svg"));
+        const [width, height] =
+          svg.attrs?.viewBox?.split(" ").slice(2).map(Number) ?? [];
+        assert.equal(svg.attrs?.preserveAspectRatio, "none");
+
+        const labels = Locator.all(
+          root.container,
+          Locator.className("ts-time")
+        );
+        const ticks = Locator.all(
+          root.container,
+          Locator.className("chart-tick")
+        );
+        assert.isNotEmpty(labels);
+        assert.deepEqual(
+          labels.map((label) => label.attrs?.style),
+          ticks.map(
+            (tick) => `left:${(Number(tick.attrs?.x1) / Number(width)) * 100}%`
+          )
+        );
+
+        const line = root.get(Locator.tag("polyline"));
+        const firstY = Number(line.attrs?.points?.split(" ")[0]?.split(",")[1]);
+        const zero = root.get(Locator.text("0%", { exact: true }));
+        assert.isBelow(firstY, Number(height));
+        assert.include(
+          zero.attrs?.style,
+          `top:${(firstY / Number(height)) * 100}%`
+        );
+      }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
   );
 
   it.effect("paints the crosshair and the readout only under a hover", () =>

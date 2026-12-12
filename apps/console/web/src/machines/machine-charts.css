@@ -1,0 +1,20 @@
+.machine-charts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s4);
+}
+
+.machine-charts .panel-title {
+  margin: 0;
+}
+
+.machine-chart-current {
+  font-weight: var(--weight-semibold);
+}
+
+/* slop: media queries cannot read var() tokens */
+@media (min-width: 1280px) {
+  .machine-charts {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}

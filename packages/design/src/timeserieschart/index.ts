@@ -1,13 +1,8 @@
 import type { Html } from "effect/ui/html";
 
-import type { TimeSeriesPoint, TimeSeriesScale, TimeTick } from "./axis.ts";
-import {
-  nearestAt,
-  scaleOf,
-  timeLabel,
-  timeTicks,
-  valueTicks,
-} from "./axis.ts";
+import type { TimeSeriesPoint } from "./axis.ts";
+import { nearestAt, scaleOf, timeLabel } from "./axis.ts";
+import { TimeSeriesPlot } from "./plot.ts";
 
 import "./timeserieschart.css";
 
@@ -24,15 +19,6 @@ export interface ChartSeries {
   readonly label: string;
   readonly points: readonly TimeSeriesPoint[];
 }
-
-// The plot's geometry is fixed, not stretched: hover must be pure
-// math (pointer x over the plot's own width maps to a time), and an
-// aspect-stretched svg would lie about where the pointer is. Narrow
-// screens scroll the frame exactly as they scroll tables.
-const WIDTH = 640;
-const PLOT_HEIGHT = 160;
-const TOP = 8;
-const BOTTOM = PLOT_HEIGHT - 20;
 
 export interface TimeSeriesChartOptions<M> {
   // The caller's word for a value: gridline labels and the hover
@@ -59,30 +45,10 @@ export interface TimeSeriesChartOptions<M> {
   readonly unavailable?: string | undefined;
 }
 
-const yAt = (value: number, scale: TimeSeriesScale): number => {
-  const span = scale.max - scale.min;
-  const height = span === 0 ? 1 : span;
-  return TOP + (BOTTOM - TOP) * (1 - (value - scale.min) / height);
-};
-
-const pathOf = (
-  points: readonly TimeSeriesPoint[],
-  scale: TimeSeriesScale,
-  from: number,
-  span: number
-): string =>
-  points
-    .map((point) => {
-      const x = ((point.at - from) / span) * WIDTH;
-      return `${x.toFixed(1)},${yAt(point.value, scale).toFixed(1)}`;
-    })
-    .join(" ");
-
 // The general time-series chart (DS-14): multiple named series over
 // one shared axis system, value gridlines labelled at their lines, time
-// ticks that land on clock boundaries, a hover readout that is pure
-// math on the fixed plot, and a text alternative that speaks the
-// trend for a reader who cannot see the lines.
+// ticks that land on clock boundaries, a hover readout, and a text
+// alternative that speaks the trend for a reader who cannot see the lines.
 export const TimeSeriesChart = <M>(
   h: Html.H<M>,
   options: TimeSeriesChartOptions<M>
@@ -114,10 +80,6 @@ export const TimeSeriesChart = <M>(
   const ats = withData.flatMap((series) => series.points.map((p) => p.at));
   const from = Math.min(...ats);
   const to = Math.max(...ats);
-  const span = to - from || 1;
-
-  const grid = valueTicks(scale);
-  const ticks: readonly TimeTick[] = timeTicks(from, to);
   const crossesDays =
     new Date(from).toDateString() !== new Date(to).toDateString();
 
@@ -137,6 +99,7 @@ export const TimeSeriesChart = <M>(
 
   // The hover readout: the nearest sample's time and every series'
   // value at it, in series order — the same order the legend reads.
+  const hoverAt = options.hoverAt ?? null;
   const readoutWords = (): string => {
     if (hoverAt === null) {
       return "";
@@ -156,25 +119,6 @@ export const TimeSeriesChart = <M>(
     return `${timeLabel(hoverAt, crossesDays)} — ${words}`;
   };
 
-  const plot = h.svg
-    .attrs({
-      "aria-hidden": "true",
-      viewBox: `0 0 ${WIDTH} ${PLOT_HEIGHT}`,
-    })
-    .class("ts-chart");
-  // Pointer handlers only when the caller listens: the chart without
-  // hover is a picture, not a control.
-  const { onHover } = options;
-  const hoverAt = options.hoverAt ?? null;
-  const interactive =
-    onHover === undefined
-      ? plot
-      : plot
-          .on("pointermove", (payload: { readonly x: number }) =>
-            onHover(from + (payload.x / WIDTH) * span)
-          )
-          .on("pointerleave", () => onHover(null));
-
   return h.div
     .attrs({
       "aria-label": `${options.subject}. ${alternative}. Window ${timeLabel(
@@ -182,93 +126,33 @@ export const TimeSeriesChart = <M>(
         crossesDays
       )} to ${timeLabel(to, false)}.`,
       role: "img",
-      // The frame scrolls when the plot outgrows the viewport, and a
-      // scrollable region belongs to the keyboard: axe fails the
-      // frame without it, and rightly.
+      // A narrow chart can scroll, including by keyboard.
       tabindex: "0",
     })
-    .class("chart-frame ts-frame")
+    .class("ts-frame")
     .children(
-      interactive.children(
-        h.g.children(
-          ...grid.map((tick) =>
-            h.line
-              .attrs({
-                x1: "0",
-                x2: String(WIDTH),
-                y1: String(yAt(tick.value, scale)),
-                y2: String(yAt(tick.value, scale)),
-              })
-              .class("chart-grid")
-          )
-        ),
-        ...withData.map((series, index) =>
-          h.polyline
-            .attrs({
-              fill: "none",
-              points: pathOf(series.points, scale, from, span),
-              "stroke-width": "1.5",
-            })
-            .class(`chart-line ts-series-${index}`)
-        ),
-        ...ticks.map((tick) =>
-          h.line
-            .attrs({
-              x1: String(((tick.at - from) / span) * WIDTH),
-              x2: String(((tick.at - from) / span) * WIDTH),
-              y1: String(TOP),
-              y2: String(BOTTOM),
-            })
-            .class("chart-tick")
-        ),
-        hoverAt === null
-          ? null
-          : h.line
-              .attrs({
-                x1: String(((hoverAt - from) / span) * WIDTH),
-                x2: String(((hoverAt - from) / span) * WIDTH),
-                y1: String(TOP),
-                y2: String(BOTTOM),
-              })
-              .class("chart-crosshair")
-      ),
-      // Gridline and tick labels are HTML, not svg text: they stay
-      // legible at every width instead of scaling with the plot. The
-      // positions are derived from the data — percentages of the
-      // frame, not design constants.
-      ...grid.map((tick) =>
-        h.span
-          .attrs({ "aria-hidden": "true" })
-          .class("ts-value")
-          .style({
-            top: `${((yAt(tick.value, scale) / PLOT_HEIGHT) * 100).toFixed(2)}%`,
-          })
-          .children(format(tick.value))
-      ),
-      ...ticks.map((tick) =>
-        h.span
-          .attrs({ "aria-hidden": "true" })
-          .class("ts-time")
-          .style({
-            left: `${(((tick.at - from) / span) * 100).toFixed(2)}%`,
-          })
-          .children(timeLabel(tick.at, tick.withDate))
-      ),
-      // The legend: the series' words beside their colour, because a
-      // line without its name is a guess.
-      h.ul
-        .attrs({ "aria-hidden": "true" })
-        .class("chart-legend")
-        .children(
-          ...withData.map((series, index) =>
-            h.li.children(
-              h.span.class(`chart-swatch ts-series-${index}`),
-              series.label
-            )
-          )
-        ),
-      // The hover readout, painted only when there is something to
-      // say: one line, time first, then every series' value at it.
+      TimeSeriesPlot(h, {
+        format,
+        from,
+        hoverAt,
+        onHover: options.onHover,
+        scale,
+        series: withData.map(({ points }) => points),
+        to,
+      }),
+      withData.length < 2
+        ? null
+        : h.ul
+            .attrs({ "aria-hidden": "true" })
+            .class("chart-legend")
+            .children(
+              ...withData.map((series, index) =>
+                h.li.children(
+                  h.span.class(`chart-swatch ts-series-${index}`),
+                  series.label
+                )
+              )
+            ),
       hoverAt === null
         ? null
         : h.p

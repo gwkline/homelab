@@ -149,20 +149,26 @@ export const timeTicks = (from: number, to: number): TimeTick[] => {
 // The readout words: the clock for a tick, the day too when the window
 // crosses one. The caller's locale does the words; the data does the
 // numbers, always.
-export const timeLabel = (at: number, withDate: boolean): string => {
-  const clock = new Date(at).toLocaleTimeString([], {
+export const clockLabel = (at: number, hourCycle?: "h23"): string =>
+  new Date(at).toLocaleTimeString([], {
     hour: "2-digit",
+    hourCycle,
     minute: "2-digit",
   });
+
+export const timeLabel = (at: number, withDate: boolean): string => {
+  const clock = clockLabel(at);
   if (!withDate) {
     return clock;
   }
-  const day = new Date(at).toLocaleDateString([], {
+  return `${dateLabel(at)}, ${clock}`;
+};
+
+export const dateLabel = (at: number): string =>
+  new Date(at).toLocaleDateString([], {
     day: "numeric",
     month: "short",
   });
-  return `${day}, ${clock}`;
-};
 
 // The nearest sample to a hover position: pure math on the window, no
 // DOM, no rounding stories — the sample whose timestamp is closest to

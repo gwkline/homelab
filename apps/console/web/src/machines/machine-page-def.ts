@@ -12,6 +12,8 @@ import { Html } from "effect/ui/html";
 
 import { GetMachineLoad, WatchMachinePods, WatchMachines } from "./queries.ts";
 
+import "./machine-charts.css";
+
 export const PodSort = Schema.Literals([
   "name",
   "namespace",
@@ -128,11 +130,14 @@ export const scaled = (
         value: (100 * point.value) / denominator,
       }));
 
+const percent = (value: number): string => `${value.toFixed(0)}%`;
+
 export const chartPanel = MachinePageDef.fragment(
   (
     h,
     label: string,
     points: readonly { readonly at: number; readonly value: number }[] | null,
+    current: number,
     subject: string
   ) =>
     h.section
@@ -141,19 +146,23 @@ export const chartPanel = MachinePageDef.fragment(
       .children(
         h.div
           .class("panel-header")
-          .children(h.h2.class("panel-title").children(label)),
-        // Percent charts are anchored to 0–100 (the LineChart's own
-        // rule, carried into the axis system): a chart that only
-        // fills its own min–max would lie about where saturation
-        // begins.
+          .children(
+            h.h2.class("panel-title").children(label),
+            h.span
+              .class("data machine-chart-current")
+              .children(
+                h.span.class("sr-only").children("Current: "),
+                percent(current)
+              )
+          ),
         h.div.class("panel-body").children(
           points === null
             ? h.p
                 .attr("role", "status")
-                .class("chart-empty")
+                .class("chart-state")
                 .children("No capacity to scale against.")
             : TimeSeriesChart(h, {
-                format: (value) => `${value.toFixed(0)}%`,
+                format: percent,
                 scale: { max: 100, min: 0 },
                 series: [{ label, points }],
                 subject,

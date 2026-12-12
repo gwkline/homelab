@@ -177,19 +177,19 @@ export const Load = MachinePageDef.fragment((h, machine: string) =>
               .attr("role", "status")
               .children("No samples for this machine in the metrics store.");
           }
-          // CPU and memory ride the auto-fit grid side by side; disk
-          // joins them in the same row when the frame allows it.
-          return h.div.class("charts").children(
+          return h.div.class("machine-charts").children(
             chartPanel(
               h,
               "CPU",
               scaled(value.cpuHistory, capacity.cores),
+              value.cpuPercent,
               "CPU in use, percent of capacity"
             ),
             chartPanel(
               h,
               "Memory",
               scaled(value.memoryHistory, capacity.bytes),
+              value.memoryPercent,
               "Memory in use, percent of capacity"
             ),
             // Disk history is already a percent; scaling it would
@@ -198,6 +198,7 @@ export const Load = MachinePageDef.fragment((h, machine: string) =>
               h,
               "Disk",
               value.diskHistory,
+              value.diskPercent,
               "Disk in use, percent of volume capacity"
             )
           );
