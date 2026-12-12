@@ -1,6 +1,6 @@
 // The shell's status bar: the cluster's state and data age from the
 // machines watch (the same query the page reads — UiRpc serves one
-// entry to every watcher), the command-palette trigger, and the theme
+// entry to every watcher), and the theme
 // switch. The state word comes from the data conventions, so the bar
 // can never claim fresher data than the server last reported.
 import { Icon } from "@homelab/design/Icon";
@@ -70,24 +70,6 @@ export const ShellStatusbar = Html.component({
           asOf === null
             ? null
             : h.span.class("status-asof").children(`data as of ${asOf}`),
-          // The command palette arrives with a later slice; the
-          // trigger is placed and disabled now so the layout is
-          // final — a button that did something half-built would be
-          // worse than one that says what it waits for. The command
-          // icon carries the keyboard hint; there is no ⌘ glyph
-          // chip because the bundled font lacks that codepoint and
-          // a broken glyph in the one disabled control reads as an
-          // error, not a deliberate state.
-          h.button
-            .attrs({
-              "aria-disabled": "true",
-              "aria-label": "Open the command palette (not available yet)",
-              class: "palette-trigger",
-              disabled: "",
-              title: "The command palette arrives with a later slice",
-              type: "button",
-            })
-            .children(Icon(h, { name: "command" }), h.span.children("Palette")),
           h.button
             .attrs({
               "aria-label": `Switch to ${h.reads.theme === "light" ? "dark" : "light"} theme`,

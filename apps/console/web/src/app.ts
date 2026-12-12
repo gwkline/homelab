@@ -1,3 +1,4 @@
+import { SkipLink } from "@homelab/design/Accessibility";
 // The app shell: the sidebar, the theme toggle, and the routed pages.
 // The theme provider is hosted here so any depth can read and toggle it.
 // Every page, route and nav entry comes from the registry — this file
@@ -62,6 +63,7 @@ const AppNoDeps = AppDef.make({
       .attrs({ "data-theme": h.reads.theme })
       .children(
         IconSprite(h),
+        SkipLink(h),
         Sidebar(h, model.route),
         h.div
           .class("main-col")

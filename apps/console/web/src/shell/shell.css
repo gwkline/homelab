@@ -1,5 +1,4 @@
-/* The shell's own layout: the sidebar, the status bar, and the three
- * widths they live at. Every colour, spacing and size is a token. */
+/* The shell fills the viewport; the page and sidebar each own their scroll. */
 
 .shell {
   display: grid;
@@ -7,16 +6,17 @@
    * the wide data table and the charts scroll inside their own
    * viewports instead of widening the page. */
   grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
-  min-height: 100vh;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
 }
 
 .sidebar {
-  position: sticky;
-  top: 0;
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--s4);
-  height: 100vh;
+  height: 100%;
   overflow-y: auto;
   padding: var(--s4) var(--s3);
   border-right: var(--hairline) solid var(--border);
@@ -86,14 +86,13 @@
   font-weight: var(--weight-medium);
 }
 
-/* The main column: the status bar is a full-bleed strip with its own
- * inner alignment to the page content, so wide screens cap both to
- * the same width and the bar never floats past the page it speaks
- * for. */
+/* The status bar stays fixed above the independently scrolling page. */
 .main-col {
   display: flex;
   flex-direction: column;
-  min-height: 100vh;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
 }
 
 .statusbar {
@@ -106,10 +105,7 @@
   display: flex;
   align-items: center;
   gap: var(--s3);
-  /* The page content begins at .main's padding and is capped by
-   * --page-max; the bar's content matches both, so the two share a
-   * left edge and a right edge at every width. */
-  max-width: calc(var(--page-max) + 2 * var(--s6));
+  width: 100%;
   padding: var(--s2) var(--s6);
 }
 
@@ -159,7 +155,6 @@
   margin-left: auto;
 }
 
-.palette-trigger,
 .theme-toggle {
   display: inline-flex;
   align-items: center;
@@ -173,15 +168,9 @@
   font-size: var(--text-xs);
 }
 
-.palette-trigger:hover:not([disabled]),
 .theme-toggle:hover {
   background: var(--surface-muted);
   color: var(--fg);
-}
-
-.palette-trigger[disabled] {
-  cursor: not-allowed;
-  opacity: 0.6;
 }
 
 /* Phone: the nav collapses into a horizontal band above the status
@@ -192,7 +181,7 @@
     grid-template-columns: minmax(0, 1fr);
     /* The band sizes to its content; the page takes the rest. Without
      * this the grid stretches the band to share the leftover height. */
-    grid-template-rows: auto auto minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
   }
 
   .sidebar {
@@ -228,10 +217,6 @@
     display: none;
   }
 
-  .palette-trigger {
-    display: none;
-  }
-
   .sidebar-nav {
     flex-direction: row;
     gap: var(--s2);
@@ -243,8 +228,7 @@
   }
 }
 
-/* Wide: a little more air around the page, the content still capped by
- * --page-max so tables never sprawl. */
+/* Wide: a little more air around the page content. */
 /* slop: media queries cannot read var() tokens */
 @media (min-width: 1600px) {
   .main {
