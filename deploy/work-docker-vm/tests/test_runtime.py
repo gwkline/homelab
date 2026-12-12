@@ -68,6 +68,52 @@ class Safety(unittest.TestCase):
         bad = copy.deepcopy(pod); bad['status']['conditions'] = []
         self.assertIsNone(runtime.approved_pod(config, bad))
 
+    def test_desktop_identity_and_ssh_are_exact_and_opt_in(self):
+        import base64
+        public = "ssh-ed25519 " + base64.b64encode(b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20" + b"x" * 32).decode()
+        config = fixture()
+        config.update({"pod_name": "work-t3code-desktop-0", "node": "gkline-desktop", "pod_cidr": "10.42.1.0/24", "ssh_port": 2222, "ssh_public_key": public, "ssh_host_private_key": "/srv/fixture/authority/server/hostkey", "ssh_host_public_key": "/srv/fixture/authority/server/hostkey.pub", "disk_gib": 64, "host_reserve_gib": 35})
+        installer.checked(config)
+        pod = {"metadata": {"name": "work-t3code-desktop-0", "labels": {"app": "work-t3code-desktop"}}, "spec": {"nodeName": "gkline-desktop", "automountServiceAccountToken": False}, "status": {"phase": "Running", "podIP": "10.42.1.7", "conditions": [{"type": "Ready", "status": "True"}]}}
+        self.assertEqual(runtime.approved_pod(config, pod), "10.42.1.7")
+        bad = copy.deepcopy(pod); bad["spec"]["nodeName"] = "agent-1"
+        self.assertIsNone(runtime.approved_pod(config, bad))
+        for key, value in [("pod_name", "other"), ("ssh_port", 22), ("ssh_public_key", public + "\n" + public)]:
+            bad = copy.deepcopy(config); bad[key] = value
+            with self.assertRaises(ValueError): installer.checked(bad)
+        text = installer.network(config, 900, 901)
+        self.assertIn("tcp dport { 2376, 2377, 2222 } ip saddr @work_pod accept", text)
+        self.assertIn("ip daddr @work_pod tcp sport 2222 ct direction reply", text)
+        self.assertNotIn("2222", installer.network(fixture(), 900, 901))
+
+    def test_desktop_guest_uses_only_pinned_ssh_key_and_guest_root(self):
+        import base64
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            key = "ssh-ed25519 " + base64.b64encode(b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20" + b"x" * 32).decode()
+            config = fixture(); config.update({"ssh_port": 2222, "ssh_public_key": key})
+            for field in ("server_ca", "server_cert", "server_key", "ssh_host_private_key", "ssh_host_public_key"):
+                path = root / field; path.write_text("test-" + field); config[field] = str(path)
+            seed = json.loads(installer.guest(config).split("\n", 1)[1])
+            self.assertFalse(seed["ssh_pwauth"])
+            self.assertTrue(seed["disable_root"])
+            self.assertEqual(seed["users"][0]["ssh_authorized_keys"], [key])
+            self.assertEqual(seed["ssh_keys"]["ed25519_private"], "test-ssh_host_private_key")
+            entry = next(x for x in seed["write_files"] if x["path"] == "/etc/ssh/sshd_config.d/60-workvm.conf")
+            ssh_config = base64.b64decode(entry["content"]).decode()
+            self.assertIn("PasswordAuthentication no", ssh_config)
+            self.assertIn("PermitRootLogin no", ssh_config)
+            self.assertIn("AllowUsers workvm", ssh_config)
+
+    def test_loopback_checks_host_space_as_well_as_volume(self):
+        from types import SimpleNamespace
+        config = fixture(); config["host_reserve_gib"] = 35
+        gib = 2 ** 30
+        with patch.object(runtime, "mount", return_value=Path("/fake")), patch.object(runtime.os, "statvfs", side_effect=[SimpleNamespace(f_bavail=100 * gib, f_frsize=1), SimpleNamespace(f_bavail=65 * gib, f_frsize=1)]):
+            self.assertEqual(runtime.available(config), 30 * gib)
+        with patch.object(runtime, "mount", return_value=Path("/fake")), patch.object(runtime.os, "statvfs", side_effect=[SimpleNamespace(f_bavail=100 * gib, f_frsize=1), OSError("unavailable")]):
+            with self.assertRaises(OSError): runtime.available(config)
+
     def test_guard_stops_whole_vm_and_requires_real_reset_budget(self):
         with tempfile.TemporaryDirectory() as directory:
             inhibit = Path(directory) / "inhibited"

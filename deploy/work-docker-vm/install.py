@@ -33,8 +33,30 @@ def checked(config):
         raise ValueError("unverified Docker package/key pin")
     if not config["sources"] or config["cpus"] not in (2, 4) or not 4096 <= config["memory_mib"] <= 8192:
         raise ValueError("invalid source/resource configuration")
-    if config["disk_gib"] != 32 or config["start_gib"] < 35 or config["stop_gib"] < 25:
+    if config["disk_gib"] not in (32, 64) or config["start_gib"] < 35 or config["stop_gib"] < 25:
         raise ValueError("invalid independent filesystem budget")
+    if config.get("pod_name", "work-t3code-0") not in ("work-t3code-0", "work-t3code-desktop-0"):
+        raise ValueError("invalid work pod identity")
+    if config.get("pod_name") == "work-t3code-desktop-0" and not 35 <= config.get("host_reserve_gib", 0) <= 256:
+        raise ValueError("desktop VM requires a bounded host reserve")
+    if config.get("ssh_port") is not None:
+        if config.get("pod_name") != "work-t3code-desktop-0" or config["ssh_port"] != 2222:
+            raise ValueError("SSH is restricted to the desktop work VM")
+        public_key = config.get("ssh_public_key", "")
+        if "\n" in public_key or "\r" in public_key:
+            raise ValueError("multiple SSH keys are forbidden")
+        parts = public_key.split()
+        try:
+            key = base64.b64decode(parts[1], validate=True) if len(parts) in (2, 3) and parts[0] == "ssh-ed25519" else b""
+        except (ValueError, IndexError):
+            key = b""
+        if len(key) != 51 or key[:15] != b"\x00\x00\x00\x0bssh-ed25519" or key[15:19] != b"\x00\x00\x00\x20":
+            raise ValueError("invalid desktop SSH public key")
+        server_dir = Path(config["mount"]) / "authority/server"
+        for field in ("ssh_host_private_key", "ssh_host_public_key"):
+            path = Path(config[field])
+            if not path.is_absolute() or path.is_symlink() or not path.resolve().is_relative_to(server_dir.resolve()):
+                raise ValueError("SSH host identity outside dedicated authority directory")
     for source in config["sources"]:
         for key in ["host", "guest"]:
             path = Path(source[key])
@@ -72,14 +94,16 @@ def unit_prelude(description, config):
 def network(config, vm_uid, proxy_uid):
     bridges = ", ".join(str(v) for v in config["ports"].values())
     local = ", ".join(str(ipaddress.IPv4Address(v)) for v in config["local_ips"])
+    ingress_ports = "2376, 2377" + (", 2222" if config.get("ssh_port") == 2222 else "")
+    ssh_reply = "   ip daddr @work_pod tcp sport 2222 ct direction reply ct state established accept\n" if config.get("ssh_port") == 2222 else ""
     return f"""table inet work_docker {{
  set work_pod {{ type ipv4_addr; flags timeout; timeout 15s; }}
  set bridge_ports {{ type inet_service; elements = {{ {bridges} }}; }}
  set private4 {{ type ipv4_addr; flags interval; elements = {{ 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.0.2.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/4, 240.0.0.0/4 }}; }}
  set local4 {{ type ipv4_addr; elements = {{ {local} }}; }}
  chain input {{ type filter hook input priority -10; policy accept;
-   tcp dport {{ 2376, 2377 }} ip saddr @work_pod accept
-   tcp dport {{ 2376, 2377 }} drop
+   tcp dport {{ {ingress_ports} }} ip saddr @work_pod accept
+   tcp dport {{ {ingress_ports} }} drop
  }}
  chain output {{ type filter hook output priority -10; policy accept;
    ip daddr 127.0.0.1 tcp dport @bridge_ports meta skuid != {proxy_uid} reject
@@ -93,7 +117,7 @@ def network(config, vm_uid, proxy_uid):
  }}
  chain vm_out {{
    ip daddr @work_pod tcp sport 2376 ct direction reply ct state established accept
-   ip daddr 127.0.0.1 tcp sport @bridge_ports ct direction reply ct state established ct mark 0x5744 accept
+{ssh_reply}   ip daddr 127.0.0.1 tcp sport @bridge_ports ct direction reply ct state established ct mark 0x5744 accept
    ip daddr @private4 reject
    ip daddr @local4 reject
    udp dport 53 accept
@@ -166,11 +190,12 @@ def guest(config):
     add("/etc/systemd/system/docker.service", "[Unit]\nAfter=network-online.target containerd.service\nWants=network-online.target\nRequires=containerd.service\n[Service]\nType=notify\nExecStart=/usr/bin/dockerd --config-file=/etc/docker/daemon.json\nRestart=on-failure\nTimeoutStartSec=0\nDelegate=yes\nKillMode=process\n[Install]\nWantedBy=multi-user.target\n")
     fstab = "".join(f"source{i} {s['guest']} 9p trans=virtio,version=9p2000.L,cache=none,ro,nodev,nosuid,msize=1048576 0 0\n" for i, s in enumerate(config["sources"]))
     add("/etc/fstab.work-sources", fstab)
+    ssh_package = " openssh-server" if config.get("ssh_port") else ""
     setup = f"""#!/bin/sh
 set -eu
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
-apt-get install -y --no-install-recommends ca-certificates curl gpg
+apt-get install -y --no-install-recommends ca-certificates curl gpg{ssh_package}
 mkdir -p /etc/apt/keyrings
 curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
 printf '%s  %s\\n' '{config['docker_key_sha256']}' /etc/apt/keyrings/docker.asc | sha256sum -c -
@@ -184,6 +209,10 @@ systemctl disable --now docker.socket || true
     setup += "cat /etc/fstab.work-sources >> /etc/fstab\nmodprobe 9pnet_virtio\nmount -a\nsystemctl daemon-reload\nsystemctl enable --now docker.service\n"
     add("/usr/local/sbin/setup-work-docker", setup, "0700")
     user = {"ssh_pwauth": False, "disable_root": True, "write_files": files, "runcmd": [["/usr/local/sbin/setup-work-docker"]]}
+    if config.get("ssh_port"):
+        user["users"] = [{"name": "workvm", "shell": "/bin/bash", "sudo": "ALL=(ALL) NOPASSWD:ALL", "ssh_authorized_keys": [config["ssh_public_key"]]}]
+        user["ssh_keys"] = {"ed25519_private": Path(config["ssh_host_private_key"]).read_text(), "ed25519_public": Path(config["ssh_host_public_key"]).read_text()}
+        add("/etc/ssh/sshd_config.d/60-workvm.conf", "PasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin no\nAllowUsers workvm\n")
     # JSON is valid YAML; the header is required for cloud-init classification.
     return "#cloud-config\n" + json.dumps(user)
 
@@ -222,7 +251,8 @@ def install(config, source):
     INHIBIT.parent.mkdir(parents=True, exist_ok=True)
     # Initial capacity covers maximum guest disk, existing cloud base/cache,
     # the work reserve and margin. Runtime hysteresis is a separate guard.
-    if not (base / "vm/disk.qcow2").exists() and os.statvfs(base).f_bavail * os.statvfs(base).f_frsize < 60 * 2**30:
+    initial_gib = 60 if config["disk_gib"] == 32 else 104
+    if not (base / "vm/disk.qcow2").exists() and os.statvfs(base).f_bavail * os.statvfs(base).f_frsize < initial_gib * 2**30:
         raise RuntimeError("initial independent filesystem budget insufficient")
     cache = base / "image-cache"
     subprocess.run(["gpgv", "--keyring", "/usr/share/keyrings/ubuntu-cloudimage-keyring.gpg", str(cache / "SHA256SUMS.gpg"), str(cache / "SHA256SUMS")], check=True)
@@ -254,7 +284,10 @@ def install(config, source):
     os.chown(authority, 0, proxy_user.pw_gid); authority.chmod(0o710)
     server_dir = authority / "server"
     os.chown(server_dir, 0, proxy_user.pw_gid); server_dir.chmod(0o750)
-    for field in ["server_ca", "server_cert", "server_key"]:
+    server_fields = ["server_ca", "server_cert", "server_key"]
+    if config.get("ssh_port"):
+        server_fields += ["ssh_host_private_key", "ssh_host_public_key"]
+    for field in server_fields:
         path = Path(config[field])
         if not path.resolve().is_relative_to(server_dir.resolve()):
             raise ValueError("server leaf path outside dedicated authority directory")
@@ -325,7 +358,7 @@ profile work-dockervm flags=(attach_disconnected) {{
     write(vm / "network-config", json.dumps(net))
     disk = vm / "disk.qcow2"
     if not disk.exists():
-        subprocess.run(["qemu-img", "create", "-f", "qcow2", "-F", "qcow2", "-b", str(vm / "base.qcow2"), str(disk), "32G"], check=True)
+        subprocess.run(["qemu-img", "create", "-f", "qcow2", "-F", "qcow2", "-b", str(vm / "base.qcow2"), str(disk), f"{config['disk_gib']}G"], check=True)
         os.chown(disk, vm_user.pw_uid, vm_user.pw_gid)
     subprocess.run(["cloud-localds", "--network-config=" + str(vm / "network-config"), str(vm / "seed.iso"), str(vm / "user-data"), str(vm / "meta-data")], check=True)
     for path in [vm / "base.qcow2", vm / "seed.iso"]:
