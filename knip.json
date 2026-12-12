@@ -25,7 +25,8 @@
         "web/src/gallery/*.ts",
         "perf/*.ts",
         "playwright.config.ts",
-        "e2e/parity/*.ts"
+        "e2e/parity/*.ts",
+        "server/src/feeds/**/*.test.ts"
       ],
       "ignoreBinaries": ["vite"],
       "ignore": ["tests/.sp22-dist/**"]

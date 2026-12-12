@@ -1,4 +1,10 @@
 import { NodeFileSystem } from "@effect/platform-node";
+// The services RPC surface: whole-state envelopes from the shared fold,
+// against the contract both sides import from @homelab/api. The layer
+// builder takes the Kubernetes boundary the server was given and closes
+// every dependency it needs, so the server assembly registers one layer
+// and learns no extra wiring.
+import { ServicesRpcs } from "@homelab/api/services";
 import type { KubernetesError } from "@homelab/k8s/errors";
 import type { Kubernetes } from "@homelab/k8s/kubernetes";
 import { Effect, Layer } from "effect";
@@ -7,12 +13,6 @@ import type { HttpClient, HttpRouter } from "effect/http";
 import { FetchHttpClient } from "effect/http";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 
-// The services RPC surface: whole-state envelopes from the shared fold,
-// against the contract both sides import from @homelab/api. The layer
-// builder takes the Kubernetes boundary the server was given and closes
-// every dependency it needs, so the server assembly registers one layer
-// and learns no extra wiring.
-import { ServicesRpcs } from "../../../../../../packages/api/src/services.ts";
 import { ServicesState } from "./services-state.ts";
 
 type KubernetesBoundary = Layer.Layer<

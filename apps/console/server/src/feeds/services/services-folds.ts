@@ -1,15 +1,15 @@
-import type { Ingress } from "@homelab/domain/ingress";
-import type { PodSummary } from "@homelab/domain/pod";
-import type { Service } from "@homelab/domain/service";
-import type { ResourceEvent } from "@homelab/k8s/errors";
-
 // The pure folds over the three Kubernetes watches this feed joins:
 // Services, Ingresses and Pods. SYNC replaces a collection, an event
 // upserts or removes one row, and the joins happen only at read time from
 // the folded maps — so a pod that starts or stops matching a selector is
 // reflected the next time the maps are read, never through a stale
 // per-service bucket.
-import type { ServiceWithPods } from "../../../../../../packages/api/src/services.ts";
+import type { ServiceWithPods } from "@homelab/api/services";
+import type { Ingress } from "@homelab/domain/ingress";
+import type { PodSummary } from "@homelab/domain/pod";
+import type { Service } from "@homelab/domain/service";
+import type { ResourceEvent } from "@homelab/k8s/errors";
+
 import type { ServicePod } from "./services-kinds.ts";
 
 const keyOf = (row: { readonly namespace: string; readonly name: string }) =>

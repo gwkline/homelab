@@ -4,11 +4,12 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./machines": "./src/machines.ts",
+    "./change": "./src/change.ts",
     "./errors/catalogue": "./src/errors/catalogue.ts",
     "./live": "./src/live.ts",
-    "./upstream": "./src/upstream.ts",
-    "./change": "./src/change.ts"
+    "./machines": "./src/machines.ts",
+    "./services": "./src/services.ts",
+    "./upstream": "./src/upstream.ts"
   },
   "scripts": {
     "test": "vitest run",

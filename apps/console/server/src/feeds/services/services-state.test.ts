@@ -1,14 +1,10 @@
-// The services state fold's contract: the three watches fold into one
-// whole state, the join is by the service's own selector and namespace,
-// a selector matching nothing is an empty list, and a degraded watch keeps
-// the last data while the envelope says what happened.
 import { it } from "@effect/vitest";
 import { KubernetesError } from "@homelab/k8s/errors";
 import type { ResourceEvent } from "@homelab/k8s/errors";
 import { Kubernetes } from "@homelab/k8s/kubernetes";
 import type { ReconnectHooks, ReconnectStatus } from "@homelab/k8s/reconnect";
 import type { KindSpec } from "@homelab/k8s/registry";
-import { Effect, Layer, Option, Stream } from "effect";
+import { Effect, Layer, Stream } from "effect";
 import { assert } from "vitest";
 
 import { ServicesState } from "./services-state.ts";
@@ -172,12 +168,6 @@ const fakeKubernetes = (
     })
   );
 
-const expectSome = <A>(option: Option.Option<A>): Effect.Effect<A, string> =>
-  Option.match(option, {
-    onNone: () => Effect.fail("expected Some from the stream"),
-    onSome: (value) => Effect.succeed(value),
-  });
-
 const layerFor = (mode: "live" | "reconnecting" | "denied") =>
   ServicesState.layer.pipe(Layer.provide(fakeKubernetes(mode)));
 
@@ -205,7 +195,7 @@ it.effect(
       const watch = yield* state.servicesChanges.pipe(
         Stream.filter(joined("live")),
         Stream.runHead,
-        Effect.flatMap(expectSome)
+        Effect.flatMap((value) => Effect.fromOption(value))
       );
       const panel = watch.services.find(
         (entry) => entry.service.name === "panel"
@@ -237,9 +227,8 @@ it.effect("a reconnecting watch keeps the last state and says so", () =>
     const watch = yield* state.servicesChanges.pipe(
       Stream.filter(joined("reconnecting")),
       Stream.runHead,
-      Effect.flatMap(expectSome)
+      Effect.flatMap((value) => Effect.fromOption(value))
     );
-    assert.equal(watch.status, "reconnecting");
     assert.deepEqual(
       watch.services.find((entry) => entry.service.name === "panel")?.pods
         .length,
@@ -255,13 +244,55 @@ it.effect("a denied watch carries the refusal in the data", () =>
     const watch = yield* state.servicesChanges.pipe(
       Stream.filter(joined("permission-denied")),
       Stream.runHead,
-      Effect.flatMap(expectSome)
+      Effect.flatMap((value) => Effect.fromOption(value))
     );
-    assert.equal(watch.status, "permission-denied");
     assert.deepEqual(
       watch.services.find((entry) => entry.service.name === "panel")?.pods
         .length,
       2
     );
   }).pipe(Effect.provide(layerFor("denied")))
+);
+
+it.effect(
+  "a late subscriber sees a refusal even when the watch failed before its first event",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* ServicesState;
+      const denied = yield* state.servicesChanges.pipe(
+        Stream.filter((watch) => watch.status === "permission-denied"),
+        Stream.runHead,
+        Effect.flatMap((value) => Effect.fromOption(value))
+      );
+      const replayed = yield* state.servicesChanges.pipe(
+        Stream.runHead,
+        Effect.flatMap((value) => Effect.fromOption(value))
+      );
+      assert.deepEqual(replayed, denied);
+      assert.isNull(replayed.lastUpdatedAt);
+      assert.isNotNull(replayed.since);
+    }).pipe(
+      Effect.provide(
+        ServicesState.layer.pipe(
+          Layer.provide(
+            Layer.succeed(Kubernetes)(
+              Kubernetes.of({
+                watchKind: (spec) =>
+                  spec.name === "services"
+                    ? Stream.fail(
+                        new KubernetesError({
+                          kind: "list",
+                          message: "forbidden",
+                          status: 403,
+                        })
+                      )
+                    : Stream.never,
+                watchNodes: () => Stream.never,
+                watchPods: () => Stream.never,
+              })
+            )
+          )
+        )
+      )
+    )
 );

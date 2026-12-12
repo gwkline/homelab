@@ -1,218 +1,143 @@
 import type { WatchStatus } from "@homelab/api/live";
-import type { Ingress } from "@homelab/domain/ingress";
-import type { Service } from "@homelab/domain/service";
+import type { ServicesWatch } from "@homelab/api/services";
+import { isPermanent } from "@homelab/k8s/errors";
 import type { ResourceEvent } from "@homelab/k8s/errors";
+import { ingressSpec } from "@homelab/k8s/kinds/ingress";
+import { serviceSpec } from "@homelab/k8s/kinds/service";
 import { Kubernetes } from "@homelab/k8s/kubernetes";
-import type { ReconnectStatus } from "@homelab/k8s/reconnect";
-import { Context, Effect, Layer, PubSub, Ref, Stream } from "effect";
+import type { KindSpec } from "@homelab/k8s/registry";
+import {
+  Context,
+  DateTime,
+  Effect,
+  Layer,
+  PubSub,
+  Stream,
+  SynchronizedRef,
+} from "effect";
 
-// The one server-side fold of Services, Ingresses and Pods: each watch is
-// opened once, folded into whole-collection state (the pure folds live in
-// services-folds.ts), joined at read time, and broadcast as status
-// envelopes. The RPC layer pushes those envelopes as stream elements, so
-// one set of Kubernetes connections serves any number of clients.
-import type { ServicesWatch } from "../../../../../../packages/api/src/services.ts";
-import { ingressSpec } from "../../../../../../packages/k8s/src/kinds/ingress.ts";
-import { serviceSpec } from "../../../../../../packages/k8s/src/kinds/service.ts";
-import { nowIso } from "../../dev-clock.ts";
-import { statusFor } from "../../machines-feeds.ts";
 import { combinedStatus, servicesFeedToWatch } from "./services-feeds.ts";
+import type { ServicesFeed } from "./services-feeds.ts";
 import {
   foldIngresses,
   foldServicePods,
   foldServices,
 } from "./services-folds.ts";
-import type { ServicePod } from "./services-kinds.ts";
 import { servicePodSpec } from "./services-kinds.ts";
 
-interface ServicesStateShape {
-  readonly services: Effect.Effect<ServicesWatch>;
-  readonly servicesChanges: Stream.Stream<ServicesWatch>;
+type Source = "services" | "ingresses" | "pods";
+
+interface State extends ServicesFeed {
+  readonly sources: Readonly<Record<Source, WatchStatus>>;
 }
 
-// The three sources report transitions independently; the envelope states
-// their combined condition, so one refusal is never hidden by two live
-// watches.
-const initialStatus: WatchStatus = "live";
+const initial: State = {
+  ingresses: new Map(),
+  lastUpdatedAt: null,
+  pods: new Map(),
+  services: new Map(),
+  since: null,
+  sources: {
+    ingresses: "reconnecting",
+    pods: "reconnecting",
+    services: "reconnecting",
+  },
+  status: "reconnecting",
+};
 
 export class ServicesState extends Context.Service<
   ServicesState,
-  ServicesStateShape
+  { readonly servicesChanges: Stream.Stream<ServicesWatch> }
 >()("homelab/ServicesState") {
   static readonly layer = Layer.effect(
     ServicesState,
     Effect.gen(function* () {
       const kubernetes = yield* Kubernetes;
+      const state = yield* SynchronizedRef.make(initial);
+      // Every message replaces all rows. Keep the latest even when a client
+      // stops reading during a burst or subscribes after the last update.
+      const bus = yield* PubSub.sliding<ServicesWatch>({
+        capacity: 1,
+        replay: 1,
+      });
+      yield* PubSub.publish(bus, servicesFeedToWatch(initial));
 
-      const servicesRef = yield* Ref.make<ReadonlyMap<string, Service>>(
-        new Map()
-      );
-      const ingressesRef = yield* Ref.make<ReadonlyMap<string, Ingress>>(
-        new Map()
-      );
-      const podsRef = yield* Ref.make<ReadonlyMap<string, ServicePod>>(
-        new Map()
-      );
-      const serviceStatusRef = yield* Ref.make<WatchStatus>(initialStatus);
-      const ingressStatusRef = yield* Ref.make<WatchStatus>(initialStatus);
-      const podStatusRef = yield* Ref.make<WatchStatus>(initialStatus);
-      const updateRef = yield* Ref.make<string | null>(null);
-      const statusRef = yield* Ref.make<{
-        readonly since: string | null;
-        readonly status: WatchStatus;
-      }>({ since: null, status: initialStatus });
-
-      // Dropping, not bounded: every element is whole state, so a slow
-      // subscriber loses nothing it cannot recover from the next element,
-      // and the fold never blocks behind it.
-      const feeds = yield* PubSub.dropping<ServicesWatch>(64);
-
-      const publish = Effect.gen(function* () {
-        const services = yield* Ref.get(servicesRef);
-        const ingresses = yield* Ref.get(ingressesRef);
-        const pods = yield* Ref.get(podsRef);
-        const lastUpdatedAt = yield* Ref.get(updateRef);
-        const status = yield* Ref.get(statusRef);
-        yield* PubSub.publish(
-          feeds,
-          servicesFeedToWatch({
-            ingresses,
-            lastUpdatedAt,
-            pods,
-            services,
-            since: status.since,
-            status: status.status,
+      const update = (
+        source: Source,
+        status: WatchStatus,
+        apply?: (current: State) => ServicesFeed
+      ) =>
+        SynchronizedRef.updateEffect(state, (current) =>
+          Effect.gen(function* () {
+            if (
+              apply === undefined &&
+              current.sources[source] === status &&
+              current.since !== null
+            ) {
+              return current;
+            }
+            const now = DateTime.formatIso(yield* DateTime.now);
+            const sources = { ...current.sources, [source]: status };
+            const combined = combinedStatus(Object.values(sources));
+            const next: State = {
+              ...(apply === undefined ? current : apply(current)),
+              lastUpdatedAt: apply === undefined ? current.lastUpdatedAt : now,
+              since: combined === current.status ? (current.since ?? now) : now,
+              sources,
+              status: combined,
+            };
+            yield* PubSub.publish(bus, servicesFeedToWatch(next));
+            return next;
           })
         );
-      });
 
-      // Recompute the combined condition from all three sources and only
-      // move `since` when the condition itself changes, so the page can
-      // say how long it has been degraded.
-      const publishStatus = Effect.gen(function* () {
-        const sourceStatuses = yield* Effect.all([
-          Ref.get(serviceStatusRef),
-          Ref.get(ingressStatusRef),
-          Ref.get(podStatusRef),
-        ]);
-        const status = combinedStatus(sourceStatuses);
-        const current = yield* Ref.get(statusRef);
-        const since = current.status === status ? current.since : nowIso();
-        yield* Ref.set(statusRef, { since, status });
-        yield* publish;
-      });
-
-      const onStatus =
-        (ref: Ref.Ref<WatchStatus>) =>
-        (update: ReconnectStatus): Effect.Effect<void> =>
-          Effect.andThen(Ref.set(ref, statusFor(update).status), publishStatus);
-
-      const drainServices = kubernetes
-        .watchKind(serviceSpec, { onStatus: onStatus(serviceStatusRef) })
-        .pipe(
-          Stream.mapAccum(
-            (): ReadonlyMap<string, Service> => new Map(),
-            (state, event: ResourceEvent<Service>) => {
-              const next = foldServices(state, event);
-              return [next, [next] as const] as const;
-            }
-          ),
-          Stream.mapEffect((state) =>
-            Effect.andThen(
-              Ref.set(servicesRef, state),
-              Effect.andThen(Ref.set(updateRef, nowIso()), publish)
-            )
-          ),
-          // A permanent failure was already reported through the status
-          // hook; the drain ends so the fold stops pretending to watch,
-          // and the last true envelope stays on screen.
-          Stream.catchTag("KubernetesError", () => Stream.empty),
-          Stream.runDrain,
-          Effect.forkScoped
-        );
-      yield* drainServices;
-
-      const drainIngresses = kubernetes
-        .watchKind(ingressSpec, { onStatus: onStatus(ingressStatusRef) })
-        .pipe(
-          Stream.mapAccum(
-            (): ReadonlyMap<string, Ingress> => new Map(),
-            (state, event: ResourceEvent<Ingress>) => {
-              const next = foldIngresses(state, event);
-              return [next, [next] as const] as const;
-            }
-          ),
-          Stream.mapEffect((state) =>
-            Effect.andThen(
-              Ref.set(ingressesRef, state),
-              Effect.andThen(Ref.set(updateRef, nowIso()), publish)
-            )
-          ),
-          Stream.catchTag("KubernetesError", () => Stream.empty),
-          Stream.runDrain,
-          Effect.forkScoped
-        );
-      yield* drainIngresses;
-
-      const drainPods = kubernetes
-        .watchKind(servicePodSpec, { onStatus: onStatus(podStatusRef) })
-        .pipe(
-          Stream.mapAccum(
-            (): ReadonlyMap<string, ServicePod> => new Map(),
-            (state, event: ResourceEvent<ServicePod>) => {
-              const next = foldServicePods(state, event);
-              return [next, [next] as const] as const;
-            }
-          ),
-          Stream.mapEffect((state) =>
-            Effect.andThen(
-              Ref.set(podsRef, state),
-              Effect.andThen(Ref.set(updateRef, nowIso()), publish)
-            )
-          ),
-          Stream.catchTag("KubernetesError", () => Stream.empty),
-          Stream.runDrain,
-          Effect.forkScoped
-        );
-      yield* drainPods;
-
-      // The whole-envelope read, used as the first stream element so a
-      // subscriber never waits for the next cluster event.
-      const read = (): Effect.Effect<ServicesWatch> =>
-        Effect.map(
-          Effect.all([
-            Ref.get(servicesRef),
-            Ref.get(ingressesRef),
-            Ref.get(podsRef),
-            Ref.get(updateRef),
-            Ref.get(statusRef),
-          ]),
-          ([services, ingresses, pods, lastUpdatedAt, status]) =>
-            servicesFeedToWatch({
-              ingresses,
-              lastUpdatedAt,
-              pods,
-              services,
-              since: status.since,
-              status: status.status,
-            })
-        );
-
-      return ServicesState.of({
-        services: read(),
-        servicesChanges: Stream.unwrap(
-          Effect.map(PubSub.subscribe(feeds), (subscription) =>
-            Stream.unwrap(
-              Effect.map(read(), (current) =>
-                Stream.concat(
-                  Stream.succeed(current),
-                  Stream.fromSubscription(subscription)
-                )
+      const watch = <A>(
+        source: Source,
+        spec: KindSpec<A>,
+        fold: (current: State, event: ResourceEvent<A>) => ServicesFeed
+      ) =>
+        kubernetes
+          .watchKind(spec, {
+            // Live is published with the corresponding rows, so the initial
+            // LIST can never appear as a live empty collection before it arrives.
+            onStatus: (status) => {
+              if (status._tag === "live") {
+                return Effect.void;
+              }
+              return update(
+                source,
+                status._tag === "permanent"
+                  ? "permission-denied"
+                  : "reconnecting"
+              );
+            },
+          })
+          .pipe(
+            Stream.runForEach((event) =>
+              update(source, "live", (current) => fold(current, event))
+            ),
+            Effect.catchTag("KubernetesError", (error) =>
+              update(
+                source,
+                isPermanent(error) ? "permission-denied" : "reconnecting"
               )
-            )
-          )
-        ),
-      });
+            ),
+            Effect.forkScoped
+          );
+
+      yield* watch("services", serviceSpec, (current, event) => ({
+        ...current,
+        services: foldServices(current.services, event),
+      }));
+      yield* watch("ingresses", ingressSpec, (current, event) => ({
+        ...current,
+        ingresses: foldIngresses(current.ingresses, event),
+      }));
+      yield* watch("pods", servicePodSpec, (current, event) => ({
+        ...current,
+        pods: foldServicePods(current.pods, event),
+      }));
+      return ServicesState.of({ servicesChanges: Stream.fromPubSub(bus) });
     })
   );
 }
