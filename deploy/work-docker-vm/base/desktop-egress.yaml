@@ -1,0 +1,26 @@
+# Only the work desktop pod may reach its desktop-node VM endpoints.
+# The original endpoint remains reachable under its existing rules.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: work-docker-egress-desktop
+  namespace: work
+spec:
+  podSelector:
+    matchLabels:
+      app: work-t3code-desktop
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 10.42.0.1/32
+      ports:
+        - { protocol: TCP, port: 2376 }
+        - { protocol: TCP, port: 2377 }
+    - to:
+        - ipBlock:
+            cidr: 10.42.1.1/32
+      ports:
+        - { protocol: TCP, port: 2376 }
+        - { protocol: TCP, port: 2377 }
+        - { protocol: TCP, port: 2222 }

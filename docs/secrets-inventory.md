@@ -62,6 +62,7 @@ Not credentials anyone holds; each controller recreates its own on a rebuild.
 | `operator`, `ts-*` | tailscale | Tailscale operator (node state per proxy) |
 | `sh.helm.release.v1.*` | cosign-system, tailscale | Helm release records |
 | `work-docker-watch-token` | agents | Kubernetes ServiceAccount token controller; `work-docker-watch` can only get named `work/work-t3code-0` metadata. Used only by the host source-set refresher, never mounted in work or the guest |
+| `work-docker-desktop-watch-token` | agents | Kubernetes ServiceAccount token controller; `work-docker-desktop-watch` can only get named `work/work-t3code-desktop-0` metadata. Used only by the desktop host source-set refresher, never mounted in work or the guest |
 
 ## Not Kubernetes Secrets
 
