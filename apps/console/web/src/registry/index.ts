@@ -1,0 +1,35 @@
+// The app's one composition point for bindings: every page module
+// exports its route piece, its nav entry and its component; the routes
+// union lives in routes.ts (the leaf), the children and the nav compose
+// here. Adding a page is: create its folder, register its pieces — the
+// union, the children record, and the nav array. app.ts composes the
+// shell from what these modules export and never changes again.
+import { Component } from "effect/ui";
+
+import { GalleryLive } from "../gallery/route.ts";
+import { MachinePageLive } from "../machines/machine-page.ts";
+import { MachinesPageLive } from "../machines/machines-page.ts";
+import { MachinesNav } from "../machines/machines-route.ts";
+import type { NavEntry } from "./page.ts";
+import { AppRoute } from "./routes.ts";
+
+// The shell's children, keyed as its view places them. Each entry
+// carries its own condition: the detail page unmounts when its route
+// leaves, the list stays mounted so it keeps its scroll and results.
+export const childrenOf = (route: AppRoute) => ({
+  detail:
+    route._tag === "Machine" &&
+    Component.child(MachinePageLive, {
+      key: route.params.name,
+      props: { machine: route.params.name },
+    }),
+  gallery: route._tag === "Gallery" && Component.child(GalleryLive, {}),
+  list: Component.child(MachinesPageLive, { props: { route } }),
+});
+
+// The sidebar, in display order: grouped, one entry per page that
+// lists itself. Each leaf names its route tag; the href comes from the
+// union member, which is where the router prints paths.
+export const navEntries: readonly NavEntry[] = [
+  { ...MachinesNav, href: () => AppRoute.Machines.href() },
+];

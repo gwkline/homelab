@@ -1,0 +1,22 @@
+{
+  "name": "@homelab/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./change": "./src/change.ts",
+    "./errors/catalogue": "./src/errors/catalogue.ts",
+    "./live": "./src/live.ts",
+    "./machines": "./src/machines.ts",
+    "./services": "./src/services.ts",
+    "./upstream": "./src/upstream.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "effect-tsgo tsc -p . --noEmit"
+  },
+  "dependencies": {
+    "@homelab/domain": "0.1.0",
+    "effect": "4.2.1"
+  }
+}

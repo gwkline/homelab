@@ -1,0 +1,48 @@
+{
+  "name": "@homelab/k8s",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./actions": "./src/actions/actions.ts",
+    "./actions/errors": "./src/actions/errors.ts",
+    "./actions/fake": "./src/actions/fake.ts",
+    "./actions/live": "./src/actions/live.ts",
+    "./actions/schemas": "./src/actions/schemas.ts",
+    "./decode": "./src/decode.ts",
+    "./endpoint": "./src/endpoint.ts",
+    "./errors": "./src/errors.ts",
+    "./fake": "./src/fake.ts",
+    "./kinds/cronjob": "./src/kinds/cronjob.ts",
+    "./kinds/daemonset": "./src/kinds/daemonset.ts",
+    "./kinds/deployment": "./src/kinds/deployment.ts",
+    "./kinds/event": "./src/kinds/event.ts",
+    "./kinds/ingress": "./src/kinds/ingress.ts",
+    "./kinds/job": "./src/kinds/job.ts",
+    "./kinds/namespace": "./src/kinds/namespace.ts",
+    "./kinds/networkpolicy": "./src/kinds/networkpolicy.ts",
+    "./kinds/node": "./src/kinds/node.ts",
+    "./kinds/pod": "./src/kinds/pod.ts",
+    "./kinds/replicaset": "./src/kinds/replicaset.ts",
+    "./kinds/service": "./src/kinds/service.ts",
+    "./kinds/statefulset": "./src/kinds/statefulset.ts",
+    "./kubernetes": "./src/kubernetes.ts",
+    "./live": "./src/live.ts",
+    "./logs": "./src/logs.ts",
+    "./reconnect": "./src/reconnect.ts",
+    "./registry": "./src/registry.ts",
+    "./watch-event": "./src/watch-event.ts",
+    "./watch-kind": "./src/watch-kind.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "effect-tsgo tsc -p . --noEmit"
+  },
+  "dependencies": {
+    "@homelab/domain": "0.1.0",
+    "effect": "4.2.1"
+  },
+  "devDependencies": {
+    "@effect/platform-node": "^4.2.1"
+  }
+}

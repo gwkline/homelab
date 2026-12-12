@@ -41,3 +41,8 @@ models/gavin-voice/.judge_env
 # .pyc files; untracked in the v2 PR).
 __pycache__/
 *.pyc
+.ci-tools/
+.exemplar-screens/
+
+# Generated tables and stats from swarm/gen.mjs
+swarm/.generated/

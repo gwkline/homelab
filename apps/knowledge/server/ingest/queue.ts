@@ -10,31 +10,54 @@
 
 import { createHash, randomUUID } from "node:crypto";
 
-import type { IngestRequestInput, JobKind, JobState } from "./store.ts";
+import { Schema } from "effect";
+
+import type {
+  IngestRequestInput,
+  JobKind,
+  JobState,
+  SourceKind,
+} from "./store.ts";
 
 export const INGEST_TABLE = "ingest_job";
 export const SOURCE_TABLE = "ingest_source";
 export const DOCUMENT_TABLE = "ingest_document";
 export const MANIFEST_TABLE = "git_source_manifest";
 
-export const JOB_STATES = [
+// The enumerated columns are Schemas, not bare string tuples, so a store
+// decodes a value it read rather than asserting a type the database cannot
+// guarantee. The literal arrays stay exported for the OpenAPI contract, which
+// spells enums as tuples.
+export const JobStateSchema = Schema.Literals([
   "pending",
   "running",
   "succeeded",
   "retryable",
   "dead",
-] as const satisfies readonly JobState[];
+] satisfies readonly JobState[]);
+export const JOB_STATES = JobStateSchema.literals;
 
-export const JOB_KINDS = [
+export const JobKindSchema = Schema.Literals([
   "document",
   "document-version",
   "source_sync",
-] as const satisfies readonly JobKind[];
+] satisfies readonly JobKind[]);
+export const JOB_KINDS = JobKindSchema.literals;
 
-export const SOURCE_KINDS = ["github", "file", "url", "web"] as const;
+export const SourceKindSchema = Schema.Literals([
+  "github",
+  "file",
+  "url",
+  "web",
+] satisfies readonly SourceKind[]);
+export const SOURCE_KINDS = SourceKindSchema.literals;
 
 /** Claimable states: fresh work plus retries whose backoff elapsed. */
-export const CLAIMABLE_STATES = ["pending", "retryable"] as const;
+export const ClaimableJobStateSchema = Schema.Literals([
+  "pending",
+  "retryable",
+] satisfies readonly JobState[]);
+export const CLAIMABLE_STATES = ClaimableJobStateSchema.literals;
 
 export const STALE_RECOVERY_MESSAGE =
   "claim lease expired; recovered for retry";
@@ -114,15 +137,21 @@ export const deriveDocumentVersionKey = (payload: {
     ].join("|")
   )}`;
 
-/** Exponential backoff for 1-based `attempts`: base, doubling, capped at max. */
+/**
+ * Exponential backoff for 1-based `attempts`: base, doubling, bounded by the
+ * configured ceiling. The bounds are the retry policy the caller set, not a
+ * clamp on a measurement, so the delay is always the scheduled value.
+ */
 export const retryDelaySeconds = (
   attempts: number,
   baseMs: number,
   maxMs: number
 ): number => {
-  const exponent = Math.max(Math.trunc(attempts), 1) - 1;
-  const delayMs = Math.min(baseMs * 2 ** exponent, maxMs);
-  return delayMs / 1000;
+  // Attempts are 1-based; a zero from a caller still earns the base delay.
+  const count = Math.trunc(attempts);
+  const exponent = count > 1 ? count - 1 : 0;
+  const delayMs = baseMs * 2 ** exponent;
+  return (delayMs > maxMs ? maxMs : delayMs) / 1000;
 };
 
 /**

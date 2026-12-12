@@ -1,0 +1,127 @@
+/* The TimeSeriesChart's own styles (DS-14). Gridline and line colours
+ * reuse the seed chart's classes in base.css; what lives here is the
+ * frame, the ticks, the crosshair, the legend and the readout. The
+ * series palette walks the token vocabulary — colour is never the only
+ * carrier, the legend carries the words. */
+.ts-frame {
+  position: relative;
+  max-width: 100%;
+  overflow-x: auto;
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  padding: var(--s3) var(--s3) var(--s6);
+}
+
+.ts-chart {
+  display: block;
+  width: 640px;
+  height: 160px;
+}
+
+.chart-tick {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.chart-crosshair {
+  stroke: var(--fg-muted);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+/* The gridline labels sit inside the plot, where the series' lines
+ * pass under them: an opaque surface chip keeps the text readable
+ * over any stroke, and axe measures the honest pair — text on
+ * surface. Class names are the chart's own (ts-value, ts-time), not
+ * the seed chart's, so no cascade ever decides between them. */
+.ts-value {
+  position: absolute;
+  left: 0;
+  transform: translateY(-50%);
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  padding: 0 var(--s1);
+  background: var(--surface);
+  border-radius: var(--r-sm);
+}
+
+.ts-time {
+  position: absolute;
+  bottom: var(--s2);
+  transform: translateX(-50%);
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  padding: 0 var(--s1);
+  background: var(--surface);
+  border-radius: var(--r-sm);
+}
+
+.chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s3);
+  margin: var(--s2) 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+}
+
+.chart-swatch {
+  display: inline-block;
+  width: var(--s3);
+  height: 2px;
+  margin-right: var(--s1);
+  vertical-align: middle;
+  border-radius: var(--r-full);
+}
+
+.chart-readout {
+  margin: var(--s2) 0 0;
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-state {
+  margin: 0;
+  padding: var(--s4);
+  color: var(--fg-muted);
+}
+
+/* The series palette: six token steps, in the order the data joins
+ * them. The sixth falls back to the muted foreground — a chart with
+ * more series than palette steps is a chart asking for a redesign. */
+.ts-series-0 {
+  stroke: var(--accent);
+  background: var(--accent);
+}
+
+.ts-series-1 {
+  stroke: var(--ok);
+  background: var(--ok);
+}
+
+.ts-series-2 {
+  stroke: var(--warn);
+  background: var(--warn);
+}
+
+.ts-series-3 {
+  stroke: var(--danger);
+  background: var(--danger);
+}
+
+.ts-series-4 {
+  stroke: var(--fg-muted);
+  background: var(--fg-muted);
+}
+
+.ts-series-5 {
+  stroke: var(--fg-subtle);
+  background: var(--fg-subtle);
+}

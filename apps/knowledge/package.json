@@ -5,18 +5,23 @@
   "type": "module",
   "scripts": {
     "build": "esbuild server/ingest.ts server/retrieval.ts --bundle --platform=node --format=esm --external:pg --outdir=dist",
-    "test": "npm run build && node --experimental-strip-types --test tests/*.test.ts tests/ingest/*.test.ts tests/retrieval/*.test.ts",
+    "test": "npm run build && node --experimental-strip-types --test tests/*.test.ts tests/git/*.test.ts tests/ingest/*.test.ts tests/retrieval/*.test.ts",
     "eval": "node --experimental-strip-types eval/run-eval.ts",
     "typecheck": "tsc -p . --noEmit"
   },
   "dependencies": {
+    "@homelab/domain": "0.1.0",
+    "@homelab/pg": "0.1.0",
+    "@homelab/process": "0.1.0",
     "pg": "^8.23.1"
   },
   "devDependencies": {
+    "@homelab/domain": "0.1.0",
     "@hono/node-server": "2.1.8",
     "@hono/zod-openapi": "1.6.3",
     "@types/node": "26.6.6",
     "@types/pg": "^8.23.1",
+    "effect": "4.2.1",
     "esbuild": "0.28.2",
     "hono": "4.13.18",
     "typescript": "7.0.2"

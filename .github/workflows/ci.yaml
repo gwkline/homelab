@@ -20,6 +20,13 @@ concurrency:
 permissions: {}
 
 env:
+  # The onnxruntime-node postinstall downloads a native binary no CI
+  # job ever loads — the embedder's transformers pipeline only runs
+  # under the opt-in model smoke test, and the image skips it too. The
+  # download is pure flake surface (this exact timeout has failed runs
+  # before), so every job's npm ci skips it, the way the embedder's
+  # Dockerfile already does.
+  ONNXRUNTIME_NODE_INSTALL: skip
   # BuildKit runs every build and, in `publish`, holds the push credential.
   # renovate: datasource=docker depName=moby/buildkit
   BUILDKIT_IMAGE: moby/buildkit:v0.35.0@sha256:aa632b921ef07411d2cb77292cd34213d4f7b384001d6fceef1e1f25bf9752bb
@@ -56,6 +63,17 @@ jobs:
       - run: npm test
       - name: Knowledge retrieval eval (deterministic subset)
         run: npm run eval -w apps/knowledge -- --json --subset
+      # The fps budget drives Chromium, so its browser must exist on
+      # the runner; everything else the perf checks need is already
+      # installed by npm ci at the root.
+      - run: npx playwright install chromium
+      # apps/console is deliberately not an npm workspace (the
+      # symlinked-link resolution broke on these runners), so the perf
+      # command runs from the app directory, resolving the hoisted
+      # vite and the root node_modules like every other console script.
+      - name: Console performance budgets
+        working-directory: apps/console
+        run: npx vite build && npm run perf
 
   # The knowledge suites gated on DATABASE_URL (schema, channels, queue,
   # service lifecycle), against the cluster's Postgres extensions.
@@ -137,6 +155,40 @@ jobs:
           cluster_name: panel-e2e
       - name: Panel list-and-launch e2e against the real Kubernetes API
         run: ./scripts/panel-e2e-smoke.sh
+
+  # The console's fixture world against a real API server (SP-17):
+  # the seed manifests are generated from the same catalog the fake
+  # HTTP servers serve, the drift guard regenerates them before each
+  # run, and the walk asserts every K8S-side failure scenario is
+  # observable the way the console will read it.
+  console-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      # The walk regenerates the seed and formats it with the repo's
+      # own oxfmt — the tooling needs node_modules like every other job.
+      - run: npm ci --no-audit --no-fund
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          cluster_name: console-e2e
+          # The node-down scenario needs a worker to stop: the default
+          # single-node cluster has none. The kind-action's config
+          # input takes a file path.
+          config: packages/fixtures/kind/cluster.yaml
+          # Pinned to the production Kubernetes version (k3s v1.36.4+k3s1).
+          version: v0.33.0
+          node_image: kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed
+          kubectl_version: v1.36.6
+      - name: Seed the fixture world and walk the failure scenarios
+        run: ./packages/fixtures/kind/scenarios.sh
 
   # Rendered manifests against a real API server (issue #16): RoleBinding
   # roleRef resolution, referenced ServiceAccounts, permission probes, and a
@@ -374,6 +426,7 @@ jobs:
       - validate
       - panel-e2e
       - manifest-smoke
+      - console-e2e
       - changes
       - renovate
       - build

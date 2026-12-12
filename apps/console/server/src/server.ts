@@ -1,0 +1,239 @@
+// The console server assembled once: the fold, the machine RPC group
+// over WebSocket, the health routes, and the HTTP server. The production
+// and fixture entries (main.ts, dev.ts) differ only in the boundary
+// layers they hand to consoleServer.
+import { createServer } from "node:http";
+import nodePath from "node:path";
+
+import { NodeFileSystem, NodeHttpServer } from "@effect/platform-node";
+import { MachinesRpcs } from "@homelab/api/machines";
+import type { KubernetesError } from "@homelab/k8s/errors";
+import type { Kubernetes } from "@homelab/k8s/kubernetes";
+import type { VictoriaMetrics } from "@homelab/victoriametrics/victoriametrics";
+import { Config, Effect, FileSystem, Layer } from "effect";
+import type { HttpClient, HttpServerRequest } from "effect/http";
+import { FetchHttpClient, HttpRouter, HttpServerResponse } from "effect/http";
+import { RpcSerialization, RpcServer } from "effect/rpc";
+import type { RpcSerialization as SerializationService } from "effect/rpc/RpcSerialization";
+
+import { servicesRpc } from "./feeds/services/services-rpc.ts";
+import { MachinesRpcHandlers } from "./machines-rpc.ts";
+import { MachinesState } from "./machines-state.ts";
+
+// The port answers the cluster: probes and the tailnet ingress point
+// here, so it is configuration, never a constant.
+const port = Config.Number("CONSOLE_PORT").pipe(Config.withDefault(8788));
+
+// The content types the built app's assets carry; the router builds
+// per request, so the table lives outside it.
+const contentTypeOf = (file: string): string => {
+  if (file.endsWith(".html")) {
+    return "text/html";
+  }
+  if (file.endsWith(".js")) {
+    return "text/javascript";
+  }
+  if (file.endsWith(".css")) {
+    return "text/css";
+  }
+  if (file.endsWith(".svg")) {
+    return "image/svg+xml";
+  }
+  if (file.endsWith(".woff2")) {
+    return "font/woff2";
+  }
+  return "application/octet-stream";
+};
+
+// The static file story: the built app served from disk, the index for
+// directory roots and misses (so client routes resolve), a 404 only for
+// assets the build never produced. The dist root answers to
+// configuration so a packaged image can point it anywhere the build
+// copied the assets to; plain reads and byte bodies, no platform file
+// plumbing, so the routes never grow a service the entries must learn.
+const staticRoutes = Layer.unwrap(
+  Effect.map(
+    Config.String("CONSOLE_WEB_DIST").pipe(Config.withDefault("web/dist")),
+    (root) =>
+      HttpRouter.use(
+        Effect.fnUntraced(function* (router) {
+          const serve = (request: HttpServerRequest.HttpServerRequest) =>
+            Effect.gen(function* () {
+              const fs = yield* FileSystem.FileSystem;
+              const requested = new URL(request.url, "http://fixture").pathname;
+              // Normalize inside the dist root: a request can never
+              // climb out of the asset directory it is served from.
+              const within = nodePath.posix
+                .normalize(requested)
+                .replace(/^\.\./u, "");
+              const file = nodePath.posix.join(root, within);
+              // Files answer as themselves; directories and misses
+              // fall back to the index so client routes resolve, and a
+              // read failure of even the index is an honest 404.
+              const stats = yield* Effect.orElseSucceed(
+                fs.stat(file),
+                () => null
+              );
+              const asFile =
+                stats !== null && stats.type === "File"
+                  ? file
+                  : nodePath.posix.join(root, "index.html");
+              const body = yield* Effect.orElseSucceed(
+                fs.readFile(asFile),
+                () => null
+              );
+              if (body === null) {
+                return HttpServerResponse.text("not found").pipe(
+                  HttpServerResponse.setStatus(404)
+                );
+              }
+              return HttpServerResponse.uint8Array(body, {
+                contentType: contentTypeOf(asFile),
+              });
+            });
+          yield* router.add("GET", "/*", serve);
+        })
+      ).pipe(HttpRouter.provideRequest(NodeFileSystem.layer))
+  )
+);
+
+// The fold over both boundaries, closed so it only ever provides
+// MachinesState. It is built ONCE per server and passed to both the
+// health routes and the RPC handlers; Layer memoization means one fold
+// instance serves every consumer.
+const foldDependencies = (
+  kubernetes: Layer.Layer<
+    Kubernetes,
+    Config.ConfigError | KubernetesError,
+    FileSystem.FileSystem | HttpClient.HttpClient
+  >,
+  metrics: Layer.Layer<
+    VictoriaMetrics,
+    Config.ConfigError,
+    HttpClient.HttpClient
+  >
+): Layer.Layer<MachinesState, Config.ConfigError | KubernetesError> =>
+  MachinesState.layer.pipe(
+    Layer.provide(kubernetes),
+    Layer.provide(metrics),
+    // Outbound HTTP and the node filesystem the token re-read needs.
+    Layer.provide(FetchHttpClient.layer),
+    Layer.provideMerge(NodeFileSystem.layer)
+  );
+
+// The full dependency set the RPC group needs: the shared fold plus the
+// metrics boundary and the stream serialization. The union is fine
+// here — the Request-marker restriction applies only to
+// provideRequest on the health routes.
+// The output union stays inferred: providing it to the RPC layer is
+// what closes that layer's requirements, and an annotation that erases
+// the outputs would silently leave them unprovided.
+const stateDependencies = (
+  fold: Layer.Layer<MachinesState, Config.ConfigError | KubernetesError>,
+  metrics: Layer.Layer<
+    VictoriaMetrics,
+    Config.ConfigError,
+    HttpClient.HttpClient
+  >
+) =>
+  Layer.mergeAll(fold, metrics).pipe(
+    Layer.provide(FetchHttpClient.layer),
+    Layer.provideMerge(RpcSerialization.layerNdjson)
+  );
+
+// Probes answer without an RPC client: liveness says the process answers;
+// readiness says the fold is live and has actually produced state — a
+// fold that never connected, or that died and left ageing data behind,
+// fails the probe instead of answering ok.
+const healthRoutes = (
+  fold: Layer.Layer<MachinesState, Config.ConfigError | KubernetesError>
+) =>
+  HttpRouter.use(
+    Effect.fnUntraced(function* (router) {
+      yield* router.add("GET", "/healthz", HttpServerResponse.text("ok"));
+      yield* router.add(
+        "GET",
+        "/readyz",
+        Effect.flatMap(MachinesState, (state) =>
+          Effect.flatMap(state.machines, (watch) =>
+            Effect.succeed(
+              watch.status === "live" && watch.lastUpdatedAt !== null
+                ? HttpServerResponse.text(
+                    `ok machines=${watch.machines.length}`
+                  )
+                : HttpServerResponse.text(
+                    `fold ${watch.status} lastUpdatedAt=${watch.lastUpdatedAt ?? "never"}`
+                  ).pipe(HttpServerResponse.setStatus(503))
+            )
+          )
+        )
+      );
+    })
+    // provideRequest takes the layer that provides EXACTLY the route's
+    // service: its Request machinery registers one opaque marker per
+    // service, and a marker for MachinesState cannot be cleared by a layer
+    // providing a wider union.
+  ).pipe(HttpRouter.provideRequest(fold));
+
+// Every dependency is closed BEFORE serve: its Request machinery tracks
+// per-route requirements as opaque markers, and a marker registered for
+// one service cannot be cleared by a layer providing a wider union.
+// The dependencies parameter carries its OUTPUT union: providing a
+// layer whose declared outputs are erased would leave the RPC layer's
+// requirements unprovided, silently.
+const consoleLayer = (
+  fold: Layer.Layer<MachinesState, Config.ConfigError | KubernetesError>,
+  dependencies: Layer.Layer<
+    MachinesState | SerializationService | VictoriaMetrics,
+    Config.ConfigError | KubernetesError
+  >,
+  services: ReturnType<typeof servicesRpc>
+) =>
+  Layer.mergeAll(
+    healthRoutes(fold),
+    staticRoutes,
+    RpcServer.layerHttp({
+      group: MachinesRpcs,
+      path: "/rpc",
+      protocol: "websocket",
+    }).pipe(Layer.provide(MachinesRpcHandlers), Layer.provide(dependencies)),
+    services
+  );
+
+// The whole server. SIGTERM interrupts the launch fiber (NodeRuntime
+// closes the scope); the HTTP layer's finalizer then waits out its
+// grace period, sends WebSocket close frames, and ends connections.
+export const consoleServer = (
+  kubernetes: Layer.Layer<
+    Kubernetes,
+    Config.ConfigError | KubernetesError,
+    FileSystem.FileSystem | HttpClient.HttpClient
+  >,
+  metrics: Layer.Layer<
+    VictoriaMetrics,
+    Config.ConfigError,
+    HttpClient.HttpClient
+  >
+) =>
+  Layer.unwrap(
+    Effect.map(port, (listenPort) => {
+      const fold = foldDependencies(kubernetes, metrics);
+      return Layer.provide(
+        HttpRouter.serve(
+          consoleLayer(
+            fold,
+            stateDependencies(fold, metrics),
+            servicesRpc(kubernetes)
+          )
+        ),
+        NodeHttpServer.layerServer(createServer, {
+          // WebSockets get a close frame (1001) and stragglers are
+          // ended after the wait; the default 20 seconds is longer
+          // than a browser client needs to notice and reconnect
+          // elsewhere.
+          gracefulShutdownTimeout: "10 seconds",
+          port: listenPort,
+        })
+      );
+    })
+  );

@@ -1,0 +1,31 @@
+{
+  "name": "@homelab/console",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./machines-state": "./server/src/machines-state.ts"
+  },
+  "scripts": {
+    "build:web": "vite build",
+    "dev:server": "node --experimental-strip-types server/src/dev.ts",
+    "dev:web": "vite dev",
+    "perf": "node --experimental-strip-types perf/run.ts",
+    "perf:bundle": "node --experimental-strip-types perf/bundle.ts",
+    "perf:fps": "node --experimental-strip-types perf/fps.ts",
+    "perf:soak": "node --experimental-strip-types perf/soak.ts",
+    "shots": "vite build && node --experimental-strip-types e2e/harness/shots.ts",
+    "test": "vitest run",
+    "typecheck": "effect-tsgo tsc -p . --noEmit"
+  },
+  "dependencies": {
+    "@effect/platform-node": "4.2.1",
+    "@homelab/api": "0.1.0",
+    "@homelab/design": "0.1.0",
+    "@homelab/domain": "0.1.0",
+    "@homelab/k8s": "0.1.0",
+    "@homelab/telemetry": "0.1.0",
+    "@homelab/victoriametrics": "0.1.0",
+    "effect": "4.2.1"
+  }
+}

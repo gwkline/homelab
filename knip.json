@@ -1,8 +1,50 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
+  "ignoreDependencies": ["@effect/language-service"],
   "workspaces": {
     "apps/panel": {
       "ignoreBinaries": ["kubectl"]
+    },
+    "packages/design": {
+      "entry": ["src/*.ts", "tests/*.test.ts", "src/format/*.ts"],
+      "ignoreDependencies": ["lucide-static"]
+    },
+    "packages/domain": {
+      "entry": ["src/*.ts", "tests/*.test.ts"]
+    },
+    "packages/k8s": {
+      "entry": ["src/*.ts", "tests/*.test.ts", "src/kinds/*.ts"]
+    },
+    "packages/victoriametrics": {
+      "entry": ["src/*.ts", "tests/*.test.ts"]
+    },
+    "apps/console": {
+      "entry": [
+        "server/src/main.ts",
+        "tests/*.test.ts",
+        "web/src/gallery/*.ts",
+        "perf/*.ts",
+        "playwright.config.ts",
+        "e2e/parity/*.ts",
+        "server/src/feeds/**/*.test.ts"
+      ],
+      "ignoreBinaries": ["vite"],
+      "ignore": ["tests/.sp22-dist/**"]
+    },
+    "packages/api": {
+      "entry": ["src/*.ts", "tests/*.test.ts"]
+    },
+    "packages/fixtures": {
+      "entry": [
+        "src/*.ts",
+        "tests/*.test.ts",
+        "kind/gen-seed.mjs",
+        "src/kinds/*.ts"
+      ],
+      "ignoreDependencies": ["lucide-static"]
+    },
+    "packages/telemetry": {
+      "entry": ["src/*.ts", "tests/*.test.ts"]
     }
   }
 }

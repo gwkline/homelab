@@ -1,0 +1,22 @@
+{
+  "name": "@homelab/pg",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./config": "./src/config.ts",
+    "./errors": "./src/errors.ts",
+    "./fake": "./src/fake.ts",
+    "./live": "./src/live.ts",
+    "./postgres": "./src/postgres.ts",
+    "./transaction": "./src/transaction.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "effect-tsgo tsc -p . --noEmit"
+  },
+  "dependencies": {
+    "@effect/sql-pg": "4.2.1",
+    "effect": "4.2.1"
+  }
+}

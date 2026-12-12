@@ -1,0 +1,95 @@
+/* Checkbox and Switch. Their check truth lives in the native input; these
+ * rules only paint the state the input already carries, so the wrapper's
+ * classes and the input can never disagree. Every value is a token. */
+
+.checkbox,
+.switch {
+  position: relative;
+  display: inline-flex;
+  align-items: flex-start;
+  gap: var(--s2);
+  color: var(--fg);
+  font-size: var(--text-md);
+  line-height: var(--text-md-line);
+  cursor: pointer;
+}
+
+.checkbox.is-disabled,
+.switch.is-disabled {
+  color: var(--fg-subtle);
+  cursor: not-allowed;
+}
+
+.checkbox-input {
+  flex: none;
+  inline-size: var(--s4);
+  block-size: var(--s4);
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.checkbox-text,
+.switch-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+
+.checkbox-hint,
+.switch-hint {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-line);
+}
+
+/* The input keeps the accessibility and the keyboard; the track under it
+ * is the visible control. */
+.switch-input {
+  position: absolute;
+  inline-size: var(--hairline);
+  block-size: var(--hairline);
+  margin: 0;
+  opacity: 0;
+}
+
+.switch-track {
+  position: relative;
+  flex: none;
+  inline-size: var(--s10);
+  block-size: var(--s6);
+  border-radius: var(--r-full);
+  background: var(--border-strong);
+  transition: background-color var(--dur-fast) var(--ease);
+}
+
+.switch.is-checked .switch-track {
+  background: var(--accent);
+}
+
+.switch.is-disabled .switch-track {
+  background: var(--border);
+}
+
+.switch-thumb {
+  position: absolute;
+  inset-block-start: var(--s1);
+  inset-inline-start: var(--s1);
+  inline-size: var(--s4);
+  block-size: var(--s4);
+  border-radius: var(--r-full);
+  background: var(--surface);
+  box-shadow: var(--shadow-panel);
+  transition: inset-inline-start var(--dur-fast) var(--ease);
+}
+
+.switch.is-checked .switch-thumb {
+  inset-inline-start: auto;
+  inset-inline-end: var(--s1);
+}
+
+/* The native focus ring lands on the hidden input, so paint it on the
+ * track the user can actually see. */
+.switch:focus-within .switch-track {
+  outline: var(--hairline) solid var(--accent);
+  outline-offset: var(--hairline);
+}

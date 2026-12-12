@@ -1,43 +1,86 @@
 import { readFileSync } from "node:fs";
 
+import { Data, Effect, Result, Schema } from "effect";
+
 import {
   DEFAULT_SOURCE_URL_PREFIXES,
   sourceUrlPrefixesFromEnv,
 } from "./source-url.ts";
 
-export interface IngestConfig {
-  port: number;
-  /** Secret-backed bearer token (required; the service fails closed). */
-  token: string;
-  /** Postgres connection string; null runs the in-memory store (dev/tests). */
-  databaseUrl: string | null;
-  /** Apply pending schema migrations at startup; the only place DDL runs. */
-  applySchemaOnBoot: boolean;
-  pool: PoolConfig;
-  /** Source URLs must start with one of these https prefixes. */
-  sourceUrlPrefixes: string[];
-  workerEnabled: boolean;
-  worker: WorkerConfig;
-}
+const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0));
 
-export interface PoolConfig {
-  max: number;
+export const PoolConfigSchema = Schema.Struct({
   /** The server cancels any statement running longer than this. */
-  statementTimeoutMs: number;
-}
+  max: PositiveInt,
+  statementTimeoutMs: PositiveInt,
+});
+export type PoolConfig = typeof PoolConfigSchema.Type;
 
-export interface WorkerConfig {
-  claimBatchSize: number;
-  leaseSeconds: number;
-  heartbeatIntervalMs: number;
-  pollIntervalMs: number;
-  maxAttempts: number;
-  retryBaseMs: number;
-  retryMaxMs: number;
-  /** Finished jobs older than this are deleted. */
-  jobRetentionDays: number;
-  pruneIntervalMs: number;
-}
+export const WorkerConfigSchema = Schema.Struct({
+  claimBatchSize: PositiveInt,
+  heartbeatIntervalMs: PositiveInt,
+  jobRetentionDays: PositiveInt,
+  leaseSeconds: PositiveInt,
+  maxAttempts: PositiveInt,
+  pollIntervalMs: PositiveInt,
+  pruneIntervalMs: PositiveInt,
+  retryBaseMs: PositiveInt,
+  retryMaxMs: PositiveInt,
+}).check(
+  // Backoff that starts above its ceiling would retry later than configured
+  // and drift permanently; a config that cannot describe its own retries is
+  // an issue, not a value to normalise.
+  Schema.makeFilter((worker) =>
+    worker.retryMaxMs >= worker.retryBaseMs
+      ? []
+      : ["retryMaxMs must not be below retryBaseMs"]
+  )
+);
+export type WorkerConfig = typeof WorkerConfigSchema.Type;
+
+const isNormalizedHttpsPrefix = (prefix: string): boolean => {
+  if (!prefix.endsWith("/")) {
+    return false;
+  }
+  try {
+    const url = new URL(prefix);
+    return url.protocol === "https:" && url.href === prefix;
+  } catch {
+    return false;
+  }
+};
+
+const SourceUrlPrefix = Schema.String.check(
+  Schema.makeFilter(isNormalizedHttpsPrefix, {
+    expected: 'a normalized https URL ending in "/"',
+  })
+);
+
+export const IngestConfigSchema = Schema.Struct({
+  /** Apply pending schema migrations at startup; the only place DDL runs. */
+  applySchemaOnBoot: Schema.Boolean,
+  /** Postgres connection string; null runs the in-memory store (dev/tests). */
+  databaseUrl: Schema.NullOr(Schema.NonEmptyString),
+  pool: PoolConfigSchema,
+  port: PositiveInt,
+  /** Source URLs must start with one of these https prefixes. */
+  sourceUrlPrefixes: Schema.Array(SourceUrlPrefix),
+  /** Secret-backed bearer token (required; the service fails closed). */
+  token: Schema.NonEmptyString,
+  worker: WorkerConfigSchema,
+  workerEnabled: Schema.Boolean,
+}).annotate({
+  description:
+    "The ingest service environment: HTTP and store settings plus the worker pool it runs.",
+});
+export type IngestConfig = typeof IngestConfigSchema.Type;
+
+// The environment could not become a config: a missing token, a malformed
+// number, or a prefix that is not a normalised https URL.
+export class IngestConfigError extends Data.TaggedError("IngestConfigError")<{
+  readonly message: string;
+  readonly variable: string | null;
+}> {}
 
 export const CONFIG_DEFAULTS = {
   applySchemaOnBoot: true,
@@ -56,75 +99,95 @@ export const CONFIG_DEFAULTS = {
   workerEnabled: true,
 } as const;
 
+const messageOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
 const positiveInt = (
   env: Record<string, string | undefined>,
   name: string,
   fallback: number,
   { max = Number.POSITIVE_INFINITY }: { max?: number } = {}
-): number => {
+): Result.Result<number, IngestConfigError> => {
   const raw = env[name];
   if (raw === undefined || raw.trim() === "") {
-    return fallback;
+    return Result.succeed(fallback);
   }
   const value = Math.trunc(Number(raw));
   if (!Number.isInteger(value) || value <= 0 || value > max) {
-    throw new Error(
-      `${name} must be a positive integer${
-        max === Number.POSITIVE_INFINITY ? "" : ` <= ${max}`
-      }, got ${JSON.stringify(raw)}`
+    return Result.fail(
+      new IngestConfigError({
+        message: `${name} must be a positive integer${
+          max === Number.POSITIVE_INFINITY ? "" : ` <= ${max}`
+        }, got ${JSON.stringify(raw)}`,
+        variable: name,
+      })
     );
   }
-  return value;
-};
-
-const readTokenFile = (path: string): string => {
-  try {
-    return readFileSync(path, "utf-8").trim();
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    throw new Error(
-      `KNOWLEDGE_INGEST_TOKEN_FILE ${path} unreadable: ${reason}`,
-      { cause: error }
-    );
-  }
+  return Result.succeed(value);
 };
 
 // Fail closed: the service never starts without a secret-backed token.
-export const configFromEnv = (
+const resolveToken = (
   env: Record<string, string | undefined>
-): IngestConfig => {
-  let token = "";
-  if (env.KNOWLEDGE_INGEST_TOKEN?.trim()) {
-    token = env.KNOWLEDGE_INGEST_TOKEN.trim();
-  } else if (env.KNOWLEDGE_INGEST_TOKEN_FILE?.trim()) {
-    token = readTokenFile(env.KNOWLEDGE_INGEST_TOKEN_FILE.trim());
+): Result.Result<string, IngestConfigError> => {
+  const inline = env.KNOWLEDGE_INGEST_TOKEN?.trim();
+  if (inline !== undefined && inline !== "") {
+    return Result.succeed(inline);
   }
-  if (!token) {
-    throw new Error(
-      "no auth token configured: set KNOWLEDGE_INGEST_TOKEN or KNOWLEDGE_INGEST_TOKEN_FILE (secret-backed, required)"
+  const file = env.KNOWLEDGE_INGEST_TOKEN_FILE?.trim();
+  if (file !== undefined && file !== "") {
+    try {
+      const token = readFileSync(file, "utf-8").trim();
+      if (token !== "") {
+        return Result.succeed(token);
+      }
+    } catch (error) {
+      return Result.fail(
+        new IngestConfigError({
+          message: `KNOWLEDGE_INGEST_TOKEN_FILE ${file} unreadable: ${messageOf(error)}`,
+          variable: "KNOWLEDGE_INGEST_TOKEN_FILE",
+        })
+      );
+    }
+  }
+  return Result.fail(
+    new IngestConfigError({
+      message:
+        "no auth token configured: set KNOWLEDGE_INGEST_TOKEN or KNOWLEDGE_INGEST_TOKEN_FILE (secret-backed, required)",
+      variable: null,
+    })
+  );
+};
+
+const resolveSourceUrlPrefixes = (
+  env: Record<string, string | undefined>
+): Result.Result<string[], IngestConfigError> => {
+  try {
+    return Result.succeed(sourceUrlPrefixesFromEnv(env));
+  } catch (error) {
+    return Result.fail(
+      new IngestConfigError({
+        message: messageOf(error),
+        variable: "KNOWLEDGE_INGEST_SOURCE_URL_PREFIXES",
+      })
     );
   }
-  const maxAttempts = positiveInt(
-    env,
-    "KNOWLEDGE_INGEST_MAX_ATTEMPTS",
-    CONFIG_DEFAULTS.maxAttempts
-  );
-  const retryBaseMs = positiveInt(
-    env,
-    "KNOWLEDGE_INGEST_RETRY_BASE_MS",
-    CONFIG_DEFAULTS.retryBaseMs
-  );
-  const retryMaxMs = positiveInt(
-    env,
-    "KNOWLEDGE_INGEST_RETRY_MAX_MS",
-    CONFIG_DEFAULTS.retryMaxMs
-  );
-  if (retryMaxMs < retryBaseMs) {
-    throw new Error(
-      `KNOWLEDGE_INGEST_RETRY_MAX_MS (${retryMaxMs}) must not be below KNOWLEDGE_INGEST_RETRY_BASE_MS (${retryBaseMs})`
-    );
+};
+
+const decodeIngestConfig = Schema.decodeUnknownResult(IngestConfigSchema);
+
+const buildIngestConfig = (
+  env: Record<string, string | undefined>
+): Result.Result<IngestConfig, IngestConfigError> => {
+  const token = resolveToken(env);
+  if (Result.isFailure(token)) {
+    return Result.fail(token.failure);
   }
-  const worker: WorkerConfig = {
+  const prefixes = resolveSourceUrlPrefixes(env);
+  if (Result.isFailure(prefixes)) {
+    return Result.fail(prefixes.failure);
+  }
+  const numbers = Result.all({
     claimBatchSize: positiveInt(
       env,
       "KNOWLEDGE_INGEST_CLAIM_BATCH",
@@ -145,41 +208,91 @@ export const configFromEnv = (
       "KNOWLEDGE_INGEST_LEASE_SECONDS",
       CONFIG_DEFAULTS.leaseSeconds
     ),
-    maxAttempts,
+    maxAttempts: positiveInt(
+      env,
+      "KNOWLEDGE_INGEST_MAX_ATTEMPTS",
+      CONFIG_DEFAULTS.maxAttempts
+    ),
     pollIntervalMs: positiveInt(
       env,
       "KNOWLEDGE_INGEST_POLL_MS",
       CONFIG_DEFAULTS.pollIntervalMs
     ),
-    pruneIntervalMs: CONFIG_DEFAULTS.pruneIntervalMs,
-    retryBaseMs,
-    retryMaxMs,
-  };
-  return {
-    applySchemaOnBoot:
-      env.KNOWLEDGE_INGEST_APPLY_SCHEMA !== "0" &&
-      env.KNOWLEDGE_INGEST_APPLY_SCHEMA !== "false",
-    databaseUrl: env.KNOWLEDGE_INGEST_DATABASE_URL?.trim() || null,
-    pool: {
-      max: positiveInt(
-        env,
-        "KNOWLEDGE_INGEST_PG_POOL_MAX",
-        CONFIG_DEFAULTS.poolMax
-      ),
-      statementTimeoutMs: positiveInt(
-        env,
-        "KNOWLEDGE_INGEST_STATEMENT_TIMEOUT_MS",
-        CONFIG_DEFAULTS.statementTimeoutMs
-      ),
-    },
+    poolMax: positiveInt(
+      env,
+      "KNOWLEDGE_INGEST_PG_POOL_MAX",
+      CONFIG_DEFAULTS.poolMax
+    ),
     port: positiveInt(env, "PORT", CONFIG_DEFAULTS.port),
-    sourceUrlPrefixes: sourceUrlPrefixesFromEnv(env),
-    token,
-    worker,
-    workerEnabled:
-      env.KNOWLEDGE_INGEST_WORKER !== "0" &&
-      env.KNOWLEDGE_INGEST_WORKER !== "false",
-  };
+    retryBaseMs: positiveInt(
+      env,
+      "KNOWLEDGE_INGEST_RETRY_BASE_MS",
+      CONFIG_DEFAULTS.retryBaseMs
+    ),
+    retryMaxMs: positiveInt(
+      env,
+      "KNOWLEDGE_INGEST_RETRY_MAX_MS",
+      CONFIG_DEFAULTS.retryMaxMs
+    ),
+    statementTimeoutMs: positiveInt(
+      env,
+      "KNOWLEDGE_INGEST_STATEMENT_TIMEOUT_MS",
+      CONFIG_DEFAULTS.statementTimeoutMs
+    ),
+  });
+  if (Result.isFailure(numbers)) {
+    return Result.fail(numbers.failure);
+  }
+  const values = numbers.success;
+  return Result.mapError(
+    decodeIngestConfig({
+      applySchemaOnBoot:
+        env.KNOWLEDGE_INGEST_APPLY_SCHEMA !== "0" &&
+        env.KNOWLEDGE_INGEST_APPLY_SCHEMA !== "false",
+      databaseUrl: env.KNOWLEDGE_INGEST_DATABASE_URL?.trim() || null,
+      pool: {
+        max: values.poolMax,
+        statementTimeoutMs: values.statementTimeoutMs,
+      },
+      port: values.port,
+      sourceUrlPrefixes: prefixes.success,
+      token: token.success,
+      worker: {
+        claimBatchSize: values.claimBatchSize,
+        heartbeatIntervalMs: values.heartbeatIntervalMs,
+        jobRetentionDays: values.jobRetentionDays,
+        leaseSeconds: values.leaseSeconds,
+        maxAttempts: values.maxAttempts,
+        pollIntervalMs: values.pollIntervalMs,
+        pruneIntervalMs: CONFIG_DEFAULTS.pruneIntervalMs,
+        retryBaseMs: values.retryBaseMs,
+        retryMaxMs: values.retryMaxMs,
+      },
+      workerEnabled:
+        env.KNOWLEDGE_INGEST_WORKER !== "0" &&
+        env.KNOWLEDGE_INGEST_WORKER !== "false",
+    }),
+    (issue) => new IngestConfigError({ message: issue.message, variable: null })
+  );
+};
+
+// The typed loader the Effect entrypoint uses; a bad environment is a value
+// the caller can fail on rather than an exception from a constructor.
+export const ingestConfigFromEnv = (
+  env: Record<string, string | undefined>
+): Effect.Effect<IngestConfig, IngestConfigError> =>
+  Effect.suspend(() => Effect.fromResult(buildIngestConfig(env)));
+
+// The synchronous loader the current Hono entrypoint calls. It keeps the old
+// throw-until-replaced contract; new code uses ingestConfigFromEnv.
+export const configFromEnv = (
+  env: Record<string, string | undefined>
+): IngestConfig => {
+  const result = buildIngestConfig(env);
+  if (Result.isFailure(result)) {
+    throw new Error(result.failure.message);
+  }
+  return result.success;
 };
 
 /** Production defaults with a caller-supplied token; used by tests. */

@@ -7,24 +7,36 @@
     "apps/knowledge",
     "apps/knowledge-embedder",
     "apps/factory/collector",
-    "apps/factory/github-app"
+    "apps/factory/github-app",
+    "packages/*"
   ],
   "type": "module",
   "scripts": {
-    "lint": "ultracite check && knip --workspace apps/panel",
+    "lint": "ultracite check && node scripts/ts-slop.mjs && knip --workspace apps/panel --workspace apps/console --workspace packages/api --workspace packages/design --workspace packages/domain --workspace packages/k8s --workspace packages/victoriametrics --workspace packages/fixtures",
     "lint:fix": "ultracite fix",
     "format": "oxfmt .",
     "format:check": "oxfmt --check .",
-    "typecheck": "npm run typecheck --workspaces",
-    "test": "npm test --workspaces"
+    "typecheck": "npm run typecheck --workspaces && npm --prefix apps/console run typecheck",
+    "test": "npm test --workspaces && npm --prefix apps/console test"
+  },
+  "dependencies": {
+    "@effect/opentelemetry": "4.2.1"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@effect/tsgo": "0.74.2",
+    "@effect/vitest": "4.2.1",
+    "@fontsource-variable/inter": "5.2.8",
+    "@fontsource/jetbrains-mono": "5.2.8",
     "@types/node": "26.6.6",
     "knip": "6.40.0",
     "oxfmt": "0.72.0",
     "oxlint": "1.80.0",
+    "playwright": "1.65.2",
     "typescript": "7.0.2",
+    "typescript-api": "npm:typescript@7.1.1-rc",
     "ultracite": "7.10.7",
+    "vitest": "5.1.2",
     "yaml": "2.9.1"
   }
 }

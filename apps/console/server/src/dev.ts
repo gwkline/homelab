@@ -1,0 +1,28 @@
+// The dev/fixture entry: the deterministic Kubernetes and metrics
+// boundaries, so the UI, its screenshots, and its tests run without a
+// cluster. Pretty logs, because a person is reading them.
+import { NodeRuntime } from "@effect/platform-node";
+import { KubernetesFake } from "@homelab/k8s/fake";
+import { VictoriaMetricsFake } from "@homelab/victoriametrics/fake";
+import { Clock, Layer } from "effect";
+
+import { pinnedClock } from "./dev-clock.ts";
+import { consoleServer } from "./server.ts";
+
+// The screenshot archive pins this entry's clock through
+// CONSOLE_SHOTS_NOW; nothing else sets it, and the pin is the
+// archive's, not the app's.
+// slop: the dev entry's own environment, not app configuration
+const shotsNow = process.env.CONSOLE_SHOTS_NOW;
+const clockLayer =
+  shotsNow === undefined
+    ? undefined
+    : Layer.succeed(Clock.Clock, pinnedClock(shotsNow));
+
+const server = consoleServer(KubernetesFake, VictoriaMetricsFake).pipe(
+  clockLayer === undefined
+    ? (self) => self
+    : (self) => Layer.provide(self, clockLayer)
+);
+
+NodeRuntime.runMain(Layer.launch(server));

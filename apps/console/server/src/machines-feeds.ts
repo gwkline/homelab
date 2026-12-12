@@ -1,0 +1,112 @@
+// The internal feeds between the fold and the RPC layer: whole state
+// plus the watch status, and the shaping of those feeds into the
+// contract's envelopes.
+import { MachinesWatch, PodsWatch } from "@homelab/api/machines";
+import type {
+  MachineUsage,
+  MachineUsageIssue,
+  TrendSample,
+  WatchStatus,
+} from "@homelab/api/machines";
+import type { Machine } from "@homelab/domain/machine";
+import type { PodSummary } from "@homelab/domain/pod";
+import type { ReconnectStatus } from "@homelab/k8s/reconnect";
+import { Stream } from "effect";
+
+import { nowIso } from "./dev-clock.ts";
+import { podsOnMachine } from "./machines-folds.ts";
+
+// The internal machine feed, shaped into the contract's envelope.
+export const machineFeedToWatch = (feed: MachineFeed): MachinesWatch =>
+  MachinesWatch.make({
+    lastUpdatedAt: feed.lastUpdatedAt,
+    machines: [...feed.machines.values()],
+    since: feed.since,
+    status: feed.status,
+    usage: feed.usage,
+    usageIssues: feed.usageIssues,
+    usageTrend: feed.usageTrend,
+    usageUnavailable: feed.usageUnavailable,
+  });
+
+export interface MachineFeed {
+  readonly lastUpdatedAt: string | null;
+  readonly machines: ReadonlyMap<string, Machine>;
+  readonly since: string | null;
+  readonly status: WatchStatus;
+  readonly usage: readonly MachineUsage[];
+  readonly usageIssues: readonly MachineUsageIssue[];
+  // The cluster trend rides every envelope: it changes rarely, but the
+  // envelope is whole state and the strip deserves the same freshness
+  // story as the rows.
+  readonly usageTrend: {
+    readonly cpu: readonly TrendSample[];
+    readonly memory: readonly TrendSample[];
+  };
+  readonly usageUnavailable: boolean;
+}
+
+export interface PodFeed {
+  readonly lastUpdatedAt: string | null;
+  readonly pods: ReadonlyMap<string, PodSummary>;
+  readonly since: string | null;
+  readonly status: WatchStatus;
+}
+
+// A reconnect status becomes the envelope's facts: which state the
+// reader is looking at and when it began.
+export const statusFor = (
+  update: ReconnectStatus
+): {
+  readonly since: string;
+  readonly status: WatchStatus;
+} => {
+  const since = nowIso();
+  if (update._tag === "reconnecting") {
+    return { since, status: "reconnecting" };
+  }
+  if (update._tag === "permanent") {
+    return { since, status: "permission-denied" };
+  }
+  return { since, status: "live" };
+};
+
+// Emits only when this machine's pod rows changed by reference, or when
+// the status the page must state changed. lastUpdatedAt alone never
+// justifies a send: it ages on every cluster event anywhere.
+export const dedupePodEnvelopes =
+  (
+    machine: string
+  ): ((self: Stream.Stream<PodFeed>) => Stream.Stream<PodsWatch>) =>
+  (self: Stream.Stream<PodFeed>) =>
+    // mapAccum flattens the values array, so emitting [] skips the
+    // element entirely — the dedupe is the empty emission.
+    Stream.mapAccum(
+      self,
+      () => null,
+      (last: PodFeed | null, feed: PodFeed) => {
+        const rowsOf = (f: PodFeed): readonly PodSummary[] =>
+          podsOnMachine(f.pods, machine);
+        const rowsChanged =
+          last === null ||
+          rowsOf(last).length !== rowsOf(feed).length ||
+          rowsOf(last).some((pod, index) => pod !== rowsOf(feed)[index]);
+        const statusChanged =
+          last === null ||
+          last.status !== feed.status ||
+          last.since !== feed.since;
+        const emit = rowsChanged || statusChanged;
+        // Keep the latest feed either way, so a later real change carries
+        // the freshest lastUpdatedAt and status with it.
+        return [feed, emit ? [feed] : ([] as const)] as const;
+      }
+    ).pipe(
+      Stream.map((feed: PodFeed): PodsWatch =>
+        PodsWatch.make({
+          lastUpdatedAt: feed.lastUpdatedAt,
+          pods: podsOnMachine(feed.pods, machine),
+          since: feed.since,
+          status: feed.status,
+        })
+      )
+    );
