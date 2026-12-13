@@ -78,6 +78,7 @@ const runLoad = (options: {
       machineChanges: Stream.empty,
       podChanges: () => Stream.empty,
       allPodChanges: Stream.empty,
+      podDetailChanges: () => Stream.empty,
       podsOnMachine: () => Effect.succeed([]),
     })
   );

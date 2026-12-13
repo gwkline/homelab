@@ -1,5 +1,5 @@
 import { Machine } from "@homelab/domain/machine";
-import { PodSummary } from "@homelab/domain/pod";
+import { Pod, PodSummary } from "@homelab/domain/pod";
 import { SeriesPoint } from "@homelab/domain/series";
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
@@ -90,6 +90,15 @@ export const PodsWatch = Schema.Struct({
 });
 export type PodsWatch = typeof PodsWatch.Type;
 
+export const PodDetailWatch = Schema.Struct({
+  availability: Schema.Literals(["loading", "found", "missing", "unavailable"]),
+  lastUpdatedAt: Schema.NullOr(Schema.String),
+  pod: Schema.NullOr(Pod),
+  since: Schema.NullOr(Schema.String),
+  status: WatchStatus,
+});
+export type PodDetailWatch = typeof PodDetailWatch.Type;
+
 // Each detail reading has an independent typed outcome: a missing or
 // failed series cannot erase other fields, and neither state is a zero.
 export const MachineMetric = Schema.Union([
@@ -138,6 +147,11 @@ export const MachinesRpcs = RpcGroup.make(
   Rpc.make("WatchPods", {
     stream: true,
     success: PodsWatch,
+  }),
+  Rpc.make("WatchPod", {
+    payload: { name: Schema.String, namespace: Schema.String },
+    stream: true,
+    success: PodDetailWatch,
   }),
   Rpc.make("GetMachineLoad", {
     error: MachineHistoryError,
