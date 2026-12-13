@@ -1,63 +1,78 @@
 import { it } from "@effect/vitest";
+import type { Namespace } from "@homelab/domain/namespace";
 import type { PodSummary } from "@homelab/domain/pod";
 import { assert } from "vitest";
 
 import {
-  namespaceFreshness,
-  namespaceGroupsOf,
+  compareNamespaceRows,
+  isNamespaceColumn,
+  namespaceMatches,
+  namespaceRows,
 } from "../web/src/namespaces/namespace-data.ts";
 
-const pod = (
-  namespace: string,
+const ns = (
   name: string,
-  phase: PodSummary["phase"],
-  readyContainers: number | null,
-  restarts: number | null
-): PodSummary => ({
+  phase: Namespace["phase"] = "Active",
+  labels: Record<string, string> = {}
+): Namespace => ({
+  created: "2026-12-01T08:00:00Z",
+  name,
+  phase,
+  labels,
+  podSecurity: { audit: null, enforce: null, warn: null },
+});
+const pod = (namespace: string, name: string): PodSummary => ({
   created: "2026-12-01T08:00:00Z",
   name,
   namespace,
   nodeName: null,
-  phase,
-  readyContainers,
-  restarts,
+  phase: "Running",
+  readyContainers: 1,
+  restarts: 0,
   totalContainers: 1,
   waitingReason: null,
 });
-
-it("labels live, reconnecting, and denied namespace data separately", () => {
-  assert.equal(namespaceFreshness("live"), "Live");
-  assert.equal(namespaceFreshness("reconnecting"), "Stale · reconnecting");
-  assert.equal(
-    namespaceFreshness("permission-denied"),
-    "Access denied · showing last observed pods"
+it("keeps empty namespaces and distinguishes a missing pod snapshot from an observed empty one", () => {
+  const rows = namespaceRows([ns("empty")], [], []);
+  assert.equal(rows[0]?.pods, 0);
+  assert.equal(rows[0]?.services, 0);
+  const [unknown] = namespaceRows([ns("empty")], null, null);
+  assert.equal(unknown?.pods, null);
+  assert.equal(unknown?.services, null);
+});
+it("counts same-named resources only inside their own namespace", () => {
+  const rows = namespaceRows(
+    [ns("a"), ns("b")],
+    [pod("a", "shared"), pod("b", "shared")],
+    []
+  );
+  assert.deepEqual(
+    rows.map((row) => row.pods),
+    [1, 1]
   );
 });
-
-it("groups only observed pod namespaces and retains unknown readiness and restart totals", () => {
-  const groups = namespaceGroupsOf([
-    pod("agents", "panel", "Running", 1, 2),
-    pod("agents", "pending", "Pending", null, null),
-    pod("sandbox", "crashy", "Failed", 0, 7),
-  ]);
-
-  assert.deepEqual([...groups.keys()], ["agents", "sandbox"]);
-  assert.deepEqual(groups.get("agents"), {
-    failed: 0,
-    pending: 1,
-    pods: 2,
-    ready: 1,
-    readyUnknown: 1,
-    restarts: null,
-    restartTotalsUnknown: 1,
-  });
-  assert.deepEqual(groups.get("sandbox"), {
-    failed: 1,
-    pending: 0,
-    pods: 1,
-    ready: 0,
-    readyUnknown: 0,
-    restarts: 7,
-    restartTotalsUnknown: 0,
-  });
+it("filters on phase and allowlisted label text, preserves old sort URLs, and sorts with unavailable counts last", () => {
+  assert.isFalse(isNamespaceColumn("restarts"));
+  assert.isTrue(isNamespaceColumn("labels"));
+  const rows = namespaceRows(
+    [
+      ns("active", "Active", { "app.kubernetes.io/name": "web" }),
+      ns("deleting", "Terminating"),
+    ],
+    null,
+    null
+  );
+  assert.equal(
+    rows.filter((row) => namespaceMatches(row, "name=web", "")).length,
+    1
+  );
+  assert.equal(
+    rows.filter((row) => namespaceMatches(row, "", "Terminating")).length,
+    1
+  );
+  const [first, second] = rows;
+  assert.isDefined(first);
+  assert.isDefined(second);
+  assert.equal(compareNamespaceRows(first, second, "pods", 1), 0);
+  assert.ok(compareNamespaceRows({ ...first, pods: 1 }, second, "pods", 1) < 0);
 });

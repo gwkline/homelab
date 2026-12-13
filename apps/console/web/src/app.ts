@@ -14,6 +14,7 @@ import type { Html as HtmlTypes } from "effect/ui/html";
 import { readStream } from "./data/reading.ts";
 import { WatchMachines } from "./machines/queries.ts";
 import { MachineSavedFilter } from "./machines/saved-filter-decode.ts";
+import { WatchNamespaces } from "./namespaces/queries.ts";
 import { WatchPods } from "./pods/queries.ts";
 import { childrenOf, navEntries } from "./registry/index.ts";
 import { AppRoute } from "./registry/routes.ts";
@@ -57,6 +58,7 @@ const AppDef = Html.component({
   }),
   queries: {
     machines: { args: () => ({}), query: WatchMachines },
+    namespaces: { args: () => ({}), query: WatchNamespaces },
     pods: { args: () => ({}), query: WatchPods },
   },
   // The shell reads the hosted theme so a toggle re-themes the whole
@@ -113,7 +115,8 @@ const AppNoDeps = AppDef.make({
     PaletteMove: ($, { delta }) => {
       const commands = commandListOf(
         readStream($.queries.machines).data?.machines,
-        readStream($.queries.pods).data?.pods
+        readStream($.queries.pods).data?.pods,
+        readStream($.queries.namespaces).data?.namespaces
       );
       const matches = searchCommands(commands, $.model.paletteQuery);
       const count = matches.slice(0, 12).length;
@@ -135,7 +138,8 @@ const AppNoDeps = AppDef.make({
   view: (h, model) => {
     const commands = commandListOf(
       readStream(h.queries.machines).data?.machines,
-      readStream(h.queries.pods).data?.pods
+      readStream(h.queries.pods).data?.pods,
+      readStream(h.queries.namespaces).data?.namespaces
     );
     return h.div
       .class("shell")

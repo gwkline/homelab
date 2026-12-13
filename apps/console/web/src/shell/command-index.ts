@@ -3,12 +3,14 @@ import type { PaletteCommand } from "@homelab/design/CommandPalette";
 import { AppRoute } from "../registry/routes.ts";
 
 type MachineIndex = readonly { readonly name: string }[] | undefined;
+type NamespaceIndex = readonly { readonly name: string }[] | undefined;
 type PodIndex =
   | readonly { readonly namespace: string; readonly name: string }[]
   | undefined;
 
 let previousMachines: MachineIndex;
 let previousPods: PodIndex;
+let previousNamespaces: NamespaceIndex;
 let previousCommands: readonly PaletteCommand[] | undefined;
 
 export const routeOfCommand = (id: string) => {
@@ -54,12 +56,14 @@ export const routeOfCommand = (id: string) => {
 
 export const commandListOf = (
   machines: MachineIndex,
-  pods: PodIndex
+  pods: PodIndex,
+  namespaces?: NamespaceIndex
 ): readonly PaletteCommand[] => {
   if (
     previousCommands !== undefined &&
     machines === previousMachines &&
-    pods === previousPods
+    pods === previousPods &&
+    namespaces === previousNamespaces
   ) {
     return previousCommands;
   }
@@ -98,7 +102,22 @@ export const commandListOf = (
         section: "Machines",
         title: machine.name,
       })),
-    ...[...new Set((pods ?? []).map((pod) => pod.namespace))]
+    ...(namespaces ?? [])
+      .toSorted((a, b) => a.name.localeCompare(b.name))
+      .map((namespace) => ({
+        id: `namespace:${namespace.name}`,
+        keywords: ["namespace", "kubernetes", namespace.name],
+        section: "Namespaces",
+        title: `Namespace: ${namespace.name}`,
+      })),
+    ...[
+      ...new Set(
+        (namespaces === undefined
+          ? (pods ?? []).map((pod) => ({ name: pod.namespace }))
+          : []
+        ).map((ns) => ns.name)
+      ),
+    ]
       .toSorted()
       .map((namespace) => ({
         id: `namespace:${namespace}`,
@@ -121,6 +140,7 @@ export const commandListOf = (
   ];
   previousMachines = machines;
   previousPods = pods;
+  previousNamespaces = namespaces;
   previousCommands = commands;
   return commands;
 };
