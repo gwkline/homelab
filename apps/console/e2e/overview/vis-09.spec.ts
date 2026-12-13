@@ -38,6 +38,14 @@ test("VIS-09 chart text describes visible values and real Machines and Overview 
   );
   await expect(cpu).toBeVisible();
   await expect(cpu.locator(".machine-chart-current")).toContainText("%");
+  await expect(cpu.getByRole("img")).toHaveAttribute(
+    "aria-label",
+    /CPU: latest \d+%, range \d+%–\d+%/u
+  );
   await expect(memory).toBeVisible();
   await expect(memory.locator(".machine-chart-current")).toContainText("%");
+  await expect(memory.getByRole("img")).toHaveAttribute(
+    "aria-label",
+    /Memory: latest \d+%, range \d+%–\d+%/u
+  );
 });
