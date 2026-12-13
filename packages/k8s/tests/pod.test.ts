@@ -11,66 +11,7 @@ import type { Endpoint } from "../src/endpoint.ts";
 import { decodePod, podSpec } from "../src/kinds/pod.ts";
 import { kindFor, registeredKinds } from "../src/registry.ts";
 import { watchKind } from "../src/watch-kind.ts";
-
-const runningContainer = {
-  image: "ghcr.io/gwkline/homelab/t3code:latest",
-  name: "t3code",
-  resources: {
-    limits: { memory: "24Gi" },
-    requests: { cpu: "1", memory: "4Gi" },
-  },
-};
-const waitingContainer = {
-  image: "ghcr.io/gwkline/homelab/sidecar:latest",
-  name: "sidecar",
-};
-const terminatedContainer = {
-  image: "ghcr.io/gwkline/homelab/skills-sync:latest",
-  name: "skills-sync",
-};
-
-const fullPod = {
-  metadata: {
-    creationTimestamp: "2026-12-08T09:11:30Z",
-    name: "t3code-desktop-0",
-    namespace: "agents",
-    ownerReferences: [
-      { controller: true, kind: "StatefulSet", name: "t3code-desktop" },
-      { kind: "ConfigMap", name: "t3code-config" },
-    ],
-  },
-  spec: {
-    containers: [runningContainer, waitingContainer],
-    initContainers: [terminatedContainer],
-    nodeName: "server",
-  },
-  status: {
-    containerStatuses: [
-      {
-        name: "t3code",
-        ready: true,
-        restartCount: 2,
-        state: { running: { startedAt: "2026-12-08T09:12:04Z" } },
-      },
-      {
-        name: "sidecar",
-        ready: false,
-        restartCount: 4,
-        state: { waiting: { reason: "CrashLoopBackOff" } },
-      },
-    ],
-    initContainerStatuses: [
-      {
-        name: "skills-sync",
-        ready: false,
-        restartCount: 0,
-        state: { terminated: { exitCode: 0, reason: "Completed" } },
-      },
-    ],
-    phase: "Running",
-    qosClass: "Burstable",
-  },
-};
+import { fullPod } from "./pod-fixtures.ts";
 
 it.effect("a full pod decodes every domain field honestly", () =>
   Effect.gen(function* () {
@@ -81,9 +22,29 @@ it.effect("a full pod decodes every domain field honestly", () =>
     assert.equal(pod.nodeName, "server");
     assert.equal(pod.phase, "Running");
     assert.equal(pod.qosClass, "Burstable");
+    assert.equal(pod.uid, "pod-uid-1");
+    assert.deepEqual(pod.labels, { "app.kubernetes.io/name": "console" });
+    assert.deepEqual(pod.conditions, [
+      {
+        type: "PodScheduled",
+        status: "True",
+        reason: "Scheduled",
+        lastTransitionTime: null,
+      },
+    ]);
     assert.deepEqual(pod.owners, [
-      { controller: true, kind: "StatefulSet", name: "t3code-desktop" },
-      { controller: false, kind: "ConfigMap", name: "t3code-config" },
+      {
+        controller: true,
+        kind: "StatefulSet",
+        name: "t3code-desktop",
+        uid: "owner-uid",
+      },
+      {
+        controller: false,
+        kind: "ConfigMap",
+        name: "t3code-config",
+        uid: null,
+      },
     ]);
     const [running, waiting] = pod.containers;
     assert.equal(running?.image, "ghcr.io/gwkline/homelab/t3code:latest");
@@ -97,11 +58,15 @@ it.effect("a full pod decodes every domain field honestly", () =>
       limits: { cpuCores: null, memoryBytes: 25_769_803_776 },
       requests: { cpuCores: 1, memoryBytes: 4_294_967_296 },
     });
+    assert.notProperty(running, "env");
+    assert.notProperty(running, "args");
     assert.deepEqual(waiting?.state, {
       _tag: "Waiting",
-      message: null,
       reason: "CrashLoopBackOff",
     });
+    assert.notProperty(pod, "secret-shaped");
+    assert.notProperty(pod.conditions[0], "message");
+    assert.notProperty(waiting?.state, "message");
     const [init] = pod.initContainers;
     assert.deepEqual([init?.name, init?.ready], ["skills-sync", false]);
     assert.deepEqual(init?.state, {
@@ -126,9 +91,11 @@ it.effect("an unscheduled pod keeps every absence absent", () =>
     });
     assert.equal(pod.nodeName, null);
     assert.equal(pod.qosClass, null);
-    assert.equal(pod.phase, "Unknown");
+    assert.equal(pod.phase, null);
     assert.deepEqual(pod.owners, []);
     assert.equal(pod.containers[0]?.state, null);
+    assert.equal(pod.containers[0]?.ready, null);
+    assert.equal(pod.containers[0]?.restarts, null);
   })
 );
 

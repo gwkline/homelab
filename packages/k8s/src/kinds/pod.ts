@@ -3,6 +3,7 @@ import type {
   PodContainerResources,
   PodContainerState,
   PodOwner,
+  PodCondition,
 } from "@homelab/domain/pod";
 import { Pod, PodPhase, PodQosClass } from "@homelab/domain/pod";
 import {
@@ -47,10 +48,7 @@ const ContainerStateJson = Schema.Struct({
     })
   ),
   waiting: Schema.optional(
-    Schema.Struct({
-      message: Schema.optional(Schema.String),
-      reason: Schema.optional(Schema.String),
-    })
+    Schema.Struct({ reason: Schema.optional(Schema.String) })
   ),
 });
 
@@ -60,6 +58,18 @@ const ContainerStatusJson = Schema.Struct({
   restartCount: Schema.Finite,
   state: Schema.optional(ContainerStateJson),
 });
+const ConditionJson = Schema.Struct({
+  lastTransitionTime: Schema.optional(Schema.String),
+  reason: Schema.optional(Schema.String),
+  status: Schema.Literals(["True", "False", "Unknown"]),
+  type: Schema.String,
+});
+const safeLabelKeys = [
+  "app.kubernetes.io/name",
+  "app.kubernetes.io/component",
+  "app.kubernetes.io/part-of",
+  "app.kubernetes.io/instance",
+] as const;
 
 // The API object this kind reads. Every field the panel shows is optional
 // exactly where the API may omit it: a pending pod has no nodeName and no
@@ -68,6 +78,7 @@ const ContainerStatusJson = Schema.Struct({
 const PodJson = Schema.Struct({
   metadata: Schema.Struct({
     creationTimestamp: Schema.String,
+    labels: Schema.optional(Schema.Record(Schema.String, Schema.String)),
     name: Schema.String,
     namespace: Schema.String,
     ownerReferences: Schema.optional(
@@ -78,9 +89,11 @@ const PodJson = Schema.Struct({
           // API's open string rather than a closed set this decoder guesses.
           kind: Schema.String,
           name: Schema.String,
+          uid: Schema.optional(Schema.String),
         })
       )
     ),
+    uid: Schema.optional(Schema.String),
   }),
   spec: Schema.Struct({
     containers: Schema.Array(ContainerJson),
@@ -89,6 +102,7 @@ const PodJson = Schema.Struct({
   }),
   status: Schema.optional(
     Schema.Struct({
+      conditions: Schema.optional(Schema.Array(ConditionJson)),
       containerStatuses: Schema.optional(Schema.Array(ContainerStatusJson)),
       initContainerStatuses: Schema.optional(Schema.Array(ContainerStatusJson)),
       phase: Schema.optional(PodPhase),
@@ -147,7 +161,6 @@ const stateOf = (
   if (state?.waiting !== undefined) {
     return {
       _tag: "Waiting",
-      message: state.waiting.message ?? null,
       reason: state.waiting.reason ?? null,
     };
   }
@@ -171,9 +184,9 @@ const containerOf = (
   return {
     image: container.image,
     name: container.name,
-    ready: status?.ready ?? false,
+    ready: status?.ready ?? null,
     resources: resourcesOf(container),
-    restarts: status?.restartCount ?? 0,
+    restarts: status?.restartCount ?? null,
     state: stateOf(status?.state),
   };
 };
@@ -185,10 +198,19 @@ const ownersOf = (pod: ApiPod): readonly PodOwner[] =>
     controller: owner.controller === true,
     kind: owner.kind,
     name: owner.name,
+    uid: owner.uid ?? null,
   }));
 
 // The pure projection from the decoded API object to the domain aggregate.
 export const podFromPodJson = (json: ApiPod): Pod => ({
+  conditions: (json.status?.conditions ?? []).map(
+    (condition): PodCondition => ({
+      lastTransitionTime: condition.lastTransitionTime ?? null,
+      reason: condition.reason ?? null,
+      status: condition.status,
+      type: condition.type,
+    })
+  ),
   containers: json.spec.containers.map((container) =>
     containerOf(container, json.status?.containerStatuses ?? [])
   ),
@@ -196,12 +218,19 @@ export const podFromPodJson = (json: ApiPod): Pod => ({
   initContainers: (json.spec.initContainers ?? []).map((container) =>
     containerOf(container, json.status?.initContainerStatuses ?? [])
   ),
+  labels: Object.fromEntries(
+    safeLabelKeys.flatMap((key) => {
+      const value = json.metadata.labels?.[key];
+      return value === undefined ? [] : [[key, value]];
+    })
+  ),
   name: json.metadata.name,
   namespace: json.metadata.namespace,
   nodeName: json.spec.nodeName ?? null,
   owners: ownersOf(json),
-  phase: json.status?.phase ?? "Unknown",
+  phase: json.status?.phase ?? null,
   qosClass: json.status?.qosClass ?? null,
+  uid: json.metadata.uid ?? null,
 });
 
 // The boundary decode: the API contract first, then the domain aggregate.

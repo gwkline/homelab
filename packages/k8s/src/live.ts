@@ -1,5 +1,5 @@
 import type { Machine } from "@homelab/domain/machine";
-import type { PodSummary } from "@homelab/domain/pod";
+import type { Pod } from "@homelab/domain/pod";
 // The live Kubernetes boundary: the HTTP client, the in-cluster endpoint
 // with its rotating token, and the two KindSpecs the console folds
 // today, served through the generic watch. Every future kind task adds
@@ -7,13 +7,9 @@ import type { PodSummary } from "@homelab/domain/pod";
 import { Effect, FileSystem, Layer, Stream } from "effect";
 import { HttpClient } from "effect/http";
 
-import {
-  decodeNodeJson,
-  decodePodJson,
-  machineFromNodeJson,
-  podFromPodJson,
-} from "./decode.ts";
+import { decodeNodeJson, machineFromNodeJson } from "./decode.ts";
 import { resolveEndpoint } from "./endpoint.ts";
+import { decodePod } from "./kinds/pod.ts";
 import { Kubernetes } from "./kubernetes.ts";
 import type { ReconnectHooks } from "./reconnect.ts";
 import type { KindSpec } from "./registry.ts";
@@ -26,8 +22,8 @@ const nodeSpec: KindSpec<Machine> = {
   name: "nodes",
   path: "/api/v1/nodes",
 };
-const podSpec: KindSpec<PodSummary> = {
-  decode: (json) => Effect.map(decodePodJson(json), podFromPodJson),
+const podSpec: KindSpec<Pod> = {
+  decode: decodePod,
   name: "pods",
   path: "/api/v1/pods",
 };

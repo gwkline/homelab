@@ -1,5 +1,5 @@
 import type { Machine } from "@homelab/domain/machine";
-import type { PodSummary } from "@homelab/domain/pod";
+import type { Pod } from "@homelab/domain/pod";
 import { Data } from "effect";
 
 // Every connection starts with SYNC: the whole resource as one event. The
@@ -13,7 +13,7 @@ export type ResourceEvent<A> =
   | { readonly type: "DELETED"; readonly value: A };
 
 export type NodeEvent = ResourceEvent<Machine>;
-export type PodEvent = ResourceEvent<PodSummary>;
+export type PodEvent = ResourceEvent<Pod>;
 
 // Every failure the k8s boundary can surface. Messages carry fixed strings
 // and status codes only, never response bodies or credentials. A 401/403

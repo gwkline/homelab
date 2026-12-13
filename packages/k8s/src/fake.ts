@@ -1,9 +1,9 @@
 import type { Machine } from "@homelab/domain/machine";
-import type { PodSummary } from "@homelab/domain/pod";
 import { Effect, Layer, Stream } from "effect";
 
 import { KubernetesError } from "./errors.ts";
 import type { NodeEvent, PodEvent, ResourceEvent } from "./errors.ts";
+import { podFixture } from "./fake-pod.ts";
 import { Kubernetes } from "./kubernetes.ts";
 import type { ReconnectHooks } from "./reconnect.ts";
 import type { KindSpec } from "./registry.ts";
@@ -89,26 +89,6 @@ export const machineFixture = (
   roles: name === "server" ? ["control-plane"] : ["agent"],
 });
 
-export const podFixture = (
-  name: string,
-  namespace: string,
-  nodeName: string | null,
-  phase: PodSummary["phase"],
-  waitingReason: string | null,
-  restarts: number,
-  created: string
-): PodSummary => ({
-  created,
-  name,
-  namespace,
-  nodeName,
-  phase,
-  readyContainers: phase === "Running" && waitingReason === null ? 1 : 0,
-  restarts,
-  totalContainers: 1,
-  waitingReason,
-});
-
 const initialNodes: readonly NodeEvent[] = [
   {
     type: "SYNC",
@@ -192,7 +172,7 @@ const initialPods: readonly PodEvent[] = [
         "2026-12-08T02:00:00Z"
       ),
       podFixture(
-        "builder-8",
+        "mixed-ready",
         "sandbox",
         "build-1",
         "Running",
