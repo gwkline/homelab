@@ -1,11 +1,15 @@
 import { SkipLink } from "@homelab/design/Accessibility";
+import { CommandPalette } from "@homelab/design/CommandPalette";
+import { searchCommands } from "@homelab/design/CommandPalette";
+import type { PaletteCommand } from "@homelab/design/CommandPalette";
 // The app shell: the sidebar, the theme toggle, and the routed pages.
 // The theme provider is hosted here so any depth can read and toggle it.
 // Every page, route and nav entry comes from the registry — this file
 // composes the shell and nothing else; a new page never edits it.
 import { IconSprite } from "@homelab/design/Icon";
+import { bindShortcuts } from "@homelab/design/Keyboard";
 import { Schema } from "effect";
-import { Component, Router, UiSchema } from "effect/ui";
+import { Command, Component, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { MachineSavedFilter } from "./machines/saved-filter-decode.ts";
@@ -19,6 +23,11 @@ import "./shell/shell.css";
 
 const AppMessage = UiSchema.TaggedEnum({
   ChangedRoute: { route: AppRoute },
+  ClosePalette: {},
+  OpenPalette: {},
+  PaletteMove: { delta: Schema.Finite },
+  PalettePick: { id: Schema.String },
+  PaletteQuery: { value: Schema.String },
 });
 
 const AppDef = Html.component({
@@ -31,7 +40,12 @@ const AppDef = Html.component({
     statusbar: Component.child(ShellStatusbar, {}),
   }),
   message: AppMessage,
-  model: Schema.Struct({ route: AppRoute }),
+  model: Schema.Struct({
+    paletteHighlight: Schema.Finite,
+    paletteOpen: Schema.Boolean,
+    paletteQuery: Schema.String,
+    route: AppRoute,
+  }),
   name: "App",
   props: Schema.Struct({
     initialSavedFilters: Schema.Array(MachineSavedFilter),
@@ -49,35 +63,108 @@ const Sidebar = AppDef.fragment((h, route: AppRoute) =>
   ShellSidebar(h, { entries: navEntries, route })
 );
 
+const openPalette = () => {
+  globalThis.requestAnimationFrame(() => {
+    globalThis.document
+      .querySelector<HTMLInputElement>(".palette-input")
+      ?.focus();
+  });
+  return AppMessage.OpenPalette();
+};
+
 const AppNoDeps = AppDef.make({
-  init: ($) => ({ route: $.props.route }),
+  init: ($) => ({
+    paletteHighlight: 0,
+    paletteOpen: false,
+    paletteQuery: "",
+    route: $.props.route,
+  }),
   subscriptions: ({ model }) => [
     Router.subscription(AppRoute, model.route, (route) =>
       AppMessage.ChangedRoute({ route })
     ),
+    bindShortcuts(
+      [{ description: "Open command palette", key: "mod k" }],
+      openPalette
+    ),
   ],
   update: {
-    ChangedRoute: ($, { route }) => $.evolve({ route }),
+    ChangedRoute: ($, { route }) => $.evolve({ paletteOpen: false, route }),
+    ClosePalette: ($) => $.evolve({ paletteOpen: false }),
+    OpenPalette: ($) =>
+      $.evolve({ paletteHighlight: 0, paletteOpen: true, paletteQuery: "" }),
+    PaletteMove: ($, { delta }) => {
+      const matches = searchCommands(NAV_COMMANDS, $.model.paletteQuery);
+      const count = Math.min(matches.length, 12);
+      return $.evolve({
+        paletteHighlight:
+          count === 0 ? 0 : ($.model.paletteHighlight + delta + count) % count,
+      });
+    },
+    PalettePick: ($, { id }) => {
+      const route = routeOfCommand(id);
+      if (route === undefined) return $.evolve({ paletteOpen: false });
+      return $.run(Router.push(AppRoute, route).pipe(Command.asNoop));
+    },
+    PaletteQuery: ($, { value }) =>
+      $.evolve({ paletteHighlight: 0, paletteQuery: value }),
   },
-  view: (h, model) =>
-    h.div
+  view: (h, model) => {
+    return h.div
       .class("shell")
       .attrs({ "data-theme": h.reads.theme })
       .children(
         IconSprite(h),
         SkipLink(h),
         Sidebar(h, model.route),
-        h.div
-          .class("main-col")
-          .children(
-            h.children.statusbar(),
-            h.main
-              .attrs({ id: "main", tabindex: "-1" })
-              .class("main")
-              .children(pageFor(h, model))
-          )
-      ),
+        h.div.class("main-col").children(
+          h.button
+            .attrs({
+              "aria-keyshortcuts": "Meta+K Control+K",
+              id: "console-palette-trigger",
+              type: "button",
+            })
+            .class("palette-trigger")
+            .on("click", openPalette)
+            .children("Search", h.kbd.children("⌘/Ctrl K")),
+          h.children.statusbar(),
+          h.main
+            .attrs({ id: "main", tabindex: "-1" })
+            .class("main")
+            .children(pageFor(h, model))
+        ),
+        CommandPalette(h, {
+          commands: NAV_COMMANDS,
+          highlighted: model.paletteHighlight,
+          onClose: () => {
+            globalThis.document
+              .getElementById("console-palette-trigger")
+              ?.focus();
+            return AppMessage.ClosePalette();
+          },
+          onMove: (delta) => AppMessage.PaletteMove({ delta }),
+          onPick: (id) => AppMessage.PalettePick({ id }),
+          onQuery: (value) => AppMessage.PaletteQuery({ value }),
+          open: model.paletteOpen,
+          query: model.paletteQuery,
+          recent: [],
+        })
+      );
+  },
 });
+
+const routeOfCommand = (id: string): AppRoute | undefined => {
+  if (id === "route:overview") return AppRoute.Overview({});
+  if (id === "route:machines") return AppRoute.Machines({});
+  if (id === "route:gallery") return AppRoute.Gallery({});
+  return undefined;
+};
+
+const NAV_COMMANDS: readonly PaletteCommand[] = [
+  { id: "route:overview", section: "Navigate", title: "Overview" },
+  { id: "route:machines", section: "Navigate", title: "Machines" },
+  { id: "route:gallery", section: "Navigate", title: "Design Gallery" },
+];
 
 // The route picks the placed child; the nested branches name themselves.
 const pageFor = AppDef.fragment((h, model: { route: AppRoute }) => {

@@ -6,6 +6,7 @@ import type { PaletteCommand, PaletteMatch } from "./fuzzy.ts";
 import "./commandpalette.css";
 
 export { orderForOpening } from "./fuzzy.ts";
+export { searchCommands } from "./fuzzy.ts";
 export type { PaletteCommand } from "./fuzzy.ts";
 
 // The palette's controls are the caller's state, both directions:
@@ -111,6 +112,7 @@ export const CommandPalette = <M>(
             .attrs({
               "aria-autocomplete": "list",
               "aria-controls": "palette-results",
+              "aria-label": "Search commands",
               // The kit's boolean attributes take their string form;
               // autofocus is one of them.
               autofocus: "true",
@@ -159,6 +161,16 @@ export const CommandPalette = <M>(
                       )
                   )
                 )
+        ),
+      h.p
+        .attrs({
+          "aria-atomic": "true",
+          "aria-live": "polite",
+          role: "status",
+        })
+        .class("sr-only")
+        .children(
+          `${results.length} ${results.length === 1 ? "result" : "results"}`
         )
     );
 };
