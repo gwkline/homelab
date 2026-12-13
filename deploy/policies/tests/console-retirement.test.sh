@@ -21,10 +21,18 @@ jq -e '
     and .spec.ports[0].port == 8788) and
   any(.[]; .kind == "Ingress" and .metadata.namespace == "agents" and .metadata.name == "console"
     and .spec.tls[0].hosts == ["console"] and .spec.defaultBackend.service.name == "console-http") and
+  ([.[] | select(.kind == "ClusterRole" and .metadata.name == "console-reader")] | length) == 1 and
   any(.[]; .kind == "ClusterRole" and .metadata.name == "console-reader"
-    and (.rules | length) == 1 and .rules[0].apiGroups == [""]
-    and (.rules[0].resources | sort) == ["nodes", "pods"]
-    and (.rules[0].verbs | sort) == ["list", "watch"]) and
+    and ([.rules[] | {apiGroups: (.apiGroups | sort), resources: (.resources | sort), verbs: (.verbs | sort)}]
+      | sort_by(.apiGroups[0])) == [
+        {apiGroups: [""], resources: ["events", "namespaces", "nodes", "pods", "services"], verbs: ["list", "watch"]},
+        {apiGroups: ["apps"], resources: ["deployments", "replicasets"], verbs: ["list", "watch"]},
+        {apiGroups: ["networking.k8s.io"], resources: ["ingresses"], verbs: ["list", "watch"]}
+      ]) and
+  ([.[] | select(.kind == "ClusterRoleBinding" and .metadata.name == "console-reader")] | length) == 1 and
+  any(.[]; .kind == "ClusterRoleBinding" and .metadata.name == "console-reader"
+    and .roleRef.kind == "ClusterRole" and .roleRef.name == "console-reader"
+    and .subjects == [{kind: "ServiceAccount", name: "console", namespace: "agents"}]) and
   any(.[]; .kind == "PersistentVolumeClaim" and .metadata.namespace == "agents" and .metadata.name == "panel-stats"
     and .spec.resources.requests.storage == "1Gi") and
   ( [ .[] | select(.kind == "PersistentVolumeClaim" and .metadata.namespace == "agents" and .metadata.name == "panel-stats") ] | length ) == 1

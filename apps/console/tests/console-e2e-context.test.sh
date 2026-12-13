@@ -7,6 +7,10 @@ PLAYWRIGHT_FIXTURE=console-e2e-watch-fixture
 grep -q "^FIXTURE=${SCRIPT_FIXTURE}$" "$ROOT/scripts/console-e2e-smoke.sh"
 grep -q "const fixture = \"${PLAYWRIGHT_FIXTURE}\";" "$ROOT/apps/console/e2e/runtime/console-runtime.spec.ts"
 grep -q 'can_i_probe "$verb" "$resource"' "$ROOT/scripts/console-e2e-smoke.sh"
+grep -q 'can list ingresses.networking.k8s.io yes' "$ROOT/scripts/console-e2e-smoke.sh"
+grep -q 'can list events.events.k8s.io no' "$ROOT/scripts/console-e2e-smoke.sh"
+grep -q 'can list deployments.apps yes' "$ROOT/scripts/console-e2e-smoke.sh"
+grep -q 'can_subresource get pods log no' "$ROOT/scripts/console-e2e-smoke.sh"
 grep -q 'trap on_error ERR' "$ROOT/scripts/console-e2e-smoke.sh"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT

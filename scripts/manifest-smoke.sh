@@ -286,9 +286,36 @@ can "agents:console" list nodes "" yes
 can "agents:console" watch nodes "" yes
 can "agents:console" list pods "" yes
 can "agents:console" watch pods "" yes
+can "agents:console" list services "" yes
+can "agents:console" watch services "" yes
+can "agents:console" list ingresses.networking.k8s.io "" yes
+can "agents:console" watch ingresses.networking.k8s.io "" yes
+can "agents:console" list namespaces "" yes
+can "agents:console" watch namespaces "" yes
+can "agents:console" list events "" yes
+can "agents:console" watch events "" yes
+can "agents:console" list deployments.apps "" yes
+can "agents:console" watch deployments.apps "" yes
+can "agents:console" list replicasets.apps "" yes
+can "agents:console" watch replicasets.apps "" yes
 can "agents:console" get nodes "" no
+can "agents:console" get pods "" no
+can "agents:console" get services "" no
+can "agents:console" get ingresses.networking.k8s.io "" no
+can "agents:console" get namespaces "" no
+can "agents:console" get events "" no
+can "agents:console" get deployments.apps "" no
+can "agents:console" get replicasets.apps "" no
 can "agents:console" list secrets agents no
+can "agents:console" list configmaps agents no
+can "agents:console" list events.events.k8s.io "" no
+can "agents:console" get pods agents no log
+can "agents:console" get pods agents no exec
+can "agents:console" get nodes "" no proxy
+can "agents:console" create deployments.apps agents no
+can "agents:console" patch services agents no
 can "agents:console" create jobs sandbox no
+can "agents:console" list roles.rbac.authorization.k8s.io agents no
 can "agents:hermes" get nodes "" yes
 can "agents:hermes" create pods agents no
 can "agents:t3code-readonly" list pods "" yes
