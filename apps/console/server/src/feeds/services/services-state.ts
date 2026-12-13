@@ -35,7 +35,9 @@ const initial: State = {
   ingresses: new Map(),
   lastUpdatedAt: null,
   pods: new Map(),
+  podsStatus: "reconnecting",
   services: new Map(),
+  servicesStatus: "reconnecting",
   since: null,
   sources: {
     ingresses: "reconnecting",
@@ -82,6 +84,8 @@ export class ServicesState extends Context.Service<
             const next: State = {
               ...(apply === undefined ? current : apply(current)),
               lastUpdatedAt: apply === undefined ? current.lastUpdatedAt : now,
+              podsStatus: sources.pods,
+              servicesStatus: sources.services,
               since: combined === current.status ? (current.since ?? now) : now,
               sources,
               status: combined,

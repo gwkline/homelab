@@ -14,6 +14,8 @@ export interface ServicesFeed {
   readonly lastUpdatedAt: string | null;
   readonly pods: ReadonlyMap<string, ServicePod>;
   readonly services: ReadonlyMap<string, Service>;
+  readonly servicesStatus: WatchStatus;
+  readonly podsStatus: WatchStatus;
   readonly since: string | null;
   readonly status: WatchStatus;
 }
@@ -24,7 +26,9 @@ export const servicesFeedToWatch = (feed: ServicesFeed): ServicesWatch => ({
     routes: ingress.backends,
   })),
   lastUpdatedAt: feed.lastUpdatedAt,
+  podsStatus: feed.podsStatus,
   services: servicesWithPods(feed.services, feed.pods),
+  servicesStatus: feed.servicesStatus,
   since: feed.since,
   status: feed.status,
 });
