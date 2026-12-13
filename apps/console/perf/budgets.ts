@@ -1,31 +1,23 @@
-// The console's performance budgets (SP-24), written down in one
-// place so CI enforces exactly what the rebuild promised. Every
-// number is a ceiling or floor a person chose; when one breaks, the
-// breaker reads the name and decides whether the budget or the code
-// is wrong — never silently move one in a fix commit.
+// Declared Console performance limits and their owning measurements.
+// A value is an enforced budget only when its meter below compares
+// against it; observations and harness timeouts are not product budgets.
 export const BUDGETS = {
-  // The whole web bundle, raw: the panel's rebuilt replacement must
-  // stay a fast first load on the tailnet. Re-anchored twice as the
-  // deliberately-shipped design system grew: 450 (the shell and the
-  // machines page) → 550 when the first DS wave landed nine gallery
-  // primitives (471 on the head) → 650 when the second wave and the
-  // table states completed the core vocabulary (584 on the head, the
-  // gallery riding ~24 sections). The gallery is a live design
-  // reference on the deployed app and Rollup will not shake its
-  // side-effectful chain — so the ceiling follows the vocabulary's
-  // real weight, and CI re-measures it on every push, which is what
-  // makes it a ceiling.
+  // Enforced by perf/bundle.ts. Includes every emitted browser JS
+  // chunk, including lazy routes; the limit is expressed in KiB.
   bundleRawKib: 650,
+  // Enforced by perf/bundle.ts. Gzip each JavaScript file in the
+  // index.html static import closure and sum those compressed sizes.
   initialJavascriptGzipBytes: 200_000,
-  // The server's resident set after a soak of real requests against
-  // the fixture boundaries: small, because one process serves the
-  // whole console.
+  // Enforced by perf/soak.ts using Linux /proc VmHWM and VmRSS after
+  // 2,000 consumed readyz responses against the isolated fixture server.
   serverRssMiB: 300,
-  // The machines table scrolling ten thousand rows: virtualized means
-  // the frame rate must not care. Below the floor is a regression in
-  // the table, not a slow machine — the floor is low enough for CI's
-  // noisy runners and high enough to catch a lost virtualization.
+  // Enforced by perf/fps.ts during a two-second browser scroll sample.
   tableFpsFloor: 40,
-  // How many rows the frame-rate benchmark drives.
+  // Workload for perf/fps.ts, not a separate performance limit.
   tableRows: 10_000,
 } as const;
+
+// No startup-latency or browser-transfer-size ceiling is declared today.
+// production-smoke.ts checks that the bundled server becomes ready within
+// its 20-second harness deadline and reports cold production asset transfers;
+// neither result is compared with a performance budget.

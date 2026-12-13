@@ -1,10 +1,8 @@
-// Smoke the locally bundled production entry without Docker or cluster access.
-// Its Kubernetes and metrics URLs resolve only to this process's synthetic APIs.
+// Smoke the bundled server locally against synthetic Kubernetes and metrics APIs.
 import { spawn } from "node:child_process";
 import type { ChildProcessByStdio } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
-import type { Server, ServerResponse } from "node:http";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import type { Server } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import type { Readable } from "node:stream";
@@ -14,7 +12,10 @@ import { NodeRuntime } from "@effect/platform-node";
 import { Effect } from "effect";
 import { chromium } from "playwright";
 
+import { captureAssets, reportAssets } from "./browser-assets.ts";
+import { decodeBundleManifestSync } from "./decode.ts";
 import { tryPerfPromise } from "./errors.ts";
+import { listen, makeUpstream } from "./production-upstream.ts";
 
 const SERVER_ENTRY = path.resolve(
   import.meta.dirname,
@@ -24,51 +25,10 @@ const WEB_DIST = path.resolve(import.meta.dirname, "../web/dist");
 const LOGIN = "perf@local";
 type Child = ChildProcessByStdio<null, Readable, Readable>;
 
-const send = (response: ServerResponse, body: unknown) => {
-  response.writeHead(200, { "content-type": "application/json" });
-  response.end(JSON.stringify(body));
+const failSmoke = (message: string) => {
+  process.stderr.write(`${message}\n`);
+  process.exitCode = 1;
 };
-
-const makeUpstream = (): Server =>
-  createServer((request, response) => {
-    const url = new URL(request.url ?? "/", "http://fixture");
-    if (url.pathname === "/api/v1/nodes" || url.pathname === "/api/v1/pods") {
-      if (url.searchParams.has("watch")) {
-        response.writeHead(200, { "content-type": "application/json" });
-        response.write("");
-        return;
-      }
-      send(response, { items: [], metadata: { resourceVersion: "1" } });
-      return;
-    }
-    if (url.pathname === "/api/v1/query") {
-      send(response, {
-        data: { result: [], resultType: "vector" },
-        status: "success",
-      });
-      return;
-    }
-    if (url.pathname === "/api/v1/query_range") {
-      send(response, {
-        data: { result: [], resultType: "matrix" },
-        status: "success",
-      });
-      return;
-    }
-    response.writeHead(404);
-    response.end();
-  });
-
-const listen = (upstream: Server): Promise<number | null> =>
-  new Promise((resolve) => {
-    upstream.listen(0, "127.0.0.1", () => {
-      const address = upstream.address();
-      resolve(
-        address === null || typeof address === "string" ? null : address.port
-      );
-    });
-    upstream.once("error", () => resolve(null));
-  });
 
 const waitForPort = (
   child: Child
@@ -118,6 +78,7 @@ const runBody = async (
     stdio: ["ignore", "pipe", "pipe"],
   });
   getChild(child);
+  const startupStartedAt = performance.now();
   const portResult = await Promise.race([
     waitForPort(child),
     delay(20_000).then(() => ({ error: "production server never listened" })),
@@ -127,13 +88,31 @@ const runBody = async (
     process.exitCode = 1;
     return;
   }
+  process.stdout.write(
+    `production startup: listener ready in ${(performance.now() - startupStartedAt).toFixed(1)} ms (20,000 ms smoke deadline; no latency budget)\n`
+  );
 
   const browser = await chromium.launch();
   getBrowser(browser);
-  const page = await browser.newPage({
+  const context = await browser.newContext({
     extraHTTPHeaders: { "tailscale-user-login": LOGIN },
     viewport: { height: 800, width: 1920 },
   });
+  const origin = `http://127.0.0.1:${portResult.port}`;
+  const externalRequests: string[] = [];
+  await context.route("**/*", async (route) => {
+    if (new URL(route.request().url()).origin !== origin) {
+      externalRequests.push(route.request().url());
+      await route.abort();
+      return;
+    }
+    await route.continue();
+  });
+  const page = await context.newPage();
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("Network.enable");
+  await cdp.send("Network.setCacheDisabled", { cacheDisabled: true });
+  await cdp.send("Network.clearBrowserCache");
   await page.goto(`http://127.0.0.1:${portResult.port}/machines`);
   await page.locator(".machines-summary").waitFor({
     state: "visible",
@@ -146,9 +125,67 @@ const runBody = async (
     undefined,
     { timeout: 20_000 }
   );
-  process.stdout.write(
-    "production smoke: bundled server served the app, authenticated same-origin RPC, and folded synthetic K8s/metrics responses\n"
+  await page.evaluate(() => document.fonts.ready);
+  const initialAssets = await captureAssets(page);
+  if (
+    initialAssets.requests === 0 ||
+    initialAssets.javascriptRequests === 0 ||
+    initialAssets.compressedBodyBytes === 0
+  ) {
+    failSmoke(
+      `cold production navigation recorded no transferred assets: ${JSON.stringify(initialAssets)}`
+    );
+    return;
+  }
+
+  const manifestText = await readFile(
+    path.join(WEB_DIST, ".vite/manifest.json"),
+    "utf-8"
   );
+  const manifest = decodeBundleManifestSync(manifestText);
+  const galleryChunk = manifest["src/gallery/route.ts"]?.file;
+  if (galleryChunk === undefined) {
+    failSmoke("production manifest has no Gallery route chunk");
+    return;
+  }
+  const galleryChunkUrl = new URL(
+    galleryChunk,
+    `http://127.0.0.1:${portResult.port}/`
+  ).href;
+  if (initialAssets.urls.includes(galleryChunkUrl)) {
+    failSmoke("Gallery JavaScript loaded during the cold /machines navigation");
+    return;
+  }
+
+  await page.evaluate(() => performance.clearResourceTimings());
+  await page.goto(`http://127.0.0.1:${portResult.port}/gallery`);
+  await page
+    .getByRole("heading", { name: "Design gallery" })
+    .waitFor({ state: "visible" });
+  await page.evaluate(() => document.fonts.ready);
+  const galleryAssets = await captureAssets(page);
+  if (
+    !galleryAssets.urls.includes(galleryChunkUrl) ||
+    galleryAssets.compressedBodyBytes === 0
+  ) {
+    failSmoke(
+      `visiting Gallery did not transfer its lazy chunk: ${JSON.stringify(galleryAssets)}`
+    );
+    return;
+  }
+  if (externalRequests.length > 0) {
+    failSmoke(
+      `production browser attempted external requests: ${externalRequests.join(", ")}`
+    );
+    return;
+  }
+
+  reportAssets("cold /machines", initialAssets);
+  reportAssets("first /gallery visit", galleryAssets);
+  process.stdout.write(
+    "production smoke: bundled server served authenticated same-origin RPC and synthetic K8s/metrics; Gallery JavaScript stayed lazy until visited\n"
+  );
+  await cdp.detach();
   await browser.close();
   getBrowser(null);
 

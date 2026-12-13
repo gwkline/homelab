@@ -5,7 +5,12 @@
 import { spawn } from "node:child_process";
 import path from "node:path";
 
-const steps = ["bundle.ts", "soak.ts", "fps.ts"] as const;
+const steps = [
+  "bundle.ts",
+  "soak.ts",
+  "fps.ts",
+  "production-smoke.ts",
+] as const;
 
 // Each step runs as its own process, in order, because determinism is
 // the point of a perf run: one step's leak cannot poison the next

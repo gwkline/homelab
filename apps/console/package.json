@@ -12,7 +12,7 @@
     "build:web": "vite build",
     "dev:server": "node --experimental-strip-types server/src/dev.ts",
     "dev:web": "vite dev",
-    "perf": "node --experimental-strip-types perf/run.ts",
+    "perf": "npm run build:server && node --experimental-strip-types perf/run.ts",
     "perf:bundle": "node --experimental-strip-types perf/bundle.ts",
     "perf:fps": "node --experimental-strip-types perf/fps.ts",
     "perf:production-smoke": "node --experimental-strip-types perf/production-smoke.ts",
