@@ -240,6 +240,7 @@ const Overview = OverviewDef.make({
                       )
                     ),
                   Sparkline(h, {
+                    format: percent,
                     label: `${label} usage over the last six hours${history.stale ? ", last successful samples shown" : ""}`,
                     state: history.state,
                   }),
