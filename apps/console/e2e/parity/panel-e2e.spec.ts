@@ -67,7 +67,7 @@ test("GET /api/cluster listed nodes and pods cluster-wide", async ({
       .getByRole("link", { name: "Machines" })
   ).toBeVisible();
   await expect(
-    page.getByRole("heading", { name: "agent-2", level: 1 })
+    page.getByRole("heading", { level: 1, name: "agent-2" })
   ).toBeVisible();
   const pods = page.getByRole("table", { name: "Pods on this machine" });
   await expect(pods).toBeVisible();

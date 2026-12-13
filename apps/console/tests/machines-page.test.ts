@@ -175,6 +175,14 @@ it("waits for the first machine snapshot while preserving early refusal", () => 
     reason:
       "The Kubernetes API refused this read — the list below is the last known state.",
   });
+  assert.equal(
+    tableStateOf({
+      asOf: "2026-12-13T10:00:00Z",
+      data: { ...watch, lastUpdatedAt: "2026-12-13T10:00:00Z" },
+      state: "down",
+    }).kind,
+    "stale"
+  );
 });
 
 it("sorts missing usage last in either direction while keeping zero", () => {
