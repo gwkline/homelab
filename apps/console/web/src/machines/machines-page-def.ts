@@ -33,6 +33,7 @@ export const MachinesMessage = UiSchema.TaggedEnum({
   UpdatedFilter: { value: Schema.String },
   UpdatedReadiness: { value: Schema.Literals(["", "ready", "not-ready"]) },
   UpdatedRole: { value: Schema.String },
+  UpdatedUnhealthy: { value: Schema.Boolean },
 });
 
 export const MachinesPageDef = Html.component({

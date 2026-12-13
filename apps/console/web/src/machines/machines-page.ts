@@ -57,6 +57,12 @@ const MachinesPage = MachinesPageDef.make({
           role: value === "" ? undefined : value,
         }).pipe(Command.asNoop)
       ),
+    UpdatedUnhealthy: ($, { value }) =>
+      $.run(
+        Router.patchSearch(AppRoute, $.props.route, {
+          unhealthy: value ? "true" : undefined,
+        }).pipe(Command.asNoop)
+      ),
   },
   view: (h, model) => {
     const route = h.props.route._tag === "Machines" ? h.props.route : null;
@@ -132,7 +138,20 @@ const MachinesPage = MachinesPageDef.make({
                         })
                       )
                       .children(role)
-                  )
+                  ),
+                  h.button
+                    .attrs({
+                      "aria-pressed":
+                        route?.search.unhealthy === "true" ? "true" : "false",
+                      type: "button",
+                    })
+                    .on(
+                      "click",
+                      MachinesMessage.UpdatedUnhealthy({
+                        value: route?.search.unhealthy !== "true",
+                      })
+                    )
+                    .children("Unhealthy only")
                 ),
               listBodyFragment(h, reading.data, reading, {
                 capacity,
@@ -142,6 +161,7 @@ const MachinesPage = MachinesPageDef.make({
                 readiness: route?.search.readiness,
                 role: route?.search.role,
                 sort,
+                unhealthy: route?.search.unhealthy === "true",
               }),
             ]
       );

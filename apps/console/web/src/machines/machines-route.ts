@@ -27,6 +27,7 @@ export const MachinesRoute = Route.make("/machines", {
         "change",
       ])
     ),
+    unhealthy: Schema.optional(Schema.Literals(["true"])),
   },
 });
 

@@ -35,6 +35,7 @@ export const listBodyFragment = MachinesPageDef.fragment(
       readonly capacity: "cpu" | "memory" | "disk" | undefined;
       readonly readiness: "ready" | "not-ready" | undefined;
       readonly role: string | undefined;
+      readonly unhealthy: boolean;
     }
   ) => {
     const usage = new Map(watch.usage.map((entry) => [entry.name, entry]));
@@ -51,6 +52,15 @@ export const listBodyFragment = MachinesPageDef.fragment(
       .filter(
         (machine) =>
           view.role === undefined || machine.roles.includes(view.role)
+      )
+      .filter(
+        (machine) =>
+          view.unhealthy !== true ||
+          !machine.ready ||
+          machine.conditions?.some(
+            (condition) =>
+              condition.type === "Ready" && condition.status !== "True"
+          ) === true
       )
       .filter((machine) => {
         if (view.capacity === undefined) {
