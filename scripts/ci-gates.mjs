@@ -13,6 +13,10 @@ const required = new Map([
     "Console production build, budgets, and production smoke",
     "vite build && npm run perf",
   ],
+  [
+    "Console Gallery keyboard and axe",
+    "npx playwright test --config apps/console/e2e/overview/playwright.config.ts apps/console/e2e/overview/data-primitives.spec.ts apps/console/e2e/overview/primitives-a11y.spec.ts",
+  ],
 ]);
 
 const validateProblems = (validate) => {
@@ -60,6 +64,31 @@ const validateProblems = (validate) => {
   return problems;
 };
 
+const galleryGateProblems = (steps) => {
+  const browserIndex = steps.findIndex((step) =>
+    String(step.run).includes("npx playwright install chromium")
+  );
+  const galleryIndex = steps.findIndex(
+    (step) => step.name === "Console Gallery keyboard and axe"
+  );
+  const productionIndex = steps.findIndex(
+    (step) =>
+      step.name === "Console production build, budgets, and production smoke"
+  );
+  if (
+    browserIndex === -1 ||
+    galleryIndex === -1 ||
+    productionIndex === -1 ||
+    galleryIndex <= browserIndex ||
+    galleryIndex >= productionIndex
+  ) {
+    return [
+      "Console Gallery keyboard and axe must run after Chromium installation and before the production performance gate",
+    ];
+  }
+  return [];
+};
+
 const problemsFor = (workflow) => {
   const problems = [];
   const steps = workflow.jobs?.check?.steps ?? [];
@@ -71,6 +100,8 @@ const problemsFor = (workflow) => {
       problems.push(`${name} does not run ${command}`);
     }
   }
+  const checkSteps = workflow.jobs?.check?.steps ?? [];
+  problems.push(...galleryGateProblems(checkSteps));
   const aggregate = (workflow.jobs?.ci?.steps ?? [])
     .map((step) => String(step.run))
     .join("\n");
@@ -120,11 +151,20 @@ const missingNodeFixture = (workflow) => {
   return copy;
 };
 
+const missingGalleryAxeFixture = (workflow) => {
+  const copy = structuredClone(workflow);
+  copy.jobs.check.steps = copy.jobs.check.steps.filter(
+    (step) => step.name !== "Console Gallery keyboard and axe"
+  );
+  return copy;
+};
+
 const workflow = YAML.parse(readFileSync(".github/workflows/ci.yaml", "utf-8"));
 const fixtures = [
   [missingUnitFixture(workflow), "Unit tests (including Console)"],
   [lateInstallFixture(workflow), "install dependencies before verify.sh"],
   [missingNodeFixture(workflow), "set up pinned Node 24"],
+  [missingGalleryAxeFixture(workflow), "Console Gallery keyboard and axe"],
 ];
 for (const [fixture, expected] of fixtures) {
   if (!problemsFor(fixture).some((problem) => problem.includes(expected))) {
