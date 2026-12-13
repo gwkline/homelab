@@ -40,7 +40,7 @@ Long-lived credentials live in 1Password, and External Secrets syncs them into t
 
 ## Security model
 
-Verified on 2026-11-13 against `main` and, with read-only `kubectl`, the live cluster.
+Source security model reviewed on 2026-12-13 against `main`. Last read-only live-cluster verification: 2026-11-13; this change did not access the cluster.
 
 - **Pod Security:** every namespace has an enforce level. `agents`, `sandbox`, `work`, `database` and `default` enforce `restricted`. The operator namespaces (`external-secrets`, `cnpg-system`, `cosign-system`, `tailscale`) enforce `baseline`, and only `kube-system` is `privileged`. No container outside `kube-system` is privileged, adds a capability or mounts a hostPath, so no pod gets a Docker socket.
 - **Exposure:** every UI is a Tailscale Ingress, whose proxy runs unprivileged in userspace. No Service is a LoadBalancer or NodePort, and no pod uses a host port.
