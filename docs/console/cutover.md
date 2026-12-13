@@ -45,7 +45,7 @@ kubectl kustomize deploy/console/trial
 kubectl kustomize deploy/console/trial/egress-opt-in
 ```
 
-The second overlay is a paired manual change. `agents-egress-default` admits broad egress for ordinary `agents` workloads; NetworkPolicies are additive, so the Console's own DNS, API, and VictoriaMetrics rules do not narrow that baseline by themselves. The opt-in variant adds `console` to the baseline selector's `NotIn` list so the Console-specific egress rules take effect. It changes only that shared policy when explicitly applied. Review both rendered outputs, then apply the shared-policy variant before the Console:
+The second overlay is a paired manual change. `agents-egress-default` admits broad egress for ordinary `agents` workloads; NetworkPolicies are additive, so the Console's own DNS, API, and VictoriaMetrics rules do not narrow that baseline by themselves. The opt-in variant adds `console` to the baseline selector's `NotIn` list so the Console-specific egress rules take effect. It also adds an ingress policy in `agents`, where VictoriaMetrics runs, that admits only Console pods in `agents` on TCP 8428. Both changes are included only when this manual opt-in overlay is applied. Review both rendered outputs, then apply the shared-policy variant before the Console:
 
 ```sh
 kubectl apply -k deploy/console/trial/egress-opt-in
@@ -57,10 +57,11 @@ The Console API rule allows Service IP `10.43.0.1/32` and home node IP `192.168.
 
 Open the Console through its dedicated Tailscale Ingress and confirm the caller login is allowlisted. The Console requires the Tailscale proxy to replace client-supplied identity headers and enforce the ingress NetworkPolicy. CI injects a synthetic `tailscale-user-login` header over a local port-forward with same-origin browser requests; it verifies the application handshake gate, not Tailscale header stripping or live NetworkPolicy enforcement. CI also points metrics at an unreachable loopback endpoint. Metrics values, proxy policy, and production access policy are not proved by this smoke.
 
-To roll the trial back, remove the Console resources first, then restore the canonical shared agents policy. The latter reapplies the network-policy baseline from its source file; do not delete the opt-in overlay, since that would delete the shared policy instead of restoring it.
+To roll the trial back, remove the Console resources first, delete the trial-only VictoriaMetrics ingress policy, then restore the canonical shared agents policy. The latter reapplies the network-policy baseline from its source file; do not delete the opt-in overlay, since that would delete the shared policy instead of restoring it.
 
 ```sh
 kubectl delete -k deploy/console/trial
+kubectl delete -f deploy/console/trial/egress-opt-in/victoriametrics-ingress-console.yaml --ignore-not-found
 kubectl apply -f deploy/policies/base/networkpolicy.yaml
 ```
 

@@ -32,6 +32,7 @@ WAIT="${PANEL_E2E_TIMEOUT:-600}"
 AS_PANEL="system:serviceaccount:${NS_AGENTS}:panel"
 
 cd "$(dirname "$0")/.."
+. scripts/lib/can-i.sh
 
 KIND_CLUSTER=panel-e2e
 KIND_CONTEXT="kind-${KIND_CLUSTER}"
@@ -59,24 +60,12 @@ fail() {
 can() {
   can_ns="${4:-$NS_SANDBOX}"
   if [ "$can_ns" = "*" ]; then
-    if can_got="$(kubectl auth can-i "$1" "$2" --all-namespaces --as="$AS_PANEL" 2>&1)"; then
-      can_status=0
-    else
-      can_status=$?
-    fi
+    can_i_probe "$1" "$2" --all-namespaces --as="$AS_PANEL"
   else
-    if can_got="$(kubectl auth can-i "$1" "$2" -n "$can_ns" --as="$AS_PANEL" 2>&1)"; then
-      can_status=0
-    else
-      can_status=$?
-    fi
+    can_i_probe "$1" "$2" -n "$can_ns" --as="$AS_PANEL"
   fi
-  printf '  can-i %-8s %-13s (%s) -> %s (status %s; expect %s)\n' "$1" "$2" "$can_ns" "$can_got" "$can_status" "$3"
-  if [ "$3" = yes ]; then
-    [ "$can_got" = yes ] && [ "$can_status" -eq 0 ] || CAN_FAIL=1
-  else
-    [ "$can_got" = no ] && [ "$can_status" -eq 1 ] || CAN_FAIL=1
-  fi
+  printf '  can-i %-8s %-13s (%s) -> %s (status %s; expect %s)\n' "$1" "$2" "$can_ns" "$CAN_I_GOT" "$CAN_I_STATUS" "$3"
+  can_i_matches "$3" || CAN_FAIL=1
 }
 
 # What the routes need from deploy/panel/base/rbac.yaml and
@@ -453,17 +442,9 @@ deploy_console
 can_console() {
   expected="$1"
   shift
-  if got="$(kubectl auth can-i "$@" --as="system:serviceaccount:${NS_AGENTS}:console" 2>&1)"; then
-    status=0
-  else
-    status=$?
-  fi
-  printf '  console can-i %-28s -> %s (status %s; expect %s)\n' "$*" "$got" "$status" "$expected"
-  if [ "$expected" = yes ]; then
-    [ "$got" = yes ] && [ "$status" -eq 0 ] || CONSOLE_CAN_FAIL=1
-  else
-    [ "$got" = no ] && [ "$status" -eq 1 ] || CONSOLE_CAN_FAIL=1
-  fi
+  can_i_probe "$@" --as="system:serviceaccount:${NS_AGENTS}:console"
+  printf '  console can-i %-28s -> %s (status %s; expect %s)\n' "$*" "$CAN_I_GOT" "$CAN_I_STATUS" "$expected"
+  can_i_matches "$expected" || CONSOLE_CAN_FAIL=1
 }
 CONSOLE_CAN_FAIL=0
 can_console yes list nodes --all-namespaces
@@ -538,6 +519,7 @@ wait "$CONSOLE_PF_PID" 2>/dev/null || true
 CONSOLE_PF_PID=""
 kubectl port-forward "pod/${CONSOLE_POD}" "${CONSOLE_PF_PORT}:8788" -n "$NS_AGENTS" >/dev/null 2>&1 &
 CONSOLE_PF_PID=$!
+# shellcheck disable=SC2016 # The quoted script is JavaScript with template interpolation.
 node --input-type=module -e '
   const deadline = Date.now() + 60000;
   const url = process.argv[1];

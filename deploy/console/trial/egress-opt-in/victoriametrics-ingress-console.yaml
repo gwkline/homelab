@@ -1,0 +1,23 @@
+# Paired with the Console trial opt-in. VictoriaMetrics runs in agents, so
+# this destination policy admits only Console pods from agents on query port.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-console-to-victoriametrics
+  namespace: agents
+spec:
+  podSelector:
+    matchLabels:
+      app: victoriametrics
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: agents
+          podSelector:
+            matchLabels:
+              app: console
+      ports:
+        - protocol: TCP
+          port: 8428
