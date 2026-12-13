@@ -1,4 +1,5 @@
 import type { ServicesWatch } from "@homelab/api/services";
+import { CollectionToolbar } from "@homelab/design/CollectionToolbar";
 import { PageHeader } from "@homelab/design/PageHeader";
 
 import { AppRoute } from "../registry/routes.ts";
@@ -29,6 +30,7 @@ const matchesService = (
     service.namespace.toLocaleLowerCase().includes(term));
 
 export const ServiceList = Page.fragment(
+  // slop: one fragment owns the service inventory, pod-derived scope, and URL-backed facets.
   (h, watch: ServicesWatch, route: AppRoute, transport: string) => {
     if (route._tag !== "Services") {
       return h.p
@@ -117,63 +119,91 @@ export const ServiceList = Page.fragment(
         .children(
           `${matched.length} of ${watch.services.length} observed services`
         ),
-      h.div.class("services-controls").children(
-        h.label.children(
-          h.span.children("Search services"),
-          h.input
-            .attrs({
-              "aria-label": "Search services",
-              placeholder: "Name or namespace",
-              type: "search",
-              value: search.filter ?? "",
-            })
-            .on("input", ({ value }) => ({
-              _tag: "SearchChanged" as const,
-              filter: value || undefined,
-            }))
-        ),
-        h.label.children(
-          h.span.children("Namespace"),
-          h.select
-            .attrs({ "aria-label": "Namespace" })
-            .value(search.namespace ?? "")
-            .on("change", ({ value }) => ({
-              _tag: "SearchChanged" as const,
-              namespace: value || undefined,
-            }))
-            .children(
-              h.option.attrs({ value: "" }).children("All namespaces"),
-              ...(search.namespace !== undefined &&
-              !namespaces.includes(search.namespace)
-                ? [
-                    h.option
-                      .attrs({ value: search.namespace })
-                      .children(search.namespace),
-                  ]
-                : []),
-              ...namespaces.map((value) =>
-                h.option.attrs({ value }).children(value)
+      CollectionToolbar(h, {
+        active: [
+          ...(search.filter
+            ? [{ id: "search", label: "Search", value: search.filter }]
+            : []),
+          ...(search.namespace
+            ? [{ id: "namespace", label: "Namespace", value: search.namespace }]
+            : []),
+          ...(search.type
+            ? [{ id: "type", label: "Type", value: search.type }]
+            : []),
+        ],
+        filters: h.div.class("services-controls").children(
+          h.label.children(
+            h.span.children("Namespace"),
+            h.select
+              .attrs({ "aria-label": "Namespace" })
+              .value(search.namespace ?? "")
+              .on("change", ({ value }) => ({
+                _tag: "SearchChanged" as const,
+                namespace: value || undefined,
+              }))
+              .children(
+                h.option.attrs({ value: "" }).children("All namespaces"),
+                ...(search.namespace !== undefined &&
+                !namespaces.includes(search.namespace)
+                  ? [
+                      h.option
+                        .attrs({ value: search.namespace })
+                        .children(search.namespace),
+                    ]
+                  : []),
+                ...namespaces.map((value) =>
+                  h.option.attrs({ value }).children(value)
+                )
               )
-            )
+          ),
+          h.label.children(
+            h.span.children("Type"),
+            h.select
+              .attrs({ "aria-label": "Service type" })
+              .value(search.type ?? "")
+              .on("change", ({ value }) => ({
+                _tag: "SearchChanged" as const,
+                type: types.find((type) => type === value),
+              }))
+              .children(
+                h.option.attrs({ value: "" }).children("All types"),
+                ...(search.type !== undefined && !types.includes(search.type)
+                  ? [
+                      h.option
+                        .attrs({ value: search.type })
+                        .children(search.type),
+                    ]
+                  : []),
+                ...types.map((value) =>
+                  h.option.attrs({ value }).children(value)
+                )
+              )
+          )
         ),
-        h.label.children(
-          h.span.children("Type"),
-          h.select
-            .attrs({ "aria-label": "Service type" })
-            .value(search.type ?? "")
-            .on("change", ({ value }) => ({
-              _tag: "SearchChanged" as const,
-              type: types.find((type) => type === value),
-            }))
-            .children(
-              h.option.attrs({ value: "" }).children("All types"),
-              ...(search.type !== undefined && !types.includes(search.type)
-                ? [h.option.attrs({ value: search.type }).children(search.type)]
-                : []),
-              ...types.map((value) => h.option.attrs({ value }).children(value))
-            )
-        )
-      ),
+        id: "services-filter",
+        label: "Search services",
+        onClear: () => ({
+          _tag: "SearchChanged" as const,
+          filter: undefined,
+          namespace: undefined,
+          type: undefined,
+        }),
+        onRemove: (id) => {
+          if (id === "search") {
+            return { _tag: "SearchChanged" as const, filter: undefined };
+          }
+          if (id === "namespace") {
+            return { _tag: "SearchChanged" as const, namespace: undefined };
+          }
+          return { _tag: "SearchChanged" as const, type: undefined };
+        },
+        onSearch: (value) => ({
+          _tag: "SearchChanged" as const,
+          filter: value || undefined,
+        }),
+        placeholder: "Name or namespace",
+        search: search.filter ?? "",
+      }),
       h.p
         .attrs({ role: "status" })
         .class("services-freshness")

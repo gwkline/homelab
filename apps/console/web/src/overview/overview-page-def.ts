@@ -6,8 +6,8 @@ import { WatchMachines } from "../machines/queries.ts";
 
 export const OverviewMessage = UiSchema.TaggedEnum({
   Hovered: {
-    chart: Schema.Literals(["cpu", "memory"]),
     at: Schema.NullOr(Schema.Finite),
+    chart: Schema.Literals(["cpu", "memory"]),
   },
   Noop: {},
 });
@@ -17,8 +17,8 @@ export const OverviewDef = Html.component({
   model: Schema.Struct({
     hover: Schema.NullOr(
       Schema.Struct({
-        chart: Schema.Literals(["cpu", "memory"]),
         at: Schema.Finite,
+        chart: Schema.Literals(["cpu", "memory"]),
       })
     ),
     version: Schema.Finite,

@@ -96,6 +96,8 @@ const Unavailable = <M>(h: Html.H<M>) =>
     .class("muted")
     .children("Trend unavailable.");
 
+/* oxlint-disable complexity -- this shared primitive composes availability states and timestamped pointer and keyboard interaction. */
+// slop: the shared primitive keeps availability and pointer/keyboard behavior together for every sparkline consumer.
 export const Sparkline = <M>(h: Html.H<M>, options: SparklineOptions<M>) => {
   if (options.state._tag === "no-data") {
     return NoData(h);
@@ -117,28 +119,29 @@ export const Sparkline = <M>(h: Html.H<M>, options: SparklineOptions<M>) => {
   const points = (options.points ?? []).toSorted(
     (left, right) => left.at - right.at
   );
+  const firstPoint = points.at(0);
+  const lastPoint = points.at(-1);
   const hoverAt = options.hoverAt ?? null;
-  const onHover = options.onHover;
-  const hovered =
-    hoverAt === null
-      ? undefined
-      : points.reduce<(typeof points)[number] | undefined>(
-          (nearest, point) =>
-            nearest === undefined ||
-            Math.abs(point.at - hoverAt) < Math.abs(nearest.at - hoverAt)
-              ? point
-              : nearest,
-          undefined
-        );
+  const { onHover } = options;
+  let hovered: (typeof points)[number] | undefined;
+  if (hoverAt !== null) {
+    for (const point of points) {
+      if (
+        hovered === undefined ||
+        Math.abs(point.at - hoverAt) < Math.abs(hovered.at - hoverAt)
+      ) {
+        hovered = point;
+      }
+    }
+  }
   const move = (direction: -1 | 1, emit: (at: number | null) => M): M => {
     const ordered = points.toSorted((left, right) => left.at - right.at);
-    const index = ordered.findIndex((point) => point.at === hovered?.at);
-    const next =
-      index < 0
-        ? direction > 0
-          ? 0
-          : ordered.length - 1
-        : Math.max(0, Math.min(ordered.length - 1, index + direction));
+    const index = hovered === undefined ? -1 : ordered.indexOf(hovered);
+    let next = index < 0 ? 0 : index + direction;
+    if (index < 0 && direction < 0) {
+      next = ordered.length - 1;
+    }
+    next = Math.max(0, Math.min(ordered.length - 1, next));
     return emit(ordered[next]?.at ?? null);
   };
   const low = Math.min(...readings);
@@ -174,12 +177,14 @@ export const Sparkline = <M>(h: Html.H<M>, options: SparklineOptions<M>) => {
               ?.closest(".sparkline")
               ?.getBoundingClientRect();
             if (box === undefined || box.width === 0) {
-              return undefined;
+              return;
+            }
+            if (firstPoint === undefined || lastPoint === undefined) {
+              return onHover(null);
             }
             const at =
-              points[0]!.at +
-              ((x - box.left) / box.width) *
-                (points.at(-1)!.at - points[0]!.at);
+              firstPoint.at +
+              ((x - box.left) / box.width) * (lastPoint.at - firstPoint.at);
             return onHover(at);
           })
           .on("pointerleave", ({ pointerType }) =>
@@ -212,10 +217,10 @@ export const Sparkline = <M>(h: Html.H<M>, options: SparklineOptions<M>) => {
       hovered === undefined
         ? null
         : h.p
-            .attrs({ role: "status", "aria-live": "polite" })
+            .attrs({ "aria-live": "polite", role: "status" })
             .class("sparkline-tooltip")
             .style({
-              "--spark-hover-x": `${points.length < 2 ? 50 : ((hovered.at - points[0]!.at) / (points.at(-1)!.at - points[0]!.at)) * 100}%`,
+              "--spark-hover-x": `${firstPoint === undefined || lastPoint === undefined || points.length < 2 ? 50 : ((hovered.at - firstPoint.at) / (lastPoint.at - firstPoint.at)) * 100}%`,
             })
             .children(
               `${new Date(hovered.at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })} · ${options.label}: ${format(hovered.value)}`

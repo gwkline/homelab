@@ -155,6 +155,16 @@ const MachinesPage = MachinesPageDef.make({
       );
       return $.run(writeSavedFilters(filters, name, "Saved filter renamed."));
     },
+    ResetFilters: ($) =>
+      $.run(
+        Router.patchSearch(AppRoute, $.props.route, {
+          filter: undefined,
+          page: undefined,
+          readiness: undefined,
+          role: undefined,
+          unhealthy: undefined,
+        }).pipe(Command.asNoop)
+      ),
     SaveCurrentFilter: ($) => {
       const { route } = $.props;
       const { nameDraft, savedFilters } = $.model;

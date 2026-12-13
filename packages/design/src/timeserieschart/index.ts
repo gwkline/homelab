@@ -49,6 +49,8 @@ export interface TimeSeriesChartOptions<M> {
 // one shared axis system, value gridlines labelled at their lines, time
 // ticks that land on clock boundaries, a hover readout, and a text
 // alternative that speaks the trend for a reader who cannot see the lines.
+/* oxlint-disable complexity -- this shared renderer owns all chart availability and keyboard and pointer readout paths. */
+// slop: one renderer keeps series, actual sample timestamps, and hover reporting consistent for every chart consumer.
 export const TimeSeriesChart = <M>(
   h: Html.H<M>,
   options: TimeSeriesChartOptions<M>
@@ -121,7 +123,7 @@ export const TimeSeriesChart = <M>(
   const timestamps = [
     ...new Set(withData.flatMap((series) => series.points.map(({ at }) => at))),
   ].toSorted((left, right) => left - right);
-  const onHover = options.onHover;
+  const { onHover } = options;
   const hover =
     onHover === undefined
       ? undefined
@@ -164,8 +166,11 @@ export const TimeSeriesChart = <M>(
                   timestamps.map((at) => ({ at, value: 0 })),
                   hoverAt
                 );
-          let index = timestamps.findIndex((at) => at === activeAt);
-          index = index < 0 ? (direction > 0 ? -1 : timestamps.length) : index;
+          let index =
+            activeAt === undefined ? -1 : timestamps.indexOf(activeAt);
+          if (index < 0 && direction < 0) {
+            index = timestamps.length;
+          }
           return hover(
             timestamps[
               Math.max(0, Math.min(timestamps.length - 1, index + direction))
@@ -206,3 +211,4 @@ export const TimeSeriesChart = <M>(
           .children(readoutWords())
   );
 };
+/* oxlint-enable complexity */

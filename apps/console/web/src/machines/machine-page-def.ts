@@ -186,11 +186,11 @@ export const chartPanel = MachinePageDef.fragment(
           state === null && points !== null
             ? TimeSeriesChart(h, {
                 format: percent,
+                hoverAt,
+                onHover,
                 scale: { max: 100, min: 0 },
                 series: [{ label, points }],
                 subject,
-                hoverAt,
-                onHover,
               })
             : h.p.attr("role", "status").class("chart-state").children(state)
         )

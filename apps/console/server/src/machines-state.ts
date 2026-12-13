@@ -24,11 +24,8 @@ import {
 import { foldMachines, foldPods, podsOnMachine } from "./machines-folds.ts";
 import { podDetailChangesOf, readPodDetailOf } from "./machines-pod-detail.ts";
 import type { MachinesStateShape } from "./machines-state-contract.ts";
-import {
-  collectUsageOnce,
-  forkTrendPoll,
-  usageSchedule,
-} from "./machines-usage.ts";
+import { forkTrendPoll } from "./machines-trends.ts";
+import { collectUsageOnce, usageSchedule } from "./machines-usage.ts";
 
 export class MachinesState extends Context.Service<
   MachinesState,

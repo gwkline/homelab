@@ -15,6 +15,7 @@ test("Pod issues navigation, route filters, reload and Pod detail links", async 
   await page.getByRole("link", { name: "Pod issues" }).click();
   await expect(page).toHaveURL(/\/issues$/u);
   await expect(page.getByRole("heading", { name: "Pod issues" })).toBeVisible();
+  await page.getByText("Filters", { exact: true }).click();
   await expect(page.getByText("Live pod stream")).toBeVisible();
   await expect(
     page.getByRole("link", { exact: true, name: "crashy" })
@@ -32,9 +33,7 @@ test("Pod issues navigation, route filters, reload and Pod detail links", async 
   await page
     .getByRole("combobox", { name: "Issue filter" })
     .selectOption("restarts");
-  await page
-    .getByRole("searchbox", { name: "Search pod issues" })
-    .fill("crashy");
+  await page.getByRole("textbox", { name: "Search pod issues" }).fill("crashy");
   await expect(page).toHaveURL(/namespace=sandbox/u);
   await expect(page).toHaveURL(/status=restarts/u);
   await expect(page).toHaveURL(/filter=crashy/u);

@@ -14,6 +14,7 @@ test("observed workload groups filter, scope, sort and link to scoped member pod
 }) => {
   await page.goto(`${console.url}/workloads`);
   await expect(page.getByRole("heading", { name: "Workloads" })).toBeVisible();
+  await page.getByText("Filters", { exact: true }).click();
   await expect(
     page.getByRole("table", { name: "Observed workload groups" })
   ).toBeVisible();
@@ -32,9 +33,7 @@ test("observed workload groups filter, scope, sort and link to scoped member pod
     .getByRole("combobox", { name: "Namespace" })
     .selectOption("sandbox");
   await expect(page).toHaveURL(/state=/u);
-  await page
-    .getByRole("searchbox", { name: "Search workloads" })
-    .fill("crashy");
+  await page.getByRole("textbox", { name: "Search workloads" }).fill("crashy");
   await expect(page).toHaveURL(/state=/u);
   await page.getByRole("combobox", { name: "Sort by" }).selectOption("age");
   await expect(page).toHaveURL(/state=/u);
@@ -47,7 +46,7 @@ test("observed workload groups filter, scope, sort and link to scoped member pod
     "age"
   );
   await expect(
-    page.getByRole("searchbox", { name: "Search workloads" })
+    page.getByRole("textbox", { name: "Search workloads" })
   ).toHaveValue("crashy");
   await expect(page.getByRole("row", { name: /crashy/u })).toBeVisible();
   await page.getByRole("link", { exact: true, name: "crashy" }).click();

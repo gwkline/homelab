@@ -1,10 +1,6 @@
 import type { Html } from "effect/ui/html";
 
-import type {
-  TimeSeriesPoint,
-  TimeSeriesScale,
-  TimeTick,
-} from "../timeserieschart/axis.ts";
+import type { TimeSeriesPoint, TimeTick } from "../timeserieschart/axis.ts";
 import {
   nearestAt,
   scaleOf,
@@ -12,6 +8,7 @@ import {
   timeTicks,
   valueTicks,
 } from "../timeserieschart/axis.ts";
+import { bandPoints, stackSamples } from "./stack.ts";
 
 import "./stackedareachart.css";
 
@@ -54,42 +51,8 @@ const PLOT_HEIGHT = 160;
 const TOP = 8;
 const BOTTOM = PLOT_HEIGHT - 20;
 
-const yAt = (value: number, scale: TimeSeriesScale): number => {
-  const span = scale.max - scale.min;
-  const height = span === 0 ? 1 : span;
-  return TOP + (BOTTOM - TOP) * (1 - (value - scale.min) / height);
-};
-// One instant of the stack: each band's cumulative top in series order.
-// Band N's top is the first N parts summed, so the bands compose the
-// whole instead of covering each other.
-interface StackSample {
-  readonly at: number;
-  readonly levels: readonly number[];
-}
-
-const stackSamples = (
-  series: readonly StackedAreaSeries[]
-): readonly StackSample[] => {
-  const timestamps = [
-    ...new Set(
-      series.flatMap((entry) => entry.points.map((point) => point.at))
-    ),
-  ].toSorted((left, right) => left - right);
-  const lookups = series.map(
-    (entry) => new Map(entry.points.map((point) => [point.at, point.value]))
-  );
-  return timestamps.map((at) => {
-    let running = 0;
-    const levels = series.map((_entry, index) => {
-      // A part absent at an instant contributes nothing to that instant's
-      // whole; a shared sample grid is the caller's data decision.
-      running += lookups[index]?.get(at) ?? 0;
-      return running;
-    });
-    return { at, levels };
-  });
-};
-
+/* oxlint-disable complexity -- drawing a shared stacked chart coordinates actual samples, availability, and accessible hover state. */
+// slop: keeping the shared stacked plot and accessible readout in one renderer preserves one datum mapping for every consumer.
 export const StackedAreaChart = <M>(
   h: Html.H<M>,
   options: StackedAreaChartOptions<M>
@@ -132,19 +95,12 @@ export const StackedAreaChart = <M>(
   const to = last.at;
   const span = to - from || 1;
   const xAt = (at: number): number => ((at - from) / span) * WIDTH;
-  // The band is the area between its own cumulative top and the
-  // cumulative top beneath it: top edge forward, lower edge reversed, so
-  // the polygon closes on the running total it sits on.
-  const bandPoints = (index: number): string => {
-    const tops = stacked.map((sample) => {
-      const level = sample.levels[index] ?? 0;
-      return `${xAt(sample.at).toFixed(1)},${yAt(level, scale).toFixed(1)}`;
-    });
-    const bottoms = stacked.toReversed().map((sample) => {
-      const level = index === 0 ? 0 : (sample.levels[index - 1] ?? 0);
-      return `${xAt(sample.at).toFixed(1)},${yAt(level, scale).toFixed(1)}`;
-    });
-    return [...tops, ...bottoms].join(" ");
+  const bandPath = (index: number) =>
+    bandPoints(stacked, index, from, span, scale, WIDTH, TOP, BOTTOM);
+  const yAt = (value: number): number => {
+    const scaleSpan = scale.max - scale.min;
+    const height = scaleSpan === 0 ? 1 : scaleSpan;
+    return TOP + (BOTTOM - TOP) * (1 - (value - scale.min) / height);
   };
   const grid = valueTicks(scale);
   const ticks: readonly TimeTick[] = timeTicks(from, to);
@@ -205,8 +161,10 @@ export const StackedAreaChart = <M>(
       return emit(hoverAt);
     }
     const direction = key === "ArrowRight" ? 1 : -1;
-    let index = timestamps.findIndex((at) => at === hoverAt);
-    index = index < 0 ? (direction > 0 ? -1 : timestamps.length) : index;
+    let index = hoverAt === null ? -1 : timestamps.indexOf(hoverAt);
+    if (index < 0 && direction < 0) {
+      index = timestamps.length;
+    }
     return emit(
       timestamps[
         Math.max(0, Math.min(timestamps.length - 1, index + direction))
@@ -259,14 +217,14 @@ export const StackedAreaChart = <M>(
             .attrs({
               x1: "0",
               x2: String(WIDTH),
-              y1: String(yAt(tick.value, scale)),
-              y2: String(yAt(tick.value, scale)),
+              y1: String(yAt(tick.value)),
+              y2: String(yAt(tick.value)),
             })
             .class("sa-grid")
         ),
         ...withData.map((_series, index) =>
           h.polygon
-            .attrs({ points: bandPoints(index) })
+            .attrs({ points: bandPath(index) })
             .class(`sa-band sa-series-${index}`)
         ),
         ...ticks.map((tick) =>
@@ -298,7 +256,7 @@ export const StackedAreaChart = <M>(
         .attrs({ "aria-hidden": "true" })
         .class("sa-value")
         .style({
-          top: `${((yAt(tick.value, scale) / PLOT_HEIGHT) * 100).toFixed(2)}%`,
+          top: `${((yAt(tick.value) / PLOT_HEIGHT) * 100).toFixed(2)}%`,
         })
         .children(format(tick.value))
     ),
@@ -325,9 +283,10 @@ export const StackedAreaChart = <M>(
     hoverAt === null
       ? null
       : h.p
-          .attrs({ role: "status", "aria-live": "polite" })
+          .attrs({ "aria-live": "polite", role: "status" })
           .class("sa-readout")
           .style({ "--sa-hover-x": `${((hoverAt - from) / span) * 100}%` })
           .children(readoutWords())
   );
 };
+/* oxlint-enable complexity */

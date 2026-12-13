@@ -17,15 +17,16 @@ test("chart tooltips track real samples with pointer, keyboard, touch, and Escap
   await expect(sparkTooltip).toBeVisible();
   await expect(sparkTooltip).toContainText("CPU usage over the last six hours");
   await expect(sparkTooltip).toContainText("%");
-  expect((await cpu.boundingBox())?.height).toBe(chartSize?.height);
+  const sizeWithReadout = await cpu.boundingBox();
+  expect(sizeWithReadout?.height).toBe(chartSize?.height);
   await cpu.press("Escape");
   await expect(sparkTooltip).toBeHidden();
   const cpuBox = await cpu.boundingBox();
   expect(cpuBox).not.toBeNull();
   await cpu.dispatchEvent("pointermove", {
-    pointerType: "touch",
     clientX: (cpuBox?.x ?? 0) + (cpuBox?.width ?? 0) / 2,
     clientY: (cpuBox?.y ?? 0) + (cpuBox?.height ?? 0) / 2,
+    pointerType: "touch",
   });
   await expect(sparkTooltip).toBeVisible();
   await cpu.dispatchEvent("pointerleave", { pointerType: "touch" });
@@ -71,16 +72,16 @@ test("chart tooltips track real samples with pointer, keyboard, touch, and Escap
   await expect(lineDatum).toHaveAttribute("aria-label", /Requests/u);
   await expect(lineDatum.locator("title")).toContainText("Requests");
 
-  await page.goto(
-    `${console.url}/storage?namespace=database&claim=pg-primary`
-  );
+  await page.goto(`${console.url}/storage?namespace=database&claim=pg-primary`);
   const volumeChart = page.locator("svg.sparkline[data-sparkline-state=ok]");
   await expect(volumeChart).toBeVisible();
   await volumeChart.focus();
   await volumeChart.press("ArrowRight");
   const volumeTooltip = page.locator(".sparkline-tooltip");
   await expect(volumeTooltip).toBeVisible();
-  await expect(volumeTooltip).toContainText("Used bytes over the last 24 hours");
+  await expect(volumeTooltip).toContainText(
+    "Used bytes over the last 24 hours"
+  );
   await volumeChart.press("Escape");
   await expect(volumeTooltip).toBeHidden();
 });

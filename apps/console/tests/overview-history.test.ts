@@ -5,7 +5,7 @@ import { metricsError } from "@homelab/victoriametrics/errors";
 import { Effect, Ref } from "effect";
 import { assert, describe, expect } from "vitest";
 
-import { collectTrendOnce } from "../server/src/machines-usage.ts";
+import { collectTrendOnce } from "../server/src/machines-trends.ts";
 import { historyState } from "../web/src/overview/overview-history.ts";
 
 describe("Overview history presentation", () => {

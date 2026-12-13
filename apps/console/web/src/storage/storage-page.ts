@@ -1,5 +1,5 @@
+import { CollectionToolbar } from "@homelab/design/CollectionToolbar";
 import { PageHeader } from "@homelab/design/PageHeader";
-import { SearchField } from "@homelab/design/TextField";
 import { Command, Component, Router } from "effect/ui";
 
 import { readQuery, readStream } from "../data/reading.ts";
@@ -18,7 +18,6 @@ import "./storage.css";
 const StoragePage = StoragePageDef.make({
   init: () => ({ historyHoverAt: null }),
   update: {
-    HoveredHistory: ($, { at }) => $.evolve({ historyHoverAt: at }),
     ChangePage: ($, { page }) => {
       const { route } = $.props;
       return route._tag === "Storage"
@@ -51,6 +50,7 @@ const StoragePage = StoragePageDef.make({
           )
         : $.model;
     },
+    HoveredHistory: ($, { at }) => $.evolve({ historyHoverAt: at }),
     PickedSort: ($, { column }) => {
       const { route } = $.props;
       if (route._tag !== "Storage") {
@@ -103,16 +103,19 @@ const StoragePage = StoragePageDef.make({
       .class("page", "storage-page")
       .children(
         PageHeader(h, {
-          actions: SearchField(h, {
-            hideLabel: true,
-            id: "storage-filter",
-            label: "Filter volumes",
-            onClear: () => StorageMessage.UpdatedFilter({ value: "" }),
-            onUpdate: (value) => StorageMessage.UpdatedFilter({ value }),
-            placeholder: "Search namespace or claim…",
-            value: route.search.filter ?? "",
-          }),
           title: "Storage",
+        }),
+        CollectionToolbar(h, {
+          active: route.search.filter
+            ? [{ id: "search", label: "Search", value: route.search.filter }]
+            : [],
+          id: "storage-filter",
+          label: "Filter volumes",
+          onClear: () => StorageMessage.UpdatedFilter({ value: "" }),
+          onRemove: () => StorageMessage.UpdatedFilter({ value: "" }),
+          onSearch: (value) => StorageMessage.UpdatedFilter({ value }),
+          placeholder: "Search namespace or claim…",
+          search: route.search.filter ?? "",
         }),
         h.p
           .class("storage-scope")

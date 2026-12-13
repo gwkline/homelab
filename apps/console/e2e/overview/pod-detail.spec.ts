@@ -33,9 +33,9 @@ test("namespaced pod details distinguish duplicate names and expose observed sta
   await expect(page.getByText("Unschedulable").first()).toBeVisible();
   await page.goBack();
   await expect(page).toHaveURL(/namespace=sandbox.*filter=panel.*sort=phase/u);
-  await expect(
-    page.getByRole("searchbox", { name: "Search pods" })
-  ).toHaveValue("panel");
+  await expect(page.getByRole("textbox", { name: "Search pods" })).toHaveValue(
+    "panel"
+  );
   await page.getByRole("link", { exact: true, name: "panel" }).click();
   await expect(page).toHaveURL(/\/pods\/sandbox\/panel$/u);
   await page.goto(`${console.url}/pods/agents/panel`);

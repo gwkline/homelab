@@ -6,7 +6,13 @@ import { assert } from "vitest";
 import {
   collectTrendOnce,
   mergeTrendSamples,
-} from "../server/src/machines-usage.ts";
+} from "../server/src/machines-trends.ts";
+
+interface TrendSample {
+  readonly at: number;
+  readonly value: number;
+}
+const emptyTrend: readonly TrendSample[] = [];
 
 it("keeps a bounded ordered trend and replaces overlapping timestamps", () => {
   const now = 10 * 60 * 60 * 1000;
@@ -34,20 +40,17 @@ it.effect(
   "reads the full history once, then only the overlapping refresh window",
   () =>
     Effect.gen(function* () {
-      const windows: Array<{
+      const windows: {
         readonly hours: number;
         readonly stepSeconds: number;
-      }> = [];
+      }[] = [];
       const refs = {
         initializedRef: yield* Ref.make(false),
         machinesRef: yield* Ref.make<ReadonlyMap<string, Machine>>(new Map()),
         trendRef: yield* Ref.make({
-          cpu: [] as readonly { readonly at: number; readonly value: number }[],
+          cpu: emptyTrend,
           cpuStale: false,
-          memory: [] as readonly {
-            readonly at: number;
-            readonly value: number;
-          }[],
+          memory: emptyTrend,
           memoryStale: false,
         }),
       };

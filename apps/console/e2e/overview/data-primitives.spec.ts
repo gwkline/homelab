@@ -257,7 +257,7 @@ test("data primitive Gallery examples render supported states and transitions", 
   await expect(
     page
       .locator('section[aria-label="LineChart"]')
-      .getByRole("img", { name: /Requests: now/u }),
+      .getByRole("group", { name: /Requests: now/u }),
     "LineChart must render sampled data"
   ).toBeVisible();
   await expect(

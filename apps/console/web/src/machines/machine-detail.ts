@@ -157,12 +157,12 @@ export const Load = MachinePageDef.fragment(
                 "no-samples": "History: no samples.",
                 ok: null,
               }[history._tag];
-              const chart =
-                label === "CPU"
-                  ? "cpu"
-                  : label === "Memory"
-                    ? "memory"
-                    : "disk";
+              let chart: "cpu" | "disk" | "memory" = "disk";
+              if (label === "CPU") {
+                chart = "cpu";
+              } else if (label === "Memory") {
+                chart = "memory";
+              }
               return chartPanel(
                 h,
                 label,

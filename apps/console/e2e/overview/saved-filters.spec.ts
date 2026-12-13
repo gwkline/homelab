@@ -16,6 +16,7 @@ test("saved machine filters survive reload and keep unrelated entries intact", a
   await page.goto(
     `${console.url}/machines?filter=agent-3&readiness=not-ready&role=worker&unhealthy=true&capacity=cpu`
   );
+  await page.getByText("Saved views", { exact: true }).click();
   const savedSelect = page.getByRole("combobox", {
     name: "Choose saved filter",
   });
@@ -27,6 +28,7 @@ test("saved machine filters survive reload and keep unrelated entries intact", a
     page.getByRole("status").filter({ hasText: "Filter saved on this device" })
   ).toBeVisible();
   await page.reload();
+  await page.getByText("Saved views", { exact: true }).click();
   await expect(savedSelect).toContainText("Agent attention");
 
   const storedFirst = await page.evaluate(() =>
@@ -38,6 +40,7 @@ test("saved machine filters survive reload and keep unrelated entries intact", a
   expect(storedFirst).toContain('"readiness":"not-ready"');
 
   await page.goto(`${console.url}/machines?filter=server`);
+  await page.getByText("Saved views", { exact: true }).click();
   await nameField.fill("Server");
   await page.getByRole("button", { name: "Save filter" }).click();
   await expect(savedSelect).toContainText("Server");
@@ -52,7 +55,9 @@ test("saved machine filters survive reload and keep unrelated entries intact", a
   await page.getByRole("button", { name: "Rename filter" }).click();
   await expect(savedSelect).toContainText("Needs review");
   await savedSelect.selectOption("Server");
-  await page.getByRole("button", { name: "Remove filter" }).click();
+  await page
+    .getByRole("button", { exact: true, name: "Remove filter" })
+    .click();
   await expect(savedSelect).toContainText("Needs review");
   await expect(savedSelect).not.toContainText("Server");
 
@@ -63,6 +68,7 @@ test("saved machine filters survive reload and keep unrelated entries intact", a
   expect(storedAfterRemove).not.toContain('"name":"Server"');
 
   await page.goto(`${console.url}/machines?filter=server`);
+  await page.getByText("Saved views", { exact: true }).click();
   await savedSelect.selectOption("Needs review");
   await page.getByRole("button", { name: "Open filter" }).click();
   await expect(page).toHaveURL(/filter=agent-3/u);
@@ -83,6 +89,7 @@ test("invalid saved-filter shapes are ignored safely", async ({
     )
   );
   await page.goto(`${console.url}/machines`);
+  await page.getByText("Saved views", { exact: true }).click();
   await expect(
     page.getByRole("combobox", { name: "Choose saved filter" })
   ).toHaveValue("");

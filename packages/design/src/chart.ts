@@ -88,9 +88,9 @@ export const LineChart = <M>(
     .children(
       h.svg
         .attrs({
+          "aria-label": `${options.subject} data points`,
           preserveAspectRatio: "none",
           role: "group",
-          "aria-label": `${options.subject} data points`,
           viewBox: `0 0 ${WIDTH} ${PLOT_HEIGHT}`,
         })
         .class("chart")
