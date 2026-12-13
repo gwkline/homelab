@@ -11,10 +11,12 @@ import { BrowserRouter, BrowserHost } from "effect/ui/html";
 
 import { App } from "./app.ts";
 import { MachinesClient } from "./client.ts";
+import { MachineQueries } from "./machines/queries.ts";
 
 import "./styles.css";
-import { MachineQueries } from "./machines/queries.ts";
+import { WatchOverviewServicesLayer } from "./overview/queries.ts";
 import { AppRoute } from "./registry/routes.ts";
+import { ServicesClient } from "./services-client.ts";
 import { restoreShellScroll } from "./shell/scroll.ts";
 import { savedTheme } from "./theme.ts";
 
@@ -28,6 +30,21 @@ const Transport = RpcClient.layerProtocolSocket({
   retryTransientErrors: true,
 }).pipe(
   Layer.provide(Socket.layerWebSocket(wsUrl)),
+  Layer.provide(Socket.layerWebSocketConstructorGlobal),
+  Layer.provide(RpcSerialization.layerNdjson)
+);
+
+const ServicesTransport = RpcClient.layerProtocolSocket({
+  retryTransientErrors: true,
+}).pipe(
+  Layer.provide(
+    Socket.layerWebSocket(
+      Effect.sync(
+        () =>
+          `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/rpc/services`
+      )
+    )
+  ),
   Layer.provide(Socket.layerWebSocketConstructorGlobal),
   Layer.provide(RpcSerialization.layerNdjson)
 );
@@ -53,8 +70,11 @@ const mount = (
       // queries — the pages provide their own MachineQueries layer,
       // which the same client serves through the memo map.
       Layer.provideMerge(
-        MachineQueries,
-        MachinesClient.layer.pipe(Layer.provide(Transport))
+        Layer.mergeAll(MachineQueries, WatchOverviewServicesLayer),
+        Layer.mergeAll(
+          MachinesClient.layer.pipe(Layer.provide(Transport)),
+          ServicesClient.layer.pipe(Layer.provide(ServicesTransport))
+        )
       ),
       Query.layer().pipe(
         Layer.provide(
@@ -68,15 +88,6 @@ const mount = (
   );
   return Main;
 };
-
-// The canonical list route keeps its search parameters on a direct visit.
-if (location.pathname === "/") {
-  history.replaceState(
-    history.state,
-    "",
-    `/machines${location.search}${location.hash}`
-  );
-}
 
 const root = document.querySelector("#app");
 if (root === null) {
