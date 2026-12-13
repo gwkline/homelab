@@ -1,0 +1,116 @@
+import { mkdirSync } from "node:fs";
+
+import { AxeBuilder } from "@axe-core/playwright";
+import { expect } from "playwright/test";
+
+import { test } from "../parity/harness.ts";
+
+const evidence = "/data/recovery/console-plan-v1/pod-detail";
+
+test("namespaced pod details distinguish duplicate names and expose observed state", async ({
+  console,
+  page,
+}) => {
+  await page.goto(
+    `${console.url}/pods?namespace=sandbox&filter=panel&sort=phase&page=1`
+  );
+  await page.getByRole("link", { exact: true, name: "panel" }).click();
+  await expect(page).toHaveURL(/\/pods\/sandbox\/panel$/u);
+  await expect(
+    page.getByRole("heading", { exact: true, name: "panel" })
+  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Conditions" })).toBeVisible();
+  await expect(page.getByText("PodScheduled")).toBeVisible();
+  await expect(page.getByText("Unschedulable").first()).toBeVisible();
+  await expect(page.getByText("Unavailable").first()).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Pods · sandbox" })
+  ).toHaveAttribute("href", "/pods?namespace=sandbox");
+  await page.reload();
+  await expect(page.getByText("Unschedulable").first()).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/namespace=sandbox.*filter=panel.*sort=phase/u);
+  await expect(
+    page.getByRole("searchbox", { name: "Search pods" })
+  ).toHaveValue("panel");
+  await page.getByRole("link", { exact: true, name: "panel" }).click();
+  await expect(page).toHaveURL(/\/pods\/sandbox\/panel$/u);
+  await page.goto(`${console.url}/pods/agents/panel`);
+  await expect(
+    page.getByRole("heading", { exact: true, name: "panel" })
+  ).toBeVisible();
+  await expect(page.getByText("Unschedulable")).toHaveCount(0);
+  await expect(
+    page.getByRole("link", { exact: true, name: "server" })
+  ).toBeVisible();
+  await page.goto(`${console.url}/pods/sandbox/mixed-ready`);
+  await expect(
+    page.getByRole("heading", { exact: true, name: "Containers" })
+  ).toBeVisible();
+  await expect(page.getByText("main", { exact: true })).toBeVisible();
+  await expect(page.getByText("sidecar", { exact: true })).toBeVisible();
+  await expect(page.getByText("Ready").first()).toBeVisible();
+  await expect(page.getByText("Job crashy · controller")).toBeVisible();
+});
+
+test("pod details link from machines and fit narrow keyboard and themed layouts", async ({
+  console,
+  page,
+}) => {
+  mkdirSync(evidence, { recursive: true });
+  await page.goto(`${console.url}/machines/agent-2`);
+  const podLink = page.getByRole("link", { exact: true, name: "crashy" });
+  await expect(podLink).toBeVisible();
+  await podLink.focus();
+  await expect(podLink).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/pods\/sandbox\/crashy$/u);
+  // oxlint-disable no-await-in-loop -- ordered viewport and theme changes make screenshots deterministic.
+  for (const width of [320, 390, 1280]) {
+    await page.setViewportSize({ height: 900, width });
+    for (const theme of ["light", "dark"] as const) {
+      await page.goto(`${console.url}/pods/sandbox/mixed-ready`);
+      const toggle = page.getByRole("button", { name: /theme/iu });
+      if ((await page.locator(".shell").getAttribute("data-theme")) !== theme) {
+        await toggle.click();
+      }
+      await expect(
+        page.getByRole("heading", { name: "Observed details" })
+      ).toBeVisible();
+      const dimensions = await page.evaluate(() => ({
+        body: document.body.scrollWidth,
+        viewport: innerWidth,
+      }));
+      expect(dimensions.body).toBeLessThanOrEqual(dimensions.viewport);
+      if (width === 390 || width === 1280) {
+        await page.screenshot({
+          fullPage: true,
+          path: `${evidence}/pod-${theme}-${width}.png`,
+        });
+        const result = await new AxeBuilder({ page }).analyze();
+        expect(result.violations).toEqual([]);
+      }
+    }
+  }
+});
+
+test("missing and denied pod details stay distinct from a healthy absence", async ({
+  console,
+  deniedConsole,
+  page,
+}) => {
+  await page.goto(`${console.url}/pods/sandbox/not-present`);
+  await expect(page.getByRole("alert")).toContainText(
+    "not found in the live snapshot"
+  );
+  await expect(
+    page.getByRole("link", { name: "Back to namespace pods" })
+  ).toHaveAttribute("href", "/pods?namespace=sandbox");
+  await page.goto(`${deniedConsole.url}/pods/sandbox/panel`);
+  await expect(page.getByRole("alert")).toContainText(
+    "unavailable because the watch has no current pod record"
+  );
+  await expect(
+    page.getByRole("heading", { exact: true, name: "panel" })
+  ).toBeVisible();
+});
