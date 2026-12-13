@@ -45,6 +45,18 @@ const MachinesPage = MachinesPageDef.make({
           filter: value === "" ? undefined : value,
         }).pipe(Command.asNoop)
       ),
+    UpdatedReadiness: ($, { value }) =>
+      $.run(
+        Router.patchSearch(AppRoute, $.props.route, {
+          readiness: value === "" ? undefined : value,
+        }).pipe(Command.asNoop)
+      ),
+    UpdatedRole: ($, { value }) =>
+      $.run(
+        Router.patchSearch(AppRoute, $.props.route, {
+          role: value === "" ? undefined : value,
+        }).pipe(Command.asNoop)
+      ),
   },
   view: (h, model) => {
     const route = h.props.route._tag === "Machines" ? h.props.route : null;
@@ -54,6 +66,11 @@ const MachinesPage = MachinesPageDef.make({
     const sort: SortColumn = route?.search.sort ?? "name";
     const dir = route?.search.dir ?? "asc";
     const reading = readStream(h.queries.machines);
+    const roles = [
+      ...new Set(
+        (reading.data?.machines ?? []).flatMap((machine) => machine.roles)
+      ),
+    ].toSorted();
     return h.section
       .attrs({ "aria-label": "Machines" })
       .class("page", "machines-page")
@@ -75,13 +92,58 @@ const MachinesPage = MachinesPageDef.make({
         }),
         reading.data === null
           ? h.p.attr("role", "status").children("Connecting to the cluster…")
-          : listBodyFragment(h, reading.data, reading, {
-              capacity,
-              cardPage: model.cardPage,
-              dir,
-              filter,
-              sort,
-            })
+          : [
+              h.div
+                .attrs({ "aria-label": "Machine filters", role: "group" })
+                .class("machine-filters")
+                .children(
+                  ...(
+                    [
+                      ["", "All readiness"],
+                      ["ready", "Ready"],
+                      ["not-ready", "Not ready"],
+                    ] as const
+                  ).map(([value, label]) =>
+                    h.button
+                      .attrs({
+                        "aria-pressed":
+                          (route?.search.readiness ?? "") === value
+                            ? "true"
+                            : "false",
+                        type: "button",
+                      })
+                      .on("click", MachinesMessage.UpdatedReadiness({ value }))
+                      .children(label)
+                  ),
+                  ...roles.map((role) =>
+                    h.button
+                      .attrs({
+                        "aria-pressed":
+                          (route?.search.role ?? "") === role
+                            ? "true"
+                            : "false",
+                        type: "button",
+                      })
+                      .on(
+                        "click",
+                        MachinesMessage.UpdatedRole({
+                          value:
+                            (route?.search.role ?? "") === role ? "" : role,
+                        })
+                      )
+                      .children(role)
+                  )
+                ),
+              listBodyFragment(h, reading.data, reading, {
+                capacity,
+                cardPage: model.cardPage,
+                dir,
+                filter,
+                readiness: route?.search.readiness,
+                role: route?.search.role,
+                sort,
+              }),
+            ]
       );
   },
 });

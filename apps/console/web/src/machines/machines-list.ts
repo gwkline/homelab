@@ -33,6 +33,8 @@ export const listBodyFragment = MachinesPageDef.fragment(
       readonly sort: SortColumn;
       readonly cardPage: number;
       readonly capacity: "cpu" | "memory" | "disk" | undefined;
+      readonly readiness: "ready" | "not-ready" | undefined;
+      readonly role: string | undefined;
     }
   ) => {
     const usage = new Map(watch.usage.map((entry) => [entry.name, entry]));
@@ -41,6 +43,15 @@ export const listBodyFragment = MachinesPageDef.fragment(
     );
     const rows = watch.machines
       .filter((machine) => machine.name.includes(view.filter))
+      .filter(
+        (machine) =>
+          view.readiness === undefined ||
+          machine.ready === (view.readiness === "ready")
+      )
+      .filter(
+        (machine) =>
+          view.role === undefined || machine.roles.includes(view.role)
+      )
       .filter((machine) => {
         if (view.capacity === undefined) {
           return true;
@@ -91,6 +102,7 @@ export const listBodyFragment = MachinesPageDef.fragment(
               issues,
               rows,
               sort: view.sort,
+              transport: reading.state,
               usage,
               watch,
             }),
@@ -99,6 +111,7 @@ export const listBodyFragment = MachinesPageDef.fragment(
               issues,
               rows,
               sort: view.sort,
+              transport: reading.state,
               usage,
               watch,
             })
