@@ -68,6 +68,26 @@ it.effect("a full Event decodes every domain field honestly", () =>
 );
 
 it.effect(
+  "the Event series count and last observed time win when present",
+  () =>
+    Effect.gen(function* () {
+      const base = backOffJson("factory-worker-53-c4n8k.1830a1b2c3d4e5f6");
+      const decoded = yield* decodeEvent({
+        ...base,
+        count: 27,
+        eventTime: "2026-12-09T01:13:00Z",
+        lastTimestamp: "2026-12-09T01:12:44Z",
+        series: {
+          count: 42,
+          lastObservedTime: "2026-12-09T01:14:00Z",
+        },
+      });
+      assert.equal(decoded.count, 42);
+      assert.equal(decoded.lastSeen, "2026-12-09T01:14:00Z");
+    })
+);
+
+it.effect(
   "an unaggregated, cluster-scoped Event keeps count absent and namespaces honest",
   () =>
     Effect.gen(function* () {

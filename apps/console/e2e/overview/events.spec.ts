@@ -1,0 +1,90 @@
+import { chmodSync, mkdirSync } from "node:fs";
+
+import { AxeBuilder } from "@axe-core/playwright";
+import { expect } from "playwright/test";
+
+import { test } from "../parity/harness.ts";
+
+const evidence = "/data/recovery/console-plan-v1/post590-timeline";
+
+test("Events timeline filters and links to current Pod issues", async ({
+  console,
+  page,
+}) => {
+  await page.goto(console.url);
+  await page.getByRole("link", { name: "Events" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/events$/u);
+  await expect(
+    page.getByRole("heading", { name: "Kubernetes Events" })
+  ).toBeVisible();
+  await expect(page.getByText("Live Events stream")).toBeVisible();
+  const backoff = page.locator(".events-card").filter({ hasText: "BackOff" });
+  await expect(backoff).toBeVisible();
+  await expect(backoff.getByText("×35")).toBeVisible();
+  await expect(
+    backoff.getByRole("link", { name: "Pod/crashy" })
+  ).toHaveAttribute("href", "/pods/sandbox/crashy");
+  await expect(
+    backoff.getByRole("link", { name: "Show Pod issues" })
+  ).toHaveAttribute("href", /\/issues\?filter=crashy&namespace=sandbox/u);
+  await backoff.getByRole("link", { name: "Show Pod issues" }).click();
+  await expect(page).toHaveURL(/\/issues\?filter=crashy&namespace=sandbox/u);
+  await page
+    .getByRole("link", { name: "Show Events for sandbox/crashy" })
+    .click();
+  await expect(page).toHaveURL(
+    /\/events\?involved=Pod%2Fcrashy&objectNamespace=sandbox/u
+  );
+  await expect(page.locator(".events-card")).toHaveCount(1);
+  await page.goto(`${console.url}/events`);
+
+  await page
+    .getByRole("combobox", { name: "Event type" })
+    .selectOption("Normal");
+  await expect(page).toHaveURL(/type=Normal/u);
+  await expect(
+    page.locator(".events-card").filter({ hasText: "BackOff" })
+  ).toHaveCount(0);
+  await page.getByRole("combobox", { name: "Event type" }).selectOption("");
+  await page
+    .getByRole("searchbox", { name: "Involved object" })
+    .fill("Pod/crashy");
+  await expect(page).toHaveURL(/involved=Pod%2Fcrashy/u);
+  await expect(page.locator(".events-card")).toHaveCount(1);
+  await page.reload();
+  await expect(page.locator(".events-card")).toHaveCount(1);
+});
+
+test("Events layout fits narrow and wide screens in both themes with no axe findings", async ({
+  console,
+  page,
+}) => {
+  mkdirSync(evidence, { mode: 0o700, recursive: true });
+  chmodSync(evidence, 0o700);
+  // oxlint-disable no-await-in-loop -- each screenshot needs a stable viewport and theme in the shared page.
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ height: 900, width });
+    for (const theme of ["light", "dark"] as const) {
+      await page.goto(`${console.url}/events`);
+      const toggle = page.getByRole("button", { name: /theme/iu });
+      const current = await page.locator(".shell").getAttribute("data-theme");
+      if (current !== theme) {
+        await toggle.click();
+      }
+      await expect(
+        page.getByRole("heading", { name: "Kubernetes Events" })
+      ).toBeVisible();
+      const dimensions = await page.evaluate(() => ({
+        body: document.body.scrollWidth,
+        viewport: innerWidth,
+      }));
+      expect(dimensions.body).toBeLessThanOrEqual(dimensions.viewport);
+      const screenshot = `${evidence}/events-${theme}-${width}.png`;
+      await page.screenshot({ fullPage: true, path: screenshot });
+      chmodSync(screenshot, 0o600);
+      const accessibility = await new AxeBuilder({ page }).analyze();
+      expect(accessibility.violations).toEqual([]);
+    }
+  }
+});

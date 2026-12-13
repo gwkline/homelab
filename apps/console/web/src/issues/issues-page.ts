@@ -205,7 +205,18 @@ const Issues = Page.fragment((h, watch: PodsWatch, route: AppRoute) => {
                       params: { name: pod.name, namespace: pod.namespace },
                     }),
                   })
-                  .children(`Open ${pod.namespace}/${pod.name} details`)
+                  .children(`Open ${pod.namespace}/${pod.name} details`),
+                h.a
+                  .class("issues-details")
+                  .attrs({
+                    href: AppRoute.Events.href({
+                      search: {
+                        involved: `Pod/${pod.name}`,
+                        objectNamespace: pod.namespace,
+                      },
+                    }),
+                  })
+                  .children(`Show Events for ${pod.namespace}/${pod.name}`)
               )
           )
         )

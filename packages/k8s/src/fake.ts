@@ -3,6 +3,7 @@ import { Effect, Layer, Stream } from "effect";
 
 import { KubernetesError } from "./errors.ts";
 import type { NodeEvent, PodEvent, ResourceEvent } from "./errors.ts";
+import { eventFixtures } from "./fake-events.ts";
 import { podFixture } from "./fake-pod.ts";
 import { selectorPod, serviceFixture } from "./fake-services.ts";
 import {
@@ -215,6 +216,8 @@ export const KubernetesFake = Layer.succeed(Kubernetes)(
         values = workloadDeployments;
       } else if (spec.name === "replicasets") {
         values = workloadReplicaSets;
+      } else if (spec.name === "events") {
+        values = eventFixtures;
       }
       return reportsLive<ResourceEvent<A>, never>(
         hooks,

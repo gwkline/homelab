@@ -18,6 +18,7 @@ import { registerKind } from "../registry.ts";
 // so a stripped object is malformed rather than an empty event.
 const EventJson = Schema.Struct({
   count: Schema.optional(Schema.Natural),
+  eventTime: Schema.optional(Schema.NullOr(Schema.String)),
   firstTimestamp: Schema.optional(Schema.NullOr(Schema.String)),
   involvedObject: Schema.Struct({
     kind: Schema.String,
@@ -35,6 +36,12 @@ const EventJson = Schema.Struct({
   }),
   reason: Schema.String,
   reportingComponent: Schema.optional(Schema.String),
+  series: Schema.optional(
+    Schema.Struct({
+      count: Schema.optional(Schema.Natural),
+      lastObservedTime: Schema.optional(Schema.NullOr(Schema.String)),
+    })
+  ),
   // Older objects carry the reporter under source.component; newer ones carry
   // reportingComponent. Either is the same reading, and neither is invented.
   source: Schema.optional(
@@ -54,7 +61,9 @@ const presentOrNull = (value: string | null | undefined): string | null =>
 // entry. A count the API has not aggregated stays absent, while both
 // observation times stand on their own because an event may report only one.
 const eventFromJson = (json: ApiEvent): Event => ({
-  ...(json.count === undefined ? {} : { count: json.count }),
+  ...((json.series?.count ?? json.count) === undefined
+    ? {}
+    : { count: json.series?.count ?? json.count }),
   created: json.metadata.creationTimestamp,
   firstSeen: presentOrNull(json.firstTimestamp),
   involvedObject: {
@@ -62,7 +71,9 @@ const eventFromJson = (json: ApiEvent): Event => ({
     name: json.involvedObject.name,
     namespace: presentOrNull(json.involvedObject.namespace),
   },
-  lastSeen: presentOrNull(json.lastTimestamp),
+  lastSeen: presentOrNull(
+    json.series?.lastObservedTime ?? json.eventTime ?? json.lastTimestamp
+  ),
   message: json.message,
   name: json.metadata.name,
   namespace: json.metadata.namespace,

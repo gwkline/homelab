@@ -25,6 +25,7 @@ import type { RpcSerialization as SerializationService } from "effect/rpc/RpcSer
 import { callerAuth, tailnetCallerFrom } from "./auth/caller.ts";
 import { servicesRpc } from "./feeds/services/services-rpc.ts";
 import { workloadsRpc } from "./feeds/workloads/workloads-rpc.ts";
+import { timelineRpc } from "./feeds/events/timeline-rpc.ts";
 import { MachinesRpcHandlers } from "./machines-rpc.ts";
 import { MachinesState } from "./machines-state.ts";
 import { StorageRpcHandlers } from "./storage-rpc.ts";
@@ -283,7 +284,11 @@ export const consoleServer = (
           consoleLayer(
             fold,
             stateDependencies(fold, metrics),
-            Layer.mergeAll(servicesRpc(kubernetes), workloadsRpc(kubernetes))
+            Layer.mergeAll(
+              servicesRpc(kubernetes),
+              workloadsRpc(kubernetes),
+              timelineRpc(kubernetes)
+            )
           )
         ),
         NodeHttpServer.layerServer(createServer, {

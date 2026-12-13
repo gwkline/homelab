@@ -1,0 +1,20 @@
+import { Schema } from "effect";
+import { Route } from "effect/ui";
+
+import type { NavEntry } from "../registry/page.ts";
+
+export const EventsRoute = Route.make("/events", {
+  search: {
+    filter: Schema.optional(Schema.String),
+    involved: Schema.optional(Schema.String),
+    namespace: Schema.optional(Schema.String),
+    objectNamespace: Schema.optional(Schema.String),
+    type: Schema.optional(Schema.Literals(["Warning", "Normal"])),
+  },
+});
+export const EventsNav: Omit<NavEntry, "href"> = {
+  active: (route) => route._tag === "Events",
+  group: "Infrastructure",
+  icon: "activity",
+  label: "Events",
+};

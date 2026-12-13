@@ -200,6 +200,9 @@ const pageFor = AppDef.fragment((h, model: { route: AppRoute }) => {
       fallback: (state) => lazyFallback(h, state),
     });
   }
+  if (model.route._tag === "Events") {
+    return h.children.events({ fallback: (state) => lazyFallback(h, state) });
+  }
   if (model.route._tag === "Pods" || model.route._tag === "Pod") {
     return h.children.pods({
       fallback: () => h.p.attr("role", "status").children("Opening pods…"),

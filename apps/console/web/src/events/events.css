@@ -1,0 +1,86 @@
+.events-page {
+  display: grid;
+  gap: 1rem;
+}
+.events-description,
+.events-freshness {
+  color: var(--fg-muted);
+}
+.events-controls {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(9rem, 1fr));
+  gap: 0.75rem;
+}
+.events-controls label {
+  display: grid;
+  gap: 0.35rem;
+  color: var(--fg-muted);
+}
+.events-controls input,
+.events-controls select {
+  min-width: 0;
+  padding: 0.55rem 0.65rem;
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--fg);
+}
+.events-list {
+  display: grid;
+  gap: 0.75rem;
+}
+.events-card {
+  padding: 1rem;
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface);
+}
+.events-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+.events-heading h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+.events-type,
+.events-count {
+  border-radius: var(--r-full);
+  padding: 0.2rem 0.55rem;
+  font-size: 0.8rem;
+}
+.events-type-warning {
+  color: var(--danger);
+  background: var(--danger-surface);
+}
+.events-type-normal {
+  color: var(--fg-muted);
+  background: var(--surface-muted);
+}
+.events-object {
+  margin: 0.8rem 0;
+}
+.events-card dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.35rem 0.75rem;
+  margin: 0;
+}
+.events-card dt {
+  color: var(--fg-muted);
+}
+.events-card dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.events-related {
+  display: inline-block;
+  margin-top: 0.75rem;
+}
+@media (max-width: 47.5rem) {
+  .events-controls {
+    grid-template-columns: 1fr;
+  }
+}
