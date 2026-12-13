@@ -22,3 +22,23 @@
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
+
+.machine-charts > .panel {
+  min-width: 0;
+}
+
+.machine-charts .ts-frame {
+  padding-top: var(--s2);
+}
+
+@media (max-width: 45rem) {
+  .machine-facts .keyvaluegrid {
+    grid-template-columns: max-content minmax(0, 1fr);
+  }
+
+  .machine-facts .keyvaluegrid-value-text,
+  .machine-facts .keyvaluegrid-value .copyable-value-text {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+}

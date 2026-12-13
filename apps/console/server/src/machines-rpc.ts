@@ -3,11 +3,13 @@ import {
   MachineLoad,
   MachinesRpcs,
 } from "@homelab/api/machines";
+import type { SeriesPoint } from "@homelab/domain/series";
 import { VictoriaMetrics } from "@homelab/victoriametrics/victoriametrics";
 // The machine RPC surface: whole-collection envelopes from the shared
 // fold, and one load query per machine, against the contract both sides
 // import from @homelab/api.
 import { Clock, Effect, Layer } from "effect";
+import type { Exit } from "effect";
 
 import { MachinesState } from "./machines-state.ts";
 
@@ -27,6 +29,44 @@ const memoryBytes = (machine: string): string =>
 
 const diskPercent = (machine: string): string =>
   `max(100 * (1 - kubelet_volume_stats_available_bytes{node="${machine}"} / kubelet_volume_stats_capacity_bytes{node="${machine}"}))`;
+
+const metric = (
+  exit: Exit.Exit<number | null, unknown>,
+  divisor: number
+): typeof MachineLoad.Type.cpu => {
+  if (exit._tag === "Failure") {
+    return { _tag: "failed" };
+  }
+  if (exit.value === null) {
+    return { _tag: "no-samples" };
+  }
+  if (divisor <= 0) {
+    return { _tag: "failed" };
+  }
+  return { _tag: "ok", value: (100 * exit.value) / divisor };
+};
+const history = (
+  exit: Exit.Exit<readonly SeriesPoint[], unknown>
+): typeof MachineLoad.Type.cpuHistory => {
+  if (exit._tag === "Failure") {
+    return { _tag: "failed" };
+  }
+  if (exit.value.length === 0) {
+    return { _tag: "no-samples" };
+  }
+  return { _tag: "ok", points: exit.value };
+};
+const diskMetric = (
+  exit: Exit.Exit<number | null, unknown>
+): typeof MachineLoad.Type.disk => {
+  if (exit._tag === "Failure") {
+    return { _tag: "failed" };
+  }
+  if (exit.value === null) {
+    return { _tag: "no-samples" };
+  }
+  return { _tag: "ok", value: exit.value };
+};
 
 export const MachinesRpcHandlers = Layer.mergeAll(
   MachinesRpcs.toLayerHandler(
@@ -63,66 +103,55 @@ export const MachinesRpcHandlers = Layer.mergeAll(
             (yield* Clock.currentTimeMillis) / 1000
           );
           const startSeconds = endSeconds - HISTORY_SECONDS;
-          const load = yield* Effect.exit(
-            Effect.all([
-              vm.queryInstant({ promql: cpuCores(machine) }),
-              vm.queryInstant({ promql: memoryBytes(machine) }),
-              vm.queryInstant({ promql: diskPercent(machine) }),
-              vm.querySeries({
-                endSeconds,
-                promql: cpuCores(machine),
-                startSeconds,
-                stepSeconds: STEP_SECONDS,
-              }),
-              vm.querySeries({
-                endSeconds,
-                promql: memoryBytes(machine),
-                startSeconds,
-                stepSeconds: STEP_SECONDS,
-              }),
-              vm.querySeries({
-                endSeconds,
-                promql: diskPercent(machine),
-                startSeconds,
-                stepSeconds: STEP_SECONDS,
-              }),
-            ])
-          );
-          if (load._tag === "Failure") {
-            // Metrics are a degraded-mode fact the page states plainly:
-            // the machine's Kubernetes facts still render.
-            return MachineLoad.make({ _tag: "unavailable" });
-          }
           const [cpu, memory, disk, cpuHistory, memoryHistory, diskHistory] =
-            load.value;
-          // VictoriaMetrics answered but this machine has no samples:
-          // a distinct state from "unreachable", so the page says "no
-          // data for this machine" instead of guessing.
-          if (cpu === null || memory === null || disk === null) {
-            return MachineLoad.make({ _tag: "no-data" });
-          }
+            yield* Effect.all(
+              [
+                Effect.exit(vm.queryInstant({ promql: cpuCores(machine) })),
+                Effect.exit(vm.queryInstant({ promql: memoryBytes(machine) })),
+                Effect.exit(vm.queryInstant({ promql: diskPercent(machine) })),
+                Effect.exit(
+                  vm.querySeries({
+                    endSeconds,
+                    promql: cpuCores(machine),
+                    startSeconds,
+                    stepSeconds: STEP_SECONDS,
+                  })
+                ),
+                Effect.exit(
+                  vm.querySeries({
+                    endSeconds,
+                    promql: memoryBytes(machine),
+                    startSeconds,
+                    stepSeconds: STEP_SECONDS,
+                  })
+                ),
+                Effect.exit(
+                  vm.querySeries({
+                    endSeconds,
+                    promql: diskPercent(machine),
+                    startSeconds,
+                    stepSeconds: STEP_SECONDS,
+                  })
+                ),
+              ],
+              { concurrency: 6 }
+            );
           const capacity = yield* Effect.map(state.machines, (watch) =>
             watch.machines.find((entry) => entry.name === machine)
           );
-          if (capacity === undefined || capacity.cpuCores <= 0) {
-            return MachineLoad.make({ _tag: "no-data" });
-          }
-          const cpuPercent = (100 * cpu) / capacity.cpuCores;
-          const memoryPercent =
-            capacity.memoryBytes > 0
-              ? (100 * memory) / capacity.memoryBytes
-              : null;
-          if (memoryPercent === null) {
-            return MachineLoad.make({ _tag: "no-data" });
-          }
           return MachineLoad.make({
-            _tag: "ok",
-            cpuHistory,
-            cpuPercent,
-            diskHistory,
-            diskPercent: disk,
-            memoryHistory,
-            memoryPercent,
+            cpu:
+              capacity === undefined
+                ? { _tag: "failed" }
+                : metric(cpu, capacity.cpuCores),
+            cpuHistory: history(cpuHistory),
+            disk: diskMetric(disk),
+            diskHistory: history(diskHistory),
+            memory:
+              capacity === undefined
+                ? { _tag: "failed" }
+                : metric(memory, capacity.memoryBytes),
+            memoryHistory: history(memoryHistory),
           });
         });
     })

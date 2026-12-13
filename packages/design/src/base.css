@@ -1689,3 +1689,8 @@ body {
 .keyboard-gallery-note {
   margin: 0;
 }
+
+/* Leave room for the gallery’s 118% fill to extend past its track. */
+.meter-gallery .meter[data-overfull="true"] .meter-track {
+  margin-inline-end: 18%;
+}

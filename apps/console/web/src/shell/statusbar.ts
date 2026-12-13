@@ -70,18 +70,31 @@ export const ShellStatusbar = Html.component({
           asOf === null
             ? null
             : h.span.class("status-asof").children(`data as of ${asOf}`),
-          h.button
-            .attrs({
-              "aria-label": `Switch to ${h.reads.theme === "light" ? "dark" : "light"} theme`,
-              "aria-pressed": `${h.reads.theme === "dark"}`,
-              class: "theme-toggle",
-              type: "button",
-            })
-            .on("click", ThemeMessage.PressedThemeToggle())
-            .children(
-              Icon(h, { name: h.reads.theme === "dark" ? "sun" : "moon" }),
-              h.span.children(h.reads.theme === "light" ? "Dark" : "Light")
-            )
+          h.span.class("status-readonly").children("Read-only"),
+          h.div.class("statusbar-actions").children(
+            import.meta.env.VITE_PANEL_ORIGIN
+              ? h.a
+                  .attrs({
+                    href: import.meta.env.VITE_PANEL_ORIGIN,
+                    rel: "noopener noreferrer",
+                    target: "_blank",
+                  })
+                  .class("panel-link")
+                  .children("Open Panel")
+              : null,
+            h.button
+              .attrs({
+                "aria-label": `Switch to ${h.reads.theme === "light" ? "dark" : "light"} theme`,
+                "aria-pressed": `${h.reads.theme === "dark"}`,
+                class: "theme-toggle",
+                type: "button",
+              })
+              .on("click", ThemeMessage.PressedThemeToggle())
+              .children(
+                Icon(h, { name: h.reads.theme === "dark" ? "sun" : "moon" }),
+                h.span.children(h.reads.theme === "light" ? "Dark" : "Light")
+              )
+          )
         )
       );
   },

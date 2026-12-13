@@ -133,6 +133,52 @@ export const Brief = Schema.Struct({
   title: "Factory worker run input (ADR-001 D5)",
 });
 
+// The deployed shell validator understands nullable type arrays, but not
+// anyOf. Collapse only the generated object/string unions for which the other
+// keywords are inapplicable to null, preserving their constraints and meaning.
+const nullableTypes = (value: unknown): unknown => {
+  if (Array.isArray(value)) {
+    return value.map(nullableTypes);
+  }
+  if (value === null || typeof value !== "object") {
+    return value;
+  }
+  const entries = Object.entries(value).map(([key, child]) => [
+    key,
+    nullableTypes(child),
+  ]);
+  const schema = Object.fromEntries(entries);
+  if (entries.length === 1 && Array.isArray(schema.anyOf)) {
+    const branches = schema.anyOf;
+    const nonNull = branches.find(
+      (branch) => branch?.type === "object" || branch?.type === "string"
+    );
+    const nullBranch = branches.find(
+      (branch) => branch?.type === "null" && Object.keys(branch).length === 1
+    );
+    const allowed = new Set([
+      "type",
+      "properties",
+      "required",
+      "additionalProperties",
+      "minLength",
+      "maxLength",
+      "pattern",
+      "description",
+      "title",
+    ]);
+    if (
+      branches.length === 2 &&
+      nonNull &&
+      nullBranch &&
+      Object.keys(nonNull).every((key) => allowed.has(key))
+    ) {
+      return { ...nonNull, type: [nonNull.type, "null"] };
+    }
+  }
+  return schema;
+};
+
 // The generated document is draft 2020-12. Definitions are lifted to $defs so
 // a named subschema keeps a stable reference instead of being inlined twice.
 export const briefJsonSchema = (): Record<string, unknown> => {
@@ -140,8 +186,10 @@ export const briefJsonSchema = (): Record<string, unknown> => {
   const definitions = Object.entries(document.definitions);
   return {
     $id: BRIEF_SCHEMA_ID,
-    ...document.schema,
-    ...(definitions.length === 0 ? {} : { $defs: document.definitions }),
+    ...(nullableTypes(document.schema) as Record<string, unknown>),
+    ...(definitions.length === 0
+      ? {}
+      : { $defs: nullableTypes(document.definitions) }),
   };
 };
 

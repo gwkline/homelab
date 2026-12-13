@@ -1,42 +1,143 @@
-// The bundle-size check (SP-24): the built web app's scripts against
-// the budget. Runs against web/dist, so it proves what ships, not
-// what the bundler promises — a step that grows the bundle fails CI
-// with the number it reached.
-import { readdirSync, statSync } from "node:fs";
+// Measure the initial static-import closure and every emitted JavaScript
+// file. Lazy routes stay out of the startup gzip number, but still count
+// toward the all-routes raw ceiling.
+import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
+import { gzipSync } from "node:zlib";
+
+import { NodeRuntime } from "@effect/platform-node";
+import { Effect, Schema } from "effect";
 
 import { BUDGETS } from "./budgets.ts";
+import { decodeBundleManifest } from "./decode.ts";
+import type { BundleManifest } from "./decode.ts";
 
-const distAssets = path.resolve(import.meta.dirname, "../web/dist/assets");
+export type ManifestChunk = BundleManifest[string];
 
-const sizes = readdirSync(distAssets)
-  .filter((file) => file.endsWith(".js"))
-  .map((file) => ({
-    bytes: statSync(path.join(distAssets, file)).size,
-    file,
-  }));
+class BundleCheckError extends Schema.TaggedError<BundleCheckError>()(
+  "BundleCheckError",
+  { message: Schema.String }
+) {}
 
-let failed = false;
-for (const { bytes, file } of sizes) {
-  const rawKib = Math.round(bytes / 1024);
-  process.stdout.write(
-    `bundle ${file}: ${rawKib} KiB raw (budget ${BUDGETS.bundleRawKib})\n`
+export interface BundleMeasurement {
+  readonly initialJavascriptFiles: readonly string[];
+  readonly initialJavascriptGzipBytes: number;
+  readonly allJavascriptRawBytes: number;
+}
+
+export const measureBundle = (
+  manifest: BundleManifest,
+  emittedFiles: ReadonlyMap<string, Uint8Array>
+): Effect.Effect<BundleMeasurement, BundleCheckError> =>
+  Effect.gen(function* () {
+    const pending = ["index.html"];
+    const visitedChunks = new Set<string>();
+    const initialFiles = new Set<string>();
+
+    while (pending.length > 0) {
+      const key = pending.pop();
+      if (key === undefined || visitedChunks.has(key)) {
+        continue;
+      }
+      visitedChunks.add(key);
+
+      const chunk = manifest[key];
+      if (chunk === undefined) {
+        return yield* Effect.fail(
+          new BundleCheckError({ message: `No Vite manifest entry for ${key}` })
+        );
+      }
+      initialFiles.add(chunk.file);
+      pending.push(...(chunk.imports ?? []));
+    }
+
+    const manifestJavascriptFiles = new Set(
+      Object.values(manifest)
+        .map(({ file }) => file)
+        .filter((file) => file.endsWith(".js"))
+    );
+    for (const file of manifestJavascriptFiles) {
+      if (!emittedFiles.has(file)) {
+        return yield* Effect.fail(
+          new BundleCheckError({
+            message: `Vite manifest references missing JavaScript file ${file}`,
+          })
+        );
+      }
+    }
+
+    let allJavascriptRawBytes = 0;
+    for (const [file, bytes] of emittedFiles) {
+      if (file.endsWith(".js")) {
+        allJavascriptRawBytes += bytes.byteLength;
+      }
+    }
+    let initialJavascriptGzipBytes = 0;
+    for (const file of initialFiles) {
+      const bytes = emittedFiles.get(file);
+      if (bytes === undefined) {
+        return yield* Effect.fail(
+          new BundleCheckError({
+            message: `Initial JavaScript file is missing from build: ${file}`,
+          })
+        );
+      }
+      initialJavascriptGzipBytes += gzipSync(bytes).length;
+    }
+
+    return {
+      allJavascriptRawBytes,
+      initialJavascriptFiles: [...initialFiles].toSorted(),
+      initialJavascriptGzipBytes,
+    };
+  });
+
+const readJavascriptFiles = (directory: string): [string, Buffer][] =>
+  readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const filePath = path.join(directory, entry.name);
+    if (entry.isDirectory()) {
+      return readJavascriptFiles(filePath);
+    }
+    if (!entry.isFile() || !entry.name.endsWith(".js")) {
+      return [];
+    }
+    return [
+      [
+        path
+          .relative(path.resolve(import.meta.dirname, "../web/dist"), filePath)
+          .split(path.sep)
+          .join("/"),
+        readFileSync(filePath),
+      ],
+    ];
+  });
+
+const run = Effect.gen(function* () {
+  const dist = path.resolve(import.meta.dirname, "../web/dist");
+  const manifestText = readFileSync(
+    path.join(dist, ".vite/manifest.json"),
+    "utf-8"
   );
-  if (rawKib > BUDGETS.bundleRawKib) {
-    process.stderr.write(`bundle over budget: ${file} is ${rawKib} KiB raw\n`);
-    failed = true;
+  const manifest = yield* decodeBundleManifest(manifestText);
+  const emittedFiles = new Map(readJavascriptFiles(path.join(dist, "assets")));
+  const measurement = yield* measureBundle(manifest, emittedFiles);
+
+  yield* Effect.logInfo(
+    `Initial JavaScript: ${measurement.initialJavascriptGzipBytes} bytes gzip. All JavaScript: ${measurement.allJavascriptRawBytes} bytes raw.`
+  );
+  if (
+    measurement.initialJavascriptGzipBytes >
+      BUDGETS.initialJavascriptGzipBytes ||
+    measurement.allJavascriptRawBytes > BUDGETS.bundleRawKib * 1024
+  ) {
+    return yield* Effect.fail(
+      new BundleCheckError({
+        message: `Keep startup JavaScript at most ${BUDGETS.initialJavascriptGzipBytes} bytes gzip and all routes at most ${BUDGETS.bundleRawKib} KiB raw.`,
+      })
+    );
   }
-}
-let totalRaw = 0;
-for (const { bytes } of sizes) {
-  totalRaw += bytes;
-}
-const totalKib = Math.round(totalRaw / 1024);
-process.stdout.write(`bundle total: ${totalKib} KiB raw\n`);
-if (totalKib > BUDGETS.bundleRawKib) {
-  process.stderr.write(`bundle total over budget: ${totalKib} KiB raw\n`);
-  failed = true;
-}
-if (failed) {
-  process.exit(1);
+});
+
+if (process.argv[1] === import.meta.filename) {
+  NodeRuntime.runMain(run);
 }

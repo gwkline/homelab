@@ -16,12 +16,16 @@ set -eu
 NS_SANDBOX=sandbox
 NS_AGENTS=agents
 PANEL_POD=panel-e2e
+CONSOLE_POD=console-e2e
+CONSOLE_WATCH_POD=console-e2e-watch-fixture
 AUTH_SECRET=panel-e2e-auth
+CONSOLE_AUTH_SECRET=console-e2e-auth
 SEED_JOB=panel-e2e-seed
 SEED_CRONJOB=panel-e2e-seed-cronjob
 PF_PORT="${PANEL_E2E_PORT:-3933}"
 PANEL_IMG="${PANEL_E2E_PANEL_IMAGE:-panel-e2e:local}"
 RUNNER_IMG="${PANEL_E2E_RUNNER_IMAGE:-panel-e2e-runner:local}"
+CONSOLE_IMG="${PANEL_E2E_CONSOLE_IMAGE:-console-e2e:local}"
 RUNNER_DOCKERFILE=apps/panel/tests/integration/runner.Dockerfile
 RUNNER_DIR=apps/panel/tests/integration
 WAIT="${PANEL_E2E_TIMEOUT:-600}"
@@ -36,6 +40,9 @@ KIND_CREATED=""
 # diagnostics run no kubectl before that.
 ON_KIND=""
 PF_PID=""
+CONSOLE_PF_PID=""
+WATCH_TEST_PID=""
+CONSOLE_OWNED=""
 # Empty until kind writes it, so a stray kubectl call fails rather than
 # reaching whatever cluster the caller's kubeconfig points at.
 KUBE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/panel-e2e-kube.XXXXXX")"
@@ -52,12 +59,24 @@ fail() {
 can() {
   can_ns="${4:-$NS_SANDBOX}"
   if [ "$can_ns" = "*" ]; then
-    can_got="$(kubectl auth can-i "$1" "$2" --all-namespaces --as="$AS_PANEL" 2>&1 || true)"
+    if can_got="$(kubectl auth can-i "$1" "$2" --all-namespaces --as="$AS_PANEL" 2>&1)"; then
+      can_status=0
+    else
+      can_status=$?
+    fi
   else
-    can_got="$(kubectl auth can-i "$1" "$2" -n "$can_ns" --as="$AS_PANEL" 2>&1 || true)"
+    if can_got="$(kubectl auth can-i "$1" "$2" -n "$can_ns" --as="$AS_PANEL" 2>&1)"; then
+      can_status=0
+    else
+      can_status=$?
+    fi
   fi
-  printf '  can-i %-8s %-13s (%s) -> %s (expect %s)\n' "$1" "$2" "$can_ns" "$can_got" "$3"
-  [ "$can_got" = "$3" ] || CAN_FAIL=1
+  printf '  can-i %-8s %-13s (%s) -> %s (status %s; expect %s)\n' "$1" "$2" "$can_ns" "$can_got" "$can_status" "$3"
+  if [ "$3" = yes ]; then
+    [ "$can_got" = yes ] && [ "$can_status" -eq 0 ] || CAN_FAIL=1
+  else
+    [ "$can_got" = no ] && [ "$can_status" -eq 1 ] || CAN_FAIL=1
+  fi
 }
 
 # What the routes need from deploy/panel/base/rbac.yaml and
@@ -101,6 +120,12 @@ cleanup() {
   if [ -n "$PF_PID" ]; then
     kill "$PF_PID" 2>/dev/null || true
   fi
+  if [ -n "$CONSOLE_PF_PID" ]; then
+    kill "$CONSOLE_PF_PID" 2>/dev/null || true
+  fi
+  if [ -n "$WATCH_TEST_PID" ]; then
+    kill "$WATCH_TEST_PID" 2>/dev/null || true
+  fi
   if [ -n "$ON_KIND" ] && [ "$rc" -ne 0 ]; then
     dump_diagnostics
   fi
@@ -115,6 +140,13 @@ cleanup() {
     kubectl delete secret "$AUTH_SECRET" -n "$NS_AGENTS" --ignore-not-found >/dev/null 2>&1 || true
     kubectl delete job "$SEED_JOB" -n "$NS_SANDBOX" --ignore-not-found >/dev/null 2>&1 || true
     kubectl delete cronjob "$SEED_CRONJOB" -n "$NS_SANDBOX" --ignore-not-found >/dev/null 2>&1 || true
+    if [ -n "$CONSOLE_OWNED" ]; then
+      kubectl delete pod "$CONSOLE_POD" -n "$NS_AGENTS" --ignore-not-found >/dev/null 2>&1 || true
+      kubectl delete pod "$CONSOLE_WATCH_POD" -n "$NS_AGENTS" --ignore-not-found >/dev/null 2>&1 || true
+      kubectl delete clusterrolebinding/console-reader clusterrole/console-reader --ignore-not-found >/dev/null 2>&1 || true
+      kubectl delete serviceaccount console -n "$NS_AGENTS" --ignore-not-found >/dev/null 2>&1 || true
+      kubectl delete secret "$CONSOLE_AUTH_SECRET" -n "$NS_AGENTS" --ignore-not-found >/dev/null 2>&1 || true
+    fi
   fi
   if [ -n "$KIND_CREATED" ]; then
     echo "==> deleting kind cluster ${KIND_CLUSTER}"
@@ -135,6 +167,8 @@ docker build -f apps/panel/Dockerfile -t "$PANEL_IMG" . ||
   fail "panel image build failed"
 docker build -f "$RUNNER_DOCKERFILE" -t "$RUNNER_IMG" "$RUNNER_DIR" ||
   fail "runner image build failed"
+docker build -f apps/console/Dockerfile -t "$CONSOLE_IMG" . ||
+  fail "console image build failed"
 
 echo "==> [3/7] kind cluster ${KIND_CLUSTER}"
 if kind get clusters 2>/dev/null | grep -qx "$KIND_CLUSTER"; then
@@ -149,9 +183,14 @@ kind export kubeconfig --name "$KIND_CLUSTER" --kubeconfig "$KUBECONFIG" >/dev/n
 context="$(kubectl config current-context 2>/dev/null || true)"
 [ "$context" = "$KIND_CONTEXT" ] ||
   fail "kubectl context is '${context}', not ${KIND_CONTEXT}; refusing to run"
+server="$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}' 2>/dev/null || true)"
+case "$server" in
+  https://127.0.0.1:* | https://localhost:* | https://\[::1\]:*) ;;
+  *) fail "Kind API server '${server}' is not loopback; refusing to run" ;;
+esac
 ON_KIND=1
 echo "  ok: kubectl pinned to ${KIND_CONTEXT} (${KUBECONFIG})"
-kind load docker-image "$PANEL_IMG" "$RUNNER_IMG" --name "$KIND_CLUSTER" ||
+kind load docker-image "$PANEL_IMG" "$RUNNER_IMG" "$CONSOLE_IMG" --name "$KIND_CLUSTER" ||
   fail "kind load docker-image failed"
 
 echo "==> [4/7] namespaces, the panel's RBAC from deploy/panel/base, seeded sandbox fixtures"
@@ -312,3 +351,257 @@ echo "  - GET /api/state returned seeded Job ${SEED_JOB} + CronJob ${SEED_CRONJO
 echo "  - GET /api/cluster listed nodes and pods cluster-wide"
 echo "  - PATCH /api/cronjobs and DELETE /api/jobs changed the live objects with a bearer token, and refused without one"
 echo "  - POST /api/jobs is gone: 404, nothing created"
+
+echo "==> [8/9] deploying Console beside Panel with production read-only RBAC"
+for owned in \
+  "pod/${CONSOLE_POD} -n ${NS_AGENTS}" \
+  "pod/${CONSOLE_WATCH_POD} -n ${NS_AGENTS}" \
+  "secret/${CONSOLE_AUTH_SECRET} -n ${NS_AGENTS}" \
+  "serviceaccount/console -n ${NS_AGENTS}" \
+  "clusterrole/console-reader" \
+  "clusterrolebinding/console-reader"; do
+  # These test names must be free so cleanup can remove only objects this run creates.
+  # shellcheck disable=SC2086 # owned is this script's fixed kubectl argument list
+  if kubectl get $owned >/dev/null 2>&1; then
+    fail "Console smoke object already exists (${owned}); use a clean disposable ${KIND_CONTEXT} cluster"
+  fi
+done
+CONSOLE_OWNED=1
+kubectl apply -f deploy/console/base/rbac.yaml >/dev/null
+CONSOLE_E2E_LOGIN=trial@example.invalid
+kubectl create secret generic "$CONSOLE_AUTH_SECRET" -n "$NS_AGENTS" \
+  --from-literal=users="trial=${CONSOLE_E2E_LOGIN}" \
+  --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+CONSOLE_POD_MANIFEST="${KUBE_DIR}/console-pod.yaml"
+cat >"$CONSOLE_POD_MANIFEST" <<EOF
+apiVersion: v1
+kind: Pod
+metadata:
+  labels:
+    app: ${CONSOLE_POD}
+  name: ${CONSOLE_POD}
+  namespace: ${NS_AGENTS}
+spec:
+  serviceAccountName: console
+  automountServiceAccountToken: true
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - env:
+        - name: CONSOLE_PORT
+          value: "8788"
+        - name: CONSOLE_AUTH_DIR
+          value: /secrets-console-auth
+        - name: CONSOLE_TRUST_TAILNET_LOGIN
+          value: "true"
+        - name: NODE_EXTRA_CA_CERTS
+          value: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+        # Kind has no VictoriaMetrics service. Its outage path is part of
+        # this read-only smoke; no metrics values or proxy policy are claimed.
+        - name: VICTORIA_METRICS_BASE
+          value: http://127.0.0.1:1
+      image: ${CONSOLE_IMG}
+      imagePullPolicy: Never
+      name: console
+      ports:
+        - containerPort: 8788
+          name: http
+      readinessProbe:
+        httpGet:
+          path: /readyz
+          port: http
+        periodSeconds: 2
+        failureThreshold: 30
+      livenessProbe:
+        httpGet:
+          path: /healthz
+          port: http
+        periodSeconds: 2
+      resources:
+        requests:
+          cpu: 50m
+          memory: 128Mi
+        limits:
+          memory: 512Mi
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: ["ALL"]
+        readOnlyRootFilesystem: true
+      volumeMounts:
+        - name: console-auth
+          mountPath: /secrets-console-auth
+          readOnly: true
+  volumes:
+    - name: console-auth
+      secret:
+        secretName: ${CONSOLE_AUTH_SECRET}
+        items:
+          - key: users
+            path: users
+EOF
+deploy_console() {
+  kubectl apply -f "$CONSOLE_POD_MANIFEST" >/dev/null
+  kubectl wait --for=condition=ready "pod/${CONSOLE_POD}" -n "$NS_AGENTS" --timeout=300s >/dev/null ||
+    fail "console pod did not become ready (Kubernetes watch/readiness failed)"
+}
+deploy_console
+
+can_console() {
+  expected="$1"
+  shift
+  if got="$(kubectl auth can-i "$@" --as="system:serviceaccount:${NS_AGENTS}:console" 2>&1)"; then
+    status=0
+  else
+    status=$?
+  fi
+  printf '  console can-i %-28s -> %s (status %s; expect %s)\n' "$*" "$got" "$status" "$expected"
+  if [ "$expected" = yes ]; then
+    [ "$got" = yes ] && [ "$status" -eq 0 ] || CONSOLE_CAN_FAIL=1
+  else
+    [ "$got" = no ] && [ "$status" -eq 1 ] || CONSOLE_CAN_FAIL=1
+  fi
+}
+CONSOLE_CAN_FAIL=0
+can_console yes list nodes --all-namespaces
+can_console yes watch nodes --all-namespaces
+can_console yes list pods --all-namespaces
+can_console yes watch pods --all-namespaces
+can_console no get nodes --all-namespaces
+can_console no list secrets --all-namespaces
+can_console no create jobs -n "$NS_SANDBOX"
+[ "$CONSOLE_CAN_FAIL" -eq 0 ] || fail "console RBAC differs from deploy/console/base/rbac.yaml"
+
+CONSOLE_PF_PORT="${CONSOLE_E2E_PORT:-3934}"
+kubectl port-forward "pod/${CONSOLE_POD}" "${CONSOLE_PF_PORT}:8788" -n "$NS_AGENTS" >/dev/null 2>&1 &
+CONSOLE_PF_PID=$!
+CONSOLE_E2E_URL="http://127.0.0.1:${CONSOLE_PF_PORT}"
+CONSOLE_E2E_FIXTURE_IMAGE="$CONSOLE_IMG"
+export CONSOLE_E2E_URL CONSOLE_E2E_LOGIN CONSOLE_E2E_FIXTURE_IMAGE
+# shellcheck disable=SC2016 # The quoted script is JavaScript with template interpolation.
+node --input-type=module -e '
+  const deadline = Date.now() + 60000;
+  const url = process.argv[1];
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(`${url}/readyz`);
+      if (response.ok && (await response.text()).startsWith("ok machines=")) process.exit(0);
+    } catch {}
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  process.exit(1);
+' "$CONSOLE_E2E_URL" || fail "Console port-forward did not return a live machine fold"
+
+echo "  ok: Console has live node and pod watches with metrics unreachable by design"
+PANEL_STATE() {
+  curl -fsS -H "Authorization: Bearer ${PANEL_E2E_TOKEN}" \
+    "${PANEL_E2E_URL}/api/state" -o "${KUBE_DIR}/panel-state.json" || return 1
+  node -e 'const fs = require("node:fs"); const j = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); if (!Array.isArray(j.jobs)) process.exit(1);' \
+    "${KUBE_DIR}/panel-state.json"
+}
+require_panel_state() {
+  label="$1"
+  if ! PANEL_STATE >/dev/null; then
+    fail "Panel /api/state failed ${label}"
+  fi
+  printf '  panel API %s: ok\n' "$label"
+}
+PANEL_WRITE_SMOKE() {
+  for suspended in false true; do
+    if ! curl -fsS -X PATCH \
+      -H "Authorization: Bearer ${PANEL_E2E_TOKEN}" \
+      -H "Content-Type: application/json" \
+      --data "{\"suspended\":${suspended}}" \
+      "${PANEL_E2E_URL}/api/cronjobs/${SEED_CRONJOB}" >/dev/null; then
+      return 1
+    fi
+    observed="$(kubectl get cronjob "$SEED_CRONJOB" -n "$NS_SANDBOX" -o jsonpath='{.spec.suspend}')" || return 1
+    [ "$observed" = "$suspended" ] || return 1
+  done
+}
+require_panel_state "with Console beside it"
+
+(cd apps/console && npx playwright test --config e2e/coexistence/playwright.config.ts) ||
+  fail "Console browser coexistence checks failed"
+
+echo "==> restarting Console while Panel remains available"
+kubectl delete pod "$CONSOLE_POD" -n "$NS_AGENTS" --wait=true >/dev/null
+require_panel_state "while Console is down for restart"
+PANEL_WRITE_SMOKE || fail "Panel cronjob writes failed while Console was down"
+echo "  panel cronjob writes while Console is down: ok"
+deploy_console
+kill "$CONSOLE_PF_PID" 2>/dev/null || true
+wait "$CONSOLE_PF_PID" 2>/dev/null || true
+CONSOLE_PF_PID=""
+kubectl port-forward "pod/${CONSOLE_POD}" "${CONSOLE_PF_PORT}:8788" -n "$NS_AGENTS" >/dev/null 2>&1 &
+CONSOLE_PF_PID=$!
+node --input-type=module -e '
+  const deadline = Date.now() + 60000;
+  const url = process.argv[1];
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(`${url}/readyz`);
+      if (response.ok && (await response.text()).startsWith("ok machines=")) process.exit(0);
+    } catch {}
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  process.exit(1);
+' "$CONSOLE_E2E_URL" || fail "restarted Console port-forward did not return a live machine fold"
+require_panel_state "after Console restart"
+
+echo "==> verifying a fresh authenticated Console watch after restart"
+CONSOLE_E2E_WATCH_NODE_NAME="$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')"
+[ -n "$CONSOLE_E2E_WATCH_NODE_NAME" ] || fail "Kind node name is unavailable"
+CONSOLE_E2E_WATCH_READY_FILE="${KUBE_DIR}/console-watch-ready"
+export CONSOLE_E2E_WATCH_NODE_NAME CONSOLE_E2E_WATCH_READY_FILE
+rm -f "$CONSOLE_E2E_WATCH_READY_FILE"
+(cd apps/console && CONSOLE_E2E_POST_RESTART=1 npx playwright test --config e2e/coexistence/playwright.config.ts) &
+WATCH_TEST_PID=$!
+watch_attempt=0
+while [ "$watch_attempt" -lt 60 ] && [ ! -f "$CONSOLE_E2E_WATCH_READY_FILE" ]; do
+  if ! kill -0 "$WATCH_TEST_PID" 2>/dev/null; then
+    break
+  fi
+  sleep 1
+  watch_attempt=$((watch_attempt + 1))
+done
+[ -f "$CONSOLE_E2E_WATCH_READY_FILE" ] || {
+  wait "$WATCH_TEST_PID" || true
+  fail "Console post-restart browser did not establish its pod watch"
+}
+cat <<EOF | kubectl apply -f - >/dev/null
+apiVersion: v1
+kind: Pod
+metadata:
+  name: ${CONSOLE_WATCH_POD}
+  namespace: ${NS_AGENTS}
+  labels:
+    app: console-e2e-watch-fixture
+spec:
+  nodeName: ${CONSOLE_E2E_WATCH_NODE_NAME}
+  automountServiceAccountToken: false
+  containers:
+    - name: fixture
+      command: ["/bin/sh", "-c", "sleep 3600"]
+      image: ${CONSOLE_E2E_FIXTURE_IMAGE}
+      imagePullPolicy: Never
+EOF
+if ! wait "$WATCH_TEST_PID"; then
+  fail "Console post-restart pod watch check failed"
+fi
+kubectl delete pod "$CONSOLE_WATCH_POD" -n "$NS_AGENTS" --wait=true >/dev/null
+
+echo "==> removing Console test objects while Panel remains available"
+kubectl delete pod "$CONSOLE_POD" -n "$NS_AGENTS" --wait=true >/dev/null
+kubectl delete clusterrolebinding/console-reader clusterrole/console-reader >/dev/null
+kubectl delete serviceaccount console -n "$NS_AGENTS" >/dev/null
+kubectl delete secret "$CONSOLE_AUTH_SECRET" -n "$NS_AGENTS" >/dev/null
+require_panel_state "after Console removal"
+PANEL_WRITE_SMOKE || fail "Panel cronjob writes failed after Console removal"
+echo "  panel cronjob writes after Console removal: ok"
+kill "$CONSOLE_PF_PID" 2>/dev/null || true
+CONSOLE_PF_PID=""
+echo "PASS: Panel and Console coexisted on the disposable Kind API; Panel stayed available across Console restart/removal"

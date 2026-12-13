@@ -4,6 +4,7 @@ import { Schema } from "effect";
 // own literal states, nothing more.
 export const MachineCondition = Schema.Struct({
   lastTransitionTime: Schema.optional(Schema.NullOr(Schema.String)),
+  reason: Schema.optional(Schema.NullOr(Schema.String)),
   status: Schema.Literals(["True", "False", "Unknown"]),
   type: Schema.String,
 });

@@ -63,6 +63,9 @@ export const MachinesWatch = Schema.Struct({
   status: WatchStatus,
   usage: Schema.Array(MachineUsage),
   usageIssues: Schema.Array(MachineUsageIssue),
+  // The metrics clock is independent of the Kubernetes watch clock.
+  // A failed poll keeps the last successful readings and this timestamp.
+  usageLastUpdatedAt: Schema.NullOr(Schema.String),
   // The cluster-level usage trend, in percent of total capacity, for
   // the summary strip's sparklines. Empty until the trend's first
   // answer — an absent trend renders no sparkline, never a flat zero.
@@ -71,8 +74,8 @@ export const MachinesWatch = Schema.Struct({
     memory: Schema.Array(TrendSample),
   }),
   // The usage section degrades as one: when the metrics boundary is
-  // unreachable every usage cell renders the same unavailable state
-  // instead of per-machine guesses.
+  // unreachable, the UI marks the last successful readings stale and
+  // never presents them as fresh.
   usageUnavailable: Schema.Boolean,
 });
 export type MachinesWatch = typeof MachinesWatch.Type;
@@ -85,22 +88,28 @@ export const PodsWatch = Schema.Struct({
 });
 export type PodsWatch = typeof PodsWatch.Type;
 
-// One machine's load for the detail page. The states are typed, never
-// zeroes: ok (values present), unavailable (VictoriaMetrics
-// unreachable, refused, or slow — say so), no-data (it answered, but
-// this machine has no samples to show).
-export const MachineLoad = Schema.Union([
-  Schema.TaggedStruct("ok", {
-    cpuHistory: Schema.Array(SeriesPoint),
-    cpuPercent: Schema.Finite,
-    diskHistory: Schema.Array(SeriesPoint),
-    diskPercent: Schema.Finite,
-    memoryHistory: Schema.Array(SeriesPoint),
-    memoryPercent: Schema.Finite,
-  }),
-  Schema.TaggedStruct("unavailable", {}),
-  Schema.TaggedStruct("no-data", {}),
+// Each detail reading has an independent typed outcome: a missing or
+// failed series cannot erase other fields, and neither state is a zero.
+export const MachineMetric = Schema.Union([
+  Schema.TaggedStruct("ok", { value: Schema.Finite }),
+  Schema.TaggedStruct("no-samples", {}),
+  Schema.TaggedStruct("failed", {}),
 ]);
+export type MachineMetric = typeof MachineMetric.Type;
+export const MachineHistory = Schema.Union([
+  Schema.TaggedStruct("ok", { points: Schema.Array(SeriesPoint) }),
+  Schema.TaggedStruct("no-samples", {}),
+  Schema.TaggedStruct("failed", {}),
+]);
+export type MachineHistory = typeof MachineHistory.Type;
+export const MachineLoad = Schema.Struct({
+  cpu: MachineMetric,
+  cpuHistory: MachineHistory,
+  disk: MachineMetric,
+  diskHistory: MachineHistory,
+  memory: MachineMetric,
+  memoryHistory: MachineHistory,
+});
 export type MachineLoad = typeof MachineLoad.Type;
 
 // The machine name is not in the fold's known machines: the load

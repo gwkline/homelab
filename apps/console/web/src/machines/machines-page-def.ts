@@ -26,6 +26,7 @@ export const SortColumn = Schema.Literals([
 export type SortColumn = typeof SortColumn.Type;
 
 export const MachinesMessage = UiSchema.TaggedEnum({
+  ChangeCardPage: { page: Schema.Finite },
   PressedRow: { name: Schema.String },
   PressedSort: { column: SortColumn },
   UpdatedFilter: { value: Schema.String },
@@ -33,7 +34,7 @@ export const MachinesMessage = UiSchema.TaggedEnum({
 
 export const MachinesPageDef = Html.component({
   message: MachinesMessage,
-  model: Schema.Struct({}),
+  model: Schema.Struct({ cardPage: Schema.Finite }),
   name: "MachinesPage",
   props: Schema.Struct({ route: AppRoute }),
   queries: {
@@ -47,7 +48,7 @@ export const statusOf = (machine: Machine): string => {
   if (!machine.ready) {
     return "NotReady";
   }
-  return machine.cordoned ? "Cordon" : "Ready";
+  return machine.cordoned ? "Cordoned" : "Ready";
 };
 
 // The colour behind the word, as the table's data attribute: the same
@@ -60,26 +61,28 @@ export const statusDataOf = (machine: Machine): "danger" | "ok" | "warn" => {
 };
 
 // What each column sorts by. Usage columns sort numerically; a machine
-// with no usage reading sorts as -Infinity so absence sinks instead of
-// masquerading as a value.
-type SortValue = string | number;
+// with no usage reading always sorts after present values.
+type SortValue = string | number | undefined;
 
 const byColumn: Record<
   SortColumn,
   (machine: Machine, usage: ReadonlyMap<string, MachineUsage>) => SortValue
 > = {
   age: (machine) => new Date(machine.created).getTime(),
-  cpu: (machine, usage) => usage.get(machine.name)?.cpuPercent ?? -Infinity,
-  disk: (machine, usage) => usage.get(machine.name)?.diskPercent ?? -Infinity,
+  cpu: (machine, usage) => usage.get(machine.name)?.cpuPercent ?? undefined,
+  disk: (machine, usage) => usage.get(machine.name)?.diskPercent ?? undefined,
   ip: (machine) => machine.internalIp ?? "",
   memory: (machine, usage) =>
-    usage.get(machine.name)?.memoryPercent ?? -Infinity,
+    usage.get(machine.name)?.memoryPercent ?? undefined,
   name: (machine) => machine.name,
   roles: (machine) => machine.roles.join(","),
   status: (machine) => statusOf(machine),
 };
 
-const compareValues = (left: SortValue, right: SortValue): number =>
+const compareValues = (
+  left: string | number,
+  right: string | number
+): number =>
   typeof left === "number" && typeof right === "number"
     ? left - right
     : Order.String(String(left), String(right));
@@ -90,9 +93,18 @@ export const machineOrder = (
   usage: ReadonlyMap<string, MachineUsage>
 ): ((left: Machine, right: Machine) => number) => {
   const keyOf = byColumn[column];
-  const asc = (left: Machine, right: Machine) =>
-    compareValues(keyOf(left, usage), keyOf(right, usage));
-  return dir === "asc" ? asc : (left, right) => asc(right, left);
+  return (left, right) => {
+    const a = keyOf(left, usage);
+    const b = keyOf(right, usage);
+    if (a === undefined || b === undefined) {
+      if (a === b) {
+        return 0;
+      }
+      return a === undefined ? 1 : -1;
+    }
+    const order = compareValues(a, b);
+    return dir === "asc" ? order : -order;
+  };
 };
 
 // Age measured against the data's own timestamp, not the wall clock: a
@@ -139,6 +151,9 @@ export const tableStateOf = (reading: Reading<MachinesWatch>): TableState => {
               minute: "2-digit",
             })}`,
     };
+  }
+  if (reading.asOf === null) {
+    return { kind: "loading" };
   }
   return { kind: "live" };
 };

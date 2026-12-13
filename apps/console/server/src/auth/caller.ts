@@ -2,24 +2,23 @@
 // panel's requireCaller (apps/panel/server/auth.ts) and adapted to what
 // an RPC middleware can see:
 //
-// - Bearer tokens for machine callers, pairs read from
-//   PANEL_AUTH_DIR/tokens on EVERY call so rotations apply without a
-//   restart — same file, same format as the panel.
+// - Bearer tokens for explicit machine callers, pairs read from
+//   CONSOLE_AUTH_DIR/tokens on EVERY call so rotations apply without a
+//   restart. This directory is separate from the Panel's credentials.
 // - Tailscale identity for people: `tailscale-user-login` rides the
 //   initial WebSocket handshake's headers. The panel trusted it only on
 //   the port its Tailscale ingress serves; an RPC middleware cannot see
 //   local ports, so the trust is explicit configuration instead:
-//   CONSOLE_TRUST_TAILNET_LOGIN=1 states "this console sits behind the
+//   CONSOLE_TRUST_TAILNET_LOGIN=true states "this console sits behind the
 //   tailnet ingress, which strips client-sent Tailscale-User-* headers".
 //   With it off, a login header is refused like any unknown credential.
 // - Ambient tailnet identity must not be spendable by another page: a
 //   browser request authenticating by login must prove same-origin
 //   (Sec-Fetch-Site, Origin as fallback), exactly like the panel.
 //
-// The console's current rpcs are all reads, and reads answer anonymously
-// exactly like the panel's GET routes. No rpc requires a caller yet; the
-// first mutating rpc attaches this middleware by declaring it, and then
-// demands one.
+// The Machines trial requires a Tailscale login and same-origin proof for
+// every WebSocket read. The generic caller middleware remains available for
+// future RPCs that need a named actor; it does not replace the handshake gate.
 import { createHash, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -123,8 +122,8 @@ const bearerOf = (headers: HeadersModule.Headers): string | null => {
     : (/^Bearer\s+(?<token>\S+)$/iu.exec(authorization)?.groups?.token ?? null);
 };
 
-// Resolved once when the middleware layer builds, like the panel's
-// opts: the auth directory and whether the tailnet login header may be
+// Resolved once when the middleware layer builds: the dedicated console
+// auth directory and whether the tailnet login header may be
 // trusted here.
 export interface CallerAuth {
   readonly authDir: string;
@@ -133,7 +132,7 @@ export interface CallerAuth {
 
 export const callerAuth: Effect.Effect<CallerAuth, Config.ConfigError> =
   Effect.all({
-    authDir: Config.String("PANEL_AUTH_DIR").pipe(Config.withDefault("")),
+    authDir: Config.String("CONSOLE_AUTH_DIR").pipe(Config.withDefault("")),
     trustTailnetLogin: Config.Boolean("CONSOLE_TRUST_TAILNET_LOGIN").pipe(
       Config.withDefault(false)
     ),
@@ -181,4 +180,38 @@ export const callerFrom = (
     return yield* new Unauthorized({
       reason: "send a bearer token or sign in through the tailnet",
     });
+  });
+
+// The Machines trial exposes reads over the WebSocket itself, so its
+// identity check runs on the HTTP upgrade request before any RPC frame is
+// accepted. It deliberately accepts only a Tailscale login from the
+// dedicated ingress, never a caller claim carried in an RPC message.
+export const tailnetCallerFrom = (
+  auth: CallerAuth,
+  headers: HeadersModule.Headers
+): Effect.Effect<CallerShape, Unauthorized> =>
+  Effect.gen(function* () {
+    if (!auth.trustTailnetLogin) {
+      return yield* new Unauthorized({
+        reason: "tailnet logins are not accepted by this console",
+      });
+    }
+    const login = headers["tailscale-user-login"];
+    if (login === undefined || login === "") {
+      return yield* new Unauthorized({
+        reason: "sign in through the tailnet",
+      });
+    }
+    if (requestSite(headers) !== "same-origin") {
+      return yield* new Unauthorized({
+        reason: "browser requests must come from the console page",
+      });
+    }
+    const name = userCaller(auth.authDir, login);
+    if (name === null) {
+      return yield* new Unauthorized({
+        reason: "this login may not use the console",
+      });
+    }
+    return Caller.of({ name });
   });

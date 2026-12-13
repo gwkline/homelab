@@ -25,6 +25,7 @@ export const machineFeedToWatch = (feed: MachineFeed): MachinesWatch =>
     status: feed.status,
     usage: feed.usage,
     usageIssues: feed.usageIssues,
+    usageLastUpdatedAt: feed.usageLastUpdatedAt,
     usageTrend: feed.usageTrend,
     usageUnavailable: feed.usageUnavailable,
   });
@@ -36,6 +37,7 @@ export interface MachineFeed {
   readonly status: WatchStatus;
   readonly usage: readonly MachineUsage[];
   readonly usageIssues: readonly MachineUsageIssue[];
+  readonly usageLastUpdatedAt: string | null;
   // The cluster trend rides every envelope: it changes rarely, but the
   // envelope is whole state and the strip deserves the same freshness
   // story as the rows.

@@ -11,11 +11,18 @@ import type { KubernetesError } from "@homelab/k8s/errors";
 import type { Kubernetes } from "@homelab/k8s/kubernetes";
 import type { VictoriaMetrics } from "@homelab/victoriametrics/victoriametrics";
 import { Config, Effect, FileSystem, Layer } from "effect";
-import type { HttpClient, HttpServerRequest } from "effect/http";
-import { FetchHttpClient, HttpRouter, HttpServerResponse } from "effect/http";
+import {
+  FetchHttpClient,
+  HttpMiddleware,
+  HttpRouter,
+  HttpServerRequest,
+  HttpServerResponse,
+} from "effect/http";
+import type { HttpClient } from "effect/http";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 import type { RpcSerialization as SerializationService } from "effect/rpc/RpcSerialization";
 
+import { callerAuth, tailnetCallerFrom } from "./auth/caller.ts";
 import { servicesRpc } from "./feeds/services/services-rpc.ts";
 import { MachinesRpcHandlers } from "./machines-rpc.ts";
 import { MachinesState } from "./machines-state.ts";
@@ -74,6 +81,12 @@ const staticRoutes = Layer.unwrap(
                 fs.stat(file),
                 () => null
               );
+              const asset = requested.startsWith("/assets/");
+              if (asset && stats?.type !== "File") {
+                return HttpServerResponse.text("Asset not found", {
+                  status: 404,
+                });
+              }
               const asFile =
                 stats !== null && stats.type === "File"
                   ? file
@@ -89,11 +102,17 @@ const staticRoutes = Layer.unwrap(
               }
               return HttpServerResponse.uint8Array(body, {
                 contentType: contentTypeOf(asFile),
+                headers: {
+                  "cache-control": asset
+                    ? "public, max-age=31536000, immutable"
+                    : "no-cache",
+                },
               });
             });
-          yield* router.add("GET", "/*", serve);
+          const compress = HttpMiddleware.compression({ algorithms: ["gzip"] });
+          yield* router.add("GET", "/*", (request) => compress(serve(request)));
         })
-      ).pipe(HttpRouter.provideRequest(NodeFileSystem.layer))
+      ).pipe(HttpRouter.provideRequest(NodeHttpServer.layerHttpServices))
   )
 );
 
@@ -141,6 +160,39 @@ const stateDependencies = (
     Layer.provideMerge(RpcSerialization.layerNdjson)
   );
 
+// Tailscale Ingress replaces client-supplied Tailscale-User-* headers with
+// WhoIs identity. Gate every WebSocket upgrade before route matching: this
+// covers the RPC endpoint even when the router normalizes its URL, and cannot
+// accidentally turn a second upgrade route into an unauthenticated RPC path.
+// Ordinary HTTP routes (including health and static assets) are unaffected.
+const tailnetHandshakeAuth = Layer.unwrap(
+  Effect.map(callerAuth, (auth) =>
+    HttpRouter.use((router) =>
+      router.addGlobalMiddleware((next) =>
+        Effect.gen(function* () {
+          const request = yield* HttpServerRequest.HttpServerRequest;
+          const { upgrade } = request.headers;
+          if (
+            !upgrade
+              ?.split(",")
+              .some((protocol) => protocol.trim().toLowerCase() === "websocket")
+          ) {
+            return yield* next;
+          }
+          return yield* tailnetCallerFrom(auth, request.headers).pipe(
+            Effect.flatMap(() => next),
+            Effect.catchTag("Unauthorized", () =>
+              Effect.succeed(
+                HttpServerResponse.text("Unauthorized", { status: 403 })
+              )
+            )
+          );
+        })
+      )
+    )
+  )
+);
+
 // Probes answer without an RPC client: liveness says the process answers;
 // readiness says the fold is live and has actually produced state — a
 // fold that never connected, or that died and left ageing data behind,
@@ -187,17 +239,22 @@ const consoleLayer = (
     MachinesState | SerializationService | VictoriaMetrics,
     Config.ConfigError | KubernetesError
   >,
-  services: ReturnType<typeof servicesRpc>
+  services: Layer.Layer<
+    never,
+    Config.ConfigError | KubernetesError,
+    HttpRouter.HttpRouter
+  >
 ) =>
   Layer.mergeAll(
     healthRoutes(fold),
     staticRoutes,
+    tailnetHandshakeAuth,
+    services,
     RpcServer.layerHttp({
       group: MachinesRpcs,
       path: "/rpc",
       protocol: "websocket",
-    }).pipe(Layer.provide(MachinesRpcHandlers), Layer.provide(dependencies)),
-    services
+    }).pipe(Layer.provide(MachinesRpcHandlers), Layer.provide(dependencies))
   );
 
 // The whole server. SIGTERM interrupts the launch fiber (NodeRuntime

@@ -1,17 +1,21 @@
-// A Select is the kit's headless combobox with this design's skin: the
-// kit owns the keyboard, pointer, placement and focus contract, and this
-// component owns only the open state and the chosen value. Every change
-// arrives as a message, so the view renders the model and never writes the
-// DOM. A Menu is the same mechanics carrying actions instead of values,
-// which is why it shares the trigger and popup vocabulary.
+// Select delegates combobox interaction and placement to the kit. The
+// design component owns the chosen value and renders the styled parts.
 import { Schema } from "effect";
 import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { Menu as KitMenu, Select as KitSelect } from "effect/ui/kit";
+import { Select as KitSelect } from "effect/ui/kit";
 
 import { Icon } from "../icon/icon.ts";
 
 import "./select.css";
+
+export {
+  Menu,
+  MenuAction,
+  MenuEvents,
+  MenuMessage,
+  MenuProps,
+} from "./menu.ts";
 
 export const SelectOption = Schema.Struct({
   disabled: Schema.optional(Schema.Boolean),
@@ -122,102 +126,6 @@ export const Select = Html.component({
                             value: item.value,
                           })
                           ?.children(Icon(h, { name: "check" }))
-                      )
-                  )
-                )
-            )
-        ),
-    }),
-});
-
-export const MenuAction = Schema.Struct({
-  disabled: Schema.optional(Schema.Boolean),
-  label: Schema.String,
-  value: Schema.String,
-});
-
-export type MenuAction = typeof MenuAction.Type;
-
-export const MenuProps = Schema.Struct({
-  defaultOpen: Schema.optional(Schema.Boolean),
-  disabled: Schema.optional(Schema.Boolean),
-  items: Schema.Array(MenuAction),
-  label: Schema.String,
-});
-
-export const MenuMessage = UiSchema.TaggedEnum({
-  Highlighted: {},
-  Picked: { value: Schema.String },
-  RequestedClose: {},
-  RequestedOpen: {},
-  RequestedQuery: {},
-  Settled: {},
-});
-
-export const MenuEvents = UiSchema.TaggedEnum({
-  Picked: { action: Schema.String },
-});
-
-export const Menu = Html.component({
-  events: MenuEvents,
-  message: MenuMessage,
-  model: Schema.Struct({ open: Schema.Boolean }),
-  name: "Menu",
-  props: MenuProps,
-}).make({
-  init: ($) => ({ open: $.props.defaultOpen === true }),
-  update: {
-    Highlighted: ($) => $.set($.model),
-    Picked: ($, { value }) => $.emit(MenuEvents.Picked({ action: value })),
-    RequestedClose: ($) => $.evolve({ open: false }),
-    RequestedOpen: ($) => $.evolve({ open: true }),
-    RequestedQuery: ($) => $.set($.model),
-    Settled: ($) => $.set($.model),
-  },
-  view: (h, model) =>
-    KitMenu(h, {
-      onEmit: {
-        Highlighted: () => MenuMessage.Highlighted(),
-        Picked: ({ value }) => MenuMessage.Picked({ value }),
-        RequestedClose: () => MenuMessage.RequestedClose(),
-        RequestedOpen: () => MenuMessage.RequestedOpen(),
-        RequestedQuery: () => MenuMessage.RequestedQuery(),
-        Settled: () => MenuMessage.Settled(),
-      },
-      props: {
-        disabled: h.props.disabled,
-        items: h.props.items,
-        open: model.open,
-      },
-      view: (menu) =>
-        h.div.class("menu").children(
-          menu
-            .trigger({ element: h.button.class("menu-trigger") })
-            .children(
-              h.span.class("menu-trigger-label").children(h.props.label),
-              h.span
-                .attr("aria-hidden", "true")
-                .class("select-caret")
-                .children("▾")
-            ),
-          menu
-            .positioner(h.div)
-            .class("menu-positioner")
-            .children(
-              menu
-                .popup(h.div)
-                .class("menu-popup")
-                .children(
-                  h.props.items.map((item) =>
-                    menu
-                      .item({
-                        element: h.div
-                          .attrs({ "data-value": item.value })
-                          .class("menu-item"),
-                        value: item.value,
-                      })
-                      .children(
-                        h.span.class("menu-item-text").children(item.label)
                       )
                   )
                 )

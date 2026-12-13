@@ -236,7 +236,8 @@ test(
         const admin = new pg.Pool({ connectionString: url });
         const killed = await admin.query(
           `SELECT count(pg_terminate_backend(pid))::int AS n FROM pg_stat_activity
-           WHERE application_name IN ('knowledge-ingest', 'knowledge-retrieval')`
+           WHERE datname = current_database()
+             AND application_name IN ('knowledge-ingest', 'knowledge-retrieval')`
         );
         await admin.end();
         assert.ok(

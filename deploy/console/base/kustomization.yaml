@@ -10,6 +10,8 @@ resources:
   - rbac.yaml
   - deployment.yaml
   - service.yaml
+  - networkpolicy.yaml
+  - externalsecret.yaml
 
 components:
   - ../../components/labels

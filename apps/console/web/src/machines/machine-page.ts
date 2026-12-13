@@ -5,19 +5,14 @@
 // Every panel degrades independently and says which state it is in —
 // a metrics outage dims the charts but the facts still answer, an
 // unknown machine says so instead of rendering an empty page.
+import { Freshness } from "@homelab/design/Freshness";
 import { PageHeader } from "@homelab/design/PageHeader";
 import { AsyncResult } from "effect/reactivity";
 import { Component } from "effect/ui";
 
 import { AppRoute } from "../registry/routes.ts";
-import {
-  Facts,
-  Conditions,
-  Load,
-  Pods,
-  freshnessWord,
-} from "./machine-detail.ts";
-import { MachinePageDef, machineOrNull } from "./machine-page-def.ts";
+import { Facts, Conditions, Load, Pods } from "./machine-detail.ts";
+import { MachinePageDef, machineOrNull, sourceOf } from "./machine-page-def.ts";
 import { MachineQueries } from "./queries.ts";
 
 const MachinePage = MachinePageDef.make({
@@ -61,10 +56,15 @@ const MachinePage = MachinePageDef.make({
                 );
             }
             return [
+              value.status === "live"
+                ? null
+                : Freshness(h, {
+                    staleAfter: Number.MAX_SAFE_INTEGER,
+                    status: sourceOf(value.status),
+                  }),
               h.div
                 .class("page-body")
                 .children(
-                  freshnessWord(h, value.status),
                   Facts(h, machine, value.lastUpdatedAt),
                   Conditions(h, machine)
                 ),

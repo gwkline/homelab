@@ -78,7 +78,7 @@ export const CopyButton = Html.component({
       idle: { icon: undefined, label: `Copy ${h.props.label}` },
     };
     if (h.props.iconOnly === true) {
-      const label = state[status].label;
+      const { label } = state[status];
       return IconButton(h, {
         key: "copy",
         onEmit: { Pressed: () => CopyButtonMessage.PressedCopy() },

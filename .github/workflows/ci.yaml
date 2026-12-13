@@ -137,10 +137,11 @@ jobs:
             sh "$t"
           done
 
-  # Panel against a real API server as its production ServiceAccount
-  # (docs/panel-e2e.md); the script reuses this kind cluster.
+  # Panel plus Console coexistence against the real API, using Panel's
+  # production ServiceAccount and Console's production read-only RBAC.
   panel-e2e:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -150,10 +151,13 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npx playwright install chromium
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           cluster_name: panel-e2e
-      - name: Panel list-and-launch e2e against the real Kubernetes API
+      - name: Panel and Console coexistence smoke against the real Kubernetes API
         run: ./scripts/panel-e2e-smoke.sh
 
   # The console's fixture world against a real API server (SP-17):

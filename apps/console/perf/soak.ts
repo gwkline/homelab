@@ -1,94 +1,127 @@
-// The server memory soak (SP-24): the assembled console server with
-// the fixture boundaries, hammered with real requests, then its
-// resident set read from /proc — the kernel's own number, not a
-// self-report. The soak is long enough to shake out per-request
-// retention, short enough for CI.
+// Linux resident-memory soak against an isolated instance of the real server
+// assembly. Every request body is consumed; RSS and peak RSS come from /proc.
 import { spawn } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 
-import { BUDGETS } from "./budgets.ts";
+import { NodeRuntime } from "@effect/platform-node";
+import { Config, Effect } from "effect";
+import { FetchHttpClient, HttpClient } from "effect/http";
 
-const DEV_ENTRY = path.resolve(import.meta.dirname, "../server/src/dev.ts");
+import { BUDGETS } from "./budgets.ts";
+import { listenPort, stopChild } from "./child-process.ts";
+import type { FixtureChild } from "./child-process.ts";
+
+const FIXTURE_ENTRY = path.resolve(import.meta.dirname, "fixture-server.ts");
 const WEB_DIST = path.resolve(import.meta.dirname, "../web/dist");
 const REQUESTS = 2000;
+const WARMUP_ROWS = 1;
 
-interface ChildWithStdout {
-  readonly pid?: number;
-  readonly stdout: {
-    readonly on: (event: string, listener: (chunk: Buffer) => void) => void;
-  };
-}
-
-const listenPort = (child: ChildWithStdout): Promise<number> =>
-  new Promise((resolve, reject) => {
-    let output = "";
-    child.stdout.on("data", (chunk) => {
-      output += chunk.toString("utf-8");
-      const match = /istening on http:\/\/\[::\]:(?<port>\d+)/u.exec(output)
-        ?.groups?.port;
-      if (match !== undefined) {
-        resolve(Number(match));
-      }
-    });
-    // A plain watchdog over the callback-shaped spawn boundary.
-    // slop: the spawn boundary is callback-shaped by design
-    setTimeout(
-      () => reject(new Error(`server never listened: ${output}`)),
-      15_000
-    );
+const promise = <A>(run: () => Promise<A>): Effect.Effect<A, Error> =>
+  Effect.tryPromise({
+    catch: (error) =>
+      error instanceof Error ? error : new Error(String(error)),
+    try: run,
   });
 
-const rssMiB = async (pid: number): Promise<number> => {
-  const status = await readFile(`/proc/${pid}/status`, "utf-8");
-  const match = /^VmRSS:\s+(?<kib>\d+) kB$/mu.exec(status)?.groups?.kib;
-  // /proc's VmRSS line is Linux's own accounting; a kernel that does
-  // not write it cannot be soaked this way.
-  return match === undefined ? undefined : Number(match) / 1024;
-};
+const fail = (message: string) => Effect.fail(new Error(message));
 
-const run = async (): Promise<void> => {
-  const child = spawn(
-    process.execPath,
-    ["--experimental-strip-types", DEV_ENTRY],
-    {
-      env: {
-        // The child's own env is the spawn boundary's contract;
-        // this soak is an entry point, not a Config consumer.
-        // slop: the spawn env is this entry point's own wiring
-        ...process.env,
-        CONSOLE_PORT: "0",
-        CONSOLE_WEB_DIST: WEB_DIST,
-      },
-      stdio: ["ignore", "pipe", "pipe"],
-    }
+const memoryMiB = (
+  pid: number
+): Effect.Effect<{ readonly final: number; readonly peak: number }, Error> =>
+  promise(() => readFile(`/proc/${pid}/status`, "utf-8")).pipe(
+    Effect.flatMap((status) => {
+      const value = (key: "VmRSS" | "VmHWM"): number | undefined => {
+        const kib = new RegExp(`^${key}:\\s+(?<kib>\\d+) kB$`, "mu").exec(
+          status
+        )?.groups?.kib;
+        return kib === undefined ? undefined : Number(kib) / 1024;
+      };
+      const final = value("VmRSS");
+      const peak = value("VmHWM");
+      if (final === undefined || peak === undefined) {
+        return fail("/proc did not provide VmRSS and VmHWM for server process");
+      }
+      return Effect.succeed({ final, peak });
+    })
   );
-  const port = await listenPort(child);
-  for (let index = 0; index < REQUESTS; index += 1) {
-    // The soak drives a spawned server from an entry point; there is
-    // no Effect context here to hold an HttpClient service.
-    // slop: entry-point load generation, not app boundary traffic
-    const response = await fetch(`http://127.0.0.1:${port}/readyz`);
-    if (response.status !== 200 && response.status !== 503) {
-      child.kill("SIGTERM");
-      process.stderr.write(`soak request answered ${response.status}\n`);
-      process.exit(1);
-    }
-  }
-  const used = await rssMiB(child.pid ?? -1);
-  if (used === undefined) {
-    child.kill("SIGTERM");
-    process.stderr.write("soak: no VmRSS for the server process\n");
-    process.exit(1);
-  }
-  process.stdout.write(
-    `soak: ${REQUESTS} requests, resident ${used.toFixed(1)} MiB (budget ${BUDGETS.serverRssMiB})\n`
-  );
-  child.kill("SIGTERM");
-  if (used > BUDGETS.serverRssMiB) {
-    process.stderr.write(`soak over budget: ${used.toFixed(1)} MiB resident\n`);
-    process.exit(1);
-  }
-};
 
-await run();
+const getReady = (url: string) =>
+  Effect.flatMap(HttpClient.get(url), (response) =>
+    Effect.map(response.text, (body) => ({ body, status: response.status }))
+  );
+
+const run = Effect.gen(function* () {
+  const authDir = yield* promise(() =>
+    mkdtemp(path.join(os.tmpdir(), "console-soak-auth-"))
+  );
+  let child: FixtureChild | undefined;
+  const work = Effect.gen(function* () {
+    const webDist = yield* Config.String("CONSOLE_WEB_DIST").pipe(
+      Config.withDefault(WEB_DIST)
+    );
+    child = spawn(
+      process.execPath,
+      ["--experimental-strip-types", FIXTURE_ENTRY],
+      {
+        env: {
+          CONSOLE_AUTH_DIR: authDir,
+          CONSOLE_PERF_ROWS: String(WARMUP_ROWS),
+          CONSOLE_PORT: "0",
+          CONSOLE_WEB_DIST: webDist,
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+      }
+    );
+    const port = yield* listenPort(child);
+    const url = `http://127.0.0.1:${port}/readyz`;
+    let initialReady = false;
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      const response = yield* getReady(url);
+      if (response.status === 200 && response.body.startsWith("ok machines=")) {
+        initialReady = true;
+        break;
+      }
+      yield* Effect.sleep("100 millis");
+    }
+    if (!initialReady) {
+      return yield* fail("server never reached ready state");
+    }
+
+    for (let index = 0; index < REQUESTS; index += 1) {
+      const response = yield* getReady(url);
+      if (
+        response.status !== 200 ||
+        !response.body.startsWith("ok machines=1")
+      ) {
+        return yield* fail(
+          `soak request ${index + 1} failed: ${response.status} ${response.body}`
+        );
+      }
+    }
+    if (child.pid === undefined) {
+      return yield* fail("server process has no pid");
+    }
+    const { final, peak } = yield* memoryMiB(child.pid);
+    process.stdout.write(
+      `soak: ${REQUESTS} consumed readyz requests; peak ${peak.toFixed(1)} MiB; final ${final.toFixed(1)} MiB; budget ${BUDGETS.serverRssMiB} MiB\n`
+    );
+    if (peak > BUDGETS.serverRssMiB || final > BUDGETS.serverRssMiB) {
+      return yield* fail(
+        `server RSS over budget: peak ${peak.toFixed(1)} MiB, final ${final.toFixed(1)} MiB`
+      );
+    }
+  }).pipe(Effect.provide(FetchHttpClient.layer));
+  const cleanup = Effect.suspend(() => {
+    const removeAuth = promise(() =>
+      rm(authDir, { force: true, recursive: true })
+    );
+    return child === undefined
+      ? removeAuth
+      : stopChild(child).pipe(Effect.ensuring(removeAuth));
+  });
+  yield* work.pipe(Effect.ensuring(cleanup));
+});
+
+NodeRuntime.runMain(run);

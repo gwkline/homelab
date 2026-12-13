@@ -1,0 +1,87 @@
+import { once } from "node:events";
+import { writeFileSync } from "node:fs";
+import { request as httpRequest } from "node:http";
+
+import { expect, test } from "playwright/test";
+
+import { settings } from "./main.ts";
+
+const { baseUrl, fixtureImage, login, nodeName, postRestart, readyFile } =
+  settings;
+const fixture = "console-e2e-watch-fixture";
+
+test("an anonymous caller cannot upgrade the RPC websocket", async () => {
+  test.skip(
+    baseUrl === "",
+    "run scripts/panel-e2e-smoke.sh to provide Kind Console"
+  );
+  const request = httpRequest(`${baseUrl}/rpc`, {
+    headers: {
+      Connection: "Upgrade",
+      "Sec-WebSocket-Key": Buffer.from("console-test-123").toString("base64"),
+      "Sec-WebSocket-Version": "13",
+      Upgrade: "websocket",
+    },
+  });
+  const responsePromise = once(request, "response").then(([response]) => {
+    response.resume();
+    return response.statusCode ?? 0;
+  });
+  const upgradePromise = once(request, "upgrade").then(([response, socket]) => {
+    socket.destroy();
+    return response.statusCode;
+  });
+  request.end();
+  const status = await Promise.race([responsePromise, upgradePromise]);
+
+  expect(status).toBe(403);
+});
+
+test("tailnet-authenticated browser lists a real node and opens its detail", async ({
+  page,
+}) => {
+  test.skip(
+    baseUrl === "" || login === "",
+    "run scripts/panel-e2e-smoke.sh to provide Kind Console auth"
+  );
+  await page.setExtraHTTPHeaders({ "tailscale-user-login": login });
+  await page.goto(`${baseUrl}/machines`);
+  const machines = page.getByRole("table", {
+    name: "Machines in this cluster",
+  });
+  await expect(machines).toBeVisible();
+  const firstNodeLink = machines.getByRole("link").first();
+  await expect(firstNodeLink).toBeVisible();
+  const nodeText = await firstNodeLink.textContent();
+  const machineName = nodeText?.trim() ?? "";
+  expect(machineName).not.toBe("");
+  await firstNodeLink.click();
+  await expect(page.getByRole("heading", { name: machineName })).toBeVisible();
+  await expect(
+    page.getByRole("table", { name: "Pods on this machine" })
+  ).toBeVisible();
+});
+
+test("a fresh authenticated watch receives a pod created after subscription", async ({
+  page,
+}) => {
+  test.skip(
+    !postRestart ||
+      baseUrl === "" ||
+      login === "" ||
+      fixtureImage === "" ||
+      nodeName === "" ||
+      readyFile === "",
+    "run scripts/panel-e2e-smoke.sh to check the restarted Console watch"
+  );
+  await page.setExtraHTTPHeaders({ "tailscale-user-login": login });
+  await page.goto(`${baseUrl}/machines/${encodeURIComponent(nodeName)}`);
+  await expect(page.getByRole("heading", { name: nodeName })).toBeVisible();
+  const pods = page.getByRole("table", { name: "Pods on this machine" });
+  await expect(pods).toBeVisible();
+  const fixtureRow = pods.getByRole("row").filter({ hasText: fixture });
+  await expect(fixtureRow).toHaveCount(0);
+
+  writeFileSync(readyFile, "ready\n");
+  await expect(fixtureRow).toHaveCount(1);
+});

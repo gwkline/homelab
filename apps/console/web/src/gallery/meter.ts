@@ -20,7 +20,7 @@ const example = <M>(h: Html.H<M>, label: string, value?: number | undefined) =>
 export const MeterGallery = <M>(h: Html.H<M>) =>
   h.section
     .attrs({ "aria-label": "Meter" })
-    .class("panel")
+    .class("panel meter-gallery")
     .children(
       h.div
         .class("panel-header")

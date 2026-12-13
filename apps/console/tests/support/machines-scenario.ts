@@ -3,7 +3,13 @@
 // node object, decoded by the k8s boundary, projected by the fold's
 // own mapper — so a page test renders exactly what the live fold
 // would. Test support, not shipped code.
-import type { MachinesWatch, PodsWatch } from "@homelab/api/machines";
+import type {
+  MachineLoad,
+  MachineUsage,
+  MachinesWatch,
+  PodsWatch,
+  WatchStatus,
+} from "@homelab/api/machines";
 import { nodeObject } from "@homelab/fixtures/kinds/node";
 import { scenarioWorld } from "@homelab/fixtures/scenario";
 import type { ScenarioName } from "@homelab/fixtures/scenario";
@@ -20,8 +26,18 @@ import type { MachinesClient } from "../../web/src/client.ts";
 // parallel mapper to drift), honest usage (absent until the fixture
 // world carries per-machine readings, never zeroes), and the status
 // the scenario's flags name.
+interface MachineScenarioOptions {
+  readonly load?: MachineLoad;
+  readonly pods?: PodsWatch;
+  readonly status?: WatchStatus;
+  readonly usage?: readonly MachineUsage[];
+  readonly usageLastUpdatedAt?: string | null;
+  readonly usageUnavailable?: boolean;
+}
+
 const watchOf = (
-  scenario: ScenarioName
+  scenario: ScenarioName,
+  options: MachineScenarioOptions
 ): Effect.Effect<MachinesWatch, KubernetesError> =>
   Effect.gen(function* () {
     const { flags, world } = scenarioWorld(scenario);
@@ -36,13 +52,14 @@ const watchOf = (
       machines,
       since: null,
       status: flags.kubernetesDown ? "permission-denied" : "live",
-      usage: [],
+      usage: options.usage ?? [],
       usageIssues: [],
+      usageLastUpdatedAt: options.usageLastUpdatedAt ?? null,
       // The scenario fixture world carries metric series but this
       // support projection answers usage-unavailable; the trend rides
       // empty until a scenario asks for it, never a made-up shape.
       usageTrend: { cpu: [], memory: [] },
-      usageUnavailable: true,
+      usageUnavailable: options.usageUnavailable ?? true,
     };
   });
 
@@ -50,11 +67,12 @@ const watchOf = (
 // the scenario, through the same call shape UiRpc uses. The envelope
 // is built inside the Effect the test yields.
 export const machinesClientOf = (
-  scenario: ScenarioName
+  scenario: ScenarioName,
+  options: MachineScenarioOptions = {}
 ): Effect.Effect<MachinesClient["Service"], KubernetesError> =>
   Effect.gen(function* () {
-    const watch = yield* watchOf(scenario);
-    const pods: PodsWatch = {
+    const watch = yield* watchOf(scenario, options);
+    const pods: PodsWatch = options.pods ?? {
       lastUpdatedAt: null,
       pods: [],
       since: null,
@@ -66,8 +84,19 @@ export const machinesClientOf = (
     // marked cast at the adapter edge.
     // slop: the fake serves the plain call shape pages use
     return {
-      GetMachineLoad: () => Effect.succeed({ _tag: "unavailable" }),
-      WatchMachines: () => Stream.succeed(watch),
+      GetMachineLoad: () =>
+        Effect.succeed(
+          options.load ?? {
+            cpu: { _tag: "no-samples" },
+            cpuHistory: { _tag: "no-samples" },
+            disk: { _tag: "no-samples" },
+            diskHistory: { _tag: "no-samples" },
+            memory: { _tag: "no-samples" },
+            memoryHistory: { _tag: "no-samples" },
+          }
+        ),
+      WatchMachines: () =>
+        Stream.succeed({ ...watch, status: options.status ?? watch.status }),
       WatchMachinePods: () => Stream.succeed(pods),
-    } as MachinesClient["Service"];
+    } as unknown as MachinesClient["Service"];
   });

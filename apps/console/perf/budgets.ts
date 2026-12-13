@@ -16,6 +16,7 @@ export const BUDGETS = {
   // real weight, and CI re-measures it on every push, which is what
   // makes it a ceiling.
   bundleRawKib: 650,
+  initialJavascriptGzipBytes: 200_000,
   // The server's resident set after a soak of real requests against
   // the fixture boundaries: small, because one process serves the
   // whole console.

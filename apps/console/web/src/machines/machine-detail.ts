@@ -3,6 +3,7 @@
 // table — extracted so the page's own file stays the component and
 // its update, and the reference slice's body reads as one piece.
 import { MachineHistoryError } from "@homelab/api/machines";
+import type { MachineHistory, MachineMetric } from "@homelab/api/machines";
 import { DataTable } from "@homelab/design/DataTable";
 import { Freshness } from "@homelab/design/Freshness";
 import { KeyValueGrid } from "@homelab/design/KeyValueGrid";
@@ -29,7 +30,7 @@ import {
 
 // The freshness word one line tall, typed through the caller's h so
 // no element type is ever erased on its way into a children list.
-export const freshnessWord = <M>(
+const freshnessWord = <M>(
   h: Html.H<M>,
   status: "live" | "permission-denied" | "reconnecting"
 ) =>
@@ -47,7 +48,7 @@ export const Facts = MachinePageDef.fragment(
   (h, machine: Machine, asOf: string | null) =>
     h.section
       .attrs({ "aria-label": `Facts for ${machine.name}` })
-      .class("panel")
+      .class("panel", "machine-facts")
       .children(
         h.div
           .class("panel-header")
@@ -120,43 +121,61 @@ export const Load = MachinePageDef.fragment((h, machine: string) =>
         onInitial: () =>
           h.p.attr("role", "status").children("Reading this machine's load…"),
         onSuccess: ({ value }) => {
-          if (value._tag === "unavailable") {
-            return h.p
-              .attr("role", "status")
-              .children(
-                "Metrics are unavailable right now — the facts above are still live."
-              );
-          }
-          if (value._tag === "no-data") {
-            return h.p
-              .attr("role", "status")
-              .children("No samples for this machine in the metrics store.");
-          }
-          return h.div.class("machine-charts").children(
-            chartPanel(
+          const series = (
+            label: string,
+            metric: MachineMetric,
+            history: MachineHistory,
+            currentLabel: string,
+            denominator?: number
+          ) => {
+            const historyPoints = history._tag === "ok" ? history.points : [];
+            const current =
+              metric._tag === "ok"
+                ? `${metric.value.toFixed(0)}%`
+                : {
+                    failed: "metrics query failed.",
+                    "no-samples": "no samples.",
+                  }[metric._tag];
+            const historyState = {
+              failed: "History: metrics query failed.",
+              "no-samples": "History: no samples.",
+              ok: null,
+            }[history._tag];
+            return chartPanel(
               h,
-              "CPU",
-              scaled(value.cpuHistory, capacity.cores),
-              value.cpuPercent,
-              "CPU in use, percent of capacity"
-            ),
-            chartPanel(
-              h,
-              "Memory",
-              scaled(value.memoryHistory, capacity.bytes),
-              value.memoryPercent,
-              "Memory in use, percent of capacity"
-            ),
-            // Disk history is already a percent; scaling it would
-            // multiply the axis into nonsense.
-            chartPanel(
-              h,
-              "Disk",
-              value.diskHistory,
-              value.diskPercent,
-              "Disk in use, percent of volume capacity"
-            )
-          );
+              label,
+              denominator === undefined
+                ? historyPoints
+                : scaled(historyPoints, denominator),
+              current,
+              historyState,
+              currentLabel
+            );
+          };
+          return h.div
+            .class("machine-charts")
+            .children(
+              series(
+                "CPU",
+                value.cpu,
+                value.cpuHistory,
+                "CPU in use, percent of capacity",
+                capacity.cores
+              ),
+              series(
+                "Memory",
+                value.memory,
+                value.memoryHistory,
+                "Memory in use, percent of capacity",
+                capacity.bytes
+              ),
+              series(
+                "Disk",
+                value.disk,
+                value.diskHistory,
+                "Disk in use, percent of volume capacity"
+              )
+            );
         },
       });
     },

@@ -1,7 +1,7 @@
 // The Select and Menu contract: the trigger is a combobox whose
 // aria-expanded tells the truth, the open list is a listbox of options with
 // aria-selected on the chosen one, the keyboard opens, moves, selects and
-// escapes through the kit's own behaviour, and a disabled option is present
+// escapes, and a disabled option is present
 // but cannot be picked. A Menu carries actions with the same mechanics.
 import { it } from "@effect/vitest";
 import { Effect } from "effect";
@@ -181,6 +181,8 @@ describe("the menu", () => {
       assert.equal(trigger.attrs["aria-haspopup"], "menu");
       assert.equal(trigger.attrs["aria-expanded"], "true");
       assert.equal(popup.attrs["data-open"], "");
+      assert.equal(trigger.attrs["aria-controls"], popup.attrs.id);
+      assert.equal(popup.attrs["aria-labelledby"], trigger.attrs.id);
       assert.equal(optionOf(root, "restart").attrs.role, "menuitem");
       assert.equal(optionOf(root, "delete").attrs["aria-disabled"], "true");
     }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
@@ -225,6 +227,49 @@ describe("the menu", () => {
       assert.equal(root.emitted.length, 0);
       assert.equal(root.model()?.open, true);
     }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
+  );
+
+  it.effect(
+    "keyboard opening, wrapping and typeahead keep actions separate from focus",
+    () =>
+      Effect.gen(function* () {
+        const root = yield* TestHost.mount(Menu, {
+          items: ACTIONS,
+          label: "Actions",
+        });
+        Locator.fire(
+          at(root, Locator.tag("button")),
+          "keydown",
+          keyEvent("ArrowUp")
+        );
+        yield* TestHost.settle;
+        assert.equal(optionOf(root, "drain").attrs.tabindex, "0");
+
+        const press = (key: string) =>
+          Locator.fire(
+            at(root, Locator.attr("role", "menu")),
+            "keydown",
+            keyEvent(key)
+          );
+        press("End");
+        yield* TestHost.settle;
+        assert.equal(optionOf(root, "delete").attrs.tabindex, "0");
+        press("Enter");
+        yield* TestHost.settle;
+        assert.equal(root.emitted.length, 0);
+        assert.equal(root.model()?.open, true);
+
+        press("ArrowDown");
+        yield* TestHost.settle;
+        assert.equal(optionOf(root, "restart").attrs.tabindex, "0");
+        press("d");
+        yield* TestHost.settle;
+        assert.equal(optionOf(root, "drain").attrs.tabindex, "0");
+        press("Enter");
+        yield* TestHost.settle;
+        assert.deepEqual(root.emitted, [{ _tag: "Picked", action: "drain" }]);
+        assert.equal(root.model()?.open, false);
+      }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
   );
 
   it.effect("Escape closes the open menu", () =>

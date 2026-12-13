@@ -25,7 +25,7 @@ import type { InstantSample } from "@homelab/victoriametrics/victoriametrics";
 import { Effect, Ref, Schedule } from "effect";
 import type { Scope } from "effect";
 
-import { nowSeconds } from "./dev-clock.ts";
+import { nowIso, nowSeconds } from "./dev-clock.ts";
 import { samplesByNode } from "./machines-folds.ts";
 
 // One grouped instant query, as the metrics boundary answers it.
@@ -38,6 +38,7 @@ interface UsageRefs {
   readonly usageRef: Ref.Ref<readonly MachineUsage[]>;
   readonly usageIssuesRef: Ref.Ref<readonly MachineUsageIssue[]>;
   readonly usageUnavailableRef: Ref.Ref<boolean>;
+  readonly usageUpdateRef: Ref.Ref<string | null>;
 }
 
 // One reading, as a percent. CPU cores and memory bytes scale against
@@ -133,6 +134,7 @@ export const collectUsageOnce = (
     yield* Ref.set(refs.usageRef, usage);
     yield* Ref.set(refs.usageIssuesRef, issues);
     yield* Ref.set(refs.usageUnavailableRef, false);
+    yield* Ref.set(refs.usageUpdateRef, nowIso());
   });
 
 // The poll's cadence, jittered so a page refresh that restarts many

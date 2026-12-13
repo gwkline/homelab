@@ -17,10 +17,13 @@ const reportsLive = <A, E>(
 ): Stream.Stream<A, E> => {
   const onStatus = hooks?.onStatus;
   if (onStatus === undefined) {
-    return stream;
+    return Stream.concat(stream, Stream.never);
   }
   return Stream.unwrap(
-    Effect.andThen(onStatus({ _tag: "live" }), Effect.succeed(stream))
+    Effect.andThen(
+      onStatus({ _tag: "live" }),
+      Effect.succeed(Stream.concat(stream, Stream.never))
+    )
   );
 };
 
@@ -40,11 +43,33 @@ export const machineFixture = (
 ): Machine => ({
   arch: "amd64",
   conditions: [
-    { status: ready ? "True" : "False", type: "Ready" },
-    { status: "False", type: "MemoryPressure" },
-    { status: "False", type: "DiskPressure" },
-    { status: "False", type: "PIDPressure" },
-    { status: "False", type: "NetworkUnavailable" },
+    {
+      lastTransitionTime: ready
+        ? "2026-11-01T09:02:00Z"
+        : "2026-12-08T22:41:00Z",
+      status: ready ? "True" : "Unknown",
+      type: "Ready",
+    },
+    {
+      lastTransitionTime: "2026-11-01T09:02:00Z",
+      status: "False",
+      type: "MemoryPressure",
+    },
+    {
+      lastTransitionTime: "2026-11-01T09:02:00Z",
+      status: "False",
+      type: "DiskPressure",
+    },
+    {
+      lastTransitionTime: "2026-11-01T09:02:00Z",
+      status: "False",
+      type: "PIDPressure",
+    },
+    {
+      lastTransitionTime: "2026-11-01T09:02:00Z",
+      status: "False",
+      type: "NetworkUnavailable",
+    },
   ],
   cordoned: false,
   cpuCores: capacities.cores,

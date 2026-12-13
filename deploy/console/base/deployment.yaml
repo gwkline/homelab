@@ -27,6 +27,10 @@ spec:
           env:
             - name: NODE_EXTRA_CA_CERTS
               value: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+            - name: CONSOLE_AUTH_DIR
+              value: /secrets-console-auth
+            - name: CONSOLE_TRUST_TAILNET_LOGIN
+              value: "true"
           ports:
             - name: http
               containerPort: 8788
@@ -41,6 +45,10 @@ spec:
             capabilities:
               drop: [ALL]
             readOnlyRootFilesystem: true
+          volumeMounts:
+            - name: console-auth
+              mountPath: /secrets-console-auth
+              readOnly: true
           startupProbe:
             httpGet:
               path: /healthz
@@ -56,3 +64,11 @@ spec:
               path: /readyz
               port: http
             periodSeconds: 10
+      volumes:
+        - name: console-auth
+          secret:
+            secretName: console-auth
+            optional: true
+            items:
+              - key: users
+                path: users

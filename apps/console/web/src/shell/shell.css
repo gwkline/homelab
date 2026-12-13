@@ -235,3 +235,18 @@
     padding: var(--s8) var(--s10);
   }
 }
+
+.status-readonly {
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+.panel-link {
+  color: var(--accent);
+  white-space: nowrap;
+}
+@media (max-width: 45rem) {
+  .statusbar-inner {
+    flex-wrap: wrap;
+    gap: var(--s2);
+  }
+}

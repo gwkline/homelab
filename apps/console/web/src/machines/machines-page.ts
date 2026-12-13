@@ -15,8 +15,9 @@ import "./machines-list.css";
 import { MachineQueries } from "./queries.ts";
 
 const MachinesPage = MachinesPageDef.make({
-  init: () => ({}),
+  init: () => ({ cardPage: 0 }),
   update: {
+    ChangeCardPage: ($, { page }) => $.evolve({ cardPage: page }),
     PressedRow: ($, { name }) =>
       $.run(
         Router.push(AppRoute, AppRoute.Machine({ params: { name } })).pipe(
@@ -45,7 +46,7 @@ const MachinesPage = MachinesPageDef.make({
         }).pipe(Command.asNoop)
       ),
   },
-  view: (h, _model) => {
+  view: (h, model) => {
     const route = h.props.route._tag === "Machines" ? h.props.route : null;
     const filter = route?.search.filter ?? "";
     const sort: SortColumn = route?.search.sort ?? "name";
@@ -69,7 +70,12 @@ const MachinesPage = MachinesPageDef.make({
         }),
         reading.data === null
           ? h.p.attr("role", "status").children("Connecting to the cluster…")
-          : listBodyFragment(h, reading.data, reading, { dir, filter, sort })
+          : listBodyFragment(h, reading.data, reading, {
+              cardPage: model.cardPage,
+              dir,
+              filter,
+              sort,
+            })
       );
   },
 });

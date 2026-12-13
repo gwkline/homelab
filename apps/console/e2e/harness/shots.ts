@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 // SP-18: one command regenerates every screenshot deterministically.
@@ -9,6 +10,8 @@ import path from "node:path";
 // docs/screens/console/shots/, and fails on any axe violation —
 // accessibility is part of the screenshot's contract, not a garnish.
 import { AxeBuilder } from "@axe-core/playwright";
+import { NodeRuntime } from "@effect/platform-node";
+import { Config, ConfigProvider, Effect } from "effect";
 import { chromium } from "playwright";
 
 // Paths resolve from this harness's own module, so the command runs
@@ -17,7 +20,7 @@ const APP_ROOT = path.resolve(import.meta.dirname, "../..");
 const REPO_ROOT = path.resolve(APP_ROOT, "../..");
 const DEV_ENTRY = path.join(APP_ROOT, "server/src/dev.ts");
 const WEB_DIST = path.join(APP_ROOT, "web/dist");
-const OUT_DIR = path.join(REPO_ROOT, "docs/screens/console/shots");
+const DEFAULT_OUT_DIR = path.join(REPO_ROOT, "docs/screens/console/shots");
 const MACHINES_ROUTE = "/machines";
 // The fixture world's named machine: the detail page's shot uses the
 // node every scenario keeps, so the archive shows the reference
@@ -37,6 +40,11 @@ const startServer = (): Promise<{
   readonly port: number;
 }> =>
   new Promise((resolve, reject) => {
+    const authDir = mkdtempSync(path.join(tmpdir(), "console-shots-"));
+    writeFileSync(
+      path.join(authDir, "users"),
+      "fixture=fixture@example.test\n"
+    );
     const child = spawn(
       process.execPath,
       ["--experimental-strip-types", DEV_ENTRY],
@@ -50,8 +58,10 @@ const startServer = (): Promise<{
           // constant, like every other fixture fact.
           // slop: the spawn env is this entry point's own wiring
           ...process.env,
+          CONSOLE_AUTH_DIR: authDir,
           CONSOLE_PORT: "0",
           CONSOLE_SHOTS_NOW: "2026-12-10T11:00:00Z",
+          CONSOLE_TRUST_TAILNET_LOGIN: "true",
           CONSOLE_WEB_DIST: WEB_DIST,
         },
         stdio: ["ignore", "pipe", "pipe"],
@@ -67,7 +77,10 @@ const startServer = (): Promise<{
         resolve({
           close: () =>
             new Promise<void>((done) => {
-              child.on("exit", () => done());
+              child.on("exit", () => {
+                rmSync(authDir, { force: true, recursive: true });
+                done();
+              });
               child.kill("SIGTERM");
             }),
           port: Number(match),
@@ -90,13 +103,13 @@ const waitForText = async (
   selector: string
 ): Promise<void> => {
   await page.locator(selector).first().waitFor({
-    state: "attached",
+    state: "visible",
     timeout: 10_000,
   });
 };
 
-const run = async (): Promise<void> => {
-  mkdirSync(OUT_DIR, { recursive: true });
+const run = async (outDir: string): Promise<void> => {
+  mkdirSync(outDir, { recursive: true });
   const server = await startServer();
   const browser = await chromium.launch();
   const violations: string[] = [];
@@ -105,7 +118,9 @@ const run = async (): Promise<void> => {
   // slop: the cleanup boundary, not a failure flow
   try {
     for (const theme of THEMES) {
-      const context = await browser.newContext();
+      const context = await browser.newContext({
+        extraHTTPHeaders: { "tailscale-user-login": "fixture@example.test" },
+      });
       await context.addInitScript(
         ([key, value]) => {
           window.localStorage.setItem(key, value);
@@ -123,7 +138,7 @@ const run = async (): Promise<void> => {
       for (const width of WIDTHS) {
         await page.setViewportSize({ height: 800, width });
         for (const [name, route, ready] of [
-          ["machines", MACHINES_ROUTE, "table"],
+          ["machines", MACHINES_ROUTE, ".machines-results:visible"],
           ["machine", MACHINE_ROUTE, '[aria-label="Conditions for server"]'],
           ["gallery", GALLERY_ROUTE, '[aria-label="Design gallery"]'],
         ] as const) {
@@ -148,7 +163,12 @@ const run = async (): Promise<void> => {
               });
             });
           });
-          const file = `${OUT_DIR}/${theme}-${width}-${name}.png`;
+          // The app scrolls inside the viewport; expand that scroll container for evidence.
+          await page.addStyleTag({
+            content:
+              ".shell, .main-col { height: auto !important; overflow: visible !important; } .main { overflow: visible !important; }",
+          });
+          const file = `${outDir}/${theme}-${width}-${name}.png`;
           await page.screenshot({ fullPage: true, path: file });
           process.stdout.write(`shot ${file}\n`);
           const results = await new AxeBuilder({ page }).analyze();
@@ -175,4 +195,14 @@ const run = async (): Promise<void> => {
   );
 };
 
-await run();
+const shots = Config.String("CONSOLE_SHOTS_DIR")
+  .pipe(Config.withDefault(DEFAULT_OUT_DIR))
+  .pipe(Effect.flatMap((outDir) => Effect.promise(() => run(outDir))));
+
+NodeRuntime.runMain(
+  Effect.provideService(
+    shots,
+    ConfigProvider.ConfigProvider,
+    ConfigProvider.fromEnv()
+  )
+);

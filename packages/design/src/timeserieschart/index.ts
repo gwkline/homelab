@@ -92,8 +92,8 @@ export const TimeSeriesChart = <M>(
       const low = Math.min(...values);
       const high = Math.max(...values);
       const latest = series.points.at(-1);
-      const now = latest === undefined ? "none" : format(latest.value);
-      return `${series.label}: now ${now}, range ${format(low)}–${format(high)}`;
+      const latestValue = latest === undefined ? "none" : format(latest.value);
+      return `${series.label}: latest ${latestValue}, range ${format(low)}–${format(high)}`;
     })
     .join("; ");
 

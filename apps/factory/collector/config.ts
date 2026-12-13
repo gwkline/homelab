@@ -185,8 +185,12 @@ export const configFromEnv = (
     )
   );
 
-const toLegacyConfigError = (error: CollectorConfigError): ConfigError =>
-  new ConfigError(error.message);
+const toLegacyConfigError = (error: CollectorConfigError): ConfigError => {
+  const message = error.message.includes('at ["repos"]')
+    ? `FACTORY_REPOS is required: ${error.message}`
+    : error.message;
+  return new ConfigError(message);
+};
 
 // The synchronous adapter the loop still calls; FA-05 moves that caller onto
 // configFromEnv. This is the one place a config failure leaves the typed

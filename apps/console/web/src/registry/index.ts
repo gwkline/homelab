@@ -9,12 +9,11 @@ import { Component } from "effect/ui";
 import { MachinePageLive } from "../machines/machine-page.ts";
 import { MachinesPageLive } from "../machines/machines-page.ts";
 import { MachinesNav } from "../machines/machines-route.ts";
+import { loadGallery } from "./main.ts";
 import type { NavEntry } from "./page.ts";
 import { AppRoute } from "./routes.ts";
 
-const Gallery = Component.lazy("DesignGallery", () =>
-  import("../gallery/route.ts").then((module) => module.GalleryLive)
-);
+const Gallery = Component.lazy("DesignGallery", loadGallery);
 
 // The shell's children, keyed as its view places them. Each entry
 // carries its own condition: the detail page unmounts when its route

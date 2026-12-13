@@ -34,10 +34,33 @@
   .machines-narrow {
     display: block;
   }
+  .machines-narrow .data-table-card-title a {
+    color: var(--accent);
+    overflow-wrap: anywhere;
+  }
   .machines-sort {
     display: flex;
     flex-wrap: wrap;
     gap: var(--s2);
     margin-bottom: var(--s3);
   }
+  .machines-sort .th-sort {
+    width: auto;
+    border: var(--hairline) solid var(--border);
+    border-radius: var(--r-sm);
+    background: var(--surface);
+    font-size: var(--text-sm);
+  }
+  .machines-sort .th-sort:hover,
+  .machines-sort .th-sort[aria-pressed="true"] {
+    background: var(--accent-surface);
+    color: var(--accent);
+  }
+}
+
+.machines-pagination {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  margin-top: var(--s3);
 }

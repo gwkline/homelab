@@ -137,10 +137,14 @@ export const chartPanel = MachinePageDef.fragment(
     h,
     label: string,
     points: readonly { readonly at: number; readonly value: number }[] | null,
-    current: number,
+    current: string,
+    historyState: string | null,
     subject: string
-  ) =>
-    h.section
+  ) => {
+    const state =
+      historyState ??
+      (points === null ? "No capacity to scale against." : null);
+    return h.section
       .attrs({ "aria-label": `${subject} over the last 24 hours` })
       .class("panel")
       .children(
@@ -150,23 +154,18 @@ export const chartPanel = MachinePageDef.fragment(
             h.h2.class("panel-title").children(label),
             h.span
               .class("data machine-chart-current")
-              .children(
-                h.span.class("sr-only").children("Current: "),
-                percent(current)
-              )
+              .children(h.span.class("sr-only").children("Current: "), current)
           ),
         h.div.class("panel-body").children(
-          points === null
-            ? h.p
-                .attr("role", "status")
-                .class("chart-state")
-                .children("No capacity to scale against.")
-            : TimeSeriesChart(h, {
+          state === null && points !== null
+            ? TimeSeriesChart(h, {
                 format: percent,
                 scale: { max: 100, min: 0 },
                 series: [{ label, points }],
                 subject,
               })
+            : h.p.attr("role", "status").class("chart-state").children(state)
         )
-      )
+      );
+  }
 );

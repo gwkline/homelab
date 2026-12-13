@@ -71,16 +71,17 @@ export class MachinesState extends Context.Service<
       const usageRef = yield* Ref.make<readonly MachineUsage[]>([]);
       const usageIssuesRef = yield* Ref.make<readonly MachineUsageIssue[]>([]);
       const usageUnavailableRef = yield* Ref.make<boolean>(false);
+      const usageUpdateRef = yield* Ref.make<string | null>(null);
       const trendRef = yield* Ref.make<{
         readonly cpu: readonly TrendSample[];
         readonly memory: readonly TrendSample[];
       }>({ cpu: [], memory: [] });
 
-      // Dropping, not bounded: every element is whole state, so a slow
-      // subscriber loses nothing it cannot recover from the next
-      // element, and the fold never blocks behind it.
-      const machineFeeds = yield* PubSub.dropping<MachineFeed>(64);
-      const podFeeds = yield* PubSub.dropping<PodFeed>(64);
+      // Keep only the newest whole-state envelope. A slow subscriber
+      // can skip intermediate states and still converge without waiting
+      // for another source event; publishing never waits for consumers.
+      const machineFeeds = yield* PubSub.sliding<MachineFeed>(1);
+      const podFeeds = yield* PubSub.sliding<PodFeed>(1);
 
       const publishMachines = Effect.gen(function* () {
         const machines = yield* Ref.get(machinesRef);
@@ -88,6 +89,7 @@ export class MachinesState extends Context.Service<
         const lastUpdatedAt = yield* Ref.get(nodeUpdateRef);
         const usage = yield* Ref.get(usageRef);
         const usageIssues = yield* Ref.get(usageIssuesRef);
+        const usageLastUpdatedAt = yield* Ref.get(usageUpdateRef);
         const usageUnavailable = yield* Ref.get(usageUnavailableRef);
         const usageTrend = yield* Ref.get(trendRef);
         yield* PubSub.publish(machineFeeds, {
@@ -97,6 +99,7 @@ export class MachinesState extends Context.Service<
           status: nodeStatus.status,
           usage,
           usageIssues,
+          usageLastUpdatedAt,
           usageTrend,
           usageUnavailable,
         });
@@ -170,17 +173,21 @@ export class MachinesState extends Context.Service<
       yield* drainPods;
 
       // The usage poll runs once at boot and on its jittered schedule;
-      // every pass publishes, and a metrics failure flips the whole
-      // usage section to unavailable rather than guessing per machine.
+      // every pass publishes. A failed metrics poll keeps the last
+      // successful values and marks them stale independently of the
+      // Kubernetes watch freshness.
       const collectUsage = collectUsageOnce(
         (promql) => vm.queryInstantLabeled({ promql }),
-        { machinesRef, usageIssuesRef, usageRef, usageUnavailableRef }
+        {
+          machinesRef,
+          usageIssuesRef,
+          usageRef,
+          usageUnavailableRef,
+          usageUpdateRef,
+        }
       ).pipe(
         Effect.catchTag("MetricsError", () =>
-          Effect.andThen(
-            Ref.set(usageUnavailableRef, true),
-            Ref.set(usageRef, [])
-          )
+          Ref.set(usageUnavailableRef, true)
         ),
         Effect.andThen(publishMachines),
         Effect.repeat(usageSchedule),
@@ -201,6 +208,7 @@ export class MachinesState extends Context.Service<
             Ref.get(nodeUpdateRef),
             Ref.get(usageRef),
             Ref.get(usageIssuesRef),
+            Ref.get(usageUpdateRef),
             Ref.get(trendRef),
             Ref.get(usageUnavailableRef),
           ]),
@@ -210,6 +218,7 @@ export class MachinesState extends Context.Service<
             lastUpdatedAt,
             usage,
             usageIssues,
+            usageLastUpdatedAt,
             usageTrend,
             usageUnavailable,
           ]) =>
@@ -220,6 +229,7 @@ export class MachinesState extends Context.Service<
               status: nodeStatus.status,
               usage,
               usageIssues,
+              usageLastUpdatedAt,
               usageTrend,
               usageUnavailable,
             })

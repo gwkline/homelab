@@ -132,3 +132,14 @@
   align-items: center;
   color: var(--accent);
 }
+
+/* The action menu is in the top layer. An outside press dismisses it
+ * without activating a control underneath it. */
+.menu-positioner::backdrop {
+  background: transparent;
+  touch-action: none;
+}
+
+html:has(.menu-positioner:popover-open) {
+  overflow: hidden;
+}

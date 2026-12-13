@@ -1,5 +1,6 @@
 import { StatusBadge } from "@homelab/design/Status";
 import type { Machine, MachineCondition } from "@homelab/domain/machine";
+import { DateTime, Option } from "effect";
 import type { Html } from "effect/ui/html";
 
 import "./machine-conditions.css";
@@ -29,13 +30,31 @@ export const conditionRows = (
         type,
       }
   );
-  const extensions = reported.filter(
-    (condition) => !STANDARD_TYPE_SET.has(condition.type)
-  );
+  const seen = new Set<string>(STANDARD_TYPES);
+  const extensions = reported.filter((condition) => {
+    if (seen.has(condition.type)) {
+      return false;
+    }
+    seen.add(condition.type);
+    return true;
+  });
   return [...standard, ...extensions];
 };
 
-const badgeStatus = (condition: DisplayCondition): "ok" | "danger" | "warn" => {
+const transitionTime = (iso: string | null | undefined): string => {
+  if (iso === null || iso === undefined) {
+    return "Transition time unavailable";
+  }
+  return Option.match(DateTime.make(iso), {
+    onNone: () => "Transition time unavailable",
+    onSome: (time) =>
+      `Since ${DateTime.formatIso(time).slice(0, 16).replace("T", " ")} UTC`,
+  });
+};
+
+const badgeStatus = (
+  condition: DisplayCondition
+): "ok" | "danger" | "warn" | "neutral" => {
   if (condition.status === "Unreported" || condition.status === "Unknown") {
     return "warn";
   }
@@ -45,7 +64,7 @@ const badgeStatus = (condition: DisplayCondition): "ok" | "danger" | "warn" => {
   if (STANDARD_TYPE_SET.has(condition.type)) {
     return condition.status === "False" ? "ok" : "danger";
   }
-  return "warn";
+  return "neutral";
 };
 
 export const MachineConditions = <M>(h: Html.H<M>, machine: Machine) =>
@@ -58,27 +77,23 @@ export const MachineConditions = <M>(h: Html.H<M>, machine: Machine) =>
         .children(h.h2.class("panel-title").children("Conditions")),
       h.div.class("panel-body").children(
         h.ul.class("machine-conditions").children(
-          ...conditionRows(machine.conditions).map((condition, index) =>
+          ...conditionRows(machine.conditions).map((condition) =>
             h.li
-              .key(`${condition.type}-${index}`)
+              .key(condition.type)
               .class("machine-condition")
               .children(
                 h.span.class("machine-condition-type").children(condition.type),
-                StatusBadge(
-                  h,
-                  badgeStatus(condition),
-                  condition.status === "Unreported"
-                    ? "Unreported"
-                    : condition.status
-                ),
+                StatusBadge(h, badgeStatus(condition), condition.status),
                 h.span
                   .class("machine-condition-transition")
-                  .children(
-                    condition.lastTransitionTime === undefined ||
-                      condition.lastTransitionTime === null
-                      ? "No transition time reported"
-                      : `Transitioned ${new Date(condition.lastTransitionTime).toLocaleString()}`
-                  )
+                  .children(transitionTime(condition.lastTransitionTime)),
+                ...(condition.reason
+                  ? [
+                      h.span
+                        .class("machine-condition-reason")
+                        .children(condition.reason),
+                    ]
+                  : [])
               )
           )
         )

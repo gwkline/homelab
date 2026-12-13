@@ -214,7 +214,7 @@ describe("the chart", () => {
       const frame = root.get(Locator.attr("role", "img"));
       const words = frame.attrs?.["aria-label"] ?? "";
       assert.include(words, "Machine load");
-      assert.include(words, "now 40%");
+      assert.include(words, "latest 40%");
       assert.include(words, "CPU");
     }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
   );

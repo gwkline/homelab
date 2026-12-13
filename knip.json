@@ -25,6 +25,7 @@
         "web/src/gallery/*.ts",
         "perf/*.ts",
         "playwright.config.ts",
+        "e2e/coexistence/*.ts",
         "e2e/parity/*.ts",
         "server/src/feeds/**/*.test.ts"
       ],
