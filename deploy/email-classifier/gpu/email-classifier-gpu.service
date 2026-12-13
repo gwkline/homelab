@@ -1,0 +1,36 @@
+[Unit]
+Description=Private GPU email classifier
+Wants=network-online.target
+After=network-online.target nvidia-persistenced.service
+Requires=nvidia-persistenced.service
+RequiresMountsFor=/srv/nas
+ConditionPathIsMountPoint=/srv/nas
+
+[Service]
+Type=simple
+User=gkline
+Group=gkline
+WorkingDirectory=/home/gkline/.local/share/email-classifier-gpu
+Environment=HF_HUB_OFFLINE=1
+Environment=TRANSFORMERS_OFFLINE=1
+Environment=PYTHONUNBUFFERED=1
+Environment=HF_HOME=/var/lib/email-classifier-gpu/huggingface
+StateDirectory=email-classifier-gpu
+UMask=0077
+ExecStartPre=/bin/sh -c 'test "$(/usr/bin/findmnt -n -o UUID /srv/nas)" = "efe03507-2908-4ea0-96c0-674eaa9be574"'
+ExecStartPre=/usr/bin/test -c /dev/nvidia-uvm
+ExecStart=/home/gkline/.local/share/email-classifier-gpu/venv/bin/python -m uvicorn main:app --host 127.0.0.1 --port 18080 --no-access-log
+Restart=on-failure
+RestartSec=5
+TimeoutStartSec=180
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ReadOnlyPaths=/srv/nas/files/email-classifier-local/artifacts/neural-fused-v4
+
+[Install]
+WantedBy=multi-user.target
