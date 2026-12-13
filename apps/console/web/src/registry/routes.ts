@@ -12,6 +12,7 @@ import {
 } from "../namespaces/namespaces-route.ts";
 import { OverviewRoute } from "../overview/overview-route.ts";
 import { PodRoute, PodsRoute } from "../pods/pods-route.ts";
+import { ServiceRoute, ServicesRoute } from "../services/services-route.ts";
 import { StorageRoute } from "../storage/storage-route.ts";
 import { WorkloadsRoute } from "../workloads/workloads-route.ts";
 
@@ -28,6 +29,8 @@ export const AppRoute = Route.union({
   Pods: PodsRoute,
   Storage: StorageRoute,
   Workloads: WorkloadsRoute,
+  Service: ServiceRoute,
+  Services: ServicesRoute,
   NotFound: Route.make("/*", {}),
 });
 export type AppRoute = typeof AppRoute.Type;

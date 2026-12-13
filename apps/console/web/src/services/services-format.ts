@@ -1,0 +1,208 @@
+import type { ServicesWatch } from "@homelab/api/services";
+import type { Service } from "@homelab/domain/service";
+
+export type ServiceSort =
+  | "name"
+  | "name-desc"
+  | "namespace"
+  | "namespace-desc"
+  | "type"
+  | "type-desc";
+
+export const freshness = (status: ServicesWatch["servicesStatus"]) => {
+  switch (status) {
+    case "live": {
+      return "Live service data · selector-matched pods are observed pods, not confirmed endpoints.";
+    }
+    case "reconnecting": {
+      return "Reconnecting · showing last observed services where available.";
+    }
+    case "permission-denied": {
+      return "Service access denied · showing last observed services where available.";
+    }
+    default: {
+      return "Service state unavailable.";
+    }
+  }
+};
+export const addressText = (service: Service) => {
+  if (service.type === "ExternalName") {
+    return service.externalName ?? "External name unavailable";
+  }
+  const values = [
+    ...service.clusterIps.filter((ip) => ip !== "None"),
+    ...(service.clusterIps.length === 0 && service.clusterIp !== null
+      ? [service.clusterIp]
+      : []),
+    ...service.externalIps,
+    ...service.loadBalancer.flatMap(({ hostname, ip }) =>
+      [ip, hostname].filter((value): value is string => value !== null)
+    ),
+  ];
+  const unique = [...new Set(values)];
+  if (unique.length > 0) {
+    return unique.join(", ");
+  }
+  if (service.clusterIp === "None") {
+    return "Headless · no cluster IP";
+  }
+  return "No address reported";
+};
+export const declaredPorts = (service: Service) =>
+  service.ports.length === 0
+    ? "No ports declared"
+    : service.ports
+        .map(
+          (port) =>
+            `${port.name === null ? "" : `${port.name}: `}${port.port}/${port.protocol} → ${port.targetPort}`
+        )
+        .join(", ");
+export const selectorText = (service: Service) => {
+  const entries = Object.entries(service.selector);
+  return entries.length === 0
+    ? "No selector declared"
+    : entries.map(([key, value]) => `${key}=${value}`).join(", ");
+};
+
+export const missingServiceText = (
+  watch: ServicesWatch | null,
+  state: string
+) => {
+  if (watch === null) {
+    if (state === "denied") {
+      return "Service data access denied.";
+    }
+    if (state === "down") {
+      return "Service data is unavailable.";
+    }
+    return "Loading observed services…";
+  }
+  if (watch.servicesStatus === "permission-denied") {
+    return "Service access denied; this service is not present in the last observed data.";
+  }
+  if (watch.servicesStatus === "reconnecting") {
+    return "Service data is reconnecting; this service is not present in the last observed data.";
+  }
+  return "This service is not currently observed.";
+};
+
+export const serviceNeedsRetry = (
+  watch: ServicesWatch | null,
+  state: string
+) =>
+  watch === null
+    ? state === "down" || state === "denied"
+    : state === "down" || watch.servicesStatus !== "live";
+
+export const serviceMissingRole = (
+  watch: ServicesWatch | null,
+  state: string
+) => {
+  if (watch === null) {
+    return state === "denied" ? "alert" : "status";
+  }
+  return watch.servicesStatus === "permission-denied" ? "alert" : "status";
+};
+
+export const selectorMatchMessage = (
+  service: Service,
+  pods: ServicesWatch["services"][number]["pods"],
+  status: ServicesWatch["podsStatus"]
+): string | null => {
+  if (Object.keys(service.selector).length === 0) {
+    return "No selector is declared, so pod matches are not evaluated.";
+  }
+  if (status === "permission-denied") {
+    return "Pod access denied; selector matches are unavailable.";
+  }
+  if (status === "reconnecting") {
+    return "Pod data is reconnecting; selector matches may be incomplete.";
+  }
+  if (pods.length === 0) {
+    return "No observed pods match this selector in the service namespace.";
+  }
+  return null;
+};
+
+export const selectorCountText = (
+  service: Service,
+  pods: ServicesWatch["services"][number]["pods"],
+  status: ServicesWatch["podsStatus"]
+) => {
+  if (Object.keys(service.selector).length === 0) {
+    return "No selector";
+  }
+  if (status === "permission-denied") {
+    return "Pod access denied";
+  }
+  if (status === "reconnecting") {
+    return "Pod data reconnecting";
+  }
+  return `${pods.length} observed pods`;
+};
+
+export const podStatusLabel = (status: ServicesWatch["podsStatus"]) => {
+  if (status === "live") {
+    return "Pod selector data live";
+  }
+  if (status === "permission-denied") {
+    return "Pod access denied";
+  }
+  return "Pod data reconnecting";
+};
+
+const noServicesText = (watch: ServicesWatch) => {
+  if (watch.servicesStatus === "permission-denied") {
+    return "Service access denied; no last observed services are available.";
+  }
+  if (watch.servicesStatus === "reconnecting") {
+    return "Service data reconnecting; no last observed services are available.";
+  }
+  return "No services are currently observed.";
+};
+
+export const emptyResultText = (
+  watch: ServicesWatch,
+  matchingCount: number
+) => {
+  if (watch.services.length === 0) {
+    return noServicesText(watch);
+  }
+  if (matchingCount === 0) {
+    return "No services match the current search and scope.";
+  }
+  return "No services are currently observed.";
+};
+
+export const serviceSortColumn = (sort: ServiceSort) => {
+  if (sort === "name" || sort === "name-desc") {
+    return "name";
+  }
+  if (sort === "namespace" || sort === "namespace-desc") {
+    return "namespace";
+  }
+  return "type";
+};
+
+export const serviceSortValue = (
+  service: Service,
+  sort: ReturnType<typeof serviceSortColumn>
+) => {
+  if (sort === "type") {
+    return service.type;
+  }
+  if (sort === "namespace") {
+    return service.namespace;
+  }
+  return service.name;
+};
+
+export const initialReadText = (state: string) => {
+  if (state === "denied") {
+    return "Service data access denied.";
+  }
+  if (state === "down") {
+    return "Service data is unavailable. Reload to retry.";
+  }
+  return "Loading observed services…";
+};

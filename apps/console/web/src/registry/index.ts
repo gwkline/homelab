@@ -15,16 +15,18 @@ import { NamespacesNav } from "../namespaces/namespaces-route.ts";
 import { OverviewPageLive } from "../overview/overview-page.ts";
 import { OverviewNav } from "../overview/overview-route.ts";
 import { PodsNav } from "../pods/pods-route.ts";
+import { ServicesNav } from "../services/services-route.ts";
 import { StoragePageLive } from "../storage/storage-page.ts";
 import { StorageNav } from "../storage/storage-route.ts";
 import { WorkloadsNav } from "../workloads/workloads-route.ts";
-import { loadGallery, loadPods, loadWorkloads } from "./main.ts";
+import { loadGallery, loadPods, loadServices, loadWorkloads } from "./main.ts";
 import type { NavEntry } from "./page.ts";
 import { AppRoute } from "./routes.ts";
 
 const Gallery = Component.lazy("DesignGallery", loadGallery);
 const Pods = Component.lazy("Pods", loadPods);
 const Workloads = Component.lazy("Workloads", loadWorkloads);
+const Services = Component.lazy("ServicesPage", loadServices);
 
 // The shell's children, keyed as its view places them. Each entry
 // carries its own condition: the detail page unmounts when its route
@@ -58,6 +60,15 @@ export const childrenOf = (
           : "list",
       props: { route },
     }),
+  services:
+    (route._tag === "Services" || route._tag === "Service") &&
+    Component.child(Services, {
+      key:
+        route._tag === "Service"
+          ? `${route.params.namespace}/${route.params.name}`
+          : "list",
+      props: { route },
+    }),
   storage:
     route._tag === "Storage" &&
     Component.child(StoragePageLive, { props: { route } }),
@@ -82,4 +93,5 @@ export const navEntries: readonly NavEntry[] = [
     ...WorkloadsNav,
     href: () => AppRoute.Workloads.href({ params: { "*": "" } }),
   },
+  { ...ServicesNav, href: () => AppRoute.Services.href() },
 ];

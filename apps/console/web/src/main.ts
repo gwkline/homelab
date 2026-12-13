@@ -14,9 +14,9 @@ import { MachinesClient } from "./client.ts";
 import { MachineQueries } from "./machines/queries.ts";
 import { loadMachineSavedFilters } from "./machines/saved-filters.ts";
 import { PodsQueries } from "./pods/queries.ts";
+import { AppRoute } from "./registry/routes.ts";
 
 import "./styles.css";
-import { AppRoute } from "./registry/routes.ts";
 import { restoreShellScroll } from "./shell/scroll.ts";
 import { savedTheme } from "./theme.ts";
 

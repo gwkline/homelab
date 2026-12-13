@@ -4,6 +4,7 @@ import { Effect, Layer, Stream } from "effect";
 import { KubernetesError } from "./errors.ts";
 import type { NodeEvent, PodEvent, ResourceEvent } from "./errors.ts";
 import { podFixture } from "./fake-pod.ts";
+import { selectorPod, serviceFixture } from "./fake-services.ts";
 import { Kubernetes } from "./kubernetes.ts";
 import type { ReconnectHooks } from "./reconnect.ts";
 import type { KindSpec } from "./registry.ts";
@@ -209,13 +210,22 @@ export const KubernetesFake = Layer.succeed(Kubernetes)(
     // The fake replays its script once; a permanent failure is the only
     // status transition it can report. A generic watchKind answers with
     // the same empty-SYNC story, so every registered kind serves here.
-    // The fake answers any registered kind with an empty snapshot:
-    // its job is the connection story, not the kind's data.
-    watchKind: <A>(_spec: KindSpec<A>, hooks?: ReconnectHooks | undefined) =>
-      reportsLive<ResourceEvent<A>, never>(
+    watchKind: <A>(spec: KindSpec<A>, hooks?: ReconnectHooks | undefined) => {
+      let values: readonly unknown[] = [];
+      if (spec.name === "services") {
+        values = serviceFixture;
+      } else if (spec.name === "pods") {
+        values = [selectorPod];
+      }
+      return reportsLive<ResourceEvent<A>, never>(
         hooks,
-        Stream.succeed<ResourceEvent<A>>({ type: "SYNC", values: [] })
-      ),
+        Stream.succeed<ResourceEvent<A>>({
+          type: "SYNC",
+          // slop: fixture selection by registered kind name determines its event type
+          values: values as readonly A[],
+        })
+      );
+    },
     watchNodes: (hooks) =>
       reportsLive(hooks, Stream.fromIterable(initialNodes)),
     watchPods: (hooks) => reportsLive(hooks, Stream.fromIterable(initialPods)),

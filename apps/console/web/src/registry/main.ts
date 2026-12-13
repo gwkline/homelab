@@ -23,3 +23,11 @@ export const loadPods = () =>
       (module) => module.PodsPageLive
     )
   );
+
+export const loadServices = () =>
+  Effect.runPromise(
+    Effect.map(
+      Effect.promise(() => import("../services/services-page.ts")),
+      (module) => module.ServicesPageLive
+    )
+  );

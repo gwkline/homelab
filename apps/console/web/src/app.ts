@@ -214,6 +214,16 @@ const pageFor = AppDef.fragment((h, model: { route: AppRoute }) => {
       fallback: () => h.p.attr("role", "status").children("Opening workloads…"),
     });
   }
+  if (model.route._tag === "Services" || model.route._tag === "Service") {
+    return h.children.services({
+      fallback: (state) =>
+        state._tag === "Failure"
+          ? h.p
+              .attrs({ role: "alert" })
+              .children("Services page could not load. Reload to try again.")
+          : h.p.attrs({ role: "status" }).children("Opening services…"),
+    });
+  }
   if (model.route._tag === "NotFound") {
     return h.section.class("page").children(
       h.h1.class("page-title").children("Not found"),
