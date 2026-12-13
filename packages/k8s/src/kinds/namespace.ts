@@ -14,6 +14,14 @@ import { registerKind } from "../registry.ts";
 const AUDIT_LABEL = "pod-security.kubernetes.io/audit";
 const ENFORCE_LABEL = "pod-security.kubernetes.io/enforce";
 const WARN_LABEL = "pod-security.kubernetes.io/warn";
+const LABEL_ALLOWLIST = new Set([
+  AUDIT_LABEL,
+  ENFORCE_LABEL,
+  WARN_LABEL,
+  "app.kubernetes.io/name",
+  "app.kubernetes.io/part-of",
+  "kubernetes.io/metadata.name",
+]);
 
 // A namespace object as the API sends it, reduced to what Console
 // reads. phase and creationTimestamp are mandatory: the domain has no
@@ -62,6 +70,9 @@ const namespaceFromJson = (
     const warn = yield* labelLevel(labels, WARN_LABEL);
     return {
       created: json.metadata.creationTimestamp,
+      labels: Object.fromEntries(
+        Object.entries(labels).filter(([key]) => LABEL_ALLOWLIST.has(key))
+      ),
       name: json.metadata.name,
       phase: json.status.phase,
       podSecurity: { audit, enforce, warn },

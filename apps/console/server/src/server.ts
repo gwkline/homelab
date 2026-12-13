@@ -1,7 +1,4 @@
-// The console server assembled once: the fold, the machine RPC group
-// over WebSocket, the health routes, and the HTTP server. The production
-// and fixture entries (main.ts, dev.ts) differ only in the boundary
-// layers they hand to consoleServer.
+// Production and fixture entries share one server assembly.
 import { createServer } from "node:http";
 import nodePath from "node:path";
 
@@ -28,6 +25,7 @@ import { workloadsRpc } from "./feeds/workloads/workloads-rpc.ts";
 import { timelineRpc } from "./feeds/events/timeline-rpc.ts";
 import { MachinesRpcHandlers } from "./machines-rpc.ts";
 import { MachinesState } from "./machines-state.ts";
+import { namespacesRpc } from "./namespaces-rpc.ts";
 import { StorageRpcHandlers } from "./storage-rpc.ts";
 
 // The port answers the cluster: probes and the tailnet ingress point
@@ -287,7 +285,8 @@ export const consoleServer = (
             Layer.mergeAll(
               servicesRpc(kubernetes),
               workloadsRpc(kubernetes),
-              timelineRpc(kubernetes)
+              timelineRpc(kubernetes),
+              namespacesRpc(kubernetes)
             )
           )
         ),

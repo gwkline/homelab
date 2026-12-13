@@ -14,6 +14,7 @@ const agents = {
   created: "2026-11-19T18:24:07Z",
   name: "agents",
   phase: "Active",
+  labels: {},
   podSecurity: {
     audit: "restricted",
     enforce: "restricted",
@@ -25,6 +26,7 @@ const kubeSystem = {
   created: "2026-10-07T18:18:41Z",
   name: "kube-system",
   phase: "Active",
+  labels: {},
   podSecurity: {
     audit: null,
     enforce: "privileged",
@@ -36,6 +38,7 @@ const cosignSystem = {
   created: "2026-11-06T09:12:55Z",
   name: "cosign-system",
   phase: "Active",
+  labels: {},
   podSecurity: {
     audit: "restricted",
     enforce: "baseline",
@@ -47,6 +50,7 @@ const terminating = {
   created: "2026-11-24T07:03:20Z",
   name: "sandbox",
   phase: "Terminating",
+  labels: {},
   podSecurity: {
     audit: "restricted",
     enforce: "restricted",

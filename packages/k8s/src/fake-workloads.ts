@@ -1,10 +1,5 @@
 import type { Deployment } from "@homelab/domain/deployment";
 import type { ReplicaSet } from "@homelab/domain/replicaset";
-import { Effect, Stream } from "effect";
-
-import type { ResourceEvent } from "./errors.ts";
-import type { ReconnectHooks } from "./reconnect.ts";
-import type { KindSpec } from "./registry.ts";
 
 const workloadDeployments: readonly Deployment[] = [
   {
@@ -99,41 +94,3 @@ const workloadReplicaSets: readonly ReplicaSet[] = [
 ];
 
 export { workloadDeployments, workloadReplicaSets };
-
-export const deniedKindWatch = <A>(
-  spec: KindSpec<A>,
-  denied: "pods" | "services",
-  hooks?: ReconnectHooks
-) => {
-  if (spec.name === denied) {
-    return Stream.unwrap(
-      Effect.as(
-        hooks?.onStatus?.({
-          _tag: "permanent",
-          reason: `fixture: ${denied} access denied`,
-        }) ?? Effect.void,
-        Stream.never
-      )
-    );
-  }
-  let values: readonly unknown[] = [];
-  if (spec.name === "deployments") {
-    values = workloadDeployments;
-  }
-  if (spec.name === "replicasets") {
-    values = workloadReplicaSets;
-  }
-  return Stream.unwrap(
-    Effect.as(
-      hooks?.onStatus?.({ _tag: "live" }) ?? Effect.void,
-      Stream.concat(
-        Stream.succeed<ResourceEvent<A>>({
-          type: "SYNC",
-          // slop: the registered kind name and fixture collection share the same generic row.
-          values: values as readonly A[],
-        }),
-        Stream.never
-      )
-    )
-  );
-};

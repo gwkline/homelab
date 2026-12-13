@@ -157,7 +157,25 @@ export const kubernetesRoutes = (scenario: ScenarioName): Routes => {
       yield* router.add(
         "GET",
         "/api/v1/namespaces",
-        serveKind(() => NAMESPACES, flags.kubernetesDown)
+        serveKind(
+          () =>
+            NAMESPACES.map((namespace) => ({
+              metadata: {
+                creationTimestamp: namespace.created,
+                labels: Object.fromEntries(
+                  Object.entries(namespace.podSecurity).flatMap(
+                    ([key, value]) =>
+                      value === null
+                        ? []
+                        : [[`pod-security.kubernetes.io/${key}`, value]]
+                  )
+                ),
+                name: namespace.name,
+              },
+              status: { phase: namespace.phase },
+            })),
+          flags.kubernetesDown
+        )
       );
       yield* router.add(
         "GET",

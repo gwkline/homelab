@@ -55,6 +55,11 @@ it.effect("a namespace decodes to the domain projection field for field", () =>
       created: "2026-11-19T18:24:07Z",
       name: "agents",
       phase: "Active",
+      labels: {
+        "pod-security.kubernetes.io/audit": "restricted",
+        "pod-security.kubernetes.io/enforce": "restricted",
+        "pod-security.kubernetes.io/warn": "restricted",
+      },
       podSecurity: {
         audit: "restricted",
         enforce: "restricted",
@@ -92,13 +97,21 @@ it.effect("unrelated labels are ignored, not mistaken for Pod Security", () =>
       ...agents,
       metadata: {
         ...agents.metadata,
-        labels: { "kubernetes.io/metadata.name": "agents" },
+        labels: {
+          "kubernetes.io/metadata.name": "agents",
+          "external.example/secret-label": "hidden",
+          "app.kubernetes.io/name": "console",
+        },
       },
     });
     assert.deepEqual(decoded.podSecurity, {
       audit: null,
       enforce: null,
       warn: null,
+    });
+    assert.deepEqual(decoded.labels, {
+      "kubernetes.io/metadata.name": "agents",
+      "app.kubernetes.io/name": "console",
     });
   })
 );
