@@ -77,6 +77,7 @@ it.effect(
     Effect.gen(function* () {
       const text = yield* render(load, {
         server: {
+          created: "malformed creation timestamp",
           internalIp: null,
           kubeletVersion: "",
           conditions: [
@@ -91,6 +92,7 @@ it.effect(
       });
       assert.include(text, "Some optional machine data is unavailable");
       assert.include(text, "Address");
+      assert.include(text, "Unavailable (Unknown)");
       assert.include(text, "Cores");
       assert.include(text, "Memory");
       assert.include(text, "KubeletNotReady");
