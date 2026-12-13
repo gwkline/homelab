@@ -4,14 +4,21 @@ metadata:
   name: console
   namespace: agents
 ---
-# The Machines trial lists and watches nodes and pods cluster-wide.
+# Shared Console feeds use cluster-wide list/watch only. Planned inventory
+# feeds use the same access shape so their pages need no broader API verbs.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   name: console-reader
 rules:
   - apiGroups: [""]
-    resources: ["nodes", "pods"]
+    resources: ["events", "namespaces", "nodes", "pods", "services"]
+    verbs: ["list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "replicasets"]
+    verbs: ["list", "watch"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingresses"]
     verbs: ["list", "watch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

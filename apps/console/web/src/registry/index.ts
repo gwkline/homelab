@@ -6,23 +6,55 @@
 // shell from what these modules export and never changes again.
 import { Component } from "effect/ui";
 
+import { IssuesNav } from "../issues/issues-route.ts";
 import { MachinePageLive } from "../machines/machine-page.ts";
 import { MachinesPageLive } from "../machines/machines-page.ts";
 import { MachinesNav } from "../machines/machines-route.ts";
 import type { MachineSavedFilter } from "../machines/saved-filter-decode.ts";
-import { NamespacesPageLive } from "../namespaces/namespaces-page.ts";
 import { NamespacesNav } from "../namespaces/namespaces-route.ts";
 import { OverviewPageLive } from "../overview/overview-page.ts";
 import { OverviewNav } from "../overview/overview-route.ts";
-import { PodsPageLive } from "../pods/pods-page.ts";
 import { PodsNav } from "../pods/pods-route.ts";
-import { StoragePageLive } from "../storage/storage-page.ts";
+import { ServicesNav } from "../services/services-route.ts";
 import { StorageNav } from "../storage/storage-route.ts";
-import { loadGallery } from "./main.ts";
+import { WorkloadsNav } from "../workloads/workloads-route.ts";
 import type { NavEntry } from "./page.ts";
 import { AppRoute } from "./routes.ts";
 
-const Gallery = Component.lazy("DesignGallery", loadGallery);
+const Gallery = Component.lazy("Gallery", () =>
+  // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
+  import("../gallery/route.ts").then((module) => module.GalleryLive)
+);
+const IssuesPage = Component.lazy("Issues", () =>
+  // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
+  import("../issues/issues-page.ts").then((module) => module.IssuesPageLive)
+);
+const NamespacesPage = Component.lazy("Namespaces", () =>
+  // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
+  import("../namespaces/namespaces-page.ts").then(
+    (module) => module.NamespacesPageLive
+  )
+);
+const Pods = Component.lazy("Pods", () =>
+  // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
+  import("../pods/pods-page.ts").then((module) => module.PodsPageLive)
+);
+const Workloads = Component.lazy("Workloads", () =>
+  // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
+  import("../workloads/workloads-page.ts").then(
+    (module) => module.WorkloadsPageLive
+  )
+);
+const Services = Component.lazy("ServicesPage", () =>
+  // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
+  import("../services/services-page.ts").then(
+    (module) => module.ServicesPageLive
+  )
+);
+const Storage = Component.lazy("StoragePage", () =>
+  // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
+  import("../storage/storage-page.ts").then((module) => module.StoragePageLive)
+);
 
 // The shell's children, keyed as its view places them. Each entry
 // carries its own condition: the detail page unmounts when its route
@@ -38,27 +70,44 @@ export const childrenOf = (
       props: { machine: route.params.name },
     }),
   gallery: route._tag === "Gallery" && Component.child(Gallery, {}),
+  issues:
+    route._tag === "Issues" &&
+    Component.child(IssuesPage, { props: { route } }),
   list: Component.child(MachinesPageLive, {
     props: { route, savedFilters },
   }),
-  namespaces:
-    (route._tag === "Namespaces" || route._tag === "Namespace") &&
-    Component.child(NamespacesPageLive, { props: { route } }),
+  ns:
+    route._tag.startsWith("Namespace") &&
+    Component.child(NamespacesPage, { props: { route } }),
   overview: Component.child(OverviewPageLive, {
     props: { title: "Overview" },
   }),
   pods:
     (route._tag === "Pods" || route._tag === "Pod") &&
-    Component.child(PodsPageLive, {
+    Component.child(Pods, {
       key:
         route._tag === "Pod"
           ? `${route.params.namespace}/${route.params.name}`
           : "list",
       props: { route },
     }),
+  services:
+    (route._tag === "Services" || route._tag === "Service") &&
+    Component.child(Services, {
+      key:
+        route._tag === "Service"
+          ? `${route.params.namespace}/${route.params.name}`
+          : "list",
+      props: { route },
+    }),
   storage:
-    route._tag === "Storage" &&
-    Component.child(StoragePageLive, { props: { route } }),
+    route._tag === "Storage" && Component.child(Storage, { props: { route } }),
+  workloads:
+    route._tag === "Workloads" &&
+    Component.child(Workloads, {
+      key: `${route.params["*"]}/${route.search.state ?? ""}`,
+      props: { route },
+    }),
 });
 
 // The sidebar, in display order: grouped, one entry per page that
@@ -70,4 +119,10 @@ export const navEntries: readonly NavEntry[] = [
   { ...PodsNav, href: () => AppRoute.Pods.href() },
   { ...NamespacesNav, href: () => AppRoute.Namespaces.href() },
   { ...StorageNav, href: () => AppRoute.Storage.href() },
+  {
+    ...WorkloadsNav,
+    href: () => AppRoute.Workloads.href({ params: { "*": "" } }),
+  },
+  { ...ServicesNav, href: () => AppRoute.Services.href() },
+  { ...IssuesNav, href: () => AppRoute.Issues.href() },
 ];

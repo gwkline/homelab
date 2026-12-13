@@ -1,0 +1,57 @@
+export interface WorkloadsSearch {
+  dir?: "asc" | "desc" | undefined;
+  filter?: string | undefined;
+  namespace?: string | undefined;
+  sort?: "name" | "namespace" | "kind" | "pods" | "health" | "age" | undefined;
+  uid?: string | undefined;
+}
+
+const sortValues = [
+  "name",
+  "namespace",
+  "kind",
+  "pods",
+  "health",
+  "age",
+] as const;
+
+export const decodeWorkloadsSearch = (value?: string): WorkloadsSearch => {
+  if (value === undefined) {
+    return {};
+  }
+  const params = new URLSearchParams(value);
+  const dir = params.get("dir");
+  const sortValue = params.get("sort");
+  const sort = sortValues.find((candidate) => candidate === sortValue);
+  return {
+    ...(dir === "asc" || dir === "desc" ? { dir } : {}),
+    ...(params.has("filter") ? { filter: params.get("filter") ?? "" } : {}),
+    ...(params.has("namespace")
+      ? { namespace: params.get("namespace") ?? "" }
+      : {}),
+    ...(sort === undefined ? {} : { sort }),
+    ...(params.has("uid") ? { uid: params.get("uid") ?? "" } : {}),
+  };
+};
+
+export const encodeWorkloadsSearch = (
+  search: WorkloadsSearch
+): string | undefined => {
+  const params = new URLSearchParams();
+  if (search.dir !== undefined) {
+    params.set("dir", search.dir);
+  }
+  if (search.filter !== undefined) {
+    params.set("filter", search.filter);
+  }
+  if (search.namespace !== undefined) {
+    params.set("namespace", search.namespace);
+  }
+  if (search.sort !== undefined) {
+    params.set("sort", search.sort);
+  }
+  if (search.uid !== undefined) {
+    params.set("uid", search.uid);
+  }
+  return params.size === 0 ? undefined : params.toString();
+};

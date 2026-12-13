@@ -24,7 +24,7 @@ export const NamespaceRoute = Route.make("/namespaces/:namespace", {
   params: { namespace: Schema.String },
 });
 export const NamespacesNav: Omit<NavEntry, "href"> = {
-  active: (route) => route._tag === "Namespaces" || route._tag === "Namespace",
+  active: (route) => route._tag.startsWith("Namespace"),
   group: "Infrastructure",
   icon: "server",
   label: "Namespaces",

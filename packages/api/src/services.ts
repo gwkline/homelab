@@ -35,7 +35,9 @@ export type IngressWithRoutes = typeof IngressWithRoutes.Type;
 export const ServicesWatch = Schema.Struct({
   ingresses: Schema.Array(IngressWithRoutes),
   lastUpdatedAt: Schema.NullOr(Schema.String),
+  podsStatus: WatchStatus,
   services: Schema.Array(ServiceWithPods),
+  servicesStatus: WatchStatus,
   since: Schema.NullOr(Schema.String),
   status: WatchStatus,
 });

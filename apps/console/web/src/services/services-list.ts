@@ -1,0 +1,194 @@
+import type { ServicesWatch } from "@homelab/api/services";
+import { PageHeader } from "@homelab/design/PageHeader";
+
+import { AppRoute } from "../registry/routes.ts";
+import {
+  addressText,
+  declaredPorts,
+  emptyResultText,
+  freshness,
+  podStatusLabel,
+  selectorCountText,
+  serviceSortColumn,
+  serviceSortValue,
+} from "./services-format.ts";
+import { ServicesPageDef } from "./services-page-def.ts";
+
+const Page = ServicesPageDef;
+
+const matchesService = (
+  service: ServicesWatch["services"][number]["service"],
+  namespace: string | undefined,
+  type: string | undefined,
+  term: string
+) =>
+  (namespace === undefined || service.namespace === namespace) &&
+  (type === undefined || service.type === type) &&
+  (term === "" ||
+    service.name.toLocaleLowerCase().includes(term) ||
+    service.namespace.toLocaleLowerCase().includes(term));
+
+export const ServiceList = Page.fragment(
+  (h, watch: ServicesWatch, route: AppRoute, transport: string) => {
+    if (route._tag !== "Services") {
+      return h.p
+        .attrs({ role: "status" })
+        .children("Opening service collection…");
+    }
+    const { search } = route;
+    const term = (search.filter ?? "").trim().toLocaleLowerCase();
+    const namespaces = [
+      ...new Set(watch.services.map(({ service }) => service.namespace)),
+    ].toSorted();
+    const types = [
+      ...new Set(watch.services.map(({ service }) => service.type)),
+    ].toSorted();
+    const matched = watch.services.filter(({ service }) =>
+      matchesService(service, search.namespace, search.type, term)
+    );
+    const sort = search.sort ?? "name";
+    const descending = sort.endsWith("-desc");
+    const sortColumn = serviceSortColumn(sort);
+    const rows = matched.toSorted((a, b) => {
+      const left = serviceSortValue(a.service, sortColumn);
+      const right = serviceSortValue(b.service, sortColumn);
+      return (
+        (descending ? -1 : 1) * left.localeCompare(right) ||
+        `${a.service.namespace}/${a.service.name}`.localeCompare(
+          `${b.service.namespace}/${b.service.name}`
+        )
+      );
+    });
+    const table = h.table.attrs({ "aria-label": "Services" }).children(
+      h.thead.children(
+        h.tr.children(
+          ...(["name", "namespace", "type"] as const).map((column) =>
+            h.th.attrs({ scope: "col" }).children(
+              h.button
+                .attrs({ "aria-label": `Sort by ${column}`, type: "button" })
+                .on("click", () => ({
+                  _tag: "SearchChanged" as const,
+                  sort: sort === column ? `${column}-desc` : column,
+                }))
+                .children(column[0]?.toUpperCase() + column.slice(1))
+            )
+          )
+        )
+      ),
+      h.tbody.children(
+        rows.map(({ service, pods }) =>
+          h.tr.key(`${service.namespace}/${service.name}`).children(
+            h.th.attrs({ scope: "row" }).children(
+              h.a
+                .attrs({
+                  href: AppRoute.Service.href({
+                    params: {
+                      name: service.name,
+                      namespace: service.namespace,
+                    },
+                  }),
+                })
+                .children(service.name)
+            ),
+            h.td
+              .attrs({ "data-label": "Namespace" })
+              .children(service.namespace),
+            h.td.attrs({ "data-label": "Type" }).children(service.type),
+            h.td
+              .attrs({ "data-label": "Addresses" })
+              .children(addressText(service)),
+            h.td
+              .attrs({ "data-label": "Ports" })
+              .children(declaredPorts(service)),
+            h.td
+              .attrs({ "data-label": "Selector matches" })
+              .children(selectorCountText(service, pods, watch.podsStatus))
+          )
+        )
+      )
+    );
+    return h.section.class("page services-page").children(
+      PageHeader(h, {
+        breadcrumbs: [{ label: "Infrastructure" }],
+        title: "Services",
+      }),
+      h.p
+        .class("services-scope")
+        .children(
+          `${matched.length} of ${watch.services.length} observed services`
+        ),
+      h.div.class("services-controls").children(
+        h.label.children(
+          h.span.children("Search services"),
+          h.input
+            .attrs({
+              "aria-label": "Search services",
+              placeholder: "Name or namespace",
+              type: "search",
+              value: search.filter ?? "",
+            })
+            .on("input", ({ value }) => ({
+              _tag: "SearchChanged" as const,
+              filter: value || undefined,
+            }))
+        ),
+        h.label.children(
+          h.span.children("Namespace"),
+          h.select
+            .attrs({ "aria-label": "Namespace" })
+            .value(search.namespace ?? "")
+            .on("change", ({ value }) => ({
+              _tag: "SearchChanged" as const,
+              namespace: value || undefined,
+            }))
+            .children(
+              h.option.attrs({ value: "" }).children("All namespaces"),
+              ...(search.namespace !== undefined &&
+              !namespaces.includes(search.namespace)
+                ? [
+                    h.option
+                      .attrs({ value: search.namespace })
+                      .children(search.namespace),
+                  ]
+                : []),
+              ...namespaces.map((value) =>
+                h.option.attrs({ value }).children(value)
+              )
+            )
+        ),
+        h.label.children(
+          h.span.children("Type"),
+          h.select
+            .attrs({ "aria-label": "Service type" })
+            .value(search.type ?? "")
+            .on("change", ({ value }) => ({
+              _tag: "SearchChanged" as const,
+              type: types.find((type) => type === value),
+            }))
+            .children(
+              h.option.attrs({ value: "" }).children("All types"),
+              ...(search.type !== undefined && !types.includes(search.type)
+                ? [h.option.attrs({ value: search.type }).children(search.type)]
+                : []),
+              ...types.map((value) => h.option.attrs({ value }).children(value))
+            )
+        )
+      ),
+      h.p
+        .attrs({ role: "status" })
+        .class("services-freshness")
+        .children(
+          `${freshness(watch.servicesStatus)}${transport === "down" ? " · RPC unavailable; showing last observed data" : ""} · ${podStatusLabel(watch.podsStatus)} · last update ${watch.lastUpdatedAt ?? "unknown"}`
+        ),
+      transport === "down" || watch.servicesStatus !== "live"
+        ? h.a.attrs({ href: globalThis.location.href }).children("Retry")
+        : null,
+      rows.length === 0
+        ? h.p
+            .class("services-empty")
+            .attrs({ role: "status" })
+            .children(emptyResultText(watch, matched.length))
+        : h.div.class("services-table-wrap").children(table)
+    );
+  }
+);

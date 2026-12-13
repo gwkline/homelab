@@ -37,7 +37,7 @@ test("an anonymous caller cannot upgrade the RPC websocket", async () => {
   expect(status).toBe(403);
 });
 
-test("tailnet-authenticated browser lists a real node and opens its detail", async ({
+test("tailnet-authenticated browser reads projected Machines and Services", async ({
   page,
 }) => {
   test.skip(
@@ -60,6 +60,21 @@ test("tailnet-authenticated browser lists a real node and opens its detail", asy
   await expect(
     page.getByRole("region", { name: "Pods on this machine" })
   ).toBeVisible();
+
+  await page.goto(`${baseUrl}/services`);
+  const services = page.getByRole("table", { name: "Services" });
+  await expect(services).toBeVisible();
+  const kubernetes = services.getByRole("row", {
+    name: /kubernetes default ClusterIP/u,
+  });
+  await expect(kubernetes).toBeVisible();
+  await expect(kubernetes).toContainText("443/TCP");
+  await expect(page.locator("body")).not.toContainText(
+    /apiVersion|metadata|resourceVersion/u
+  );
+  await expect(page.locator("body")).not.toContainText(
+    /secret data|bearer token/iu
+  );
 });
 
 test("a fresh authenticated watch receives a pod created after subscription", async ({

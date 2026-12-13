@@ -120,13 +120,46 @@ can() {
   can_i_probe "$verb" "$resource" "$@" "--as=system:serviceaccount:${NS}:console"
   can_i_matches "$expected" || fail "Console RBAC can-i ${verb} ${resource}: expected ${expected}, got ${CAN_I_GOT:-<empty>} (kubectl status ${CAN_I_STATUS})"
 }
+can_subresource() {
+  verb="$1" resource="$2" subresource="$3" expected="$4"
+  shift 4
+  can_i_probe "$verb" "$resource" "$@" "--subresource=${subresource}" "--as=system:serviceaccount:${NS}:console"
+  can_i_matches "$expected" || fail "Console RBAC can-i ${verb} ${resource}/${subresource}: expected ${expected}, got ${CAN_I_GOT:-<empty>} (kubectl status ${CAN_I_STATUS})"
+}
 can list nodes yes --all-namespaces
 can watch nodes yes --all-namespaces
 can list pods yes --all-namespaces
 can watch pods yes --all-namespaces
+can list services yes --all-namespaces
+can watch services yes --all-namespaces
+can list ingresses.networking.k8s.io yes --all-namespaces
+can watch ingresses.networking.k8s.io yes --all-namespaces
+can list namespaces yes
+can watch namespaces yes
+can list events yes --all-namespaces
+can watch events yes --all-namespaces
+can list deployments.apps yes --all-namespaces
+can watch deployments.apps yes --all-namespaces
+can list replicasets.apps yes --all-namespaces
+can watch replicasets.apps yes --all-namespaces
 can get nodes no --all-namespaces
+can get pods no --all-namespaces
+can get services no --all-namespaces
+can get ingresses.networking.k8s.io no --all-namespaces
+can get namespaces no
+can get events no --all-namespaces
+can get deployments.apps no --all-namespaces
+can get replicasets.apps no --all-namespaces
 can list secrets no --all-namespaces
+can list configmaps no --all-namespaces
+can list events.events.k8s.io no --all-namespaces
+can_subresource get pods log no --all-namespaces
+can_subresource create pods exec no -n sandbox
+can_subresource get nodes proxy no
+can create deployments.apps no --all-namespaces
+can patch services no --all-namespaces
 can create jobs no -n sandbox
+can list roles.rbac.authorization.k8s.io no --all-namespaces
 
 kubectl port-forward "pod/${POD}" "${PORT}:8788" -n "$NS" >"${WORK}/port-forward.log" 2>&1 &
 PF_PID=$!

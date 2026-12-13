@@ -1,0 +1,112 @@
+.issues-page {
+  display: grid;
+  gap: 1rem;
+}
+
+.issues-description,
+.issues-freshness,
+.issues-empty {
+  color: var(--fg-muted);
+  margin: 0;
+}
+
+.issues-controls {
+  display: grid;
+  gap: 0.75rem;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.issues-controls label {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.issues-controls input,
+.issues-controls select {
+  background: var(--surface);
+  border: var(--hairline) solid var(--border);
+  border-radius: 0.4rem;
+  color: var(--fg);
+  min-height: 2.5rem;
+  padding: 0.4rem 0.6rem;
+  width: 100%;
+}
+
+.issues-controls :is(input, select):focus-visible,
+.issues-card a:focus-visible {
+  outline: calc(var(--hairline) + var(--hairline)) solid var(--accent);
+  outline-offset: calc(var(--hairline) + var(--hairline));
+}
+
+.issues-list {
+  display: grid;
+  gap: 0.75rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+}
+
+.issues-card {
+  background: var(--surface);
+  border: var(--hairline) solid var(--border);
+  border-radius: 0.6rem;
+  min-width: 0;
+  padding: 1rem;
+}
+
+.issues-heading {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.75rem;
+}
+
+.issues-heading h2 {
+  font-size: 1rem;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.issues-namespace,
+.issues-card dd {
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}
+
+.issues-signals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1rem;
+  list-style: none;
+  margin: 0.65rem 0;
+  padding: 0;
+}
+
+.issues-signals li {
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.issues-card dl {
+  display: grid;
+  gap: 0.35rem 0.75rem;
+  grid-template-columns: max-content minmax(0, 1fr);
+  margin: 0;
+}
+
+.issues-card dt {
+  color: var(--fg-muted);
+}
+
+.issues-card dd {
+  margin: 0;
+}
+
+.issues-details {
+  display: inline-block;
+  margin-top: 0.75rem;
+}
+
+@media (max-width: 42.5rem) {
+  .issues-controls {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

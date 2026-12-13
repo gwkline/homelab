@@ -4,6 +4,7 @@
 import { Route } from "effect/ui";
 
 import { GalleryRoute } from "../gallery/route-file.ts";
+import { IssuesRoute } from "../issues/issues-route.ts";
 import { MachineRoute } from "../machines/machine-route.ts";
 import { MachinesRoute } from "../machines/machines-route.ts";
 import {
@@ -12,12 +13,15 @@ import {
 } from "../namespaces/namespaces-route.ts";
 import { OverviewRoute } from "../overview/overview-route.ts";
 import { PodRoute, PodsRoute } from "../pods/pods-route.ts";
+import { ServiceRoute, ServicesRoute } from "../services/services-route.ts";
 import { StorageRoute } from "../storage/storage-route.ts";
+import { WorkloadsRoute } from "../workloads/workloads-route.ts";
 
 // The 404 catch-all stays last — Route.union tries members in order.
 // oxlint-disable-next-line sort-keys -- route order is semantic here
 export const AppRoute = Route.union({
   Gallery: GalleryRoute,
+  Issues: IssuesRoute,
   Machine: MachineRoute,
   Machines: MachinesRoute,
   Namespace: NamespaceRoute,
@@ -26,6 +30,9 @@ export const AppRoute = Route.union({
   Pod: PodRoute,
   Pods: PodsRoute,
   Storage: StorageRoute,
+  Workloads: WorkloadsRoute,
+  Service: ServiceRoute,
+  Services: ServicesRoute,
   NotFound: Route.make("/*", {}),
 });
 export type AppRoute = typeof AppRoute.Type;

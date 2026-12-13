@@ -1,0 +1,51 @@
+.workloads-page {
+  display: grid;
+  gap: 1rem;
+}
+.workloads-note {
+  color: var(--text-muted);
+  max-width: 78rem;
+  line-height: 1.55;
+}
+.workloads-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+.workloads-controls label {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 12rem;
+}
+.workloads-controls input,
+.workloads-controls select {
+  min-height: 2.5rem;
+  padding: 0.45rem 0.65rem;
+}
+.workloads-table-wrap {
+  overflow-x: auto;
+  border: 0.0625rem solid var(--border);
+  border-radius: 0.65rem;
+}
+.workloads-table-wrap table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.workloads-table-wrap th,
+.workloads-table-wrap td {
+  padding: 0.7rem 0.8rem;
+  text-align: left;
+  border-bottom: 0.0625rem solid var(--border);
+}
+.workloads-table-wrap thead th {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+@media (max-width: 44rem) {
+  .workloads-controls {
+    display: grid;
+  }
+  .workloads-controls label {
+    min-width: 0;
+  }
+}
