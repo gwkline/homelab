@@ -5,7 +5,8 @@ pipeline lives at models/email-classifier/. The feature helpers below mirror
 models/email-classifier/src/common.py: keep them identical.
 
 Loads the model bundle and embedding-model snapshot once at startup from
-EMAIL_CLASSIFIER_HOME (default /state/ec-home). No network at runtime.
+EMAIL_CLASSIFIER_HOME (default /state/ec-home). An optional GPU route uses a
+single configured tailnet peer; failures fall back to the local CPU model.
 
 Serves every bundle generation:
   v1     embeddings only (384-d);
@@ -22,9 +23,13 @@ Serves every bundle generation:
 
 from __future__ import annotations
 
+import http.client
+import ipaddress
 import json
 import math
 import os
+import socket
+import ssl
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -113,6 +118,7 @@ class Prediction(BaseModel):
     probabilities: dict[str, float]
     model_version: str
     latency_ms: float
+    inference_device: str | None = None
 
 
 STATE: dict[str, object] = {}
@@ -219,13 +225,92 @@ def neural_predict(neural: dict, email: EmailIn) -> tuple[str, dict]:
     return label, probabilities
 
 
-@app.post("/predict", response_model=Prediction)
+class DirectHTTPSConnection(http.client.HTTPSConnection):
+    """Pin the network destination while validating the peer's DNS certificate."""
+
+    def __init__(self, hostname: str, address: str, port: int, timeout: float):
+        self.ssl_context = ssl.create_default_context()
+        super().__init__(hostname, port, timeout=timeout, context=self.ssl_context)
+        self.address = address
+
+    def connect(self) -> None:
+        sock = socket.create_connection((self.address, self.port), self.timeout)
+        try:
+            self.sock = self.ssl_context.wrap_socket(sock, server_hostname=self.host)
+        except Exception:
+            sock.close()
+            raise
+
+
+def gpu_predict(neural: dict, email: EmailIn) -> tuple[str, dict] | None:
+    """Use the explicitly configured, certificate-verified tailnet GPU, or CPU.
+
+    No email text, GPU response body, or exception message is logged. The
+    peer must report the same model version and well-formed probabilities.
+    The address is separately pinned in the namespace egress policy.
+    """
+    address = os.environ.get("GPU_CLASSIFIER_ADDRESS", "")
+    hostname = os.environ.get("GPU_CLASSIFIER_HOSTNAME", "")
+    if not address or not hostname:
+        return None
+    connection = None
+    try:
+        if ipaddress.ip_address(address) not in ipaddress.ip_network("100.64.0.0/10"):
+            raise ValueError("not a tailnet IP")
+        if not hostname.isascii() or not hostname.endswith(".ts.net") or not all(
+            c.isalnum() or c in ".-" for c in hostname
+        ):
+            raise ValueError("invalid tailnet hostname")
+        connection = DirectHTTPSConnection(hostname, address, 8443, timeout=3.0)
+        payload = json.dumps({"from": email.from_, "subject": email.subject,
+                              "snippet": email.snippet}).encode("utf-8")
+        connection.request("POST", "/predict", body=payload,
+                           headers={"Content-Type": "application/json"})
+        response = connection.getresponse()
+        if response.status != 200:
+            raise ValueError("GPU response failed")
+        raw = response.read(65537)
+        if len(raw) > 65536:
+            raise ValueError("GPU response too large")
+        data = json.loads(raw)
+        probs = data["probabilities"]
+        labels = {"respond", "archive", "mark-read"}
+        if data["model_version"] != neural["version"] or data["device"] != "cuda:0":
+            raise ValueError("GPU model identity mismatch")
+        if data["label"] not in labels or set(probs) != labels:
+            raise ValueError("GPU labels invalid")
+        if any(isinstance(v, bool) or not isinstance(v, (int, float)) or
+               not math.isfinite(v) or not 0 <= v <= 1 for v in probs.values()):
+            raise ValueError("GPU probabilities invalid")
+        if abs(sum(probs.values()) - 1.0) > 0.005:
+            raise ValueError("GPU probabilities do not sum to one")
+        return data["label"], probs
+    except Exception as exc:  # noqa: BLE001 -- CPU fallback for any transport failure
+        print(f"GPU classifier unavailable ({type(exc).__name__}); using CPU", flush=True)
+        return None
+    finally:
+        if connection is not None:
+            connection.close()
+
+
+@app.post("/predict", response_model=Prediction, response_model_exclude_none=True)
 def predict(email: EmailIn) -> Prediction:
     if "clf" not in STATE:
         raise HTTPException(status_code=503, detail="model not loaded")
     started = time.perf_counter()
     neural = STATE.get("neural")
-    if neural:
+    if isinstance(neural, dict) and neural:
+        gpu = gpu_predict(neural, email)
+        if gpu is not None:
+            label, probabilities = gpu
+            return Prediction(
+                label=label,
+                probabilities={c: round(float(p), 4)
+                               for c, p in probabilities.items()},
+                model_version=str(neural["version"]),
+                latency_ms=round((time.perf_counter() - started) * 1000, 1),
+                inference_device="cuda:0",
+            )
         label, probabilities = neural_predict(neural, email)
         return Prediction(
             label=label,
@@ -233,6 +318,7 @@ def predict(email: EmailIn) -> Prediction:
                            for c, p in probabilities.items()},
             model_version=str(neural["version"]),
             latency_ms=round((time.perf_counter() - started) * 1000, 1),
+            inference_device="cpu",
         )
     text = compose_text(email.from_, email.subject, email.snippet)
     emb = STATE["encoder"].encode(  # type: ignore[attr-defined]
