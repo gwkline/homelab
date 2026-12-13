@@ -10,6 +10,7 @@ test("VIS-08 every Gallery status and freshness state has readable text and is a
   await page.goto(`${console.url}/gallery`);
   const status = page.locator('section[aria-label="Status"]');
   await expect(status.locator("[data-gallery-kind]")).toHaveCount(5);
+  // oxlint-disable no-await-in-loop -- every gallery state is inspected in the same DOM.
   for (const label of ["ok", "warn", "danger", "info", "neutral"]) {
     await expect(
       status.locator(`[data-gallery-kind="${label}"]`)
@@ -38,4 +39,5 @@ test("VIS-08 every Gallery status and freshness state has readable text and is a
       ).toEqual([]);
     }
   }
+  // oxlint-enable no-await-in-loop
 });

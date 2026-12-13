@@ -1,4 +1,3 @@
-import { AxeBuilder } from "@axe-core/playwright";
 import { expect } from "playwright/test";
 
 import { test } from "../parity/harness.ts";
@@ -7,6 +6,7 @@ test("VIS-07 narrow Machines cards retain labels, actions, and keyboard sorting"
   console,
   page,
 }) => {
+  // oxlint-disable no-await-in-loop -- widths use the same page sequentially.
   for (const width of [320, 390]) {
     await page.setViewportSize({ height: 900, width });
     await page.goto(`${console.url}/machines`);
@@ -32,13 +32,13 @@ test("VIS-07 narrow Machines cards retain labels, actions, and keyboard sorting"
     const ascendingTitle = await cards
       .first()
       .locator(".data-table-card-title")
-      .innerText();
+      .textContent();
     await page.keyboard.press("Enter");
     await expect(sort).toContainText("↓");
     const descendingTitle = await cards
       .first()
       .locator(".data-table-card-title")
-      .innerText();
+      .textContent();
     expect(descendingTitle).not.toBe(ascendingTitle);
 
     await details.focus();
@@ -46,4 +46,5 @@ test("VIS-07 narrow Machines cards retain labels, actions, and keyboard sorting"
     await expect(first.getByText("CPU capacity")).toBeVisible();
     await expect(first.getByText("Memory capacity")).toBeVisible();
   }
+  // oxlint-enable no-await-in-loop
 });
