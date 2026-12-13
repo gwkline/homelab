@@ -14,7 +14,7 @@ spec.loader.exec_module(api)
 
 VERSION = 'test-version'
 GOOD = {'label': 'archive', 'probabilities': {'respond': 0.02, 'archive': 0.96, 'mark-read': 0.02}, 'model_version': VERSION, 'device': 'cuda:0'}
-ENV = {'GPU_CLASSIFIER_ADDRESS': '100.100.100.100', 'GPU_CLASSIFIER_HOSTNAME': 'example.tailnet.ts.net'}
+ENV = {'GPU_CLASSIFIER_ADDRESS': '100.100.100.100', 'GPU_CLASSIFIER_HOSTNAME': 'example.tailnet.ts.net'}  # e.g. synthetic tailnet
 
 class Response:
     status = 200
