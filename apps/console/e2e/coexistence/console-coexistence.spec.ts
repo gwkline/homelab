@@ -79,7 +79,9 @@ test("a fresh authenticated watch receives a pod created after subscription", as
   await expect(page.getByRole("heading", { name: nodeName })).toBeVisible();
   const pods = page.getByRole("region", { name: "Pods on this machine" });
   await expect(pods).toBeVisible();
-  const fixtureTable = pods.getByRole("table", { name: "Pods in namespace agents" });
+  const fixtureTable = pods.getByRole("table", {
+    name: "Pods in namespace agents",
+  });
   const fixtureRow = fixtureTable.getByRole("row").filter({ hasText: fixture });
   await expect(fixtureRow).toHaveCount(0);
 
