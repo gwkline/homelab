@@ -70,7 +70,7 @@ const AppNoDeps = AppDef.make({
           .children(
             h.children.statusbar(),
             h.main
-              .attrs({ id: "main", tabindex: "0" })
+              .attrs({ id: "main", tabindex: "-1" })
               .class("main")
               .children(pageFor(h, model))
           )

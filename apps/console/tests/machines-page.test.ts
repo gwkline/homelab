@@ -153,13 +153,12 @@ it("counts a real zero and excludes invalid over-capacity readings", () => {
 
 it("keeps missing usage readings last in either sort direction", () => {
   const machines = [machine("missing", 1), machine("measured", 1)];
-  const usage = new Map([[
-    "measured",
-    { name: "measured", cpuPercent: 25 },
-  ]]);
+  const usage = new Map([["measured", { name: "measured", cpuPercent: 25 }]]);
   for (const dir of ["asc", "desc"] as const) {
     assert.deepEqual(
-      machines.toSorted(machineOrder("cpu", dir, usage)).map(({ name }) => name),
+      machines
+        .toSorted(machineOrder("cpu", dir, usage))
+        .map(({ name }) => name),
       ["measured", "missing"]
     );
   }
