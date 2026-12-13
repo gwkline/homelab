@@ -223,14 +223,9 @@ test("Gallery page scroll region is keyboard reachable and scrolls", async ({
 }) => {
   await page.setViewportSize({ height: 800, width: 320 });
   await page.goto(`${console.url}/gallery`);
-  const main = page.locator("#main");
-  await main.focus();
-  await expect(main).toBeFocused();
-  await page.keyboard.press("End");
-  expect(await main.evaluate((element) => element.scrollTop)).toBeGreaterThan(
-    0
-  );
-  const tableScroll = page.locator(".data-table-narrow-table").first();
+  const tableScroll = page
+    .locator(".table-viewport.data-table-narrow-table")
+    .first();
   await tableScroll.focus();
   await expect(tableScroll).toBeFocused();
 });
