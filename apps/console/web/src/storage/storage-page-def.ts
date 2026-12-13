@@ -53,7 +53,7 @@ export const StoragePageDef = Html.component({
   },
 });
 
-export const observedValue = (value: StorageValue): number | undefined =>
+const observedValue = (value: StorageValue): number | undefined =>
   value._tag === "observed" ? value.value : undefined;
 
 export const utilizationOf = (
@@ -164,6 +164,3 @@ export const machineSetOf = (
   watch: MachinesWatch | undefined
 ): ReadonlySet<string> =>
   new Set((watch?.machines ?? []).map(({ name }) => name));
-
-export const toStorageRoute = (route: AppRoute) =>
-  route._tag === "Storage" ? route : AppRoute.Storage({});

@@ -104,7 +104,7 @@ export const storageSeries = (
   return points;
 };
 
-type FakeMetrics = {
+interface FakeMetrics {
   readonly queryInstant: (
     query: InstantQuery
   ) => EffectType.Effect<number | null, MetricsError>;
@@ -114,7 +114,7 @@ type FakeMetrics = {
   readonly querySeries: (
     query: RangeQuery
   ) => EffectType.Effect<readonly SeriesPoint[], MetricsError>;
-};
+}
 
 export const storageStateLayer =
   (fakeMetrics: FakeMetrics) =>
