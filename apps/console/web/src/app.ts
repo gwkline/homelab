@@ -173,6 +173,9 @@ const routeOfCommand = (id: string): AppRoute | undefined => {
   if (id === "route:gallery") {
     return AppRoute.Gallery({});
   }
+  if (id === "route:pods") {
+    return AppRoute.Pods({});
+  }
   if (id.startsWith("machine:")) {
     return AppRoute.Machine({ params: { name: id.slice("machine:".length) } });
   }
@@ -185,6 +188,12 @@ const commandListOf = (
   { id: "route:overview", section: "Navigate", title: "Overview" },
   { id: "route:machines", section: "Navigate", title: "Machines" },
   { id: "route:gallery", section: "Navigate", title: "Design Gallery" },
+  {
+    id: "route:pods",
+    keywords: ["kubernetes", "workloads"],
+    section: "Navigate",
+    title: "Pods",
+  },
   ...(machines ?? []).map((machine) => ({
     id: `machine:${machine.name}`,
     keywords: ["machine", "node", "server", "detail"],
@@ -213,6 +222,11 @@ const pageFor = AppDef.fragment((h, model: { route: AppRoute }) => {
                 "The design gallery could not load. Reload the page to try again."
               )
           : h.p.attr("role", "status").children("Opening the design gallery…"),
+    });
+  }
+  if (model.route._tag === "Pods") {
+    return h.children.pods({
+      fallback: () => h.p.attr("role", "status").children("Opening pods…"),
     });
   }
   if (model.route._tag === "NotFound") {

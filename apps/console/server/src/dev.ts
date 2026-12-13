@@ -2,7 +2,7 @@
 // boundaries, so the UI, its screenshots, and its tests run without a
 // cluster. Pretty logs, because a person is reading them.
 import { NodeRuntime } from "@effect/platform-node";
-import { KubernetesFake } from "@homelab/k8s/fake";
+import { KubernetesFake, KubernetesPodsDenied } from "@homelab/k8s/fake";
 import { VictoriaMetricsFake } from "@homelab/victoriametrics/fake";
 import { Clock, Layer } from "effect";
 
@@ -19,7 +19,10 @@ const clockLayer =
     ? undefined
     : Layer.succeed(Clock.Clock, pinnedClock(shotsNow));
 
-const server = consoleServer(KubernetesFake, VictoriaMetricsFake).pipe(
+// slop: the dev entry reads this isolated browser-test fixture mode, not app configuration
+const fixturePodsDenied = process.env.CONSOLE_FIXTURE_PODS_DENIED === "true";
+const kubernetes = fixturePodsDenied ? KubernetesPodsDenied : KubernetesFake;
+const server = consoleServer(kubernetes, VictoriaMetricsFake).pipe(
   clockLayer === undefined
     ? (self) => self
     : (self) => Layer.provide(self, clockLayer)

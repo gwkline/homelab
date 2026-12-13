@@ -22,7 +22,7 @@ export interface ConsoleServer {
 // The promise wrapper is the child-process boundary: node:child_process
 // is callback-shaped, and the spawned server is closed by hand at the end
 // of the worker.
-const startConsole = (): Promise<ConsoleServer> =>
+export const startConsole = (podsDenied = false): Promise<ConsoleServer> =>
   // slop: node:child_process is callback-shaped; this promise is the spawn boundary
   // oxlint-disable-next-line promise/avoid-new
   new Promise((resolve, reject) => {
@@ -39,6 +39,7 @@ const startConsole = (): Promise<ConsoleServer> =>
           // slop: the spawn env is this entry point's own wiring
           ...process.env,
           CONSOLE_AUTH_DIR: authDir,
+          CONSOLE_FIXTURE_PODS_DENIED: podsDenied ? "true" : "false",
           CONSOLE_PORT: "0",
           CONSOLE_TRUST_TAILNET_LOGIN: "true",
           CONSOLE_WEB_DIST: WEB_DIST,
@@ -79,6 +80,7 @@ const startConsole = (): Promise<ConsoleServer> =>
 
 interface WorkerFixtures {
   readonly console: ConsoleServer;
+  readonly deniedConsole: ConsoleServer;
 }
 
 // One console per worker: every spec walks the same fixture world, as
@@ -87,6 +89,14 @@ export const test = base.extend<Record<string, never>, WorkerFixtures>({
   console: [
     async ({ browserName: _browserName }, use) => {
       const server = await startConsole();
+      await use(server);
+      await server.close();
+    },
+    { scope: "worker" },
+  ],
+  deniedConsole: [
+    async ({ browserName: _browserName }, use) => {
+      const server = await startConsole(true);
       await use(server);
       await server.close();
     },

@@ -12,6 +12,8 @@ import { MachinesNav } from "../machines/machines-route.ts";
 import type { MachineSavedFilter } from "../machines/saved-filter-decode.ts";
 import { OverviewPageLive } from "../overview/overview-page.ts";
 import { OverviewNav } from "../overview/overview-route.ts";
+import { PodsPageLive } from "../pods/pods-page.ts";
+import { PodsNav } from "../pods/pods-route.ts";
 import { loadGallery } from "./main.ts";
 import type { NavEntry } from "./page.ts";
 import { AppRoute } from "./routes.ts";
@@ -38,6 +40,9 @@ export const childrenOf = (
   overview: Component.child(OverviewPageLive, {
     props: { title: "Overview" },
   }),
+  pods:
+    route._tag === "Pods" &&
+    Component.child(PodsPageLive, { props: { route } }),
 });
 
 // The sidebar, in display order: grouped, one entry per page that
@@ -46,4 +51,5 @@ export const childrenOf = (
 export const navEntries: readonly NavEntry[] = [
   { ...OverviewNav, href: () => AppRoute.Overview.href() },
   { ...MachinesNav, href: () => AppRoute.Machines.href() },
+  { ...PodsNav, href: () => AppRoute.Pods.href() },
 ];
