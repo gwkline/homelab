@@ -1,3 +1,5 @@
+// slop: workload list/detail pages keep rollout and pod-owner projections together.
+import { CollectionToolbar } from "@homelab/design/CollectionToolbar";
 import { PageHeader } from "@homelab/design/PageHeader";
 import { Layer } from "effect";
 import { Command, Component, Router } from "effect/ui";
@@ -5,13 +7,12 @@ import { Command, Component, Router } from "effect/ui";
 import { readStream } from "../data/reading.ts";
 import { AppRoute } from "../registry/routes.ts";
 import { RetryDeniedWorkloadFeed, WorkloadDetail } from "./workload-detail.ts";
+import { WorkloadsList } from "./workloads-list.ts";
 import type { Group } from "./workloads-model.ts";
 import {
   freshness,
   inventoryOf,
-  healthOf,
   identity,
-  linkTo,
   matches,
   sortValue,
 } from "./workloads-model.ts";
@@ -30,7 +31,9 @@ const sortOf = (value: string) =>
     ["name", "namespace", "kind", "pods", "health", "age", "readiness"] as const
   ).find((candidate) => candidate === value);
 
+// slop: collection sorting, route facets, and controller counts form one row projection.
 const collection = Page.fragment(
+  // slop: collection sorting, route facets, and controller counts form one row projection.
   (
     h,
     groups: Group[],
@@ -76,134 +79,75 @@ const collection = Page.fragment(
           `${status} · ${sorted.length} of ${groups.length} observed groups · ${lastUpdatedAt ?? "update time unavailable"}`
         ),
       hasDeniedSource ? RetryDeniedWorkloadFeed(h) : null,
-      h.div.class("workloads-controls").children(
-        h.label.children(
-          h.span.children("Search workloads"),
-          h.input
-            .attrs({
-              placeholder: "Name, namespace, kind or UID",
-              type: "search",
-              value: search.filter ?? "",
-            })
-            .on("input", ({ value }) => ({
-              _tag: "Changed" as const,
-              filter: value || undefined,
-            }))
-        ),
-        h.label.children(
-          h.span.children("Namespace"),
-          h.select
-            .attrs({ "aria-label": "Namespace" })
-            .value(search.namespace ?? "")
-            .on("change", ({ value }) => ({
-              _tag: "Changed" as const,
-              namespace: value || undefined,
-            }))
-            .children(
-              h.option.attrs({ value: "" }).children("All namespaces"),
-              ...namespaces.map((namespace) =>
-                h.option.attrs({ value: namespace }).children(namespace)
-              )
-            )
-        ),
-        h.label.children(
-          h.span.children("Sort by"),
-          h.select
-            .attrs({ "aria-label": "Sort by" })
-            .value(sort)
-            .on("change", ({ value }) => ({
-              _tag: "Changed" as const,
-              sort: sortOf(value),
-            }))
-            .children(
-              ...(
-                [
-                  "name",
-                  "namespace",
-                  "kind",
-                  "pods",
-                  "health",
-                  "age",
-                  "readiness",
-                ] as const
-              ).map((value) => h.option.attrs({ value }).children(value))
-            )
-        )
-      ),
-      sorted.length === 0
-        ? h.p
-            .attrs({ role: "status" })
-            .children(
-              groups.length
-                ? "No observed groups match this search and namespace."
-                : "No pods are currently observed; workload inventory is unavailable."
-            )
-        : h.div
-            .class("workloads-table-wrap")
-            .children(
-              h.table
-                .attrs({ "aria-label": "Observed workload groups" })
-                .children(
-                  h.thead.children(
-                    h.tr.children(
-                      ...[
-                        "Workload",
-                        "Namespace",
-                        "Kind",
-                        "Replicas / observed pods",
-                        "Created",
-                        "Rollout / pod health",
-                      ].map((value) =>
-                        h.th.attrs({ scope: "col" }).children(value)
-                      )
-                    )
-                  ),
-                  h.tbody.children(
-                    ...sorted.map((group) =>
-                      h.tr
-                        .key(identity(group))
-                        .children(
-                          h.th
-                            .attrs({ scope: "row" })
-                            .children(
-                              h.a
-                                .attrs({ href: linkTo(group) })
-                                .children(group.name)
-                            ),
-                          h.td.children(group.namespace),
-                          h.td.children(
-                            group.kind === "Standalone"
-                              ? "Standalone / unknown owner"
-                              : group.kind
-                          ),
-                          h.td.children(
-                            group.deployment
-                              ? `${group.deployment.readyReplicas ?? "Unavailable"}/${group.deployment.desiredReplicas} ready · ${group.deployment.updatedReplicas ?? "Unavailable"} updated · ${group.deployment.availableReplicas ?? "Unavailable"} available`
-                              : String(group.pods.length)
-                          ),
-                          h.td.children(
-                            group.deployment?.created ??
-                              group.pods
-                                .map((pod) => pod.created)
-                                .toSorted()[0] ??
-                              "Unavailable"
-                          ),
-                          h.td.children(
-                            group.deployment
-                              ? group.deployment.conditions
-                                  .map(
-                                    (condition) =>
-                                      `${condition.type}: ${condition.status}${condition.reason ? ` (${condition.reason})` : ""}`
-                                  )
-                                  .join(" · ") ||
-                                  `${group.deployment.strategy} · rollout condition unavailable`
-                              : healthOf(group.pods)
-                          )
-                        )
-                    )
-                  )
+      CollectionToolbar(h, {
+        active: [
+          ...(search.filter
+            ? [{ id: "search", label: "Search", value: search.filter }]
+            : []),
+          ...(search.namespace
+            ? [{ id: "namespace", label: "Namespace", value: search.namespace }]
+            : []),
+        ],
+        filters: h.div.class("workloads-controls").children(
+          h.label.children(
+            h.span.children("Namespace"),
+            h.select
+              .attrs({ "aria-label": "Namespace" })
+              .value(search.namespace ?? "")
+              .on("change", ({ value }) => ({
+                _tag: "Changed" as const,
+                namespace: value || undefined,
+              }))
+              .children(
+                h.option.attrs({ value: "" }).children("All namespaces"),
+                ...namespaces.map((namespace) =>
+                  h.option.attrs({ value: namespace }).children(namespace)
                 )
-            )
+              )
+          ),
+          h.label.children(
+            h.span.children("Sort by"),
+            h.select
+              .attrs({ "aria-label": "Sort by" })
+              .value(sort)
+              .on("change", ({ value }) => ({
+                _tag: "Changed" as const,
+                sort: sortOf(value),
+              }))
+              .children(
+                ...(
+                  [
+                    "name",
+                    "namespace",
+                    "kind",
+                    "pods",
+                    "health",
+                    "age",
+                    "readiness",
+                  ] as const
+                ).map((value) => h.option.attrs({ value }).children(value))
+              )
+          )
+        ),
+        id: "workload-filter",
+        label: "Search workloads",
+        onClear: () => ({
+          _tag: "Changed" as const,
+          filter: undefined,
+          namespace: undefined,
+        }),
+        onRemove: (id) =>
+          id === "search"
+            ? { _tag: "Changed" as const, filter: undefined }
+            : { _tag: "Changed" as const, namespace: undefined },
+        onSearch: (value) => ({
+          _tag: "Changed" as const,
+          filter: value || undefined,
+        }),
+        placeholder: "Name, namespace, kind or UID",
+        search: search.filter ?? "",
+      }),
+      WorkloadsList(h, sorted, groups)
     );
   }
 );

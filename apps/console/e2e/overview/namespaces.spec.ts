@@ -1,11 +1,10 @@
 import { chmodSync, mkdirSync } from "node:fs";
+import path from "node:path";
 
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect } from "playwright/test";
 
 import { test } from "../parity/harness.ts";
-
-const evidence = "/data/recovery/console-plan-v1/post590-inventory/screenshots";
 
 test("namespace inventory filters, sorts, reloads, and opens scoped detail links", async ({
   console,
@@ -16,14 +15,14 @@ test("namespace inventory filters, sorts, reloads, and opens scoped detail links
   );
   await expect(page.getByRole("heading", { name: "Namespaces" })).toBeVisible();
   await expect(
-    page.getByRole("searchbox", { name: "Search name or label" })
+    page.getByRole("textbox", { name: "Search namespaces" })
   ).toHaveValue("agents");
   await expect(
     page.getByRole("link", { exact: true, name: "agents" })
   ).toHaveAttribute("href", "/namespaces/agents");
   await page.reload();
   await expect(
-    page.getByRole("searchbox", { name: "Search name or label" })
+    page.getByRole("textbox", { name: "Search namespaces" })
   ).toHaveValue("agents");
   await page.getByRole("button", { name: "Name" }).focus();
   await page.keyboard.press("Enter");
@@ -82,9 +81,7 @@ test("a denied Pod feed does not erase namespaces or fabricate Pod counts", asyn
 test("namespace list supports keyboard use and passes axe at narrow and wide sizes in both themes", async ({
   console,
   page,
-}) => {
-  mkdirSync(evidence, { mode: 0o700, recursive: true });
-  chmodSync(evidence, 0o700);
+}, testInfo) => {
   // oxlint-disable no-await-in-loop -- each viewport and theme must render serially in the shared browser.
   for (const width of [390, 1280]) {
     await page.setViewportSize({ height: 900, width });
@@ -101,7 +98,10 @@ test("namespace list supports keyboard use and passes axe at narrow and wide siz
       expect(
         await page.evaluate(() => document.body.scrollWidth)
       ).toBeLessThanOrEqual(width);
-      const screenshot = `${evidence}/namespaces-${theme}-${width}.png`;
+      const screenshot = testInfo.outputPath(
+        `namespaces-${theme}-${width}.png`
+      );
+      mkdirSync(path.dirname(screenshot), { mode: 0o700, recursive: true });
       await page.screenshot({ fullPage: true, path: screenshot });
       chmodSync(screenshot, 0o600);
       const accessibility = await new AxeBuilder({ page }).analyze();

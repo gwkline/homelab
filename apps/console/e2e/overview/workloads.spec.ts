@@ -1,12 +1,7 @@
-import { mkdirSync } from "node:fs";
-
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect } from "playwright/test";
 
 import { test } from "../parity/harness.ts";
-
-const evidence =
-  "/data/recovery/console-plan-v1/post590-rollouts/run-20261213-final";
 
 test("observed workload groups filter, scope, sort and link to scoped member pods", async ({
   console,
@@ -70,8 +65,7 @@ test("observed workload groups filter, scope, sort and link to scoped member pod
 test("workload views fit narrow and wide layouts and pass axe in both themes", async ({
   console,
   page,
-}) => {
-  mkdirSync(evidence, { mode: 0o700, recursive: true });
+}, testInfo) => {
   // oxlint-disable no-await-in-loop -- each viewport and theme must settle before capture.
   for (const width of [390, 1280]) {
     await page.setViewportSize({ height: 900, width });
@@ -92,7 +86,7 @@ test("workload views fit narrow and wide layouts and pass axe in both themes", a
       ).toBeLessThanOrEqual(width);
       await page.screenshot({
         fullPage: true,
-        path: `${evidence}/workloads-${theme}-${width}.png`,
+        path: testInfo.outputPath(`workloads-${theme}-${width}.png`),
       });
       const collectionAxe = await new AxeBuilder({ page }).analyze();
       expect(collectionAxe.violations).toEqual([]);
@@ -105,7 +99,7 @@ test("workload views fit narrow and wide layouts and pass axe in both themes", a
       ).toBeVisible();
       await page.screenshot({
         fullPage: true,
-        path: `${evidence}/workload-detail-${theme}-${width}.png`,
+        path: testInfo.outputPath(`workload-detail-${theme}-${width}.png`),
       });
       const detailAxe = await new AxeBuilder({ page }).analyze();
       expect(detailAxe.violations).toEqual([]);

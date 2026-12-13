@@ -1,10 +1,13 @@
+// slop: the event timeline keeps its typed filter projection and card navigation together.
 import type { EventsWatch } from "@homelab/api/events";
+import { CollectionToolbar } from "@homelab/design/CollectionToolbar";
 import { Layer } from "effect";
 import { Component, Command, Router } from "effect/ui";
 import type { Html } from "effect/ui/html";
 
 import { readStream } from "../data/reading.ts";
 import { AppRoute } from "../registry/routes.ts";
+import { eventCard } from "./event-card.ts";
 import { EventsClientLive } from "./events-client.ts";
 import { EventsPageDef } from "./events-page-def.ts";
 import { WatchEvents } from "./queries.ts";
@@ -51,149 +54,135 @@ const eventsFor = (
           .toLocaleLowerCase()
           .includes(search.filter.toLocaleLowerCase()))
   );
-const eventCard = <M>(h: Html.H<M>, event: EventsWatch["events"][number]) => {
-  const namespace = event.involvedNamespace;
-  let objectHref: string | undefined;
-  if (event.involvedKind.toLocaleLowerCase() === "pod" && namespace !== null) {
-    objectHref = AppRoute.Pod.href({
-      params: { name: event.involvedName, namespace },
-    });
-  } else if (
-    event.involvedKind.toLocaleLowerCase() === "node" &&
-    namespace === null
-  ) {
-    objectHref = AppRoute.Machine.href({
-      params: { name: event.involvedName },
-    });
-  }
-  const objectName = `${event.involvedKind}/${event.involvedName}`;
-  const eventsHref = AppRoute.Events.href({
-    search: {
-      involved: objectName,
-      ...(namespace === null ? {} : { objectNamespace: namespace }),
-    },
-  });
-  return h.article
-    .key(event.uid)
-    .class("events-card")
-    .children(
-      h.div
-        .class("events-heading")
-        .children(
-          h.span
-            .class(`events-type events-type-${event.type.toLocaleLowerCase()}`)
-            .children(event.type),
-          h.h2.children(event.reason),
-          h.span
-            .class("events-count")
-            .children(
-              event.count === null ? "Count not reported" : `×${event.count}`
-            )
-        ),
-      h.p
-        .class("events-object")
-        .children(
-          "Involved object: ",
-          objectHref
-            ? h.a.attrs({ href: objectHref }).children(objectName)
-            : objectName,
-          namespace === null ? " (cluster-scoped)" : ` · ${namespace}`
-        ),
-      h.p
-        .class("events-namespace")
-        .children(`Event namespace: ${event.namespace}`),
-      h.dl.children(
-        h.dt.children("First observed"),
-        h.dd.children(event.firstObservedAt ?? "Unavailable"),
-        h.dt.children("Last observed"),
-        h.dd.children(event.lastObservedAt ?? "Unavailable")
-      ),
-      h.a
-        .class("events-related")
-        .attrs({ href: eventsHref })
-        .children("Show Events for this object"),
-      namespace !== null && event.involvedKind.toLocaleLowerCase() === "pod"
-        ? h.a
-            .class("events-related")
-            .attrs({
-              href: AppRoute.Issues.href({
-                search: { filter: event.involvedName, namespace },
-              }),
-            })
-            .children("Show Pod issues")
-        : null
-    );
-};
+// slop: the event view combines five independent, URL-scoped filter dimensions.
 const Events = Page.fragment((h, watch: EventsWatch, route: AppRoute) => {
   const search = routeFilter(route);
   const namespaces = [
     ...new Set(watch.events.map((event) => event.namespace)),
   ].toSorted();
   const events = eventsFor(watch, search);
-  const controls = h.div.class("events-controls").children(
-    h.label.children(
-      h.span.children("Search Events"),
-      h.input
-        .attrs({
-          placeholder: "Reason, object or namespace",
-          type: "search",
-          value: search.filter ?? "",
-        })
-        .on("input", ({ value }) => ({
-          _tag: "SearchChanged" as const,
-          filter: value || undefined,
-        }))
+  const controls = CollectionToolbar(h, {
+    active: [
+      ...(search.filter
+        ? [{ id: "filter", label: "Search", value: search.filter }]
+        : []),
+      ...(search.namespace
+        ? [{ id: "namespace", label: "Namespace", value: search.namespace }]
+        : []),
+      ...(search.type
+        ? [{ id: "type", label: "Type", value: search.type }]
+        : []),
+      ...(search.involved
+        ? [{ id: "involved", label: "Object", value: search.involved }]
+        : []),
+      ...(search.objectNamespace
+        ? [
+            {
+              id: "objectNamespace",
+              label: "Object namespace",
+              value: search.objectNamespace,
+            },
+          ]
+        : []),
+    ],
+    filters: h.div.class("events-controls").children(
+      h.label.children(
+        h.span.children("Search Events"),
+        h.input
+          .attrs({
+            placeholder: "Reason, object or namespace",
+            type: "search",
+            value: search.filter ?? "",
+          })
+          .on("input", ({ value }) => ({
+            _tag: "SearchChanged" as const,
+            filter: value || undefined,
+          }))
+      ),
+      h.label.children(
+        h.span.children("Namespace"),
+        h.select
+          .attrs({ "aria-label": "Namespace" })
+          .value(search.namespace ?? "")
+          .on("change", ({ value }) => ({
+            _tag: "SearchChanged" as const,
+            namespace: value || undefined,
+          }))
+          .children(
+            h.option.attrs({ value: "" }).children("All namespaces"),
+            ...(search.namespace && !namespaces.includes(search.namespace)
+              ? [
+                  h.option
+                    .attrs({ value: search.namespace })
+                    .children(search.namespace),
+                ]
+              : []),
+            ...namespaces.map((ns) =>
+              h.option.attrs({ value: ns }).children(ns)
+            )
+          )
+      ),
+      h.label.children(
+        h.span.children("Type"),
+        h.select
+          .attrs({ "aria-label": "Event type" })
+          .value(search.type ?? "")
+          .on("change", ({ value }) => ({
+            _tag: "SearchChanged" as const,
+            type: value === "Warning" || value === "Normal" ? value : undefined,
+          }))
+          .children(
+            h.option.attrs({ value: "" }).children("All types"),
+            h.option.attrs({ value: "Warning" }).children("Warnings"),
+            h.option.attrs({ value: "Normal" }).children("Normal")
+          )
+      ),
+      h.label.children(
+        h.span.children("Involved object"),
+        h.input
+          .attrs({
+            placeholder: "Kind/name",
+            type: "search",
+            value: search.involved ?? "",
+          })
+          .on("input", ({ value }) => ({
+            _tag: "SearchChanged" as const,
+            involved: value || undefined,
+          }))
+      )
     ),
-    h.label.children(
-      h.span.children("Namespace"),
-      h.select
-        .attrs({ "aria-label": "Namespace" })
-        .value(search.namespace ?? "")
-        .on("change", ({ value }) => ({
-          _tag: "SearchChanged" as const,
-          namespace: value || undefined,
-        }))
-        .children(
-          h.option.attrs({ value: "" }).children("All namespaces"),
-          ...(search.namespace && !namespaces.includes(search.namespace)
-            ? [
-                h.option
-                  .attrs({ value: search.namespace })
-                  .children(search.namespace),
-              ]
-            : []),
-          ...namespaces.map((ns) => h.option.attrs({ value: ns }).children(ns))
-        )
-    ),
-    h.label.children(
-      h.span.children("Type"),
-      h.select
-        .attrs({ "aria-label": "Event type" })
-        .value(search.type ?? "")
-        .on("change", ({ value }) => ({
-          _tag: "SearchChanged" as const,
-          type: value === "Warning" || value === "Normal" ? value : undefined,
-        }))
-        .children(
-          h.option.attrs({ value: "" }).children("All types"),
-          h.option.attrs({ value: "Warning" }).children("Warnings"),
-          h.option.attrs({ value: "Normal" }).children("Normal")
-        )
-    ),
-    h.label.children(
-      h.span.children("Involved object"),
-      h.input
-        .attrs({
-          placeholder: "Kind/name",
-          type: "search",
-          value: search.involved ?? "",
-        })
-        .on("input", ({ value }) => ({
-          _tag: "SearchChanged" as const,
-          involved: value || undefined,
-        }))
-    )
-  );
+    id: "events-filter",
+    label: "Search Events",
+    onClear: () => ({
+      _tag: "SearchChanged" as const,
+      filter: undefined,
+      involved: undefined,
+      namespace: undefined,
+      objectNamespace: undefined,
+      type: undefined,
+    }),
+    onRemove: (id) => {
+      if (id === "filter") {
+        return { _tag: "SearchChanged" as const, filter: undefined };
+      }
+      if (id === "namespace") {
+        return { _tag: "SearchChanged" as const, namespace: undefined };
+      }
+      if (id === "type") {
+        return { _tag: "SearchChanged" as const, type: undefined };
+      }
+      if (id === "involved") {
+        return { _tag: "SearchChanged" as const, involved: undefined };
+      }
+      return { _tag: "SearchChanged" as const, objectNamespace: undefined };
+    },
+    onSearch: (value) => ({
+      _tag: "SearchChanged" as const,
+      filter: value || undefined,
+    }),
+    placeholder: "Reason, object or namespace",
+    search: search.filter ?? "",
+  });
   return h.section.class("page events-page").children(
     title(h),
     h.p

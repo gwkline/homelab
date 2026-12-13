@@ -1,3 +1,5 @@
+// slop: namespace inventory renders three independently available feeds and list/detail states.
+import { CollectionToolbar } from "@homelab/design/CollectionToolbar";
 import { PageHeader } from "@homelab/design/PageHeader";
 import { Layer, Schema } from "effect";
 import { Command, Component, Router, UiSchema } from "effect/ui";
@@ -15,17 +17,13 @@ import {
   namespaceRows,
   compareNamespaceRows,
 } from "./namespace-data.ts";
+import { namespaceInitialMessage } from "./namespace-initial.ts";
+import { ariaSortOf } from "./namespace-sort.ts";
 import { NamespacesClientLive } from "./namespaces-client.ts";
 import { WatchNamespaces } from "./queries.ts";
 
 import "./namespaces.css";
 
-const ariaSortOf = (active: boolean, direction: number) => {
-  if (!active) {
-    return "none";
-  }
-  return direction > 0 ? "ascending" : "descending";
-};
 const Def = Html.component({
   message: UiSchema.TaggedEnum({
     Changed: {
@@ -92,15 +90,7 @@ const Page = Def.make({
       title: detail ? name : "Namespaces",
     });
     if (inventory.data === null || inventory.data.lastUpdatedAt === null) {
-      let initialText: string;
-      if (inventory.state === "denied") {
-        initialText =
-          "Namespace access denied. Retry after access is restored.";
-      } else if (inventory.state === "down") {
-        initialText = "Namespace inventory is unavailable. Retry the watch.";
-      } else {
-        initialText = "Loading namespace inventory…";
-      }
+      const initialText = namespaceInitialMessage(inventory.state);
       return h.section
         .class("page namespaces-page")
         .children(
@@ -186,29 +176,45 @@ const Page = Def.make({
         .children(
           `${inventory.data.namespaces.length} namespaces · ${inventory.data.status}${inventory.state === "down" || inventory.data.status !== "live" ? " · last observed inventory" : ""}`
         ),
-      h.label.children(
-        h.span.children("Search name or label"),
-        h.input
-          .attrs({ type: "search", value: search.filter ?? "" })
-          .on("input", ({ value }) => ({
-            _tag: "Changed" as const,
-            filter: value || undefined,
-          }))
-      ),
-      h.label.children(
-        h.span.children("Phase"),
-        h.select
-          .attrs({ value: phase })
-          .on("change", ({ value }) => ({
-            _tag: "Changed" as const,
-            phase: value || undefined,
-          }))
-          .children(
-            h.option.attrs({ value: "" }).children("All phases"),
-            h.option.attrs({ value: "Active" }).children("Active"),
-            h.option.attrs({ value: "Terminating" }).children("Terminating")
-          )
-      ),
+      CollectionToolbar(h, {
+        active: [
+          ...(search.filter
+            ? [{ id: "search", label: "Search", value: search.filter }]
+            : []),
+          ...(phase ? [{ id: "phase", label: "Phase", value: phase }] : []),
+        ],
+        filters: h.label.children(
+          h.span.children("Phase"),
+          h.select
+            .attrs({ "aria-label": "Phase", value: phase })
+            .on("change", ({ value }) => ({
+              _tag: "Changed" as const,
+              phase: value || undefined,
+            }))
+            .children(
+              h.option.attrs({ value: "" }).children("All phases"),
+              h.option.attrs({ value: "Active" }).children("Active"),
+              h.option.attrs({ value: "Terminating" }).children("Terminating")
+            )
+        ),
+        id: "namespace-filter",
+        label: "Search namespaces",
+        onClear: () => ({
+          _tag: "Changed" as const,
+          filter: undefined,
+          phase: undefined,
+        }),
+        onRemove: (id) =>
+          id === "search"
+            ? { _tag: "Changed" as const, filter: undefined }
+            : { _tag: "Changed" as const, phase: undefined },
+        onSearch: (value) => ({
+          _tag: "Changed" as const,
+          filter: value || undefined,
+        }),
+        placeholder: "Name or label",
+        search: search.filter ?? "",
+      }),
       visible.length === 0
         ? h.p
             .attrs({ role: "status" })

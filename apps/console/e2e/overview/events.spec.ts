@@ -1,11 +1,10 @@
 import { chmodSync, mkdirSync } from "node:fs";
+import path from "node:path";
 
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect } from "playwright/test";
 
 import { test } from "../parity/harness.ts";
-
-const evidence = "/data/recovery/console-plan-v1/post590-timeline";
 
 test("Events timeline filters and links to current Pod issues", async ({
   console,
@@ -38,6 +37,7 @@ test("Events timeline filters and links to current Pod issues", async ({
   );
   await expect(page.locator(".events-card")).toHaveCount(1);
   await page.goto(`${console.url}/events`);
+  await page.getByText("Filters", { exact: true }).click();
 
   await page
     .getByRole("combobox", { name: "Event type" })
@@ -47,6 +47,7 @@ test("Events timeline filters and links to current Pod issues", async ({
     page.locator(".events-card").filter({ hasText: "BackOff" })
   ).toHaveCount(0);
   await page.getByRole("combobox", { name: "Event type" }).selectOption("");
+  await page.getByText("Filters", { exact: true }).click();
   await page
     .getByRole("searchbox", { name: "Involved object" })
     .fill("Pod/crashy");
@@ -59,9 +60,7 @@ test("Events timeline filters and links to current Pod issues", async ({
 test("Events layout fits narrow and wide screens in both themes with no axe findings", async ({
   console,
   page,
-}) => {
-  mkdirSync(evidence, { mode: 0o700, recursive: true });
-  chmodSync(evidence, 0o700);
+}, testInfo) => {
   // oxlint-disable no-await-in-loop -- each screenshot needs a stable viewport and theme in the shared page.
   for (const width of [390, 1280]) {
     await page.setViewportSize({ height: 900, width });
@@ -80,7 +79,8 @@ test("Events layout fits narrow and wide screens in both themes with no axe find
         viewport: innerWidth,
       }));
       expect(dimensions.body).toBeLessThanOrEqual(dimensions.viewport);
-      const screenshot = `${evidence}/events-${theme}-${width}.png`;
+      const screenshot = testInfo.outputPath(`events-${theme}-${width}.png`);
+      mkdirSync(path.dirname(screenshot), { mode: 0o700, recursive: true });
       await page.screenshot({ fullPage: true, path: screenshot });
       chmodSync(screenshot, 0o600);
       const accessibility = await new AxeBuilder({ page }).analyze();
