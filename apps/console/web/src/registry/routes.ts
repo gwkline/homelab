@@ -4,6 +4,7 @@
 import { Route } from "effect/ui";
 
 import { GalleryRoute } from "../gallery/route-file.ts";
+import { IssuesRoute } from "../issues/issues-route.ts";
 import { MachineRoute } from "../machines/machine-route.ts";
 import { MachinesRoute } from "../machines/machines-route.ts";
 import {
@@ -20,6 +21,7 @@ import { WorkloadsRoute } from "../workloads/workloads-route.ts";
 // oxlint-disable-next-line sort-keys -- route order is semantic here
 export const AppRoute = Route.union({
   Gallery: GalleryRoute,
+  Issues: IssuesRoute,
   Machine: MachineRoute,
   Machines: MachinesRoute,
   Namespace: NamespaceRoute,

@@ -191,6 +191,16 @@ const pageFor = AppDef.fragment((h, model: { route: AppRoute }) => {
           : h.p.attr("role", "status").children("Opening the design gallery…"),
     });
   }
+  if (model.route._tag === "Issues") {
+    return h.children.issues({
+      fallback: (state) =>
+        state._tag === "Failure"
+          ? h.p
+              .attr("role", "alert")
+              .children("Pod issues page could not load. Reload to try again.")
+          : h.p.attr("role", "status").children("Opening Pod issues…"),
+    });
+  }
   if (model.route._tag === "Pods" || model.route._tag === "Pod") {
     return h.children.pods({
       fallback: () => h.p.attr("role", "status").children("Opening pods…"),

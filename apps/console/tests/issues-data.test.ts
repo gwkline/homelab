@@ -1,0 +1,91 @@
+import type { PodSummary } from "@homelab/domain/pod";
+import { describe, expect, it } from "vitest";
+
+import {
+  issueKindsOf,
+  matchesPodIssue,
+  podIssuesOf,
+} from "../web/src/issues/issues-data.ts";
+
+const pod = (patch: Partial<PodSummary> = {}): PodSummary => ({
+  created: "2026-01-01T00:00:00Z",
+  name: "example",
+  namespace: "sandbox",
+  nodeName: "node-1",
+  phase: "Running",
+  readyContainers: 1,
+  restarts: 0,
+  totalContainers: 1,
+  waitingReason: null,
+  ...patch,
+});
+
+describe("Pod issue projection", () => {
+  it("keeps active failure, unscheduled, unready and restart observations distinct", () => {
+    expect(
+      issueKindsOf(
+        pod({
+          waitingReason: "CrashLoopBackOff",
+          readyContainers: 0,
+          restarts: 3,
+        })
+      )
+    ).toEqual(["unhealthy", "unready", "restarts"]);
+    expect(
+      issueKindsOf(
+        pod({ phase: "Pending", nodeName: null, readyContainers: null })
+      )
+    ).toEqual(["unscheduled"]);
+    expect(issueKindsOf(pod({ phase: "Failed" }))).toEqual(["unhealthy"]);
+  });
+
+  it("does not turn unknown readiness, harmless waiting or unavailable restart data into issues", () => {
+    expect(
+      issueKindsOf(
+        pod({
+          waitingReason: "ContainerCreating",
+          readyContainers: null,
+          restarts: null,
+        })
+      )
+    ).toEqual([]);
+    expect(
+      issueKindsOf(pod({ totalContainers: 0, readyContainers: null }))
+    ).toEqual([]);
+  });
+
+  it("matches namespace, search and a combined issue filter", () => {
+    const [issue] = podIssuesOf([
+      pod({
+        name: "api-crashy",
+        waitingReason: "CrashLoopBackOff",
+        restarts: 2,
+      }),
+    ]);
+    expect(issue).toBeDefined();
+    if (issue === undefined) {
+      return;
+    }
+    expect(
+      matchesPodIssue(issue, {
+        filter: "CRASH",
+        namespace: "sandbox",
+        status: "restarts",
+      })
+    ).toBe(true);
+    expect(
+      matchesPodIssue(issue, {
+        filter: "other",
+        namespace: "sandbox",
+        status: undefined,
+      })
+    ).toBe(false);
+    expect(
+      matchesPodIssue(issue, {
+        filter: "",
+        namespace: "default",
+        status: undefined,
+      })
+    ).toBe(false);
+  });
+});

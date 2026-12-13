@@ -33,6 +33,9 @@ export const routeOfCommand = (id: string) => {
   if (id === "route:storage") {
     return AppRoute.Storage({});
   }
+  if (id === "route:issues") {
+    return AppRoute.Issues({});
+  }
   if (id.startsWith("namespace:")) {
     return AppRoute.Namespace({
       params: { namespace: id.slice("namespace:".length) },
@@ -65,6 +68,12 @@ export const commandListOf = (
     { id: "route:machines", section: "Navigate", title: "Machines" },
     { id: "route:gallery", section: "Navigate", title: "Design Gallery" },
     { id: "route:workloads", section: "Navigate", title: "Workloads" },
+    {
+      id: "route:issues",
+      keywords: ["pods", "unhealthy", "unscheduled", "restarts"],
+      section: "Navigate",
+      title: "Pod issues",
+    },
     {
       id: "route:storage",
       keywords: ["volume", "claim", "disk"],

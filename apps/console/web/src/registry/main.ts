@@ -39,3 +39,11 @@ export const loadStorage = () =>
       (module) => module.StoragePageLive
     )
   );
+
+export const loadIssues = () =>
+  Effect.runPromise(
+    Effect.map(
+      Effect.promise(() => import("../issues/issues-page.ts")),
+      (module) => module.IssuesPageLive
+    )
+  );

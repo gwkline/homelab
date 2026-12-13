@@ -6,6 +6,7 @@
 // shell from what these modules export and never changes again.
 import { Component } from "effect/ui";
 
+import { IssuesNav } from "../issues/issues-route.ts";
 import { MachinePageLive } from "../machines/machine-page.ts";
 import { MachinesPageLive } from "../machines/machines-page.ts";
 import { MachinesNav } from "../machines/machines-route.ts";
@@ -18,7 +19,7 @@ import { PodsNav } from "../pods/pods-route.ts";
 import { ServicesNav } from "../services/services-route.ts";
 import { StorageNav } from "../storage/storage-route.ts";
 import { WorkloadsNav } from "../workloads/workloads-route.ts";
-import { loadGallery, loadPods, loadServices, loadStorage, loadWorkloads } from "./main.ts";
+import { loadGallery, loadIssues, loadPods, loadServices, loadStorage, loadWorkloads } from "./main.ts";
 import type { NavEntry } from "./page.ts";
 import { AppRoute } from "./routes.ts";
 
@@ -27,6 +28,7 @@ const Pods = Component.lazy("Pods", loadPods);
 const Workloads = Component.lazy("Workloads", loadWorkloads);
 const Services = Component.lazy("ServicesPage", loadServices);
 const Storage = Component.lazy("StoragePage", loadStorage);
+const IssuesPage = Component.lazy("PodIssues", loadIssues);
 
 // The shell's children, keyed as its view places them. Each entry
 // carries its own condition: the detail page unmounts when its route
@@ -42,6 +44,9 @@ export const childrenOf = (
       props: { machine: route.params.name },
     }),
   gallery: route._tag === "Gallery" && Component.child(Gallery, {}),
+  issues:
+    route._tag === "Issues" &&
+    Component.child(IssuesPage, { props: { route } }),
   list: Component.child(MachinesPageLive, {
     props: { route, savedFilters },
   }),
@@ -93,4 +98,5 @@ export const navEntries: readonly NavEntry[] = [
     href: () => AppRoute.Workloads.href({ params: { "*": "" } }),
   },
   { ...ServicesNav, href: () => AppRoute.Services.href() },
+  { ...IssuesNav, href: () => AppRoute.Issues.href() },
 ];
