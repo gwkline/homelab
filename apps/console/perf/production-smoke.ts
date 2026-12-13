@@ -14,6 +14,8 @@ import { NodeRuntime } from "@effect/platform-node";
 import { Effect } from "effect";
 import { chromium } from "playwright";
 
+import { tryPerfPromise } from "./errors.ts";
+
 const SERVER_ENTRY = path.resolve(
   import.meta.dirname,
   "../server/dist/main.mjs"
@@ -170,11 +172,7 @@ const runBody = async (
 };
 
 const run = Effect.acquireUseRelease(
-  Effect.tryPromise({
-    catch: (error) =>
-      error instanceof Error ? error : new Error(String(error)),
-    try: () => mkdtemp(path.join(os.tmpdir(), "console-prod-auth-")),
-  }),
+  tryPerfPromise(() => mkdtemp(path.join(os.tmpdir(), "console-prod-auth-"))),
   (authDir) => {
     const upstream = makeUpstream();
     let child: Child | null = null;
@@ -214,11 +212,7 @@ const run = Effect.acquireUseRelease(
     );
   },
   (authDir) =>
-    Effect.tryPromise({
-      catch: (error) =>
-        error instanceof Error ? error : new Error(String(error)),
-      try: () => rm(authDir, { force: true, recursive: true }),
-    })
+    tryPerfPromise(() => rm(authDir, { force: true, recursive: true }))
 );
 
 NodeRuntime.runMain(run);

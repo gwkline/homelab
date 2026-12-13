@@ -14,19 +14,15 @@ import type { Browser, Page } from "playwright";
 import { BUDGETS } from "./budgets.ts";
 import { listenPort, stopChild } from "./child-process.ts";
 import type { FixtureChild } from "./child-process.ts";
+import { failPerf, tryPerfPromise } from "./errors.ts";
+import type { PerfError } from "./errors.ts";
 
 const FIXTURE_ENTRY = path.resolve(import.meta.dirname, "fixture-server.ts");
 const WEB_DIST = path.resolve(import.meta.dirname, "../web/dist");
 const LOGIN = "perf@local";
 
-const promise = <A>(run: () => Promise<A>): Effect.Effect<A, Error> =>
-  Effect.tryPromise({
-    catch: (error) =>
-      error instanceof Error ? error : new Error(String(error)),
-    try: run,
-  });
-
-const fail = (message: string) => Effect.fail(new Error(message));
+const promise = tryPerfPromise;
+const fail = failPerf;
 
 const measureScroll = (
   page: Page
@@ -36,7 +32,7 @@ const measureScroll = (
     readonly movedFrames: number;
     readonly issue?: string;
   },
-  Error
+  PerfError
 > =>
   promise(() =>
     page.evaluate(async () => {

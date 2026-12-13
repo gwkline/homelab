@@ -12,24 +12,23 @@ import { FetchHttpClient, HttpClient } from "effect/http";
 import { BUDGETS } from "./budgets.ts";
 import { listenPort, stopChild } from "./child-process.ts";
 import type { FixtureChild } from "./child-process.ts";
+import { failPerf, tryPerfPromise } from "./errors.ts";
+import type { PerfError } from "./errors.ts";
 
 const FIXTURE_ENTRY = path.resolve(import.meta.dirname, "fixture-server.ts");
 const WEB_DIST = path.resolve(import.meta.dirname, "../web/dist");
 const REQUESTS = 2000;
 const WARMUP_ROWS = 1;
 
-const promise = <A>(run: () => Promise<A>): Effect.Effect<A, Error> =>
-  Effect.tryPromise({
-    catch: (error) =>
-      error instanceof Error ? error : new Error(String(error)),
-    try: run,
-  });
-
-const fail = (message: string) => Effect.fail(new Error(message));
+const promise = tryPerfPromise;
+const fail = failPerf;
 
 const memoryMiB = (
   pid: number
-): Effect.Effect<{ readonly final: number; readonly peak: number }, Error> =>
+): Effect.Effect<
+  { readonly final: number; readonly peak: number },
+  PerfError
+> =>
   promise(() => readFile(`/proc/${pid}/status`, "utf-8")).pipe(
     Effect.flatMap((status) => {
       const value = (key: "VmRSS" | "VmHWM"): number | undefined => {

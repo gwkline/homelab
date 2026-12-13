@@ -73,16 +73,22 @@ echo '==> kustomize layout'
 # from deploy/components/labels.
 while IFS= read -r k; do
   [[ "$k" =~ ^deploy/components/[^/]+/kustomization\.yaml$ ]] && continue
-  [[ "$k" =~ ^deploy/[^/]+/base/kustomization\.yaml$ ]] ||
-    fail "kustomization outside deploy/<component>/base: $k"
-  grep -qx '  - ../../components/labels' "$k" || fail "$k does not include deploy/components/labels"
+  if [[ "$k" =~ ^deploy/[^/]+/base/kustomization\.yaml$ ]]; then
+    grep -qx '  - ../../components/labels' "$k" || fail "$k does not include deploy/components/labels"
+    continue
+  fi
+  # Explicit opt-in trials are separate entry points, not canonical component
+  # bases. Keep their two-level shape narrow and render each one below.
+  [[ "$k" =~ ^deploy/console/trial(/egress-opt-in)?/kustomization\.yaml$ ]] ||
+    fail "kustomization outside deploy/<component>/base or Console trial: $k"
 done < <(git ls-files -- 'deploy/*kustomization.yaml')
 
 echo '==> kustomize builds'
 # Every base and the root (proves the core set renders with no duplicate
 # resource IDs). Renders are kept for the reference checks below.
 mkdir -p "$work/render"
-for d in deploy/*/base clusters/home; do
+for d in deploy/*/base clusters/home deploy/*/trial deploy/*/trial/*; do
+  [[ -f "$d/kustomization.yaml" ]] || continue
   kubectl kustomize "$d" >"$work/render/${d//\//_}.yaml" || fail "kustomize build: $d"
 done
 

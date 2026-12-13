@@ -1,15 +1,22 @@
 import { Effect, Schema } from "effect";
 
-export class PanelOriginError extends Schema.TaggedError<PanelOriginError>()(
+class PanelOriginError extends Schema.TaggedError<PanelOriginError>()(
   "PanelOriginError",
   { message: Schema.String }
 ) {}
 
 export const normalizePanelOrigin = (
   value?: string
-): Effect.Effect<string, Error> => {
+): Effect.Effect<string, PanelOriginError> => {
   if (value === undefined || value === "") {
     return Effect.succeed("");
+  }
+  if (value !== value.trim()) {
+    return Effect.fail(
+      new PanelOriginError({
+        message: "VITE_PANEL_ORIGIN must be a valid bare HTTPS origin",
+      })
+    );
   }
 
   return Effect.try({

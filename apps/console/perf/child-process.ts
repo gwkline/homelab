@@ -3,18 +3,17 @@ import type { Readable } from "node:stream";
 
 import { Effect } from "effect";
 
-export type FixtureChild = ChildProcessByStdio<null, Readable, Readable>;
+import { failPerf, tryPerfPromise } from "./errors.ts";
+import type { PerfError } from "./errors.ts";
 
-const failure = (message: string) => Effect.fail(new Error(message));
+export type FixtureChild = ChildProcessByStdio<null, Readable, Readable>;
 
 export const listenPort = (
   child: FixtureChild
-): Effect.Effect<number, Error> => {
+): Effect.Effect<number, PerfError> => {
   let output = "";
-  const listening = Effect.tryPromise({
-    catch: (error) =>
-      error instanceof Error ? error : new Error(String(error)),
-    try: () =>
+  const listening = tryPerfPromise(
+    () =>
       new Promise<number>((resolve, reject) => {
         child.stdout.on("data", (chunk: Buffer) => {
           output += chunk.toString("utf-8");
@@ -34,43 +33,41 @@ export const listenPort = (
             )
           );
         });
-      }),
-  });
+      })
+  );
   return Effect.race(
     listening,
     Effect.sleep("20 seconds").pipe(
-      Effect.andThen(failure(`fixture server never listened: ${output}`))
+      Effect.andThen(failPerf(`fixture server never listened: ${output}`))
     )
   );
 };
 
-export const stopChild = (child: FixtureChild): Effect.Effect<void, Error> =>
+export const stopChild = (
+  child: FixtureChild
+): Effect.Effect<void, PerfError> =>
   Effect.gen(function* () {
     if (!child.kill("SIGTERM")) {
       return;
     }
     const stopped = yield* Effect.race(
-      Effect.tryPromise({
-        catch: (error) =>
-          error instanceof Error ? error : new Error(String(error)),
-        try: () =>
+      tryPerfPromise(
+        () =>
           new Promise<boolean>((resolve) => {
             child.once("exit", () => resolve(true));
-          }),
-      }),
+          })
+      ),
       Effect.sleep("12 seconds").pipe(Effect.as(false))
     );
     if (!stopped) {
       child.kill("SIGKILL");
       yield* Effect.race(
-        Effect.tryPromise({
-          catch: (error) =>
-            error instanceof Error ? error : new Error(String(error)),
-          try: () =>
+        tryPerfPromise(
+          () =>
             new Promise<void>((resolve) => {
               child.once("exit", () => resolve());
-            }),
-        }),
+            })
+        ),
         Effect.sleep("2 seconds")
       );
     }
