@@ -165,7 +165,7 @@ test("modal palette contains focus and returns it to its opener", async ({
   await trigger.focus();
   await page.keyboard.press("Enter");
   const dialog = page.getByRole("dialog", { name: "Command palette" });
-  const search = page.getByRole("textbox", { name: "Search commands" });
+  const search = page.getByRole("combobox", { name: "Search commands" });
   await expect(search).toBeFocused();
   await page.keyboard.press("Shift+Tab");
   await expect(search).toBeVisible();
@@ -234,7 +234,7 @@ test("tabs, select, command palette and icon controls expose keyboard state and 
   await page.goto(console.url);
   await page.keyboard.press("Control+k");
   const palette = page.getByRole("dialog", { name: "Command palette" });
-  const input = page.getByRole("textbox", { name: "Search commands" });
+  const input = page.getByRole("combobox", { name: "Search commands" });
   await expect(input).toBeFocused();
   await input.fill("");
   const activeBefore = await palette

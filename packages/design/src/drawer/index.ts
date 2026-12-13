@@ -63,17 +63,15 @@ export const Drawer = <M>(h: Html.H<M>, options: DrawerOptions<M>) => {
           tabindex: "-1",
         })
         .class("drawer-panel")
-        // The cancel keeps an Escape the panel handled from also reaching
-        // the document layer below, so one press sends one message.
         .on(
           "keydown",
           (event: Html.KeyPayload) =>
             event.key === "Escape" ? close("escape-key") : undefined,
           { preventDefault: true }
         )
-        // The list stays live, so focus may sit on the row behind the
-        // preview. The outer dismissal layer also hears Escape there.
         .onMount(FocusDrawer({}))
+        // The list stays live, so focus may sit on the row behind the
+        // preview. The outer dismissal layer hears Escape from either place.
         .children(
           h.div.class("drawer-header").children(
             h.h2.id(titleId).class("drawer-title").children(options.title),

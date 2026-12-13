@@ -10,7 +10,7 @@ test("the shell palette opens from its shortcut and restores focus on Escape", a
   await page.goto(console.url);
   const trigger = page.getByRole("button", { name: /Search/u });
   await trigger.click();
-  const input = page.getByRole("textbox", { name: "Search commands" });
+  const input = page.getByRole("combobox", { name: "Search commands" });
   await expect(input).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(
@@ -38,7 +38,7 @@ test("machine detail commands use loaded machines and restore the URL after relo
 }) => {
   await page.goto(console.url);
   await page.keyboard.press("Control+k");
-  const input = page.getByRole("textbox", { name: "Search commands" });
+  const input = page.getByRole("combobox", { name: "Search commands" });
   await expect(input).toBeFocused();
   await input.fill("agent");
   await page.keyboard.press("ArrowDown");
