@@ -3,7 +3,6 @@ import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { WatchMachines } from "../machines/queries.ts";
-import { WatchOverviewServices } from "./queries.ts";
 
 export const OverviewDef = Html.component({
   message: UiSchema.TaggedEnum({ Noop: {} }),
@@ -12,6 +11,5 @@ export const OverviewDef = Html.component({
   props: Schema.Struct({ title: Schema.String }),
   queries: {
     machines: { args: () => ({}), query: WatchMachines },
-    services: { args: () => ({}), query: WatchOverviewServices },
   },
 });

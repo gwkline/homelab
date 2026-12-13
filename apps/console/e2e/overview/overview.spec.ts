@@ -6,9 +6,8 @@ test("root opens the live overview and capacity links preserve machine sort", as
   console,
   page,
 }) => {
-  await page.setExtraHTTPHeaders({
-    "tailscale-user-login": "fixture@example.test",
-  });
+  const websocketUrls: string[] = [];
+  page.on("websocket", (socket) => websocketUrls.push(socket.url()));
   await page.goto(console.url);
   await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Overview" })).toHaveAttribute(
@@ -17,7 +16,15 @@ test("root opens the live overview and capacity links preserve machine sort", as
   );
   await expect(page.getByRole("status").first()).toContainText("Live");
   await expect(page.getByText(/ready machines/u)).toBeVisible();
-  await expect(page.getByText(/observed services/u)).toBeVisible();
+  await expect(
+    page.getByText("Service inventory isn't included in this trial.")
+  ).toBeVisible();
+  await expect
+    .poll(() => websocketUrls)
+    .toContain(`${console.url.replace(/^http/u, "ws")}/rpc`);
+  expect(websocketUrls).not.toContain(
+    `${console.url.replace(/^http/u, "ws")}/rpc/services`
+  );
   await expect(
     page.getByRole("img", { name: /Capacity readings/u })
   ).toBeVisible();
@@ -50,9 +57,6 @@ test("capacity summary retains unavailable labels instead of zero", async ({
   console,
   page,
 }) => {
-  await page.setExtraHTTPHeaders({
-    "tailscale-user-login": "fixture@example.test",
-  });
   await page.goto(console.url);
   const summary = page.locator(".capacity-text");
   await expect(summary).toContainText("CPU:");

@@ -92,4 +92,10 @@ export const test = base.extend<Record<string, never>, WorkerFixtures>({
     },
     { scope: "worker" },
   ],
+  page: async ({ page }, use) => {
+    await page.setExtraHTTPHeaders({
+      "tailscale-user-login": "fixture@example.test",
+    });
+    await use(page);
+  },
 });

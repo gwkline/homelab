@@ -8,7 +8,6 @@ import { MachineQueries } from "../machines/queries.ts";
 import { AppRoute } from "../registry/routes.ts";
 import { meanUsage } from "./capacity.ts";
 import { OverviewDef } from "./overview-page-def.ts";
-import { WatchOverviewServicesLayer } from "./queries.ts";
 
 import "./overview.css";
 
@@ -49,7 +48,6 @@ const Overview = OverviewDef.make({
   update: { Noop: ($) => $.model },
   view: (h, _model) => {
     const reading = readStream(h.queries.machines);
-    const serviceReading = readStream(h.queries.services);
     const watch = reading.data;
     const ready = watch?.machines.filter((machine) => machine.ready).length;
     const total = watch?.machines.length;
@@ -99,15 +97,9 @@ const Overview = OverviewDef.make({
                     ready === undefined ? "Unavailable" : `${ready} / ${total}`
                   ),
                 h.p.children("ready machines"),
-                serviceReading.data === null
-                  ? h.p
-                      .attr("role", "status")
-                      .children(
-                        "Services unavailable until the service feed responds."
-                      )
-                  : h.p.children(
-                      `${serviceReading.data.services.length} observed services`
-                    ),
+                h.p
+                  .attr("role", "status")
+                  .children("Service inventory isn't included in this trial."),
                 h.a
                   .attr("href", AppRoute.Machines.href())
                   .children("View machines →")
@@ -191,6 +183,5 @@ const Overview = OverviewDef.make({
 });
 
 export const OverviewPageLive = Overview.pipe(
-  Component.provide(MachineQueries),
-  Component.provide(WatchOverviewServicesLayer)
+  Component.provide(MachineQueries)
 );
