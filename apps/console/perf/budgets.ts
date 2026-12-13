@@ -15,9 +15,11 @@ export const BUDGETS = {
   tableFpsFloor: 40,
   // Workload for perf/fps.ts, not a separate performance limit.
   tableRows: 10_000,
+  // Enforced by production-lifecycle.ts across five fresh bundled-server
+  // boots through /readyz. 2s allows >10x the baseline ~140ms observed on
+  // CI-class hardware while still catching multi-second startup regressions.
+  productionReadyMs: 2_000,
 } as const;
 
-// No startup-latency or browser-transfer-size ceiling is declared today.
-// production-smoke.ts checks that the bundled server becomes ready within
-// its 20-second harness deadline and reports cold production asset transfers;
-// neither result is compared with a performance budget.
+// The 20s production-smoke deadline remains a liveness timeout; it is not
+// the 2s readiness latency budget. Browser transfer remains observational.
