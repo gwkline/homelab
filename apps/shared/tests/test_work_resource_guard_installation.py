@@ -46,6 +46,27 @@ class ShimInstallationTests(unittest.TestCase):
             self.assertEqual(json.loads(result.stdout), args)
             self.assertNotIn("do-not-run", result.stderr)
 
+    def test_corepack_pnpm_is_shimmed_when_no_pnpm_is_on_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            bindir = base / "bin"
+            dist = base / "corepack" / "dist"
+            bindir.mkdir()
+            dist.mkdir(parents=True)
+            corepack = dist / "corepack.js"
+            corepack.write_text("#!/bin/sh\nexit 0\n")
+            corepack.chmod(0o755)
+            (bindir / "corepack").symlink_to(corepack)
+            original = dist / "pnpm-corepack-original.js"
+            original.write_text("#!/bin/sh\nexit 0\n")
+            original.chmod(0o755)
+            shim = Path(__file__).resolve().parents[1] / "work-build-shim.py"
+            env = {"PATH": str(bindir), "WORK_RESOURCE_GUARD": "1", "WORK_RESOURCE_SCOPE": "work"}
+            root = base / "guard"
+            mapping = install(root, env, str(shim))
+            self.assertEqual(mapping["pnpm"], str(original.resolve()))
+            self.assertTrue((root / "bin" / "pnpm").is_symlink())
+
     def profile_path(self, scope, directory, initial):
         hook = Path(__file__).resolve().parents[1] / "work-resource-guard-profile.sh"
         env = dict(os.environ, WORK_RESOURCE_GUARD="1", WORK_RESOURCE_SCOPE=scope,
