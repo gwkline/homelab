@@ -6,7 +6,7 @@ import { Effect, Ref } from "effect";
 import { assert, describe, expect } from "vitest";
 
 import { collectTrendOnce } from "../server/src/machines-usage.ts";
-import { historyState } from "../web/src/overview/overview-page.ts";
+import { historyState } from "../web/src/overview/overview-history.ts";
 
 describe("Overview history presentation", () => {
   it("orders samples by timestamp and preserves flat and single-point values", () => {
@@ -19,9 +19,20 @@ describe("Overview history presentation", () => {
       false
     );
     expect(ordered.readings).toEqual([0, 0, 0]);
+    expect(ordered.gaps).toBe(0);
     expect(ordered.state._tag).toBe("ok");
     expect(historyState([{ at: 1, value: 17 }], false).readings).toEqual([17]);
     expect(historyState([], false).state._tag).toBe("no-data");
+    expect(
+      historyState(
+        [
+          { at: 0, value: 1 },
+          { at: 300_000, value: 2 },
+          { at: 900_000, value: 3 },
+        ],
+        false
+      ).gaps
+    ).toBe(1);
   });
 });
 

@@ -1,7 +1,6 @@
 import type { MachinesWatch } from "@homelab/api/machines";
 import { PageHeader } from "@homelab/design/PageHeader";
 import { Sparkline } from "@homelab/design/Sparkline";
-import type { SparklineState } from "@homelab/design/Sparkline";
 import { Component } from "effect/ui";
 
 import type { Reading } from "../data/reading.ts";
@@ -9,6 +8,11 @@ import { readStream } from "../data/reading.ts";
 import { MachineQueries } from "../machines/queries.ts";
 import { AppRoute } from "../registry/routes.ts";
 import { meanUsage } from "./capacity.ts";
+import {
+  diskHistoryState,
+  historyCaption,
+  historyState,
+} from "./overview-history.ts";
 import { OverviewDef } from "./overview-page-def.ts";
 
 import "./overview.css";
@@ -44,46 +48,6 @@ const capacitySegments = [
 
 const percent = (value: number | null): string =>
   value === null ? "Unavailable" : `${Math.round(value)}%`;
-
-export const historyState = (
-  samples: readonly { readonly at: number; readonly value: number }[],
-  stale: boolean
-) => {
-  const ordered = samples.toSorted((left, right) => left.at - right.at);
-  let state: SparklineState;
-  if (ordered.length === 0) {
-    state = stale ? { _tag: "unavailable" } : { _tag: "no-data" };
-  } else {
-    state = { _tag: "ok", readings: ordered.map((sample) => sample.value) };
-  }
-  return {
-    readings: ordered.map((sample) => sample.value),
-    stale,
-    state,
-  };
-};
-
-const historyCaption = (
-  label: string,
-  stale: boolean,
-  state: SparklineState
-): string => {
-  if (label === "Disk") {
-    return "History unavailable: no cluster capacity denominator is available for the existing disk readings.";
-  }
-  if (stale) {
-    return "Trend query failed; showing the last successful samples.";
-  }
-  if (state._tag === "no-data") {
-    return "No samples available.";
-  }
-  if (state._tag === "unavailable") {
-    return "Trend unavailable.";
-  }
-  return "Percent of total cluster capacity.";
-};
-
-const diskHistoryState: SparklineState = { _tag: "unavailable" };
 
 const Overview = OverviewDef.make({
   init: () => ({ version: 1 }),
@@ -275,7 +239,12 @@ const Overview = OverviewDef.make({
                   h.p
                     .class("history-caption")
                     .children(
-                      historyCaption(label, history.stale, history.state)
+                      historyCaption(
+                        label,
+                        history.stale,
+                        history.state,
+                        history.gaps
+                      )
                     )
                 )
             )
