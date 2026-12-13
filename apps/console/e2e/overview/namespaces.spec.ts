@@ -53,7 +53,7 @@ test("namespace views distinguish no observed pods and unavailable pod access", 
     page.getByText("No pods are currently observed in namespace not-seen")
   ).toBeVisible();
   await page.goto(`${deniedConsole.url}/namespaces`);
-  await expect(page.getByRole("alert")).toContainText("access was denied");
+  await expect(page.getByRole("alert")).toContainText("Pod access denied");
   await expect(page.getByRole("link", { name: "Retry" })).toBeVisible();
 });
 

@@ -81,27 +81,32 @@ const Page = Def.make({
       ],
       title,
     });
+    const denied = reading.data?.status === "permission-denied";
     if (
       reading.data === null ||
-      (reading.data.status === "permission-denied" &&
-        reading.data.lastUpdatedAt === null)
+      (denied && reading.data?.lastUpdatedAt === null)
     ) {
-      return h.section
-        .class("page")
-        .children(
-          header,
-          reading.state === "down" ||
-            reading.data?.status === "permission-denied"
-            ? h.div
-                .attrs({ role: "alert" })
-                .children(
-                  "Pod data is unavailable or access was denied. Retry the existing pod watch.",
-                  h.a
-                    .attrs({ href: globalThis.location.href })
-                    .children(" Retry")
-                )
-            : h.p.attrs({ role: "status" }).children("Loading observed pods…")
-        );
+      let firstRead;
+      if (reading.state === "down") {
+        firstRead = h.div
+          .attrs({ role: "alert" })
+          .children(
+            "Pod data is unavailable. Retry the existing pod watch.",
+            h.a.attrs({ href: globalThis.location.href }).children(" Retry")
+          );
+      } else if (denied) {
+        firstRead = h.div
+          .attrs({ role: "alert" })
+          .children(
+            "Pod access denied. Retry after access is restored.",
+            h.a.attrs({ href: globalThis.location.href }).children(" Retry")
+          );
+      } else {
+        firstRead = h.p
+          .attrs({ role: "status" })
+          .children("Loading observed pods…");
+      }
+      return h.section.class("page").children(header, firstRead);
     }
     const watch: PodsWatch =
       reading.state === "down"
