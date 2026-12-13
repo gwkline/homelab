@@ -1,6 +1,25 @@
 import { NodeRuntime } from "@effect/platform-node";
 import { Effect } from "effect";
 
-import { coldBoots } from "./production-lifecycle.ts";
+import { coldBoots, shutdownWithRpcOpen } from "./production-lifecycle.ts";
 
-NodeRuntime.runMain(Effect.tryPromise(() => coldBoots()).pipe(Effect.asVoid));
+NodeRuntime.runMain(
+  Effect.gen(function* () {
+    yield* Effect.tryPromise(() => coldBoots());
+    const stopped = yield* Effect.tryPromise(() => shutdownWithRpcOpen());
+    process.stdout.write(
+      `production SIGTERM with authenticated RPC WebSocket open: ${stopped.elapsedMs.toFixed(1)} ms; exit=${stopped.code ?? stopped.signal}\n`,
+    );
+    if (
+      stopped.elapsedMs > 12_000 ||
+      stopped.signal !== null ||
+      stopped.code !== 130
+    ) {
+      return yield* Effect.fail(
+        new Error(
+          "active RPC shutdown exceeded its deadline or missed expected SIGTERM exit code 130",
+        ),
+      );
+    }
+  }),
+);
