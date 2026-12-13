@@ -53,7 +53,7 @@ kubectl apply -k deploy/console/trial
 kubectl -n agents rollout status deployment/console
 ```
 
-The Console API rule allows Service IP `10.43.0.1/32` and home node IP `192.168.1.2/32`: kube-router evaluates the API connection after DNAT, so the node endpoint must be allowed. Keep the node IP synchronized with `clusters/home/node/node.yaml`. The Console ingress policy admits only the dedicated Tailscale proxy labeled for the `console` Ingress on port 8788; applying the base or trial overlay does not register an Ingress beyond that named resource.
+The standalone trial uses the `clusters/home/node` component to replace the Console API rule's node address with the authoritative value in `clusters/home/node/node.yaml`. The rule also allows Service IP `10.43.0.1/32`: kube-router evaluates the API connection after DNAT, so the node endpoint must be allowed. The Console ingress policy admits only the dedicated Tailscale proxy labeled for the `console` Ingress on port 8788; applying the base or trial overlay does not register an Ingress beyond that named resource.
 
 Open the Console through its dedicated Tailscale Ingress and confirm the caller login is allowlisted. The Console requires the Tailscale proxy to replace client-supplied identity headers and enforce the ingress NetworkPolicy. CI injects a synthetic `tailscale-user-login` header over a local port-forward with same-origin browser requests; it verifies the application handshake gate, not Tailscale header stripping or live NetworkPolicy enforcement. CI also points metrics at an unreachable loopback endpoint. Metrics values, proxy policy, and production access policy are not proved by this smoke.
 
