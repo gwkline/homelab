@@ -6,6 +6,7 @@ import { KubernetesFake, KubernetesPodsDenied } from "@homelab/k8s/fake";
 import {
   VictoriaMetricsFake,
   VictoriaMetricsFakeStorageState,
+  VictoriaMetricsDown,
 } from "@homelab/victoriametrics/fake";
 import { Clock, Layer } from "effect";
 
@@ -27,13 +28,23 @@ const fixturePodsDenied = process.env.CONSOLE_FIXTURE_PODS_DENIED === "true";
 const kubernetes = fixturePodsDenied ? KubernetesPodsDenied : KubernetesFake;
 // slop: dev fixture state is selected only by the local browser test harness
 const storageState = process.env.CONSOLE_FIXTURE_STORAGE_STATE;
-const metrics =
-  storageState === "denied" ||
-  storageState === "empty" ||
-  storageState === "failed" ||
-  storageState === "partial"
-    ? VictoriaMetricsFakeStorageState(storageState)
-    : VictoriaMetricsFake;
+const storageFixture = (
+  state: string | undefined
+): typeof VictoriaMetricsFake => {
+  if (state === "unavailable") {
+    return VictoriaMetricsDown;
+  }
+  if (
+    state === "denied" ||
+    state === "empty" ||
+    state === "failed" ||
+    state === "partial"
+  ) {
+    return VictoriaMetricsFakeStorageState(state);
+  }
+  return VictoriaMetricsFake;
+};
+const metrics = storageFixture(storageState);
 
 const server = consoleServer(kubernetes, metrics).pipe(
   clockLayer === undefined

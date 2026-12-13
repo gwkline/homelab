@@ -22,7 +22,10 @@ export interface ConsoleServer {
 // The promise wrapper is the child-process boundary: node:child_process
 // is callback-shaped, and the spawned server is closed by hand at the end
 // of the worker.
-export const startConsole = (podsDenied = false): Promise<ConsoleServer> =>
+export const startConsole = (
+  podsDenied = false,
+  storageState?: string
+): Promise<ConsoleServer> =>
   // slop: node:child_process is callback-shaped; this promise is the spawn boundary
   // oxlint-disable-next-line promise/avoid-new
   new Promise((resolve, reject) => {
@@ -43,6 +46,9 @@ export const startConsole = (podsDenied = false): Promise<ConsoleServer> =>
           CONSOLE_PORT: "0",
           CONSOLE_TRUST_TAILNET_LOGIN: "true",
           CONSOLE_WEB_DIST: WEB_DIST,
+          ...(storageState === undefined
+            ? {}
+            : { CONSOLE_FIXTURE_STORAGE_STATE: storageState }),
         },
         stdio: ["ignore", "pipe", "pipe"],
       }
@@ -83,9 +89,15 @@ interface WorkerFixtures {
   readonly deniedConsole: ConsoleServer;
 }
 
+interface TestFixtures {
+  readonly storageConsole: (
+    state: "denied" | "empty" | "failed" | "partial" | "unavailable"
+  ) => Promise<ConsoleServer>;
+}
+
 // One console per worker: every spec walks the same fixture world, as
 // the smoke suite drives one Console fixture world for the whole run.
-export const test = base.extend<Record<string, never>, WorkerFixtures>({
+export const test = base.extend<TestFixtures, WorkerFixtures>({
   console: [
     async ({ browserName: _browserName }, use) => {
       const server = await startConsole();
@@ -107,5 +119,14 @@ export const test = base.extend<Record<string, never>, WorkerFixtures>({
       "tailscale-user-login": "fixture@example.test",
     });
     await use(page);
+  },
+  storageConsole: async ({ browserName: _browserName }, use) => {
+    const servers: ConsoleServer[] = [];
+    await use(async (state) => {
+      const server = await startConsole(false, state);
+      servers.push(server);
+      return server;
+    });
+    await Promise.all(servers.map((server) => server.close()));
   },
 });
