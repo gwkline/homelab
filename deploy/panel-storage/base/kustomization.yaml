@@ -1,0 +1,7 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Keep the claim registered after Panel and its weekly rollup are retired.
+# Removing this resource from the home root would leave live data unmanaged.
+resources:
+  - stats-pvc.yaml

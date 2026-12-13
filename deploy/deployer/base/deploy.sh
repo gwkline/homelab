@@ -21,7 +21,7 @@ targets='
 deploy/factory/base ConfigMap CronJob ExternalSecret NetworkPolicy ServiceAccount
 deploy/hermes/base StatefulSet
 deploy/knowledge/base Deployment NetworkPolicy
-deploy/panel/base CronJob Deployment
+deploy/console/base Deployment
 deploy/t3code/base StatefulSet
 deploy/t3code-desktop/base StatefulSet
 deploy/work-t3code/base StatefulSet
