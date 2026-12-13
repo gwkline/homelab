@@ -14,15 +14,17 @@ import { NamespacesPageLive } from "../namespaces/namespaces-page.ts";
 import { NamespacesNav } from "../namespaces/namespaces-route.ts";
 import { OverviewPageLive } from "../overview/overview-page.ts";
 import { OverviewNav } from "../overview/overview-route.ts";
-import { PodsPageLive } from "../pods/pods-page.ts";
 import { PodsNav } from "../pods/pods-route.ts";
 import { StoragePageLive } from "../storage/storage-page.ts";
 import { StorageNav } from "../storage/storage-route.ts";
-import { loadGallery } from "./main.ts";
+import { WorkloadsNav } from "../workloads/workloads-route.ts";
+import { loadGallery, loadPods, loadWorkloads } from "./main.ts";
 import type { NavEntry } from "./page.ts";
 import { AppRoute } from "./routes.ts";
 
 const Gallery = Component.lazy("DesignGallery", loadGallery);
+const Pods = Component.lazy("Pods", loadPods);
+const Workloads = Component.lazy("Workloads", loadWorkloads);
 
 // The shell's children, keyed as its view places them. Each entry
 // carries its own condition: the detail page unmounts when its route
@@ -49,7 +51,7 @@ export const childrenOf = (
   }),
   pods:
     (route._tag === "Pods" || route._tag === "Pod") &&
-    Component.child(PodsPageLive, {
+    Component.child(Pods, {
       key:
         route._tag === "Pod"
           ? `${route.params.namespace}/${route.params.name}`
@@ -59,6 +61,12 @@ export const childrenOf = (
   storage:
     route._tag === "Storage" &&
     Component.child(StoragePageLive, { props: { route } }),
+  workloads:
+    route._tag === "Workloads" &&
+    Component.child(Workloads, {
+      key: `${route.params["*"]}/${route.search.state ?? ""}`,
+      props: { route },
+    }),
 });
 
 // The sidebar, in display order: grouped, one entry per page that
@@ -70,4 +78,8 @@ export const navEntries: readonly NavEntry[] = [
   { ...PodsNav, href: () => AppRoute.Pods.href() },
   { ...NamespacesNav, href: () => AppRoute.Namespaces.href() },
   { ...StorageNav, href: () => AppRoute.Storage.href() },
+  {
+    ...WorkloadsNav,
+    href: () => AppRoute.Workloads.href({ params: { "*": "" } }),
+  },
 ];

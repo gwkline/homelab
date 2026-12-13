@@ -4,6 +4,7 @@ import { PageHeader } from "@homelab/design/PageHeader";
 import type { Pod } from "@homelab/domain/pod";
 
 import { AppRoute } from "../registry/routes.ts";
+import { encodeWorkloadsSearch } from "../workloads/workloads-search.ts";
 import { PodsPageDef } from "./pods-page-def.ts";
 
 const Page = PodsPageDef;
@@ -134,11 +135,25 @@ export const PodDetail = Page.fragment(
             .attrs({ href: AppRoute.Namespace.href({ params: { namespace } }) })
             .children(`Namespace ${namespace}`),
           ...(pod?.owners.map((owner) =>
-            h.span
-              .class("pod-owner")
-              .children(
-                `${owner.kind} ${owner.name}${owner.controller ? " · controller" : ""}`
-              )
+            owner.controller
+              ? h.a
+                  .attrs({
+                    class: "pod-owner",
+                    href: AppRoute.Workloads.href({
+                      params: {
+                        "*": `${namespace}/${owner.kind}/${owner.name}`,
+                      },
+                      search: {
+                        state: encodeWorkloadsSearch({
+                          uid: owner.uid ?? undefined,
+                        }),
+                      },
+                    }),
+                  })
+                  .children(`${owner.kind} ${owner.name} · controller`)
+              : h.span
+                  .class("pod-owner")
+                  .children(`${owner.kind} ${owner.name}`)
           ) ?? [])
         ),
       watch.availability === "loading"

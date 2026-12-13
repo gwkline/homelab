@@ -19,10 +19,21 @@ export const PodSummary = Schema.Struct({
   name: Schema.String,
   namespace: Schema.String,
   nodeName: Schema.NullOr(Schema.String),
+  owners: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        controller: Schema.Boolean,
+        kind: Schema.String,
+        name: Schema.String,
+        uid: Schema.NullOr(Schema.String),
+      })
+    )
+  ),
   phase: PodPhase,
   readyContainers: Schema.NullOr(Schema.Finite),
   restarts: Schema.NullOr(Schema.Finite),
   totalContainers: Schema.Finite,
+  uid: Schema.optional(Schema.NullOr(Schema.String)),
   waitingReason: Schema.NullOr(Schema.String),
 });
 export type PodSummary = typeof PodSummary.Type;
@@ -144,6 +155,7 @@ export const podSummaryOf = (pod: Pod): PodSummary => {
     name: pod.name,
     namespace: pod.namespace,
     nodeName: pod.nodeName,
+    owners: pod.owners,
     phase: pod.phase ?? "Unknown",
     readyContainers:
       pod.containers.length === 0 ||
@@ -159,6 +171,7 @@ export const podSummaryOf = (pod: Pod): PodSummary => {
             0
           ),
     totalContainers: pod.containers.length,
+    uid: pod.uid,
     waitingReason: waiting?._tag === "Waiting" ? waiting.reason : null,
   };
 };

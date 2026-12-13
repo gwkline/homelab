@@ -209,6 +209,11 @@ const pageFor = AppDef.fragment((h, model: { route: AppRoute }) => {
           : h.p.attr("role", "status").children("Opening storage…"),
     });
   }
+  if (model.route._tag === "Workloads") {
+    return h.children.workloads({
+      fallback: () => h.p.attr("role", "status").children("Opening workloads…"),
+    });
+  }
   if (model.route._tag === "NotFound") {
     return h.section.class("page").children(
       h.h1.class("page-title").children("Not found"),

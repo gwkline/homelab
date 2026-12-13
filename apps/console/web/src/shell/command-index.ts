@@ -24,6 +24,9 @@ export const routeOfCommand = (id: string) => {
   if (id === "route:pods") {
     return AppRoute.Pods({});
   }
+  if (id === "route:workloads") {
+    return AppRoute.Workloads({ params: { "*": "" } });
+  }
   if (id === "route:namespaces") {
     return AppRoute.Namespaces({});
   }
@@ -61,6 +64,7 @@ export const commandListOf = (
     { id: "route:overview", section: "Navigate", title: "Overview" },
     { id: "route:machines", section: "Navigate", title: "Machines" },
     { id: "route:gallery", section: "Navigate", title: "Design Gallery" },
+    { id: "route:workloads", section: "Navigate", title: "Workloads" },
     {
       id: "route:storage",
       keywords: ["volume", "claim", "disk"],
