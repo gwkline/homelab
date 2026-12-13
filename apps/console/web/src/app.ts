@@ -224,7 +224,7 @@ const pageFor = AppDef.fragment((h, model: { route: AppRoute }) => {
           : h.p.attr("role", "status").children("Opening the design gallery…"),
     });
   }
-  if (model.route._tag === "Pods") {
+  if (model.route._tag === "Pods" || model.route._tag === "Pod") {
     return h.children.pods({
       fallback: () => h.p.attr("role", "status").children("Opening pods…"),
     });

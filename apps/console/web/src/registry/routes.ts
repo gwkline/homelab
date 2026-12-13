@@ -7,7 +7,7 @@ import { GalleryRoute } from "../gallery/route-file.ts";
 import { MachineRoute } from "../machines/machine-route.ts";
 import { MachinesRoute } from "../machines/machines-route.ts";
 import { OverviewRoute } from "../overview/overview-route.ts";
-import { PodsRoute } from "../pods/pods-route.ts";
+import { PodRoute, PodsRoute } from "../pods/pods-route.ts";
 
 // The 404 catch-all stays last — Route.union tries members in order.
 // oxlint-disable-next-line sort-keys -- route order is semantic here
@@ -16,6 +16,7 @@ export const AppRoute = Route.union({
   Machine: MachineRoute,
   Machines: MachinesRoute,
   Overview: OverviewRoute,
+  Pod: PodRoute,
   Pods: PodsRoute,
   NotFound: Route.make("/*", {}),
 });

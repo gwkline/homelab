@@ -1,6 +1,82 @@
 .pods-page {
   max-width: 96rem;
 }
+.pod-detail {
+  max-width: 90rem;
+  min-width: 0;
+}
+.pod-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+  gap: var(--s4);
+}
+.pod-detail-grid > .panel {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pod-detail-facts,
+.pod-labels,
+.pod-container dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: var(--s3);
+  margin: 0;
+  padding: var(--s3);
+}
+.pod-detail-facts > div,
+.pod-labels > div,
+.pod-container dl > div {
+  min-width: 0;
+}
+.pod-detail-facts dt,
+.pod-labels dt,
+.pod-container dt {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+.pod-detail-facts dd,
+.pod-labels dd,
+.pod-container dd {
+  margin: var(--s1) 0 0;
+  overflow-wrap: anywhere;
+}
+.pod-related {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+.pod-related > * {
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-sm);
+  padding: var(--s2) var(--s3);
+}
+.pod-container-list {
+  display: grid;
+  gap: var(--s2);
+  padding: var(--s3);
+}
+.pod-container {
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-sm);
+  min-width: 0;
+}
+.pod-container h3 {
+  margin: 0;
+  padding: var(--s3);
+  border-bottom: var(--hairline) solid var(--border);
+  font-size: var(--text-base);
+}
+.pod-container dl {
+  padding: var(--s3);
+}
+.machine-pod-groups {
+  display: grid;
+  gap: var(--s4);
+}
+.machine-pod-groups h3 {
+  margin: 0 0 var(--s2);
+  font-size: var(--text-base);
+}
 .pods-scope {
   color: var(--fg-muted);
   margin: 0;

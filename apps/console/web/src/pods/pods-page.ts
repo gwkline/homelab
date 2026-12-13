@@ -5,6 +5,7 @@ import { Command, Component, Router } from "effect/ui";
 
 import { readStream } from "../data/reading.ts";
 import { AppRoute } from "../registry/routes.ts";
+import { PodDetail } from "./pod-detail-view.ts";
 import { PodsPageDef } from "./pods-page-def.ts";
 import { PodsResults } from "./pods-results.ts";
 import { PodsQueries } from "./queries.ts";
@@ -179,6 +180,42 @@ const PodsPage = Page.make({
     },
   },
   view: (h) => {
+    if (h.props.route._tag === "Pod") {
+      const { namespace, name } = h.props.route.params;
+      const reading = readStream(h.queries.pod);
+      if (reading.data === null) {
+        return h.section.class("page pod-detail").children(
+          PageHeader(h, {
+            breadcrumbs: [
+              {
+                href: AppRoute.Pods.href({ search: { namespace } }),
+                label: `Pods · ${namespace}`,
+              },
+            ],
+            title: name,
+          }),
+          reading.state === "down"
+            ? h.div
+                .attrs({ role: "alert" })
+                .children(
+                  "Pod detail watch failed. Retry the live watch.",
+                  h.a
+                    .attrs({ href: globalThis.location.href })
+                    .children(" Retry")
+                )
+            : h.p.attrs({ role: "status" }).children("Loading pod detail…")
+        );
+      }
+      let detail = reading.data;
+      if (reading.state === "down") {
+        detail = {
+          ...reading.data,
+          availability: reading.data.pod === null ? "unavailable" : "found",
+          status: "reconnecting",
+        };
+      }
+      return PodDetail(h, detail, namespace, name);
+    }
     const reading = readStream(h.queries.pods);
     if (
       reading.data === null ||

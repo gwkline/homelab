@@ -11,8 +11,9 @@ import { AsyncResult } from "effect/reactivity";
 import { Component } from "effect/ui";
 
 import { AppRoute } from "../registry/routes.ts";
-import { Facts, Conditions, Load, Pods } from "./machine-detail.ts";
+import { Facts, Conditions, Load } from "./machine-detail.ts";
 import { MachinePageDef, machineOrNull, sourceOf } from "./machine-page-def.ts";
+import { Pods } from "./machine-pods.ts";
 import { MachineQueries } from "./queries.ts";
 
 const MachinePage = MachinePageDef.make({

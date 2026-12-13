@@ -65,7 +65,15 @@ export const PodsResults = PodsPageDef.fragment(
           h.tbody.children(
             ...options.rows.map((pod) =>
               h.tr.key(`${pod.namespace}/${pod.name}`).children(
-                h.th.attrs({ scope: "row" }).children(pod.name),
+                h.th.attrs({ scope: "row" }).children(
+                  h.a
+                    .attrs({
+                      href: AppRoute.Pod.href({
+                        params: { name: pod.name, namespace: pod.namespace },
+                      }),
+                    })
+                    .children(pod.name)
+                ),
                 h.td
                   .attrs({ "data-label": "Namespace" })
                   .children(pod.namespace),

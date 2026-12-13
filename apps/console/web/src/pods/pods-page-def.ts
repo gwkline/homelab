@@ -3,7 +3,7 @@ import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { AppRoute } from "../registry/routes.ts";
-import { WatchPods } from "./queries.ts";
+import { WatchPod, WatchPods } from "./queries.ts";
 
 export const PodsPageDef = Html.component({
   message: UiSchema.TaggedEnum({
@@ -27,5 +27,17 @@ export const PodsPageDef = Html.component({
   model: Schema.Struct({ version: Schema.Finite }),
   name: "PodsPage",
   props: Schema.Struct({ route: AppRoute }),
-  queries: { pods: { args: () => ({}), query: WatchPods } },
+  queries: {
+    pod: {
+      args: ({ props }) =>
+        props.route._tag === "Pod"
+          ? {
+              name: props.route.params.name,
+              namespace: props.route.params.namespace,
+            }
+          : undefined,
+      query: WatchPod,
+    },
+    pods: { args: () => ({}), query: WatchPods },
+  },
 });

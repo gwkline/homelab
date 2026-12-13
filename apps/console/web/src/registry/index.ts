@@ -41,8 +41,14 @@ export const childrenOf = (
     props: { title: "Overview" },
   }),
   pods:
-    route._tag === "Pods" &&
-    Component.child(PodsPageLive, { props: { route } }),
+    (route._tag === "Pods" || route._tag === "Pod") &&
+    Component.child(PodsPageLive, {
+      key:
+        route._tag === "Pod"
+          ? `${route.params.namespace}/${route.params.name}`
+          : "list",
+      props: { route },
+    }),
 });
 
 // The sidebar, in display order: grouped, one entry per page that
