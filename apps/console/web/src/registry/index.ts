@@ -41,11 +41,15 @@ const Pods = Component.lazy("Pods", () =>
 );
 const Workloads = Component.lazy("Workloads", () =>
   // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
-  import("../workloads/workloads-page.ts").then((module) => module.WorkloadsPageLive)
+  import("../workloads/workloads-page.ts").then(
+    (module) => module.WorkloadsPageLive
+  )
 );
 const Services = Component.lazy("ServicesPage", () =>
   // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
-  import("../services/services-page.ts").then((module) => module.ServicesPageLive)
+  import("../services/services-page.ts").then(
+    (module) => module.ServicesPageLive
+  )
 );
 const Storage = Component.lazy("StoragePage", () =>
   // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
