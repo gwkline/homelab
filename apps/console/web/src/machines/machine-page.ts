@@ -18,6 +18,7 @@ import { MachineQueries } from "./queries.ts";
 const MachinePage = MachinePageDef.make({
   init: () => ({}),
   update: {
+    PickedRange: ($, { range }) => $.evolve({ range }),
     PressedSort: ($, { column }) => ({
       ...$.model,
       podDir:
@@ -68,7 +69,7 @@ const MachinePage = MachinePageDef.make({
                   Facts(h, machine, value.lastUpdatedAt),
                   Conditions(h, machine)
                 ),
-              Load(h, h.props.machine),
+              Load(h, h.props.machine, model.range ?? "24h"),
               Pods(h, {
                 column: model.podSort ?? "name",
                 dir: model.podDir ?? "asc",

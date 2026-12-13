@@ -7,8 +7,10 @@ import { Router } from "effect/ui";
 import { assert, describe } from "vitest";
 
 import { MachinesClient } from "../web/src/client.ts";
+import { ageOf as detailAgeOf } from "../web/src/machines/machine-page-def.ts";
 import { clusterUsage } from "../web/src/machines/machines-list.ts";
 import {
+  ageOf,
   lastChangeOf,
   machineOrder,
   streamLabelOf,
@@ -163,6 +165,8 @@ it("keeps condition-change age separate from machine stream freshness", () => {
   };
   assert.equal(lastChangeOf(changed, asOf), "1h");
   assert.equal(lastChangeOf(machine("unknown", 1), asOf), "Unknown");
+  assert.equal(ageOf("malformed", asOf), "Unknown");
+  assert.equal(ageOf("2026-12-13T10:00:00Z", "malformed"), "Unknown");
   const watch = {
     lastUpdatedAt: asOf,
     machines: [],
@@ -237,4 +241,14 @@ it("sorts missing usage last in either direction while keeping zero", () => {
       ["used", "zero", "missing"]
     );
   }
+});
+
+it("formats Kubernetes timestamp ages consistently and safely", () => {
+  assert.equal(ageOf("2026-12-13T10:00:00Z", "2026-12-13T11:00:00Z"), "1h");
+  assert.equal(
+    detailAgeOf("2026-12-13T10:00:00Z", "2026-12-13T11:00:00Z"),
+    "1h"
+  );
+  assert.equal(detailAgeOf("malformed", "2026-12-13T11:00:00Z"), "Unknown");
+  assert.equal(detailAgeOf("2026-12-13T11:00:00Z", null), "—");
 });

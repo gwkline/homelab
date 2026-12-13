@@ -10,6 +10,7 @@ import type {
   PodsWatch,
   WatchStatus,
 } from "@homelab/api/machines";
+import type { Machine } from "@homelab/domain/machine";
 import { nodeObject } from "@homelab/fixtures/kinds/node";
 import { scenarioWorld } from "@homelab/fixtures/scenario";
 import type { ScenarioName } from "@homelab/fixtures/scenario";
@@ -28,6 +29,7 @@ import type { MachinesClient } from "../../web/src/client.ts";
 // the scenario's flags name.
 interface MachineScenarioOptions {
   readonly load?: MachineLoad;
+  readonly machineOverrides?: Readonly<Record<string, Partial<Machine>>>;
   readonly pods?: PodsWatch;
   readonly status?: WatchStatus;
   readonly usage?: readonly MachineUsage[];
@@ -42,12 +44,16 @@ const watchOf = (
 ): Effect.Effect<MachinesWatch, KubernetesError> =>
   Effect.gen(function* () {
     const { flags, world } = scenarioWorld(scenario);
-    const machines = yield* Effect.forEach(
+    const projectedMachines = yield* Effect.forEach(
       world.machines,
       (fixture: FixtureMachine) =>
         Effect.map(decodeNodeJson(nodeObject(fixture)), machineFromNodeJson),
       { discard: false }
     );
+    const machines = projectedMachines.map((machine) => ({
+      ...machine,
+      ...options.machineOverrides?.[machine.name],
+    }));
     return {
       lastUpdatedAt: "2026-12-08T10:00:00Z",
       machines,

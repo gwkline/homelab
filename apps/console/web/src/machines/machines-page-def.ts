@@ -12,6 +12,9 @@ import { Html } from "effect/ui/html";
 import type { Reading } from "../data/reading.ts";
 import { AppRoute } from "../registry/routes.ts";
 import { WatchMachines } from "./queries.ts";
+import { ageOf as sharedAgeOf } from "./time.ts";
+
+export { ageOf } from "./time.ts";
 
 export const SortColumn = Schema.Literals([
   "name",
@@ -119,28 +122,6 @@ export const machineOrder = (
   };
 };
 
-// Age measured against the data's own timestamp, not the wall clock: a
-// stale envelope shows the age it actually knows, and no render reads the
-// clock. "—" until the first event has arrived.
-export const ageOf = (iso: string, asOf: string | null): string => {
-  if (asOf === null) {
-    return "—";
-  }
-  const ms = new Date(asOf).getTime() - new Date(iso).getTime();
-  if (!Number.isFinite(ms)) {
-    return "Unknown";
-  }
-  const days = Math.floor(ms / 86_400_000);
-  if (days >= 1) {
-    return `${days}d`;
-  }
-  const hours = Math.floor(ms / 3_600_000);
-  if (hours >= 1) {
-    return `${hours}h`;
-  }
-  return `${Math.max(0, Math.floor(ms / 60_000))}m`;
-};
-
 export const lastChangeOf = (machine: Machine, asOf: string | null): string => {
   const [latest] = (machine.conditions ?? [])
     .flatMap((condition) =>
@@ -150,7 +131,7 @@ export const lastChangeOf = (machine: Machine, asOf: string | null): string => {
         : [condition.lastTransitionTime]
     )
     .toSorted((a, b) => new Date(b).getTime() - new Date(a).getTime());
-  return latest === undefined ? "Unknown" : ageOf(latest, asOf);
+  return latest === undefined ? "Unknown" : sharedAgeOf(latest, asOf);
 };
 
 export const streamLabelOf = (
