@@ -168,6 +168,11 @@ export const StackedAreaChart = <M>(
       ? ""
       : `; total now ${format(totalNow)}, range ${format(totalLow)}–${format(totalHigh)}`;
   const alternative = `${seriesWords.join("; ")}${totalWords}`;
+  const { onHover } = options;
+  const hoverAt = options.hoverAt ?? null;
+  const timestamps = [...new Set(stacked.map(({ at }) => at))].toSorted(
+    (left, right) => left - right
+  );
 
   // The readout: the nearest sample's time and every part's value at it,
   // in the same order the legend reads.
@@ -175,19 +180,38 @@ export const StackedAreaChart = <M>(
     if (hoverAt === null) {
       return "";
     }
+    const selectedAt = nearestAt(
+      timestamps.map((at) => ({ at, value: 0 })),
+      hoverAt
+    );
     const words = withData
       .map((series) => {
-        const at = nearestAt(series.points, hoverAt);
         const point =
-          at === undefined
+          selectedAt === undefined
             ? undefined
-            : series.points.find((candidate) => candidate.at === at);
+            : series.points.find((candidate) => candidate.at === selectedAt);
         return point === undefined
           ? `${series.label}: no sample`
           : `${series.label} ${format(point.value)}`;
       })
       .join(", ");
-    return `${timeLabel(hoverAt, crossesDays)} — ${words}`;
+    return `${timeLabel(selectedAt ?? hoverAt, crossesDays)} — ${words}`;
+  };
+  const moveKeyboard = (key: string, emit: (at: number | null) => M): M => {
+    if (key === "Escape") {
+      return emit(null);
+    }
+    if (key !== "ArrowLeft" && key !== "ArrowRight") {
+      return emit(hoverAt);
+    }
+    const direction = key === "ArrowRight" ? 1 : -1;
+    let index = timestamps.findIndex((at) => at === hoverAt);
+    index = index < 0 ? (direction > 0 ? -1 : timestamps.length) : index;
+    return emit(
+      timestamps[
+        Math.max(0, Math.min(timestamps.length - 1, index + direction))
+      ] ?? null
+    );
   };
   const plot = h.svg
     .attrs({
@@ -195,18 +219,23 @@ export const StackedAreaChart = <M>(
       viewBox: `0 0 ${WIDTH} ${PLOT_HEIGHT}`,
     })
     .class("sa-chart");
-  const { onHover } = options;
-  const hoverAt = options.hoverAt ?? null;
   const interactive =
     onHover === undefined
       ? plot
       : plot
-          .on("pointermove", (payload: { readonly x: number }) =>
-            onHover(from + (payload.x / WIDTH) * span)
-          )
-          .on("pointerleave", () => onHover(null));
+          .on("pointermove", (payload: { readonly x: number }) => {
+            const pointerAt = from + (payload.x / WIDTH) * span;
+            const nearest = nearestAt(
+              timestamps.map((at) => ({ at, value: 0 })),
+              pointerAt
+            );
+            return onHover(nearest ?? pointerAt);
+          })
+          .on("pointerleave", ({ pointerType }) =>
+            pointerType === "touch" ? undefined : onHover(null)
+          );
 
-  return h.div
+  const frame = h.div
     .attrs({
       "aria-label": `${options.subject}. ${alternative}. Window ${timeLabel(
         from,
@@ -217,83 +246,88 @@ export const StackedAreaChart = <M>(
       // scrollable region belongs to the keyboard.
       tabindex: "0",
     })
-    .class("sa-frame")
-    .children(
-      interactive.children(
-        h.g.children(
-          ...grid.map((tick) =>
-            h.line
+    .class("sa-frame");
+  const interactiveFrame =
+    onHover === undefined
+      ? frame
+      : frame.on("keydown", (event) => moveKeyboard(event.key, onHover));
+  return interactiveFrame.children(
+    interactive.children(
+      h.g.children(
+        ...grid.map((tick) =>
+          h.line
+            .attrs({
+              x1: "0",
+              x2: String(WIDTH),
+              y1: String(yAt(tick.value, scale)),
+              y2: String(yAt(tick.value, scale)),
+            })
+            .class("sa-grid")
+        ),
+        ...withData.map((_series, index) =>
+          h.polygon
+            .attrs({ points: bandPoints(index) })
+            .class(`sa-band sa-series-${index}`)
+        ),
+        ...ticks.map((tick) =>
+          h.line
+            .attrs({
+              x1: String(xAt(tick.at)),
+              x2: String(xAt(tick.at)),
+              y1: String(TOP),
+              y2: String(BOTTOM),
+            })
+            .class("sa-tick")
+        ),
+        hoverAt === null
+          ? null
+          : h.line
               .attrs({
-                x1: "0",
-                x2: String(WIDTH),
-                y1: String(yAt(tick.value, scale)),
-                y2: String(yAt(tick.value, scale)),
-              })
-              .class("sa-grid")
-          ),
-          ...withData.map((_series, index) =>
-            h.polygon
-              .attrs({ points: bandPoints(index) })
-              .class(`sa-band sa-series-${index}`)
-          ),
-          ...ticks.map((tick) =>
-            h.line
-              .attrs({
-                x1: String(xAt(tick.at)),
-                x2: String(xAt(tick.at)),
+                x1: String(xAt(hoverAt)),
+                x2: String(xAt(hoverAt)),
                 y1: String(TOP),
                 y2: String(BOTTOM),
               })
-              .class("sa-tick")
-          ),
-          hoverAt === null
-            ? null
-            : h.line
-                .attrs({
-                  x1: String(xAt(hoverAt)),
-                  x2: String(xAt(hoverAt)),
-                  y1: String(TOP),
-                  y2: String(BOTTOM),
-                })
-                .class("sa-crosshair")
+              .class("sa-crosshair")
+      )
+    ),
+    // Gridline and tick labels are HTML over an opaque surface chip, so
+    // they stay legible above the bands at every width.
+    ...grid.map((tick) =>
+      h.span
+        .attrs({ "aria-hidden": "true" })
+        .class("sa-value")
+        .style({
+          top: `${((yAt(tick.value, scale) / PLOT_HEIGHT) * 100).toFixed(2)}%`,
+        })
+        .children(format(tick.value))
+    ),
+    ...ticks.map((tick) =>
+      h.span
+        .attrs({ "aria-hidden": "true" })
+        .class("sa-time")
+        .style({ left: `${(((tick.at - from) / span) * 100).toFixed(2)}%` })
+        .children(timeLabel(tick.at, tick.withDate))
+    ),
+    // The legend: each part's words beside its colour, because a band
+    // without its name is a guess.
+    h.ul
+      .attrs({ "aria-hidden": "true" })
+      .class("sa-legend")
+      .children(
+        ...withData.map((series, index) =>
+          h.li.children(
+            h.span.class(`sa-swatch sa-series-${index}`),
+            series.label
+          )
         )
       ),
-      // Gridline and tick labels are HTML over an opaque surface chip, so
-      // they stay legible above the bands at every width.
-      ...grid.map((tick) =>
-        h.span
-          .attrs({ "aria-hidden": "true" })
-          .class("sa-value")
-          .style({
-            top: `${((yAt(tick.value, scale) / PLOT_HEIGHT) * 100).toFixed(2)}%`,
-          })
-          .children(format(tick.value))
-      ),
-      ...ticks.map((tick) =>
-        h.span
-          .attrs({ "aria-hidden": "true" })
-          .class("sa-time")
-          .style({ left: `${(((tick.at - from) / span) * 100).toFixed(2)}%` })
-          .children(timeLabel(tick.at, tick.withDate))
-      ),
-      // The legend: each part's words beside its colour, because a band
-      // without its name is a guess.
-      h.ul
-        .attrs({ "aria-hidden": "true" })
-        .class("sa-legend")
-        .children(
-          ...withData.map((series, index) =>
-            h.li.children(
-              h.span.class(`sa-swatch sa-series-${index}`),
-              series.label
-            )
-          )
-        ),
-      hoverAt === null
-        ? null
-        : h.p
-            .attrs({ "aria-hidden": "true" })
-            .class("sa-readout")
-            .children(readoutWords())
-    );
+    hoverAt === null
+      ? null
+      : h.p
+          .attrs({ role: "status", "aria-live": "polite" })
+          .class("sa-readout")
+          .style({ "--sa-hover-x": `${((hoverAt - from) / span) * 100}%` })
+          .children(readoutWords())
+  );
 };

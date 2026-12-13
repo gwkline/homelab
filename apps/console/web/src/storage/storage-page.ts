@@ -16,8 +16,9 @@ import { VolumeHistory } from "./volume-history.ts";
 import "./storage.css";
 
 const StoragePage = StoragePageDef.make({
-  init: () => ({}),
+  init: () => ({ historyHoverAt: null }),
   update: {
+    HoveredHistory: ($, { at }) => $.evolve({ historyHoverAt: at }),
     ChangePage: ($, { page }) => {
       const { route } = $.props;
       return route._tag === "Storage"
@@ -89,7 +90,7 @@ const StoragePage = StoragePageDef.make({
         : $.model;
     },
   },
-  view: (h) => {
+  view: (h, model) => {
     const route =
       h.props.route._tag === "Storage" ? h.props.route : AppRoute.Storage({});
     const reading = readQuery(h.queries.storage);
@@ -137,7 +138,9 @@ const StoragePage = StoragePageDef.make({
               h,
               snapshot,
               route.search.claim,
-              route.search.namespace
+              route.search.namespace,
+              model.historyHoverAt,
+              (at) => StorageMessage.HoveredHistory({ at })
             )
           : null
       );

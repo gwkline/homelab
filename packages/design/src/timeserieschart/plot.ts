@@ -85,7 +85,9 @@ export const TimeSeriesPlot = <M>(
                 : from + ((x - box.left) / box.width) * span
             );
           })
-          .on("pointerleave", () => onHover(null));
+          .on("pointerleave", ({ pointerType }) =>
+            pointerType === "touch" ? undefined : onHover(null)
+          );
 
   return h.div
     .class("ts-axes")

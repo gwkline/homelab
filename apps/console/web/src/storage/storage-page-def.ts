@@ -27,6 +27,7 @@ export const StorageMessage = UiSchema.TaggedEnum({
   ChangePage: { page: Schema.Finite },
   ChangePageSize: { value: Schema.Literals(["10", "25", "50", "100"]) },
   ClearSelection: {},
+  HoveredHistory: { at: Schema.NullOr(Schema.Finite) },
   PickedSort: { column: StorageSort },
   SelectedVolume: { claim: Schema.String, namespace: Schema.String },
   UpdatedFilter: { value: Schema.String },
@@ -34,7 +35,7 @@ export const StorageMessage = UiSchema.TaggedEnum({
 
 export const StoragePageDef = Html.component({
   message: StorageMessage,
-  model: Schema.Struct({}),
+  model: Schema.Struct({ historyHoverAt: Schema.NullOr(Schema.Finite) }),
   name: "StoragePage",
   props: Schema.Struct({ route: AppRoute }),
   queries: {

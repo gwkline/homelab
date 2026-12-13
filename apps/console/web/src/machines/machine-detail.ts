@@ -84,7 +84,19 @@ export const Conditions = MachinePageDef.fragment((h, machine: Machine) =>
 // of drawing zeroes; capacity of zero means the charts cannot be scaled
 // honestly and say that instead.
 export const Load = MachinePageDef.fragment(
-  (h, machine: string, range: "1h" | "6h" | "24h") =>
+  (
+    h,
+    machine: string,
+    range: "1h" | "6h" | "24h",
+    hover: {
+      readonly at: number;
+      readonly chart: "cpu" | "memory" | "disk";
+    } | null,
+    onHover: (
+      chart: "cpu" | "memory" | "disk",
+      at: number | null
+    ) => ReturnType<typeof MachineMessage.HoveredChart>
+  ) =>
     AsyncResult.match(h.queries.machines, {
       // The page renders this fragment once the envelope holds the
       // machine; these arms cover the envelope arriving late or dying.
@@ -145,6 +157,12 @@ export const Load = MachinePageDef.fragment(
                 "no-samples": "History: no samples.",
                 ok: null,
               }[history._tag];
+              const chart =
+                label === "CPU"
+                  ? "cpu"
+                  : label === "Memory"
+                    ? "memory"
+                    : "disk";
               return chartPanel(
                 h,
                 label,
@@ -157,7 +175,9 @@ export const Load = MachinePageDef.fragment(
                     ? "History: no samples in this range."
                     : null),
                 currentLabel,
-                range
+                range,
+                hover?.chart === chart ? hover.at : null,
+                (at) => onHover(chart, at)
               );
             };
             return h.div.children(

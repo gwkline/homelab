@@ -13,7 +13,7 @@ import {
   historyCaption,
   historyState,
 } from "./overview-history.ts";
-import { OverviewDef } from "./overview-page-def.ts";
+import { OverviewDef, OverviewMessage } from "./overview-page-def.ts";
 
 import "./overview.css";
 
@@ -55,9 +55,13 @@ const percent = (value: number | null): string =>
   value === null ? "Unavailable" : `${Math.round(value)}%`;
 
 const Overview = OverviewDef.make({
-  init: () => ({ version: 1 }),
-  update: { Noop: ($) => $.model },
-  view: (h, _model) => {
+  init: () => ({ hover: null, version: 1 }),
+  update: {
+    Hovered: ($, { at, chart }) =>
+      $.evolve({ hover: at === null ? null : { at, chart } }),
+    Noop: ($) => $.model,
+  },
+  view: (h, model) => {
     const reading = readStream(h.queries.machines);
     const watch = reading.data;
     const cpuHistory = historyState(
@@ -242,6 +246,23 @@ const Overview = OverviewDef.make({
                   Sparkline(h, {
                     format: percent,
                     label: `${label} usage over the last six hours${history.stale ? ", last successful samples shown" : ""}`,
+                    ...(label === "CPU" || label === "Memory"
+                      ? {
+                          hoverAt:
+                            model.hover?.chart === label.toLowerCase()
+                              ? model.hover.at
+                              : null,
+                          onHover: (at: number | null) =>
+                            OverviewMessage.Hovered({
+                              at,
+                              chart: label === "CPU" ? "cpu" : "memory",
+                            }),
+                          points:
+                            label === "CPU"
+                              ? (watch?.usageTrend.cpu ?? [])
+                              : (watch?.usageTrend.memory ?? []),
+                        }
+                      : {}),
                     state: history.state,
                   }),
                   h.p

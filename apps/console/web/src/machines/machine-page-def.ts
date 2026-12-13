@@ -23,6 +23,10 @@ export const PodSort = Schema.Literals([
 export type PodSort = typeof PodSort.Type;
 
 export const MachineMessage = UiSchema.TaggedEnum({
+  HoveredChart: {
+    at: Schema.NullOr(Schema.Finite),
+    chart: Schema.Literals(["cpu", "memory", "disk"]),
+  },
   PickedRange: { range: Schema.Literals(["1h", "6h", "24h"]) },
   PressedSort: { column: PodSort },
 });
@@ -30,6 +34,12 @@ export const MachineMessage = UiSchema.TaggedEnum({
 export const MachinePageDef = Html.component({
   message: MachineMessage,
   model: Schema.Struct({
+    hover: Schema.NullOr(
+      Schema.Struct({
+        at: Schema.Finite,
+        chart: Schema.Literals(["cpu", "memory", "disk"]),
+      })
+    ),
     podDir: Schema.optional(Schema.Literals(["asc", "desc"])),
     podSort: Schema.optional(PodSort),
     range: Schema.optional(Schema.Literals(["1h", "6h", "24h"])),
@@ -151,7 +161,11 @@ export const chartPanel = MachinePageDef.fragment(
     current: string,
     historyState: string | null,
     subject: string,
-    range: "1h" | "6h" | "24h"
+    range: "1h" | "6h" | "24h",
+    hoverAt: number | null,
+    onHover: (
+      at: number | null
+    ) => ReturnType<typeof MachineMessage.HoveredChart>
   ) => {
     const state =
       historyState ??
@@ -175,6 +189,8 @@ export const chartPanel = MachinePageDef.fragment(
                 scale: { max: 100, min: 0 },
                 series: [{ label, points }],
                 subject,
+                hoverAt,
+                onHover,
               })
             : h.p.attr("role", "status").class("chart-state").children(state)
         )

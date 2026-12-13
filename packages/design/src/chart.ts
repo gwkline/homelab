@@ -23,8 +23,6 @@ const maxOf = (values: readonly number[]): number =>
   // slop: an axis floor, not a clamp on a reading
   Math.max(100, ...values);
 
-const formatValue = (value: number): string => `${value.toFixed(0)}%`;
-
 // The window's ends. A window that crosses a day needs the date, or
 // both ends read the same and the axis says nothing.
 const timeAt = (at: number, withDate: boolean): string => {
@@ -46,6 +44,7 @@ const timeAt = (at: number, withDate: boolean): string => {
 export const LineChart = <M>(
   h: Html.H<M>,
   options: {
+    readonly format?: ((value: number) => string) | undefined;
     readonly points: readonly ChartPoint[];
     readonly subject: string;
   }
@@ -60,6 +59,7 @@ export const LineChart = <M>(
       .children("No samples in this window.");
   }
   const values = sorted.map((point) => point.value);
+  const format = options.format ?? String;
   const max = maxOf(values);
   const span = last.at - first.at || 1;
   const xAt = (at: number): number => ((at - first.at) / span) * WIDTH;
@@ -79,17 +79,18 @@ export const LineChart = <M>(
     .attrs({
       // The trend in words, for a reader who cannot see the line.
       "aria-label":
-        `${options.subject}: now ${formatValue(lastValue)}, range ` +
-        `${formatValue(low)}–${formatValue(high)}, ` +
+        `${options.subject}: now ${format(lastValue)}, range ` +
+        `${format(low)}–${format(high)}, ` +
         `window ${timeAt(first.at, crossesDays)} to ${timeAt(last.at, false)}.`,
-      role: "img",
+      role: "group",
     })
     .class("chart-frame")
     .children(
       h.svg
         .attrs({
-          "aria-hidden": "true",
           preserveAspectRatio: "none",
+          role: "group",
+          "aria-label": `${options.subject} data points`,
           viewBox: `0 0 ${WIDTH} ${PLOT_HEIGHT}`,
         })
         .class("chart")
@@ -110,17 +111,35 @@ export const LineChart = <M>(
           ),
           h.polyline
             .attrs({ fill: "none", points: path, "stroke-width": "1.5" })
-            .class("chart-line")
+            .class("chart-line"),
+          ...sorted.map((point) =>
+            h.circle
+              .attrs({
+                "aria-label": `${options.subject}, ${timeAt(point.at, crossesDays)}, ${format(point.value)}`,
+                cx: String(xAt(point.at)),
+                cy: String(yAt(point.value, max)),
+                r: "3",
+                tabindex: "0",
+              })
+              .class("chart-point")
+              .children(
+                h
+                  .el("title")
+                  .children(
+                    `${timeAt(point.at, crossesDays)} · ${options.subject}: ${format(point.value)}`
+                  )
+              )
+          )
         ),
       // Value labels at the gridline ends, outside the svg's scaling.
       h.span
         .attrs({ "aria-hidden": "true" })
         .class("chart-value chart-value-top")
-        .children(formatValue(max)),
+        .children(format(max)),
       h.span
         .attrs({ "aria-hidden": "true" })
         .class("chart-value chart-value-bottom")
-        .children(formatValue(0)),
+        .children(format(0)),
       // The window's ends: the left one carries the date when the
       // window crosses a day.
       h.span
