@@ -1,5 +1,7 @@
 import type { MachinesWatch } from "@homelab/api/machines";
 import { PageHeader } from "@homelab/design/PageHeader";
+import { Sparkline } from "@homelab/design/Sparkline";
+import type { SparklineState } from "@homelab/design/Sparkline";
 import { Component } from "effect/ui";
 
 import type { Reading } from "../data/reading.ts";
@@ -43,12 +45,61 @@ const capacitySegments = [
 const percent = (value: number | null): string =>
   value === null ? "Unavailable" : `${Math.round(value)}%`;
 
+export const historyState = (
+  samples: readonly { readonly at: number; readonly value: number }[],
+  stale: boolean
+) => {
+  const ordered = samples.toSorted((left, right) => left.at - right.at);
+  let state: SparklineState;
+  if (ordered.length === 0) {
+    state = stale ? { _tag: "unavailable" } : { _tag: "no-data" };
+  } else {
+    state = { _tag: "ok", readings: ordered.map((sample) => sample.value) };
+  }
+  return {
+    readings: ordered.map((sample) => sample.value),
+    stale,
+    state,
+  };
+};
+
+const historyCaption = (
+  label: string,
+  stale: boolean,
+  state: SparklineState
+): string => {
+  if (label === "Disk") {
+    return "History unavailable: no cluster capacity denominator is available for the existing disk readings.";
+  }
+  if (stale) {
+    return "Trend query failed; showing the last successful samples.";
+  }
+  if (state._tag === "no-data") {
+    return "No samples available.";
+  }
+  if (state._tag === "unavailable") {
+    return "Trend unavailable.";
+  }
+  return "Percent of total cluster capacity.";
+};
+
+const diskHistoryState: SparklineState = { _tag: "unavailable" };
+
 const Overview = OverviewDef.make({
   init: () => ({ version: 1 }),
   update: { Noop: ($) => $.model },
   view: (h, _model) => {
     const reading = readStream(h.queries.machines);
     const watch = reading.data;
+    const cpuHistory = historyState(
+      watch?.usageTrend.cpu ?? [],
+      watch?.usageTrend.cpuStale ?? false
+    );
+    const diskHistory = historyState([], false);
+    const memoryHistory = historyState(
+      watch?.usageTrend.memory ?? [],
+      watch?.usageTrend.memoryStale ?? false
+    );
     const ready = watch?.machines.filter((machine) => machine.ready).length;
     const total = watch?.machines.length;
     const usage = new Map(
@@ -177,7 +228,59 @@ const Overview = OverviewDef.make({
                       .join(" · ")
                   )
               )
+          ),
+      h.section
+        .class("history-card")
+        .attrs({ "aria-labelledby": "history-title" })
+        .children(
+          h.div
+            .class("history-heading")
+            .children(
+              h.div.children(
+                h.span.class("overview-eyebrow").children("LAST 6 HOURS"),
+                h.h2.attr("id", "history-title").children("Cluster history")
+              ),
+              h.p.children("Capacity-weighted usage · 5-minute samples")
+            ),
+          h.div.class("history-grid").children(
+            [
+              { history: cpuHistory, label: "CPU" },
+              { history: memoryHistory, label: "Memory" },
+              {
+                history: {
+                  ...diskHistory,
+                  state: diskHistoryState,
+                },
+                label: "Disk",
+              },
+            ].map(({ label, history }) =>
+              h.div
+                .key(label)
+                .class("history-series")
+                .children(
+                  h.div
+                    .class("history-series-heading")
+                    .children(
+                      h.h3.children(label),
+                      h.span.children(
+                        history.readings.length > 0
+                          ? `${Math.round(history.readings.at(-1) ?? 0)}%`
+                          : "—"
+                      )
+                    ),
+                  Sparkline(h, {
+                    label: `${label} usage over the last six hours${history.stale ? ", last successful samples shown" : ""}`,
+                    state: history.state,
+                  }),
+                  h.p
+                    .class("history-caption")
+                    .children(
+                      historyCaption(label, history.stale, history.state)
+                    )
+                )
+            )
           )
+        )
     );
   },
 });

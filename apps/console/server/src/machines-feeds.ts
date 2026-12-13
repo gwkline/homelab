@@ -44,6 +44,8 @@ export interface MachineFeed {
   readonly usageTrend: {
     readonly cpu: readonly TrendSample[];
     readonly memory: readonly TrendSample[];
+    readonly cpuStale: boolean;
+    readonly memoryStale: boolean;
   };
   readonly usageUnavailable: boolean;
 }

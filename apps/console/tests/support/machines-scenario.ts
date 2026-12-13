@@ -58,7 +58,7 @@ const watchOf = (
       // The scenario fixture world carries metric series but this
       // support projection answers usage-unavailable; the trend rides
       // empty until a scenario asks for it, never a made-up shape.
-      usageTrend: { cpu: [], memory: [] },
+      usageTrend: { cpu: [], memory: [], cpuStale: false, memoryStale: false },
       usageUnavailable: options.usageUnavailable ?? true,
     };
   });

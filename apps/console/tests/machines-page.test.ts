@@ -156,7 +156,7 @@ it("waits for the first machine snapshot while preserving early refusal", () => 
     usage: [],
     usageIssues: [],
     usageLastUpdatedAt: null,
-    usageTrend: { cpu: [], memory: [] },
+    usageTrend: { cpu: [], memory: [], cpuStale: false, memoryStale: false },
     usageUnavailable: false,
   };
   assert.deepEqual(tableStateOf({ asOf: null, data: watch, state: "live" }), {
