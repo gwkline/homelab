@@ -1,3 +1,4 @@
+import type { MetricSeries } from "@homelab/domain/metrics";
 import type { SeriesPoint } from "@homelab/domain/series";
 import { Schema, Context } from "effect";
 import type { Effect } from "effect";
@@ -40,5 +41,8 @@ export class VictoriaMetrics extends Context.Service<
     readonly querySeries: (
       query: RangeQuery
     ) => Effect.Effect<readonly SeriesPoint[], MetricsError>;
+    readonly querySeriesLabeled: (
+      query: RangeQuery
+    ) => Effect.Effect<readonly MetricSeries[], MetricsError>;
   }
 >()("homelab/VictoriaMetrics") {}

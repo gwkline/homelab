@@ -30,5 +30,13 @@ export const VictoriaMetricsDown = Layer.succeed(VictoriaMetrics)(
           status: 0,
         })
       ),
+    querySeriesLabeled: () =>
+      Effect.fail(
+        new MetricsError({
+          kind: "query",
+          message: "fixture: victoria-metrics unreachable",
+          status: 0,
+        })
+      ),
   })
 );
