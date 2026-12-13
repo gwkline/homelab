@@ -12,6 +12,7 @@ import { BrowserRouter, BrowserHost } from "effect/ui/html";
 import { App } from "./app.ts";
 import { MachinesClient } from "./client.ts";
 import { MachineQueries } from "./machines/queries.ts";
+import { loadMachineSavedFilters } from "./machines/saved-filters.ts";
 
 import "./styles.css";
 import { AppRoute } from "./registry/routes.ts";
@@ -40,9 +41,14 @@ const mount = (
   const Main = Layer.unwrap(
     Effect.gen(function* () {
       const initialTheme = yield* savedTheme;
+      const initialSavedFilters = yield* loadMachineSavedFilters;
       const { route } = yield* Router.props(AppRoute);
       yield* restoreShellScroll(container);
-      return BrowserHost.mount(App, { initialTheme, route }, container);
+      return BrowserHost.mount(
+        App,
+        { initialSavedFilters, initialTheme, route },
+        container
+      );
     })
   ).pipe(
     Layer.provide([

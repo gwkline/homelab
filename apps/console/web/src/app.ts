@@ -8,6 +8,7 @@ import { Schema } from "effect";
 import { Component, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
+import { MachineSavedFilter } from "./machines/saved-filter-decode.ts";
 import { childrenOf, navEntries } from "./registry/index.ts";
 import { AppRoute } from "./registry/routes.ts";
 import { ShellSidebar } from "./shell/sidebar.ts";
@@ -26,13 +27,14 @@ const AppDef = Html.component({
   // detail page is keyed by machine name, so leaving it ends its pod
   // stream.
   children: ($) => ({
-    ...childrenOf($.model.route),
+    ...childrenOf($.model.route, $.props.initialSavedFilters),
     statusbar: Component.child(ShellStatusbar, {}),
   }),
   message: AppMessage,
   model: Schema.Struct({ route: AppRoute }),
   name: "App",
   props: Schema.Struct({
+    initialSavedFilters: Schema.Array(MachineSavedFilter),
     initialTheme: ThemeKind,
     route: AppRoute,
   }),

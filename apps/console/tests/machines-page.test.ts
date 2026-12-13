@@ -3,6 +3,7 @@
 // world's table in under a second, no browser anywhere.
 import { it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
+import { KeyValueStore } from "effect/persistence";
 import { Router } from "effect/ui";
 import { assert, describe } from "vitest";
 
@@ -11,8 +12,12 @@ import { ageOf as detailAgeOf } from "../web/src/machines/machine-page-def.ts";
 import { clusterUsage } from "../web/src/machines/machines-list.ts";
 import {
   ageOf,
+  currentPageOf,
   lastChangeOf,
   machineOrder,
+  pageNumberOf,
+  pageSizeOf,
+  pageUrlValue,
   streamLabelOf,
   tableStateOf,
 } from "../web/src/machines/machines-page-def.ts";
@@ -34,6 +39,7 @@ describe("the page-test harness", () => {
         // real router.
         clients: Layer.mergeAll(
           Layer.succeed(MachinesClient, client),
+          KeyValueStore.layerMemory,
           Router.PatchSearch.toLayer(() =>
             Effect.succeed("navigated" as const)
           ),
@@ -45,6 +51,7 @@ describe("the page-test harness", () => {
         page: MachinesPageLive,
         props: {
           route: AppRoute.Machines({ params: {}, search: {} }),
+          savedFilters: [],
         },
       });
       const elapsedMs = performance.now() - startedAt;
@@ -77,6 +84,7 @@ describe("the page-test harness", () => {
         const text = yield* mountPage({
           clients: Layer.mergeAll(
             Layer.succeed(MachinesClient, client),
+            KeyValueStore.layerMemory,
             Router.PatchSearch.toLayer(() =>
               Effect.succeed("navigated" as const)
             ),
@@ -85,6 +93,7 @@ describe("the page-test harness", () => {
           page: MachinesPageLive,
           props: {
             route: AppRoute.Machines({ params: {}, search: {} }),
+            savedFilters: [],
           },
         });
         assert.include(text, "Metrics unavailable");
@@ -92,6 +101,20 @@ describe("the page-test harness", () => {
         assert.include(text, "42%");
       })
   );
+});
+
+it("bounds machine page input and clamps pages to the filtered collection", () => {
+  assert.equal(pageNumberOf(), 1);
+  assert.equal(pageNumberOf("0"), 1);
+  assert.equal(pageNumberOf("1.5"), 1);
+  assert.equal(pageNumberOf("9007199254740992"), 1);
+  assert.equal(pageSizeOf("1000"), 25);
+  assert.equal(pageSizeOf("50"), 50);
+  assert.equal(currentPageOf("99", 5, 2), 3);
+  assert.equal(currentPageOf("3", 3, 2), 2);
+  assert.equal(currentPageOf("99", 0, 2), 1);
+  assert.isUndefined(pageUrlValue(1));
+  assert.equal(pageUrlValue(3), "3");
 });
 
 const machine = (name: string, cpuCores: number) => ({

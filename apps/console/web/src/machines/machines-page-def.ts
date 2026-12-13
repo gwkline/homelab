@@ -12,6 +12,7 @@ import { Html } from "effect/ui/html";
 import type { Reading } from "../data/reading.ts";
 import { AppRoute } from "../registry/routes.ts";
 import { WatchMachines } from "./queries.ts";
+import { MachineSavedFilter } from "./saved-filter-decode.ts";
 import { ageOf as sharedAgeOf } from "./time.ts";
 
 export { ageOf } from "./time.ts";
@@ -29,25 +30,86 @@ export const SortColumn = Schema.Literals([
 ]);
 export type SortColumn = typeof SortColumn.Type;
 
+const PAGE_SIZE_VALUES = ["2", "5", "10", "25", "50", "100"] as const;
+export type PageSize = (typeof PAGE_SIZE_VALUES)[number];
+
 export const MachinesMessage = UiSchema.TaggedEnum({
-  ChangeCardPage: { page: Schema.Finite },
+  ChangePage: { page: Schema.Finite },
+  ChangePageSize: { value: Schema.Literals(PAGE_SIZE_VALUES) },
+  NormalizePage: { page: Schema.Finite },
+  OpenSavedFilter: {},
+  PickedSavedFilter: { value: Schema.String },
   PressedRow: { name: Schema.String },
   PressedSort: { column: SortColumn },
+  RemoveSavedFilter: {},
+  RenameSavedFilter: {},
+  SaveCurrentFilter: {},
+  SavedFiltersStoreFailed: {},
+  SavedFiltersStored: {
+    feedback: Schema.String,
+    filters: Schema.Array(MachineSavedFilter),
+    selectedFilter: Schema.String,
+  },
   UpdatedFilter: { value: Schema.String },
   UpdatedReadiness: { value: Schema.Literals(["", "ready", "not-ready"]) },
   UpdatedRole: { value: Schema.String },
+  UpdatedSavedFilterName: { value: Schema.String },
   UpdatedUnhealthy: { value: Schema.Boolean },
 });
 
 export const MachinesPageDef = Html.component({
   message: MachinesMessage,
-  model: Schema.Struct({ cardPage: Schema.Finite }),
+  model: Schema.Struct({
+    feedback: Schema.String,
+    nameDraft: Schema.String,
+    savedFilters: Schema.Array(MachineSavedFilter),
+    selectedFilter: Schema.String,
+  }),
   name: "MachinesPage",
-  props: Schema.Struct({ route: AppRoute }),
+  props: Schema.Struct({
+    route: AppRoute,
+    savedFilters: Schema.Array(MachineSavedFilter),
+  }),
   queries: {
     machines: { args: () => ({}), query: WatchMachines },
   },
 });
+
+const DEFAULT_PAGE_SIZE = 25;
+export const PAGE_SIZES = PAGE_SIZE_VALUES.map(Number);
+
+export const pageNumberOf = (raw?: string): number => {
+  if (raw === undefined || !/^[1-9]\d*$/u.test(raw)) {
+    return 1;
+  }
+  const page = Number(raw);
+  return Number.isSafeInteger(page) ? page : 1;
+};
+
+export const pageSizeOf = (raw: string | undefined): number => {
+  const pageSize = PAGE_SIZE_VALUES.find((size) => size === raw);
+  return pageSize === undefined ? DEFAULT_PAGE_SIZE : Number(pageSize);
+};
+
+export const pageSizeValueOf = (raw: string): PageSize | undefined =>
+  PAGE_SIZE_VALUES.find((size) => size === raw);
+
+export const pageCountOf = (rowCount: number, pageSize: number): number => {
+  const count = Math.ceil(rowCount / pageSize);
+  return count === 0 ? 1 : count;
+};
+
+export const currentPageOf = (
+  raw: string | undefined,
+  rowCount: number,
+  pageSize: number
+): number =>
+  pageNumberOf(raw) > pageCountOf(rowCount, pageSize)
+    ? pageCountOf(rowCount, pageSize)
+    : pageNumberOf(raw);
+
+export const pageUrlValue = (page: number): string | undefined =>
+  page <= 1 ? undefined : String(page);
 
 // The row headline: a cordoned ready node is still serving, a not-ready
 // node is the alarm — colour never carries this alone, the word does.

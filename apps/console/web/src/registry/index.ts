@@ -9,6 +9,7 @@ import { Component } from "effect/ui";
 import { MachinePageLive } from "../machines/machine-page.ts";
 import { MachinesPageLive } from "../machines/machines-page.ts";
 import { MachinesNav } from "../machines/machines-route.ts";
+import type { MachineSavedFilter } from "../machines/saved-filter-decode.ts";
 import { OverviewPageLive } from "../overview/overview-page.ts";
 import { OverviewNav } from "../overview/overview-route.ts";
 import { loadGallery } from "./main.ts";
@@ -20,7 +21,10 @@ const Gallery = Component.lazy("DesignGallery", loadGallery);
 // The shell's children, keyed as its view places them. Each entry
 // carries its own condition: the detail page unmounts when its route
 // leaves, the list stays mounted so it keeps its scroll and results.
-export const childrenOf = (route: AppRoute) => ({
+export const childrenOf = (
+  route: AppRoute,
+  savedFilters: readonly MachineSavedFilter[]
+) => ({
   detail:
     route._tag === "Machine" &&
     Component.child(MachinePageLive, {
@@ -28,7 +32,9 @@ export const childrenOf = (route: AppRoute) => ({
       props: { machine: route.params.name },
     }),
   gallery: route._tag === "Gallery" && Component.child(Gallery, {}),
-  list: Component.child(MachinesPageLive, { props: { route } }),
+  list: Component.child(MachinesPageLive, {
+    props: { route, savedFilters },
+  }),
   overview: Component.child(OverviewPageLive, {
     props: { title: "Overview" },
   }),
