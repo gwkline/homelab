@@ -208,6 +208,19 @@ test("Machines table sort and text filter restore from URLs without dropping oth
   }
 });
 
+test("Gallery page scroll region is keyboard reachable and scrolls", async ({
+  console,
+  page,
+}) => {
+  await page.setViewportSize({ height: 800, width: 320 });
+  await page.goto(`${console.url}/gallery`);
+  const main = page.locator("#main");
+  await main.focus();
+  await expect(main).toBeFocused();
+  await page.keyboard.press("End");
+  expect(await main.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+});
+
 test("machine capacity disclosures and chart ranges work at desktop and mobile widths", async ({
   console,
   page,
