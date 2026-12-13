@@ -58,7 +58,7 @@ test("tailnet-authenticated browser lists a real node and opens its detail", asy
   await firstNodeLink.click();
   await expect(page.getByRole("heading", { name: machineName })).toBeVisible();
   await expect(
-    page.getByRole("table", { name: "Pods on this machine" })
+    page.getByRole("region", { name: "Pods on this machine" })
   ).toBeVisible();
 });
 
@@ -77,9 +77,10 @@ test("a fresh authenticated watch receives a pod created after subscription", as
   await page.setExtraHTTPHeaders({ "tailscale-user-login": login });
   await page.goto(`${baseUrl}/machines/${encodeURIComponent(nodeName)}`);
   await expect(page.getByRole("heading", { name: nodeName })).toBeVisible();
-  const pods = page.getByRole("table", { name: "Pods on this machine" });
+  const pods = page.getByRole("region", { name: "Pods on this machine" });
   await expect(pods).toBeVisible();
-  const fixtureRow = pods.getByRole("row").filter({ hasText: fixture });
+  const fixtureTable = pods.getByRole("table", { name: "Pods in namespace agents" });
+  const fixtureRow = fixtureTable.getByRole("row").filter({ hasText: fixture });
   await expect(fixtureRow).toHaveCount(0);
 
   writeFileSync(readyFile, "ready\n");

@@ -94,6 +94,16 @@ test("pod details link from machines and fit narrow keyboard and themed layouts"
   }
 });
 
+test("machine pod section exposes the named region and namespace table used by runtime smoke", async ({ console, page }) => {
+  await page.goto(`${console.url}/machines/agent-2`);
+  const region = page.getByRole("region", { name: "Pods on this machine" });
+  await expect(region).toBeVisible();
+  const sandbox = region.getByRole("table", { name: "Pods in namespace sandbox" });
+  await expect(sandbox).toBeVisible();
+  await expect(sandbox.getByRole("row").filter({ hasText: "crashy" })).toHaveCount(1);
+  await expect(region.getByRole("table", { name: "Pods on this machine" })).toHaveCount(0);
+});
+
 test("missing and denied pod details stay distinct from a healthy absence", async ({
   console,
   deniedConsole,
