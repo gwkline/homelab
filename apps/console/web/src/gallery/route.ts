@@ -16,12 +16,12 @@ import { CheckboxGallery } from "./checkbox.ts";
 import { CodeBlockGallery } from "./codeblock.ts";
 import { CommandPaletteGallery } from "./commandpalette.ts";
 import { CopyButtonGallery } from "./copybutton.ts";
+import { DataPrimitivesGallery } from "./data-primitives.ts";
 import { DataTableColumnGallery } from "./datatable-column.ts";
 import { DataTableCoreGallery } from "./datatable-core.ts";
 import { DataTableFilterGallery } from "./datatable-filter.ts";
 import { DataTableNarrowGallery } from "./datatable-narrow.ts";
 import { DataTableRowGallery } from "./datatable-row.ts";
-import { DataTableStatesGallery } from "./datatable-states.ts";
 import { DataTableUrlGallery } from "./datatable-url.ts";
 import { DialogGallery } from "./dialog.ts";
 import { DrawerGallery } from "./drawer.ts";
@@ -66,6 +66,7 @@ export const GalleryDef = Html.component({
   // rather than a stateless fragment like every other entry.
   children: () => ({
     commandPalette: Component.child(CommandPaletteGallery, {}),
+    dataPrimitives: Component.child(DataPrimitivesGallery, {}),
     dataTableColumn: Component.child(DataTableColumnGallery, {}),
     dataTableCore: Component.child(DataTableCoreGallery, {}),
     dataTableFilter: Component.child(DataTableFilterGallery, {}),
@@ -123,7 +124,6 @@ export const GalleryLive = GalleryDef.make({
         ToastGallery(h),
         TopologyGallery(h),
         DialogGallery(h),
-        DataTableStatesGallery(h),
         InlineAlertGallery(h),
         KeyValueGridGallery(h),
         KeyboardGallery(h),
@@ -139,6 +139,7 @@ export const GalleryLive = GalleryDef.make({
         h.children.dataTableColumn(),
         h.children.dataTableCore(),
         h.children.dataTableFilter(),
+        h.children.dataPrimitives(),
         h.children.dataTableRow(),
         h.children.timeSeriesChart()
       ),
