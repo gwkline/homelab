@@ -25,6 +25,7 @@ export const eventCard = <M>(
   const eventsHref = AppRoute.Events.href({
     search: {
       involved: objectName,
+      ...(event.involvedUid === null ? {} : { filter: event.involvedUid }),
       ...(namespace === null ? {} : { objectNamespace: namespace }),
       ...(event.involvedUid === null ? {} : { objectUid: event.involvedUid }),
     },

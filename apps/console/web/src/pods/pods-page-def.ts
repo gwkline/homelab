@@ -2,6 +2,7 @@ import { Schema } from "effect";
 import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
+import { WatchEvents } from "../events/queries.ts";
 import { AppRoute } from "../registry/routes.ts";
 import { WatchPod, WatchPods } from "./queries.ts";
 
@@ -28,6 +29,10 @@ export const PodsPageDef = Html.component({
   name: "PodsPage",
   props: Schema.Struct({ route: AppRoute }),
   queries: {
+    events: {
+      args: ({ props }) => (props.route._tag === "Pod" ? {} : undefined),
+      query: WatchEvents,
+    },
     pod: {
       args: ({ props }) =>
         props.route._tag === "Pod"

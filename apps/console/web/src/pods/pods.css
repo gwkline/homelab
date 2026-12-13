@@ -206,3 +206,66 @@
     font-size: var(--text-sm);
   }
 }
+
+.pod-diagnostics {
+  display: grid;
+  gap: var(--s3);
+}
+.pod-log-unavailable {
+  padding: var(--s3);
+  border-inline-start: var(--s1) solid var(--border-strong);
+  background: var(--surface-muted);
+  color: var(--fg-muted);
+}
+.pod-diagnostic-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  gap: var(--s3);
+}
+.pod-diagnostic-container {
+  min-width: 0;
+  padding: var(--s3);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-sm);
+}
+.pod-diagnostic-container h3,
+.pod-diagnostic-container h4 {
+  margin: 0 0 var(--s2);
+}
+.pod-termination-details {
+  display: grid;
+  gap: var(--s1);
+  margin: 0 0 var(--s3);
+}
+.pod-termination-details > div {
+  display: grid;
+  grid-template-columns: minmax(5rem, max-content) minmax(0, 1fr);
+  gap: var(--s2);
+}
+.pod-termination-details dt {
+  color: var(--fg-muted);
+}
+.pod-termination-details dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.pod-warning-events {
+  display: grid;
+  gap: var(--s2);
+  padding-top: var(--s3);
+  border-top: var(--hairline) solid var(--border);
+}
+.pod-warning-events h3,
+.pod-warning-events p {
+  margin: 0;
+}
+.pod-warning-events ul {
+  display: grid;
+  gap: var(--s2);
+  margin: 0;
+  padding-inline-start: var(--s6);
+}
+.pod-events-link {
+  justify-self: start;
+}
