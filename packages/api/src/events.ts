@@ -11,6 +11,7 @@ export const TimelineEvent = Schema.Struct({
   involvedKind: Schema.String,
   involvedName: Schema.String,
   involvedNamespace: Schema.NullOr(Schema.String),
+  involvedUid: Schema.NullOr(Schema.String),
   lastObservedAt: Schema.NullOr(Schema.String),
   namespace: Schema.String,
   reason: Schema.String,

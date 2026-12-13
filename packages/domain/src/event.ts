@@ -16,6 +16,7 @@ export const EventObject = Schema.Struct({
   kind: Schema.String,
   name: Schema.String,
   namespace: Schema.NullOr(Schema.String),
+  uid: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export type EventObject = typeof EventObject.Type;
 

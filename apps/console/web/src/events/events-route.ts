@@ -9,6 +9,7 @@ export const EventsRoute = Route.make("/events", {
     involved: Schema.optional(Schema.String),
     namespace: Schema.optional(Schema.String),
     objectNamespace: Schema.optional(Schema.String),
+    objectUid: Schema.optional(Schema.String),
     type: Schema.optional(Schema.Literals(["Warning", "Normal"])),
   },
 });

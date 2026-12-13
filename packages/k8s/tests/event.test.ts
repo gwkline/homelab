@@ -54,6 +54,7 @@ it.effect("a full Event decodes every domain field honestly", () =>
         kind: "Pod",
         name: "factory-worker-53-c4n8k",
         namespace: "sandbox",
+        uid: "0d6f1a12-6f4e-4e0f-9d6e-2b0f1e2a3c4d",
       },
       lastSeen: "2026-12-09T01:12:44Z",
       message:
