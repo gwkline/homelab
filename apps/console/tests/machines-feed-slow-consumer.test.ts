@@ -79,6 +79,7 @@ it.live(
           const fastLatest = yield* Ref.make<string | null>(null);
           const slowLatest = yield* Ref.make<string | null>(null);
           const fastCount = yield* Ref.make(0);
+          const slowCount = yield* Ref.make(0);
           const state = yield* MachinesState;
           yield* Effect.forkScoped(
             state.machineChanges.pipe(
@@ -94,6 +95,7 @@ it.live(
             state.machineChanges.pipe(
               Stream.runForEach((watch) =>
                 Effect.gen(function* () {
+                  yield* Ref.update(slowCount, (count) => count + 1);
                   yield* Ref.set(
                     slowLatest,
                     watch.machines.at(-1)?.name ?? null
@@ -139,6 +141,7 @@ it.live(
           const observedFast = yield* Ref.get(fastCount);
           assert.equal(observedFast > 1, true);
           assert.equal(yield* Ref.get(slowLatest), null);
+          assert.equal(yield* Ref.get(slowCount), 1);
 
           yield* Deferred.succeed(releaseSlow, null);
           const waitForSlowLatest = (): Effect.Effect<void> =>
@@ -149,6 +152,7 @@ it.live(
             );
           yield* Effect.timeout(waitForSlowLatest(), "5 seconds");
           yield* Fiber.interrupt(slowSubscriber);
+          assert.equal(yield* Ref.get(slowCount), 2);
           const resumed = yield* state.machineChanges.pipe(Stream.runHead);
           const current = yield* expectSome(resumed);
           assert.equal(current.machines[0]?.name, latest);
