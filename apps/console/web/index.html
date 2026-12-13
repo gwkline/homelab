@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>homelab console</title>
+    <script>
+      // Apply the saved theme before first paint; the provider owns it
+      // after mount.
+      try {
+        const saved = localStorage.getItem("console.theme");
+        document.documentElement.setAttribute(
+          "data-theme",
+          saved === "dark" ? "dark" : "light"
+        );
+      } catch {}
+    </script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

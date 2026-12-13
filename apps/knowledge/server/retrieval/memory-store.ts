@@ -1,48 +1,85 @@
 import { readFileSync } from "node:fs";
 
+import { Effect, Result, Schema } from "effect";
+
 import { bm25TermScore, cosineSimilarity, tokenize } from "./rank.ts";
 import type {
   ChannelResults,
   ChunkRecord,
   CitationAnchor,
-  DocumentVersion,
   RankedCandidate,
   RetrievalStore,
   SearchFilters,
   SearchOptions,
-  SourceRef,
 } from "./store.ts";
+import { RetrievalStoreError, SearchOptionsSchema } from "./store.ts";
 
-export interface MemoryChunkInput {
-  chunkId: string;
-  text: string;
-  anchors: CitationAnchor[];
-  tags: string[];
-  embedding?: number[] | null;
-}
+export const MemoryChunkInputSchema = Schema.Struct({
+  anchors: Schema.Array(
+    Schema.Struct({
+      end: Schema.optional(Schema.Natural),
+      start: Schema.optional(Schema.Natural),
+      type: Schema.Literals(["offset", "heading"]),
+      value: Schema.optional(Schema.NonEmptyString),
+    })
+  ),
+  chunkId: Schema.NonEmptyString,
+  embedding: Schema.optional(Schema.NullOr(Schema.Array(Schema.Finite))),
+  tags: Schema.Array(Schema.String),
+  text: Schema.NonEmptyString,
+});
+export type MemoryChunkInput = typeof MemoryChunkInputSchema.Type;
 
-export interface MemoryVersionInput {
-  version: DocumentVersion;
-  provenance: { ingestionEventId: string; ingestedAt: string };
-  chunks: MemoryChunkInput[];
-}
+export const MemoryVersionInputSchema = Schema.Struct({
+  chunks: Schema.Array(MemoryChunkInputSchema),
+  provenance: Schema.Struct({
+    ingestedAt: Schema.String,
+    ingestionEventId: Schema.NonEmptyString,
+  }),
+  version: Schema.Struct({
+    commit: Schema.NullOr(Schema.String),
+    createdAt: Schema.String,
+    status: Schema.Literals(["current", "superseded", "deleted"]),
+    versionId: Schema.NonEmptyString,
+  }),
+});
+export type MemoryVersionInput = typeof MemoryVersionInputSchema.Type;
 
-export interface MemoryDocumentInput {
-  documentId: string;
-  namespace: string;
-  title: string;
-  source: SourceRef;
-  versions: MemoryVersionInput[];
-}
+export const MemoryDocumentInputSchema = Schema.Struct({
+  documentId: Schema.NonEmptyString,
+  namespace: Schema.String,
+  source: Schema.Struct({
+    kind: Schema.Literals(["github", "file", "url", "web", "git", "note"]),
+    path: Schema.NullOr(Schema.String),
+    sourceId: Schema.NonEmptyString,
+    url: Schema.NullOr(Schema.String),
+  }),
+  title: Schema.String,
+  versions: Schema.Array(MemoryVersionInputSchema),
+});
+export type MemoryDocumentInput = typeof MemoryDocumentInputSchema.Type;
 
-export interface MemoryStoreOptions {
-  documents: MemoryDocumentInput[];
-  embedder?: (text: string) => number[];
-  embeddingDimensions?: number;
-}
+// The embedder is a function, not data, so it declares its own guard. Tests
+// inject one to control the vector channel without an embedding service.
+const EmbedderSchema = Schema.declare<(text: string) => number[]>(
+  (input): input is (text: string) => number[] => typeof input === "function"
+);
 
-// Deterministic bag-of-words hashing embedder: not semantic, but exercises the
-// vector channel without an embedding service.
+export const MemoryStoreOptionsSchema = Schema.Struct({
+  documents: Schema.Array(MemoryDocumentInputSchema),
+  embedder: Schema.optionalKey(EmbedderSchema),
+  embeddingDimensions: Schema.optionalKey(
+    Schema.Int.check(Schema.isGreaterThan(0))
+  ),
+});
+export type MemoryStoreOptions = typeof MemoryStoreOptionsSchema.Type;
+
+const SeedFileSchema = Schema.Struct({
+  documents: Schema.Array(MemoryDocumentInputSchema),
+});
+
+// Deterministic bag-of-words hashing embedder: not semantic, but exercises
+// the vector channel without an embedding service.
 
 // 32-bit XOR without bitwise operators (the lint config forbids them);
 // arithmetically identical to `a ^ b` for 32-bit integers.
@@ -84,6 +121,27 @@ export const hashEmbed = (text: string, dimensions = 64): number[] => {
     return vector;
   }
   return vector.map((v) => v / norm);
+};
+
+const decodeOptions = Schema.decodeUnknownResult(SearchOptionsSchema);
+
+const storeError = (kind: "decode" | "invalid-input", message: string) =>
+  new RetrievalStoreError({ kind, message });
+
+// Anchor provenance is mandatory: a chunk with no anchor cannot be cited, so
+// it never enters the store. The legacy constructor keeps the old message and
+// a typed error rather than inventing an anchor.
+const assertAnchors = (
+  chunk: MemoryChunkInput
+): readonly [CitationAnchor, ...CitationAnchor[]] => {
+  const [first, ...rest] = chunk.anchors;
+  if (first === undefined) {
+    throw new RetrievalStoreError({
+      kind: "invalid-input",
+      message: `chunk ${chunk.chunkId} has no citation anchors; provenance is mandatory`,
+    });
+  }
+  return [first, ...rest];
 };
 
 const chunkVisible = (chunk: ChunkRecord, filters: SearchFilters): boolean => {
@@ -200,20 +258,16 @@ export class MemoryStore implements RetrievalStore {
   private readonly embedder: (text: string) => number[];
 
   constructor(options: MemoryStoreOptions) {
+    const decoded = Schema.decodeUnknownSync(MemoryStoreOptionsSchema)(options);
     this.embedder =
-      options.embedder ??
-      ((text) => hashEmbed(text, options.embeddingDimensions));
+      decoded.embedder ??
+      ((input) => hashEmbed(input, decoded.embeddingDimensions));
     const chunks: ChunkRecord[] = [];
-    for (const doc of options.documents) {
+    for (const doc of decoded.documents) {
       for (const version of doc.versions) {
         for (const chunk of version.chunks) {
-          if (chunk.anchors.length === 0) {
-            throw new Error(
-              `chunk ${chunk.chunkId} has no citation anchors; provenance is mandatory`
-            );
-          }
           chunks.push({
-            anchors: chunk.anchors,
+            anchors: assertAnchors(chunk),
             chunkId: chunk.chunkId,
             documentId: doc.documentId,
             embedding: chunk.embedding === undefined ? null : chunk.embedding,
@@ -240,36 +294,58 @@ export class MemoryStore implements RetrievalStore {
     return embedding.some((v) => v !== 0) ? embedding : null;
   }
 
-  search(options: SearchOptions): Promise<ChannelResults> {
-    const visible = this.chunks.filter(
-      (chunk) =>
-        chunk.namespace === options.namespace &&
-        chunkVisible(chunk, options.filters)
-    );
-    return Promise.resolve({
-      bm25: searchBm25(visible, options),
-      vector: searchVector(visible, options),
+  /** The Effect primary: options decode in the error channel. */
+  searchEffect(
+    options: SearchOptions
+  ): Effect.Effect<ChannelResults, RetrievalStoreError> {
+    const { chunks } = this;
+    return Effect.gen(function* search() {
+      const decoded = yield* Effect.fromResult(
+        Result.mapError(decodeOptions(options), (issue) =>
+          storeError("decode", issue.message)
+        )
+      );
+      const visible = chunks.filter(
+        (chunk) =>
+          chunk.namespace === decoded.namespace &&
+          chunkVisible(chunk, decoded.filters)
+      );
+      return {
+        bm25: searchBm25(visible, decoded),
+        vector: searchVector(visible, decoded),
+      };
     });
+  }
+
+  /** Legacy adapter for the current Hono app; the typed error surfaces here. */
+  search(options: SearchOptions): Promise<ChannelResults> {
+    return Effect.runPromise(this.searchEffect(options));
   }
 }
 
 // Seed fixture for local/dev runs without DATABASE_URL; same shape as
 // MemoryStoreOptions.documents.
 export const memoryStoreFromSeedFile = (path: string): MemoryStore => {
-  let raw: unknown;
+  let raw: string;
   try {
-    raw = JSON.parse(readFileSync(path, "utf-8"));
+    raw = readFileSync(path, "utf-8");
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
-    throw new Error(`KNOWLEDGE_SEED_FILE ${path} unreadable: ${reason}`, {
-      cause: error,
+    throw new RetrievalStoreError({
+      kind: "invalid-input",
+      message: `KNOWLEDGE_SEED_FILE ${path} unreadable: ${reason}`,
     });
   }
-  const seed = raw as { documents?: MemoryDocumentInput[] };
-  if (!Array.isArray(seed.documents)) {
-    throw new TypeError(
-      `KNOWLEDGE_SEED_FILE ${path} must be {"documents": [...]}`
-    );
+  let seed: typeof SeedFileSchema.Type;
+  try {
+    seed = Schema.decodeUnknownSync(SeedFileSchema)(JSON.parse(raw));
+  } catch (error) {
+    throw new RetrievalStoreError({
+      kind: "decode",
+      message: `KNOWLEDGE_SEED_FILE ${path} must be {"documents": [...]}: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    });
   }
   return new MemoryStore({ documents: seed.documents });
 };

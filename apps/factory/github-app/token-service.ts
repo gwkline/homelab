@@ -2,7 +2,14 @@
 // one-hour installation token, cached in memory per permission set and
 // refreshed `refreshMarginMs` before expiry. Each request may narrow the
 // app's installed permissions; GitHub issues exactly what was requested.
+//
+// The public surface stays promise-based because the collector loop and the
+// mint CLI still call it that way. The wire answer is decoded with a Schema
+// and every failure is a tagged error, so moving the callers onto an Effect
+// service later does not change the exchange.
 import { createSign } from "node:crypto";
+
+import { Clock, Data, Result, Schema } from "effect";
 
 export interface AppCredentials {
   appId: string;
@@ -11,7 +18,10 @@ export interface AppCredentials {
   privateKey: string;
 }
 
-export type PermissionLevel = "read" | "write";
+// GitHub grants exactly "read" or "write" per permission; keeping the level as
+// a Schema literal stops a typo from reaching the request body.
+export const PermissionLevelSchema = Schema.Literals(["read", "write"]);
+export type PermissionLevel = typeof PermissionLevelSchema.Type;
 export type PermissionRequest = Record<string, PermissionLevel>;
 
 export interface InstallationToken {
@@ -38,6 +48,30 @@ export interface TokenService {
   clear: () => void;
 }
 
+// The failure kinds a caller must tell apart: config is a bad credential,
+// network never reached GitHub, http is a refusal status, and decode means
+// the answer broke the API contract. Messages never carry the JWT, the
+// minted token, or a response body, so they are safe to log.
+export const TokenFailureKindSchema = Schema.Literals([
+  "config",
+  "decode",
+  "http",
+  "network",
+]);
+export type TokenFailureKind = typeof TokenFailureKindSchema.Type;
+
+export class GitHubAppTokenError extends Data.TaggedError(
+  "GitHubAppTokenError"
+)<{
+  readonly kind: TokenFailureKind;
+  readonly message: string;
+}> {}
+
+const tokenError = (
+  kind: TokenFailureKind,
+  message: string
+): GitHubAppTokenError => new GitHubAppTokenError({ kind, message });
+
 interface ResolvedOptions {
   apiBase: string;
   fetchImpl: typeof fetch;
@@ -50,6 +84,11 @@ const JWT_TTL_S = 540;
 const JWT_CLOCK_SKEW_S = 60;
 const DEFAULT_API_BASE = "https://api.github.com";
 const DEFAULT_REFRESH_MARGIN_MS = 5 * 60_000;
+
+// The live clock is the Clock service's default implementation, so the
+// service keeps a single clock abstraction and tests replace it through
+// `now` without touching module state.
+const liveClock = Clock.Clock.defaultValue();
 
 const encodeBase64Url = (value: string | Buffer): string =>
   (typeof value === "string" ? Buffer.from(value, "utf-8") : value).toString(
@@ -81,16 +120,15 @@ const cacheKey = (request: PermissionRequest): string =>
     .map((name) => `${name}:${request[name]}`)
     .join(",");
 
-interface TokenExchangeResponse {
-  expires_at?: string;
-  token?: string;
-}
+// The exchange answer is untrusted input: decode the two fields the service
+// needs instead of asserting the JSON shape. `DateFromString` rejects an
+// invalid expiry rather than caching a token until an invented time.
+const TokenField = Schema.Struct({ token: Schema.NonEmptyString });
+const ExpiryField = Schema.Struct({ expires_at: Schema.DateFromString });
 
 /**
  * Mints one installation token via
- * POST /app/installations/{id}/access_tokens. Error messages carry only
- * fixed strings and HTTP status codes — never the JWT, the minted token,
- * or response bodies — so failures are safe to log.
+ * POST /app/installations/{id}/access_tokens.
  */
 export const mintInstallationToken = async (
   app: AppCredentials,
@@ -116,41 +154,65 @@ export const mintInstallationToken = async (
   try {
     response = await options.fetchImpl(url, init);
   } catch {
-    throw new Error(
+    throw tokenError(
+      "network",
       `github app token exchange failed: network error reaching ${base}`
     );
   }
   if (!response.ok) {
-    throw new Error(
+    throw tokenError(
+      "http",
       `github app token exchange failed (HTTP ${response.status})`
     );
   }
-  const data = (await response.json()) as TokenExchangeResponse;
-  if (typeof data.token !== "string" || data.token.length === 0) {
-    throw new Error("github app token exchange returned no token");
+  let raw: unknown;
+  try {
+    raw = await response.json();
+  } catch {
+    throw tokenError(
+      "decode",
+      "github app token exchange returned a malformed body"
+    );
   }
-  const expiresAt = data.expires_at ? new Date(data.expires_at) : null;
-  if (!expiresAt || Number.isNaN(expiresAt.getTime())) {
-    throw new Error("github app token exchange returned no valid expiry");
+  const decodedToken = Schema.decodeUnknownResult(TokenField)(raw);
+  if (Result.isFailure(decodedToken)) {
+    throw tokenError("decode", "github app token exchange returned no token");
   }
-  return { expiresAt, permissions: request ?? {}, token: data.token };
+  const decodedExpiry = Schema.decodeUnknownResult(ExpiryField)(raw);
+  if (Result.isFailure(decodedExpiry)) {
+    throw tokenError(
+      "decode",
+      "github app token exchange returned no valid expiry"
+    );
+  }
+  return {
+    expiresAt: Result.getOrThrow(decodedExpiry).expires_at,
+    permissions: request ?? {},
+    token: Result.getOrThrow(decodedToken).token,
+  };
 };
 
 const resolveCredentials = (app: AppCredentials): AppCredentials => {
   if (typeof app.appId !== "string" || app.appId.length === 0) {
-    throw new Error("github app credentials: appId is required");
+    throw tokenError("config", "github app credentials: appId is required");
   }
   if (
     typeof app.installationId !== "string" ||
     app.installationId.length === 0
   ) {
-    throw new Error("github app credentials: installationId is required");
+    throw tokenError(
+      "config",
+      "github app credentials: installationId is required"
+    );
   }
   if (
     typeof app.privateKey !== "string" ||
     !app.privateKey.includes("PRIVATE KEY")
   ) {
-    throw new Error("github app credentials: PEM private key is required");
+    throw tokenError(
+      "config",
+      "github app credentials: PEM private key is required"
+    );
   }
   return app;
 };
@@ -158,7 +220,7 @@ const resolveCredentials = (app: AppCredentials): AppCredentials => {
 const resolveOptions = (options: TokenServiceOptions): ResolvedOptions => ({
   apiBase: options.apiBase ?? DEFAULT_API_BASE,
   fetchImpl: options.fetchImpl ?? fetch,
-  now: options.now ?? Date.now,
+  now: options.now ?? (() => liveClock.currentTimeMillisUnsafe()),
   refreshMarginMs: options.refreshMarginMs ?? DEFAULT_REFRESH_MARGIN_MS,
 });
 

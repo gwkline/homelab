@@ -1,4 +1,28 @@
-import type { EmbeddingReport } from "./store.ts";
+import { Data, Effect, Result, Schema } from "effect";
+
+import type { EmbeddingReport as StoredEmbeddingReport } from "./store.ts";
+
+// The embedding report as it crosses from a store into the exposition. The
+// counts are real readings: a negative or fractional chunk count cannot come
+// from a live corpus, so the Effect below refuses it rather than rendering a
+// number nobody measured.
+const StoredEmbeddingModelSchema = Schema.Struct({
+  chunks: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  model: Schema.NonEmptyString,
+});
+
+export const EmbeddingReportSchema = Schema.Struct({
+  configuredModel: Schema.NonEmptyString,
+  storedModels: Schema.Array(StoredEmbeddingModelSchema),
+});
+export type EmbeddingReport = typeof EmbeddingReportSchema.Type;
+
+export const MetricsErrorKind = Schema.Literals(["invalid-report"]);
+
+export class MetricsError extends Data.TaggedError("MetricsError")<{
+  readonly kind: typeof MetricsErrorKind.Type;
+  readonly message: string;
+}> {}
 
 /** Chunks the vector channel ignores because another model embedded them. */
 export const mismatchedChunks = (report: EmbeddingReport): number =>
@@ -13,7 +37,7 @@ const labelValue = (value: string): string =>
     .replaceAll("\n", String.raw`\n`);
 
 /** Prometheus text exposition; the report is null for stores without one. */
-export const renderMetrics = (
+const render = (
   vectorSearch: boolean,
   report: EmbeddingReport | null
 ): string => {
@@ -31,3 +55,33 @@ export const renderMetrics = (
   }
   return `${lines.join("\n")}\n`;
 };
+
+const decodeReport = Schema.decodeUnknownResult(EmbeddingReportSchema);
+
+// New primary: the report arrives unknown and is decoded before any number
+// reaches the exposition. A malformed report is an issue, not a zero.
+export const renderMetricsEffect = (
+  vectorSearch: boolean,
+  report: unknown
+): Effect.Effect<string, MetricsError> =>
+  Effect.gen(function* renderMetricsBoundary() {
+    if (report === null) {
+      return render(vectorSearch, null);
+    }
+    const decoded = yield* Effect.fromResult(
+      Result.mapError(
+        decodeReport(report),
+        (issue) =>
+          new MetricsError({ kind: "invalid-report", message: issue.message })
+      )
+    );
+    return render(vectorSearch, decoded);
+  });
+
+// The current Hono app and its tests render synchronously from a value the
+// store already typed. This adapter keeps the old signature until the rebuilt
+// app switches to renderMetricsEffect.
+export const renderMetrics = (
+  vectorSearch: boolean,
+  report: StoredEmbeddingReport | null
+): string => render(vectorSearch, report);

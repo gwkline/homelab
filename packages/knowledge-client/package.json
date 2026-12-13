@@ -1,0 +1,24 @@
+{
+  "name": "@homelab/knowledge-client",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./knowledge-client": "./src/knowledge-client.ts",
+    "./errors": "./src/errors.ts",
+    "./decode": "./src/decode.ts",
+    "./live": "./src/live.ts",
+    "./fake": "./src/fake.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "effect-tsgo tsc -p . --noEmit"
+  },
+  "dependencies": {
+    "@homelab/domain": "0.1.0",
+    "effect": "4.2.1"
+  },
+  "devDependencies": {
+    "@effect/vitest": "4.2.1"
+  }
+}

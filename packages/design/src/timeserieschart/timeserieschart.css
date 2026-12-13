@@ -1,0 +1,152 @@
+.ts-frame {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.ts-axes {
+  /* Leave half a label beyond the right edge for a tick at the last sample.
+   * The value column also leaves room for a timestamp at the first sample. */
+  --ts-tick-width: 6.5ch;
+  --ts-plot-height: 144px;
+  display: grid;
+  grid-template-columns:
+    minmax(calc(var(--ts-tick-width) / 2 + var(--s2)), max-content)
+    minmax(calc(var(--ts-tick-width) * var(--ts-tick-intervals)), 1fr)
+    calc(var(--ts-tick-width) / 2);
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-line);
+  font-variant-numeric: tabular-nums;
+}
+
+.ts-values {
+  display: grid;
+  height: var(--ts-plot-height);
+  padding-right: var(--s2);
+}
+
+.ts-values > span {
+  position: relative;
+  grid-area: 1 / 1;
+  align-self: start;
+  justify-self: end;
+  transform: translateY(-50%);
+  white-space: nowrap;
+}
+
+.ts-chart {
+  display: block;
+  width: 100%;
+  height: var(--ts-plot-height);
+  /* A sample can sit on the very first or last x coordinate. */
+  overflow: visible;
+}
+
+.ts-chart > * {
+  vector-effect: non-scaling-stroke;
+}
+
+.ts-line {
+  stroke-width: 1.5;
+}
+
+.ts-point {
+  stroke-linecap: round;
+  stroke-width: 4;
+}
+
+.chart-tick {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.chart-crosshair {
+  stroke: var(--fg-muted);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.ts-times {
+  position: relative;
+  /* Labels share the SVG's width and reserve their own row in the layout. */
+  display: grid;
+}
+
+.ts-time {
+  position: relative;
+  grid-area: 1 / 1;
+  justify-self: start;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  text-align: center;
+}
+
+.ts-time > span {
+  display: block;
+}
+
+.chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s3);
+  margin: var(--s2) 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+}
+
+.chart-swatch {
+  display: inline-block;
+  width: var(--s3);
+  height: 2px;
+  margin-right: var(--s1);
+  vertical-align: middle;
+  border-radius: var(--r-full);
+}
+
+.chart-readout {
+  margin: var(--s2) 0 0;
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-state {
+  margin: 0;
+  padding: var(--s4);
+  color: var(--fg-muted);
+}
+
+/* The series palette: six token steps, in the order the data joins
+ * them. The sixth falls back to the muted foreground — a chart with
+ * more series than palette steps is a chart asking for a redesign. */
+.ts-series-0 {
+  stroke: var(--accent);
+  background: var(--accent);
+}
+
+.ts-series-1 {
+  stroke: var(--ok);
+  background: var(--ok);
+}
+
+.ts-series-2 {
+  stroke: var(--warn);
+  background: var(--warn);
+}
+
+.ts-series-3 {
+  stroke: var(--danger);
+  background: var(--danger);
+}
+
+.ts-series-4 {
+  stroke: var(--fg-muted);
+  background: var(--fg-muted);
+}
+
+.ts-series-5 {
+  stroke: var(--fg-subtle);
+  background: var(--fg-subtle);
+}

@@ -6,7 +6,14 @@ import {
   fixtureChunkCount,
 } from "../../server/ingest/fixture-worker.ts";
 import { createMemoryIngestStore } from "../../server/ingest/memory-store.ts";
+import {
+  DEFAULT_FETCH_TIMEOUT_MS,
+  DEFAULT_MAX_CONTENT_BYTES,
+  parseDocumentVersionPayload,
+  pipelineConfigFromEnv,
+} from "../../server/ingest/pipeline-worker.ts";
 import { STALE_RECOVERY_MESSAGE } from "../../server/ingest/queue.ts";
+import { DEFAULT_SOURCE_URL_PREFIXES } from "../../server/ingest/source-url.ts";
 import type { IngestStore } from "../../server/ingest/store.ts";
 import { runWorkerCycle, startWorker } from "../../server/ingest/worker.ts";
 import type { WorkerDeps } from "../../server/ingest/worker.ts";
@@ -329,4 +336,113 @@ test("long-running workers: continuous loop drains and stops cleanly", async () 
   const sources = await store.listSources();
   assert.equal(sources[0]?.documentCount, 12);
   assert.equal(sources[0]?.currentJob, null);
+});
+
+const versionPayload = (
+  overrides: Record<string, unknown> = {}
+): Record<string, unknown> => ({
+  content: "# Runbook\n\nRestart the node.",
+  documentId: "0a1b2c3d-e00f-4a5b-8c9d-0e1f2a3b4c5d",
+  externalId: "docs/runbook.md",
+  format: "markdown",
+  namespace: "homelab-docs",
+  provenance: { commitSha: "abc123", ref: "main" },
+  source: "git",
+  title: "runbook.md",
+  url: "https://github.com/gwkline/homelab/blob/abc123/docs/runbook.md",
+  versionId: "0a1b2c3d-e00f-4a5b-8c9d-0e1f2a3b4c5d-v1",
+  ...overrides,
+});
+
+test("a document-version payload decodes and keeps its provenance", () => {
+  const parsed = parseDocumentVersionPayload(versionPayload(), "job-1");
+  assert.equal(parsed.content, "# Runbook\n\nRestart the node.");
+  assert.equal(parsed.format, "markdown");
+  assert.equal(parsed.source, "git");
+  assert.equal(parsed.provenance?.["commitSha"], "abc123");
+  assert.equal(parsed.provenance?.["ref"], "main");
+});
+
+test("absent optional fields stay absent and absent provenance becomes null", () => {
+  const parsed = parseDocumentVersionPayload(
+    versionPayload({
+      format: undefined,
+      provenance: undefined,
+      title: undefined,
+    }),
+    "job-2"
+  );
+  assert.equal(parsed.format, undefined);
+  assert.equal(parsed.title, undefined);
+  assert.equal(parsed.provenance, null);
+});
+
+test("a malformed document-version payload is refused", () => {
+  const cases: unknown[] = [
+    "not-an-object",
+    {},
+    versionPayload({ content: "" }),
+    versionPayload({ format: "html" }),
+    versionPayload({ provenance: [] }),
+    versionPayload({ documentId: 42 }),
+  ];
+  for (const payload of cases) {
+    assert.throws(
+      () => parseDocumentVersionPayload(payload, "job-x"),
+      /document-?version/iu
+    );
+  }
+});
+
+test("pipeline config defaults and environment overrides decode", () => {
+  const defaults = pipelineConfigFromEnv({});
+  assert.equal(defaults.maxContentBytes, DEFAULT_MAX_CONTENT_BYTES);
+  assert.equal(defaults.fetchTimeoutMs, DEFAULT_FETCH_TIMEOUT_MS);
+  assert.deepEqual(defaults.sourceUrlPrefixes, [
+    ...DEFAULT_SOURCE_URL_PREFIXES,
+  ]);
+
+  const overridden = pipelineConfigFromEnv({
+    KNOWLEDGE_INGEST_FETCH_TIMEOUT_MS: "2500",
+    KNOWLEDGE_INGEST_MAX_CONTENT_BYTES: "2048",
+    KNOWLEDGE_INGEST_SOURCE_URL_PREFIXES:
+      "https://github.com/,https://docs.example/",
+  });
+  assert.equal(overridden.maxContentBytes, 2048);
+  assert.equal(overridden.fetchTimeoutMs, 2500);
+  assert.deepEqual(overridden.sourceUrlPrefixes, [
+    "https://github.com/",
+    "https://docs.example/",
+  ]);
+
+  const blank = pipelineConfigFromEnv({
+    KNOWLEDGE_INGEST_MAX_CONTENT_BYTES: "   ",
+  });
+  assert.equal(blank.maxContentBytes, DEFAULT_MAX_CONTENT_BYTES);
+});
+
+test("pipeline config refuses values that are not positive integers", () => {
+  for (const [name, value] of [
+    ["KNOWLEDGE_INGEST_MAX_CONTENT_BYTES", "not-a-number"],
+    ["KNOWLEDGE_INGEST_MAX_CONTENT_BYTES", "0"],
+    ["KNOWLEDGE_INGEST_MAX_CONTENT_BYTES", "-4"],
+    ["KNOWLEDGE_INGEST_FETCH_TIMEOUT_MS", "0"],
+  ] as const) {
+    assert.throws(
+      () => pipelineConfigFromEnv({ [name]: value }),
+      new RegExp(name, "u")
+    );
+  }
+});
+
+test("a handler outcome outside the job-outcome schema fails the job", async () => {
+  const { deps, store } = rig();
+  const { job } = await store.enqueueIngest(makeIngestInput());
+  const cycle = await runWorkerCycle(
+    deps(async () => ({ chunksIngested: -1, documentsIngested: 1 }))
+  );
+  assert.equal(cycle.failed, 1);
+  const failed = await store.getJob(job.jobId);
+  assert.equal(failed?.status, "retryable");
+  assert.match(failed?.error ?? "", /chunksIngested|outcome/iu);
 });

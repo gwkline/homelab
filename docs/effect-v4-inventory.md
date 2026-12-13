@@ -1,0 +1,107 @@
+# Effect v4 rebuild — inventory and dispositions
+
+Accounting for every in-scope file before the rebuild (see the draft PR description for the plan). Dispositions: **port** (rewritten in the new workspace, behaviour proven by ported tests first), **leave** (stays as is, with the reason), **replace** (superseded by a new mechanism, named here).
+
+`bootstrap/bootstrap.sh` and the container entrypoints that must run before a JavaScript runtime exists are out of scope by design.
+
+## apps/panel (port — required)
+
+| File | Role | Tests | Disposition |
+| --- | --- | --- | --- |
+| `server/index.ts` (2004) | Hono app: /api/state, /api/cluster, /api/devtools, /api/knowledge/* proxy, /api/factory/* (runs, run, cancel, retry, review, ready, merge, prs, all-issues, stats, stats/rollup, profiles), cronjob patch, job delete, SPA serving, drain | panel.test.ts (938), factory-mcp.test.ts (780), stats.test.ts (371), auth.test.ts (255), knowledge.test.ts (502), devtools.test.ts (405), resilience.test.ts, dashboard-render, e2e sh/mjs | port (split into services: GitHub client, k8s client, knowledge client, factory service, stats service, server composition) |
+| `server/auth.ts` (154) | tailnet-login + bearer-token caller identity, cross-site refusal | auth.test.ts | port (HttpApi middleware; same trust model: Tailscale-User-Login trusted only on the tailnet port) |
+| `server/k8s.ts` (223) | minimal k8s REST client, in-cluster SA config | via panel tests | port (KubernetesClient service + Schema decoding at the boundary) |
+| `server/jobs.ts` (92) | Job view model | via panel tests | port into domain views |
+| `server/cron.ts` (87) | cron schedule validation | via panel tests | port (property tests) |
+| `server/devtools.ts` (401) | dev tools catalog + health evaluation | devtools.test.ts | port |
+| `server/knowledge.ts` (416) | knowledge API client + normalization | knowledge.test.ts | port (client package; Schema replaces hand-rolled parse) |
+| `server/stats.ts` (229) | weekly GitHub stats + snapshot store | stats.test.ts | port |
+| `server/upstream.ts` (51) | upstream timeouts/error mapping | via panel tests | port (typed errors per client) |
+| `server/log.ts` (11) | JSON lines logger | — | replace (Effect Logger + spans, exported to Loki) |
+| `web/src/*` (~2900) | React app: overview, factory dispatch, review queue, jobs table, schedules, knowledge explorer | dashboard-render.test.ts, e2e | port (Effect UI app; React removed) |
+| `Dockerfile`, `vite.config.ts` | image + build | CI | port (Node server serves SSR + hydrated client; Vite via HtmlServerVite) |
+
+`deploy/panel/base`: RBAC widened read-only (new `panel-viewer` ClusterRole: get/list/watch for pods, nodes, namespaces, deployments, statefulsets, daemonsets, jobs, cronjobs, services, ingresses, pvc, events; pods/log), applied manually — listed in the PR description.
+
+## apps/knowledge (port — required)
+
+| File | Role | Tests | Disposition |
+| --- | --- | --- | --- |
+| `src/schema.ts` (555) | numbered migrations, corpus statement builders | schema.test.ts (1060) | port (effect/sql migrations; identical SQL) |
+| `src/pg-client.ts`, `src/pg-pool.ts` | pool, withTransaction | pg-client/pg-pool tests | replace with `effect/sql` PgClient (behaviour parity via integration tests) |
+| `src/git-source.ts` (1625) | incremental git sync → document versions | git-source.test.ts (1202) | port (git via ChildProcess service) |
+| `src/chunk.ts` (458) | deterministic chunking + anchors | chunk.test.ts | port |
+| `src/embedder.ts` (504) | providers + batched retrying engine | embed-smoke | port |
+| `src/ingest.ts` (458) | processDocumentVersion | ingest.test.ts (1063) | port |
+| `src/bm25.ts`, `src/pgvector.ts`, `src/fusion.ts` | channels + RRF | bm25/pgvector/fusion tests | port |
+| `src/http.ts`, `src/log.ts`, `src/store-errors.ts` | shared HTTP/auth/log/503 | retrieval tests | replace (HttpApi, Logger, typed store errors) |
+| `server/ingest/*` (~2900) | queue, worker, stores, git-sync, contracts | ingest/*.test.ts (13 suites), integration.pg | port |
+| `server/retrieval/*` (~1400) | search API, stores, rank, metrics | retrieval/*.test.ts (6 suites) | port (HttpApi) |
+| `eval/*` | harness, corpus, thresholds | eval.test.ts, eval-production | port (same floors; CI gates) |
+| `Dockerfile` | two bundles, one image | CI | port |
+
+## apps/knowledge-embedder (port — required)
+
+`server.ts`, `src/app.ts` (165), `src/embed.ts` (42), `src/log.ts` — OpenAI-compatible /embeddings sidecar; app.test.ts, embed-smoke.test.ts. Port: HttpApi surface, same transformers.js pipeline, same model pin.
+
+## apps/factory (port — required; behaviour identical, proven by tests)
+
+| File | Role | Tests | Disposition |
+| --- | --- | --- | --- |
+| `collector/*` (TS, ~700) | issue admission, ETag polling, retry/backoff, token narrowing | collector.test.ts (321), github-client.test.ts (336) | port first (already TS; lowest risk) |
+| `github-app/token-service.ts`, `mint.ts` | installation tokens, cache, CLI | token-service.test.ts (376) | port |
+| `lib/factory.sh` (110) | gh wrapper, labels, markers, classify_checks, verify_for, protected paths | factory.test.sh | port (shared TS factory library; marker strings byte-identical) |
+| `orchestrator/run.sh` (611) | the tick: reclaim, claim, spawn worker Job, watch, publish | tick.test.sh (216), marker.test.sh, worker-job.test.sh, runtime-path.test.sh | port (orchestrator service; git + k8s + gh through services) |
+| `orchestrator/marker.sh` | run marker comment body | marker.test.sh | port (exact template) |
+| `orchestrator/run-reclaimer.sh` | requeue/park failed issues | reclaimer.test.sh | port |
+| `orchestrator/knowledge-context.sh` (324) | brief knowledge context, fail-open | knowledge-context.test.sh | port |
+| `orchestrator/worker-job.jq` | RunProfile → Job manifest | worker-job.test.sh | port (Schema → manifest builder) |
+| `reviewer/run-reviewer.sh` | verdict comments, auto-merge | review.test.sh (see tests/reviewer) | port |
+| `reviewer/run-sweeper.sh` (399) | stalled-PR sweeper | sweeper.test.sh (319) | port |
+| `medic/*` | red-PR repair dispatch | medic.test.sh (497) | port |
+| `worker/entrypoint.sh` (616), `prepare.sh` | worker contract, clone isolation, exit codes | entrypoint.test.sh (319), context-eval.sh | port (worker runtime stays shell-thin where the agent CLIs require it; brief.json contract Schema-validated; see PR notes) |
+| `worker/brief.schema.json` | the brief contract | entrypoint tests | port (Schema single source; JSON schema generated) |
+| `security/entrypoint.sh` | deterministic scanners | — | port |
+
+ADR-001 D5/D6/D7 and ADR-003 are behaviour contracts; the port must keep exit codes (0/65/78/97), marker strings, label names, protected paths and credential boundaries byte-identical.
+
+## apps/shared, apps/t3code, apps/hermes (scope 2 — port where provable)
+
+| File | Role | Disposition |
+| --- | --- | --- |
+| `shared/skills-lib.sh` (362) | pinned private-skills sync (ADR-007) | port (skills-sync service; git via ChildProcess; token never in argv/env) |
+| `shared/workspace-lib.sh` (68) | git auth plumbing | port |
+| `shared/work_resource_guard.py` (431) + shims + profile | disk backpressure, build serialization | port (careful: process-group supervision; kept if the port cannot prove identical teardown semantics) |
+| `shared/install-*.sh` | pinned CLI installers at image build | leave (image build steps, no runtime logic; rennovate pins stay) |
+| `t3code/init-workspace.sh` (212), `agent-state.sh` (155) | pod entrypoint logic | port entry logic where SQLite/rsync semantics are provable; else leave as shell (see PR notes) |
+| `t3code/docker-port-client.py` (62), `systemd-inhibit-stub.sh` | small runtime helpers | port (62-line TCP relay; stub ported trivially) |
+| `hermes/run-hermes.sh` (107), `check-skills-sync.sh` | entrypoint + warning | port |
+
+## scripts/ (scope 2 — port where provable)
+
+| File | Role | Disposition |
+| --- | --- | --- |
+| `verify.sh` (372) | repo static checks (shellcheck, gitleaks, manifest refs) | leave — it checks shell/yaml/docker, languages that remain; add TS gates beside it |
+| `manifest-smoke.sh` (407) | kind-cluster manifest smoke | leave (k8s/kubectl orchestration; no benefit porting) |
+| `panel-e2e-smoke.sh` (314) | kind panel e2e driver | leave (same), but its assertions move to the new e2e suite |
+| `install-personal-skills.sh` (568) | ADR-007 generic installer | port (behaviour covered by check-personal-skills.sh fixture test) |
+| `egress-smoke.mjs` (187) + `.sh` | netpol proof from pods | port mjs (pure node, testable); leave .sh Job wrapper |
+| `rebuild-check.sh` (322), `recovery-drill.sh`, `pg-*` | live-cluster ops runbooks | leave (operator-run kubectl flows; porting adds risk, no payoff) |
+| `new-job.sh` (129) | one-off Job manifest | port (Schema manifest builder + kubectl) |
+| `ghcr-retention.sh` (115) | GHCR pruning | port (GitHub API service) |
+| `check-personal-skills.sh`, `create-onepassword-*`, `install-ci-tools.sh` | fixture checks, one-time ops, pinned tool install | leave |
+
+## images/ops, deploy Python (scope 2)
+
+| File | Role | Disposition |
+| --- | --- | --- |
+| `images/ops/run-job.sh` (17) | entrypoint wrapper | leave (container entrypoint, few lines, execs the program) |
+| `deploy/deployer/base/deploy.sh` (122) + `lib.sh` (127) | green-commit pinning, admission dry-run, rollout wait | port with the most care (deploy.test.sh first); kubectl/git/gh through services |
+| `deploy/image-policy/post-renderer.py` (56), `harden.py` (60) | policy webhook exclusion | port (small, pure, tested) |
+| `deploy/work-docker-vm/install.py` (342), `runtime.py` (207) | host admin: QEMU/mTLS/mount gates | port only with identical behaviour on all paths; runtime touches procfs/ssl — if parity is unprovable, leave with reason |
+| `deploy/work-t3code/migrate-storage.py` (145) | PVC migration | same rule as above |
+| `deploy/email-classifier/base/api/main.py` (277) | classifier API | out of the brief's list; leave, noted in PR description |
+
+## Out of scope (unchanged)
+
+Kubernetes manifests, kustomize bases, Helm values (except minimal edits to run new images and the panel RBAC widening); `bootstrap/bootstrap.sh`; third-party images and pins; `.github/` workflows except where the new gates must run.

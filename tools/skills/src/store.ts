@@ -1,0 +1,372 @@
+import { Effect, FileSystem, Option, Path } from "effect";
+
+import { allowlistEntryIsSafe, parseAllowlist } from "./allowlist.ts";
+import type { SkillsError } from "./errors.ts";
+import { skillsError } from "./errors.ts";
+import {
+  entryExists,
+  isDirectory,
+  isMissing,
+  lstatOption,
+  skillMarkdownFiles,
+  walkEntries,
+} from "./fs-utils.ts";
+import { secretHits } from "./secret-scan.ts";
+import type { SkillsSettings } from "./settings.ts";
+
+export interface StageResult {
+  readonly installed: number;
+  readonly staging: string;
+  readonly warnings: readonly string[];
+}
+
+const MARKER = ".skills-sync-generated";
+
+const dirName = (makePath: Path.Path, file: string): string =>
+  makePath.dirname(file);
+
+const copyEntry = (
+  from: string,
+  to: string,
+  action: string
+): Effect.Effect<void, SkillsError, FileSystem.FileSystem> =>
+  Effect.gen(function* store1() {
+    const fs = yield* FileSystem.FileSystem;
+    yield* fs
+      .copy(from, to, { overwrite: true, preserveTimestamps: true })
+      .pipe(Effect.mapError(() => skillsError("stage", `${action}: ${from}`)));
+  });
+
+const removePath = (
+  path: string,
+  action: string
+): Effect.Effect<void, SkillsError, FileSystem.FileSystem> =>
+  Effect.gen(function* store2() {
+    const fs = yield* FileSystem.FileSystem;
+    yield* fs
+      .remove(path, { force: true, recursive: true })
+      .pipe(Effect.mapError(() => skillsError("stage", `${action}: ${path}`)));
+  });
+
+const clearStaleParts = (
+  target: string
+): Effect.Effect<void, SkillsError, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function* store3() {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const parent = dirName(path, target);
+    const base = path.basename(target);
+    const entries = yield* fs.readDirectory(parent).pipe(
+      Effect.catchIf(
+        (error) => isMissing(error),
+        () => Effect.succeed([] as string[])
+      ),
+      Effect.mapError(() => skillsError("stage", `cannot list ${parent}`))
+    );
+    for (const entry of entries) {
+      if (
+        entry.startsWith(`${base}.staging.`) ||
+        entry.startsWith(`${base}.old.`)
+      ) {
+        yield* fs
+          .remove(path.join(parent, entry), { force: true, recursive: true })
+          .pipe(Effect.ignore);
+      }
+    }
+  });
+
+const copyPublic = (
+  settings: SkillsSettings,
+  staging: string
+): Effect.Effect<
+  readonly string[],
+  SkillsError,
+  FileSystem.FileSystem | Path.Path
+> =>
+  Effect.gen(function* store4() {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    if (settings.publicDir === "") {
+      return [];
+    }
+    const present = yield* isDirectory(settings.publicDir);
+    if (!present) {
+      return [
+        `SKILLS_PUBLIC_DIR=${settings.publicDir} missing — public skills skipped`,
+      ];
+    }
+    const entries = yield* fs
+      .readDirectoryEntries(settings.publicDir)
+      .pipe(
+        Effect.mapError(() =>
+          skillsError("stage", `cannot list ${settings.publicDir}`)
+        )
+      );
+    for (const entry of [...entries].toSorted((left, right) =>
+      left.name < right.name ? -1 : 1
+    )) {
+      yield* copyEntry(
+        path.join(settings.publicDir, entry.name),
+        path.join(staging, entry.name),
+        "public skills copy failed"
+      );
+    }
+    return [];
+  });
+
+const copyAllowlisted = (
+  settings: SkillsSettings,
+  source: string,
+  staging: string
+): Effect.Effect<number, SkillsError, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function* store5() {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    let installed = 0;
+    for (const name of parseAllowlist(settings.allowlist)) {
+      if (!allowlistEntryIsSafe(name)) {
+        return yield* skillsError("stage", `unsafe allowlist entry: ${name}`);
+      }
+      const from = path.join(source, name);
+      const present = yield* isDirectory(from);
+      if (!present) {
+        return yield* skillsError(
+          "stage",
+          `allowlisted skill missing in ${settings.repoUrl}@${settings.ref}: ${settings.srcPrefix}/${name}`
+        );
+      }
+      const to = path.join(staging, name);
+      yield* fs
+        .makeDirectory(dirName(path, to), { recursive: true })
+        .pipe(
+          Effect.mapError(() =>
+            skillsError("stage", `staging mkdir failed for ${name}`)
+          )
+        );
+      yield* removePath(to, `cannot clear ${name}`);
+      yield* copyEntry(from, to, `copy failed for ${name}`);
+      installed += 1;
+    }
+    return installed;
+  });
+
+const writeMarker = (
+  settings: SkillsSettings,
+  staging: string,
+  commit: string
+): Effect.Effect<void, SkillsError, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function* store6() {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const lines = [
+      "generated by tools/skills (homelab#81) — do not edit",
+      `repo: ${settings.repoUrl}`,
+      `ref: ${settings.ref}`,
+      `commit: ${commit}`,
+      "",
+    ].join("\n");
+    yield* fs
+      .writeFileString(path.join(staging, MARKER), lines)
+      .pipe(Effect.mapError(() => skillsError("stage", "marker write failed")));
+  });
+
+export const stage = (
+  settings: SkillsSettings,
+  source: string,
+  commit: string
+): Effect.Effect<StageResult, SkillsError, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function* store7() {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    yield* clearStaleParts(settings.target);
+    yield* fs
+      .makeDirectory(dirName(path, settings.target), { recursive: true })
+      .pipe(
+        Effect.mapError(() =>
+          skillsError(
+            "stage",
+            `cannot create ${dirName(path, settings.target)}`
+          )
+        )
+      );
+    const staging = yield* fs
+      .makeTempDirectory({
+        directory: dirName(path, settings.target),
+        prefix: `${path.basename(settings.target)}.staging.`,
+      })
+      .pipe(
+        Effect.mapError(() => skillsError("stage", "cannot create staging dir"))
+      );
+    const publicWarnings = yield* copyPublic(settings, staging);
+    const installed = yield* copyAllowlisted(settings, source, staging);
+    yield* writeMarker(settings, staging, commit);
+    if (settings.secretScan) {
+      const hits = yield* secretHits(staging);
+      if (hits.length > 0) {
+        return yield* skillsError(
+          "stage",
+          `refusing to install secret-looking content in: ${hits.slice(0, 3).join(" ")}`
+        );
+      }
+    }
+    return { installed, staging, warnings: publicWarnings };
+  });
+
+export const swap = (
+  target: string,
+  staging: string
+): Effect.Effect<void, SkillsError, FileSystem.FileSystem> =>
+  Effect.gen(function* store8() {
+    const fs = yield* FileSystem.FileSystem;
+    const old = staging.replace(".staging.", ".old.");
+    yield* fs
+      .remove(old, { force: true, recursive: true })
+      .pipe(
+        Effect.mapError(() => skillsError("swap", "cannot clear old store"))
+      );
+    const targetExists = yield* entryExists(target).pipe(
+      Effect.orElseSucceed(() => false)
+    );
+    if (targetExists) {
+      yield* fs
+        .rename(target, old)
+        .pipe(
+          Effect.mapError(() =>
+            skillsError("swap", "store swap failed (could not rename aside)")
+          )
+        );
+    }
+    yield* fs.rename(staging, target).pipe(
+      Effect.catch(() =>
+        Effect.gen(function* store9() {
+          if (targetExists) {
+            yield* fs.rename(old, target).pipe(Effect.ignore);
+          }
+          return yield* skillsError(
+            "swap",
+            "store swap failed (could not move staging in)"
+          );
+        })
+      )
+    );
+    yield* fs.remove(old, { force: true, recursive: true }).pipe(Effect.ignore);
+  });
+
+export const countSkills = (
+  target: string
+): Effect.Effect<number, SkillsError, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function* store10() {
+    const files = yield* skillMarkdownFiles(target);
+    return files.length;
+  });
+
+export interface LinkResult {
+  readonly removed: readonly string[];
+  readonly warnings: readonly string[];
+}
+
+const isOwned = (store: string, linkTarget: string): boolean =>
+  linkTarget === store || linkTarget.startsWith(`${store}/`);
+
+const linkOne = (
+  store: string,
+  linkDir: string,
+  file: string
+): Effect.Effect<
+  readonly string[],
+  SkillsError,
+  FileSystem.FileSystem | Path.Path
+> =>
+  Effect.gen(function* store11() {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const relativeDir = path.dirname(path.relative(store, file));
+    const dest = path.join(linkDir, relativeDir);
+    const current = yield* lstatOption(dest);
+    if (Option.isSome(current)) {
+      if (current.value.type !== "SymbolicLink") {
+        return [
+          `${dest} is a real user file — NOT overwritten (skill skipped)`,
+        ];
+      }
+      const target = yield* fs.readLink(dest).pipe(Effect.option);
+      if (Option.isSome(target) && isOwned(store, target.value)) {
+        return [];
+      }
+      return [`${dest} is a foreign symlink — left untouched`];
+    }
+    yield* fs
+      .makeDirectory(dirName(path, dest), { recursive: true })
+      .pipe(
+        Effect.mapError(() =>
+          skillsError("io", `mkdir ${path.dirname(dest)} failed`)
+        )
+      );
+    yield* fs
+      .symlink(path.join(store, relativeDir), dest)
+      .pipe(Effect.mapError(() => skillsError("io", `link ${dest} failed`)));
+    return [];
+  });
+
+const removeStale = (
+  store: string,
+  linkDir: string
+): Effect.Effect<
+  readonly string[],
+  SkillsError,
+  FileSystem.FileSystem | Path.Path
+> =>
+  Effect.gen(function* store12() {
+    const fs = yield* FileSystem.FileSystem;
+    const entries = yield* walkEntries(linkDir);
+    const removed: string[] = [];
+    for (const entry of entries) {
+      if (entry.type !== "SymbolicLink") {
+        continue;
+      }
+      const target = yield* fs.readLink(entry.path).pipe(Effect.option);
+      if (Option.isNone(target) || !isOwned(store, target.value)) {
+        continue;
+      }
+      const present = yield* entryExists(entry.path).pipe(
+        Effect.orElseSucceed(() => false)
+      );
+      if (!present) {
+        yield* fs.remove(entry.path, { force: true }).pipe(Effect.ignore);
+        removed.push(entry.path);
+      }
+    }
+    return removed;
+  });
+
+export const linkGenerated = (
+  store: string,
+  linkDir: string
+): Effect.Effect<LinkResult, SkillsError, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function* store13() {
+    const fs = yield* FileSystem.FileSystem;
+    const present = yield* isDirectory(store);
+    if (!present) {
+      return {
+        removed: [],
+        warnings: [`link source store ${store} missing — nothing to link`],
+      };
+    }
+    yield* fs
+      .makeDirectory(linkDir, { recursive: true })
+      .pipe(
+        Effect.mapError(() => skillsError("io", `cannot create ${linkDir}`))
+      );
+    const files = yield* skillMarkdownFiles(store);
+    const warnings: string[] = [];
+    for (const file of files) {
+      const result = yield* linkOne(store, linkDir, file).pipe(
+        Effect.catch((error) => Effect.succeed([error.message]))
+      );
+      warnings.push(...result);
+    }
+    const removed = yield* removeStale(store, linkDir).pipe(
+      Effect.catch((error) => Effect.succeed([`${error.message}`]))
+    );
+    return { removed, warnings };
+  });

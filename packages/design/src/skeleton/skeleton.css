@@ -1,0 +1,86 @@
+/*
+ * Skeleton placeholders: three shapes sized by the same tokens as the
+ * content they stand in for, so the layout does not shift when the real
+ * content arrives. Motion is one slow pulse; the shell already collapses
+ * --dur-base under reduced motion, and the query below also removes the
+ * animation outright, so a static skeleton still reads as a skeleton by
+ * its shape.
+ */
+
+.skeleton {
+  display: grid;
+  gap: var(--s2);
+  width: 100%;
+}
+
+.skeleton-shape {
+  animation: skeleton-pulse calc(var(--dur-base) * 6) var(--ease) infinite;
+  background: var(--surface-muted);
+}
+
+/* Text: a paragraph of line boxes, with the short closing line. */
+.skeleton-line {
+  height: calc(var(--text-md) * var(--text-md-line));
+  border-radius: var(--r-sm);
+}
+
+.skeleton-line-short {
+  width: 60%;
+}
+
+/* Rows: a bordered list whose rows keep the table's own row height. */
+.skeleton-rows {
+  gap: 0;
+  overflow: hidden;
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+}
+
+.skeleton-row {
+  display: flex;
+  gap: var(--s4);
+  align-items: center;
+  height: var(--table-row);
+  padding: 0 var(--s3);
+  border-bottom: var(--hairline) solid var(--border);
+}
+
+.skeleton-row:last-child {
+  border-bottom: 0;
+}
+
+.skeleton-cell {
+  flex: 1;
+  height: var(--s2);
+  border-radius: var(--r-sm);
+  background: var(--surface-muted);
+}
+
+.skeleton-cell:first-child {
+  flex: 0 0 var(--s12);
+}
+
+/* Chart: the plot block, sized off the spacing grid rather than a
+ * one-off pixel value. */
+.skeleton-chart {
+  height: calc(var(--s12) * 2);
+  border-radius: var(--r-md);
+}
+
+@keyframes skeleton-pulse {
+  0%,
+  100% {
+    opacity: 0.6;
+  }
+
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-shape {
+    animation: none;
+  }
+}

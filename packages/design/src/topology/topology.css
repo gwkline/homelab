@@ -1,0 +1,75 @@
+/* The topology's own styles (DS-39). The frame is a map: fixed
+ * geometry, scrollable both ways, keyboard reachable. The flow's
+ * motion rides the repo's reduced-motion contract — the screenshot
+ * harness enforces it mechanically, so an edge without its off-switch
+ * shows up as regeneration churn. */
+.topology-frame {
+  position: relative;
+  max-width: 100%;
+  overflow: auto;
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  padding: var(--s2);
+}
+
+.topology-svg {
+  display: block;
+  min-width: 640px;
+  height: auto;
+}
+
+.topology-edge {
+  fill: none;
+  stroke: var(--accent);
+  stroke-opacity: 0.55;
+  /* The flow: dashes travel along the line, the only motion a graph
+   * needs. */
+  stroke-dasharray: 6 10;
+  animation: topology-flow calc(var(--dur-base) * 4) linear infinite;
+}
+
+@keyframes topology-flow {
+  to {
+    stroke-dashoffset: -16;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .topology-edge {
+    animation: none;
+    /* A stopped flow still reads as an edge: the dashes stay, the
+     * travel stops. */
+  }
+}
+
+.topology-node-box {
+  fill: var(--surface);
+  stroke: var(--fg-muted);
+  stroke-width: 1.5;
+}
+
+.topology-node[data-status="ok"] .topology-node-box {
+  stroke: var(--ok);
+}
+
+.topology-node[data-status="warn"] .topology-node-box {
+  stroke: var(--warn);
+}
+
+.topology-node[data-status="danger"] .topology-node-box {
+  stroke: var(--danger);
+}
+
+.topology-node-label {
+  fill: var(--fg);
+  font-size: 13px;
+  font-family: var(--font-sans);
+  text-anchor: middle;
+}
+
+.topology-empty {
+  margin: 0;
+  padding: var(--s4);
+  color: var(--fg-muted);
+}

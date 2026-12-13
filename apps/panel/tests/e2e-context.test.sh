@@ -29,6 +29,9 @@ echo "${ctx:-none} $*" >> "$STUB_LOG"
 if [ "$1 $2" = "config current-context" ]; then
   [ -z "$ctx" ] || echo "$ctx"
 fi
+if [ "$1 $2" = "config view" ]; then
+  echo "${STUB_SERVER_URL:-https://127.0.0.1:6443}"
+fi
 [ "$1" != apply ]
 EOF
 # kind lists STUB_CLUSTERS and exports a kubeconfig whose context is
@@ -75,6 +78,8 @@ if grep -v '^kind ' "$WORK/existing.log" | grep -qv '^kind-panel-e2e '; then
 fi
 grep -q '^kind-panel-e2e apply ' "$WORK/existing.log" ||
   fail "the run never reached the kind cluster"
+grep -q '^kind-panel-e2e config view ' "$WORK/existing.log" ||
+  fail "the Kind API server loopback guard was not checked"
 grep -q '^kind-panel-e2e delete pod ' "$WORK/existing.log" ||
   fail "cleanup did not remove the panel pod"
 if grep -q '^kind delete ' "$WORK/existing.log"; then
@@ -91,6 +96,17 @@ if grep -v '^kind ' "$WORK/wrong.log" | grep -qv ' config current-context$'; the
 fi
 grep -q 'refusing to run' "$WORK/wrong.log.out" ||
   fail "no refusal message"
+
+echo "==> exported kubeconfig points at non-loopback API: refuse before any write"
+run "$WORK/non-loopback.log" panel-e2e kind-panel-e2e STUB_SERVER_URL=https://example.invalid
+if grep -v '^kind ' "$WORK/non-loopback.log" | grep -qvE ' config current-context$| config view '; then
+  grep -v '^kind ' "$WORK/non-loopback.log" >&2
+  fail "kubectl ran beyond the context and server checks"
+fi
+grep -q '^kind-panel-e2e config view ' "$WORK/non-loopback.log" ||
+  fail "the Kind API server was not checked"
+grep -q 'not loopback' "$WORK/non-loopback.log.out" ||
+  fail "a non-loopback API was not refused"
 
 echo "==> created cluster: deleted after the run, kept with PANEL_E2E_KEEP=1"
 run "$WORK/created.log" "" kind-panel-e2e

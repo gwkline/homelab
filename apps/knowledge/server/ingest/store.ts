@@ -1,153 +1,255 @@
 // Storage contract for the ingestion queue: one Postgres `ingest_job` table
 // claimed with `FOR UPDATE SKIP LOCKED` (ADR-002 D5). The memory store
 // mirrors the semantics for tests and DB-less dev.
+//
+// Every shape crosses a store boundary, so each is a `Schema`: the queue and
+// both backends decode inputs against the same definitions instead of
+// trusting a hand-written type. The method signatures stay promise-shaped
+// because the Postgres backend, the queue worker and the HTTP layer share
+// this one interface; the backends decode with these schemas at their edges.
 
-export type JobState =
-  | "pending"
-  | "running"
-  | "succeeded"
-  | "retryable"
-  | "dead";
+import { Data, Schema } from "effect";
 
-export type JobKind = "document" | "document-version" | "source_sync";
+// The job lifecycle. The set is closed: a state outside it has no transition
+// the worker or the retention sweep can honour, so it fails the decode.
+export const JobStateSchema = Schema.Literals([
+  "pending",
+  "running",
+  "succeeded",
+  "retryable",
+  "dead",
+]);
+export type JobState = typeof JobStateSchema.Type;
 
-export type SourceKind = "github" | "file" | "url" | "web";
+// `document` jobs carry identity and fetch content; `document-version` jobs
+// carry their own content; `source_sync` walks a registered source.
+export const JobKindSchema = Schema.Literals([
+  "document",
+  "document-version",
+  "source_sync",
+]);
+export type JobKind = typeof JobKindSchema.Type;
 
-export interface IngestProvenance {
-  ingestedAt: string;
-  ingestionEventId: string | null;
-}
+// A source kind selects the origin system, which decides how it is synced.
+export const SourceKindSchema = Schema.Literals([
+  "github",
+  "file",
+  "url",
+  "web",
+]);
+export type SourceKind = typeof SourceKindSchema.Type;
 
-export interface IngestSourceInput {
-  kind: SourceKind;
-  path: string | null;
-  ref: string | null;
-  repo: string | null;
-  sourceId: string;
-  url: string | null;
-}
+// Provenance keeps the producing event's ISO-8601 string so the stored value
+// is exactly what the source reported, not a re-encoded instant.
+export const IngestProvenanceSchema = Schema.Struct({
+  ingestedAt: Schema.String,
+  ingestionEventId: Schema.NullOr(Schema.String),
+});
+export type IngestProvenance = typeof IngestProvenanceSchema.Type;
 
-export interface IngestRequestInput {
-  contentHash: string;
-  externalId: string;
-  idempotencyKey: string | null;
-  namespace: string;
-  provenance: IngestProvenance;
-  source: IngestSourceInput;
-  tags: string[];
-  title: string | null;
-  version: { commit: string | null; versionId: string };
-}
+// A source row. A field that does not apply to a kind is null rather than a
+// missing reading, so the list can show every column for every kind.
+export const IngestSourceInputSchema = Schema.Struct({
+  kind: SourceKindSchema,
+  path: Schema.NullOr(Schema.String),
+  ref: Schema.NullOr(Schema.String),
+  repo: Schema.NullOr(Schema.String),
+  sourceId: Schema.String,
+  url: Schema.NullOr(Schema.String),
+});
+export type IngestSourceInput = typeof IngestSourceInputSchema.Type;
 
-export interface DocumentPayload {
-  contentHash: string;
-  externalId: string;
-  namespace: string;
-  provenance: IngestProvenance;
-  source: IngestSourceInput;
-  tags: string[];
-  title: string | null;
-  version: { commit: string | null; versionId: string };
-}
+// The version identity a document carries: an id that bumps on change and an
+// optional commit for repository sources.
+export const IngestVersionSchema = Schema.Struct({
+  commit: Schema.NullOr(Schema.String),
+  versionId: Schema.String,
+});
+export type IngestVersion = typeof IngestVersionSchema.Type;
 
-export interface SourceSyncPayload {
-  source: IngestSourceInput;
-}
+// One ingest event as the store receives it: the HTTP layer has already
+// resolved defaults (idempotency key null, provenance filled), so absent and
+// null must stay distinct here.
+export const IngestRequestInputSchema = Schema.Struct({
+  contentHash: Schema.String,
+  externalId: Schema.String,
+  idempotencyKey: Schema.NullOr(Schema.String),
+  namespace: Schema.String,
+  provenance: IngestProvenanceSchema,
+  source: IngestSourceInputSchema,
+  tags: Schema.Array(Schema.String),
+  title: Schema.NullOr(Schema.String),
+  version: IngestVersionSchema,
+});
+export type IngestRequestInput = typeof IngestRequestInputSchema.Type;
+
+// A document job's payload: identity and provenance only, never content.
+export const DocumentPayloadSchema = Schema.Struct({
+  contentHash: Schema.String,
+  externalId: Schema.String,
+  namespace: Schema.String,
+  provenance: IngestProvenanceSchema,
+  source: IngestSourceInputSchema,
+  tags: Schema.Array(Schema.String),
+  title: Schema.NullOr(Schema.String),
+  version: IngestVersionSchema,
+});
+export type DocumentPayload = typeof DocumentPayloadSchema.Type;
+
+// A source-sync job carries only the source it walks.
+export const SourceSyncPayloadSchema = Schema.Struct({
+  source: IngestSourceInputSchema,
+});
+export type SourceSyncPayload = typeof SourceSyncPayloadSchema.Type;
 
 /**
  * A document version with inline content, as emitted by git-source and
- * consumed by `parseDocumentVersionPayload`. Provenance is kept for audit, never logged.
+ * consumed by `parseDocumentVersionPayload`. Provenance is kept for audit,
+ * never logged. `format`, `title` and `url` are absent when the source has
+ * no hint, so the pipeline can choose its own defaults.
  */
-export interface DocumentVersionPayload {
-  content: string;
-  documentId: string;
-  externalId: string;
-  /** Chunker format: `"markdown" | "code" | "text"`. */
-  format?: string;
-  namespace: string;
-  /** Source provenance (repository, commit, blob hashes, path, lineage). */
-  provenance: Record<string, unknown> | null;
-  /** Source kind label persisted on the document row, e.g. `"git"`. */
-  source: string;
-  title?: string | null;
-  url?: string | null;
-  versionId: string;
-}
+export const DocumentVersionPayloadSchema = Schema.Struct({
+  content: Schema.String,
+  documentId: Schema.String,
+  externalId: Schema.String,
+  format: Schema.optionalKey(Schema.String),
+  namespace: Schema.String,
+  provenance: Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown)),
+  source: Schema.String,
+  title: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  url: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  versionId: Schema.String,
+});
+export type DocumentVersionPayload = typeof DocumentVersionPayloadSchema.Type;
 
-export type JobPayload =
-  | { document: DocumentPayload; kind: "document" }
-  | { documentVersion: DocumentVersionPayload; kind: "document-version" }
-  | { kind: "source_sync"; sync: SourceSyncPayload };
+export const DocumentJobPayloadSchema = Schema.Struct({
+  document: DocumentPayloadSchema,
+  kind: Schema.Literal("document"),
+});
+export const DocumentVersionJobPayloadSchema = Schema.Struct({
+  documentVersion: DocumentVersionPayloadSchema,
+  kind: Schema.Literal("document-version"),
+});
+export const SourceSyncJobPayloadSchema = Schema.Struct({
+  kind: Schema.Literal("source_sync"),
+  sync: SourceSyncPayloadSchema,
+});
 
-export interface IngestJobRecord {
-  attempts: number;
-  chunksIngested: number | null;
-  documentsIngested: number | null;
-  enqueuedAt: string;
-  error: string | null;
-  finishedAt: string | null;
-  idempotencyKey: string;
-  jobId: string;
-  kind: JobKind;
-  maxAttempts: number;
-  namespace: string;
-  priority: number;
-  /** Resolved provenance for document jobs; null for source_sync jobs. */
-  provenance: IngestProvenance | null;
-  sourceId: string;
-  startedAt: string | null;
-  status: JobState;
-}
+// The payload is discriminated by `kind`, so a claimed job can be narrowed
+// without inspecting the shape of its body.
+export const JobPayloadSchema = Schema.Union([
+  DocumentJobPayloadSchema,
+  DocumentVersionJobPayloadSchema,
+  SourceSyncJobPayloadSchema,
+]);
+export type JobPayload = typeof JobPayloadSchema.Type;
 
-export interface ClaimedJob {
-  attempts: number;
-  jobId: string;
-  kind: JobKind;
-  maxAttempts: number;
-  namespace: string;
-  payload: JobPayload;
-  sourceId: string;
-  startedAt: string;
-}
+// One job row as every caller sees it. `provenance` is resolved for document
+// jobs and null otherwise, so a source-sync job is not given a fabricated one.
+export const IngestJobRecordSchema = Schema.Struct({
+  attempts: Schema.Natural,
+  chunksIngested: Schema.NullOr(Schema.Natural),
+  documentsIngested: Schema.NullOr(Schema.Natural),
+  enqueuedAt: Schema.String,
+  error: Schema.NullOr(Schema.String),
+  finishedAt: Schema.NullOr(Schema.String),
+  idempotencyKey: Schema.String,
+  jobId: Schema.String,
+  kind: JobKindSchema,
+  maxAttempts: Schema.Int.check(Schema.isGreaterThan(0)),
+  namespace: Schema.String,
+  priority: Schema.Int,
+  provenance: Schema.NullOr(IngestProvenanceSchema),
+  sourceId: Schema.String,
+  startedAt: Schema.NullOr(Schema.String),
+  status: JobStateSchema,
+});
+export type IngestJobRecord = typeof IngestJobRecordSchema.Type;
 
-export interface ClaimRequest {
-  limit: number;
-  workerId: string;
-}
+// A job claimed by a worker, with its payload and the attempt it is on.
+export const ClaimedJobSchema = Schema.Struct({
+  attempts: Schema.Natural,
+  jobId: Schema.String,
+  kind: JobKindSchema,
+  maxAttempts: Schema.Int.check(Schema.isGreaterThan(0)),
+  namespace: Schema.String,
+  payload: JobPayloadSchema,
+  sourceId: Schema.String,
+  startedAt: Schema.String,
+});
+export type ClaimedJob = typeof ClaimedJobSchema.Type;
 
-export interface EnqueueResult {
-  duplicate: boolean;
-  job: IngestJobRecord;
-}
+// `limit` is how many jobs a worker asks for; a non-positive ask claims
+// nothing, which the queue answers with an empty list.
+export const ClaimRequestSchema = Schema.Struct({
+  limit: Schema.Natural,
+  workerId: Schema.String,
+});
+export type ClaimRequest = typeof ClaimRequestSchema.Type;
 
-export interface SourceStatus {
-  chunkCount: number;
-  currentJob: {
-    jobId: string;
-    startedAt: string | null;
-    status: string;
-  } | null;
-  documentCount: number;
-  kind: string;
-  lastError: { at: string | null; message: string } | null;
-  lastSyncAt: string | null;
-  namespace: string;
-  path: string | null;
-  ref: string | null;
-  repo: string | null;
-  sourceId: string;
-  url: string | null;
-}
+// An enqueue answer: the job, and whether an existing idempotency key won.
+export const EnqueueResultSchema = Schema.Struct({
+  duplicate: Schema.Boolean,
+  job: IngestJobRecordSchema,
+});
+export type EnqueueResult = typeof EnqueueResultSchema.Type;
 
-export interface JobOutcome {
-  chunksIngested: number;
-  documentsIngested: number;
-}
+// The panel's source view. `kind` and `currentJob.status` stay strings
+// because a source row or an old job can report a value this queue no longer
+// models; the panel shows it as-is instead of dropping the row.
+export const SourceStatusSchema = Schema.Struct({
+  chunkCount: Schema.Natural,
+  currentJob: Schema.NullOr(
+    Schema.Struct({
+      jobId: Schema.String,
+      startedAt: Schema.NullOr(Schema.String),
+      status: Schema.String,
+    })
+  ),
+  documentCount: Schema.Natural,
+  kind: Schema.String,
+  lastError: Schema.NullOr(
+    Schema.Struct({
+      at: Schema.NullOr(Schema.String),
+      message: Schema.String,
+    })
+  ),
+  lastSyncAt: Schema.NullOr(Schema.String),
+  namespace: Schema.String,
+  path: Schema.NullOr(Schema.String),
+  ref: Schema.NullOr(Schema.String),
+  repo: Schema.NullOr(Schema.String),
+  sourceId: Schema.String,
+  url: Schema.NullOr(Schema.String),
+});
+export type SourceStatus = typeof SourceStatusSchema.Type;
 
+// What a run published; absent counts are impossible here, so both are
+// non-negative integers rather than nullable.
+export const JobOutcomeSchema = Schema.Struct({
+  chunksIngested: Schema.Natural,
+  documentsIngested: Schema.Natural,
+});
+export type JobOutcome = typeof JobOutcomeSchema.Type;
+
+// The backing database failed or is unreachable; the services answer 503.
+// The memory store never raises it, but it shares the class with Postgres so
+// a caller's `instanceof` covers both backends.
 export { StoreUnavailableError } from "../../src/store-errors.ts";
 
-export class SourceNotFoundError extends Error {
-  override name = "SourceNotFoundError";
+/**
+ * A resync named a source that is not registered. It is a tagged error so a
+ * caller can branch on `_tag` as well as `instanceof`, and its constructor
+ * keeps the message-only shape the Postgres store and HTTP layer already use.
+ */
+export class SourceNotFoundError extends Data.TaggedError(
+  "SourceNotFoundError"
+)<{
+  readonly message: string;
+}> {
+  constructor(message: string) {
+    super({ message });
+  }
 }
 
 export interface IngestStore {
@@ -176,7 +278,7 @@ export interface IngestStore {
   recoverStale: (leaseSeconds: number) => Promise<number>;
   /** Enqueue one document-ingest event; duplicate = an existing job matched the idempotency key. */
   enqueueIngest: (request: IngestRequestInput) => Promise<EnqueueResult>;
-  /** Enqueue a source resync; throws SourceNotFoundError for unknown sources. */
+  /** Enqueue a source resync; a rejection carries SourceNotFoundError for unknown sources. */
   enqueueSourceSync: (sourceId: string) => Promise<EnqueueResult>;
   /**
    * Enqueue one inline-content document version. Idempotent on

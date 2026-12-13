@@ -1,0 +1,143 @@
+/* The StackedAreaChart's own styles: the frame, the stacked bands, the
+ * tick labels over opaque surface chips, the legend and the readout.
+ * Every colour is a token; the band palette walks the same six steps as
+ * the TimeSeriesChart, and the legend carries the names so colour is
+ * never the only carrier. */
+.sa-frame {
+  position: relative;
+  max-width: 100%;
+  overflow-x: auto;
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  padding: var(--s3) var(--s3) var(--s6);
+}
+
+.sa-chart {
+  display: block;
+  width: 640px;
+  height: 160px;
+}
+
+.sa-grid {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.sa-tick {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.sa-crosshair {
+  stroke: var(--fg-muted);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+/* Each band fills its own slice of the running total; the translucent
+ * fill keeps the boundaries legible where two bands meet, and the solid
+ * stroke draws the cumulative line the next band sits on. */
+.sa-band {
+  stroke-width: 1.5;
+  fill-opacity: 0.32;
+}
+
+/* The labels sit inside the plot, where the bands pass under them: an
+ * opaque surface chip keeps the text readable over any fill. */
+.sa-value {
+  position: absolute;
+  left: 0;
+  transform: translateY(-50%);
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  padding: 0 var(--s1);
+  background: var(--surface);
+  border-radius: var(--r-sm);
+}
+
+.sa-time {
+  position: absolute;
+  bottom: var(--s2);
+  transform: translateX(-50%);
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  padding: 0 var(--s1);
+  background: var(--surface);
+  border-radius: var(--r-sm);
+}
+
+.sa-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s3);
+  margin: var(--s2) 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+}
+
+.sa-swatch {
+  display: inline-block;
+  width: var(--s3);
+  height: var(--s3);
+  margin-right: var(--s1);
+  vertical-align: middle;
+  border-radius: var(--r-sm);
+}
+
+.sa-readout {
+  margin: var(--s2) 0 0;
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.sa-state {
+  margin: 0;
+  padding: var(--s4);
+  color: var(--fg-muted);
+}
+
+/* The band palette: six token steps, in the order the parts join the
+ * stack. The sixth falls back to the muted foreground — a stack with
+ * more parts than palette steps is a stack asking for a redesign. */
+.sa-series-0 {
+  stroke: var(--accent);
+  fill: var(--accent);
+  background: var(--accent);
+}
+
+.sa-series-1 {
+  stroke: var(--ok);
+  fill: var(--ok);
+  background: var(--ok);
+}
+
+.sa-series-2 {
+  stroke: var(--warn);
+  fill: var(--warn);
+  background: var(--warn);
+}
+
+.sa-series-3 {
+  stroke: var(--danger);
+  fill: var(--danger);
+  background: var(--danger);
+}
+
+.sa-series-4 {
+  stroke: var(--fg-muted);
+  fill: var(--fg-muted);
+  background: var(--fg-muted);
+}
+
+.sa-series-5 {
+  stroke: var(--fg-subtle);
+  fill: var(--fg-subtle);
+  background: var(--fg-subtle);
+}

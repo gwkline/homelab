@@ -1,0 +1,32 @@
+.machine-conditions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s4) var(--s6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.machine-condition {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  justify-items: start;
+  min-width: 0;
+  max-width: 100%;
+  gap: var(--s1) var(--s2);
+}
+
+.machine-condition-type {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+
+.machine-condition-transition,
+.machine-condition-reason {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+}

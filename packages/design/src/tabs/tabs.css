@@ -1,0 +1,47 @@
+/* The tabs primitive: a quiet row of tabs with a rule under the active one,
+ * and the panel it shows. Colours and sizes come from the tokens so both
+ * themes paint from the same rules. */
+.tabs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+}
+
+.tablist {
+  display: flex;
+  gap: var(--s1);
+  border-bottom: var(--hairline) solid var(--border);
+}
+
+.tab {
+  padding: var(--s2) var(--s3);
+  margin-bottom: calc(-1 * var(--hairline));
+  border: 0;
+  border-bottom: var(--hairline) solid transparent;
+  background: transparent;
+  color: var(--fg-muted);
+  font: inherit;
+  cursor: pointer;
+  transition:
+    color var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease);
+}
+
+.tab:hover:not([data-disabled]) {
+  color: var(--fg);
+}
+
+.tab[data-active] {
+  border-bottom-color: var(--accent);
+  color: var(--fg);
+  font-weight: var(--weight-semibold);
+}
+
+.tab[data-disabled] {
+  color: var(--fg-subtle);
+  cursor: not-allowed;
+}
+
+.tab-panel {
+  color: var(--fg);
+}

@@ -1,0 +1,76 @@
+# Only the dedicated Tailscale proxy can reach the console. The home API
+# endpoint is allowed by Service IP and by node IP because kube-router checks
+# the packet after DNAT. Keep the node address in sync with clusters/home/node.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-tailscale-to-console
+  namespace: agents
+spec:
+  podSelector:
+    matchLabels:
+      app: console
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: tailscale
+          podSelector:
+            matchLabels:
+              tailscale.com/parent-resource: console
+              tailscale.com/parent-resource-ns: agents
+              tailscale.com/parent-resource-type: ingress
+      ports:
+        - protocol: TCP
+          port: 8788
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: console-kube-api
+  namespace: agents
+  labels:
+    homelab.gwkline.io/kube-api-egress: "true"
+spec:
+  podSelector:
+    matchLabels:
+      app: console
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 10.43.0.1/32
+        - ipBlock:
+            cidr: 192.168.1.2/32
+      ports:
+        - { protocol: TCP, port: 443 }
+        - { protocol: TCP, port: 6443 }
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: console-to-victoriametrics
+  namespace: agents
+spec:
+  podSelector:
+    matchLabels:
+      app: console
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: victoriametrics
+      ports:
+        - { protocol: TCP, port: 8428 }

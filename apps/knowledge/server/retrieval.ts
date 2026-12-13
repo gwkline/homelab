@@ -108,6 +108,7 @@ try {
     try {
       server.close();
       await once(server, "close");
+      await app.dispose();
       await pool?.end();
       process.exit(0);
     } catch (error) {

@@ -319,3 +319,11 @@ test("token provider prefers the App and falls back to GH_TOKEN", async () => {
       /no GitHub access configured/u.test(error.message)
   );
 });
+
+test("empty repo configuration names FACTORY_REPOS in the diagnostic", () => {
+  assert.throws(
+    () => loadConfig({ ...baseEnv, FACTORY_REPOS: "" }),
+    (error: unknown) =>
+      error instanceof Error && /FACTORY_REPOS is required/u.test(error.message)
+  );
+});

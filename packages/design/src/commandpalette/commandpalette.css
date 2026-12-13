@@ -1,0 +1,78 @@
+/* The command palette's own styles (DS-31): a dialog over a dimmed
+ * backdrop, one field, a list of results. Everything rides the token
+ * vocabulary; the backdrop dims but never blocks the page's identity
+ * beneath it. */
+.palette-backdrop {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: var(--s12);
+  background: color-mix(in srgb, var(--fg) 12%, transparent);
+}
+
+.palette {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  width: min(100%, calc(var(--s12) * 20));
+  padding: var(--s3);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-overlay);
+}
+
+.palette-input {
+  padding: var(--s2) var(--s3);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+}
+
+.palette-hint {
+  margin: 0;
+  color: var(--fg-subtle);
+  font-size: var(--text-xs);
+}
+
+.palette-results {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.palette-result {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding: var(--s2) var(--s3);
+  border-radius: var(--r-md);
+  color: var(--fg-muted);
+}
+
+.palette-result-active {
+  background: var(--accent-surface);
+  color: var(--accent);
+}
+
+.palette-bold {
+  font-weight: var(--weight-semibold);
+}
+
+.palette-section {
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+}
+
+.palette-empty {
+  margin: 0;
+  padding: var(--s2) var(--s3);
+  color: var(--fg-muted);
+}

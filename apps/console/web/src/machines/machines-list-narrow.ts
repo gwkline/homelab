@@ -1,0 +1,159 @@
+import type { MachinesWatch } from "@homelab/api/machines";
+import { DataTableNarrow } from "@homelab/design/DataTable/Narrow";
+import type { Machine } from "@homelab/domain/machine";
+
+import { AppRoute } from "../registry/routes.ts";
+import type { SortColumn } from "./machines-page-def.ts";
+import {
+  MachinesMessage,
+  MachinesPageDef,
+  ageOf,
+  statusOf,
+} from "./machines-page-def.ts";
+import { percentOf } from "./machines-usage.ts";
+
+export const MachinesNarrowList = MachinesPageDef.fragment(
+  (
+    h,
+    props: {
+      readonly watch: MachinesWatch;
+      readonly usage: ReadonlyMap<string, MachinesWatch["usage"][number]>;
+      readonly issues: ReadonlyMap<
+        string,
+        MachinesWatch["usageIssues"][number]
+      >;
+      readonly rows: readonly Machine[];
+      readonly cardPage: number;
+      readonly sort: SortColumn;
+      readonly dir: "asc" | "desc";
+      readonly filter: string;
+    }
+  ) => {
+    const { watch, usage, issues, rows, cardPage, sort, dir, filter } = props;
+    return h.div.class("machines-narrow").children(
+      h.h2.class("sr-only").children("Machine list"),
+      h.div
+        .class("machines-sort")
+        .attrs({ "aria-label": "Sort machines", role: "group" })
+        .children(
+          ...(
+            [
+              "name",
+              "status",
+              "roles",
+              "ip",
+              "cpu",
+              "memory",
+              "disk",
+              "age",
+            ] as const
+          ).map((column) => {
+            const labels = {
+              age: "Age",
+              cpu: "CPU",
+              disk: "Disk",
+              ip: "Address",
+              memory: "Memory",
+              name: "Machine",
+              roles: "Roles",
+              status: "Status",
+            } as const;
+            return h.button
+              .attrs({
+                "aria-label": `Sort by ${labels[column]}`,
+                "aria-pressed": sort === column ? "true" : "false",
+                type: "button",
+              })
+              .class("th-sort")
+              .on("click", MachinesMessage.PressedSort({ column }))
+              .children(
+                labels[column],
+                sort === column
+                  ? h.span
+                      .class("sort-arrow")
+                      .attrs({ "aria-hidden": "true" })
+                      .children(dir === "asc" ? "↑" : "↓")
+                  : null
+              );
+          })
+        ),
+      DataTableNarrow(h, {
+        caption: "Machines in this cluster",
+        columns: [
+          {
+            cell: (machine: Machine) => machine.name,
+            key: "name",
+            label: "Machine",
+            priority: 1,
+          },
+          { cell: statusOf, key: "status", label: "Status", priority: 2 },
+          {
+            cell: (machine: Machine) => machine.roles.join(", ") || "—",
+            key: "roles",
+            label: "Roles",
+            priority: 3,
+          },
+          {
+            cell: (machine: Machine) => machine.internalIp ?? "—",
+            key: "ip",
+            label: "Address",
+            priority: 4,
+          },
+          ...(["cpu", "memory", "disk"] as const).map((field, index) => ({
+            cell: (machine: Machine) => {
+              const issue = issues.get(`${machine.name}:${field}`);
+              const value = percentOf(usage.get(machine.name), field);
+              if (issue !== undefined) {
+                return `⚠ ${issue.value.toFixed(0)}% (invalid)`;
+              }
+              return value === undefined
+                ? "Unavailable"
+                : `${Math.round(value)}%`;
+            },
+            key: field,
+            label: { cpu: "CPU", disk: "Disk", memory: "Memory" }[field],
+            priority: 5 + index,
+          })),
+          {
+            cell: (machine: Machine) =>
+              ageOf(machine.created, watch.lastUpdatedAt),
+            key: "age",
+            label: "Age",
+            priority: 8,
+          },
+        ],
+        empty: filter === "" ? "No machines." : "No machines match.",
+        mode: "cards",
+        rowHref: (machine: Machine) =>
+          AppRoute.Machine.href({ params: { name: machine.name } }),
+        rowKey: (machine: Machine) => machine.name,
+        rows: rows.slice(cardPage * 100, (cardPage + 1) * 100),
+      }),
+      rows.length > 100
+        ? h.div.class("machines-pagination").children(
+            cardPage === 0
+              ? null
+              : h.button
+                  .attrs({ type: "button" })
+                  .on(
+                    "click",
+                    MachinesMessage.ChangeCardPage({ page: cardPage - 1 })
+                  )
+                  .children("Previous"),
+            h.span.children(
+              `Page ${cardPage + 1} of ${Math.ceil(rows.length / 100)}`
+            ),
+            (cardPage + 1) * 100 >= rows.length
+              ? null
+              : h.button
+                  .attrs({ type: "button" })
+                  .on(
+                    "click",
+                    MachinesMessage.ChangeCardPage({ page: cardPage + 1 })
+                  )
+                  .children("Next")
+          )
+        : null
+    );
+  }
+);

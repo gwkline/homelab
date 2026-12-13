@@ -1,0 +1,56 @@
+/* The console's page-level rules, on the design package's tokens; the
+ * shell's own layout lives in shell/shell.css. Every colour, spacing
+ * and size here is a token; raw values live only in the design
+ * package. */
+@import "@homelab/design/fonts.css";
+@import "@homelab/design/tokens.css";
+@import "@homelab/design/base.css";
+
+.main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--s6);
+}
+
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+  width: 100%;
+  max-width: none;
+}
+
+.page-header input[type="search"] {
+  flex: 0 1 16rem;
+  min-width: 0;
+  padding: var(--s2) var(--s3);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+}
+
+.back-link {
+  color: var(--accent);
+  font-size: var(--text-sm);
+  text-decoration: none;
+}
+
+.machine-link {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+/* slop: media queries cannot read var() tokens */
+@media (max-width: 720px) {
+  .page-header input[type="search"] {
+    flex: 1 1 100%;
+  }
+
+  .main {
+    padding: var(--s4);
+  }
+}

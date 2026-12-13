@@ -1,0 +1,174 @@
+/* The log viewer's own styles (DS-33). The region is a terminal's
+ * honest shape: mono, dense, scrollable both ways by mode. The ANSI
+ * palette maps the terminal's sixteen guaranteed colours onto the
+ * token vocabulary — the ones that match a status take their token,
+ * the rest take the neutral ramp, because a log's colour is the
+ * writer's, not the viewer's invention. */
+.log-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.log-toolbar {
+  display: flex;
+  gap: var(--s2);
+  align-items: center;
+}
+
+.log-toggle {
+  padding: var(--s1) var(--s2);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-full);
+  background: var(--surface);
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+}
+
+.log-toggle[aria-pressed="true"] {
+  border-color: var(--accent-border);
+  background: var(--accent-surface);
+  color: var(--accent);
+}
+
+.log-viewer {
+  display: flex;
+  flex-direction: column;
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-line);
+  min-height: 0;
+}
+
+.log-fixed {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.log-fixed .log-scroll {
+  overflow-x: auto;
+  min-width: max-content;
+}
+
+.log-wrapped {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.log-flow {
+  display: flex;
+  flex-direction: column;
+  padding: var(--s1) 0;
+}
+
+.log-line {
+  display: flex;
+  gap: var(--s2);
+  white-space: pre;
+  padding: 0 var(--s2);
+}
+
+.log-wrapped .log-line {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.log-time {
+  flex-shrink: 0;
+  color: var(--fg-subtle);
+}
+
+.log-highlight {
+  background: var(--accent-surface);
+  border-radius: var(--r-sm);
+  color: var(--accent);
+}
+
+.log-truncated {
+  margin: 0;
+  padding: var(--s1) var(--s2);
+  border-bottom: var(--hairline) solid var(--border);
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+}
+
+.log-empty {
+  margin: 0;
+  padding: var(--s4);
+  color: var(--fg-muted);
+}
+
+.ansi-bold {
+  font-weight: var(--weight-semibold);
+}
+
+/* The terminal's palette on the token vocabulary: the three that are
+ * statuses take their tokens; the rest ride the neutral ramp so a
+ * theme inverts them honestly. */
+.ansi-30 {
+  color: var(--fg-muted);
+}
+
+.ansi-31 {
+  color: var(--danger);
+}
+
+.ansi-32 {
+  color: var(--ok);
+}
+
+.ansi-33 {
+  color: var(--warn);
+}
+
+.ansi-34 {
+  color: var(--accent);
+}
+
+.ansi-35 {
+  color: var(--danger);
+}
+
+.ansi-36 {
+  color: var(--accent);
+}
+
+.ansi-37 {
+  color: var(--fg-muted);
+}
+
+.ansi-90 {
+  color: var(--fg-subtle);
+}
+
+.ansi-91 {
+  color: var(--danger);
+}
+
+.ansi-92 {
+  color: var(--ok);
+}
+
+.ansi-93 {
+  color: var(--warn);
+}
+
+.ansi-94 {
+  color: var(--accent);
+}
+
+.ansi-95 {
+  color: var(--danger);
+}
+
+.ansi-96 {
+  color: var(--accent);
+}
+
+.ansi-97 {
+  color: var(--fg-subtle);
+}

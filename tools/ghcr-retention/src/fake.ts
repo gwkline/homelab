@@ -1,0 +1,16 @@
+import { Effect, Layer } from "effect";
+
+import type { Digest } from "./digest.ts";
+import { Registry } from "./registry.ts";
+
+// An in-memory manifest boundary for tests: the handler answers each
+// repository/digest pair, and the test keeps its own record of the calls.
+export const RegistryFake = (
+  children: (repository: string, digest: string) => readonly Digest[]
+): Layer.Layer<Registry> =>
+  Layer.succeed(Registry)(
+    Registry.of({
+      manifestChildren: (repository, digest) =>
+        Effect.succeed(children(repository, digest)),
+    })
+  );

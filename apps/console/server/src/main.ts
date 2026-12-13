@@ -1,0 +1,26 @@
+// The production entry: the live Kubernetes and VictoriaMetrics
+// boundaries, JSON logs for whatever scrapes them, and NodeRuntime's
+// signal handling — SIGTERM interrupts the launch fiber, the scope
+// closes, and the HTTP layer ends its connections gracefully.
+import { NodeRuntime } from "@effect/platform-node";
+import { KubernetesLive } from "@homelab/k8s/live";
+import { TelemetryLive } from "@homelab/telemetry/telemetry";
+import { VictoriaMetricsLive } from "@homelab/victoriametrics/live";
+import { Layer, Logger } from "effect";
+
+import { consoleServer } from "./server.ts";
+
+// The production stack: the live boundaries, the telemetry that traces
+// every request through them to the cluster's collector when
+// OTEL_EXPORTER_OTLP_ENDPOINT is configured, JSON logs for whatever
+// scrapes them, and NodeRuntime's signal handling — SIGTERM interrupts
+// the launch fiber, the scope closes, and the HTTP layer ends its
+// connections gracefully.
+NodeRuntime.runMain(
+  Layer.launch(
+    Layer.provide(
+      consoleServer(KubernetesLive, VictoriaMetricsLive),
+      Layer.mergeAll(Logger.layer([Logger.consoleJson]), TelemetryLive)
+    )
+  )
+);

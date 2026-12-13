@@ -1,0 +1,48 @@
+{
+  "name": "@homelab/fixtures",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./catalog": "./src/catalog.ts",
+    "./kinds/cronjob": "./src/kinds/cronjob.ts",
+    "./kinds/daemonset": "./src/kinds/daemonset.ts",
+    "./kinds/deployment": "./src/kinds/deployment.ts",
+    "./kinds/event": "./src/kinds/event.ts",
+    "./kinds/ingress": "./src/kinds/ingress.ts",
+    "./kinds/job": "./src/kinds/job.ts",
+    "./kinds/namespace": "./src/kinds/namespace.ts",
+    "./kinds/networkpolicy": "./src/kinds/networkpolicy.ts",
+    "./kinds/node": "./src/kinds/node.ts",
+    "./kinds/pod": "./src/kinds/pod.ts",
+    "./kinds/pv": "./src/kinds/pv.ts",
+    "./kinds/pvc": "./src/kinds/pvc.ts",
+    "./kinds/replicaset": "./src/kinds/replicaset.ts",
+    "./kinds/service": "./src/kinds/service.ts",
+    "./kinds/statefulset": "./src/kinds/statefulset.ts",
+    "./scenario": "./src/scenario.ts",
+    "./seed": "./src/seed.ts",
+    "./servers/github": "./src/servers/github.ts",
+    "./servers/http": "./src/servers/http.ts",
+    "./servers/kubernetes": "./src/servers/kubernetes.ts",
+    "./servers/loki": "./src/servers/loki.ts",
+    "./servers/victoriametrics": "./src/servers/victoriametrics.ts",
+    "./types": "./src/types.ts",
+    "./world": "./src/world.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "effect-tsgo tsc -p . --noEmit"
+  },
+  "dependencies": {
+    "@effect/platform-node": "4.2.1",
+    "@homelab/domain": "0.1.0",
+    "@homelab/github": "0.1.0",
+    "@homelab/k8s": "0.1.0",
+    "@homelab/victoriametrics": "0.1.0",
+    "effect": "4.2.1"
+  },
+  "devDependencies": {
+    "@effect/vitest": "4.2.1"
+  }
+}

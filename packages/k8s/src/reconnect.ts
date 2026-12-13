@@ -1,0 +1,158 @@
+import { Clock, Duration, Effect, Random, Stream } from "effect";
+
+import type { KubernetesError } from "./errors.ts";
+import { isPermanent } from "./errors.ts";
+
+// A dropped connection retries forever, backing off from the base to the
+// cap with jitter; a connection that stayed healthy for resetAfter resets
+// the backoff to the base, so a long-lived watch that eventually drops
+// reconnects fast instead of waiting out a grown delay. Permission
+// failures fail through: retrying a 401 hides it from the page.
+export interface ReconnectPolicy {
+  readonly baseMs: number;
+  readonly capMs: number;
+  readonly resetAfterMs: number;
+}
+
+export const defaultPolicy: ReconnectPolicy = {
+  baseMs: 1000,
+  capMs: 30_000,
+  resetAfterMs: 30_000,
+};
+
+// What happened to the last attempt, reported through `onStatus` so the
+// fold can say whether its data is live, ageing through a reconnect, or
+// gone because the API refused us. `attempt` fires when a connection
+// starts producing again.
+export type ReconnectStatus =
+  | { readonly _tag: "live" }
+  | { readonly _tag: "reconnecting"; readonly reason: string }
+  | { readonly _tag: "permanent"; readonly reason: string };
+
+const JITTER_MIN = 0.8;
+const JITTER_MAX = 1.2;
+
+// failures counts the drops so far: the first retry waits the base, each
+// further drop doubles up to the cap, and a reset counts as fresh.
+export const delayFor = (
+  policy: ReconnectPolicy,
+  failures: number
+): Effect.Effect<number> =>
+  Effect.map(Random.nextBetween(JITTER_MIN, JITTER_MAX), (jitter) => {
+    const growth = failures === 0 ? 0 : failures - 1;
+    const raw = Math.min(policy.baseMs * 2 ** growth, policy.capMs);
+    return raw * jitter;
+  });
+
+// A connection that stayed healthy for resetAfter resets the growth: the
+// measurement covers both dropped and cleanly-closed attempts, because
+// the watch stream ends rather than fails when the server hangs up.
+const nextFailures = (
+  startedAt: number,
+  failures: number,
+  policy: ReconnectPolicy
+): Effect.Effect<number> =>
+  Effect.map(Clock.currentTimeMillis, (now) =>
+    now - startedAt >= policy.resetAfterMs ? 0 : failures + 1
+  );
+
+const sleepBackoff = (
+  policy: ReconnectPolicy,
+  next: number
+): Effect.Effect<void> =>
+  Effect.flatMap(delayFor(policy, next), (ms) =>
+    Effect.sleep(Duration.millis(ms))
+  );
+
+export interface ReconnectHooks {
+  // Fires once per state transition: reconnecting when an attempt fails
+  // or closes, live when the next attempt produces, permanent when the
+  // stream gives up. The observer sees failures, not data.
+  readonly onStatus?:
+    | ((status: ReconnectStatus) => Effect.Effect<void>)
+    | undefined;
+}
+
+// `open` starts one attempt: a stream that ends in failure when the
+// connection drops. The returned stream never ends on transient failures;
+// each attempt begins after the measured backoff, and every wait is logged
+// so a slow reconnect is visible in the panel's own logs.
+export const withReconnectTuned = <A, R>(
+  open: () => Stream.Stream<A, KubernetesError, R>,
+  policy: ReconnectPolicy,
+  hooks: ReconnectHooks = {}
+): Stream.Stream<A, KubernetesError, R> => {
+  const report = (status: ReconnectStatus): Effect.Effect<void> =>
+    hooks.onStatus === undefined ? Effect.void : hooks.onStatus(status);
+
+  // A live connection is one whose attempt outlived the first element:
+  // signal live only after the attempt produced something, so a flapping
+  // connect/disconnect never claims data is fresh.
+  const attemptLive = () => Stream.tap(open(), () => report({ _tag: "live" }));
+
+  const backoff = (
+    startedAt: number,
+    failures: number,
+    reason: string
+  ): Stream.Stream<A, KubernetesError, R> =>
+    Stream.flatMap(
+      Stream.fromEffect(
+        Effect.flatMap(nextFailures(startedAt, failures, policy), (next) =>
+          Effect.as(
+            Effect.tap(sleepBackoff(policy, next), () =>
+              Effect.logWarning(`kubernetes watch retrying after ${reason}`)
+            ),
+            next
+          )
+        )
+      ),
+      (next) => loop(next)
+    );
+
+  // Mutual recursion with backoff: one cycle, two halves.
+  const loop = (failures: number): Stream.Stream<A, KubernetesError, R> =>
+    Stream.unwrap(
+      Effect.map(Clock.currentTimeMillis, (startedAt) =>
+        Stream.concat(
+          Stream.catchTag(
+            attemptLive(),
+            "KubernetesError",
+            (error: KubernetesError) =>
+              isPermanent(error)
+                ? Stream.unwrap(
+                    Effect.as(
+                      report({ _tag: "permanent", reason: error.message }),
+                      Stream.fail(error)
+                    )
+                  )
+                : Stream.unwrap(
+                    Effect.as(
+                      report({ _tag: "reconnecting", reason: error.message }),
+                      backoff(startedAt, failures, error.message)
+                    )
+                  )
+          ),
+          // A clean server close is a drop, not a success: the watch
+          // never ends on purpose.
+          Stream.unwrap(
+            Effect.as(
+              report({
+                _tag: "reconnecting",
+                reason: "the watch stream closed",
+              }),
+              backoff(startedAt, failures, "the watch stream closed")
+            )
+          )
+        )
+      )
+    );
+
+  return loop(0);
+};
+
+export const withReconnect = <A, R>(
+  open: () => Stream.Stream<A, KubernetesError, R>,
+  policy: ReconnectPolicy = defaultPolicy,
+  hooks: ReconnectHooks = {}
+): Stream.Stream<A, KubernetesError, R> =>
+  withReconnectTuned(open, policy, hooks);

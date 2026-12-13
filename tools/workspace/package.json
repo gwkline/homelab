@@ -1,0 +1,28 @@
+{
+  "name": "@homelab/workspace",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/workspace.ts",
+    "./auth": "./src/auth.ts",
+    "./config": "./src/config.ts",
+    "./errors": "./src/errors.ts",
+    "./live": "./src/live.ts",
+    "./repos": "./src/repos.ts",
+    "./report": "./src/report.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "effect-tsgo tsc -p . --noEmit"
+  },
+  "dependencies": {
+    "@homelab/process": "0.1.0",
+    "effect": "4.2.1"
+  },
+  "devDependencies": {
+    "@effect/platform-node": "^4.2.1",
+    "@effect/vitest": "4.2.1",
+    "@types/node": "26.6.6"
+  }
+}

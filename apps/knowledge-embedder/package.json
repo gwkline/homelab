@@ -9,7 +9,8 @@
     "typecheck": "tsc -p . --noEmit"
   },
   "dependencies": {
-    "@huggingface/transformers": "4.3.2"
+    "@huggingface/transformers": "4.3.2",
+    "effect": "4.2.1"
   },
   "devDependencies": {
     "@hono/node-server": "2.1.8",

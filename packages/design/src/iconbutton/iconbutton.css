@@ -1,0 +1,57 @@
+/* The icon-only control: a square tile on the 4px grid, quiet at rest and
+ * tinted under the pointer. Colour and size come from the tokens so both
+ * themes and the type scale drive it. */
+.icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--s8);
+  height: var(--s8);
+  padding: 0;
+  border: var(--hairline) solid transparent;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
+}
+
+.icon-button:hover:not(:disabled) {
+  background: var(--surface-muted);
+  color: var(--fg);
+}
+
+.icon-button:disabled {
+  color: var(--fg-subtle);
+  cursor: not-allowed;
+}
+
+.icon-button-wrap {
+  display: inline-flex;
+}
+
+/* The positioner is a manual popover; the browser gives it a border,
+ * padding, a background and overflow, so reset those here and style the
+ * popup instead. */
+.icon-button-positioner {
+  padding: 0;
+  border: 0;
+  margin: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+.icon-button-tip {
+  padding: var(--s1) var(--s2);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: var(--shadow-overlay);
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-line);
+  white-space: nowrap;
+}

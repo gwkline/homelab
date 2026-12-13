@@ -1,3 +1,7 @@
+// slop: the sink and the error it fails with are one contract; splitting the
+// error into its own file would let callers depend on it without the class
+// whose behaviour defines it.
+// oxlint-disable max-classes-per-file
 /**
  * Postgres pipeline sink: chunk → embed → upsert in one transaction, plus
  * two-clock deletion for tombstones. Embeddings use the same
@@ -5,9 +9,12 @@
  * come from one model.
  */
 
+import { Data, Result, Schema } from "effect";
+
 import { embeddingWorkerConfigFromEnv } from "../../src/embedder.ts";
 import type { EmbeddingWorkerConfig } from "../../src/embedder.ts";
 import type { GitSourceManifest } from "../../src/git-source.ts";
+import { GitSourceManifestSchema } from "../../src/git/sync.ts";
 import { processDocumentVersion } from "../../src/ingest.ts";
 import type { DocumentIngestOutcome } from "../../src/ingest.ts";
 import type { PgPool } from "../../src/pg-client.ts";
@@ -23,6 +30,24 @@ import type {
   PipelineSinkOutcome,
 } from "./pipeline-worker.ts";
 
+// The ways the sink can refuse data it cannot represent: a manifest row that
+// does not match the schema, or a document that is not a document version.
+export const KnowledgeSinkErrorKindSchema = Schema.Literals([
+  "manifest",
+  "document",
+]);
+export type KnowledgeSinkErrorKind = typeof KnowledgeSinkErrorKindSchema.Type;
+
+export class KnowledgeSinkError extends Data.TaggedError("KnowledgeSinkError")<{
+  readonly kind: KnowledgeSinkErrorKind;
+  readonly message: string;
+}> {}
+
+export const knowledgeSinkError = (
+  kind: KnowledgeSinkErrorKind,
+  message: string
+): KnowledgeSinkError => new KnowledgeSinkError({ kind, message });
+
 export interface PgSinkOptions {
   /** Embedding worker config; defaults to the shared env knobs. */
   config?: EmbeddingWorkerConfig;
@@ -31,6 +56,28 @@ export interface PgSinkOptions {
   log?: (entry: Record<string, string | number | boolean | null>) => void;
 }
 
+const PipelineDocumentSchema = Schema.Struct({
+  content: Schema.String,
+  documentId: Schema.NonEmptyString,
+  externalId: Schema.NonEmptyString,
+  format: Schema.Literals(["code", "markdown", "text"]),
+  namespace: Schema.NonEmptyString,
+  source: Schema.NonEmptyString,
+  title: Schema.NullOr(Schema.String),
+  url: Schema.NullOr(Schema.String),
+  versionId: Schema.NonEmptyString,
+});
+
+const ManifestRowSchema = Schema.Struct({
+  commit_sha: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  entries: Schema.optionalKey(Schema.Unknown),
+});
+
+const decodeManifest = Schema.decodeUnknownResult(GitSourceManifestSchema);
+const decodeManifestRow = Schema.decodeUnknownResult(ManifestRowSchema);
+const decodeDocument = Schema.decodeUnknownResult(PipelineDocumentSchema);
+const decodeDocumentId = Schema.decodeUnknownResult(Schema.NonEmptyString);
+
 const asManifest = (
   row: Record<string, unknown> | undefined,
   sourceKey: string
@@ -38,22 +85,25 @@ const asManifest = (
   if (row === undefined) {
     return { commitSha: null, entries: {}, sourceKey };
   }
-  const { entries } = row;
-  if (
-    typeof entries !== "object" ||
-    entries === null ||
-    Array.isArray(entries)
-  ) {
-    throw new TypeError(
+  const decodedRow = decodeManifestRow(row);
+  if (Result.isFailure(decodedRow)) {
+    throw knowledgeSinkError(
+      "manifest",
+      "knowledge-sink: the manifest row did not decode"
+    );
+  }
+  const decoded = decodeManifest({
+    commitSha: decodedRow.success.commit_sha ?? null,
+    entries: decodedRow.success.entries ?? {},
+    sourceKey,
+  });
+  if (Result.isFailure(decoded)) {
+    throw knowledgeSinkError(
+      "manifest",
       "knowledge-sink: manifest entries are not a JSON object"
     );
   }
-  const commitSha = row["commit_sha"];
-  return {
-    commitSha: typeof commitSha === "string" ? commitSha : null,
-    entries: entries as Record<string, never>,
-    sourceKey,
-  };
+  return decoded.success;
 };
 
 /**
@@ -82,6 +132,14 @@ export class PgKnowledgeSink implements PipelineSink, GitManifestStore {
   }
 
   async saveManifest(manifest: GitSourceManifest): Promise<void> {
+    const decoded = decodeManifest(manifest);
+    if (Result.isFailure(decoded)) {
+      throw knowledgeSinkError(
+        "manifest",
+        "knowledge-sink: the manifest to save did not decode"
+      );
+    }
+    const { commitSha, entries, sourceKey } = decoded.success;
     await this.pool.query(
       `INSERT INTO git_source_manifest (source_key, commit_sha, entries)
 VALUES ($1, $2, $3::jsonb)
@@ -89,25 +147,33 @@ ON CONFLICT (source_key) DO UPDATE SET
   commit_sha = EXCLUDED.commit_sha,
   entries = EXCLUDED.entries,
   updated_at = now()`,
-      [manifest.sourceKey, manifest.commitSha, JSON.stringify(manifest.entries)]
+      [sourceKey, commitSha, JSON.stringify(entries)]
     );
   }
 
   async processDocumentVersion(
     doc: PipelineDocument
   ): Promise<PipelineSinkOutcome> {
+    const decoded = decodeDocument(doc);
+    if (Result.isFailure(decoded)) {
+      throw knowledgeSinkError(
+        "document",
+        `knowledge-sink: document ${JSON.stringify(doc.documentId)} did not decode`
+      );
+    }
+    const version = decoded.success;
     const outcome: DocumentIngestOutcome = await processDocumentVersion(
       this.pool,
       {
-        content: doc.content,
-        documentId: doc.documentId,
-        externalId: doc.externalId,
-        format: doc.format,
-        namespace: doc.namespace,
-        source: doc.source,
-        title: doc.title,
-        url: doc.url,
-        versionId: doc.versionId,
+        content: version.content,
+        documentId: version.documentId,
+        externalId: version.externalId,
+        format: version.format,
+        namespace: version.namespace,
+        source: version.source,
+        title: version.title,
+        url: version.url,
+        versionId: version.versionId,
       },
       {
         config: this.config,
@@ -121,10 +187,17 @@ ON CONFLICT (source_key) DO UPDATE SET
   }
 
   async tombstoneDocument(documentId: string): Promise<void> {
+    const decoded = decodeDocumentId(documentId);
+    if (Result.isFailure(decoded)) {
+      throw knowledgeSinkError(
+        "document",
+        "knowledge-sink: tombstone document id must be a non-empty string"
+      );
+    }
     await withTransaction(this.pool, async (client) => {
-      const tombstone = buildDocumentTombstone(documentId);
+      const tombstone = buildDocumentTombstone(decoded.success);
       await client.query(tombstone.text, tombstone.params);
-      const supersede = buildChunkSupersede(documentId);
+      const supersede = buildChunkSupersede(decoded.success);
       await client.query(supersede.text, supersede.params);
     });
   }

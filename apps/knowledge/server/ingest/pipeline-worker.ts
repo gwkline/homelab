@@ -7,15 +7,19 @@
  *   one `document-version` job per change; other kinds have no crawler.
  *
  * Leases, retries, and dead-lettering live in worker.ts. Bodies never reach
- * logs.
+ * logs. The handler is an Effect whose promise shape is the legacy adapter
+ * the queue worker still calls; `parseDocumentVersionPayload` is the
+ * synchronous edge the app and the older tests use.
  */
 
 import { createHash } from "node:crypto";
 
+import { Data, Effect, Result, Schema } from "effect";
+
 import { chunkDocumentVersion } from "../../src/chunk.ts";
-import type { ChunkFormat } from "../../src/chunk.ts";
+import { ChunkFormatSchema } from "../../src/chunk/schema.ts";
+import type { ChunkFormat } from "../../src/chunk/schema.ts";
 import { classifyContent } from "../../src/git-source.ts";
-import type { GitSyncReport } from "../../src/git-source.ts";
 import type { Logger } from "../../src/log.ts";
 import { readGitHubBlob } from "./git-fetch.ts";
 import { syncGitSourceDocuments } from "./git-sync.ts";
@@ -41,64 +45,126 @@ export const sha256Hex = (text: string): string =>
 export const DEFAULT_MAX_CONTENT_BYTES = 1_048_576;
 export const DEFAULT_FETCH_TIMEOUT_MS = 15_000;
 
-export interface PipelineConfig {
-  /** Extracted-text cap for fetched content; larger bodies fail the job. */
-  maxContentBytes: number;
+// Every reason the pipeline can refuse a job. The kinds stay distinct so the
+// queue records a useful reason without parsing the message.
+export const PipelineErrorKindSchema = Schema.Literals([
+  "config",
+  "fetch",
+  "hash-mismatch",
+  "kind",
+  "payload",
+  "sink",
+  "source-kind",
+  "source-url",
+  "store",
+  "sync",
+  "too-large",
+]);
+export type PipelineErrorKind = typeof PipelineErrorKindSchema.Type;
+
+export class PipelineError extends Data.TaggedError("PipelineError")<{
+  readonly kind: PipelineErrorKind;
+  readonly message: string;
+}> {}
+
+const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0));
+const PositiveIntFromString = Schema.FiniteFromString.check(
+  Schema.isInt(),
+  Schema.isGreaterThan(0)
+);
+
+export const PipelineConfigSchema = Schema.Struct({
   /** Per-request timeout for url/web fetches. */
-  fetchTimeoutMs: number;
+  fetchTimeoutMs: PositiveInt,
+  /** Extracted-text cap for fetched content; larger bodies fail the job. */
+  maxContentBytes: PositiveInt,
   /**
    * Prefixes every cloned or fetched URL must match. Checked again here
    * because stored sources predate the API check.
    */
-  sourceUrlPrefixes: readonly string[];
-}
+  sourceUrlPrefixes: Schema.Array(Schema.String),
+});
+export type PipelineConfig = typeof PipelineConfigSchema.Type;
 
-const positiveIntOr = (
+const decodeConfig = Schema.decodeUnknownSync(PipelineConfigSchema);
+const decodePositiveIntFromString = Schema.decodeUnknownResult(
+  PositiveIntFromString
+);
+
+const messageOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
+const asPipelineError = (
+  kind: PipelineErrorKind,
+  cause: unknown
+): PipelineError =>
+  cause instanceof PipelineError
+    ? cause
+    : new PipelineError({ kind, message: messageOf(cause) });
+
+const positiveIntFromEnv = (
   env: Record<string, string | undefined>,
   name: string,
   fallback: number
-): number => {
+): Effect.Effect<number, PipelineError> => {
   const raw = env[name];
   if (raw === undefined || raw.trim() === "") {
-    return fallback;
+    return Effect.succeed(fallback);
   }
-  const value = Math.trunc(Number(raw));
-  return Number.isInteger(value) && value > 0 ? value : Number.NaN;
+  return Effect.fromResult(
+    Result.mapError(
+      decodePositiveIntFromString(raw.trim()),
+      () =>
+        new PipelineError({
+          kind: "config",
+          message: `${name} must be a positive integer, got ${JSON.stringify(raw)}`,
+        })
+    )
+  );
 };
 
+const decodeConfigEffect = (
+  input: unknown
+): Effect.Effect<PipelineConfig, PipelineError> =>
+  Schema.decodeUnknownEffect(PipelineConfigSchema)(input).pipe(
+    Effect.mapError(
+      (issue) => new PipelineError({ kind: "config", message: issue.message })
+    )
+  );
+
+// The settings, decoded once from their environment. A bad value is an issue
+// at startup, never a silently truncated number.
+export const pipelineConfig = (
+  env: Record<string, string | undefined>
+): Effect.Effect<PipelineConfig, PipelineError> =>
+  Effect.gen(function* loadPipelineConfig() {
+    const maxContentBytes = yield* positiveIntFromEnv(
+      env,
+      "KNOWLEDGE_INGEST_MAX_CONTENT_BYTES",
+      DEFAULT_MAX_CONTENT_BYTES
+    );
+    const fetchTimeoutMs = yield* positiveIntFromEnv(
+      env,
+      "KNOWLEDGE_INGEST_FETCH_TIMEOUT_MS",
+      DEFAULT_FETCH_TIMEOUT_MS
+    );
+    const sourceUrlPrefixes = yield* Effect.try({
+      catch: (cause) =>
+        new PipelineError({ kind: "config", message: messageOf(cause) }),
+      try: () => sourceUrlPrefixesFromEnv(env),
+    });
+    return yield* decodeConfigEffect({
+      fetchTimeoutMs,
+      maxContentBytes,
+      sourceUrlPrefixes,
+    });
+  });
+
+// The entrypoint builds the handler synchronously today; this adapter runs the
+// same Effect so the legacy edge cannot drift from the Schema path.
 export const pipelineConfigFromEnv = (
   env: Record<string, string | undefined>
-): PipelineConfig => {
-  const maxContentBytes = positiveIntOr(
-    env,
-    "KNOWLEDGE_INGEST_MAX_CONTENT_BYTES",
-    DEFAULT_MAX_CONTENT_BYTES
-  );
-  const fetchTimeoutMs = positiveIntOr(
-    env,
-    "KNOWLEDGE_INGEST_FETCH_TIMEOUT_MS",
-    DEFAULT_FETCH_TIMEOUT_MS
-  );
-  if (!Number.isInteger(maxContentBytes)) {
-    throw new TypeError(
-      `KNOWLEDGE_INGEST_MAX_CONTENT_BYTES must be a positive integer, got ${JSON.stringify(
-        env.KNOWLEDGE_INGEST_MAX_CONTENT_BYTES
-      )}`
-    );
-  }
-  if (!Number.isInteger(fetchTimeoutMs)) {
-    throw new TypeError(
-      `KNOWLEDGE_INGEST_FETCH_TIMEOUT_MS must be a positive integer, got ${JSON.stringify(
-        env.KNOWLEDGE_INGEST_FETCH_TIMEOUT_MS
-      )}`
-    );
-  }
-  return {
-    fetchTimeoutMs,
-    maxContentBytes,
-    sourceUrlPrefixes: sourceUrlPrefixesFromEnv(env),
-  };
-};
+): PipelineConfig => Effect.runSync(pipelineConfig(env));
 
 /** The normalized document the sink ingests. */
 export interface PipelineDocument {
@@ -114,11 +180,12 @@ export interface PipelineDocument {
   versionId: string;
 }
 
-export interface PipelineSinkOutcome {
+export const PipelineSinkOutcomeSchema = Schema.Struct({
   /** Chunks persisted (embedded or queued for the re-embed backfill). */
-  chunks: number;
-  status: "ok" | "partial";
-}
+  chunks: Schema.Natural,
+  status: Schema.Literals(["ok", "partial"]),
+});
+export type PipelineSinkOutcome = typeof PipelineSinkOutcomeSchema.Type;
 
 /**
  * Persistence boundary: chunk → embed → upsert. Tombstoned documents stop
@@ -142,127 +209,80 @@ export interface PipelineDeps {
   store: IngestStore;
 }
 
-const FORMATS: ReadonlySet<string> = new Set(["markdown", "code", "text"]);
+// The untrusted payload carried by a `document-version` job. `format`, `title`
+// and `url` are absent when the source has no hint, so absence and null stay
+// distinct. Content, ids and namespace must name something.
+export const PipelineDocumentVersionSchema = Schema.Struct({
+  content: Schema.NonEmptyString,
+  documentId: Schema.NonEmptyString,
+  externalId: Schema.NonEmptyString,
+  format: Schema.optional(ChunkFormatSchema),
+  namespace: Schema.NonEmptyString,
+  provenance: Schema.optional(
+    Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown))
+  ),
+  source: Schema.NonEmptyString,
+  title: Schema.optional(Schema.NullOr(Schema.String)),
+  url: Schema.optional(Schema.NullOr(Schema.String)),
+  versionId: Schema.NonEmptyString,
+});
+type DecodedDocumentVersion = typeof PipelineDocumentVersionSchema.Type;
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-/** Required non-empty string field of a `document-version` payload. */
-const requiredString = (
-  payload: Record<string, unknown>,
-  key: string,
-  jobId: string
-): string => {
-  const value = payload[key];
-  if (typeof value !== "string" || value.length === 0) {
-    throw new TypeError(
-      `pipeline: job ${jobId} documentVersion has no string ${key}`
-    );
-  }
-  return value;
+export type ParsedDocumentVersion = Omit<DocumentVersionPayload, "format"> & {
+  format?: ChunkFormat;
 };
 
-/** Optional chunk-format field of a `document-version` payload. */
-const optionalFormat = (
-  payload: Record<string, unknown>,
+const decodeDocumentVersionPayload = Schema.decodeUnknownEffect(
+  PipelineDocumentVersionSchema
+);
+
+const normalizeDocumentVersion = (
+  decoded: DecodedDocumentVersion
+): ParsedDocumentVersion => ({
+  content: decoded.content,
+  documentId: decoded.documentId,
+  externalId: decoded.externalId,
+  ...(decoded.format === undefined ? {} : { format: decoded.format }),
+  namespace: decoded.namespace,
+  // An absent provenance and an explicit null both mean "none recorded".
+  provenance: decoded.provenance ?? null,
+  source: decoded.source,
+  ...(decoded.title === undefined ? {} : { title: decoded.title }),
+  ...(decoded.url === undefined ? {} : { url: decoded.url }),
+  versionId: decoded.versionId,
+});
+
+/** Validate a `document-version` payload, failing through the error channel. */
+export const documentVersionPayload = (
+  payload: unknown,
   jobId: string
-): ChunkFormat | undefined => {
-  const { format } = payload;
-  if (format === undefined) {
-    return undefined;
-  }
-  if (!FORMATS.has(String(format))) {
-    throw new TypeError(
-      `pipeline: job ${jobId} documentVersion format ${JSON.stringify(
-        format
-      )} is not a chunk format`
-    );
-  }
-  return format as ChunkFormat;
-};
+): Effect.Effect<ParsedDocumentVersion, PipelineError> =>
+  decodeDocumentVersionPayload(payload).pipe(
+    Effect.mapError(
+      (issue) =>
+        new PipelineError({
+          kind: "payload",
+          message: `pipeline: job ${jobId} document-version payload is invalid: ${issue.message}`,
+        })
+    ),
+    Effect.map(normalizeDocumentVersion)
+  );
 
-/** Optional string-or-null field; preserves absent (`undefined`) vs explicit `null`. */
-const optionalString = (
-  payload: Record<string, unknown>,
-  key: string,
-  jobId: string
-): string | null | undefined => {
-  const value = payload[key];
-  if (value === undefined || value === null) {
-    return value;
-  }
-  if (typeof value !== "string") {
-    throw new TypeError(
-      `pipeline: job ${jobId} documentVersion ${key} must be a string or null`
-    );
-  }
-  return value;
-};
-
-/** Optional provenance object (or null) of a `document-version` payload. */
-const optionalRecord = (
-  payload: Record<string, unknown>,
-  key: string,
-  jobId: string
-): Record<string, unknown> | null => {
-  const value = payload[key];
-  if (value === undefined) {
-    return null;
-  }
-  if (value === null) {
-    return null;
-  }
-  if (!isRecord(value)) {
-    throw new TypeError(
-      `pipeline: job ${jobId} documentVersion ${key} must be an object or null`
-    );
-  }
-  return value;
-};
-
-const stringOr = (value: unknown): string | null =>
-  typeof value === "string" && value.length > 0 ? value : null;
-
-/** Validate a `document-version` payload, throwing on malformed input. */
+/** The synchronous edge the app and the older tests call. */
 export const parseDocumentVersionPayload = (
   payload: unknown,
   jobId: string
-): Omit<DocumentVersionPayload, "format"> & { format?: ChunkFormat } => {
-  if (!isRecord(payload)) {
-    throw new TypeError(
-      `pipeline: job ${jobId} documentVersion payload is not an object`
-    );
-  }
-  const content = requiredString(payload, "content", jobId);
-  const documentId = requiredString(payload, "documentId", jobId);
-  const externalId = requiredString(payload, "externalId", jobId);
-  const namespace = requiredString(payload, "namespace", jobId);
-  const source = requiredString(payload, "source", jobId);
-  const versionId = requiredString(payload, "versionId", jobId);
-  const format = optionalFormat(payload, jobId);
-  const title = optionalString(payload, "title", jobId);
-  const url = optionalString(payload, "url", jobId);
-  const provenance = optionalRecord(payload, "provenance", jobId);
-  return {
-    content,
-    documentId,
-    externalId,
-    ...(format === undefined ? {} : { format }),
-    namespace,
-    provenance,
-    source,
-    ...(title === undefined ? {} : { title }),
-    ...(url === undefined ? {} : { url }),
-    versionId,
-  };
-};
+): ParsedDocumentVersion =>
+  Effect.runSync(documentVersionPayload(payload, jobId));
 
 /** String field from provenance (git-source records `commitSha`/`ref`). */
 const provenanceString = (
-  payload: DocumentVersionPayload,
+  payload: ParsedDocumentVersion,
   key: string
-): string | null =>
-  payload.provenance === null ? null : stringOr(payload.provenance[key]);
+): string | null => {
+  const value = payload.provenance?.[key];
+  return typeof value === "string" && value.length > 0 ? value : null;
+};
 
 /** Map a document source label onto the ledger's source kinds. */
 const ledgerSourceKind = (sourceLabel: string): IngestSourceInput["kind"] => {
@@ -279,286 +299,378 @@ const ledgerSourceKind = (sourceLabel: string): IngestSourceInput["kind"] => {
   return "url";
 };
 
-const tooLarge = (bytes: number, cap: number): Error =>
-  new Error(
-    `pipeline: fetched body is ${bytes}+ bytes, above the ${cap} byte cap`
-  );
+const tooLarge = (bytes: number, cap: number): string =>
+  `pipeline: fetched body is ${bytes}+ bytes, above the ${cap} byte cap`;
+
+interface CappedRead {
+  readonly body: Uint8Array;
+  /** The size that exceeded the cap, or null when the body fit. */
+  readonly overBy: number | null;
+}
 
 /** Reads at most `cap` bytes, cancelling the stream as soon as it runs over. */
-const readCapped = async (
+const readCapped = (
   response: Response,
   cap: number
-): Promise<Uint8Array> => {
-  const declared = Number(response.headers.get("content-length"));
-  if (Number.isFinite(declared) && declared > cap) {
-    await response.body?.cancel();
-    throw tooLarge(declared, cap);
-  }
-  if (response.body === null) {
-    return new Uint8Array();
-  }
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  // Leaving the loop early cancels the stream, so the rest is never read.
-  for await (const chunk of response.body) {
-    total += chunk.byteLength;
-    if (total > cap) {
-      throw tooLarge(total, cap);
-    }
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks, total);
-};
+): Effect.Effect<CappedRead, PipelineError> =>
+  Effect.tryPromise({
+    catch: (cause) => asPipelineError("fetch", cause),
+    try: async (): Promise<CappedRead> => {
+      const header = response.headers.get("content-length");
+      const declared = header === null ? null : Number(header);
+      if (declared !== null && Number.isFinite(declared) && declared > cap) {
+        await response.body?.cancel();
+        return { body: new Uint8Array(), overBy: declared };
+      }
+      if (response.body === null) {
+        return { body: new Uint8Array(), overBy: null };
+      }
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      // Returning from the loop closes the iterator, which cancels the stream.
+      for await (const chunk of response.body) {
+        total += chunk.byteLength;
+        if (total > cap) {
+          return { body: new Uint8Array(), overBy: total };
+        }
+        chunks.push(chunk);
+      }
+      return { body: Buffer.concat(chunks, total), overBy: null };
+    },
+  });
 
 /** Fetch url/web content, capped at `maxContentBytes`; the caller verifies the hash. */
-const fetchText = async (
+const fetchText = (
   url: string,
   config: PipelineConfig,
   fetchImpl: typeof fetch
-): Promise<string> => {
-  let response: Response;
-  try {
-    response = await fetchImpl(url, {
-      headers: { accept: "text/plain;q=0.9, text/*;q=0.8, */*;q=0.5" },
-      redirect: "follow",
-      signal: AbortSignal.timeout(config.fetchTimeoutMs),
+): Effect.Effect<string, PipelineError> =>
+  Effect.gen(function* fetchTextContent() {
+    const response = yield* Effect.tryPromise({
+      catch: (cause) =>
+        new PipelineError({
+          kind: "fetch",
+          message: `pipeline: fetch failed: ${messageOf(cause)}`,
+        }),
+      try: () =>
+        fetchImpl(url, {
+          headers: { accept: "text/plain;q=0.9, text/*;q=0.8, */*;q=0.5" },
+          redirect: "follow",
+          signal: AbortSignal.timeout(config.fetchTimeoutMs),
+        }),
     });
-  } catch (error) {
-    throw new Error(
-      `pipeline: fetch failed: ${error instanceof Error ? error.message : String(error)}`,
-      { cause: error }
-    );
-  }
-  if (!response.ok) {
-    throw new Error(`pipeline: fetch returned HTTP ${response.status}`);
-  }
-  const body = await readCapped(response, config.maxContentBytes);
-  return new TextDecoder("utf-8").decode(body);
-};
+    if (!response.ok) {
+      return yield* new PipelineError({
+        kind: "fetch",
+        message: `pipeline: fetch returned HTTP ${response.status}`,
+      });
+    }
+    const read = yield* readCapped(response, config.maxContentBytes);
+    if (read.overBy !== null) {
+      return yield* new PipelineError({
+        kind: "too-large",
+        message: tooLarge(read.overBy, config.maxContentBytes),
+      });
+    }
+    return new TextDecoder("utf-8").decode(read.body);
+  });
 
 const formatFor = (pathish: string): ChunkFormat =>
   classifyContent(pathish).contentKind;
 
+interface IngestResult {
+  chunksIngested: number;
+  documentsIngested: number;
+}
+
 export const createPipelineHandler = (deps: PipelineDeps): JobHandler => {
-  const config = deps.config ?? {
-    fetchTimeoutMs: DEFAULT_FETCH_TIMEOUT_MS,
-    maxContentBytes: DEFAULT_MAX_CONTENT_BYTES,
-    sourceUrlPrefixes: DEFAULT_SOURCE_URL_PREFIXES,
-  };
-  const allowedUrl = (url: string, jobId: string): string => {
-    if (!isAllowedSourceUrl(url, config.sourceUrlPrefixes)) {
-      throw new Error(
-        `pipeline: job ${jobId} source url is not under an allowed https prefix`
-      );
+  const config = decodeConfig(
+    deps.config ?? {
+      fetchTimeoutMs: DEFAULT_FETCH_TIMEOUT_MS,
+      maxContentBytes: DEFAULT_MAX_CONTENT_BYTES,
+      sourceUrlPrefixes: [...DEFAULT_SOURCE_URL_PREFIXES],
     }
-    return url;
-  };
+  );
   const fetchImpl = deps.fetchImpl ?? fetch;
   const log = deps.logger;
+  const allowedUrl = (
+    url: string,
+    jobId: string
+  ): Effect.Effect<string, PipelineError> =>
+    isAllowedSourceUrl(url, config.sourceUrlPrefixes)
+      ? Effect.succeed(url)
+      : Effect.fail(
+          new PipelineError({
+            kind: "source-url",
+            message: `pipeline: job ${jobId} source url is not under an allowed https prefix`,
+          })
+        );
 
-  const ingest = async (
+  const ingest = (
     doc: PipelineDocument,
     job: ClaimedJob,
     ledger: DocumentPayload
-  ): Promise<{ chunksIngested: number; documentsIngested: number }> => {
-    const outcome = await deps.sink.processDocumentVersion(doc);
-    await deps.store.publishDocumentVersion(ledger, outcome.chunks);
-    log?.info("pipeline ingested", {
-      chunks: outcome.chunks,
-      documentId: doc.documentId,
-      jobId: job.jobId,
-      kind: job.kind,
-      namespace: doc.namespace,
-      status: outcome.status,
-      versionId: doc.versionId,
-    });
-    return { chunksIngested: outcome.chunks, documentsIngested: 1 };
-  };
-
-  const handleDocumentVersion = async (
-    job: ClaimedJob
-  ): Promise<{ chunksIngested: number; documentsIngested: number }> => {
-    if (job.payload.kind !== "document-version") {
-      throw new Error("pipeline: expected a document-version payload");
-    }
-    const payload = parseDocumentVersionPayload(
-      job.payload.documentVersion,
-      job.jobId
-    );
-    const doc: PipelineDocument = {
-      content: payload.content,
-      documentId: payload.documentId,
-      externalId: payload.externalId,
-      format:
-        payload.format === undefined
-          ? formatFor(payload.externalId)
-          : payload.format,
-      namespace: payload.namespace,
-      source: payload.source,
-      title: payload.title ?? null,
-      url: payload.url ?? null,
-      versionId: payload.versionId,
-    };
-    return await ingest(doc, job, {
-      contentHash: sha256Hex(payload.content),
-      externalId: payload.externalId,
-      namespace: payload.namespace,
-      provenance: {
-        ingestedAt: new Date().toISOString(),
-        ingestionEventId: job.jobId,
-      },
-      source: {
-        kind: ledgerSourceKind(payload.source),
-        path: payload.externalId,
-        ref: provenanceString(payload, "ref"),
-        repo: null,
-        sourceId: job.sourceId,
-        url: payload.url ?? null,
-      },
-      tags: [],
-      title: payload.title ?? null,
-      version: {
-        commit: provenanceString(payload, "commitSha"),
-        versionId: payload.versionId,
-      },
-    });
-  };
-
-  const handleDocument = async (
-    job: ClaimedJob
-  ): Promise<{ chunksIngested: number; documentsIngested: number }> => {
-    if (job.payload.kind !== "document") {
-      throw new Error("pipeline: expected a document payload");
-    }
-    const payload = job.payload.document;
-    const { source } = payload;
-    let content: string;
-    let documentId: string;
-    if (source.kind === "github") {
-      const repositoryUrl =
-        source.url ??
-        (source.repo === null ? null : `https://github.com/${source.repo}`);
-      const blob = await readGitHubBlob({
-        maxBlobBytes: config.maxContentBytes,
-        namespace: payload.namespace,
-        path: source.path ?? payload.externalId,
-        ref: source.ref ?? "main",
-        repo: null,
-        repositoryUrl:
-          repositoryUrl === null ? null : allowedUrl(repositoryUrl, job.jobId),
+  ): Effect.Effect<IngestResult, PipelineError> =>
+    Effect.gen(function* ingestDocument() {
+      const outcome = yield* Effect.tryPromise({
+        catch: (cause) => asPipelineError("sink", cause),
+        try: () => deps.sink.processDocumentVersion(doc),
       });
-      ({ documentId, text: content } = blob);
-    } else if (source.kind === "url" || source.kind === "web") {
-      const { url } = source;
-      if (url === null) {
-        throw new Error(
-          `pipeline: job ${job.jobId} url source has no url to fetch`
-        );
+      const decoded = yield* Schema.decodeUnknownEffect(
+        PipelineSinkOutcomeSchema
+      )(outcome).pipe(
+        Effect.mapError(
+          (issue) =>
+            new PipelineError({
+              kind: "sink",
+              message: `pipeline: sink outcome is invalid: ${issue.message}`,
+            })
+        )
+      );
+      yield* Effect.tryPromise({
+        catch: (cause) => asPipelineError("store", cause),
+        try: () => deps.store.publishDocumentVersion(ledger, decoded.chunks),
+      });
+      if (log !== undefined) {
+        yield* Effect.sync(() => {
+          log.info("pipeline ingested", {
+            chunks: decoded.chunks,
+            documentId: doc.documentId,
+            jobId: job.jobId,
+            kind: job.kind,
+            namespace: doc.namespace,
+            status: decoded.status,
+            versionId: doc.versionId,
+          });
+        });
       }
-      content = await fetchText(allowedUrl(url, job.jobId), config, fetchImpl);
-      documentId = `doc_${sha256Hex(
-        `${payload.namespace}|${source.sourceId}|${payload.externalId}`
-      ).slice(0, 40)}`;
-    } else {
-      throw new Error(
-        `pipeline: source kind ${source.kind} requires a mounted filesystem; route the document through a git or url source instead`
-      );
-    }
-    const contentHash = sha256Hex(content);
-    if (contentHash !== payload.contentHash) {
-      throw new Error(
-        `pipeline: content hash mismatch for ${payload.externalId}: event says ${payload.contentHash.slice(0, 12)}, source now ${contentHash.slice(0, 12)} — the event is stale; the next source sync picks up the new version`
-      );
-    }
-    const doc: PipelineDocument = {
-      content,
-      documentId,
-      externalId: payload.externalId,
-      format: formatFor(source.path ?? payload.externalId),
-      namespace: payload.namespace,
-      source: source.kind === "github" ? "git" : "url",
-      title: payload.title,
-      url: source.url,
-      versionId: payload.version.versionId,
-    };
-    return await ingest(doc, job, payload);
-  };
-
-  const handleSourceSync = async (
-    job: ClaimedJob
-  ): Promise<{ chunksIngested: number; documentsIngested: number }> => {
-    if (job.payload.kind !== "source_sync") {
-      throw new Error("pipeline: expected a source_sync payload");
-    }
-    const { source } = job.payload.sync;
-    if (source.kind !== "github") {
-      // Only git sources have a crawler; others ingest via explicit events.
-      log?.info("pipeline sync skipped (no crawler for source kind)", {
-        jobId: job.jobId,
-        kind: source.kind,
-        sourceId: source.sourceId,
-      });
-      return { chunksIngested: 0, documentsIngested: 0 };
-    }
-    let report: GitSyncReport;
-    try {
-      report = await syncGitSourceDocuments({
-        config: {
-          namespace: job.namespace,
-          ref: source.ref ?? "main",
-          repositoryUrl:
-            source.url === null ? null : allowedUrl(source.url, job.jobId),
-        },
-        ...(deps.gitSync === undefined ? {} : { gitSync: deps.gitSync }),
-        manifests: deps.manifests,
-        sink: deps.sink,
-        sourceId: source.sourceId,
-        store: deps.store,
-      });
-    } catch (error) {
-      throw new Error(
-        `pipeline: git sync failed for ${source.sourceId}: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-        { cause: error }
-      );
-    }
-    log?.info("pipeline git sync complete", {
-      added: report.added,
-      deleted: report.deleted,
-      jobId: job.jobId,
-      modified: report.modified,
-      renamed: report.renamed,
-      skippedBinary: report.skippedBinary,
-      skippedEmpty: report.skippedEmpty,
-      skippedSecret: report.skippedSecret,
-      skippedTooLarge: report.skippedTooLarge,
-      sourceId: source.sourceId,
-      unchanged: report.unchanged,
+      return { chunksIngested: decoded.chunks, documentsIngested: 1 };
     });
-    return {
-      chunksIngested: 0,
-      documentsIngested: report.added + report.modified + report.renamed,
-    };
-  };
 
-  const handler: JobHandler = async (job) => {
+  const handleDocumentVersion = (
+    job: ClaimedJob
+  ): Effect.Effect<IngestResult, PipelineError> =>
+    Effect.gen(function* handleVersion() {
+      if (job.payload.kind !== "document-version") {
+        return yield* new PipelineError({
+          kind: "kind",
+          message: "pipeline: expected a document-version payload",
+        });
+      }
+      const payload = yield* documentVersionPayload(
+        job.payload.documentVersion,
+        job.jobId
+      );
+      const doc: PipelineDocument = {
+        content: payload.content,
+        documentId: payload.documentId,
+        externalId: payload.externalId,
+        format:
+          payload.format === undefined
+            ? formatFor(payload.externalId)
+            : payload.format,
+        namespace: payload.namespace,
+        source: payload.source,
+        title: payload.title ?? null,
+        url: payload.url ?? null,
+        versionId: payload.versionId,
+      };
+      return yield* ingest(doc, job, {
+        contentHash: sha256Hex(payload.content),
+        externalId: payload.externalId,
+        namespace: payload.namespace,
+        provenance: {
+          ingestedAt: new Date().toISOString(),
+          ingestionEventId: job.jobId,
+        },
+        source: {
+          kind: ledgerSourceKind(payload.source),
+          path: payload.externalId,
+          ref: provenanceString(payload, "ref"),
+          repo: null,
+          sourceId: job.sourceId,
+          url: payload.url ?? null,
+        },
+        tags: [],
+        title: payload.title ?? null,
+        version: {
+          commit: provenanceString(payload, "commitSha"),
+          versionId: payload.versionId,
+        },
+      });
+    });
+
+  const handleDocument = (
+    job: ClaimedJob
+  ): Effect.Effect<IngestResult, PipelineError> =>
+    Effect.gen(function* handleFetch() {
+      if (job.payload.kind !== "document") {
+        return yield* new PipelineError({
+          kind: "kind",
+          message: "pipeline: expected a document payload",
+        });
+      }
+      const payload = job.payload.document;
+      const { source } = payload;
+      let content: string;
+      let documentId: string;
+      if (source.kind === "github") {
+        const repositoryUrl =
+          source.url ??
+          (source.repo === null ? null : `https://github.com/${source.repo}`);
+        const checkedUrl =
+          repositoryUrl === null
+            ? null
+            : yield* allowedUrl(repositoryUrl, job.jobId);
+        const blob = yield* Effect.tryPromise({
+          catch: (cause) => asPipelineError("fetch", cause),
+          try: () =>
+            readGitHubBlob({
+              maxBlobBytes: config.maxContentBytes,
+              namespace: payload.namespace,
+              path: source.path ?? payload.externalId,
+              ref: source.ref ?? "main",
+              repo: null,
+              repositoryUrl: checkedUrl,
+            }),
+        });
+        ({ documentId, text: content } = blob);
+      } else if (source.kind === "url" || source.kind === "web") {
+        const { url } = source;
+        if (url === null) {
+          return yield* new PipelineError({
+            kind: "source-url",
+            message: `pipeline: job ${job.jobId} url source has no url to fetch`,
+          });
+        }
+        const checkedUrl = yield* allowedUrl(url, job.jobId);
+        content = yield* fetchText(checkedUrl, config, fetchImpl);
+        documentId = `doc_${sha256Hex(
+          `${payload.namespace}|${source.sourceId}|${payload.externalId}`
+        ).slice(0, 40)}`;
+      } else {
+        return yield* new PipelineError({
+          kind: "source-kind",
+          message: `pipeline: source kind ${source.kind} requires a mounted filesystem; route the document through a git or url source instead`,
+        });
+      }
+      const contentHash = sha256Hex(content);
+      if (contentHash !== payload.contentHash) {
+        return yield* new PipelineError({
+          kind: "hash-mismatch",
+          message: `pipeline: content hash mismatch for ${payload.externalId}: event says ${payload.contentHash.slice(0, 12)}, source now ${contentHash.slice(0, 12)} — the event is stale; the next source sync picks up the new version`,
+        });
+      }
+      const doc: PipelineDocument = {
+        content,
+        documentId,
+        externalId: payload.externalId,
+        format: formatFor(source.path ?? payload.externalId),
+        namespace: payload.namespace,
+        source: source.kind === "github" ? "git" : "url",
+        title: payload.title,
+        url: source.url,
+        versionId: payload.version.versionId,
+      };
+      return yield* ingest(doc, job, payload);
+    });
+
+  const handleSourceSync = (
+    job: ClaimedJob
+  ): Effect.Effect<IngestResult, PipelineError> =>
+    Effect.gen(function* handleSync() {
+      if (job.payload.kind !== "source_sync") {
+        return yield* new PipelineError({
+          kind: "kind",
+          message: "pipeline: expected a source_sync payload",
+        });
+      }
+      const { source } = job.payload.sync;
+      if (source.kind !== "github") {
+        // Only git sources have a crawler; others ingest via explicit events.
+        if (log !== undefined) {
+          yield* Effect.sync(() => {
+            log.info("pipeline sync skipped (no crawler for source kind)", {
+              jobId: job.jobId,
+              kind: source.kind,
+              sourceId: source.sourceId,
+            });
+          });
+        }
+        return { chunksIngested: 0, documentsIngested: 0 };
+      }
+      const checkedUrl =
+        source.url === null ? null : yield* allowedUrl(source.url, job.jobId);
+      const report = yield* Effect.tryPromise({
+        catch: (cause) =>
+          new PipelineError({
+            kind: "sync",
+            message: `pipeline: git sync failed for ${source.sourceId}: ${messageOf(cause)}`,
+          }),
+        try: () =>
+          syncGitSourceDocuments({
+            config: {
+              namespace: job.namespace,
+              ref: source.ref ?? "main",
+              repositoryUrl: checkedUrl,
+            },
+            ...(deps.gitSync === undefined ? {} : { gitSync: deps.gitSync }),
+            manifests: deps.manifests,
+            sink: deps.sink,
+            sourceId: source.sourceId,
+            store: deps.store,
+          }),
+      });
+      if (log !== undefined) {
+        yield* Effect.sync(() => {
+          log.info("pipeline git sync complete", {
+            added: report.added,
+            deleted: report.deleted,
+            jobId: job.jobId,
+            modified: report.modified,
+            renamed: report.renamed,
+            skippedBinary: report.skippedBinary,
+            skippedEmpty: report.skippedEmpty,
+            skippedSecret: report.skippedSecret,
+            skippedTooLarge: report.skippedTooLarge,
+            sourceId: source.sourceId,
+            unchanged: report.unchanged,
+          });
+        });
+      }
+      return {
+        chunksIngested: 0,
+        documentsIngested: report.added + report.modified + report.renamed,
+      };
+    });
+
+  const handle = (
+    job: ClaimedJob
+  ): Effect.Effect<IngestResult, PipelineError> => {
     switch (job.kind) {
       case "document": {
-        return await handleDocument(job);
+        return handleDocument(job);
       }
       case "document-version": {
-        return await handleDocumentVersion(job);
+        return handleDocumentVersion(job);
       }
       case "source_sync": {
-        return await handleSourceSync(job);
+        return handleSourceSync(job);
       }
       default: {
-        throw new Error(`pipeline: cannot process job kind ${job.kind}`);
+        return Effect.fail(
+          new PipelineError({
+            kind: "kind",
+            message: `pipeline: cannot process job kind ${String(job.kind)}`,
+          })
+        );
       }
     }
   };
-  return handler;
+
+  // The queue worker's handler is promise-shaped; this adapter is the only
+  // place the Effect's typed error becomes a rejection.
+  return (job) => Effect.runPromise(handle(job));
 };
 
 /**

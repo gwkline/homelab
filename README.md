@@ -16,7 +16,7 @@ Knowledge (`deploy/knowledge`): one image, two Deployments over Postgres. `knowl
 
 Platform:
 
-- **panel**: the homelab landing page and control panel, at `https://panel.<tailnet>.ts.net`. It queues and shows factory runs, explores the knowledge base, and links to every dev tool.
+- **panel**: the homelab landing page and control panel, at `https://panel.<tailnet>.ts.net`. It queues and shows factory runs, explores the knowledge base, and links to every dev tool. E2E coverage is split during the rebuild: `scripts/panel-e2e-smoke.sh` still proves in-cluster identity, TLS trust, RBAC and the seeded state routes against the old panel in the `panel-e2e` kind job, and the console's parity suite (`apps/console/e2e/parity/panel-e2e.spec.ts`) re-asserts the claims that survive and skips the rest with its reasons. [docs/panel-e2e.md](docs/panel-e2e.md) maps which guarantee lives on which surface.
 - **headlamp** (read-only Kubernetes UI), **cloudbeaver** (SQL client) and **grafana**: tailnet UIs.
 - **postgres**: a CloudNativePG cluster holding the knowledge base.
 - **loki** and **victoriametrics**: 30 days of logs and metrics, read by Grafana.

@@ -1,0 +1,82 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import path from "node:path";
+
+import { test as base } from "playwright/test";
+
+// The fixture server boots the assembled console (the fixture
+// boundaries, the static serving) on an ephemeral port, the same way the
+// screenshot harness does, so two runs cannot collide and the test never
+// needs a cluster.
+const APP_ROOT = path.resolve(import.meta.dirname, "../..");
+const DEV_ENTRY = path.join(APP_ROOT, "server/src/dev.ts");
+const WEB_DIST = path.join(APP_ROOT, "web/dist");
+
+export interface ConsoleServer {
+  readonly close: () => Promise<void>;
+  readonly url: string;
+}
+
+// The promise wrapper is the child-process boundary: node:child_process
+// is callback-shaped, and the spawned server is closed by hand at the end
+// of the worker.
+const startConsole = (): Promise<ConsoleServer> =>
+  // slop: node:child_process is callback-shaped; this promise is the spawn boundary
+  // oxlint-disable-next-line promise/avoid-new
+  new Promise((resolve, reject) => {
+    const child = spawn(
+      process.execPath,
+      ["--experimental-strip-types", DEV_ENTRY],
+      {
+        env: {
+          // slop: the spawn env is this entry point's own wiring
+          ...process.env,
+          CONSOLE_PORT: "0",
+          CONSOLE_WEB_DIST: WEB_DIST,
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+      }
+    );
+    let output = "";
+    const started = (chunk: string) => {
+      output += chunk;
+      const port = /istening on http:\/\/\[::\]:(?<port>\d+)/u.exec(output)
+        ?.groups?.port;
+      if (port !== undefined) {
+        child.stdout?.off("data", started);
+        resolve({
+          close: async () => {
+            if (child.exitCode === null) {
+              child.kill("SIGTERM");
+              await once(child, "exit");
+            }
+          },
+          url: `http://127.0.0.1:${port}`,
+        });
+      }
+    };
+    child.stdout?.on("data", started);
+    child.once("error", reject);
+    // slop: a plain watchdog over the callback-shaped spawn boundary
+    setTimeout(
+      () => reject(new Error(`console never listened: ${output}`)),
+      15_000
+    );
+  });
+
+interface WorkerFixtures {
+  readonly console: ConsoleServer;
+}
+
+// One console per worker: every spec walks the same fixture world, as
+// the old shell script drove one panel for its whole run.
+export const test = base.extend<Record<string, never>, WorkerFixtures>({
+  console: [
+    async ({ browserName: _browserName }, use) => {
+      const server = await startConsole();
+      await use(server);
+      await server.close();
+    },
+    { scope: "worker" },
+  ],
+});

@@ -1,9 +1,9 @@
 /**
- * Postgres `RetrievalStore`: BM25 (pg_textsearch) and vector (HNSW) channels
- * over the shared `chunks` table. Citations join live `document` rows, so a
- * tombstoned document drops out of both channels before fusion (ADR-002 D8).
- * The vector channel filters on the embedding model tag so generations never
- * mix (ADR-002 D6).
+ * Postgres `RetrievalStore`: the BM25 and vector channels from
+ * `src/search/` over the shared `chunks` table, fused by the caller.
+ * Citations join live `document` rows, so a tombstoned document drops out of
+ * both channels before fusion (ADR-002 D8). The vector channel filters on the
+ * embedding model tag so generations never mix (ADR-002 D6).
  *
  * knowledge-ingest owns the schema. Until it has applied
  * `KNOWLEDGE_SCHEMA_VERSION`, search and readiness fail as unavailable.
@@ -13,27 +13,28 @@
  * are always empty and `version.commit` is null: the schema stores neither.
  */
 
+import { Effect, Schema } from "effect";
 import type { Pool } from "pg";
 
-import { buildBm25SearchQuery, parseBm25Rows } from "../../src/bm25.ts";
 import type { EmbeddingProvider } from "../../src/embedder.ts";
 import {
   embeddingProviderFromEnv,
   embeddingVectorProblem,
   isFakeEmbeddingProvider,
 } from "../../src/embedder.ts";
-import type { CitationAnchor } from "../../src/pgvector.ts";
-import {
-  EMBEDDING_MODEL_COUNT_SQL,
-  parseAnchors,
-  parseEmbeddingModelCounts,
-  buildPgvectorSearchQuery,
-  parsePgvectorRows,
-} from "../../src/pgvector.ts";
 import {
   KNOWLEDGE_SCHEMA_VERSION,
   readKnowledgeSchemaVersion,
 } from "../../src/schema.ts";
+import { buildBm25SearchQuery, parseBm25Rows } from "../../src/search/bm25.ts";
+import {
+  EMBEDDING_MODEL_COUNT_SQL,
+  buildPgvectorSearchQuery,
+  parseAnchors,
+  parseEmbeddingModelCounts,
+  parsePgvectorRows,
+} from "../../src/search/pgvector.ts";
+import type { CitationAnchor, PgvectorHit } from "../../src/search/pgvector.ts";
 import type {
   ChannelResults,
   ChunkRecord,
@@ -42,13 +43,12 @@ import type {
   RankedCandidate,
   RetrievalStore,
   SearchOptions,
+  SourceKind,
 } from "./store.ts";
-import { StoreUnavailableError } from "./store.ts";
+import { RetrievalStoreError, StoreUnavailableError } from "./store.ts";
 
 /** Document source label → contract source kind. */
-const contractSourceKind = (
-  sourceLabel: string
-): ChunkRecord["source"]["kind"] => {
+const contractSourceKind = (sourceLabel: string): SourceKind => {
   if (sourceLabel === "git") {
     return "git";
   }
@@ -61,21 +61,47 @@ const contractSourceKind = (
   return "file";
 };
 
-const asIso = (value: unknown, context: string): string => {
-  if (value instanceof Date) {
-    return value.toISOString();
-  }
-  if (typeof value === "string" && value.length > 0) {
-    return value;
-  }
-  throw new TypeError(`${context}: created_at is not a timestamp`);
-};
+// The join's timestamps arrive as Date from the driver or as text from the
+// wire fake; both are the same reading, so both decode.
+const TimestampSchema = Schema.Union([Schema.Date, Schema.String]);
 
-const asString = (value: unknown, context: string): string => {
-  if (typeof value === "string" && value.length > 0) {
-    return value;
+const MetadataRowSchema = Schema.Struct({
+  anchors: Schema.Unknown,
+  chunk_id: Schema.NonEmptyString,
+  created_at: TimestampSchema,
+  document_id: Schema.NonEmptyString,
+  external_id: Schema.NonEmptyString,
+  namespace: Schema.String,
+  source: Schema.String,
+  text: Schema.NonEmptyString,
+  title: Schema.NullOr(Schema.String),
+  url: Schema.NullOr(Schema.String),
+  valid_to: Schema.NullOr(TimestampSchema),
+  version_row_id: Schema.NonEmptyString,
+});
+
+const decodeMetadata = Schema.decodeUnknownSync(
+  Schema.Array(MetadataRowSchema)
+);
+
+const iso = (value: Date | string): string =>
+  value instanceof Date ? value.toISOString() : value;
+
+// Anchor provenance is mandatory: a chunk the join returns without an anchor
+// cannot be cited, so it is a decode issue rather than a silently unciteable
+// result. The tuple return is what `ChunkRecord` requires.
+const nonEmptyAnchors = (
+  anchors: readonly CitationAnchor[],
+  context: string
+): readonly [CitationAnchor, ...CitationAnchor[]] => {
+  const [first, ...rest] = anchors;
+  if (first === undefined) {
+    throw new RetrievalStoreError({
+      kind: "decode",
+      message: `${context}: chunk has no citation anchors`,
+    });
   }
-  throw new TypeError(`${context}: expected a non-empty string`);
+  return [first, ...rest];
 };
 
 export interface PgStoreOptions {
@@ -90,7 +116,7 @@ export interface PgStoreOptions {
 /** Citation join; enforces live documents and the source filter before fusion. */
 const buildMetadataQuery = (
   chunkIds: string[],
-  sourceIds: string[]
+  sourceIds: readonly string[]
 ): { params: unknown[]; text: string } => ({
   params: [chunkIds, sourceIds],
   text: `SELECT c.chunk_id, c.document_id, c.namespace, c.text, c.anchors,
@@ -154,27 +180,33 @@ export class PgRetrievalStore implements RetrievalStore {
     try {
       await this.assertSchemaReady();
       const { includeSuperseded } = options.filters;
-      const bm25 = buildBm25SearchQuery(options.query, {
-        limit: options.limitPerChannel,
-        namespace: options.namespace,
-      });
-      const bm25Result = await this.pool.query(bm25.text, bm25.params);
-      const bm25Hits = parseBm25Rows(
-        bm25Result.rows as Record<string, unknown>[]
-      );
-
-      let vectorHits: ReturnType<typeof parsePgvectorRows> = [];
-      if (options.queryEmbedding !== null) {
-        const vector = buildPgvectorSearchQuery(options.queryEmbedding, {
-          embeddingModel: this.provider.model,
-          includeSuperseded,
+      const bm25 = Effect.runSync(
+        buildBm25SearchQuery(options.query, {
           limit: options.limitPerChannel,
           namespace: options.namespace,
-        });
-        const vectorResult = await this.pool.query(vector.text, vector.params);
-        vectorHits = parsePgvectorRows(
-          vectorResult.rows as Record<string, unknown>[]
+        })
+      );
+      const bm25Result = await this.pool.query<Record<string, unknown>>(
+        bm25.text,
+        [...bm25.params]
+      );
+      const bm25Hits = Effect.runSync(parseBm25Rows(bm25Result.rows));
+
+      let vectorHits: readonly PgvectorHit[] = [];
+      if (options.queryEmbedding !== null) {
+        const vector = Effect.runSync(
+          buildPgvectorSearchQuery(options.queryEmbedding, {
+            embeddingModel: this.provider.model,
+            includeSuperseded,
+            limit: options.limitPerChannel,
+            namespace: options.namespace,
+          })
         );
+        const vectorResult = await this.pool.query<Record<string, unknown>>(
+          vector.text,
+          [...vector.params]
+        );
+        vectorHits = Effect.runSync(parsePgvectorRows(vectorResult.rows));
       }
 
       const candidates = new Map<string, { bm25?: number; vector?: number }>();
@@ -190,52 +222,46 @@ export class PgRetrievalStore implements RetrievalStore {
 
       const ids = [...candidates.keys()];
       const metadataQuery = buildMetadataQuery(ids, options.filters.sourceIds);
-      const metadata = await this.pool.query(
+      const metadata = await this.pool.query<Record<string, unknown>>(
         metadataQuery.text,
         metadataQuery.params
       );
-      const rows = metadata.rows as Record<string, unknown>[];
+      const rows = decodeMetadata(metadata.rows);
       const byChunkId = new Map<string, ChunkRecord>();
       for (const [index, row] of rows.entries()) {
         const context = `pg-store: citation row ${index}`;
-        const chunkId = asString(row["chunk_id"], context);
-        const documentId = asString(row["document_id"], context);
-        const versionRowId = asString(row["version_row_id"], context);
-        const createdAt = asIso(row["created_at"], context);
-        const externalId = asString(row["external_id"], context);
-        const sourceLabel = asString(row["source"], context);
-        const anchors: CitationAnchor[] = parseAnchors(
-          row["anchors"],
-          `${context} (${chunkId})`
+        const anchors = Effect.runSync(
+          parseAnchors(row.anchors, `${context} (${row.chunk_id})`)
         );
+        const createdAt = iso(row.created_at);
         const version: DocumentVersion = {
           commit: null,
           createdAt,
-          status: row["valid_to"] === null ? "current" : "superseded",
-          versionId: versionRowId,
+          status: row.valid_to === null ? "current" : "superseded",
+          versionId: row.version_row_id,
         };
-        byChunkId.set(chunkId, {
-          anchors,
-          chunkId,
-          documentId,
+        byChunkId.set(row.chunk_id, {
+          anchors: nonEmptyAnchors(anchors, context),
+          chunkId: row.chunk_id,
+          documentId: row.document_id,
           embedding: null,
-          namespace: asString(row["namespace"], context),
+          namespace: row.namespace,
           provenance: {
             ingestedAt: createdAt,
-            ingestionEventId: versionRowId,
+            ingestionEventId: row.version_row_id,
           },
           source: {
-            kind: contractSourceKind(sourceLabel),
-            path: externalId,
-            sourceId: documentId,
-            url: typeof row["url"] === "string" ? row["url"] : null,
+            kind: contractSourceKind(row.source),
+            path: row.external_id,
+            sourceId: row.document_id,
+            url: row.url,
           },
           tags: [],
-          text: asString(row["text"], context),
+          text: row.text,
           title:
-            typeof row["title"] === "string" && row["title"].length > 0
-              ? row["title"]
-              : externalId,
+            row.title !== null && row.title.length > 0
+              ? row.title
+              : row.external_id,
           version,
         });
       }
@@ -280,12 +306,12 @@ export class PgRetrievalStore implements RetrievalStore {
   async embeddingReport(): Promise<EmbeddingReport> {
     try {
       await this.assertSchemaReady();
-      const { rows } = await this.pool.query(EMBEDDING_MODEL_COUNT_SQL);
+      const { rows } = await this.pool.query<Record<string, unknown>>(
+        EMBEDDING_MODEL_COUNT_SQL
+      );
       return {
         configuredModel: this.provider.model,
-        storedModels: parseEmbeddingModelCounts(
-          rows as Record<string, unknown>[]
-        ),
+        storedModels: Effect.runSync(parseEmbeddingModelCounts(rows)),
       };
     } catch (error) {
       throw new StoreUnavailableError(

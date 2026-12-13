@@ -1,0 +1,190 @@
+// The in-process fake API server and the wire fixtures the live-layer
+// tests drive: real HTTP, real sockets, scripted list and watch answers.
+import { createServer } from "node:http";
+import type { Server } from "node:http";
+
+import { NodeFileSystem } from "@effect/platform-node";
+import type { NodeEvent } from "@homelab/k8s/errors";
+import { KubernetesLive } from "@homelab/k8s/live";
+import { ConfigProvider, Effect, Layer, Queue } from "effect";
+import type { Scope } from "effect";
+import { FetchHttpClient } from "effect/http";
+
+interface ScriptedList {
+  readonly status: number;
+  readonly body: string;
+}
+
+export interface FakeApi {
+  readonly port: number;
+  readonly close: Effect.Effect<void>;
+  // The Authorization header of every connection, in order.
+  readonly tokens: string[];
+  // Scripted list answers, served in order; the last repeats.
+  readonly lists: ScriptedList[];
+  // Scripted watch line groups, one per connection; the last repeats.
+  readonly watches: (readonly string[])[];
+  readonly connections: number[];
+}
+
+export const startFakeApi = (): Effect.Effect<FakeApi, never, Scope.Scope> =>
+  Effect.suspend(() => {
+    const tokens: string[] = [];
+    const lists: ScriptedList[] = [];
+    const watches: (readonly string[])[] = [];
+    const connections: number[] = [];
+    let connection = 0;
+
+    const server: Server = createServer((req, res) => {
+      const url = req.url ?? "";
+      connections.push(connection);
+      tokens.push(req.headers.authorization ?? "");
+      const at = connection;
+      connection += 1;
+
+      if (!url.includes("watch=true")) {
+        const scripted = lists[Math.min(at, lists.length - 1)];
+        if (scripted === undefined) {
+          res.writeHead(500).end("{}");
+          return;
+        }
+        res.writeHead(scripted.status, { "content-type": "application/json" });
+        res.end(scripted.body);
+        return;
+      }
+
+      const lines = watches[Math.min(at, watches.length - 1)] ?? [];
+      res.writeHead(200, { "content-type": "application/json" });
+      for (const line of lines) {
+        res.write(`${line}\n`);
+      }
+      res.end();
+    });
+
+    return Effect.acquireRelease(
+      Effect.promise(
+        () =>
+          new Promise<FakeApi>((resolve, reject) => {
+            server.once("error", reject);
+            server.listen(0, "127.0.0.1", () => {
+              const address = server.address();
+              const port =
+                typeof address === "object" && address !== null
+                  ? address.port
+                  : 0;
+              resolve({
+                port,
+                close: Effect.promise(
+                  () => new Promise<void>((done) => server.close(() => done()))
+                ),
+                tokens,
+                lists,
+                watches,
+                connections,
+              });
+            });
+          })
+      ),
+      (api) => api.close
+    );
+  });
+
+const nodeObject = (name: string) => ({
+  metadata: { name, creationTimestamp: "2026-11-01T09:00:00Z" },
+  spec: {},
+  status: { conditions: [{ type: "Ready", status: "True" }] },
+});
+
+export const listBody = (
+  names: readonly string[],
+  resourceVersion: string
+): string =>
+  JSON.stringify({
+    metadata: { resourceVersion },
+    items: names.map(nodeObject),
+  });
+
+export const watchLine = (type: string, name: string): string =>
+  JSON.stringify({ type, object: nodeObject(name) });
+
+export const session = (api: FakeApi, tokenFile: string) =>
+  KubernetesLive.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        FetchHttpClient.layer,
+        NodeFileSystem.layer,
+        Layer.succeed(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromEnvRecord({
+            PANEL_K8S_BASE: `http://127.0.0.1:${api.port}`,
+            K8S_TOKEN_FILE: tokenFile,
+          })
+        )
+      )
+    )
+  );
+
+// The reference fold the panel server will use: SYNC replaces the whole
+// state, single events upsert or remove. The tests assert on its output,
+// so the event contract is pinned, not assumed.
+export const foldMachines = (
+  events: readonly NameEvent[]
+): ReadonlySet<string> => {
+  const state = new Set<string>();
+  for (const event of events) {
+    if (event.type === "SYNC") {
+      state.clear();
+      for (const name of event.names) {
+        state.add(name);
+      }
+    } else if (event.type === "DELETED") {
+      if (event.name !== null) {
+        state.delete(event.name);
+      }
+    } else if (event.name !== null) {
+      state.add(event.name);
+    }
+  }
+  return state;
+};
+
+export type NameEvent =
+  | { readonly type: "SYNC"; readonly names: readonly string[] }
+  | {
+      readonly type: "ADDED" | "MODIFIED" | "DELETED";
+      readonly name: string | null;
+    };
+
+export const nameEvent = (event: NodeEvent): NameEvent => {
+  if (event.type === "SYNC") {
+    return { type: "SYNC", names: event.values.map((machine) => machine.name) };
+  }
+  return { type: event.type, name: event.value.name };
+};
+
+export const TOKEN_FILE = "/tmp/k8s-live-test-token";
+
+// Wire payloads built at module scope: they are data, and building them
+// inside Effect code would read as a parse in the error channel.
+export const FORBIDDEN_BODY = JSON.stringify({ message: "forbidden" });
+export const MALFORMED_LINE = JSON.stringify({
+  type: "ADDED",
+  object: { nonsense: true },
+});
+export const GONE_LINE = JSON.stringify({
+  type: "ERROR",
+  object: { code: 410, message: "gone" },
+});
+
+// One SYNC from the watch, failing with the message if it never comes.
+export const takeSync = (
+  queue: Queue.Queue<NodeEvent>,
+  message: string
+): Effect.Effect<NodeEvent> =>
+  Effect.timeoutOption(Queue.take(queue), "5 seconds").pipe(
+    Effect.flatMap((result) =>
+      result._tag === "None"
+        ? Effect.die(new Error(message))
+        : Effect.succeed(result.value)
+    )
+  );

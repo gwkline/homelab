@@ -1,0 +1,102 @@
+/* The field's own surface: the border belongs to the control wrapper, so a
+ * leading icon and a trailing clear button sit inside the same box as the
+ * input. Every value is a token; the statement tokens live in tokens.css. */
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  min-width: 0;
+}
+
+.field-label {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-line);
+}
+
+.field-control {
+  display: flex;
+  gap: var(--s2);
+  align-items: center;
+  padding: 0 var(--s3);
+  background: var(--surface);
+  border: var(--hairline) solid var(--border-strong);
+  border-radius: var(--r-md);
+  color: var(--fg);
+}
+
+.field-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: var(--s2) 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+/* The wrapper shows focus, so the input's own ring would draw a second
+ * rectangle inside it. */
+.field-input:focus-visible {
+  outline: none;
+}
+
+.field-control:focus-within {
+  border-color: var(--accent);
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.field[data-invalid] .field-control {
+  border-color: var(--danger);
+}
+
+.field[data-disabled] .field-control {
+  background: var(--surface-muted);
+  color: var(--fg-muted);
+}
+
+.field-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs-line);
+}
+
+.field-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--s1);
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+
+.field-clear:hover {
+  background: var(--surface-muted);
+  color: var(--fg);
+}
+
+.field-clear:disabled {
+  cursor: default;
+  color: var(--fg-subtle);
+}
+
+.field-trailing {
+  display: inline-flex;
+  gap: var(--s2);
+  align-items: center;
+}
+
+.field-shortcut {
+  padding: 0 var(--s1);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-sm);
+  color: var(--fg-subtle);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}

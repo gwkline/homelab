@@ -1,0 +1,10 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Applying this replaces the shared agents-egress-default policy with its
+# narrowly scoped trial variant and a Console-to-VictoriaMetrics ingress
+# allowance. Remove the trial-only ingress policy and re-apply the canonical
+# agents policy after removing the Console.
+resources:
+  - agents-egress-default.yaml
+  - victoriametrics-ingress-console.yaml

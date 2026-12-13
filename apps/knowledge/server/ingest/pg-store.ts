@@ -1,8 +1,13 @@
 /**
  * Postgres `IngestStore`. Every value is a bind parameter, and every statement
- * is single-shot so none needs an explicit transaction. Row mappers throw on
- * malformed rows rather than passing them through.
+ * is single-shot so none needs an explicit transaction.
+ *
+ * Rows and inputs are decoded with the store's own `Schema`s: a column the
+ * database no longer returns, or a value outside a closed set, is a typed
+ * error rather than a `TypeError` thrown from a mapper or a cast over it.
  */
+
+import { Data, Result, Schema } from "effect";
 
 import {
   ACTIVE_SYNC_JOB_SQL,
@@ -44,7 +49,20 @@ import type {
   JobState,
   SourceStatus,
 } from "./store.ts";
-import { SourceNotFoundError, StoreUnavailableError } from "./store.ts";
+import {
+  ClaimRequestSchema,
+  DocumentJobPayloadSchema,
+  DocumentPayloadSchema,
+  DocumentVersionPayloadSchema,
+  IngestRequestInputSchema,
+  JobKindSchema,
+  JobOutcomeSchema,
+  JobPayloadSchema,
+  JobStateSchema,
+  SourceKindSchema,
+  SourceNotFoundError,
+  StoreUnavailableError,
+} from "./store.ts";
 
 export interface QueueDbClient {
   query: (
@@ -53,239 +71,413 @@ export interface QueueDbClient {
   ) => Promise<{ rows: Record<string, unknown>[] }>;
 }
 
-const JOB_STATES_SET = new Set([
-  "pending",
-  "running",
-  "succeeded",
-  "retryable",
-  "dead",
+export const PgIngestStoreOptionsSchema = Schema.Struct({
+  defaultMaxAttempts: Schema.optionalKey(
+    Schema.Int.check(Schema.isGreaterThan(0))
+  ),
+});
+export type PgIngestStoreOptions = typeof PgIngestStoreOptionsSchema.Type;
+
+// Where a decode stopped: "input" is a value a caller handed in, "row" is a
+// column read back from the database. Both are typed so a caller can tell a
+// bad request from an unreadable row without parsing a message.
+export const IngestStoreDecodeBoundarySchema = Schema.Literals([
+  "input",
+  "row",
+]);
+export type IngestStoreDecodeBoundary =
+  typeof IngestStoreDecodeBoundarySchema.Type;
+
+export const IngestStoreDecodeError = Data.TaggedError(
+  "IngestStoreDecodeError"
+)<{
+  readonly boundary: IngestStoreDecodeBoundary;
+  readonly context: string;
+  readonly message: string;
+}>;
+export type IngestStoreDecodeFailure = InstanceType<
+  typeof IngestStoreDecodeError
+>;
+
+const NonEmptyString = Schema.String.check(Schema.isNonEmpty());
+
+// PostgreSQL returns `count()`/`sum()` as `bigint`, which the driver hands
+// over as a string; an `int4` arrives as a number. Both are the same reading.
+const Count = Schema.Union([
+  Schema.Natural,
+  Schema.NumberFromString.check(
+    Schema.isInt(),
+    Schema.isGreaterThanOrEqualTo(0)
+  ),
+]);
+const PositiveCount = Schema.Union([
+  Schema.Int.check(Schema.isGreaterThan(0)),
+  Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThan(0)),
 ]);
 
-const asJobKind = (value: unknown, context: string): JobKind => {
-  if (
-    value === "document" ||
-    value === "document-version" ||
-    value === "source_sync"
-  ) {
-    return value;
+// `timestamptz` is a `Date` through the driver; a value that went through
+// `json_build_object` is the ISO string it serialised to. Neither is
+// re-encoded here, so an ISO string stays exactly what the source reported.
+const Timestamp = Schema.Union([Schema.Date, Schema.String]);
+const NullableTimestamp = Schema.NullOr(Timestamp);
+
+const JobRowSchema = Schema.Struct({
+  attempts: Count,
+  enqueued_at: Timestamp,
+  error: Schema.NullOr(Schema.String),
+  finished_at: NullableTimestamp,
+  id: NonEmptyString,
+  idempotency_key: Schema.String,
+  kind: JobKindSchema,
+  max_attempts: PositiveCount,
+  namespace: Schema.String,
+  payload: Schema.Unknown,
+  priority: Schema.Int,
+  result: Schema.NullOr(Schema.Unknown),
+  source_id: Schema.String,
+  started_at: NullableTimestamp,
+  status: JobStateSchema,
+});
+
+const ClaimedRowSchema = Schema.Struct({
+  attempts: Count,
+  id: NonEmptyString,
+  kind: JobKindSchema,
+  max_attempts: PositiveCount,
+  namespace: Schema.String,
+  payload: Schema.Unknown,
+  source_id: Schema.String,
+  started_at: Timestamp,
+});
+
+const SourceRowSchema = Schema.Struct({
+  kind: SourceKindSchema,
+  namespace: Schema.String,
+  path: Schema.NullOr(Schema.String),
+  ref: Schema.NullOr(Schema.String),
+  repo: Schema.NullOr(Schema.String),
+  source_id: NonEmptyString,
+  url: Schema.NullOr(Schema.String),
+});
+
+const SourceErrorRowSchema = Schema.Struct({
+  at: NullableTimestamp,
+  message: Schema.String,
+});
+
+const CurrentJobRowSchema = Schema.Struct({
+  jobId: Schema.String,
+  startedAt: NullableTimestamp,
+  status: Schema.String,
+});
+
+const SourceListRowSchema = Schema.Struct({
+  chunk_count: Count,
+  current_job: Schema.NullOr(Schema.Unknown),
+  document_count: Count,
+  kind: Schema.String,
+  last_error: Schema.NullOr(Schema.Unknown),
+  last_sync_at: NullableTimestamp,
+  namespace: Schema.String,
+  path: Schema.NullOr(Schema.String),
+  ref: Schema.NullOr(Schema.String),
+  repo: Schema.NullOr(Schema.String),
+  source_id: NonEmptyString,
+  url: Schema.NullOr(Schema.String),
+});
+
+const FailRowSchema = Schema.Struct({ status: JobStateSchema });
+
+const iso = (value: Date | string): string =>
+  typeof value === "string" ? value : value.toISOString();
+
+const decode = <S extends Schema.ConstraintDecoder<unknown>>(
+  schema: S,
+  value: unknown,
+  boundary: IngestStoreDecodeBoundary,
+  context: string
+): Result.Result<S["Type"], IngestStoreDecodeFailure> =>
+  Result.mapError(
+    Schema.decodeUnknownResult(schema)(value),
+    (issue) =>
+      new IngestStoreDecodeError({
+        boundary,
+        context,
+        message: issue.message,
+      })
+  );
+
+const describe = (error: unknown): string => {
+  if (error instanceof Error) {
+    return error.message;
   }
-  throw new TypeError(`pg-store: ${context} has invalid kind ${String(value)}`);
+  return typeof error === "string" ? error : "database request failed";
+};
+
+// The driver can throw synchronously or reject; one adapter turns both into
+// the store's own availability error so no raw driver value leaves here.
+const runQuery = async (
+  client: QueueDbClient,
+  text: string,
+  params: unknown[]
+): Promise<{ rows: Record<string, unknown>[] }> => {
+  try {
+    return await client.query(text, params);
+  } catch (error) {
+    throw new StoreUnavailableError(
+      `ingest store unavailable: ${describe(error)}`
+    );
+  }
 };
 
 /** String field of a document-version provenance object; null when absent. */
-const provenanceString = (
-  provenance: Record<string, unknown> | null,
-  key: string
+const provenanceRef = (
+  provenance: Record<string, unknown> | null
 ): string | null => {
-  const value = provenance === null ? undefined : provenance[key];
+  if (provenance === null) {
+    return null;
+  }
+  const value = provenance["ref"];
   return typeof value === "string" && value.length > 0 ? value : null;
 };
 
-const asCount = (value: unknown): number | null => {
-  if (value === null || value === undefined) {
-    return null;
-  }
-  const parsed = Number(value);
-  return Number.isInteger(parsed) && parsed >= 0 ? parsed : null;
-};
+const toSourceInput = (row: {
+  kind: IngestSourceInput["kind"];
+  path: string | null;
+  ref: string | null;
+  repo: string | null;
+  source_id: string;
+  url: string | null;
+}): IngestSourceInput => ({
+  kind: row.kind,
+  path: row.path,
+  ref: row.ref,
+  repo: row.repo,
+  sourceId: row.source_id,
+  url: row.url,
+});
 
-const asTimestamp = (value: unknown): string | null => {
-  if (value === null || value === undefined) {
-    return null;
-  }
-  if (value instanceof Date) {
-    return value.toISOString();
-  }
-  return typeof value === "string" ? value : null;
-};
-
-const asState = (value: unknown, context: string): JobState => {
-  if (typeof value === "string" && JOB_STATES_SET.has(value)) {
-    return value as JobState;
-  }
-  throw new TypeError(
-    `pg-store: ${context} has invalid state ${String(value)}`
-  );
-};
-
-/** Document jobs carry their resolved provenance inside the payload. */
-const provenanceOf = (
-  row: Record<string, unknown>
-): IngestJobRecord["provenance"] => {
-  const payload: unknown = row["payload"];
-  if (payload === null || typeof payload !== "object") {
-    return null;
-  }
-  const { document } = payload as { document?: { provenance?: unknown } };
-  const rawProvenance = document?.provenance;
-  if (rawProvenance === null || typeof rawProvenance !== "object") {
-    return null;
-  }
-  const rec = rawProvenance as Record<string, unknown>;
-  const { ingestedAt } = rec;
-  if (typeof ingestedAt !== "string") {
-    return null;
-  }
-  const eventId = rec["ingestionEventId"];
-  return {
-    ingestedAt,
-    ingestionEventId:
-      eventId === null || eventId === undefined ? null : String(eventId),
-  };
-};
-
-const outcomeOf = (row: Record<string, unknown>): JobOutcome | null => {
-  const result: unknown = row["result"];
-  if (result === null || typeof result !== "object") {
-    return null;
-  }
-  const partial = result as Partial<JobOutcome>;
-  return {
-    chunksIngested: asCount(partial.chunksIngested) ?? 0,
-    documentsIngested: asCount(partial.documentsIngested) ?? 0,
-  };
-};
-
-const record = (
-  row: Record<string, unknown>,
+const recordFromRow = (
+  row: unknown,
   context: string
-): IngestJobRecord => {
-  const { id: jobId } = row;
-  if (typeof jobId !== "string" || jobId.length === 0) {
-    throw new TypeError(`pg-store: ${context} has no id`);
+): Result.Result<IngestJobRecord, IngestStoreDecodeFailure> => {
+  const decoded = decode(JobRowSchema, row, "row", context);
+  if (Result.isFailure(decoded)) {
+    return Result.fail(decoded.failure);
   }
-  const { namespace, source_id: sourceId } = row;
-  if (typeof sourceId !== "string" || typeof namespace !== "string") {
-    throw new TypeError(`pg-store: ${jobId} is missing identity columns`);
+  const job = decoded.success;
+  let provenance: IngestJobRecord["provenance"] = null;
+  if (job.kind === "document") {
+    const payload = decode(
+      DocumentJobPayloadSchema,
+      job.payload,
+      "row",
+      `${context} payload`
+    );
+    if (Result.isFailure(payload)) {
+      return Result.fail(payload.failure);
+    }
+    const { document } = payload.success;
+    ({ provenance } = document);
   }
-  const { error } = row;
-  const kind = asJobKind(row["kind"], jobId);
-  const outcome = outcomeOf(row);
-  const provenance = kind === "document" ? provenanceOf(row) : null;
-  return {
-    attempts: Number(row["attempts"] ?? 0),
-    chunksIngested: asCount(outcome?.chunksIngested ?? null),
-    documentsIngested: asCount(outcome?.documentsIngested ?? null),
-    enqueuedAt: asTimestamp(row["enqueued_at"]) ?? "",
-    error: error === null || error === undefined ? null : String(error),
-    finishedAt: asTimestamp(row["finished_at"]),
-    idempotencyKey: String(row["idempotency_key"] ?? ""),
-    jobId,
-    kind,
-    maxAttempts: Number(row["max_attempts"] ?? 5),
-    namespace,
-    priority: Number(row["priority"] ?? 0),
+  let outcome: JobOutcome | null = null;
+  if (job.result !== null) {
+    const decodedResult = decode(
+      JobOutcomeSchema,
+      job.result,
+      "row",
+      `${context} result`
+    );
+    if (Result.isFailure(decodedResult)) {
+      return Result.fail(decodedResult.failure);
+    }
+    outcome = decodedResult.success;
+  }
+  return Result.succeed({
+    attempts: job.attempts,
+    chunksIngested: outcome?.chunksIngested ?? null,
+    documentsIngested: outcome?.documentsIngested ?? null,
+    enqueuedAt: iso(job.enqueued_at),
+    error: job.error,
+    finishedAt: job.finished_at === null ? null : iso(job.finished_at),
+    idempotencyKey: job.idempotency_key,
+    jobId: job.id,
+    kind: job.kind,
+    maxAttempts: job.max_attempts,
+    namespace: job.namespace,
+    priority: job.priority,
     provenance,
-    sourceId,
-    startedAt: asTimestamp(row["started_at"]),
-    status: asState(row["status"], jobId),
-  };
+    sourceId: job.source_id,
+    startedAt: job.started_at === null ? null : iso(job.started_at),
+    status: job.status,
+  });
 };
 
-const parseClaimedRow = (
-  row: Record<string, unknown>,
+const sourceStatusFromRow = (
+  row: unknown,
   index: number
-): ClaimedJob => {
-  const context = `claim row ${index}`;
-  const jobId = row["id"];
-  if (typeof jobId !== "string" || jobId.length === 0) {
-    throw new TypeError(`pg-store: ${context} has no id`);
+): Result.Result<SourceStatus, IngestStoreDecodeFailure> => {
+  const context = `source row ${index}`;
+  const decoded = decode(SourceListRowSchema, row, "row", context);
+  if (Result.isFailure(decoded)) {
+    return Result.fail(decoded.failure);
   }
-  const payload: unknown = row["payload"];
-  if (payload === null || typeof payload !== "object") {
-    throw new TypeError(`pg-store: ${jobId} has a malformed payload`);
+  const source = decoded.success;
+  let lastError: SourceStatus["lastError"] = null;
+  if (source.last_error !== null) {
+    const decodedError = decode(
+      SourceErrorRowSchema,
+      source.last_error,
+      "row",
+      `${context} last error`
+    );
+    if (Result.isFailure(decodedError)) {
+      return Result.fail(decodedError.failure);
+    }
+    lastError = {
+      at:
+        decodedError.success.at === null ? null : iso(decodedError.success.at),
+      message: decodedError.success.message,
+    };
   }
-  return {
-    attempts: Number(row["attempts"] ?? 0),
-    jobId,
-    kind: asJobKind(row["kind"], jobId),
-    maxAttempts: Number(row["max_attempts"] ?? 5),
-    namespace: String(row["namespace"] ?? ""),
-    payload: payload as JobPayload,
-    sourceId: String(row["source_id"] ?? ""),
-    startedAt: asTimestamp(row["started_at"]) ?? "",
-  };
+  let currentJob: SourceStatus["currentJob"] = null;
+  if (source.current_job !== null) {
+    const decodedJob = decode(
+      CurrentJobRowSchema,
+      source.current_job,
+      "row",
+      `${context} current job`
+    );
+    if (Result.isFailure(decodedJob)) {
+      return Result.fail(decodedJob.failure);
+    }
+    currentJob = {
+      jobId: decodedJob.success.jobId,
+      startedAt:
+        decodedJob.success.startedAt === null
+          ? null
+          : iso(decodedJob.success.startedAt),
+      status: decodedJob.success.status,
+    };
+  }
+  return Result.succeed({
+    chunkCount: source.chunk_count,
+    currentJob,
+    documentCount: source.document_count,
+    kind: source.kind,
+    lastError,
+    lastSyncAt: source.last_sync_at === null ? null : iso(source.last_sync_at),
+    namespace: source.namespace,
+    path: source.path,
+    ref: source.ref,
+    repo: source.repo,
+    sourceId: source.source_id,
+    url: source.url,
+  });
 };
 
 export class PgIngestStore implements IngestStore {
   readonly backend = "postgres" as const;
 
   private readonly client: QueueDbClient;
-  private readonly defaultMaxAttempts: number;
+  private readonly options: PgIngestStoreOptions;
 
-  constructor(
-    client: QueueDbClient,
-    options: { defaultMaxAttempts?: number } = {}
-  ) {
+  constructor(client: QueueDbClient, options: PgIngestStoreOptions = {}) {
     this.client = client;
-    this.defaultMaxAttempts = options.defaultMaxAttempts ?? 5;
+    this.options = options;
+  }
+
+  private maxAttempts(): Result.Result<number, IngestStoreDecodeFailure> {
+    return Result.map(
+      decode(
+        PgIngestStoreOptionsSchema,
+        this.options,
+        "input",
+        "store options"
+      ),
+      (options) => options.defaultMaxAttempts ?? 5
+    );
   }
 
   async ping(): Promise<void> {
-    try {
-      await this.client.query(PING_SQL, []);
-    } catch (error) {
-      throw new StoreUnavailableError(
-        `ingest store unavailable: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-        { cause: error }
-      );
-    }
+    await runQuery(this.client, PING_SQL, []);
   }
 
   async enqueueIngest(request: IngestRequestInput): Promise<EnqueueResult> {
-    await this.upsertSource(request.source, request.namespace);
+    const decoded = decode(
+      IngestRequestInputSchema,
+      request,
+      "input",
+      "ingest request"
+    );
+    if (Result.isFailure(decoded)) {
+      throw decoded.failure;
+    }
+    const input = decoded.success;
+    await this.upsertSource(input.source, input.namespace);
     return await this.enqueueJob({
-      idempotencyKey:
-        request.idempotencyKey ?? deriveIngestIdempotencyKey(request),
+      idempotencyKey: input.idempotencyKey ?? deriveIngestIdempotencyKey(input),
       kind: "document",
-      namespace: request.namespace,
+      namespace: input.namespace,
       payload: (jobId) => ({
         document: {
-          contentHash: request.contentHash,
-          externalId: request.externalId,
-          namespace: request.namespace,
+          contentHash: input.contentHash,
+          externalId: input.externalId,
+          namespace: input.namespace,
           provenance: {
-            ingestedAt: request.provenance.ingestedAt,
-            ingestionEventId: request.provenance.ingestionEventId ?? jobId,
+            ingestedAt: input.provenance.ingestedAt,
+            ingestionEventId: input.provenance.ingestionEventId ?? jobId,
           },
-          source: { ...request.source },
-          tags: [...request.tags],
-          title: request.title,
-          version: { ...request.version },
+          source: { ...input.source },
+          tags: [...input.tags],
+          title: input.title,
+          version: { ...input.version },
         },
         kind: "document",
       }),
-      sourceId: request.source.sourceId,
+      sourceId: input.source.sourceId,
     });
   }
 
   async enqueueSourceSync(sourceId: string): Promise<EnqueueResult> {
-    const existing = await this.client.query(SOURCE_BY_ID_SQL, [sourceId]);
+    const decodedId = decode(NonEmptyString, sourceId, "input", "source id");
+    if (Result.isFailure(decodedId)) {
+      throw decodedId.failure;
+    }
+    const id = decodedId.success;
+    const existing = await runQuery(this.client, SOURCE_BY_ID_SQL, [id]);
     const [sourceRow] = existing.rows;
-    if (!sourceRow) {
-      throw new SourceNotFoundError(`unknown source: ${sourceId}`);
+    if (sourceRow === undefined) {
+      throw new SourceNotFoundError(`unknown source: ${id}`);
     }
-    const active = await this.client.query(ACTIVE_SYNC_JOB_SQL, [sourceId]);
+    const decodedSource = decode(
+      SourceRowSchema,
+      sourceRow,
+      "row",
+      `source ${id}`
+    );
+    if (Result.isFailure(decodedSource)) {
+      throw decodedSource.failure;
+    }
+    const source = decodedSource.success;
+    const active = await runQuery(this.client, ACTIVE_SYNC_JOB_SQL, [id]);
     const [activeRow] = active.rows;
-    if (activeRow) {
-      return { duplicate: true, job: record(activeRow, "active sync job") };
+    if (activeRow !== undefined) {
+      const record = recordFromRow(activeRow, "active sync job");
+      if (Result.isFailure(record)) {
+        throw record.failure;
+      }
+      return { duplicate: true, job: record.success };
     }
-    const source: IngestSourceInput = {
-      kind: (sourceRow["kind"] ?? "url") as IngestSourceInput["kind"],
-      path: (sourceRow["path"] ?? null) as string | null,
-      ref: (sourceRow["ref"] ?? null) as string | null,
-      repo: (sourceRow["repo"] ?? null) as string | null,
-      sourceId,
-      url: (sourceRow["url"] ?? null) as string | null,
-    };
     return await this.enqueueJob({
-      idempotencyKey: newSyncIdempotencyKey(sourceId),
+      idempotencyKey: newSyncIdempotencyKey(id),
       kind: "source_sync",
-      namespace: String(sourceRow["namespace"] ?? "default"),
-      payload: () => ({ kind: "source_sync", sync: { source } }),
-      sourceId,
+      namespace: source.namespace,
+      payload: () => ({
+        kind: "source_sync",
+        sync: { source: toSourceInput(source) },
+      }),
+      sourceId: id,
     });
   }
 
@@ -293,7 +485,7 @@ export class PgIngestStore implements IngestStore {
     source: IngestSourceInput,
     namespace: string
   ): Promise<void> {
-    await this.client.query(SOURCE_UPSERT_SQL, [
+    await runQuery(this.client, SOURCE_UPSERT_SQL, [
       source.sourceId,
       source.kind,
       namespace,
@@ -308,26 +500,41 @@ export class PgIngestStore implements IngestStore {
     payload: DocumentVersionPayload,
     sourceId: string
   ): Promise<EnqueueResult> {
+    const decodedPayload = decode(
+      DocumentVersionPayloadSchema,
+      payload,
+      "input",
+      "document version"
+    );
+    if (Result.isFailure(decodedPayload)) {
+      throw decodedPayload.failure;
+    }
+    const decodedId = decode(NonEmptyString, sourceId, "input", "source id");
+    if (Result.isFailure(decodedId)) {
+      throw decodedId.failure;
+    }
+    const version = decodedPayload.success;
+    const id = decodedId.success;
     // Register a minimal source row if absent so the source list shows counts.
-    await this.client.query(SOURCE_INSERT_IF_MISSING_SQL, [
-      sourceId,
-      payload.source === "git" ? "github" : "url",
-      payload.namespace,
+    await runQuery(this.client, SOURCE_INSERT_IF_MISSING_SQL, [
+      id,
+      version.source === "git" ? "github" : "url",
+      version.namespace,
       null,
-      provenanceString(payload.provenance, "ref"),
-      payload.url ?? null,
-      payload.externalId,
+      provenanceRef(version.provenance),
+      version.url ?? null,
+      version.externalId,
     ]);
     return await this.enqueueJob({
-      idempotencyKey: deriveDocumentVersionKey(payload),
-      jobId: documentVersionJobId(payload),
+      idempotencyKey: deriveDocumentVersionKey(version),
+      jobId: documentVersionJobId(version),
       kind: "document-version",
-      namespace: payload.namespace,
+      namespace: version.namespace,
       payload: () => ({
-        documentVersion: { ...payload },
+        documentVersion: { ...version },
         kind: "document-version",
       }),
-      sourceId,
+      sourceId: id,
     });
   }
 
@@ -340,8 +547,12 @@ export class PgIngestStore implements IngestStore {
     payload: (jobId: string) => JobPayload;
     sourceId: string;
   }): Promise<EnqueueResult> {
+    const maxAttempts = this.maxAttempts();
+    if (Result.isFailure(maxAttempts)) {
+      throw maxAttempts.failure;
+    }
     const jobId = input.jobId ?? newJobId();
-    const { rows } = await this.client.query(ENQUEUE_JOB_SQL, [
+    const { rows } = await runQuery(this.client, ENQUEUE_JOB_SQL, [
       jobId,
       input.kind,
       input.idempotencyKey,
@@ -349,105 +560,76 @@ export class PgIngestStore implements IngestStore {
       input.namespace,
       JSON.stringify(input.payload(jobId)),
       0,
-      this.defaultMaxAttempts,
+      maxAttempts.success,
     ]);
     const [row] = rows;
-    if (!row) {
+    if (row === undefined) {
       throw new StoreUnavailableError(
         `ingest job insert returned no row for idempotency key ${JSON.stringify(
           input.idempotencyKey
         )}`
       );
     }
-    return {
-      duplicate: row["duplicate"] === true,
-      job: record(row, "enqueue"),
-    };
+    const record = recordFromRow(row, "enqueue");
+    if (Result.isFailure(record)) {
+      throw record.failure;
+    }
+    return { duplicate: row["duplicate"] === true, job: record.success };
   }
 
   async getJob(jobId: string): Promise<IngestJobRecord | null> {
-    const { rows } = await this.client.query(JOB_BY_ID_SQL, [jobId]);
+    const { rows } = await runQuery(this.client, JOB_BY_ID_SQL, [jobId]);
     const [row] = rows;
-    return row ? record(row, jobId) : null;
+    if (row === undefined) {
+      return null;
+    }
+    const record = recordFromRow(row, jobId);
+    if (Result.isFailure(record)) {
+      throw record.failure;
+    }
+    return record.success;
   }
 
   async getSource(
     sourceId: string
   ): Promise<(IngestSourceInput & { namespace: string }) | null> {
-    const { rows } = await this.client.query(SOURCE_BY_ID_SQL, [sourceId]);
+    const { rows } = await runQuery(this.client, SOURCE_BY_ID_SQL, [sourceId]);
     const [row] = rows;
     if (row === undefined) {
       return null;
     }
+    const decoded = decode(SourceRowSchema, row, "row", `source ${sourceId}`);
+    if (Result.isFailure(decoded)) {
+      throw decoded.failure;
+    }
     return {
-      kind: (row["kind"] ?? "url") as IngestSourceInput["kind"],
-      namespace: String(row["namespace"] ?? "default"),
-      path: (row["path"] ?? null) as string | null,
-      ref: (row["ref"] ?? null) as string | null,
-      repo: (row["repo"] ?? null) as string | null,
-      sourceId,
-      url: (row["url"] ?? null) as string | null,
+      ...toSourceInput(decoded.success),
+      namespace: decoded.success.namespace,
     };
   }
 
   async listSources(): Promise<SourceStatus[]> {
-    const { rows } = await this.client.query(SOURCE_LIST_SQL, []);
-    return rows.map((row, index) => {
-      const context = `source row ${index}`;
-      const sourceId = row["source_id"];
-      if (typeof sourceId !== "string") {
-        throw new TypeError(`pg-store: ${context} has no source_id`);
+    const { rows } = await runQuery(this.client, SOURCE_LIST_SQL, []);
+    const sources: SourceStatus[] = [];
+    for (const [index, row] of rows.entries()) {
+      const source = sourceStatusFromRow(row, index);
+      if (Result.isFailure(source)) {
+        throw source.failure;
       }
-      const lastError: unknown = row["last_error"];
-      const currentJob: unknown = row["current_job"];
-      const errRec =
-        lastError !== null && typeof lastError === "object"
-          ? (lastError as Record<string, unknown>)
-          : null;
-      const jobRec =
-        currentJob !== null && typeof currentJob === "object"
-          ? (currentJob as Record<string, unknown>)
-          : null;
-      const currentJobId = jobRec?.["jobId"];
-      return {
-        chunkCount: asCount(row["chunk_count"]) ?? 0,
-        currentJob:
-          jobRec === null || typeof currentJobId !== "string"
-            ? null
-            : {
-                jobId: currentJobId,
-                startedAt: asTimestamp(jobRec["startedAt"]),
-                status: String(jobRec["status"] ?? "unknown"),
-              },
-        documentCount: asCount(row["document_count"]) ?? 0,
-        kind: String(row["kind"] ?? "unknown"),
-        lastError:
-          errRec === null || typeof errRec["message"] !== "string"
-            ? null
-            : {
-                at: asTimestamp(errRec["at"]),
-                message: errRec["message"],
-              },
-        lastSyncAt: asTimestamp(row["last_sync_at"]),
-        namespace: String(row["namespace"] ?? "default"),
-        path: (row["path"] ?? null) as string | null,
-        ref: (row["ref"] ?? null) as string | null,
-        repo: (row["repo"] ?? null) as string | null,
-        sourceId,
-        url: (row["url"] ?? null) as string | null,
-      };
-    });
+      sources.push(source.success);
+    }
+    return sources;
   }
 
   async pruneFinished(retentionDays: number): Promise<number> {
-    const { rows } = await this.client.query(PRUNE_FINISHED_SQL, [
+    const { rows } = await runQuery(this.client, PRUNE_FINISHED_SQL, [
       retentionDays,
     ]);
     return rows.length;
   }
 
   async recoverStale(leaseSeconds: number): Promise<number> {
-    const { rows } = await this.client.query(RECOVER_STALE_SQL, [
+    const { rows } = await runQuery(this.client, RECOVER_STALE_SQL, [
       leaseSeconds,
       STALE_RECOVERY_MESSAGE,
     ]);
@@ -455,18 +637,55 @@ export class PgIngestStore implements IngestStore {
   }
 
   async claim(request: ClaimRequest): Promise<ClaimedJob[]> {
-    const { rows } = await this.client.query(CLAIM_SQL, [
-      request.workerId,
-      request.limit,
+    const decodedRequest = decode(
+      ClaimRequestSchema,
+      request,
+      "input",
+      "claim request"
+    );
+    if (Result.isFailure(decodedRequest)) {
+      throw decodedRequest.failure;
+    }
+    const { rows } = await runQuery(this.client, CLAIM_SQL, [
+      decodedRequest.success.workerId,
+      decodedRequest.success.limit,
     ]);
-    return rows.map(parseClaimedRow);
+    const claimed: ClaimedJob[] = [];
+    for (const [index, row] of rows.entries()) {
+      const context = `claim row ${index}`;
+      const decodedRow = decode(ClaimedRowSchema, row, "row", context);
+      if (Result.isFailure(decodedRow)) {
+        throw decodedRow.failure;
+      }
+      const claimedRow = decodedRow.success;
+      const payload = decode(
+        JobPayloadSchema,
+        claimedRow.payload,
+        "row",
+        `${context} payload`
+      );
+      if (Result.isFailure(payload)) {
+        throw payload.failure;
+      }
+      claimed.push({
+        attempts: claimedRow.attempts,
+        jobId: claimedRow.id,
+        kind: claimedRow.kind,
+        maxAttempts: claimedRow.max_attempts,
+        namespace: claimedRow.namespace,
+        payload: payload.success,
+        sourceId: claimedRow.source_id,
+        startedAt: iso(claimedRow.started_at),
+      });
+    }
+    return claimed;
   }
 
   async heartbeat(workerId: string, jobIds: string[]): Promise<void> {
     if (jobIds.length === 0) {
       return;
     }
-    await this.client.query(HEARTBEAT_SQL, [jobIds, workerId]);
+    await runQuery(this.client, HEARTBEAT_SQL, [jobIds, workerId]);
   }
 
   async complete(
@@ -474,9 +693,18 @@ export class PgIngestStore implements IngestStore {
     jobId: string,
     outcome: JobOutcome
   ): Promise<boolean> {
-    const { rows } = await this.client.query(COMPLETE_SQL, [
+    const decodedOutcome = decode(
+      JobOutcomeSchema,
+      outcome,
+      "input",
+      "job outcome"
+    );
+    if (Result.isFailure(decodedOutcome)) {
+      throw decodedOutcome.failure;
+    }
+    const { rows } = await runQuery(this.client, COMPLETE_SQL, [
       jobId,
-      JSON.stringify(outcome),
+      JSON.stringify(decodedOutcome.success),
       workerId,
     ]);
     return rows.length > 0;
@@ -488,36 +716,53 @@ export class PgIngestStore implements IngestStore {
     error: string,
     retryDelaySeconds: number
   ): Promise<JobState | null> {
-    const { rows } = await this.client.query(FAIL_SQL, [
+    const { rows } = await runQuery(this.client, FAIL_SQL, [
       jobId,
       error,
       retryDelaySeconds,
       workerId,
     ]);
     const [row] = rows;
-    return row ? asState(row["status"], jobId) : null;
+    if (row === undefined) {
+      return null;
+    }
+    const decoded = decode(FailRowSchema, row, "row", `fail ${jobId}`);
+    if (Result.isFailure(decoded)) {
+      throw decoded.failure;
+    }
+    return decoded.success.status;
   }
 
   async publishDocumentVersion(
     payload: DocumentPayload,
     chunkCount: number
   ): Promise<boolean> {
-    const { rows } = await this.client.query(PUBLISH_DOCUMENT_SQL, [
+    const decodedPayload = decode(
+      DocumentPayloadSchema,
+      payload,
+      "input",
+      "document payload"
+    );
+    if (Result.isFailure(decodedPayload)) {
+      throw decodedPayload.failure;
+    }
+    const document = decodedPayload.success;
+    const { rows } = await runQuery(this.client, PUBLISH_DOCUMENT_SQL, [
       documentIdFor(
-        payload.namespace,
-        payload.source.sourceId,
-        payload.externalId,
-        payload.version.versionId
+        document.namespace,
+        document.source.sourceId,
+        document.externalId,
+        document.version.versionId
       ),
-      payload.namespace,
-      payload.source.sourceId,
-      payload.externalId,
-      payload.version.versionId,
-      payload.contentHash,
-      payload.title,
-      payload.version.commit,
+      document.namespace,
+      document.source.sourceId,
+      document.externalId,
+      document.version.versionId,
+      document.contentHash,
+      document.title,
+      document.version.commit,
       chunkCount,
-      JSON.stringify(payload.provenance),
+      JSON.stringify(document.provenance),
     ]);
     return rows.length > 0;
   }

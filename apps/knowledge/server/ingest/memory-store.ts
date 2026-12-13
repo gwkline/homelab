@@ -1,3 +1,5 @@
+import { Schema } from "effect";
+
 import {
   STALE_RECOVERY_MESSAGE,
   deriveDocumentVersionKey,
@@ -22,7 +24,37 @@ import type {
   JobState,
   SourceStatus,
 } from "./store.ts";
-import { SourceNotFoundError } from "./store.ts";
+import {
+  ClaimRequestSchema,
+  DocumentPayloadSchema,
+  DocumentVersionPayloadSchema,
+  IngestRequestInputSchema,
+  JobOutcomeSchema,
+  SourceNotFoundError,
+} from "./store.ts";
+
+// Public methods are the store's boundary: inputs are decoded against the
+// same schemas the queue and the Postgres store use, so a malformed call is
+// an issue here instead of a silently odd row.
+const decodeIngestRequest = Schema.decodeUnknownSync(IngestRequestInputSchema);
+const decodeDocumentVersion = Schema.decodeUnknownSync(
+  DocumentVersionPayloadSchema
+);
+const decodeDocumentPayload = Schema.decodeUnknownSync(DocumentPayloadSchema);
+const decodeClaimRequest = Schema.decodeUnknownSync(ClaimRequestSchema);
+const decodeOutcome = Schema.decodeUnknownSync(JobOutcomeSchema);
+
+// The clock is a function, not data, so it declares its own guard. Tests
+// inject one to drive leases and backoff without waiting on wall time.
+const ClockSchema = Schema.declare<() => Date>(
+  (input): input is () => Date => typeof input === "function"
+);
+
+export const MemoryStoreOptionsSchema = Schema.Struct({
+  maxAttempts: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
+  now: Schema.optionalKey(ClockSchema),
+});
+export type MemoryStoreOptions = typeof MemoryStoreOptionsSchema.Type;
 
 interface JobRow {
   attempts: number;
@@ -33,7 +65,7 @@ interface JobRow {
   heartbeatAt: Date | null;
   idempotencyKey: string;
   jobId: string;
-  kind: "document" | "document-version" | "source_sync";
+  kind: JobPayload["kind"];
   maxAttempts: number;
   namespace: string;
   payload: JobPayload;
@@ -68,12 +100,6 @@ interface DocumentRow {
   versionId: string;
 }
 
-export interface MemoryStoreOptions {
-  /** Injectable clock so tests can drive leases. */
-  maxAttempts?: number;
-  now?: () => Date;
-}
-
 const iso = (date: Date | null): string | null =>
   date === null ? null : date.toISOString();
 
@@ -102,12 +128,15 @@ const toRecord = (row: JobRow): IngestJobRecord => {
   };
 };
 
-/** Finished jobs keep their metadata but not the document text they carried. */
+/**
+ * Finished jobs keep their metadata but not the document text they carried.
+ * A terminal job is never claimed again, so replacing the text with an empty
+ * string releases it without inventing a reading a caller could observe.
+ */
 const dropContent = (row: JobRow): void => {
   if (row.payload.kind === "document-version") {
-    const { content: _content, ...rest } = row.payload.documentVersion;
     row.payload = {
-      documentVersion: rest as DocumentVersionPayload,
+      documentVersion: { ...row.payload.documentVersion, content: "" },
       kind: "document-version",
     };
   }
@@ -189,11 +218,14 @@ const sourceStatus = (
 export const createMemoryIngestStore = (
   options: MemoryStoreOptions = {}
 ): IngestStore => {
+  const decodedOptions = Schema.decodeUnknownSync(MemoryStoreOptionsSchema)(
+    options
+  );
   const documents = new Map<string, DocumentRow>();
   const jobs = new Map<string, JobRow>();
   const sources = new Map<string, SourceRow>();
-  const now = options.now ?? (() => new Date());
-  const defaultMaxAttempts = options.maxAttempts ?? 5;
+  const now = decodedOptions.now ?? ((): Date => new Date());
+  const defaultMaxAttempts = decodedOptions.maxAttempts ?? 5;
 
   const upsertSource = (source: IngestSourceInput, namespace: string): void => {
     sources.set(source.sourceId, {
@@ -247,6 +279,7 @@ export const createMemoryIngestStore = (
     backend: "memory",
 
     claim(request: ClaimRequest): Promise<ClaimedJob[]> {
+      const decoded = decodeClaimRequest(request);
       const nowDate = now();
       const claimable = [...jobs.values()]
         .filter(
@@ -255,11 +288,11 @@ export const createMemoryIngestStore = (
             row.availableAt.getTime() <= nowDate.getTime()
         )
         .toSorted(claimOrder)
-        .slice(0, request.limit);
+        .slice(0, decoded.limit);
       const claimed: ClaimedJob[] = claimable.map((row) => {
         row.status = "running";
         row.attempts += 1;
-        row.workerId = request.workerId;
+        row.workerId = decoded.workerId;
         row.startedAt ??= nowDate;
         row.heartbeatAt = nowDate;
         return {
@@ -286,7 +319,7 @@ export const createMemoryIngestStore = (
         return Promise.resolve(false);
       }
       row.status = "succeeded";
-      row.result = { ...outcome };
+      row.result = { ...decodeOutcome(outcome) };
       row.error = null;
       row.finishedAt = now();
       dropContent(row);
@@ -298,7 +331,8 @@ export const createMemoryIngestStore = (
       payload: DocumentVersionPayload,
       sourceId: string
     ): Promise<EnqueueResult> {
-      const idempotencyKey = deriveDocumentVersionKey(payload);
+      const decoded = decodeDocumentVersion(payload);
+      const idempotencyKey = deriveDocumentVersionKey(decoded);
       for (const row of jobs.values()) {
         if (row.idempotencyKey === idempotencyKey) {
           return Promise.resolve({ duplicate: true, job: toRecord(row) });
@@ -306,28 +340,25 @@ export const createMemoryIngestStore = (
       }
       // Register a minimal source row if absent so the source list shows counts.
       if (!sources.has(sourceId)) {
+        const provenanceRef = decoded.provenance?.["ref"];
         sources.set(sourceId, {
-          kind: payload.source === "git" ? "github" : "url",
-          namespace: payload.namespace,
+          kind: decoded.source === "git" ? "github" : "url",
+          namespace: decoded.namespace,
           path: null,
-          ref:
-            payload.provenance !== null &&
-            typeof payload.provenance["ref"] === "string"
-              ? (payload.provenance["ref"] as string)
-              : null,
+          ref: typeof provenanceRef === "string" ? provenanceRef : null,
           repo: null,
           sourceId,
-          url: payload.url ?? null,
+          url: decoded.url ?? null,
         });
       }
       const row = insertJob({
         idempotencyKey,
-        jobId: documentVersionJobId(payload),
+        jobId: documentVersionJobId(decoded),
         kind: "document-version",
         maxAttempts: defaultMaxAttempts,
-        namespace: payload.namespace,
+        namespace: decoded.namespace,
         payload: () => ({
-          documentVersion: { ...payload },
+          documentVersion: { ...decoded },
           kind: "document-version",
         }),
         sourceId,
@@ -336,36 +367,37 @@ export const createMemoryIngestStore = (
     },
 
     enqueueIngest(request: IngestRequestInput): Promise<EnqueueResult> {
+      const decoded = decodeIngestRequest(request);
       const idempotencyKey =
-        request.idempotencyKey ?? deriveIngestIdempotencyKey(request);
+        decoded.idempotencyKey ?? deriveIngestIdempotencyKey(decoded);
       for (const row of jobs.values()) {
         if (row.idempotencyKey === idempotencyKey) {
           return Promise.resolve({ duplicate: true, job: toRecord(row) });
         }
       }
-      upsertSource(request.source, request.namespace);
+      upsertSource(decoded.source, decoded.namespace);
       const row = insertJob({
         idempotencyKey,
         kind: "document",
         maxAttempts: defaultMaxAttempts,
-        namespace: request.namespace,
+        namespace: decoded.namespace,
         payload: (jobId) => ({
           document: {
-            contentHash: request.contentHash,
-            externalId: request.externalId,
-            namespace: request.namespace,
+            contentHash: decoded.contentHash,
+            externalId: decoded.externalId,
+            namespace: decoded.namespace,
             provenance: {
-              ingestedAt: request.provenance.ingestedAt,
-              ingestionEventId: request.provenance.ingestionEventId ?? jobId,
+              ingestedAt: decoded.provenance.ingestedAt,
+              ingestionEventId: decoded.provenance.ingestionEventId ?? jobId,
             },
-            source: { ...request.source },
-            tags: [...request.tags],
-            title: request.title,
-            version: { ...request.version },
+            source: { ...decoded.source },
+            tags: [...decoded.tags],
+            title: decoded.title,
+            version: { ...decoded.version },
           },
           kind: "document",
         }),
-        sourceId: request.source.sourceId,
+        sourceId: decoded.source.sourceId,
       });
       return Promise.resolve({ duplicate: false, job: toRecord(row) });
     },
@@ -373,7 +405,9 @@ export const createMemoryIngestStore = (
     enqueueSourceSync(sourceId: string): Promise<EnqueueResult> {
       const source = sources.get(sourceId);
       if (!source) {
-        throw new SourceNotFoundError(`unknown source: ${sourceId}`);
+        return Promise.reject(
+          new SourceNotFoundError(`unknown source: ${sourceId}`)
+        );
       }
       for (const row of jobs.values()) {
         if (
@@ -492,26 +526,27 @@ export const createMemoryIngestStore = (
       payload: DocumentPayload,
       chunkCount: number
     ): Promise<boolean> {
-      const key = documentKey(payload);
+      const decoded = decodeDocumentPayload(payload);
+      const key = documentKey(decoded);
       if (documents.has(key)) {
         return Promise.resolve(false);
       }
       documents.set(key, {
         chunkCount,
-        contentHash: payload.contentHash,
+        contentHash: decoded.contentHash,
         documentId: documentIdFor(
-          payload.namespace,
-          payload.source.sourceId,
-          payload.externalId,
-          payload.version.versionId
+          decoded.namespace,
+          decoded.source.sourceId,
+          decoded.externalId,
+          decoded.version.versionId
         ),
-        externalId: payload.externalId,
-        namespace: payload.namespace,
-        provenance: { ...payload.provenance },
+        externalId: decoded.externalId,
+        namespace: decoded.namespace,
+        provenance: { ...decoded.provenance },
         publishedAt: now(),
-        sourceId: payload.source.sourceId,
-        title: payload.title,
-        versionId: payload.version.versionId,
+        sourceId: decoded.source.sourceId,
+        title: decoded.title,
+        versionId: decoded.version.versionId,
       });
       return Promise.resolve(true);
     },

@@ -1,0 +1,86 @@
+/* Dialog and ConfirmDialog: the kit draws the top layer, the backdrop and
+ * the focus trap; these rules paint the surface. The in-place variant is the
+ * gallery's, where two specimens have to be visible at once and nothing is
+ * modal. */
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  background: color-mix(in srgb, var(--fg) 42%, transparent);
+}
+
+.dialog-viewport {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: var(--s4);
+}
+
+.dialog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  width: min(100%, calc(var(--s12) * 8));
+  padding: var(--s4);
+  background: var(--surface);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-overlay);
+}
+
+.dialog-title {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  line-height: var(--text-lg-line);
+}
+
+.dialog-description {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-line);
+}
+
+.dialog-body,
+.dialog-confirm-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm-line);
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--s2);
+  padding-top: var(--s3);
+  border-top: var(--hairline) solid var(--border);
+}
+
+/* The in-place specimen keeps its own box in the page flow instead of
+ * covering it, so the gallery can show the modal and the destructive
+ * confirmation side by side. */
+.dialog-portal-in-place .dialog-backdrop {
+  display: none;
+}
+
+.dialog-portal-in-place .dialog-viewport {
+  position: static;
+  inset: auto;
+  padding: 0;
+}
+
+.dialog-portal-in-place .dialog {
+  width: 100%;
+  box-shadow: var(--shadow-raised);
+}
+
+.dialog-gallery-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(calc(var(--s12) * 6), 1fr));
+  gap: var(--s4);
+  align-items: start;
+}

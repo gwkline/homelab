@@ -1,544 +1,835 @@
 import { randomUUID } from "node:crypto";
 
-import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
-import { createMiddleware } from "hono/factory";
+import { Clock, Duration, Effect, Layer, Option, Result, Schema } from "effect";
+import {
+  HttpRouter,
+  HttpServer,
+  HttpServerRequest,
+  HttpServerResponse,
+} from "effect/http";
+import {
+  HttpApi,
+  HttpApiBuilder,
+  HttpApiEndpoint,
+  HttpApiGroup,
+  HttpApiMiddleware,
+  HttpApiSchema,
+} from "effect/http-api";
 
 import { fuseReciprocalRank } from "../../src/fusion.ts";
 import type { ChannelRanking } from "../../src/fusion.ts";
-import {
-  bearerTokenMatches,
-  requestIdMiddleware,
-  requestLogMiddleware,
-} from "../../src/http.ts";
-import type { RequestEnv } from "../../src/http.ts";
 import type { Logger } from "../../src/log.ts";
+import { roleAllowsPath, roleForHeader } from "../../src/shared/auth-token.ts";
+import { Auth } from "../../src/shared/auth.ts";
+import { RequestId, requestIdFrom } from "../../src/shared/request-id.ts";
 import type { RetrievalConfig } from "./config.ts";
-import {
-  buildContract,
-  errorBody,
-  errorSchema,
-  searchResponseSchema,
-} from "./contract.ts";
-import { renderMetrics } from "./metrics.ts";
+import { buildContract, SearchResponseSchema } from "./contract.ts";
 import type {
+  ApiErrorCode,
+  SearchRequest,
+  SearchResponse,
+} from "./contract.ts";
+import { renderMetricsEffect } from "./metrics.ts";
+import type {
+  ChannelResults,
+  ChunkRecord,
   EmbeddingReport,
-  RankedCandidate,
   RetrievalStore,
 } from "./store.ts";
 
-/** The search token may only search; everything else needs the admin token. */
-const SEARCH_SCOPE_ROUTES = new Set(["/v1/search"]);
+const READY_TIMEOUT_MS = 2000;
 
-export class TimeoutError extends Error {
-  override name = "TimeoutError";
-}
-
-export const withTimeout = async <T>(
-  promise: Promise<T>,
-  ms: number
-): Promise<T> => {
-  const { promise: timeout, reject } = Promise.withResolvers<never>();
-  const timer = setTimeout(
-    () => reject(new TimeoutError(`retrieval exceeded ${ms}ms`)),
-    ms
-  );
-  try {
-    return await Promise.race([promise, timeout]);
-  } finally {
-    clearTimeout(timer);
-    void (async (): Promise<void> => {
-      try {
-        await promise;
-      } catch {
-        // The race already settled; swallow to avoid an unhandled rejection.
-      }
-    })();
-  }
-};
+/** Ids in the passthrough paths stay within one path segment. */
+const ID_PATTERN = /^[\w.:-]{1,128}$/u;
 
 const roundScore = (value: number): number => Number(value.toFixed(6));
 
-const READY_TIMEOUT_MS = 2000;
+const getId = (candidate: { readonly chunk: ChunkRecord }): string =>
+  candidate.chunk.chunkId;
 
-const getId = (candidate: RankedCandidate): string => candidate.chunk.chunkId;
+const reasonOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
 
+const pathname = (originalUrl: string): string =>
+  new URL(originalUrl, "http://request.invalid").pathname;
+
+// ── Error envelope ─────────────────────────────────────────────────────────
+// Every failure the service owns is this envelope; the code is a literal so a
+// caller can branch without parsing the message, and runId correlates with the
+// request log line. The body is JSON without encoded schema state, so the
+// synchronous constructor is the honest one.
+const errorBody = (
+  code: ApiErrorCode,
+  message: string,
+  runId: string | null
+): {
+  error: { code: ApiErrorCode; message: string; runId: string | null };
+} => ({
+  error: { code, message, runId },
+});
+
+const errorResponse = (
+  code: ApiErrorCode,
+  message: string,
+  runId: string | null,
+  status: number
+): HttpServerResponse.HttpServerResponse =>
+  HttpServerResponse.jsonUnsafe(errorBody(code, message, runId), { status });
+
+// ── Request-scoped identity ────────────────────────────────────────────────
+// The search token may only search, and the whole `/v1` surface checks bearer
+// before any handler runs; auth failures are responses, not thrown errors, so
+// the envelope shape stays the same as every other failure.
+// slop: HttpApiMiddleware.Service builds the middleware key through a factory
+// call; the runtime class is correct and the lint autofix would corrupt it.
+// oxlint-disable-next-line unicorn/throw-new-error
+class RequestScope extends HttpApiMiddleware.Service<
+  RequestScope,
+  { provides: Auth | RequestId }
+>()("knowledge/RetrievalRequestScope") {}
+
+const requestScopeLayer = (deps: AppDeps): Layer.Layer<RequestScope> =>
+  Layer.succeed(RequestScope)((effect, { endpoint }) =>
+    Effect.gen(function* requestScope() {
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const requestId = requestIdFrom(request.headers["x-request-id"]);
+      const tokens = {
+        admin: deps.config.token,
+        search: deps.config.searchToken,
+      };
+      const role = roleForHeader(
+        request.headers["authorization"] ?? "",
+        tokens
+      );
+      if (role === null) {
+        deps.logger.warn("unauthorized", {
+          path: pathname(request.originalUrl),
+          requestId,
+        });
+        return errorResponse(
+          "unauthorized",
+          "missing or invalid bearer token",
+          null,
+          401
+        );
+      }
+      if (!roleAllowsPath(role, endpoint.path)) {
+        deps.logger.warn("forbidden", {
+          path: pathname(request.originalUrl),
+          requestId,
+        });
+        return errorResponse(
+          "forbidden",
+          "the search token cannot use this route",
+          requestId,
+          403
+        );
+      }
+
+      const startedAt = yield* Clock.currentTimeMillis;
+      const response = yield* Effect.provideService(
+        Effect.provideService(effect, RequestId, requestId),
+        Auth,
+        Auth.of({ role })
+      );
+      deps.logger.info("request", {
+        durationMs: (yield* Clock.currentTimeMillis) - startedAt,
+        method: request.method,
+        path: pathname(request.originalUrl),
+        requestId,
+        status: response.status,
+      });
+      return response;
+    })
+  );
+
+// ── Search ─────────────────────────────────────────────────────────────────
+// The failures are tagged values rather than Error classes: the handler's
+// recovery branches on `_tag`, and nothing outside this file should catch them.
+interface SearchTimeout {
+  readonly _tag: "SearchTimeout";
+}
+
+interface StoreUnavailable {
+  readonly _tag: "StoreUnavailable";
+  readonly reason: string;
+}
+
+interface ResponseInvalid {
+  readonly _tag: "ResponseInvalid";
+  readonly reason: string;
+}
+
+const searchTimeout = (): SearchTimeout => ({ _tag: "SearchTimeout" });
+
+const storeUnavailable = (reason: string): StoreUnavailable => ({
+  _tag: "StoreUnavailable",
+  reason,
+});
+
+const responseInvalid = (reason: string): ResponseInvalid => ({
+  _tag: "ResponseInvalid",
+  reason,
+});
+
+type SearchFailure = SearchTimeout | StoreUnavailable | ResponseInvalid;
+
+const decodeRequest = (
+  contract: ReturnType<typeof buildContract>,
+  value: unknown
+): SearchRequest | null => {
+  const decoded = Schema.decodeUnknownResult(contract.searchRequest)(value);
+  return Result.isSuccess(decoded) ? decoded.success : null;
+};
+
+const decodeBody = (
+  contract: ReturnType<typeof buildContract>,
+  text: string
+): SearchRequest | null => {
+  const json = Schema.decodeUnknownResult(
+    Schema.fromJsonString(Schema.Unknown)
+  )(text);
+  return Result.isSuccess(json) ? decodeRequest(contract, json.success) : null;
+};
+
+const fetchChannels = (
+  store: RetrievalStore,
+  mode: RetrievalConfig["defaultMode"],
+  filters: {
+    readonly includeSuperseded: boolean;
+    readonly sourceIds: readonly string[];
+    readonly tags: readonly string[];
+  },
+  limitPerChannel: number,
+  namespace: string,
+  query: string
+): Effect.Effect<ChannelResults, StoreUnavailable> =>
+  Effect.gen(function* fetchChannelsEffect() {
+    const embed = store.embedQuery?.bind(store);
+    const queryEmbedding =
+      mode === "bm25" || embed === undefined
+        ? null
+        : yield* Effect.tryPromise({
+            catch: (error) => storeUnavailable(reasonOf(error)),
+            try: () => Promise.resolve(embed(query)),
+          });
+    return yield* Effect.tryPromise({
+      catch: (error) => storeUnavailable(reasonOf(error)),
+      try: () =>
+        store.search({
+          filters,
+          limitPerChannel,
+          namespace,
+          query,
+          queryEmbedding,
+        }),
+    });
+  });
+
+const buildResponse = (
+  config: RetrievalConfig,
+  channels: ChannelResults,
+  mode: SearchResponse["mode"],
+  namespace: string,
+  runId: string,
+  topK: number
+): Effect.Effect<SearchResponse, ResponseInvalid> =>
+  Effect.gen(function* buildResponseEffect() {
+    const rankings: ChannelRanking[] = [];
+    if (mode !== "vector") {
+      rankings.push({
+        candidates: channels.bm25.map(getId),
+        channel: "bm25",
+      });
+    }
+    if (mode !== "bm25") {
+      rankings.push({
+        candidates: channels.vector.map(getId),
+        channel: "vector",
+      });
+    }
+    const chunks = new Map<string, ChunkRecord>(
+      [...channels.bm25, ...channels.vector].map(
+        (candidate) => [getId(candidate), candidate.chunk] as const
+      )
+    );
+    const fused = yield* Effect.try({
+      catch: (error) => responseInvalid(reasonOf(error)),
+      try: () =>
+        fuseReciprocalRank(rankings, { k: config.rrfK }).flatMap(
+          (candidate) => {
+            const chunk = chunks.get(candidate.chunkId);
+            return chunk === undefined ? [] : [{ ...candidate, chunk }];
+          }
+        ),
+    });
+    const channelScore = (
+      rank: number | undefined
+    ): { rank: number; score: number } | null =>
+      rank === undefined
+        ? null
+        : { rank, score: roundScore(1 / (config.rrfK + rank)) };
+
+    return yield* Schema.decodeUnknownEffect(SearchResponseSchema)({
+      mode,
+      namespace,
+      results: fused.slice(0, topK).map((fusedCandidate, index) => {
+        const { chunk } = fusedCandidate;
+        return {
+          anchors: chunk.anchors,
+          chunkId: chunk.chunkId,
+          documentId: chunk.documentId,
+          namespace: chunk.namespace,
+          provenance: chunk.provenance,
+          scores: {
+            bm25: channelScore(fusedCandidate.ranks["bm25"]),
+            fused: {
+              rank: index + 1,
+              score: roundScore(fusedCandidate.score),
+            },
+            vector: channelScore(fusedCandidate.ranks["vector"]),
+          },
+          source: chunk.source,
+          tags: chunk.tags,
+          text: chunk.text,
+          title: chunk.title,
+          version: {
+            commit: chunk.version.commit,
+            createdAt: chunk.version.createdAt,
+            status: chunk.version.status,
+            versionId: chunk.version.versionId,
+          },
+        };
+      }),
+      runId,
+      topK,
+      totalCandidates: fused.length,
+    }).pipe(Effect.mapError((issue) => responseInvalid(issue.message)));
+  });
+
+const handleSearch = (
+  deps: AppDeps,
+  contract: ReturnType<typeof buildContract>,
+  request: HttpServerRequest.HttpServerRequest
+): Effect.Effect<SearchResponse | HttpServerResponse.HttpServerResponse> =>
+  Effect.gen(function* handleSearchEffect() {
+    const requestId = requestIdFrom(request.headers["x-request-id"]);
+    const startedAt = yield* Clock.currentTimeMillis;
+    const text = yield* request.text.pipe(
+      Effect.match({
+        onFailure: () => null,
+        onSuccess: (value) => value,
+      })
+    );
+    if (text === null) {
+      return errorResponse(
+        "invalid_request",
+        "request body failed validation",
+        requestId,
+        422
+      );
+    }
+    const body = decodeBody(contract, text);
+    if (body === null) {
+      deps.logger.warn("request validation failed", {
+        path: "/v1/search",
+        requestId,
+      });
+      return errorResponse(
+        "invalid_request",
+        "request body failed validation",
+        requestId,
+        422
+      );
+    }
+    const query = body.query.trim();
+    if (query.length === 0) {
+      return errorResponse(
+        "invalid_request",
+        "query must not be blank",
+        requestId,
+        422
+      );
+    }
+
+    const requestedMode = body.mode ?? deps.config.defaultMode;
+    // Without a real embedding model the vector channel is noise.
+    const mode = deps.store.vectorSearch === false ? "bm25" : requestedMode;
+    const namespace = body.namespace ?? deps.config.defaultNamespace;
+    const topK = body.topK ?? deps.config.defaultTopK;
+    const runId = `run_${randomUUID()}`;
+    const limitPerChannel = topK * deps.config.channelWindowFactor;
+    const filters = {
+      includeSuperseded: body.filters?.includeSuperseded ?? false,
+      sourceIds: body.filters?.sourceIds ?? [],
+      tags: body.filters?.tags ?? [],
+    };
+
+    const program: Effect.Effect<SearchResponse, SearchFailure> = Effect.gen(
+      function* searchProgram() {
+        const maybeChannels = yield* Effect.timeoutOption(
+          fetchChannels(
+            deps.store,
+            mode,
+            filters,
+            limitPerChannel,
+            namespace,
+            query
+          ),
+          Duration.millis(deps.config.requestTimeoutMs)
+        );
+        const channels = yield* Option.match(maybeChannels, {
+          onNone: () => Effect.fail(searchTimeout()),
+          onSome: (value) => Effect.succeed(value),
+        });
+        const payload = yield* buildResponse(
+          deps.config,
+          channels,
+          mode,
+          namespace,
+          runId,
+          topK
+        );
+        deps.logger.info("search", {
+          candidates: payload.totalCandidates,
+          durationMs: (yield* Clock.currentTimeMillis) - startedAt,
+          mode,
+          namespace,
+          queryLength: query.length,
+          requestId,
+          requestedMode,
+          results: payload.results.length,
+          runId,
+          topK,
+          ...(deps.config.logQueries ? { query } : {}),
+        });
+        return payload;
+      }
+    );
+
+    return yield* program.pipe(
+      Effect.catchTags({
+        ResponseInvalid: (error) =>
+          Effect.sync(() => {
+            deps.logger.error("response contract violation", {
+              reason: error.reason,
+              requestId,
+              runId,
+            });
+            return errorResponse(
+              "internal_error",
+              "retrieval produced an invalid response",
+              runId,
+              500
+            );
+          }),
+        SearchTimeout: () =>
+          Effect.gen(function* searchTimedOut() {
+            deps.logger.warn("search timeout", {
+              durationMs: (yield* Clock.currentTimeMillis) - startedAt,
+              mode,
+              requestId,
+              runId,
+            });
+            return errorResponse(
+              "timeout",
+              `retrieval exceeded ${deps.config.requestTimeoutMs}ms`,
+              runId,
+              504
+            );
+          }),
+        StoreUnavailable: (error) =>
+          Effect.sync(() => {
+            deps.logger.error("store failure", {
+              reason: error.reason,
+              requestId,
+              runId,
+            });
+            return errorResponse(
+              "store_unavailable",
+              "retrieval store unavailable",
+              runId,
+              503
+            );
+          }),
+      })
+    );
+  });
+
+// ── Ingest passthrough ─────────────────────────────────────────────────────
+// The panel and MCP use one knowledge base URL, so the ingest routes are
+// proxied verbatim with the service's own ingest token; caller tokens are never
+// forwarded. The upstream status and body are returned unchanged.
+interface Upstream {
+  readonly body?: string;
+  readonly method: "GET" | "POST";
+  readonly path: string;
+}
+
+const passthrough = (
+  deps: AppDeps,
+  requestId: string,
+  upstream: Upstream
+): Effect.Effect<HttpServerResponse.HttpServerResponse> =>
+  Effect.gen(function* passthroughEffect() {
+    if (deps.config.ingestBaseUrl === null) {
+      return errorResponse(
+        "store_unavailable",
+        "knowledge ingest API is not configured",
+        requestId,
+        503
+      );
+    }
+    const url = `${deps.config.ingestBaseUrl.replace(/\/+$/u, "")}${upstream.path}`;
+    const attempt = Effect.tryPromise({
+      catch: (error) => reasonOf(error),
+      try: () =>
+        fetch(url, {
+          ...(upstream.body === undefined ? {} : { body: upstream.body }),
+          headers: {
+            accept: "application/json",
+            ...(upstream.body === undefined
+              ? {}
+              : { "content-type": "application/json" }),
+            authorization: `Bearer ${deps.config.ingestToken ?? deps.config.token}`,
+          },
+          method: upstream.method,
+        }),
+    }).pipe(
+      Effect.match({
+        onFailure: (reason) => reason,
+        onSuccess: (value) => value,
+      })
+    );
+    const maybe = yield* Effect.timeoutOption(
+      attempt,
+      Duration.millis(deps.config.ingestTimeoutMs)
+    );
+    if (Option.isNone(maybe)) {
+      return errorResponse(
+        "timeout",
+        `ingest passthrough exceeded ${deps.config.ingestTimeoutMs}ms`,
+        requestId,
+        504
+      );
+    }
+    const result = maybe.value;
+    if (typeof result === "string") {
+      deps.logger.warn("ingest passthrough failed", { reason: result });
+      return errorResponse(
+        "store_unavailable",
+        "ingest passthrough failed",
+        requestId,
+        503
+      );
+    }
+    return HttpServerResponse.fromWeb(result);
+  });
+
+const handlePublish = (
+  deps: AppDeps,
+  request: HttpServerRequest.HttpServerRequest
+): Effect.Effect<HttpServerResponse.HttpServerResponse> =>
+  Effect.gen(function* handlePublishEffect() {
+    const requestId = requestIdFrom(request.headers["x-request-id"]);
+    const raw = yield* request.text.pipe(
+      Effect.match({
+        onFailure: () => null,
+        onSuccess: (value) => value,
+      })
+    );
+    if (raw === null) {
+      return errorResponse(
+        "invalid_request",
+        "request body could not be read",
+        requestId,
+        422
+      );
+    }
+    return yield* passthrough(deps, requestId, {
+      body: raw,
+      method: "POST",
+      path: "/v1/ingest/version",
+    });
+  });
+
+const handleSources = (
+  deps: AppDeps,
+  request: HttpServerRequest.HttpServerRequest
+): Effect.Effect<HttpServerResponse.HttpServerResponse> =>
+  Effect.gen(function* handleSourcesEffect() {
+    const requestId = requestIdFrom(request.headers["x-request-id"]);
+    return yield* passthrough(deps, requestId, {
+      method: "GET",
+      path: "/v1/sources",
+    });
+  });
+
+const handleSyncSource = (
+  deps: AppDeps,
+  request: HttpServerRequest.HttpServerRequest,
+  sourceId: string
+): Effect.Effect<HttpServerResponse.HttpServerResponse> =>
+  Effect.gen(function* handleSyncSourceEffect() {
+    const requestId = requestIdFrom(request.headers["x-request-id"]);
+    if (!ID_PATTERN.test(sourceId)) {
+      return errorResponse(
+        "invalid_request",
+        "invalid source id",
+        requestId,
+        422
+      );
+    }
+    return yield* passthrough(deps, requestId, {
+      method: "POST",
+      path: `/v1/sources/${encodeURIComponent(sourceId)}/sync`,
+    });
+  });
+
+const handleSyncJob = (
+  deps: AppDeps,
+  request: HttpServerRequest.HttpServerRequest,
+  jobId: string
+): Effect.Effect<HttpServerResponse.HttpServerResponse> =>
+  Effect.gen(function* handleSyncJobEffect() {
+    const requestId = requestIdFrom(request.headers["x-request-id"]);
+    if (!ID_PATTERN.test(jobId)) {
+      return errorResponse("invalid_request", "invalid job id", requestId, 422);
+    }
+    return yield* passthrough(deps, requestId, {
+      method: "GET",
+      path: `/v1/sync-jobs/${encodeURIComponent(jobId)}`,
+    });
+  });
+
+// ── Operational endpoints ──────────────────────────────────────────────────
+const StatusOk = Schema.Struct({ status: Schema.Literals(["ok"]) });
+
+const unavailable = (): HttpServerResponse.HttpServerResponse =>
+  HttpServerResponse.jsonUnsafe({ status: "unavailable" }, { status: 503 });
+
+const handleReady = (
+  deps: AppDeps
+): Effect.Effect<
+  typeof StatusOk.Type | HttpServerResponse.HttpServerResponse
+> =>
+  Effect.gen(function* handleReadyEffect() {
+    // ping is bound to the store, never called destructured: the pg
+    // store's ping reads its own this.pool, and a detached copy reads
+    // undefined — a regression the live-database boot-order suite
+    // caught when the mirrored suite's stateless fake could not.
+    const boundPing =
+      deps.store.ping === undefined ? null : deps.store.ping.bind(deps.store);
+    if (boundPing === null) {
+      return { status: "ok" as const };
+    }
+    const attempt = Effect.tryPromise({
+      catch: (error) => reasonOf(error),
+      try: () => boundPing(),
+    }).pipe(
+      Effect.match({
+        onFailure: (reason) => reason,
+        onSuccess: () => null,
+      })
+    );
+    const maybe = yield* Effect.timeoutOption(
+      attempt,
+      Duration.millis(READY_TIMEOUT_MS)
+    );
+    return yield* Option.match(maybe, {
+      onNone: () =>
+        Effect.sync(() => {
+          deps.logger.warn("readiness check failed", { reason: "timeout" });
+          return unavailable();
+        }),
+      onSome: (result) =>
+        Effect.sync(() => {
+          if (typeof result === "string") {
+            deps.logger.warn("readiness check failed", { reason: result });
+            return unavailable();
+          }
+          return { status: "ok" as const };
+        }),
+    });
+  });
+
+const reportUnavailable = (): HttpServerResponse.HttpServerResponse =>
+  HttpServerResponse.text("embedding report unavailable\n", { status: 503 });
+
+const handleMetrics = (
+  deps: AppDeps
+): Effect.Effect<HttpServerResponse.HttpServerResponse> =>
+  Effect.gen(function* handleMetricsEffect() {
+    const vectorSearch = deps.store.vectorSearch !== false;
+    const reportFn = deps.store.embeddingReport;
+    let report: EmbeddingReport | null = null;
+    if (reportFn !== undefined) {
+      const fetched = yield* Effect.tryPromise({
+        catch: (error) => reasonOf(error),
+        try: () => reportFn(),
+      }).pipe(
+        Effect.match({
+          onFailure: (reason) => reason,
+          onSuccess: (value) => value,
+        })
+      );
+      if (typeof fetched === "string") {
+        deps.logger.warn("metrics unavailable", { reason: fetched });
+        return reportUnavailable();
+      }
+      report = fetched;
+    }
+    const rendered = yield* renderMetricsEffect(vectorSearch, report).pipe(
+      Effect.match({
+        onFailure: () => null,
+        onSuccess: (text) => text,
+      })
+    );
+    if (rendered === null) {
+      deps.logger.warn("metrics unavailable", {});
+      return reportUnavailable();
+    }
+    return HttpServerResponse.text(rendered, {
+      contentType: "text/plain; version=0.0.4; charset=utf-8",
+    });
+  });
+
+// ── Assembly ───────────────────────────────────────────────────────────────
 export interface AppDeps {
   config: RetrievalConfig;
   store: RetrievalStore;
   logger: Logger;
 }
 
-export const createApp = (deps: AppDeps): OpenAPIHono<RequestEnv> => {
-  const { config, store, logger } = deps;
-  const contract = buildContract(config);
-  const app = new OpenAPIHono<RequestEnv>({
-    defaultHook: (result, c) => {
-      if (!result.success) {
-        logger.warn("request validation failed", {
-          issues: result.error.issues.length,
-          path: c.req.path,
-          requestId: c.get("requestId"),
-        });
-        return c.json(
-          errorBody(
-            "invalid_request",
-            "request body failed validation",
-            c.get("requestId")
-          ),
-          422
-        );
-      }
-    },
+export interface RetrievalApp {
+  readonly dispose: () => Promise<void>;
+  readonly fetch: (request: globalThis.Request) => Promise<globalThis.Response>;
+  readonly request: (
+    path: string,
+    init?: RequestInit
+  ) => Promise<globalThis.Response>;
+}
+
+const buildApi = (contract: ReturnType<typeof buildContract>) => {
+  const search = HttpApiEndpoint.post("search", "/v1/search", {
+    payload: contract.searchRequest,
+    success: SearchResponseSchema,
   });
-
-  app.use("*", requestIdMiddleware());
-  app.use("*", requestLogMiddleware(logger));
-
-  // Network policy limits reachability; this constant-time bearer check is
-  // the application-layer gate. Scope is deny-by-default: the search token
-  // reaches only the routes listed for it.
-  app.use(
-    "/v1/*",
-    createMiddleware<RequestEnv>(async (c, next) => {
-      const header = c.req.header("authorization") ?? "";
-      if (bearerTokenMatches(header, config.token)) {
-        return await next();
-      }
-      const searchScoped =
-        config.searchToken !== null &&
-        bearerTokenMatches(header, config.searchToken);
-      if (!searchScoped) {
-        logger.warn("unauthorized", {
-          path: c.req.path,
-          requestId: c.get("requestId"),
-        });
-        return c.json(
-          errorBody("unauthorized", "missing or invalid bearer token", null),
-          401
-        );
-      }
-      if (!SEARCH_SCOPE_ROUTES.has(c.req.path)) {
-        logger.warn("forbidden", {
-          path: c.req.path,
-          requestId: c.get("requestId"),
-        });
-        return c.json(
-          errorBody(
-            "forbidden",
-            "the search token cannot use this route",
-            c.get("requestId")
-          ),
-          403
-        );
-      }
-      return await next();
-    })
+  const sources = HttpApiEndpoint.get("sources", "/v1/sources", {
+    success: Schema.Unknown,
+  });
+  const syncSource = HttpApiEndpoint.post(
+    "syncSource",
+    "/v1/sources/:sourceId/sync",
+    { params: { sourceId: Schema.String }, success: Schema.Unknown }
   );
-
-  const searchRoute = createRoute({
-    method: "post",
-    operationId: "search",
-    path: "/v1/search",
-    request: {
-      body: {
-        content: {
-          "application/json": { schema: contract.searchRequestSchema },
-        },
-        required: true,
-      },
-    },
-    responses: {
-      200: {
-        content: { "application/json": { schema: searchResponseSchema } },
-        description: "Ranked chunks with full citation provenance.",
-      },
-      401: {
-        content: { "application/json": { schema: errorSchema } },
-        description: "Missing or invalid bearer token.",
-      },
-      422: {
-        content: { "application/json": { schema: errorSchema } },
-        description:
-          "Body failed schema validation (unknown mode, topK out of range, oversized query, malformed JSON).",
-      },
-      500: {
-        content: { "application/json": { schema: errorSchema } },
-        description:
-          "Unexpected failure; nothing is returned without complete provenance.",
-      },
-      503: {
-        content: { "application/json": { schema: errorSchema } },
-        description: "Retrieval store (database) failed or is unreachable.",
-      },
-      504: {
-        content: { "application/json": { schema: errorSchema } },
-        description: `Retrieval exceeded the ${config.requestTimeoutMs}ms deadline.`,
-      },
-    },
-    summary: "Retrieve ranked, cited knowledge chunks",
-    tags: ["retrieval"],
+  const syncJob = HttpApiEndpoint.get("syncJob", "/v1/sync-jobs/:jobId", {
+    params: { jobId: Schema.String },
+    success: Schema.Unknown,
+  });
+  const publishVersion = HttpApiEndpoint.post(
+    "publishVersion",
+    "/v1/ingest/version",
+    { success: Schema.Unknown }
+  );
+  const health = HttpApiEndpoint.get("health", "/healthz", {
+    success: StatusOk,
+  });
+  const ready = HttpApiEndpoint.get("ready", "/readyz", { success: StatusOk });
+  const metrics = HttpApiEndpoint.get("metrics", "/metrics", {
+    success: Schema.String.pipe(HttpApiSchema.asText()),
   });
 
-  app.openapi(searchRoute, async (c) => {
-    const requestId = c.get("requestId");
-    const body = c.req.valid("json");
-    const query = body.query.trim();
-    if (query.length === 0) {
-      return c.json(
-        errorBody("invalid_request", "query must not be blank", requestId),
-        422
-      );
-    }
-    const requestedMode = body.mode ?? config.defaultMode;
-    // Without a real embedding model the vector channel is noise.
-    const mode = store.vectorSearch === false ? "bm25" : requestedMode;
-    const namespace = body.namespace ?? config.defaultNamespace;
-    const topK = body.topK ?? config.defaultTopK;
-    const runId = `run_${randomUUID()}`;
-    const limitPerChannel = topK * config.channelWindowFactor;
-    const startedAt = performance.now();
+  const retrieval = HttpApiGroup.make("retrieval")
+    .add(search, sources, syncSource, syncJob, publishVersion)
+    .middleware(RequestScope);
+  const ops = HttpApiGroup.make("ops").add(health, ready, metrics);
+  return HttpApi.make("knowledge-retrieval").add(retrieval).add(ops);
+};
 
-    try {
-      const channels = await withTimeout(
-        (async () => {
-          const queryEmbedding =
-            mode === "bm25" || typeof store.embedQuery !== "function"
-              ? null
-              : await store.embedQuery(query);
-          return store.search({
-            filters: {
-              includeSuperseded: body.filters?.includeSuperseded ?? false,
-              sourceIds: body.filters?.sourceIds ?? [],
-              tags: body.filters?.tags ?? [],
-            },
-            limitPerChannel,
-            namespace,
-            query,
-            queryEmbedding,
-          });
-        })(),
-        config.requestTimeoutMs
-      );
-
-      const rankings: ChannelRanking[] = [];
-      if (mode !== "vector") {
-        rankings.push({
-          candidates: channels.bm25.map(getId),
-          channel: "bm25",
-        });
-      }
-      if (mode !== "bm25") {
-        rankings.push({
-          candidates: channels.vector.map(getId),
-          channel: "vector",
-        });
-      }
-      const chunks = new Map(
-        [...channels.bm25, ...channels.vector].map((candidate) => [
-          getId(candidate),
-          candidate.chunk,
-        ])
-      );
-      const fused = fuseReciprocalRank(rankings, { k: config.rrfK }).flatMap(
-        (candidate) => {
-          const chunk = chunks.get(candidate.chunkId);
-          return chunk === undefined ? [] : [{ ...candidate, chunk }];
-        }
-      );
-      // Each channel's share of the fused score.
-      const channelScore = (
-        rank: number | undefined
-      ): { rank: number; score: number } | null =>
-        rank === undefined
-          ? null
-          : { rank, score: roundScore(1 / (config.rrfK + rank)) };
-
-      const payload = searchResponseSchema.parse({
-        mode,
-        namespace,
-        results: fused.slice(0, topK).map((fusedCandidate, index) => {
-          const { chunk } = fusedCandidate;
-          return {
-            anchors: chunk.anchors,
-            chunkId: chunk.chunkId,
-            documentId: chunk.documentId,
-            namespace: chunk.namespace,
-            provenance: chunk.provenance,
-            scores: {
-              bm25: channelScore(fusedCandidate.ranks["bm25"]),
-              fused: {
-                rank: index + 1,
-                score: roundScore(fusedCandidate.score),
-              },
-              vector: channelScore(fusedCandidate.ranks["vector"]),
-            },
-            source: chunk.source,
-            tags: chunk.tags,
-            text: chunk.text,
-            title: chunk.title,
-            version: {
-              commit: chunk.version.commit,
-              createdAt: chunk.version.createdAt,
-              status: chunk.version.status,
-              versionId: chunk.version.versionId,
-            },
-          };
-        }),
-        runId,
-        topK,
-        totalCandidates: fused.length,
-      });
-
-      logger.info("search", {
-        candidates: fused.length,
-        durationMs: Math.round((performance.now() - startedAt) * 1000) / 1000,
-        mode,
-        namespace,
-        queryLength: query.length,
-        requestId,
-        requestedMode,
-        results: payload.results.length,
-        runId,
-        topK,
-        ...(config.logQueries ? { query } : {}),
-      });
-      return c.json(payload, 200);
-    } catch (error) {
-      if (error instanceof TimeoutError) {
-        logger.warn("search timeout", {
-          durationMs: Math.round((performance.now() - startedAt) * 1000) / 1000,
-          mode,
-          requestId,
-          runId,
-        });
-        return c.json(
-          errorBody(
-            "timeout",
-            `retrieval exceeded ${config.requestTimeoutMs}ms`,
-            runId
-          ),
-          504
-        );
-      }
-      if (error instanceof z.ZodError) {
-        logger.error("response contract violation", {
-          issues: JSON.stringify(error.issues),
-          requestId,
-          runId,
-        });
-        return c.json(
-          errorBody(
-            "internal_error",
-            "retrieval produced an invalid response",
-            runId
-          ),
-          500
-        );
-      }
-      logger.error("store failure", {
-        reason: error instanceof Error ? error.message : String(error),
-        requestId,
-        runId,
-      });
-      return c.json(
-        errorBody("store_unavailable", "retrieval store unavailable", runId),
-        503
-      );
-    }
-  });
-
-  // Ingest passthrough: the panel and MCP use one knowledge base URL, so the
-  // ingest routes are proxied verbatim. The proxy uses its own ingest token;
-  // caller (retrieval) tokens are never forwarded.
-  const ID_PATTERN = /^[\w.:-]{1,128}$/u;
-
-  const passthrough = async (upstream: {
-    body?: string;
-    method: "GET" | "POST";
-    path: string;
-  }): Promise<Response> => {
-    if (config.ingestBaseUrl === null) {
-      throw new Error("ingest API not configured");
-    }
-    const response = await withTimeout(
-      fetch(`${config.ingestBaseUrl.replace(/\/+$/u, "")}${upstream.path}`, {
-        ...(upstream.body === undefined ? {} : { body: upstream.body }),
-        headers: {
-          accept: "application/json",
-          ...(upstream.body === undefined
-            ? {}
-            : { "content-type": "application/json" }),
-          authorization: `Bearer ${config.ingestToken ?? config.token}`,
-        },
-        method: upstream.method,
-      }),
-      config.ingestTimeoutMs
-    );
-    const body: unknown = await response.json().catch(() => null);
-    return Response.json(body, { status: response.status });
-  };
-
-  const passthroughError = (
-    c: {
-      get: (key: "requestId") => string;
-      json: (body: unknown, status: number) => Response;
-    },
-    error: unknown
-  ): Response => {
-    if (error instanceof TimeoutError) {
-      return c.json(
-        errorBody(
-          "timeout",
-          `ingest passthrough exceeded ${config.ingestTimeoutMs}ms`,
-          c.get("requestId")
-        ),
-        504
-      );
-    }
-    logger.warn("ingest passthrough failed", {
-      reason: error instanceof Error ? error.message : String(error),
+const handleUnknown = (
+  deps: AppDeps,
+  request: HttpServerRequest.HttpServerRequest
+): Effect.Effect<HttpServerResponse.HttpServerResponse> =>
+  Effect.sync(() => {
+    const requestId = requestIdFrom(request.headers["x-request-id"]);
+    const role = roleForHeader(request.headers["authorization"] ?? "", {
+      admin: deps.config.token,
+      search: deps.config.searchToken,
     });
-    return c.json(
-      errorBody(
-        "store_unavailable",
-        error instanceof Error && error.message === "ingest API not configured"
-          ? "knowledge ingest API is not configured"
-          : "ingest passthrough failed",
-        c.get("requestId")
-      ),
-      503
-    );
-  };
-
-  app.get("/v1/sources", async (c) => {
-    try {
-      return await passthrough({ method: "GET", path: "/v1/sources" });
-    } catch (error) {
-      return passthroughError(c, error);
-    }
-  });
-
-  // Inline document-version publish: the extractor's only transport, so it
-  // goes through the same one-URL contract as the panel and MCP.
-  app.post("/v1/ingest/version", async (c) => {
-    try {
-      return await passthrough({
-        body: await c.req.text(),
-        method: "POST",
-        path: "/v1/ingest/version",
-      });
-    } catch (error) {
-      return passthroughError(c, error);
-    }
-  });
-
-  app.post("/v1/sources/:sourceId/sync", async (c) => {
-    const { sourceId } = c.req.param();
-    if (!ID_PATTERN.test(sourceId)) {
-      return c.json(
-        errorBody("invalid_request", "invalid source id", c.get("requestId")),
-        422
+    const path = pathname(request.originalUrl);
+    if (role === null) {
+      return errorResponse(
+        "unauthorized",
+        "missing or invalid bearer token",
+        null,
+        401
       );
     }
-    try {
-      return await passthrough({
-        method: "POST",
-        path: `/v1/sources/${encodeURIComponent(sourceId)}/sync`,
-      });
-    } catch (error) {
-      return passthroughError(c, error);
-    }
-  });
-
-  app.get("/v1/sync-jobs/:jobId", async (c) => {
-    const { jobId } = c.req.param();
-    if (!ID_PATTERN.test(jobId)) {
-      return c.json(
-        errorBody("invalid_request", "invalid job id", c.get("requestId")),
-        422
+    if (!roleAllowsPath(role, path)) {
+      return errorResponse(
+        "forbidden",
+        "the search token cannot use this route",
+        requestId,
+        403
       );
     }
-    try {
-      return await passthrough({
-        method: "GET",
-        path: `/v1/sync-jobs/${encodeURIComponent(jobId)}`,
-      });
-    } catch (error) {
-      return passthroughError(c, error);
-    }
-  });
-
-  app.doc31("/openapi.json", {
-    info: {
-      description:
-        "Cited knowledge retrieval. Returns ranked source chunks with traceable provenance; never prose answers. Sources, sync-job, and inline document-version publish endpoints are passthroughs to the ingest service (same base URL, shared bearer). Authenticated with a secret-backed bearer token and intended for tailnet/internal networks only.",
-      title: "Knowledge Retrieval API",
-      version: "0.1.0",
-    },
-    openapi: "3.1.0",
-    tags: [{ description: "Cited chunk retrieval", name: "retrieval" }],
-  });
-
-  // Liveness only; /readyz checks the database.
-  app.get("/healthz", (c) => c.json({ status: "ok" }));
-
-  app.get("/readyz", async (c) => {
-    if (store.ping === undefined) {
-      return c.json({ status: "ok" }, 200);
-    }
-    try {
-      await withTimeout(store.ping(), READY_TIMEOUT_MS);
-      return c.json({ status: "ok" }, 200);
-    } catch (error) {
-      logger.warn("readiness check failed", {
-        reason: error instanceof Error ? error.message : String(error),
-      });
-      return c.json({ status: "unavailable" }, 503);
-    }
-  });
-
-  app.get("/metrics", async (c) => {
-    let report: EmbeddingReport | null = null;
-    if (store.embeddingReport !== undefined) {
-      try {
-        report = await store.embeddingReport();
-      } catch (error) {
-        logger.warn("metrics unavailable", {
-          reason: error instanceof Error ? error.message : String(error),
-        });
-        return c.text("embedding report unavailable\n", 503);
-      }
-    }
-    return c.text(renderMetrics(store.vectorSearch !== false, report), 200, {
-      "content-type": "text/plain; version=0.0.4; charset=utf-8",
-    });
-  });
-
-  app.notFound((c) =>
-    c.json(
-      errorBody(
-        "not_found",
-        `${c.req.method} ${c.req.path} is not a defined route`,
-        c.get("requestId")
-      ),
+    return errorResponse(
+      "not_found",
+      `${request.method} ${path} is not a defined route`,
+      requestId,
       404
+    );
+  });
+
+export const createApp = (deps: AppDeps): RetrievalApp => {
+  const contract = buildContract(deps.config);
+  const api = buildApi(contract);
+
+  const handlers = Layer.mergeAll(
+    HttpApiBuilder.group(api, "retrieval", (groupHandlers) =>
+      groupHandlers
+        .handleRaw("search", ({ request }) =>
+          handleSearch(deps, contract, request)
+        )
+        .handle("sources", ({ request }) => handleSources(deps, request))
+        .handle("syncSource", ({ params, request }) =>
+          handleSyncSource(deps, request, params.sourceId)
+        )
+        .handle("syncJob", ({ params, request }) =>
+          handleSyncJob(deps, request, params.jobId)
+        )
+        .handleRaw("publishVersion", ({ request }) =>
+          handlePublish(deps, request)
+        )
+    ),
+    HttpApiBuilder.group(api, "ops", (groupHandlers) =>
+      groupHandlers
+        .handle("health", () => Effect.succeed({ status: "ok" as const }))
+        .handle("ready", () => handleReady(deps))
+        .handle("metrics", () => handleMetrics(deps))
     )
   );
 
-  app.onError((thrown, c) => {
-    logger.error("unhandled error", {
-      reason: thrown instanceof Error ? thrown.message : String(thrown),
-      requestId: c.get("requestId"),
-    });
-    return c.json(
-      errorBody(
-        "internal_error",
-        "unexpected server error",
-        c.get("requestId")
-      ),
-      500
-    );
-  });
+  // Auth guards the whole `/v1` surface, including paths that no endpoint
+  // declares; a search-token caller must be refused before the router's 404.
+  const catchAll = HttpRouter.use((router) =>
+    router.add("*", "/v1/*", (request) => handleUnknown(deps, request))
+  );
 
-  return app;
+  const appLayer = Layer.mergeAll(
+    HttpApiBuilder.layer(api, { openapiPath: "/openapi.json" }).pipe(
+      Layer.provide(handlers),
+      Layer.provide(requestScopeLayer(deps))
+    ),
+    catchAll
+  ).pipe(Layer.provide(HttpServer.layerServices));
+
+  const web = HttpRouter.toWebHandler(appLayer, { disableLogger: true });
+  return {
+    dispose: web.dispose,
+    fetch: web.handler,
+    request: (path, init) =>
+      web.handler(new Request(new URL(path, "http://localhost"), init)),
+  };
 };
