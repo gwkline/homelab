@@ -16,6 +16,12 @@ import { MachinesSummary } from "./machines-summary.ts";
 
 export { clusterUsage } from "./machines-summary.ts";
 
+const usageField = {
+  cpu: "cpuPercent",
+  disk: "diskPercent",
+  memory: "memoryPercent",
+} as const;
+
 export const listBodyFragment = MachinesPageDef.fragment(
   (
     h,
@@ -26,6 +32,7 @@ export const listBodyFragment = MachinesPageDef.fragment(
       readonly filter: string;
       readonly sort: SortColumn;
       readonly cardPage: number;
+      readonly capacity: "cpu" | "memory" | "disk" | undefined;
     }
   ) => {
     const usage = new Map(watch.usage.map((entry) => [entry.name, entry]));
@@ -34,6 +41,14 @@ export const listBodyFragment = MachinesPageDef.fragment(
     );
     const rows = watch.machines
       .filter((machine) => machine.name.includes(view.filter))
+      .filter((machine) => {
+        if (view.capacity === undefined) {
+          return true;
+        }
+        return (
+          usage.get(machine.name)?.[usageField[view.capacity]] !== undefined
+        );
+      })
       .toSorted(machineOrder(view.sort, view.dir, usage));
     const cardPage = Math.min(
       view.cardPage,

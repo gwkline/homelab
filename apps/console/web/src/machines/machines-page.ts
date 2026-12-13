@@ -49,6 +49,8 @@ const MachinesPage = MachinesPageDef.make({
   view: (h, model) => {
     const route = h.props.route._tag === "Machines" ? h.props.route : null;
     const filter = route?.search.filter ?? "";
+    const capacity =
+      route?._tag === "Machines" ? route.search.capacity : undefined;
     const sort: SortColumn = route?.search.sort ?? "name";
     const dir = route?.search.dir ?? "asc";
     const reading = readStream(h.queries.machines);
@@ -66,11 +68,15 @@ const MachinesPage = MachinesPageDef.make({
             placeholder: "Filter machines…",
             value: filter,
           }),
-          title: "Machines",
+          title:
+            capacity === undefined
+              ? "Machines"
+              : `Machines · ${capacity.toUpperCase()} readings`,
         }),
         reading.data === null
           ? h.p.attr("role", "status").children("Connecting to the cluster…")
           : listBodyFragment(h, reading.data, reading, {
+              capacity,
               cardPage: model.cardPage,
               dir,
               filter,

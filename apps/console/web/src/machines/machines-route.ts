@@ -9,6 +9,7 @@ import type { NavEntry } from "../registry/page.ts";
 
 export const MachinesRoute = Route.make("/machines", {
   search: {
+    capacity: Schema.optional(Schema.Literals(["cpu", "memory", "disk"])),
     dir: Schema.optional(Schema.Literals(["asc", "desc"])),
     filter: Schema.optional(Schema.String),
     sort: Schema.optional(
