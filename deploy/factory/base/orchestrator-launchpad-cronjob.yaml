@@ -6,6 +6,8 @@ metadata:
   labels:
     factory.gwkline.io/component: orchestrator
 spec:
+  # Paused until the worker provider and stalled queue are repaired.
+  suspend: true
   # gwkline/launchpad instance; reuses factory-orchestrator's SA, RBAC, netpol.
   schedule: "7,17,27,37,47,57 * * * *" # offset from the homelab orchestrator
   jobTemplate:
