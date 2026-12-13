@@ -63,3 +63,91 @@ test("capacity summary retains unavailable labels instead of zero", async ({
   await expect(summary).toContainText("Memory:");
   await expect(summary).toContainText("Disk:");
 });
+
+test("Overview fits viewport widths and machine filters compose through route history", async ({
+  console,
+  page,
+}) => {
+  // oxlint-disable no-await-in-loop -- each viewport is an independent layout measurement.
+  for (const width of [320, 390, 1280, 1920]) {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setViewportSize({ height: 900, width });
+    await page.goto(console.url);
+    await expect(
+      page.getByRole("img", { name: /Capacity readings/u })
+    ).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Cluster utilization" })
+    ).toBeVisible();
+    await expect(
+      page.getByRole("region", { name: "Machine readiness" })
+    ).toBeVisible();
+    const layout = await page.evaluate(() => {
+      const content = document.querySelector(".page");
+      const centerpiece = document.querySelector(".capacity-card");
+      const ring = document.querySelector(".capacity-ring");
+      if (!content || !centerpiece || !ring) {
+        return null;
+      }
+      const pageBox = content.getBoundingClientRect();
+      const centerBox = centerpiece.getBoundingClientRect();
+      const ringBox = ring.getBoundingClientRect();
+      return {
+        bodyWidth: document.body.scrollWidth,
+        pageRight: pageBox.right,
+        ringInsideCenterpiece:
+          ringBox.left >= centerBox.left && ringBox.right <= centerBox.right,
+        viewport: innerWidth,
+      };
+    });
+    expect(layout).not.toBeNull();
+    expect(layout?.bodyWidth).toBeLessThanOrEqual(width);
+    expect(
+      layout?.ringInsideCenterpiece,
+      `capacity ring fits at ${width}px`
+    ).toBe(true);
+  }
+  // oxlint-enable no-await-in-loop
+
+  await page.setViewportSize({ height: 900, width: 1280 });
+  await page.goto(`${console.url}/machines?readiness=not-ready&role=agent`);
+  const table = page.getByRole("table", { name: "Machines in this cluster" });
+  await expect(table.getByRole("row")).toHaveCount(2);
+  await expect(table.getByRole("row", { name: /agent-3/u })).toContainText(
+    "NotReady"
+  );
+  await page.getByRole("button", { name: "All readiness" }).click();
+  await expect(page).toHaveURL(/role=agent/u);
+  await expect(table.getByRole("row")).toHaveCount(5);
+  await page.getByRole("button", { name: "agent" }).click();
+  await expect(page).toHaveURL(/\/machines\/?$/u);
+  await page.getByRole("button", { name: "Unhealthy only" }).click();
+  await expect(page).toHaveURL(/unhealthy=true/u);
+  await expect(table.getByRole("row")).toHaveCount(2);
+  await page.reload();
+  await expect(page).toHaveURL(/unhealthy=true/u);
+  await expect(table.getByRole("row")).toHaveCount(2);
+  await page.getByRole("button", { name: "Unhealthy only" }).click();
+  await expect(table.getByRole("row")).toHaveCount(6);
+  await page.goto(
+    `${console.url}/machines?filter=no-such-machine&unhealthy=true`
+  );
+  await expect(page.getByRole("status")).toContainText("No machines match");
+  await page.reload();
+  await expect(page).toHaveURL(/filter=no-such-machine/u);
+  await expect(page.getByRole("status")).toContainText("No machines match");
+  await page.getByRole("button", { name: "Clear search" }).click();
+  await expect(page).toHaveURL(/unhealthy=true/u);
+  await expect(table.getByRole("row")).toHaveCount(2);
+
+  await page.getByRole("button", { name: "Not ready" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/readiness=not-ready/u);
+  await page.setViewportSize({ height: 900, width: 320 });
+  await page.goto(`${console.url}/machines?readiness=not-ready`);
+  await expect(page.getByRole("link", { name: /agent-3/u })).toBeVisible();
+  const overflow = await page.evaluate(
+    () => document.body.scrollWidth > innerWidth
+  );
+  expect(overflow).toBe(false);
+});

@@ -31,7 +31,7 @@ const GALLERY_ROUTE = "/gallery";
 const THEME_KEY = "console.theme";
 // slop: the screenshot harness's own opt-in mode is a process entrypoint setting
 const OVERVIEW_ONLY = process.env.CONSOLE_SHOTS_OVERVIEW_ONLY === "true";
-const WIDTHS = [390, 1280, 1920] as const;
+const WIDTHS = [320, 390, 1280, 1920] as const;
 const THEMES = ["dark", "light"] as const;
 
 // The console server serving the built web app from web/dist. The
