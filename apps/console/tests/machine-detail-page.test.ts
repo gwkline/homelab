@@ -30,7 +30,7 @@ const pods: PodsWatch = {
       nodeName: "server",
       phase: "Running",
       restarts: 0,
-      waitingReason: null,
+      waitingReason: "CrashLoopBackOff",
       created: "2026-12-01T00:00:00Z",
     },
   ],
@@ -62,6 +62,8 @@ it.effect(
       assert.include(text, "permission denied");
       assert.include(text, "Facts");
       assert.include(text, "fixture-pod");
+      assert.include(text, "Running");
+      assert.include(text, "Waiting: CrashLoopBackOff");
       assert.include(text, "KubeletReady");
       assert.notInclude(text, "kubelet is posting ready status");
       assert.match(text, /CPU\s*Current:\s*0%/u);

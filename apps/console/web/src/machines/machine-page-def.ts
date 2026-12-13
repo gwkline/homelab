@@ -72,22 +72,6 @@ export const gib = (bytes: number): string =>
 
 export { ageOf } from "./time.ts";
 
-// A pod's status colour class: a container stuck waiting is the alarm,
-// a running pod is fine, a finished job is a normal outcome — only the
-// genuinely unusual states carry a warning.
-export const podStatusData = (pod: PodSummary): string => {
-  if (pod.waitingReason !== null) {
-    return "danger";
-  }
-  if (pod.phase === "Running") {
-    return "ok";
-  }
-  if (pod.phase === "Succeeded") {
-    return "neutral";
-  }
-  return "warn";
-};
-
 export const podOrder = (
   column: PodSort,
   dir: "asc" | "desc"

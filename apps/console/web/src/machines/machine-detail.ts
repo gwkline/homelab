@@ -24,7 +24,6 @@ import {
   machineOrNull,
   podOrder,
   pointsInRange,
-  podStatusData,
   scaled,
   sourceOf,
 } from "./machine-page-def.ts";
@@ -261,14 +260,21 @@ export const Pods = MachinePageDef.fragment(
                         rowH.td.children(pod.namespace),
                         rowH.td.children(
                           rowH.span
-                            .attrs({ "data-status": podStatusData(pod) })
+                            .attrs({ "data-status": pod.phase })
                             .class("status")
                             .children(
-                              h.span
+                              rowH.span
                                 .class("status-dot")
                                 .attrs({ "aria-hidden": "true" }),
-                              pod.waitingReason ?? pod.phase
-                            )
+                              pod.phase
+                            ),
+                          ...(pod.waitingReason === null
+                            ? []
+                            : [
+                                rowH.span
+                                  .class("status-summary-detail")
+                                  .children(`Waiting: ${pod.waitingReason}`),
+                              ])
                         ),
                         rowH.td.children(Data(rowH, pod.restarts))
                       ),

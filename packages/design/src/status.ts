@@ -3,6 +3,7 @@
 export {
   Status,
   StatusBadge,
+  StatusBadge as StatusSummaryRow,
   StatusDot,
   StatusKind,
   statusKinds,

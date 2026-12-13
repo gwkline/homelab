@@ -1,4 +1,4 @@
-import { StatusBadge } from "@homelab/design/Status";
+import { StatusSummaryRow } from "@homelab/design/Status";
 import type { Machine, MachineCondition } from "@homelab/domain/machine";
 import { DateTime, Option } from "effect";
 import type { Html } from "effect/ui/html";
@@ -82,8 +82,11 @@ export const MachineConditions = <M>(h: Html.H<M>, machine: Machine) =>
               .key(condition.type)
               .class("machine-condition")
               .children(
-                h.span.class("machine-condition-type").children(condition.type),
-                StatusBadge(h, badgeStatus(condition), condition.status),
+                StatusSummaryRow(
+                  h,
+                  badgeStatus(condition),
+                  `${condition.type} ${condition.status}`
+                ),
                 h.span
                   .class("machine-condition-transition")
                   .children(transitionTime(condition.lastTransitionTime)),
