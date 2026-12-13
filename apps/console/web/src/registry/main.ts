@@ -31,3 +31,11 @@ export const loadServices = () =>
       (module) => module.ServicesPageLive
     )
   );
+
+export const loadStorage = () =>
+  Effect.runPromise(
+    Effect.map(
+      Effect.promise(() => import("../storage/storage-page.ts")),
+      (module) => module.StoragePageLive
+    )
+  );

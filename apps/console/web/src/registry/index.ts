@@ -16,10 +16,9 @@ import { OverviewPageLive } from "../overview/overview-page.ts";
 import { OverviewNav } from "../overview/overview-route.ts";
 import { PodsNav } from "../pods/pods-route.ts";
 import { ServicesNav } from "../services/services-route.ts";
-import { StoragePageLive } from "../storage/storage-page.ts";
 import { StorageNav } from "../storage/storage-route.ts";
 import { WorkloadsNav } from "../workloads/workloads-route.ts";
-import { loadGallery, loadPods, loadServices, loadWorkloads } from "./main.ts";
+import { loadGallery, loadPods, loadServices, loadStorage, loadWorkloads } from "./main.ts";
 import type { NavEntry } from "./page.ts";
 import { AppRoute } from "./routes.ts";
 
@@ -27,6 +26,7 @@ const Gallery = Component.lazy("DesignGallery", loadGallery);
 const Pods = Component.lazy("Pods", loadPods);
 const Workloads = Component.lazy("Workloads", loadWorkloads);
 const Services = Component.lazy("ServicesPage", loadServices);
+const Storage = Component.lazy("StoragePage", loadStorage);
 
 // The shell's children, keyed as its view places them. Each entry
 // carries its own condition: the detail page unmounts when its route
@@ -70,8 +70,7 @@ export const childrenOf = (
       props: { route },
     }),
   storage:
-    route._tag === "Storage" &&
-    Component.child(StoragePageLive, { props: { route } }),
+    route._tag === "Storage" && Component.child(Storage, { props: { route } }),
   workloads:
     route._tag === "Workloads" &&
     Component.child(Workloads, {

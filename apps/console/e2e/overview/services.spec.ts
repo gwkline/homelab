@@ -101,3 +101,41 @@ test("service collection has no horizontal page overflow and passes axe in both 
   }
   // oxlint-enable no-await-in-loop
 });
+
+test("service denial stays distinct from empty and reports pod source status", async ({
+  servicesDeniedConsole,
+  page,
+}) => {
+  await page.goto(`${servicesDeniedConsole.url}/services`);
+  await expect(page.getByRole("heading", { name: "Services" })).toBeVisible();
+  await expect(
+    page.getByText(
+      /Service access denied; check the console-reader Service list\/watch grant/u
+    )
+  ).toBeVisible();
+  await expect(page.getByText(/Pod selector data live/u)).toBeVisible();
+  await expect(page.getByRole("link", { name: "Retry" })).toBeVisible();
+  mkdirSync(evidence, { mode: 0o700, recursive: true });
+  chmodSync(evidence, 0o700);
+  // oxlint-disable no-await-in-loop -- theme and viewport changes must render sequential screenshots.
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ height: 900, width });
+    for (const theme of ["light", "dark"] as const) {
+      await page.goto(`${servicesDeniedConsole.url}/services`);
+      const toggle = page.getByRole("button", { name: /theme/iu });
+      if ((await page.locator(".shell").getAttribute("data-theme")) !== theme) {
+        await toggle.click();
+      }
+      await expect(
+        page.getByText(/Service access denied; check the console-reader/u)
+      ).toBeVisible();
+      await page.screenshot({
+        fullPage: true,
+        path: `${evidence}/services-denied-${theme}-${width}.png`,
+      });
+      const accessibility = await new PlaywrightAxeBuilder({ page }).analyze();
+      expect(accessibility.violations).toEqual([]);
+    }
+  }
+  // oxlint-enable no-await-in-loop
+});

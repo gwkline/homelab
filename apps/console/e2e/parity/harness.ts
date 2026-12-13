@@ -24,7 +24,8 @@ export interface ConsoleServer {
 // of the worker.
 export const startConsole = (
   podsDenied = false,
-  storageState?: string
+  storageState?: string,
+  servicesDenied = false
 ): Promise<ConsoleServer> =>
   // slop: node:child_process is callback-shaped; this promise is the spawn boundary
   // oxlint-disable-next-line promise/avoid-new
@@ -43,6 +44,7 @@ export const startConsole = (
           ...process.env,
           CONSOLE_AUTH_DIR: authDir,
           CONSOLE_FIXTURE_PODS_DENIED: podsDenied ? "true" : "false",
+          CONSOLE_FIXTURE_SERVICES_DENIED: servicesDenied ? "true" : "false",
           CONSOLE_PORT: "0",
           CONSOLE_TRUST_TAILNET_LOGIN: "true",
           CONSOLE_WEB_DIST: WEB_DIST,
@@ -87,6 +89,7 @@ export const startConsole = (
 interface WorkerFixtures {
   readonly console: ConsoleServer;
   readonly deniedConsole: ConsoleServer;
+  readonly servicesDeniedConsole: ConsoleServer;
 }
 
 interface TestFixtures {
@@ -120,6 +123,14 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     });
     await use(page);
   },
+  servicesDeniedConsole: [
+    async ({ browserName: _browserName }, use) => {
+      const server = await startConsole(false, undefined, true);
+      await use(server);
+      await server.close();
+    },
+    { scope: "worker" },
+  ],
   storageConsole: async ({ browserName: _browserName }, use) => {
     const servers: ConsoleServer[] = [];
     await use(async (state) => {

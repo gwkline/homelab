@@ -2,7 +2,11 @@
 // boundaries, so the UI, its screenshots, and its tests run without a
 // cluster. Pretty logs, because a person is reading them.
 import { NodeRuntime } from "@effect/platform-node";
-import { KubernetesFake, KubernetesPodsDenied } from "@homelab/k8s/fake";
+import {
+  KubernetesFake,
+  KubernetesPodsDenied,
+  KubernetesServicesDenied,
+} from "@homelab/k8s/fake";
 import {
   VictoriaMetricsFake,
   VictoriaMetricsFakeStorageState,
@@ -25,7 +29,17 @@ const clockLayer =
 
 // slop: the dev entry reads this isolated browser-test fixture mode, not app configuration
 const fixturePodsDenied = process.env.CONSOLE_FIXTURE_PODS_DENIED === "true";
-const kubernetes = fixturePodsDenied ? KubernetesPodsDenied : KubernetesFake;
+// slop: the dev entry reads this isolated browser-test fixture mode, not app configuration
+const fixtureServicesDenied =
+  // slop: this fixture selector is test-only configuration.
+  process.env.CONSOLE_FIXTURE_SERVICES_DENIED === "true";
+let kubernetes = KubernetesFake;
+if (fixturePodsDenied) {
+  kubernetes = KubernetesPodsDenied;
+}
+if (fixtureServicesDenied) {
+  kubernetes = KubernetesServicesDenied;
+}
 // slop: dev fixture state is selected only by the local browser test harness
 const storageState = process.env.CONSOLE_FIXTURE_STORAGE_STATE;
 const storageFixture = (

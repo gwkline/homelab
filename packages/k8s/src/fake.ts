@@ -9,9 +9,7 @@ import { Kubernetes } from "./kubernetes.ts";
 import type { ReconnectHooks } from "./reconnect.ts";
 import type { KindSpec } from "./registry.ts";
 
-// The fold needs a live transition even from a script that replays
-// once: without it a fixture boot would sit in its initial status
-// forever and readiness would never pass.
+// A one-shot fixture still needs a live transition for readiness.
 const reportsLive = <A, E>(
   hooks: ReconnectHooks | undefined,
   stream: Stream.Stream<A, E>
@@ -28,13 +26,8 @@ const reportsLive = <A, E>(
   );
 };
 
-// A deterministic fixture: five machines — a control plane, a cordoned
-// agent draining, a busy one, one that is NotReady with no claim, and a
-// builder whose disk is filling — plus pods that include a container in
-// a real restart loop and a finished job. Capacities match the metrics
-// fixture's load profiles by hand, so usage percentages are believable.
-// Every object is exactly the shape the real API produces, so the fold
-// and the UI render fixture data the way they render a live cluster.
+// Deterministic cluster observations include ready, draining and unhealthy
+// nodes, plus pod restart and completion states matched to the metrics fixture.
 const fullCapacity = { cores: 32, memoryGiB: 64 };
 
 export const machineFixture = (
@@ -207,9 +200,7 @@ const initialPods: readonly PodEvent[] = [
 
 export const KubernetesFake = Layer.succeed(Kubernetes)(
   Kubernetes.of({
-    // The fake replays its script once; a permanent failure is the only
-    // status transition it can report. A generic watchKind answers with
-    // the same empty-SYNC story, so every registered kind serves here.
+    // One-shot generic watches replay a SYNC for each registered kind.
     watchKind: <A>(spec: KindSpec<A>, hooks?: ReconnectHooks | undefined) => {
       let values: readonly unknown[] = [];
       if (spec.name === "services") {
@@ -232,29 +223,45 @@ export const KubernetesFake = Layer.succeed(Kubernetes)(
   })
 );
 
-// A permission-denied fixture keeps the RPC connection open and reports
-// the pod watch refusal, matching Kubernetes RBAC failure semantics.
-export const KubernetesPodsDenied = Layer.succeed(Kubernetes)(
-  Kubernetes.of({
-    watchKind: <A>(_spec: KindSpec<A>, hooks?: ReconnectHooks | undefined) =>
-      reportsLive<ResourceEvent<A>, never>(
-        hooks,
-        Stream.succeed<ResourceEvent<A>>({ type: "SYNC", values: [] })
-      ),
-    watchNodes: (hooks) =>
-      reportsLive(hooks, Stream.fromIterable(initialNodes)),
-    watchPods: (hooks) =>
-      Stream.unwrap(
-        Effect.as(
-          hooks?.onStatus?.({
-            _tag: "permanent",
-            reason: "fixture: pods access denied",
-          }) ?? Effect.void,
-          Stream.never
-        )
-      ),
-  })
-);
+// Denial fixtures keep RPC open while reporting a permanent RBAC refusal.
+const KubernetesDenied = (kind: "pods" | "services") =>
+  Layer.succeed(Kubernetes)(
+    Kubernetes.of({
+      watchKind: <A>(spec: KindSpec<A>, hooks?: ReconnectHooks | undefined) =>
+        spec.name === kind
+          ? Stream.unwrap(
+              Effect.as(
+                hooks?.onStatus?.({
+                  _tag: "permanent",
+                  reason: `fixture: ${kind} access denied`,
+                }) ?? Effect.void,
+                Stream.never
+              )
+            )
+          : reportsLive<ResourceEvent<A>, never>(
+              hooks,
+              Stream.succeed<ResourceEvent<A>>({ type: "SYNC", values: [] })
+            ),
+      watchNodes: (hooks) =>
+        reportsLive(hooks, Stream.fromIterable(initialNodes)),
+      watchPods: (hooks) =>
+        kind === "pods"
+          ? Stream.unwrap(
+              Effect.as(
+                hooks?.onStatus?.({
+                  _tag: "permanent",
+                  reason: "fixture: pods access denied",
+                }) ?? Effect.void,
+                Stream.never
+              )
+            )
+          : reportsLive(hooks, Stream.fromIterable(initialPods)),
+    })
+  );
+
+export const KubernetesPodsDenied = KubernetesDenied("pods");
+// The independent Pod source stays live while Service inventory is denied.
+export const KubernetesServicesDenied = KubernetesDenied("services");
 
 // The degraded boundary: the API server is unreachable, so the UI's
 // offline state can be tested without taking a cluster away.

@@ -18,7 +18,7 @@ export const freshness = (status: ServicesWatch["servicesStatus"]) => {
       return "Reconnecting · showing last observed services where available.";
     }
     case "permission-denied": {
-      return "Service access denied · showing last observed services where available.";
+      return "Service access denied · check the console-reader Service list/watch grant · showing last observed services where available.";
     }
     default: {
       return "Service state unavailable.";
@@ -153,7 +153,7 @@ export const podStatusLabel = (status: ServicesWatch["podsStatus"]) => {
 
 const noServicesText = (watch: ServicesWatch) => {
   if (watch.servicesStatus === "permission-denied") {
-    return "Service access denied; no last observed services are available.";
+    return "Service access denied; check the console-reader Service list/watch grant. No last observed services are available.";
   }
   if (watch.servicesStatus === "reconnecting") {
     return "Service data reconnecting; no last observed services are available.";
