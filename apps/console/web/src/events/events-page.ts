@@ -52,7 +52,6 @@ const eventsFor = (
           .toLocaleLowerCase()
           .includes(search.involved.toLocaleLowerCase())) &&
       (search.filter === undefined ||
-        event.involvedUid === search.filter ||
         `${event.reason} ${event.involvedKind} ${event.involvedName} ${event.involvedNamespace ?? ""}`
           .toLocaleLowerCase()
           .includes(search.filter.toLocaleLowerCase()))

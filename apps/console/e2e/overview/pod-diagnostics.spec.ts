@@ -32,11 +32,11 @@ test("Pod diagnostics distinguish current, previous, recovered and replaced inst
   await expect(eventsLink).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/events\?/u);
-  await expect(page).toHaveURL(/filter=sandbox-crashy-uid/u);
+  await expect(page).toHaveURL(/objectUid=sandbox-crashy-uid/u);
   await expect(page).toHaveURL(/objectNamespace=sandbox/u);
   await expect(page).toHaveURL(/type=Warning/u);
   await page.reload();
-  await expect(page).toHaveURL(/filter=sandbox-crashy-uid/u);
+  await expect(page).toHaveURL(/objectUid=sandbox-crashy-uid/u);
   await expect(page.getByText("BackOff", { exact: true })).toBeVisible();
 
   await page.goto(`${console.url}/pods/sandbox/recovered`);
@@ -68,7 +68,7 @@ test("Pod diagnostics distinguish current, previous, recovered and replaced inst
   ).toHaveAttribute("href", /objectNamespace=sandbox/u);
   await expect(
     absent.getByRole("link", { name: "Review Warning Events by Pod name" })
-  ).not.toHaveAttribute("href", /filter=/u);
+  ).not.toHaveAttribute("href", /objectUid=/u);
 
   await page.goto(`${eventsDeniedConsole.url}/pods/sandbox/crashy`);
   await expect(page.getByRole("region", { name: "Diagnostics" })).toContainText(

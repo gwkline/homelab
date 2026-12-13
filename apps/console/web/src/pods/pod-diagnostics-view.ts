@@ -122,7 +122,7 @@ export const PodDiagnostics = <M>(
     search: {
       ...(pod?.uid === null || pod?.uid === undefined
         ? {}
-        : { filter: pod.uid }),
+        : { objectUid: pod.uid }),
       involved: `Pod/${name}`,
       objectNamespace: namespace,
       type: "Warning",
