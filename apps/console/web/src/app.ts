@@ -1,6 +1,5 @@
 import { SkipLink } from "@homelab/design/Accessibility";
-import { CommandPalette } from "@homelab/design/CommandPalette";
-import { searchCommands } from "@homelab/design/CommandPalette";
+import { CommandPalette, searchCommands } from "@homelab/design/CommandPalette";
 import type { PaletteCommand } from "@homelab/design/CommandPalette";
 // The app shell: the sidebar, the theme toggle, and the routed pages.
 // The theme provider is hosted here so any depth can read and toggle it.
@@ -12,6 +11,8 @@ import { Schema } from "effect";
 import { Command, Component, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
+import { readStream } from "./data/reading.ts";
+import { WatchMachines } from "./machines/queries.ts";
 import { MachineSavedFilter } from "./machines/saved-filter-decode.ts";
 import { childrenOf, navEntries } from "./registry/index.ts";
 import { AppRoute } from "./registry/routes.ts";
@@ -52,6 +53,7 @@ const AppDef = Html.component({
     initialTheme: ThemeKind,
     route: AppRoute,
   }),
+  queries: { machines: { args: () => ({}), query: WatchMachines } },
   // The shell reads the hosted theme so a toggle re-themes the whole
   // page, not just <html>: tokens.css redefines tokens on any
   // [data-theme] element, so a stale attribute here would pin the
@@ -94,8 +96,11 @@ const AppNoDeps = AppDef.make({
     OpenPalette: ($) =>
       $.evolve({ paletteHighlight: 0, paletteOpen: true, paletteQuery: "" }),
     PaletteMove: ($, { delta }) => {
-      const matches = searchCommands(NAV_COMMANDS, $.model.paletteQuery);
-      const count = Math.min(matches.length, 12);
+      const commands = commandListOf(
+        readStream($.queries.machines).data?.machines
+      );
+      const matches = searchCommands(commands, $.model.paletteQuery);
+      const count = matches.slice(0, 12).length;
       return $.evolve({
         paletteHighlight:
           count === 0 ? 0 : ($.model.paletteHighlight + delta + count) % count,
@@ -103,13 +108,18 @@ const AppNoDeps = AppDef.make({
     },
     PalettePick: ($, { id }) => {
       const route = routeOfCommand(id);
-      if (route === undefined) return $.evolve({ paletteOpen: false });
+      if (route === undefined) {
+        return $.evolve({ paletteOpen: false });
+      }
       return $.run(Router.push(AppRoute, route).pipe(Command.asNoop));
     },
     PaletteQuery: ($, { value }) =>
       $.evolve({ paletteHighlight: 0, paletteQuery: value }),
   },
   view: (h, model) => {
+    const commands = commandListOf(
+      readStream(h.queries.machines).data?.machines
+    );
     return h.div
       .class("shell")
       .attrs({ "data-theme": h.reads.theme })
@@ -134,11 +144,11 @@ const AppNoDeps = AppDef.make({
             .children(pageFor(h, model))
         ),
         CommandPalette(h, {
-          commands: NAV_COMMANDS,
+          commands,
           highlighted: model.paletteHighlight,
           onClose: () => {
             globalThis.document
-              .getElementById("console-palette-trigger")
+              .querySelector<HTMLButtonElement>("#console-palette-trigger")
               ?.focus();
             return AppMessage.ClosePalette();
           },
@@ -154,16 +164,33 @@ const AppNoDeps = AppDef.make({
 });
 
 const routeOfCommand = (id: string): AppRoute | undefined => {
-  if (id === "route:overview") return AppRoute.Overview({});
-  if (id === "route:machines") return AppRoute.Machines({});
-  if (id === "route:gallery") return AppRoute.Gallery({});
+  if (id === "route:overview") {
+    return AppRoute.Overview({});
+  }
+  if (id === "route:machines") {
+    return AppRoute.Machines({});
+  }
+  if (id === "route:gallery") {
+    return AppRoute.Gallery({});
+  }
+  if (id.startsWith("machine:")) {
+    return AppRoute.Machine({ params: { name: id.slice("machine:".length) } });
+  }
   return undefined;
 };
 
-const NAV_COMMANDS: readonly PaletteCommand[] = [
+const commandListOf = (
+  machines: readonly { readonly name: string }[] | undefined
+): readonly PaletteCommand[] => [
   { id: "route:overview", section: "Navigate", title: "Overview" },
   { id: "route:machines", section: "Navigate", title: "Machines" },
   { id: "route:gallery", section: "Navigate", title: "Design Gallery" },
+  ...(machines ?? []).map((machine) => ({
+    id: `machine:${machine.name}`,
+    keywords: ["machine", "node", "server", "detail"],
+    section: "Machines",
+    title: machine.name,
+  })),
 ];
 
 // The route picks the placed child; the nested branches name themselves.
