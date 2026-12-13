@@ -251,6 +251,7 @@ const PodsPage = Page.make({
       return h.section
         .class("page pods-page")
         .children(
+          h.children.savedViews(),
           PageHeader(h, { title: "Pods" }),
           reading.state === "down" || denied
             ? h.div
@@ -272,19 +273,25 @@ const PodsPage = Page.make({
       return h.section
         .class("page pods-page")
         .children(
+          h.children.savedViews(),
           PageHeader(h, { title: "Pods" }),
           h.p
             .attrs({ role: "status" })
             .children("Waiting for the initial pod snapshot…")
         );
     }
-    return Pods(
-      h,
-      reading.state === "down"
-        ? { ...reading.data, status: "reconnecting" as const }
-        : reading.data,
-      h.props.route._tag === "Pods" ? h.props.route : AppRoute.Pods({})
-    );
+    return h.div
+      .class("collection-page-with-saved-views")
+      .children(
+        h.children.savedViews(),
+        Pods(
+          h,
+          reading.state === "down"
+            ? { ...reading.data, status: "reconnecting" as const }
+            : reading.data,
+          h.props.route._tag === "Pods" ? h.props.route : AppRoute.Pods({})
+        )
+      );
   },
 });
 

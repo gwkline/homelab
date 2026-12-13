@@ -184,6 +184,7 @@ const Events = Page.fragment((h, watch: EventsWatch, route: AppRoute) => {
     search: search.filter ?? "",
   });
   return h.section.class("page events-page").children(
+    h.children.savedViews(),
     title(h),
     h.p
       .class("events-description")
@@ -240,6 +241,7 @@ const EventsPage = Page.make({
       return h.section
         .class("page events-page")
         .children(
+          h.children.savedViews(),
           title(h),
           reading.state === "down" || denied
             ? h.div
@@ -261,6 +263,7 @@ const EventsPage = Page.make({
       return h.section
         .class("page events-page")
         .children(
+          h.children.savedViews(),
           title(h),
           h.p
             .attrs({ role: "status" })

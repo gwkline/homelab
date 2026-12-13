@@ -2,10 +2,17 @@ import { Schema } from "effect";
 import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
+import { savedViewsChild } from "../collection-saved-views/component.ts";
 import { AppRoute } from "../registry/routes.ts";
 import { WatchPod, WatchPods } from "./queries.ts";
 
 export const PodsPageDef = Html.component({
+  children: ($) => ({
+    savedViews: savedViewsChild(
+      $.props.route._tag === "Pods" ? "pods" : null,
+      $.props.route._tag === "Pods" ? $.props.route.search : {}
+    ),
+  }),
   message: UiSchema.TaggedEnum({
     SearchChanged: {
       dir: Schema.optional(Schema.Literals(["asc", "desc"])),

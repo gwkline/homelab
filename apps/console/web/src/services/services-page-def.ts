@@ -2,10 +2,17 @@ import { Schema } from "effect";
 import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
+import { savedViewsChild } from "../collection-saved-views/component.ts";
 import { AppRoute } from "../registry/routes.ts";
 import { WatchServices } from "./queries.ts";
 
 export const ServicesPageDef = Html.component({
+  children: ($) => ({
+    savedViews: savedViewsChild(
+      $.props.route._tag === "Services" ? "services" : null,
+      $.props.route._tag === "Services" ? $.props.route.search : {}
+    ),
+  }),
   message: UiSchema.TaggedEnum({
     SearchChanged: {
       filter: Schema.optional(Schema.String),
