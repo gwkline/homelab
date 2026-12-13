@@ -61,6 +61,14 @@ test("GET /api/cluster listed nodes and pods cluster-wide", async ({
   // shows the same cross-namespace pod set, grouped by the node it runs
   // on; agent-2 carries the sandbox workloads.
   await page.goto(`${console.url}/machines/agent-2`);
+  await expect(
+    page
+      .getByRole("navigation", { name: "Breadcrumb" })
+      .getByRole("link", { name: "Machines" })
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "agent-2", level: 1 })
+  ).toBeVisible();
   const pods = page.getByRole("table", { name: "Pods on this machine" });
   await expect(pods).toBeVisible();
   await Promise.all(
