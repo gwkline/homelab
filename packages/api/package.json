@@ -5,10 +5,12 @@
   "type": "module",
   "exports": {
     "./change": "./src/change.ts",
+    "./console": "./src/console.ts",
     "./errors/catalogue": "./src/errors/catalogue.ts",
     "./live": "./src/live.ts",
     "./machines": "./src/machines.ts",
     "./services": "./src/services.ts",
+    "./storage": "./src/storage.ts",
     "./upstream": "./src/upstream.ts"
   },
   "scripts": {

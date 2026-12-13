@@ -6,7 +6,7 @@ import { createServer } from "node:http";
 import nodePath from "node:path";
 
 import { NodeFileSystem, NodeHttpServer } from "@effect/platform-node";
-import { MachinesRpcs } from "@homelab/api/machines";
+import { ConsoleRpcs } from "@homelab/api/console";
 import type { KubernetesError } from "@homelab/k8s/errors";
 import type { Kubernetes } from "@homelab/k8s/kubernetes";
 import type { VictoriaMetrics } from "@homelab/victoriametrics/victoriametrics";
@@ -26,6 +26,7 @@ import { callerAuth, tailnetCallerFrom } from "./auth/caller.ts";
 import { servicesRpc } from "./feeds/services/services-rpc.ts";
 import { MachinesRpcHandlers } from "./machines-rpc.ts";
 import { MachinesState } from "./machines-state.ts";
+import { StorageRpcHandlers } from "./storage-rpc.ts";
 
 // The port answers the cluster: probes and the tailnet ingress point
 // here, so it is configuration, never a constant.
@@ -115,7 +116,6 @@ const staticRoutes = Layer.unwrap(
       ).pipe(HttpRouter.provideRequest(NodeHttpServer.layerHttpServices))
   )
 );
-
 // The fold over both boundaries, closed so it only ever provides
 // MachinesState. It is built ONCE per server and passed to both the
 // health routes and the RPC handlers; Layer memoization means one fold
@@ -251,10 +251,13 @@ const consoleLayer = (
     tailnetHandshakeAuth,
     services,
     RpcServer.layerHttp({
-      group: MachinesRpcs,
+      group: ConsoleRpcs,
       path: "/rpc",
       protocol: "websocket",
-    }).pipe(Layer.provide(MachinesRpcHandlers), Layer.provide(dependencies))
+    }).pipe(
+      Layer.provide(Layer.mergeAll(MachinesRpcHandlers, StorageRpcHandlers)),
+      Layer.provide(dependencies)
+    )
   );
 
 // The whole server. SIGTERM interrupts the launch fiber (NodeRuntime

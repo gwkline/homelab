@@ -1,9 +1,13 @@
 import type { SeriesPoint } from "@homelab/domain/series";
 import { Effect, Layer } from "effect";
 
-import { MetricsError } from "./errors.ts";
 import { nowSeconds } from "./fake-clock.ts";
 import { sumFixtureSeries } from "./fake-series.ts";
+import {
+  storageInstant,
+  storageSeries,
+  storageStateLayer,
+} from "./fake-storage.ts";
 import { VictoriaMetrics } from "./victoriametrics.ts";
 
 // Deterministic plausible metrics for tests and the fixture console.
@@ -199,99 +203,86 @@ const seriesOf = (
 
 // The fixture boundary: every query answers from the seeded profiles,
 // so the console renders a cluster that looks like a cluster.
-export const VictoriaMetricsFake = Layer.succeed(VictoriaMetrics)(
-  VictoriaMetrics.of({
-    queryInstant: ({ promql }) => {
-      const family = familyOf(promql);
-      const machine = machineOf(promql);
-      const profile = machine === null ? undefined : profileOf(machine);
-      if (family === null || profile === undefined) {
-        return Effect.succeed(null);
-      }
-      return Effect.succeed(sampleOf(profile, family, nowSeconds()));
-    },
-    // The same grouped shape the real boundary returns for by (node)
-    // queries, so the fold's label-based merge runs identically in
-    // tests and against the cluster. A node with no PVC simply has no
-    // disk series, exactly like the real kubelet metrics.
-    queryInstantLabeled: ({ promql }) => {
-      const family = familyOf(promql);
-      if (family === null) {
-        return Effect.succeed([]);
-      }
-      const at = nowSeconds();
+const fakeMetrics = VictoriaMetrics.of({
+  queryInstant: ({ promql }) => {
+    const family = familyOf(promql);
+    const machine = machineOf(promql);
+    const profile = machine === null ? undefined : profileOf(machine);
+    if (family === null || profile === undefined) {
+      return Effect.succeed(null);
+    }
+    return Effect.succeed(sampleOf(profile, family, nowSeconds()));
+  },
+  // The same grouped shape the real boundary returns for by (node)
+  // queries, so the fold's label-based merge runs identically in
+  // tests and against the cluster. A node with no PVC simply has no
+  // disk series, exactly like the real kubelet metrics.
+  queryInstantLabeled: ({ promql }) => {
+    const storage = storageInstant(promql);
+    if (storage !== null) {
+      return Effect.succeed(storage);
+    }
+    const family = familyOf(promql);
+    if (family === null) {
+      return Effect.succeed([]);
+    }
+    const at = nowSeconds();
+    return Effect.succeed(
+      loadProfiles.flatMap((profile) => {
+        if (family === "disk" && profile.disk === null) {
+          return [];
+        }
+        return [
+          {
+            labels: { node: profile.name },
+            value: sampleOf(profile, family, at),
+          },
+        ];
+      })
+    );
+  },
+  querySeries: ({ promql, startSeconds, endSeconds, stepSeconds }) => {
+    const storage = storageSeries(
+      promql,
+      startSeconds,
+      endSeconds,
+      stepSeconds
+    );
+    if (storage !== null) {
+      return Effect.succeed(storage);
+    }
+    const family = familyOf(promql);
+    const machine = machineOf(promql);
+    const profile = machine === null ? undefined : profileOf(machine);
+    if (family === null) {
+      return Effect.succeed([]);
+    }
+    if (machine === null) {
+      // Cluster range queries sum the same fixture readings that
+      // machine history exposes, matching the production aggregate
+      // CPU and memory contracts used by the Overview.
       return Effect.succeed(
-        loadProfiles.flatMap((profile) => {
-          if (family === "disk" && profile.disk === null) {
-            return [];
-          }
-          return [
-            {
-              labels: { node: profile.name },
-              value: sampleOf(profile, family, at),
-            },
-          ];
-        })
+        sumFixtureSeries(
+          loadProfiles,
+          (entry, start, end, step) =>
+            seriesOf(entry, family, start, end, step),
+          startSeconds,
+          endSeconds,
+          stepSeconds
+        )
       );
-    },
-    querySeries: ({ promql, startSeconds, endSeconds, stepSeconds }) => {
-      const family = familyOf(promql);
-      const machine = machineOf(promql);
-      const profile = machine === null ? undefined : profileOf(machine);
-      if (family === null) {
-        return Effect.succeed([]);
-      }
-      if (machine === null) {
-        // Cluster range queries sum the same fixture readings that
-        // machine history exposes, matching the production aggregate
-        // CPU and memory contracts used by the Overview.
-        return Effect.succeed(
-          sumFixtureSeries(
-            loadProfiles,
-            (entry, start, end, step) =>
-              seriesOf(entry, family, start, end, step),
-            startSeconds,
-            endSeconds,
-            stepSeconds
-          )
-        );
-      }
-      if (profile === undefined) {
-        return Effect.succeed([]);
-      }
-      return Effect.succeed(
-        seriesOf(profile, family, startSeconds, endSeconds, stepSeconds)
-      );
-    },
-  })
-);
+    }
+    if (profile === undefined) {
+      return Effect.succeed([]);
+    }
+    return Effect.succeed(
+      seriesOf(profile, family, startSeconds, endSeconds, stepSeconds)
+    );
+  },
+});
 
-// The degraded boundary: metrics down, the rest of Console still works.
-export const VictoriaMetricsDown = Layer.succeed(VictoriaMetrics)(
-  VictoriaMetrics.of({
-    queryInstant: () =>
-      Effect.fail(
-        new MetricsError({
-          kind: "query",
-          message: "fixture: victoria-metrics unreachable",
-          status: 0,
-        })
-      ),
-    queryInstantLabeled: () =>
-      Effect.fail(
-        new MetricsError({
-          kind: "query",
-          message: "fixture: victoria-metrics unreachable",
-          status: 0,
-        })
-      ),
-    querySeries: () =>
-      Effect.fail(
-        new MetricsError({
-          kind: "query",
-          message: "fixture: victoria-metrics unreachable",
-          status: 0,
-        })
-      ),
-  })
-);
+export const VictoriaMetricsFake = Layer.succeed(VictoriaMetrics)(fakeMetrics);
+
+export const VictoriaMetricsFakeStorageState = storageStateLayer(fakeMetrics);
+
+export { VictoriaMetricsDown } from "./fake-down.ts";

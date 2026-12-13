@@ -3,7 +3,10 @@
 // cluster. Pretty logs, because a person is reading them.
 import { NodeRuntime } from "@effect/platform-node";
 import { KubernetesFake, KubernetesPodsDenied } from "@homelab/k8s/fake";
-import { VictoriaMetricsFake } from "@homelab/victoriametrics/fake";
+import {
+  VictoriaMetricsFake,
+  VictoriaMetricsFakeStorageState,
+} from "@homelab/victoriametrics/fake";
 import { Clock, Layer } from "effect";
 
 import { pinnedClock } from "./dev-clock.ts";
@@ -22,7 +25,17 @@ const clockLayer =
 // slop: the dev entry reads this isolated browser-test fixture mode, not app configuration
 const fixturePodsDenied = process.env.CONSOLE_FIXTURE_PODS_DENIED === "true";
 const kubernetes = fixturePodsDenied ? KubernetesPodsDenied : KubernetesFake;
-const server = consoleServer(kubernetes, VictoriaMetricsFake).pipe(
+// slop: dev fixture state is selected only by the local browser test harness
+const storageState = process.env.CONSOLE_FIXTURE_STORAGE_STATE;
+const metrics =
+  storageState === "denied" ||
+  storageState === "empty" ||
+  storageState === "failed" ||
+  storageState === "partial"
+    ? VictoriaMetricsFakeStorageState(storageState)
+    : VictoriaMetricsFake;
+
+const server = consoleServer(kubernetes, metrics).pipe(
   clockLayer === undefined
     ? (self) => self
     : (self) => Layer.provide(self, clockLayer)
