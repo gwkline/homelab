@@ -47,10 +47,15 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --no-audit --no-fund
+      - name: Verify required Console gates
+        run: node scripts/ci-gates.mjs
       # ultracite, then knip on the panel (package.json `lint`).
-      - run: npm run lint
-      - run: npx oxfmt --check .
-      - run: npm run typecheck
+      - name: Lint (including Console)
+        run: npm run lint
+      - name: Format check
+        run: npx oxfmt --check .
+      - name: Typecheck (including Console)
+        run: npm run typecheck
       - name: ESM only
         run: |
           if grep -rn --include='*.ts' --include='*.tsx' --include='*.mjs' --include='*.js' \
@@ -60,7 +65,8 @@ jobs:
             exit 1
           fi
       - run: npm run build -w apps/panel
-      - run: npm test
+      - name: Unit tests (including Console)
+        run: npm test
       - name: Knowledge retrieval eval (deterministic subset)
         run: npm run eval -w apps/knowledge -- --json --subset
       # The fps budget drives Chromium, so its browser must exist on
@@ -71,7 +77,7 @@ jobs:
       # symlinked-link resolution broke on these runners), so the perf
       # command runs from the app directory, resolving the hoisted
       # vite and the root node_modules like every other console script.
-      - name: Console performance budgets
+      - name: Console production build, budgets, and production smoke
         working-directory: apps/console
         run: npx vite build && npm run perf
 
@@ -437,4 +443,7 @@ jobs:
       - publish
     runs-on: ubuntu-latest
     steps:
-      - run: test "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = false
+      - name: Require Console and repository checks
+        run: |
+          test "${{ needs.check.result }}" = success
+          test "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = false
