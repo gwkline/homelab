@@ -159,6 +159,55 @@ test("Overview fits viewport widths and machine filters compose through route hi
   expect(overflow).toBe(false);
 });
 
+test("Machines table sort and text filter restore from URLs without dropping other state", async ({
+  console,
+  page,
+}) => {
+  await page.setViewportSize({ height: 900, width: 1280 });
+  await page.goto(`${console.url}/machines?sort=status&dir=desc&unhealthy=true`);
+  const table = page.getByRole("table", { name: "Machines in this cluster" });
+  const status = table.getByRole("columnheader", { name: /Status/u });
+  await expect(status).toHaveAttribute("aria-sort", "descending");
+  await page.reload();
+  await expect(status).toHaveAttribute("aria-sort", "descending");
+  await status.getByRole("button", { name: "Sort by Status" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/sort=status/u);
+  await expect(page).toHaveURL(/dir=asc/u);
+  await expect(page).toHaveURL(/unhealthy=true/u);
+  await expect(status).toHaveAttribute("aria-sort", "ascending");
+
+  await page.goto(`${console.url}/machines?sort=invalid&dir=sideways&role=agent`);
+  await expect(table.getByRole("columnheader", { name: /Machine/u })).toHaveAttribute(
+    "aria-sort",
+    "ascending"
+  );
+  await expect(page.getByRole("textbox", { name: "Filter machines" })).toHaveValue("");
+  await page.getByRole("textbox", { name: "Filter machines" }).fill("agent-3");
+  await expect(page).toHaveURL(/filter=agent-3/u);
+  await expect(page).toHaveURL(/role=agent/u);
+  await expect(page.getByRole("row", { name: /agent-3/u })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("textbox", { name: "Filter machines" })).toHaveValue("agent-3");
+  await page.getByRole("button", { name: "Clear search" }).click();
+  await expect(page).not.toHaveURL(/filter=/u);
+  await expect(page).toHaveURL(/role=agent/u);
+  await expect(page).not.toHaveURL(/sort=invalid|dir=sideways/u);
+
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ height: 900, width });
+    await page.goto(`${console.url}/machines?unhealthy=true`);
+    const card = page
+      .getByRole("link", { name: "agent-3", exact: true })
+      .locator("xpath=ancestor::li[contains(@class, 'data-table-card')]");
+    await expect(card).toContainText("NotReady");
+    await expect(card.getByRole("link", { name: "agent-3" })).toBeVisible();
+    expect(await page.evaluate(() => document.body.scrollWidth)).toBeLessThanOrEqual(
+      width
+    );
+  }
+});
+
 test("machine capacity disclosures and chart ranges work at desktop and mobile widths", async ({
   console,
   page,
