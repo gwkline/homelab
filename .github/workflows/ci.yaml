@@ -169,6 +169,8 @@ jobs:
         with:
           cluster_name: console-runtime-e2e
       - name: Console runtime smoke against the real Kubernetes API
+        env:
+          CONSOLE_E2E_DISPOSABLE: "1"
         run: ./scripts/console-e2e-smoke.sh
 
   # The console's fixture world against a real API server (SP-17):
