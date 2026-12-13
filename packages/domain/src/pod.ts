@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 
-// A pod as the panel lists it: enough to place it on a machine, show its
+// A pod as Console lists it: enough to place it on a machine, show its
 // phase and restarts, and say why a container is stuck when one is. The
 // phase is the API's own literal set; waitingReason is the first waiting
 // container's reason (CrashLoopBackOff and friends), because the phase

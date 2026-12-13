@@ -71,7 +71,7 @@ const safeLabelKeys = [
   "app.kubernetes.io/instance",
 ] as const;
 
-// The API object this kind reads. Every field the panel shows is optional
+// The API object this kind reads. Every field Console shows is optional
 // exactly where the API may omit it: a pending pod has no nodeName and no
 // containerStatuses, and a pod whose status has not been populated has no
 // phase, so those absences stay absent rather than being invented here.

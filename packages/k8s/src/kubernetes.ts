@@ -10,7 +10,7 @@ import type {
 import type { ReconnectHooks } from "./reconnect.ts";
 import type { KindSpec } from "./registry.ts";
 
-// The one Kubernetes boundary the panel server uses. A watch is a scoped
+// The one Kubernetes boundary Console server uses. A watch is a scoped
 // stream: the server opens each one once and shares the fold with every
 // client, and closing the scope ends the connection. The hooks let the
 // fold observe live/reconnecting/permanent without touching the stream's

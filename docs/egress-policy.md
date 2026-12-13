@@ -8,7 +8,7 @@ Ingress is default-deny in `agents`, `sandbox`, `work`, `database`, the operator
 
 | Namespace | Egress |
 | --- | --- |
-| `agents` | `agents-egress-default`: kube-dns, the pod and service CIDRs, and the public internet; no LAN, tailnet or link-local. `agents-egress-kube-api` adds the API server for alloy, deployer, kube-state-metrics, panel and victoriametrics, and `victoriametrics-egress-kubelet` adds TCP 10250 on the LAN for kubelet scrapes (`deploy/victoriametrics/base/netpol.yaml`). Workloads with a narrower policy are listed out of the default by `app` label |
+| `agents` | `agents-egress-default`: kube-dns, the pod and service CIDRs, and the public internet; no LAN, tailnet or link-local. `agents-egress-kube-api` adds the API server for alloy, console, deployer, kube-state-metrics and victoriametrics, and `victoriametrics-egress-kubelet` adds TCP 10250 on the LAN for kubelet scrapes (`deploy/victoriametrics/base/netpol.yaml`). Workloads with a narrower policy are listed out of the default by `app` label |
 | `sandbox` | Default-deny plus `sandbox-egress-public-only`: kube-dns, then the public internet minus every private/special range (k8s API, pod/service CIDRs, RFC1918 LAN, link-local metadata, tailnet CGNAT). Factory profile pods are selected out and use their own stricter netpols. A new workload with no allowance fails closed |
 | `work` | Same public-minus-private baseline (`work-egress-public-only`); only work-t3code gets the exact node's authenticated Docker API/service relay on TCP 2376/2377. No Kubernetes API, other LAN/tailnet or personal services |
 | `database` | Default-deny both ways with named allowances (`deploy/postgres/base/netpol.yaml`) |

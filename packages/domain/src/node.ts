@@ -119,7 +119,7 @@ export const NodeVersions = Schema.Struct({
 });
 export type NodeVersions = typeof NodeVersions.Type;
 
-// A node as the panel presents it: the projection of a Kubernetes node the
+// A node as Console presents it: the projection of a Kubernetes node the
 // machine list and detail pages work from. The k8s boundary flattens the
 // API's spec and status into this shape and lifts creationTimestamp out of
 // metadata. Unschedulable is the API's cordon flag, named for what it

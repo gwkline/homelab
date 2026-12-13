@@ -31,6 +31,6 @@ export const kubernetesError = (
   status = 0
 ): KubernetesError => new KubernetesError({ kind, message, status });
 
-// Permission refusals never get better on retry; the panel must say so.
+// Permission refusals never get better on retry; Console must say so.
 export const isPermanent = (error: KubernetesError): boolean =>
   error.status === 401 || error.status === 403;

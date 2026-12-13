@@ -1,4 +1,4 @@
-# 1Password item panel-auth (vault homelab); format in apps/panel/server/auth.ts.
+# 1Password item panel-auth (vault homelab); format and retention status are documented in docs/secrets-inventory.md.
 #   users:  name=tailscale-login pairs that may act through the UI
 #   tokens: name=token pairs, one per machine caller (openssl rand -hex 32)
 apiVersion: external-secrets.io/v1

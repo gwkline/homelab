@@ -38,7 +38,7 @@ body:
     id: environment
     attributes:
       label: Environment
-      description: Node, k3s version, image tag, how it was observed (panel, logs, cron, e2e fixture).
+      description: Node, k3s version, image tag, how it was observed (Console, logs, cron, e2e fixture).
     validations:
       required: false
   - type: dropdown

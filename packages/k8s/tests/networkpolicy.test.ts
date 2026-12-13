@@ -18,9 +18,8 @@ import { kindFor, registeredKinds } from "../src/registry.ts";
 import { watchKind } from "../src/watch-kind.ts";
 import { startFakeApi } from "./fake-api.ts";
 
-// A NetworkPolicy as the API sends it: the panel's ingress front door, with
-// one namespace-and-pod peer on the tailnet port and two same-namespace peers.
-const panelPolicy = (name: string, namespace: string) => ({
+// A NetworkPolicy as the API sends it: Console's Tailscale-only ingress front door.
+const consolePolicy = (name: string, namespace: string) => ({
   metadata: {
     creationTimestamp: "2026-12-01T10:04:00Z",
     name,
@@ -36,23 +35,17 @@ const panelPolicy = (name: string, namespace: string) => ({
             },
             podSelector: {
               matchLabels: {
-                "tailscale.com/parent-resource": "panel",
+                "tailscale.com/parent-resource": "console",
                 "tailscale.com/parent-resource-ns": "agents",
                 "tailscale.com/parent-resource-type": "ingress",
               },
             },
           },
         ],
-        ports: [{ port: 3001, protocol: "TCP" }],
-      },
-      {
-        from: [
-          { podSelector: { matchLabels: { app: "factory-stats-snapshot" } } },
-        ],
-        ports: [{ port: 3000, protocol: "TCP" }],
+        ports: [{ port: 8788, protocol: "TCP" }],
       },
     ],
-    podSelector: { matchLabels: { app: "panel" } },
+    podSelector: { matchLabels: { app: "console" } },
     policyTypes: ["Ingress"],
   },
 });
@@ -60,7 +53,7 @@ const panelPolicy = (name: string, namespace: string) => ({
 it.effect("a full NetworkPolicy decodes every domain field honestly", () =>
   Effect.gen(function* () {
     const decoded = yield* decodeNetworkPolicy(
-      panelPolicy("allow-tailscale-to-panel", "agents")
+      consolePolicy("allow-tailscale-to-console", "agents")
     );
     assert.deepEqual(decoded, {
       created: "2026-12-01T10:04:00Z",
@@ -74,27 +67,19 @@ it.effect("a full NetworkPolicy decodes every domain field honestly", () =>
               },
               podSelector: {
                 matchLabels: {
-                  "tailscale.com/parent-resource": "panel",
+                  "tailscale.com/parent-resource": "console",
                   "tailscale.com/parent-resource-ns": "agents",
                   "tailscale.com/parent-resource-type": "ingress",
                 },
               },
             },
           ],
-          ports: [{ port: 3001, protocol: "TCP" }],
-        },
-        {
-          from: [
-            {
-              podSelector: { matchLabels: { app: "factory-stats-snapshot" } },
-            },
-          ],
-          ports: [{ port: 3000, protocol: "TCP" }],
+          ports: [{ port: 8788, protocol: "TCP" }],
         },
       ],
-      name: "allow-tailscale-to-panel",
+      name: "allow-tailscale-to-console",
       namespace: "agents",
-      podSelector: { matchLabels: { app: "panel" } },
+      podSelector: { matchLabels: { app: "console" } },
       policyTypes: ["Ingress"],
     });
   })
@@ -167,7 +152,7 @@ it.effect(
   "a policy type or protocol outside the API's sets is a typed issue",
   () =>
     Effect.gen(function* () {
-      const sample = panelPolicy("allow-tailscale-to-panel", "agents");
+      const sample = consolePolicy("allow-tailscale-to-console", "agents");
       const foreignType = yield* Effect.exit(
         decodeNetworkPolicy({
           ...sample,
@@ -183,7 +168,7 @@ it.effect(
           ...sample,
           spec: {
             ...sample.spec,
-            ingress: [{ ports: [{ port: 3001, protocol: "ICMP" }] }],
+            ingress: [{ ports: [{ port: 8788, protocol: "ICMP" }] }],
           },
         })
       );
@@ -218,8 +203,8 @@ const watchLine = (type: string, object: unknown): string =>
 // Not a NetworkPolicy: the watch and the snapshot must skip it and keep going.
 const MALFORMED = { metadata: { name: 7 } };
 
-const panel = panelPolicy("allow-tailscale-to-panel", "agents");
-const knowledge = panelPolicy("allow-tailscale-to-knowledge", "agents");
+const console = consolePolicy("allow-tailscale-to-console", "agents");
+const knowledge = consolePolicy("allow-tailscale-to-knowledge", "agents");
 
 it.live(
   "the watch carries add, modify, delete and resync, skipping a bad object",
@@ -235,16 +220,16 @@ it.live(
       // its script by connection index: list bodies sit at even slots and
       // watch groups at odd ones.
       api.lists.push(
-        { body: listBody([panel], "1"), status: 200 },
-        { body: listBody([panel], "1"), status: 200 },
-        { body: listBody([panel, knowledge, MALFORMED], "2"), status: 200 }
+        { body: listBody([console], "1"), status: 200 },
+        { body: listBody([console], "1"), status: 200 },
+        { body: listBody([console, knowledge, MALFORMED], "2"), status: 200 }
       );
       api.watches.push(
         [],
         [
           watchLine("ADDED", knowledge),
           watchLine("ADDED", MALFORMED),
-          watchLine("MODIFIED", panel),
+          watchLine("MODIFIED", console),
           watchLine("DELETED", knowledge),
         ],
         [],
@@ -279,7 +264,7 @@ it.live(
       const resync = collected.at(-1);
       assert.deepEqual(
         resync?.type === "SYNC" ? resync.values.map((value) => value.name) : [],
-        ["allow-tailscale-to-panel", "allow-tailscale-to-knowledge"]
+        ["allow-tailscale-to-console", "allow-tailscale-to-knowledge"]
       );
       assert.isTrue(
         warnings.some((line) => line.includes("skipping an undecodable object"))

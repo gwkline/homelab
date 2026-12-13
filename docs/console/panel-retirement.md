@@ -11,9 +11,9 @@ The repository source change removes Panel and registers Console for the existin
 
 ## Manual retirement
 
-After those checks, manually remove the old Panel Deployment, Service, Ingress, ServiceAccount/RBAC, ExternalSecret and obsolete NetworkPolicies, plus the `factory-stats-snapshot` CronJob. The deployer does not prune objects omitted from its targets. The `panel-stats` PVC remains declared at `deploy/panel-storage/base/stats-pvc.yaml`; do not delete the claim or its backing PV. The retained snapshot files are not migrated or consumed by Console.
+After those checks, manually remove the old Panel Deployment, Service, Ingress, ServiceAccount/RBAC and obsolete NetworkPolicies, plus the `factory-stats-snapshot` CronJob. Keep the existing `panel-auth` ExternalSecret and generated Secret: its owner policy can delete the Secret if the ExternalSecret is removed. They remain declared at `deploy/retained-secrets/base/` until operators confirm no external caller still needs those credentials. The deployer does not prune objects omitted from its targets. The `panel-stats` PVC remains declared at `deploy/panel-storage/base/stats-pvc.yaml`; do not delete the claim or its backing PV. The retained snapshot files are not migrated or consumed by Console.
 
-The old Panel auth Secret and generated Secret may remain until an operator separately confirms no caller uses them. Do not remove unrelated Factory resources, credentials, policies, or stored data as part of this cutover.
+Do not remove unrelated Factory resources, credentials, policies, or stored data as part of this cutover.
 
 ## Rollback
 

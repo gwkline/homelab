@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 
 // Every UI here is exposed by a Tailscale Ingress, so the class is a closed
-// set rather than a free string: the panel cannot build a tailnet URL for a
+// set rather than a free string: Console cannot build a tailnet URL for a
 // host some other controller answers. An Ingress of another class is not
 // this aggregate and the boundary rejects it.
 export const IngressClass = Schema.Literals(["tailscale"]);

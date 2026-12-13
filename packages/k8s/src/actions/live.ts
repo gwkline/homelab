@@ -106,7 +106,7 @@ const createRequest =
     ).pipe(
       HttpClientRequest.acceptJson,
       // The manifest travels unchanged: the input schema proved it is a
-      // batch/v1 Job, and the fields the panel does not model must survive.
+      // batch/v1 Job, and the fields Console does not model must survive.
       HttpClientRequest.bodyJsonUnsafe(input.manifest)
     );
     return authenticated(connected, request);

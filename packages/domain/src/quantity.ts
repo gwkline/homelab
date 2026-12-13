@@ -232,7 +232,7 @@ const unitFactor = (unit: QuantityUnit): number => {
 };
 
 // The quantity in base units: cores for CPU, bytes for memory. Arithmetic
-// is IEEE-754, the same as every other number the panel holds, so a value
+// is IEEE-754, the same as every other number Console holds, so a value
 // beyond a double's precision is rounded by the platform rather than by a
 // clamp here.
 export const quantityToNumber = (parts: QuantityParts): number => {

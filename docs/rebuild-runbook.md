@@ -13,7 +13,7 @@ Only documented sources; anything else you need is a drill finding (section 6).
 | Clean Ubuntu 24.04 host (or a VM running the same scripts) | [runbook-server-cluster.md](runbook-server-cluster.md) steps 1–4 |
 | `kubectl` and `helm` on the driver | same, step 4 |
 | `OP_SERVICE_ACCOUNT_TOKEN` | 1Password; read-only on vault `homelab`. Entered via env or stdin only |
-| Everything else (GitHub tokens and App, Tailscale OAuth, model key, Postgres role passwords, Grafana, panel, CloudBeaver and knowledge credentials) | synced from vault `homelab` by ESO. Every item in [secrets-inventory.md](secrets-inventory.md) must exist before 3.6, or its ExternalSecret stays not Ready and 3.8 fails |
+| Everything else (GitHub tokens and App, Tailscale OAuth, model key, Postgres role passwords, Grafana, Console, CloudBeaver and knowledge credentials) | synced from vault `homelab` by ESO. Every item in [secrets-inventory.md](secrets-inventory.md) must exist before 3.6, or its ExternalSecret stays not Ready and 3.8 fails |
 
 ## 2. Pinned versions
 
@@ -154,7 +154,7 @@ Then prove postgres: `scripts/pg-smoke.sh seed && scripts/pg-smoke.sh restart &&
 | t3code | pairing URL from `kubectl logs t3code-0 -n agents \| head`; pair from desktop/phone; repos re-clone |
 | hermes | `kubectl exec -it hermes-0 -n agents -- hermes setup --portal`, then `kubectl rollout restart statefulset hermes -n agents`; message it and get a reply |
 | CLI logins (Claude, Codex) | log in again inside hermes/t3code (PVC homes start empty) |
-| panel landing page | open `https://panel.<tailnet>.ts.net` over HTTPS; factory, knowledge and dev-tool links work. The suffix comes from its Ingress status ([deploy/tailscale/README.md](../deploy/tailscale/README.md#tailnet-dns-suffix)) |
+| Console | open `https://console.<tailnet>.ts.net` over HTTPS and verify the read-only Machines view. The suffix comes from its Ingress status ([deploy/tailscale/README.md](../deploy/tailscale/README.md#tailnet-dns-suffix)) |
 
 Then `./scripts/rebuild-check.sh --phase manual` (the hermes gateway is running).
 

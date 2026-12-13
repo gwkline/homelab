@@ -122,12 +122,6 @@ const tcpSpecs = [
   },
   {
     expect: "closed",
-    host: "panel-http.agents.svc.cluster.local",
-    name: "panel service (agents ns) blocked",
-    port: 3000,
-  },
-  {
-    expect: "closed",
     host: lanHost,
     name: `LAN target ${lanHost}:${lanPort} blocked`,
     port: lanPort,

@@ -56,7 +56,7 @@ const checkedStatus = (
   return Effect.succeed(response);
 };
 
-// Unreachable or degraded metrics are a page-level fact the panel states
+// Unreachable or degraded metrics are a page-level fact Console states
 // plainly ("metrics unavailable, data as of ..."), never a crash.
 export const VictoriaMetricsLive = Layer.effect(
   VictoriaMetrics,

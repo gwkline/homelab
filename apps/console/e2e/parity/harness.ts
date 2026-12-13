@@ -84,7 +84,7 @@ interface WorkerFixtures {
 }
 
 // One console per worker: every spec walks the same fixture world, as
-// the old shell script drove one panel for its whole run.
+// the smoke suite drives one Console fixture world for the whole run.
 export const test = base.extend<Record<string, never>, WorkerFixtures>({
   console: [
     async ({ browserName: _browserName }, use) => {

@@ -116,7 +116,7 @@ export const session = (api: FakeApi, tokenFile: string) =>
         Layer.succeed(
           ConfigProvider.ConfigProvider,
           ConfigProvider.fromEnvRecord({
-            PANEL_K8S_BASE: `http://127.0.0.1:${api.port}`,
+            CONSOLE_K8S_BASE: `http://127.0.0.1:${api.port}`,
             K8S_TOKEN_FILE: tokenFile,
           })
         )
@@ -124,7 +124,7 @@ export const session = (api: FakeApi, tokenFile: string) =>
     )
   );
 
-// The reference fold the panel server will use: SYNC replaces the whole
+// The reference fold the Console server uses: SYNC replaces the whole
 // state, single events upsert or remove. The tests assert on its output,
 // so the event contract is pinned, not assumed.
 export const foldMachines = (

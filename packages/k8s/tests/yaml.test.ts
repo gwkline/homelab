@@ -21,7 +21,7 @@ const providerFor = (port: number) =>
     Layer.succeed(
       ConfigProvider.ConfigProvider,
       ConfigProvider.fromEnvRecord({
-        PANEL_K8S_BASE: `http://127.0.0.1:${port}`,
+        CONSOLE_K8S_BASE: `http://127.0.0.1:${port}`,
       })
     )
   );
@@ -36,10 +36,10 @@ const podBody = JSON.stringify({
   kind: "Pod",
   metadata: {
     managedFields: [{ manager: "kubelet" }],
-    name: "panel-0",
+    name: "console-0",
     namespace: "agents",
   },
-  spec: { containers: [{ image: "panel:latest", name: "panel" }] },
+  spec: { containers: [{ image: "console:latest", name: "console" }] },
   status: { phase: "Running" },
 });
 
@@ -130,7 +130,7 @@ it.effect(
         NodeFileSystem.layer
       );
       const error = yield* Effect.provide(
-        Effect.flip(objectYaml({ kind: "pods", name: "panel" })),
+        Effect.flip(objectYaml({ kind: "pods", name: "console" })),
         services
       );
       assert.equal(error.kind, "config");
@@ -146,10 +146,10 @@ it.live(
       api.lists.push({ status: 200, body: podBody });
 
       const yaml = yield* Effect.provide(
-        objectYaml({ kind: "pods", name: "panel-0", namespace: "agents" }),
+        objectYaml({ kind: "pods", name: "console-0", namespace: "agents" }),
         providerFor(api.port)
       );
-      assert.include(yaml, "name: panel-0");
+      assert.include(yaml, "name: console-0");
       assert.include(yaml, "phase: Running");
       assert.notInclude(yaml, "managedFields");
       yield* api.close;

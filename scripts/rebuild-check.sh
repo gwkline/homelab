@@ -246,7 +246,7 @@ EOF
     fi
   }
   check_https agents t3code-0 1
-  check_https agents panel 1
+  check_https agents console 1
   check_https work work-t3code-0 0
   check_https agents grafana 0
   check_https agents headlamp 0

@@ -4,7 +4,7 @@ import { discoverPackages } from "../src/packages.ts";
 
 it("finds the images the three Dockerfile globs found, in their order", () => {
   const packages = discoverPackages([
-    "apps/panel/Dockerfile",
+    "apps/console/Dockerfile",
     "apps/db/Dockerfile",
     "apps/factory/worker/Dockerfile",
     "apps/factory/collector/Dockerfile",
@@ -22,7 +22,7 @@ it("finds the images the three Dockerfile globs found, in their order", () => {
 
 it("a Dockerfile nested deeper than the glob is not a package", () => {
   const packages = discoverPackages([
-    "apps/panel/sub/Dockerfile",
+    "apps/console/sub/Dockerfile",
     "apps/factory/worker/nested/Dockerfile",
     "images/ops/extra/Dockerfile",
   ]);

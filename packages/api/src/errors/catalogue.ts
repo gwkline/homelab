@@ -26,7 +26,6 @@ export const CatalogueEntryJson = Schema.Struct({
 export type CatalogueTag =
   | "ActionError"
   | "AppConfigError"
-  | "DevToolsError"
   | "FormatError"
   | "GitHubError"
   | "KubernetesError"
@@ -49,12 +48,6 @@ export const catalogue: Record<string, CatalogueEntry> &
     nextAction:
       "Check the server's configuration; every field it names must be set and valid.",
     title: "The server is misconfigured",
-  },
-  DevToolsError: {
-    explanation: "A developer tool's health could not be read.",
-    nextAction:
-      "Check the tool's own status; the rest of the console is unaffected.",
-    title: "A tool could not be read",
   },
   FormatError: {
     explanation: "A value the page wanted to display could not be formatted.",

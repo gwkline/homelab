@@ -12,7 +12,7 @@ export const WatchStatus = Schema.Literals([
 ]);
 export type WatchStatus = typeof WatchStatus.Type;
 
-// The whole-state envelope for a small collection the panel lists: the
+// The whole-state envelope for a small collection Console lists: the
 // rows, why the data is the way it is, and how old it is.
 // `lastUpdatedAt` is the last event's time; `since` is when the current
 // status began, so the UI can say "reconnecting for 40s". A null pair

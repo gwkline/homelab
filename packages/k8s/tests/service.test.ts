@@ -101,11 +101,11 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const decoded = yield* decodeService(
-        serviceJson("panel-http", {
+        serviceJson("console-http", {
           clusterIP: "10.43.134.58",
           // The API defaults a missing protocol to TCP and targetPort to the port.
           ports: [{ port: 3000 }],
-          selector: { app: "panel" },
+          selector: { app: "console" },
         })
       );
       assert.equal(decoded.type, "ClusterIP");
@@ -127,7 +127,7 @@ it.effect(
           targetPort: 3000,
         },
       ]);
-      assert.deepEqual(decoded.selector, { app: "panel" });
+      assert.deepEqual(decoded.selector, { app: "console" });
 
       // Headless services report the literal "None"; a real reading, not absence.
       const headless = yield* decodeService(
@@ -215,10 +215,10 @@ const watchLine = (type: string, object: unknown): string =>
 // Not a Service: the watch and the snapshot must skip it and keep going.
 const MALFORMED = { metadata: { name: 7 } };
 
-const panel = serviceJson("panel-http", {
+const console = serviceJson("console-http", {
   clusterIP: "10.43.134.58",
   ports: [{ name: "http", port: 3000, targetPort: "http" }],
-  selector: { app: "panel" },
+  selector: { app: "console" },
 });
 const worker = serviceJson("knowledge-retrieval-http", {
   clusterIP: "10.43.156.12",
@@ -238,16 +238,16 @@ it.live(
       const api = yield* startFakeApi();
       // Each attempt is one list then one watch; list bodies sit at even slots.
       api.lists.push(
-        { body: listBody([panel], "1"), status: 200 },
-        { body: listBody([panel], "1"), status: 200 },
-        { body: listBody([panel, worker, MALFORMED], "2"), status: 200 }
+        { body: listBody([console], "1"), status: 200 },
+        { body: listBody([console], "1"), status: 200 },
+        { body: listBody([console, worker, MALFORMED], "2"), status: 200 }
       );
       api.watches.push(
         [],
         [
           watchLine("ADDED", worker),
           watchLine("ADDED", MALFORMED),
-          watchLine("MODIFIED", panel),
+          watchLine("MODIFIED", console),
           watchLine("DELETED", worker),
         ],
         [],
@@ -282,7 +282,7 @@ it.live(
       const resync = collected.at(-1);
       assert.deepEqual(
         resync?.type === "SYNC" ? resync.values.map((value) => value.name) : [],
-        ["panel-http", "knowledge-retrieval-http"]
+        ["console-http", "knowledge-retrieval-http"]
       );
       assert.isTrue(
         warnings.some((line) => line.includes("skipping an undecodable object"))

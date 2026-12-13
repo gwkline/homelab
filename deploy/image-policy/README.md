@@ -23,7 +23,7 @@ The controller has cluster-critical priority and a disk-pressure toleration so i
 
 ## Verify
 
-A rollout of any homelab workload (e.g. `kubectl -n agents rollout status deploy/panel`) proves that signed images are admitted. `kubectl -n sandbox run t --image=ghcr.io/gwkline/homelab/<image>:<unsigned-tag>` must be denied with "no matching signatures".
+A rollout of any homelab workload (e.g. `kubectl -n agents rollout status deploy/console`) proves that signed images are admitted. `kubectl -n sandbox run t --image=ghcr.io/gwkline/homelab/<image>:<unsigned-tag>` must be denied with "no matching signatures".
 
 ## Break-glass
 

@@ -266,7 +266,7 @@ export const VictoriaMetricsFake = Layer.succeed(VictoriaMetrics)(
   })
 );
 
-// The degraded boundary: metrics down, the rest of the panel still works.
+// The degraded boundary: metrics down, the rest of Console still works.
 export const VictoriaMetricsDown = Layer.succeed(VictoriaMetrics)(
   VictoriaMetrics.of({
     queryInstant: () =>

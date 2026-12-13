@@ -142,7 +142,7 @@ it.live(
         const options: PodLogOptions = {
           container: "app",
           namespace: "agents",
-          pod: "panel",
+          pod: "console",
           sinceSeconds: 300,
           tailLines: 50,
         };
@@ -154,7 +154,7 @@ it.live(
         assert.deepEqual(collected[0]?.labels, {
           container: "app",
           namespace: "agents",
-          pod: "panel",
+          pod: "console",
         });
         assert.equal(collected[1]?.at, at("2026-12-09T10:00:01.123Z"));
 
@@ -164,7 +164,7 @@ it.live(
         }
         assert.equal(
           request.pathname,
-          "/api/v1/namespaces/agents/pods/panel/log"
+          "/api/v1/namespaces/agents/pods/console/log"
         );
         assert.equal(request.searchParams.get("follow"), "true");
         assert.equal(request.searchParams.get("timestamps"), "true");
@@ -231,7 +231,7 @@ it.live("a dropped stream reconnects and resumes from the last line", () =>
           {
             container: "app",
             namespace: "agents",
-            pod: "panel",
+            pod: "console",
             tailLines: 50,
           },
           2,
@@ -265,7 +265,7 @@ it.live("a permission refusal fails through instead of retrying", () =>
     Effect.gen(function* () {
       const api = yield* startFakeLogApi([{ status: 403 }]);
       const error = yield* Effect.flip(
-        head(api.port, { namespace: "agents", pod: "panel" }, fastPolicy)
+        head(api.port, { namespace: "agents", pod: "console" }, fastPolicy)
       );
       assert.equal(error.kind, "watch");
       assert.equal(error.status, 403);
@@ -281,8 +281,8 @@ it.live("an impossible tail or since is a typed issue before any request", () =>
     Effect.gen(function* () {
       const api = yield* startFakeLogApi([{ status: 200 }]);
       for (const options of [
-        { namespace: "agents", pod: "panel", tailLines: -1 },
-        { namespace: "agents", pod: "panel", sinceSeconds: -5 },
+        { namespace: "agents", pod: "console", tailLines: -1 },
+        { namespace: "agents", pod: "console", sinceSeconds: -5 },
       ]) {
         const error = yield* Effect.flip(head(api.port, options));
         assert.equal(error.kind, "decode");

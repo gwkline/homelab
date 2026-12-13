@@ -23,7 +23,7 @@ export type PvcAccessMode = typeof PvcAccessMode.Type;
 export const PvcVolumeMode = Schema.Literals(["Filesystem", "Block"]);
 export type PvcVolumeMode = typeof PvcVolumeMode.Type;
 
-// Storage sizes reach the panel as byte counts. A negative or non-finite
+// Storage sizes reach Console as byte counts. A negative or non-finite
 // count is impossible, so it is a decode issue rather than a number the UI
 // would render.
 const ByteCount = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));

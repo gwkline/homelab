@@ -17,6 +17,7 @@ resources:
   - ../../../deploy/t3code-desktop/base
   - ../../../deploy/hermes/base
   - ../../../deploy/panel-storage/base
+  - ../../../deploy/retained-secrets/base
   - ../../../deploy/console/base
   - ../../../deploy/headlamp/base
   - ../../../deploy/loki/base

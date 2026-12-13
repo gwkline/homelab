@@ -84,7 +84,7 @@ const labelValuesUrl = (base: string, query: LabelValuesQuery): string =>
 const decodeError = (): MetricsError =>
   metricsError("decode", "victoria-metrics returned a malformed answer");
 
-// Unreachable and degraded metrics are a page-level fact the panel
+// Unreachable and degraded metrics are a page-level fact Console
 // states plainly ("metrics unavailable"), never a crash.
 export const VictoriaMetricsClientLive = Layer.effect(
   VictoriaMetricsClient,

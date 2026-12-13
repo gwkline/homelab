@@ -78,9 +78,6 @@ spec:
     - from:
         - podSelector:
             matchLabels:
-              app: panel
-        - podSelector:
-            matchLabels:
               app: hermes
         - podSelector:
             matchLabels:
@@ -101,9 +98,6 @@ spec:
   policyTypes: [Ingress]
   ingress:
     - from:
-        - podSelector:
-            matchLabels:
-              app: panel
         - podSelector:
             matchLabels:
               app: knowledge-retrieval

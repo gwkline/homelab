@@ -1,6 +1,5 @@
-// The Deployment kind: decoder honesty against the domain schema and the
-// watch the registry serves — add, modify, delete, resync — with a
-// malformed object skipped and logged. The fake server speaks real sockets.
+// The Deployment decoder checks domain honesty and watch add/modify/delete/resync.
+// Malformed objects are skipped; the fake server speaks real sockets.
 import { writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { Server } from "node:http";
@@ -31,7 +30,6 @@ import { kindFor, registeredKinds } from "../src/registry.ts";
 
 const TOKEN_FILE = "/tmp/k8s-deployment-test-token";
 
-// A Deployment as the API sends it, with every field the projection reads.
 const deployment = (name: string, generation: number) => ({
   metadata: {
     creationTimestamp: "2026-11-19T18:24:07Z",
@@ -136,7 +134,7 @@ const session = (base: string) =>
           ConfigProvider.ConfigProvider,
           ConfigProvider.fromEnvRecord({
             K8S_TOKEN_FILE: TOKEN_FILE,
-            PANEL_K8S_BASE: base,
+            CONSOLE_K8S_BASE: base,
           })
         )
       )
@@ -150,9 +148,9 @@ it.live(
       writeFileSync(TOKEN_FILE, "token-one");
       const api = yield* startApi(
         [
-          listBody([deployment("panel", 42), deployment("grafana", 6)], "1"),
+          listBody([deployment("console", 42), deployment("grafana", 6)], "1"),
           listBody(
-            [deployment("panel", 42), deployment("knowledge-retrieval", 18)],
+            [deployment("console", 42), deployment("knowledge-retrieval", 18)],
             "2"
           ),
         ],
@@ -161,7 +159,7 @@ it.live(
             watchLine("ADDED", deployment("knowledge-retrieval", 18)),
             // Not a Deployment: the watch must log it and carry on.
             watchLine("ADDED", { metadata: { name: 4 } }),
-            watchLine("MODIFIED", deployment("panel", 43)),
+            watchLine("MODIFIED", deployment("console", 43)),
             watchLine("DELETED", deployment("grafana", 6)),
           ],
           [],
@@ -190,11 +188,11 @@ it.live(
             : event.value.name
         ),
         [
-          ["panel", "grafana"],
+          ["console", "grafana"],
           "knowledge-retrieval",
-          "panel",
+          "console",
           "grafana",
-          ["panel", "knowledge-retrieval"],
+          ["console", "knowledge-retrieval"],
         ]
       );
       assert.isTrue(
@@ -210,7 +208,7 @@ it.live(
 
 it.effect("decodes every domain field from a full object", () =>
   Effect.gen(function* () {
-    const decoded = yield* decodeDeploymentJson(deployment("panel", 42));
+    const decoded = yield* decodeDeploymentJson(deployment("console", 42));
     assert.deepEqual(decoded.availableReplicas, 1);
     assert.deepEqual(decoded.conditions, [
       {
@@ -223,8 +221,10 @@ it.effect("decodes every domain field from a full object", () =>
     assert.deepEqual(decoded.created, "2026-11-19T18:24:07Z");
     assert.deepEqual(decoded.desiredReplicas, 1);
     assert.deepEqual(decoded.generation, 42);
-    assert.deepEqual(decoded.images, ["ghcr.io/gwkline/homelab/panel:latest"]);
-    assert.deepEqual(decoded.name, "panel");
+    assert.deepEqual(decoded.images, [
+      "ghcr.io/gwkline/homelab/console:latest",
+    ]);
+    assert.deepEqual(decoded.name, "console");
     assert.deepEqual(decoded.namespace, "agents");
     assert.deepEqual(decoded.observedGeneration, 42);
     assert.deepEqual(decoded.readyReplicas, 1);
@@ -260,7 +260,7 @@ it.effect("an omitted count is absent, never invented as zero", () =>
 
 it.effect("an impossible count or an unknown literal is an issue", () =>
   Effect.gen(function* () {
-    const sample = deployment("panel", 42);
+    const sample = deployment("console", 42);
     for (const bad of [-1, 1.5]) {
       const exit = yield* Effect.exit(
         decodeDeploymentJson({

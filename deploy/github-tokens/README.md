@@ -33,5 +33,5 @@ Update the item in 1Password. Secret data changes within about 1h 6m (1h refresh
 
 ```sh
 kubectl -n agents rollout restart statefulset hermes t3code
-kubectl -n agents rollout restart deploy panel
+kubectl -n agents rollout restart deploy console
 ```

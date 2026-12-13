@@ -49,12 +49,12 @@ export const DEPLOYMENT = {
   metadata: {
     creationTimestamp: "2026-12-01T00:00:00Z",
     generation: 2,
-    name: "panel",
+    name: "console",
     namespace: "agents",
   },
   spec: {
     replicas: 2,
-    template: { spec: { containers: [{ image: "panel:latest" }] } },
+    template: { spec: { containers: [{ image: "console:latest" }] } },
   },
 };
 
@@ -74,19 +74,19 @@ export const INGRESS = {
   metadata: {
     annotations: { "tailscale.com/tags": "tag:k8s-operator" },
     creationTimestamp: "2026-12-01T00:00:00Z",
-    name: "panel",
+    name: "console",
     namespace: "agents",
   },
   spec: {
     ingressClassName: "tailscale",
     rules: [
       {
-        host: "panel",
+        host: "console",
         http: {
           paths: [
             {
               backend: {
-                service: { name: "panel-http", port: { number: 3001 } },
+                service: { name: "console-http", port: { number: 8788 } },
               },
               path: "/",
               pathType: "Prefix",
@@ -97,7 +97,7 @@ export const INGRESS = {
     ],
   },
   status: {
-    loadBalancer: { ingress: [{ hostname: "panel.tailnet.example" }] },
+    loadBalancer: { ingress: [{ hostname: "console.tailnet.example" }] },
   },
 };
 
@@ -190,24 +190,24 @@ export const PVC = {
 export const REPLICASET = {
   metadata: {
     creationTimestamp: "2026-12-01T00:00:00Z",
-    name: "panel-7d9c8f6b5",
+    name: "console-7d9c8f6b5",
     namespace: "agents",
   },
   spec: {
-    selector: { matchLabels: { app: "panel" } },
-    template: { spec: { containers: [{ image: "panel:latest" }] } },
+    selector: { matchLabels: { app: "console" } },
+    template: { spec: { containers: [{ image: "console:latest" }] } },
   },
 };
 
 export const SERVICE = {
   metadata: {
     creationTimestamp: "2026-12-01T00:00:00Z",
-    name: "panel-http",
+    name: "console-http",
     namespace: "agents",
   },
   spec: {
     ports: [{ name: "http", port: 3000, targetPort: "http" }],
-    selector: { app: "panel" },
+    selector: { app: "console" },
     type: "ClusterIP",
   },
 };

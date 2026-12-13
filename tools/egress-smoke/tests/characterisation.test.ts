@@ -117,12 +117,6 @@ it("the port keeps the old probe's hosts, ports and expectations", () => {
     },
     {
       expect: "closed",
-      host: "panel-http.agents.svc.cluster.local",
-      name: "panel service (agents ns) blocked",
-      port: 3000,
-    },
-    {
-      expect: "closed",
       host: "192.168.1.1",
       name: "LAN target 192.168.1.1:443 blocked",
       port: 443,

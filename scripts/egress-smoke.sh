@@ -2,7 +2,7 @@
 # Proves the egress policy from real pods in sandbox and work: each Job clones
 # this repo (positive), then runs this working tree's scripts/egress-smoke.mjs
 # (DNS/GitHub/registries/model API open; Kubernetes API, kubelet, metadata,
-# tailnet, panel and LAN closed). Fails as soon as either Job fails.
+# tailnet, Console and LAN closed). Fails as soon as either Job fails.
 #
 # Usage: ./scripts/egress-smoke.sh
 #   EGRESS_SMOKE_LAN_TARGET=<ip> EGRESS_SMOKE_LAN_PORT=<port> override the LAN

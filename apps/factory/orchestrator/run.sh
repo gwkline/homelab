@@ -28,7 +28,7 @@ FACTORY_LIB_DIR="${FACTORY_LIB_DIR:-/usr/local/lib/factory}"
 . "${FACTORY_LIB_DIR}/factory.sh"
 
 REPO="${FACTORY_REPO:?FACTORY_REPO required (owner/name)}"
-# Repo allowlist (mirrors the panel's /api/factory/run allowlist).
+# Repository allowlist for authenticated run dispatch.
 WHITELIST="${FACTORY_REPOS:-gwkline/homelab,gwkline/launchpad}"
 case ",${WHITELIST}," in
   *",${REPO},"*) ;;
@@ -136,7 +136,7 @@ done
 [ "${RECLAIMED}" = "0" ] || echo "[orch] reclaimed ${RECLAIMED} stranded issue(s)"
 
 # ---- 1. find ONE queued issue ----------------------------------------------
-# One issue per tick so each run gets the full tick budget. The panel's
+# One issue per tick so each run gets the full tick budget. The run endpoint’s
 # manual trigger pins an issue via FACTORY_ISSUE (avoids a label-propagation
 # race).
 NUM_Q=""

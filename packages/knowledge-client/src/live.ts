@@ -67,7 +67,7 @@ const decodeSearch = (
 
 // The live layer. Base and token are optional at construction so an
 // unconfigured deployment still gets a client that answers "config" per
-// call; the panel then renders "not configured" instead of failing to boot.
+// call; the consumer then renders "not configured" instead of failing to boot.
 export const KnowledgeClientLive = Layer.effect(
   KnowledgeClient,
   Effect.gen(function* () {

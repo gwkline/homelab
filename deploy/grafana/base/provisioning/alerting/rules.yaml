@@ -237,7 +237,7 @@ groups:
               conditions:
                 - evaluator: { type: gt, params: [0] }
 
-      # Jobs created directly (factory workers, panel Jobs). CronJob-owned
+      # Jobs created directly (factory worker Jobs). CronJob-owned
       # failures are the stale-CronJob rule's.
       - uid: homelab-jobs-repeatedly-failing
         title: Repeated Job failures

@@ -282,9 +282,13 @@ can "agents:deployer" get secrets work no
 can "agents:deployer" create secrets agents no
 can "agents:deployer" escalate roles sandbox no
 can "agents:deployer" patch rolebindings sandbox no
-can "agents:panel" create jobs sandbox yes
-can "agents:panel" list pods "" yes
-can "agents:panel" list secrets sandbox no
+can "agents:console" list nodes "" yes
+can "agents:console" watch nodes "" yes
+can "agents:console" list pods "" yes
+can "agents:console" watch pods "" yes
+can "agents:console" get nodes "" no
+can "agents:console" list secrets agents no
+can "agents:console" create jobs sandbox no
 can "agents:hermes" get nodes "" yes
 can "agents:hermes" create pods agents no
 can "agents:t3code-readonly" list pods "" yes

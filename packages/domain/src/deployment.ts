@@ -40,7 +40,7 @@ export const DeploymentStrategyType = Schema.Literals([
 ]);
 export type DeploymentStrategyType = typeof DeploymentStrategyType.Type;
 
-// A Deployment as the panel presents it: the projection of a Kubernetes
+// A Deployment as Console presents it: the projection of a Kubernetes
 // Deployment the list, detail and workload pages work from. The k8s
 // boundary decodes into this and flattens the pod template's images.
 export const Deployment = Schema.Struct({

@@ -32,7 +32,6 @@ export default {
         "apps/knowledge/src/ingest.ts",
         "apps/knowledge/src/schema.ts",
         "apps/knowledge/server/ingest/worker.ts",
-        "apps/panel/server/k8s.ts",
         "scripts/egress-smoke.mjs",
       ],
       rules: {

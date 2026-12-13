@@ -47,9 +47,9 @@ itKind(
   deploymentSpec,
   DEPLOYMENT,
   (deployment) => {
-    assert.equal(deployment.name, "panel");
+    assert.equal(deployment.name, "console");
     assert.equal(deployment.desiredReplicas, 2);
-    assert.deepEqual(deployment.images, ["panel:latest"]);
+    assert.deepEqual(deployment.images, ["console:latest"]);
     assert.equal(deployment.strategy, "RollingUpdate");
   }
 );
@@ -83,10 +83,10 @@ itKind(
   replicaSetSpec,
   REPLICASET,
   (replicaSet) => {
-    assert.equal(replicaSet.name, "panel-7d9c8f6b5");
+    assert.equal(replicaSet.name, "console-7d9c8f6b5");
     assert.equal(replicaSet.desiredReplicas, 1);
     assert.equal(replicaSet.owner, null);
-    assert.deepEqual(replicaSet.selector.matchLabels, { app: "panel" });
+    assert.deepEqual(replicaSet.selector.matchLabels, { app: "console" });
   }
 );
 

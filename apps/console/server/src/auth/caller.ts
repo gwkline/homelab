@@ -1,10 +1,10 @@
 // Caller identity for the console's RPC surface, ported from the legacy
-// panel's requireCaller (apps/panel/server/auth.ts) and adapted to what
+// the previous UI caller contract and adapted to what
 // an RPC middleware can see:
 //
 // - Bearer tokens for explicit machine callers, pairs read from
 //   CONSOLE_AUTH_DIR/tokens on EVERY call so rotations apply without a
-//   restart. This directory is separate from the Panel's credentials.
+//   restart. The directory is independent of other app credentials.
 // - Tailscale identity for people: `tailscale-user-login` rides the
 //   initial WebSocket handshake's headers. The panel trusted it only on
 //   the port its Tailscale ingress serves; an RPC middleware cannot see
@@ -95,7 +95,7 @@ const hostOf = (origin: string): string | null => {
 
 // "same-origin" only on proof from the browser: Sec-Fetch-Site first,
 // then Origin matched against the host this request actually served —
-// exactly the panel's rule, which the parity suite pins. "unknown" is
+// the same-origin rule, which the parity suite pins. "unknown" is
 // for clients that send neither header (curl, Executor).
 const requestSite = (
   headers: HeadersModule.Headers

@@ -115,8 +115,8 @@ it.effect(
           spec: {
             containers: [
               {
-                image: "panel:latest",
-                name: "panel",
+                image: "console:latest",
+                name: "console",
                 resources: { requests: { cpu: "half" } },
               },
             ],
@@ -146,7 +146,7 @@ const wire = (
   status: { phase: "Running" },
 });
 
-const panel = wire("panel", "agents", "server", "2026-11-02T09:00:00Z");
+const panel = wire("console", "agents", "server", "2026-11-02T09:00:00Z");
 const worker = wire("worker-x", "sandbox", "agent-2", "2026-12-01T08:00:00Z");
 
 const listBody = (items: readonly unknown[], resourceVersion: string): string =>
@@ -245,7 +245,7 @@ it.live(
       const resync = collected.at(-1);
       assert.deepEqual(
         resync?.type === "SYNC" ? resync.values.map((pod) => pod.name) : [],
-        ["panel", "worker-x"]
+        ["console", "worker-x"]
       );
       assert.isTrue(
         warnings.some((line) => line.includes("skipping an undecodable object"))

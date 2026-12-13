@@ -51,7 +51,7 @@ export type StorageClassVolumeBindingMode =
   typeof StorageClassVolumeBindingMode.Type;
 
 // The claim a volume is bound to. Namespace and name are enough to name its
-// owner in the UI; the rest of the API's claimRef is identity the panel
+// owner in the UI; the rest of the API's claimRef is identity Console
 // never shows.
 export const PersistentVolumeClaimReference = Schema.Struct({
   name: Schema.String,

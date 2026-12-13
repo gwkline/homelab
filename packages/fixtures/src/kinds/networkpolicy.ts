@@ -53,29 +53,19 @@ export const NETWORK_POLICIES: readonly NetworkPolicy[] = [
             },
             podSelector: {
               matchLabels: {
-                "tailscale.com/parent-resource": "panel",
+                "tailscale.com/parent-resource": "console",
                 "tailscale.com/parent-resource-ns": "agents",
                 "tailscale.com/parent-resource-type": "ingress",
               },
             },
           },
         ],
-        ports: [{ port: 3001, protocol: "TCP" }],
-      },
-      {
-        from: [
-          { podSelector: { matchLabels: { app: "factory-stats-snapshot" } } },
-        ],
-        ports: [{ port: 3000, protocol: "TCP" }],
-      },
-      {
-        from: [{ podSelector: { matchLabels: { app: "executor" } } }],
-        ports: [{ port: 3000, protocol: "TCP" }],
+        ports: [{ port: 8788, protocol: "TCP" }],
       },
     ],
-    name: "allow-tailscale-to-panel",
+    name: "allow-tailscale-to-console",
     namespace: "agents",
-    podSelector: { matchLabels: { app: "panel" } },
+    podSelector: { matchLabels: { app: "console" } },
     policyTypes: ["Ingress"],
   },
   {

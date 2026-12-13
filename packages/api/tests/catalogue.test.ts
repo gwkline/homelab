@@ -23,7 +23,6 @@ const TAGGED = /TaggedError\("(?<tag>[A-Za-z]+Error)"\)/gu;
 const boundaryPackages = [
   "../../config/src",
   "../../design/src",
-  "../../devtools/src",
   "../../github/src",
   "../../k8s/src",
   "../../pg/src",

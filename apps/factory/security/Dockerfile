@@ -1,5 +1,5 @@
 # Factory security worker: local scanners only, no model API. Shares the
-# worker's /task -> /out contract so the orchestrator and panel reuse one
+# worker's /task -> /out contract so the orchestrator uses one
 # publish path. Every scanner is pinned, downloads are verified against
 # sha256 digests recorded here, and each must install or the build fails.
 # Bump a version and its digest together.

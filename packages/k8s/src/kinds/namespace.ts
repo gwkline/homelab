@@ -15,7 +15,7 @@ const AUDIT_LABEL = "pod-security.kubernetes.io/audit";
 const ENFORCE_LABEL = "pod-security.kubernetes.io/enforce";
 const WARN_LABEL = "pod-security.kubernetes.io/warn";
 
-// A namespace object as the API sends it, reduced to what the panel
+// A namespace object as the API sends it, reduced to what Console
 // reads. phase and creationTimestamp are mandatory: the domain has no
 // absence for either, so an object missing one is malformed, not
 // defaulted.

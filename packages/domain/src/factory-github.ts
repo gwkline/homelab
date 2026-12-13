@@ -115,7 +115,7 @@ export const FactoryPullRequestState = Schema.Literals([
 export type FactoryPullRequestState = typeof FactoryPullRequestState.Type;
 
 // GitHub reports APPROVED, CHANGES_REQUESTED or REVIEW_REQUIRED once reviews
-// exist; PENDING is the absence of a decision, which the panel already shows.
+// exist; PENDING is the absence of a decision, which Console already shows.
 export const FactoryReviewDecision = Schema.Literals([
   "APPROVED",
   "CHANGES_REQUESTED",

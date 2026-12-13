@@ -13,7 +13,7 @@ const fixture = "console-e2e-watch-fixture";
 test("an anonymous caller cannot upgrade the RPC websocket", async () => {
   test.skip(
     baseUrl === "",
-    "run scripts/panel-e2e-smoke.sh to provide Kind Console"
+    "run scripts/console-e2e-smoke.sh to provide Kind Console"
   );
   const request = httpRequest(`${baseUrl}/rpc`, {
     headers: {
@@ -42,7 +42,7 @@ test("tailnet-authenticated browser lists a real node and opens its detail", asy
 }) => {
   test.skip(
     baseUrl === "" || login === "",
-    "run scripts/panel-e2e-smoke.sh to provide Kind Console auth"
+    "run scripts/console-e2e-smoke.sh to provide Kind Console auth"
   );
   await page.setExtraHTTPHeaders({ "tailscale-user-login": login });
   await page.goto(`${baseUrl}/machines`);
@@ -72,7 +72,7 @@ test("a fresh authenticated watch receives a pod created after subscription", as
       fixtureImage === "" ||
       nodeName === "" ||
       readyFile === "",
-    "run scripts/panel-e2e-smoke.sh to check the restarted Console watch"
+    "run scripts/console-e2e-smoke.sh to check the restarted Console watch"
   );
   await page.setExtraHTTPHeaders({ "tailscale-user-login": login });
   await page.goto(`${baseUrl}/machines/${encodeURIComponent(nodeName)}`);

@@ -4,7 +4,7 @@ import {
   parseCpuQuantity,
   parseMemoryQuantity,
 } from "@homelab/domain/quantity";
-// The boundary between raw Kubernetes JSON and the panel's domain. This
+// The boundary between raw Kubernetes JSON and Console's domain. This
 // file is the one place in the package allowed to touch JSON.parse and
 // sync schema decodes; everything downstream receives typed values or
 // typed failures.
@@ -13,7 +13,7 @@ import { Effect, Schema } from "effect";
 import type { KubernetesError } from "./errors.ts";
 import { kubernetesError } from "./errors.ts";
 
-// A node as the API sends it, reduced to what the panel reads. Everything
+// A node as the API sends it, reduced to what Console reads. Everything
 // the API sometimes omits is optional and defaulted after the decode, so a
 // node with a stripped status still renders.
 const NodeJson = Schema.Struct({
@@ -143,7 +143,7 @@ const isReady = (
     (condition) => condition.type === "Ready" && condition.status === "True"
   );
 
-// The pure projection from decoded node JSON to the panel's machine. Every
+// The pure projection from decoded node JSON to Console's machine. Every
 // default is a value the UI can show without special cases.
 export const machineFromNodeJson = (json: typeof NodeJson.Type): Machine => {
   const capacity = json.status.capacity ?? {};

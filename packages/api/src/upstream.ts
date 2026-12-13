@@ -123,7 +123,7 @@ export const upstreamFailureMessage = (failure: UpstreamFailure): string => {
   return failure.detail;
 };
 
-// The deadlines the panel ran under: one per outbound call, one for a whole
+// The deadlines Console ran under: one per outbound call, one for a whole
 // request that may chain several. They are policy defaults, not readings, so
 // a missing variable takes the default while a present-but-invalid one fails
 // the decode instead of being clamped into a number nobody chose.
@@ -138,8 +138,8 @@ export const defaultUpstreamTimeouts: UpstreamTimeouts = {
   upstreamMs: 10_000,
 };
 
-export const REQUEST_TIMEOUT_ENV = "PANEL_REQUEST_TIMEOUT_MS";
-export const UPSTREAM_TIMEOUT_ENV = "PANEL_UPSTREAM_TIMEOUT_MS";
+export const REQUEST_TIMEOUT_ENV = "CONSOLE_REQUEST_TIMEOUT_MS";
+export const UPSTREAM_TIMEOUT_ENV = "CONSOLE_UPSTREAM_TIMEOUT_MS";
 
 const PositiveIntFromString = Schema.FiniteFromString.check(
   Schema.isInt(),

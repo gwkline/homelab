@@ -89,6 +89,17 @@ const galleryGateProblems = (steps) => {
   return [];
 };
 
+const runtimeGateProblems = (workflow) => {
+  const problems = [];
+  if (!(workflow.jobs?.ci?.needs ?? []).includes("console-runtime-e2e")) {
+    problems.push("the required ci check must depend on Console runtime e2e");
+  }
+  if (!workflow.jobs?.["console-runtime-e2e"]) {
+    problems.push("missing Console runtime e2e job");
+  }
+  return problems;
+};
+
 const problemsFor = (workflow) => {
   const problems = [];
   const steps = workflow.jobs?.check?.steps ?? [];
@@ -105,6 +116,7 @@ const problemsFor = (workflow) => {
   const aggregate = (workflow.jobs?.ci?.steps ?? [])
     .map((step) => String(step.run))
     .join("\n");
+  problems.push(...runtimeGateProblems(workflow));
   if (!/needs\.check\.result.*success/su.test(aggregate)) {
     problems.push("the required ci check does not require check to succeed");
   }

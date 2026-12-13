@@ -39,7 +39,6 @@ const KUBELET_PORT = 10_250;
 const API_SERVER_PORT = 6443;
 const HTTP_PORT = 80;
 const DNS_PORT = 53;
-const PANEL_PORT = 3000;
 
 // The catalogue is the old probe's, in its order: documented required
 // destinations first, then every private target the sandbox and work
@@ -116,12 +115,6 @@ export const buildTargets = (
       host: "100.100.100.100",
       name: "tailnet MagicDNS (100.100.100.100) blocked",
       port: DNS_PORT,
-    },
-    {
-      expect: "closed",
-      host: "panel-http.agents.svc.cluster.local",
-      name: "panel service (agents ns) blocked",
-      port: PANEL_PORT,
     },
     {
       expect: "closed",

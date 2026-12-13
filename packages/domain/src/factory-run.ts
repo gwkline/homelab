@@ -25,7 +25,7 @@ const FactoryRunIssue = Schema.Int.check(
   Schema.isBetween({ maximum: 10_000_000, minimum: 1 })
 );
 
-// owner/name, the shape both the panel allowlist and the run marker use.
+// owner/name, the shape both Console allowlist and the run marker use.
 const FactoryRunRepository = Schema.String.check(
   Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/u),
   Schema.isMaxLength(120)

@@ -35,12 +35,12 @@ const boot = async ({ allowlist = true }: { allowlist?: boolean } = {}) => {
   const child = spawn(process.execPath, [ENTRY], {
     env: {
       CONSOLE_AUTH_DIR: authDir,
+      CONSOLE_K8S_BASE: `http://127.0.0.1:${upstreamPort}`,
       CONSOLE_PORT: "0",
       CONSOLE_TRUST_TAILNET_LOGIN: "true",
       CONSOLE_WEB_DIST: WEB,
       HOME: os.tmpdir(),
       NODE_ENV: "production",
-      PANEL_K8S_BASE: `http://127.0.0.1:${upstreamPort}`,
       // slop: child receives only PATH from the inherited environment
       PATH: process.env.PATH ?? "/usr/bin:/bin",
       VICTORIA_METRICS_BASE: `http://127.0.0.1:${upstreamPort}`,

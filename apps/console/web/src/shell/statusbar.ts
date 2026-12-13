@@ -72,16 +72,6 @@ export const ShellStatusbar = Html.component({
             : h.span.class("status-asof").children(`data as of ${asOf}`),
           h.span.class("status-readonly").children("Read-only"),
           h.div.class("statusbar-actions").children(
-            import.meta.env.VITE_PANEL_ORIGIN
-              ? h.a
-                  .attrs({
-                    href: import.meta.env.VITE_PANEL_ORIGIN,
-                    rel: "noopener noreferrer",
-                    target: "_blank",
-                  })
-                  .class("panel-link")
-                  .children("Open Panel")
-              : null,
             h.button
               .attrs({
                 "aria-label": `Switch to ${h.reads.theme === "light" ? "dark" : "light"} theme`,

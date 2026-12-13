@@ -211,7 +211,7 @@ export const KnowledgeDocument = Schema.Struct({
 export type KnowledgeDocument = typeof KnowledgeDocument.Type;
 
 // The job a source currently has in flight, if any. status is the queue's
-// own state so the panel can branch on it rather than display prose.
+// own state so Console can branch on it rather than display prose.
 export const KnowledgeSourceJob = Schema.Struct({
   jobId: KnowledgeRecordId,
   startedAt: Schema.NullOr(KnowledgeTimestamp),

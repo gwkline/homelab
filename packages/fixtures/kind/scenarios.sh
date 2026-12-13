@@ -78,7 +78,7 @@ wait_for() {
 }
 
 echo "==> healthy: the catalog's pods reach their states"
-wait_for "panel is Running" agents panel "{.status.phase}" Running
+wait_for "console is Running" agents console "{.status.phase}" Running
 wait_for "knowledge-retrieval is Running" agents knowledge-retrieval "{.status.phase}" Running
 wait_for "worker-x is Running" sandbox worker-x "{.status.phase}" Running
 wait_for "done-job has Succeeded" sandbox done-job "{.status.phase}" Succeeded

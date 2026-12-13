@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 
-// One row of a node's status.conditions as the panel reads it: the API's
+// One row of a node's status.conditions as Console reads it: the API's
 // own literal states, nothing more.
 export const MachineCondition = Schema.Struct({
   lastTransitionTime: Schema.optional(Schema.NullOr(Schema.String)),
@@ -10,7 +10,7 @@ export const MachineCondition = Schema.Struct({
 });
 export type MachineCondition = typeof MachineCondition.Type;
 
-// A machine as the panel presents it: the projection of a Kubernetes node
+// A machine as Console presents it: the projection of a Kubernetes node
 // the whole UI works from. The k8s boundary decodes into this and defaults
 // anything the API omitted.
 export const Machine = Schema.Struct({

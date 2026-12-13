@@ -76,7 +76,7 @@ export interface ReconnectHooks {
 // `open` starts one attempt: a stream that ends in failure when the
 // connection drops. The returned stream never ends on transient failures;
 // each attempt begins after the measured backoff, and every wait is logged
-// so a slow reconnect is visible in the panel's own logs.
+// so a slow reconnect is visible in Console's own logs.
 export const withReconnectTuned = <A, R>(
   open: () => Stream.Stream<A, KubernetesError, R>,
   policy: ReconnectPolicy,

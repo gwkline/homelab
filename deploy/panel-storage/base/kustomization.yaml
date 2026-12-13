@@ -5,3 +5,6 @@ kind: Kustomization
 # Removing this resource from the home root would leave live data unmanaged.
 resources:
   - stats-pvc.yaml
+
+components:
+  - ../../components/labels
