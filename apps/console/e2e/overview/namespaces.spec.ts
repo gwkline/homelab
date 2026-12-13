@@ -1,11 +1,11 @@
-import { mkdirSync } from "node:fs";
+import { chmodSync, mkdirSync } from "node:fs";
 
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect } from "playwright/test";
 
 import { test } from "../parity/harness.ts";
 
-const evidence = "/data/recovery/console-plan-v1/namespaces";
+const evidence = "/data/recovery/console-plan-v1/console-events/namespaces";
 
 test("namespace rows are derived from observed pods and scoped routes restore through reload and Back", async ({
   console,
@@ -43,6 +43,21 @@ test("namespace rows are derived from observed pods and scoped routes restore th
   ).toHaveValue("agents");
 });
 
+test("namespace collection opens from Console navigation and direct detail routes load", async ({
+  console,
+  page,
+}) => {
+  await page.goto(`${console.url}/pods`);
+  await page.getByRole("link", { name: "Namespaces" }).click();
+  await expect(page).toHaveURL(/\/namespaces$/u);
+  await expect(page.getByRole("heading", { name: "Namespaces" })).toBeVisible();
+  await page.goto(`${console.url}/namespaces/agents`);
+  await expect(page.getByRole("heading", { name: "agents" })).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Browse pods in agents" })
+  ).toHaveAttribute("href", "/pods?namespace=agents");
+});
+
 test("namespace views distinguish no observed pods and unavailable pod access", async ({
   console,
   deniedConsole,
@@ -61,7 +76,8 @@ test("namespace list remains usable and accessible at narrow and wide widths in 
   console,
   page,
 }) => {
-  mkdirSync(evidence, { recursive: true });
+  mkdirSync(evidence, { mode: 0o700, recursive: true });
+  chmodSync(evidence, 0o700);
   // oxlint-disable no-await-in-loop -- screenshots and accessibility are checked serially by theme and viewport.
   for (const width of [320, 390, 1280]) {
     await page.setViewportSize({ height: 900, width });
@@ -77,10 +93,12 @@ test("namespace list remains usable and accessible at narrow and wide widths in 
         await page.evaluate(() => document.body.scrollWidth)
       ).toBeLessThanOrEqual(width);
       if (width === 390 || width === 1280) {
+        const screenshot = `${evidence}/namespaces-${theme}-${width}.png`;
         await page.screenshot({
           fullPage: true,
-          path: `${evidence}/namespaces-${theme}-${width}.png`,
+          path: screenshot,
         });
+        chmodSync(screenshot, 0o600);
         const accessibility = await new AxeBuilder({ page }).analyze();
         expect(accessibility.violations).toEqual([]);
       }

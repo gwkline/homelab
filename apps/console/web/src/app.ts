@@ -9,6 +9,7 @@ import { bindShortcuts } from "@homelab/design/Keyboard";
 import { Schema } from "effect";
 import { Command, Component, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
+import type { Html as HtmlTypes } from "effect/ui/html";
 
 import { readStream } from "./data/reading.ts";
 import { WatchMachines } from "./machines/queries.ts";
@@ -68,6 +69,16 @@ const AppDef = Html.component({
 const Sidebar = AppDef.fragment((h, route: AppRoute) =>
   ShellSidebar(h, { entries: navEntries, route })
 );
+
+const lazyFallback = <M>(
+  h: HtmlTypes.H<M>,
+  state: { readonly _tag: string }
+) => {
+  const failed = state._tag === "Failure";
+  return h.p
+    .attr("role", failed ? "alert" : "status")
+    .children(failed ? "Page failed. Reload." : "Opening page…");
+};
 
 const openPalette = () => {
   globalThis.requestAnimationFrame(() => {
@@ -181,24 +192,12 @@ const pageFor = AppDef.fragment((h, model: { route: AppRoute }) => {
   }
   if (model.route._tag === "Gallery") {
     return h.children.gallery({
-      fallback: (state) =>
-        state._tag === "Failure"
-          ? h.p
-              .attr("role", "alert")
-              .children(
-                "The design gallery could not load. Reload the page to try again."
-              )
-          : h.p.attr("role", "status").children("Opening the design gallery…"),
+      fallback: (state) => lazyFallback(h, state),
     });
   }
   if (model.route._tag === "Issues") {
     return h.children.issues({
-      fallback: (state) =>
-        state._tag === "Failure"
-          ? h.p
-              .attr("role", "alert")
-              .children("Pod issues page could not load. Reload to try again.")
-          : h.p.attr("role", "status").children("Opening Pod issues…"),
+      fallback: (state) => lazyFallback(h, state),
     });
   }
   if (model.route._tag === "Pods" || model.route._tag === "Pod") {
@@ -206,17 +205,14 @@ const pageFor = AppDef.fragment((h, model: { route: AppRoute }) => {
       fallback: () => h.p.attr("role", "status").children("Opening pods…"),
     });
   }
-  if (model.route._tag === "Namespaces" || model.route._tag === "Namespace") {
-    return h.children.namespaces();
+  if (model.route._tag.startsWith("Namespace")) {
+    return h.children.ns({
+      fallback: (state) => lazyFallback(h, state),
+    });
   }
   if (model.route._tag === "Storage") {
     return h.children.storage({
-      fallback: (state) =>
-        state._tag === "Failure"
-          ? h.p
-              .attr("role", "alert")
-              .children("Storage page could not load. Reload to try again.")
-          : h.p.attr("role", "status").children("Opening storage…"),
+      fallback: (state) => lazyFallback(h, state),
     });
   }
   if (model.route._tag === "Workloads") {

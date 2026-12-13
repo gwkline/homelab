@@ -70,9 +70,7 @@ export const commandListOf = (
     { id: "route:workloads", section: "Navigate", title: "Workloads" },
     {
       id: "route:issues",
-      keywords: ["pods", "unhealthy", "unscheduled", "restarts"],
-      section: "Navigate",
-      title: "Pod issues",
+      title: "Issues",
     },
     {
       id: "route:storage",
