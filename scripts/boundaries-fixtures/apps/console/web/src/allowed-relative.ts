@@ -1,3 +1,1 @@
-import { local } from "./local.ts";
-
-export const value = local;
+export { local } from "./local.ts";

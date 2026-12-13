@@ -11,7 +11,6 @@
 // caught before judging the repo.
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 
 import { SyntaxKind as K } from "typescript-api/ast";
 import * as is from "typescript-api/ast/is";
@@ -115,31 +114,35 @@ const scan = async (tree) => {
   const found = [];
   const files = walk(tree).filter((f) => moduleOf(tree, f) in ALLOWED);
   const api = new API();
-  for (const file of files) {
-    const owner = moduleOf(tree, file);
-    const allowed = ALLOWED[owner];
-    const text = readFileSync(file, "utf-8");
-    const imports = [];
-    const visit = (node) => {
-      if (
-        (is.isImportDeclaration(node) || is.isExportDeclaration(node)) &&
-        node.moduleSpecifier &&
-        is.isStringLiteral(node.moduleSpecifier)
-      ) {
-        imports.push(node.moduleSpecifier.text);
-      } else if (
-        is.isCallExpression(node) &&
-        node.expression.kind === K.ImportKeyword &&
-        node.arguments.length === 1 &&
-        is.isStringLiteral(node.arguments[0])
-      ) {
-        imports.push(node.arguments[0].text);
-      }
-      node.forEachChild(visit);
-    };
-    const retained = await api.createSourceFileFromFile(file);
-    retained.sourceFile.forEachChild(visit);
-    await retained.dispose();
+  const records = await Promise.all(
+    files.map(async (file) => {
+      const owner = moduleOf(tree, file);
+      const allowed = ALLOWED[owner];
+      const imports = [];
+      const visit = (node) => {
+        if (
+          (is.isImportDeclaration(node) || is.isExportDeclaration(node)) &&
+          node.moduleSpecifier &&
+          is.isStringLiteral(node.moduleSpecifier)
+        ) {
+          imports.push(node.moduleSpecifier.text);
+        } else if (
+          is.isCallExpression(node) &&
+          node.expression.kind === K.ImportKeyword &&
+          node.arguments.length === 1 &&
+          is.isStringLiteral(node.arguments[0])
+        ) {
+          imports.push(node.arguments[0].text);
+        }
+        node.forEachChild(visit);
+      };
+      const retained = await api.createSourceFileFromFile(file);
+      retained.sourceFile.forEachChild(visit);
+      await retained.dispose();
+      return { allowed, file, imports, owner };
+    })
+  );
+  for (const { allowed, file, imports, owner } of records) {
     for (const spec of imports) {
       if (builtin(spec)) {
         continue;
