@@ -201,11 +201,12 @@ test("Machines table sort and text filter restore from URLs without dropping oth
   await expect(page).toHaveURL(/role=agent/u);
   await expect(page).not.toHaveURL(/sort=invalid|dir=sideways/u);
 
+  // oxlint-disable no-await-in-loop -- layout assertions run at each distinct viewport.
   for (const width of [320, 390]) {
     await page.setViewportSize({ height: 900, width });
     await page.goto(`${console.url}/machines?unhealthy=true`);
     const card = page
-      .getByRole("link", { name: "agent-3", exact: true })
+      .getByRole("link", { exact: true, name: "agent-3" })
       .locator("xpath=ancestor::li[contains(@class, 'data-table-card')]");
     await expect(card).toContainText("NotReady");
     await expect(card.getByRole("link", { name: "agent-3" })).toBeVisible();
@@ -213,6 +214,7 @@ test("Machines table sort and text filter restore from URLs without dropping oth
       await page.evaluate(() => document.body.scrollWidth)
     ).toBeLessThanOrEqual(width);
   }
+  // oxlint-enable no-await-in-loop
 });
 
 test("Gallery page scroll region is keyboard reachable and scrolls", async ({
