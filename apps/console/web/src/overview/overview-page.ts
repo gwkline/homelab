@@ -252,7 +252,10 @@ const Overview = OverviewDef.make({
                         history.stale,
                         history.state,
                         history.gaps
-                      )
+                      ),
+                      history.latestAt === null
+                        ? ""
+                        : ` Last sample ${new Date(history.latestAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}.`
                     )
                 )
             )

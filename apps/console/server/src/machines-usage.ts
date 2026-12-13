@@ -151,11 +151,12 @@ type SeriesQuery = (
   window: { readonly hours: number; readonly stepSeconds: number }
 ) => Effect.Effect<readonly SeriesPoint[], MetricsError>;
 
-// The trend's window and step: six hours at the same five-minute step
-// the instant queries' rates are computed over, so the sparkline and the
-// current reading tell one continuous story.
+// The initial history is six hours. Follow-up reads use a short overlap
+// at the source scrape cadence and merge into that bounded window.
 const TREND_HOURS = 6;
-const TREND_STEP_SECONDS = 300;
+const TREND_REFRESH_HOURS = 0.1;
+const TREND_STEP_SECONDS = 30;
+const TREND_RETENTION_MS = TREND_HOURS * 60 * 60 * 1000;
 
 // The trend samples of one family: the cluster's total usage scaled
 // against the cluster's own capacity, point by point. Capacity is the
@@ -175,7 +176,29 @@ const trendOf = (
   }));
 };
 
+export const mergeTrendSamples = (
+  previous: readonly TrendSample[],
+  incoming: readonly TrendSample[],
+  now: number
+): readonly TrendSample[] => {
+  const cutoff = now - TREND_RETENTION_MS;
+  const byTimestamp = new Map(
+    previous
+      .filter((sample) => sample.at >= cutoff && sample.at <= now)
+      .map((sample) => [sample.at, sample])
+  );
+  for (const sample of incoming) {
+    if (sample.at >= cutoff && sample.at <= now) {
+      byTimestamp.set(sample.at, sample);
+    }
+  }
+  return [...byTimestamp.values()].toSorted(
+    (left, right) => left.at - right.at
+  );
+};
+
 export interface TrendRefs {
+  readonly initializedRef: Ref.Ref<boolean>;
   readonly machinesRef: Ref.Ref<ReadonlyMap<string, Machine>>;
   readonly trendRef: Ref.Ref<{
     readonly cpu: readonly TrendSample[];
@@ -195,11 +218,15 @@ export const collectTrendOnce = (
   refs: TrendRefs
 ): Effect.Effect<void, MetricsError> =>
   Effect.gen(function* () {
+    const initial = !(yield* Ref.get(refs.initializedRef));
+    const window = {
+      hours: initial ? TREND_HOURS : TREND_REFRESH_HOURS,
+      stepSeconds: TREND_STEP_SECONDS,
+    };
     const [cpuResult, memoryResult] = yield* Effect.all([
       Effect.result(
         query('sum(rate(container_cpu_usage_seconds_total{id="/"}[5m]))', {
-          hours: TREND_HOURS,
-          stepSeconds: TREND_STEP_SECONDS,
+          ...window,
         }).pipe(
           Effect.tapError((error) =>
             Effect.logWarning(
@@ -210,8 +237,7 @@ export const collectTrendOnce = (
       ),
       Effect.result(
         query('sum(container_memory_working_set_bytes{id="/"})', {
-          hours: TREND_HOURS,
-          stepSeconds: TREND_STEP_SECONDS,
+          ...window,
         }).pipe(
           Effect.tapError((error) =>
             Effect.logWarning(
@@ -228,24 +254,35 @@ export const collectTrendOnce = (
       totalCores += machine.cpuCores;
       totalBytes += machine.memoryBytes;
     }
-    yield* Ref.update(refs.trendRef, (previous) => ({
+    const now = nowSeconds() * 1000;
+    if (cpuResult._tag === "Success" || memoryResult._tag === "Success") {
+      yield* Ref.set(refs.initializedRef, true);
+    }
+    yield* Ref.update(refs.trendRef, (current) => ({
       cpu:
         cpuResult._tag === "Success"
-          ? trendOf(cpuResult.success, totalCores)
-          : previous.cpu,
+          ? mergeTrendSamples(
+              current.cpu,
+              trendOf(cpuResult.success, totalCores),
+              now
+            )
+          : current.cpu,
       cpuStale: cpuResult._tag === "Failure",
       memory:
         memoryResult._tag === "Success"
-          ? trendOf(memoryResult.success, totalBytes)
-          : previous.memory,
+          ? mergeTrendSamples(
+              current.memory,
+              trendOf(memoryResult.success, totalBytes),
+              now
+            )
+          : current.memory,
       memoryStale: memoryResult._tag === "Failure",
     }));
   });
 
-// The trend poll is slower than the usage poll: a sparkline's shape
-// barely moves in thirty seconds, and the range query costs more than
-// the instants do.
-const trendSchedule = Schedule.spaced("5 minutes").pipe(Schedule.jittered);
+// The source scrape interval is thirty seconds. Short, overlapping range
+// refreshes make new real samples visible without rescanning six hours.
+const trendSchedule = Schedule.spaced("30 seconds").pipe(Schedule.jittered);
 
 // The trend poll as the state layer runs it: the window's bounds from
 // the clock (the server may read it; renders never do), the failure
@@ -270,7 +307,8 @@ export const forkTrendPoll = (
     // The window's bounds read the clock BY DESIGN, pinnable for the
     // archive: a server-side poll asks for "the last six hours"; only
     // a render is forbidden that read.
-    const endSeconds = nowSeconds();
+    const endSeconds =
+      Math.floor(nowSeconds() / TREND_STEP_SECONDS) * TREND_STEP_SECONDS;
     return vm.querySeries({
       endSeconds,
       promql,
