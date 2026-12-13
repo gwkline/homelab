@@ -2,6 +2,10 @@
 # Prove the Console Kind runtime smoke refuses unsafe contexts before writes.
 set -eu
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
+SCRIPT_FIXTURE=console-e2e-watch-fixture
+PLAYWRIGHT_FIXTURE=console-e2e-watch-fixture
+grep -q "^FIXTURE=${SCRIPT_FIXTURE}$" "$ROOT/scripts/console-e2e-smoke.sh"
+grep -q "const fixture = \"${PLAYWRIGHT_FIXTURE}\";" "$ROOT/apps/console/e2e/runtime/console-runtime.spec.ts"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 STUBS="$WORK/bin"
