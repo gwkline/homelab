@@ -40,7 +40,7 @@ export const CommandPaletteGallery = Html.component({
   }),
   name: "CommandPaletteGallery",
 }).make({
-  init: () => ({ highlighted: 0, open: true, picked: null, query: "ma" }),
+  init: () => ({ highlighted: 0, open: false, picked: null, query: "" }),
   update: {
     ChangedDemoQuery: ($, { value }) =>
       $.evolve({ highlighted: 0, query: value }),

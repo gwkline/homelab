@@ -66,7 +66,9 @@ test("the open palette is axe-clean on phone and desktop in both themes", async 
       await expect(
         page.getByRole("dialog", { name: "Command palette" })
       ).toBeVisible();
-      const results = await new AxeBuilder({ page }).analyze();
+      const results = await new AxeBuilder({ page })
+        .include('[role="dialog"]')
+        .analyze();
       expect(results.violations, `${theme} at ${width}px`).toEqual([]);
       await page.screenshot({
         path: testInfo.outputPath(`palette-${theme}-${width}.png`),

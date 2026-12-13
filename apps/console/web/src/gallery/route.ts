@@ -52,7 +52,10 @@ import { TimeSeriesChartGallery } from "./timeserieschart.ts";
 import { ToastGallery } from "./toast.ts";
 import { TopologyGallery } from "./topology.ts";
 
-export const GalleryMessage = UiSchema.TaggedEnum({});
+export const GalleryMessage = UiSchema.TaggedEnum({
+  DrawerClosed: {},
+  DrawerOpened: {},
+});
 
 // One gallery section: a title and what the primitive renders. Every
 // entry is a plain view fragment over the caller's h, so the gallery
@@ -70,14 +73,17 @@ export const GalleryDef = Html.component({
     timeSeriesChart: Component.child(TimeSeriesChartGallery, {}),
   }),
   message: GalleryMessage,
-  model: Schema.Null,
+  model: Schema.Struct({ drawerOpen: Schema.Boolean }),
   name: "Gallery",
 });
 
 export const GalleryLive = GalleryDef.make({
-  init: () => null,
-  update: () => null,
-  view: (h) =>
+  init: () => ({ drawerOpen: false }),
+  update: {
+    DrawerClosed: ($) => $.evolve({ drawerOpen: false }),
+    DrawerOpened: ($) => $.evolve({ drawerOpen: true }),
+  },
+  view: (h, model) =>
     h.section
       .attrs({ "aria-label": "Design gallery" })
       .class("page")
@@ -124,7 +130,11 @@ export const GalleryLive = GalleryDef.make({
         TimelineGallery(h),
         DataTableUrlGallery(h),
         DataTableNarrowGallery(h),
-        DrawerGallery(h),
+        DrawerGallery(h, {
+          onClose: () => GalleryMessage.DrawerClosed(),
+          onOpen: () => GalleryMessage.DrawerOpened(),
+          open: model.drawerOpen,
+        }),
         h.children.commandPalette(),
         h.children.dataTableColumn(),
         h.children.dataTableCore(),

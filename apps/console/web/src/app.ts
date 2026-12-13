@@ -139,7 +139,7 @@ const AppNoDeps = AppDef.make({
             .children("Search", h.kbd.children("⌘/Ctrl K")),
           h.children.statusbar(),
           h.main
-            .attrs({ id: "main", tabindex: "-1" })
+            .attrs({ id: "main", tabindex: "0" })
             .class("main")
             .children(pageFor(h, model))
         ),

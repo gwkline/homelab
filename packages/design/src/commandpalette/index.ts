@@ -1,4 +1,5 @@
 import type { Html } from "effect/ui/html";
+import { Dialog as KitDialog } from "effect/ui/kit";
 
 import { searchCommands } from "./fuzzy.ts";
 import type { PaletteCommand, PaletteMatch } from "./fuzzy.ts";
@@ -75,102 +76,120 @@ export const CommandPalette = <M>(
     Math.max(0, results.length - 1)
   );
   const activeId = results[highlighted]?.command.id;
-  return h.div
-    .attrs({ "aria-label": "Command palette", role: "dialog" })
-    .class("palette-backdrop")
-    .children(
-      h.div
-        .attrs({
-          "aria-activedescendant":
-            activeId === undefined ? undefined : `palette-result-${activeId}`,
-          "aria-controls": "palette-results",
-          "aria-expanded": "true",
-          "aria-haspopup": "listbox",
-          "aria-label": "Search commands",
-          role: "combobox",
-        })
-        .class("palette")
-        .on("keydown", (event) => {
-          if (event.key === "ArrowDown") {
-            return options.onMove?.(1);
-          }
-          if (event.key === "ArrowUp") {
-            return options.onMove?.(-1);
-          }
-          if (event.key === "Enter") {
-            const picked = results[highlighted]?.command;
-            return picked === undefined
-              ? undefined
-              : options.onPick?.(picked.id);
-          }
-          if (event.key === "Escape") {
-            return options.onClose?.();
-          }
-        })
-        .children(
-          h.input
-            .attrs({
-              "aria-autocomplete": "list",
-              "aria-controls": "palette-results",
-              "aria-label": "Search commands",
-              // The kit's boolean attributes take their string form;
-              // autofocus is one of them.
-              autofocus: "true",
-              placeholder: "Type a command…",
-              type: "text",
-              value: options.query,
-            })
-            .class("palette-input")
-            .on("input", ({ value }) => options.onQuery?.(value)),
-          h.p
-            .attrs({ "aria-hidden": "true" })
-            .class("palette-hint")
-            .children("↑↓ to move · Enter to run · Esc to close"),
-          results.length === 0
-            ? h.p
-                .attr("role", "status")
-                .class("palette-empty")
-                .children("No commands match.")
-            : h.ul
-                .attrs({ id: "palette-results", role: "listbox" })
-                .class("palette-results")
+  return KitDialog(h, {
+    onEmit: {
+      RequestedClose: () => options.onClose?.(),
+      // oxlint-disable no-empty-function -- this controlled palette remains open while mounted.
+      RequestedOpen: () => {},
+      Settled: () => {},
+      // oxlint-enable no-empty-function
+    },
+    props: { modal: true, open: true },
+    view: (dialog) =>
+      dialog.portal(h.div.class("palette-portal"))?.children(
+        dialog.backdrop(h.div.class("palette-kit-backdrop")),
+        dialog.viewport(h.div.class("palette-viewport")).children(
+          dialog
+            .popup(h.div.class("palette-backdrop"))
+            .attrs({ "aria-label": "Command palette" })
+            .children(
+              h.div
+                .attrs({
+                  "aria-activedescendant":
+                    activeId === undefined
+                      ? undefined
+                      : `palette-result-${activeId}`,
+                  "aria-controls": "palette-results",
+                  "aria-expanded": "true",
+                  "aria-haspopup": "listbox",
+                  "aria-label": "Search commands",
+                  role: "combobox",
+                })
+                .class("palette")
+                .on("keydown", (event) => {
+                  if (event.key === "ArrowDown") {
+                    return options.onMove?.(1);
+                  }
+                  if (event.key === "ArrowUp") {
+                    return options.onMove?.(-1);
+                  }
+                  if (event.key === "Enter") {
+                    const picked = results[highlighted]?.command;
+                    return picked === undefined
+                      ? undefined
+                      : options.onPick?.(picked.id);
+                  }
+                })
                 .children(
-                  ...results.map((match, index) =>
-                    h.li
-                      .attrs({
-                        "aria-selected":
-                          index === highlighted ? "true" : "false",
-                        id: `palette-result-${match.command.id}`,
-                        role: "option",
+                  dialog
+                    .initialFocus(
+                      h.input.attrs({
+                        "aria-autocomplete": "list",
+                        "aria-controls": "palette-results",
+                        "aria-label": "Search commands",
+                        placeholder: "Type a command…",
+                        type: "text",
+                        value: options.query,
                       })
-                      .class(
-                        index === highlighted
-                          ? "palette-result palette-result-active"
-                          : "palette-result"
-                      )
-                      .children(
-                        h.span
-                          .class(match.bold.length === 0 ? "" : "palette-bold")
-                          .children(boldedTitle(match)),
-                        match.command.section === undefined
-                          ? null
-                          : h.span
-                              .attrs({ "aria-hidden": "true" })
-                              .class("palette-section")
-                              .children(match.command.section)
-                      )
-                  )
+                    )
+                    .class("palette-input")
+                    .on("input", ({ value }) => options.onQuery?.(value)),
+                  h.p
+                    .attrs({ "aria-hidden": "true" })
+                    .class("palette-hint")
+                    .children("↑↓ to move · Enter to run · Esc to close"),
+                  results.length === 0
+                    ? h.p
+                        .attr("role", "status")
+                        .class("palette-empty")
+                        .children("No commands match.")
+                    : h.ul
+                        .attrs({ id: "palette-results", role: "listbox" })
+                        .class("palette-results")
+                        .children(
+                          ...results.map((match, index) =>
+                            h.li
+                              .attrs({
+                                "aria-selected":
+                                  index === highlighted ? "true" : "false",
+                                id: `palette-result-${match.command.id}`,
+                                role: "option",
+                              })
+                              .class(
+                                index === highlighted
+                                  ? "palette-result palette-result-active"
+                                  : "palette-result"
+                              )
+                              .children(
+                                h.span
+                                  .class(
+                                    match.bold.length === 0
+                                      ? ""
+                                      : "palette-bold"
+                                  )
+                                  .children(boldedTitle(match)),
+                                match.command.section === undefined
+                                  ? null
+                                  : h.span
+                                      .attrs({ "aria-hidden": "true" })
+                                      .class("palette-section")
+                                      .children(match.command.section)
+                              )
+                          )
+                        ),
+                  h.p
+                    .attrs({
+                      "aria-atomic": "true",
+                      "aria-live": "polite",
+                      role: "status",
+                    })
+                    .class("sr-only")
+                    .children(
+                      `${results.length} ${results.length === 1 ? "result" : "results"}`
+                    )
                 )
-        ),
-      h.p
-        .attrs({
-          "aria-atomic": "true",
-          "aria-live": "polite",
-          role: "status",
-        })
-        .class("sr-only")
-        .children(
-          `${results.length} ${results.length === 1 ? "result" : "results"}`
+            )
         )
-    );
+      ) ?? h.div,
+  });
 };
