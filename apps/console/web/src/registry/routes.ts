@@ -6,12 +6,15 @@ import { Route } from "effect/ui";
 import { GalleryRoute } from "../gallery/route-file.ts";
 import { MachineRoute } from "../machines/machine-route.ts";
 import { MachinesRoute } from "../machines/machines-route.ts";
+import { OverviewRoute } from "../overview/overview-route.ts";
 
 // The 404 catch-all stays last — Route.union tries members in order.
+// oxlint-disable-next-line sort-keys -- route order is semantic here
 export const AppRoute = Route.union({
   Gallery: GalleryRoute,
   Machine: MachineRoute,
   Machines: MachinesRoute,
+  Overview: OverviewRoute,
   NotFound: Route.make("/*", {}),
 });
 export type AppRoute = typeof AppRoute.Type;

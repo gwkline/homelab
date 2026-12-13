@@ -79,6 +79,9 @@ const AppNoDeps = AppDef.make({
 
 // The route picks the placed child; the nested branches name themselves.
 const pageFor = AppDef.fragment((h, model: { route: AppRoute }) => {
+  if (model.route._tag === "Overview") {
+    return h.children.overview();
+  }
   if (model.route._tag === "Machine") {
     return h.children.detail({
       fallback: () => h.p.attr("role", "status").children("Opening machine…"),

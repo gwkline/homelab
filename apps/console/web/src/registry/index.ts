@@ -9,6 +9,8 @@ import { Component } from "effect/ui";
 import { MachinePageLive } from "../machines/machine-page.ts";
 import { MachinesPageLive } from "../machines/machines-page.ts";
 import { MachinesNav } from "../machines/machines-route.ts";
+import { OverviewPageLive } from "../overview/overview-page.ts";
+import { OverviewNav } from "../overview/overview-route.ts";
 import { loadGallery } from "./main.ts";
 import type { NavEntry } from "./page.ts";
 import { AppRoute } from "./routes.ts";
@@ -27,11 +29,15 @@ export const childrenOf = (route: AppRoute) => ({
     }),
   gallery: route._tag === "Gallery" && Component.child(Gallery, {}),
   list: Component.child(MachinesPageLive, { props: { route } }),
+  overview: Component.child(OverviewPageLive, {
+    props: { title: "Overview" },
+  }),
 });
 
 // The sidebar, in display order: grouped, one entry per page that
 // lists itself. Each leaf names its route tag; the href comes from the
 // union member, which is where the router prints paths.
 export const navEntries: readonly NavEntry[] = [
+  { ...OverviewNav, href: () => AppRoute.Overview.href() },
   { ...MachinesNav, href: () => AppRoute.Machines.href() },
 ];
