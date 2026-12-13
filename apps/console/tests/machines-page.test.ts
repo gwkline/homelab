@@ -151,6 +151,20 @@ it("counts a real zero and excludes invalid over-capacity readings", () => {
   });
 });
 
+it("keeps missing usage readings last in either sort direction", () => {
+  const machines = [machine("missing", 1), machine("measured", 1)];
+  const usage = new Map([[
+    "measured",
+    { name: "measured", cpuPercent: 25 },
+  ]]);
+  for (const dir of ["asc", "desc"] as const) {
+    assert.deepEqual(
+      machines.toSorted(machineOrder("cpu", dir, usage)).map(({ name }) => name),
+      ["measured", "missing"]
+    );
+  }
+});
+
 it("keeps condition-change age separate from machine stream freshness", () => {
   const asOf = "2026-12-13T11:00:00Z";
   const changed = {
