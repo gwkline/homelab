@@ -178,6 +178,9 @@ test("Machines table sort and text filter restore from URLs without dropping oth
   await expect(page).toHaveURL(/dir=asc/u);
   await expect(page).toHaveURL(/unhealthy=true/u);
   await expect(status).toHaveAttribute("aria-sort", "ascending");
+  await status.getByRole("button", { name: "Sort by Status" }).click();
+  await expect(page).toHaveURL(/dir=desc/u);
+  await expect(status).toHaveAttribute("aria-sort", "descending");
 
   await page.goto(
     `${console.url}/machines?sort=invalid&dir=sideways&role=agent`
