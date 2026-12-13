@@ -7,12 +7,12 @@ import type { Ingress } from "@homelab/domain/ingress";
 // from spec.tls; the tags come from the shared operator annotation.
 export const INGRESSES: readonly Ingress[] = [
   {
-    backends: [{ portName: null, portNumber: 3001, service: "panel-http" }],
+    backends: [{ portName: null, portNumber: 8788, service: "console-http" }],
     created: "2026-11-19T10:04:00Z",
-    hostname: "panel.tailtest.example",
-    hosts: ["panel"],
+    hostname: "console.tailtest.example",
+    hosts: ["console"],
     ingressClass: "tailscale",
-    name: "panel",
+    name: "console",
     namespace: "agents",
     tags: ["tag:k8s-operator"],
   },

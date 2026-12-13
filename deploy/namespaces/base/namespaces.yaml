@@ -10,7 +10,7 @@ metadata:
     # Opts into image-signature verification (deploy/image-policy).
     policy.sigstore.dev/include: "true"
 ---
-# Throwaway Jobs: factory loops and workers, panel-launched runs, ad-hoc
+# Throwaway Jobs: factory loops and workers, factory runs, ad-hoc
 # scripts/new-job.sh Jobs. Egress is public-internet only.
 apiVersion: v1
 kind: Namespace

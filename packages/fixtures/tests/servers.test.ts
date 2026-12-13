@@ -43,7 +43,7 @@ const kubernetesSession = (baseUrl: string) =>
   KubernetesLive.pipe(
     Layer.provide(FetchHttpClient.layer),
     Layer.provide(NodeFileSystem.layer),
-    Layer.provide(env({ PANEL_K8S_BASE: baseUrl }))
+    Layer.provide(env({ CONSOLE_K8S_BASE: baseUrl }))
   );
 
 const metricsSession = (baseUrl: string) =>
@@ -230,7 +230,7 @@ describe("fixture servers: loki", () => {
   it.live("serves the world's log lines over the wire format", () =>
     withServer(lokiRoutes("healthy"), (baseUrl) =>
       HttpClient.get(
-        `${baseUrl}/loki/api/v1/query_range?query=%7Bpod%3D%22panel%22%7D&start=${(FIXTURE_WINDOW_START_MS - 3_600_000) * 1_000_000}&end=${(FIXTURE_WINDOW_START_MS + 3_600_000) * 1_000_000}&limit=10`
+        `${baseUrl}/loki/api/v1/query_range?query=%7Bpod%3D%22console%22%7D&start=${(FIXTURE_WINDOW_START_MS - 3_600_000) * 1_000_000}&end=${(FIXTURE_WINDOW_START_MS + 3_600_000) * 1_000_000}&limit=10`
       ).pipe(
         Effect.flatMap(
           HttpClientResponse.schemaBodyJson(
@@ -251,11 +251,11 @@ describe("fixture servers: loki", () => {
         ),
         Effect.tap((answer) =>
           Effect.sync(() => {
-            const panel = answer.data.result.find(
-              (stream) => stream.stream.pod === "panel"
+            const consoleLog = answer.data.result.find(
+              (stream) => stream.stream.pod === "console"
             );
-            expect(panel?.values).toHaveLength(1);
-            expect(panel?.values[0]?.[1]).toBe("listening on :3001");
+            expect(consoleLog?.values).toHaveLength(1);
+            expect(consoleLog?.values[0]?.[1]).toBe("listening on :8788");
           })
         ),
         Effect.scoped,

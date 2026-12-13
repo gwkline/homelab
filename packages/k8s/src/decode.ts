@@ -4,7 +4,7 @@ import {
   parseCpuQuantity,
   parseMemoryQuantity,
 } from "@homelab/domain/quantity";
-// The boundary between raw Kubernetes JSON and the panel's domain. This
+// The boundary between raw Kubernetes JSON and Console's domain. This
 // file is the one place in the package allowed to touch JSON.parse and
 // sync schema decodes; everything downstream receives typed values or
 // typed failures.
@@ -13,7 +13,7 @@ import { Effect, Schema } from "effect";
 import type { KubernetesError } from "./errors.ts";
 import { kubernetesError } from "./errors.ts";
 
-// A node as the API sends it, reduced to what the panel reads. Everything
+// A node as the API sends it, reduced to what Console reads. Everything
 // the API sometimes omits is optional and defaulted after the decode, so a
 // node with a stripped status still renders.
 const NodeJson = Schema.Struct({
@@ -60,12 +60,14 @@ const PodJson = Schema.Struct({
     namespace: Schema.String,
   }),
   spec: Schema.Struct({
+    containers: Schema.Array(Schema.Struct({ name: Schema.String })),
     nodeName: Schema.optional(Schema.String),
   }),
   status: Schema.Struct({
     containerStatuses: Schema.optional(
       Schema.Array(
         Schema.Struct({
+          ready: Schema.optional(Schema.Boolean),
           restartCount: Schema.optional(Schema.Finite),
           state: Schema.optional(
             Schema.Struct({
@@ -141,7 +143,7 @@ const isReady = (
     (condition) => condition.type === "Ready" && condition.status === "True"
   );
 
-// The pure projection from decoded node JSON to the panel's machine. Every
+// The pure projection from decoded node JSON to Console's machine. Every
 // default is a value the UI can show without special cases.
 export const machineFromNodeJson = (json: typeof NodeJson.Type): Machine => {
   const capacity = json.status.capacity ?? {};
@@ -178,10 +180,17 @@ export const podFromPodJson = (json: typeof PodJson.Type): PodSummary => ({
   namespace: json.metadata.namespace,
   nodeName: json.spec.nodeName ?? null,
   phase: json.status.phase ?? "Unknown",
+  readyContainers:
+    json.status.containerStatuses === undefined
+      ? null
+      : json.status.containerStatuses.filter(
+          (container) => container.ready === true
+        ).length,
   restarts: (json.status.containerStatuses ?? []).reduce(
     (total, container) => total + (container.restartCount ?? 0),
     0
   ),
+  totalContainers: json.spec.containers.length,
   waitingReason:
     (json.status.containerStatuses ?? []).find(
       (container) => container.state?.waiting !== undefined

@@ -57,7 +57,7 @@ const sweepError = (kind: SweepErrorKind, message: string): SweepError =>
 const fromProcessError = (error: { readonly message: string }): SweepError =>
   sweepError("process", error.message);
 
-// The two kinds of run the CronJob and the panel dispatch.
+// The two kinds of run the CronJob and authenticated run dispatch.
 export const SweepModes = Schema.Literals(["per-issue", "nightly"]);
 export type SweepMode = typeof SweepModes.Type;
 

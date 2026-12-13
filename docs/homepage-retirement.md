@@ -1,3 +1,5 @@
+> Historical operational record for the earlier Homepage retirement. Its Panel-preservation steps are superseded by [the current Panel retirement instructions](console/panel-retirement.md); do not use this document as a current cutover checklist.
+
 # Retire Homepage
 
 Panel is the landing page at `https://panel.<tailnet>.ts.net`. Homepage is no longer in the core manifests. Applying kustomize does **not** delete removed objects; the integration operator must retire them explicitly after the retirement and Panel changes are merged and verified.

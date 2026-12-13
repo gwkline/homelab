@@ -17,7 +17,7 @@ const GIB = 1_073_741_824;
 // committed manifests. The live API is unreachable from the build host
 // (docs/console/metrics.md), so the SSD volumes come from
 // deploy/work-t3code/base/ssd-storage.yaml and the provisioned volume from
-// the panel-stats claim local-path bound in deploy/panel/base/stats-pvc.yaml.
+// the panel-stats claim local-path bound in deploy/panel-storage/base/stats-pvc.yaml.
 // Timestamps stand in for the API's creationTimestamp on those objects.
 const ssdData = {
   accessModes: ["ReadWriteOnce"],

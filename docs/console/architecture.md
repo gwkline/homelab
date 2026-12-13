@@ -69,7 +69,7 @@ Pages are built only from design primitives and the data conventions (SP-10); th
 
 ### A port from the old stack — keep the old tests
 
-Ports live where the new code lives (`apps/knowledge`, `apps/factory`, `packages/*`). The old test file is ported FIRST and must pass against the new code before behaviour moves (see the dispatch rules). Ported shell tools keep their exit codes; where behaviour cannot be proven identical, the task says so and the old tool stays.
+Ports live where the new code lives (`apps/knowledge`, `apps/factory`, `packages/*`). Shared domain behavior is tested at its owning package boundary. Retired Panel behavior does not constrain Console features.
 
 ## File naming
 

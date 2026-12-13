@@ -4,17 +4,11 @@
 // its update, and the reference slice's body reads as one piece.
 import { MachineHistoryError } from "@homelab/api/machines";
 import type { MachineHistory, MachineMetric } from "@homelab/api/machines";
-import { DataTable } from "@homelab/design/DataTable";
-import { Freshness } from "@homelab/design/Freshness";
 import { KeyValueGrid } from "@homelab/design/KeyValueGrid";
-import { Data } from "@homelab/design/Text";
 import type { Machine } from "@homelab/domain/machine";
-import type { PodSummary } from "@homelab/domain/pod";
 import { AsyncResult } from "effect/reactivity";
-import type { Html } from "effect/ui/html";
 
 import { MachineConditions } from "./machine-conditions.ts";
-import type { PodSort } from "./machine-page-def.ts";
 import {
   MachineMessage,
   MachinePageDef,
@@ -22,25 +16,10 @@ import {
   chartPanel,
   gib,
   machineOrNull,
-  podOrder,
   pointsInRange,
   scaled,
-  sourceOf,
 } from "./machine-page-def.ts";
 import { PartialDataWarning } from "./partial-data-warning.ts";
-
-// The freshness word one line tall, typed through the caller's h so
-// no element type is ever erased on its way into a children list.
-const freshnessWord = <M>(
-  h: Html.H<M>,
-  status: "live" | "permission-denied" | "reconnecting"
-) =>
-  Freshness(h, {
-    // No age: the word is the whole story, the page never reads the
-    // clock to derive one.
-    staleAfter: Number.MAX_SAFE_INTEGER,
-    status: sourceOf(status),
-  });
 
 // The Kubernetes facts as the landed grid reads them: two columns, the
 // address copyable through the landed composition, absent values the
@@ -224,73 +203,5 @@ export const Load = MachinePageDef.fragment(
           },
         });
       },
-    })
-);
-
-// The pods table reuses the design package's table: same header
-// semantics, same hover, no page-specific table CSS.
-export const Pods = MachinePageDef.fragment(
-  (h, sort: { column: PodSort; dir: "asc" | "desc" } | undefined) =>
-    AsyncResult.match(h.queries.pods, {
-      onFailure: () => h.p.attr("role", "alert").children("Pods unavailable."),
-      onInitial: () => h.p.attr("role", "status").children("Loading pods…"),
-      onSuccess: ({ value }) =>
-        h.section
-          .attrs({ "aria-label": "Pods on this machine" })
-          .class("panel")
-          .children(
-            h.div
-              .class("panel-header")
-              .children(h.h2.class("panel-title").children("Pods")),
-            h.div.class("panel-body").children(
-              // The page header already states the fold's status; this
-              // line appears only when the PODS watch itself degrades.
-              value.status === "live" ? null : freshnessWord(h, value.status),
-              value.pods.length === 0
-                ? h.p.attr("role", "status").children("Nothing scheduled here.")
-                : DataTable(h, {
-                    caption: "Pods on this machine",
-                    columns: [
-                      { key: "name", label: "Pod" },
-                      { key: "namespace", label: "Namespace" },
-                      { key: "phase", label: "Phase" },
-                      { align: "end", key: "restarts", label: "Restarts" },
-                    ],
-                    empty: "Nothing scheduled here.",
-                    onSortColumn: (key) =>
-                      MachineMessage.PressedSort({ column: key }),
-                    row: (rowH, { row: pod }: { row: PodSummary }) =>
-                      rowH.tr.key(`${pod.namespace}/${pod.name}`).children(
-                        rowH.td.children(pod.name),
-                        rowH.td.children(pod.namespace),
-                        rowH.td.children(
-                          rowH.span
-                            .attrs({ "data-status": pod.phase })
-                            .class("status")
-                            .children(
-                              rowH.span
-                                .class("status-dot")
-                                .attrs({ "aria-hidden": "true" }),
-                              pod.phase
-                            ),
-                          ...(pod.waitingReason === null
-                            ? []
-                            : [
-                                rowH.span
-                                  .class("status-summary-detail")
-                                  .children(`Waiting: ${pod.waitingReason}`),
-                              ])
-                        ),
-                        rowH.td.children(Data(rowH, pod.restarts))
-                      ),
-                    rowKey: (pod) => `${pod.namespace}/${pod.name}`,
-                    rows: [...value.pods].toSorted(
-                      sort === undefined
-                        ? undefined
-                        : podOrder(sort.column, sort.dir)
-                    ),
-                  })
-            )
-          ),
     })
 );

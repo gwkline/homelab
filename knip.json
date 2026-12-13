@@ -2,9 +2,6 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "ignoreDependencies": ["@effect/language-service"],
   "workspaces": {
-    "apps/panel": {
-      "ignoreBinaries": ["kubectl"]
-    },
     "packages/design": {
       "entry": ["src/*.ts", "tests/*.test.ts", "src/format/*.ts"],
       "ignoreDependencies": ["lucide-static"]
@@ -25,9 +22,9 @@
         "web/src/gallery/*.ts",
         "perf/*.ts",
         "playwright.config.ts",
-        "e2e/coexistence/*.ts",
-        "e2e/overview/*.ts",
+        "e2e/runtime/*.ts",
         "e2e/parity/*.ts",
+        "e2e/overview/*.ts",
         "server/src/feeds/**/*.test.ts"
       ],
       "ignoreBinaries": ["vite"],

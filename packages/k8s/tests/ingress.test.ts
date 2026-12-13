@@ -41,27 +41,27 @@ it.effect("a full Ingress decodes every domain field honestly", () =>
       metadata: {
         annotations: { "tailscale.com/tags": "tag:k8s-operator, tag:homelab" },
         creationTimestamp: "2026-11-19T10:04:00Z",
-        name: "panel",
+        name: "console",
         namespace: "agents",
       },
       spec: {
         defaultBackend: {
-          service: { name: "panel-http", port: { number: 3001 } },
+          service: { name: "console-http", port: { number: 8788 } },
         },
         ingressClassName: "tailscale",
-        tls: [{ hosts: ["panel"] }],
+        tls: [{ hosts: ["console"] }],
       },
       status: {
-        loadBalancer: { ingress: [{ hostname: "panel.tailtest.example" }] },
+        loadBalancer: { ingress: [{ hostname: "console.tailtest.example" }] },
       },
     });
     assert.deepEqual(decoded, {
-      backends: [{ portName: null, portNumber: 3001, service: "panel-http" }],
+      backends: [{ portName: null, portNumber: 8788, service: "console-http" }],
       created: "2026-11-19T10:04:00Z",
-      hostname: "panel.tailtest.example",
-      hosts: ["panel"],
+      hostname: "console.tailtest.example",
+      hosts: ["console"],
       ingressClass: "tailscale",
-      name: "panel",
+      name: "console",
       namespace: "agents",
       tags: ["tag:k8s-operator", "tag:homelab"],
     });
@@ -117,7 +117,7 @@ it.effect(
 
 it.effect("a foreign class or a non-Ingress object is a typed issue", () =>
   Effect.gen(function* () {
-    const sample = ingressJson("panel", "panel-http", 3001);
+    const sample = ingressJson("console", "console-http", 8788);
     const foreign = yield* Effect.exit(
       decodeIngress({
         ...sample,
@@ -155,7 +155,7 @@ const watchLine = (type: string, object: unknown): string =>
 // Not an Ingress: the watch and the snapshot must skip it and keep going.
 const MALFORMED = { metadata: { name: 7 } };
 
-const panel = ingressJson("panel", "panel-http", 3001);
+const console = ingressJson("console", "console-http", 8788);
 const knowledge = ingressJson("knowledge", "knowledge-retrieval-http", 3000);
 
 it.live(
@@ -172,16 +172,16 @@ it.live(
       // its script by connection index: list bodies sit at even slots and
       // watch groups at odd ones.
       api.lists.push(
-        { body: listBody([panel], "1"), status: 200 },
-        { body: listBody([panel], "1"), status: 200 },
-        { body: listBody([panel, knowledge, MALFORMED], "2"), status: 200 }
+        { body: listBody([console], "1"), status: 200 },
+        { body: listBody([console], "1"), status: 200 },
+        { body: listBody([console, knowledge, MALFORMED], "2"), status: 200 }
       );
       api.watches.push(
         [],
         [
           watchLine("ADDED", knowledge),
           watchLine("ADDED", MALFORMED),
-          watchLine("MODIFIED", panel),
+          watchLine("MODIFIED", console),
           watchLine("DELETED", knowledge),
         ],
         [],
@@ -216,7 +216,7 @@ it.live(
       const resync = collected.at(-1);
       assert.deepEqual(
         resync?.type === "SYNC" ? resync.values.map((value) => value.name) : [],
-        ["panel", "knowledge"]
+        ["console", "knowledge"]
       );
       assert.isTrue(
         warnings.some((line) => line.includes("skipping an undecodable object"))

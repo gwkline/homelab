@@ -33,6 +33,8 @@ export interface FixturePod {
   readonly namespace: string;
   readonly nodeName: string | null;
   readonly phase: PodSummary["phase"];
+  readonly readyContainers: number;
+  readonly totalContainers: number;
   readonly restarts: number;
   readonly waitingReason: string | null;
 }

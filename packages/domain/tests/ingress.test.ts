@@ -9,27 +9,27 @@ const decode = Schema.decodeUnknownResult(IngressJson);
 const project = (sample: unknown) =>
   ingressFromJson(Result.getOrThrow(decode(sample)));
 
-// Derived from the committed panel Ingress manifest
-// (deploy/panel/base) with the operator's status shape; the live API is
+// Derived from the committed Console Ingress manifest
+// (deploy/console/base) with the operator's status shape; the live API is
 // unreachable from this host (the SP-25 refusal), so the manifest is
-// the ground truth. The panel Ingress carries a single default backend
+// the ground truth. The Console Ingress carries a single default backend
 // and one TLS host, and the operator has assigned a hostname.
 const panel = {
   metadata: {
     annotations: { "tailscale.com/tags": "tag:k8s-operator" },
     creationTimestamp: "2026-11-19T10:04:00Z",
-    name: "panel",
+    name: "console",
     namespace: "agents",
   },
   spec: {
     defaultBackend: {
-      service: { name: "panel-http", port: { number: 3001 } },
+      service: { name: "console-http", port: { number: 8788 } },
     },
     ingressClassName: "tailscale",
-    tls: [{ hosts: ["panel"] }],
+    tls: [{ hosts: ["console"] }],
   },
   status: {
-    loadBalancer: { ingress: [{ hostname: "panel.tailtest.example" }] },
+    loadBalancer: { ingress: [{ hostname: "console.tailtest.example" }] },
   },
 };
 
@@ -64,14 +64,14 @@ const namedPort = {
   },
 };
 
-it("a real panel Ingress decodes into its tailnet details", () => {
+it("a real Console Ingress decodes into its tailnet details", () => {
   assert.deepEqual(project(panel), {
-    backends: [{ portName: null, portNumber: 3001, service: "panel-http" }],
+    backends: [{ portName: null, portNumber: 8788, service: "console-http" }],
     created: "2026-11-19T10:04:00Z",
-    hosts: ["panel"],
-    hostname: "panel.tailtest.example",
+    hosts: ["console"],
+    hostname: "console.tailtest.example",
     ingressClass: "tailscale",
-    name: "panel",
+    name: "console",
     namespace: "agents",
     tags: ["tag:k8s-operator"],
   });

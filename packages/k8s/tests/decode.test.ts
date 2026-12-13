@@ -113,15 +113,19 @@ it.effect(
           namespace: "sandbox",
           creationTimestamp: "2026-12-01T08:00:00Z",
         },
-        spec: { nodeName: "agent-1" },
+        spec: {
+          nodeName: "agent-1",
+          containers: [{ name: "app" }, { name: "sidecar" }],
+        },
         status: {
           phase: "Running",
           containerStatuses: [
             {
               restartCount: 3,
+              ready: false,
               state: { waiting: { reason: "CrashLoopBackOff" } },
             },
-            { restartCount: 2, state: { running: {} } },
+            { restartCount: 2, ready: true, state: { running: {} } },
           ],
         },
       });
@@ -130,6 +134,8 @@ it.effect(
       assert.deepEqual(pod.waitingReason, "CrashLoopBackOff");
       assert.deepEqual(pod.phase, "Running");
       assert.deepEqual(pod.nodeName, "agent-1");
+      assert.deepEqual(pod.readyContainers, 1);
+      assert.deepEqual(pod.totalContainers, 2);
     })
 );
 
@@ -141,13 +147,15 @@ it.effect("a pending pod has no node, and an unknown phase is stated", () =>
         namespace: "sandbox",
         creationTimestamp: "2026-12-01T08:00:00Z",
       },
-      spec: {},
+      spec: { containers: [{ name: "waiting" }] },
       status: {},
     });
     const pod = podFromPodJson(decoded);
     assert.deepEqual(pod.nodeName, null);
     assert.deepEqual(pod.phase, "Unknown");
     assert.deepEqual(pod.waitingReason, null);
+    assert.deepEqual(pod.readyContainers, null);
+    assert.deepEqual(pod.totalContainers, 1);
   })
 );
 
@@ -162,7 +170,7 @@ it.effect("a phase outside the API's literal set is rejected at the edge", () =>
           namespace: "sandbox",
           creationTimestamp: "2026-12-01T08:00:00Z",
         },
-        spec: {},
+        spec: { containers: [] },
         status: { phase: "CrashLoopBackOff" },
       })
     );

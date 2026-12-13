@@ -11,11 +11,11 @@ import type { AppConfigError } from "./errors.ts";
 // and the VictoriaMetrics address and deadline the metrics boundary needs.
 // Only names and defaults live here; no secret value does.
 const NAMES = {
-  authDir: "PANEL_AUTH_DIR",
-  kubernetesBase: "PANEL_K8S_BASE",
+  authDir: "CONSOLE_AUTH_DIR",
+  kubernetesBase: "CONSOLE_K8S_BASE",
   kubernetesServiceHost: "KUBERNETES_SERVICE_HOST",
   kubernetesServicePort: "KUBERNETES_SERVICE_PORT",
-  kubernetesToken: "PANEL_K8S_TOKEN",
+  kubernetesToken: "CONSOLE_K8S_TOKEN",
   kubernetesTokenFile: "K8S_TOKEN_FILE",
   metricsBase: "VICTORIA_METRICS_BASE",
   metricsTimeoutMs: "VICTORIA_METRICS_TIMEOUT_MS",

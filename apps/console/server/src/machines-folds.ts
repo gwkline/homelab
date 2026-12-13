@@ -11,9 +11,12 @@
 // cannot afford whole state; those pages receive deltas instead, and
 // their element types say so.
 import type { Machine } from "@homelab/domain/machine";
-import type { PodSummary } from "@homelab/domain/pod";
+import { podSummaryOf } from "@homelab/domain/pod";
 import type { NodeEvent, PodEvent } from "@homelab/k8s/errors";
 import type { InstantSample } from "@homelab/victoriametrics/victoriametrics";
+
+type Pod = Parameters<typeof podSummaryOf>[0];
+type PodSummary = ReturnType<typeof podSummaryOf>;
 
 export const foldMachines = (
   state: ReadonlyMap<string, Machine>,
@@ -34,17 +37,24 @@ export const foldMachines = (
 // keeps them apart where per-node buckets silently merged them.
 // Grouping by node happens at read time, so a pod that moves between
 // nodes, or becomes scheduled, can never survive in a bucket it left.
-export const podKey = (pod: PodSummary): string =>
+export const podKey = (pod: Pick<Pod, "namespace" | "name">): string =>
   `${pod.namespace}/${pod.name}`;
 
 export const foldPods = (
-  state: ReadonlyMap<string, PodSummary>,
+  state: ReadonlyMap<string, Pod>,
   event: PodEvent
-): ReadonlyMap<string, PodSummary> => {
+): ReadonlyMap<string, Pod> => {
   if (event.type === "SYNC") {
     return new Map(event.values.map((pod) => [podKey(pod), pod]));
   }
   if (event.type === "DELETED") {
+    const current = state.get(podKey(event.value));
+    if (
+      current === undefined ||
+      (event.value.uid !== null && current.uid !== event.value.uid)
+    ) {
+      return state;
+    }
     return new Map([...state].filter(([key]) => key !== podKey(event.value)));
   }
   // ADDED and MODIFIED share the upsert.
@@ -52,10 +62,12 @@ export const foldPods = (
 };
 
 export const podsOnMachine = (
-  state: ReadonlyMap<string, PodSummary>,
+  state: ReadonlyMap<string, Pod>,
   machine: string
 ): readonly PodSummary[] =>
-  [...state.values()].filter((pod) => pod.nodeName === machine);
+  [...state.values()]
+    .filter((pod) => pod.nodeName === machine)
+    .map(podSummaryOf);
 
 // A grouped instant query's series, keyed by node label. A series with
 // no node label cannot be attributed to any machine and is dropped.

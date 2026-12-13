@@ -1,10 +1,3 @@
-// The one server-side fold of Kubernetes state and metrics: each
-// resource's watch is opened once, folded into whole-collection state
-// (the pure folds live in machines-folds.ts), and broadcast as status
-// envelopes — the collection, why the data is the way it is (live,
-// reconnecting, permission-denied) and how old it is. The RPC layer
-// pushes those envelopes as stream elements, so one Kubernetes
-// connection serves any number of clients.
 import { MachinesWatch, PodsWatch } from "@homelab/api/machines";
 import type {
   MachineUsage,
@@ -12,7 +5,8 @@ import type {
   TrendSample,
 } from "@homelab/api/machines";
 import type { Machine } from "@homelab/domain/machine";
-import type { PodSummary } from "@homelab/domain/pod";
+import type { Pod } from "@homelab/domain/pod";
+import { podSummaryOf } from "@homelab/domain/pod";
 import type { NodeEvent, PodEvent } from "@homelab/k8s/errors";
 import { Kubernetes } from "@homelab/k8s/kubernetes";
 import type { ReconnectStatus } from "@homelab/k8s/reconnect";
@@ -22,25 +16,19 @@ import { Context, Effect, Layer, PubSub, Ref, Stream } from "effect";
 import { nowIso } from "./dev-clock.ts";
 import type { MachineFeed, PodFeed } from "./machines-feeds.ts";
 import {
+  allPodFeedToWatch,
   dedupePodEnvelopes,
   machineFeedToWatch,
   statusFor,
 } from "./machines-feeds.ts";
 import { foldMachines, foldPods, podsOnMachine } from "./machines-folds.ts";
+import { podDetailChangesOf, readPodDetailOf } from "./machines-pod-detail.ts";
+import type { MachinesStateShape } from "./machines-state-contract.ts";
 import {
   collectUsageOnce,
   forkTrendPoll,
   usageSchedule,
 } from "./machines-usage.ts";
-
-interface MachinesStateShape {
-  readonly machines: Effect.Effect<MachinesWatch>;
-  readonly machineChanges: Stream.Stream<MachinesWatch>;
-  readonly podsOnMachine: (
-    machine: string
-  ) => Effect.Effect<readonly PodSummary[]>;
-  readonly podChanges: (machine: string) => Stream.Stream<PodsWatch>;
-}
 
 export class MachinesState extends Context.Service<
   MachinesState,
@@ -55,9 +43,7 @@ export class MachinesState extends Context.Service<
       const machinesRef = yield* Ref.make<ReadonlyMap<string, Machine>>(
         new Map()
       );
-      const podsRef = yield* Ref.make<ReadonlyMap<string, PodSummary>>(
-        new Map()
-      );
+      const podsRef = yield* Ref.make<ReadonlyMap<string, Pod>>(new Map());
       const nodeStatusRef = yield* Ref.make<{
         readonly since: string | null;
         readonly status: MachinesWatch["status"];
@@ -79,9 +65,7 @@ export class MachinesState extends Context.Service<
         readonly memoryStale: boolean;
       }>({ cpu: [], cpuStale: false, memory: [], memoryStale: false });
 
-      // Keep only the newest whole-state envelope. A slow subscriber
-      // can skip intermediate states and still converge without waiting
-      // for another source event; publishing never waits for consumers.
+      // Slow subscribers keep only the latest whole state and converge on reconnect.
       const machineFeeds = yield* PubSub.sliding<MachineFeed>(1);
       const podFeeds = yield* PubSub.sliding<PodFeed>(1);
 
@@ -145,9 +129,7 @@ export class MachinesState extends Context.Service<
             Effect.andThen(Ref.set(nodeUpdateRef, nowIso()), publishMachines)
           )
         ),
-        // A permanent failure was already reported through the status
-        // hook; the drain ends so the fold stops pretending to watch,
-        // and the last true envelope stays on screen.
+        // Permanent failures were reported through the status hook; keep the last envelope.
         Stream.catchTag("KubernetesError", () => Stream.empty),
         Stream.runDrain,
         Effect.forkScoped
@@ -156,7 +138,7 @@ export class MachinesState extends Context.Service<
 
       const drainPods = kubernetes.watchPods({ onStatus: onPodStatus }).pipe(
         Stream.mapAccum(
-          (): ReadonlyMap<string, PodSummary> => new Map(),
+          (): ReadonlyMap<string, Pod> => new Map(),
           (state, event: PodEvent) => {
             const next = foldPods(state, event);
             return [next, [next] as const] as const;
@@ -174,10 +156,6 @@ export class MachinesState extends Context.Service<
       );
       yield* drainPods;
 
-      // The usage poll runs once at boot and on its jittered schedule;
-      // every pass publishes. A failed metrics poll keeps the last
-      // successful values and marks them stale independently of the
-      // Kubernetes watch freshness.
       const collectUsage = collectUsageOnce(
         (promql) => vm.queryInstantLabeled({ promql }),
         {
@@ -197,9 +175,7 @@ export class MachinesState extends Context.Service<
       );
       yield* collectUsage;
 
-      // The trend poll: slower than usage, one range query per family,
-      // scaled against the fold's own capacities — the wiring lives
-      // with the collector it runs.
+      // Trend polling is slower than usage and scales against folded capacity.
       yield* forkTrendPoll(vm, { machinesRef, trendRef }, publishMachines);
 
       const readMachines = (): Effect.Effect<MachinesWatch> =>
@@ -237,9 +213,7 @@ export class MachinesState extends Context.Service<
             })
         );
 
-      // The whole-envelope read for one machine, used as the first
-      // element so a subscriber never waits for the next event.
-      const readPods = (machine: string): Effect.Effect<PodsWatch> =>
+      const readPods = (machine: string | null): Effect.Effect<PodsWatch> =>
         Effect.map(
           Effect.all([
             Ref.get(podsRef),
@@ -249,21 +223,39 @@ export class MachinesState extends Context.Service<
           ([pods, podStatus, lastUpdatedAt]) =>
             PodsWatch.make({
               lastUpdatedAt,
-              pods: podsOnMachine(pods, machine),
+              pods:
+                machine === null
+                  ? [...pods.values()].map(podSummaryOf)
+                  : podsOnMachine(pods, machine),
               since: podStatus.since,
               status: podStatus.status,
             })
         );
 
+      const readPodDetail = readPodDetailOf(
+        podsRef,
+        podStatusRef,
+        podUpdateRef
+      );
+
       return MachinesState.of({
+        allPodChanges: Stream.unwrap(
+          Effect.map(PubSub.subscribe(podFeeds), (subscription) =>
+            Stream.concat(
+              Stream.unwrap(Effect.map(readPods(null), Stream.succeed)),
+              Stream.fromSubscription(subscription).pipe(
+                Stream.map(allPodFeedToWatch)
+              )
+            )
+          )
+        ),
         machineChanges: Stream.unwrap(
           Effect.map(PubSub.subscribe(machineFeeds), (subscription) =>
             Stream.unwrap(
               Effect.map(readMachines(), (current) =>
                 Stream.concat(
                   Stream.succeed(current),
-                  // The internal feed carries the fold's map; the
-                  // contract element is the decoded envelope.
+                  // Map the shared feed to the public contract envelope.
                   Stream.fromSubscription(subscription).pipe(
                     Stream.map(machineFeedToWatch)
                   )
@@ -284,6 +276,7 @@ export class MachinesState extends Context.Service<
               )
             )
           ),
+        podDetailChanges: podDetailChangesOf(podFeeds, readPodDetail),
         podsOnMachine: (machine: string) =>
           Effect.map(Ref.get(podsRef), (pods) => podsOnMachine(pods, machine)),
       });

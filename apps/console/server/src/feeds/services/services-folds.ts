@@ -65,7 +65,9 @@ const summaryOf = (pod: ServicePod): PodSummary => ({
   namespace: pod.namespace,
   nodeName: pod.nodeName,
   phase: pod.phase,
+  readyContainers: pod.readyContainers,
   restarts: pod.restarts,
+  totalContainers: pod.totalContainers,
   waitingReason: pod.waitingReason,
 });
 

@@ -19,7 +19,7 @@ const LogLabelName = Schema.String.check(
 );
 
 // One label filter of a stream selector: `namespace="agents"` or
-// `workload!~"panel"`.
+// `workload!~"console"`.
 export const LogLabelMatcher = Schema.Struct({
   key: LogLabelName,
   operator: LogLabelOperator,

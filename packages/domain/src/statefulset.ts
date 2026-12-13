@@ -32,7 +32,7 @@ export const StatefulSetContainer = Schema.Struct({
 });
 export type StatefulSetContainer = typeof StatefulSetContainer.Type;
 
-// A StatefulSet as the panel presents it: the projection of the Kubernetes
+// A StatefulSet as Console presents it: the projection of the Kubernetes
 // object the list and detail pages work from. The k8s boundary decodes into
 // this and defaults the status counts the API omits at zero, because those
 // fields are omitted only when they are zero. Counts are Natural: the API

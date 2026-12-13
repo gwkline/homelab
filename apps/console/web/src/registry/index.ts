@@ -10,8 +10,14 @@ import { MachinePageLive } from "../machines/machine-page.ts";
 import { MachinesPageLive } from "../machines/machines-page.ts";
 import { MachinesNav } from "../machines/machines-route.ts";
 import type { MachineSavedFilter } from "../machines/saved-filter-decode.ts";
+import { NamespacesPageLive } from "../namespaces/namespaces-page.ts";
+import { NamespacesNav } from "../namespaces/namespaces-route.ts";
 import { OverviewPageLive } from "../overview/overview-page.ts";
 import { OverviewNav } from "../overview/overview-route.ts";
+import { PodsPageLive } from "../pods/pods-page.ts";
+import { PodsNav } from "../pods/pods-route.ts";
+import { StoragePageLive } from "../storage/storage-page.ts";
+import { StorageNav } from "../storage/storage-route.ts";
 import { loadGallery } from "./main.ts";
 import type { NavEntry } from "./page.ts";
 import { AppRoute } from "./routes.ts";
@@ -35,9 +41,24 @@ export const childrenOf = (
   list: Component.child(MachinesPageLive, {
     props: { route, savedFilters },
   }),
+  namespaces:
+    (route._tag === "Namespaces" || route._tag === "Namespace") &&
+    Component.child(NamespacesPageLive, { props: { route } }),
   overview: Component.child(OverviewPageLive, {
     props: { title: "Overview" },
   }),
+  pods:
+    (route._tag === "Pods" || route._tag === "Pod") &&
+    Component.child(PodsPageLive, {
+      key:
+        route._tag === "Pod"
+          ? `${route.params.namespace}/${route.params.name}`
+          : "list",
+      props: { route },
+    }),
+  storage:
+    route._tag === "Storage" &&
+    Component.child(StoragePageLive, { props: { route } }),
 });
 
 // The sidebar, in display order: grouped, one entry per page that
@@ -46,4 +67,7 @@ export const childrenOf = (
 export const navEntries: readonly NavEntry[] = [
   { ...OverviewNav, href: () => AppRoute.Overview.href() },
   { ...MachinesNav, href: () => AppRoute.Machines.href() },
+  { ...PodsNav, href: () => AppRoute.Pods.href() },
+  { ...NamespacesNav, href: () => AppRoute.Namespaces.href() },
+  { ...StorageNav, href: () => AppRoute.Storage.href() },
 ];

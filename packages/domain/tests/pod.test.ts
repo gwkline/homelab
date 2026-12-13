@@ -5,11 +5,10 @@ import { assert } from "vitest";
 import { Pod } from "../src/pod.ts";
 
 const decode = Schema.decodeUnknownResult(Pod);
+const emptyIdentity = { conditions: [], labels: {}, uid: null } as const;
 const encode = Schema.encodeSync(Pod);
 
-// Projections of pods this cluster's deploy manifests produce. The resource
-// amounts are the declared requests and limits converted to cores and bytes,
-// and each owner is the controller reference the API would put on the pod.
+// Representative projections keep declared resources and owner references.
 const t3codeContainer = {
   image: "ghcr.io/gwkline/homelab/t3code:latest",
   name: "t3code",
@@ -24,12 +23,20 @@ const t3codeContainer = {
 
 const t3code = {
   containers: [t3codeContainer],
+  ...emptyIdentity,
   created: "2026-12-08T09:11:30Z",
   initContainers: [],
   name: "t3code-desktop-0",
   namespace: "agents",
   nodeName: "gkline-desktop",
-  owners: [{ controller: true, kind: "StatefulSet", name: "t3code-desktop" }],
+  owners: [
+    {
+      controller: true,
+      kind: "StatefulSet",
+      name: "t3code-desktop",
+      uid: null,
+    },
+  ],
   phase: "Running",
   qosClass: "Burstable",
 } as const;
@@ -48,12 +55,20 @@ const panelContainer = {
 
 const panel = {
   containers: [panelContainer],
+  ...emptyIdentity,
   created: "2026-11-27T12:00:00Z",
   initContainers: [],
   name: "panel-7d8c9f6b5-4m2xj",
   namespace: "agents",
   nodeName: "agent-2",
-  owners: [{ controller: true, kind: "ReplicaSet", name: "panel-7d8c9f6b5" }],
+  owners: [
+    {
+      controller: true,
+      kind: "ReplicaSet",
+      name: "panel-7d8c9f6b5",
+      uid: null,
+    },
+  ],
   phase: "Running",
   qosClass: "Burstable",
 } as const;
@@ -90,12 +105,15 @@ const hermesContainer = {
 
 const hermes = {
   containers: [hermesContainer],
+  ...emptyIdentity,
   created: "2026-11-24T06:02:48Z",
   initContainers: [skillsSync],
   name: "hermes-0",
   namespace: "agents",
   nodeName: "agent-1",
-  owners: [{ controller: true, kind: "StatefulSet", name: "hermes" }],
+  owners: [
+    { controller: true, kind: "StatefulSet", name: "hermes", uid: null },
+  ],
   phase: "Running",
   qosClass: "Burstable",
 } as const;
@@ -115,18 +133,25 @@ const victoriametrics = {
       state: { _tag: "Running", startedAt: "2026-11-02T09:00:08Z" },
     },
   ],
+  ...emptyIdentity,
   created: "2026-11-02T09:00:00Z",
   initContainers: [],
   name: "victoriametrics-0",
   namespace: "agents",
   nodeName: "agent-1",
-  owners: [{ controller: true, kind: "StatefulSet", name: "victoriametrics" }],
+  owners: [
+    {
+      controller: true,
+      kind: "StatefulSet",
+      name: "victoriametrics",
+      uid: null,
+    },
+  ],
   phase: "Running",
   qosClass: "Burstable",
 } as const;
 
-// A Job pod whose container is backing off. The phase stays "Running"; the
-// waiting container is the only thing that says why.
+// A waiting container explains the failure while phase remains Running.
 const crashLooping = {
   containers: [
     {
@@ -140,24 +165,24 @@ const crashLooping = {
       restarts: 4,
       state: {
         _tag: "Waiting",
-        message:
-          "back-off 5m0s restarting failed container=worker pod=factory-worker-29f7c",
         reason: "CrashLoopBackOff",
       },
     },
   ],
+  ...emptyIdentity,
   created: "2026-12-08T05:40:00Z",
   initContainers: [],
   name: "factory-worker-29f7c",
   namespace: "sandbox",
   nodeName: "agent-2",
-  owners: [{ controller: true, kind: "Job", name: "factory-worker-29f7c" }],
+  owners: [
+    { controller: true, kind: "Job", name: "factory-worker-29f7c", uid: null },
+  ],
   phase: "Running",
   qosClass: "Burstable",
 } as const;
 
-// Just created and not scheduled: the spec exists, but no node and no
-// containerStatus yet. The state is null because the API has not reported one.
+// An unscheduled pod has no node or container status yet.
 const unscheduled = {
   containers: [
     {
@@ -172,12 +197,15 @@ const unscheduled = {
       state: null,
     },
   ],
+  ...emptyIdentity,
   created: "2026-12-08T05:59:50Z",
   initContainers: [],
   name: "factory-worker-5c1a9",
   namespace: "sandbox",
   nodeName: null,
-  owners: [{ controller: true, kind: "Job", name: "factory-worker-5c1a9" }],
+  owners: [
+    { controller: true, kind: "Job", name: "factory-worker-5c1a9", uid: null },
+  ],
   phase: "Pending",
   qosClass: null,
 } as const;
@@ -212,8 +240,6 @@ it("a waiting container keeps its reason while the pod phase stays Running", () 
   assert.isDefined(container);
   assert.deepEqual(container.state, {
     _tag: "Waiting",
-    message:
-      "back-off 5m0s restarting failed container=worker pod=factory-worker-29f7c",
     reason: "CrashLoopBackOff",
   });
 });
@@ -230,7 +256,7 @@ it("an unscheduled pod has no node, no QoS class and no container state", () => 
 it("owners keep the API's reference order", () => {
   const decoded = Result.getOrThrow(decode(hermes));
   assert.deepEqual(decoded.owners, [
-    { controller: true, kind: "StatefulSet", name: "hermes" },
+    { controller: true, kind: "StatefulSet", name: "hermes", uid: null },
   ]);
 });
 

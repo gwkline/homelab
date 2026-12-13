@@ -10,21 +10,21 @@ import { GalleryHeading } from "./heading.ts";
 const manifest = `apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: panel
+  name: console
   namespace: homelab
 spec:
   replicas: 2
   template:
     spec:
       containers:
-        - name: panel
-          image: ghcr.io/gwkline/homelab/panel:latest
+        - name: console
+          image: ghcr.io/gwkline/homelab/console:latest
           args:
             - --listen
             - "0.0.0.0:8080"
 `;
 
-const longCommand = `kubectl get pods --namespace homelab --selector app.kubernetes.io/name=panel,app.kubernetes.io/component=web --output=wide --sort-by=.metadata.creationTimestamp`;
+const longCommand = `kubectl get pods --namespace homelab --selector app.kubernetes.io/name=console,app.kubernetes.io/component=web --output=wide --sort-by=.metadata.creationTimestamp`;
 
 export const CodeBlockGallery = <M>(h: Html.H<M>) =>
   h.section

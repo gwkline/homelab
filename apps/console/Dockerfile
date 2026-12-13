@@ -9,7 +9,6 @@ COPY packages/telemetry/ packages/telemetry/
 COPY packages/victoriametrics/ packages/victoriametrics/
 RUN npm ci --include-workspace-root --workspaces --no-audit --no-fund
 COPY apps/console/ apps/console/
-ARG VITE_PANEL_ORIGIN
 RUN npm --prefix apps/console run build
 
 FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54

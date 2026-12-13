@@ -1,6 +1,5 @@
 import { SkipLink } from "@homelab/design/Accessibility";
 import { CommandPalette, searchCommands } from "@homelab/design/CommandPalette";
-import type { PaletteCommand } from "@homelab/design/CommandPalette";
 // The app shell: the sidebar, the theme toggle, and the routed pages.
 // The theme provider is hosted here so any depth can read and toggle it.
 // Every page, route and nav entry comes from the registry — this file
@@ -14,8 +13,10 @@ import { Html } from "effect/ui/html";
 import { readStream } from "./data/reading.ts";
 import { WatchMachines } from "./machines/queries.ts";
 import { MachineSavedFilter } from "./machines/saved-filter-decode.ts";
+import { WatchPods } from "./pods/queries.ts";
 import { childrenOf, navEntries } from "./registry/index.ts";
 import { AppRoute } from "./registry/routes.ts";
+import { commandListOf, routeOfCommand } from "./shell/command-index.ts";
 import { ShellSidebar } from "./shell/sidebar.ts";
 import { ShellStatusbar } from "./shell/statusbar.ts";
 import { Theme, ThemeLayers, ThemeKind } from "./theme.ts";
@@ -53,7 +54,10 @@ const AppDef = Html.component({
     initialTheme: ThemeKind,
     route: AppRoute,
   }),
-  queries: { machines: { args: () => ({}), query: WatchMachines } },
+  queries: {
+    machines: { args: () => ({}), query: WatchMachines },
+    pods: { args: () => ({}), query: WatchPods },
+  },
   // The shell reads the hosted theme so a toggle re-themes the whole
   // page, not just <html>: tokens.css redefines tokens on any
   // [data-theme] element, so a stale attribute here would pin the
@@ -97,7 +101,8 @@ const AppNoDeps = AppDef.make({
       $.evolve({ paletteHighlight: 0, paletteOpen: true, paletteQuery: "" }),
     PaletteMove: ($, { delta }) => {
       const commands = commandListOf(
-        readStream($.queries.machines).data?.machines
+        readStream($.queries.machines).data?.machines,
+        readStream($.queries.pods).data?.pods
       );
       const matches = searchCommands(commands, $.model.paletteQuery);
       const count = matches.slice(0, 12).length;
@@ -118,7 +123,8 @@ const AppNoDeps = AppDef.make({
   },
   view: (h, model) => {
     const commands = commandListOf(
-      readStream(h.queries.machines).data?.machines
+      readStream(h.queries.machines).data?.machines,
+      readStream(h.queries.pods).data?.pods
     );
     return h.div
       .class("shell")
@@ -163,36 +169,6 @@ const AppNoDeps = AppDef.make({
   },
 });
 
-const routeOfCommand = (id: string): AppRoute | undefined => {
-  if (id === "route:overview") {
-    return AppRoute.Overview({});
-  }
-  if (id === "route:machines") {
-    return AppRoute.Machines({});
-  }
-  if (id === "route:gallery") {
-    return AppRoute.Gallery({});
-  }
-  if (id.startsWith("machine:")) {
-    return AppRoute.Machine({ params: { name: id.slice("machine:".length) } });
-  }
-  return undefined;
-};
-
-const commandListOf = (
-  machines: readonly { readonly name: string }[] | undefined
-): readonly PaletteCommand[] => [
-  { id: "route:overview", section: "Navigate", title: "Overview" },
-  { id: "route:machines", section: "Navigate", title: "Machines" },
-  { id: "route:gallery", section: "Navigate", title: "Design Gallery" },
-  ...(machines ?? []).map((machine) => ({
-    id: `machine:${machine.name}`,
-    keywords: ["machine", "node", "server", "detail"],
-    section: "Machines",
-    title: machine.name,
-  })),
-];
-
 // The route picks the placed child; the nested branches name themselves.
 const pageFor = AppDef.fragment((h, model: { route: AppRoute }) => {
   if (model.route._tag === "Overview") {
@@ -213,6 +189,24 @@ const pageFor = AppDef.fragment((h, model: { route: AppRoute }) => {
                 "The design gallery could not load. Reload the page to try again."
               )
           : h.p.attr("role", "status").children("Opening the design gallery…"),
+    });
+  }
+  if (model.route._tag === "Pods" || model.route._tag === "Pod") {
+    return h.children.pods({
+      fallback: () => h.p.attr("role", "status").children("Opening pods…"),
+    });
+  }
+  if (model.route._tag === "Namespaces" || model.route._tag === "Namespace") {
+    return h.children.namespaces();
+  }
+  if (model.route._tag === "Storage") {
+    return h.children.storage({
+      fallback: (state) =>
+        state._tag === "Failure"
+          ? h.p
+              .attr("role", "alert")
+              .children("Storage page could not load. Reload to try again.")
+          : h.p.attr("role", "status").children("Opening storage…"),
     });
   }
   if (model.route._tag === "NotFound") {

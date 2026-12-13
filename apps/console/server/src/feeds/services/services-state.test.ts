@@ -75,20 +75,20 @@ const podJson = (
 });
 
 const services = [
-  serviceJson("panel", "agents", { app: "panel" }),
+  serviceJson("console", "agents", { app: "console" }),
   serviceJson("knowledge", "agents", { app: "knowledge" }),
   serviceJson("ghost", "agents", { app: "ghost" }),
   serviceJson("external", "agents", {}),
 ];
 const ingresses = [
-  ingressJson("panel", "panel"),
+  ingressJson("console", "console"),
   ingressJson("knowledge", "knowledge"),
 ];
 const pods = [
-  podJson("panel", "agents", { app: "panel" }),
-  podJson("panel-worker", "agents", { app: "panel", tier: "worker" }),
+  podJson("console", "agents", { app: "console" }),
+  podJson("console-worker", "agents", { app: "console", tier: "worker" }),
   podJson("knowledge", "agents", { app: "knowledge" }),
-  podJson("stray", "sandbox", { app: "panel" }),
+  podJson("stray", "sandbox", { app: "console" }),
 ];
 
 const report = (
@@ -184,7 +184,7 @@ const joined =
     watch.status === status &&
     watch.ingresses.length === 2 &&
     watch.services.some(
-      (entry) => entry.service.name === "panel" && entry.pods.length === 2
+      (entry) => entry.service.name === "console" && entry.pods.length === 2
     );
 
 it.effect(
@@ -198,11 +198,11 @@ it.effect(
         Effect.flatMap((value) => Effect.fromOption(value))
       );
       const panel = watch.services.find(
-        (entry) => entry.service.name === "panel"
+        (entry) => entry.service.name === "console"
       );
       assert.deepEqual(panel?.pods.map((entry) => entry.name).toSorted(), [
-        "panel",
-        "panel-worker",
+        "console",
+        "console-worker",
       ]);
       assert.deepEqual(
         watch.services.find((entry) => entry.service.name === "ghost")?.pods,
@@ -214,7 +214,7 @@ it.effect(
       );
       assert.deepEqual(
         watch.ingresses.map((entry) => entry.ingress.name).toSorted(),
-        ["knowledge", "panel"]
+        ["console", "knowledge"]
       );
       assert.deepEqual(watch.ingresses[0]?.routes.length, 1);
       assert.equal(watch.lastUpdatedAt !== null, true);
@@ -230,7 +230,7 @@ it.effect("a reconnecting watch keeps the last state and says so", () =>
       Effect.flatMap((value) => Effect.fromOption(value))
     );
     assert.deepEqual(
-      watch.services.find((entry) => entry.service.name === "panel")?.pods
+      watch.services.find((entry) => entry.service.name === "console")?.pods
         .length,
       2
     );
@@ -247,7 +247,7 @@ it.effect("a denied watch carries the refusal in the data", () =>
       Effect.flatMap((value) => Effect.fromOption(value))
     );
     assert.deepEqual(
-      watch.services.find((entry) => entry.service.name === "panel")?.pods
+      watch.services.find((entry) => entry.service.name === "console")?.pods
         .length,
       2
     );

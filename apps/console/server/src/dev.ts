@@ -2,8 +2,12 @@
 // boundaries, so the UI, its screenshots, and its tests run without a
 // cluster. Pretty logs, because a person is reading them.
 import { NodeRuntime } from "@effect/platform-node";
-import { KubernetesFake } from "@homelab/k8s/fake";
-import { VictoriaMetricsFake } from "@homelab/victoriametrics/fake";
+import { KubernetesFake, KubernetesPodsDenied } from "@homelab/k8s/fake";
+import {
+  VictoriaMetricsFake,
+  VictoriaMetricsFakeStorageState,
+  VictoriaMetricsDown,
+} from "@homelab/victoriametrics/fake";
 import { Clock, Layer } from "effect";
 
 import { pinnedClock } from "./dev-clock.ts";
@@ -19,7 +23,30 @@ const clockLayer =
     ? undefined
     : Layer.succeed(Clock.Clock, pinnedClock(shotsNow));
 
-const server = consoleServer(KubernetesFake, VictoriaMetricsFake).pipe(
+// slop: the dev entry reads this isolated browser-test fixture mode, not app configuration
+const fixturePodsDenied = process.env.CONSOLE_FIXTURE_PODS_DENIED === "true";
+const kubernetes = fixturePodsDenied ? KubernetesPodsDenied : KubernetesFake;
+// slop: dev fixture state is selected only by the local browser test harness
+const storageState = process.env.CONSOLE_FIXTURE_STORAGE_STATE;
+const storageFixture = (
+  state: string | undefined
+): typeof VictoriaMetricsFake => {
+  if (state === "unavailable") {
+    return VictoriaMetricsDown;
+  }
+  if (
+    state === "denied" ||
+    state === "empty" ||
+    state === "failed" ||
+    state === "partial"
+  ) {
+    return VictoriaMetricsFakeStorageState(state);
+  }
+  return VictoriaMetricsFake;
+};
+const metrics = storageFixture(storageState);
+
+const server = consoleServer(kubernetes, metrics).pipe(
   clockLayer === undefined
     ? (self) => self
     : (self) => Layer.provide(self, clockLayer)

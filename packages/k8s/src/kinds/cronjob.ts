@@ -10,7 +10,7 @@ import type { KindSpec } from "../registry.ts";
 import { registerKind } from "../registry.ts";
 
 // The domain schema is already the API's own shape, so one decode at this
-// boundary both strips the fields the panel does not model and rejects a
+// boundary both strips the fields Console does not model and rejects a
 // value the API's contract cannot produce — an absent reading stays absent
 // instead of being filled with a zero or a default the cluster never wrote.
 export const decodeCronJob = (

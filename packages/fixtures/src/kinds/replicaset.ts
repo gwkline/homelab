@@ -13,14 +13,14 @@ export const REPLICASETS: readonly ReplicaSet[] = [
     created: "2026-11-02T09:00:00Z",
     desiredReplicas: 1,
     fullyLabeledReplicas: 1,
-    images: ["ghcr.io/gwkline/homelab/panel:latest"],
-    name: "panel-7d9c8f6b5",
+    images: ["ghcr.io/gwkline/homelab/console:latest"],
+    name: "console-7d9c8f6b5",
     namespace: "agents",
-    owner: "panel",
+    owner: "console",
     readyReplicas: 1,
     selector: {
       matchExpressions: [],
-      matchLabels: { app: "panel", "pod-template-hash": "7d9c8f6b5" },
+      matchLabels: { app: "console", "pod-template-hash": "7d9c8f6b5" },
     },
   },
   {

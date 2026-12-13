@@ -41,12 +41,12 @@ itKind(
   ingressSpec,
   INGRESS,
   (ingress) => {
-    assert.equal(ingress.name, "panel");
-    assert.equal(ingress.hostname, "panel.tailnet.example");
-    assert.deepEqual(ingress.hosts, ["panel"]);
+    assert.equal(ingress.name, "console");
+    assert.equal(ingress.hostname, "console.tailnet.example");
+    assert.deepEqual(ingress.hosts, ["console"]);
     assert.deepEqual(ingress.tags, ["tag:k8s-operator"]);
     assert.deepEqual(ingress.backends, [
-      { portName: null, portNumber: 3001, service: "panel-http" },
+      { portName: null, portNumber: 8788, service: "console-http" },
     ]);
   }
 );
@@ -120,7 +120,7 @@ itKind(
   serviceSpec,
   SERVICE,
   (service) => {
-    assert.equal(service.name, "panel-http");
+    assert.equal(service.name, "console-http");
     assert.equal(service.type, "ClusterIP");
     assert.equal(service.clusterIp, null);
     assert.deepEqual(service.ports, [

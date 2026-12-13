@@ -25,7 +25,7 @@ export const NamespacePodSecurity = Schema.Struct({
 });
 export type NamespacePodSecurity = typeof NamespacePodSecurity.Type;
 
-// A namespace as the panel presents it: the projection of a Kubernetes
+// A namespace as Console presents it: the projection of a Kubernetes
 // namespace the list and detail pages work from. The k8s boundary decodes
 // into this and lifts the Pod Security labels out of metadata.
 export const Namespace = Schema.Struct({

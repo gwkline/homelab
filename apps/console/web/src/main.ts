@@ -13,6 +13,7 @@ import { App } from "./app.ts";
 import { MachinesClient } from "./client.ts";
 import { MachineQueries } from "./machines/queries.ts";
 import { loadMachineSavedFilters } from "./machines/saved-filters.ts";
+import { PodsQueries } from "./pods/queries.ts";
 
 import "./styles.css";
 import { AppRoute } from "./registry/routes.ts";
@@ -59,7 +60,7 @@ const mount = (
       // queries — the pages provide their own MachineQueries layer,
       // which the same client serves through the memo map.
       Layer.provideMerge(
-        MachineQueries,
+        Layer.mergeAll(MachineQueries, PodsQueries),
         MachinesClient.layer.pipe(Layer.provide(Transport))
       ),
       Query.layer().pipe(

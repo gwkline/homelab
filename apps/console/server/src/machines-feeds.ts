@@ -9,12 +9,15 @@ import type {
   WatchStatus,
 } from "@homelab/api/machines";
 import type { Machine } from "@homelab/domain/machine";
-import type { PodSummary } from "@homelab/domain/pod";
+import { podSummaryOf } from "@homelab/domain/pod";
 import type { ReconnectStatus } from "@homelab/k8s/reconnect";
 import { Stream } from "effect";
 
 import { nowIso } from "./dev-clock.ts";
 import { podsOnMachine } from "./machines-folds.ts";
+
+type Pod = Parameters<typeof podSummaryOf>[0];
+type PodSummary = ReturnType<typeof podSummaryOf>;
 
 // The internal machine feed, shaped into the contract's envelope.
 export const machineFeedToWatch = (feed: MachineFeed): MachinesWatch =>
@@ -28,6 +31,14 @@ export const machineFeedToWatch = (feed: MachineFeed): MachinesWatch =>
     usageLastUpdatedAt: feed.usageLastUpdatedAt,
     usageTrend: feed.usageTrend,
     usageUnavailable: feed.usageUnavailable,
+  });
+
+export const allPodFeedToWatch = (feed: PodFeed): PodsWatch =>
+  PodsWatch.make({
+    lastUpdatedAt: feed.lastUpdatedAt,
+    pods: [...feed.pods.values()].map(podSummaryOf),
+    since: feed.since,
+    status: feed.status,
   });
 
 export interface MachineFeed {
@@ -52,7 +63,7 @@ export interface MachineFeed {
 
 export interface PodFeed {
   readonly lastUpdatedAt: string | null;
-  readonly pods: ReadonlyMap<string, PodSummary>;
+  readonly pods: ReadonlyMap<string, Pod>;
   readonly since: string | null;
   readonly status: WatchStatus;
 }

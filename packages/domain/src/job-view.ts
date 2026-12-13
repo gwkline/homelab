@@ -74,7 +74,7 @@ const kindOf = (job: Job): { kind: JobViewKind; profile: string | null } => {
 };
 
 // Worker Jobs carry the repo in FACTORY_REPO env, which the domain Job does
-// not project, so this reads the label the panel-triggered Jobs set.
+// not project, so this reads the label Console-triggered Jobs set.
 const repoOf = (job: Job): string | null =>
   job.labels["factory.gwkline.io/repo"] ?? null;
 

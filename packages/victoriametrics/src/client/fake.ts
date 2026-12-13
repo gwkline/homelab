@@ -26,7 +26,7 @@ export const VictoriaMetricsClientFake = (
     })
   );
 
-// The degraded layer: metrics down, the rest of the panel still works.
+// The degraded layer: metrics down, the rest of Console still works.
 export const VictoriaMetricsClientDown: Layer.Layer<VictoriaMetricsClient> =
   Layer.succeed(VictoriaMetricsClient)(
     VictoriaMetricsClient.of({

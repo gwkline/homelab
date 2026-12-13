@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 
-// A pod as the panel lists it: enough to place it on a machine, show its
+// A pod as Console lists it: enough to place it on a machine, show its
 // phase and restarts, and say why a container is stuck when one is. The
 // phase is the API's own literal set; waitingReason is the first waiting
 // container's reason (CrashLoopBackOff and friends), because the phase
@@ -20,7 +20,9 @@ export const PodSummary = Schema.Struct({
   namespace: Schema.String,
   nodeName: Schema.NullOr(Schema.String),
   phase: PodPhase,
-  restarts: Schema.Finite,
+  readyContainers: Schema.NullOr(Schema.Finite),
+  restarts: Schema.NullOr(Schema.Finite),
+  totalContainers: Schema.Finite,
   waitingReason: Schema.NullOr(Schema.String),
 });
 export type PodSummary = typeof PodSummary.Type;
@@ -71,7 +73,6 @@ export const PodContainerState = Schema.TaggedUnion({
     startedAt: Schema.NullOr(Schema.String),
   },
   Waiting: {
-    message: Schema.NullOr(Schema.String),
     reason: Schema.NullOr(Schema.String),
   },
 });
@@ -84,9 +85,9 @@ export type PodContainerState = typeof PodContainerState.Type;
 export const PodContainer = Schema.Struct({
   image: Schema.String,
   name: Schema.String,
-  ready: Schema.Boolean,
+  ready: Schema.NullOr(Schema.Boolean),
   resources: PodContainerResources,
-  restarts: Schema.Finite,
+  restarts: Schema.NullOr(Schema.Finite),
   state: Schema.NullOr(PodContainerState),
 });
 export type PodContainer = typeof PodContainer.Type;
@@ -98,24 +99,66 @@ export const PodOwner = Schema.Struct({
   controller: Schema.Boolean,
   kind: Schema.String,
   name: Schema.String,
+  uid: Schema.NullOr(Schema.String),
 });
 export type PodOwner = typeof PodOwner.Type;
+
+export const PodCondition = Schema.Struct({
+  lastTransitionTime: Schema.NullOr(Schema.String),
+  reason: Schema.NullOr(Schema.String),
+  status: Schema.Literals(["True", "False", "Unknown"]),
+  type: Schema.String,
+});
+export type PodCondition = typeof PodCondition.Type;
 
 // The aggregate the pod detail page works from. owners keeps the API's
 // reference order so a caller can walk the chain; PodSummary stays the
 // lighter row the lists and the machines page use.
 export const Pod = Schema.Struct({
+  conditions: Schema.Array(PodCondition),
   containers: Schema.Array(PodContainer),
   // ISO 8601, as the API returns it.
   created: Schema.String,
   initContainers: Schema.Array(PodContainer),
+  labels: Schema.Record(Schema.String, Schema.String),
   name: Schema.String,
   namespace: Schema.String,
   nodeName: Schema.NullOr(Schema.String),
   owners: Schema.Array(PodOwner),
-  phase: PodPhase,
+  phase: Schema.NullOr(PodPhase),
   // A pod whose status the API has not populated yet carries no class, so
   // null keeps that absence visible instead of choosing one.
   qosClass: Schema.NullOr(PodQosClass),
+  uid: Schema.NullOr(Schema.String),
 });
 export type Pod = typeof Pod.Type;
+
+// Collection RPCs deliberately derive this compact contract from the
+// retained detail projection instead of serializing structural extensions.
+export const podSummaryOf = (pod: Pod): PodSummary => {
+  const waiting = pod.containers.find(
+    (container) => container.state?._tag === "Waiting"
+  )?.state;
+  return {
+    created: pod.created,
+    name: pod.name,
+    namespace: pod.namespace,
+    nodeName: pod.nodeName,
+    phase: pod.phase ?? "Unknown",
+    readyContainers:
+      pod.containers.length === 0 ||
+      pod.containers.every((container) => container.ready === null)
+        ? null
+        : pod.containers.filter((container) => container.ready === true).length,
+    restarts:
+      pod.containers.length === 0 ||
+      pod.containers.some((container) => container.restarts === null)
+        ? null
+        : pod.containers.reduce(
+            (sum, container) => sum + (container.restarts ?? 0),
+            0
+          ),
+    totalContainers: pod.containers.length,
+    waitingReason: waiting?._tag === "Waiting" ? waiting.reason : null,
+  };
+};

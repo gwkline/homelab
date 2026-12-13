@@ -21,7 +21,7 @@ const session = (port: number) =>
       Layer.succeed(
         ConfigProvider.ConfigProvider,
         ConfigProvider.fromEnvRecord({
-          PANEL_K8S_BASE: `http://127.0.0.1:${port}`,
+          CONSOLE_K8S_BASE: `http://127.0.0.1:${port}`,
         })
       )
     )

@@ -48,34 +48,36 @@ const pod = (
   namespace,
   nodeName: "server",
   phase: "Running",
+  readyContainers: 1,
   restarts: 0,
+  totalContainers: 1,
   waitingReason: null,
 });
 
 it("services and ingresses fold SYNC, upsert and delete like the machines fold", () => {
   const synced = foldServices(new Map(), {
     type: "SYNC",
-    values: [service("panel", "agents", { app: "panel" })],
+    values: [service("console", "agents", { app: "console" })],
   });
-  assert.deepEqual([...synced.keys()], ["agents/panel"]);
+  assert.deepEqual([...synced.keys()], ["agents/console"]);
   const upserted = foldServices(synced, {
     type: "MODIFIED",
-    value: service("panel", "agents", { app: "panel", tier: "web" }),
+    value: service("console", "agents", { app: "console", tier: "web" }),
   });
-  assert.deepEqual(upserted.get("agents/panel")?.selector.tier, "web");
+  assert.deepEqual(upserted.get("agents/console")?.selector.tier, "web");
   const removed = foldServices(upserted, {
     type: "DELETED",
-    value: service("panel", "agents", { app: "panel" }),
+    value: service("console", "agents", { app: "console" }),
   });
   assert.deepEqual([...removed.keys()], []);
 
   const ingress = {
-    backends: [{ portName: null, portNumber: 3001, service: "panel" }],
+    backends: [{ portName: null, portNumber: 8788, service: "console" }],
     created: stamp,
-    hostname: "panel.tailtest.example",
-    hosts: ["panel"],
+    hostname: "console.tailtest.example",
+    hosts: ["console"],
     ingressClass: "tailscale" as const,
-    name: "panel",
+    name: "console",
     namespace: "agents",
     tags: ["tag:k8s-operator"],
   } satisfies Ingress;
@@ -83,15 +85,15 @@ it("services and ingresses fold SYNC, upsert and delete like the machines fold",
     type: "SYNC",
     values: [ingress],
   });
-  assert.deepEqual([...ingressSynced.keys()], ["agents/panel"]);
+  assert.deepEqual([...ingressSynced.keys()], ["agents/console"]);
 });
 
 it("the selector join is namespace-scoped and an empty selector selects nothing", () => {
   const pods = new Map(
     [
-      pod("panel", "agents", { app: "panel" }),
-      pod("panel-worker", "agents", { app: "panel", tier: "worker" }),
-      pod("stray", "sandbox", { app: "panel" }),
+      pod("console", "agents", { app: "console" }),
+      pod("console-worker", "agents", { app: "console", tier: "worker" }),
+      pod("stray", "sandbox", { app: "console" }),
       pod("knowledge", "agents", { app: "knowledge" }),
     ].map((entry) => [`${entry.namespace}/${entry.name}`, entry])
   );
@@ -101,10 +103,10 @@ it("the selector join is namespace-scoped and an empty selector selects nothing"
       pods
     )[0]?.pods ?? [];
   assert.deepEqual(
-    joined("panel", { app: "panel" })
+    joined("console", { app: "console" })
       .map((entry) => entry.name)
       .toSorted(),
-    ["panel", "panel-worker"]
+    ["console", "console-worker"]
   );
   assert.deepEqual(
     joined("knowledge", { app: "knowledge" }).map((entry) => entry.name),

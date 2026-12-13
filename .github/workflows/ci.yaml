@@ -49,7 +49,7 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - name: Verify required Console gates
         run: node scripts/ci-gates.mjs
-      # ultracite, then knip on the panel (package.json `lint`).
+      # ultracite, then knip on the active application workspaces.
       - name: Lint (including Console)
         run: npm run lint
       - name: Format check
@@ -64,7 +64,6 @@ jobs:
             echo "::error::CommonJS found; the repo is ESM-only"
             exit 1
           fi
-      - run: npm run build -w apps/panel
       - name: Unit tests (including Console)
         run: npm test
       - name: Knowledge retrieval eval (deterministic subset)
@@ -149,9 +148,9 @@ jobs:
             sh "$t"
           done
 
-  # Panel plus Console coexistence against the real API, using Panel's
-  # production ServiceAccount and Console's production read-only RBAC.
-  panel-e2e:
+  # Console production identity, read-only RBAC, live Kubernetes watches,
+  # health, restart/reconnect, and browser behavior in disposable Kind.
+  console-runtime-e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -168,9 +167,11 @@ jobs:
       - run: npx playwright install chromium
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
-          cluster_name: panel-e2e
-      - name: Panel and Console coexistence smoke against the real Kubernetes API
-        run: ./scripts/panel-e2e-smoke.sh
+          cluster_name: console-runtime-e2e
+      - name: Console runtime smoke against the real Kubernetes API
+        env:
+          CONSOLE_E2E_DISPOSABLE: "1"
+        run: ./scripts/console-e2e-smoke.sh
 
   # The console's fixture world against a real API server (SP-17):
   # the seed manifests are generated from the same catalog the fake
@@ -306,7 +307,7 @@ jobs:
   # Pull requests and branch runs: build and smoke-test with no registry
   # credential. Reads main's build cache and never writes it.
   build:
-    needs: [changes, check, knowledge-postgres, validate, panel-e2e]
+    needs: [changes, check, knowledge-postgres, validate, console-runtime-e2e]
     if: needs.changes.outputs.images != '[]' && (github.event_name == 'pull_request' || github.ref != 'refs/heads/main')
     name: build ${{ matrix.image.name }}
     strategy:
@@ -343,7 +344,7 @@ jobs:
   # admission would reject. `latest` moves only while this run's commit is
   # still main's head, so re-running an old run cannot roll it back.
   publish:
-    needs: [changes, check, knowledge-postgres, validate, panel-e2e]
+    needs: [changes, check, knowledge-postgres, validate, console-runtime-e2e]
     if: needs.changes.outputs.images != '[]' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     name: publish ${{ matrix.image.name }}
     strategy:
@@ -440,7 +441,7 @@ jobs:
       - check
       - knowledge-postgres
       - validate
-      - panel-e2e
+      - console-runtime-e2e
       - manifest-smoke
       - console-e2e
       - changes
@@ -452,4 +453,5 @@ jobs:
       - name: Require Console and repository checks
         run: |
           test "${{ needs.check.result }}" = success
+          test "${{ needs.console-runtime-e2e.result }}" = success
           test "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = false

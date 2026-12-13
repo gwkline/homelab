@@ -29,6 +29,8 @@ const pods: PodsWatch = {
       namespace: "default",
       nodeName: "server",
       phase: "Running",
+      readyContainers: 0,
+      totalContainers: 1,
       restarts: 0,
       waitingReason: "CrashLoopBackOff",
       created: "2026-12-01T00:00:00Z",

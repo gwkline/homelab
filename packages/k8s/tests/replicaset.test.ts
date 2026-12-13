@@ -52,26 +52,29 @@ it.effect("a full ReplicaSet decodes every domain field honestly", () =>
     const decoded = yield* decodeReplicaSet({
       metadata: {
         creationTimestamp: "2026-12-08T22:41:12Z",
-        name: "panel-7d9c8f6b5",
+        name: "console-7d9c8f6b5",
         namespace: "agents",
         ownerReferences: [
           { controller: false, kind: "ConfigMap", name: "panel-config" },
-          { controller: true, kind: "Deployment", name: "panel" },
+          { controller: true, kind: "Deployment", name: "console" },
         ],
       },
       spec: {
         replicas: 2,
         selector: {
           matchExpressions: [
-            { key: "app", operator: "In", values: ["panel"] },
+            { key: "app", operator: "In", values: ["console"] },
             { key: "tier", operator: "Exists" },
           ],
-          matchLabels: { app: "panel", "pod-template-hash": "7d9c8f6b5" },
+          matchLabels: { app: "console", "pod-template-hash": "7d9c8f6b5" },
         },
         template: {
           spec: {
             containers: [
-              { image: "ghcr.io/gwkline/homelab/panel:latest", name: "panel" },
+              {
+                image: "ghcr.io/gwkline/homelab/console:latest",
+                name: "console",
+              },
               {
                 image: "ghcr.io/gwkline/homelab/sidecar:latest",
                 name: "sidecar",
@@ -97,16 +100,16 @@ it.effect("a full ReplicaSet decodes every domain field honestly", () =>
         readyReplicas: 2,
       },
     });
-    assert.equal(decoded.name, "panel-7d9c8f6b5");
+    assert.equal(decoded.name, "console-7d9c8f6b5");
     assert.equal(decoded.namespace, "agents");
     assert.equal(decoded.created, "2026-12-08T22:41:12Z");
-    assert.equal(decoded.owner, "panel");
+    assert.equal(decoded.owner, "console");
     assert.equal(decoded.desiredReplicas, 2);
     assert.equal(decoded.availableReplicas, 2);
     assert.equal(decoded.fullyLabeledReplicas, 2);
     assert.equal(decoded.readyReplicas, 2);
     assert.deepEqual(decoded.images, [
-      "ghcr.io/gwkline/homelab/panel:latest",
+      "ghcr.io/gwkline/homelab/console:latest",
       "ghcr.io/gwkline/homelab/sidecar:latest",
     ]);
     assert.deepEqual(decoded.conditions, [
@@ -114,10 +117,10 @@ it.effect("a full ReplicaSet decodes every domain field honestly", () =>
     ]);
     assert.deepEqual(decoded.selector, {
       matchExpressions: [
-        { key: "app", operator: "In", values: ["panel"] },
+        { key: "app", operator: "In", values: ["console"] },
         { key: "tier", operator: "Exists", values: [] },
       ],
-      matchLabels: { app: "panel", "pod-template-hash": "7d9c8f6b5" },
+      matchLabels: { app: "console", "pod-template-hash": "7d9c8f6b5" },
     });
   })
 );
@@ -153,7 +156,7 @@ it.effect(
 
 it.effect("an impossible count or an unknown literal is a typed issue", () =>
   Effect.gen(function* () {
-    const sample = replicaSetJson("panel", "7d9c8f6b5");
+    const sample = replicaSetJson("console", "7d9c8f6b5");
     for (const bad of [-1, 1.5]) {
       const failure = yield* Effect.flip(
         decodeReplicaSet({
@@ -210,7 +213,7 @@ const watchLine = (type: string, object: unknown): string =>
 // Not a ReplicaSet: the watch and the snapshot must skip it and keep going.
 const MALFORMED = { metadata: { name: 7 } };
 
-const panel = replicaSetJson("panel", "7d9c8f6b5");
+const console = replicaSetJson("console", "7d9c8f6b5");
 const worker = replicaSetJson("knowledge-retrieval", "6b9d4c8f7");
 
 it.live(
@@ -227,16 +230,16 @@ it.live(
       // its script by connection index: list bodies sit at even slots and
       // watch groups at odd ones.
       api.lists.push(
-        { body: listBody([panel], "1"), status: 200 },
-        { body: listBody([panel], "1"), status: 200 },
-        { body: listBody([panel, worker, MALFORMED], "2"), status: 200 }
+        { body: listBody([console], "1"), status: 200 },
+        { body: listBody([console], "1"), status: 200 },
+        { body: listBody([console, worker, MALFORMED], "2"), status: 200 }
       );
       api.watches.push(
         [],
         [
           watchLine("ADDED", worker),
           watchLine("ADDED", MALFORMED),
-          watchLine("MODIFIED", panel),
+          watchLine("MODIFIED", console),
           watchLine("DELETED", worker),
         ],
         [],
@@ -271,7 +274,7 @@ it.live(
       const resync = collected.at(-1);
       assert.deepEqual(
         resync?.type === "SYNC" ? resync.values.map((value) => value.name) : [],
-        ["panel-7d9c8f6b5", "knowledge-retrieval-6b9d4c8f7"]
+        ["console-7d9c8f6b5", "knowledge-retrieval-6b9d4c8f7"]
       );
       assert.isTrue(
         warnings.some((line) => line.includes("skipping an undecodable object"))

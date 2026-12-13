@@ -69,10 +69,10 @@ const runBody = async (
   const child = spawn(process.execPath, [SERVER_ENTRY], {
     env: {
       CONSOLE_AUTH_DIR: authDir,
+      CONSOLE_K8S_BASE: `http://127.0.0.1:${apiPort}`,
       CONSOLE_PORT: "0",
       CONSOLE_TRUST_TAILNET_LOGIN: "true",
       CONSOLE_WEB_DIST: WEB_DIST,
-      PANEL_K8S_BASE: `http://127.0.0.1:${apiPort}`,
       VICTORIA_METRICS_BASE: `http://127.0.0.1:${apiPort}`,
     },
     stdio: ["ignore", "pipe", "pipe"],

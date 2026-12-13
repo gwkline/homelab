@@ -21,7 +21,7 @@ const panelHttp = {
   ipFamilies: ["IPv4"],
   ipFamilyPolicy: "SingleStack",
   loadBalancer: [],
-  name: "panel-http",
+  name: "console-http",
   namespace: "agents",
   ports: [
     {
@@ -39,7 +39,7 @@ const panelHttp = {
       targetPort: "tailnet",
     },
   ],
-  selector: { app: "panel" },
+  selector: { app: "console" },
   sessionAffinity: "None",
   type: "ClusterIP",
 } as const;

@@ -1,4 +1,4 @@
-import { MachinesRpcs } from "@homelab/api/machines";
+import { ConsoleRpcs } from "@homelab/api/console";
 import { Context, Layer } from "effect";
 import type { RpcClientError } from "effect/rpc";
 import { RpcClient } from "effect/rpc";
@@ -6,7 +6,7 @@ import { RpcClient } from "effect/rpc";
 // The shape the panel's queries and commands share: an object client for
 // the machine group whose transport failures stay typed.
 export type MachinesClientShape = RpcClient.FromGroup<
-  typeof MachinesRpcs,
+  typeof ConsoleRpcs,
   RpcClientError.RpcClientError
 >;
 
@@ -19,6 +19,6 @@ export class MachinesClient extends Context.Service<
 >()("console/MachinesClient") {
   static readonly layer = Layer.effect(
     MachinesClient,
-    RpcClient.make(MachinesRpcs)
+    RpcClient.make(ConsoleRpcs)
   );
 }

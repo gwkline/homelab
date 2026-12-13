@@ -73,7 +73,7 @@ const githubHandler =
     return Effect.succeed({ status: 404 });
   };
 
-const run = (del: boolean, files = "apps/panel/Dockerfile\n") => {
+const run = (del: boolean, files = "apps/console/Dockerfile\n") => {
   const requests: GitHubRequest[] = [];
   const { layer } = scriptFor(files);
   return {
@@ -125,7 +125,7 @@ it.effect("--delete removes exactly the planned version", () =>
 it.effect("a package with no latest tag is not pruned", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(NOW);
-    const { layer } = scriptFor("apps/panel/Dockerfile\n");
+    const { layer } = scriptFor("apps/console/Dockerfile\n");
     const outcome = yield* runRetention({ delete: true, keep: 1 }).pipe(
       Effect.provide(
         Layer.mergeAll(

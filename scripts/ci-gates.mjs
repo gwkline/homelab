@@ -89,6 +89,26 @@ const galleryGateProblems = (steps) => {
   return [];
 };
 
+const runtimeGateProblems = (workflow) => {
+  const problems = [];
+  if (!(workflow.jobs?.ci?.needs ?? []).includes("console-runtime-e2e")) {
+    problems.push("the required ci check must depend on Console runtime e2e");
+  }
+  if (workflow.jobs?.["console-runtime-e2e"]) {
+    const smoke = workflow.jobs["console-runtime-e2e"].steps.find(
+      (step) => step.run === "./scripts/console-e2e-smoke.sh"
+    );
+    if (smoke?.env?.CONSOLE_E2E_DISPOSABLE !== "1") {
+      problems.push(
+        "Console runtime smoke must opt in to its disposable Kind cluster"
+      );
+    }
+  } else {
+    problems.push("missing Console runtime e2e job");
+  }
+  return problems;
+};
+
 const problemsFor = (workflow) => {
   const problems = [];
   const steps = workflow.jobs?.check?.steps ?? [];
@@ -105,6 +125,7 @@ const problemsFor = (workflow) => {
   const aggregate = (workflow.jobs?.ci?.steps ?? [])
     .map((step) => String(step.run))
     .join("\n");
+  problems.push(...runtimeGateProblems(workflow));
   if (!/needs\.check\.result.*success/su.test(aggregate)) {
     problems.push("the required ci check does not require check to succeed");
   }
@@ -159,12 +180,25 @@ const missingGalleryAxeFixture = (workflow) => {
   return copy;
 };
 
+const missingConsoleDisposableOptInFixture = (workflow) => {
+  const copy = structuredClone(workflow);
+  const smoke = copy.jobs["console-runtime-e2e"].steps.find(
+    (step) => step.run === "./scripts/console-e2e-smoke.sh"
+  );
+  delete smoke.env?.CONSOLE_E2E_DISPOSABLE;
+  return copy;
+};
+
 const workflow = YAML.parse(readFileSync(".github/workflows/ci.yaml", "utf-8"));
 const fixtures = [
   [missingUnitFixture(workflow), "Unit tests (including Console)"],
   [lateInstallFixture(workflow), "install dependencies before verify.sh"],
   [missingNodeFixture(workflow), "set up pinned Node 24"],
   [missingGalleryAxeFixture(workflow), "Console Gallery keyboard and axe"],
+  [
+    missingConsoleDisposableOptInFixture(workflow),
+    "Console runtime smoke must opt in to its disposable Kind cluster",
+  ],
 ];
 for (const [fixture, expected] of fixtures) {
   if (!problemsFor(fixture).some((problem) => problem.includes(expected))) {

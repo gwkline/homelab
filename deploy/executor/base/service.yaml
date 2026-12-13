@@ -1,4 +1,4 @@
-# The panel's health check probes port 8080.
+# The Executor health probe checks its web process on port 8080.
 apiVersion: v1
 kind: Service
 metadata:

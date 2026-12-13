@@ -109,7 +109,7 @@ const Issue = Schema.Struct({
   title: Schema.String,
 });
 
-// owner/name, the shape both the panel allowlist and the run marker use.
+// owner/name, the shape both the worker contract and the run marker use.
 const Repository = Schema.String.check(
   Schema.isPattern(/^[^/\s]+\/[^/\s]+$/u)
 ).annotate({ description: "owner/name" });

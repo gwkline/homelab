@@ -1,7 +1,7 @@
 apiVersion: v1
 kind: Pod
 metadata:
-  name: panel
+  name: console
   namespace: agents
   labels:
     seeded-by: console-e2e

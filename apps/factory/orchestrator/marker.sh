@@ -3,7 +3,7 @@
 # created once and edited in place. Sourced by run.sh, which supplies NUM,
 # RUN_TS, PROFILE, WORKFLOW_VERSION, WORKER_IMAGE and timestamp().
 #
-# FACTORY_TRIGGERED_BY (validated by the panel) records who requested the run;
+# FACTORY_TRIGGERED_BY (validated by the run endpoint) records who requested the run;
 # WORKER_MODEL attributes outcomes per model and is empty for non-model
 # profiles.
 

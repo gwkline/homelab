@@ -1,4 +1,4 @@
-// A StatefulSet as the API sends it, reduced to the fields the panel
+// A StatefulSet as the API sends it, reduced to the fields Console
 // shows. Everything the API omits with a documented default is optional
 // here and defaulted after the decode; a value outside a closed set is a
 // decode issue rather than a branch every page would have to handle.
@@ -74,7 +74,7 @@ export const decodeStatefulSetJson = (
     )
   );
 
-// The pure projection to the panel's StatefulSet. Status counts default to
+// The pure projection to Console's StatefulSet. Status counts default to
 // zero because the API omits them only when they are zero; spec.replicas
 // defaults to one because that is the API's own default. Revisions stay
 // null until a controller has created one, which is a real absence.

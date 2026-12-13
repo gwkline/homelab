@@ -61,7 +61,7 @@ export const ServiceLoadBalancerIngress = Schema.Struct({
 });
 export type ServiceLoadBalancerIngress = typeof ServiceLoadBalancerIngress.Type;
 
-// A service as the panel presents it: the projection of a Kubernetes
+// A service as Console presents it: the projection of a Kubernetes
 // Service the list and detail views work from. The k8s boundary decodes
 // into this and defaults anything the API omitted.
 export const Service = Schema.Struct({

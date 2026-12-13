@@ -6,7 +6,7 @@ kind: PriorityClass
 metadata:
   name: homelab-platform
 value: 100000
-description: Shared services the rest of the cluster depends on (Postgres, ESO, Tailscale, Loki, VictoriaMetrics, panel).
+description: Shared services the rest of the cluster depends on (Postgres, ESO, Tailscale, Loki, VictoriaMetrics, Console).
 ---
 # Factory and other batch Jobs: evicted first, and never preempt anything.
 apiVersion: scheduling.k8s.io/v1

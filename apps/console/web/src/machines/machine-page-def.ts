@@ -80,17 +80,36 @@ export const podOrder = (
     name: (pod) => pod.name,
     namespace: (pod) => pod.namespace,
     phase: (pod) => pod.waitingReason ?? pod.phase,
-    restarts: (pod) => pod.restarts,
+    restarts: (pod) => pod.restarts ?? 0,
   };
   const key = keyOf[column];
   const asc = (left: PodSummary, right: PodSummary) => {
+    if (column === "restarts") {
+      if (left.restarts === null) {
+        return right.restarts === null ? 0 : 1;
+      }
+      if (right.restarts === null) {
+        return -1;
+      }
+    }
     const lv = key(left);
     const rv = key(right);
     return typeof lv === "number" && typeof rv === "number"
       ? lv - rv
       : Order.String(String(lv), String(rv));
   };
-  return dir === "asc" ? asc : (left, right) => asc(right, left);
+  if (dir === "asc" || column !== "restarts") {
+    return dir === "asc" ? asc : (left, right) => asc(right, left);
+  }
+  return (left, right) => {
+    if (left.restarts === null) {
+      return right.restarts === null ? 0 : 1;
+    }
+    if (right.restarts === null) {
+      return -1;
+    }
+    return asc(right, left);
+  };
 };
 
 // Cores or bytes become percent of capacity; a machine with no

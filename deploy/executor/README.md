@@ -27,22 +27,11 @@ kubectl -n agents rollout status statefulset executor
 
 Clients authenticate with an API key minted in the web console. Register t3code with `kubectl -n agents exec t3code-0 -- npx add-mcp http://executor.agents.svc:8080/mcp --transport http --name executor`. hermes and t3code read their client token from Secret `executor-client`.
 
-## Factory integration
+## Network access
 
-The panel serves the factory API (`factory-openapi.json`). hermes' and t3code's egress allowlists reach Executor but not the panel, so agents can't get around the approval policies. One-time setup in the web console:
-
-1. Import `deploy/executor/factory-openapi.json` as an OpenAPI integration named `factory`, keeping the default base URL (`http://panel-http.agents.svc:3000`).
-2. Create one connection per client (`hermes`, `t3code`), each with its own bearer token from the `tokens` field of 1Password item `panel-auth` (`<client-id>=<token>`). The panel records that client id as "requested by" and refuses mutations without a valid token.
-3. Set the policies:
-
-| Tool | Policy |
-| --- | --- |
-| `factory_list_profiles`, `factory_get_run`, `factory_list_runs` | allow |
-| `factory_create_run`, `factory_cancel_run`, `factory_retry_run` | require approval |
-
-For any other integration, allow read tools and set write/delete tools to require approval before sharing the endpoint. Integration credentials stay host-side and never enter the sandbox, the agent, or the logs.
+The Executor can still serve independent MCP integrations. Its egress policy permits DNS and public HTTPS; the retired Panel Factory API is no longer configured or reachable.
 
 ## Notes
 
-- Egress allows public 443 only, plus DNS and the panel. No FQDN filtering.
+- Egress allows public 443 and DNS. No FQDN filtering.
 - Audit identity is per API key, not per MCP session.

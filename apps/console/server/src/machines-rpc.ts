@@ -84,6 +84,21 @@ export const MachinesRpcHandlers = Layer.mergeAll(
     })
   ),
   MachinesRpcs.toLayerHandler(
+    "WatchPods",
+    Effect.gen(function* () {
+      const state = yield* MachinesState;
+      return () => state.allPodChanges;
+    })
+  ),
+  MachinesRpcs.toLayerHandler(
+    "WatchPod",
+    Effect.gen(function* () {
+      const state = yield* MachinesState;
+      return ({ namespace, name }: { namespace: string; name: string }) =>
+        state.podDetailChanges(namespace, name);
+    })
+  ),
+  MachinesRpcs.toLayerHandler(
     "GetMachineLoad",
     Effect.gen(function* () {
       const state = yield* MachinesState;

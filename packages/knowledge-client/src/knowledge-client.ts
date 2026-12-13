@@ -65,7 +65,7 @@ export type KnowledgeSearchRequest = typeof KnowledgeSearchRequest.Type;
 
 // The knowledge boundary. `listSources` reports registered ingest sources,
 // `search` runs a cited retrieval, and `syncJob`/`triggerSync` read and
-// start the durable source-sync job the panel polls.
+// start the durable source-sync job Console and other consumers poll.
 export interface KnowledgeClientService {
   readonly listSources: Effect.Effect<
     readonly KnowledgeSource[],

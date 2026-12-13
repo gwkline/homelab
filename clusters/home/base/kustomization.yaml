@@ -16,7 +16,9 @@ resources:
   - ../../../deploy/t3code/base
   - ../../../deploy/t3code-desktop/base
   - ../../../deploy/hermes/base
-  - ../../../deploy/panel/base
+  - ../../../deploy/panel-storage/base
+  - ../../../deploy/retained-secrets/base
+  - ../../../deploy/console/base
   - ../../../deploy/headlamp/base
   - ../../../deploy/loki/base
   - ../../../deploy/victoriametrics/base

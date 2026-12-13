@@ -22,7 +22,7 @@ export type DaemonSetConditionStatus = typeof DaemonSetConditionStatus.Type;
 // A condition's type is deliberately open: upstream defines no valid types
 // for a DaemonSet condition yet (the API type is a bare string with a TODO),
 // so there is no closed set to pin here. Its status is closed, which is the
-// part the panel branches on.
+// part Console branches on.
 export const DaemonSetCondition = Schema.Struct({
   lastTransitionTime: Schema.optional(Schema.String),
   message: Schema.optional(Schema.String),
@@ -65,7 +65,7 @@ const Count = Schema.Natural;
 const Generation = Schema.Natural;
 
 // A DaemonSet as the API returns it. The k8s boundary decodes the watch body
-// into this, so the panel never sees a raw object and every state it branches
+// into this, so Console never sees a raw object and every state it branches
 // on has a closed set of values.
 export const DaemonSet = Schema.Struct({
   metadata: Schema.Struct({

@@ -68,16 +68,16 @@ it.effect("the live layer reads a fake environment", () =>
         CONSOLE_TRUST_TAILNET_LOGIN: "true",
         KUBERNETES_SERVICE_HOST: "10.43.0.1",
         KUBERNETES_SERVICE_PORT: "443",
-        PANEL_AUTH_DIR: "/secrets-panel-auth",
-        PANEL_K8S_BASE: "https://kube.test:6443",
-        PANEL_K8S_TOKEN: "override-token",
+        CONSOLE_AUTH_DIR: "/secrets-console-auth",
+        CONSOLE_K8S_BASE: "https://kube.test:6443",
+        CONSOLE_K8S_TOKEN: "override-token",
         VICTORIA_METRICS_BASE: "http://metrics.test:8428",
         VICTORIA_METRICS_TIMEOUT_MS: "2500",
       })
     );
     assert.equal(settings.port, 9100);
     assert.isTrue(settings.trustTailnetLogin);
-    assert.equal(settings.authDir, "/secrets-panel-auth");
+    assert.equal(settings.authDir, "/secrets-console-auth");
     assert.equal(settings.kubernetesBase, "https://kube.test:6443");
     assert.equal(settings.kubernetesServiceHost, "10.43.0.1");
     assert.equal(settings.metricsBase, "http://metrics.test:8428");

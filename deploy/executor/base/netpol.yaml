@@ -1,4 +1,4 @@
-# Egress: DNS, the factory API on the panel, and public HTTPS for integrations.
+# Egress: DNS and public HTTPS for independent integrations.
 # No FQDN filtering; that would need an egress proxy.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -34,14 +34,6 @@ spec:
       ports:
         - { protocol: UDP, port: 53 }
         - { protocol: TCP, port: 53 }
-    # Factory API (factory-openapi.json). Only Executor may call it, so agents
-    # can't bypass its approval policies.
-    - to:
-        - podSelector:
-            matchLabels:
-              app: panel
-      ports:
-        - { protocol: TCP, port: 3000 }
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0

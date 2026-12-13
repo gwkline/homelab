@@ -18,7 +18,7 @@ const encodeHealth = Schema.encodeSync(DevToolHealth);
 const decodeState = Schema.decodeUnknownResult(DevToolState);
 const encodeState = Schema.encodeSync(DevToolState);
 
-// Catalogue rows from the panel's ship list (apps/panel/server/devtools.ts):
+// Catalogue rows from the current built-in devtools registry:
 // one enabled tool with a probe, one enabled tool whose tailnet link is
 // unresolved, and one intentionally disabled tool with no probe.
 const grafana = {

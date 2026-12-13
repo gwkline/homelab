@@ -39,7 +39,7 @@
           // test entry points in this repo; upstream marks them unstable
           // as a versioning notice, not a defect.
           "unstableApiUsage": "off",
-          // Effect UI ships wholesale as experimental (the panel is built
+          // Effect UI ships wholesale as experimental (the Console is built
           // on it by the decision of this rebuild); flagging every
           // primitive call would be noise, not signal.
           "experimentalApiUsage": "off"

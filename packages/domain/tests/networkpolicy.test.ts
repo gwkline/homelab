@@ -90,12 +90,12 @@ const agentsEgressDefault = {
   },
 } as const;
 
-const panelIngress = {
+const consoleIngress = {
   apiVersion: "networking.k8s.io/v1",
   kind: "NetworkPolicy",
   metadata: {
     creationTimestamp: "2026-12-01T10:04:00Z",
-    name: "allow-tailscale-to-panel",
+    name: "allow-tailscale-to-console",
     namespace: "agents",
   },
   spec: {
@@ -108,27 +108,17 @@ const panelIngress = {
             },
             podSelector: {
               matchLabels: {
-                "tailscale.com/parent-resource": "panel",
+                "tailscale.com/parent-resource": "console",
                 "tailscale.com/parent-resource-ns": "agents",
                 "tailscale.com/parent-resource-type": "ingress",
               },
             },
           },
         ],
-        ports: [{ port: 3001, protocol: "TCP" }],
-      },
-      {
-        from: [
-          { podSelector: { matchLabels: { app: "factory-stats-snapshot" } } },
-        ],
-        ports: [{ port: 3000, protocol: "TCP" }],
-      },
-      {
-        from: [{ podSelector: { matchLabels: { app: "executor" } } }],
-        ports: [{ port: 3000, protocol: "TCP" }],
+        ports: [{ port: 8788, protocol: "TCP" }],
       },
     ],
-    podSelector: { matchLabels: { app: "panel" } },
+    podSelector: { matchLabels: { app: "console" } },
     policyTypes: ["Ingress"],
   },
 } as const;
@@ -152,7 +142,7 @@ const webhook = {
   },
 } as const;
 
-const samples = [defaultDeny, agentsEgressDefault, panelIngress, webhook];
+const samples = [defaultDeny, agentsEgressDefault, consoleIngress, webhook];
 
 it("decodes the NetworkPolicies this cluster applies", () => {
   for (const sample of samples) {
@@ -188,20 +178,20 @@ it("an egress policy keeps its selector expression and CIDR exceptions", () => {
 });
 
 it("one peer can select a namespace and pods inside it at once", () => {
-  const decoded = project(panelIngress);
+  const decoded = project(consoleIngress);
   assert.deepEqual(decoded.ingress[0]?.from?.[0], {
     namespaceSelector: {
       matchLabels: { "kubernetes.io/metadata.name": "tailscale" },
     },
     podSelector: {
       matchLabels: {
-        "tailscale.com/parent-resource": "panel",
+        "tailscale.com/parent-resource": "console",
         "tailscale.com/parent-resource-ns": "agents",
         "tailscale.com/parent-resource-type": "ingress",
       },
     },
   });
-  assert.equal(decoded.ingress.length, 3);
+  assert.equal(decoded.ingress.length, 1);
 });
 
 it("a rule with no sources admits every source, and absence stays absent", () => {
@@ -212,10 +202,6 @@ it("a rule with no sources admits every source, and absence stays absent", () =>
   const port = rule?.ports?.[0];
   assert.isDefined(port);
   assert.isFalse("endPort" in port);
-  const peer = project(panelIngress).ingress[1]?.from?.[0];
-  assert.isDefined(peer);
-  assert.isFalse("ipBlock" in peer);
-  assert.isFalse("namespaceSelector" in peer);
 });
 
 it("a policy type or selector operator outside the API's sets is rejected", () => {

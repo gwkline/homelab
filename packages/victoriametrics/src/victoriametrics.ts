@@ -24,7 +24,7 @@ export const InstantSample = Schema.Struct({
 });
 export type InstantSample = typeof InstantSample.Type;
 
-// The metrics boundary. One instant query returns the scalar the panel
+// The metrics boundary. One instant query returns the scalar Console
 // shows; a labeled instant query returns every series of a grouped
 // query so callers can split readings by node; a range query returns
 // one series of points for the charts.

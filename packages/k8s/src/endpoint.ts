@@ -36,11 +36,11 @@ export const resolveEndpoint = Effect.gen(function* () {
   const configuredFile = yield* Config.String("K8S_TOKEN_FILE").pipe(
     Config.option
   );
-  const overrideToken = yield* Config.String("PANEL_K8S_TOKEN").pipe(
+  const overrideToken = yield* Config.String("CONSOLE_K8S_TOKEN").pipe(
     Config.option
   );
   const staticToken = overrideToken._tag === "Some" ? overrideToken.value : "";
-  const override = yield* Config.String("PANEL_K8S_BASE").pipe(Config.option);
+  const override = yield* Config.String("CONSOLE_K8S_BASE").pipe(Config.option);
   if (override._tag === "Some") {
     return {
       base: withoutTrailingSlash(override.value),

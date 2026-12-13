@@ -35,7 +35,7 @@ const session = (api: FakeK8s) =>
         Layer.succeed(
           ConfigProvider.ConfigProvider,
           ConfigProvider.fromEnvRecord({
-            PANEL_K8S_BASE: `http://127.0.0.1:${api.port}`,
+            CONSOLE_K8S_BASE: `http://127.0.0.1:${api.port}`,
           })
         )
       )

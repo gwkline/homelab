@@ -56,7 +56,7 @@ data:
         target_label  = "workload"
       }
 
-      // Run identifier: the owning Job's name. Unique per run for panel
+      // Run identifier: the owning Job's name. Unique per run for Factory
       // (hash-suffixed) and factory Jobs alike, and
       // factory Job names embed the issue number (factory-issue-<n>-...).
       rule {

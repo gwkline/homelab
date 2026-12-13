@@ -141,12 +141,12 @@ end_stage
 stage pods
 kubectl -n agents rollout status statefulset/t3code --timeout="$POD_TIMEOUT"
 kubectl -n agents rollout status statefulset/hermes --timeout="$POD_TIMEOUT"
-kubectl -n agents rollout status deploy/panel --timeout="$POD_TIMEOUT"
+kubectl -n agents rollout status deploy/console --timeout="$POD_TIMEOUT"
 end_stage
 
 # ---------------------------------------------------------------------------
 stage https
-for _ing in "t3code-0" "panel"; do
+for _ing in "t3code-0" "console"; do
   _tries=0
   while :; do
     _host=$(kubectl get ingress "$_ing" -n agents -o jsonpath='{.status.loadBalancer.ingress[0].hostname}' 2>/dev/null) || true

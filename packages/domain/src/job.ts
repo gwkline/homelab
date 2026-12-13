@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 
-// A condition's status is the API's own closed set; the panel branches on
+// A condition's status is the API's own closed set; Console branches on
 // these three values rather than parsing prose.
 export const JobConditionStatus = Schema.Literals(["True", "False", "Unknown"]);
 export type JobConditionStatus = typeof JobConditionStatus.Type;
@@ -44,7 +44,7 @@ export type JobCompletionMode = typeof JobCompletionMode.Type;
 // clamped.
 const JobCount = Schema.Natural;
 
-// A Job as the panel lists it: the counters a run is judged on, the images
+// A Job as Console lists it: the counters a run is judged on, the images
 // its pods use, its owner, and the condition that explains a failure. Every
 // count is optional because the controller omits it until observed, and
 // absence must not become an invented zero.

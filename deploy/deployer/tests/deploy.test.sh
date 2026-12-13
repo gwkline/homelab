@@ -118,7 +118,7 @@ kind: Deployment
 metadata:
   labels:
     name: not-the-name
-  name: panel
+  name: console
   namespace: agents
 spec:
   template:
@@ -141,7 +141,7 @@ select_kinds Secret <"$tmp/stream.yaml" >"$tmp/none.yaml"
 [ ! -s "$tmp/none.yaml" ] || fail 'select_kinds kept a kind it was not given'
 
 workloads <"$tmp/stream.yaml" >"$tmp/workloads"
-printf '%s\n' 'agents deployment/panel' 'work statefulset/work-t3code' >"$tmp/want-workloads"
+printf '%s\n' 'agents deployment/console' 'work statefulset/work-t3code' >"$tmp/want-workloads"
 diff -u "$tmp/want-workloads" "$tmp/workloads" || fail 'workloads'
 
 # pin_image rewrites one image everywhere, including inside ConfigMap data,

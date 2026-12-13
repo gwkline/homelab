@@ -1,5 +1,5 @@
 // The DaemonSet kind: the apps/v1 objects the API server lists and watches,
-// decoded into the panel's domain projection and registered so the generic
+// decoded into Console's domain projection and registered so the generic
 // list-and-watch serves it without any per-kind connection code.
 import { DaemonSet } from "@homelab/domain/daemonset";
 import { Effect, Schema } from "effect";
@@ -10,7 +10,7 @@ import type { KindSpec } from "../registry.ts";
 import { registerKind } from "../registry.ts";
 
 // The domain schema is the boundary contract: a single decode strips the
-// fields the panel does not model and rejects an impossible count instead
+// fields Console does not model and rejects an impossible count instead
 // of clamping it. That keeps the decoder honest about what the API sent.
 export const decodeDaemonSet = (
   json: unknown
