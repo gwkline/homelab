@@ -16,6 +16,8 @@ import { OverviewPageLive } from "../overview/overview-page.ts";
 import { OverviewNav } from "../overview/overview-route.ts";
 import { PodsPageLive } from "../pods/pods-page.ts";
 import { PodsNav } from "../pods/pods-route.ts";
+import { StoragePageLive } from "../storage/storage-page.ts";
+import { StorageNav } from "../storage/storage-route.ts";
 import { loadGallery } from "./main.ts";
 import type { NavEntry } from "./page.ts";
 import { AppRoute } from "./routes.ts";
@@ -54,6 +56,9 @@ export const childrenOf = (
           : "list",
       props: { route },
     }),
+  storage:
+    route._tag === "Storage" &&
+    Component.child(StoragePageLive, { props: { route } }),
 });
 
 // The sidebar, in display order: grouped, one entry per page that
@@ -64,4 +69,5 @@ export const navEntries: readonly NavEntry[] = [
   { ...MachinesNav, href: () => AppRoute.Machines.href() },
   { ...PodsNav, href: () => AppRoute.Pods.href() },
   { ...NamespacesNav, href: () => AppRoute.Namespaces.href() },
+  { ...StorageNav, href: () => AppRoute.Storage.href() },
 ];

@@ -1,0 +1,228 @@
+.storage-page {
+  gap: var(--s4);
+}
+.storage-scope,
+.storage-freshness {
+  max-width: 80ch;
+  color: var(--fg-muted);
+}
+.storage-state,
+.storage-empty {
+  padding: var(--s3) var(--s4);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+}
+.storage-sort {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+.storage-sort button,
+.storage-pagination button,
+.storage-detail button {
+  min-height: 2.5rem;
+  padding: 0 var(--s3);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+}
+.storage-sort button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-surface);
+  color: var(--accent);
+}
+.storage-sort button:focus-visible,
+.storage-pagination button:focus-visible,
+.storage-detail button:focus-visible,
+.storage-page-size select:focus-visible {
+  outline: calc(var(--hairline) + var(--hairline)) solid var(--accent);
+  outline-offset: var(--s1);
+}
+.storage-table-wrap {
+  overflow-x: auto;
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+}
+.storage-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+.storage-table th,
+.storage-table td {
+  padding: var(--s3);
+  border-bottom: var(--hairline) solid var(--border);
+  vertical-align: middle;
+}
+.storage-table thead th {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+.storage-table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+.storage-table tbody th {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.storage-table a,
+.storage-card a,
+.storage-detail a {
+  color: var(--accent);
+  text-decoration-thickness: var(--hairline);
+  text-underline-offset: 0.15em;
+}
+.storage-number {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.storage-utilization {
+  display: flex;
+  min-width: 7rem;
+  align-items: center;
+  gap: var(--s2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.storage-utilization progress {
+  width: 4.5rem;
+  height: 0.55rem;
+  accent-color: var(--accent);
+}
+.storage-utilization progress::-webkit-progress-bar {
+  border-radius: var(--r-full);
+  background: var(--surface-muted);
+}
+.storage-utilization progress::-webkit-progress-value {
+  border-radius: var(--r-full);
+  background: var(--accent);
+}
+.storage-utilization progress::-moz-progress-bar {
+  border-radius: var(--r-full);
+  background: var(--accent);
+}
+.storage-muted {
+  color: var(--fg-muted);
+}
+.storage-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s3);
+}
+.storage-page-size {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  color: var(--fg-muted);
+}
+.storage-page-size select {
+  min-height: 2.5rem;
+  padding: 0 var(--s2);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+}
+.storage-pagination button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+.storage-detail {
+  display: grid;
+  gap: var(--s3);
+  padding: var(--s4);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+}
+.storage-detail-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+}
+.storage-detail h2 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.storage-detail > p {
+  max-width: 75ch;
+  margin: 0;
+  color: var(--fg-muted);
+}
+.storage-eyebrow {
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+  letter-spacing: 0.08em;
+}
+.storage-mobile {
+  display: none;
+}
+
+@media (max-width: 50rem) {
+  .storage-table-wrap {
+    display: none;
+  }
+  .storage-mobile {
+    display: grid;
+    gap: var(--s3);
+  }
+  .storage-card {
+    min-width: 0;
+    padding: var(--s3);
+    border: var(--hairline) solid var(--border);
+    border-radius: var(--r-sm);
+    background: var(--surface);
+  }
+  .storage-card h2 {
+    margin: 0 0 var(--s1);
+    font-size: var(--text-md);
+    overflow-wrap: anywhere;
+  }
+  .storage-card-node {
+    margin: 0 0 var(--s3);
+    color: var(--fg-muted);
+    font-size: var(--text-sm);
+    overflow-wrap: anywhere;
+  }
+  .storage-card dl {
+    display: grid;
+    grid-template-columns: minmax(5rem, 0.7fr) minmax(0, 1fr);
+    gap: var(--s1) var(--s3);
+    margin: var(--s3) 0 0;
+    font-size: var(--text-sm);
+  }
+  .storage-card dt {
+    color: var(--fg-muted);
+  }
+  .storage-card dd {
+    margin: 0;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
+  .storage-pagination {
+    gap: var(--s2);
+  }
+  .storage-pagination [role="status"] {
+    flex-basis: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .storage-card,
+  .storage-detail,
+  .storage-table-wrap {
+    transition: border-color 120ms ease-out;
+  }
+}

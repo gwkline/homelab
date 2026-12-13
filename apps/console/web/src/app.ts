@@ -199,6 +199,16 @@ const pageFor = AppDef.fragment((h, model: { route: AppRoute }) => {
   if (model.route._tag === "Namespaces" || model.route._tag === "Namespace") {
     return h.children.namespaces();
   }
+  if (model.route._tag === "Storage") {
+    return h.children.storage({
+      fallback: (state) =>
+        state._tag === "Failure"
+          ? h.p
+              .attr("role", "alert")
+              .children("Storage page could not load. Reload to try again.")
+          : h.p.attr("role", "status").children("Opening storage…"),
+    });
+  }
   if (model.route._tag === "NotFound") {
     return h.section.class("page").children(
       h.h1.class("page-title").children("Not found"),
