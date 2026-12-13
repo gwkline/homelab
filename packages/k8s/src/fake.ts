@@ -9,10 +9,7 @@ import {
 } from "./fake-namespaces.ts";
 import { podFixture } from "./fake-pod.ts";
 import { selectorPod, serviceFixture } from "./fake-services.ts";
-import {
-  workloadDeployments,
-  workloadReplicaSets,
-} from "./fake-workloads.ts";
+import { workloadDeployments, workloadReplicaSets } from "./fake-workloads.ts";
 import { Kubernetes } from "./kubernetes.ts";
 import type { ReconnectHooks } from "./reconnect.ts";
 import type { KindSpec } from "./registry.ts";
