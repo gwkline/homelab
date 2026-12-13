@@ -143,6 +143,12 @@ test("Overview fits viewport widths and machine filters compose through route hi
   await page.getByRole("button", { name: "Not ready" }).focus();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/readiness=not-ready/u);
+  await page.goto(`${console.url}/machines`);
+  await page.getByRole("textbox", { name: "Filter machines" }).fill("agent");
+  await expect(page).toHaveURL(/filter=agent/u);
+  await expect(table.getByRole("row")).toHaveCount(4);
+  await page.getByRole("button", { name: "Clear search" }).click();
+  await expect(page).toHaveURL(/\/machines\/?$/u);
   await page.setViewportSize({ height: 900, width: 320 });
   await page.goto(`${console.url}/machines?readiness=not-ready`);
   await expect(page.getByRole("link", { name: /agent-3/u })).toBeVisible();
