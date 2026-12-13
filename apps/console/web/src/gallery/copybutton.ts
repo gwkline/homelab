@@ -6,6 +6,8 @@ import { CopyButton, CopyableValue } from "@homelab/design/CopyButton";
 import type { Html } from "effect/ui/html";
 import type { Input } from "effect/ui/View";
 
+import { GalleryHeading } from "./heading.ts";
+
 const row = <M>(h: Html.H<M>, caption: string, control: Input<M>) =>
   h.div
     .class("copybutton-gallery-row")
@@ -16,9 +18,7 @@ export const CopyButtonGallery = <M>(h: Html.H<M>) =>
     .attrs({ "aria-label": "CopyButton" })
     .class("panel")
     .children(
-      h.div
-        .class("panel-header")
-        .children(h.h2.class("panel-title").children("CopyButton")),
+      GalleryHeading(h, "CopyButton"),
       h.div.class("panel-body").children(
         h.p
           .class("muted")

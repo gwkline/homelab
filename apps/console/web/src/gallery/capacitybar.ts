@@ -6,6 +6,8 @@ import type { Capacity, CapacityThreshold } from "@homelab/design/CapacityBar";
 import { CapacityBar } from "@homelab/design/CapacityBar";
 import type { Html } from "effect/ui/html";
 
+import { GalleryHeading } from "./heading.ts";
+
 const warnAt: readonly CapacityThreshold[] = [
   { at: 0.6, status: "ok" },
   { at: 0.8, status: "warn" },
@@ -30,9 +32,7 @@ export const CapacityBarGallery = <M>(h: Html.H<M>) =>
     .attrs({ "aria-label": "Capacity bar" })
     .class("panel")
     .children(
-      h.div
-        .class("panel-header")
-        .children(h.h2.class("panel-title").children("Capacity bar")),
+      GalleryHeading(h, "Capacity bar"),
       h.div.class("panel-body").children(
         example(h, "Healthy split", {
           free: 30,

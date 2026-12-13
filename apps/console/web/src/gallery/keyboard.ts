@@ -7,6 +7,8 @@ import type { KeyboardShortcut } from "@homelab/design/Keyboard";
 import { KeyboardHelp } from "@homelab/design/Keyboard";
 import type { Html } from "effect/ui/html";
 
+import { GalleryHeading } from "./heading.ts";
+
 const SHORTCUTS: readonly KeyboardShortcut[] = [
   { description: "Go to Machines", key: "g m" },
   { description: "Go to Pods", key: "g p" },
@@ -20,9 +22,7 @@ export const KeyboardGallery = <M>(h: Html.H<M>) =>
     .attrs({ "aria-label": "Keyboard shortcuts" })
     .class("panel")
     .children(
-      h.div
-        .class("panel-header")
-        .children(h.h2.class("panel-title").children("Keyboard shortcuts")),
+      GalleryHeading(h, "Keyboard shortcuts"),
       h.div.class("panel-body").children(
         h.p
           .class("muted")

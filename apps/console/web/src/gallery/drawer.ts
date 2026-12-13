@@ -3,6 +3,8 @@
 import { Drawer } from "@homelab/design/Drawer";
 import type { Html } from "effect/ui/html";
 
+import { GalleryHeading } from "./heading.ts";
+
 const HINTS: readonly { readonly name: string; readonly meta: string }[] = [
   { meta: "8 vCPU", name: "web-01" },
   { meta: "4 vCPU", name: "db-01" },
@@ -24,9 +26,7 @@ export const DrawerGallery = <M>(
     .attrs({ "aria-label": "Drawer" })
     .class("panel")
     .children(
-      h.div
-        .class("panel-header")
-        .children(h.h2.class("panel-title").children("Drawer")),
+      GalleryHeading(h, "Drawer"),
       h.div.class("panel-body").children(
         h.p
           .class("muted")

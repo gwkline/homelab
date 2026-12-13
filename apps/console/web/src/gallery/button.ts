@@ -5,6 +5,8 @@ import type { ButtonSize, ButtonVariant } from "@homelab/design/Button";
 import { Button, buttonSizes, buttonVariants } from "@homelab/design/Button";
 import type { Html } from "effect/ui/html";
 
+import { GalleryHeading } from "./heading.ts";
+
 const row = <M>(h: Html.H<M>, variant: ButtonVariant, size: ButtonSize) =>
   h.div
     .attrs({ "data-gallery-size": size, "data-gallery-variant": variant })
@@ -22,9 +24,7 @@ export const ButtonGallery = <M>(h: Html.H<M>) =>
     .attrs({ "aria-label": "Button" })
     .class("panel")
     .children(
-      h.div
-        .class("panel-header")
-        .children(h.h2.class("panel-title").children("Button")),
+      GalleryHeading(h, "Button"),
       h.div
         .class("panel-body")
         .children(

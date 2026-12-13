@@ -13,6 +13,8 @@ import type {
 } from "@homelab/design/TimeRangePicker";
 import type { Html } from "effect/ui/html";
 
+import { GalleryHeading } from "./heading.ts";
+
 const PRESETS: readonly TimeRangePreset[] = [
   { label: "Last hour", spanMs: 3_600_000, value: "1h" },
   { label: "Last 6 hours", spanMs: 21_600_000, value: "6h" },
@@ -43,9 +45,7 @@ export const TimeRangePickerGallery = <M>(h: Html.H<M>) =>
     .attrs({ "aria-label": "TimeRangePicker" })
     .class("panel")
     .children(
-      h.div
-        .class("panel-header")
-        .children(h.h2.class("panel-title").children("TimeRangePicker")),
+      GalleryHeading(h, "TimeRangePicker"),
       h.div.class("panel-body").children(
         h.p
           .class("muted")

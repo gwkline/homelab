@@ -12,6 +12,8 @@ import type {
 } from "@homelab/design/DataTable/Url";
 import type { Html } from "effect/ui/html";
 
+import { GalleryHeading } from "./heading.ts";
+
 type Column = "cpu" | "name" | "status";
 
 const COLUMNS: readonly Column[] = ["name", "status", "cpu"];
@@ -63,9 +65,7 @@ export const DataTableUrlGallery = <M>(h: Html.H<M>) => {
     .attrs({ "aria-label": "DataTable URL state" })
     .class("panel")
     .children(
-      h.div
-        .class("panel-header")
-        .children(h.h2.class("panel-title").children("DataTable URL state")),
+      GalleryHeading(h, "DataTable URL state"),
       h.div
         .class("panel-body")
         .children(

@@ -14,14 +14,14 @@ import {
 } from "@homelab/design/Theme";
 import type { Html } from "effect/ui/html";
 
+import { GalleryHeading } from "./heading.ts";
+
 export const ThemeGallery = <M>(h: Html.H<M>) =>
   h.section
     .attrs({ "aria-label": "Theme" })
     .class("panel")
     .children(
-      h.div
-        .class("panel-header")
-        .children(h.h2.class("panel-title").children("Theme")),
+      GalleryHeading(h, "Theme"),
       h.div.class("panel-body").children(
         h.p
           .class("muted")

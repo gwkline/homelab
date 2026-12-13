@@ -5,14 +5,14 @@ import { SearchField, TextField } from "@homelab/design/TextField";
 // does not run a page.
 import type { Html } from "effect/ui/html";
 
+import { GalleryHeading } from "./heading.ts";
+
 export const TextFieldGallery = <M>(h: Html.H<M>) =>
   h.section
     .attrs({ "aria-label": "TextField" })
     .class("panel")
     .children(
-      h.div
-        .class("panel-header")
-        .children(h.h2.class("panel-title").children("TextField")),
+      GalleryHeading(h, "TextField"),
       h.div.class("panel-body").children(
         TextField(h, {
           id: "gallery-text-empty",

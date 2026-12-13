@@ -7,6 +7,8 @@ import { Freshness } from "@homelab/design/Freshness";
 import type { FreshnessAge, FreshnessOptions } from "@homelab/design/Freshness";
 import type { Html } from "effect/ui/html";
 
+import { GalleryHeading } from "./heading.ts";
+
 const STALE_AFTER = 60_000;
 
 const age = (milliseconds: number, label: string): FreshnessAge => ({
@@ -25,9 +27,7 @@ export const FreshnessGallery = <M>(h: Html.H<M>) =>
     .attrs({ "aria-label": "Freshness" })
     .class("panel")
     .children(
-      h.div
-        .class("panel-header")
-        .children(h.h2.class("panel-title").children("Freshness")),
+      GalleryHeading(h, "Freshness"),
       h.div.class("panel-body").children(
         example(h, "Live, just arrived", {
           age: age(12_000, "12s ago"),

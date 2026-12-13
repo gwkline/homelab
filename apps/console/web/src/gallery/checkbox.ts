@@ -4,14 +4,14 @@
 import { Checkbox, Switch } from "@homelab/design/Checkbox";
 import type { Html } from "effect/ui/html";
 
+import { GalleryHeading } from "./heading.ts";
+
 export const CheckboxGallery = <M>(h: Html.H<M>) =>
   h.section
     .attrs({ "aria-label": "Checkbox and Switch" })
     .class("panel")
     .children(
-      h.div
-        .class("panel-header")
-        .children(h.h2.class("panel-title").children("Checkbox and Switch")),
+      GalleryHeading(h, "Checkbox and Switch"),
       h.div.class("panel-body").children(
         Checkbox(h, { props: { checked: false, label: "Unchecked" } }),
         Checkbox(h, { props: { checked: true, label: "Checked" } }),

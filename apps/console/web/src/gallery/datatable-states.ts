@@ -6,14 +6,14 @@ import { TableStates } from "@homelab/design/DataTable/States";
 // a specimen for it.
 import type { Html } from "effect/ui/html";
 
+import { GalleryHeading } from "./heading.ts";
+
 export const DataTableStatesGallery = <M>(h: Html.H<M>) =>
   h.section
     .attrs({ "aria-label": "DataTable states" })
     .class("panel")
     .children(
-      h.div
-        .class("panel-header")
-        .children(h.h2.class("panel-title").children("DataTable states")),
+      GalleryHeading(h, "DataTable states"),
       h.div.class("panel-body").children(
         h.p
           .class("muted")

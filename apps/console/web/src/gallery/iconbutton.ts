@@ -5,6 +5,8 @@ import { IconButton } from "@homelab/design/IconButton";
 import type { Html } from "effect/ui/html";
 import type { Input } from "effect/ui/View";
 
+import { GalleryHeading } from "./heading.ts";
+
 const slot = <M>(h: Html.H<M>, caption: string, control: Input<M>) =>
   h.div
     .style({
@@ -20,9 +22,7 @@ export const IconButtonGallery = <M>(h: Html.H<M>) =>
     .attrs({ "aria-label": "IconButton" })
     .class("panel")
     .children(
-      h.div
-        .class("panel-header")
-        .children(h.h2.class("panel-title").children("IconButton")),
+      GalleryHeading(h, "IconButton"),
       h.div.class("panel-body").children(
         h.p
           .class("muted")

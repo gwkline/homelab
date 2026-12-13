@@ -10,14 +10,14 @@ import {
 import "@homelab/design/skeleton.css";
 import type { Html } from "effect/ui/html";
 
+import { GalleryHeading } from "./heading.ts";
+
 export const SkeletonGallery = <M>(h: Html.H<M>) =>
   h.section
     .attrs({ "aria-label": "Skeleton" })
     .class("panel")
     .children(
-      h.div
-        .class("panel-header")
-        .children(h.h2.class("panel-title").children("Skeleton")),
+      GalleryHeading(h, "Skeleton"),
       h.div
         .class("panel-body")
         .children(

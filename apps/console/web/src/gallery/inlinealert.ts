@@ -6,14 +6,14 @@
 import { Banner, InlineAlert } from "@homelab/design/InlineAlert";
 import type { Html } from "effect/ui/html";
 
+import { GalleryHeading } from "./heading.ts";
+
 export const InlineAlertGallery = <M>(h: Html.H<M>) =>
   h.section
     .attrs({ "aria-label": "InlineAlert and Banner" })
     .class("panel")
     .children(
-      h.div
-        .class("panel-header")
-        .children(h.h2.class("panel-title").children("InlineAlert and Banner")),
+      GalleryHeading(h, "InlineAlert and Banner"),
       h.div.class("panel-body").children(
         h.p
           .class("muted")

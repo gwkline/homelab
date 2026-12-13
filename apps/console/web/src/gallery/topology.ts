@@ -7,6 +7,8 @@ import type { TopologyEdge, TopologyNode } from "@homelab/design/Topology";
 // contract the harness enforces.
 import type { Html } from "effect/ui/html";
 
+import { GalleryHeading } from "./heading.ts";
+
 const nodes: readonly TopologyNode[] = [
   { id: "server", label: "server", layer: "machines", status: "ok" },
   { id: "agent-1", label: "agent-1", layer: "machines", status: "warn" },
@@ -28,9 +30,7 @@ export const TopologyGallery = <M>(h: Html.H<M>) =>
     .attrs({ "aria-label": "Topology" })
     .class("panel")
     .children(
-      h.div
-        .class("panel-header")
-        .children(h.h2.class("panel-title").children("Topology")),
+      GalleryHeading(h, "Topology"),
       h.div
         .class("panel-body")
         .children(
