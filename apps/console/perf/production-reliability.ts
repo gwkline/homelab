@@ -1,6 +1,7 @@
 import { NodeRuntime } from "@effect/platform-node";
 import { Effect } from "effect";
 
+import { verifyConfiguration } from "./production-config.ts";
 import { coldBoots, shutdownWithRpcOpen } from "./production-lifecycle.ts";
 
 NodeRuntime.runMain(
@@ -21,5 +22,6 @@ NodeRuntime.runMain(
         ),
       );
     }
+    yield* Effect.tryPromise(() => verifyConfiguration());
   }),
 );
