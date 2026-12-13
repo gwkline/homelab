@@ -8,7 +8,8 @@
 }
 .overview-grid {
   display: grid;
-  grid-template-columns: minmax(14rem, 0.72fr) minmax(0, 1.8fr);
+  grid-template-columns: minmax(15rem, 0.72fr) minmax(0, 1.8fr);
+  align-items: stretch;
   gap: var(--s4);
 }
 .overview-total,
@@ -103,7 +104,7 @@
 }
 .capacity-card {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(10rem, 15rem);
+  grid-template-columns: minmax(0, 1fr) minmax(8rem, 13rem);
   align-items: center;
   gap: var(--s4) var(--s5);
   overflow: hidden;
@@ -149,7 +150,8 @@
   gap: var(--s1);
 }
 .capacity-ring-core strong {
-  font-size: var(--text-xl);
+  font-size: clamp(1rem, 4vw, var(--text-xl));
+  text-align: center;
 }
 .capacity-ring-core span:last-child {
   color: var(--fg-muted);
@@ -231,5 +233,36 @@
   .capacity-ring {
     width: min(13rem, 70vw);
     justify-self: center;
+  }
+  .overview-grid > .overview-total {
+    order: 0;
+  }
+  .overview-grid > .capacity-card {
+    order: 1;
+  }
+}
+@media (max-width: 360px) {
+  .overview-total,
+  .capacity-card,
+  .history-card,
+  .overview-unavailable {
+    padding: var(--s3);
+  }
+  .capacity-card {
+    gap: var(--s3);
+  }
+  .capacity-ring {
+    width: min(11rem, 68vw);
+  }
+  .capacity-link {
+    grid-template-columns: 0.8rem minmax(0, 1fr) auto;
+    padding: var(--s1);
+  }
+  .history-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .history-heading {
+    align-items: start;
+    flex-direction: column;
   }
 }
