@@ -22,7 +22,7 @@ for (const step of steps) {
   const child = spawn(
     process.execPath,
     ["--experimental-strip-types", path.join(import.meta.dirname, step)],
-    { stdio: "inherit" },
+    { stdio: "inherit" }
   );
   // Awaiting the child's own "exit" event is the exit-code boundary;
   // there is no promise-returning API for it in node:child_process.

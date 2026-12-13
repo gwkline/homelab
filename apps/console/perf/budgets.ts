@@ -8,6 +8,10 @@ export const BUDGETS = {
   // Enforced by perf/bundle.ts. Gzip each JavaScript file in the
   // index.html static import closure and sum those compressed sizes.
   initialJavascriptGzipBytes: 200_000,
+  // Enforced by production-lifecycle.ts across five fresh bundled-server
+  // boots through /readyz. 2s allows about 10x the measured 195ms maximum
+  // while still catching multi-second startup regressions.
+  productionReadyMs: 2000,
   // Enforced by perf/soak.ts using Linux /proc VmHWM and VmRSS after
   // 2,000 consumed readyz responses against the isolated fixture server.
   serverRssMiB: 300,
@@ -15,10 +19,6 @@ export const BUDGETS = {
   tableFpsFloor: 40,
   // Workload for perf/fps.ts, not a separate performance limit.
   tableRows: 10_000,
-  // Enforced by production-lifecycle.ts across five fresh bundled-server
-  // boots through /readyz. 2s allows >10x the baseline ~140ms observed on
-  // CI-class hardware while still catching multi-second startup regressions.
-  productionReadyMs: 2_000,
 } as const;
 
 // The 20s production-smoke deadline remains a liveness timeout; it is not
