@@ -88,71 +88,77 @@ export const DataTable = <M, A, K extends string, Row extends PartTarget<"tr">>(
           overscan: 4,
         },
         view: (virtualList) =>
-          virtualList.viewport(h.div.class("table-viewport")).children(
-            virtualList.table(h.table.class("data-table")).children(
-              h.caption.class("sr-only").children(options.caption),
-              h.thead.children(
-                h.tr.children(
-                  // One class call with a conditional argument — never
-                  // a conditional between two different builder
-                  // types, whose union collapses the view's element
-                  // inference to any and rides every mount. The
-                  // empty class is inert in both renderers.
-                  ...options.columns.map((column) =>
-                    h.th
-                      .attrs({
-                        "aria-sort": sortAria(options.sort, column.key),
-                      })
-                      .class(column.align === "end" ? "num" : "")
-                      .children(
-                        h.button
-                          .attrs({
-                            "aria-label": `Sort by ${column.label}`,
-                            type: "button",
-                          })
-                          .class("th-sort")
-                          .on("click", options.onSortColumn(column.key))
-                          .children(
-                            column.label,
-                            options.sort?.column === column.key
-                              ? h.span
-                                  .attrs({ "aria-hidden": "true" })
-                                  .class("sort-arrow")
-                                  .children(
-                                    options.sort.dir === "asc" ? "↑" : "↓"
-                                  )
-                              : null
-                          )
-                      )
+          virtualList
+            .viewport(
+              // This is the table's horizontal/vertical scroll region;
+              // make that region itself reachable for keyboard scrolling.
+              h.div.class("table-viewport").attrs({ tabindex: "0" })
+            )
+            .children(
+              virtualList.table(h.table.class("data-table")).children(
+                h.caption.class("sr-only").children(options.caption),
+                h.thead.children(
+                  h.tr.children(
+                    // One class call with a conditional argument — never
+                    // a conditional between two different builder
+                    // types, whose union collapses the view's element
+                    // inference to any and rides every mount. The
+                    // empty class is inert in both renderers.
+                    ...options.columns.map((column) =>
+                      h.th
+                        .attrs({
+                          "aria-sort": sortAria(options.sort, column.key),
+                        })
+                        .class(column.align === "end" ? "num" : "")
+                        .children(
+                          h.button
+                            .attrs({
+                              "aria-label": `Sort by ${column.label}`,
+                              type: "button",
+                            })
+                            .class("th-sort")
+                            .on("click", options.onSortColumn(column.key))
+                            .children(
+                              column.label,
+                              options.sort?.column === column.key
+                                ? h.span
+                                    .attrs({ "aria-hidden": "true" })
+                                    .class("sort-arrow")
+                                    .children(
+                                      options.sort.dir === "asc" ? "↑" : "↓"
+                                    )
+                                : null
+                            )
+                        )
+                    )
                   )
+                ),
+                virtualList.list(h.tbody).children(
+                  virtualList.items.map((index) => {
+                    const row = options.rows[index];
+                    if (row === undefined) {
+                      return h.tr;
+                    }
+                    const element = options.row(h, {
+                      activate: options.onRowActivate?.(row) ?? undefined,
+                      index,
+                      row,
+                    });
+                    // The page's returned element is used exactly as the
+                    // page built it: the kit types a built element's own
+                    // .attr as any, and marking it here would ride that
+                    // any through the whole view into every mount.
+                    return virtualList.item({ element, index });
+                  })
                 )
               ),
-              virtualList.list(h.tbody).children(
-                virtualList.items.map((index) => {
-                  const row = options.rows[index];
-                  if (row === undefined) {
-                    return h.tr;
-                  }
-                  const element = options.row(h, {
-                    activate: options.onRowActivate?.(row) ?? undefined,
-                    index,
-                    row,
-                  });
-                  // The page's returned element is used exactly as the
-                  // page built it: the kit types a built element's own
-                  // .attr as any, and marking it here would ride that
-                  // any through the whole view into every mount.
-                  return virtualList.item({ element, index });
-                })
-              )
+              options.rows.length === 0
+                ? h.p
+                    .attr("role", "status")
+                    .class("table-empty")
+                    .children(options.empty)
+                : null
             ),
-            options.rows.length === 0
-              ? h.p
-                  .attr("role", "status")
-                  .class("table-empty")
-                  .children(options.empty)
-              : null
-          ),
       }),
       // Visual only: a screen reader reads every column regardless, so
       // the hint is hidden from assistive tech and shown by CSS where

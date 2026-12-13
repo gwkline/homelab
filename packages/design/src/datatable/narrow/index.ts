@@ -182,6 +182,7 @@ const tableView = <M, A, K extends string>(
 ) =>
   h.div
     .class("table-viewport", "data-table-narrow-table")
+    .attrs({ tabindex: "0" })
     .children(
       h.table
         .class("data-table")

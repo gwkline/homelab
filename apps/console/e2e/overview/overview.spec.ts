@@ -164,7 +164,9 @@ test("Machines table sort and text filter restore from URLs without dropping oth
   page,
 }) => {
   await page.setViewportSize({ height: 900, width: 1280 });
-  await page.goto(`${console.url}/machines?sort=status&dir=desc&unhealthy=true`);
+  await page.goto(
+    `${console.url}/machines?sort=status&dir=desc&unhealthy=true`
+  );
   const table = page.getByRole("table", { name: "Machines in this cluster" });
   const status = table.getByRole("columnheader", { name: /Status/u });
   await expect(status).toHaveAttribute("aria-sort", "descending");
@@ -177,18 +179,23 @@ test("Machines table sort and text filter restore from URLs without dropping oth
   await expect(page).toHaveURL(/unhealthy=true/u);
   await expect(status).toHaveAttribute("aria-sort", "ascending");
 
-  await page.goto(`${console.url}/machines?sort=invalid&dir=sideways&role=agent`);
-  await expect(table.getByRole("columnheader", { name: /Machine/u })).toHaveAttribute(
-    "aria-sort",
-    "ascending"
+  await page.goto(
+    `${console.url}/machines?sort=invalid&dir=sideways&role=agent`
   );
-  await expect(page.getByRole("textbox", { name: "Filter machines" })).toHaveValue("");
+  await expect(
+    table.getByRole("columnheader", { name: /Machine/u })
+  ).toHaveAttribute("aria-sort", "ascending");
+  await expect(
+    page.getByRole("textbox", { name: "Filter machines" })
+  ).toHaveValue("");
   await page.getByRole("textbox", { name: "Filter machines" }).fill("agent-3");
   await expect(page).toHaveURL(/filter=agent-3/u);
   await expect(page).toHaveURL(/role=agent/u);
   await expect(page.getByRole("row", { name: /agent-3/u })).toBeVisible();
   await page.reload();
-  await expect(page.getByRole("textbox", { name: "Filter machines" })).toHaveValue("agent-3");
+  await expect(
+    page.getByRole("textbox", { name: "Filter machines" })
+  ).toHaveValue("agent-3");
   await page.getByRole("button", { name: "Clear search" }).click();
   await expect(page).not.toHaveURL(/filter=/u);
   await expect(page).toHaveURL(/role=agent/u);
@@ -202,9 +209,9 @@ test("Machines table sort and text filter restore from URLs without dropping oth
       .locator("xpath=ancestor::li[contains(@class, 'data-table-card')]");
     await expect(card).toContainText("NotReady");
     await expect(card.getByRole("link", { name: "agent-3" })).toBeVisible();
-    expect(await page.evaluate(() => document.body.scrollWidth)).toBeLessThanOrEqual(
-      width
-    );
+    expect(
+      await page.evaluate(() => document.body.scrollWidth)
+    ).toBeLessThanOrEqual(width);
   }
 });
 
@@ -218,7 +225,12 @@ test("Gallery page scroll region is keyboard reachable and scrolls", async ({
   await main.focus();
   await expect(main).toBeFocused();
   await page.keyboard.press("End");
-  expect(await main.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+  expect(await main.evaluate((element) => element.scrollTop)).toBeGreaterThan(
+    0
+  );
+  const tableScroll = page.locator(".data-table-narrow-table").first();
+  await tableScroll.focus();
+  await expect(tableScroll).toBeFocused();
 });
 
 test("machine capacity disclosures and chart ranges work at desktop and mobile widths", async ({
