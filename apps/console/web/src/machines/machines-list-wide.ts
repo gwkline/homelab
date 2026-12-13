@@ -47,13 +47,11 @@ export const MachinesWideTable = MachinesPageDef.fragment(
           { align: "end", key: "ip", label: "Address" },
           { align: "end", key: "cpu", label: "CPU" },
           { align: "end", key: "memory", label: "Memory" },
-          { align: "end", key: "disk", label: "Disk" },
+          { align: "end", key: "disk", label: "PVC" },
           { key: "age", label: "Age" },
           { key: "change", label: "Last change" },
         ],
         empty: "No machines match.",
-        onRowActivate: (machine: Machine) =>
-          MachinesMessage.PressedRow({ name: machine.name }),
         onSortColumn: (key) => MachinesMessage.PressedSort({ column: key }),
         row: (rowH, { activate, row: machine }) => {
           const base = rowH.tr
@@ -82,7 +80,30 @@ export const MachinesWideTable = MachinesPageDef.fragment(
                   `${statusOf(machine)} · stream ${streamLabelOf(watch, transport)}`
                 )
             ),
-            rowH.td.children(machine.roles.join(", ") || "—"),
+            rowH.td.children(
+              rowH.div.class("machine-capacity-popover-wrap").children(
+                machine.roles.join(", ") || "—",
+                rowH.button
+                  .attrs({
+                    popovertarget: `capacity-${machine.name}`,
+                    type: "button",
+                  })
+                  .class("machine-capacity-trigger")
+                  .children("Capacity"),
+                rowH.div
+                  .attrs({ id: `capacity-${machine.name}`, popover: "auto" })
+                  .class("machine-capacity-popover")
+                  .children(
+                    rowH.strong.children(`${machine.name} capacity`),
+                    rowH.p.children(
+                      `CPU: ${machine.cpuCores > 0 ? `${machine.cpuCores} cores` : "Unavailable"}`
+                    ),
+                    rowH.p.children(
+                      `Memory: ${machine.memoryBytes > 0 ? `${(machine.memoryBytes / 1_073_741_824).toFixed(1)} GiB` : "Unavailable"}`
+                    )
+                  )
+              )
+            ),
             rowH.td.children(machine.internalIp ?? "—"),
             rowH.td.children(UsageCell(rowH, machine, usage, issues, "cpu")),
             rowH.td.children(UsageCell(rowH, machine, usage, issues, "memory")),

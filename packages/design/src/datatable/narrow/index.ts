@@ -33,6 +33,11 @@ export interface DataTableNarrowOptions<M, A, K extends string> {
   readonly rowHref?: ((row: A) => string) | undefined;
   readonly rowKey: (row: A) => string;
   readonly rows: readonly A[];
+  readonly rowDisclosure?:
+    | ((
+        row: A
+      ) => readonly { readonly label: string; readonly value: string }[])
+    | undefined;
   // How many priority-ordered fields a card shows in full, the title
   // included. The rest are named in the "more fields" line, so the
   // card never drops data the reader cannot find. The caller supplies
@@ -104,6 +109,20 @@ const card = <M, A, K extends string>(
             `More fields: ${hidden
               .map((column) => `${column.label} ${column.cell(row)}`)
               .join(", ")}`
+          ),
+    options.rowDisclosure === undefined
+      ? null
+      : h.details
+          .class("data-table-card-disclosure")
+          .children(
+            h.summary.children("Details"),
+            h.dl.children(
+              ...options
+                .rowDisclosure(row)
+                .map(({ label, value }) =>
+                  h.div.children(h.dt.children(label), h.dd.children(value))
+                )
+            )
           )
   );
 };

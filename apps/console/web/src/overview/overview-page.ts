@@ -43,7 +43,12 @@ const capacitySegments = [
     label: "Memory",
     sort: "memory",
   },
-  { color: "var(--warn)", field: "diskPercent", label: "Disk", sort: "disk" },
+  {
+    color: "var(--warn)",
+    field: "diskPercent",
+    label: "PVC utilization",
+    sort: "disk",
+  },
 ] as const;
 
 const percent = (value: number | null): string =>
@@ -204,7 +209,9 @@ const Overview = OverviewDef.make({
                 h.span.class("overview-eyebrow").children("LAST 6 HOURS"),
                 h.h2.attr("id", "history-title").children("Cluster history")
               ),
-              h.p.children("Capacity-weighted usage · 5-minute samples")
+              h.p.children(
+                "CPU and memory use capacity-weighted usage; PVC shows the fullest observed claim utilization per machine. Neither disk figure measures physical SSD usage or fleet disk capacity."
+              )
             ),
           h.div.class("history-grid").children(
             [

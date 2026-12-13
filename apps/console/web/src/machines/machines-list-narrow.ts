@@ -71,7 +71,7 @@ export const MachinesNarrowList = MachinesPageDef.fragment(
               age: "Age",
               change: "Last change",
               cpu: "CPU",
-              disk: "Disk",
+              disk: "PVC",
               ip: "Address",
               memory: "Memory",
               name: "Machine",
@@ -137,7 +137,9 @@ export const MachinesNarrowList = MachinesPageDef.fragment(
                 : `${Math.round(value)}%`;
             },
             key: field,
-            label: { cpu: "CPU", disk: "Disk", memory: "Memory" }[field],
+            label: { cpu: "CPU", disk: "PVC utilization", memory: "Memory" }[
+              field
+            ],
             priority: 5 + index,
           })),
           {
@@ -157,6 +159,22 @@ export const MachinesNarrowList = MachinesPageDef.fragment(
         ],
         empty: filter === "" ? "No machines." : "No machines match.",
         mode: "cards",
+        rowDisclosure: (machine) => [
+          {
+            label: "CPU capacity",
+            value:
+              machine.cpuCores > 0
+                ? `${machine.cpuCores} cores`
+                : "Unavailable",
+          },
+          {
+            label: "Memory capacity",
+            value:
+              machine.memoryBytes > 0
+                ? `${(machine.memoryBytes / 1_073_741_824).toFixed(1)} GiB`
+                : "Unavailable",
+          },
+        ],
         rowHref: (machine: Machine) =>
           AppRoute.Machine.href({ params: { name: machine.name } }),
         rowKey: (machine: Machine) => machine.name,

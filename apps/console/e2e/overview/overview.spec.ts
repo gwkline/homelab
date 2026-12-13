@@ -29,8 +29,9 @@ test("root opens the live overview and capacity links preserve machine sort", as
     page.getByRole("img", { name: /Capacity readings/u })
   ).toBeVisible();
   const verifySegment = async (metric: string): Promise<void> => {
+    const label = metric === "disk" ? "PVC" : metric;
     const link = page.getByRole("link", {
-      name: new RegExp(metric, "iu"),
+      name: new RegExp(label, "iu"),
     });
     await expect(link).toHaveAttribute(
       "href",
@@ -61,7 +62,7 @@ test("capacity summary retains unavailable labels instead of zero", async ({
   const summary = page.locator(".capacity-text");
   await expect(summary).toContainText("CPU:");
   await expect(summary).toContainText("Memory:");
-  await expect(summary).toContainText("Disk:");
+  await expect(summary).toContainText("PVC utilization:");
 });
 
 test("Overview fits viewport widths and machine filters compose through route history", async ({
@@ -156,4 +157,48 @@ test("Overview fits viewport widths and machine filters compose through route hi
     () => document.body.scrollWidth > innerWidth
   );
   expect(overflow).toBe(false);
+});
+
+test("machine capacity disclosures and chart ranges work at desktop and mobile widths", async ({
+  console,
+  page,
+}) => {
+  await page.setViewportSize({ height: 900, width: 1280 });
+  await page.goto(`${console.url}/machines`);
+  const table = page.getByRole("table", { name: "Machines in this cluster" });
+  const capacityRow = table.getByRole("row", { name: /server/u });
+  await capacityRow.getByRole("button", { name: "Capacity" }).click();
+  await expect(capacityRow.getByText("server capacity")).toBeVisible();
+  await expect(capacityRow.getByText(/CPU: 32 cores/u)).toBeVisible();
+  await expect(capacityRow.getByText(/Memory: 64.0 GiB/u)).toBeVisible();
+
+  await page.setViewportSize({ height: 900, width: 320 });
+  await page.goto(`${console.url}/machines`);
+  const capacityCard = page.getByRole("link", { exact: true, name: "server" });
+  const card = capacityCard.locator(
+    "xpath=ancestor::li[contains(@class, 'data-table-card')]"
+  );
+  await card.getByText("Details", { exact: true }).click();
+  await expect(card.getByText("CPU capacity")).toBeVisible();
+  await expect(card.getByText("32 cores")).toBeVisible();
+  await expect(card.getByText("64.0 GiB")).toBeVisible();
+
+  await page.setViewportSize({ height: 900, width: 1280 });
+  await page.goto(`${console.url}/machines/server`);
+  const ranges = page.getByRole("group", { name: "Chart range" });
+  await expect(ranges.getByRole("button", { name: "24h" })).toHaveAttribute(
+    "aria-pressed",
+    "true"
+  );
+  await ranges.getByRole("button", { name: "1h" }).click();
+  await expect(ranges.getByRole("button", { name: "1h" })).toHaveAttribute(
+    "aria-pressed",
+    "true"
+  );
+  await expect(
+    page.getByRole("region", { name: /over the last 1h/u })
+  ).toHaveCount(3);
+  await expect(
+    page.getByRole("region", { name: /Fullest observed PVC utilization/u })
+  ).toBeVisible();
 });
