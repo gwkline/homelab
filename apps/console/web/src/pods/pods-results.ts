@@ -96,7 +96,9 @@ export const PodsResults = PodsPageDef.fragment(
                   ),
                 h.td
                   .attrs({ "data-label": "Restarts" })
-                  .children(String(pod.restarts)),
+                  .children(
+                    pod.restarts === null ? "Unavailable" : String(pod.restarts)
+                  ),
                 h.td.attrs({ "data-label": "Node" }).children(
                   pod.nodeName === null
                     ? h.span.class("pods-unscheduled").children("Unscheduled")

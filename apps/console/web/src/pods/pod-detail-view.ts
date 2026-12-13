@@ -40,7 +40,7 @@ export const PodDetail = Page.fragment(
         h.dt.children("Namespace"),
         h.dd.children(
           h.a
-            .attrs({ href: AppRoute.Pods.href({ search: { namespace } }) })
+            .attrs({ href: AppRoute.Namespace.href({ params: { namespace } }) })
             .children(namespace)
         )
       ),
@@ -131,7 +131,7 @@ export const PodDetail = Page.fragment(
         .attrs({ "aria-label": "Related resources" })
         .children(
           h.a
-            .attrs({ href: AppRoute.Pods.href({ search: { namespace } }) })
+            .attrs({ href: AppRoute.Namespace.href({ params: { namespace } }) })
             .children(`Namespace ${namespace}`),
           ...(pod?.owners.map((owner) =>
             h.span

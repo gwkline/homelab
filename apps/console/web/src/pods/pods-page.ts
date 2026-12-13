@@ -22,7 +22,7 @@ const compare = (a: string | number, b: string | number) =>
 const sortValue = (
   column: "name" | "namespace" | "phase" | "readiness" | "restarts" | "node",
   pod: PodSummary
-): string | number => {
+): string | number | null => {
   switch (column) {
     case "namespace": {
       return pod.namespace;
@@ -83,11 +83,21 @@ const Pods = Page.fragment((h, watch: PodsWatch, route: AppRoute) => {
   const matching = watch.pods.filter((pod) => matchesPod(pod, scope, term));
   const sort = search.sort ?? "name";
   const dir = search.dir === "desc" ? -1 : 1;
-  const sorted = matching.toSorted(
-    (a, b) =>
-      dir * compare(sortValue(sort, a), sortValue(sort, b)) ||
-      compare(`${a.namespace}/${a.name}`, `${b.namespace}/${b.name}`)
-  );
+  const sorted = matching.toSorted((a, b) => {
+    const left = sortValue(sort, a);
+    const right = sortValue(sort, b);
+    let order = 0;
+    if (left === null) {
+      order = right === null ? 0 : 1;
+    } else if (right === null) {
+      order = -1;
+    } else {
+      order = dir * compare(left, right);
+    }
+    return (
+      order || compare(`${a.namespace}/${a.name}`, `${b.namespace}/${b.name}`)
+    );
+  });
   const pageSize = 25;
   const pageCount = Math.ceil(sorted.length / pageSize);
   const requestedPage = Math.trunc(Number(search.page ?? "1"));

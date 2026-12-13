@@ -26,6 +26,9 @@ test("namespaced pod details distinguish duplicate names and expose observed sta
   await expect(
     page.getByRole("link", { name: "Pods · sandbox" })
   ).toHaveAttribute("href", "/pods?namespace=sandbox");
+  await expect(
+    page.getByRole("link", { exact: true, name: "Namespace sandbox" })
+  ).toHaveAttribute("href", "/namespaces/sandbox");
   await page.reload();
   await expect(page.getByText("Unschedulable").first()).toBeVisible();
   await page.goBack();

@@ -10,6 +10,8 @@ import { MachinePageLive } from "../machines/machine-page.ts";
 import { MachinesPageLive } from "../machines/machines-page.ts";
 import { MachinesNav } from "../machines/machines-route.ts";
 import type { MachineSavedFilter } from "../machines/saved-filter-decode.ts";
+import { NamespacesPageLive } from "../namespaces/namespaces-page.ts";
+import { NamespacesNav } from "../namespaces/namespaces-route.ts";
 import { OverviewPageLive } from "../overview/overview-page.ts";
 import { OverviewNav } from "../overview/overview-route.ts";
 import { PodsPageLive } from "../pods/pods-page.ts";
@@ -37,6 +39,9 @@ export const childrenOf = (
   list: Component.child(MachinesPageLive, {
     props: { route, savedFilters },
   }),
+  namespaces:
+    (route._tag === "Namespaces" || route._tag === "Namespace") &&
+    Component.child(NamespacesPageLive, { props: { route } }),
   overview: Component.child(OverviewPageLive, {
     props: { title: "Overview" },
   }),
@@ -58,4 +63,5 @@ export const navEntries: readonly NavEntry[] = [
   { ...OverviewNav, href: () => AppRoute.Overview.href() },
   { ...MachinesNav, href: () => AppRoute.Machines.href() },
   { ...PodsNav, href: () => AppRoute.Pods.href() },
+  { ...NamespacesNav, href: () => AppRoute.Namespaces.href() },
 ];

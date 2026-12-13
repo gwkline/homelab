@@ -6,6 +6,10 @@ import { Route } from "effect/ui";
 import { GalleryRoute } from "../gallery/route-file.ts";
 import { MachineRoute } from "../machines/machine-route.ts";
 import { MachinesRoute } from "../machines/machines-route.ts";
+import {
+  NamespaceRoute,
+  NamespacesRoute,
+} from "../namespaces/namespaces-route.ts";
 import { OverviewRoute } from "../overview/overview-route.ts";
 import { PodRoute, PodsRoute } from "../pods/pods-route.ts";
 
@@ -15,6 +19,8 @@ export const AppRoute = Route.union({
   Gallery: GalleryRoute,
   Machine: MachineRoute,
   Machines: MachinesRoute,
+  Namespace: NamespaceRoute,
+  Namespaces: NamespacesRoute,
   Overview: OverviewRoute,
   Pod: PodRoute,
   Pods: PodsRoute,

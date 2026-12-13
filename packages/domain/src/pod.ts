@@ -21,7 +21,7 @@ export const PodSummary = Schema.Struct({
   nodeName: Schema.NullOr(Schema.String),
   phase: PodPhase,
   readyContainers: Schema.NullOr(Schema.Finite),
-  restarts: Schema.Finite,
+  restarts: Schema.NullOr(Schema.Finite),
   totalContainers: Schema.Finite,
   waitingReason: Schema.NullOr(Schema.String),
 });
@@ -150,10 +150,14 @@ export const podSummaryOf = (pod: Pod): PodSummary => {
       pod.containers.every((container) => container.ready === null)
         ? null
         : pod.containers.filter((container) => container.ready === true).length,
-    restarts: pod.containers.reduce(
-      (sum, container) => sum + (container.restarts ?? 0),
-      0
-    ),
+    restarts:
+      pod.containers.length === 0 ||
+      pod.containers.some((container) => container.restarts === null)
+        ? null
+        : pod.containers.reduce(
+            (sum, container) => sum + (container.restarts ?? 0),
+            0
+          ),
     totalContainers: pod.containers.length,
     waitingReason: waiting?._tag === "Waiting" ? waiting.reason : null,
   };

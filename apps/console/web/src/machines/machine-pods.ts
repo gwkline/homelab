@@ -114,7 +114,11 @@ export const Pods = MachinePageDef.fragment(
                                               ),
                                           ])
                                     ),
-                                    rowH.td.children(Data(rowH, pod.restarts))
+                                    rowH.td.children(
+                                      pod.restarts === null
+                                        ? "Unavailable"
+                                        : Data(rowH, pod.restarts)
+                                    )
                                   ),
                               rowKey: (pod) => `${pod.namespace}/${pod.name}`,
                               rows: [...pods].toSorted(

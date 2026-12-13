@@ -229,6 +229,9 @@ const pageFor = AppDef.fragment((h, model: { route: AppRoute }) => {
       fallback: () => h.p.attr("role", "status").children("Opening pods…"),
     });
   }
+  if (model.route._tag === "Namespaces" || model.route._tag === "Namespace") {
+    return h.children.namespaces();
+  }
   if (model.route._tag === "NotFound") {
     return h.section.class("page").children(
       h.h1.class("page-title").children("Not found"),

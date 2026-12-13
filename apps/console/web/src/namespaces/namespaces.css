@@ -1,0 +1,78 @@
+.namespaces-page > p[role="note"] {
+  color: var(--fg-subtle);
+  max-width: 72ch;
+}
+.namespaces-page > div {
+  margin-top: var(--s4);
+}
+.namespaces-page label {
+  display: grid;
+  gap: var(--s2);
+  max-width: 28rem;
+}
+.namespaces-page input {
+  min-width: 0;
+}
+.namespaces-table-wrap {
+  overflow-x: auto;
+}
+.namespaces-table-wrap table {
+  border-collapse: collapse;
+  min-width: 40rem;
+  width: 100%;
+}
+.namespaces-table-wrap th,
+.namespaces-table-wrap td {
+  border-bottom: var(--hairline) solid var(--border);
+  padding: var(--s3);
+  text-align: left;
+}
+.namespaces-table-wrap button {
+  background: none;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 600;
+  padding: var(--s1);
+}
+.namespaces-page a:focus-visible,
+.namespaces-page button:focus-visible,
+.namespaces-page input:focus-visible {
+  outline: calc(var(--hairline) + var(--hairline)) solid var(--accent);
+  outline-offset: calc(var(--hairline) + var(--hairline));
+}
+@media (max-width: 40rem) {
+  .namespaces-table-wrap table {
+    min-width: 0;
+  }
+  .namespaces-table-wrap thead {
+    position: absolute;
+    width: var(--hairline);
+    height: var(--hairline);
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+  }
+  .namespaces-table-wrap tbody,
+  .namespaces-table-wrap tr,
+  .namespaces-table-wrap th,
+  .namespaces-table-wrap td {
+    display: block;
+  }
+  .namespaces-table-wrap tr {
+    border: var(--hairline) solid var(--border);
+    border-radius: var(--r-md);
+    margin-block: var(--s3);
+    padding: var(--s2);
+  }
+  .namespaces-table-wrap td {
+    border: 0;
+    padding: var(--s1) var(--s2);
+    text-align: right;
+  }
+  .namespaces-table-wrap td::before {
+    content: attr(data-label);
+    float: left;
+    color: var(--fg-subtle);
+  }
+}
