@@ -4,7 +4,8 @@ import { Html } from "effect/ui/html";
 
 import { WatchEvents } from "../events/queries.ts";
 import { AppRoute } from "../registry/routes.ts";
-import { WatchPod, WatchPods } from "./queries.ts";
+import { WatchPod } from "./pod-detail-queries.ts";
+import { WatchPods } from "./queries.ts";
 
 export const PodsPageDef = Html.component({
   message: UiSchema.TaggedEnum({

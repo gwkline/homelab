@@ -6,6 +6,7 @@ import { Command, Component, Router } from "effect/ui";
 
 import { readStream } from "../data/reading.ts";
 import { AppRoute } from "../registry/routes.ts";
+import { PodDetailQueries } from "./pod-detail-queries.ts";
 import { PodDetail } from "./pod-detail-view.ts";
 import { PodDiagnostics } from "./pod-diagnostics-view.ts";
 import { PodsPageDef } from "./pods-page-def.ts";
@@ -291,4 +292,6 @@ const PodsPage = Page.make({
   },
 });
 
-export const PodsPageLive = PodsPage.pipe(Component.provide(PodsQueries));
+export const PodsPageLive = PodsPage.pipe(
+  Component.provide([PodsQueries, PodDetailQueries])
+);
