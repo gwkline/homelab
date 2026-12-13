@@ -20,8 +20,9 @@ const problemsFor = (workflow) => {
   const steps = workflow.jobs?.check?.steps ?? [];
   for (const [name, command] of required) {
     const step = steps.find((candidate) => candidate.name === name);
-    if (!step) problems.push(`missing required step: ${name}`);
-    else if (!String(step.run).includes(command)) {
+    if (!step) {
+      problems.push(`missing required step: ${name}`);
+    } else if (!String(step.run).includes(command)) {
       problems.push(`${name} does not run ${command}`);
     }
   }
@@ -42,7 +43,7 @@ const fixture = (workflow) => {
   return copy;
 };
 
-const workflow = YAML.parse(readFileSync(".github/workflows/ci.yaml", "utf8"));
+const workflow = YAML.parse(readFileSync(".github/workflows/ci.yaml", "utf-8"));
 const fixtureProblems = problemsFor(fixture(workflow));
 if (
   !fixtureProblems.some((problem) =>
@@ -55,7 +56,9 @@ if (
 const problems = problemsFor(workflow);
 if (problems.length) {
   console.error(`ci gates: ${problems.length} problem(s)`);
-  for (const problem of problems) console.error(`  ${problem}`);
+  for (const problem of problems) {
+    console.error(`  ${problem}`);
+  }
   process.exit(1);
 }
 console.log("ci gates: all required Console gates present and enforced");
