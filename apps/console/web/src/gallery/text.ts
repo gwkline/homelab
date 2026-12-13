@@ -3,14 +3,14 @@ import { Data, Muted } from "@homelab/design/Text";
 // face, the two voices every page speaks with.
 import type { Html } from "effect/ui/html";
 
+import { GalleryHeading } from "./heading.ts";
+
 export const TextGallery = <M>(h: Html.H<M>) =>
   h.section
     .attrs({ "aria-label": "Text" })
     .class("panel")
     .children(
-      h.div
-        .class("panel-header")
-        .children(h.h2.class("panel-title").children("Text")),
+      GalleryHeading(h, "Text"),
       h.div
         .class("panel-body")
         .children(

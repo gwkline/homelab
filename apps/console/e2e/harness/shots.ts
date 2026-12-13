@@ -21,6 +21,7 @@ const REPO_ROOT = path.resolve(APP_ROOT, "../..");
 const DEV_ENTRY = path.join(APP_ROOT, "server/src/dev.ts");
 const WEB_DIST = path.join(APP_ROOT, "web/dist");
 const DEFAULT_OUT_DIR = path.join(REPO_ROOT, "docs/screens/console/shots");
+const OVERVIEW_ROUTE = "/";
 const MACHINES_ROUTE = "/machines";
 // The fixture world's named machine: the detail page's shot uses the
 // node every scenario keeps, so the archive shows the reference
@@ -28,7 +29,9 @@ const MACHINES_ROUTE = "/machines";
 const MACHINE_ROUTE = "/machines/server";
 const GALLERY_ROUTE = "/gallery";
 const THEME_KEY = "console.theme";
-const WIDTHS = [390, 1280, 1920] as const;
+// slop: the screenshot harness's own opt-in mode is a process entrypoint setting
+const OVERVIEW_ONLY = process.env.CONSOLE_SHOTS_OVERVIEW_ONLY === "true";
+const WIDTHS = [320, 390, 1280, 1920] as const;
 const THEMES = ["dark", "light"] as const;
 
 // The console server serving the built web app from web/dist. The
@@ -138,10 +141,14 @@ const run = async (outDir: string): Promise<void> => {
       for (const width of WIDTHS) {
         await page.setViewportSize({ height: 800, width });
         for (const [name, route, ready] of [
+          ["overview", OVERVIEW_ROUTE, ".capacity-card:visible"],
           ["machines", MACHINES_ROUTE, ".machines-results:visible"],
           ["machine", MACHINE_ROUTE, '[aria-label="Conditions for server"]'],
           ["gallery", GALLERY_ROUTE, '[aria-label="Design gallery"]'],
         ] as const) {
+          if (OVERVIEW_ONLY && name !== "overview") {
+            continue;
+          }
           await page.goto(`http://127.0.0.1:${server.port}${route}`);
           // The page must answer before a screenshot is honest: a
           // connecting page is a state, not the one we archive.

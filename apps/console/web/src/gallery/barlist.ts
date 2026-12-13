@@ -5,6 +5,8 @@ import { BarList } from "@homelab/design/BarList";
 import type { BarListEntry, BarListOptions } from "@homelab/design/BarList";
 import type { Html } from "effect/ui/html";
 
+import { GalleryHeading } from "./heading.ts";
+
 const formatCount = (value: number): string => value.toLocaleString();
 
 const dominant: readonly BarListEntry[] = [
@@ -31,9 +33,7 @@ export const BarListGallery = <M>(h: Html.H<M>) =>
     .attrs({ "aria-label": "BarList" })
     .class("panel")
     .children(
-      h.div
-        .class("panel-header")
-        .children(h.h2.class("panel-title").children("BarList")),
+      GalleryHeading(h, "BarList"),
       h.div.class("panel-body").children(
         specimen(h, "Top-5 by requests, one dominant entry", {
           empty: "No namespaces have reported usage yet.",

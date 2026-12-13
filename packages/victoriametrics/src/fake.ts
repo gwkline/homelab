@@ -3,15 +3,11 @@ import { Effect, Layer } from "effect";
 
 import { MetricsError } from "./errors.ts";
 import { nowSeconds } from "./fake-clock.ts";
+import { sumFixtureSeries } from "./fake-series.ts";
 import { VictoriaMetrics } from "./victoriametrics.ts";
 
-// Deterministic metrics for tests, Plays, and the fixture console. The
-// series are seeded and plausible — a daily rhythm, a spike now and
-// then, small noise, disk that creeps — because a sine wave that peaks
-// at 219% of capacity makes the product look broken and hides real
-// rendering bugs. Every value comes from a pure hash of (machine,
-// family, time bucket), so any window of any query returns the same
-// series no matter when it runs, with no stored state.
+// Deterministic plausible metrics for tests and the fixture console.
+// Pure seeded values keep repeated range queries stable.
 
 // A 32-bit integer hash to [0, 1). Pure, seeded, no Math.random.
 const noise = (seed: number, bucket: number): number => {
@@ -30,15 +26,12 @@ const seedOf = (name: string, family: string): number => {
   return h >>> 0;
 };
 
-// The work-hours curve: quiet at night, busiest early afternoon UTC.
 const workCurve = (atSeconds: number): number => {
   const hour =
     new Date(atSeconds * 1000).getUTCHours() + (atSeconds % 900) / 3600;
   return Math.max(0, Math.sin(((hour - 6) / 24) * 2 * Math.PI));
 };
 
-// One machine's load profile. Capacities match the k8s package's
-// machineFixture by hand; the values stay within them.
 export interface LoadProfile {
   readonly name: string;
   readonly cpuCores: number;
@@ -112,8 +105,6 @@ export const loadProfiles: readonly LoadProfile[] = [
 const profileOf = (name: string): LoadProfile | undefined =>
   loadProfiles.find((profile) => profile.name === name);
 
-// CPU cores in use at a moment: idle floor, work-hours rise, a spike a
-// few times a day, small noise.
 const cpuCoresAt = (profile: LoadProfile, atSeconds: number): number => {
   const bucket = Math.floor(atSeconds / 300);
   const spikeSeed = seedOf(profile.name, "cpu-spike");
@@ -133,7 +124,6 @@ const cpuCoresAt = (profile: LoadProfile, atSeconds: number): number => {
   return Math.min(profile.cpuCores * 0.97, Math.max(0.05, cores));
 };
 
-// Memory in use: idle floor, one slow daily drift, small noise.
 const memoryGiBAt = (profile: LoadProfile, atSeconds: number): number => {
   const bucket = Math.floor(atSeconds / 300);
   const hour = new Date(atSeconds * 1000).getUTCHours();
@@ -148,13 +138,8 @@ const memoryGiBAt = (profile: LoadProfile, atSeconds: number): number => {
   );
 };
 
-// When the fixture machines were created; disk creeps from there, so
-// a builder weeks in shows a nearly full filesystem.
 const ANCHOR_SECONDS = new Date("2026-11-01T09:00:00Z").getTime() / 1000;
 
-// Disk percent of the node filesystem: a base that creeps up about a
-// little every day since the machines were created, with small noise.
-// Only for nodes with a claim; the creep is percent per day.
 const diskPercentAt = (profile: LoadProfile, atSeconds: number): number => {
   const bucket = Math.floor(atSeconds / 300);
   const creep = profile.disk?.creep ?? 0;
@@ -253,7 +238,25 @@ export const VictoriaMetricsFake = Layer.succeed(VictoriaMetrics)(
       const family = familyOf(promql);
       const machine = machineOf(promql);
       const profile = machine === null ? undefined : profileOf(machine);
-      if (family === null || profile === undefined) {
+      if (family === null) {
+        return Effect.succeed([]);
+      }
+      if (machine === null) {
+        // Cluster range queries sum the same fixture readings that
+        // machine history exposes, matching the production aggregate
+        // CPU and memory contracts used by the Overview.
+        return Effect.succeed(
+          sumFixtureSeries(
+            loadProfiles,
+            (entry, start, end, step) =>
+              seriesOf(entry, family, start, end, step),
+            startSeconds,
+            endSeconds,
+            stepSeconds
+          )
+        );
+      }
+      if (profile === undefined) {
         return Effect.succeed([]);
       }
       return Effect.succeed(

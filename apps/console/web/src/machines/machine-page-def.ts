@@ -23,6 +23,7 @@ export const PodSort = Schema.Literals([
 export type PodSort = typeof PodSort.Type;
 
 export const MachineMessage = UiSchema.TaggedEnum({
+  PickedRange: { range: Schema.Literals(["1h", "6h", "24h"]) },
   PressedSort: { column: PodSort },
 });
 
@@ -31,6 +32,7 @@ export const MachinePageDef = Html.component({
   model: Schema.Struct({
     podDir: Schema.optional(Schema.Literals(["asc", "desc"])),
     podSort: Schema.optional(PodSort),
+    range: Schema.optional(Schema.Literals(["1h", "6h", "24h"])),
   }),
   name: "MachinePage",
   props: Schema.Struct({ machine: Schema.String }),
@@ -68,33 +70,7 @@ export const machineOrNull = (
 export const gib = (bytes: number): string =>
   `${(bytes / 1_073_741_824).toFixed(0)} GiB`;
 
-// Age measured against the data's own timestamp, not the wall clock;
-// "—" until the first event has arrived.
-export const ageOf = (iso: string, asOf: string | null): string => {
-  if (asOf === null) {
-    return "—";
-  }
-  const days = Math.floor(
-    (new Date(asOf).getTime() - new Date(iso).getTime()) / 86_400_000
-  );
-  return days >= 1 ? `${days}d` : "today";
-};
-
-// A pod's status colour class: a container stuck waiting is the alarm,
-// a running pod is fine, a finished job is a normal outcome — only the
-// genuinely unusual states carry a warning.
-export const podStatusData = (pod: PodSummary): string => {
-  if (pod.waitingReason !== null) {
-    return "danger";
-  }
-  if (pod.phase === "Running") {
-    return "ok";
-  }
-  if (pod.phase === "Succeeded") {
-    return "neutral";
-  }
-  return "warn";
-};
+export { ageOf } from "./time.ts";
 
 export const podOrder = (
   column: PodSort,
@@ -130,6 +106,22 @@ export const scaled = (
         value: (100 * point.value) / denominator,
       }));
 
+export const pointsInRange = <A extends { readonly at: number }>(
+  points: readonly A[],
+  referenceAt: number,
+  range: "1h" | "6h" | "24h"
+): readonly A[] => {
+  let duration = 86_400_000;
+  if (range === "1h") {
+    duration = 3_600_000;
+  } else if (range === "6h") {
+    duration = 21_600_000;
+  }
+  return points
+    .filter(({ at }) => at >= referenceAt - duration && at <= referenceAt)
+    .toSorted((left, right) => left.at - right.at);
+};
+
 const percent = (value: number): string => `${value.toFixed(0)}%`;
 
 export const chartPanel = MachinePageDef.fragment(
@@ -139,13 +131,14 @@ export const chartPanel = MachinePageDef.fragment(
     points: readonly { readonly at: number; readonly value: number }[] | null,
     current: string,
     historyState: string | null,
-    subject: string
+    subject: string,
+    range: "1h" | "6h" | "24h"
   ) => {
     const state =
       historyState ??
       (points === null ? "No capacity to scale against." : null);
     return h.section
-      .attrs({ "aria-label": `${subject} over the last 24 hours` })
+      .attrs({ "aria-label": `${subject} over the last ${range}` })
       .class("panel")
       .children(
         h.div

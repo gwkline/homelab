@@ -6,6 +6,8 @@ import type { MenuAction, SelectOption } from "@homelab/design/Select";
 import { Menu, Select } from "@homelab/design/Select";
 import type { Html } from "effect/ui/html";
 
+import { GalleryHeading } from "./heading.ts";
+
 const THEMES: readonly SelectOption[] = [
   { label: "System", value: "system" },
   { label: "Light", value: "light" },
@@ -24,9 +26,7 @@ export const SelectGallery = <M>(h: Html.H<M>) =>
     .attrs({ "aria-label": "Select and Menu" })
     .class("panel")
     .children(
-      h.div
-        .class("panel-header")
-        .children(h.h2.class("panel-title").children("Select and Menu")),
+      GalleryHeading(h, "Select and Menu"),
       h.div.class("panel-body").children(
         h.p
           .class("muted")

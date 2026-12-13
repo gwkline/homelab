@@ -15,6 +15,8 @@ import { Schema } from "effect";
 import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
+import { GalleryHeading } from "./heading.ts";
+
 interface DemoRow {
   readonly cpu: number;
   readonly name: string;
@@ -133,9 +135,7 @@ export const DataTableFilterGallery = Html.component({
       .attrs({ "aria-label": "DataTable filter bar" })
       .class("panel")
       .children(
-        h.div
-          .class("panel-header")
-          .children(h.h2.class("panel-title").children("DataTable filter bar")),
+        GalleryHeading(h, "DataTable filter bar"),
         h.div.class("panel-body").children(
           DataTableFilterBar(h, {
             active: model.active,

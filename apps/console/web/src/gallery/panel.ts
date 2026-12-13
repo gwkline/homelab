@@ -2,6 +2,8 @@ import { Card, Panel, SectionHeader } from "@homelab/design/Panel";
 import { Status } from "@homelab/design/Status";
 import type { Html } from "effect/ui/html";
 
+import { GalleryHeading } from "./heading.ts";
+
 // The Panel family's gallery entry: the titled container, the same one
 // with both slots filled, the lighter card and the bare header strip,
 // so the vision reviewer sees every shape the family offers.
@@ -10,9 +12,7 @@ export const PanelGallery = <M>(h: Html.H<M>) =>
     .attrs({ "aria-label": "Panel" })
     .class("panel")
     .children(
-      h.div
-        .class("panel-header")
-        .children(h.h2.class("panel-title").children("Panel")),
+      GalleryHeading(h, "Panel"),
       h.div.class("panel-body").children(
         Panel(h, {
           children: h.p.children(

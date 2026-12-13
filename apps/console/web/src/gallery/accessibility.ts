@@ -5,14 +5,14 @@
 import { SkipLink, VisuallyHidden } from "@homelab/design/Accessibility";
 import type { Html } from "effect/ui/html";
 
+import { GalleryHeading } from "./heading.ts";
+
 export const AccessibilityGallery = <M>(h: Html.H<M>) =>
   h.section
     .attrs({ "aria-label": "Accessibility" })
     .class("panel")
     .children(
-      h.div
-        .class("panel-header")
-        .children(h.h2.class("panel-title").children("Accessibility")),
+      GalleryHeading(h, "Accessibility"),
       h.div.class("panel-body").children(
         h.p
           .class("muted")

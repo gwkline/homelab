@@ -12,6 +12,10 @@ import { Html } from "effect/ui/html";
 import type { Reading } from "../data/reading.ts";
 import { AppRoute } from "../registry/routes.ts";
 import { WatchMachines } from "./queries.ts";
+import { MachineSavedFilter } from "./saved-filter-decode.ts";
+import { ageOf as sharedAgeOf } from "./time.ts";
+
+export { ageOf } from "./time.ts";
 
 export const SortColumn = Schema.Literals([
   "name",
@@ -22,25 +26,90 @@ export const SortColumn = Schema.Literals([
   "memory",
   "disk",
   "age",
+  "change",
 ]);
 export type SortColumn = typeof SortColumn.Type;
 
+const PAGE_SIZE_VALUES = ["2", "5", "10", "25", "50", "100"] as const;
+export type PageSize = (typeof PAGE_SIZE_VALUES)[number];
+
 export const MachinesMessage = UiSchema.TaggedEnum({
-  ChangeCardPage: { page: Schema.Finite },
+  ChangePage: { page: Schema.Finite },
+  ChangePageSize: { value: Schema.Literals(PAGE_SIZE_VALUES) },
+  NormalizePage: { page: Schema.Finite },
+  OpenSavedFilter: {},
+  PickedSavedFilter: { value: Schema.String },
   PressedRow: { name: Schema.String },
   PressedSort: { column: SortColumn },
+  RemoveSavedFilter: {},
+  RenameSavedFilter: {},
+  SaveCurrentFilter: {},
+  SavedFiltersStoreFailed: {},
+  SavedFiltersStored: {
+    feedback: Schema.String,
+    filters: Schema.Array(MachineSavedFilter),
+    selectedFilter: Schema.String,
+  },
   UpdatedFilter: { value: Schema.String },
+  UpdatedReadiness: { value: Schema.Literals(["", "ready", "not-ready"]) },
+  UpdatedRole: { value: Schema.String },
+  UpdatedSavedFilterName: { value: Schema.String },
+  UpdatedUnhealthy: { value: Schema.Boolean },
 });
 
 export const MachinesPageDef = Html.component({
   message: MachinesMessage,
-  model: Schema.Struct({ cardPage: Schema.Finite }),
+  model: Schema.Struct({
+    feedback: Schema.String,
+    nameDraft: Schema.String,
+    savedFilters: Schema.Array(MachineSavedFilter),
+    selectedFilter: Schema.String,
+  }),
   name: "MachinesPage",
-  props: Schema.Struct({ route: AppRoute }),
+  props: Schema.Struct({
+    route: AppRoute,
+    savedFilters: Schema.Array(MachineSavedFilter),
+  }),
   queries: {
     machines: { args: () => ({}), query: WatchMachines },
   },
 });
+
+const DEFAULT_PAGE_SIZE = 25;
+export const PAGE_SIZES = PAGE_SIZE_VALUES.map(Number);
+
+export const pageNumberOf = (raw?: string): number => {
+  if (raw === undefined || !/^[1-9]\d*$/u.test(raw)) {
+    return 1;
+  }
+  const page = Number(raw);
+  return Number.isSafeInteger(page) ? page : 1;
+};
+
+export const pageSizeOf = (raw: string | undefined): number => {
+  const pageSize = PAGE_SIZE_VALUES.find((size) => size === raw);
+  return pageSize === undefined ? DEFAULT_PAGE_SIZE : Number(pageSize);
+};
+
+export const pageSizeValueOf = (raw: string): PageSize | undefined =>
+  PAGE_SIZE_VALUES.find((size) => size === raw);
+
+export const pageCountOf = (rowCount: number, pageSize: number): number => {
+  const count = Math.ceil(rowCount / pageSize);
+  return count === 0 ? 1 : count;
+};
+
+export const currentPageOf = (
+  raw: string | undefined,
+  rowCount: number,
+  pageSize: number
+): number =>
+  pageNumberOf(raw) > pageCountOf(rowCount, pageSize)
+    ? pageCountOf(rowCount, pageSize)
+    : pageNumberOf(raw);
+
+export const pageUrlValue = (page: number): string | undefined =>
+  page <= 1 ? undefined : String(page);
 
 // The row headline: a cordoned ready node is still serving, a not-ready
 // node is the alarm — colour never carries this alone, the word does.
@@ -69,6 +138,14 @@ const byColumn: Record<
   (machine: Machine, usage: ReadonlyMap<string, MachineUsage>) => SortValue
 > = {
   age: (machine) => new Date(machine.created).getTime(),
+  change: (machine) => {
+    const values = (machine.conditions ?? []).flatMap((condition) =>
+      condition.lastTransitionTime
+        ? [new Date(condition.lastTransitionTime).getTime()]
+        : []
+    );
+    return values.length ? Math.max(...values) : undefined;
+  },
   cpu: (machine, usage) => usage.get(machine.name)?.cpuPercent ?? undefined,
   disk: (machine, usage) => usage.get(machine.name)?.diskPercent ?? undefined,
   ip: (machine) => machine.internalIp ?? "",
@@ -107,23 +184,35 @@ export const machineOrder = (
   };
 };
 
-// Age measured against the data's own timestamp, not the wall clock: a
-// stale envelope shows the age it actually knows, and no render reads the
-// clock. "—" until the first event has arrived.
-export const ageOf = (iso: string, asOf: string | null): string => {
-  if (asOf === null) {
-    return "—";
+export const lastChangeOf = (machine: Machine, asOf: string | null): string => {
+  const [latest] = (machine.conditions ?? [])
+    .flatMap((condition) =>
+      condition.lastTransitionTime === undefined ||
+      condition.lastTransitionTime === null
+        ? []
+        : [condition.lastTransitionTime]
+    )
+    .toSorted((a, b) => new Date(b).getTime() - new Date(a).getTime());
+  return latest === undefined ? "Unknown" : sharedAgeOf(latest, asOf);
+};
+
+export const streamLabelOf = (
+  watch: MachinesWatch,
+  transport: "live" | "reconnecting" | "down" | "denied" | "connecting"
+): string => {
+  let state = "Disconnected";
+  if (transport === "live") {
+    state = "Live";
+  } else if (transport === "reconnecting") {
+    state = "Reconnecting";
+  } else if (transport === "denied") {
+    state = "Access denied";
+  } else if (transport === "connecting") {
+    state = "Waiting";
   }
-  const ms = new Date(asOf).getTime() - new Date(iso).getTime();
-  const days = Math.floor(ms / 86_400_000);
-  if (days >= 1) {
-    return `${days}d`;
-  }
-  const hours = Math.floor(ms / 3_600_000);
-  if (hours >= 1) {
-    return `${hours}h`;
-  }
-  return `${Math.max(0, Math.floor(ms / 60_000))}m`;
+  return watch.lastUpdatedAt === null
+    ? `${state} · age unknown`
+    : `${state} · ${new Date(watch.lastUpdatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
 };
 
 // The source's story mapped onto the states layer's vocabulary: the

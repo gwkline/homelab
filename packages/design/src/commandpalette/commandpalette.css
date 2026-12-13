@@ -12,6 +12,11 @@
   background: color-mix(in srgb, var(--fg) 12%, transparent);
 }
 
+.palette-viewport {
+  position: fixed;
+  inset: 0;
+}
+
 .palette {
   display: flex;
   flex-direction: column;

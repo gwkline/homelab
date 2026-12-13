@@ -12,6 +12,10 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 
+import { SyntaxKind as K } from "typescript-api/ast";
+import * as is from "typescript-api/ast/is";
+import { API } from "typescript-api/sync";
+
 const ROOT = path.join(import.meta.dirname, "..");
 
 // What each module may import, beyond node: builtins, "effect" itself
@@ -106,17 +110,40 @@ const walk = (dir, out = []) => {
 
 // Scans one tree and returns violations as records. Pure: the repo
 // scan and the fixture self-test share it.
-const scan = (tree) => {
+const scan = async (tree) => {
   const found = [];
   const files = walk(tree).filter((f) => moduleOf(tree, f) in ALLOWED);
-  for (const file of files) {
-    const owner = moduleOf(tree, file);
-    const allowed = ALLOWED[owner];
-    const text = readFileSync(file, "utf-8");
-    for (const match of text.matchAll(
-      /(?:^|\n)\s*import\s+(?:type\s+)?[^"']*?from\s+"(?<spec>[^"]+)"/gu
-    )) {
-      const spec = match.groups?.spec ?? "";
+  const api = new API();
+  const records = await Promise.all(
+    files.map(async (file) => {
+      const owner = moduleOf(tree, file);
+      const allowed = ALLOWED[owner];
+      const imports = [];
+      const visit = (node) => {
+        if (
+          (is.isImportDeclaration(node) || is.isExportDeclaration(node)) &&
+          node.moduleSpecifier &&
+          is.isStringLiteral(node.moduleSpecifier)
+        ) {
+          imports.push(node.moduleSpecifier.text);
+        } else if (
+          is.isCallExpression(node) &&
+          node.expression.kind === K.ImportKeyword &&
+          node.arguments.length === 1 &&
+          is.isStringLiteral(node.arguments[0])
+        ) {
+          imports.push(node.arguments[0].text);
+        }
+        node.forEachChild(visit);
+      };
+      const retained = await api.createSourceFileFromFile(file);
+      retained.sourceFile.forEachChild(visit);
+      await retained.dispose();
+      return { allowed, file, imports, owner };
+    })
+  );
+  for (const { allowed, file, imports, owner } of records) {
+    for (const spec of imports) {
       if (builtin(spec)) {
         continue;
       }
@@ -171,7 +198,7 @@ if (existsSync(fixtureDir)) {
       (m) => ({ file: path.relative(ROOT, file), why: m.groups.why })
     );
   });
-  const caught = scan(fixtureDir);
+  const caught = await scan(fixtureDir);
   for (const want of expected) {
     const hit = caught.some((v) => v.file === want.file);
     if (!hit) {
@@ -187,7 +214,7 @@ if (existsSync(fixtureDir)) {
   problems.push("fixture set missing: scripts/boundaries-fixtures");
 }
 
-const violations = scan(ROOT);
+const violations = await scan(ROOT);
 problems.push(...violations.map((v) => `${v.file}: boundary: ${v.detail}`));
 
 if (problems.length > 0) {

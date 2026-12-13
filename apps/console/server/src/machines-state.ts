@@ -75,7 +75,9 @@ export class MachinesState extends Context.Service<
       const trendRef = yield* Ref.make<{
         readonly cpu: readonly TrendSample[];
         readonly memory: readonly TrendSample[];
-      }>({ cpu: [], memory: [] });
+        readonly cpuStale: boolean;
+        readonly memoryStale: boolean;
+      }>({ cpu: [], cpuStale: false, memory: [], memoryStale: false });
 
       // Keep only the newest whole-state envelope. A slow subscriber
       // can skip intermediate states and still converge without waiting

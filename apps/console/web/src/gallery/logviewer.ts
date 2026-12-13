@@ -7,6 +7,8 @@ import type { LogLine } from "@homelab/design/LogViewer";
 // the specimens.
 import type { Html } from "effect/ui/html";
 
+import { GalleryHeading } from "./heading.ts";
+
 const lines: readonly LogLine[] = [
   { at: "12:00:01", text: "\u001B[32mready\u001B[0m: serving on :3100" },
   { at: "12:00:04", text: "\u001B[1minfo\u001B[22m reconcile loop started" },
@@ -24,9 +26,7 @@ export const LogViewerGallery = <M>(h: Html.H<M>) =>
     .attrs({ "aria-label": "LogViewer" })
     .class("panel")
     .children(
-      h.div
-        .class("panel-header")
-        .children(h.h2.class("panel-title").children("LogViewer")),
+      GalleryHeading(h, "LogViewer"),
       h.div.class("panel-body").children(
         h.p
           .class("muted")

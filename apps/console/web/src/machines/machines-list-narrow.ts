@@ -1,5 +1,6 @@
 import type { MachinesWatch } from "@homelab/api/machines";
 import { DataTableNarrow } from "@homelab/design/DataTable/Narrow";
+import { ResultSummary } from "@homelab/design/ResultSummary";
 import type { Machine } from "@homelab/domain/machine";
 
 import { AppRoute } from "../registry/routes.ts";
@@ -7,7 +8,12 @@ import type { SortColumn } from "./machines-page-def.ts";
 import {
   MachinesMessage,
   MachinesPageDef,
+  PAGE_SIZES,
   ageOf,
+  lastChangeOf,
+  pageCountOf,
+  pageSizeValueOf,
+  streamLabelOf,
   statusOf,
 } from "./machines-page-def.ts";
 import { percentOf } from "./machines-usage.ts";
@@ -23,13 +29,36 @@ export const MachinesNarrowList = MachinesPageDef.fragment(
         MachinesWatch["usageIssues"][number]
       >;
       readonly rows: readonly Machine[];
-      readonly cardPage: number;
+      readonly currentPage: number;
+      readonly pageSize: number;
       readonly sort: SortColumn;
       readonly dir: "asc" | "desc";
       readonly filter: string;
+      readonly transport:
+        | "live"
+        | "reconnecting"
+        | "down"
+        | "denied"
+        | "connecting";
     }
   ) => {
-    const { watch, usage, issues, rows, cardPage, sort, dir, filter } = props;
+    const {
+      watch,
+      usage,
+      issues,
+      rows,
+      currentPage,
+      pageSize,
+      sort,
+      dir,
+      filter,
+      transport,
+    } = props;
+    const pageCount = pageCountOf(rows.length, pageSize);
+    const rangeEnd =
+      currentPage * pageSize < rows.length
+        ? currentPage * pageSize
+        : rows.length;
     return h.div.class("machines-narrow").children(
       h.h2.class("sr-only").children("Machine list"),
       h.div
@@ -46,12 +75,14 @@ export const MachinesNarrowList = MachinesPageDef.fragment(
               "memory",
               "disk",
               "age",
+              "change",
             ] as const
           ).map((column) => {
             const labels = {
               age: "Age",
+              change: "Last change",
               cpu: "CPU",
-              disk: "Disk",
+              disk: "PVC",
               ip: "Address",
               memory: "Memory",
               name: "Machine",
@@ -86,7 +117,13 @@ export const MachinesNarrowList = MachinesPageDef.fragment(
             label: "Machine",
             priority: 1,
           },
-          { cell: statusOf, key: "status", label: "Status", priority: 2 },
+          {
+            cell: (machine: Machine) =>
+              `${statusOf(machine)} · stream ${streamLabelOf(watch, transport)}`,
+            key: "status",
+            label: "Status",
+            priority: 2,
+          },
           {
             cell: (machine: Machine) => machine.roles.join(", ") || "—",
             key: "roles",
@@ -111,7 +148,9 @@ export const MachinesNarrowList = MachinesPageDef.fragment(
                 : `${Math.round(value)}%`;
             },
             key: field,
-            label: { cpu: "CPU", disk: "Disk", memory: "Memory" }[field],
+            label: { cpu: "CPU", disk: "PVC utilization", memory: "Memory" }[
+              field
+            ],
             priority: 5 + index,
           })),
           {
@@ -121,39 +160,84 @@ export const MachinesNarrowList = MachinesPageDef.fragment(
             label: "Age",
             priority: 8,
           },
+          {
+            cell: (machine: Machine) =>
+              lastChangeOf(machine, watch.lastUpdatedAt),
+            key: "change",
+            label: "Last change",
+            priority: 9,
+          },
         ],
         empty: filter === "" ? "No machines." : "No machines match.",
         mode: "cards",
+        rowDisclosure: (machine) => [
+          {
+            label: "CPU capacity",
+            value:
+              machine.cpuCores > 0
+                ? `${machine.cpuCores} cores`
+                : "Unavailable",
+          },
+          {
+            label: "Memory capacity",
+            value:
+              machine.memoryBytes > 0
+                ? `${(machine.memoryBytes / 1_073_741_824).toFixed(1)} GiB`
+                : "Unavailable",
+          },
+        ],
         rowHref: (machine: Machine) =>
           AppRoute.Machine.href({ params: { name: machine.name } }),
         rowKey: (machine: Machine) => machine.name,
-        rows: rows.slice(cardPage * 100, (cardPage + 1) * 100),
+        rows: rows.slice((currentPage - 1) * pageSize, currentPage * pageSize),
       }),
-      rows.length > 100
-        ? h.div.class("machines-pagination").children(
-            cardPage === 0
-              ? null
-              : h.button
-                  .attrs({ type: "button" })
-                  .on(
-                    "click",
-                    MachinesMessage.ChangeCardPage({ page: cardPage - 1 })
-                  )
-                  .children("Previous"),
-            h.span.children(
-              `Page ${cardPage + 1} of ${Math.ceil(rows.length / 100)}`
-            ),
-            (cardPage + 1) * 100 >= rows.length
-              ? null
-              : h.button
-                  .attrs({ type: "button" })
-                  .on(
-                    "click",
-                    MachinesMessage.ChangeCardPage({ page: cardPage + 1 })
-                  )
-                  .children("Next")
-          )
-        : null
+      h.div
+        .attrs({ "aria-label": "Machine pages", role: "group" })
+        .class("machines-pagination")
+        .children(
+          h.label.class("machines-page-size").children(
+            h.span.children("Rows per page"),
+            h.select
+              .attrs({ "aria-label": "Rows per page" })
+              .value(String(pageSize))
+              .on("change", ({ value }) => {
+                const pageSizeValue = pageSizeValueOf(value);
+                return pageSizeValue === undefined
+                  ? undefined
+                  : MachinesMessage.ChangePageSize({ value: pageSizeValue });
+              })
+              .children(
+                ...PAGE_SIZES.map((size) =>
+                  h.option.attrs({ value: String(size) }).children(String(size))
+                )
+              )
+          ),
+          h.button
+            .attrs({
+              "aria-label": "Previous page",
+              disabled: currentPage <= 1 ? "" : undefined,
+              type: "button",
+            })
+            .on("click", MachinesMessage.ChangePage({ page: currentPage - 1 }))
+            .children("Previous"),
+          h.span
+            .attrs({ "aria-live": "polite" })
+            .children(`Page ${currentPage} of ${pageCount}`),
+          h.button
+            .attrs({
+              "aria-label": "Next page",
+              disabled: currentPage >= pageCount ? "" : undefined,
+              type: "button",
+            })
+            .on("click", MachinesMessage.ChangePage({ page: currentPage + 1 }))
+            .children("Next")
+        ),
+      ResultSummary(h, {
+        end: rangeEnd,
+        itemLabel: "machines",
+        start: (currentPage - 1) * pageSize + 1,
+        total: rows.length,
+      })
     );
   }
 );

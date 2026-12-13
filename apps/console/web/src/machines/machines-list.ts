@@ -2,19 +2,38 @@
 // responsive table views together while the view-specific tables stay small.
 import type { MachinesWatch } from "@homelab/api/machines";
 import { TableStates } from "@homelab/design/DataTable/States";
+import { ResultSummary } from "@homelab/design/ResultSummary";
+import { Effect, Schema } from "effect";
+import { Mount } from "effect/ui";
 
 import type { Reading } from "../data/reading.ts";
 import { MachinesNarrowList } from "./machines-list-narrow.ts";
 import { MachinesWideTable } from "./machines-list-wide.ts";
 import type { SortColumn } from "./machines-page-def.ts";
 import {
+  MachinesMessage,
   MachinesPageDef,
   machineOrder,
+  currentPageOf,
+  pageSizeOf,
+  pageUrlValue,
   tableStateOf,
 } from "./machines-page-def.ts";
 import { MachinesSummary } from "./machines-summary.ts";
 
 export { clusterUsage } from "./machines-summary.ts";
+
+const NormalizePageMount = Mount.make(
+  "Machines.NormalizePage",
+  { args: { page: Schema.Finite } },
+  () => Effect.void
+);
+
+const usageField = {
+  cpu: "cpuPercent",
+  disk: "diskPercent",
+  memory: "memoryPercent",
+} as const;
 
 export const listBodyFragment = MachinesPageDef.fragment(
   (
@@ -25,7 +44,12 @@ export const listBodyFragment = MachinesPageDef.fragment(
       readonly dir: "asc" | "desc";
       readonly filter: string;
       readonly sort: SortColumn;
-      readonly cardPage: number;
+      readonly page: string | undefined;
+      readonly pageSize: string | undefined;
+      readonly capacity: "cpu" | "memory" | "disk" | undefined;
+      readonly readiness: "ready" | "not-ready" | undefined;
+      readonly role: string | undefined;
+      readonly unhealthy: boolean;
     }
   ) => {
     const usage = new Map(watch.usage.map((entry) => [entry.name, entry]));
@@ -34,11 +58,36 @@ export const listBodyFragment = MachinesPageDef.fragment(
     );
     const rows = watch.machines
       .filter((machine) => machine.name.includes(view.filter))
+      .filter(
+        (machine) =>
+          view.readiness === undefined ||
+          machine.ready === (view.readiness === "ready")
+      )
+      .filter(
+        (machine) =>
+          view.role === undefined || machine.roles.includes(view.role)
+      )
+      .filter(
+        (machine) =>
+          view.unhealthy !== true ||
+          !machine.ready ||
+          machine.conditions?.some(
+            (condition) =>
+              condition.type === "Ready" && condition.status !== "True"
+          ) === true
+      )
+      .filter((machine) => {
+        if (view.capacity === undefined) {
+          return true;
+        }
+        return (
+          usage.get(machine.name)?.[usageField[view.capacity]] !== undefined
+        );
+      })
       .toSorted(machineOrder(view.sort, view.dir, usage));
-    const cardPage = Math.min(
-      view.cardPage,
-      Math.max(0, Math.ceil(rows.length / 100) - 1)
-    );
+    const pageSize = pageSizeOf(view.pageSize);
+    const currentPage = currentPageOf(view.page, rows.length, pageSize);
+    const canonicalPage = pageUrlValue(currentPage);
     const emptyState =
       watch.lastUpdatedAt === null
         ? null
@@ -67,15 +116,29 @@ export const listBodyFragment = MachinesPageDef.fragment(
             )
         : null,
       rows.length === 0
-        ? emptyState
+        ? [
+            emptyState,
+            watch.lastUpdatedAt === null
+              ? null
+              : h.div.class("machines-narrow").children(
+                  ResultSummary(h, {
+                    end: 0,
+                    itemLabel: "machines",
+                    start: 0,
+                    total: 0,
+                  })
+                ),
+          ]
         : h.div.class("machines-results").children(
             MachinesNarrowList(h, {
-              cardPage,
+              currentPage,
               dir: view.dir,
               filter: view.filter,
               issues,
+              pageSize,
               rows,
               sort: view.sort,
+              transport: reading.state,
               usage,
               watch,
             }),
@@ -84,10 +147,26 @@ export const listBodyFragment = MachinesPageDef.fragment(
               issues,
               rows,
               sort: view.sort,
+              transport: reading.state,
               usage,
               watch,
             })
-          )
+          ),
+      view.page === canonicalPage
+        ? null
+        : h.span
+            .key(
+              `normalize-${view.page ?? "default"}-${canonicalPage ?? "default"}-${rows.length}`
+            )
+            .attrs({ "aria-hidden": "true" })
+            .class("sr-only")
+            .onMount(
+              NormalizePageMount({ page: currentPage }).pipe(
+                Mount.map(() =>
+                  MachinesMessage.NormalizePage({ page: currentPage })
+                )
+              )
+            )
     );
   }
 );

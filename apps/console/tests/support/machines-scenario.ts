@@ -10,6 +10,7 @@ import type {
   PodsWatch,
   WatchStatus,
 } from "@homelab/api/machines";
+import type { Machine } from "@homelab/domain/machine";
 import { nodeObject } from "@homelab/fixtures/kinds/node";
 import { scenarioWorld } from "@homelab/fixtures/scenario";
 import type { ScenarioName } from "@homelab/fixtures/scenario";
@@ -28,10 +29,12 @@ import type { MachinesClient } from "../../web/src/client.ts";
 // the scenario's flags name.
 interface MachineScenarioOptions {
   readonly load?: MachineLoad;
+  readonly machineOverrides?: Readonly<Record<string, Partial<Machine>>>;
   readonly pods?: PodsWatch;
   readonly status?: WatchStatus;
   readonly usage?: readonly MachineUsage[];
   readonly usageLastUpdatedAt?: string | null;
+  readonly usageTrend?: MachinesWatch["usageTrend"];
   readonly usageUnavailable?: boolean;
 }
 
@@ -41,12 +44,16 @@ const watchOf = (
 ): Effect.Effect<MachinesWatch, KubernetesError> =>
   Effect.gen(function* () {
     const { flags, world } = scenarioWorld(scenario);
-    const machines = yield* Effect.forEach(
+    const projectedMachines = yield* Effect.forEach(
       world.machines,
       (fixture: FixtureMachine) =>
         Effect.map(decodeNodeJson(nodeObject(fixture)), machineFromNodeJson),
       { discard: false }
     );
+    const machines = projectedMachines.map((machine) => ({
+      ...machine,
+      ...options.machineOverrides?.[machine.name],
+    }));
     return {
       lastUpdatedAt: "2026-12-08T10:00:00Z",
       machines,
@@ -55,10 +62,24 @@ const watchOf = (
       usage: options.usage ?? [],
       usageIssues: [],
       usageLastUpdatedAt: options.usageLastUpdatedAt ?? null,
-      // The scenario fixture world carries metric series but this
-      // support projection answers usage-unavailable; the trend rides
-      // empty until a scenario asks for it, never a made-up shape.
-      usageTrend: { cpu: [], memory: [] },
+      // A deterministic capacity-weighted trend gives the Overview
+      // fixture a real sparkline; a test can still request no samples.
+      usageTrend: options.usageTrend ?? {
+        cpu: [
+          { at: 1_797_000_000_000, value: 24 },
+          { at: 1_797_000_300_000, value: 27 },
+          { at: 1_797_000_600_000, value: 25 },
+          { at: 1_797_000_900_000, value: 29 },
+        ],
+        cpuStale: false,
+        memory: [
+          { at: 1_797_000_000_000, value: 48 },
+          { at: 1_797_000_300_000, value: 47 },
+          { at: 1_797_000_600_000, value: 49 },
+          { at: 1_797_000_900_000, value: 51 },
+        ],
+        memoryStale: false,
+      },
       usageUnavailable: options.usageUnavailable ?? true,
     };
   });

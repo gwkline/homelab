@@ -7,6 +7,8 @@ import type { ToastItem } from "@homelab/design/Toast";
 import { ToastStack } from "@homelab/design/Toast";
 import type { Html } from "effect/ui/html";
 
+import { GalleryHeading } from "./heading.ts";
+
 const SPECIMENS: readonly ToastItem[] = [
   { id: "saved", kind: "ok", message: "Deployment saved." },
   { id: "slow", kind: "warn", message: "Rollout is slower than usual." },
@@ -18,9 +20,7 @@ export const ToastGallery = <M>(h: Html.H<M>) =>
     .attrs({ "aria-label": "Toast" })
     .class("panel")
     .children(
-      h.div
-        .class("panel-header")
-        .children(h.h2.class("panel-title").children("Toast")),
+      GalleryHeading(h, "Toast"),
       h.div
         .class("panel-body")
         .children(

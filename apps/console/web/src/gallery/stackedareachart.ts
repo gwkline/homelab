@@ -2,6 +2,8 @@ import { StackedAreaChart } from "@homelab/design/StackedAreaChart";
 import type { TimeSeriesPoint } from "@homelab/design/StackedAreaChart";
 import type { Html } from "effect/ui/html";
 
+import { GalleryHeading } from "./heading.ts";
+
 // The StackedAreaChart's gallery entry: three parts of one whole over a
 // fixed six-hour window, so the composition is what the eye reads. The
 // samples are constants and the theme toggle repaints the same shapes in
@@ -20,9 +22,7 @@ export const StackedAreaChartGallery = <M>(h: Html.H<M>) =>
     .attrs({ "aria-label": "StackedAreaChart" })
     .class("panel")
     .children(
-      h.div
-        .class("panel-header")
-        .children(h.h2.class("panel-title").children("StackedAreaChart")),
+      GalleryHeading(h, "StackedAreaChart"),
       h.div.class("panel-body").children(
         StackedAreaChart(h, {
           format: (value) => `${value}`,

@@ -7,6 +7,8 @@ import { EventList, Timeline } from "@homelab/design/Timeline";
 import type { TimelineEvent } from "@homelab/design/Timeline";
 import type { Html } from "effect/ui/html";
 
+import { GalleryHeading } from "./heading.ts";
+
 // Newest first, exactly as the caller ordered it: the primitive must not
 // sort these by time, which is why one time is deliberately out of order.
 const events: readonly TimelineEvent[] = [
@@ -36,9 +38,7 @@ export const TimelineGallery = <M>(h: Html.H<M>) =>
     .attrs({ "aria-label": "Timeline and EventList" })
     .class("panel")
     .children(
-      h.div
-        .class("panel-header")
-        .children(h.h2.class("panel-title").children("Timeline and EventList")),
+      GalleryHeading(h, "Timeline and EventList"),
       h.div.class("panel-body").children(
         h.p
           .class("muted")

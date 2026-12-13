@@ -23,28 +23,66 @@ const Probe = (options: SparklineOptions) =>
   });
 
 describe("the Sparkline", () => {
-  it.effect(
-    "draws one path for readable readings with the caller's label",
-    () =>
-      Effect.gen(function* () {
-        const root = yield* TestHost.mount(
-          Probe({
-            label: "Requests, rising across the window",
-            state: { _tag: "ok", readings: [2, 4, 3, 7, 9] },
-          }),
-          {}
-        );
-        const svg = root.get(Locator.attr("role", "img"));
-        assert.equal(
-          svg.attrs?.["aria-label"],
-          "Requests, rising across the window"
-        );
-        assert.equal(svg.attrs?.["data-sparkline-state"], "ok");
-        const path = root.get(Locator.tag("path"));
-        const d = path.attrs?.d ?? "";
-        assert.match(d, /^M /u);
-        assert.include(d, "L ");
-      }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
+  it.effect("summarizes the exact plotted latest value and range", () =>
+    Effect.gen(function* () {
+      const root = yield* TestHost.mount(
+        Probe({
+          label: "Requests, rising across the window",
+          state: { _tag: "ok", readings: [2, 4, 3, 7, 9] },
+        }),
+        {}
+      );
+      const svg = root.get(Locator.attr("role", "img"));
+      assert.equal(
+        svg.attrs?.["aria-label"],
+        "Requests, rising across the window: latest 9, range 2–9"
+      );
+      assert.equal(svg.attrs?.["data-sparkline-state"], "ok");
+      const path = root.get(Locator.tag("path"));
+      const d = path.attrs?.d ?? "";
+      assert.match(d, /^M /u);
+      assert.include(d, "L ");
+    }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
+  );
+
+  it.effect("keeps zero, sparse, single and caller-formatted values", () =>
+    Effect.gen(function* () {
+      const root = yield* TestHost.mount(
+        Probe({
+          label: "CPU history",
+          state: { _tag: "ok", readings: [0, 12.25, 0] },
+          format: (value) => `${value.toFixed(1)}%`,
+        }),
+        {}
+      );
+      assert.equal(
+        root.get(Locator.attr("role", "img")).attrs?.["aria-label"],
+        "CPU history: latest 0.0%, range 0.0%–12.3%"
+      );
+      const single = yield* TestHost.mount(
+        Probe({ label: "One sample", state: { _tag: "ok", readings: [0] } }),
+        {}
+      );
+      assert.equal(
+        single.get(Locator.attr("role", "img")).attrs?.["aria-label"],
+        "One sample: latest 0, range 0–0"
+      );
+    }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
+  );
+
+  it.effect("treats an empty ok series like missing data", () =>
+    Effect.gen(function* () {
+      const root = yield* TestHost.mount(
+        Probe({ label: "Requests", state: { _tag: "ok", readings: [] } }),
+        {}
+      );
+      assert.equal(root.text(), "No samples yet.");
+      assert.equal(Locator.all(root.container, Locator.tag("path")).length, 0);
+      assert.equal(
+        Locator.all(root.container, Locator.attr("role", "img")).length,
+        0
+      );
+    }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
   );
 
   it.effect("keeps a flat series flat", () =>

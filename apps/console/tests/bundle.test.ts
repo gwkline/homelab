@@ -5,8 +5,22 @@ import { Effect, Result } from "effect";
 import { assert } from "vitest";
 
 import { measureBundle } from "../perf/bundle.ts";
+import { decodeBundleManifestSync } from "../perf/decode.ts";
 
 const bytes = (value: string) => Buffer.from(value);
+
+it.effect(
+  "synchronously decodes the production manifest for browser checks",
+  () =>
+    Effect.sync(() => {
+      assert.deepEqual(
+        decodeBundleManifestSync(
+          '{"src/gallery/route.ts":{"file":"assets/gallery.js"}}'
+        ),
+        { "src/gallery/route.ts": { file: "assets/gallery.js" } }
+      );
+    })
+);
 
 it.effect(
   "measures each initial JS file once across static imports and cycles",

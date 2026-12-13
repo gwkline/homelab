@@ -9,6 +9,8 @@ import { Schema } from "effect";
 import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
+import { GalleryHeading } from "./heading.ts";
+
 const commands: readonly PaletteCommand[] = [
   { id: "machines", section: "Navigate", title: "Machines" },
   {
@@ -40,7 +42,7 @@ export const CommandPaletteGallery = Html.component({
   }),
   name: "CommandPaletteGallery",
 }).make({
-  init: () => ({ highlighted: 0, open: true, picked: null, query: "ma" }),
+  init: () => ({ highlighted: 0, open: false, picked: null, query: "" }),
   update: {
     ChangedDemoQuery: ($, { value }) =>
       $.evolve({ highlighted: 0, query: value }),
@@ -57,9 +59,7 @@ export const CommandPaletteGallery = Html.component({
       .attrs({ "aria-label": "CommandPalette" })
       .class("panel")
       .children(
-        h.div
-          .class("panel-header")
-          .children(h.h2.class("panel-title").children("CommandPalette")),
+        GalleryHeading(h, "CommandPalette"),
         h.div.class("panel-body palette-demo").children(
           h.p
             .class("muted")

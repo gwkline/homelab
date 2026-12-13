@@ -46,6 +46,7 @@ const value = <M>(h: Html.H<M>, fact: KeyValueFact) => {
   return h.dd.class("keyvaluegrid-value").children(
     fact.copyable === true
       ? CopyableValue(h, {
+          key: fact.term,
           props: {
             iconOnly: true,
             label: fact.copyLabel ?? fact.term,

@@ -162,7 +162,10 @@ describe("the StatTile", () => {
           value: "9",
         });
         const svg = root.get(Locator.tag("svg"));
-        assert.equal(svg.attrs?.["aria-label"], "Requests trend");
+        assert.equal(
+          svg.attrs?.["aria-label"],
+          "Requests trend: latest 7, range 2–7"
+        );
         assert.equal(svg.attrs?.["data-sparkline-state"], "ok");
         assert.match(root.get(Locator.tag("path")).attrs?.d ?? "", /^M /u);
         assert.lengthOf(root.all(Locator.tag("svg")), 1);

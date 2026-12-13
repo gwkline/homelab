@@ -5,6 +5,8 @@ import type { MeterThreshold } from "@homelab/design/Meter";
 import { Meter } from "@homelab/design/Meter";
 import type { Html } from "effect/ui/html";
 
+import { GalleryHeading } from "./heading.ts";
+
 const thresholds: readonly MeterThreshold[] = [
   { at: 0.6, status: "ok" },
   { at: 0.8, status: "warn" },
@@ -22,9 +24,7 @@ export const MeterGallery = <M>(h: Html.H<M>) =>
     .attrs({ "aria-label": "Meter" })
     .class("panel meter-gallery")
     .children(
-      h.div
-        .class("panel-header")
-        .children(h.h2.class("panel-title").children("Meter")),
+      GalleryHeading(h, "Meter"),
       h.div
         .class("panel-body")
         .children(

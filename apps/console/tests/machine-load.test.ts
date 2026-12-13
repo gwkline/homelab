@@ -67,7 +67,12 @@ const runLoad = (options: {
         usage: [],
         usageIssues: [],
         usageLastUpdatedAt: null,
-        usageTrend: { cpu: [], memory: [] },
+        usageTrend: {
+          cpu: [],
+          memory: [],
+          cpuStale: false,
+          memoryStale: false,
+        },
         usageUnavailable: false,
       }),
       machineChanges: Stream.empty,

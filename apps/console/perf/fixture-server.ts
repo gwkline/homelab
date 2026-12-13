@@ -1,3 +1,5 @@
+import { writeFileSync } from "node:fs";
+
 // Isolated performance fixture entry. It serves a deterministic 10k-machine
 // watch through the same server and RPC stream as production without wiring a
 // fixture switch into the production entry.
@@ -8,7 +10,7 @@ import { Kubernetes } from "@homelab/k8s/kubernetes";
 import type { ReconnectHooks } from "@homelab/k8s/reconnect";
 import type { KindSpec } from "@homelab/k8s/registry";
 import { VictoriaMetricsFake } from "@homelab/victoriametrics/fake";
-import { Config, Effect, Layer, Stream } from "effect";
+import { Config, Effect, Layer, Schedule, Stream } from "effect";
 
 import { consoleServer } from "../server/src/server.ts";
 
@@ -50,12 +52,34 @@ const fixtureServer = (
 
 NodeRuntime.runMain(
   Effect.gen(function* () {
+    const heapReport = yield* Config.String("CONSOLE_HEAP_REPORT").pipe(
+      Config.withDefault("")
+    );
     const rows = yield* Config.String("CONSOLE_PERF_ROWS").pipe(
       Config.withDefault("10000")
     );
     const values = Array.from({ length: Number(rows) }, (_, index) =>
       machineFixture(`agent-${index}`, true)
     );
-    return yield* fixtureServer(values);
+    return yield* Effect.scoped(
+      Effect.gen(function* () {
+        let heapPeak = process.memoryUsage().heapUsed;
+        if (heapReport !== "") {
+          yield* Effect.forkScoped(
+            Effect.repeat(
+              Effect.sync(() => {
+                heapPeak = Math.max(heapPeak, process.memoryUsage().heapUsed);
+              }),
+              Schedule.spaced("10 millis")
+            )
+          );
+          // slop: process exit hook captures the in-process V8 peak for this isolated server fixture
+          process.once("exit", () => {
+            writeFileSync(heapReport, `${heapPeak}\n`);
+          });
+        }
+        yield* fixtureServer(values);
+      })
+    );
   })
 );

@@ -77,21 +77,28 @@ export const CopyButton = Html.component({
       failed: { icon: "triangleAlert", label: "Copy failed" },
       idle: { icon: undefined, label: `Copy ${h.props.label}` },
     };
-    if (h.props.iconOnly === true) {
-      const { label } = state[status];
-      return IconButton(h, {
-        key: "copy",
-        onEmit: { Pressed: () => CopyButtonMessage.PressedCopy() },
-        props: { icon: state[status].icon ?? "copy", label, tooltip: label },
-      });
-    }
-    return Button(h, {
-      icon: state[status].icon,
-      label: state[status].label,
-      onClick: CopyButtonMessage.PressedCopy(),
-      size: "sm",
-      variant: "ghost",
-    });
+    const control =
+      h.props.iconOnly === true
+        ? (() => {
+            const { label } = state[status];
+            return IconButton(h, {
+              key: "copy",
+              onEmit: { Pressed: () => CopyButtonMessage.PressedCopy() },
+              props: {
+                icon: state[status].icon ?? "copy",
+                label,
+                tooltip: label,
+              },
+            });
+          })()
+        : Button(h, {
+            icon: state[status].icon,
+            label: state[status].label,
+            onClick: CopyButtonMessage.PressedCopy(),
+            size: "sm",
+            variant: "ghost",
+          });
+    return h.span.attr("aria-live", "polite").children(control);
   },
 });
 

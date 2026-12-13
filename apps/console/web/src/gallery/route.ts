@@ -16,12 +16,12 @@ import { CheckboxGallery } from "./checkbox.ts";
 import { CodeBlockGallery } from "./codeblock.ts";
 import { CommandPaletteGallery } from "./commandpalette.ts";
 import { CopyButtonGallery } from "./copybutton.ts";
+import { DataPrimitivesGallery } from "./data-primitives.ts";
 import { DataTableColumnGallery } from "./datatable-column.ts";
 import { DataTableCoreGallery } from "./datatable-core.ts";
 import { DataTableFilterGallery } from "./datatable-filter.ts";
 import { DataTableNarrowGallery } from "./datatable-narrow.ts";
 import { DataTableRowGallery } from "./datatable-row.ts";
-import { DataTableStatesGallery } from "./datatable-states.ts";
 import { DataTableUrlGallery } from "./datatable-url.ts";
 import { DialogGallery } from "./dialog.ts";
 import { DrawerGallery } from "./drawer.ts";
@@ -52,7 +52,10 @@ import { TimeSeriesChartGallery } from "./timeserieschart.ts";
 import { ToastGallery } from "./toast.ts";
 import { TopologyGallery } from "./topology.ts";
 
-export const GalleryMessage = UiSchema.TaggedEnum({});
+export const GalleryMessage = UiSchema.TaggedEnum({
+  DrawerClosed: {},
+  DrawerOpened: {},
+});
 
 // One gallery section: a title and what the primitive renders. Every
 // entry is a plain view fragment over the caller's h, so the gallery
@@ -63,6 +66,7 @@ export const GalleryDef = Html.component({
   // rather than a stateless fragment like every other entry.
   children: () => ({
     commandPalette: Component.child(CommandPaletteGallery, {}),
+    dataPrimitives: Component.child(DataPrimitivesGallery, {}),
     dataTableColumn: Component.child(DataTableColumnGallery, {}),
     dataTableCore: Component.child(DataTableCoreGallery, {}),
     dataTableFilter: Component.child(DataTableFilterGallery, {}),
@@ -70,14 +74,17 @@ export const GalleryDef = Html.component({
     timeSeriesChart: Component.child(TimeSeriesChartGallery, {}),
   }),
   message: GalleryMessage,
-  model: Schema.Null,
+  model: Schema.Struct({ drawerOpen: Schema.Boolean }),
   name: "Gallery",
 });
 
 export const GalleryLive = GalleryDef.make({
-  init: () => null,
-  update: () => null,
-  view: (h) =>
+  init: () => ({ drawerOpen: false }),
+  update: {
+    DrawerClosed: ($) => $.evolve({ drawerOpen: false }),
+    DrawerOpened: ($) => $.evolve({ drawerOpen: true }),
+  },
+  view: (h, model) =>
     h.section
       .attrs({ "aria-label": "Design gallery" })
       .class("page")
@@ -117,18 +124,22 @@ export const GalleryLive = GalleryDef.make({
         ToastGallery(h),
         TopologyGallery(h),
         DialogGallery(h),
-        DataTableStatesGallery(h),
         InlineAlertGallery(h),
         KeyValueGridGallery(h),
         KeyboardGallery(h),
         TimelineGallery(h),
         DataTableUrlGallery(h),
         DataTableNarrowGallery(h),
-        DrawerGallery(h),
+        DrawerGallery(h, {
+          onClose: () => GalleryMessage.DrawerClosed(),
+          onOpen: () => GalleryMessage.DrawerOpened(),
+          open: model.drawerOpen,
+        }),
         h.children.commandPalette(),
         h.children.dataTableColumn(),
         h.children.dataTableCore(),
         h.children.dataTableFilter(),
+        h.children.dataPrimitives(),
         h.children.dataTableRow(),
         h.children.timeSeriesChart()
       ),

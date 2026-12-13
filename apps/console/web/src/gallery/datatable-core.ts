@@ -14,6 +14,8 @@ import { Schema } from "effect";
 import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
+import { GalleryHeading } from "./heading.ts";
+
 interface DemoRow {
   readonly cpu: number;
   readonly memory: number;
@@ -85,9 +87,7 @@ export const DataTableCoreGallery = Html.component({
       .attrs({ "aria-label": "DataTable core" })
       .class("panel")
       .children(
-        h.div
-          .class("panel-header")
-          .children(h.h2.class("panel-title").children("DataTable core")),
+        GalleryHeading(h, "DataTable core"),
         h.div.class("panel-body").children(
           Button(h, {
             label:

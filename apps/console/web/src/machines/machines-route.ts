@@ -9,8 +9,15 @@ import type { NavEntry } from "../registry/page.ts";
 
 export const MachinesRoute = Route.make("/machines", {
   search: {
+    capacity: Schema.optional(Schema.Literals(["cpu", "memory", "disk"])),
     dir: Schema.optional(Schema.Literals(["asc", "desc"])),
     filter: Schema.optional(Schema.String),
+    page: Schema.optional(Schema.String),
+    pageSize: Schema.optional(
+      Schema.Literals(["2", "5", "10", "25", "50", "100"])
+    ),
+    readiness: Schema.optional(Schema.Literals(["ready", "not-ready"])),
+    role: Schema.optional(Schema.String),
     sort: Schema.optional(
       Schema.Literals([
         "name",
@@ -21,8 +28,10 @@ export const MachinesRoute = Route.make("/machines", {
         "memory",
         "disk",
         "age",
+        "change",
       ])
     ),
+    unhealthy: Schema.optional(Schema.Literals(["true"])),
   },
 });
 

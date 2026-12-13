@@ -3,13 +3,22 @@
 // world's table in under a second, no browser anywhere.
 import { it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
+import { KeyValueStore } from "effect/persistence";
 import { Router } from "effect/ui";
 import { assert, describe } from "vitest";
 
 import { MachinesClient } from "../web/src/client.ts";
+import { ageOf as detailAgeOf } from "../web/src/machines/machine-page-def.ts";
 import { clusterUsage } from "../web/src/machines/machines-list.ts";
 import {
+  ageOf,
+  currentPageOf,
+  lastChangeOf,
   machineOrder,
+  pageNumberOf,
+  pageSizeOf,
+  pageUrlValue,
+  streamLabelOf,
   tableStateOf,
 } from "../web/src/machines/machines-page-def.ts";
 import { MachinesPageLive } from "../web/src/machines/machines-page.ts";
@@ -30,6 +39,7 @@ describe("the page-test harness", () => {
         // real router.
         clients: Layer.mergeAll(
           Layer.succeed(MachinesClient, client),
+          KeyValueStore.layerMemory,
           Router.PatchSearch.toLayer(() =>
             Effect.succeed("navigated" as const)
           ),
@@ -41,6 +51,7 @@ describe("the page-test harness", () => {
         page: MachinesPageLive,
         props: {
           route: AppRoute.Machines({ params: {}, search: {} }),
+          savedFilters: [],
         },
       });
       const elapsedMs = performance.now() - startedAt;
@@ -73,6 +84,7 @@ describe("the page-test harness", () => {
         const text = yield* mountPage({
           clients: Layer.mergeAll(
             Layer.succeed(MachinesClient, client),
+            KeyValueStore.layerMemory,
             Router.PatchSearch.toLayer(() =>
               Effect.succeed("navigated" as const)
             ),
@@ -81,6 +93,7 @@ describe("the page-test harness", () => {
           page: MachinesPageLive,
           props: {
             route: AppRoute.Machines({ params: {}, search: {} }),
+            savedFilters: [],
           },
         });
         assert.include(text, "Metrics unavailable");
@@ -88,6 +101,20 @@ describe("the page-test harness", () => {
         assert.include(text, "42%");
       })
   );
+});
+
+it("bounds machine page input and clamps pages to the filtered collection", () => {
+  assert.equal(pageNumberOf(), 1);
+  assert.equal(pageNumberOf("0"), 1);
+  assert.equal(pageNumberOf("1.5"), 1);
+  assert.equal(pageNumberOf("9007199254740992"), 1);
+  assert.equal(pageSizeOf("1000"), 25);
+  assert.equal(pageSizeOf("50"), 50);
+  assert.equal(currentPageOf("99", 5, 2), 3);
+  assert.equal(currentPageOf("3", 3, 2), 2);
+  assert.equal(currentPageOf("99", 0, 2), 1);
+  assert.isUndefined(pageUrlValue(1));
+  assert.equal(pageUrlValue(3), "3");
 });
 
 const machine = (name: string, cpuCores: number) => ({
@@ -147,6 +174,50 @@ it("counts a real zero and excludes invalid over-capacity readings", () => {
   });
 });
 
+it("keeps missing usage readings last in either sort direction", () => {
+  const machines = [machine("missing", 1), machine("measured", 1)];
+  const usage = new Map([["measured", { name: "measured", cpuPercent: 25 }]]);
+  for (const dir of ["asc", "desc"] as const) {
+    assert.deepEqual(
+      machines
+        .toSorted(machineOrder("cpu", dir, usage))
+        .map(({ name }) => name),
+      ["measured", "missing"]
+    );
+  }
+});
+
+it("keeps condition-change age separate from machine stream freshness", () => {
+  const asOf = "2026-12-13T11:00:00Z";
+  const changed = {
+    ...machine("agent", 4),
+    conditions: [
+      {
+        lastTransitionTime: "2026-12-13T10:00:00Z",
+        status: "True" as const,
+        type: "Ready",
+      },
+    ],
+  };
+  assert.equal(lastChangeOf(changed, asOf), "1h");
+  assert.equal(lastChangeOf(machine("unknown", 1), asOf), "Unknown");
+  assert.equal(ageOf("malformed", asOf), "Unknown");
+  assert.equal(ageOf("2026-12-13T10:00:00Z", "malformed"), "Unknown");
+  const watch = {
+    lastUpdatedAt: asOf,
+    machines: [],
+    since: null,
+    status: "reconnecting" as const,
+    usage: [],
+    usageIssues: [],
+    usageLastUpdatedAt: null,
+    usageTrend: { cpu: [], memory: [], cpuStale: false, memoryStale: false },
+    usageUnavailable: false,
+  };
+  assert.include(streamLabelOf(watch, "reconnecting"), "Reconnecting");
+  assert.notInclude(streamLabelOf(watch, "reconnecting"), "NotReady");
+});
+
 it("waits for the first machine snapshot while preserving early refusal", () => {
   const watch = {
     lastUpdatedAt: null,
@@ -156,7 +227,7 @@ it("waits for the first machine snapshot while preserving early refusal", () => 
     usage: [],
     usageIssues: [],
     usageLastUpdatedAt: null,
-    usageTrend: { cpu: [], memory: [] },
+    usageTrend: { cpu: [], memory: [], cpuStale: false, memoryStale: false },
     usageUnavailable: false,
   };
   assert.deepEqual(tableStateOf({ asOf: null, data: watch, state: "live" }), {
@@ -175,6 +246,14 @@ it("waits for the first machine snapshot while preserving early refusal", () => 
     reason:
       "The Kubernetes API refused this read — the list below is the last known state.",
   });
+  assert.equal(
+    tableStateOf({
+      asOf: "2026-12-13T10:00:00Z",
+      data: { ...watch, lastUpdatedAt: "2026-12-13T10:00:00Z" },
+      state: "down",
+    }).kind,
+    "stale"
+  );
 });
 
 it("sorts missing usage last in either direction while keeping zero", () => {
@@ -198,4 +277,14 @@ it("sorts missing usage last in either direction while keeping zero", () => {
       ["used", "zero", "missing"]
     );
   }
+});
+
+it("formats Kubernetes timestamp ages consistently and safely", () => {
+  assert.equal(ageOf("2026-12-13T10:00:00Z", "2026-12-13T11:00:00Z"), "1h");
+  assert.equal(
+    detailAgeOf("2026-12-13T10:00:00Z", "2026-12-13T11:00:00Z"),
+    "1h"
+  );
+  assert.equal(detailAgeOf("malformed", "2026-12-13T11:00:00Z"), "Unknown");
+  assert.equal(detailAgeOf("2026-12-13T11:00:00Z", null), "—");
 });

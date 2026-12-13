@@ -5,14 +5,14 @@
 import { KeyValueGrid } from "@homelab/design/KeyValueGrid";
 import type { Html } from "effect/ui/html";
 
+import { GalleryHeading } from "./heading.ts";
+
 export const KeyValueGridGallery = <M>(h: Html.H<M>) =>
   h.section
     .attrs({ "aria-label": "KeyValueGrid" })
     .class("panel")
     .children(
-      h.div
-        .class("panel-header")
-        .children(h.h2.class("panel-title").children("KeyValueGrid")),
+      GalleryHeading(h, "KeyValueGrid"),
       h.div.class("panel-body").children(
         KeyValueGrid(h, {
           columns: 2,

@@ -101,6 +101,22 @@ body {
   --status: var(--fg-subtle);
 }
 
+.status[data-status="Running"] {
+  --status: var(--ok);
+}
+
+.status[data-status="Pending"] {
+  --status: var(--warn);
+}
+
+.status[data-status="Failed"] {
+  --status: var(--danger);
+}
+
+.status[data-status="Succeeded"] {
+  --status: var(--fg-subtle);
+}
+
 /* A usage reading that cannot be true: shown, named, and red — never
  * clamped into a plausible number. */
 .usage-issue {

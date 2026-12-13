@@ -10,6 +10,8 @@ import { Schema } from "effect";
 import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
+import { GalleryHeading } from "./heading.ts";
+
 // A fixed window: every sample a constant, so regeneration is
 // byte-identical and the readout's words never drift.
 const MINUTE = 60_000;
@@ -45,9 +47,7 @@ export const TimeSeriesChartGallery = Html.component({
       .attrs({ "aria-label": "TimeSeriesChart" })
       .class("panel")
       .children(
-        h.div
-          .class("panel-header")
-          .children(h.h2.class("panel-title").children("TimeSeriesChart")),
+        GalleryHeading(h, "TimeSeriesChart"),
         h.div.class("panel-body").children(
           TimeSeriesChart(h, {
             format: (value) => `${value}%`,

@@ -9,10 +9,11 @@ export type SparklineState =
   | { readonly _tag: "unavailable" };
 
 export interface SparklineOptions {
-  // The text alternative: names the series and the direction it moved,
-  // because the shape is invisible to assistive technology.
+  // Names the plotted series; the generated summary adds its observed values.
   readonly label: string;
   readonly state: SparklineState;
+  // Formats values in the caller's unit and at its meaningful precision.
+  readonly format?: ((value: number) => string) | undefined;
   // The box in viewBox units. The defaults are the spark tokens, so a
   // caller that has no opinion still gets the design's box.
   readonly width?: number | undefined;
@@ -98,9 +99,17 @@ export const Sparkline = <M>(h: Html.H<M>, options: SparklineOptions) => {
   }
   const width = options.width ?? WIDTH;
   const height = options.height ?? HEIGHT;
+  const { readings } = options.state;
+  const latest = readings.at(-1);
+  if (latest === undefined) {
+    return NoData(h);
+  }
+  const format = options.format ?? String;
+  const low = Math.min(...readings);
+  const high = Math.max(...readings);
   return h.svg
     .attrs({
-      "aria-label": options.label,
+      "aria-label": `${options.label}: latest ${format(latest)}, range ${format(low)}–${format(high)}`,
       "data-sparkline-state": "ok",
       height: String(height),
       preserveAspectRatio: "none",

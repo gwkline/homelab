@@ -1,5 +1,7 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { test as base } from "playwright/test";
@@ -24,6 +26,11 @@ const startConsole = (): Promise<ConsoleServer> =>
   // slop: node:child_process is callback-shaped; this promise is the spawn boundary
   // oxlint-disable-next-line promise/avoid-new
   new Promise((resolve, reject) => {
+    const authDir = mkdtempSync(path.join(tmpdir(), "console-e2e-"));
+    writeFileSync(
+      path.join(authDir, "users"),
+      "fixture=fixture@example.test\n"
+    );
     const child = spawn(
       process.execPath,
       ["--experimental-strip-types", DEV_ENTRY],
@@ -31,7 +38,9 @@ const startConsole = (): Promise<ConsoleServer> =>
         env: {
           // slop: the spawn env is this entry point's own wiring
           ...process.env,
+          CONSOLE_AUTH_DIR: authDir,
           CONSOLE_PORT: "0",
+          CONSOLE_TRUST_TAILNET_LOGIN: "true",
           CONSOLE_WEB_DIST: WEB_DIST,
         },
         stdio: ["ignore", "pipe", "pipe"],
@@ -49,6 +58,7 @@ const startConsole = (): Promise<ConsoleServer> =>
             if (child.exitCode === null) {
               child.kill("SIGTERM");
               await once(child, "exit");
+              rmSync(authDir, { force: true, recursive: true });
             }
           },
           url: `http://127.0.0.1:${port}`,
@@ -56,7 +66,10 @@ const startConsole = (): Promise<ConsoleServer> =>
       }
     };
     child.stdout?.on("data", started);
-    child.once("error", reject);
+    child.once("error", (error) => {
+      rmSync(authDir, { force: true, recursive: true });
+      reject(error);
+    });
     // slop: a plain watchdog over the callback-shaped spawn boundary
     setTimeout(
       () => reject(new Error(`console never listened: ${output}`)),
@@ -79,4 +92,10 @@ export const test = base.extend<Record<string, never>, WorkerFixtures>({
     },
     { scope: "worker" },
   ],
+  page: async ({ page }, use) => {
+    await page.setExtraHTTPHeaders({
+      "tailscale-user-login": "fixture@example.test",
+    });
+    await use(page);
+  },
 });

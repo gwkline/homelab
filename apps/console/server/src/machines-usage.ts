@@ -180,6 +180,8 @@ export interface TrendRefs {
   readonly trendRef: Ref.Ref<{
     readonly cpu: readonly TrendSample[];
     readonly memory: readonly TrendSample[];
+    readonly cpuStale: boolean;
+    readonly memoryStale: boolean;
   }>;
 }
 
@@ -188,20 +190,36 @@ export interface TrendRefs {
 // fold knows. A trend failure is logged and leaves the last trend in
 // place: a sparkline that stops moving is honest, one that empties
 // itself on a hiccup is not.
-const collectTrendOnce = (
+export const collectTrendOnce = (
   query: SeriesQuery,
   refs: TrendRefs
 ): Effect.Effect<void, MetricsError> =>
   Effect.gen(function* () {
-    const [cpuPoints, memoryPoints] = yield* Effect.all([
-      query('sum(rate(container_cpu_usage_seconds_total{id="/"}[5m]))', {
-        hours: TREND_HOURS,
-        stepSeconds: TREND_STEP_SECONDS,
-      }),
-      query('sum(container_memory_working_set_bytes{id="/"})', {
-        hours: TREND_HOURS,
-        stepSeconds: TREND_STEP_SECONDS,
-      }),
+    const [cpuResult, memoryResult] = yield* Effect.all([
+      Effect.result(
+        query('sum(rate(container_cpu_usage_seconds_total{id="/"}[5m]))', {
+          hours: TREND_HOURS,
+          stepSeconds: TREND_STEP_SECONDS,
+        }).pipe(
+          Effect.tapError((error) =>
+            Effect.logWarning(
+              `CPU usage trend unavailable: ${JSON.stringify(error)}`
+            )
+          )
+        )
+      ),
+      Effect.result(
+        query('sum(container_memory_working_set_bytes{id="/"})', {
+          hours: TREND_HOURS,
+          stepSeconds: TREND_STEP_SECONDS,
+        }).pipe(
+          Effect.tapError((error) =>
+            Effect.logWarning(
+              `memory usage trend unavailable: ${JSON.stringify(error)}`
+            )
+          )
+        )
+      ),
     ]);
     const machines = yield* Ref.get(refs.machinesRef);
     let totalCores = 0;
@@ -210,10 +228,18 @@ const collectTrendOnce = (
       totalCores += machine.cpuCores;
       totalBytes += machine.memoryBytes;
     }
-    yield* Ref.set(refs.trendRef, {
-      cpu: trendOf(cpuPoints, totalCores),
-      memory: trendOf(memoryPoints, totalBytes),
-    });
+    yield* Ref.update(refs.trendRef, (previous) => ({
+      cpu:
+        cpuResult._tag === "Success"
+          ? trendOf(cpuResult.success, totalCores)
+          : previous.cpu,
+      cpuStale: cpuResult._tag === "Failure",
+      memory:
+        memoryResult._tag === "Success"
+          ? trendOf(memoryResult.success, totalBytes)
+          : previous.memory,
+      memoryStale: memoryResult._tag === "Failure",
+    }));
   });
 
 // The trend poll is slower than the usage poll: a sparkline's shape
@@ -252,7 +278,7 @@ export const forkTrendPoll = (
       stepSeconds: window.stepSeconds,
     });
   }, refs).pipe(
-    Effect.catchTag("MetricsError", (error) =>
+    Effect.tapError((error) =>
       Effect.logWarning(`usage trend unavailable: ${JSON.stringify(error)}`)
     ),
     Effect.andThen(publish),

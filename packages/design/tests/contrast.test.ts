@@ -181,3 +181,23 @@ it("every text token meets WCAG AA against every background it is painted on", (
     .join("\n");
   assert.deepEqual(failing, [], `pairs under ${AA}:1:\n${report}`);
 });
+
+it("disabled control labels meet the same token contrast threshold in both themes", () => {
+  const disabledPairs = [
+    ...checkTheme(light, "light"),
+    ...checkTheme(dark, "dark"),
+  ].filter(([name]) => name.endsWith("--fg-subtle on --surface-muted"));
+  assert.equal(
+    disabledPairs.length,
+    2,
+    "each theme reports the disabled label pair"
+  );
+  const failing = disabledPairs.filter(([, ratio]) => ratio < AA);
+  assert.deepEqual(
+    failing,
+    [],
+    `disabled labels use --fg-subtle on --surface-muted and must meet ${AA}:1:\n${failing
+      .map(([name, ratio]) => `${name}: ${ratio.toFixed(2)}`)
+      .join("\n")}`
+  );
+});

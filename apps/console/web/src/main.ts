@@ -11,9 +11,10 @@ import { BrowserRouter, BrowserHost } from "effect/ui/html";
 
 import { App } from "./app.ts";
 import { MachinesClient } from "./client.ts";
+import { MachineQueries } from "./machines/queries.ts";
+import { loadMachineSavedFilters } from "./machines/saved-filters.ts";
 
 import "./styles.css";
-import { MachineQueries } from "./machines/queries.ts";
 import { AppRoute } from "./registry/routes.ts";
 import { restoreShellScroll } from "./shell/scroll.ts";
 import { savedTheme } from "./theme.ts";
@@ -40,9 +41,14 @@ const mount = (
   const Main = Layer.unwrap(
     Effect.gen(function* () {
       const initialTheme = yield* savedTheme;
+      const initialSavedFilters = yield* loadMachineSavedFilters;
       const { route } = yield* Router.props(AppRoute);
       yield* restoreShellScroll(container);
-      return BrowserHost.mount(App, { initialTheme, route }, container);
+      return BrowserHost.mount(
+        App,
+        { initialSavedFilters, initialTheme, route },
+        container
+      );
     })
   ).pipe(
     Layer.provide([
@@ -68,15 +74,6 @@ const mount = (
   );
   return Main;
 };
-
-// The canonical list route keeps its search parameters on a direct visit.
-if (location.pathname === "/") {
-  history.replaceState(
-    history.state,
-    "",
-    `/machines${location.search}${location.hash}`
-  );
-}
 
 const root = document.querySelector("#app");
 if (root === null) {

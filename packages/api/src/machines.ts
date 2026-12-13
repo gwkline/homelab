@@ -71,7 +71,9 @@ export const MachinesWatch = Schema.Struct({
   // answer — an absent trend renders no sparkline, never a flat zero.
   usageTrend: Schema.Struct({
     cpu: Schema.Array(TrendSample),
+    cpuStale: Schema.Boolean,
     memory: Schema.Array(TrendSample),
+    memoryStale: Schema.Boolean,
   }),
   // The usage section degrades as one: when the metrics boundary is
   // unreachable, the UI marks the last successful readings stale and

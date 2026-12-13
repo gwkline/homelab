@@ -5,6 +5,8 @@
 import { CodeBlock, YamlViewer } from "@homelab/design/CodeBlock";
 import type { Html } from "effect/ui/html";
 
+import { GalleryHeading } from "./heading.ts";
+
 const manifest = `apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -29,9 +31,7 @@ export const CodeBlockGallery = <M>(h: Html.H<M>) =>
     .attrs({ "aria-label": "CodeBlock" })
     .class("panel")
     .children(
-      h.div
-        .class("panel-header")
-        .children(h.h2.class("panel-title").children("CodeBlock")),
+      GalleryHeading(h, "CodeBlock"),
       h.div.class("panel-body").children(
         h.p
           .class("muted")

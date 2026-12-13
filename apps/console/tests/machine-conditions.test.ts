@@ -122,19 +122,25 @@ it.effect("renders condition status and transition times", () =>
     );
     assert.deepEqual(
       badges.map((badge) => Locator.textOf(badge)),
-      ["True", "False", "False", "False", "False"]
+      [
+        "Ready True",
+        "MemoryPressure False",
+        "DiskPressure False",
+        "PIDPressure False",
+        "NetworkUnavailable False",
+      ]
     );
     assert.equal(
       Locator.all(root.container, Locator.attr("data-status", "warn")).map(
         Locator.textOf
       )[0],
-      "Unknown"
+      "Vendor Unknown"
     );
     assert.equal(
       Locator.all(root.container, Locator.attr("data-status", "neutral")).map(
         Locator.textOf
       )[0],
-      "True"
+      "Other True"
     );
     const text = root.text();
     assert.include(text, "LongReason".repeat(20));

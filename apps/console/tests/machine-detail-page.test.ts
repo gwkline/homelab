@@ -1,9 +1,11 @@
 import { it } from "@effect/vitest";
 import type { MachineLoad, PodsWatch } from "@homelab/api/machines";
+import type { Machine } from "@homelab/domain/machine";
 import { Effect, Layer } from "effect";
 import { assert } from "vitest";
 
 import { MachinesClient } from "../web/src/client.ts";
+import { pointsInRange } from "../web/src/machines/machine-page-def.ts";
 import { MachinePageLive } from "../web/src/machines/machine-page.ts";
 import { mountPage } from "../web/test/harness/mount-page.ts";
 import { machinesClientOf } from "./support/machines-scenario.ts";
@@ -28,16 +30,20 @@ const pods: PodsWatch = {
       nodeName: "server",
       phase: "Running",
       restarts: 0,
-      waitingReason: null,
+      waitingReason: "CrashLoopBackOff",
       created: "2026-12-01T00:00:00Z",
     },
   ],
 };
 
-const render = (value: MachineLoad) =>
+const render = (
+  value: MachineLoad,
+  machineOverrides?: Readonly<Record<string, Partial<Machine>>>
+) =>
   Effect.gen(function* () {
     const client = yield* machinesClientOf("healthy", {
       load: value,
+      ...(machineOverrides === undefined ? {} : { machineOverrides }),
       status: "permission-denied",
       pods,
     });
@@ -56,12 +62,48 @@ it.effect(
       assert.include(text, "permission denied");
       assert.include(text, "Facts");
       assert.include(text, "fixture-pod");
+      assert.include(text, "Running");
+      assert.include(text, "Waiting: CrashLoopBackOff");
       assert.include(text, "KubeletReady");
       assert.notInclude(text, "kubelet is posting ready status");
       assert.match(text, /CPU\s*Current:\s*0%/u);
       assert.match(text, /Memory\s*Current:\s*50%/u);
-      assert.match(text, /Disk\s*Current:\s*no samples\./u);
-      assert.match(text, /DiskCurrent: no samples\.0%50%100%/u);
+      assert.match(text, /PVC utilization\s*Current:\s*no samples\./u);
+      assert.match(text, /PVC utilizationCurrent: no samples\.0%50%100%/u);
+    })
+);
+
+it.effect(
+  "machine detail keeps valid sibling facts and safely shows partial conditions",
+  () =>
+    Effect.gen(function* () {
+      const text = yield* render(load, {
+        server: {
+          created: "malformed creation timestamp",
+          internalIp: null,
+          kubeletVersion: "",
+          conditions: [
+            {
+              lastTransitionTime: "malformed timestamp",
+              reason: "KubeletNotReady",
+              status: "False",
+              type: "Ready",
+            },
+          ],
+        },
+      });
+      assert.include(text, "Some optional machine data is unavailable");
+      assert.include(text, "Address");
+      assert.include(text, "Unavailable (Unknown)");
+      assert.include(text, "Cores");
+      assert.include(text, "Memory");
+      assert.include(text, "KubeletNotReady");
+      assert.include(text, "Transition time unavailable");
+      assert.notInclude(text, "Invalid Date");
+      assert.include(text, "1h");
+      assert.include(text, "6h");
+      assert.include(text, "24h");
+      assert.include(text, "PVC utilization");
     })
 );
 
@@ -74,7 +116,7 @@ it.effect(
         disk: { _tag: "ok", value: 67 },
         diskHistory: { _tag: "failed" },
       });
-      assert.match(text, /Disk\s*Current:\s*67%/u);
+      assert.match(text, /PVC utilization\s*Current:\s*67%/u);
       assert.include(text, "History: metrics query failed.");
       assert.notInclude(text, "History: no samples.");
       assert.match(text, /CPUCurrent: 0%0%50%100%/u);
@@ -94,3 +136,24 @@ it.effect("labels an empty history separately from a failed query", () =>
     assert.notInclude(text, "History: metrics query failed.");
   })
 );
+
+it("selects supported history ranges in chronological order with inclusive bounds", () => {
+  const points = [
+    { at: 10_000, value: 0 },
+    { at: 3_610_000, value: 3 },
+    { at: 3_609_999, value: 2 },
+    { at: 9999, value: 9 },
+  ];
+  assert.deepEqual(pointsInRange(points, 3_610_000, "1h"), [
+    { at: 10_000, value: 0 },
+    { at: 3_609_999, value: 2 },
+    { at: 3_610_000, value: 3 },
+  ]);
+  assert.deepEqual(pointsInRange([], 3_610_000, "6h"), []);
+  assert.deepEqual(pointsInRange(points, 3_610_000, "24h"), [
+    { at: 9999, value: 9 },
+    { at: 10_000, value: 0 },
+    { at: 3_609_999, value: 2 },
+    { at: 3_610_000, value: 3 },
+  ]);
+});
