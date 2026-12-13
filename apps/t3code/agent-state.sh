@@ -52,14 +52,94 @@ _agent_state_copy() {
 # _agent_state_sqlite <from> <to> <delete: 1|0> [excluded...]: copy every
 # database under <from> to <to> with the backup API (written to a temporary
 # name, then renamed), drop stale -wal/-shm/-journal files next to the copy,
-# and with delete=1 remove databases that no longer exist in <from>.
+# and with delete=1 remove databases that no longer exist in <from>. A
+# quiescent database with an unchanged backup can skip repeated saves; it is
+# eligible for a full refresh after 30 minutes. Restore always takes a copy.
 _agent_state_sqlite() {
   python3 - "$@" <<'__PY__'
-import os, shutil, sqlite3, sys
+import hashlib, json, os, shutil, sqlite3, stat, sys, tempfile, time
 
 src, dst, delete, excluded = sys.argv[1], sys.argv[2], sys.argv[3] == "1", set(sys.argv[4:])
 SUFFIXES = (".db", ".sqlite")
 SIDECARS = ("-wal", "-shm", "-journal")
+CACHE = os.environ.get("AGENT_STATE_SQLITE_CACHE", "/tmp/t3-agent-state-sqlite-cache")
+MAX_IDLE_NS = 30 * 60 * 1_000_000_000
+
+# Cache is an optimization, never an authority: a lost, invalid or unwritable
+# cache must cause another backup. No cache is used for restore. Fingerprint
+# both ends so a replaced, edited or missing backup can never be skipped.
+def file_token(path):
+    try:
+        st = os.stat(path)
+        if not stat.S_ISREG(st.st_mode):
+            return None
+        return [st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns]
+    except OSError:
+        return None
+
+def quiescent_token(path):
+    token = file_token(path)
+    if token is None:
+        return None
+    try:
+        # An open WAL may contain commits not reflected by the database's
+        # inode/mtime; never skip it. SQLite itself may briefly create an empty
+        # WAL when it opens an idle database, which contains no commits.
+        try:
+            if os.stat(path + "-wal").st_size:
+                return None
+        except FileNotFoundError:
+            pass
+        # A rollback journal, even an empty one, indicates an in-flight writer.
+        if os.path.lexists(path + "-journal"):
+            return None
+    except OSError:
+        return None
+    return token
+
+def cache_path(s, d):
+    key = hashlib.sha256(os.fsencode(s) + b"\0" + os.fsencode(d)).hexdigest()
+    return os.path.join(CACHE, key + ".json")
+
+def can_skip(s, d, source_token):
+    if not delete or source_token is None or any(os.path.lexists(d + side) for side in SIDECARS):
+        return False
+    dest_token = file_token(d)
+    if dest_token is None:
+        return False
+    try:
+        with open(cache_path(s, d), encoding="utf-8") as f:
+            cached = json.load(f)
+        age = time.time_ns() - cached["recorded_ns"]
+        return (cached["source"] == source_token and cached["dest"] == dest_token
+                and 0 <= age < MAX_IDLE_NS)
+    except (OSError, ValueError, TypeError, KeyError):
+        return False
+
+def remember(s, d, before):
+    # A write during the backup can mean its snapshot predates the current
+    # source. Record only a source that stayed quiescent and unchanged across
+    # the copy, so the next pass otherwise performs a full backup again.
+    after = quiescent_token(s)
+    dest_token = file_token(d)
+    if not delete or before is None or before != after or dest_token is None:
+        return
+    tmpname = None
+    try:
+        os.makedirs(CACHE, mode=0o700, exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=CACHE, delete=False) as f:
+            tmpname = f.name
+            json.dump({"source": after, "dest": dest_token, "recorded_ns": time.time_ns()}, f)
+        os.replace(tmpname, cache_path(s, d))
+        tmpname = None
+    except OSError:
+        pass
+    finally:
+        if tmpname is not None:
+            try:
+                os.remove(tmpname)
+            except OSError:
+                pass
 
 def remove(path):
     for p in [path] + [path + s for s in SIDECARS]:
@@ -92,6 +172,9 @@ wanted = databases(src)
 for rel in sorted(wanted):
     s, d = os.path.join(src, rel), os.path.join(dst, rel)
     os.makedirs(os.path.dirname(d), exist_ok=True)
+    before = quiescent_token(s) if delete else None
+    if can_skip(s, d, before):
+        continue
     tmp = "%s.tmp-%d" % (d, os.getpid())
     try:
         try:
@@ -106,6 +189,7 @@ for rel in sorted(wanted):
             if os.path.exists(d + side):
                 os.remove(d + side)
         os.replace(tmp, d)
+        remember(s, d, before)
     except (OSError, sqlite3.Error) as e:
         failed = True
         print("[agent-state] cannot copy %s: %s" % (s, e), file=sys.stderr)
