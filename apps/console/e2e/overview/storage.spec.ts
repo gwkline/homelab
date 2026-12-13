@@ -38,9 +38,13 @@ test("Storage navigation, URL state, responsive views, themes and accessibility"
     page.getByRole("heading", { exact: true, name: "Storage" })
   ).toBeVisible();
   await expect(
-    page.getByText(/Observed kubelet volume statistics only/u)
+    page.getByText(
+      /Filesystem pressure observed through kubelet volume statistics/u
+    )
   ).toBeVisible();
-  const table = page.getByRole("table", { name: "Observed volumes" });
+  const table = page.getByRole("table", {
+    name: "Observed kubelet filesystem series",
+  });
   await expect(
     table.getByRole("link", { name: "agents/console-data" })
   ).toBeVisible();
@@ -58,21 +62,39 @@ test("Storage navigation, URL state, responsive views, themes and accessibility"
   await expect(
     table.getByRole("link", { name: "agents/console-data" })
   ).toHaveCount(0);
+  await page
+    .getByRole("textbox", { name: "Filter volumes" })
+    .fill("not-a-claim");
+  await expect(
+    page.getByText("No observed claims match this filter.")
+  ).toBeVisible();
+  await expect(page).toHaveURL(/filter=not-a-claim/u);
   await page.getByRole("textbox", { name: "Filter volumes" }).fill("");
+  await page.getByLabel("Node scope").selectOption("agent-1");
+  await expect(page).toHaveURL(/node=agent-1/u);
+  await expect(
+    table.getByRole("link", { name: "agents/cache-data" })
+  ).toBeVisible();
+  await expect(
+    table.getByRole("link", { name: "agents/console-data" })
+  ).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByLabel("Node scope")).toHaveValue("agent-1");
 
   await page.goto(
-    `${console.url}/storage?namespace=database&claim=pg-primary&sort=utilization&dir=desc`
+    `${console.url}/storage?namespace=database&claim=pg-primary&sort=utilization&dir=desc&range=6h`
   );
+  await expect(page.getByLabel("Comparison period")).toHaveValue("6h");
   await expect(
     page.getByRole("heading", { name: "database/pg-primary" })
   ).toBeVisible();
   await expect(
-    page.getByRole("img", { name: /Used bytes over the last 24 hours/u })
+    page.getByRole("img", { name: /Kubelet-reported used bytes over 6h/u })
   ).toBeVisible();
   await page.reload();
   await expect(page).toHaveURL(/namespace=database.*claim=pg-primary/u);
   await expect(
-    page.getByRole("img", { name: /Used bytes over the last 24 hours/u })
+    page.getByRole("img", { name: /Kubelet-reported used bytes over 6h/u })
   ).toBeVisible();
 
   await page.getByRole("button", { name: "Switch to dark theme" }).click();
@@ -116,8 +138,8 @@ test("Storage distinguishes empty, partial, denied, failed and unavailable metri
   for (const entry of cases) {
     const fixture = await storageConsole(entry.state);
     await page.goto(`${fixture.url}/storage`);
-    await expect(page.locator(".storage-freshness")).toContainText(
-      entry.expected
-    );
+    await expect(
+      page.locator(".storage-status-block .storage-freshness")
+    ).toContainText(entry.expected);
   }
 });

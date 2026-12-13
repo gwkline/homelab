@@ -9,8 +9,10 @@ export const StorageRoute = Route.make("/storage", {
     dir: Schema.optional(Schema.Literals(["asc", "desc"])),
     filter: Schema.optional(Schema.String),
     namespace: Schema.optional(Schema.String),
+    node: Schema.optional(Schema.String),
     page: Schema.optional(Schema.String),
     pageSize: Schema.optional(Schema.Literals(["10", "25", "50", "100"])),
+    range: Schema.optional(Schema.Literals(["1h", "6h", "24h", "7d"])),
     sort: Schema.optional(
       Schema.Literals([
         "claim",

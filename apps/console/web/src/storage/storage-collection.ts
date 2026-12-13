@@ -1,4 +1,4 @@
-import type { StorageSnapshot } from "@homelab/api/storage";
+import type { StorageSnapshot, StorageTrends } from "@homelab/api/storage";
 
 import type { AppRoute } from "../registry/routes.ts";
 import {
@@ -12,6 +12,37 @@ import {
 } from "./storage-page-def.ts";
 import { VolumeRows } from "./volume-rows.ts";
 
+const trendMessageOf = (
+  trends: StorageTrends | null,
+  status: "connecting" | "down" | "live"
+): string => {
+  if (trends === null) {
+    return status === "connecting"
+      ? "Loading range comparisons…"
+      : "Range comparisons unavailable; growth sort has unknown values.";
+  }
+  if (status === "down") {
+    return `Stale range comparison (${trends.state}) · last queried ${trends.queriedAt}. Reload to retry.`;
+  }
+  if (trends.state === "denied") {
+    return "Metrics access denied for range comparisons.";
+  }
+  if (trends.state === "unavailable") {
+    return "Metrics range history is unavailable. Reload to retry.";
+  }
+  if (trends.state === "failed") {
+    return "Metrics range history failed validation. Reload to retry.";
+  }
+  if (trends.state === "empty") {
+    return "No range samples were returned.";
+  }
+  if (trends.state === "partial") {
+    return `Comparisons are sparse, invalid, or capped at the 250 fastest returned series · queried ${trends.queriedAt}`;
+  }
+  return `Compared actual samples over ${trends.range} · queried ${trends.queriedAt}`;
+};
+
+const Page = StoragePageDef;
 const stateMessage: Record<StorageSnapshot["state"], string> = {
   available: "Live metrics snapshot",
   denied: "Metrics access denied",
@@ -26,7 +57,7 @@ type StorageRouteValue = Extract<
   { readonly _tag: "Storage" }
 >;
 
-export const StorageStatus = StoragePageDef.fragment(
+export const StorageStatus = Page.fragment(
   (
     h,
     props: {
@@ -78,34 +109,57 @@ export const StorageStatus = StoragePageDef.fragment(
   }
 );
 
-export const StorageCollection = StoragePageDef.fragment(
+export const StorageCollection = Page.fragment(
   (
     h,
     props: {
       readonly machines: ReadonlySet<string>;
       readonly route: StorageRouteValue;
       readonly snapshot: StorageSnapshot;
+      readonly trends: StorageTrends | null;
+      readonly trendStatus: "connecting" | "down" | "live";
     }
   ) => {
-    const { machines, route, snapshot } = props;
-    const filtered = filterVolumes(snapshot.volumes, route.search.filter ?? "");
-    const sort = route.search.sort ?? "utilization";
+    const { machines, route, snapshot, trends, trendStatus } = props;
+    const filtered = filterVolumes(
+      snapshot.volumes,
+      route.search.filter ?? "",
+      route.search.namespace,
+      route.search.node
+    );
+    const sort = route.search.sort ?? "growth";
     const dir = route.search.dir ?? "desc";
-    const ordered = sortVolumes(filtered, sort, dir);
+    const ordered = sortVolumes(
+      filtered,
+      sort,
+      dir,
+      trends?.series,
+      route.search.node
+    );
     const size = pageSizeOf(route.search.pageSize);
     const pageCount = pageCountOf(ordered.length, size);
     const page = Math.min(pageNumberOf(route.search.page), pageCount);
     const visible = ordered.slice((page - 1) * size, page * size);
     const columns = [
       ["utilization", "Closest to full"],
-      ["growth", "24h growth"],
+      ["growth", `${route.search.range ?? "24h"} growth`],
       ["used", "Used"],
       ["available", "Available"],
       ["capacity", "Capacity"],
       ["namespace", "Namespace"],
       ["claim", "Claim"],
     ] as const;
+    const trendMessage = trendMessageOf(trends, trendStatus);
     return h.div.class("storage-results").children(
+      h.p
+        .attrs({
+          role:
+            trends?.state === "denied" || trends?.state === "failed"
+              ? "alert"
+              : "status",
+        })
+        .class("storage-freshness")
+        .children(trendMessage),
       h.div
         .class("storage-sort")
         .attrs({ "aria-label": "Sort observed volumes", role: "group" })
@@ -131,8 +185,11 @@ export const StorageCollection = StoragePageDef.fragment(
             .children("No observed claims match this filter.")
         : VolumeRows(h, {
             machines,
+            range: route.search.range ?? "24h",
             selectedClaim: route.search.claim,
             selectedNamespace: route.search.namespace,
+            selectedNode: route.search.node,
+            trends: trends?.series ?? [],
             volumes: visible,
           }),
       h.div.class("storage-pagination").children(

@@ -15,9 +15,45 @@ import { VolumeHistory } from "./volume-history.ts";
 
 import "./storage.css";
 
+const transportOf = (
+  state: "connecting" | "denied" | "down" | "live" | "reconnecting"
+) => {
+  if (state === "connecting") {
+    return "connecting" as const;
+  }
+  if (state === "down") {
+    return "down" as const;
+  }
+  return "live" as const;
+};
+
 const StoragePage = StoragePageDef.make({
   init: () => ({ historyHoverAt: null }),
   update: {
+    ChangeNamespace: ($, { value }) => {
+      const { route } = $.props;
+      return route._tag === "Storage"
+        ? $.run(
+            Router.patchSearch(AppRoute, route, {
+              claim: undefined,
+              namespace: value || undefined,
+              node: undefined,
+              page: undefined,
+            }).pipe(Command.asNoop)
+          )
+        : $.model;
+    },
+    ChangeNode: ($, { value }) => {
+      const { route } = $.props;
+      return route._tag === "Storage"
+        ? $.run(
+            Router.patchSearch(AppRoute, route, {
+              node: value || undefined,
+              page: undefined,
+            }).pipe(Command.asNoop)
+          )
+        : $.model;
+    },
     ChangePage: ($, { page }) => {
       const { route } = $.props;
       return route._tag === "Storage"
@@ -39,6 +75,17 @@ const StoragePage = StoragePageDef.make({
           )
         : $.model;
     },
+    ChangeRange: ($, { value }) => {
+      const { route } = $.props;
+      return route._tag === "Storage"
+        ? $.run(
+            Router.patchSearch(AppRoute, route, {
+              page: undefined,
+              range: value,
+            }).pipe(Command.asNoop)
+          )
+        : $.model;
+    },
     ClearSelection: ($) => {
       const { route } = $.props;
       return route._tag === "Storage"
@@ -46,6 +93,7 @@ const StoragePage = StoragePageDef.make({
             Router.patchSearch(AppRoute, route, {
               claim: undefined,
               namespace: undefined,
+              node: undefined,
             }).pipe(Command.asNoop)
           )
         : $.model;
@@ -68,13 +116,15 @@ const StoragePage = StoragePageDef.make({
         }).pipe(Command.asNoop)
       );
     },
-    SelectedVolume: ($, { claim, namespace }) => {
+    SelectedVolume: ($, { claim, namespace, node }) => {
       const { route } = $.props;
       return route._tag === "Storage"
         ? $.run(
-            Router.patchSearch(AppRoute, route, { claim, namespace }).pipe(
-              Command.asNoop
-            )
+            Router.patchSearch(AppRoute, route, {
+              claim,
+              namespace,
+              node,
+            }).pipe(Command.asNoop)
           )
         : $.model;
     },
@@ -96,6 +146,8 @@ const StoragePage = StoragePageDef.make({
     const reading = readQuery(h.queries.storage);
     const snapshot = reading.data;
     const machines = readStream(h.queries.machines).data;
+    const trendReading = readQuery(h.queries.trends);
+    const trends = trendReading.data;
     const selected =
       route.search.claim !== undefined && route.search.namespace !== undefined;
     return h.section
@@ -117,17 +169,93 @@ const StoragePage = StoragePageDef.make({
           placeholder: "Search namespace or claim…",
           search: route.search.filter ?? "",
         }),
+        h.div.class("storage-insight-controls").children(
+          h.label.children(
+            h.span.children("Comparison period"),
+            h.select
+              .attrs({ "aria-label": "Comparison period" })
+              .value(route.search.range ?? "24h")
+              .on("change", ({ value }) => {
+                const range =
+                  (["1h", "6h", "24h", "7d"] as const).find(
+                    (item) => item === value
+                  ) ?? "24h";
+                return StorageMessage.ChangeRange({ value: range });
+              })
+              .children(
+                ...(
+                  [
+                    ["1h", "Last hour"],
+                    ["6h", "Last 6 hours"],
+                    ["24h", "Last 24 hours"],
+                    ["7d", "Last 7 days"],
+                  ] as const
+                ).map(([value, label]) =>
+                  h.option.attrs({ value }).children(label)
+                )
+              )
+          ),
+          snapshot === null
+            ? null
+            : h.label.children(
+                h.span.children("Namespace scope"),
+                h.select
+                  .attrs({ "aria-label": "Namespace scope" })
+                  .value(route.search.namespace ?? "")
+                  .on("change", ({ value }) =>
+                    StorageMessage.ChangeNamespace({ value })
+                  )
+                  .children(
+                    h.option.attrs({ value: "" }).children("All namespaces"),
+                    ...[
+                      ...new Set(
+                        snapshot.volumes.map((volume) => volume.namespace)
+                      ),
+                    ]
+                      .toSorted()
+                      .map((namespace) =>
+                        h.option.attrs({ value: namespace }).children(namespace)
+                      )
+                  )
+              ),
+          snapshot === null
+            ? null
+            : h.label.children(
+                h.span.children("Node scope"),
+                h.select
+                  .attrs({ "aria-label": "Node scope" })
+                  .value(route.search.node ?? "")
+                  .on("change", ({ value }) =>
+                    StorageMessage.ChangeNode({ value })
+                  )
+                  .children(
+                    h.option
+                      .attrs({ value: "" })
+                      .children("All observed nodes"),
+                    ...[
+                      ...new Set(
+                        snapshot.volumes.flatMap((volume) =>
+                          volume.observations.flatMap((observation) =>
+                            observation.node === null ? [] : [observation.node]
+                          )
+                        )
+                      ),
+                    ]
+                      .toSorted()
+                      .map((node) =>
+                        h.option.attrs({ value: node }).children(node)
+                      )
+                  )
+              )
+        ),
         h.p
           .class("storage-scope")
           .children(
-            "Observed kubelet volume statistics only. Used, available and capacity are reported readings; this page does not measure directory usage or physical SSD totals. Local-path may report the same node filesystem for multiple claims, so readings remain separate and are never added."
+            "Filesystem pressure observed through kubelet volume statistics. These readings are not per-claim consumption, directory usage, physical SSD totals, or Git worktree size. Local-path may expose shared filesystem growth through multiple claims; keep claim, namespace and node scopes separate and never sum them. The metric has no stable PVC UID, so replacements reusing the same labels cannot be distinguished."
           ),
         StorageStatus(h, {
           snapshot,
-          transport:
-            reading.state === "connecting" || reading.state === "down"
-              ? reading.state
-              : "live",
+          transport: transportOf(reading.state),
         }),
         snapshot === null
           ? null
@@ -135,6 +263,8 @@ const StoragePage = StoragePageDef.make({
               machines: machineSetOf(machines ?? undefined),
               route,
               snapshot,
+              trendStatus: transportOf(trendReading.state),
+              trends,
             }),
         selected
           ? VolumeHistory(
@@ -142,6 +272,8 @@ const StoragePage = StoragePageDef.make({
               snapshot,
               route.search.claim,
               route.search.namespace,
+              route.search.node,
+              route.search.range ?? "24h",
               model.historyHoverAt,
               (at) => StorageMessage.HoveredHistory({ at })
             )
