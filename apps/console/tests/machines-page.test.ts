@@ -9,7 +9,9 @@ import { assert, describe } from "vitest";
 import { MachinesClient } from "../web/src/client.ts";
 import { clusterUsage } from "../web/src/machines/machines-list.ts";
 import {
+  lastChangeOf,
   machineOrder,
+  streamLabelOf,
   tableStateOf,
 } from "../web/src/machines/machines-page-def.ts";
 import { MachinesPageLive } from "../web/src/machines/machines-page.ts";
@@ -145,6 +147,35 @@ it("counts a real zero and excludes invalid over-capacity readings", () => {
     value: 0,
     covered: 1,
   });
+});
+
+it("keeps condition-change age separate from machine stream freshness", () => {
+  const asOf = "2026-12-13T11:00:00Z";
+  const changed = {
+    ...machine("agent", 4),
+    conditions: [
+      {
+        lastTransitionTime: "2026-12-13T10:00:00Z",
+        status: "True" as const,
+        type: "Ready",
+      },
+    ],
+  };
+  assert.equal(lastChangeOf(changed, asOf), "1h");
+  assert.equal(lastChangeOf(machine("unknown", 1), asOf), "Unknown");
+  const watch = {
+    lastUpdatedAt: asOf,
+    machines: [],
+    since: null,
+    status: "reconnecting" as const,
+    usage: [],
+    usageIssues: [],
+    usageLastUpdatedAt: null,
+    usageTrend: { cpu: [], memory: [], cpuStale: false, memoryStale: false },
+    usageUnavailable: false,
+  };
+  assert.include(streamLabelOf(watch, "reconnecting"), "Reconnecting");
+  assert.notInclude(streamLabelOf(watch, "reconnecting"), "NotReady");
 });
 
 it("waits for the first machine snapshot while preserving early refusal", () => {

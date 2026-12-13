@@ -8,6 +8,8 @@ import {
   MachinesMessage,
   MachinesPageDef,
   ageOf,
+  lastChangeOf,
+  streamLabelOf,
   statusOf,
 } from "./machines-page-def.ts";
 import { percentOf } from "./machines-usage.ts";
@@ -27,9 +29,25 @@ export const MachinesNarrowList = MachinesPageDef.fragment(
       readonly sort: SortColumn;
       readonly dir: "asc" | "desc";
       readonly filter: string;
+      readonly transport:
+        | "live"
+        | "reconnecting"
+        | "down"
+        | "denied"
+        | "connecting";
     }
   ) => {
-    const { watch, usage, issues, rows, cardPage, sort, dir, filter } = props;
+    const {
+      watch,
+      usage,
+      issues,
+      rows,
+      cardPage,
+      sort,
+      dir,
+      filter,
+      transport,
+    } = props;
     return h.div.class("machines-narrow").children(
       h.h2.class("sr-only").children("Machine list"),
       h.div
@@ -46,10 +64,12 @@ export const MachinesNarrowList = MachinesPageDef.fragment(
               "memory",
               "disk",
               "age",
+              "change",
             ] as const
           ).map((column) => {
             const labels = {
               age: "Age",
+              change: "Last change",
               cpu: "CPU",
               disk: "Disk",
               ip: "Address",
@@ -86,7 +106,13 @@ export const MachinesNarrowList = MachinesPageDef.fragment(
             label: "Machine",
             priority: 1,
           },
-          { cell: statusOf, key: "status", label: "Status", priority: 2 },
+          {
+            cell: (machine: Machine) =>
+              `${statusOf(machine)} · stream ${streamLabelOf(watch, transport)}`,
+            key: "status",
+            label: "Status",
+            priority: 2,
+          },
           {
             cell: (machine: Machine) => machine.roles.join(", ") || "—",
             key: "roles",
@@ -120,6 +146,13 @@ export const MachinesNarrowList = MachinesPageDef.fragment(
             key: "age",
             label: "Age",
             priority: 8,
+          },
+          {
+            cell: (machine: Machine) =>
+              lastChangeOf(machine, watch.lastUpdatedAt),
+            key: "change",
+            label: "Last change",
+            priority: 9,
           },
         ],
         empty: filter === "" ? "No machines." : "No machines match.",

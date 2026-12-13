@@ -22,6 +22,7 @@ export const SortColumn = Schema.Literals([
   "memory",
   "disk",
   "age",
+  "change",
 ]);
 export type SortColumn = typeof SortColumn.Type;
 
@@ -30,6 +31,9 @@ export const MachinesMessage = UiSchema.TaggedEnum({
   PressedRow: { name: Schema.String },
   PressedSort: { column: SortColumn },
   UpdatedFilter: { value: Schema.String },
+  UpdatedReadiness: { value: Schema.Literals(["", "ready", "not-ready"]) },
+  UpdatedRole: { value: Schema.String },
+  UpdatedUnhealthy: { value: Schema.Boolean },
 });
 
 export const MachinesPageDef = Html.component({
@@ -69,6 +73,14 @@ const byColumn: Record<
   (machine: Machine, usage: ReadonlyMap<string, MachineUsage>) => SortValue
 > = {
   age: (machine) => new Date(machine.created).getTime(),
+  change: (machine) => {
+    const values = (machine.conditions ?? []).flatMap((condition) =>
+      condition.lastTransitionTime
+        ? [new Date(condition.lastTransitionTime).getTime()]
+        : []
+    );
+    return values.length ? Math.max(...values) : undefined;
+  },
   cpu: (machine, usage) => usage.get(machine.name)?.cpuPercent ?? undefined,
   disk: (machine, usage) => usage.get(machine.name)?.diskPercent ?? undefined,
   ip: (machine) => machine.internalIp ?? "",
@@ -115,6 +127,9 @@ export const ageOf = (iso: string, asOf: string | null): string => {
     return "—";
   }
   const ms = new Date(asOf).getTime() - new Date(iso).getTime();
+  if (!Number.isFinite(ms)) {
+    return "Unknown";
+  }
   const days = Math.floor(ms / 86_400_000);
   if (days >= 1) {
     return `${days}d`;
@@ -124,6 +139,37 @@ export const ageOf = (iso: string, asOf: string | null): string => {
     return `${hours}h`;
   }
   return `${Math.max(0, Math.floor(ms / 60_000))}m`;
+};
+
+export const lastChangeOf = (machine: Machine, asOf: string | null): string => {
+  const [latest] = (machine.conditions ?? [])
+    .flatMap((condition) =>
+      condition.lastTransitionTime === undefined ||
+      condition.lastTransitionTime === null
+        ? []
+        : [condition.lastTransitionTime]
+    )
+    .toSorted((a, b) => new Date(b).getTime() - new Date(a).getTime());
+  return latest === undefined ? "Unknown" : ageOf(latest, asOf);
+};
+
+export const streamLabelOf = (
+  watch: MachinesWatch,
+  transport: "live" | "reconnecting" | "down" | "denied" | "connecting"
+): string => {
+  let state = "Disconnected";
+  if (transport === "live") {
+    state = "Live";
+  } else if (transport === "reconnecting") {
+    state = "Reconnecting";
+  } else if (transport === "denied") {
+    state = "Access denied";
+  } else if (transport === "connecting") {
+    state = "Waiting";
+  }
+  return watch.lastUpdatedAt === null
+    ? `${state} · age unknown`
+    : `${state} · ${new Date(watch.lastUpdatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
 };
 
 // The source's story mapped onto the states layer's vocabulary: the

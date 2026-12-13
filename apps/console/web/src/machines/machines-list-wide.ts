@@ -8,6 +8,8 @@ import {
   MachinesMessage,
   MachinesPageDef,
   ageOf,
+  lastChangeOf,
+  streamLabelOf,
   statusDataOf,
   statusOf,
 } from "./machines-page-def.ts";
@@ -26,9 +28,15 @@ export const MachinesWideTable = MachinesPageDef.fragment(
       readonly rows: readonly Machine[];
       readonly sort: SortColumn;
       readonly dir: "asc" | "desc";
+      readonly transport:
+        | "live"
+        | "reconnecting"
+        | "down"
+        | "denied"
+        | "connecting";
     }
   ) => {
-    const { watch, usage, issues, rows, sort, dir } = props;
+    const { watch, usage, issues, rows, sort, dir, transport } = props;
     return h.div.class("machines-wide").children(
       DataTable(h, {
         caption: "Machines in this cluster",
@@ -41,6 +49,7 @@ export const MachinesWideTable = MachinesPageDef.fragment(
           { align: "end", key: "memory", label: "Memory" },
           { align: "end", key: "disk", label: "Disk" },
           { key: "age", label: "Age" },
+          { key: "change", label: "Last change" },
         ],
         empty: "No machines match.",
         onRowActivate: (machine: Machine) =>
@@ -70,7 +79,7 @@ export const MachinesWideTable = MachinesPageDef.fragment(
                   rowH.span
                     .class("status-dot")
                     .attrs({ "aria-hidden": "true" }),
-                  statusOf(machine)
+                  `${statusOf(machine)} · stream ${streamLabelOf(watch, transport)}`
                 )
             ),
             rowH.td.children(machine.roles.join(", ") || "—"),
@@ -83,7 +92,8 @@ export const MachinesWideTable = MachinesPageDef.fragment(
                 .class("data")
                 .attrs({ title: machine.created })
                 .children(ageOf(machine.created, watch.lastUpdatedAt))
-            )
+            ),
+            rowH.td.children(lastChangeOf(machine, watch.lastUpdatedAt))
           );
         },
         rowKey: (machine) => machine.name,
