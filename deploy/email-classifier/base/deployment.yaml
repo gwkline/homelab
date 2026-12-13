@@ -51,6 +51,20 @@ spec:
             # email-classifier-neural PVC; absent -> classical bundle.
             - name: NEURAL_MODEL_DIR
               value: /neural-state/neural-model-v4
+            # Optional private, certificate-verified GPU peer. If absent,
+            # unreachable, or on a different model version, serve CPU as before.
+            - name: GPU_CLASSIFIER_ADDRESS
+              valueFrom:
+                configMapKeyRef:
+                  name: email-classifier-gpu-route
+                  key: address
+                  optional: true
+            - name: GPU_CLASSIFIER_HOSTNAME
+              valueFrom:
+                configMapKeyRef:
+                  name: email-classifier-gpu-route
+                  key: hostname
+                  optional: true
           securityContext:
             runAsNonRoot: true
             runAsUser: 1000
