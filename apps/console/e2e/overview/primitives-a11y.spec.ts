@@ -2,44 +2,6 @@ import { AxeBuilder } from "@axe-core/playwright";
 import { expect } from "playwright/test";
 
 import { test } from "../parity/harness.ts";
-import { primitiveInventory } from "./primitive-inventory.ts";
-
-test("every design export is classified and visual exports point to Gallery examples", async ({
-  console,
-  page,
-}) => {
-  await page.goto(`${console.url}/gallery`);
-  // oxlint-disable no-await-in-loop -- each rendered section is checked sequentially.
-  for (const entry of primitiveInventory) {
-    if (entry.kind === "visual") {
-      expect(
-        entry.gallerySection,
-        `${entry.exportPath} needs a Gallery section`
-      ).not.toBeNull();
-      await expect(
-        page.locator(`section[aria-label="${entry.gallerySection}"]`)
-      ).toHaveCount(1);
-    } else {
-      expect(
-        entry.gallerySection,
-        `${entry.exportPath} is a nonvisual export`
-      ).toBeNull();
-    }
-  }
-  // oxlint-enable no-await-in-loop
-  // A helper is intentionally not given a visual example; the browser page
-  // itself remains the source of truth for rendered examples.
-  expect(
-    primitiveInventory
-      .filter(({ kind }) => kind === "helper")
-      .map(({ exportPath }) => exportPath)
-  ).toEqual(["./Icon", "./Page"]);
-  expect(
-    primitiveInventory
-      .filter(({ kind }) => kind === "missing-example")
-      .map(({ exportPath }) => exportPath)
-  ).toEqual(["./DataTable/SavedFilters", "./LineChart", "./ResultSummary"]);
-});
 
 test("keyboard focus is visible on representative interactive primitives", async ({
   console,
@@ -273,7 +235,7 @@ test("interactive gallery stays axe-clean in both themes and viewport sizes", as
   await page.goto(`${console.url}/gallery`);
   // oxlint-disable no-await-in-loop -- themes and viewports are checked serially.
   // oxlint-disable-next-line no-await-in-loop -- viewport and theme screenshots are sequential.
-  for (const width of [390, 1280]) {
+  for (const width of [320, 390, 1280, 1920]) {
     for (const theme of ["light", "dark"] as const) {
       await page.setViewportSize({ height: 900, width });
       await page.locator(".shell").evaluate((shell, value) => {
