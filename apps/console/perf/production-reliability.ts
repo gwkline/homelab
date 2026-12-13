@@ -2,7 +2,11 @@ import { NodeRuntime } from "@effect/platform-node";
 import { Effect } from "effect";
 
 import { verifyConfiguration } from "./production-config.ts";
-import { coldBoots, shutdownWithRpcOpen } from "./production-lifecycle.ts";
+import {
+  coldBoots,
+  repeatedLifecycles,
+  shutdownWithRpcOpen,
+} from "./production-lifecycle.ts";
 
 NodeRuntime.runMain(
   Effect.gen(function* () {
@@ -23,5 +27,6 @@ NodeRuntime.runMain(
       );
     }
     yield* Effect.tryPromise(() => verifyConfiguration());
+    yield* Effect.tryPromise(() => repeatedLifecycles());
   }),
 );

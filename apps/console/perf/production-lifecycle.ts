@@ -1,5 +1,7 @@
 // Process-level reliability checks against the bundled production entry.
 import { spawn } from "node:child_process";
+import { connect } from "node:net";
+import type { Socket } from "node:net";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -18,6 +20,11 @@ const samples = 5;
 const boot = async ({ allowlist = true }: { allowlist?: boolean } = {}) => {
   const authDir = await mkdtemp(path.join(os.tmpdir(), "console-life-auth-"));
   const upstream = makeUpstream();
+  const upstreamSockets = new Set<Socket>();
+  upstream.on("connection", (socket: Socket) => {
+    upstreamSockets.add(socket);
+    socket.once("close", () => upstreamSockets.delete(socket));
+  });
   const upstreamPort = await listen(upstream);
   if (upstreamPort === null)
     throw new Error("fixture upstream failed to listen");
@@ -47,16 +54,41 @@ const boot = async ({ allowlist = true }: { allowlist?: boolean } = {}) => {
     child.once("exit", (code, signal) => resolve({ code, signal })),
   );
   const close = async () => {
+    let forced = false;
     if (child.exitCode === null && child.signalCode === null) {
       child.kill("SIGTERM");
       await Promise.race([exitPromise, delay(5_000)]);
-      if (child.exitCode === null && child.signalCode === null)
+      if (child.exitCode === null && child.signalCode === null) {
+        forced = true;
         child.kill("SIGKILL");
+      }
       await exitPromise;
     }
+    if (upstreamSockets.size > 0) {
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(
+          () =>
+            reject(
+              new Error(
+                `${upstreamSockets.size} synthetic upstream sockets did not close within 5,000 ms`,
+              ),
+            ),
+          5_000,
+        );
+        const check = () => {
+          if (upstreamSockets.size === 0) {
+            clearTimeout(timer);
+            resolve();
+          }
+        };
+        for (const socket of upstreamSockets) socket.once("close", check);
+      });
+    }
+    const upstreamConnections = upstreamSockets.size;
     upstream.closeAllConnections();
     await new Promise<void>((resolve) => upstream.close(() => resolve()));
     await rm(authDir, { recursive: true, force: true });
+    return { forced, upstreamConnections };
   };
   try {
     const started = performance.now();
@@ -122,6 +154,52 @@ const coldBoots = async () => {
 };
 
 export { boot, coldBoots };
+
+export const assertPortClosed = (port: number) =>
+  new Promise<void>((resolve, reject) => {
+    const socket = connect({ host: "127.0.0.1", port });
+    socket.once("connect", () => {
+      socket.destroy();
+      reject(new Error(`listener remains on 127.0.0.1:${port}`));
+    });
+    socket.once("error", (error: NodeJS.ErrnoException) => {
+      if (error.code === "ECONNREFUSED") resolve();
+      else reject(error);
+    });
+    socket.setTimeout(1_000, () => {
+      socket.destroy();
+      reject(new Error(`port ${port} did not refuse a connection`));
+    });
+  });
+
+export const repeatedLifecycles = async (count = 8) => {
+  for (let index = 0; index < count; index += 1) {
+    const instance = await boot();
+    const response = await fetch(`http://127.0.0.1:${instance.port}/readyz`);
+    const body = await response.text();
+    if (response.status !== 200 || !body.startsWith("ok machines=")) {
+      await instance.close();
+      throw new Error(
+        `lifecycle ${index + 1}: readyz failed (${response.status} ${body})`,
+      );
+    }
+    const stopped = await instance.close();
+    if (stopped.forced)
+      throw new Error(`lifecycle ${index + 1}: required SIGKILL fallback`);
+    if (stopped.upstreamConnections !== 0)
+      throw new Error(
+        `lifecycle ${index + 1}: ${stopped.upstreamConnections} synthetic upstream connections remained open`,
+      );
+    if (instance.child.exitCode !== 130 || instance.child.signalCode !== null)
+      throw new Error(
+        `lifecycle ${index + 1}: unexpected child termination (${instance.child.exitCode}, ${instance.child.signalCode})`,
+      );
+    await assertPortClosed(instance.port);
+  }
+  process.stdout.write(
+    `production lifecycle: ${count} boots, ready requests, graceful SIGTERM exits; ports refused and upstream sockets closed after every cycle\n`,
+  );
+};
 
 export const shutdownWithRpcOpen = async () => {
   const instance = await boot();
