@@ -6,6 +6,11 @@ kind: Kustomization
 resources:
   - ../base
 
+# The standalone trial is not in clusters/home, so it must apply the same
+# node-IP replacement as the home root to reach the real Kubernetes API.
+components:
+  - ../../../clusters/home/node
+
 images:
   - name: ghcr.io/gwkline/homelab/console
     newName: ghcr.io/gwkline/homelab/console
