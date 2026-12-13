@@ -1,0 +1,20 @@
+{
+  "defaultAction": "SCMP_ACT_ALLOW",
+  "architectures": ["SCMP_ARCH_X86_64", "SCMP_ARCH_X86", "SCMP_ARCH_X32"],
+  "syscalls": [
+    {
+      "names": [
+        "clone",
+        "clone3",
+        "unshare",
+        "setns",
+        "mount",
+        "pivot_root",
+        "umount2",
+        "bpf"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": []
+    }
+  ]
+}

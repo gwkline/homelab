@@ -37,7 +37,14 @@ def mount(config):
 
 def available(config):
     info = os.statvfs(mount(config))
-    return info.f_bavail * info.f_frsize
+    volume_free = info.f_bavail * info.f_frsize
+    # Loop-backed desktop filesystems share the node root device. A trim can
+    # release preallocated backing blocks, so protect the host independently.
+    if "host_reserve_gib" in config:
+        host = os.statvfs("/")
+        host_free = host.f_bavail * host.f_frsize
+        return min(volume_free, max(0, host_free - config["host_reserve_gib"] * 2**30))
+    return volume_free
 
 
 def start(config):
@@ -54,6 +61,8 @@ def start(config):
             "-drive", "file=" + str(vm / "disk.qcow2") + ",if=virtio,format=qcow2,cache=none",
             "-drive", "file=" + str(vm / "seed.iso") + ",if=virtio,format=raw,readonly=on"]
     net = "user,id=net0,ipv6=off,hostfwd=tcp:" + config["address"] + ":2376-10.0.2.15:2376"
+    if config.get("ssh_port"):
+        net += f",hostfwd=tcp:{config['address']}:{config['ssh_port']}-10.0.2.15:22"
     for port, bridge in config["ports"].items():
         net += f",hostfwd=tcp:127.0.0.1:{bridge}-10.0.2.15:{port}"
     args += ["-netdev", net, "-device", "virtio-net-pci,netdev=net0,mac=52:54:00:77:00:01"]
@@ -79,7 +88,9 @@ def refresh(config, address):
 
 def approved_pod(config, pod):
     spec, status = pod.get("spec", {}), pod.get("status", {})
-    if pod.get("metadata", {}).get("name") != "work-t3code-0" or pod.get("metadata", {}).get("labels", {}).get("app") != "work-t3code":
+    name = config.get("pod_name", "work-t3code-0")
+    label = {"work-t3code-0": "work-t3code", "work-t3code-desktop-0": "work-t3code-desktop"}.get(name)
+    if label is None or pod.get("metadata", {}).get("name") != name or pod.get("metadata", {}).get("labels", {}).get("app") != label:
         return None
     if spec.get("nodeName") != config["node"] or spec.get("hostNetwork", False) or spec.get("automountServiceAccountToken") is not False:
         return None
@@ -95,7 +106,10 @@ def watch(config):
         address = None
         try:
             token = Path(config["watch_token"]).read_text().strip()
-            request = urllib.request.Request(config["watch_api"] + "/api/v1/namespaces/work/pods/work-t3code-0", headers={"Authorization": "Bearer " + token})
+            pod_name = config.get("pod_name", "work-t3code-0")
+            if pod_name not in ("work-t3code-0", "work-t3code-desktop-0"):
+                raise ValueError("unknown work pod")
+            request = urllib.request.Request(config["watch_api"] + "/api/v1/namespaces/work/pods/" + pod_name, headers={"Authorization": "Bearer " + token})
             with urllib.request.urlopen(request, context=context, timeout=4) as response:
                 address = approved_pod(config, json.load(response))
         except (OSError, ValueError, KeyError, TypeError, AttributeError):

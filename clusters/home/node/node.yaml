@@ -13,5 +13,5 @@ metadata:
   annotations:
     config.kubernetes.io/local-config: "true"
 data:
-  ip: 192.168.1.2
+  ip: 192.168.1.5
   cni-ip: 10.42.0.1

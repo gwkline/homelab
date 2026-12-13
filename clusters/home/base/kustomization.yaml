@@ -14,6 +14,7 @@ resources:
   - ../../../deploy/postgres/base
   - ../../../deploy/cloudbeaver/base
   - ../../../deploy/t3code/base
+  - ../../../deploy/t3code-desktop/base
   - ../../../deploy/hermes/base
   - ../../../deploy/panel/base
   - ../../../deploy/headlamp/base
@@ -24,6 +25,7 @@ resources:
   - ../../../deploy/deployer/base
   - ../../../deploy/work-docker-vm/base
   - ../../../deploy/work-t3code/base
+  - ../../../deploy/work-t3code-desktop/base
   - ../../../deploy/email-classifier/base
 
 # This target is in a sibling base of policies, so replace after composition.

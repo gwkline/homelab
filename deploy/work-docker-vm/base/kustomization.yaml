@@ -9,6 +9,8 @@ labels:
 resources:
   - endpoint.yaml
   - watch-rbac.yaml
+  - desktop-watch-rbac.yaml
+  - desktop-egress.yaml
 
 components:
   - ../../components/labels

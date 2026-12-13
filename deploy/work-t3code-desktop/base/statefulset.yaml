@@ -1,0 +1,147 @@
+# Work-only desktop instance. Its Docker API controls an isolated guest, not
+# the Kubernetes node. Its two existing local-path PVCs remain single-writer.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: work-t3code-desktop
+  namespace: work
+spec:
+  serviceName: work-t3code-desktop-headless
+  replicas: 1
+  selector:
+    matchLabels:
+      app: work-t3code-desktop
+  template:
+    metadata:
+      labels:
+        app: work-t3code-desktop
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: gkline-desktop
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: work-t3code
+          image: ghcr.io/gwkline/homelab/t3code:latest
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - containerPort: 3773
+              name: http
+          env:
+            - name: DOCKER_VM_HOST
+              valueFrom:
+                configMapKeyRef:
+                  name: work-docker-desktop-endpoint
+                  key: host
+            - name: DOCKER_HOST
+              value: tcp://$(DOCKER_VM_HOST):2376
+            - name: DOCKER_TLS_VERIFY
+              value: "1"
+            - name: DOCKER_CERT_PATH
+              value: /home/node/.t3/tools/work-desktop-vm/tls
+            - name: WORK_RESOURCE_GUARD
+              value: "1"
+            - name: WORK_RESOURCE_SCOPE
+              value: work
+            - name: WORK_SERVER_START_GIB
+              value: "22"
+            - name: WORK_GUARD_START_GIB
+              value: "25"
+            - name: WORK_GUARD_STOP_GIB
+              value: "20"
+            - name: WORK_GUARD_POLL_SECONDS
+              value: "2"
+            - name: WORK_GUARD_GRACE_SECONDS
+              value: "15"
+            - name: GITHUB_TOKEN_FILE
+              value: /secrets/token
+            - name: WORKSPACE_REPOS
+              valueFrom:
+                secretKeyRef:
+                  name: work-github-token
+                  key: repos
+            - name: CLAUDE_CODE_OAUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: work-claude-oauth
+                  key: token
+            - name: DEPOT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: work-depot-token
+                  key: token
+                  optional: true
+            - name: PLAYWRIGHT_BROWSERS_PATH
+              value: /home/node/.t3/tools/playwright
+            - name: XDG_CACHE_HOME
+              value: /home/node/.t3/cache
+            - name: npm_config_cache
+              value: /home/node/.t3/cache/npm
+            - name: UV_CACHE_DIR
+              value: /home/node/.t3/cache/uv
+            - name: CURSOR_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: work-cursor-api-key
+                  key: token
+                  optional: true
+          volumeMounts:
+            - name: docker-client
+              mountPath: /docker-client
+              readOnly: true
+            - name: data
+              mountPath: /data
+            - name: t3state
+              mountPath: /home/node/.t3
+            # The client script is non-secret; its work-only SSH keys remain
+            # private on this instance's existing state PVC.
+            - name: work-vm-cli
+              mountPath: /usr/local/bin/work-vm
+              subPath: work-vm
+              readOnly: true
+            - name: work-github-token
+              mountPath: /secrets
+              readOnly: true
+          resources:
+            requests:
+              cpu: "1"
+              memory: 4Gi
+              ephemeral-storage: 1Gi
+            limits:
+              memory: 38Gi
+              ephemeral-storage: 16Gi
+          startupProbe:
+            httpGet:
+              path: /
+              port: http
+            failureThreshold: 60
+            periodSeconds: 10
+      volumes:
+        - name: work-vm-cli
+          configMap:
+            name: work-desktop-vm-cli
+            defaultMode: 0555
+        - name: docker-client
+          secret:
+            secretName: work-docker-client
+            defaultMode: 0440
+        - name: work-github-token
+          secret:
+            secretName: work-github-token
+            optional: true
+        - name: data
+          persistentVolumeClaim:
+            claimName: data-work-t3code-desktop
+        - name: t3state
+          persistentVolumeClaim:
+            claimName: t3state-work-t3code-desktop

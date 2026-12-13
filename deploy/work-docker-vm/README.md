@@ -13,6 +13,14 @@ Docker runs inside a separate guest kernel on the existing node. T3 contains onl
 
 These controls reduce guest-to-host risk; they are not a claim that KVM/QEMU/kernel vulnerabilities cannot escape. Source permissions, symlinks, hardlinks, nested mounts and actual application bind/write requirements need live verification before claiming an application reproduction.
 
+## Desktop-only isolated test VM
+
+The desktop can run a second, independent instance of this host runtime. Its watcher has `get` on **only** `work-t3code-desktop-0`; the guest is reachable from that pod only through the exact host firewall set, mTLS Docker and, optionally, pinned-key SSH. SSH authenticates a dedicated guest user with guest-only sudo; it does not grant access to the node host. The guest still has no host socket or personal data mount. Its temporary source export may be an empty test directory; work source must be transferred deliberately without credentials or live `.env` files. VM contents and original worktrees are independent.
+
+The desktop uses a preallocated, loop-mounted 120 GiB regular-file filesystem, not an existing disk. The disk image inside it is 64 GiB. Because trimming a loop device can release backing extents, the runtime also measures host-root free space and deducts an explicit 35 GiB reserve before applying the normal VM start/stop gates. This is not an independent physical disk or a guarantee that other host workloads cannot consume space. The PVC's paths, current projects and the other work instance remain untouched. Do not install a raw `/dev/kvm` or host Docker socket into the restricted work pod.
+
+Configure the desktop instance with `pod_name=work-t3code-desktop-0`, `ssh_port=2222`, an Ed25519 client public key and dedicated guest SSH host key paths; the desktop-only Role can get that one named Pod and no secrets. `work-vm-client.sh` authenticates with a persistent work-only key and a pre-pinned host key; `docker-desktop-client.sh` points Docker at the dedicated mTLS endpoint. A Docker client pointed at this VM controls **guest root**, not node root. The deployed client endpoint change and any source transfer require their own live verification; adding a client script or API policy alone is not proof Docker, nested KVM or the employer tests work.
+
 ## Filesystem and resource budget
 
 Use an **existing verified separate filesystem**, not a guessed disk letter and never a root fallback. No formatting, root-LVM expansion, original PVC deletion or source cleanup is part of this component. Work data and state remain on their copy-and-switch local claims; originals/claims remain rollback copies and do not free old-root headroom ([migration](../work-t3code/README.md#storage)).

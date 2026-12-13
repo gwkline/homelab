@@ -6,6 +6,8 @@ metadata:
   labels:
     factory.gwkline.io/component: orchestrator
 spec:
+  # Paused until the worker provider and stalled queue are repaired.
+  suspend: true
   # One issue per tick.
   schedule: "*/10 * * * *"
   jobTemplate:

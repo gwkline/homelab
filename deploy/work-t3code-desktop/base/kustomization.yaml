@@ -1,0 +1,25 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+labels:
+  - pairs:
+      app.kubernetes.io/name: work-t3code-desktop
+    includeSelectors: false
+
+resources:
+  - statefulset.yaml
+  - endpoint.yaml
+  - pvc.yaml
+  - service.yaml
+  - netpol.yaml
+
+configMapGenerator:
+  - name: work-desktop-vm-cli
+    namespace: work
+    files:
+      - work-vm=work-vm-client.sh
+    options:
+      disableNameSuffixHash: true
+
+components:
+  - ../../components/labels

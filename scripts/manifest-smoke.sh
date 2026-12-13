@@ -275,6 +275,10 @@ CAN_FAIL=0
 can "agents:deployer" patch cronjobs agents yes
 can "agents:deployer" patch statefulsets work yes
 can "agents:deployer" watch statefulsets work yes
+can "agents:deployer" patch configmap/work-docker-desktop-endpoint work yes
+can "agents:deployer" patch configmap/work-desktop-vm-cli work yes
+can "agents:deployer" patch configmap/unrelated-work-config work no
+can "agents:deployer" get secrets work no
 can "agents:deployer" create secrets agents no
 can "agents:deployer" escalate roles sandbox no
 can "agents:deployer" patch rolebindings sandbox no

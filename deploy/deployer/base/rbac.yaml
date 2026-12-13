@@ -43,6 +43,12 @@ rules:
   - apiGroups: ["apps"]
     resources: ["statefulsets"]
     verbs: ["get", "list", "watch", "create", "patch"]
+  # The desktop endpoint and public client script are operator-bootstrapped;
+  # the deployer may update exactly these two, never arbitrary work config.
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["work-docker-desktop-endpoint", "work-desktop-vm-cli"]
+    verbs: ["get", "patch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
