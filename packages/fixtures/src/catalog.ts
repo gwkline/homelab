@@ -84,7 +84,9 @@ export const PODS: readonly FixturePod[] = [
     namespace: "agents",
     nodeName: "server",
     phase: "Running",
+    readyContainers: 1,
     restarts: 0,
+    totalContainers: 1,
     waitingReason: null,
   },
   {
@@ -93,7 +95,9 @@ export const PODS: readonly FixturePod[] = [
     namespace: "agents",
     nodeName: "server",
     phase: "Running",
+    readyContainers: 1,
     restarts: 2,
+    totalContainers: 1,
     waitingReason: null,
   },
   {
@@ -102,7 +106,9 @@ export const PODS: readonly FixturePod[] = [
     namespace: "sandbox",
     nodeName: "agent-2",
     phase: "Running",
+    readyContainers: 1,
     restarts: 0,
+    totalContainers: 1,
     waitingReason: null,
   },
   {
@@ -111,7 +117,9 @@ export const PODS: readonly FixturePod[] = [
     namespace: "sandbox",
     nodeName: "agent-2",
     phase: "Running",
+    readyContainers: 1,
     restarts: 4,
+    totalContainers: 1,
     waitingReason: null,
   },
   {
@@ -120,7 +128,9 @@ export const PODS: readonly FixturePod[] = [
     namespace: "sandbox",
     nodeName: "agent-2",
     phase: "Succeeded",
+    readyContainers: 0,
     restarts: 0,
+    totalContainers: 1,
     waitingReason: null,
   },
   {
@@ -129,7 +139,9 @@ export const PODS: readonly FixturePod[] = [
     namespace: "sandbox",
     nodeName: "build-1",
     phase: "Running",
+    readyContainers: 1,
     restarts: 1,
+    totalContainers: 1,
     waitingReason: null,
   },
   {
@@ -138,7 +150,9 @@ export const PODS: readonly FixturePod[] = [
     namespace: "sandbox",
     nodeName: "build-1",
     phase: "Running",
+    readyContainers: 1,
     restarts: 0,
+    totalContainers: 1,
     waitingReason: null,
   },
 ];

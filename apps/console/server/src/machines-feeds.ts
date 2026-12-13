@@ -30,6 +30,14 @@ export const machineFeedToWatch = (feed: MachineFeed): MachinesWatch =>
     usageUnavailable: feed.usageUnavailable,
   });
 
+export const allPodFeedToWatch = (feed: PodFeed): PodsWatch =>
+  PodsWatch.make({
+    lastUpdatedAt: feed.lastUpdatedAt,
+    pods: [...feed.pods.values()],
+    since: feed.since,
+    status: feed.status,
+  });
+
 export interface MachineFeed {
   readonly lastUpdatedAt: string | null;
   readonly machines: ReadonlyMap<string, Machine>;

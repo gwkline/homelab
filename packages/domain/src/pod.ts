@@ -20,7 +20,9 @@ export const PodSummary = Schema.Struct({
   namespace: Schema.String,
   nodeName: Schema.NullOr(Schema.String),
   phase: PodPhase,
+  readyContainers: Schema.NullOr(Schema.Finite),
   restarts: Schema.Finite,
+  totalContainers: Schema.Finite,
   waitingReason: Schema.NullOr(Schema.String),
 });
 export type PodSummary = typeof PodSummary.Type;

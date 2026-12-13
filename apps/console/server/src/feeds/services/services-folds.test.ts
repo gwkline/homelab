@@ -48,7 +48,9 @@ const pod = (
   namespace,
   nodeName: "server",
   phase: "Running",
+  readyContainers: 1,
   restarts: 0,
+  totalContainers: 1,
   waitingReason: null,
 });
 

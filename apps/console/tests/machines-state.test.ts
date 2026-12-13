@@ -49,6 +49,8 @@ const pod = (name: string, node: string): PodSummary => ({
   namespace: "sandbox",
   nodeName: node,
   phase: "Running",
+  readyContainers: 1,
+  totalContainers: 1,
   restarts: 0,
   waitingReason: null,
   created: "2026-12-01T08:00:00Z",
@@ -267,6 +269,23 @@ it.effect("the fold publishes live envelopes with merged usage", () =>
       "panel",
     ]);
     assert.deepEqual(pods.status, "live");
+
+    const allPods = yield* expectSome(
+      yield* Stream.runHead(state.allPodChanges)
+    );
+    assert.deepEqual(
+      allPods.pods
+        .filter((entry) => entry.name === "panel")
+        .map((entry) => entry.namespace)
+        .toSorted(),
+      ["agents", "sandbox"]
+    );
+    assert.deepEqual(
+      allPods.pods.find(
+        (entry) => entry.name === "panel" && entry.namespace === "sandbox"
+      )?.nodeName,
+      null
+    );
   }).pipe(
     Effect.provide(
       MachinesState.layer.pipe(

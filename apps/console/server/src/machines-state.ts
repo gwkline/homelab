@@ -1,10 +1,4 @@
-// The one server-side fold of Kubernetes state and metrics: each
-// resource's watch is opened once, folded into whole-collection state
-// (the pure folds live in machines-folds.ts), and broadcast as status
-// envelopes — the collection, why the data is the way it is (live,
-// reconnecting, permission-denied) and how old it is. The RPC layer
-// pushes those envelopes as stream elements, so one Kubernetes
-// connection serves any number of clients.
+// One server-side fold owns each watch and broadcasts collection state and freshness.
 import { MachinesWatch, PodsWatch } from "@homelab/api/machines";
 import type {
   MachineUsage,
@@ -22,6 +16,7 @@ import { Context, Effect, Layer, PubSub, Ref, Stream } from "effect";
 import { nowIso } from "./dev-clock.ts";
 import type { MachineFeed, PodFeed } from "./machines-feeds.ts";
 import {
+  allPodFeedToWatch,
   dedupePodEnvelopes,
   machineFeedToWatch,
   statusFor,
@@ -40,6 +35,7 @@ interface MachinesStateShape {
     machine: string
   ) => Effect.Effect<readonly PodSummary[]>;
   readonly podChanges: (machine: string) => Stream.Stream<PodsWatch>;
+  readonly allPodChanges: Stream.Stream<PodsWatch>;
 }
 
 export class MachinesState extends Context.Service<
@@ -174,10 +170,7 @@ export class MachinesState extends Context.Service<
       );
       yield* drainPods;
 
-      // The usage poll runs once at boot and on its jittered schedule;
-      // every pass publishes. A failed metrics poll keeps the last
-      // successful values and marks them stale independently of the
-      // Kubernetes watch freshness.
+      // Usage polls keep last successful values and report metrics freshness separately.
       const collectUsage = collectUsageOnce(
         (promql) => vm.queryInstantLabeled({ promql }),
         {
@@ -237,9 +230,8 @@ export class MachinesState extends Context.Service<
             })
         );
 
-      // The whole-envelope read for one machine, used as the first
-      // element so a subscriber never waits for the next event.
-      const readPods = (machine: string): Effect.Effect<PodsWatch> =>
+      // Start each subscriber with a current envelope before its changes.
+      const readPods = (machine: string | null): Effect.Effect<PodsWatch> =>
         Effect.map(
           Effect.all([
             Ref.get(podsRef),
@@ -249,13 +241,26 @@ export class MachinesState extends Context.Service<
           ([pods, podStatus, lastUpdatedAt]) =>
             PodsWatch.make({
               lastUpdatedAt,
-              pods: podsOnMachine(pods, machine),
+              pods:
+                machine === null
+                  ? [...pods.values()]
+                  : podsOnMachine(pods, machine),
               since: podStatus.since,
               status: podStatus.status,
             })
         );
 
       return MachinesState.of({
+        allPodChanges: Stream.unwrap(
+          Effect.map(PubSub.subscribe(podFeeds), (subscription) =>
+            Stream.concat(
+              Stream.unwrap(Effect.map(readPods(null), Stream.succeed)),
+              Stream.fromSubscription(subscription).pipe(
+                Stream.map(allPodFeedToWatch)
+              )
+            )
+          )
+        ),
         machineChanges: Stream.unwrap(
           Effect.map(PubSub.subscribe(machineFeeds), (subscription) =>
             Stream.unwrap(

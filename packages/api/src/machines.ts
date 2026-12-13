@@ -135,6 +135,10 @@ export const MachinesRpcs = RpcGroup.make(
     stream: true,
     success: PodsWatch,
   }),
+  Rpc.make("WatchPods", {
+    stream: true,
+    success: PodsWatch,
+  }),
   Rpc.make("GetMachineLoad", {
     error: MachineHistoryError,
     payload: { machine: Schema.String },

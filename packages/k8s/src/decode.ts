@@ -60,12 +60,14 @@ const PodJson = Schema.Struct({
     namespace: Schema.String,
   }),
   spec: Schema.Struct({
+    containers: Schema.Array(Schema.Struct({ name: Schema.String })),
     nodeName: Schema.optional(Schema.String),
   }),
   status: Schema.Struct({
     containerStatuses: Schema.optional(
       Schema.Array(
         Schema.Struct({
+          ready: Schema.optional(Schema.Boolean),
           restartCount: Schema.optional(Schema.Finite),
           state: Schema.optional(
             Schema.Struct({
@@ -178,10 +180,17 @@ export const podFromPodJson = (json: typeof PodJson.Type): PodSummary => ({
   namespace: json.metadata.namespace,
   nodeName: json.spec.nodeName ?? null,
   phase: json.status.phase ?? "Unknown",
+  readyContainers:
+    json.status.containerStatuses === undefined
+      ? null
+      : json.status.containerStatuses.filter(
+          (container) => container.ready === true
+        ).length,
   restarts: (json.status.containerStatuses ?? []).reduce(
     (total, container) => total + (container.restartCount ?? 0),
     0
   ),
+  totalContainers: json.spec.containers.length,
   waitingReason:
     (json.status.containerStatuses ?? []).find(
       (container) => container.state?.waiting !== undefined

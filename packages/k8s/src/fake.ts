@@ -92,7 +92,7 @@ export const machineFixture = (
 export const podFixture = (
   name: string,
   namespace: string,
-  nodeName: string,
+  nodeName: string | null,
   phase: PodSummary["phase"],
   waitingReason: string | null,
   restarts: number,
@@ -103,7 +103,9 @@ export const podFixture = (
   namespace,
   nodeName,
   phase,
+  readyContainers: phase === "Running" && waitingReason === null ? 1 : 0,
   restarts,
+  totalContainers: 1,
   waitingReason,
 });
 
@@ -198,6 +200,26 @@ const initialPods: readonly PodEvent[] = [
         0,
         "2026-12-08T04:00:00Z"
       ),
+      podFixture(
+        "panel",
+        "sandbox",
+        null,
+        "Pending",
+        null,
+        0,
+        "2026-12-09T04:00:00Z"
+      ),
+      ...Array.from({ length: 26 }, (_, index) =>
+        podFixture(
+          `pending-${String(index).padStart(2, "0")}`,
+          "sandbox",
+          null,
+          "Pending",
+          null,
+          0,
+          "2026-12-10T04:00:00Z"
+        )
+      ),
     ],
   },
 ];
@@ -217,6 +239,30 @@ export const KubernetesFake = Layer.succeed(Kubernetes)(
     watchNodes: (hooks) =>
       reportsLive(hooks, Stream.fromIterable(initialNodes)),
     watchPods: (hooks) => reportsLive(hooks, Stream.fromIterable(initialPods)),
+  })
+);
+
+// A permission-denied fixture keeps the RPC connection open and reports
+// the pod watch refusal, matching Kubernetes RBAC failure semantics.
+export const KubernetesPodsDenied = Layer.succeed(Kubernetes)(
+  Kubernetes.of({
+    watchKind: <A>(_spec: KindSpec<A>, hooks?: ReconnectHooks | undefined) =>
+      reportsLive<ResourceEvent<A>, never>(
+        hooks,
+        Stream.succeed<ResourceEvent<A>>({ type: "SYNC", values: [] })
+      ),
+    watchNodes: (hooks) =>
+      reportsLive(hooks, Stream.fromIterable(initialNodes)),
+    watchPods: (hooks) =>
+      Stream.unwrap(
+        Effect.as(
+          hooks?.onStatus?.({
+            _tag: "permanent",
+            reason: "fixture: pods access denied",
+          }) ?? Effect.void,
+          Stream.never
+        )
+      ),
   })
 );
 
