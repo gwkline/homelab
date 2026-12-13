@@ -4,6 +4,7 @@ import type {
   PodContainerState,
   PodOwner,
   PodCondition,
+  PodTermination,
 } from "@homelab/domain/pod";
 import { Pod, PodPhase, PodQosClass } from "@homelab/domain/pod";
 import {
@@ -53,6 +54,7 @@ const ContainerStateJson = Schema.Struct({
 });
 
 const ContainerStatusJson = Schema.Struct({
+  lastState: Schema.optional(ContainerStateJson),
   name: Schema.String,
   ready: Schema.Boolean,
   restartCount: Schema.Finite,
@@ -167,6 +169,20 @@ const stateOf = (
   return null;
 };
 
+const previousTerminationOf = (
+  state: ApiContainerState | undefined
+): PodTermination | null => {
+  const terminated = state?.terminated;
+  return terminated === undefined
+    ? null
+    : {
+        exitCode: terminated.exitCode,
+        finishedAt: terminated.finishedAt ?? null,
+        reason: terminated.reason ?? null,
+        startedAt: terminated.startedAt ?? null,
+      };
+};
+
 const statusNamed = (
   statuses: readonly ApiContainerStatus[],
   name: string
@@ -184,6 +200,7 @@ const containerOf = (
   return {
     image: container.image,
     name: container.name,
+    previousTermination: previousTerminationOf(status?.lastState),
     ready: status?.ready ?? null,
     resources: resourcesOf(container),
     restarts: status?.restartCount ?? null,

@@ -112,6 +112,7 @@ it.effect(
       assert.equal(decoded.lastSeen, null);
       assert.equal(decoded.involvedObject.kind, "Node");
       assert.equal(decoded.involvedObject.namespace, null);
+      assert.equal(decoded.involvedObject.uid, null);
       assert.equal(decoded.namespace, "default");
       assert.equal(decoded.reportingComponent, "node-controller");
     })

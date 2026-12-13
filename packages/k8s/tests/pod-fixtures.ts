@@ -51,6 +51,15 @@ export const fullPod = {
         name: "t3code",
         ready: true,
         restartCount: 2,
+        lastState: {
+          terminated: {
+            exitCode: 1,
+            finishedAt: "2026-12-08T09:11:04Z",
+            reason: "Error",
+            startedAt: "2026-12-08T09:10:30Z",
+            message: "NEVER-ON-WIRE",
+          },
+        },
         state: { running: { startedAt: "2026-12-08T09:12:04Z" } },
       },
       {

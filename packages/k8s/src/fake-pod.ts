@@ -7,7 +7,8 @@ export const podFixture = (
   phase: PodSummary["phase"],
   waitingReason: string | null,
   restarts: number,
-  created: string
+  created: string,
+  previousTermination: Pod["containers"][number]["previousTermination"] = null
 ): Pod => {
   const scheduled = nodeName !== null;
   let ready: boolean | null = null;
@@ -25,6 +26,7 @@ export const podFixture = (
   const main = {
     image: "fixture/image:latest",
     name: "main",
+    previousTermination,
     ready,
     resources: {
       limits: { cpuCores: null, memoryBytes: null },
@@ -36,6 +38,7 @@ export const podFixture = (
   const sidecar = {
     image: "fixture/sidecar:latest",
     name: "sidecar",
+    previousTermination: null,
     ready: true,
     resources: {
       limits: { cpuCores: null, memoryBytes: null },
