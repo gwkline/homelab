@@ -8,6 +8,8 @@ import type { Input } from "effect/ui/View";
 
 import { GalleryHeading } from "./heading.ts";
 
+const SAMPLE = { label: "namespace", value: "prod" } as const;
+
 const row = <M>(h: Html.H<M>, caption: string, control: Input<M>) =>
   h.div
     .class("copybutton-gallery-row")
@@ -30,7 +32,7 @@ export const CopyButtonGallery = <M>(h: Html.H<M>) =>
           "bare",
           CopyButton(h, {
             key: "bare",
-            props: { label: "namespace", value: "prod" },
+            props: SAMPLE,
           })
         ),
         row(
@@ -38,11 +40,7 @@ export const CopyButtonGallery = <M>(h: Html.H<M>) =>
           "mid-confirmation",
           CopyButton(h, {
             key: "copied",
-            props: {
-              initialStatus: "copied",
-              label: "namespace",
-              value: "prod",
-            },
+            props: { ...SAMPLE, initialStatus: "copied" },
           })
         ),
         row(
@@ -50,11 +48,7 @@ export const CopyButtonGallery = <M>(h: Html.H<M>) =>
           "failed",
           CopyButton(h, {
             key: "failed",
-            props: {
-              initialStatus: "failed",
-              label: "namespace",
-              value: "prod",
-            },
+            props: { ...SAMPLE, initialStatus: "failed" },
           })
         ),
         row(
@@ -62,7 +56,10 @@ export const CopyButtonGallery = <M>(h: Html.H<M>) =>
           "copyable inline value",
           CopyableValue(h, {
             key: "pair",
-            props: { label: "namespace", value: "prod" },
+            props: {
+              label: "namespace",
+              value: "node-".repeat(18),
+            },
           })
         )
       )

@@ -67,6 +67,11 @@ export const Facts = MachinePageDef.fragment(
             columns: 2,
             facts: [
               {
+                copyable: true,
+                term: "Machine name",
+                value: machine.name,
+              },
+              {
                 copyLabel: "address",
                 copyable: true,
                 term: "Address",
