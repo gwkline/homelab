@@ -1,7 +1,14 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Console's production ServiceAccount, read-only RBAC, live watches, and browser
 # behavior against a disposable Kind API (docs/console/panel-retirement.md).
-set -eu
+set -Eeuo pipefail
+
+on_error() {
+  rc=$?
+  printf 'ERROR: Console runtime smoke failed at line %s (status %s)\n' "${BASH_LINENO[0]:-$LINENO}" "$rc" >&2
+  exit "$rc"
+}
+trap on_error ERR
 
 NS=agents
 CLUSTER=console-runtime-e2e
@@ -31,6 +38,7 @@ cleanup() {
   exit "$rc"
 }
 trap cleanup EXIT INT TERM
+. scripts/lib/can-i.sh
 
 [ "${CONSOLE_E2E_DISPOSABLE:-}" = "1" ] || fail "set CONSOLE_E2E_DISPOSABLE=1 only for a disposable Kind cluster"
 for tool in docker kind kubectl node curl; do
@@ -49,7 +57,9 @@ done
 
 echo "==> build and load Console image"
 docker build -f apps/console/Dockerfile -t "$IMAGE" .
+echo "==> load Console image into disposable Kind cluster"
 kind load docker-image "$IMAGE" --name "$CLUSTER"
+echo "==> create isolated namespace and Console RBAC"
 kubectl create namespace "$NS" >/dev/null
 OWNED=1
 kubectl apply -f deploy/console/base/rbac.yaml >/dev/null
@@ -107,8 +117,8 @@ write_pod
 can() {
   verb="$1" resource="$2" expected="$3"
   shift 3
-  answer="$(kubectl auth can-i "$verb" "$resource" "$@" --as=system:serviceaccount:${NS}:console)"
-  [ "$answer" = "$expected" ] || fail "Console RBAC can-i ${verb} ${resource}: expected ${expected}, got ${answer}"
+  can_i_probe "$verb" "$resource" "$@" "--as=system:serviceaccount:${NS}:console"
+  can_i_matches "$expected" || fail "Console RBAC can-i ${verb} ${resource}: expected ${expected}, got ${CAN_I_GOT:-<empty>} (kubectl status ${CAN_I_STATUS})"
 }
 can list nodes yes --all-namespaces
 can watch nodes yes --all-namespaces

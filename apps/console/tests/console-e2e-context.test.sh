@@ -6,6 +6,8 @@ SCRIPT_FIXTURE=console-e2e-watch-fixture
 PLAYWRIGHT_FIXTURE=console-e2e-watch-fixture
 grep -q "^FIXTURE=${SCRIPT_FIXTURE}$" "$ROOT/scripts/console-e2e-smoke.sh"
 grep -q "const fixture = \"${PLAYWRIGHT_FIXTURE}\";" "$ROOT/apps/console/e2e/runtime/console-runtime.spec.ts"
+grep -q 'can_i_probe "$verb" "$resource"' "$ROOT/scripts/console-e2e-smoke.sh"
+grep -q 'trap on_error ERR' "$ROOT/scripts/console-e2e-smoke.sh"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 STUBS="$WORK/bin"
@@ -51,11 +53,35 @@ esac
 STUB
 chmod +x "$STUBS"/*
 
+# kubectl auth can-i returns 1 for a valid denial. The smoke must retain and
+# compare that status instead of letting set -e stop on the capture assignment.
+. "$ROOT/scripts/lib/can-i.sh"
+kubectl() {
+  case "$STUB_CAN_I" in
+    yes) printf 'yes\n'; return 0 ;;
+    no) printf 'no\n'; return 1 ;;
+    error) printf 'forbidden\n' >&2; return 2 ;;
+  esac
+}
+STUB_CAN_I=yes
+can_i_probe get nodes
+can_i_matches yes
+STUB_CAN_I=no
+can_i_probe get nodes
+can_i_matches no
+STUB_CAN_I=error
+can_i_probe get nodes
+if can_i_matches no; then
+  echo 'FAIL: can-i accepted a kubectl error as an expected denial' >&2
+  exit 1
+fi
+unset -f kubectl
+
 expect_refusal() {
   label="$1"
   shift
   : >"$WORK/calls"
-  if env PATH="$STUBS:$PATH" STUB_LOG="$WORK/calls" "$@" sh "$ROOT/scripts/console-e2e-smoke.sh" >"$WORK/$label.out" 2>&1; then
+  if env PATH="$STUBS:$PATH" STUB_LOG="$WORK/calls" "$@" "$ROOT/scripts/console-e2e-smoke.sh" >"$WORK/$label.out" 2>&1; then
     echo "FAIL: smoke accepted unsafe case $label" >&2
     exit 1
   fi
