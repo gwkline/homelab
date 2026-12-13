@@ -32,6 +32,7 @@ interface MachineScenarioOptions {
   readonly status?: WatchStatus;
   readonly usage?: readonly MachineUsage[];
   readonly usageLastUpdatedAt?: string | null;
+  readonly usageTrend?: MachinesWatch["usageTrend"];
   readonly usageUnavailable?: boolean;
 }
 
@@ -55,10 +56,24 @@ const watchOf = (
       usage: options.usage ?? [],
       usageIssues: [],
       usageLastUpdatedAt: options.usageLastUpdatedAt ?? null,
-      // The scenario fixture world carries metric series but this
-      // support projection answers usage-unavailable; the trend rides
-      // empty until a scenario asks for it, never a made-up shape.
-      usageTrend: { cpu: [], memory: [], cpuStale: false, memoryStale: false },
+      // A deterministic capacity-weighted trend gives the Overview
+      // fixture a real sparkline; a test can still request no samples.
+      usageTrend: options.usageTrend ?? {
+        cpu: [
+          { at: 1_797_000_000_000, value: 24 },
+          { at: 1_797_000_300_000, value: 27 },
+          { at: 1_797_000_600_000, value: 25 },
+          { at: 1_797_000_900_000, value: 29 },
+        ],
+        cpuStale: false,
+        memory: [
+          { at: 1_797_000_000_000, value: 48 },
+          { at: 1_797_000_300_000, value: 47 },
+          { at: 1_797_000_600_000, value: 49 },
+          { at: 1_797_000_900_000, value: 51 },
+        ],
+        memoryStale: false,
+      },
       usageUnavailable: options.usageUnavailable ?? true,
     };
   });
