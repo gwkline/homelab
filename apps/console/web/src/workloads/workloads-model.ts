@@ -1,4 +1,8 @@
 import type { PodsWatch } from "@homelab/api/machines";
+import type {
+  DeploymentInventory,
+  ReplicaSetInventory,
+} from "@homelab/api/workloads";
 import type { PodSummary } from "@homelab/domain/pod";
 
 import { AppRoute } from "../registry/routes.ts";
@@ -10,9 +14,14 @@ export interface Group {
   name: string;
   uid: string | null;
   pods: PodSummary[];
+  deployment?: DeploymentInventory;
+  replicaSets?: ReplicaSetInventory[];
+  replicaSet?: ReplicaSetInventory;
 }
 export const identity = (group: Group) =>
   `${group.namespace}\u0000${group.kind}\u0000${group.name}\u0000${group.uid ?? ""}`;
+const deploymentKey = (namespace: string, name: string, uid: string) =>
+  `${namespace}\u0000Deployment\u0000${name}\u0000${uid}`;
 
 export const groupsOf = (pods: readonly PodSummary[]): Group[] => {
   const groups = new Map<string, Group>();
@@ -38,6 +47,133 @@ export const groupsOf = (pods: readonly PodSummary[]): Group[] => {
     (existing ?? (groups.set(key, group), group)).pods.push(pod);
   }
   return [...groups.values()];
+};
+
+const includeReplicaSets = (
+  groups: Group[],
+  replicaSets: readonly ReplicaSetInventory[]
+) => {
+  for (const replicaSet of replicaSets) {
+    const group = groups.find(
+      (candidate) =>
+        candidate.namespace === replicaSet.namespace &&
+        candidate.kind === "ReplicaSet" &&
+        candidate.name === replicaSet.name &&
+        candidate.uid === replicaSet.uid
+    );
+    if (group) {
+      group.replicaSet = replicaSet;
+    } else {
+      groups.push({
+        kind: "ReplicaSet",
+        name: replicaSet.name,
+        namespace: replicaSet.namespace,
+        pods: [],
+        replicaSet,
+        uid: replicaSet.uid ?? null,
+      });
+    }
+  }
+};
+
+const replicaSetsByDeployment = (
+  deployments: readonly DeploymentInventory[],
+  replicaSets: readonly ReplicaSetInventory[]
+) => {
+  const known = new Map(
+    deployments.flatMap((deployment) =>
+      deployment.uid
+        ? [
+            [
+              deploymentKey(
+                deployment.namespace,
+                deployment.name,
+                deployment.uid
+              ),
+              deployment,
+            ] as const,
+          ]
+        : []
+    )
+  );
+  const result = new Map<string, ReplicaSetInventory[]>();
+  for (const replicaSet of replicaSets) {
+    const { owner, ownerKind, ownerUid } = replicaSet;
+    if (ownerKind !== "Deployment" || !ownerUid) {
+      continue;
+    }
+    const deployment = known.get(
+      deploymentKey(replicaSet.namespace, owner ?? "", ownerUid)
+    );
+    if (!deployment || deployment.name !== owner) {
+      continue;
+    }
+    const key = deploymentKey(
+      deployment.namespace,
+      deployment.name,
+      deployment.uid ?? ""
+    );
+    result.set(key, [...(result.get(key) ?? []), replicaSet]);
+  }
+  return result;
+};
+
+const deploymentGroup = (
+  deployment: DeploymentInventory,
+  replicaSets: readonly ReplicaSetInventory[],
+  observedGroups: readonly Group[]
+): Group => {
+  const group: Group = {
+    deployment,
+    kind: "Deployment",
+    name: deployment.name,
+    namespace: deployment.namespace,
+    pods: [],
+    replicaSets: [...replicaSets],
+    uid: deployment.uid ?? null,
+  };
+  const owned = new Set(replicaSets.map((replicaSet) => replicaSet.uid));
+  for (const observed of observedGroups) {
+    if (
+      observed.kind !== "ReplicaSet" ||
+      observed.namespace !== deployment.namespace
+    ) {
+      continue;
+    }
+    const replicaSet = replicaSets.find(
+      (candidate) =>
+        candidate.namespace === observed.namespace &&
+        candidate.name === observed.name &&
+        candidate.uid === observed.uid
+    );
+    if (
+      replicaSet &&
+      owned.has(replicaSet.uid) &&
+      replicaSet.ownerUid === deployment.uid
+    ) {
+      group.pods.push(...observed.pods);
+    }
+  }
+  return group;
+};
+
+export const inventoryOf = (
+  deployments: readonly DeploymentInventory[],
+  replicaSets: readonly ReplicaSetInventory[],
+  pods: readonly PodSummary[]
+): Group[] => {
+  const groups = groupsOf(pods);
+  includeReplicaSets(groups, replicaSets);
+  const setsByDeployment = replicaSetsByDeployment(deployments, replicaSets);
+  for (const deployment of deployments) {
+    const key = deployment.uid
+      ? deploymentKey(deployment.namespace, deployment.name, deployment.uid)
+      : "";
+    groups.push(
+      deploymentGroup(deployment, setsByDeployment.get(key) ?? [], groups)
+    );
+  }
+  return groups;
 };
 
 export const healthOf = (pods: readonly PodSummary[]) => {
@@ -66,8 +202,19 @@ export const matches = (group: Group, filter: string, namespace?: string) =>
 
 export const sortValue = (
   group: Group,
-  sort: "name" | "namespace" | "kind" | "pods" | "health" | "age"
+  sort: "name" | "namespace" | "kind" | "pods" | "health" | "age" | "readiness"
 ) => {
+  if (sort === "readiness") {
+    if (!group.deployment) {
+      return group.pods.length;
+    }
+    if (group.deployment.desiredReplicas === 0) {
+      return 1;
+    }
+    return (
+      (group.deployment.readyReplicas ?? -1) / group.deployment.desiredReplicas
+    );
+  }
   if (sort === "pods") {
     return group.pods.length;
   }
@@ -78,7 +225,11 @@ export const sortValue = (
     );
   }
   if (sort === "age") {
-    return group.pods.map((pod) => pod.created).toSorted()[0] ?? "";
+    return (
+      group.deployment?.created ??
+      group.pods.map((pod) => pod.created).toSorted()[0] ??
+      ""
+    );
   }
   if (sort === "namespace") {
     return group.namespace;
@@ -96,7 +247,7 @@ export const freshness = (status: PodsWatch["status"]) => {
   if (status === "reconnecting") {
     return "Reconnecting · showing last observed pods";
   }
-  return "Access denied · showing last observed pods";
+  return "Access denied · showing last observed workload data";
 };
 
 export const linkTo = (group: Group) =>

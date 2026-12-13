@@ -1,4 +1,5 @@
 import type { PodsWatch } from "@homelab/api/machines";
+import { CollectionToolbar } from "@homelab/design/CollectionToolbar";
 import { PageHeader } from "@homelab/design/PageHeader";
 import type { PodSummary } from "@homelab/domain/pod";
 import { Command, Component, Router } from "effect/ui";
@@ -112,40 +113,54 @@ const Pods = Page.fragment((h, watch: PodsWatch, route: AppRoute) => {
       .class("pods-scope")
       .attrs({ "aria-live": "polite" })
       .children(scopeLabel(scope, matching.length, watch.pods.length)),
-    h.div.class("pods-controls").children(
-      h.label.children(
-        h.span.children("Search pods"),
-        h.input
-          .attrs({
-            placeholder: "Name or node",
-            type: "search",
-            value: search.filter ?? "",
-          })
-          .on("input", ({ value }) => ({
-            _tag: "SearchChanged" as const,
-            filter: value || undefined,
-          }))
-      ),
-      h.label.children(
-        h.span.children("Namespace"),
-        h.select
-          .attrs({ "aria-label": "Namespace" })
-          .value(scope ?? "")
-          .on("change", ({ value }) => ({
-            _tag: "SearchChanged" as const,
-            namespace: value || undefined,
-          }))
-          .children(
-            h.option.attrs({ value: "" }).children("All observed namespaces"),
-            ...(scope !== undefined && !namespaces.includes(scope)
-              ? [h.option.attrs({ value: scope }).children(scope)]
-              : []),
-            ...namespaces.map((namespace) =>
-              h.option.attrs({ value: namespace }).children(namespace)
+    CollectionToolbar(h, {
+      active: [
+        ...(search.filter
+          ? [{ id: "search", label: "Search", value: search.filter }]
+          : []),
+        ...(scope
+          ? [{ id: "namespace", label: "Namespace", value: scope }]
+          : []),
+      ],
+      filters: h.div.class("pods-controls").children(
+        h.label.children(
+          h.span.children("Namespace"),
+          h.select
+            .attrs({ "aria-label": "Namespace" })
+            .value(scope ?? "")
+            .on("change", ({ value }) => ({
+              _tag: "SearchChanged" as const,
+              namespace: value || undefined,
+            }))
+            .children(
+              h.option.attrs({ value: "" }).children("All observed namespaces"),
+              ...(scope !== undefined && !namespaces.includes(scope)
+                ? [h.option.attrs({ value: scope }).children(scope)]
+                : []),
+              ...namespaces.map((namespace) =>
+                h.option.attrs({ value: namespace }).children(namespace)
+              )
             )
-          )
-      )
-    ),
+        )
+      ),
+      id: "pods-filter",
+      label: "Search pods",
+      onClear: () => ({
+        _tag: "SearchChanged" as const,
+        filter: undefined,
+        namespace: undefined,
+      }),
+      onRemove: (id) =>
+        id === "search"
+          ? { _tag: "SearchChanged" as const, filter: undefined }
+          : { _tag: "SearchChanged" as const, namespace: undefined },
+      onSearch: (value) => ({
+        _tag: "SearchChanged" as const,
+        filter: value || undefined,
+      }),
+      placeholder: "Name or node",
+      search: search.filter ?? "",
+    }),
     h.p
       .attrs({ role: "status" })
       .class("pods-freshness")

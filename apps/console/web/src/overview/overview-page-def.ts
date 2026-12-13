@@ -4,9 +4,25 @@ import { Html } from "effect/ui/html";
 
 import { WatchMachines } from "../machines/queries.ts";
 
+export const OverviewMessage = UiSchema.TaggedEnum({
+  Hovered: {
+    at: Schema.NullOr(Schema.Finite),
+    chart: Schema.Literals(["cpu", "memory"]),
+  },
+  Noop: {},
+});
+
 export const OverviewDef = Html.component({
-  message: UiSchema.TaggedEnum({ Noop: {} }),
-  model: Schema.Struct({ version: Schema.Finite }),
+  message: OverviewMessage,
+  model: Schema.Struct({
+    hover: Schema.NullOr(
+      Schema.Struct({
+        at: Schema.Finite,
+        chart: Schema.Literals(["cpu", "memory"]),
+      })
+    ),
+    version: Schema.Finite,
+  }),
   name: "Overview",
   props: Schema.Struct({ title: Schema.String }),
   queries: {

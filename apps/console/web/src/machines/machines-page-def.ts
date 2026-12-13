@@ -43,6 +43,7 @@ export const MachinesMessage = UiSchema.TaggedEnum({
   PressedSort: { column: SortColumn },
   RemoveSavedFilter: {},
   RenameSavedFilter: {},
+  ResetFilters: {},
   SaveCurrentFilter: {},
   SavedFiltersStoreFailed: {},
   SavedFiltersStored: {

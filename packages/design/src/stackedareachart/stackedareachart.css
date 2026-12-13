@@ -13,6 +13,11 @@
   padding: var(--s3) var(--s3) var(--s6);
 }
 
+.sa-frame:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
 .sa-chart {
   display: block;
   width: 640px;
@@ -91,10 +96,22 @@
 }
 
 .sa-readout {
-  margin: var(--s2) 0 0;
-  color: var(--fg-muted);
+  position: absolute;
+  z-index: 2;
+  top: var(--s3);
+  left: clamp(6rem, var(--sa-hover-x), calc(100% - 6rem));
+  max-width: min(20rem, calc(100% - var(--s3)));
+  margin: 0;
+  padding: var(--s1) var(--s2);
+  transform: translateX(-50%);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: var(--shadow-overlay);
   font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
+  pointer-events: none;
 }
 
 .sa-state {

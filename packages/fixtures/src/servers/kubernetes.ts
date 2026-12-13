@@ -36,6 +36,82 @@ const listJson = (items: readonly unknown[]): unknown => ({
   metadata: { resourceVersion: "1" },
 });
 
+const deploymentObject = (deployment: (typeof DEPLOYMENTS)[number]) => ({
+  metadata: {
+    creationTimestamp: deployment.created,
+    generation: deployment.generation,
+    name: deployment.name,
+    namespace: deployment.namespace,
+    ...(deployment.uid ? { uid: deployment.uid } : {}),
+  },
+  spec: {
+    replicas: deployment.desiredReplicas,
+    strategy: { type: deployment.strategy },
+    ...(deployment.selector ? { selector: deployment.selector } : {}),
+    template: {
+      spec: { containers: deployment.images.map((image) => ({ image })) },
+    },
+  },
+  status: {
+    ...(deployment.availableReplicas === undefined
+      ? {}
+      : { availableReplicas: deployment.availableReplicas }),
+    conditions: deployment.conditions,
+    ...(deployment.observedGeneration === undefined
+      ? {}
+      : { observedGeneration: deployment.observedGeneration }),
+    ...(deployment.readyReplicas === undefined
+      ? {}
+      : { readyReplicas: deployment.readyReplicas }),
+    ...(deployment.unavailableReplicas === undefined
+      ? {}
+      : { unavailableReplicas: deployment.unavailableReplicas }),
+    ...(deployment.updatedReplicas === undefined
+      ? {}
+      : { updatedReplicas: deployment.updatedReplicas }),
+  },
+});
+
+const replicaSetObject = (replicaSet: (typeof REPLICASETS)[number]) => ({
+  metadata: {
+    creationTimestamp: replicaSet.created,
+    name: replicaSet.name,
+    namespace: replicaSet.namespace,
+    ...(replicaSet.uid ? { uid: replicaSet.uid } : {}),
+    ...(replicaSet.owner
+      ? {
+          ownerReferences: [
+            {
+              controller: true,
+              kind: replicaSet.ownerKind ?? "Deployment",
+              name: replicaSet.owner,
+              ...(replicaSet.ownerUid ? { uid: replicaSet.ownerUid } : {}),
+            },
+          ],
+        }
+      : {}),
+  },
+  spec: {
+    replicas: replicaSet.desiredReplicas,
+    selector: replicaSet.selector,
+    template: {
+      spec: { containers: replicaSet.images.map((image) => ({ image })) },
+    },
+  },
+  status: {
+    ...(replicaSet.availableReplicas === undefined
+      ? {}
+      : { availableReplicas: replicaSet.availableReplicas }),
+    conditions: replicaSet.conditions,
+    ...(replicaSet.fullyLabeledReplicas === undefined
+      ? {}
+      : { fullyLabeledReplicas: replicaSet.fullyLabeledReplicas }),
+    ...(replicaSet.readyReplicas === undefined
+      ? {}
+      : { readyReplicas: replicaSet.readyReplicas }),
+  },
+});
+
 // One endpoint: the list, or — when the query carries watch — the
 // held-open watch connection a real API server keeps silent.
 const serveKind =
@@ -81,12 +157,30 @@ export const kubernetesRoutes = (scenario: ScenarioName): Routes => {
       yield* router.add(
         "GET",
         "/api/v1/namespaces",
-        serveKind(() => NAMESPACES, flags.kubernetesDown)
+        serveKind(
+          () =>
+            NAMESPACES.map((namespace) => ({
+              metadata: {
+                creationTimestamp: namespace.created,
+                labels: Object.fromEntries(
+                  Object.entries(namespace.podSecurity).flatMap(
+                    ([key, value]) =>
+                      value === null
+                        ? []
+                        : [[`pod-security.kubernetes.io/${key}`, value]]
+                  )
+                ),
+                name: namespace.name,
+              },
+              status: { phase: namespace.phase },
+            })),
+          flags.kubernetesDown
+        )
       );
       yield* router.add(
         "GET",
         "/apis/apps/v1/deployments",
-        serveKind(() => DEPLOYMENTS, flags.kubernetesDown)
+        serveKind(() => DEPLOYMENTS.map(deploymentObject), flags.kubernetesDown)
       );
       yield* router.add(
         "GET",
@@ -101,7 +195,7 @@ export const kubernetesRoutes = (scenario: ScenarioName): Routes => {
       yield* router.add(
         "GET",
         "/apis/apps/v1/replicasets",
-        serveKind(() => REPLICASETS, flags.kubernetesDown)
+        serveKind(() => REPLICASETS.map(replicaSetObject), flags.kubernetesDown)
       );
       yield* router.add(
         "GET",

@@ -8,10 +8,14 @@ export const NamespacesRoute = Route.make("/namespaces", {
     dir: Schema.optional(Schema.Literals(["asc", "desc"])),
     filter: Schema.optional(Schema.String),
     page: Schema.optional(Schema.String),
+    phase: Schema.optional(Schema.String),
     sort: Schema.optional(
       Schema.Literals([
         "name",
+        "phase",
+        "labels",
         "pods",
+        "services",
         "ready",
         "pending",
         "failed",

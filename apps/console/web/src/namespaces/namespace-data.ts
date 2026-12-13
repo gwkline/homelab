@@ -1,101 +1,83 @@
+import type { Namespace } from "@homelab/domain/namespace";
 import type { PodSummary } from "@homelab/domain/pod";
 
-export interface NamespaceCounts {
-  failed: number;
-  pending: number;
-  pods: number;
-  ready: number;
-  readyUnknown: number;
-  restarts: number | null;
-  restartTotalsUnknown: number;
-}
-
+export type NamespaceRow = Namespace & {
+  pods: number | null;
+  services: number | null;
+};
 export const namespaceColumns = [
   "name",
+  "phase",
+  "labels",
   "pods",
-  "ready",
-  "pending",
-  "failed",
-  "restarts",
+  "services",
 ] as const;
-
-export const namespaceGroupsOf = (pods: readonly PodSummary[]) => {
-  const groups = new Map<string, NamespaceCounts>();
-  for (const pod of pods) {
-    const counts = groups.get(pod.namespace) ?? {
-      failed: 0,
-      pending: 0,
-      pods: 0,
-      ready: 0,
-      readyUnknown: 0,
-      restartTotalsUnknown: 0,
-      restarts: 0,
-    };
-    counts.pods += 1;
-    if (pod.phase === "Pending") {
-      counts.pending += 1;
-    }
-    if (pod.phase === "Failed") {
-      counts.failed += 1;
-    }
-    if (
-      pod.readyContainers !== null &&
-      pod.totalContainers > 0 &&
-      pod.readyContainers === pod.totalContainers
-    ) {
-      counts.ready += 1;
-    } else if (pod.readyContainers === null || pod.totalContainers === 0) {
-      counts.readyUnknown += 1;
-    }
-    if (pod.restarts === null) {
-      counts.restartTotalsUnknown += 1;
-      counts.restarts = null;
-    } else if (counts.restarts !== null) {
-      counts.restarts += pod.restarts;
-    }
-    groups.set(pod.namespace, counts);
-  }
-  return groups;
-};
-
-export const namespaceFreshness = (
-  status: "live" | "reconnecting" | "permission-denied"
+export const isNamespaceColumn = (
+  value: string
+): value is (typeof namespaceColumns)[number] =>
+  namespaceColumns.some((column) => column === value);
+export const namespaceRows = (
+  namespaces: readonly Namespace[],
+  pods: readonly PodSummary[] | null,
+  services: readonly { service: { namespace: string } }[] | null
+): NamespaceRow[] =>
+  namespaces.map((ns) => ({
+    ...ns,
+    pods:
+      pods === null
+        ? null
+        : pods.filter((pod) => pod.namespace === ns.name).length,
+    services:
+      services === null
+        ? null
+        : services.filter((item) => item.service.namespace === ns.name).length,
+  }));
+export const namespaceMatches = (
+  row: NamespaceRow,
+  filter: string,
+  phase: string
 ) => {
-  if (status === "live") {
-    return "Live";
+  if (phase && row.phase !== phase) {
+    return false;
   }
-  if (status === "reconnecting") {
-    return "Stale · reconnecting";
-  }
-  return "Access denied · showing last observed pods";
+  const query = filter.trim().toLowerCase();
+  return (
+    !query ||
+    row.name.toLowerCase().includes(query) ||
+    Object.entries(row.labels).some(([key, value]) =>
+      `${key}=${value}`.toLowerCase().includes(query)
+    )
+  );
 };
-
-const compareNamespaceValues = (
-  left: string | number,
-  right: string | number
-) => {
-  if (typeof left === "number" && typeof right === "number") {
-    return left - right;
-  }
-  return String(left).localeCompare(String(right));
-};
-
 export const compareNamespaceRows = (
-  left: NamespaceCounts & { readonly name: string },
-  right: NamespaceCounts & { readonly name: string },
-  column: (typeof namespaceColumns)[number],
-  direction: number
+  a: NamespaceRow,
+  b: NamespaceRow,
+  sort: (typeof namespaceColumns)[number],
+  dir: number
 ) => {
-  const leftValue = left[column];
-  const rightValue = right[column];
-  if (leftValue === null) {
-    return rightValue === null ? 0 : 1;
+  const left =
+    sort === "labels"
+      ? Object.entries(a.labels)
+          .map(([key, value]) => `${key}=${value}`)
+          .join(", ")
+      : a[sort];
+  const right =
+    sort === "labels"
+      ? Object.entries(b.labels)
+          .map(([key, value]) => `${key}=${value}`)
+          .join(", ")
+      : b[sort];
+  if (left === null) {
+    return right === null ? 0 : 1;
   }
-  if (rightValue === null) {
+  if (right === null) {
     return -1;
   }
   return (
-    direction * compareNamespaceValues(leftValue, rightValue) ||
-    left.name.localeCompare(right.name)
+    dir *
+      (typeof left === "number" && typeof right === "number"
+        ? left - right
+        : String(left).localeCompare(String(right))) ||
+    a.name.localeCompare(b.name)
   );
 };

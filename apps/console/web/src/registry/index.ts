@@ -6,6 +6,7 @@
 // shell from what these modules export and never changes again.
 import { Component } from "effect/ui";
 
+import { EventsNav } from "../events/events-route.ts";
 import { IssuesNav } from "../issues/issues-route.ts";
 import { MachinePageLive } from "../machines/machine-page.ts";
 import { MachinesPageLive } from "../machines/machines-page.ts";
@@ -28,6 +29,10 @@ const Gallery = Component.lazy("Gallery", () =>
 const IssuesPage = Component.lazy("Issues", () =>
   // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
   import("../issues/issues-page.ts").then((module) => module.IssuesPageLive)
+);
+const EventsPage = Component.lazy("Events", () =>
+  // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
+  import("../events/events-page.ts").then((module) => module.EventsPageLive)
 );
 const NamespacesPage = Component.lazy("Namespaces", () =>
   // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
@@ -69,6 +74,9 @@ export const childrenOf = (
       key: route.params.name,
       props: { machine: route.params.name },
     }),
+  events:
+    route._tag === "Events" &&
+    Component.child(EventsPage, { props: { route } }),
   gallery: route._tag === "Gallery" && Component.child(Gallery, {}),
   issues:
     route._tag === "Issues" &&
@@ -125,4 +133,5 @@ export const navEntries: readonly NavEntry[] = [
   },
   { ...ServicesNav, href: () => AppRoute.Services.href() },
   { ...IssuesNav, href: () => AppRoute.Issues.href() },
+  { ...EventsNav, href: () => AppRoute.Events.href() },
 ];

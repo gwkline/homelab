@@ -1,7 +1,5 @@
-// The console server assembled once: the fold, the machine RPC group
-// over WebSocket, the health routes, and the HTTP server. The production
-// and fixture entries (main.ts, dev.ts) differ only in the boundary
-// layers they hand to consoleServer.
+// slop: the combined server assembly keeps the shared service boundaries wired in one place.
+// Production and fixture entries share one server assembly.
 import { createServer } from "node:http";
 import nodePath from "node:path";
 
@@ -23,17 +21,18 @@ import { RpcSerialization, RpcServer } from "effect/rpc";
 import type { RpcSerialization as SerializationService } from "effect/rpc/RpcSerialization";
 
 import { callerAuth, tailnetCallerFrom } from "./auth/caller.ts";
+import { timelineRpc } from "./feeds/events/timeline-rpc.ts";
 import { servicesRpc } from "./feeds/services/services-rpc.ts";
+import { workloadsRpc } from "./feeds/workloads/workloads-rpc.ts";
 import { MachinesRpcHandlers } from "./machines-rpc.ts";
 import { MachinesState } from "./machines-state.ts";
+import { namespacesRpc } from "./namespaces-rpc.ts";
 import { StorageRpcHandlers } from "./storage-rpc.ts";
 
-// The port answers the cluster: probes and the tailnet ingress point
-// here, so it is configuration, never a constant.
+// The port answers the cluster; probes and ingress configure it.
 const port = Config.Number("CONSOLE_PORT").pipe(Config.withDefault(8788));
 
-// The content types the built app's assets carry; the router builds
-// per request, so the table lives outside it.
+// The content type table serves the built app's assets.
 const contentTypeOf = (file: string): string => {
   if (file.endsWith(".html")) {
     return "text/html";
@@ -53,12 +52,7 @@ const contentTypeOf = (file: string): string => {
   return "application/octet-stream";
 };
 
-// The static file story: the built app served from disk, the index for
-// directory roots and misses (so client routes resolve), a 404 only for
-// assets the build never produced. The dist root answers to
-// configuration so a packaged image can point it anywhere the build
-// copied the assets to; plain reads and byte bodies, no platform file
-// plumbing, so the routes never grow a service the entries must learn.
+// Serve built assets and route misses through the client index.
 const staticRoutes = Layer.unwrap(
   Effect.map(
     Config.String("CONSOLE_WEB_DIST").pipe(Config.withDefault("web/dist")),
@@ -231,8 +225,7 @@ const healthRoutes = (
 // per-route requirements as opaque markers, and a marker registered for
 // one service cannot be cleared by a layer providing a wider union.
 // The dependencies parameter carries its OUTPUT union: providing a
-// layer whose declared outputs are erased would leave the RPC layer's
-// requirements unprovided, silently.
+// layer whose declared outputs are erased would leave RPC requirements unprovided.
 const consoleLayer = (
   fold: Layer.Layer<MachinesState, Config.ConfigError | KubernetesError>,
   dependencies: Layer.Layer<
@@ -283,7 +276,12 @@ export const consoleServer = (
           consoleLayer(
             fold,
             stateDependencies(fold, metrics),
-            servicesRpc(kubernetes)
+            Layer.mergeAll(
+              servicesRpc(kubernetes),
+              workloadsRpc(kubernetes),
+              timelineRpc(kubernetes),
+              namespacesRpc(kubernetes)
+            )
           )
         ),
         NodeHttpServer.layerServer(createServer, {

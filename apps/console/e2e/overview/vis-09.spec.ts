@@ -53,7 +53,7 @@ test("VIS-09 chart text describes visible values and real Machines and Overview 
     `range ${formatPercent(Math.min(...cpuReadings))}–${formatPercent(Math.max(...cpuReadings))}`;
   await expect(overviewSpark).toHaveAccessibleName(expectedName);
   await expect(
-    overviewSpark.locator("xpath=..").locator("span").last()
+    overviewSpark.locator("xpath=../..").locator(".history-series-heading span")
   ).toHaveText(formatPercent(latest));
   await page.goto(`${console.url}/machines/server`);
   const cpu = page.locator(

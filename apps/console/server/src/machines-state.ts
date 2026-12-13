@@ -24,11 +24,8 @@ import {
 import { foldMachines, foldPods, podsOnMachine } from "./machines-folds.ts";
 import { podDetailChangesOf, readPodDetailOf } from "./machines-pod-detail.ts";
 import type { MachinesStateShape } from "./machines-state-contract.ts";
-import {
-  collectUsageOnce,
-  forkTrendPoll,
-  usageSchedule,
-} from "./machines-usage.ts";
+import { forkTrendPoll } from "./machines-trends.ts";
+import { collectUsageOnce, usageSchedule } from "./machines-usage.ts";
 
 export class MachinesState extends Context.Service<
   MachinesState,
@@ -64,6 +61,7 @@ export class MachinesState extends Context.Service<
         readonly cpuStale: boolean;
         readonly memoryStale: boolean;
       }>({ cpu: [], cpuStale: false, memory: [], memoryStale: false });
+      const trendInitializedRef = yield* Ref.make(false);
 
       // Slow subscribers keep only the latest whole state and converge on reconnect.
       const machineFeeds = yield* PubSub.sliding<MachineFeed>(1);
@@ -175,8 +173,12 @@ export class MachinesState extends Context.Service<
       );
       yield* collectUsage;
 
-      // Trend polling is slower than usage and scales against folded capacity.
-      yield* forkTrendPoll(vm, { machinesRef, trendRef }, publishMachines);
+      // Trend polling follows the source scrape cadence and retains a bounded window.
+      yield* forkTrendPoll(
+        vm,
+        { initializedRef: trendInitializedRef, machinesRef, trendRef },
+        publishMachines
+      );
 
       const readMachines = (): Effect.Effect<MachinesWatch> =>
         Effect.map(

@@ -27,10 +27,13 @@ const ReplicaSetJson = Schema.Struct({
       Schema.Array(
         Schema.Struct({
           controller: Schema.optional(Schema.Boolean),
+          kind: Schema.String,
           name: Schema.String,
+          uid: Schema.optional(Schema.String),
         })
       )
     ),
+    uid: Schema.optional(Schema.String),
   }),
   spec: Schema.Struct({
     // The API defaults an absent replica count to one, not zero.
@@ -71,9 +74,8 @@ type ApiReplicaSet = typeof ReplicaSetJson.Type;
 // The controlling owner reference is the Deployment that created this
 // revision; a ReplicaSet created by hand has no controller, so its owner is
 // the honest null rather than the name of some non-controlling reference.
-const ownerOf = (json: ApiReplicaSet): string | null =>
-  json.metadata.ownerReferences?.find((owner) => owner.controller === true)
-    ?.name ?? null;
+const ownerOf = (json: ApiReplicaSet) =>
+  json.metadata.ownerReferences?.find((owner) => owner.controller === true);
 
 // The pure projection from the decoded API object to the domain aggregate.
 // The API's own defaults (one replica) are applied here; the omitted selector
@@ -96,7 +98,10 @@ const replicaSetFromJson = (json: ApiReplicaSet): ReplicaSet => {
     ),
     name: json.metadata.name,
     namespace: json.metadata.namespace,
-    owner: ownerOf(json),
+    ...(json.metadata.uid === undefined ? {} : { uid: json.metadata.uid }),
+    owner: ownerOf(json)?.name ?? null,
+    ownerKind: ownerOf(json)?.kind ?? null,
+    ownerUid: ownerOf(json)?.uid ?? null,
     ...(status.readyReplicas === undefined
       ? {}
       : { readyReplicas: status.readyReplicas }),

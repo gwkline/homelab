@@ -1,20 +1,23 @@
+// slop: workload list/detail pages keep rollout and pod-owner projections together.
+import { CollectionToolbar } from "@homelab/design/CollectionToolbar";
 import { PageHeader } from "@homelab/design/PageHeader";
+import { Layer } from "effect";
 import { Command, Component, Router } from "effect/ui";
 
 import { readStream } from "../data/reading.ts";
-import { PodsQueries } from "../pods/queries.ts";
 import { AppRoute } from "../registry/routes.ts";
-import { WorkloadDetail } from "./workload-detail.ts";
+import { RetryDeniedWorkloadFeed, WorkloadDetail } from "./workload-detail.ts";
+import { WorkloadsList } from "./workloads-list.ts";
+import type { Group } from "./workloads-model.ts";
 import {
   freshness,
-  groupsOf,
-  healthOf,
+  inventoryOf,
   identity,
-  linkTo,
   matches,
   sortValue,
 } from "./workloads-model.ts";
 import { WorkloadsPageDef } from "./workloads-page-def.ts";
+import { WatchWorkloads, WorkloadsClientLive } from "./workloads-queries.ts";
 import {
   decodeWorkloadsSearch,
   encodeWorkloadsSearch,
@@ -24,17 +27,20 @@ import "./workloads.css";
 
 const Page = WorkloadsPageDef;
 const sortOf = (value: string) =>
-  (["name", "namespace", "kind", "pods", "health", "age"] as const).find(
-    (candidate) => candidate === value
-  );
+  (
+    ["name", "namespace", "kind", "pods", "health", "age", "readiness"] as const
+  ).find((candidate) => candidate === value);
 
+// slop: collection sorting, route facets, and controller counts form one row projection.
 const collection = Page.fragment(
+  // slop: collection sorting, route facets, and controller counts form one row projection.
   (
     h,
-    groups: ReturnType<typeof groupsOf>,
+    groups: Group[],
     route: Extract<AppRoute, { _tag: "Workloads" }>,
     status: string,
-    lastUpdatedAt: string | null
+    lastUpdatedAt: string | null,
+    hasDeniedSource: boolean
   ) => {
     const search = decodeWorkloadsSearch(route.search.state);
     const term = (search.filter ?? "").trim().toLocaleLowerCase();
@@ -65,117 +71,83 @@ const collection = Page.fragment(
       h.p
         .class("workloads-note")
         .children(
-          "Observed pod groups · pod-derived counts and health only. Deployment desired/updated/ready/available replicas, rollout conditions, strategy, selectors and ReplicaSets are unavailable from the current Pod feed."
+          "Deployment and ReplicaSet inventory is controller-reported. Other groups are observed from Pods; their counts and health are pod-derived."
         ),
       h.p
         .attrs({ "aria-live": "polite", role: "status" })
         .children(
           `${status} · ${sorted.length} of ${groups.length} observed groups · ${lastUpdatedAt ?? "update time unavailable"}`
         ),
-      h.div.class("workloads-controls").children(
-        h.label.children(
-          h.span.children("Search workloads"),
-          h.input
-            .attrs({
-              placeholder: "Name, namespace, kind or UID",
-              type: "search",
-              value: search.filter ?? "",
-            })
-            .on("input", ({ value }) => ({
-              _tag: "Changed" as const,
-              filter: value || undefined,
-            }))
-        ),
-        h.label.children(
-          h.span.children("Namespace"),
-          h.select
-            .attrs({ "aria-label": "Namespace" })
-            .value(search.namespace ?? "")
-            .on("change", ({ value }) => ({
-              _tag: "Changed" as const,
-              namespace: value || undefined,
-            }))
-            .children(
-              h.option.attrs({ value: "" }).children("All namespaces"),
-              ...namespaces.map((namespace) =>
-                h.option.attrs({ value: namespace }).children(namespace)
-              )
-            )
-        ),
-        h.label.children(
-          h.span.children("Sort by"),
-          h.select
-            .attrs({ "aria-label": "Sort by" })
-            .value(sort)
-            .on("change", ({ value }) => ({
-              _tag: "Changed" as const,
-              sort: sortOf(value),
-            }))
-            .children(
-              ...(
-                ["name", "namespace", "kind", "pods", "health", "age"] as const
-              ).map((value) => h.option.attrs({ value }).children(value))
-            )
-        )
-      ),
-      sorted.length === 0
-        ? h.p
-            .attrs({ role: "status" })
-            .children(
-              groups.length
-                ? "No observed groups match this search and namespace."
-                : "No pods are currently observed; workload inventory is unavailable."
-            )
-        : h.div
-            .class("workloads-table-wrap")
-            .children(
-              h.table
-                .attrs({ "aria-label": "Observed workload groups" })
-                .children(
-                  h.thead.children(
-                    h.tr.children(
-                      ...[
-                        "Workload",
-                        "Namespace",
-                        "Kind",
-                        "Observed pods",
-                        "Oldest observed pod created",
-                        "Pod-derived health",
-                      ].map((value) =>
-                        h.th.attrs({ scope: "col" }).children(value)
-                      )
-                    )
-                  ),
-                  h.tbody.children(
-                    ...sorted.map((group) =>
-                      h.tr
-                        .key(identity(group))
-                        .children(
-                          h.th
-                            .attrs({ scope: "row" })
-                            .children(
-                              h.a
-                                .attrs({ href: linkTo(group) })
-                                .children(group.name)
-                            ),
-                          h.td.children(group.namespace),
-                          h.td.children(
-                            group.kind === "Standalone"
-                              ? "Standalone / unknown owner"
-                              : group.kind
-                          ),
-                          h.td.children(String(group.pods.length)),
-                          h.td.children(
-                            group.pods
-                              .map((pod) => pod.created)
-                              .toSorted()[0] ?? "Unavailable"
-                          ),
-                          h.td.children(healthOf(group.pods))
-                        )
-                    )
-                  )
+      hasDeniedSource ? RetryDeniedWorkloadFeed(h) : null,
+      CollectionToolbar(h, {
+        active: [
+          ...(search.filter
+            ? [{ id: "search", label: "Search", value: search.filter }]
+            : []),
+          ...(search.namespace
+            ? [{ id: "namespace", label: "Namespace", value: search.namespace }]
+            : []),
+        ],
+        filters: h.div.class("workloads-controls").children(
+          h.label.children(
+            h.span.children("Namespace"),
+            h.select
+              .attrs({ "aria-label": "Namespace" })
+              .value(search.namespace ?? "")
+              .on("change", ({ value }) => ({
+                _tag: "Changed" as const,
+                namespace: value || undefined,
+              }))
+              .children(
+                h.option.attrs({ value: "" }).children("All namespaces"),
+                ...namespaces.map((namespace) =>
+                  h.option.attrs({ value: namespace }).children(namespace)
                 )
-            )
+              )
+          ),
+          h.label.children(
+            h.span.children("Sort by"),
+            h.select
+              .attrs({ "aria-label": "Sort by" })
+              .value(sort)
+              .on("change", ({ value }) => ({
+                _tag: "Changed" as const,
+                sort: sortOf(value),
+              }))
+              .children(
+                ...(
+                  [
+                    "name",
+                    "namespace",
+                    "kind",
+                    "pods",
+                    "health",
+                    "age",
+                    "readiness",
+                  ] as const
+                ).map((value) => h.option.attrs({ value }).children(value))
+              )
+          )
+        ),
+        id: "workload-filter",
+        label: "Search workloads",
+        onClear: () => ({
+          _tag: "Changed" as const,
+          filter: undefined,
+          namespace: undefined,
+        }),
+        onRemove: (id) =>
+          id === "search"
+            ? { _tag: "Changed" as const, filter: undefined }
+            : { _tag: "Changed" as const, namespace: undefined },
+        onSearch: (value) => ({
+          _tag: "Changed" as const,
+          filter: value || undefined,
+        }),
+        placeholder: "Name, namespace, kind or UID",
+        search: search.filter ?? "",
+      }),
+      WorkloadsList(h, sorted, groups)
     );
   }
 );
@@ -199,18 +171,21 @@ const WorkloadsPage = Page.make({
     },
   },
   view: (h) => {
-    const reading = readStream(h.queries.pods);
+    const reading = readStream(h.queries.workloads);
     const denied = reading.data?.status === "permission-denied";
     if (
       reading.data === null ||
+      (reading.data.status === "reconnecting" &&
+        reading.data.lastUpdatedAt === null) ||
       (reading.data.status === "permission-denied" &&
         reading.data.lastUpdatedAt === null)
     ) {
-      let message = "Loading observed pod groups…";
+      let message = "Loading workload inventory…";
       if (denied) {
-        message = "Pod access denied. Retry after access is restored.";
+        message =
+          "Workload inventory access denied. Retry after access is restored.";
       } else if (reading.state === "down") {
-        message = "Pod feed unavailable. Retry the live watch.";
+        message = "Workload inventory unavailable. Retry the live watch.";
       }
       return h.section.class("page workloads-page").children(
         PageHeader(h, { title: "Workloads" }),
@@ -229,15 +204,31 @@ const WorkloadsPage = Page.make({
       reading.state === "down"
         ? "Reconnecting · showing last observed pods"
         : freshness(watch.status);
-    const groups = groupsOf(watch.pods);
+    const groups = inventoryOf(
+      watch.deployments,
+      watch.replicaSets,
+      watch.pods
+    );
+    const sourceStatus = {
+      deployments: watch.deploymentStatus,
+      pods: watch.podsStatus,
+      replicaSets: watch.replicaSetsStatus,
+    };
     if (
       h.props.route._tag === "Workloads" &&
       h.props.route.params["*"].length > 0
     ) {
-      return WorkloadDetail(h, { groups, route: h.props.route });
+      return WorkloadDetail(h, { groups, route: h.props.route, sourceStatus });
     }
     if (h.props.route._tag === "Workloads") {
-      return collection(h, groups, h.props.route, status, watch.lastUpdatedAt);
+      return collection(
+        h,
+        groups,
+        h.props.route,
+        `${status} · Deployments ${sourceStatus.deployments} · ReplicaSets ${sourceStatus.replicaSets} · Pods ${sourceStatus.pods}`,
+        watch.lastUpdatedAt,
+        Object.values(sourceStatus).includes("permission-denied")
+      );
     }
     return h.p
       .attrs({ role: "status" })
@@ -246,5 +237,7 @@ const WorkloadsPage = Page.make({
 });
 
 export const WorkloadsPageLive = WorkloadsPage.pipe(
-  Component.provide(PodsQueries)
+  Component.provide(
+    WatchWorkloads.layer.pipe(Layer.provide(WorkloadsClientLive))
+  )
 );

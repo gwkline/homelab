@@ -17,6 +17,7 @@ export const historyState = (
   }
   return {
     gaps,
+    latestAt: ordered.at(-1)?.at ?? null,
     readings: ordered.map((sample) => sample.value),
     stale,
     state,

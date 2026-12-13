@@ -1,5 +1,7 @@
 import type { Html } from "effect/ui/html";
 
+import "./sparkline.css";
+
 // A series is either readable readings, absent samples, or a source that
 // cannot answer. The last two are not a zero: a flat line at zero would
 // claim a measurement nobody made.
@@ -8,7 +10,7 @@ export type SparklineState =
   | { readonly _tag: "no-data" }
   | { readonly _tag: "unavailable" };
 
-export interface SparklineOptions {
+export interface SparklineOptions<M = unknown> {
   // Names the plotted series; the generated summary adds its observed values.
   readonly label: string;
   readonly state: SparklineState;
@@ -18,6 +20,13 @@ export interface SparklineOptions {
   // caller that has no opinion still gets the design's box.
   readonly width?: number | undefined;
   readonly height?: number | undefined;
+  // Timestamped readings enable datum tooltips. Untimestamped sparklines
+  // keep their useful text alternative without inventing sample times.
+  readonly points?:
+    | readonly { readonly at: number; readonly value: number }[]
+    | undefined;
+  readonly hoverAt?: number | null | undefined;
+  readonly onHover?: ((at: number | null) => M) | undefined;
 }
 
 // --spark-width and --spark-height, in viewBox units.
@@ -87,7 +96,9 @@ const Unavailable = <M>(h: Html.H<M>) =>
     .class("muted")
     .children("Trend unavailable.");
 
-export const Sparkline = <M>(h: Html.H<M>, options: SparklineOptions) => {
+/* oxlint-disable complexity -- this shared primitive composes availability states and timestamped pointer and keyboard interaction. */
+// slop: the shared primitive keeps availability and pointer/keyboard behavior together for every sparkline consumer.
+export const Sparkline = <M>(h: Html.H<M>, options: SparklineOptions<M>) => {
   if (options.state._tag === "no-data") {
     return NoData(h);
   }
@@ -105,15 +116,44 @@ export const Sparkline = <M>(h: Html.H<M>, options: SparklineOptions) => {
     return NoData(h);
   }
   const format = options.format ?? String;
+  const points = (options.points ?? []).toSorted(
+    (left, right) => left.at - right.at
+  );
+  const firstPoint = points.at(0);
+  const lastPoint = points.at(-1);
+  const hoverAt = options.hoverAt ?? null;
+  const { onHover } = options;
+  let hovered: (typeof points)[number] | undefined;
+  if (hoverAt !== null) {
+    for (const point of points) {
+      if (
+        hovered === undefined ||
+        Math.abs(point.at - hoverAt) < Math.abs(hovered.at - hoverAt)
+      ) {
+        hovered = point;
+      }
+    }
+  }
+  const move = (direction: -1 | 1, emit: (at: number | null) => M): M => {
+    const ordered = points.toSorted((left, right) => left.at - right.at);
+    const index = hovered === undefined ? -1 : ordered.indexOf(hovered);
+    let next = index < 0 ? 0 : index + direction;
+    if (index < 0 && direction < 0) {
+      next = ordered.length - 1;
+    }
+    next = Math.max(0, Math.min(ordered.length - 1, next));
+    return emit(ordered[next]?.at ?? null);
+  };
   const low = Math.min(...readings);
   const high = Math.max(...readings);
-  return h.svg
+  const svg = h.svg
     .attrs({
       "aria-label": `${options.label}: latest ${format(latest)}, range ${format(low)}–${format(high)}`,
       "data-sparkline-state": "ok",
       height: String(height),
       preserveAspectRatio: "none",
       role: "img",
+      tabindex: onHover === undefined ? undefined : "0",
       viewBox: `0 0 ${width} ${height}`,
       width: String(width),
     })
@@ -126,5 +166,64 @@ export const Sparkline = <M>(h: Html.H<M>, options: SparklineOptions) => {
           "stroke-width": "1.5",
         })
         .attr("style", "stroke: var(--accent)")
+    );
+  const interactive =
+    onHover === undefined || points.length === 0
+      ? svg
+      : svg
+          .on("pointermove", ({ x, y }) => {
+            const box = globalThis.document
+              ?.elementFromPoint(x, y)
+              ?.closest(".sparkline")
+              ?.getBoundingClientRect();
+            if (box === undefined || box.width === 0) {
+              return;
+            }
+            if (firstPoint === undefined || lastPoint === undefined) {
+              return onHover(null);
+            }
+            const at =
+              firstPoint.at +
+              ((x - box.left) / box.width) * (lastPoint.at - firstPoint.at);
+            return onHover(at);
+          })
+          .on("pointerleave", ({ pointerType }) =>
+            pointerType === "touch" ? undefined : onHover(null)
+          )
+          .on(
+            "keydown",
+            (event) => {
+              if (event.key === "Escape") {
+                return onHover(null);
+              }
+              if (event.key === "ArrowLeft") {
+                return move(-1, onHover);
+              }
+              if (event.key === "ArrowRight") {
+                return move(1, onHover);
+              }
+              return onHover(hovered?.at ?? null);
+            },
+            { preventDefault: true }
+          );
+  return h.div
+    .attrs({
+      "aria-label": `${options.label}: latest ${format(latest)}, range ${format(low)}–${format(high)}`,
+      role: "group",
+    })
+    .class("sparkline-frame")
+    .children(
+      interactive,
+      hovered === undefined
+        ? null
+        : h.p
+            .attrs({ "aria-live": "polite", role: "status" })
+            .class("sparkline-tooltip")
+            .style({
+              "--spark-hover-x": `${firstPoint === undefined || lastPoint === undefined || points.length < 2 ? 50 : ((hovered.at - firstPoint.at) / (lastPoint.at - firstPoint.at)) * 100}%`,
+            })
+            .children(
+              `${new Date(hovered.at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })} · ${options.label}: ${format(hovered.value)}`
+            )
     );
 };

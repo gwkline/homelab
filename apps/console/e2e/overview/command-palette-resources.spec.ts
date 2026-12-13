@@ -2,7 +2,7 @@ import { expect } from "playwright/test";
 
 import { test } from "../parity/harness.ts";
 
-test("global search labels colliding loaded pod names by namespace and opens the selected target", async ({
+test("global search indexes the live namespace inventory, including namespaces without pods", async ({
   console,
   page,
 }) => {
@@ -10,11 +10,11 @@ test("global search labels colliding loaded pod names by namespace and opens the
   await page.keyboard.press("Control+k");
   const input = page.getByRole("combobox", { name: "Search commands" });
   await expect(input).toBeFocused();
-  await input.fill("Namespace: agents");
+  await input.fill("empty-fixture");
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(/\/namespaces\/agents$/u);
-  await expect(page.getByText(/observed pods fully ready/u)).toBeVisible();
+  await expect(page).toHaveURL(/\/namespaces\/empty-fixture$/u);
+  await expect(page.getByText(/Pods: 0 · Services:/u)).toBeVisible();
   await page.keyboard.press("Control+k");
   await expect(input).toBeFocused();
   await input.fill("panel");

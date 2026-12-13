@@ -11,7 +11,7 @@ import { assert, describe } from "vitest";
 import type { SparklineOptions } from "../src/sparkline/index.ts";
 import { Sparkline, sparklinePath } from "../src/sparkline/index.ts";
 
-const Probe = (options: SparklineOptions) =>
+const Probe = (options: SparklineOptions<never>) =>
   Html.component({
     message: Schema.Never,
     model: Schema.Null,

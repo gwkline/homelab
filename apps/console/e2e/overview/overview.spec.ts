@@ -120,8 +120,9 @@ test("Overview fits viewport widths and machine filters compose through route hi
   await page.getByRole("button", { name: "All readiness" }).click();
   await expect(page).toHaveURL(/role=agent/u);
   await expect(table.getByRole("row")).toHaveCount(5);
-  await page.getByRole("button", { name: "agent" }).click();
+  await page.getByRole("button", { exact: true, name: "agent" }).click();
   await expect(page).toHaveURL(/\/machines\/?$/u);
+  await page.getByText("Filters", { exact: true }).click();
   await page.getByRole("button", { name: "Unhealthy only" }).click();
   await expect(page).toHaveURL(/unhealthy=true/u);
   await expect(table.getByRole("row")).toHaveCount(2);

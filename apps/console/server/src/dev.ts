@@ -5,6 +5,7 @@ import { NodeRuntime } from "@effect/platform-node";
 import {
   KubernetesFake,
   KubernetesPodsDenied,
+  KubernetesNamespacesDenied,
   KubernetesServicesDenied,
 } from "@homelab/k8s/fake";
 import {
@@ -30,12 +31,19 @@ const clockLayer =
 // slop: the dev entry reads this isolated browser-test fixture mode, not app configuration
 const fixturePodsDenied = process.env.CONSOLE_FIXTURE_PODS_DENIED === "true";
 // slop: the dev entry reads this isolated browser-test fixture mode, not app configuration
+const fixtureNamespacesDenied =
+  // slop: local fixture selector for the independent namespace permission test.
+  process.env.CONSOLE_FIXTURE_NAMESPACES_DENIED === "true";
+// slop: fixture selector for the independent namespace permission test.
 const fixtureServicesDenied =
   // slop: this fixture selector is test-only configuration.
   process.env.CONSOLE_FIXTURE_SERVICES_DENIED === "true";
 let kubernetes = KubernetesFake;
 if (fixturePodsDenied) {
   kubernetes = KubernetesPodsDenied;
+}
+if (fixtureNamespacesDenied) {
+  kubernetes = KubernetesNamespacesDenied;
 }
 if (fixtureServicesDenied) {
   kubernetes = KubernetesServicesDenied;

@@ -1,0 +1,109 @@
+import type { Html } from "effect/ui/html";
+import type { Input as Slot } from "effect/ui/View";
+
+import { Icon } from "../icon/icon.ts";
+import { SearchField } from "../textfield/index.ts";
+
+import "./collectiontoolbar.css";
+
+export interface ActiveCollectionFilter {
+  readonly id: string;
+  readonly label: string;
+  readonly value: string;
+}
+
+export interface CollectionToolbarOptions<M> {
+  readonly active: readonly ActiveCollectionFilter[];
+  readonly filters?: Slot<M> | undefined;
+  readonly id: string;
+  readonly label: string;
+  readonly onClear?: (() => M) | undefined;
+  readonly onRemove: (id: string) => M;
+  readonly onSearch: (value: string) => M;
+  readonly savedViews?: Slot<M> | undefined;
+  readonly search: string;
+  readonly savedViewsLabel?: string | undefined;
+  readonly placeholder?: string | undefined;
+}
+
+export const CollectionToolbar = <M>(
+  h: Html.H<M>,
+  options: CollectionToolbarOptions<M>
+) =>
+  h.div
+    .attrs({ "aria-label": `${options.label} controls`, role: "group" })
+    .class("collection-toolbar")
+    .children(
+      h.div.class("collection-toolbar-main").children(
+        SearchField(h, {
+          hideLabel: true,
+          id: options.id,
+          label: options.label,
+          onClear: () => options.onSearch(""),
+          onUpdate: options.onSearch,
+          placeholder: options.placeholder,
+          value: options.search,
+        }),
+        options.filters === undefined
+          ? null
+          : h.details
+              .attrs({ open: options.active.length > 0 ? "" : undefined })
+              .class("collection-toolbar-disclosure")
+              .children(
+                h.summary.children(
+                  "Filters",
+                  options.active.length === 0
+                    ? null
+                    : h.span
+                        .attrs({
+                          "aria-label": `${options.active.length} active`,
+                        })
+                        .class("collection-toolbar-count")
+                        .children(`${options.active.length}`)
+                ),
+                h.div
+                  .attrs({ "aria-label": "Filter options", role: "group" })
+                  .class("collection-toolbar-panel")
+                  .children(options.filters)
+              ),
+        options.savedViews === undefined
+          ? null
+          : h.details
+              .class("collection-toolbar-disclosure collection-saved-views")
+              .children(
+                h.summary.children(options.savedViewsLabel ?? "Saved views"),
+                h.div
+                  .class("collection-toolbar-panel")
+                  .children(options.savedViews)
+              )
+      ),
+      options.active.length === 0
+        ? null
+        : h.div
+            .attrs({ "aria-label": "Active filters", role: "group" })
+            .class("collection-toolbar-active")
+            .children(
+              ...options.active.map((filter) =>
+                h.span
+                  .key(filter.id)
+                  .class("collection-filter-chip")
+                  .children(
+                    h.span.children(`${filter.label}: ${filter.value}`),
+                    h.button
+                      .attrs({
+                        "aria-label": `Remove filter ${filter.label} ${filter.value}`,
+                        type: "button",
+                      })
+                      .on("click", options.onRemove(filter.id))
+                      .children(Icon(h, { name: "x" }))
+                  )
+              ),
+              options.onClear === undefined
+                ? null
+                : h.button
+                    .attrs({ type: "button" })
+                    .class("collection-filter-reset")
+                    .on("click", () => options.onClear?.())
+                    .children("Clear filters")
+            )
+    );

@@ -31,6 +31,7 @@ export type NamespacePodSecurity = typeof NamespacePodSecurity.Type;
 export const Namespace = Schema.Struct({
   // ISO 8601, as the API returns it.
   created: Schema.String,
+  labels: Schema.Record(Schema.String, Schema.String),
   name: Schema.String,
   phase: NamespacePhase,
   podSecurity: NamespacePodSecurity,

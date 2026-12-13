@@ -10,7 +10,11 @@ export const VolumeHistory = StoragePageDef.fragment(
     h,
     snapshot: StorageSnapshot | null,
     claim: string | undefined,
-    namespace: string | undefined
+    namespace: string | undefined,
+    hoverAt: number | null,
+    onHover: (
+      at: number | null
+    ) => ReturnType<typeof StorageMessage.HoveredHistory>
   ) => {
     if (
       claim === undefined ||
@@ -65,7 +69,10 @@ export const VolumeHistory = StoragePageDef.fragment(
         }
         return Sparkline(h, {
           format: formatBytes,
+          hoverAt,
           label: "Used bytes over the last 24 hours",
+          onHover,
+          points: value.points,
           state: {
             _tag: "ok",
             readings: value.points.map(({ value: bytes }) => bytes),

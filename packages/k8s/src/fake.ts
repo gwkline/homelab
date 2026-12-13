@@ -1,13 +1,20 @@
-import type { Machine } from "@homelab/domain/machine";
 import { Effect, Layer, Stream } from "effect";
 
 import { KubernetesError } from "./errors.ts";
 import type { NodeEvent, PodEvent, ResourceEvent } from "./errors.ts";
+import { eventFixtures } from "./fake-events.ts";
+import {
+  initialNamespaces,
+  machineFixture as makeMachineFixture,
+} from "./fake-namespaces.ts";
 import { podFixture } from "./fake-pod.ts";
 import { selectorPod, serviceFixture } from "./fake-services.ts";
+import { workloadDeployments, workloadReplicaSets } from "./fake-workloads.ts";
 import { Kubernetes } from "./kubernetes.ts";
 import type { ReconnectHooks } from "./reconnect.ts";
 import type { KindSpec } from "./registry.ts";
+
+export { machineFixture } from "./fake-namespaces.ts";
 
 // A one-shot fixture still needs a live transition for readiness.
 const reportsLive = <A, E>(
@@ -28,77 +35,23 @@ const reportsLive = <A, E>(
 
 // Deterministic cluster observations include ready, draining and unhealthy
 // nodes, plus pod restart and completion states matched to the metrics fixture.
-const fullCapacity = { cores: 32, memoryGiB: 64 };
-
-export const machineFixture = (
-  name: string,
-  ready: boolean,
-  capacities: { cores: number; memoryGiB: number } = fullCapacity
-): Machine => ({
-  arch: "amd64",
-  conditions: [
-    {
-      lastTransitionTime: ready
-        ? "2026-11-01T09:02:00Z"
-        : "2026-12-08T22:41:00Z",
-      status: ready ? "True" : "Unknown",
-      type: "Ready",
-    },
-    {
-      lastTransitionTime: "2026-11-01T09:02:00Z",
-      status: "False",
-      type: "MemoryPressure",
-    },
-    {
-      lastTransitionTime: "2026-11-01T09:02:00Z",
-      status: "False",
-      type: "DiskPressure",
-    },
-    {
-      lastTransitionTime: "2026-11-01T09:02:00Z",
-      status: "False",
-      type: "PIDPressure",
-    },
-    {
-      lastTransitionTime: "2026-11-01T09:02:00Z",
-      status: "False",
-      type: "NetworkUnavailable",
-    },
-  ],
-  cordoned: false,
-  cpuCores: capacities.cores,
-  created: "2026-11-01T09:00:00Z",
-  internalIp: `10.0.0.${
-    { "agent-1": 11, "agent-2": 12, "agent-3": 13, "build-1": 14, server: 10 }[
-      name
-    ] ?? 15
-  }`,
-  kernelVersion: "6.8.0-49-generic",
-  kubeletVersion: "v1.36.4+k3s1",
-  memoryBytes: capacities.memoryGiB * 1_073_741_824,
-  name,
-  os: "Ubuntu 24.04.1 LTS",
-  podCapacity: 110,
-  ready,
-  roles: name === "server" ? ["control-plane"] : ["agent"],
-});
 
 const initialNodes: readonly NodeEvent[] = [
   {
     type: "SYNC",
     values: [
-      machineFixture("server", true),
-      machineFixture("agent-1", true, { cores: 16, memoryGiB: 32 }),
-      machineFixture("agent-2", true, { cores: 16, memoryGiB: 32 }),
+      makeMachineFixture("server", true),
+      makeMachineFixture("agent-1", true, { cores: 16, memoryGiB: 32 }),
+      makeMachineFixture("agent-2", true, { cores: 16, memoryGiB: 32 }),
       // NotReady: the alarm state the list must headline.
-      machineFixture("agent-3", false, { cores: 8, memoryGiB: 16 }),
-      machineFixture("build-1", true, { cores: 16, memoryGiB: 32 }),
+      makeMachineFixture("agent-3", false, { cores: 8, memoryGiB: 16 }),
+      makeMachineFixture("build-1", true, { cores: 16, memoryGiB: 32 }),
     ],
   },
   {
     type: "MODIFIED",
     value: {
-      ...machineFixture("agent-1", true, { cores: 16, memoryGiB: 32 }),
+      ...makeMachineFixture("agent-1", true, { cores: 16, memoryGiB: 32 }),
       cordoned: true,
     },
   },
@@ -200,13 +153,20 @@ const initialPods: readonly PodEvent[] = [
 
 export const KubernetesFake = Layer.succeed(Kubernetes)(
   Kubernetes.of({
-    // One-shot generic watches replay a SYNC for each registered kind.
     watchKind: <A>(spec: KindSpec<A>, hooks?: ReconnectHooks | undefined) => {
       let values: readonly unknown[] = [];
-      if (spec.name === "services") {
+      if (spec.name === "namespaces") {
+        values = initialNamespaces;
+      } else if (spec.name === "services") {
         values = serviceFixture;
       } else if (spec.name === "pods") {
         values = [selectorPod];
+      } else if (spec.name === "deployments") {
+        values = workloadDeployments;
+      } else if (spec.name === "replicasets") {
+        values = workloadReplicaSets;
+      } else if (spec.name === "events") {
+        values = eventFixtures;
       }
       return reportsLive<ResourceEvent<A>, never>(
         hooks,
@@ -223,8 +183,30 @@ export const KubernetesFake = Layer.succeed(Kubernetes)(
   })
 );
 
+const valuesForKind = (name: string): readonly unknown[] => {
+  if (name === "events") {
+    return eventFixtures;
+  }
+  if (name === "namespaces") {
+    return initialNamespaces;
+  }
+  if (name === "services") {
+    return serviceFixture;
+  }
+  if (name === "pods") {
+    return [selectorPod];
+  }
+  if (name === "deployments") {
+    return workloadDeployments;
+  }
+  if (name === "replicasets") {
+    return workloadReplicaSets;
+  }
+  return [];
+};
+
 // Denial fixtures keep RPC open while reporting a permanent RBAC refusal.
-const KubernetesDenied = (kind: "pods" | "services") =>
+const KubernetesDenied = (kind: "pods" | "services" | "namespaces") =>
   Layer.succeed(Kubernetes)(
     Kubernetes.of({
       watchKind: <A>(spec: KindSpec<A>, hooks?: ReconnectHooks | undefined) =>
@@ -240,7 +222,11 @@ const KubernetesDenied = (kind: "pods" | "services") =>
             )
           : reportsLive<ResourceEvent<A>, never>(
               hooks,
-              Stream.succeed<ResourceEvent<A>>({ type: "SYNC", values: [] })
+              Stream.succeed<ResourceEvent<A>>({
+                type: "SYNC",
+                // slop: fixture selection by registered kind name determines its event type
+                values: valuesForKind(spec.name) as readonly A[],
+              })
             ),
       watchNodes: (hooks) =>
         reportsLive(hooks, Stream.fromIterable(initialNodes)),
@@ -262,6 +248,7 @@ const KubernetesDenied = (kind: "pods" | "services") =>
 export const KubernetesPodsDenied = KubernetesDenied("pods");
 // The independent Pod source stays live while Service inventory is denied.
 export const KubernetesServicesDenied = KubernetesDenied("services");
+export const KubernetesNamespacesDenied = KubernetesDenied("namespaces");
 
 // The degraded boundary: the API server is unreachable, so the UI's
 // offline state can be tested without taking a cluster away.

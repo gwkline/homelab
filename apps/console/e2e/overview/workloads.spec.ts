@@ -1,11 +1,7 @@
-import { mkdirSync } from "node:fs";
-
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect } from "playwright/test";
 
 import { test } from "../parity/harness.ts";
-
-const evidence = "/data/recovery/console-plan-v1/589-workloads";
 
 test("observed workload groups filter, scope, sort and link to scoped member pods", async ({
   console,
@@ -13,20 +9,26 @@ test("observed workload groups filter, scope, sort and link to scoped member pod
 }) => {
   await page.goto(`${console.url}/workloads`);
   await expect(page.getByRole("heading", { name: "Workloads" })).toBeVisible();
+  await page.getByText("Filters", { exact: true }).click();
   await expect(
     page.getByRole("table", { name: "Observed workload groups" })
   ).toBeVisible();
   await expect(
-    page.getByText(/pod-derived counts and health only/u)
+    page.getByText(
+      /Deployment and ReplicaSet inventory is controller-reported/u
+    )
   ).toBeVisible();
+  await expect(
+    page
+      .getByRole("link", { exact: true, name: "knowledge-embedder" })
+      .locator("../..")
+  ).toContainText("Deployment");
   await expect(page.getByRole("row", { name: /crashy/u })).toContainText("Job");
   await page
     .getByRole("combobox", { name: "Namespace" })
     .selectOption("sandbox");
   await expect(page).toHaveURL(/state=/u);
-  await page
-    .getByRole("searchbox", { name: "Search workloads" })
-    .fill("crashy");
+  await page.getByRole("textbox", { name: "Search workloads" }).fill("crashy");
   await expect(page).toHaveURL(/state=/u);
   await page.getByRole("combobox", { name: "Sort by" }).selectOption("age");
   await expect(page).toHaveURL(/state=/u);
@@ -39,14 +41,14 @@ test("observed workload groups filter, scope, sort and link to scoped member pod
     "age"
   );
   await expect(
-    page.getByRole("searchbox", { name: "Search workloads" })
+    page.getByRole("textbox", { name: "Search workloads" })
   ).toHaveValue("crashy");
   await expect(page.getByRole("row", { name: /crashy/u })).toBeVisible();
   await page.getByRole("link", { exact: true, name: "crashy" }).click();
   await expect(page).toHaveURL(/\/workloads\/sandbox\/Job\/crashy/u);
   await expect(
     page.getByText(
-      "Controller/spec/rollout inventory unavailable from the current feed."
+      "Observed pod group · controller inventory is unavailable for this owner kind."
     )
   ).toBeVisible();
   const pod = page.getByRole("link", { exact: true, name: "crashy" });
@@ -63,8 +65,7 @@ test("observed workload groups filter, scope, sort and link to scoped member pod
 test("workload views fit narrow and wide layouts and pass axe in both themes", async ({
   console,
   page,
-}) => {
-  mkdirSync(evidence, { mode: 0o700, recursive: true });
+}, testInfo) => {
   // oxlint-disable no-await-in-loop -- each viewport and theme must settle before capture.
   for (const width of [390, 1280]) {
     await page.setViewportSize({ height: 900, width });
@@ -85,7 +86,7 @@ test("workload views fit narrow and wide layouts and pass axe in both themes", a
       ).toBeLessThanOrEqual(width);
       await page.screenshot({
         fullPage: true,
-        path: `${evidence}/workloads-${theme}-${width}.png`,
+        path: testInfo.outputPath(`workloads-${theme}-${width}.png`),
       });
       const collectionAxe = await new AxeBuilder({ page }).analyze();
       expect(collectionAxe.violations).toEqual([]);
@@ -98,7 +99,7 @@ test("workload views fit narrow and wide layouts and pass axe in both themes", a
       ).toBeVisible();
       await page.screenshot({
         fullPage: true,
-        path: `${evidence}/workload-detail-${theme}-${width}.png`,
+        path: testInfo.outputPath(`workload-detail-${theme}-${width}.png`),
       });
       const detailAxe = await new AxeBuilder({ page }).analyze();
       expect(detailAxe.violations).toEqual([]);
@@ -106,12 +107,39 @@ test("workload views fit narrow and wide layouts and pass axe in both themes", a
   }
 });
 
-test("initial workload feed denial is explicit and retryable", async ({
+test("denied Pod inventory remains visible beside independent workload feeds", async ({
   deniedConsole,
   page,
 }) => {
   await page.goto(`${deniedConsole.url}/workloads`);
-  await expect(page.getByRole("alert")).toContainText("Pod access denied");
-  await page.getByRole("link", { name: "Retry" }).click();
-  await expect(page.getByRole("alert")).toContainText("Pod access denied");
+  await expect(page.getByRole("status").first()).toContainText(
+    "Pods permission-denied"
+  );
+  await expect(
+    page.getByRole("table", { name: "Observed workload groups" })
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { exact: true, name: "knowledge-ingest" })
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Retry denied workload feed" })
+  ).toBeVisible();
+});
+
+test("Deployment detail links the exact owned ReplicaSets and preserves zero counts", async ({
+  console,
+  page,
+}) => {
+  await page.goto(
+    `${console.url}/workloads/agents/Deployment/knowledge-ingest?state=uid%3Dfake-deployment-knowledge-ingest`
+  );
+  await expect(
+    page.getByRole("heading", { name: "Deployment knowledge-ingest" })
+  ).toBeVisible();
+  await expect(page.getByText("Desired replicas").locator("..")).toContainText(
+    "1"
+  );
+  await expect(
+    page.getByRole("link", { name: "knowledge-ingest-4b8d6f5c9" })
+  ).toHaveAttribute("href", /ReplicaSet/u);
 });

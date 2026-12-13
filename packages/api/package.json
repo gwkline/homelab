@@ -7,11 +7,14 @@
     "./change": "./src/change.ts",
     "./console": "./src/console.ts",
     "./errors/catalogue": "./src/errors/catalogue.ts",
+    "./events": "./src/events.ts",
     "./live": "./src/live.ts",
     "./machines": "./src/machines.ts",
     "./services": "./src/services.ts",
     "./storage": "./src/storage.ts",
-    "./upstream": "./src/upstream.ts"
+    "./upstream": "./src/upstream.ts",
+    "./namespaces": "./src/namespaces.ts",
+    "./workloads": "./src/workloads.ts"
   },
   "scripts": {
     "test": "vitest run",

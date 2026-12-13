@@ -5,7 +5,7 @@ import { metricsError } from "@homelab/victoriametrics/errors";
 import { Effect, Ref } from "effect";
 import { assert, describe, expect } from "vitest";
 
-import { collectTrendOnce } from "../server/src/machines-usage.ts";
+import { collectTrendOnce } from "../server/src/machines-trends.ts";
 import { historyState } from "../web/src/overview/overview-history.ts";
 
 describe("Overview history presentation", () => {
@@ -50,6 +50,7 @@ it.effect("one failed trend series preserves only its own last samples", () =>
       memory: [],
       memoryStale: false,
     });
+    const initializedRef = yield* Ref.make(false);
     const machinesRef = yield* Ref.make<ReadonlyMap<string, Machine>>(
       new Map()
     );
@@ -58,7 +59,7 @@ it.effect("one failed trend series preserves only its own last samples", () =>
         promql.startsWith("sum(rate")
           ? Effect.fail(metricsError("query", "CPU fixture failure"))
           : Effect.succeed([{ at: 2, value: 0 }]),
-      { machinesRef, trendRef }
+      { initializedRef, machinesRef, trendRef }
     );
     const trend = yield* Ref.get(trendRef);
     assert.deepEqual(trend.cpu, old);

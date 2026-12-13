@@ -49,6 +49,8 @@ export interface TimeSeriesChartOptions<M> {
 // one shared axis system, value gridlines labelled at their lines, time
 // ticks that land on clock boundaries, a hover readout, and a text
 // alternative that speaks the trend for a reader who cannot see the lines.
+/* oxlint-disable complexity -- this shared renderer owns all chart availability and keyboard and pointer readout paths. */
+// slop: one renderer keeps series, actual sample timestamps, and hover reporting consistent for every chart consumer.
 export const TimeSeriesChart = <M>(
   h: Html.H<M>,
   options: TimeSeriesChartOptions<M>
@@ -104,7 +106,7 @@ export const TimeSeriesChart = <M>(
     if (hoverAt === null) {
       return "";
     }
-    const words = withData
+    const words = options.series
       .map((series) => {
         const at = nearestAt(series.points, hoverAt);
         const point =
@@ -118,8 +120,24 @@ export const TimeSeriesChart = <M>(
       .join(", ");
     return `${timeLabel(hoverAt, crossesDays)} — ${words}`;
   };
-
-  return h.div
+  const timestamps = [
+    ...new Set(withData.flatMap((series) => series.points.map(({ at }) => at))),
+  ].toSorted((left, right) => left - right);
+  const { onHover } = options;
+  const hover =
+    onHover === undefined
+      ? undefined
+      : (at: number | null) => {
+          if (at === null) {
+            return onHover(null);
+          }
+          const nearest = nearestAt(
+            timestamps.map((timestamp) => ({ at: timestamp, value: 0 })),
+            at
+          );
+          return onHover(nearest ?? null);
+        };
+  const frame = h.div
     .attrs({
       "aria-label": `${options.subject}. ${alternative}. Window ${timeLabel(
         from,
@@ -129,35 +147,68 @@ export const TimeSeriesChart = <M>(
       // A narrow chart can scroll, including by keyboard.
       tabindex: "0",
     })
-    .class("ts-frame")
-    .children(
-      TimeSeriesPlot(h, {
-        format,
-        from,
-        hoverAt,
-        onHover: options.onHover,
-        scale,
-        series: withData.map(({ points }) => points),
-        to,
-      }),
-      withData.length < 2
-        ? null
-        : h.ul
-            .attrs({ "aria-hidden": "true" })
-            .class("chart-legend")
-            .children(
-              ...withData.map((series, index) =>
-                h.li.children(
-                  h.span.class(`chart-swatch ts-series-${index}`),
-                  series.label
-                )
+    .class("ts-frame");
+  const interactiveFrame =
+    hover === undefined
+      ? frame
+      : frame.on("keydown", (event) => {
+          if (event.key === "Escape") {
+            return hover(null);
+          }
+          if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") {
+            return hover(hoverAt);
+          }
+          const direction = event.key === "ArrowRight" ? 1 : -1;
+          const activeAt =
+            hoverAt === null
+              ? undefined
+              : nearestAt(
+                  timestamps.map((at) => ({ at, value: 0 })),
+                  hoverAt
+                );
+          let index =
+            activeAt === undefined ? -1 : timestamps.indexOf(activeAt);
+          if (index < 0 && direction < 0) {
+            index = timestamps.length;
+          }
+          return hover(
+            timestamps[
+              Math.max(0, Math.min(timestamps.length - 1, index + direction))
+            ] ?? null
+          );
+        });
+  return interactiveFrame.children(
+    TimeSeriesPlot(h, {
+      format,
+      from,
+      hoverAt,
+      onHover: hover,
+      scale,
+      series: withData.map(({ points }) => points),
+      to,
+    }),
+    withData.length < 2
+      ? null
+      : h.ul
+          .attrs({ "aria-hidden": "true" })
+          .class("chart-legend")
+          .children(
+            ...withData.map((series, index) =>
+              h.li.children(
+                h.span.class(`chart-swatch ts-series-${index}`),
+                series.label
               )
-            ),
-      hoverAt === null
-        ? null
-        : h.p
-            .attrs({ "aria-hidden": "true" })
-            .class("chart-readout")
-            .children(readoutWords())
-    );
+            )
+          ),
+    hoverAt === null
+      ? null
+      : h.p
+          .attrs({ "aria-live": "polite", role: "status" })
+          .class("chart-readout")
+          .style({
+            "--ts-hover-x": `${((hoverAt - from) / (to - from || 1)) * 100}%`,
+          })
+          .children(readoutWords())
+  );
 };
+/* oxlint-enable complexity */

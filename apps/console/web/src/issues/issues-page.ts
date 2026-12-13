@@ -6,6 +6,7 @@ import { readStream } from "../data/reading.ts";
 import { AppRoute } from "../registry/routes.ts";
 import { matchesPodIssue, podIssuesOf } from "./issues-data.ts";
 import type { PodIssueKind } from "./issues-data.ts";
+import { IssuesFilters } from "./issues-filters.ts";
 import { IssuesPageDef } from "./issues-page-def.ts";
 import { IssuesQueries } from "./queries.ts";
 
@@ -39,14 +40,6 @@ const statusText = (status: PodsWatch["status"]): string => {
   return "Pod access denied · showing last observed pods";
 };
 
-const issueKindOf = (value: string): PodIssueKind | undefined =>
-  value === "unhealthy" ||
-  value === "unscheduled" ||
-  value === "unready" ||
-  value === "restarts"
-    ? value
-    : undefined;
-
 const Issues = Page.fragment((h, watch: PodsWatch, route: AppRoute) => {
   if (route._tag !== "Issues") {
     return h.p.attr("role", "status").children("Opening Pod issues…");
@@ -76,62 +69,7 @@ const Issues = Page.fragment((h, watch: PodsWatch, route: AppRoute) => {
       .children(
         "Current observations from the shared Pod stream. Restarts are shown as observed counts and do not by themselves mean a Pod is failing."
       ),
-    h.div.class("issues-controls").children(
-      h.label.children(
-        h.span.children("Search pod issues"),
-        h.input
-          .attrs({
-            placeholder: "Pod, namespace, node or waiting reason",
-            type: "search",
-            value: search.filter ?? "",
-          })
-          .on("input", ({ value }) => ({
-            _tag: "SearchChanged" as const,
-            filter: value || undefined,
-          }))
-      ),
-      h.label.children(
-        h.span.children("Namespace"),
-        h.select
-          .attrs({ "aria-label": "Namespace" })
-          .value(search.namespace ?? "")
-          .on("change", ({ value }) => ({
-            _tag: "SearchChanged" as const,
-            namespace: value || undefined,
-          }))
-          .children(
-            h.option.attrs({ value: "" }).children("All observed namespaces"),
-            ...(search.namespace && !namespaces.includes(search.namespace)
-              ? [
-                  h.option
-                    .attrs({ value: search.namespace })
-                    .children(search.namespace),
-                ]
-              : []),
-            ...namespaces.map((namespace) =>
-              h.option.attrs({ value: namespace }).children(namespace)
-            )
-          )
-      ),
-      h.label.children(
-        h.span.children("Issue filter"),
-        h.select
-          .attrs({ "aria-label": "Issue filter" })
-          .value(search.status ?? "")
-          .on("change", ({ value }) => ({
-            _tag: "SearchChanged" as const,
-            status: issueKindOf(value),
-          }))
-          .children(
-            h.option.attrs({ value: "" }).children("All observed signals"),
-            ...(
-              ["unhealthy", "unscheduled", "unready", "restarts"] as const
-            ).map((kind) =>
-              h.option.attrs({ value: kind }).children(issueLabels[kind])
-            )
-          )
-      )
-    ),
+    IssuesFilters(h, { namespaces, route }),
     h.p
       .attrs({ "aria-live": "polite", role: "status" })
       .class("issues-freshness")
@@ -205,7 +143,18 @@ const Issues = Page.fragment((h, watch: PodsWatch, route: AppRoute) => {
                       params: { name: pod.name, namespace: pod.namespace },
                     }),
                   })
-                  .children(`Open ${pod.namespace}/${pod.name} details`)
+                  .children(`Open ${pod.namespace}/${pod.name} details`),
+                h.a
+                  .class("issues-details")
+                  .attrs({
+                    href: AppRoute.Events.href({
+                      search: {
+                        involved: `Pod/${pod.name}`,
+                        objectNamespace: pod.namespace,
+                      },
+                    }),
+                  })
+                  .children(`Show Events for ${pod.namespace}/${pod.name}`)
               )
           )
         )

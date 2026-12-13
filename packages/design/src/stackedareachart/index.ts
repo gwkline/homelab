@@ -1,10 +1,6 @@
 import type { Html } from "effect/ui/html";
 
-import type {
-  TimeSeriesPoint,
-  TimeSeriesScale,
-  TimeTick,
-} from "../timeserieschart/axis.ts";
+import type { TimeSeriesPoint, TimeTick } from "../timeserieschart/axis.ts";
 import {
   nearestAt,
   scaleOf,
@@ -12,6 +8,7 @@ import {
   timeTicks,
   valueTicks,
 } from "../timeserieschart/axis.ts";
+import { bandPoints, stackSamples } from "./stack.ts";
 
 import "./stackedareachart.css";
 
@@ -54,42 +51,8 @@ const PLOT_HEIGHT = 160;
 const TOP = 8;
 const BOTTOM = PLOT_HEIGHT - 20;
 
-const yAt = (value: number, scale: TimeSeriesScale): number => {
-  const span = scale.max - scale.min;
-  const height = span === 0 ? 1 : span;
-  return TOP + (BOTTOM - TOP) * (1 - (value - scale.min) / height);
-};
-// One instant of the stack: each band's cumulative top in series order.
-// Band N's top is the first N parts summed, so the bands compose the
-// whole instead of covering each other.
-interface StackSample {
-  readonly at: number;
-  readonly levels: readonly number[];
-}
-
-const stackSamples = (
-  series: readonly StackedAreaSeries[]
-): readonly StackSample[] => {
-  const timestamps = [
-    ...new Set(
-      series.flatMap((entry) => entry.points.map((point) => point.at))
-    ),
-  ].toSorted((left, right) => left - right);
-  const lookups = series.map(
-    (entry) => new Map(entry.points.map((point) => [point.at, point.value]))
-  );
-  return timestamps.map((at) => {
-    let running = 0;
-    const levels = series.map((_entry, index) => {
-      // A part absent at an instant contributes nothing to that instant's
-      // whole; a shared sample grid is the caller's data decision.
-      running += lookups[index]?.get(at) ?? 0;
-      return running;
-    });
-    return { at, levels };
-  });
-};
-
+/* oxlint-disable complexity -- drawing a shared stacked chart coordinates actual samples, availability, and accessible hover state. */
+// slop: keeping the shared stacked plot and accessible readout in one renderer preserves one datum mapping for every consumer.
 export const StackedAreaChart = <M>(
   h: Html.H<M>,
   options: StackedAreaChartOptions<M>
@@ -132,19 +95,12 @@ export const StackedAreaChart = <M>(
   const to = last.at;
   const span = to - from || 1;
   const xAt = (at: number): number => ((at - from) / span) * WIDTH;
-  // The band is the area between its own cumulative top and the
-  // cumulative top beneath it: top edge forward, lower edge reversed, so
-  // the polygon closes on the running total it sits on.
-  const bandPoints = (index: number): string => {
-    const tops = stacked.map((sample) => {
-      const level = sample.levels[index] ?? 0;
-      return `${xAt(sample.at).toFixed(1)},${yAt(level, scale).toFixed(1)}`;
-    });
-    const bottoms = stacked.toReversed().map((sample) => {
-      const level = index === 0 ? 0 : (sample.levels[index - 1] ?? 0);
-      return `${xAt(sample.at).toFixed(1)},${yAt(level, scale).toFixed(1)}`;
-    });
-    return [...tops, ...bottoms].join(" ");
+  const bandPath = (index: number) =>
+    bandPoints(stacked, index, from, span, scale, WIDTH, TOP, BOTTOM);
+  const yAt = (value: number): number => {
+    const scaleSpan = scale.max - scale.min;
+    const height = scaleSpan === 0 ? 1 : scaleSpan;
+    return TOP + (BOTTOM - TOP) * (1 - (value - scale.min) / height);
   };
   const grid = valueTicks(scale);
   const ticks: readonly TimeTick[] = timeTicks(from, to);
@@ -168,6 +124,11 @@ export const StackedAreaChart = <M>(
       ? ""
       : `; total now ${format(totalNow)}, range ${format(totalLow)}–${format(totalHigh)}`;
   const alternative = `${seriesWords.join("; ")}${totalWords}`;
+  const { onHover } = options;
+  const hoverAt = options.hoverAt ?? null;
+  const timestamps = [...new Set(stacked.map(({ at }) => at))].toSorted(
+    (left, right) => left - right
+  );
 
   // The readout: the nearest sample's time and every part's value at it,
   // in the same order the legend reads.
@@ -175,19 +136,40 @@ export const StackedAreaChart = <M>(
     if (hoverAt === null) {
       return "";
     }
+    const selectedAt = nearestAt(
+      timestamps.map((at) => ({ at, value: 0 })),
+      hoverAt
+    );
     const words = withData
       .map((series) => {
-        const at = nearestAt(series.points, hoverAt);
         const point =
-          at === undefined
+          selectedAt === undefined
             ? undefined
-            : series.points.find((candidate) => candidate.at === at);
+            : series.points.find((candidate) => candidate.at === selectedAt);
         return point === undefined
           ? `${series.label}: no sample`
           : `${series.label} ${format(point.value)}`;
       })
       .join(", ");
-    return `${timeLabel(hoverAt, crossesDays)} — ${words}`;
+    return `${timeLabel(selectedAt ?? hoverAt, crossesDays)} — ${words}`;
+  };
+  const moveKeyboard = (key: string, emit: (at: number | null) => M): M => {
+    if (key === "Escape") {
+      return emit(null);
+    }
+    if (key !== "ArrowLeft" && key !== "ArrowRight") {
+      return emit(hoverAt);
+    }
+    const direction = key === "ArrowRight" ? 1 : -1;
+    let index = hoverAt === null ? -1 : timestamps.indexOf(hoverAt);
+    if (index < 0 && direction < 0) {
+      index = timestamps.length;
+    }
+    return emit(
+      timestamps[
+        Math.max(0, Math.min(timestamps.length - 1, index + direction))
+      ] ?? null
+    );
   };
   const plot = h.svg
     .attrs({
@@ -195,18 +177,23 @@ export const StackedAreaChart = <M>(
       viewBox: `0 0 ${WIDTH} ${PLOT_HEIGHT}`,
     })
     .class("sa-chart");
-  const { onHover } = options;
-  const hoverAt = options.hoverAt ?? null;
   const interactive =
     onHover === undefined
       ? plot
       : plot
-          .on("pointermove", (payload: { readonly x: number }) =>
-            onHover(from + (payload.x / WIDTH) * span)
-          )
-          .on("pointerleave", () => onHover(null));
+          .on("pointermove", (payload: { readonly x: number }) => {
+            const pointerAt = from + (payload.x / WIDTH) * span;
+            const nearest = nearestAt(
+              timestamps.map((at) => ({ at, value: 0 })),
+              pointerAt
+            );
+            return onHover(nearest ?? pointerAt);
+          })
+          .on("pointerleave", ({ pointerType }) =>
+            pointerType === "touch" ? undefined : onHover(null)
+          );
 
-  return h.div
+  const frame = h.div
     .attrs({
       "aria-label": `${options.subject}. ${alternative}. Window ${timeLabel(
         from,
@@ -217,83 +204,89 @@ export const StackedAreaChart = <M>(
       // scrollable region belongs to the keyboard.
       tabindex: "0",
     })
-    .class("sa-frame")
-    .children(
-      interactive.children(
-        h.g.children(
-          ...grid.map((tick) =>
-            h.line
+    .class("sa-frame");
+  const interactiveFrame =
+    onHover === undefined
+      ? frame
+      : frame.on("keydown", (event) => moveKeyboard(event.key, onHover));
+  return interactiveFrame.children(
+    interactive.children(
+      h.g.children(
+        ...grid.map((tick) =>
+          h.line
+            .attrs({
+              x1: "0",
+              x2: String(WIDTH),
+              y1: String(yAt(tick.value)),
+              y2: String(yAt(tick.value)),
+            })
+            .class("sa-grid")
+        ),
+        ...withData.map((_series, index) =>
+          h.polygon
+            .attrs({ points: bandPath(index) })
+            .class(`sa-band sa-series-${index}`)
+        ),
+        ...ticks.map((tick) =>
+          h.line
+            .attrs({
+              x1: String(xAt(tick.at)),
+              x2: String(xAt(tick.at)),
+              y1: String(TOP),
+              y2: String(BOTTOM),
+            })
+            .class("sa-tick")
+        ),
+        hoverAt === null
+          ? null
+          : h.line
               .attrs({
-                x1: "0",
-                x2: String(WIDTH),
-                y1: String(yAt(tick.value, scale)),
-                y2: String(yAt(tick.value, scale)),
-              })
-              .class("sa-grid")
-          ),
-          ...withData.map((_series, index) =>
-            h.polygon
-              .attrs({ points: bandPoints(index) })
-              .class(`sa-band sa-series-${index}`)
-          ),
-          ...ticks.map((tick) =>
-            h.line
-              .attrs({
-                x1: String(xAt(tick.at)),
-                x2: String(xAt(tick.at)),
+                x1: String(xAt(hoverAt)),
+                x2: String(xAt(hoverAt)),
                 y1: String(TOP),
                 y2: String(BOTTOM),
               })
-              .class("sa-tick")
-          ),
-          hoverAt === null
-            ? null
-            : h.line
-                .attrs({
-                  x1: String(xAt(hoverAt)),
-                  x2: String(xAt(hoverAt)),
-                  y1: String(TOP),
-                  y2: String(BOTTOM),
-                })
-                .class("sa-crosshair")
+              .class("sa-crosshair")
+      )
+    ),
+    // Gridline and tick labels are HTML over an opaque surface chip, so
+    // they stay legible above the bands at every width.
+    ...grid.map((tick) =>
+      h.span
+        .attrs({ "aria-hidden": "true" })
+        .class("sa-value")
+        .style({
+          top: `${((yAt(tick.value) / PLOT_HEIGHT) * 100).toFixed(2)}%`,
+        })
+        .children(format(tick.value))
+    ),
+    ...ticks.map((tick) =>
+      h.span
+        .attrs({ "aria-hidden": "true" })
+        .class("sa-time")
+        .style({ left: `${(((tick.at - from) / span) * 100).toFixed(2)}%` })
+        .children(timeLabel(tick.at, tick.withDate))
+    ),
+    // The legend: each part's words beside its colour, because a band
+    // without its name is a guess.
+    h.ul
+      .attrs({ "aria-hidden": "true" })
+      .class("sa-legend")
+      .children(
+        ...withData.map((series, index) =>
+          h.li.children(
+            h.span.class(`sa-swatch sa-series-${index}`),
+            series.label
+          )
         )
       ),
-      // Gridline and tick labels are HTML over an opaque surface chip, so
-      // they stay legible above the bands at every width.
-      ...grid.map((tick) =>
-        h.span
-          .attrs({ "aria-hidden": "true" })
-          .class("sa-value")
-          .style({
-            top: `${((yAt(tick.value, scale) / PLOT_HEIGHT) * 100).toFixed(2)}%`,
-          })
-          .children(format(tick.value))
-      ),
-      ...ticks.map((tick) =>
-        h.span
-          .attrs({ "aria-hidden": "true" })
-          .class("sa-time")
-          .style({ left: `${(((tick.at - from) / span) * 100).toFixed(2)}%` })
-          .children(timeLabel(tick.at, tick.withDate))
-      ),
-      // The legend: each part's words beside its colour, because a band
-      // without its name is a guess.
-      h.ul
-        .attrs({ "aria-hidden": "true" })
-        .class("sa-legend")
-        .children(
-          ...withData.map((series, index) =>
-            h.li.children(
-              h.span.class(`sa-swatch sa-series-${index}`),
-              series.label
-            )
-          )
-        ),
-      hoverAt === null
-        ? null
-        : h.p
-            .attrs({ "aria-hidden": "true" })
-            .class("sa-readout")
-            .children(readoutWords())
-    );
+    hoverAt === null
+      ? null
+      : h.p
+          .attrs({ "aria-live": "polite", role: "status" })
+          .class("sa-readout")
+          .style({ "--sa-hover-x": `${((hoverAt - from) / span) * 100}%` })
+          .children(readoutWords())
+  );
 };
+/* oxlint-enable complexity */

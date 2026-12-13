@@ -13,7 +13,7 @@ test("pod collection navigation, namespaced identity, filters, sort and reload",
 }) => {
   await page.goto(console.url);
   await page.getByRole("link", { name: "Pods" }).click();
-  await expect(page).toHaveURL(/\/pods$/u);
+  await expect(page).not.toHaveURL(/filter=|namespace=/u);
   await expect(page.getByRole("heading", { name: "Pods" })).toBeVisible();
   await expect(page.getByRole("table", { name: "Pods" })).toBeVisible();
   await expect(page.getByRole("row", { name: /crashy/u })).toContainText(
@@ -32,21 +32,31 @@ test("pod collection navigation, namespaced identity, filters, sort and reload",
   await expect(
     page.getByRole("row", { name: /panel.*sandbox/u })
   ).toContainText("Pending");
+  await page.getByText("Filters", { exact: true }).click();
   await page.getByRole("button", { name: "Sort by restarts" }).click();
   await expect(page).toHaveURL(/sort=restarts/u);
   await page
     .getByRole("combobox", { name: "Namespace" })
     .selectOption("sandbox");
   await expect(page).toHaveURL(/namespace=sandbox/u);
-  await page.getByRole("searchbox", { name: "Search pods" }).fill("builder");
+  await page.getByRole("textbox", { name: "Search pods" }).fill("builder");
   await expect(page).toHaveURL(/filter=builder/u);
   await expect(page).toHaveURL(/namespace=sandbox/u);
+  await expect(page.locator(".collection-toolbar-active")).toContainText(
+    "Search: builder"
+  );
+  await expect(page.locator(".collection-toolbar-active")).toContainText(
+    "Namespace: sandbox"
+  );
   await expect(page.getByRole("row", { name: /builder-7/u })).toBeVisible();
   await expect(page.getByRole("row", { name: /panel/u })).toHaveCount(0);
   await page.reload();
   await expect(page.getByRole("row", { name: /builder-7/u })).toBeVisible();
   await page.goBack();
   await expect(page).toHaveURL(/namespace=sandbox/u);
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await expect(page).not.toHaveURL(/filter=|namespace=/u);
+  await expect(page.locator(".collection-toolbar-active")).toHaveCount(0);
   await page.getByRole("button", { exact: true, name: "Sort by name" }).focus();
   await expect(
     page.getByRole("button", { exact: true, name: "Sort by name" })
@@ -107,7 +117,7 @@ test("scoped empty results retain scope and filters; an initial denial offers re
     page.getByText("No pods match the current search and scope.")
   ).toBeVisible();
   await expect(
-    page.getByRole("searchbox", { name: "Search pods" })
+    page.getByRole("textbox", { name: "Search pods" })
   ).toBeVisible();
   await page.goto(`${deniedConsole.url}/pods`);
   await expect(page.getByRole("alert")).toContainText("Pod access denied");

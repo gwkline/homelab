@@ -12,13 +12,20 @@ import { Component } from "effect/ui";
 
 import { AppRoute } from "../registry/routes.ts";
 import { Facts, Conditions, Load } from "./machine-detail.ts";
-import { MachinePageDef, machineOrNull, sourceOf } from "./machine-page-def.ts";
+import {
+  MachineMessage,
+  MachinePageDef,
+  machineOrNull,
+  sourceOf,
+} from "./machine-page-def.ts";
 import { Pods } from "./machine-pods.ts";
 import { MachineQueries } from "./queries.ts";
 
 const MachinePage = MachinePageDef.make({
-  init: () => ({}),
+  init: () => ({ hover: null }),
   update: {
+    HoveredChart: ($, { at, chart }) =>
+      $.evolve({ hover: at === null ? null : { at, chart } }),
     PickedRange: ($, { range }) => $.evolve({ range }),
     PressedSort: ($, { column }) => ({
       ...$.model,
@@ -70,7 +77,13 @@ const MachinePage = MachinePageDef.make({
                   Facts(h, machine, value.lastUpdatedAt),
                   Conditions(h, machine)
                 ),
-              Load(h, h.props.machine, model.range ?? "24h"),
+              Load(
+                h,
+                h.props.machine,
+                model.range ?? "24h",
+                model.hover,
+                (chart, at) => MachineMessage.HoveredChart({ at, chart })
+              ),
               Pods(h, {
                 column: model.podSort ?? "name",
                 dir: model.podDir ?? "asc",

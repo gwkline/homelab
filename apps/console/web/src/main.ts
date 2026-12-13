@@ -13,6 +13,8 @@ import { App } from "./app.ts";
 import { MachinesClient } from "./client.ts";
 import { MachineQueries } from "./machines/queries.ts";
 import { loadMachineSavedFilters } from "./machines/saved-filters.ts";
+import { NamespacesClient } from "./namespaces/namespaces-client.ts";
+import { WatchNamespaces } from "./namespaces/queries.ts";
 import { PodsQueries } from "./pods/queries.ts";
 import { AppRoute } from "./registry/routes.ts";
 
@@ -60,8 +62,11 @@ const mount = (
       // queries — the pages provide their own MachineQueries layer,
       // which the same client serves through the memo map.
       Layer.provideMerge(
-        Layer.mergeAll(MachineQueries, PodsQueries),
-        MachinesClient.layer.pipe(Layer.provide(Transport))
+        Layer.mergeAll(MachineQueries, PodsQueries, WatchNamespaces.layer),
+        Layer.mergeAll(
+          MachinesClient.layer.pipe(Layer.provide(Transport)),
+          NamespacesClient.layer.pipe(Layer.provide(NamespacesTransport))
+        )
       ),
       Query.layer().pipe(
         Layer.provide(
@@ -75,6 +80,21 @@ const mount = (
   );
   return Main;
 };
+
+const NamespacesTransport = RpcClient.layerProtocolSocket({
+  retryTransientErrors: true,
+}).pipe(
+  Layer.provide(
+    Socket.layerWebSocket(
+      Effect.sync(
+        () =>
+          `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/rpc/namespaces`
+      )
+    )
+  ),
+  Layer.provide(Socket.layerWebSocketConstructorGlobal),
+  Layer.provide(RpcSerialization.layerNdjson)
+);
 
 const root = document.querySelector("#app");
 if (root === null) {

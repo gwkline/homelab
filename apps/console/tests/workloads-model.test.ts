@@ -1,10 +1,15 @@
 import { it } from "@effect/vitest";
+import type {
+  DeploymentInventory,
+  ReplicaSetInventory,
+} from "@homelab/api/workloads";
 import type { PodSummary } from "@homelab/domain/pod";
 import { assert } from "vitest";
 
 import {
   groupsOf,
   healthOf,
+  inventoryOf,
   matches,
 } from "../web/src/workloads/workloads-model.ts";
 import {
@@ -97,4 +102,105 @@ it("restores encoded collection filters and ignores malformed route state", () =
   };
   assert.deepEqual(decodeWorkloadsSearch(encodeWorkloadsSearch(state)), state);
   assert.deepEqual(decodeWorkloadsSearch("sort=unsupported&unknown=x"), {});
+});
+
+it("joins by namespace, kind and UID while retaining full ReplicaSet hashes and zero counts", () => {
+  const deployments: DeploymentInventory[] = [
+    {
+      name: "api",
+      namespace: "one",
+      uid: "deployment-a",
+      created: "2026-01-01T00:00:00Z",
+      desiredReplicas: 0,
+      generation: 3,
+      strategy: "RollingUpdate",
+      conditions: [
+        {
+          type: "Available",
+          status: "False",
+          reason: "MinimumReplicasUnavailable",
+        },
+      ],
+    },
+    {
+      name: "api",
+      namespace: "two",
+      uid: "deployment-b",
+      created: "2026-01-02T00:00:00Z",
+      desiredReplicas: 2,
+      generation: 1,
+      strategy: "Recreate",
+      conditions: [],
+      readyReplicas: 0,
+    },
+  ];
+  const replicaSets: ReplicaSetInventory[] = [
+    {
+      name: "api-abc123",
+      namespace: "one",
+      uid: "rs-a",
+      owner: "api",
+      ownerKind: "Deployment",
+      ownerUid: "deployment-a",
+      created: "2026-01-01T00:00:00Z",
+      desiredReplicas: 0,
+      conditions: [],
+      selector: {
+        matchLabels: { "pod-template-hash": "abc123" },
+        matchExpressions: [],
+      },
+    },
+  ];
+  const groups = inventoryOf(deployments, replicaSets, [
+    pod({
+      name: "member",
+      namespace: "one",
+      ownerName: "api-abc123",
+      ownerUid: "rs-a",
+    }),
+  ]);
+  assert.equal(
+    groups.some(
+      (group) =>
+        group.kind === "Deployment" &&
+        group.name === "api" &&
+        group.namespace === "one" &&
+        group.pods.length === 1
+    ),
+    true
+  );
+  assert.equal(
+    groups.some(
+      (group) =>
+        group.kind === "Deployment" &&
+        group.name === "api" &&
+        group.namespace === "two" &&
+        group.pods.length === 0
+    ),
+    true
+  );
+  assert.equal(
+    groups.some(
+      (group) => group.name === "api-abc123" && group.kind === "ReplicaSet"
+    ),
+    true
+  );
+  assert.equal(
+    groups.find(
+      (group) => group.namespace === "one" && group.kind === "Deployment"
+    )?.deployment?.availableReplicas,
+    undefined
+  );
+  assert.equal(
+    groups.find(
+      (group) => group.namespace === "one" && group.kind === "Deployment"
+    )?.deployment?.desiredReplicas,
+    0
+  );
+  assert.equal(
+    groups.find(
+      (group) => group.namespace === "two" && group.kind === "Deployment"
+    )?.deployment?.readyReplicas,
+    0
+  );
 });

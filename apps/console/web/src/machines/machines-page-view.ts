@@ -1,7 +1,7 @@
+import { CollectionToolbar } from "@homelab/design/CollectionToolbar";
 // The Machines page's view and list-control fragments.
 import { SavedFilters } from "@homelab/design/DataTable/SavedFilters";
 import { PageHeader } from "@homelab/design/PageHeader";
-import { SearchField } from "@homelab/design/TextField";
 
 import { readStream } from "../data/reading.ts";
 import { AppRoute } from "../registry/routes.ts";
@@ -132,15 +132,6 @@ export const MachinesPageView = MachinesPageDef.fragment(
       .class("page", "machines-page")
       .children(
         PageHeader(h, {
-          actions: SearchField(h, {
-            hideLabel: true,
-            id: "machines-filter",
-            label: "Filter machines",
-            onClear: () => MachinesMessage.UpdatedFilter({ value: "" }),
-            onUpdate: (value) => MachinesMessage.UpdatedFilter({ value }),
-            placeholder: "Filter machines…",
-            value: filter,
-          }),
           title:
             capacity === undefined
               ? "Machines"
@@ -149,13 +140,59 @@ export const MachinesPageView = MachinesPageDef.fragment(
         reading.data === null
           ? h.p.attr("role", "status").children("Connecting to the cluster…")
           : [
-              MachineFilterBar(h, {
-                readiness: readiness ?? "",
-                role,
-                roles,
-                unhealthy: unhealthy === "true",
+              CollectionToolbar(h, {
+                active: [
+                  ...(filter === ""
+                    ? []
+                    : [{ id: "search", label: "Search", value: filter }]),
+                  ...(readiness === undefined
+                    ? []
+                    : [
+                        {
+                          id: "readiness",
+                          label: "Readiness",
+                          value: readiness,
+                        },
+                      ]),
+                  ...(role === undefined
+                    ? []
+                    : [{ id: "role", label: "Role", value: role }]),
+                  ...(unhealthy === "true"
+                    ? [
+                        {
+                          id: "unhealthy",
+                          label: "Health",
+                          value: "Unhealthy",
+                        },
+                      ]
+                    : []),
+                ],
+                filters: MachineFilterBar(h, {
+                  readiness: readiness ?? "",
+                  role,
+                  roles,
+                  unhealthy: unhealthy === "true",
+                }),
+                id: "machines-filter",
+                label: "Filter machines",
+                onClear: () => MachinesMessage.ResetFilters(),
+                onRemove: (id) => {
+                  if (id === "search") {
+                    return MachinesMessage.UpdatedFilter({ value: "" });
+                  }
+                  if (id === "readiness") {
+                    return MachinesMessage.UpdatedReadiness({ value: "" });
+                  }
+                  if (id === "role") {
+                    return MachinesMessage.UpdatedRole({ value: "" });
+                  }
+                  return MachinesMessage.UpdatedUnhealthy({ value: false });
+                },
+                onSearch: (value) => MachinesMessage.UpdatedFilter({ value }),
+                placeholder: "Filter machines…",
+                savedViews: SavedFilterBar(h, model),
+                search: filter,
               }),
-              SavedFilterBar(h, model),
               listBodyFragment(h, reading.data, reading, {
                 capacity,
                 dir,
