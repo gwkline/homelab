@@ -117,6 +117,43 @@ test("keyboard focus is visible on representative interactive primitives", async
     );
   });
   expect(outline).toBe(true);
+  await page.keyboard.press("Escape");
+  await page.goto(`${console.url}/gallery`);
+  const galleryControls = page
+    .locator(
+      'main[aria-label="Design gallery"] button, main[aria-label="Design gallery"] a[href], main[aria-label="Design gallery"] input:not([type="hidden"]), main[aria-label="Design gallery"] select, main[aria-label="Design gallery"] textarea, main[aria-label="Design gallery"] [role="button"], main[aria-label="Design gallery"] [role="tab"], main[aria-label="Design gallery"] [role="combobox"], main[aria-label="Design gallery"] [tabindex]:not([tabindex="-1"])'
+    )
+    .filter({ visible: true });
+  const controlCount = await galleryControls.count();
+  // oxlint-disable no-await-in-loop -- each visible Gallery control gets a keyboard focus check.
+  for (let index = 0; index < controlCount; index += 1) {
+    const control = galleryControls.nth(index);
+    if (await control.isDisabled().catch(() => false)) {
+      continue;
+    }
+    await control.focus();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Shift+Tab");
+    await expect(control).toBeFocused();
+    const hasVisibleTokenRing = await control.evaluate((element) => {
+      const style = getComputedStyle(element);
+      const token = document.createElement("span");
+      token.style.color = "var(--accent)";
+      document.body.append(token);
+      const expected = getComputedStyle(token).color;
+      token.remove();
+      return (
+        element.matches(":focus-visible") &&
+        style.outlineColor === expected &&
+        style.outlineWidth !== "0px"
+      );
+    });
+    expect(
+      hasVisibleTokenRing,
+      `keyboard focus ring on Gallery control ${index + 1}`
+    ).toBe(true);
+  }
+  // oxlint-enable no-await-in-loop
 });
 
 test("modal palette contains focus and returns it to its opener", async ({
