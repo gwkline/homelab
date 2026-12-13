@@ -1,5 +1,7 @@
 import { Schema } from "effect";
 
+import { LabelSelector } from "./replicaset.ts";
+
 // A Deployment condition is always one of three kinds: capacity is
 // available, a rollout is still progressing, or the controller could not
 // create a ReplicaSet. The UI branches on this type instead of the
@@ -65,8 +67,10 @@ export const Deployment = Schema.Struct({
   namespace: Schema.String,
   observedGeneration: Schema.optionalKey(Schema.Natural),
   readyReplicas: Schema.optionalKey(Schema.Natural),
+  selector: Schema.optionalKey(LabelSelector),
   // spec.strategy.type; the API defaults it to RollingUpdate.
   strategy: DeploymentStrategyType,
+  uid: Schema.optionalKey(Schema.String),
   unavailableReplicas: Schema.optionalKey(Schema.Natural),
   updatedReplicas: Schema.optionalKey(Schema.Natural),
 });

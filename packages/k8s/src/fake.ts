@@ -5,6 +5,11 @@ import { KubernetesError } from "./errors.ts";
 import type { NodeEvent, PodEvent, ResourceEvent } from "./errors.ts";
 import { podFixture } from "./fake-pod.ts";
 import { selectorPod, serviceFixture } from "./fake-services.ts";
+import {
+  deniedKindWatch,
+  workloadDeployments,
+  workloadReplicaSets,
+} from "./fake-workloads.ts";
 import { Kubernetes } from "./kubernetes.ts";
 import type { ReconnectHooks } from "./reconnect.ts";
 import type { KindSpec } from "./registry.ts";
@@ -200,13 +205,16 @@ const initialPods: readonly PodEvent[] = [
 
 export const KubernetesFake = Layer.succeed(Kubernetes)(
   Kubernetes.of({
-    // One-shot generic watches replay a SYNC for each registered kind.
     watchKind: <A>(spec: KindSpec<A>, hooks?: ReconnectHooks | undefined) => {
       let values: readonly unknown[] = [];
       if (spec.name === "services") {
         values = serviceFixture;
       } else if (spec.name === "pods") {
         values = [selectorPod];
+      } else if (spec.name === "deployments") {
+        values = workloadDeployments;
+      } else if (spec.name === "replicasets") {
+        values = workloadReplicaSets;
       }
       return reportsLive<ResourceEvent<A>, never>(
         hooks,
@@ -228,20 +236,7 @@ const KubernetesDenied = (kind: "pods" | "services") =>
   Layer.succeed(Kubernetes)(
     Kubernetes.of({
       watchKind: <A>(spec: KindSpec<A>, hooks?: ReconnectHooks | undefined) =>
-        spec.name === kind
-          ? Stream.unwrap(
-              Effect.as(
-                hooks?.onStatus?.({
-                  _tag: "permanent",
-                  reason: `fixture: ${kind} access denied`,
-                }) ?? Effect.void,
-                Stream.never
-              )
-            )
-          : reportsLive<ResourceEvent<A>, never>(
-              hooks,
-              Stream.succeed<ResourceEvent<A>>({ type: "SYNC", values: [] })
-            ),
+        deniedKindWatch(spec, kind, hooks),
       watchNodes: (hooks) =>
         reportsLive(hooks, Stream.fromIterable(initialNodes)),
       watchPods: (hooks) =>

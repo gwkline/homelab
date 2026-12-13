@@ -24,6 +24,7 @@ import type { RpcSerialization as SerializationService } from "effect/rpc/RpcSer
 
 import { callerAuth, tailnetCallerFrom } from "./auth/caller.ts";
 import { servicesRpc } from "./feeds/services/services-rpc.ts";
+import { workloadsRpc } from "./feeds/workloads/workloads-rpc.ts";
 import { MachinesRpcHandlers } from "./machines-rpc.ts";
 import { MachinesState } from "./machines-state.ts";
 import { StorageRpcHandlers } from "./storage-rpc.ts";
@@ -231,8 +232,7 @@ const healthRoutes = (
 // per-route requirements as opaque markers, and a marker registered for
 // one service cannot be cleared by a layer providing a wider union.
 // The dependencies parameter carries its OUTPUT union: providing a
-// layer whose declared outputs are erased would leave the RPC layer's
-// requirements unprovided, silently.
+// layer whose declared outputs are erased would leave RPC requirements unprovided.
 const consoleLayer = (
   fold: Layer.Layer<MachinesState, Config.ConfigError | KubernetesError>,
   dependencies: Layer.Layer<
@@ -283,7 +283,7 @@ export const consoleServer = (
           consoleLayer(
             fold,
             stateDependencies(fold, metrics),
-            servicesRpc(kubernetes)
+            Layer.mergeAll(servicesRpc(kubernetes), workloadsRpc(kubernetes))
           )
         ),
         NodeHttpServer.layerServer(createServer, {

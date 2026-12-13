@@ -2,7 +2,15 @@ export interface WorkloadsSearch {
   dir?: "asc" | "desc" | undefined;
   filter?: string | undefined;
   namespace?: string | undefined;
-  sort?: "name" | "namespace" | "kind" | "pods" | "health" | "age" | undefined;
+  sort?:
+    | "name"
+    | "namespace"
+    | "kind"
+    | "pods"
+    | "health"
+    | "age"
+    | "readiness"
+    | undefined;
   uid?: string | undefined;
 }
 
@@ -13,6 +21,7 @@ const sortValues = [
   "pods",
   "health",
   "age",
+  "readiness",
 ] as const;
 
 export const decodeWorkloadsSearch = (value?: string): WorkloadsSearch => {

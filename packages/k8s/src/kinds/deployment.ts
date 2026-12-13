@@ -3,6 +3,7 @@ import {
   DeploymentCondition,
   DeploymentStrategyType,
 } from "@homelab/domain/deployment";
+import { LabelSelectorOperator } from "@homelab/domain/replicaset";
 // The Deployment kind in one file: the API object as the server sends it,
 // the decode into the domain projection, and the spec the registry serves
 // through the generic list-and-watch. A kind never opens a connection.
@@ -23,10 +24,27 @@ const DeploymentJson = Schema.Struct({
     generation: Schema.Natural,
     name: Schema.String,
     namespace: Schema.String,
+    uid: Schema.optional(Schema.String),
   }),
   spec: Schema.Struct({
     replicas: Schema.optional(Schema.Natural),
     // The API defaults strategy.type to RollingUpdate when it is omitted.
+    selector: Schema.optional(
+      Schema.Struct({
+        matchExpressions: Schema.optional(
+          Schema.Array(
+            Schema.Struct({
+              key: Schema.String,
+              operator: LabelSelectorOperator,
+              values: Schema.optional(Schema.Array(Schema.String)),
+            })
+          )
+        ),
+        matchLabels: Schema.optional(
+          Schema.Record(Schema.String, Schema.String)
+        ),
+      })
+    ),
     strategy: Schema.optional(
       Schema.Struct({ type: Schema.optional(DeploymentStrategyType) })
     ),
@@ -67,6 +85,7 @@ const deploymentFromJson = (json: typeof DeploymentJson.Type): Deployment => {
     ),
     name: json.metadata.name,
     namespace: json.metadata.namespace,
+    ...(json.metadata.uid === undefined ? {} : { uid: json.metadata.uid }),
     ...(status.observedGeneration === undefined
       ? {}
       : { observedGeneration: status.observedGeneration }),
@@ -74,6 +93,20 @@ const deploymentFromJson = (json: typeof DeploymentJson.Type): Deployment => {
       ? {}
       : { readyReplicas: status.readyReplicas }),
     strategy: json.spec.strategy?.type ?? "RollingUpdate",
+    ...(json.spec.selector === undefined
+      ? {}
+      : {
+          selector: {
+            matchExpressions: (json.spec.selector.matchExpressions ?? []).map(
+              (requirement) => ({
+                key: requirement.key,
+                operator: requirement.operator,
+                values: requirement.values ?? [],
+              })
+            ),
+            matchLabels: json.spec.selector.matchLabels ?? {},
+          },
+        }),
     ...(status.unavailableReplicas === undefined
       ? {}
       : { unavailableReplicas: status.unavailableReplicas }),

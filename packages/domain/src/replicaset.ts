@@ -71,7 +71,10 @@ export const ReplicaSet = Schema.Struct({
   // The Deployment that owns this revision, or null for a ReplicaSet
   // created by hand with no controller.
   owner: Schema.NullOr(Schema.String),
+  ownerKind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  ownerUid: Schema.optionalKey(Schema.NullOr(Schema.String)),
   readyReplicas: Schema.optionalKey(Schema.Finite),
   selector: LabelSelector,
+  uid: Schema.optionalKey(Schema.String),
 });
 export type ReplicaSet = typeof ReplicaSet.Type;

@@ -5,7 +5,8 @@ import { expect } from "playwright/test";
 
 import { test } from "../parity/harness.ts";
 
-const evidence = "/data/recovery/console-plan-v1/589-workloads";
+const evidence =
+  "/data/recovery/console-plan-v1/post590-rollouts/run-20261213-final";
 
 test("observed workload groups filter, scope, sort and link to scoped member pods", async ({
   console,
@@ -17,8 +18,15 @@ test("observed workload groups filter, scope, sort and link to scoped member pod
     page.getByRole("table", { name: "Observed workload groups" })
   ).toBeVisible();
   await expect(
-    page.getByText(/pod-derived counts and health only/u)
+    page.getByText(
+      /Deployment and ReplicaSet inventory is controller-reported/u
+    )
   ).toBeVisible();
+  await expect(
+    page
+      .getByRole("link", { exact: true, name: "knowledge-embedder" })
+      .locator("../..")
+  ).toContainText("Deployment");
   await expect(page.getByRole("row", { name: /crashy/u })).toContainText("Job");
   await page
     .getByRole("combobox", { name: "Namespace" })
@@ -46,7 +54,7 @@ test("observed workload groups filter, scope, sort and link to scoped member pod
   await expect(page).toHaveURL(/\/workloads\/sandbox\/Job\/crashy/u);
   await expect(
     page.getByText(
-      "Controller/spec/rollout inventory unavailable from the current feed."
+      "Observed pod group · controller inventory is unavailable for this owner kind."
     )
   ).toBeVisible();
   const pod = page.getByRole("link", { exact: true, name: "crashy" });
@@ -106,12 +114,39 @@ test("workload views fit narrow and wide layouts and pass axe in both themes", a
   }
 });
 
-test("initial workload feed denial is explicit and retryable", async ({
+test("denied Pod inventory remains visible beside independent workload feeds", async ({
   deniedConsole,
   page,
 }) => {
   await page.goto(`${deniedConsole.url}/workloads`);
-  await expect(page.getByRole("alert")).toContainText("Pod access denied");
-  await page.getByRole("link", { name: "Retry" }).click();
-  await expect(page.getByRole("alert")).toContainText("Pod access denied");
+  await expect(page.getByRole("status").first()).toContainText(
+    "Pods permission-denied"
+  );
+  await expect(
+    page.getByRole("table", { name: "Observed workload groups" })
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { exact: true, name: "knowledge-ingest" })
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Retry denied workload feed" })
+  ).toBeVisible();
+});
+
+test("Deployment detail links the exact owned ReplicaSets and preserves zero counts", async ({
+  console,
+  page,
+}) => {
+  await page.goto(
+    `${console.url}/workloads/agents/Deployment/knowledge-ingest?state=uid%3Dfake-deployment-knowledge-ingest`
+  );
+  await expect(
+    page.getByRole("heading", { name: "Deployment knowledge-ingest" })
+  ).toBeVisible();
+  await expect(page.getByText("Desired replicas").locator("..")).toContainText(
+    "1"
+  );
+  await expect(
+    page.getByRole("link", { name: "knowledge-ingest-4b8d6f5c9" })
+  ).toHaveAttribute("href", /ReplicaSet/u);
 });

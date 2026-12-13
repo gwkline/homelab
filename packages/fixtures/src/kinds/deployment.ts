@@ -31,6 +31,7 @@ export const DEPLOYMENTS: readonly Deployment[] = [
     observedGeneration: 42,
     readyReplicas: 1,
     strategy: "RollingUpdate",
+    uid: "deployment-console",
     updatedReplicas: 1,
   },
   {
@@ -59,6 +60,7 @@ export const DEPLOYMENTS: readonly Deployment[] = [
     observedGeneration: 18,
     readyReplicas: 1,
     strategy: "RollingUpdate",
+    uid: "deployment-knowledge-retrieval",
     updatedReplicas: 1,
   },
   {
@@ -84,6 +86,7 @@ export const DEPLOYMENTS: readonly Deployment[] = [
     namespace: "agents",
     observedGeneration: 9,
     strategy: "RollingUpdate",
+    uid: "deployment-knowledge-ingest",
     unavailableReplicas: 1,
     updatedReplicas: 1,
   },
@@ -111,6 +114,7 @@ export const DEPLOYMENTS: readonly Deployment[] = [
     namespace: "agents",
     observedGeneration: 2,
     strategy: "RollingUpdate",
+    uid: "deployment-knowledge-embedder",
     unavailableReplicas: 1,
     updatedReplicas: 1,
   },

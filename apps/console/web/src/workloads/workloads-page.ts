@@ -1,13 +1,14 @@
 import { PageHeader } from "@homelab/design/PageHeader";
+import { Layer } from "effect";
 import { Command, Component, Router } from "effect/ui";
 
 import { readStream } from "../data/reading.ts";
-import { PodsQueries } from "../pods/queries.ts";
 import { AppRoute } from "../registry/routes.ts";
-import { WorkloadDetail } from "./workload-detail.ts";
+import { RetryDeniedWorkloadFeed, WorkloadDetail } from "./workload-detail.ts";
+import type { Group } from "./workloads-model.ts";
 import {
   freshness,
-  groupsOf,
+  inventoryOf,
   healthOf,
   identity,
   linkTo,
@@ -15,6 +16,7 @@ import {
   sortValue,
 } from "./workloads-model.ts";
 import { WorkloadsPageDef } from "./workloads-page-def.ts";
+import { WatchWorkloads, WorkloadsClientLive } from "./workloads-queries.ts";
 import {
   decodeWorkloadsSearch,
   encodeWorkloadsSearch,
@@ -24,17 +26,18 @@ import "./workloads.css";
 
 const Page = WorkloadsPageDef;
 const sortOf = (value: string) =>
-  (["name", "namespace", "kind", "pods", "health", "age"] as const).find(
-    (candidate) => candidate === value
-  );
+  (
+    ["name", "namespace", "kind", "pods", "health", "age", "readiness"] as const
+  ).find((candidate) => candidate === value);
 
 const collection = Page.fragment(
   (
     h,
-    groups: ReturnType<typeof groupsOf>,
+    groups: Group[],
     route: Extract<AppRoute, { _tag: "Workloads" }>,
     status: string,
-    lastUpdatedAt: string | null
+    lastUpdatedAt: string | null,
+    hasDeniedSource: boolean
   ) => {
     const search = decodeWorkloadsSearch(route.search.state);
     const term = (search.filter ?? "").trim().toLocaleLowerCase();
@@ -65,13 +68,14 @@ const collection = Page.fragment(
       h.p
         .class("workloads-note")
         .children(
-          "Observed pod groups · pod-derived counts and health only. Deployment desired/updated/ready/available replicas, rollout conditions, strategy, selectors and ReplicaSets are unavailable from the current Pod feed."
+          "Deployment and ReplicaSet inventory is controller-reported. Other groups are observed from Pods; their counts and health are pod-derived."
         ),
       h.p
         .attrs({ "aria-live": "polite", role: "status" })
         .children(
           `${status} · ${sorted.length} of ${groups.length} observed groups · ${lastUpdatedAt ?? "update time unavailable"}`
         ),
+      hasDeniedSource ? RetryDeniedWorkloadFeed(h) : null,
       h.div.class("workloads-controls").children(
         h.label.children(
           h.span.children("Search workloads"),
@@ -113,7 +117,15 @@ const collection = Page.fragment(
             }))
             .children(
               ...(
-                ["name", "namespace", "kind", "pods", "health", "age"] as const
+                [
+                  "name",
+                  "namespace",
+                  "kind",
+                  "pods",
+                  "health",
+                  "age",
+                  "readiness",
+                ] as const
               ).map((value) => h.option.attrs({ value }).children(value))
             )
         )
@@ -138,9 +150,9 @@ const collection = Page.fragment(
                         "Workload",
                         "Namespace",
                         "Kind",
-                        "Observed pods",
-                        "Oldest observed pod created",
-                        "Pod-derived health",
+                        "Replicas / observed pods",
+                        "Created",
+                        "Rollout / pod health",
                       ].map((value) =>
                         h.th.attrs({ scope: "col" }).children(value)
                       )
@@ -164,13 +176,29 @@ const collection = Page.fragment(
                               ? "Standalone / unknown owner"
                               : group.kind
                           ),
-                          h.td.children(String(group.pods.length)),
                           h.td.children(
-                            group.pods
-                              .map((pod) => pod.created)
-                              .toSorted()[0] ?? "Unavailable"
+                            group.deployment
+                              ? `${group.deployment.readyReplicas ?? "Unavailable"}/${group.deployment.desiredReplicas} ready · ${group.deployment.updatedReplicas ?? "Unavailable"} updated · ${group.deployment.availableReplicas ?? "Unavailable"} available`
+                              : String(group.pods.length)
                           ),
-                          h.td.children(healthOf(group.pods))
+                          h.td.children(
+                            group.deployment?.created ??
+                              group.pods
+                                .map((pod) => pod.created)
+                                .toSorted()[0] ??
+                              "Unavailable"
+                          ),
+                          h.td.children(
+                            group.deployment
+                              ? group.deployment.conditions
+                                  .map(
+                                    (condition) =>
+                                      `${condition.type}: ${condition.status}${condition.reason ? ` (${condition.reason})` : ""}`
+                                  )
+                                  .join(" · ") ||
+                                  `${group.deployment.strategy} · rollout condition unavailable`
+                              : healthOf(group.pods)
+                          )
                         )
                     )
                   )
@@ -199,18 +227,21 @@ const WorkloadsPage = Page.make({
     },
   },
   view: (h) => {
-    const reading = readStream(h.queries.pods);
+    const reading = readStream(h.queries.workloads);
     const denied = reading.data?.status === "permission-denied";
     if (
       reading.data === null ||
+      (reading.data.status === "reconnecting" &&
+        reading.data.lastUpdatedAt === null) ||
       (reading.data.status === "permission-denied" &&
         reading.data.lastUpdatedAt === null)
     ) {
-      let message = "Loading observed pod groups…";
+      let message = "Loading workload inventory…";
       if (denied) {
-        message = "Pod access denied. Retry after access is restored.";
+        message =
+          "Workload inventory access denied. Retry after access is restored.";
       } else if (reading.state === "down") {
-        message = "Pod feed unavailable. Retry the live watch.";
+        message = "Workload inventory unavailable. Retry the live watch.";
       }
       return h.section.class("page workloads-page").children(
         PageHeader(h, { title: "Workloads" }),
@@ -229,15 +260,31 @@ const WorkloadsPage = Page.make({
       reading.state === "down"
         ? "Reconnecting · showing last observed pods"
         : freshness(watch.status);
-    const groups = groupsOf(watch.pods);
+    const groups = inventoryOf(
+      watch.deployments,
+      watch.replicaSets,
+      watch.pods
+    );
+    const sourceStatus = {
+      deployments: watch.deploymentStatus,
+      pods: watch.podsStatus,
+      replicaSets: watch.replicaSetsStatus,
+    };
     if (
       h.props.route._tag === "Workloads" &&
       h.props.route.params["*"].length > 0
     ) {
-      return WorkloadDetail(h, { groups, route: h.props.route });
+      return WorkloadDetail(h, { groups, route: h.props.route, sourceStatus });
     }
     if (h.props.route._tag === "Workloads") {
-      return collection(h, groups, h.props.route, status, watch.lastUpdatedAt);
+      return collection(
+        h,
+        groups,
+        h.props.route,
+        `${status} · Deployments ${sourceStatus.deployments} · ReplicaSets ${sourceStatus.replicaSets} · Pods ${sourceStatus.pods}`,
+        watch.lastUpdatedAt,
+        Object.values(sourceStatus).includes("permission-denied")
+      );
     }
     return h.p
       .attrs({ role: "status" })
@@ -246,5 +293,7 @@ const WorkloadsPage = Page.make({
 });
 
 export const WorkloadsPageLive = WorkloadsPage.pipe(
-  Component.provide(PodsQueries)
+  Component.provide(
+    WatchWorkloads.layer.pipe(Layer.provide(WorkloadsClientLive))
+  )
 );
