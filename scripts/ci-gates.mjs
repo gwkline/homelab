@@ -15,6 +15,51 @@ const required = new Map([
   ],
 ]);
 
+const validateProblems = (validate) => {
+  const problems = [];
+  const verifyIndex = validate.findIndex((step) =>
+    String(step.run).includes("./scripts/verify.sh")
+  );
+  const installIndex = validate.findIndex((step) =>
+    String(step.run).includes("npm ci --ignore-scripts --no-audit --no-fund")
+  );
+  const nodeIndex = validate.findIndex(
+    (step) =>
+      step.uses ===
+      "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020"
+  );
+  const fixturesIndex = validate.findIndex(
+    (step) => step.name === "Shell fixture tests"
+  );
+  if (nodeIndex === -1 || validate[nodeIndex]?.with?.["node-version"] !== 24) {
+    problems.push("validate must set up pinned Node 24");
+  }
+  if (installIndex === -1) {
+    problems.push("validate must install lockfile dependencies");
+  }
+  if (verifyIndex === -1 || installIndex === -1 || installIndex > verifyIndex) {
+    problems.push("validate must install dependencies before verify.sh");
+  }
+  if (verifyIndex === -1 || nodeIndex === -1 || nodeIndex > verifyIndex) {
+    problems.push("validate must set up Node before verify.sh");
+  }
+  if (
+    fixturesIndex === -1 ||
+    installIndex === -1 ||
+    installIndex > fixturesIndex
+  ) {
+    problems.push(
+      "validate shell fixtures must use the installed dependencies"
+    );
+  }
+  if (
+    validate.filter((step) => String(step.run).includes("npm ci")).length !== 1
+  ) {
+    problems.push("validate must reuse one npm install for its checks");
+  }
+  return problems;
+};
+
 const problemsFor = (workflow) => {
   const problems = [];
   const steps = workflow.jobs?.check?.steps ?? [];
@@ -32,10 +77,11 @@ const problemsFor = (workflow) => {
   if (!/needs\.check\.result.*success/su.test(aggregate)) {
     problems.push("the required ci check does not require check to succeed");
   }
+  problems.push(...validateProblems(workflow.jobs?.validate?.steps ?? []));
   return problems;
 };
 
-const fixture = (workflow) => {
+const missingUnitFixture = (workflow) => {
   const copy = structuredClone(workflow);
   copy.jobs.check.steps = copy.jobs.check.steps.filter(
     (step) => step.name !== "Unit tests (including Console)"
@@ -43,15 +89,48 @@ const fixture = (workflow) => {
   return copy;
 };
 
+const lateInstallFixture = (workflow) => {
+  const copy = structuredClone(workflow);
+  const {
+    jobs: {
+      validate: { steps },
+    },
+  } = copy;
+  const [install] = steps.splice(
+    steps.findIndex((step) =>
+      String(step.run).includes("npm ci --ignore-scripts")
+    ),
+    1
+  );
+  steps.splice(
+    steps.findIndex((step) =>
+      String(step.run).includes("./scripts/verify.sh")
+    ) + 1,
+    0,
+    install
+  );
+  return copy;
+};
+
+const missingNodeFixture = (workflow) => {
+  const copy = structuredClone(workflow);
+  copy.jobs.validate.steps = copy.jobs.validate.steps.filter(
+    (step) => !String(step.uses).startsWith("actions/setup-node@")
+  );
+  return copy;
+};
+
 const workflow = YAML.parse(readFileSync(".github/workflows/ci.yaml", "utf-8"));
-const fixtureProblems = problemsFor(fixture(workflow));
-if (
-  !fixtureProblems.some((problem) =>
-    problem.includes("Unit tests (including Console)")
-  )
-) {
-  console.error("ci gates: missing-gate regression fixture was not caught");
-  process.exit(1);
+const fixtures = [
+  [missingUnitFixture(workflow), "Unit tests (including Console)"],
+  [lateInstallFixture(workflow), "install dependencies before verify.sh"],
+  [missingNodeFixture(workflow), "set up pinned Node 24"],
+];
+for (const [fixture, expected] of fixtures) {
+  if (!problemsFor(fixture).some((problem) => problem.includes(expected))) {
+    console.error("ci gates: missing-gate regression fixture was not caught");
+    process.exit(1);
+  }
 }
 const problems = problemsFor(workflow);
 if (problems.length) {

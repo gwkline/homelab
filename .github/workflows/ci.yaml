@@ -130,12 +130,16 @@ jobs:
         run: |
           ./scripts/install-ci-tools.sh "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+      # verify.sh includes TypeScript-backed boundary fixtures, and the shell
+      # fixtures below use the same lockfile-pinned YAML parser.
+      - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: ./scripts/verify.sh
       - name: Secret scan (git history, first-parent mainline)
         run: gitleaks git --log-opts=--first-parent --config .gitleaks.toml --redact
-      # Manifest fixture tests import the lockfile-pinned YAML parser.
-      - name: Install fixture dependencies
-        run: npm ci --ignore-scripts
       - name: Shell fixture tests
         run: |
           for t in apps/*/tests/*.test.sh apps/factory/*/tests/*.test.sh deploy/*/tests/*.test.sh; do
