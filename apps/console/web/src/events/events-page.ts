@@ -45,6 +45,8 @@ const eventsFor = (
         event.namespace === search.namespace) &&
       (search.objectNamespace === undefined ||
         event.involvedNamespace === search.objectNamespace) &&
+      (search.objectUid === undefined ||
+        event.involvedUid === search.objectUid) &&
       (search.involved === undefined ||
         `${event.involvedKind}/${event.involvedName}`
           .toLocaleLowerCase()
@@ -83,6 +85,9 @@ const Events = Page.fragment((h, watch: EventsWatch, route: AppRoute) => {
               value: search.objectNamespace,
             },
           ]
+        : []),
+      ...(search.objectUid
+        ? [{ id: "objectUid", label: "Object UID", value: search.objectUid }]
         : []),
     ],
     filters: h.div.class("events-controls").children(
@@ -159,6 +164,7 @@ const Events = Page.fragment((h, watch: EventsWatch, route: AppRoute) => {
       involved: undefined,
       namespace: undefined,
       objectNamespace: undefined,
+      objectUid: undefined,
       type: undefined,
     }),
     onRemove: (id) => {
@@ -174,7 +180,9 @@ const Events = Page.fragment((h, watch: EventsWatch, route: AppRoute) => {
       if (id === "involved") {
         return { _tag: "SearchChanged" as const, involved: undefined };
       }
-      return { _tag: "SearchChanged" as const, objectNamespace: undefined };
+      return id === "objectUid"
+        ? { _tag: "SearchChanged" as const, objectUid: undefined }
+        : { _tag: "SearchChanged" as const, objectNamespace: undefined };
     },
     onSearch: (value) => ({
       _tag: "SearchChanged" as const,

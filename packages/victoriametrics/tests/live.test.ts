@@ -19,6 +19,7 @@ const delayResponse = setTimeout;
 interface FakeVm {
   readonly port: number;
   readonly close: Effect.Effect<void>;
+  readonly requests: string[];
   // One answer per request, served in order; the last repeats.
   readonly answers: {
     readonly status: number;
@@ -30,18 +31,29 @@ interface FakeVm {
 const startFakeVm = (): Effect.Effect<FakeVm, never, Scope.Scope> =>
   Effect.suspend(() => {
     const answers: FakeVm["answers"] = [];
+    const requests: string[] = [];
     let served = 0;
-    const server: Server = createServer((_req, res) => {
-      const answer = answers[Math.min(served, answers.length - 1)];
-      served += 1;
-      if (answer === undefined) {
-        res.writeHead(500).end("{}");
-        return;
-      }
-      delayResponse(() => {
-        res.writeHead(answer.status, { "content-type": "application/json" });
-        res.end(answer.body);
-      }, answer.delayMs ?? 0);
+    const server: Server = createServer((request, res) => {
+      let body = "";
+      request.setEncoding("utf-8");
+      request.on("data", (chunk: string) => {
+        body += chunk;
+      });
+      request.on("end", () => {
+        requests.push(`${request.method} ${request.url ?? ""} ${body}`);
+        const answer = answers[Math.min(served, answers.length - 1)];
+        served += 1;
+        if (answer === undefined) {
+          res.writeHead(500).end("{}");
+          return;
+        }
+        delayResponse(() => {
+          res.writeHead(answer.status, {
+            "content-type": "application/json",
+          });
+          res.end(answer.body);
+        }, answer.delayMs ?? 0);
+      });
     });
     return Effect.acquireRelease(
       Effect.promise(
@@ -56,6 +68,7 @@ const startFakeVm = (): Effect.Effect<FakeVm, never, Scope.Scope> =>
                   : 0;
               resolve({
                 port,
+                requests,
                 close: Effect.promise(
                   () => new Promise<void>((done) => server.close(() => done()))
                 ),
@@ -107,6 +120,11 @@ const rangeBody = (): string =>
       resultType: "matrix",
       result: [
         {
+          metric: {
+            namespace: "agents",
+            persistentvolumeclaim: "cache",
+            node: "server",
+          },
           values: [
             [1_700_000_000, "42"],
             [1_700_000_060, "43"],
@@ -158,6 +176,29 @@ it.live("a healthy range query answers its series", () =>
     assert.deepEqual(points[1]?.value, 43);
     yield* api.close;
   })
+);
+
+it.live(
+  "a labeled range query posts bounded parameters and preserves labels",
+  () =>
+    Effect.gen(function* () {
+      const api = yield* startFakeVm();
+      api.answers.push({ status: 200, body: rangeBody() });
+      const vm = yield* Effect.provide(VictoriaMetrics, session(api, 5000));
+      const series = yield* vm.querySeriesLabeled({
+        promql:
+          'max by (namespace, persistentvolumeclaim) (up{namespace="agents"})',
+        startSeconds: 1_700_000_000,
+        endSeconds: 1_700_000_060,
+        stepSeconds: 60,
+      });
+      assert.equal(series[0]?.labels.namespace, "agents");
+      assert.equal(series[0]?.samples[0]?.value, 42);
+      assert.equal(api.requests.length, 1);
+      assert.include(api.requests[0] ?? "", "POST /api/v1/query_range");
+      assert.include(api.requests[0] ?? "", "query=");
+      yield* api.close;
+    })
 );
 
 it.live("an HTTP failure stays a query error with its status", () =>

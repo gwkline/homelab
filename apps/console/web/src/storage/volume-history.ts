@@ -1,105 +1,111 @@
 import type { StorageSnapshot } from "@homelab/api/storage";
-import { Sparkline } from "@homelab/design/Sparkline";
+import { TimeSeriesChart } from "@homelab/design/TimeSeriesChart";
 import { AsyncResult } from "effect/reactivity";
 
+import { AppRoute } from "../registry/routes.ts";
 import { formatBytes } from "./storage-format.ts";
 import { StorageMessage, StoragePageDef } from "./storage-page-def.ts";
 
-export const VolumeHistory = StoragePageDef.fragment(
+const Page = StoragePageDef;
+
+export const VolumeHistory = Page.fragment(
   (
     h,
     snapshot: StorageSnapshot | null,
     claim: string | undefined,
     namespace: string | undefined,
+    node: string | undefined,
+    range: "1h" | "6h" | "24h" | "7d",
     hoverAt: number | null,
     onHover: (
       at: number | null
     ) => ReturnType<typeof StorageMessage.HoveredHistory>
   ) => {
-    if (
-      claim === undefined ||
-      namespace === undefined ||
-      claim === "" ||
-      namespace === ""
-    ) {
+    if (!claim || !namespace) {
       return null;
     }
     const volume = snapshot?.volumes.find(
       (entry) => entry.claim === claim && entry.namespace === namespace
     );
-    if (volume === undefined) {
-      return h.section
-        .class("storage-detail")
-        .attrs({ "aria-label": "Selected volume" })
-        .children(
-          h.h2.children(`${namespace}/${claim}`),
-          h.p
-            .attr("role", "status")
-            .children("This claim is not in the current observed sample.")
-        );
-    }
     const selected = AsyncResult.match(h.queries.history, {
       onFailure: () =>
-        h.p.attr("role", "alert").children("Volume history query failed."),
+        h.p.attrs({ role: "alert" }).children("Volume history query failed."),
       onInitial: () =>
-        h.p.attr("role", "status").children("Loading 24-hour usage history…"),
+        h.p
+          .attrs({ role: "status" })
+          .children(`Loading ${range} filesystem history…`),
       onSuccess: ({ value }) => {
-        if (value.state === "no-samples") {
-          return h.p
-            .attr("role", "status")
-            .children("No historical samples for this observed claim.");
-        }
         if (value.state !== "ok") {
+          const messages = {
+            denied: "Metrics access denied.",
+            failed: "History response could not be read. Reload to retry.",
+            "no-samples": "No historical samples for this scope.",
+            unavailable: "Metrics history unavailable. Reload to retry.",
+          } as const;
           return h.p
-            .attr(
-              value.state === "denied" || value.state === "failed"
-                ? "role"
-                : "role",
-              value.state === "denied" || value.state === "failed"
-                ? "alert"
-                : "status"
-            )
-            .children(
-              {
-                denied: "Metrics access denied.",
-                failed: "History response could not be read.",
-                unavailable: "Metrics history unavailable.",
-              }[value.state]
-            );
+            .attrs({
+              role:
+                value.state === "denied" || value.state === "failed"
+                  ? "alert"
+                  : "status",
+            })
+            .children(messages[value.state]);
         }
-        return Sparkline(h, {
+        const subject =
+          node === undefined
+            ? `${namespace}/${claim} · maximum matching node sample`
+            : `${namespace}/${claim} · node ${node}`;
+        return TimeSeriesChart(h, {
           format: formatBytes,
           hoverAt,
-          label: "Used bytes over the last 24 hours",
-          onHover,
-          points: value.points,
-          state: {
-            _tag: "ok",
-            readings: value.points.map(({ value: bytes }) => bytes),
-          },
+          onHover: (at) => onHover(at),
+          series: [{ label: subject, points: value.points }],
+          subject: `Kubelet-reported used bytes over ${range}`,
         });
       },
     });
+    const selectedNodes = [
+      ...new Set(
+        volume === undefined
+          ? []
+          : volume.observations.flatMap(({ node: name }) =>
+              name === null ? [] : [name]
+            )
+      ),
+    ].toSorted();
     return h.section
       .class("storage-detail")
       .attrs({ "aria-labelledby": "storage-detail-title" })
       .children(
-        h.div
-          .class("storage-detail-heading")
-          .children(
-            h.div.children(
-              h.span.class("storage-eyebrow").children("OBSERVED VOLUME"),
-              h.h2
-                .attr("id", "storage-detail-title")
-                .children(`${namespace}/${claim}`)
-            ),
-            h.button
-              .attrs({ type: "button" })
-              .on("click", StorageMessage.ClearSelection())
-              .children("Close detail")
+        h.div.class("storage-detail-heading").children(
+          h.div.children(
+            h.span.class("storage-eyebrow").children("FILESYSTEM OBSERVATION"),
+            h.h2
+              .attrs({ id: "storage-detail-title" })
+              .children(`${namespace}/${claim}`),
+            node
+              ? h.p.children(
+                  "Node scope: ",
+                  h.a
+                    .attrs({
+                      href: AppRoute.Machine.href({ params: { name: node } }),
+                    })
+                    .children(node)
+                )
+              : h.p.children(
+                  `Node scope: maximum sample across ${selectedNodes.length || "unknown"} observed nodes; not summed.`
+                )
           ),
+          h.button
+            .attrs({ type: "button" })
+            .on("click", StorageMessage.ClearSelection())
+            .children("Close detail")
+        ),
         h.p.children(
-          "History is the maximum kubelet used-bytes sample across scrape nodes; repeated samples are never summed."
+          "This metric has namespace, claim-name, and node labels but no stable PVC UID. If a claim is replaced with the same labels, the metric cannot identify that boundary; interpret changes as filesystem-stat series changes."
+        ),
+        h.p.children(
+          "Chart points and hover readouts use the actual metric sample timestamps."
         ),
         selected
       );

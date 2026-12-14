@@ -1,3 +1,4 @@
+// slop: shared machine RPC module holds legacy handlers and the additive bounded log RPC
 import {
   MachineHistoryError,
   MachineLoad,

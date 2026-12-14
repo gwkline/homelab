@@ -54,6 +54,12 @@ it.effect("a full pod decodes every domain field honestly", () =>
       _tag: "Running",
       startedAt: "2026-12-08T09:12:04Z",
     });
+    assert.deepEqual(running?.previousTermination, {
+      exitCode: 1,
+      finishedAt: "2026-12-08T09:11:04Z",
+      reason: "Error",
+      startedAt: "2026-12-08T09:10:30Z",
+    });
     assert.deepEqual(running?.resources, {
       limits: { cpuCores: null, memoryBytes: 25_769_803_776 },
       requests: { cpuCores: 1, memoryBytes: 4_294_967_296 },
@@ -67,6 +73,7 @@ it.effect("a full pod decodes every domain field honestly", () =>
     assert.notProperty(pod, "secret-shaped");
     assert.notProperty(pod.conditions[0], "message");
     assert.notProperty(waiting?.state, "message");
+    assert.notProperty(running?.previousTermination, "message");
     const [init] = pod.initContainers;
     assert.deepEqual([init?.name, init?.ready], ["skills-sync", false]);
     assert.deepEqual(init?.state, {
@@ -96,6 +103,7 @@ it.effect("an unscheduled pod keeps every absence absent", () =>
     assert.equal(pod.containers[0]?.state, null);
     assert.equal(pod.containers[0]?.ready, null);
     assert.equal(pod.containers[0]?.restarts, null);
+    assert.equal(pod.containers[0]?.previousTermination, null);
   })
 );
 

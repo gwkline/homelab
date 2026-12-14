@@ -18,8 +18,8 @@ test("Events timeline filters and links to current Pod issues", async ({
     page.getByRole("heading", { name: "Kubernetes Events" })
   ).toBeVisible();
   await expect(page.getByText("Live Events stream")).toBeVisible();
-  const backoff = page.locator(".events-card").filter({ hasText: "BackOff" });
-  await expect(backoff).toBeVisible();
+  const backoff = page.locator(".events-card").filter({ hasText: "×35" });
+  await expect(backoff).toHaveCount(1);
   await expect(backoff.getByText("×35")).toBeVisible();
   await expect(
     backoff.getByRole("link", { name: "Pod/crashy" })
@@ -52,9 +52,12 @@ test("Events timeline filters and links to current Pod issues", async ({
     .getByRole("searchbox", { name: "Involved object" })
     .fill("Pod/crashy");
   await expect(page).toHaveURL(/involved=Pod%2Fcrashy/u);
-  await expect(page.locator(".events-card")).toHaveCount(1);
+  await expect(page.locator(".events-card")).toHaveCount(2);
+  await expect(
+    page.locator(".events-card").filter({ hasText: "ImagePullBackOff" })
+  ).toBeVisible();
   await page.reload();
-  await expect(page.locator(".events-card")).toHaveCount(1);
+  await expect(page.locator(".events-card")).toHaveCount(2);
 });
 
 test("Events layout fits narrow and wide screens in both themes with no axe findings", async ({

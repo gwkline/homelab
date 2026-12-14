@@ -206,3 +206,114 @@
     font-size: var(--text-sm);
   }
 }
+
+.pod-diagnostics {
+  display: grid;
+  gap: var(--s3);
+}
+.pod-log-viewer {
+  display: grid;
+  gap: var(--s2);
+  padding: var(--s3);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-sm);
+}
+.pod-log-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+.pod-log-controls h3,
+.pod-log-session p {
+  margin: 0;
+}
+.pod-log-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  align-items: end;
+  gap: var(--s2);
+}
+.pod-log-options label {
+  display: grid;
+  gap: var(--s1);
+}
+.pod-log-options select,
+.pod-log-options input {
+  min-width: 0;
+  width: 100%;
+}
+.pod-log-search {
+  grid-column: span 2;
+}
+.pod-log-session {
+  display: grid;
+  gap: var(--s2);
+}
+.pod-log-session pre {
+  max-height: 28rem;
+  margin: 0;
+  overflow: auto;
+  padding: var(--s3);
+  border-radius: var(--r-sm);
+  background: var(--surface-muted);
+  color: var(--fg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.pod-log-session pre code {
+  font-family: var(--font-mono);
+}
+.pod-diagnostic-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  gap: var(--s3);
+}
+.pod-diagnostic-container {
+  min-width: 0;
+  padding: var(--s3);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-sm);
+}
+.pod-diagnostic-container h3,
+.pod-diagnostic-container h4 {
+  margin: 0 0 var(--s2);
+}
+.pod-termination-details {
+  display: grid;
+  gap: var(--s1);
+  margin: 0 0 var(--s3);
+}
+.pod-termination-details > div {
+  display: grid;
+  grid-template-columns: minmax(5rem, max-content) minmax(0, 1fr);
+  gap: var(--s2);
+}
+.pod-termination-details dt {
+  color: var(--fg-muted);
+}
+.pod-termination-details dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.pod-warning-events {
+  display: grid;
+  gap: var(--s2);
+  padding-top: var(--s3);
+  border-top: var(--hairline) solid var(--border);
+}
+.pod-warning-events h3,
+.pod-warning-events p {
+  margin: 0;
+}
+.pod-warning-events ul {
+  display: grid;
+  gap: var(--s2);
+  margin: 0;
+  padding-inline-start: var(--s6);
+}
+.pod-events-link {
+  justify-self: start;
+}

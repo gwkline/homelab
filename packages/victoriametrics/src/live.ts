@@ -1,3 +1,4 @@
+import type { MetricSeries } from "@homelab/domain/metrics";
 import { Config, Duration, Effect, Layer, Schema } from "effect";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
@@ -25,6 +26,7 @@ const RangeJson = Schema.Struct({
   data: Schema.Struct({
     result: Schema.Array(
       Schema.Struct({
+        metric: Schema.optional(Schema.Record(Schema.String, Schema.String)),
         values: Schema.Array(Schema.Tuple([Schema.Finite, Schema.String])),
       })
     ),
@@ -91,6 +93,28 @@ export const VictoriaMetricsLive = Layer.effect(
         Effect.flatMap(checkedStatus)
       );
 
+    const postFormJson = (
+      path: string,
+      params: Readonly<Record<string, string>>
+    ): Effect.Effect<HttpClientResponse.HttpClientResponse, MetricsError> =>
+      HttpClientRequest.post(`${base}${path}`).pipe(
+        HttpClientRequest.bodyUrlParams(params),
+        client.execute,
+        Effect.mapError(() =>
+          metricsError("query", "cannot reach victoria-metrics")
+        ),
+        Effect.timeoutOption(Duration.millis(timeoutMs)),
+        Effect.flatMap((result) => {
+          if (result._tag === "None") {
+            return Effect.fail(
+              metricsError("query", "victoria-metrics timed out")
+            );
+          }
+          return Effect.succeed(result.value);
+        }),
+        Effect.flatMap(checkedStatus)
+      );
+
     // A malformed answer is a decode failure and only that: unreachable,
     // refused, and timed-out calls keep the "query" kind above.
     const decodeInstant = (
@@ -146,6 +170,26 @@ export const VictoriaMetricsLive = Layer.effect(
               return value === null ? [] : [{ at: at * 1000, value }];
             });
           })
+        ),
+      querySeriesLabeled: ({ promql, startSeconds, endSeconds, stepSeconds }) =>
+        postFormJson("/api/v1/query_range", {
+          end: String(endSeconds),
+          query: promql,
+          start: String(startSeconds),
+          step: String(stepSeconds),
+        }).pipe(
+          Effect.flatMap(decodeRange),
+          Effect.map((answer): readonly MetricSeries[] =>
+            answer.data.result.flatMap((entry) => {
+              const samples = entry.values.flatMap(([at, raw]) => {
+                const value = toNumber(raw);
+                return value === null ? [] : [{ at: at * 1000, value }];
+              });
+              return samples.length === 0
+                ? []
+                : [{ labels: entry.metric ?? {}, samples }];
+            })
+          )
         ),
     });
   })

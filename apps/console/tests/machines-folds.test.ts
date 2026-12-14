@@ -32,6 +32,7 @@ const pod = (name: string, node: string): Pod => ({
     {
       image: "fixture",
       name: "main",
+      previousTermination: null,
       ready: true,
       resources: {
         limits: { cpuCores: null, memoryBytes: null },

@@ -26,6 +26,7 @@ export const eventCard = <M>(
     search: {
       involved: objectName,
       ...(namespace === null ? {} : { objectNamespace: namespace }),
+      ...(event.involvedUid === null ? {} : { objectUid: event.involvedUid }),
     },
   });
   return h.article

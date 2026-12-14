@@ -1,79 +1,35 @@
-import type { StorageObservation, StorageVolume } from "@homelab/api/storage";
+import type {
+  StorageRange,
+  StorageTrendSeries,
+  StorageVolume,
+} from "@homelab/api/storage";
 
 import { AppRoute } from "../registry/routes.ts";
+import { observedAtOf, utilizationLabel, valueOf } from "./storage-format.ts";
 import {
-  formatBytes,
-  observedAtOf,
-  utilizationLabel,
-  valueOf,
-} from "./storage-format.ts";
-import {
+  fastestChangeOf,
   observationOf,
   StoragePageDef,
   utilizationOf,
 } from "./storage-page-def.ts";
+import { Growth, NodeLabel } from "./volume-renderers.ts";
 
-const Growth = StoragePageDef.fragment(
-  (h, observation: StorageObservation | undefined) => {
-    const growth = observation?.growthBytes24h;
-    if (growth === undefined || growth._tag === "missing") {
-      return h.span.class("storage-muted").children("No 24h comparison");
-    }
-    if (growth._tag === "failed") {
-      return h.span.attr("role", "status").children("Growth query failed");
-    }
-    let direction = "no change";
-    let sign = "";
-    if (growth.value > 0) {
-      direction = "increase";
-      sign = "+";
-    } else if (growth.value < 0) {
-      direction = "decrease";
-      sign = "−";
-    }
-    return h.span
-      .attrs({
-        "aria-label": `${direction} ${formatBytes(Math.abs(growth.value))} over 24 hours`,
-      })
-      .children(sign, formatBytes(Math.abs(growth.value)), " / 24h");
-  }
-);
-
-const NodeLabel = StoragePageDef.fragment(
+const Page = StoragePageDef;
+export const VolumeRows = Page.fragment(
   (
     h,
     props: {
-      readonly machine: string | undefined;
-      readonly nodes: readonly string[];
-    }
-  ) => {
-    if (props.machine !== undefined) {
-      return h.a
-        .attr(
-          "href",
-          AppRoute.Machine.href({ params: { name: props.machine } })
-        )
-        .children(props.machine);
-    }
-    if (props.nodes.length > 1) {
-      return `Multiple observed nodes (${props.nodes.length}) · not summed`;
-    }
-    return props.nodes[0] ?? "Node unavailable";
-  }
-);
-
-export const VolumeRows = StoragePageDef.fragment(
-  (
-    h,
-    props: {
-      readonly volumes: readonly StorageVolume[];
       readonly machines: ReadonlySet<string>;
-      readonly selectedNamespace: string | undefined;
+      readonly range: StorageRange;
       readonly selectedClaim: string | undefined;
+      readonly selectedNamespace: string | undefined;
+      readonly selectedNode: string | undefined;
+      readonly trends: readonly StorageTrendSeries[];
+      readonly volumes: readonly StorageVolume[];
     }
   ) => {
-    const renderCells = (volume: StorageVolume) => {
-      const observation = observationOf(volume);
+    const cellsFor = (volume: StorageVolume) => {
+      const observation = observationOf(volume, props.selectedNode);
       const nodes = [
         ...new Set(
           volume.observations.flatMap(({ node }) =>
@@ -81,16 +37,30 @@ export const VolumeRows = StoragePageDef.fragment(
           )
         ),
       ];
+      const displayNodes =
+        props.selectedNode === undefined ? nodes : [props.selectedNode];
       const machine =
-        nodes.length === 1 && props.machines.has(nodes[0] ?? "")
-          ? nodes[0]
+        displayNodes.length === 1 && props.machines.has(displayNodes[0] ?? "")
+          ? displayNodes[0]
           : undefined;
+      const fastest = fastestChangeOf(volume, props.trends, props.selectedNode);
       const href = AppRoute.Storage.href({
-        search: { claim: volume.claim, namespace: volume.namespace },
+        search: {
+          claim: volume.claim,
+          namespace: volume.namespace,
+          node: props.selectedNode ?? fastest?.series.node ?? undefined,
+          range: props.range,
+        },
       });
       const selected =
         props.selectedNamespace === volume.namespace &&
-        props.selectedClaim === volume.claim;
+        props.selectedClaim === volume.claim &&
+        (props.selectedNode === undefined ||
+          nodes.includes(props.selectedNode));
+      return { href, machine, nodes: displayNodes, observation, selected };
+    };
+    const desktop = props.volumes.map((volume) => {
+      const { href, machine, nodes, observation, selected } = cellsFor(volume);
       const percent = utilizationOf(
         observation ?? {
           available: { _tag: "missing" },
@@ -101,22 +71,21 @@ export const VolumeRows = StoragePageDef.fragment(
           used: { _tag: "missing" },
         }
       );
-      return { href, machine, nodes, observation, percent, selected };
-    };
-    const desktop = props.volumes.map((volume) => {
-      const { href, machine, nodes, observation, percent, selected } =
-        renderCells(volume);
       return h.tr
         .key(`${volume.namespace}/${volume.claim}`)
         .attrs({ "aria-selected": selected ? "true" : undefined })
         .children(
-          h.th
-            .attr("scope", "row")
-            .children(
-              h.a
-                .attr("href", href)
-                .children(`${volume.namespace}/${volume.claim}`)
-            ),
+          h.th.attrs({ scope: "row" }).children(
+            h.a.attrs({ href }).children(`${volume.namespace}/${volume.claim}`),
+            h.a
+              .class("storage-namespace-link")
+              .attrs({
+                href: AppRoute.Namespace.href({
+                  params: { namespace: volume.namespace },
+                }),
+              })
+              .children("Namespace")
+          ),
           h.td.children(NodeLabel(h, { machine, nodes })),
           h.td
             .class("storage-number")
@@ -140,7 +109,7 @@ export const VolumeRows = StoragePageDef.fragment(
             h.div.class("storage-utilization").children(
               percent === undefined
                 ? h.span
-                    .attr("role", "status")
+                    .attrs({ role: "status" })
                     .children(utilizationLabel(observation))
                 : h.progress.attrs({
                     "aria-label": `${percent.toFixed(1)} percent used`,
@@ -150,7 +119,15 @@ export const VolumeRows = StoragePageDef.fragment(
               h.span.children(utilizationLabel(observation))
             )
           ),
-          h.td.children(Growth(h, observation)),
+          h.td.children(
+            Growth(h, {
+              machines: props.machines,
+              node: props.selectedNode,
+              range: props.range,
+              trends: props.trends,
+              volume,
+            })
+          ),
           h.td
             .class("storage-observed-at")
             .children(
@@ -159,17 +136,33 @@ export const VolumeRows = StoragePageDef.fragment(
         );
     });
     const mobile = props.volumes.map((volume) => {
-      const { href, machine, nodes, observation, percent, selected } =
-        renderCells(volume);
+      const { href, machine, nodes, observation, selected } = cellsFor(volume);
+      const percent = utilizationOf(
+        observation ?? {
+          available: { _tag: "missing" },
+          capacity: { _tag: "missing" },
+          growthBytes24h: { _tag: "missing" },
+          lastObservedAt: { _tag: "missing" },
+          node: null,
+          used: { _tag: "missing" },
+        }
+      );
       return h.article
         .key(`${volume.namespace}/${volume.claim}`)
         .class("storage-card")
         .attrs({ "aria-current": selected ? "true" : undefined })
         .children(
           h.h2.children(
+            h.a.attrs({ href }).children(`${volume.namespace}/${volume.claim}`)
+          ),
+          h.p.class("storage-card-scope").children(
             h.a
-              .attr("href", href)
-              .children(`${volume.namespace}/${volume.claim}`)
+              .attrs({
+                href: AppRoute.Namespace.href({
+                  params: { namespace: volume.namespace },
+                }),
+              })
+              .children(`Namespace: ${volume.namespace}`)
           ),
           h.p
             .class("storage-card-node")
@@ -177,7 +170,7 @@ export const VolumeRows = StoragePageDef.fragment(
           h.div.class("storage-utilization").children(
             percent === undefined
               ? h.span
-                  .attr("role", "status")
+                  .attrs({ role: "status" })
                   .children(utilizationLabel(observation))
               : h.progress.attrs({
                   "aria-label": `${percent.toFixed(1)} percent used`,
@@ -202,8 +195,16 @@ export const VolumeRows = StoragePageDef.fragment(
             h.dd.children(
               valueOf(observation?.capacity ?? { _tag: "missing" }, "capacity")
             ),
-            h.dt.children("Change"),
-            h.dd.children(Growth(h, observation)),
+            h.dt.children(`Change · ${props.range}`),
+            h.dd.children(
+              Growth(h, {
+                machines: props.machines,
+                node: props.selectedNode,
+                range: props.range,
+                trends: props.trends,
+                volume,
+              })
+            ),
             h.dt.children("Observed"),
             h.dd.children(
               observedAtOf(observation?.lastObservedAt ?? { _tag: "missing" })
@@ -215,20 +216,20 @@ export const VolumeRows = StoragePageDef.fragment(
       h.div.class("storage-table-wrap").children(
         h.table
           .class("storage-table")
-          .attrs({ "aria-label": "Observed volumes" })
+          .attrs({ "aria-label": "Observed kubelet filesystem series" })
           .children(
             h.thead.children(
               h.tr.children(
                 ...(
                   [
-                    "Claim",
-                    "Machine",
+                    "Claim / namespace",
+                    "Observed node",
                     "Used",
                     "Available",
                     "Capacity",
                     "Utilization",
-                    "24h change",
-                    "Observed",
+                    `Change · ${props.range}`,
+                    "Last observed",
                   ] as const
                 ).map((label) => h.th.attrs({ scope: "col" }).children(label))
               )

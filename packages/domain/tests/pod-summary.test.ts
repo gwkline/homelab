@@ -13,6 +13,7 @@ it("keeps restart totals unavailable when container counters are absent", () => 
         {
           image: "fixture",
           name: "main",
+          previousTermination: null,
           ready: null,
           resources: {
             limits: { cpuCores: null, memoryBytes: null },
@@ -45,6 +46,7 @@ it("sums known restart counters", () => {
         {
           image: "fixture",
           name: "main",
+          previousTermination: null,
           ready: true,
           resources: {
             limits: { cpuCores: null, memoryBytes: null },
@@ -56,6 +58,7 @@ it("sums known restart counters", () => {
         {
           image: "fixture",
           name: "sidecar",
+          previousTermination: null,
           ready: true,
           resources: {
             limits: { cpuCores: null, memoryBytes: null },

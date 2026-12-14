@@ -1,8 +1,10 @@
 import type { MachinesWatch } from "@homelab/api/machines";
 import type {
+  StorageRange,
   StorageObservation,
   StorageValue,
   StorageVolume,
+  StorageTrendSeries,
 } from "@homelab/api/storage";
 import { Schema } from "effect";
 import { UiSchema } from "effect/ui";
@@ -11,7 +13,7 @@ import { Html } from "effect/ui/html";
 import { savedViewsChild } from "../collection-saved-views/component.ts";
 import { WatchMachines } from "../machines/queries.ts";
 import { AppRoute } from "../registry/routes.ts";
-import { GetStorage, GetVolumeHistory } from "./queries.ts";
+import { GetStorage, GetStorageTrends, GetVolumeHistory } from "./queries.ts";
 
 export const StorageSort = Schema.Literals([
   "claim",
@@ -25,14 +27,24 @@ export const StorageSort = Schema.Literals([
 export type StorageSort = typeof StorageSort.Type;
 
 export const StorageMessage = UiSchema.TaggedEnum({
+  ChangeNamespace: { value: Schema.String },
+  ChangeNode: { value: Schema.String },
   ChangePage: { page: Schema.Finite },
   ChangePageSize: { value: Schema.Literals(["10", "25", "50", "100"]) },
+  ChangeRange: { value: Schema.Literals(["1h", "6h", "24h", "7d"]) },
   ClearSelection: {},
   HoveredHistory: { at: Schema.NullOr(Schema.Finite) },
   PickedSort: { column: StorageSort },
-  SelectedVolume: { claim: Schema.String, namespace: Schema.String },
+  SelectedVolume: {
+    claim: Schema.String,
+    namespace: Schema.String,
+    node: Schema.optional(Schema.String),
+  },
   UpdatedFilter: { value: Schema.String },
 });
+
+const rangeOf = (route: AppRoute): StorageRange =>
+  route._tag === "Storage" ? (route.search.range ?? "24h") : "24h";
 
 export const StoragePageDef = Html.component({
   children: ($) => ({
@@ -52,12 +64,20 @@ export const StoragePageDef = Html.component({
           ? {
               claim: props.route.search.claim ?? "",
               namespace: props.route.search.namespace ?? "",
+              ...(props.route.search.node === undefined
+                ? {}
+                : { node: props.route.search.node }),
+              range: props.route.search.range ?? ("24h" as const),
             }
-          : { claim: "", namespace: "" },
+          : { claim: "", namespace: "", range: "24h" as const },
       query: GetVolumeHistory,
     },
     machines: { args: () => ({}), query: WatchMachines },
     storage: { args: () => ({}), query: GetStorage },
+    trends: {
+      args: ({ props }) => ({ range: rangeOf(props.route) }),
+      query: GetStorageTrends,
+    },
   },
 });
 
@@ -81,19 +101,73 @@ export const utilizationOf = (
 };
 
 export const observationOf = (
-  volume: StorageVolume
+  volume: StorageVolume,
+  node?: string
 ): StorageObservation | undefined => {
-  const observations = [...volume.observations];
+  const observations =
+    node === undefined
+      ? [...volume.observations]
+      : volume.observations.filter((observation) => observation.node === node);
   const score = (observation: StorageObservation) =>
     utilizationOf(observation) ?? -1;
   return observations.toSorted((a, b) => score(b) - score(a))[0];
 };
 
+export interface StorageChange {
+  readonly bytes: number;
+  readonly percent: number | null;
+  readonly firstAt: number;
+  readonly lastAt: number;
+  readonly firstBytes: number;
+  readonly lastBytes: number;
+  readonly node: string | null;
+}
+
+const changeOf = (series: StorageTrendSeries): StorageChange | undefined => {
+  const first = series.points.at(0);
+  const last = series.points.at(-1);
+  if (series.points.length < 2 || first === undefined || last === undefined) {
+    return undefined;
+  }
+  return {
+    bytes: last.value - first.value,
+    firstAt: first.at,
+    firstBytes: first.value,
+    lastAt: last.at,
+    lastBytes: last.value,
+    node: series.node,
+    percent:
+      first.value > 0 ? ((last.value - first.value) / first.value) * 100 : null,
+  };
+};
+
+export const fastestChangeOf = (
+  volume: StorageVolume,
+  trends: readonly StorageTrendSeries[],
+  node?: string
+):
+  | { readonly series: StorageTrendSeries; readonly change: StorageChange }
+  | undefined =>
+  trends
+    .filter(
+      (series) =>
+        series.namespace === volume.namespace &&
+        series.claim === volume.claim &&
+        (node === undefined || series.node === node)
+    )
+    .flatMap((series) => {
+      const change = changeOf(series);
+      return change === undefined ? [] : [{ change, series }];
+    })
+    .toSorted((a, b) => b.change.bytes - a.change.bytes)[0];
+
 const numericOf = (
   volume: StorageVolume,
-  column: StorageSort
+  column: StorageSort,
+  trends: readonly StorageTrendSeries[],
+  node?: string
 ): number | string | undefined => {
-  const observation = observationOf(volume);
+  const observation = observationOf(volume, node);
   if (column === "claim") {
     return volume.claim;
   }
@@ -115,17 +189,19 @@ const numericOf = (
   if (column === "capacity") {
     return observedValue(observation.capacity);
   }
-  return observedValue(observation.growthBytes24h);
+  return fastestChangeOf(volume, trends, node)?.change.bytes;
 };
 
 export const sortVolumes = (
   volumes: readonly StorageVolume[],
   column: StorageSort,
-  direction: "asc" | "desc"
+  direction: "asc" | "desc",
+  trends: readonly StorageTrendSeries[] = [],
+  node?: string
 ): readonly StorageVolume[] =>
   [...volumes].toSorted((a, b) => {
-    const left = numericOf(a, column);
-    const right = numericOf(b, column);
+    const left = numericOf(a, column, trends, node);
+    const right = numericOf(b, column, trends, node);
     if (left === undefined) {
       return right === undefined ? 0 : 1;
     }
@@ -141,15 +217,26 @@ export const sortVolumes = (
 
 export const filterVolumes = (
   volumes: readonly StorageVolume[],
-  filter: string
+  filter: string,
+  namespace?: string,
+  node?: string
 ): readonly StorageVolume[] => {
   const normalized = filter.trim().toLowerCase();
-  if (normalized === "") {
-    return volumes;
-  }
-  return volumes.filter(({ claim, namespace }) =>
-    `${namespace}/${claim}`.toLowerCase().includes(normalized)
-  );
+  return volumes.filter((volume) => {
+    if (namespace !== undefined && volume.namespace !== namespace) {
+      return false;
+    }
+    if (
+      node !== undefined &&
+      !volume.observations.some((observation) => observation.node === node)
+    ) {
+      return false;
+    }
+    return (
+      normalized === "" ||
+      `${volume.namespace}/${volume.claim}`.toLowerCase().includes(normalized)
+    );
+  });
 };
 
 export const pageNumberOf = (raw?: string): number => {

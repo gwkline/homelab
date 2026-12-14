@@ -6,6 +6,7 @@ import { sumFixtureSeries } from "./fake-series.ts";
 import {
   storageInstant,
   storageSeries,
+  storageSeriesLabeled,
   storageStateLayer,
 } from "./fake-storage.ts";
 import { VictoriaMetrics } from "./victoriametrics.ts";
@@ -279,6 +280,10 @@ const fakeMetrics = VictoriaMetrics.of({
       seriesOf(profile, family, startSeconds, endSeconds, stepSeconds)
     );
   },
+  querySeriesLabeled: ({ promql, startSeconds, endSeconds, stepSeconds }) =>
+    Effect.succeed(
+      storageSeriesLabeled(promql, startSeconds, endSeconds, stepSeconds) ?? []
+    ),
 });
 
 export const VictoriaMetricsFake = Layer.succeed(VictoriaMetrics)(fakeMetrics);
