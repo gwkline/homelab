@@ -54,6 +54,7 @@ const layer = (options: {
         options.onRange?.(query);
         return Effect.succeed(options.history ?? []);
       },
+      querySeriesLabeled: () => Effect.succeed([]),
     })
   );
 
@@ -165,7 +166,7 @@ it.effect("selected history is safe, bounded to one claim and 24 hours", () =>
       observed?.promql ?? "",
       /namespace="agents",persistentvolumeclaim="claim-1"/u
     );
-    assert.equal(observed?.stepSeconds, 300);
+    assert.equal(observed?.stepSeconds, 720);
     assert.equal(
       (observed?.endSeconds ?? 0) - (observed?.startSeconds ?? 0),
       24 * 60 * 60

@@ -73,15 +73,14 @@ test("chart tooltips track real samples with pointer, keyboard, touch, and Escap
   await expect(lineDatum.locator("title")).toContainText("Requests");
 
   await page.goto(`${console.url}/storage?namespace=database&claim=pg-primary`);
-  const volumeChart = page.locator("svg.sparkline[data-sparkline-state=ok]");
+  const volumeChart = page.locator(".storage-detail .ts-frame");
   await expect(volumeChart).toBeVisible();
   await volumeChart.focus();
   await volumeChart.press("ArrowRight");
-  const volumeTooltip = page.locator(".sparkline-tooltip");
+  const volumeTooltip = page.locator(".storage-detail .chart-readout");
   await expect(volumeTooltip).toBeVisible();
-  await expect(volumeTooltip).toContainText(
-    "Used bytes over the last 24 hours"
-  );
+  await expect(volumeTooltip).toContainText("database/pg-primary");
+  await expect(volumeTooltip).toContainText(/Dec \d{1,2},/u);
   await volumeChart.press("Escape");
   await expect(volumeTooltip).toBeHidden();
 });

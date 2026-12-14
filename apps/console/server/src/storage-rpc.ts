@@ -2,6 +2,7 @@ import { StorageRpcs } from "@homelab/api/storage";
 import { Effect, Layer } from "effect";
 
 import { getStorageSnapshot, getVolumeHistory } from "./storage-data.ts";
+import { getStorageTrends } from "./storage-trends.ts";
 
 export const StorageRpcHandlers = Layer.mergeAll(
   StorageRpcs.toLayerHandler(
@@ -14,10 +15,21 @@ export const StorageRpcHandlers = Layer.mergeAll(
       ({
         claim,
         namespace,
+        node,
+        range,
       }: {
         readonly claim: string;
         readonly namespace: string;
-      }) => getVolumeHistory(namespace, claim)
+        readonly node?: string | undefined;
+        readonly range?: "1h" | "6h" | "24h" | "7d" | undefined;
+      }) => getVolumeHistory(namespace, claim, range, node)
+    )
+  ),
+  StorageRpcs.toLayerHandler(
+    "GetStorageTrends",
+    Effect.succeed(
+      ({ range }: { readonly range: "1h" | "6h" | "24h" | "7d" }) =>
+        getStorageTrends(range)
     )
   )
 );

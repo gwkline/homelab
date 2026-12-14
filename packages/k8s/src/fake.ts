@@ -35,7 +35,6 @@ const reportsLive = <A, E>(
 
 // Deterministic cluster observations include ready, draining and unhealthy
 // nodes, plus pod restart and completion states matched to the metrics fixture.
-
 const initialNodes: readonly NodeEvent[] = [
   {
     type: "SYNC",
@@ -56,7 +55,6 @@ const initialNodes: readonly NodeEvent[] = [
     },
   },
 ];
-
 const initialPods: readonly PodEvent[] = [
   {
     type: "SYNC",
@@ -97,7 +95,28 @@ const initialPods: readonly PodEvent[] = [
         "Running",
         "CrashLoopBackOff",
         4,
-        "2026-12-06T14:00:00Z"
+        "2026-12-06T14:00:00Z",
+        {
+          exitCode: 1,
+          finishedAt: "2026-12-06T14:03:11Z",
+          reason: "Error",
+          startedAt: "2026-12-06T14:00:01Z",
+        }
+      ),
+      podFixture(
+        "recovered",
+        "sandbox",
+        "agent-2",
+        "Running",
+        null,
+        1,
+        "2026-12-07T03:00:00Z",
+        {
+          exitCode: 137,
+          finishedAt: "2026-12-07T03:02:03Z",
+          reason: "OOMKilled",
+          startedAt: "2026-12-07T03:00:01Z",
+        }
       ),
       // A finished job: a normal state, not a warning.
       podFixture(
@@ -150,7 +169,6 @@ const initialPods: readonly PodEvent[] = [
     ],
   },
 ];
-
 export const KubernetesFake = Layer.succeed(Kubernetes)(
   Kubernetes.of({
     watchKind: <A>(spec: KindSpec<A>, hooks?: ReconnectHooks | undefined) => {
@@ -182,7 +200,6 @@ export const KubernetesFake = Layer.succeed(Kubernetes)(
     watchPods: (hooks) => reportsLive(hooks, Stream.fromIterable(initialPods)),
   })
 );
-
 const valuesForKind = (name: string): readonly unknown[] => {
   if (name === "events") {
     return eventFixtures;
@@ -204,9 +221,10 @@ const valuesForKind = (name: string): readonly unknown[] => {
   }
   return [];
 };
-
 // Denial fixtures keep RPC open while reporting a permanent RBAC refusal.
-const KubernetesDenied = (kind: "pods" | "services" | "namespaces") =>
+const KubernetesDenied = (
+  kind: "pods" | "services" | "namespaces" | "events"
+) =>
   Layer.succeed(Kubernetes)(
     Kubernetes.of({
       watchKind: <A>(spec: KindSpec<A>, hooks?: ReconnectHooks | undefined) =>
@@ -244,12 +262,11 @@ const KubernetesDenied = (kind: "pods" | "services" | "namespaces") =>
           : reportsLive(hooks, Stream.fromIterable(initialPods)),
     })
   );
-
 export const KubernetesPodsDenied = KubernetesDenied("pods");
 // The independent Pod source stays live while Service inventory is denied.
 export const KubernetesServicesDenied = KubernetesDenied("services");
 export const KubernetesNamespacesDenied = KubernetesDenied("namespaces");
-
+export const KubernetesEventsDenied = KubernetesDenied("events");
 // The degraded boundary: the API server is unreachable, so the UI's
 // offline state can be tested without taking a cluster away.
 export const KubernetesDown = Layer.succeed(Kubernetes)(

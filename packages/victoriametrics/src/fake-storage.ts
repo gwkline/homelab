@@ -1,3 +1,4 @@
+import type { MetricSeries } from "@homelab/domain/metrics";
 import type { SeriesPoint } from "@homelab/domain/series";
 import type { Effect as EffectType } from "effect";
 import { Effect, Layer } from "effect";
@@ -59,6 +60,12 @@ export const storageInstant = (
       value: nowSeconds() - 30,
     }));
   }
+  if (promql.includes("delta(kubelet_volume_stats_used_bytes[")) {
+    return fixtureRows.map((row) => ({
+      labels: labelsOf(row),
+      value: row.growth,
+    }));
+  }
   const offset = promql.includes("offset 24h");
   return fixtureRows.map((row) => {
     let value = row.used - (offset ? row.growth : 0);
@@ -104,6 +111,34 @@ export const storageSeries = (
   return points;
 };
 
+export const storageSeriesLabeled = (
+  promql: string,
+  startSeconds: number,
+  endSeconds: number,
+  stepSeconds: number
+): readonly MetricSeries[] | null => {
+  if (!promql.includes("kubelet_volume_stats_used_bytes")) {
+    return null;
+  }
+  return fixtureRows.map((row) => ({
+    labels: labelsOf(row),
+    samples: Array.from(
+      { length: Math.floor((endSeconds - startSeconds) / stepSeconds) + 1 },
+      (_, index) => {
+        const at = startSeconds + index * stepSeconds;
+        return {
+          at: at * 1000,
+          value:
+            row.used +
+            ((at - startSeconds) /
+              Math.max(stepSeconds, endSeconds - startSeconds)) *
+              row.growth,
+        };
+      }
+    ),
+  }));
+};
+
 interface FakeMetrics {
   readonly queryInstant: (
     query: InstantQuery
@@ -114,6 +149,9 @@ interface FakeMetrics {
   readonly querySeries: (
     query: RangeQuery
   ) => EffectType.Effect<readonly SeriesPoint[], MetricsError>;
+  readonly querySeriesLabeled: (
+    query: RangeQuery
+  ) => EffectType.Effect<readonly MetricSeries[], MetricsError>;
 }
 
 export const storageStateLayer =
@@ -159,6 +197,33 @@ export const storageStateLayer =
             );
           }
           return fakeMetrics.queryInstantLabeled({ promql });
+        },
+        querySeriesLabeled: (query) => {
+          if (!query.promql.includes("kubelet_volume_stats_used_bytes")) {
+            return fakeMetrics.querySeriesLabeled(query);
+          }
+          if (state === "empty") {
+            return Effect.succeed([]);
+          }
+          if (state === "denied") {
+            return Effect.fail(
+              new MetricsError({
+                kind: "query",
+                message: "fixture: access denied",
+                status: 403,
+              })
+            );
+          }
+          if (state === "failed") {
+            return Effect.fail(
+              new MetricsError({
+                kind: "decode",
+                message: "fixture: malformed metrics response",
+                status: 0,
+              })
+            );
+          }
+          return fakeMetrics.querySeriesLabeled(query);
         },
       })
     );

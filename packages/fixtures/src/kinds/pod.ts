@@ -54,6 +54,7 @@ export const podObject = (pod: FixturePod) => ({
         controller: true,
         kind: ownerKind(pod),
         name: ownerKind(pod) === "Job" ? pod.name : `${pod.name}-6d8f7c9b4`,
+        ...(ownerKind(pod) === "Job" ? { uid: `fixture-job-${pod.name}` } : {}),
       },
     ],
   },

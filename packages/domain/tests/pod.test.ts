@@ -18,6 +18,7 @@ const t3codeContainer = {
     requests: { cpuCores: 1, memoryBytes: 4_294_967_296 },
   },
   restarts: 0,
+  previousTermination: null,
   state: { _tag: "Running", startedAt: "2026-12-08T09:12:04Z" },
 } as const;
 
@@ -44,6 +45,7 @@ const t3code = {
 const panelContainer = {
   image: "ghcr.io/gwkline/homelab/panel:latest",
   name: "panel",
+  previousTermination: null,
   ready: true,
   resources: {
     limits: { cpuCores: null, memoryBytes: 536_870_912 },
@@ -76,6 +78,7 @@ const panel = {
 const skillsSync = {
   image: "ghcr.io/gwkline/homelab/hermes:latest",
   name: "skills-sync",
+  previousTermination: null,
   ready: false,
   resources: {
     limits: { cpuCores: null, memoryBytes: null },
@@ -94,6 +97,7 @@ const skillsSync = {
 const hermesContainer = {
   image: "ghcr.io/gwkline/homelab/hermes:latest",
   name: "hermes",
+  previousTermination: null,
   ready: true,
   resources: {
     limits: { cpuCores: null, memoryBytes: 4_294_967_296 },
@@ -124,6 +128,7 @@ const victoriametrics = {
       image:
         "victoriametrics/victoria-metrics:v1.156.0@sha256:da8a90ac0912f16589be2b96a6441a2fca4bca415c83783d972d92e3b5b66970",
       name: "victoriametrics",
+      previousTermination: null,
       ready: true,
       resources: {
         limits: { cpuCores: 1, memoryBytes: 2_147_483_648 },
@@ -157,6 +162,7 @@ const crashLooping = {
     {
       image: "ghcr.io/gwkline/homelab/factory/worker:latest",
       name: "worker",
+      previousTermination: null,
       ready: false,
       resources: {
         limits: { cpuCores: 0.5, memoryBytes: 536_870_912 },
@@ -188,6 +194,7 @@ const unscheduled = {
     {
       image: "ghcr.io/gwkline/homelab/factory/worker:latest",
       name: "worker",
+      previousTermination: null,
       ready: false,
       resources: {
         limits: { cpuCores: 0.5, memoryBytes: 536_870_912 },
@@ -243,7 +250,6 @@ it("a waiting container keeps its reason while the pod phase stays Running", () 
     reason: "CrashLoopBackOff",
   });
 });
-
 it("an unscheduled pod has no node, no QoS class and no container state", () => {
   const decoded = Result.getOrThrow(decode(unscheduled));
   assert.equal(decoded.nodeName, null);
@@ -252,24 +258,20 @@ it("an unscheduled pod has no node, no QoS class and no container state", () => 
   assert.isDefined(container);
   assert.equal(container.state, null);
 });
-
 it("owners keep the API's reference order", () => {
   const decoded = Result.getOrThrow(decode(hermes));
   assert.deepEqual(decoded.owners, [
     { controller: true, kind: "StatefulSet", name: "hermes", uid: null },
   ]);
 });
-
 it("a phase outside the API's literal set is rejected", () => {
   const decoded = decode({ ...panel, phase: "Evicted" });
   assert.isTrue(Result.isFailure(decoded));
 });
-
 it("a QoS class outside the API's literal set is rejected", () => {
   const decoded = decode({ ...panel, qosClass: "GuaranteedPlus" });
   assert.isTrue(Result.isFailure(decoded));
 });
-
 it("a container state outside the three the API reports is rejected", () => {
   const decoded = decode({
     ...panel,
@@ -277,7 +279,6 @@ it("a container state outside the three the API reports is rejected", () => {
   });
   assert.isTrue(Result.isFailure(decoded));
 });
-
 it("a missing required field is rejected", () => {
   for (const sample of [
     { ...panel, containers: undefined },
@@ -290,7 +291,6 @@ it("a missing required field is rejected", () => {
     assert.isTrue(Result.isFailure(decode(sample)));
   }
 });
-
 it("pods round-trip through decode and encode", () => {
   for (const sample of samples) {
     const decoded = Result.getOrThrow(decode(sample));

@@ -26,6 +26,7 @@ const EventJson = Schema.Struct({
     // Absent for a cluster-scoped object such as a Node or a
     // PersistentVolume; the projection keeps that absence as null.
     namespace: Schema.optional(Schema.NullOr(Schema.String)),
+    uid: Schema.optional(Schema.NullOr(Schema.String)),
   }),
   lastTimestamp: Schema.optional(Schema.NullOr(Schema.String)),
   message: Schema.String,
@@ -70,6 +71,7 @@ const eventFromJson = (json: ApiEvent): Event => ({
     kind: json.involvedObject.kind,
     name: json.involvedObject.name,
     namespace: presentOrNull(json.involvedObject.namespace),
+    uid: presentOrNull(json.involvedObject.uid),
   },
   lastSeen: presentOrNull(
     json.series?.lastObservedTime ?? json.eventTime ?? json.lastTimestamp

@@ -108,6 +108,7 @@ it.effect("one metrics poll serves one or ten machine subscribers", () =>
               rangePolls += 1;
               return [];
             }),
+          querySeriesLabeled: () => Effect.succeed([]),
         })
       );
       const layer = MachinesState.layer.pipe(

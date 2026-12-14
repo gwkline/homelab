@@ -1,13 +1,53 @@
 import type { Event } from "@homelab/domain/event";
 
-// The fixture keeps one repeated Pod warning and one cluster-scoped Node
-// warning so timeline links and the occurrence fold have stable examples.
+// The fixture keeps Pod and batch-controller observations separate so the
+// Jobs page can exercise direct Event identity without inventing inventory.
 export const eventFixtures: readonly Event[] = [
+  {
+    count: 2,
+    created: "2026-12-08T10:13:00Z",
+    firstSeen: "2026-12-08T10:13:00Z",
+    involvedObject: {
+      kind: "Job",
+      name: "crashy",
+      namespace: "sandbox",
+      uid: "sandbox-crashy-job",
+    },
+    lastSeen: "2026-12-08T10:14:00Z",
+    message: "Fixture controller report; raw message stays private.",
+    name: "crashy-job.1823a1b2c3d4e5fb",
+    namespace: "sandbox",
+    reason: "BackoffLimitExceeded",
+    reportingComponent: "job-controller",
+    type: "Warning",
+  },
+  {
+    created: "2026-12-08T10:15:00Z",
+    firstSeen: "2026-12-08T10:15:00Z",
+    involvedObject: {
+      kind: "CronJob",
+      name: "factory-orchestrator",
+      namespace: "sandbox",
+      uid: "sandbox-factory-orchestrator-cronjob",
+    },
+    lastSeen: null,
+    message: "Fixture controller report; raw message stays private.",
+    name: "factory-orchestrator.1823a1b2c3d4e5fc",
+    namespace: "sandbox",
+    reason: "SawActiveJob",
+    reportingComponent: "cronjob-controller",
+    type: "Normal",
+  },
   {
     count: 35,
     created: "2026-12-06T14:30:00Z",
     firstSeen: "2026-12-06T14:30:00Z",
-    involvedObject: { kind: "Pod", name: "crashy", namespace: "sandbox" },
+    involvedObject: {
+      kind: "Pod",
+      name: "crashy",
+      namespace: "sandbox",
+      uid: "sandbox-crashy-uid",
+    },
     lastSeen: "2026-12-08T10:12:00Z",
     message: "Fixture detail is intentionally not shown in the timeline.",
     name: "crashy.1823a1b2c3d4e5f6",
@@ -20,13 +60,36 @@ export const eventFixtures: readonly Event[] = [
     count: 3,
     created: "2026-12-08T23:41:02Z",
     firstSeen: "2026-12-08T23:41:02Z",
-    involvedObject: { kind: "Node", name: "agent-2", namespace: null },
+    involvedObject: {
+      kind: "Node",
+      name: "agent-2",
+      namespace: null,
+      uid: "node-agent-2-uid",
+    },
     lastSeen: "2026-12-09T00:02:10Z",
     message: "Fixture detail is intentionally not shown in the timeline.",
     name: "agent-2.1823a1b2c3d4e5f9",
     namespace: "default",
     reason: "NodeNotReady",
     reportingComponent: "node-controller",
+    type: "Warning",
+  },
+  {
+    count: 2,
+    created: "2026-12-05T10:30:00Z",
+    firstSeen: "2026-12-05T10:30:00Z",
+    involvedObject: {
+      kind: "Pod",
+      name: "crashy",
+      namespace: "sandbox",
+      uid: "sandbox-crashy-old-uid",
+    },
+    lastSeen: "2026-12-05T11:00:00Z",
+    message: "Fixture message is intentionally not exposed.",
+    name: "crashy.old-event",
+    namespace: "sandbox",
+    reason: "ImagePullBackOff",
+    reportingComponent: "kubelet",
     type: "Warning",
   },
 ];

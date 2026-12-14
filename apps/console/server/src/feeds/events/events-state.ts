@@ -82,6 +82,7 @@ export const projectEvent = (event: Event): TimelineEvent => ({
   involvedKind: event.involvedObject.kind,
   involvedName: event.involvedObject.name,
   involvedNamespace: event.involvedObject.namespace,
+  involvedUid: event.involvedObject.uid ?? null,
   lastObservedAt: time(
     event.lastSeen,
     time(event.firstSeen, time(event.created, null))

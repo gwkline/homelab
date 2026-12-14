@@ -67,6 +67,7 @@ it.live(
               rangePolls += 1;
               return [];
             }),
+          querySeriesLabeled: () => Effect.succeed([]),
         })
       );
       const layer = MachinesState.layer.pipe(

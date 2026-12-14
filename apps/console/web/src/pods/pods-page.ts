@@ -6,7 +6,9 @@ import { Command, Component, Router } from "effect/ui";
 
 import { readStream } from "../data/reading.ts";
 import { AppRoute } from "../registry/routes.ts";
+import { PodDetailQueries } from "./pod-detail-queries.ts";
 import { PodDetail } from "./pod-detail-view.ts";
+import { PodDiagnostics } from "./pod-diagnostics-view.ts";
 import { PodsPageDef } from "./pods-page-def.ts";
 import { PodsResults } from "./pods-results.ts";
 import { PodsQueries } from "./queries.ts";
@@ -207,6 +209,7 @@ const PodsPage = Page.make({
   view: (h) => {
     if (h.props.route._tag === "Pod") {
       const { namespace, name } = h.props.route.params;
+      const eventReading = readStream(h.queries.events);
       const reading = readStream(h.queries.pod);
       if (reading.data === null) {
         return h.section.class("page pod-detail").children(
@@ -228,7 +231,8 @@ const PodsPage = Page.make({
                     .attrs({ href: globalThis.location.href })
                     .children(" Retry")
                 )
-            : h.p.attrs({ role: "status" }).children("Loading pod detail…")
+            : h.p.attrs({ role: "status" }).children("Loading pod detail…"),
+          PodDiagnostics(h, null, eventReading, namespace, name)
         );
       }
       let detail = reading.data;
@@ -239,7 +243,7 @@ const PodsPage = Page.make({
           status: "reconnecting",
         };
       }
-      return PodDetail(h, detail, namespace, name);
+      return PodDetail(h, detail, namespace, name, eventReading);
     }
     const reading = readStream(h.queries.pods);
     if (
@@ -288,4 +292,6 @@ const PodsPage = Page.make({
   },
 });
 
-export const PodsPageLive = PodsPage.pipe(Component.provide(PodsQueries));
+export const PodsPageLive = PodsPage.pipe(
+  Component.provide([PodsQueries, PodDetailQueries])
+);

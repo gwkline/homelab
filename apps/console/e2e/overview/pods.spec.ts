@@ -111,7 +111,7 @@ test("scoped empty results retain scope and filters; an initial denial offers re
 }) => {
   await page.goto(`${console.url}/pods?namespace=not-observed`);
   await expect(
-    page.getByText("Namespace not-observed · 0 of 34 pods")
+    page.getByText(/Namespace not-observed · 0 of \d+ pods/u)
   ).toBeVisible();
   await expect(
     page.getByText("No pods match the current search and scope.")

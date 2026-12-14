@@ -106,6 +106,7 @@ const runLoad = (options: {
           ? Effect.fail(metricsError("query", "fake failure"))
           : Effect.succeed(points[key]);
       },
+      querySeriesLabeled: () => Effect.succeed([]),
     })
   );
   const handlers = MachinesRpcHandlers.pipe(

@@ -151,6 +151,7 @@ const Issues = Page.fragment((h, watch: PodsWatch, route: AppRoute) => {
                       search: {
                         involved: `Pod/${pod.name}`,
                         objectNamespace: pod.namespace,
+                        objectUid: pod.uid ?? undefined,
                       },
                     }),
                   })

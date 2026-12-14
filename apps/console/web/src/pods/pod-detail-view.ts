@@ -1,29 +1,16 @@
+import type { EventsWatch } from "@homelab/api/events";
 import type { PodDetailWatch } from "@homelab/api/machines";
 import { Freshness } from "@homelab/design/Freshness";
 import { PageHeader } from "@homelab/design/PageHeader";
 import type { Pod } from "@homelab/domain/pod";
 
+import type { Reading } from "../data/reading.ts";
 import { AppRoute } from "../registry/routes.ts";
 import { encodeWorkloadsSearch } from "../workloads/workloads-search.ts";
+import { containerStateLabel, PodDiagnostics } from "./pod-diagnostics-view.ts";
 import { PodsPageDef } from "./pods-page-def.ts";
 
 const Page = PodsPageDef;
-
-const containerStateLabel = (container: Pod["containers"][number]) => {
-  const { state } = container;
-  if (state === null) {
-    return "Unavailable";
-  }
-  if (state._tag === "Running") {
-    return "Running";
-  }
-  if (state._tag === "Waiting") {
-    return state.reason === null ? "Waiting" : `Waiting · ${state.reason}`;
-  }
-  return state.reason === null
-    ? `Terminated · exit ${state.exitCode}`
-    : `Terminated · exit ${state.exitCode} · ${state.reason}`;
-};
 
 const readinessLabel = (ready: boolean | null) => {
   if (ready === null) {
@@ -34,7 +21,13 @@ const readinessLabel = (ready: boolean | null) => {
 
 export const PodDetail = Page.fragment(
   // oxlint-disable-next-line complexity -- this typed read-only detail maps the finite Pod projection into labeled sections.
-  (h, watch: PodDetailWatch, namespace: string, name: string) => {
+  (
+    h,
+    watch: PodDetailWatch,
+    namespace: string,
+    name: string,
+    eventReading: Reading<EventsWatch>
+  ) => {
     const { pod } = watch;
     const identity = h.dl.class("pod-detail-facts").children(
       h.div.children(
@@ -183,6 +176,7 @@ export const PodDetail = Page.fragment(
             status:
               watch.status === "permission-denied" ? "denied" : watch.status,
           }),
+      PodDiagnostics(h, pod, eventReading, namespace, name),
       pod === null
         ? null
         : h.div

@@ -89,6 +89,14 @@ export const PodContainerState = Schema.TaggedUnion({
 });
 export type PodContainerState = typeof PodContainerState.Type;
 
+export const PodTermination = Schema.Struct({
+  exitCode: Schema.Finite,
+  finishedAt: Schema.NullOr(Schema.String),
+  reason: Schema.NullOr(Schema.String),
+  startedAt: Schema.NullOr(Schema.String),
+});
+export type PodTermination = typeof PodTermination.Type;
+
 // One container of a pod. name and image are free-form API values, while
 // ready, restarts and state come from the matching containerStatus. A pod
 // the scheduler has not started has no containerStatus yet, so state stays
@@ -96,6 +104,7 @@ export type PodContainerState = typeof PodContainerState.Type;
 export const PodContainer = Schema.Struct({
   image: Schema.String,
   name: Schema.String,
+  previousTermination: Schema.NullOr(PodTermination),
   ready: Schema.NullOr(Schema.Boolean),
   resources: PodContainerResources,
   restarts: Schema.NullOr(Schema.Finite),

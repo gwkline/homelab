@@ -2,6 +2,9 @@ import { SeriesPoint } from "@homelab/domain/series";
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 
+export const StorageRange = Schema.Literals(["1h", "6h", "24h", "7d"]);
+export type StorageRange = typeof StorageRange.Type;
+
 export const StorageValue = Schema.Union([
   Schema.TaggedStruct("observed", { value: Schema.Finite }),
   Schema.TaggedStruct("missing", {}),
@@ -52,10 +55,42 @@ export const StorageHistory = Schema.Struct({
 });
 export type StorageHistory = typeof StorageHistory.Type;
 
+export const StorageTrendSeries = Schema.Struct({
+  claim: Schema.String,
+  namespace: Schema.String,
+  node: Schema.NullOr(Schema.String),
+  points: Schema.Array(SeriesPoint),
+});
+export type StorageTrendSeries = typeof StorageTrendSeries.Type;
+
+export const StorageTrends = Schema.Struct({
+  queriedAt: Schema.String,
+  range: StorageRange,
+  series: Schema.Array(StorageTrendSeries),
+  state: Schema.Literals([
+    "available",
+    "denied",
+    "empty",
+    "failed",
+    "partial",
+    "unavailable",
+  ]),
+});
+export type StorageTrends = typeof StorageTrends.Type;
+
 export const StorageRpcs = RpcGroup.make(
   Rpc.make("GetStorage", { success: StorageSnapshot }),
   Rpc.make("GetVolumeHistory", {
-    payload: { claim: Schema.String, namespace: Schema.String },
+    payload: {
+      claim: Schema.String,
+      namespace: Schema.String,
+      node: Schema.optional(Schema.String),
+      range: Schema.optional(StorageRange),
+    },
     success: StorageHistory,
+  }),
+  Rpc.make("GetStorageTrends", {
+    payload: { range: StorageRange },
+    success: StorageTrends,
   })
 );

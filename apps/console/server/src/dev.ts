@@ -5,6 +5,7 @@ import { NodeRuntime } from "@effect/platform-node";
 import {
   KubernetesFake,
   KubernetesPodsDenied,
+  KubernetesEventsDenied,
   KubernetesNamespacesDenied,
   KubernetesServicesDenied,
 } from "@homelab/k8s/fake";
@@ -17,6 +18,8 @@ import { Clock, Layer } from "effect";
 
 import { pinnedClock } from "./dev-clock.ts";
 import { consoleServer } from "./server.ts";
+
+const { env: fixtureEnvironment } = process;
 
 // The screenshot archive pins this entry's clock through
 // CONSOLE_SHOTS_NOW; nothing else sets it, and the pin is the
@@ -31,6 +34,9 @@ const clockLayer =
 // slop: the dev entry reads this isolated browser-test fixture mode, not app configuration
 const fixturePodsDenied = process.env.CONSOLE_FIXTURE_PODS_DENIED === "true";
 // slop: the dev entry reads this isolated browser-test fixture mode, not app configuration
+const fixtureEventsDenied =
+  fixtureEnvironment.CONSOLE_FIXTURE_EVENTS_DENIED === "true";
+// slop: the dev entry reads this isolated browser-test fixture mode, not app configuration
 const fixtureNamespacesDenied =
   // slop: local fixture selector for the independent namespace permission test.
   process.env.CONSOLE_FIXTURE_NAMESPACES_DENIED === "true";
@@ -41,6 +47,9 @@ const fixtureServicesDenied =
 let kubernetes = KubernetesFake;
 if (fixturePodsDenied) {
   kubernetes = KubernetesPodsDenied;
+}
+if (fixtureEventsDenied) {
+  kubernetes = KubernetesEventsDenied;
 }
 if (fixtureNamespacesDenied) {
   kubernetes = KubernetesNamespacesDenied;
