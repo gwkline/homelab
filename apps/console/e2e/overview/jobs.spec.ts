@@ -15,10 +15,13 @@ test("Jobs page shows observed Job Pods and Job/CronJob Events with URL filters 
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/jobs$/u);
   await expect(
-    page.getByText("Observed activity only", { exact: false })
+    page.getByText(/Job inventory: live · CronJob inventory: live/u)
   ).toBeVisible();
   await expect(
-    page.getByText(/batch\/jobs or batch\/cronjobs list\/watch/u)
+    page.getByRole("heading", { exact: true, name: "Jobs" })
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { exact: true, name: "CronJobs" })
   ).toBeVisible();
   const crashy = page.locator(".jobs-card").filter({ hasText: "Job crashy" });
   await expect(crashy).toBeVisible();
@@ -73,7 +76,9 @@ test("Jobs page shows observed Job Pods and Job/CronJob Events with URL filters 
     .getByRole("combobox", { name: "Observed evidence" })
     .selectOption("warning");
   await expect(page).toHaveURL(/status=warning/u);
-  await expect(page.locator(".jobs-card")).toHaveCount(1);
+  await expect(
+    page.locator(".jobs-list").last().locator(".jobs-card")
+  ).toHaveCount(1);
   await page
     .getByRole("textbox", { name: "Search observed batch activity" })
     .fill("SawActiveJob");
@@ -84,6 +89,53 @@ test("Jobs page shows observed Job Pods and Job/CronJob Events with URL filters 
   await page.reload();
   await expect(
     page.getByText("No observed activity matches these filters.")
+  ).toBeVisible();
+});
+
+test("batch inventory shows reported outcomes and CronJob history by owner UID", async ({
+  console,
+  page,
+}) => {
+  await page.goto(`${console.url}/jobs`);
+  const failed = page
+    .locator(".jobs-card")
+    .filter({ hasText: "reindex-failed" });
+  await expect(failed).toContainText("failed 1");
+  const cron = page.locator(".jobs-card").filter({ hasText: "15 2 * * *" });
+  await expect(cron).toContainText("15 2 * * *");
+  await cron.getByRole("link", { name: "nightly-run" }).click();
+  await expect(page).toHaveURL(
+    /\/jobs\/sandbox\/CronJob\/nightly-run\?uid=fixture-cron-nightly/u
+  );
+  await expect(page.getByText("2026-12-08T02:17:04Z")).toBeVisible();
+  const activeRun = page.getByRole("link", { name: "nightly-run-43" }).first();
+  await expect(activeRun).toHaveAttribute("href", /uid=fixture-job-43/u);
+  await activeRun.click();
+  await expect(page).toHaveURL(
+    /\/jobs\/sandbox\/Job\/nightly-run-43\?uid=fixture-job-43/u
+  );
+  await page.goBack();
+  const history = page.getByRole("link", { name: "nightly-run-42" });
+  await expect(history).toHaveAttribute("href", /uid=fixture-job-42/u);
+  await history.click();
+  await expect(page).toHaveURL(
+    /\/jobs\/sandbox\/Job\/nightly-run-42\?uid=fixture-job-42/u
+  );
+  await expect(
+    page.getByText("Complete: True · CompletionsReached")
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "nightly-run-42-pod" })
+  ).toHaveAttribute("href", "/pods/sandbox/nightly-run-42-pod");
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { name: "Job nightly-run-42" })
+  ).toBeVisible();
+  await page.goto(`${console.url}/jobs/sandbox/Job/deleted-run`);
+  await expect(
+    page.getByText(
+      "This workload is not present in the current inventory; it may have been deleted."
+    )
   ).toBeVisible();
 });
 
@@ -133,4 +185,24 @@ test("denied Pod reports remain separate from the live Event source", async ({
     page.getByText(/Job\/CronJob Event source: live/u)
   ).toBeVisible();
   await expect(page.getByText("Normal: SawActiveJob")).toBeVisible();
+});
+
+test("denied batch APIs keep observed activity available independently", async ({
+  jobsDeniedConsole,
+  cronJobsDeniedConsole,
+  page,
+}) => {
+  await page.goto(`${jobsDeniedConsole.url}/jobs`);
+  await expect(
+    page.getByText(/Job inventory: permission-denied/u)
+  ).toBeVisible();
+  await expect(page.getByText(/CronJob inventory: live/u)).toBeVisible();
+  await expect(page.getByText(/Observed activity fallback/u)).toBeVisible();
+  await expect(page.getByText("Normal: SawActiveJob")).toBeVisible();
+  await page.goto(`${cronJobsDeniedConsole.url}/jobs`);
+  await expect(page.getByText(/Job inventory: live/u)).toBeVisible();
+  await expect(
+    page.getByText(/CronJob inventory: permission-denied/u)
+  ).toBeVisible();
+  await expect(page.getByText("Warning: BackoffLimitExceeded")).toBeVisible();
 });
