@@ -27,6 +27,7 @@ jq -e '
       | sort_by(.apiGroups[0])) == [
         {apiGroups: [""], resources: ["events", "namespaces", "nodes", "pods", "services"], verbs: ["list", "watch"]},
         {apiGroups: ["apps"], resources: ["deployments", "replicasets"], verbs: ["list", "watch"]},
+        {apiGroups: ["batch"], resources: ["cronjobs", "jobs"], verbs: ["list", "watch"]},
         {apiGroups: ["networking.k8s.io"], resources: ["ingresses"], verbs: ["list", "watch"]}
       ]) and
   ([.[] | select(.kind == "ClusterRoleBinding" and .metadata.name == "console-reader")] | length) == 1 and
