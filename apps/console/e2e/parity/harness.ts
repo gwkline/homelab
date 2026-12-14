@@ -28,6 +28,7 @@ export const startConsole = (
   servicesDenied = false,
   namespacesDenied = false,
   eventsDenied = false,
+  localDiskFixture = false,
   jobsDenied = false,
   cronJobsDenied = false,
   logsDenied = false,
@@ -53,6 +54,7 @@ export const startConsole = (
           CONSOLE_FIXTURE_EVENTS_DENIED: eventsDenied ? "true" : "false",
           CONSOLE_FIXTURE_INGRESSES_DENIED: ingressesDenied ? "true" : "false",
           CONSOLE_FIXTURE_JOBS_DENIED: jobsDenied ? "true" : "false",
+          CONSOLE_FIXTURE_LOCAL_DISK: localDiskFixture ? "true" : "false",
           CONSOLE_FIXTURE_LOGS_DENIED: logsDenied ? "true" : "false",
           CONSOLE_FIXTURE_NAMESPACES_DENIED: namespacesDenied
             ? "true"
@@ -113,6 +115,7 @@ interface WorkerFixtures {
 }
 
 interface TestFixtures {
+  readonly localDiskConsole: () => Promise<ConsoleServer>;
   readonly storageConsole: (
     state: "denied" | "empty" | "failed" | "partial" | "unavailable"
   ) => Promise<ConsoleServer>;
@@ -134,6 +137,7 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
       const server = await startConsole(
         false,
         undefined,
+        false,
         false,
         false,
         false,
@@ -187,6 +191,7 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
         false,
         false,
         false,
+        false,
         true
       );
       await use(server);
@@ -194,11 +199,28 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     },
     { scope: "worker" },
   ],
+  localDiskConsole: async ({ browserName: _browserName }, use) => {
+    const servers: ConsoleServer[] = [];
+    await use(async () => {
+      const server = await startConsole(
+        false,
+        undefined,
+        false,
+        false,
+        false,
+        true
+      );
+      servers.push(server);
+      return server;
+    });
+    await Promise.all(servers.map((server) => server.close()));
+  },
   logsDeniedConsole: [
     async ({ browserName: _browserName }, use) => {
       const server = await startConsole(
         false,
         undefined,
+        false,
         false,
         false,
         false,
