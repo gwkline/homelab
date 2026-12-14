@@ -211,11 +211,59 @@
   display: grid;
   gap: var(--s3);
 }
-.pod-log-unavailable {
+.pod-log-viewer {
+  display: grid;
+  gap: var(--s2);
   padding: var(--s3);
-  border-inline-start: var(--s1) solid var(--border-strong);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-sm);
+}
+.pod-log-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+.pod-log-controls h3,
+.pod-log-session p {
+  margin: 0;
+}
+.pod-log-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  align-items: end;
+  gap: var(--s2);
+}
+.pod-log-options label {
+  display: grid;
+  gap: var(--s1);
+}
+.pod-log-options select,
+.pod-log-options input {
+  min-width: 0;
+  width: 100%;
+}
+.pod-log-search {
+  grid-column: span 2;
+}
+.pod-log-session {
+  display: grid;
+  gap: var(--s2);
+}
+.pod-log-session pre {
+  max-height: 28rem;
+  margin: 0;
+  overflow: auto;
+  padding: var(--s3);
+  border-radius: var(--r-sm);
   background: var(--surface-muted);
-  color: var(--fg-muted);
+  color: var(--fg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.pod-log-session pre code {
+  font-family: var(--font-mono);
 }
 .pod-diagnostic-list {
   display: grid;

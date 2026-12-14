@@ -1,10 +1,15 @@
+// slop: one lazy Pod detail fragment keeps diagnostics controls and states together
 import type { EventsWatch, TimelineEvent } from "@homelab/api/events";
+import type { PodLogsWatch } from "@homelab/api/pod-logs";
 import type { Pod, PodTermination } from "@homelab/domain/pod";
+import type { AsyncResult } from "effect/reactivity";
 import type { Html } from "effect/ui/html";
 
 import type { Reading } from "../data/reading.ts";
 import { AppRoute } from "../registry/routes.ts";
+import type { PodLogChange, PodLogControls } from "./pod-detail-view.ts";
 import { warningEventsForPod } from "./pod-diagnostics.ts";
+import { PodLogViewer } from "./pod-log-view.ts";
 
 export const containerStateLabel = (container: Pod["containers"][number]) => {
   const { state } = container;
@@ -111,12 +116,17 @@ const eventObservation = (
   return `${matching.length} retained Warning Event${matching.length === 1 ? "" : "s"} match this Pod UID.`;
 };
 
+// slop: the diagnostics panel maps independent live sources and mutually exclusive states into one accessible section.
+// oxlint-disable-next-line complexity -- finite live data maps into one accessible detail panel.
 export const PodDiagnostics = <M>(
   h: Html.H<M>,
   pod: Pod | null,
   eventReading: Reading<EventsWatch>,
   namespace: string,
-  name: string
+  name: string,
+  logs: AsyncResult.AsyncResult<PodLogsWatch, unknown>,
+  controls: PodLogControls,
+  onLogChange: (change: PodLogChange) => M
 ) => {
   const eventHref = AppRoute.Events.href({
     search: {
@@ -145,12 +155,7 @@ export const PodDiagnostics = <M>(
       h.div
         .class("panel-header")
         .children(h.h2.class("panel-title").children("Diagnostics")),
-      h.p
-        .class("pod-log-unavailable")
-        .attrs({ role: "note" })
-        .children(
-          "Container logs are unavailable in Console because no approved log source is connected."
-        ),
+      PodLogViewer(h, pod, logs, controls, onLogChange),
       pod === null
         ? h.p
             .attrs({ role: "status" })

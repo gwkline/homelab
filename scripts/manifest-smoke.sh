@@ -309,7 +309,12 @@ can "agents:console" get replicasets.apps "" no
 can "agents:console" list secrets agents no
 can "agents:console" list configmaps agents no
 can "agents:console" list events.events.k8s.io "" no
-can "agents:console" get pods agents no log
+can "agents:console" get pods agents yes log
+can "agents:console" list pods agents no log
+can "agents:console" watch pods agents no log
+can "agents:console" create pods agents no log
+can "agents:console" patch pods agents no log
+can "agents:console" delete pods agents no log
 can "agents:console" get pods agents no exec
 can "agents:console" get nodes "" no proxy
 can "agents:console" create deployments.apps agents no
