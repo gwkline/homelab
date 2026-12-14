@@ -42,6 +42,15 @@ test("Storage navigation, URL state, responsive views, themes and accessibility"
       /Filesystem pressure observed through kubelet volume statistics/u
     )
   ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Filesystem and directory usage" })
+  ).toBeVisible();
+  await expect(
+    page.getByText(/Physical SSD attribution is unsupported/u)
+  ).toBeVisible();
+  await expect(
+    page.getByText(/Unconfigured · no host paths scanned/u)
+  ).toBeVisible();
   const table = page.getByRole("table", {
     name: "Observed kubelet filesystem series",
   });
