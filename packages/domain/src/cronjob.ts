@@ -153,6 +153,7 @@ export const CronJob = Schema.Struct({
     labels: Schema.optional(Schema.Record(Schema.String, Schema.String)),
     name: Schema.String,
     namespace: Schema.String,
+    uid: Schema.optional(Schema.String),
   }),
   spec: Schema.Struct({
     concurrencyPolicy: Schema.optional(CronJobConcurrencyPolicy),

@@ -68,6 +68,8 @@ export const Job = Schema.Struct({
   namespace: Schema.String,
   // A Job owned by a CronJob names it here; an ad-hoc Job has none.
   owner: Schema.NullOr(Schema.String),
+  ownerKind: Schema.optional(Schema.NullOr(Schema.String)),
+  ownerUid: Schema.optional(Schema.NullOr(Schema.String)),
   parallelism: Schema.optional(JobCount),
   startTime: Schema.NullOr(Schema.String),
   succeeded: Schema.optional(JobCount),
@@ -75,5 +77,6 @@ export const Job = Schema.Struct({
   // boundary can fill it without inventing a reading.
   suspend: Schema.Boolean,
   ttlSecondsAfterFinished: Schema.optional(JobCount),
+  uid: Schema.optional(Schema.String),
 });
 export type Job = typeof Job.Type;

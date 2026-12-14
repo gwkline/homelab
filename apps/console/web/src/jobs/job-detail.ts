@@ -1,15 +1,40 @@
+import type { JobsWatch } from "@homelab/api/jobs";
 import { PageHeader } from "@homelab/design/PageHeader";
 
 import { AppRoute } from "../registry/routes.ts";
+import {
+  CronJobInventoryDetail,
+  JobInventoryDetail,
+} from "./jobs-detail-inventory.ts";
 import type { ActivityGroup } from "./jobs-model.ts";
 import { JobsPageDef } from "./jobs-page-def.ts";
 
+// oxlint-disable-next-line complexity -- one detail route keeps inventory, UID-linked history, Pods, and Events together.
 export const JobDetail = JobsPageDef.fragment(
+  // oxlint-disable-next-line complexity -- detail renders inventory and UID-linked observations together.
+  // slop: one route composes safe inventory, UID-linked child Jobs, Pods and Events.
   (
     h,
     route: Extract<AppRoute, { _tag: "Job" }>,
-    groups: readonly ActivityGroup[]
+    groups: readonly ActivityGroup[],
+    inventory: JobsWatch
   ) => {
+    const job = inventory.jobs.find(
+      (row) =>
+        row.namespace === route.params.namespace &&
+        row.name === route.params.name &&
+        (route.search.uid === undefined || row.uid === route.search.uid)
+    );
+    const cron = inventory.cronJobs.find(
+      (row) =>
+        row.namespace === route.params.namespace &&
+        row.name === route.params.name &&
+        (route.search.uid === undefined || row.uid === route.search.uid)
+    );
+    const inventoryStatus =
+      route.params.kind === "Job"
+        ? inventory.jobStatus
+        : inventory.cronJobStatus;
     const candidates = groups.filter(
       (group) =>
         group.namespace === route.params.namespace &&
@@ -31,6 +56,17 @@ export const JobDetail = JobsPageDef.fragment(
       const [onlyCandidate] = candidates;
       selected = onlyCandidate;
     }
+    let missingMessage =
+      "This owner is not present in observed activity. Its inventory source is unavailable.";
+    if (candidates.length > 1) {
+      missingMessage =
+        "Several observations share this name. Open a UID-scoped row from the collection.";
+    } else if (inventoryStatus === "live") {
+      missingMessage =
+        "This workload is not present in the current inventory; it may have been deleted.";
+    } else {
+      missingMessage = `This owner is not present in observed activity. Its inventory source is ${inventoryStatus}.`;
+    }
     return h.section.class("page jobs-page").children(
       PageHeader(h, {
         breadcrumbs: [
@@ -42,8 +78,12 @@ export const JobDetail = JobsPageDef.fragment(
       h.p
         .class("jobs-note")
         .children(
-          "Observed activity only · Job and CronJob inventory is unavailable to this Console reader."
+          job || cron
+            ? "Batch controller inventory · member Pods and Events are matched by owner UID."
+            : "Observed activity fallback · batch inventory is missing or denied."
         ),
+      job ? JobInventoryDetail(h, job) : null,
+      cron ? CronJobInventoryDetail(h, cron, inventory) : null,
       selected
         ? h.div.class("jobs-card").children(
             h.dl.children(
@@ -113,13 +153,7 @@ export const JobDetail = JobsPageDef.fragment(
                   "No matching Job or CronJob Events are currently observed."
                 )
           )
-        : h.p
-            .attrs({ role: "status" })
-            .children(
-              candidates.length > 1
-                ? "Several observations share this name. Open a UID-scoped row from the collection."
-                : "This owner is not present in the current observed activity. Sources may be denied or stale."
-            ),
+        : h.p.attrs({ role: "status" }).children(missingMessage),
       h.a
         .attrs({ href: AppRoute.Jobs.href() })
         .children("Back to Jobs & CronJobs")

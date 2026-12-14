@@ -9,6 +9,8 @@ import {
   KubernetesLogsDenied,
   KubernetesNamespacesDenied,
   KubernetesServicesDenied,
+  KubernetesJobsDenied,
+  KubernetesCronJobsDenied,
 } from "@homelab/k8s/fake";
 import {
   VictoriaMetricsFake,
@@ -48,6 +50,11 @@ const fixtureNamespacesDenied =
 const fixtureServicesDenied =
   // slop: this fixture selector is test-only configuration.
   process.env.CONSOLE_FIXTURE_SERVICES_DENIED === "true";
+// slop: fixture selector for independently denied batch APIs.
+const fixtureJobsDenied =
+  fixtureEnvironment.CONSOLE_FIXTURE_JOBS_DENIED === "true";
+const fixtureCronJobsDenied =
+  fixtureEnvironment.CONSOLE_FIXTURE_CRONJOBS_DENIED === "true";
 let kubernetes = KubernetesFake;
 if (fixturePodsDenied) {
   kubernetes = KubernetesPodsDenied;
@@ -63,6 +70,12 @@ if (fixtureNamespacesDenied) {
 }
 if (fixtureServicesDenied) {
   kubernetes = KubernetesServicesDenied;
+}
+if (fixtureJobsDenied) {
+  kubernetes = KubernetesJobsDenied;
+}
+if (fixtureCronJobsDenied) {
+  kubernetes = KubernetesCronJobsDenied;
 }
 // slop: dev fixture state is selected only by the local browser test harness
 const storageState = process.env.CONSOLE_FIXTURE_STORAGE_STATE;

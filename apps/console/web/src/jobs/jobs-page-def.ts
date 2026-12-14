@@ -5,6 +5,7 @@ import { Html } from "effect/ui/html";
 import { WatchEvents } from "../events/queries.ts";
 import { WatchPods } from "../pods/watch-pods.ts";
 import { AppRoute } from "../registry/routes.ts";
+import { WatchBatch } from "./jobs-queries.ts";
 
 export const JobsPageDef = Html.component({
   message: UiSchema.TaggedEnum({
@@ -20,6 +21,7 @@ export const JobsPageDef = Html.component({
   name: "JobsPage",
   props: Schema.Struct({ route: AppRoute }),
   queries: {
+    batch: { args: () => ({}), query: WatchBatch },
     events: { args: () => ({}), query: WatchEvents },
     pods: { args: () => ({}), query: WatchPods },
   },

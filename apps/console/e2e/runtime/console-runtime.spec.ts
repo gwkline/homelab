@@ -75,6 +75,22 @@ test("tailnet-authenticated browser reads projected Machines and Services", asyn
   await expect(page.locator("body")).not.toContainText(
     /secret data|bearer token/iu
   );
+
+  await page.goto(`${baseUrl}/jobs`);
+  await expect(
+    page.getByRole("heading", { name: "Jobs & CronJobs" })
+  ).toBeVisible();
+  await expect(
+    page.getByText(/Job inventory: (?:live|permission-denied|reconnecting)/u)
+  ).toBeVisible();
+  await expect(
+    page.getByText(
+      /CronJob inventory: (?:live|permission-denied|reconnecting)/u
+    )
+  ).toBeVisible();
+  await expect(page.locator("body")).not.toContainText(
+    /jobTemplate|env:|serviceAccountName|metadata:/u
+  );
 });
 
 test("a fresh authenticated watch receives a pod created after subscription", async ({
