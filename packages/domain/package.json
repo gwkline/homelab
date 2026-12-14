@@ -24,6 +24,7 @@
     "./event": "./src/event.ts",
     "./factory-github": "./src/factory-github.ts",
     "./factory-helpers": "./src/factory-helpers.ts",
+    "./factory-reclaimer": "./src/factory-reclaimer.ts",
     "./pv": "./src/pv.ts",
     "./networkpolicy": "./src/networkpolicy.ts",
     "./pvc": "./src/pvc.ts",
