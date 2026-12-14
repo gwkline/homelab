@@ -23,6 +23,7 @@
     "./logline": "./src/logline.ts",
     "./event": "./src/event.ts",
     "./factory-github": "./src/factory-github.ts",
+    "./factory-helpers": "./src/factory-helpers.ts",
     "./pv": "./src/pv.ts",
     "./networkpolicy": "./src/networkpolicy.ts",
     "./pvc": "./src/pvc.ts",
