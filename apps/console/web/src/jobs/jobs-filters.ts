@@ -1,5 +1,6 @@
 import { CollectionToolbar } from "@homelab/design/CollectionToolbar";
 
+import { localTimestamp } from "../data/time.ts";
 import type { AppRoute } from "../registry/routes.ts";
 import { JobsPageDef } from "./jobs-page-def.ts";
 
@@ -19,7 +20,7 @@ export const stateText = (
   } else if (value === "reconnecting") {
     state = "reconnecting; showing last observed data";
   }
-  return `${name}: ${state} · last update ${lastUpdatedAt ?? "unknown"}`;
+  return `${name}: ${state} · last update ${localTimestamp(lastUpdatedAt)}`;
 };
 
 export const JobsFilters = Page.fragment(

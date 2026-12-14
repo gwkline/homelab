@@ -42,7 +42,7 @@
   outline: calc(var(--hairline) + var(--hairline)) solid var(--accent);
   outline-offset: calc(var(--hairline) + var(--hairline));
 }
-@media (max-width: 40rem) {
+@media (max-width: 68rem) {
   .namespaces-table-wrap table {
     min-width: 0;
   }

@@ -155,13 +155,12 @@ const StoragePage = StoragePageDef.make({
       .attrs({ "aria-label": "Storage" })
       .class("page", "storage-page")
       .children(
-        h.children.savedViews(),
         PageHeader(h, {
           title: "Storage",
         }),
         h.children.localDisk({
           fallback: () =>
-            h.p.attr("role", "status").children("Opening local storage…"),
+            h.p.attr("role", "status").children("Loading host storage status…"),
         }),
         CollectionToolbar(h, {
           active: route.search.filter
@@ -173,6 +172,7 @@ const StoragePage = StoragePageDef.make({
           onRemove: () => StorageMessage.UpdatedFilter({ value: "" }),
           onSearch: (value) => StorageMessage.UpdatedFilter({ value }),
           placeholder: "Search namespace or claim…",
+          savedViews: h.children.savedViews(),
           search: route.search.filter ?? "",
         }),
         h.div.class("storage-insight-controls").children(
@@ -254,11 +254,6 @@ const StoragePage = StoragePageDef.make({
                   )
               )
         ),
-        h.p
-          .class("storage-scope")
-          .children(
-            "Filesystem pressure observed through kubelet volume statistics. These readings are not per-claim consumption, directory usage, physical SSD totals, or Git worktree size. Local-path may expose shared filesystem growth through multiple claims; keep claim, namespace and node scopes separate and never sum them. The metric has no stable PVC UID, so replacements reusing the same labels cannot be distinguished."
-          ),
         StorageStatus(h, {
           snapshot,
           transport: transportOf(reading.state),

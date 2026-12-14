@@ -2,6 +2,7 @@ import type { EventsWatch } from "@homelab/api/events";
 import type { JobsWatch } from "@homelab/api/jobs";
 import type { PodsWatch } from "@homelab/api/machines";
 import { PageHeader } from "@homelab/design/PageHeader";
+import type { Html } from "effect/ui/html";
 
 import { AppRoute } from "../registry/routes.ts";
 import { JobsFilters, stateText } from "./jobs-filters.ts";
@@ -24,6 +25,23 @@ const searchFor = (group: ActivityGroup) => {
     search.eventUid = group.events[0].uid;
   }
   return search;
+};
+
+const eventTime = <M>(h: Html.H<M>, value: string | null) => {
+  if (value === null) {
+    return "Time unavailable";
+  }
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return "Time unavailable";
+  }
+  return h.time
+    .attrs({
+      "aria-label": `Exact timestamp ${value}`,
+      datetime: value,
+      title: value,
+    })
+    .children(date.toLocaleString());
 };
 
 const BatchActivityCards = Page.fragment(
@@ -94,7 +112,8 @@ const BatchActivityCards = Page.fragment(
                             }),
                           })
                           .children(`${event.type}: ${event.reason}`),
-                        ` · ${event.lastObservedAt ?? "time unavailable"}`
+                        " · ",
+                        eventTime(h, event.lastObservedAt)
                       )
                     )
                 )
@@ -125,55 +144,47 @@ export const JobsCollection = Page.fragment(
         ...inventory.cronJobs.map((job) => job.namespace),
       ]),
     ].toSorted();
-    return h.section.class("page jobs-page").children(
-      PageHeader(h, {
-        breadcrumbs: [
-          { label: "Infrastructure" },
-          { label: "Jobs & CronJobs" },
-        ],
-        title: "Jobs & CronJobs",
-      }),
-      h.p
-        .class("jobs-note")
-        .children(
-          inventory.jobStatus === "live" && inventory.cronJobStatus === "live"
-            ? "Controller inventory from batch/v1, with observed Job-owned Pods and directly reported Events."
-            : "Observed activity fallback: Job-owned Pods and directly reported Job/CronJob Events remain available while inventory sources are missing or reconnecting."
-        ),
-      JobsFilters(h, route, namespaces),
-      h.div.class("jobs-source").children(
-        h.p
-          .attrs({
-            "aria-live": "polite",
-            role: pods.status === "permission-denied" ? "alert" : "status",
-          })
-          .children(
-            stateText("Job-owned Pod source", pods.status, pods.lastUpdatedAt)
-          ),
-        h.p
-          .attrs({
-            "aria-live": "polite",
-            role: events.status === "permission-denied" ? "alert" : "status",
-          })
-          .children(
+    const sourceWarnings = [
+      ...(pods.status === "live"
+        ? []
+        : [stateText("Job-owned Pod source", pods.status, pods.lastUpdatedAt)]),
+      ...(events.status === "live"
+        ? []
+        : [
             stateText(
               "Job/CronJob Event source",
               events.status,
               events.lastUpdatedAt
+            ),
+          ]),
+      ...(inventory.jobStatus === "live" && inventory.cronJobStatus === "live"
+        ? []
+        : [
+            `Job inventory: ${inventory.jobStatus} · CronJob inventory: ${inventory.cronJobStatus}`,
+          ]),
+    ];
+    return h.section.class("page jobs-page").children(
+      PageHeader(h, { title: "Jobs" }),
+      h.p
+        .class("jobs-note")
+        .children(
+          inventory.jobStatus === "live" && inventory.cronJobStatus === "live"
+            ? "Schedules, latest results and linked activity."
+            : "Showing available schedule, Job, Pod and Event observations."
+        ),
+      JobsFilters(h, route, namespaces),
+      sourceWarnings.length === 0
+        ? null
+        : h.div.class("jobs-source").children(
+            ...sourceWarnings.map((warning) =>
+              h.p
+                .attrs({
+                  "aria-live": "polite",
+                  role: warning.includes("access denied") ? "alert" : "status",
+                })
+                .children(warning)
             )
           ),
-        h.p
-          .attrs({
-            role:
-              inventory.jobStatus === "permission-denied" ||
-              inventory.cronJobStatus === "permission-denied"
-                ? "alert"
-                : "status",
-          })
-          .children(
-            `Job inventory: ${inventory.jobStatus} · CronJob inventory: ${inventory.cronJobStatus}`
-          )
-      ),
       JobsInventoryLists(h, inventory, route, term),
       visible.length === 0
         ? h.p

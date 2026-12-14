@@ -10,12 +10,14 @@ import {
   groupsOf,
   healthOf,
   inventoryOf,
+  isInactiveOwnedRevision,
   matches,
 } from "../web/src/workloads/workloads-model.ts";
 import {
   decodeWorkloadsSearch,
   encodeWorkloadsSearch,
 } from "../web/src/workloads/workloads-search.ts";
+import { appStatusOf } from "../web/src/workloads/workloads-status.ts";
 
 const pod = (options: {
   name: string;
@@ -93,11 +95,31 @@ it("keeps missing readiness and restart observations unavailable in health", () 
   );
 });
 
+it("summarizes terminal, mixed and unknown Pod states without inflating active readiness", () => {
+  const succeeded = { ...pod({ name: "done" }), phase: "Succeeded" as const };
+  const failed = { ...pod({ name: "failed" }), phase: "Failed" as const };
+  const active = pod({ name: "active" });
+  const unknown = pod({ name: "unknown", readyContainers: null });
+
+  assert.equal(appStatusOf([succeeded]), "Completed");
+  assert.equal(
+    appStatusOf([active, succeeded]),
+    "1/1 active containers ready · 1 completed"
+  );
+  assert.equal(appStatusOf([failed, succeeded]), "1 failed · 1 completed");
+  assert.equal(
+    appStatusOf([unknown, succeeded]),
+    "Readiness unavailable · 1 completed"
+  );
+  assert.equal(appStatusOf([]), "Status unknown");
+});
+
 it("restores encoded collection filters and ignores malformed route state", () => {
   const state = {
     dir: "desc" as const,
     filter: "api & worker",
     namespace: "sandbox",
+    revisions: "all" as const,
     sort: "age" as const,
   };
   assert.deepEqual(decodeWorkloadsSearch(encodeWorkloadsSearch(state)), state);
@@ -165,7 +187,7 @@ it("joins by namespace, kind and UID while retaining full ReplicaSet hashes and 
         group.kind === "Deployment" &&
         group.name === "api" &&
         group.namespace === "one" &&
-        group.pods.length === 1
+        group.pods.length === 0
     ),
     true
   );
@@ -185,6 +207,10 @@ it("joins by namespace, kind and UID while retaining full ReplicaSet hashes and 
     ),
     true
   );
+  const revision = groups.find((group) => group.kind === "ReplicaSet");
+  assert.isDefined(revision);
+  assert.equal(isInactiveOwnedRevision(revision, deployments), true);
+  assert.equal(isInactiveOwnedRevision(revision, deployments.slice(1)), false);
   assert.equal(
     groups.find(
       (group) => group.namespace === "one" && group.kind === "Deployment"

@@ -4,6 +4,7 @@ import { request as httpRequest } from "node:http";
 
 import { expect, test } from "playwright/test";
 
+import { expectJobsInventoryState } from "../overview/jobs-inventory-assertions.ts";
 import { settings } from "./main.ts";
 
 const { baseUrl, fixtureImage, login, nodeName, postRestart, readyFile } =
@@ -77,17 +78,7 @@ test("tailnet-authenticated browser reads projected Machines and Services", asyn
   );
 
   await page.goto(`${baseUrl}/jobs`);
-  await expect(
-    page.getByRole("heading", { name: "Jobs & CronJobs" })
-  ).toBeVisible();
-  await expect(
-    page.getByText(/Job inventory: (?:live|permission-denied|reconnecting)/u)
-  ).toBeVisible();
-  await expect(
-    page.getByText(
-      /CronJob inventory: (?:live|permission-denied|reconnecting)/u
-    )
-  ).toBeVisible();
+  await expectJobsInventoryState(page, "live", "live");
   await expect(page.locator("body")).not.toContainText(
     /jobTemplate|env:|serviceAccountName|metadata:/u
   );

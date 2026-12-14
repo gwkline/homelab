@@ -7,6 +7,7 @@ import { Html } from "effect/ui/html";
 
 import { savedViewsChild } from "../collection-saved-views/component.ts";
 import { readStream } from "../data/reading.ts";
+import { localTimestamp } from "../data/time.ts";
 import { WatchPods } from "../pods/queries.ts";
 import { AppRoute } from "../registry/routes.ts";
 import { WatchServices } from "../services/queries.ts";
@@ -87,12 +88,9 @@ const Page = Def.make({
     const detail = route._tag === "Namespace";
     const name = detail ? route.params.namespace : "";
     const header = PageHeader(h, {
-      breadcrumbs: [
-        { label: "Infrastructure" },
-        ...(detail
-          ? [{ href: AppRoute.Namespaces.href(), label: "Namespaces" }]
-          : []),
-      ],
+      breadcrumbs: detail
+        ? [{ href: AppRoute.Namespaces.href(), label: "Namespaces" }]
+        : undefined,
       title: detail ? name : "Namespaces",
     });
     if (inventory.data === null || inventory.data.lastUpdatedAt === null) {
@@ -100,8 +98,8 @@ const Page = Def.make({
       return h.section
         .class("page namespaces-page")
         .children(
-          h.children.savedViews(),
           header,
+          h.children.savedViews(),
           h.p
             .attrs({ role: inventory.state === "denied" ? "alert" : "status" })
             .children(initialText),
@@ -130,7 +128,9 @@ const Page = Def.make({
                   : `Namespace ${name} is absent from the last observed inventory; current status is ${inventory.data.status}.`
               )
           : h.div.children(
-              h.p.children(`${found.phase} · created ${found.created}`),
+              h.p.children(
+                `${found.phase} · created ${localTimestamp(found.created)}`
+              ),
               h.dl.children(
                 ...Object.entries(found.labels).flatMap(([key, value]) => [
                   h.dt.children(key),
@@ -156,16 +156,21 @@ const Page = Def.make({
                   .children("Browse services")
               )
             );
+      let inventoryStatus: string;
+      if (inventory.state === "down" || inventory.state === "reconnecting") {
+        inventoryStatus =
+          "Namespace feed reconnecting · showing last observed inventory";
+      } else if (inventory.data.status === "live") {
+        inventoryStatus = `${inventory.data.namespaces.length} namespaces observed`;
+      } else {
+        inventoryStatus = `Namespace inventory ${inventory.data.status} · Pod and Service counts may be partial`;
+      }
       return h.section
         .class("page namespaces-page")
         .children(
-          h.children.savedViews(),
           header,
-          h.p
-            .attrs({ role: "status" })
-            .children(
-              `Namespace inventory ${inventory.data.status}; observed ${inventory.data.lastUpdatedAt}. Pod and Service counts reflect their own feed availability.`
-            ),
+          h.children.savedViews(),
+          h.p.attrs({ role: "status" }).children(inventoryStatus),
           body
         );
     }
@@ -178,7 +183,6 @@ const Page = Def.make({
       .filter((row) => namespaceMatches(row, search.filter ?? "", phase))
       .toSorted((a, b) => compareNamespaceRows(a, b, sort, direction));
     return h.section.class("page namespaces-page").children(
-      h.children.savedViews(),
       header,
       h.p
         .attrs({ role: "status" })
@@ -222,6 +226,7 @@ const Page = Def.make({
           filter: value || undefined,
         }),
         placeholder: "Name or label",
+        savedViews: h.children.savedViews(),
         search: search.filter ?? "",
       }),
       visible.length === 0

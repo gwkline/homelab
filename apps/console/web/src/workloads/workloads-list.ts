@@ -1,7 +1,36 @@
 import type { Html } from "effect/ui/html";
 
+import { localTimestamp } from "../data/time.ts";
 import type { Group } from "./workloads-model.ts";
-import { healthOf, identity, linkTo } from "./workloads-model.ts";
+import { identity, linkTo } from "./workloads-model.ts";
+import { appStatusOf } from "./workloads-status.ts";
+
+const statusOf = (group: Group): string => {
+  const { deployment } = group;
+  if (!deployment) {
+    return appStatusOf(group.pods);
+  }
+  if (deployment.desiredReplicas === 0) {
+    return "Scaled to zero";
+  }
+  const condition = deployment.conditions.find(
+    (item) =>
+      item.status === "False" &&
+      (item.type === "Available" || item.type === "Progressing")
+  );
+  if (condition?.reason) {
+    return condition.reason.replaceAll(
+      /(?<lower>[a-z])(?<upper>[A-Z])/gu,
+      "$<lower> $<upper>"
+    );
+  }
+  if (deployment.readyReplicas === undefined) {
+    return "Readiness unavailable";
+  }
+  return deployment.readyReplicas < deployment.desiredReplicas
+    ? "Rollout in progress"
+    : "Available";
+};
 
 export const WorkloadsList = <M>(
   h: Html.H<M>,
@@ -28,9 +57,9 @@ export const WorkloadsList = <M>(
                     "Workload",
                     "Namespace",
                     "Kind",
-                    "Replicas / observed pods",
+                    "Pods",
                     "Created",
-                    "Rollout / pod health",
+                    "Status",
                   ].map((value) => h.th.attrs({ scope: "col" }).children(value))
                 )
               ),
@@ -46,33 +75,30 @@ export const WorkloadsList = <M>(
                             .attrs({ href: linkTo(group) })
                             .children(group.name)
                         ),
-                      h.td.children(group.namespace),
-                      h.td.children(
-                        group.kind === "Standalone"
-                          ? "Standalone / unknown owner"
-                          : group.kind
-                      ),
-                      h.td.children(
-                        group.deployment
-                          ? `${group.deployment.readyReplicas ?? "Unavailable"}/${group.deployment.desiredReplicas} ready · ${group.deployment.updatedReplicas ?? "Unavailable"} updated · ${group.deployment.availableReplicas ?? "Unavailable"} available`
-                          : String(group.pods.length)
-                      ),
-                      h.td.children(
-                        group.deployment?.created ??
-                          group.pods.map((pod) => pod.created).toSorted()[0] ??
-                          "Unavailable"
-                      ),
-                      h.td.children(
-                        group.deployment
-                          ? group.deployment.conditions
-                              .map(
-                                (condition) =>
-                                  `${condition.type}: ${condition.status}${condition.reason ? ` (${condition.reason})` : ""}`
-                              )
-                              .join(" · ") ||
-                              `${group.deployment.strategy} · rollout condition unavailable`
-                          : healthOf(group.pods)
-                      )
+                      h.td
+                        .attrs({ "data-label": "Namespace" })
+                        .children(group.namespace),
+                      h.td
+                        .children(
+                          group.kind === "Standalone"
+                            ? "Standalone / unknown owner"
+                            : group.kind
+                        )
+                        .attrs({ "data-label": "Kind" }),
+                      h.td
+                        .attrs({ "data-label": "Pods" })
+                        .children(String(group.pods.length)),
+                      h.td
+                        .attrs({ "data-label": "Created" })
+                        .children(
+                          localTimestamp(
+                            group.deployment?.created ??
+                              group.pods.map((pod) => pod.created).toSorted()[0]
+                          )
+                        ),
+                      h.td
+                        .attrs({ "data-label": "Status" })
+                        .children(statusOf(group))
                     )
                 )
               )

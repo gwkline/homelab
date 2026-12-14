@@ -15,7 +15,9 @@ test("chart tooltips track real samples with pointer, keyboard, touch, and Escap
   await cpu.press("ArrowRight");
   const sparkTooltip = page.locator(".sparkline-tooltip").first();
   await expect(sparkTooltip).toBeVisible();
-  await expect(sparkTooltip).toContainText("CPU usage over the last six hours");
+  await expect(sparkTooltip).toContainText(
+    "CPU utilization over the last six hours"
+  );
   await expect(sparkTooltip).toContainText("%");
   const sizeWithReadout = await cpu.boundingBox();
   expect(sizeWithReadout?.height).toBe(chartSize?.height);

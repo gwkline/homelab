@@ -1,11 +1,10 @@
-import { mkdirSync } from "node:fs";
+import { chmodSync, mkdirSync } from "node:fs";
+import path from "node:path";
 
 import { AxeBuilder as PlaywrightAxeBuilder } from "@axe-core/playwright";
 import { expect } from "playwright/test";
 
 import { test } from "../parity/harness.ts";
-
-const evidence = "/data/recovery/console-plan-v1/pods";
 
 test("pod collection navigation, namespaced identity, filters, sort and reload", async ({
   console,
@@ -23,6 +22,9 @@ test("pod collection navigation, namespaced identity, filters, sort and reload",
     "0/1 ready"
   );
   await expect(
+    page.getByRole("row", { name: /nightly-run-42-pod/u })
+  ).toContainText("Completed");
+  await expect(
     page.locator('a[href="/machines/agent-2"]').first()
   ).toBeVisible();
   await expect(page.getByRole("row", { name: /panel/u })).toHaveCount(2);
@@ -33,7 +35,8 @@ test("pod collection navigation, namespaced identity, filters, sort and reload",
     page.getByRole("row", { name: /panel.*sandbox/u })
   ).toContainText("Pending");
   await page.getByText("Filters", { exact: true }).click();
-  await page.getByRole("button", { name: "Sort by restarts" }).click();
+  await page.getByRole("button", { name: "Sort by restarts" }).focus();
+  await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/sort=restarts/u);
   await page
     .getByRole("combobox", { name: "Namespace" })
@@ -72,8 +75,7 @@ test("pod collection navigation, namespaced identity, filters, sort and reload",
 test("pod collection is readable at mobile and narrow widths in both themes", async ({
   console,
   page,
-}) => {
-  mkdirSync(evidence, { recursive: true });
+}, testInfo) => {
   // oxlint-disable no-await-in-loop -- each screenshot needs a stable viewport and theme in the shared page.
   for (const width of [320, 390, 1280]) {
     await page.setViewportSize({ height: 900, width });
@@ -91,10 +93,13 @@ test("pod collection is readable at mobile and narrow widths in both themes", as
       }));
       expect(dimensions.body).toBeLessThanOrEqual(dimensions.viewport);
       if (width === 390 || width === 1280) {
+        const screenshot = testInfo.outputPath(`pods-${theme}-${width}.png`);
+        mkdirSync(path.dirname(screenshot), { mode: 0o700, recursive: true });
         await page.screenshot({
           fullPage: true,
-          path: `${evidence}/pods-${theme}-${width}.png`,
+          path: screenshot,
         });
+        chmodSync(screenshot, 0o600);
         const accessibility = await new PlaywrightAxeBuilder({
           page,
         }).analyze();

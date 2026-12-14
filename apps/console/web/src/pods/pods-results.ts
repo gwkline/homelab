@@ -13,6 +13,19 @@ const columns = [
 ] as const;
 type Column = (typeof columns)[number];
 
+const readinessText = (pod: PodSummary): string => {
+  if (pod.phase === "Succeeded") {
+    return "Completed";
+  }
+  if (pod.phase === "Failed") {
+    return "Failed";
+  }
+  if (pod.readyContainers === null || pod.totalContainers === 0) {
+    return "Unavailable";
+  }
+  return `${pod.readyContainers}/${pod.totalContainers} ready`;
+};
+
 export const PodsResults = PodsPageDef.fragment(
   (
     h,
@@ -89,11 +102,7 @@ export const PodsResults = PodsPageDef.fragment(
                   ),
                 h.td
                   .attrs({ "data-label": "Readiness" })
-                  .children(
-                    pod.readyContainers === null || pod.totalContainers === 0
-                      ? "Unavailable"
-                      : `${pod.readyContainers}/${pod.totalContainers} ready`
-                  ),
+                  .children(readinessText(pod)),
                 h.td
                   .attrs({ "data-label": "Restarts" })
                   .children(

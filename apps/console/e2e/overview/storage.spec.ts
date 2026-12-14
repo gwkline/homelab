@@ -27,7 +27,7 @@ test("Storage navigation, URL state, responsive views, themes and accessibility"
 }, testInfo) => {
   await page.setViewportSize({ height: 1000, width: 1280 });
   await page.goto(`${console.url}/`);
-  await page.getByRole("button", { name: "Search ⌘/Ctrl K" }).focus();
+  await page.getByRole("button", { name: /Search.*(?:Ctrl K|⌘ K)/u }).focus();
   await page.keyboard.press("Control+k");
   const palette = page.getByRole("dialog", { name: "Command palette" });
   await expect(palette).toBeVisible();
@@ -39,17 +39,29 @@ test("Storage navigation, URL state, responsive views, themes and accessibility"
   ).toBeVisible();
   await expect(
     page.getByText(
-      /Filesystem pressure observed through kubelet volume statistics/u
+      /Claims may share a filesystem; readings aren't added together/u
     )
   ).toBeVisible();
   await expect(
-    page.getByRole("heading", { name: "Filesystem and directory usage" })
+    page.getByRole("heading", { name: "Fullest volume by machine" })
   ).toBeVisible();
+  await expect(page.getByRole("progressbar").first()).toHaveAttribute(
+    "aria-label",
+    /agent-[^,]+, [^/]+\/[^:]+: \d+(?<decimal>\.\d+)? percent used/u
+  );
   await expect(
-    page.getByText(/Physical SSD attribution is unsupported/u)
+    page.getByText("Host storage isn't connected", { exact: true })
+  ).toBeVisible();
+  await page.getByText("Host storage isn't connected", { exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Host storage details" })
   ).toBeVisible();
   await expect(
     page.getByText(/Unconfigured · no host paths scanned/u)
+  ).toBeVisible();
+  await page.getByText("Scope and limits", { exact: true }).click();
+  await expect(
+    page.getByText(/Physical SSD identity is unsupported/u)
   ).toBeVisible();
   const table = page.getByRole("table", {
     name: "Observed kubelet filesystem series",
@@ -132,6 +144,9 @@ test("local disk fixture has scoped drilldown and accessible history", async ({
   const fixture = await localDiskConsole();
   await page.setViewportSize({ height: 900, width: 1280 });
   await page.goto(`${fixture.url}/storage?range=7d`);
+  await page
+    .getByText("Some host storage readings incomplete", { exact: true })
+    .click();
   const panel = page.getByRole("region", {
     name: "Directory and worktree size history",
   });
@@ -139,6 +154,7 @@ test("local disk fixture has scoped drilldown and accessible history", async ({
   await expect(
     page.getByText(/Some filesystem or directory observations are incomplete/u)
   ).toBeVisible();
+  await page.getByText("Scope and limits", { exact: true }).click();
   await expect(
     page.getByText(/Physical SSD identity is unsupported/u)
   ).toBeVisible();

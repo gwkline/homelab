@@ -1,6 +1,92 @@
 .storage-page {
   gap: var(--s4);
 }
+.storage-pressure {
+  display: grid;
+  gap: var(--s3);
+  padding: var(--s4);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+}
+.storage-pressure-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(8rem, 2fr) auto;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+}
+.storage-pressure-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  justify-content: space-between;
+  gap: var(--s2) var(--s4);
+}
+.storage-pressure-heading > div {
+  flex: 1 1 20rem;
+  min-width: 0;
+}
+.storage-pressure-heading h2,
+.storage-pressure-heading p,
+.storage-pressure-row p {
+  margin: 0;
+}
+.storage-pressure-heading p,
+.storage-pressure-heading > span,
+.storage-pressure-row p {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+.storage-pressure-row {
+  padding-top: var(--s3);
+  border-top: var(--hairline) solid var(--border);
+}
+.storage-pressure-label {
+  display: grid;
+  gap: var(--s1);
+  min-width: 0;
+}
+.storage-pressure-label a {
+  overflow-wrap: anywhere;
+  color: var(--accent);
+}
+.storage-pressure-row progress {
+  width: 100%;
+  accent-color: var(--accent);
+}
+.storage-pressure-percent {
+  font-variant-numeric: tabular-nums;
+}
+.storage-pressure-row p {
+  grid-column: 1 / -1;
+}
+.storage-local-disk {
+  border-top: var(--hairline) solid var(--border);
+  padding-top: var(--s3);
+}
+.storage-local-disk > summary {
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+.storage-local-disk > summary:focus-visible {
+  outline: calc(var(--hairline) + var(--hairline)) solid var(--accent);
+  outline-offset: calc(var(--hairline) + var(--hairline));
+}
+.storage-local-disk-content {
+  display: grid;
+  gap: var(--s3);
+  margin-top: var(--s3);
+}
+.storage-local-disk-content > h2,
+.storage-local-disk-content > p {
+  margin: 0;
+}
+.storage-local-disk-content > p,
+.storage-local-disk-content details {
+  max-width: 75ch;
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
 .storage-scope,
 .storage-freshness {
   max-width: 80ch;
@@ -206,7 +292,17 @@
   display: none;
 }
 
-@media (max-width: 50rem) {
+@media (max-width: 68rem) {
+  .storage-pressure-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .storage-pressure-row progress {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .storage-pressure-row p {
+    grid-column: 1 / -1;
+  }
   .storage-table-wrap {
     display: none;
   }

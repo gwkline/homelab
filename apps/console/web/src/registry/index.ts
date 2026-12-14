@@ -152,17 +152,50 @@ export const childrenOf = (
 // union member, which is where the router prints paths.
 export const navEntries: readonly NavEntry[] = [
   { ...OverviewNav, href: () => AppRoute.Overview.href() },
-  { ...MachinesNav, href: () => AppRoute.Machines.href() },
-  { ...PodsNav, href: () => AppRoute.Pods.href() },
-  { ...NamespacesNav, href: () => AppRoute.Namespaces.href() },
-  { ...StorageNav, href: () => AppRoute.Storage.href() },
   {
     ...WorkloadsNav,
+    group: "Applications",
     href: () => AppRoute.Workloads.href({ params: { "*": "" } }),
+    label: "Apps",
   },
-  { ...ServicesNav, href: () => AppRoute.Services.href() },
-  { ...IssuesNav, href: () => AppRoute.Issues.href() },
-  { ...JobsNav, href: () => AppRoute.Jobs.href() },
-  { ...KnowledgeNav, href: () => AppRoute.Knowledge.href() },
-  { ...EventsNav, href: () => AppRoute.Events.href() },
+  {
+    ...ServicesNav,
+    group: "Network",
+    href: () => AppRoute.Services.href(),
+    label: "Networking",
+  },
+  {
+    ...JobsNav,
+    group: "Operations",
+    href: () => AppRoute.Jobs.href(),
+    label: "Jobs",
+  },
+  {
+    ...IssuesNav,
+    group: "Operations",
+    href: () => AppRoute.Issues.href(),
+    label: "Issues",
+  },
+  { ...EventsNav, group: "Operations", href: () => AppRoute.Events.href() },
+  {
+    ...MachinesNav,
+    group: "Infrastructure",
+    href: () => AppRoute.Machines.href(),
+  },
+  {
+    ...StorageNav,
+    group: "Infrastructure",
+    href: () => AppRoute.Storage.href(),
+  },
+  { ...PodsNav, group: "Advanced", href: () => AppRoute.Pods.href() },
+  {
+    ...NamespacesNav,
+    group: "Advanced",
+    href: () => AppRoute.Namespaces.href(),
+  },
+  {
+    ...KnowledgeNav,
+    group: "Reference",
+    href: () => AppRoute.Knowledge.href(),
+  },
 ];

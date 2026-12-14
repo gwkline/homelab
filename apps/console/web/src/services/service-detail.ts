@@ -1,6 +1,7 @@
 import type { ServicesWatch } from "@homelab/api/services";
 import { PageHeader } from "@homelab/design/PageHeader";
 
+import { localTimestamp } from "../data/time.ts";
 import { AppRoute } from "../registry/routes.ts";
 import { ServiceInboundRoutes } from "./service-inbound-routes.ts";
 import {
@@ -69,7 +70,7 @@ export const ServiceDetail = Page.fragment(
         .class("services-freshness")
         .attrs({ role: "status" })
         .children(
-          `${freshness(watch?.servicesStatus ?? "reconnecting")}${state === "down" ? " · RPC unavailable; showing last observed data" : ""} · last update ${watch?.lastUpdatedAt ?? "unknown"}`
+          `${freshness(watch?.servicesStatus ?? "reconnecting")}${state === "down" ? " · showing last observed data" : ""} · last update ${localTimestamp(watch?.lastUpdatedAt)}`
         ),
       state === "down" || watch?.servicesStatus !== "live"
         ? h.a
@@ -106,7 +107,7 @@ export const ServiceDetail = Page.fragment(
                     ),
                 h.div.children(
                   h.dt.children("Created"),
-                  h.dd.children(service.created)
+                  h.dd.children(localTimestamp(service.created))
                 )
               )
             ),

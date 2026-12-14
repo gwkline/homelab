@@ -1,6 +1,8 @@
 import type { StorageSnapshot, StorageTrends } from "@homelab/api/storage";
 
+import { localTimestamp } from "../data/time.ts";
 import type { AppRoute } from "../registry/routes.ts";
+import { MachinePressure } from "./machine-pressure.ts";
 import {
   filterVolumes,
   pageCountOf,
@@ -12,6 +14,8 @@ import {
 } from "./storage-page-def.ts";
 import { VolumeRows } from "./volume-rows.ts";
 
+const Page = StoragePageDef;
+
 const trendMessageOf = (
   trends: StorageTrends | null,
   status: "connecting" | "down" | "live"
@@ -22,7 +26,7 @@ const trendMessageOf = (
       : "Range comparisons unavailable; growth sort has unknown values.";
   }
   if (status === "down") {
-    return `Stale range comparison (${trends.state}) · last queried ${trends.queriedAt}. Reload to retry.`;
+    return `Stale range comparison (${trends.state}) · last queried ${localTimestamp(trends.queriedAt)}. Reload to retry.`;
   }
   if (trends.state === "denied") {
     return "Metrics access denied for range comparisons.";
@@ -37,12 +41,11 @@ const trendMessageOf = (
     return "No range samples were returned.";
   }
   if (trends.state === "partial") {
-    return `Comparisons are sparse, invalid, or capped at the 250 fastest returned series · queried ${trends.queriedAt}`;
+    return `Comparisons are sparse, invalid, or capped at the 250 fastest returned series · queried ${localTimestamp(trends.queriedAt)}`;
   }
-  return `Compared actual samples over ${trends.range} · queried ${trends.queriedAt}`;
+  return `Compared actual samples over ${trends.range}`;
 };
 
-const Page = StoragePageDef;
 const stateMessage: Record<StorageSnapshot["state"], string> = {
   available: "Live metrics snapshot",
   denied: "Metrics access denied",
@@ -81,8 +84,8 @@ export const StorageStatus = Page.fragment(
     } else {
       note =
         transport === "down"
-          ? `Stale snapshot · last query ${snapshot.queriedAt}`
-          : `${stateMessage[snapshot.state]} · queried ${snapshot.queriedAt}`;
+          ? `Stale snapshot · last query ${localTimestamp(snapshot.queriedAt)}`
+          : `${stateMessage[snapshot.state]} · queried ${localTimestamp(snapshot.queriedAt)}`;
       if (
         snapshot.state === "denied" ||
         snapshot.state === "unavailable" ||
@@ -151,6 +154,11 @@ export const StorageCollection = Page.fragment(
     ] as const;
     const trendMessage = trendMessageOf(trends, trendStatus);
     return h.div.class("storage-results").children(
+      MachinePressure(h, {
+        range: route.search.range ?? "24h",
+        snapshot,
+        trends,
+      }),
       h.p
         .attrs({
           role:

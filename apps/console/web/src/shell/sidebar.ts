@@ -7,6 +7,16 @@ import type { Html } from "effect/ui/html";
 
 import type { NavEntry } from "../registry/page.ts";
 
+export const focusMobileMenuToggle = () =>
+  globalThis.requestAnimationFrame(() => {
+    const toggle = globalThis.document.querySelector<HTMLButtonElement>(
+      ".mobile-menu-toggle"
+    );
+    if (toggle?.getClientRects().length) {
+      toggle.focus();
+    }
+  });
+
 // One display group: consecutive entries sharing a group name.
 interface NavGroup {
   readonly entries: readonly NavEntry[];
@@ -27,15 +37,20 @@ const groupsOf = (entries: readonly NavEntry[]): readonly NavGroup[] => {
   return groups;
 };
 
-export interface ShellSidebarOptions {
+export interface ShellSidebarOptions<M> {
   readonly entries: readonly NavEntry[];
+  readonly expanded: boolean;
+  readonly onNavigate: () => M;
   readonly route: { readonly _tag: string };
 }
 
-export const ShellSidebar = <M>(h: Html.H<M>, options: ShellSidebarOptions) =>
+export const ShellSidebar = <M>(
+  h: Html.H<M>,
+  options: ShellSidebarOptions<M>
+) =>
   h.nav
-    .attrs({ "aria-label": "Console" })
-    .class("sidebar")
+    .attrs({ "aria-label": "Console", id: "console-navigation" })
+    .class("sidebar", options.expanded ? "sidebar-open" : "")
     .children(
       h.div
         .class("sidebar-brand")
@@ -59,6 +74,7 @@ export const ShellSidebar = <M>(h: Html.H<M>, options: ShellSidebarOptions) =>
                         ? "page"
                         : undefined,
                     })
+                    .on("click", options.onNavigate)
                     .class("sidebar-link")
                     .children(
                       Icon(h, { name: entry.icon }),

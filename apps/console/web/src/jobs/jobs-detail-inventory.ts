@@ -1,7 +1,24 @@
 import type { JobsWatch } from "@homelab/api/jobs";
+import type { Html } from "effect/ui/html";
 
 import { AppRoute } from "../registry/routes.ts";
 import { JobsPageDef } from "./jobs-page-def.ts";
+
+const timestamp = <M>(h: Html.H<M>, value: string | null | undefined) => {
+  if (value === null || value === undefined) {
+    return h.span.children("Not reported");
+  }
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? h.span.children("Not reported")
+    : h.time
+        .attrs({
+          "aria-label": `Exact timestamp ${value}`,
+          datetime: value,
+          title: value,
+        })
+        .children(date.toLocaleString());
+};
 
 export const JobInventoryDetail = JobsPageDef.fragment(
   (h, job: JobsWatch["jobs"][number]) =>
@@ -24,9 +41,9 @@ export const JobInventoryDetail = JobsPageDef.fragment(
             job.failed === undefined ? "Not reported" : String(job.failed)
           ),
           h.dt.children("Started"),
-          h.dd.children(job.startTime ?? "Not reported"),
+          h.dd.children(timestamp(h, job.startTime)),
           h.dt.children("Completed"),
-          h.dd.children(job.completionTime ?? "Not reported")
+          h.dd.children(timestamp(h, job.completionTime))
         ),
         h.h2.children("Controller conditions"),
         job.conditions.length
@@ -35,7 +52,8 @@ export const JobInventoryDetail = JobsPageDef.fragment(
                 h.li
                   .key(`${condition.type}-${index}`)
                   .children(
-                    `${condition.type}: ${condition.status} · ${condition.reason} · ${condition.lastTransitionTime}`
+                    `${condition.type}: ${condition.status} · ${condition.reason} · `,
+                    timestamp(h, condition.lastTransitionTime)
                   )
               )
             )
@@ -71,9 +89,9 @@ export const CronJobInventoryDetail = JobsPageDef.fragment(
         h.dt.children("Suspended"),
         h.dd.children(cron.suspend ? "Yes" : "No"),
         h.dt.children("Last schedule"),
-        h.dd.children(cron.lastScheduleTime ?? "Not reported"),
+        h.dd.children(timestamp(h, cron.lastScheduleTime)),
         h.dt.children("Last successful run"),
-        h.dd.children(cron.lastSuccessfulTime ?? "Not reported")
+        h.dd.children(timestamp(h, cron.lastSuccessfulTime))
       ),
       h.h2.children("Reported active Job references"),
       activeJobs.length

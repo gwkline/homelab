@@ -31,6 +31,39 @@
 .jobs-card h2 {
   margin: 0 0 0.5rem;
 }
+.jobs-card h3 {
+  margin: 0;
+  font-size: var(--text-md);
+}
+.jobs-card-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+.jobs-card > p {
+  color: var(--muted-foreground);
+  font-size: var(--text-sm);
+}
+.jobs-card a {
+  color: var(--accent);
+}
+.jobs-result {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+.jobs-card details {
+  font-size: var(--text-sm);
+}
+.jobs-card summary {
+  cursor: pointer;
+  color: var(--fg-muted);
+}
+.jobs-card time {
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
 .jobs-card ul {
   margin-bottom: 0;
 }

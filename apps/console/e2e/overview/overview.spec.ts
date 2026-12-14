@@ -14,11 +14,10 @@ test("root opens the live overview and capacity links preserve machine sort", as
     "aria-current",
     "page"
   );
-  await expect(page.getByRole("status").first()).toContainText("Live");
-  await expect(page.getByText(/ready machines/u)).toBeVisible();
   await expect(
-    page.getByText("Service inventory isn't included in this trial.")
-  ).toBeVisible();
+    page.locator('header[aria-label="Cluster status"]')
+  ).toContainText("live");
+  await expect(page.getByText(/\d+ ready/u)).toBeVisible();
   await expect
     .poll(() => websocketUrls)
     .toContain(`${console.url.replace(/^http/u, "ws")}/rpc`);
@@ -26,12 +25,11 @@ test("root opens the live overview and capacity links preserve machine sort", as
     `${console.url.replace(/^http/u, "ws")}/rpc/services`
   );
   await expect(
-    page.getByRole("img", { name: /Capacity readings/u })
+    page.getByRole("heading", { name: "Compute utilization" })
   ).toBeVisible();
   const verifySegment = async (metric: string): Promise<void> => {
-    const label = metric === "disk" ? "PVC" : metric;
     const link = page.getByRole("link", {
-      name: new RegExp(label, "iu"),
+      name: new RegExp(metric, "iu"),
     });
     await expect(link).toHaveAttribute(
       "href",
@@ -51,7 +49,9 @@ test("root opens the live overview and capacity links preserve machine sort", as
   };
   await verifySegment("cpu");
   await verifySegment("memory");
-  await verifySegment("disk");
+  await expect(
+    page.getByRole("heading", { name: "Apps and jobs" })
+  ).toBeVisible();
 });
 
 test("capacity summary retains unavailable labels instead of zero", async ({
@@ -59,10 +59,14 @@ test("capacity summary retains unavailable labels instead of zero", async ({
   page,
 }) => {
   await page.goto(console.url);
-  const summary = page.locator(".capacity-text");
-  await expect(summary).toContainText("CPU:");
-  await expect(summary).toContainText("Memory:");
-  await expect(summary).toContainText("PVC utilization:");
+  const capacity = page.locator(".capacity-rows");
+  await expect(capacity).toContainText("CPU");
+  await expect(capacity).toContainText("Memory");
+  await expect(capacity).toContainText(/\d+% available/u);
+  await page.getByText("About these readings").click();
+  await expect(
+    page.getByText(/Machine capacity and PVC claim utilization/u)
+  ).toBeVisible();
 });
 
 test("Overview fits viewport widths and machine filters compose through route history", async ({
@@ -75,37 +79,34 @@ test("Overview fits viewport widths and machine filters compose through route hi
     await page.setViewportSize({ height: 900, width });
     await page.goto(console.url);
     await expect(
-      page.getByRole("img", { name: /Capacity readings/u })
+      page.getByRole("heading", { name: "Compute utilization" })
     ).toBeVisible();
     await expect(
-      page.getByRole("heading", { name: "Cluster utilization" })
-    ).toBeVisible();
-    await expect(
-      page.getByRole("region", { name: "Machine readiness" })
+      page.getByRole("heading", { name: "Machines" }).first()
     ).toBeVisible();
     const layout = await page.evaluate(() => {
       const content = document.querySelector(".page");
       const centerpiece = document.querySelector(".capacity-card");
-      const ring = document.querySelector(".capacity-ring");
-      if (!content || !centerpiece || !ring) {
+      const track = document.querySelector(".capacity-track");
+      if (!content || !centerpiece || !track) {
         return null;
       }
       const pageBox = content.getBoundingClientRect();
       const centerBox = centerpiece.getBoundingClientRect();
-      const ringBox = ring.getBoundingClientRect();
+      const trackBox = track.getBoundingClientRect();
       return {
         bodyWidth: document.body.scrollWidth,
         pageRight: pageBox.right,
-        ringInsideCenterpiece:
-          ringBox.left >= centerBox.left && ringBox.right <= centerBox.right,
+        trackInsideCenterpiece:
+          trackBox.left >= centerBox.left && trackBox.right <= centerBox.right,
         viewport: innerWidth,
       };
     });
     expect(layout).not.toBeNull();
     expect(layout?.bodyWidth).toBeLessThanOrEqual(width);
     expect(
-      layout?.ringInsideCenterpiece,
-      `capacity ring fits at ${width}px`
+      layout?.trackInsideCenterpiece,
+      `capacity track fits at ${width}px`
     ).toBe(true);
   }
   // oxlint-enable no-await-in-loop

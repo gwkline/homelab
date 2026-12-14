@@ -8,6 +8,13 @@ import { PodsPageDef } from "./pods-page-def.ts";
 import { PodsResults } from "./pods-results.ts";
 
 const Page = PodsPageDef;
+type PodSort =
+  | "name"
+  | "namespace"
+  | "phase"
+  | "readiness"
+  | "restarts"
+  | "node";
 
 const compare = (a: string | number, b: string | number) =>
   typeof a === "number" && typeof b === "number"
@@ -15,7 +22,7 @@ const compare = (a: string | number, b: string | number) =>
     : String(a).localeCompare(String(b));
 
 const sortValue = (
-  column: "name" | "namespace" | "phase" | "readiness" | "restarts" | "node",
+  column: PodSort,
   pod: PodSummary
 ): string | number | null => {
   switch (column) {
@@ -65,6 +72,27 @@ const freshnessText = (status: PodsWatch["status"]): string => {
 const scopeLabel = (scope: string | undefined, count: number, total: number) =>
   `${scope === undefined ? "All observed namespaces" : `Namespace ${scope}`} · ${count} of ${total} pods`;
 
+const comparePodsBySort = (
+  sort: PodSort,
+  direction: number,
+  a: PodSummary,
+  b: PodSummary
+) => {
+  const left = sortValue(sort, a);
+  const right = sortValue(sort, b);
+  let order = 0;
+  if (left === null) {
+    order = right === null ? 0 : 1;
+  } else if (right === null) {
+    order = -1;
+  } else {
+    order = direction * compare(left, right);
+  }
+  return (
+    order || compare(`${a.namespace}/${a.name}`, `${b.namespace}/${b.name}`)
+  );
+};
+
 const Pods = Page.fragment((h, watch: PodsWatch, route: AppRoute) => {
   if (route._tag !== "Pods") {
     return h.p.attr("role", "status").children("Opening pod collection…");
@@ -78,21 +106,9 @@ const Pods = Page.fragment((h, watch: PodsWatch, route: AppRoute) => {
   const matching = watch.pods.filter((pod) => matchesPod(pod, scope, term));
   const sort = search.sort ?? "name";
   const dir = search.dir === "desc" ? -1 : 1;
-  const sorted = matching.toSorted((a, b) => {
-    const left = sortValue(sort, a);
-    const right = sortValue(sort, b);
-    let order = 0;
-    if (left === null) {
-      order = right === null ? 0 : 1;
-    } else if (right === null) {
-      order = -1;
-    } else {
-      order = dir * compare(left, right);
-    }
-    return (
-      order || compare(`${a.namespace}/${a.name}`, `${b.namespace}/${b.name}`)
-    );
-  });
+  const sorted = matching.toSorted((a, b) =>
+    comparePodsBySort(sort, dir, a, b)
+  );
   const pageSize = 25;
   const pageCount = Math.ceil(sorted.length / pageSize);
   const requestedPage = Math.trunc(Number(search.page ?? "1"));
@@ -100,7 +116,6 @@ const Pods = Page.fragment((h, watch: PodsWatch, route: AppRoute) => {
   const rows = sorted.slice((page - 1) * pageSize, page * pageSize);
   return h.section.class("page pods-page").children(
     PageHeader(h, {
-      breadcrumbs: [{ label: "Infrastructure" }, { label: "Pods" }],
       title: "Pods",
     }),
     h.p
@@ -153,14 +168,15 @@ const Pods = Page.fragment((h, watch: PodsWatch, route: AppRoute) => {
         filter: value || undefined,
       }),
       placeholder: "Name or node",
+      savedViews: h.children.savedViews(),
       search: search.filter ?? "",
     }),
-    h.p
-      .attrs({ role: "status" })
-      .class("pods-freshness")
-      .children(
-        `${freshnessText(watch.status)} · last update ${watch.lastUpdatedAt ?? "unknown"}`
-      ),
+    watch.status === "live"
+      ? null
+      : h.p
+          .attrs({ role: "status" })
+          .class("pods-freshness")
+          .children(freshnessText(watch.status)),
     PodsResults(h, {
       dir: search.dir ?? "asc",
       hasFilter: Boolean(term || scope),

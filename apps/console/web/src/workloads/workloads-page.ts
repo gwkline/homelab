@@ -10,9 +10,9 @@ import { RetryDeniedWorkloadFeed, WorkloadDetail } from "./workload-detail.ts";
 import { WorkloadsList } from "./workloads-list.ts";
 import type { Group } from "./workloads-model.ts";
 import {
-  freshness,
   inventoryOf,
   identity,
+  isInactiveOwnedRevision,
   matches,
   sortValue,
 } from "./workloads-model.ts";
@@ -31,6 +31,25 @@ const sortOf = (value: string) =>
     ["name", "namespace", "kind", "pods", "health", "age", "readiness"] as const
   ).find((candidate) => candidate === value);
 
+const statusSummaryOf = (
+  transportDown: boolean,
+  status: string,
+  sources: Readonly<Record<string, string>>
+) => {
+  let feedStatus = "";
+  if (transportDown || status === "reconnecting") {
+    feedStatus = "Reconnecting · showing last observed inventory";
+  } else if (status === "permission-denied") {
+    feedStatus = "Pod access denied · showing last observed inventory";
+  }
+  const sourceWarnings = Object.entries(sources)
+    .filter(([, source]) => source !== "live")
+    .map(([name, source]) => `${name} ${source}`);
+  return [feedStatus, ...sourceWarnings]
+    .filter((value) => value.length > 0)
+    .join(" · ");
+};
+
 // slop: collection sorting, route facets, and controller counts form one row projection.
 const collection = Page.fragment(
   // slop: collection sorting, route facets, and controller counts form one row projection.
@@ -39,7 +58,6 @@ const collection = Page.fragment(
     groups: Group[],
     route: Extract<AppRoute, { _tag: "Workloads" }>,
     status: string,
-    lastUpdatedAt: string | null,
     hasDeniedSource: boolean
   ) => {
     const search = decodeWorkloadsSearch(route.search.state);
@@ -65,18 +83,20 @@ const collection = Page.fragment(
     ].toSorted();
     return h.section.class("page workloads-page").children(
       PageHeader(h, {
-        breadcrumbs: [{ label: "Infrastructure" }, { label: "Workloads" }],
-        title: "Workloads",
+        title: "Apps",
       }),
-      h.p
-        .class("workloads-note")
+      h.details
+        .class("workloads-scope")
         .children(
-          "Deployment and ReplicaSet inventory is controller-reported. Other groups are observed from Pods; their counts and health are pod-derived."
+          h.summary.children("About this list"),
+          h.p.children(
+            "Deployments show rollout state. Other entries group observed Pods by controller identity; terminal Pods are excluded from active readiness counts. Inactive ReplicaSets are hidden unless requested."
+          )
         ),
       h.p
         .attrs({ "aria-live": "polite", role: "status" })
         .children(
-          `${status} · ${sorted.length} of ${groups.length} observed groups · ${lastUpdatedAt ?? "update time unavailable"}`
+          `${status.length === 0 ? "" : `${status} · `}${sorted.length} of ${groups.length} observed groups`
         ),
       hasDeniedSource ? RetryDeniedWorkloadFeed(h) : null,
       CollectionToolbar(h, {
@@ -86,6 +106,9 @@ const collection = Page.fragment(
             : []),
           ...(search.namespace
             ? [{ id: "namespace", label: "Namespace", value: search.namespace }]
+            : []),
+          ...(search.revisions === "all"
+            ? [{ id: "revisions", label: "Revisions", value: "All" }]
             : []),
         ],
         filters: h.div.class("workloads-controls").children(
@@ -104,6 +127,19 @@ const collection = Page.fragment(
                   h.option.attrs({ value: namespace }).children(namespace)
                 )
               )
+          ),
+          h.label.class("workloads-revisions-toggle").children(
+            h.input
+              .attrs({
+                "aria-label": "Show inactive owned revisions",
+                checked: search.revisions === "all" ? "checked" : undefined,
+                type: "checkbox",
+              })
+              .on("change", ({ checked }) => ({
+                _tag: "Changed" as const,
+                revisions: checked ? ("all" as const) : undefined,
+              })),
+            "Show inactive revisions"
           ),
           h.label.children(
             h.span.children("Sort by"),
@@ -135,16 +171,23 @@ const collection = Page.fragment(
           _tag: "Changed" as const,
           filter: undefined,
           namespace: undefined,
+          revisions: undefined,
         }),
-        onRemove: (id) =>
-          id === "search"
-            ? { _tag: "Changed" as const, filter: undefined }
-            : { _tag: "Changed" as const, namespace: undefined },
+        onRemove: (id) => {
+          if (id === "search") {
+            return { _tag: "Changed" as const, filter: undefined };
+          }
+          if (id === "revisions") {
+            return { _tag: "Changed" as const, revisions: undefined };
+          }
+          return { _tag: "Changed" as const, namespace: undefined };
+        },
         onSearch: (value) => ({
           _tag: "Changed" as const,
           filter: value || undefined,
         }),
         placeholder: "Name, namespace, kind or UID",
+        savedViews: h.children.savedViews(),
         search: search.filter ?? "",
       }),
       WorkloadsList(h, sorted, groups)
@@ -170,6 +213,7 @@ const WorkloadsPage = Page.make({
       );
     },
   },
+  // slop: Route-scoped workload summaries and controls share one response state.
   view: (h) => {
     const reading = readStream(h.queries.workloads);
     const denied = reading.data?.status === "permission-denied";
@@ -188,8 +232,8 @@ const WorkloadsPage = Page.make({
         message = "Workload inventory unavailable. Retry the live watch.";
       }
       return h.section.class("page workloads-page").children(
+        PageHeader(h, { title: "Apps" }),
         h.children.savedViews(),
-        PageHeader(h, { title: "Workloads" }),
         h.p
           .attrs({
             role: reading.state === "down" || denied ? "alert" : "status",
@@ -201,20 +245,26 @@ const WorkloadsPage = Page.make({
       );
     }
     const watch = reading.data;
-    const status =
-      reading.state === "down"
-        ? "Reconnecting · showing last observed pods"
-        : freshness(watch.status);
     const groups = inventoryOf(
       watch.deployments,
       watch.replicaSets,
       watch.pods
+    );
+    const search = decodeWorkloadsSearch(
+      h.props.route._tag === "Workloads"
+        ? h.props.route.search.state
+        : undefined
     );
     const sourceStatus = {
       deployments: watch.deploymentStatus,
       pods: watch.podsStatus,
       replicaSets: watch.replicaSetsStatus,
     };
+    const statusSummary = statusSummaryOf(
+      reading.state === "down",
+      watch.status,
+      sourceStatus
+    );
     if (
       h.props.route._tag === "Workloads" &&
       h.props.route.params["*"].length > 0
@@ -222,19 +272,17 @@ const WorkloadsPage = Page.make({
       return WorkloadDetail(h, { groups, route: h.props.route, sourceStatus });
     }
     if (h.props.route._tag === "Workloads") {
-      return h.div
-        .class("collection-page-with-saved-views")
-        .children(
-          h.children.savedViews(),
-          collection(
-            h,
-            groups,
-            h.props.route,
-            `${status} · Deployments ${sourceStatus.deployments} · ReplicaSets ${sourceStatus.replicaSets} · Pods ${sourceStatus.pods}`,
-            watch.lastUpdatedAt,
-            Object.values(sourceStatus).includes("permission-denied")
-          )
-        );
+      return collection(
+        h,
+        search.revisions === "all"
+          ? groups
+          : groups.filter(
+              (group) => !isInactiveOwnedRevision(group, watch.deployments)
+            ),
+        h.props.route,
+        statusSummary,
+        Object.values(sourceStatus).includes("permission-denied")
+      );
     }
     return h.p
       .attrs({ role: "status" })

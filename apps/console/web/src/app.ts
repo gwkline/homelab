@@ -1,19 +1,22 @@
 import { SkipLink } from "@homelab/design/Accessibility";
-// The app shell: the sidebar, the theme toggle, and the routed pages.
-// The theme provider is hosted here so any depth can read and toggle it.
-// Every page, route and nav entry comes from the registry — this file
-// composes the shell and nothing else; a new page never edits it.
 import { IconSprite } from "@homelab/design/Icon";
 import { bindShortcuts } from "@homelab/design/Keyboard";
 import { Schema } from "effect";
 import { Command, Component, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import type { Html as HtmlTypes } from "effect/ui/html";
 
 import { MachineSavedFilter } from "./machines/saved-filter-decode.ts";
 import { childrenOf, navEntries } from "./registry/index.ts";
 import { AppRoute } from "./registry/routes.ts";
-import { ShellSidebar } from "./shell/sidebar.ts";
+import { lazyFallback } from "./shell/lazy-fallback.ts";
+import {
+  afterScheduledFocus,
+  focusPaletteInput,
+  isPodRoute,
+  isReferenceRoute,
+} from "./shell/route-helpers.ts";
+import { SearchTrigger } from "./shell/search-trigger.ts";
+import { focusMobileMenuToggle, ShellSidebar } from "./shell/sidebar.ts";
 import { ShellStatusbar } from "./shell/statusbar.ts";
 import { Theme, ThemeLayers, ThemeKind } from "./theme.ts";
 
@@ -21,18 +24,16 @@ import "./shell/shell.css";
 
 const AppMessage = UiSchema.TaggedEnum({
   ChangedRoute: { route: AppRoute },
+  CloseMobileMenu: {},
   ClosePalette: {},
   OpenPalette: {},
   PaletteMove: { count: Schema.Finite, delta: Schema.Finite },
   PalettePick: { route: AppRoute },
   PaletteQuery: { value: Schema.String },
+  ToggleMobileMenu: {},
 });
 
 const AppDef = Html.component({
-  // The pages are bound children, composed by the registry: the list
-  // keeps its scroll and results while a detail page is open, and the
-  // detail page is keyed by machine name, so leaving it ends its pod
-  // stream.
   children: ($) => ({
     ...childrenOf($.model.route, $.props.initialSavedFilters),
     palette:
@@ -72,6 +73,7 @@ const AppDef = Html.component({
   }),
   message: AppMessage,
   model: Schema.Struct({
+    mobileMenuOpen: Schema.Boolean,
     paletteHighlight: Schema.Finite,
     paletteOpen: Schema.Boolean,
     paletteQuery: Schema.String,
@@ -83,41 +85,44 @@ const AppDef = Html.component({
     initialTheme: ThemeKind,
     route: AppRoute,
   }),
-  // The shell reads the hosted theme so a toggle re-themes the whole
-  // page, not just <html>: tokens.css redefines tokens on any
-  // [data-theme] element, so a stale attribute here would pin the
-  // subtree to the initial theme.
+  // The shell owns the theme scope so every routed page updates together.
   reads: { theme: Theme },
 });
 
-const Sidebar = AppDef.fragment((h, route: AppRoute) =>
-  ShellSidebar(h, { entries: navEntries, route })
+const Sidebar = AppDef.fragment((h, route: AppRoute, expanded: boolean) =>
+  ShellSidebar(h, {
+    entries: navEntries,
+    expanded,
+    onNavigate: closeMobileMenu,
+    route,
+  })
 );
 
-const lazyFallback = <M>(
-  h: HtmlTypes.H<M>,
-  state: { readonly _tag: string }
-) => {
-  const failed = state._tag === "Failure";
-  return h.p
-    .attr("role", failed ? "alert" : "status")
-    .children(failed ? "Page failed. Reload." : "Opening page…");
-};
+const openPalette = afterScheduledFocus(
+  focusPaletteInput,
+  AppMessage.OpenPalette
+);
+const closeMobileMenu = afterScheduledFocus(
+  focusMobileMenuToggle,
+  AppMessage.CloseMobileMenu
+);
 
-const isPodRoute = (route: AppRoute): boolean =>
-  route._tag === "Pods" || route._tag === "Pod";
-
-const isReferenceRoute = (route: AppRoute): boolean =>
-  route._tag === "Events" || route._tag === "Knowledge";
-
-const openPalette = () => {
-  globalThis.requestAnimationFrame(() => {
-    globalThis.document
-      .querySelector<HTMLInputElement>(".palette-input")
-      ?.focus();
-  });
-  return AppMessage.OpenPalette();
-};
+const ShellHeader = AppDef.fragment(
+  (h, model: { readonly mobileMenuOpen: boolean }) =>
+    h.div.class("console-header").children(
+      SearchTrigger(h, openPalette),
+      h.children.statusbar(),
+      h.button
+        .class("mobile-menu-toggle")
+        .attrs({
+          "aria-controls": "console-navigation",
+          "aria-expanded": `${model.mobileMenuOpen}`,
+          type: "button",
+        })
+        .on("click", AppMessage.ToggleMobileMenu())
+        .children(model.mobileMenuOpen ? "Close" : "Menu")
+    )
+);
 
 const ReferencePage = AppDef.fragment((h, route: AppRoute) => {
   if (route._tag === "Events") {
@@ -133,6 +138,7 @@ const ReferencePage = AppDef.fragment((h, route: AppRoute) => {
 
 const AppNoDeps = AppDef.make({
   init: ($) => ({
+    mobileMenuOpen: false,
     paletteHighlight: 0,
     paletteOpen: false,
     paletteQuery: "",
@@ -148,7 +154,9 @@ const AppNoDeps = AppDef.make({
     ),
   ],
   update: {
-    ChangedRoute: ($, { route }) => $.evolve({ paletteOpen: false, route }),
+    ChangedRoute: ($, { route }) =>
+      $.evolve({ mobileMenuOpen: false, paletteOpen: false, route }),
+    CloseMobileMenu: ($) => $.evolve({ mobileMenuOpen: false }),
     ClosePalette: ($) => $.evolve({ paletteOpen: false }),
     OpenPalette: ($) =>
       $.evolve({ paletteHighlight: 0, paletteOpen: true, paletteQuery: "" }),
@@ -161,31 +169,31 @@ const AppNoDeps = AppDef.make({
       $.run(Router.push(AppRoute, route).pipe(Command.asNoop)),
     PaletteQuery: ($, { value }) =>
       $.evolve({ paletteHighlight: 0, paletteQuery: value }),
+    ToggleMobileMenu: ($) =>
+      $.evolve({ mobileMenuOpen: !$.model.mobileMenuOpen }),
   },
   view: (h, model) =>
     h.div
       .class("shell")
       .attrs({ "data-theme": h.reads.theme })
+      .on("keydown", (event) =>
+        event.key === "Escape" && model.mobileMenuOpen
+          ? closeMobileMenu()
+          : undefined
+      )
       .children(
         IconSprite(h),
         SkipLink(h),
-        Sidebar(h, model.route),
-        h.div.class("main-col").children(
-          h.button
-            .attrs({
-              "aria-keyshortcuts": "Meta+K Control+K",
-              id: "console-palette-trigger",
-              type: "button",
-            })
-            .class("palette-trigger")
-            .on("click", openPalette)
-            .children("Search", h.kbd.children("⌘/Ctrl K")),
-          h.children.statusbar(),
-          h.main
-            .attrs({ id: "main", tabindex: "0" })
-            .class("main")
-            .children(pageFor(h, model))
-        ),
+        Sidebar(h, model.route, model.mobileMenuOpen),
+        h.div
+          .class("main-col")
+          .children(
+            ShellHeader(h, model),
+            h.main
+              .attrs({ id: "main", tabindex: "0" })
+              .class("main")
+              .children(pageFor(h, model))
+          ),
         model.paletteOpen
           ? h.children.palette({
               fallback: () =>
@@ -195,7 +203,6 @@ const AppNoDeps = AppDef.make({
       ),
 });
 
-// The route picks the placed child; the nested branches name themselves.
 const pageFor = AppDef.fragment((h, model: { route: AppRoute }) => {
   if (model.route._tag === "Overview") {
     return h.children.overview();
@@ -275,8 +282,6 @@ const CommandPaletteLazy = Component.lazy("CommandPalette", () =>
   )
 );
 
-// Theme takes a required prop, so it is listed with the host's props
-// mapped onto it — the auth example's Session pattern.
 export const App = Component.provide(AppNoDeps, [
   { props: (host) => ({ theme: host.initialTheme }), provider: Theme },
   ThemeLayers,

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   issueKindsOf,
+  issueSummaryOf,
   matchesPodIssue,
   podIssuesOf,
 } from "../web/src/issues/issues-data.ts";
@@ -21,7 +22,7 @@ const pod = (patch: Partial<PodSummary> = {}): PodSummary => ({
 });
 
 describe("Pod issue projection", () => {
-  it("keeps active failure, unscheduled, unready and restart observations distinct", () => {
+  it("keeps active failure, unscheduled, and unready signals distinct", () => {
     expect(
       issueKindsOf(
         pod({
@@ -30,7 +31,7 @@ describe("Pod issue projection", () => {
           restarts: 3,
         })
       )
-    ).toEqual(["unhealthy", "unready", "restarts"]);
+    ).toEqual(["unhealthy", "unready"]);
     expect(
       issueKindsOf(
         pod({ phase: "Pending", nodeName: null, readyContainers: null })
@@ -39,7 +40,7 @@ describe("Pod issue projection", () => {
     expect(issueKindsOf(pod({ phase: "Failed" }))).toEqual(["unhealthy"]);
   });
 
-  it("does not turn unknown readiness, harmless waiting or unavailable restart data into issues", () => {
+  it("ignores terminal success, historical restarts, unknown readiness and harmless waiting", () => {
     expect(
       issueKindsOf(
         pod({
@@ -52,6 +53,26 @@ describe("Pod issue projection", () => {
     expect(
       issueKindsOf(pod({ totalContainers: 0, readyContainers: null }))
     ).toEqual([]);
+    expect(
+      issueKindsOf(pod({ phase: "Succeeded", readyContainers: 0, restarts: 9 }))
+    ).toEqual([]);
+    expect(issueKindsOf(pod({ restarts: 9 }))).toEqual([]);
+  });
+
+  it("summarizes current signals once in plain language", () => {
+    const [crashy] = podIssuesOf([
+      pod({ name: "crashy", waitingReason: "CrashLoopBackOff", restarts: 4 }),
+    ]);
+    const [unready] = podIssuesOf([
+      pod({ name: "unready", readyContainers: 1, totalContainers: 2 }),
+    ]);
+    expect(crashy).toBeDefined();
+    expect(unready).toBeDefined();
+    if (crashy === undefined || unready === undefined) {
+      return;
+    }
+    expect(issueSummaryOf(crashy)).toBe("Container restarting");
+    expect(issueSummaryOf(unready)).toBe("1 of 2 containers ready");
   });
 
   it("matches namespace, search and a combined issue filter", () => {
@@ -70,7 +91,7 @@ describe("Pod issue projection", () => {
       matchesPodIssue(issue, {
         filter: "CRASH",
         namespace: "sandbox",
-        status: "restarts",
+        status: "unhealthy",
       })
     ).toBe(true);
     expect(

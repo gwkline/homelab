@@ -2,6 +2,7 @@ export interface WorkloadsSearch {
   dir?: "asc" | "desc" | undefined;
   filter?: string | undefined;
   namespace?: string | undefined;
+  revisions?: "all" | undefined;
   sort?:
     | "name"
     | "namespace"
@@ -38,6 +39,7 @@ export const decodeWorkloadsSearch = (value?: string): WorkloadsSearch => {
     ...(params.has("namespace")
       ? { namespace: params.get("namespace") ?? "" }
       : {}),
+    ...(params.get("revisions") === "all" ? { revisions: "all" as const } : {}),
     ...(sort === undefined ? {} : { sort }),
     ...(params.has("uid") ? { uid: params.get("uid") ?? "" } : {}),
   };
@@ -55,6 +57,9 @@ export const encodeWorkloadsSearch = (
   }
   if (search.namespace !== undefined) {
     params.set("namespace", search.namespace);
+  }
+  if (search.revisions !== undefined) {
+    params.set("revisions", search.revisions);
   }
   if (search.sort !== undefined) {
     params.set("sort", search.sort);

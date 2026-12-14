@@ -9,6 +9,7 @@ import {
   routeAddress,
   routeMappingAvailability,
   routePort,
+  routePodReadiness,
   routesToService,
 } from "../web/src/services/services-routing.ts";
 
@@ -142,4 +143,19 @@ it("keeps absent, denied and stale mappings distinct", () => {
     ),
     /^Unknown:/u
   );
+});
+
+it("distinguishes selectorless, unknown, and zero-ready route observations", () => {
+  const api = service("agents");
+  assert.equal(
+    routePodReadiness({ ...api, selector: {} }, "live", true, 0),
+    "No selector"
+  );
+  assert.equal(
+    routePodReadiness(api, "permission-denied", false, 0),
+    "Ready Pods unknown · permission-denied"
+  );
+  assert.equal(routePodReadiness(api, "live", false, 0), "Ready Pods unknown");
+  assert.equal(routePodReadiness(api, "live", true, 0), "0 ready observed");
+  assert.equal(routePodReadiness(api, "live", true, 2), "2 ready observed");
 });

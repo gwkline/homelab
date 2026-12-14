@@ -13,30 +13,25 @@ let previousPods: PodIndex;
 let previousNamespaces: NamespaceIndex;
 let previousCommands: readonly PaletteCommand[] | undefined;
 
+const collectionRouteOfCommand: Record<string, () => AppRoute> = {
+  "route:events": () => AppRoute.Events({}),
+  "route:gallery": () => AppRoute.Gallery({}),
+  "route:issues": () => AppRoute.Issues({}),
+  "route:jobs": () => AppRoute.Jobs({}),
+  "route:knowledge": () => AppRoute.Knowledge({}),
+  "route:machines": () => AppRoute.Machines({}),
+  "route:namespaces": () => AppRoute.Namespaces({}),
+  "route:overview": () => AppRoute.Overview({}),
+  "route:pods": () => AppRoute.Pods({}),
+  "route:services": () => AppRoute.Services({}),
+  "route:storage": () => AppRoute.Storage({}),
+  "route:workloads": () => AppRoute.Workloads({ params: { "*": "" } }),
+};
+
 export const routeOfCommand = (id: string) => {
-  if (id === "route:overview") {
-    return AppRoute.Overview({});
-  }
-  if (id === "route:machines") {
-    return AppRoute.Machines({});
-  }
-  if (id === "route:gallery") {
-    return AppRoute.Gallery({});
-  }
-  if (id === "route:pods") {
-    return AppRoute.Pods({});
-  }
-  if (id === "route:workloads") {
-    return AppRoute.Workloads({ params: { "*": "" } });
-  }
-  if (id === "route:namespaces") {
-    return AppRoute.Namespaces({});
-  }
-  if (id === "route:storage") {
-    return AppRoute.Storage({});
-  }
-  if (id === "route:issues") {
-    return AppRoute.Issues({});
+  const collectionRoute = collectionRouteOfCommand[id];
+  if (collectionRoute !== undefined) {
+    return collectionRoute();
   }
   if (id.startsWith("namespace:")) {
     return AppRoute.Namespace({
@@ -71,10 +66,41 @@ export const commandListOf = (
     { id: "route:overview", section: "Navigate", title: "Overview" },
     { id: "route:machines", section: "Navigate", title: "Machines" },
     { id: "route:gallery", section: "Navigate", title: "Design Gallery" },
-    { id: "route:workloads", section: "Navigate", title: "Workloads" },
+    {
+      id: "route:workloads",
+      keywords: ["workloads", "deployments"],
+      section: "Navigate",
+      title: "Apps",
+    },
     {
       id: "route:issues",
+      keywords: ["pod issues", "unhealthy"],
+      section: "Navigate",
       title: "Issues",
+    },
+    {
+      id: "route:jobs",
+      keywords: ["cronjob", "cronjobs"],
+      section: "Navigate",
+      title: "Jobs",
+    },
+    {
+      id: "route:services",
+      keywords: ["services", "network"],
+      section: "Navigate",
+      title: "Networking",
+    },
+    {
+      id: "route:events",
+      keywords: ["timeline", "kubernetes"],
+      section: "Navigate",
+      title: "Events",
+    },
+    {
+      id: "route:knowledge",
+      keywords: ["reference", "docs", "search"],
+      section: "Navigate",
+      title: "Knowledge",
     },
     {
       id: "route:storage",

@@ -30,6 +30,6 @@ export const ServiceRoute = Route.make("/services/:namespace/:name", {
 export const ServicesNav: Omit<NavEntry, "href"> = {
   active: (route) => route._tag === "Services" || route._tag === "Service",
   group: "Infrastructure",
-  icon: "server",
+  icon: "network",
   label: "Services",
 };

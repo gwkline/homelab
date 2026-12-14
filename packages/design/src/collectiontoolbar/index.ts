@@ -12,7 +12,7 @@ export interface ActiveCollectionFilter {
   readonly value: string;
 }
 
-export interface CollectionToolbarOptions<M> {
+export interface CollectionToolbarOptions<M, R = never> {
   readonly active: readonly ActiveCollectionFilter[];
   readonly filters?: Slot<M> | undefined;
   readonly id: string;
@@ -20,15 +20,14 @@ export interface CollectionToolbarOptions<M> {
   readonly onClear?: (() => M) | undefined;
   readonly onRemove: (id: string) => M;
   readonly onSearch: (value: string) => M;
-  readonly savedViews?: Slot<M> | undefined;
+  readonly savedViews?: Slot<M, R> | undefined;
   readonly search: string;
-  readonly savedViewsLabel?: string | undefined;
   readonly placeholder?: string | undefined;
 }
 
-export const CollectionToolbar = <M>(
+export const CollectionToolbar = <M, R = never>(
   h: Html.H<M>,
-  options: CollectionToolbarOptions<M>
+  options: CollectionToolbarOptions<M, R>
 ) =>
   h.div
     .attrs({ "aria-label": `${options.label} controls`, role: "group" })
@@ -66,16 +65,7 @@ export const CollectionToolbar = <M>(
                   .class("collection-toolbar-panel")
                   .children(options.filters)
               ),
-        options.savedViews === undefined
-          ? null
-          : h.details
-              .class("collection-toolbar-disclosure collection-saved-views")
-              .children(
-                h.summary.children(options.savedViewsLabel ?? "Saved views"),
-                h.div
-                  .class("collection-toolbar-panel")
-                  .children(options.savedViews)
-              )
+        options.savedViews ?? null
       ),
       options.active.length === 0
         ? null

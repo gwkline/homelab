@@ -63,7 +63,7 @@ const JobsPage = Page.make({
       return h.section
         .class("page jobs-page")
         .children(
-          PageHeader(h, { title: "Jobs & CronJobs" }),
+          PageHeader(h, { title: "Jobs" }),
           h.p
             .attrs({ role: "status" })
             .children("Waiting for observed Pod and Event sources…")
