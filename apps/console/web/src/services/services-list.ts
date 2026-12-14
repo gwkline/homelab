@@ -33,6 +33,23 @@ const matchesService = (
     service.name.toLocaleLowerCase().includes(term) ||
     service.namespace.toLocaleLowerCase().includes(term));
 
+const serviceFeedWarnings = (
+  transport: string,
+  servicesStatus: ServicesWatch["servicesStatus"],
+  podsStatus: ServicesWatch["podsStatus"]
+) => {
+  const warnings: string[] = [];
+  if (transport === "down") {
+    warnings.push("Service RPC unavailable · showing last observed data");
+  } else if (servicesStatus !== "live") {
+    warnings.push(freshness(servicesStatus));
+  }
+  if (podsStatus !== "live") {
+    warnings.push(podStatusLabel(podsStatus));
+  }
+  return warnings;
+};
+
 export const ServiceList = Page.fragment(
   // slop: one fragment owns the service inventory, pod-derived scope, and URL-backed facets.
   (h, watch: ServicesWatch, route: AppRoute, transport: string) => {
@@ -65,6 +82,11 @@ export const ServiceList = Page.fragment(
         )
       );
     });
+    const feedWarnings = serviceFeedWarnings(
+      transport,
+      watch.servicesStatus,
+      watch.podsStatus
+    );
     const table = h.table.attrs({ "aria-label": "Services" }).children(
       h.thead.children(
         h.tr.children(
@@ -212,14 +234,15 @@ export const ServiceList = Page.fragment(
           filter: value || undefined,
         }),
         placeholder: "Name or namespace",
+        savedViews: h.children.savedViews(),
         search: search.filter ?? "",
       }),
-      h.p
-        .attrs({ role: "status" })
-        .class("services-freshness")
-        .children(
-          `${freshness(watch.servicesStatus)}${transport === "down" ? " · RPC unavailable; showing last observed data" : ""} · ${podStatusLabel(watch.podsStatus)} · last update ${watch.lastUpdatedAt ?? "unknown"}`
-        ),
+      feedWarnings.length === 0
+        ? null
+        : h.p
+            .attrs({ role: "status" })
+            .class("services-freshness")
+            .children(feedWarnings.join(" · ")),
       transport === "down" || watch.servicesStatus !== "live"
         ? h.a.attrs({ href: globalThis.location.href }).children("Retry")
         : null,

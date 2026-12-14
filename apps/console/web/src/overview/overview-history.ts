@@ -25,14 +25,10 @@ export const historyState = (
 };
 
 export const historyCaption = (
-  label: string,
   stale: boolean,
   state: SparklineState,
   gaps: number
 ): string => {
-  if (label === "Disk") {
-    return "History unavailable: no cluster capacity denominator is available for the existing disk readings.";
-  }
   if (stale) {
     return "Trend query failed; showing the last successful samples.";
   }
@@ -48,5 +44,3 @@ export const historyCaption = (
   }
   return "Percent of total cluster capacity.";
 };
-
-export const diskHistoryState: SparklineState = { _tag: "unavailable" };

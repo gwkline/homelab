@@ -63,7 +63,6 @@ const Issues = Page.fragment((h, watch: PodsWatch, route: AppRoute) => {
       )
     );
   return h.section.class("page issues-page").children(
-    h.children.savedViews(),
     IssuesTitle(h),
     h.p
       .class("issues-description")
@@ -75,7 +74,7 @@ const Issues = Page.fragment((h, watch: PodsWatch, route: AppRoute) => {
       .attrs({ "aria-live": "polite", role: "status" })
       .class("issues-freshness")
       .children(
-        `${statusText(watch.status)} · last update ${watch.lastUpdatedAt ?? "unknown"} · ${matching.length} of ${issues.length} Pods with observed issue signals`
+        `${watch.status === "live" ? "" : `${statusText(watch.status)} · `}${matching.length} of ${issues.length} Pods with observed issue signals`
       ),
     matching.length === 0
       ? h.p

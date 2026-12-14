@@ -10,7 +10,6 @@ import { RetryDeniedWorkloadFeed, WorkloadDetail } from "./workload-detail.ts";
 import { WorkloadsList } from "./workloads-list.ts";
 import type { Group } from "./workloads-model.ts";
 import {
-  freshness,
   inventoryOf,
   identity,
   matches,
@@ -31,6 +30,25 @@ const sortOf = (value: string) =>
     ["name", "namespace", "kind", "pods", "health", "age", "readiness"] as const
   ).find((candidate) => candidate === value);
 
+const statusSummaryOf = (
+  transportDown: boolean,
+  status: string,
+  sources: Readonly<Record<string, string>>
+) => {
+  let feedStatus = "";
+  if (transportDown || status === "reconnecting") {
+    feedStatus = "Reconnecting · showing last observed inventory";
+  } else if (status === "permission-denied") {
+    feedStatus = "Pod access denied · showing last observed inventory";
+  }
+  const sourceWarnings = Object.entries(sources)
+    .filter(([, source]) => source !== "live")
+    .map(([name, source]) => `${name} ${source}`);
+  return [feedStatus, ...sourceWarnings]
+    .filter((value) => value.length > 0)
+    .join(" · ");
+};
+
 // slop: collection sorting, route facets, and controller counts form one row projection.
 const collection = Page.fragment(
   // slop: collection sorting, route facets, and controller counts form one row projection.
@@ -39,7 +57,6 @@ const collection = Page.fragment(
     groups: Group[],
     route: Extract<AppRoute, { _tag: "Workloads" }>,
     status: string,
-    lastUpdatedAt: string | null,
     hasDeniedSource: boolean
   ) => {
     const search = decodeWorkloadsSearch(route.search.state);
@@ -76,7 +93,7 @@ const collection = Page.fragment(
       h.p
         .attrs({ "aria-live": "polite", role: "status" })
         .children(
-          `${status} · ${sorted.length} of ${groups.length} observed groups · ${lastUpdatedAt ?? "update time unavailable"}`
+          `${status.length === 0 ? "" : `${status} · `}${sorted.length} of ${groups.length} observed groups`
         ),
       hasDeniedSource ? RetryDeniedWorkloadFeed(h) : null,
       CollectionToolbar(h, {
@@ -145,6 +162,7 @@ const collection = Page.fragment(
           filter: value || undefined,
         }),
         placeholder: "Name, namespace, kind or UID",
+        savedViews: h.children.savedViews(),
         search: search.filter ?? "",
       }),
       WorkloadsList(h, sorted, groups)
@@ -188,8 +206,8 @@ const WorkloadsPage = Page.make({
         message = "Workload inventory unavailable. Retry the live watch.";
       }
       return h.section.class("page workloads-page").children(
-        h.children.savedViews(),
         PageHeader(h, { title: "Workloads" }),
+        h.children.savedViews(),
         h.p
           .attrs({
             role: reading.state === "down" || denied ? "alert" : "status",
@@ -201,10 +219,6 @@ const WorkloadsPage = Page.make({
       );
     }
     const watch = reading.data;
-    const status =
-      reading.state === "down"
-        ? "Reconnecting · showing last observed pods"
-        : freshness(watch.status);
     const groups = inventoryOf(
       watch.deployments,
       watch.replicaSets,
@@ -215,6 +229,11 @@ const WorkloadsPage = Page.make({
       pods: watch.podsStatus,
       replicaSets: watch.replicaSetsStatus,
     };
+    const statusSummary = statusSummaryOf(
+      reading.state === "down",
+      watch.status,
+      sourceStatus
+    );
     if (
       h.props.route._tag === "Workloads" &&
       h.props.route.params["*"].length > 0
@@ -222,19 +241,13 @@ const WorkloadsPage = Page.make({
       return WorkloadDetail(h, { groups, route: h.props.route, sourceStatus });
     }
     if (h.props.route._tag === "Workloads") {
-      return h.div
-        .class("collection-page-with-saved-views")
-        .children(
-          h.children.savedViews(),
-          collection(
-            h,
-            groups,
-            h.props.route,
-            `${status} · Deployments ${sourceStatus.deployments} · ReplicaSets ${sourceStatus.replicaSets} · Pods ${sourceStatus.pods}`,
-            watch.lastUpdatedAt,
-            Object.values(sourceStatus).includes("permission-denied")
-          )
-        );
+      return collection(
+        h,
+        groups,
+        h.props.route,
+        statusSummary,
+        Object.values(sourceStatus).includes("permission-denied")
+      );
     }
     return h.p
       .attrs({ role: "status" })

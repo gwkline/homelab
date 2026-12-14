@@ -155,7 +155,6 @@ const StoragePage = StoragePageDef.make({
       .attrs({ "aria-label": "Storage" })
       .class("page", "storage-page")
       .children(
-        h.children.savedViews(),
         PageHeader(h, {
           title: "Storage",
         }),
@@ -173,6 +172,7 @@ const StoragePage = StoragePageDef.make({
           onRemove: () => StorageMessage.UpdatedFilter({ value: "" }),
           onSearch: (value) => StorageMessage.UpdatedFilter({ value }),
           placeholder: "Search namespace or claim…",
+          savedViews: h.children.savedViews(),
           search: route.search.filter ?? "",
         }),
         h.div.class("storage-insight-controls").children(

@@ -189,10 +189,10 @@ const Events = Page.fragment((h, watch: EventsWatch, route: AppRoute) => {
       filter: value || undefined,
     }),
     placeholder: "Reason, object or namespace",
+    savedViews: h.children.savedViews(),
     search: search.filter ?? "",
   });
   return h.section.class("page events-page").children(
-    h.children.savedViews(),
     title(h),
     h.p
       .class("events-description")
@@ -204,7 +204,7 @@ const Events = Page.fragment((h, watch: EventsWatch, route: AppRoute) => {
       .attrs({ "aria-live": "polite", role: "status" })
       .class("events-freshness")
       .children(
-        `${statusText(watch)} · last update ${watch.lastUpdatedAt ?? "unknown"} · ${events.length} of ${watch.events.length} Events`
+        `${watch.status === "live" ? "" : `${statusText(watch)} · `}${events.length} of ${watch.events.length} Events`
       ),
     events.length === 0
       ? h.p

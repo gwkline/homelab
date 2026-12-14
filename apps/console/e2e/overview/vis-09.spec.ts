@@ -43,13 +43,13 @@ test("VIS-09 chart text describes visible values and real Machines and Overview 
   cpuReadings = [];
   await page.goto(console.url);
   const overviewSpark = page.getByRole("img", {
-    name: /CPU usage over the last six hours/u,
+    name: /CPU utilization over the last six hours/u,
   });
   await expect(overviewSpark).toBeVisible();
   await expect.poll(() => cpuReadings.length).toBeGreaterThan(0);
   const latest = cpuReadings.at(-1) ?? Number.NaN;
   const expectedName =
-    `CPU usage over the last six hours: latest ${formatPercent(latest)}, ` +
+    `CPU utilization over the last six hours: latest ${formatPercent(latest)}, ` +
     `range ${formatPercent(Math.min(...cpuReadings))}–${formatPercent(Math.max(...cpuReadings))}`;
   await expect(overviewSpark).toHaveAccessibleName(expectedName);
   await expect(

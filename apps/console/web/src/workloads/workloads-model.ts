@@ -1,4 +1,3 @@
-import type { PodsWatch } from "@homelab/api/machines";
 import type {
   DeploymentInventory,
   ReplicaSetInventory,
@@ -238,16 +237,6 @@ export const sortValue = (
     return group.kind;
   }
   return group.name;
-};
-
-export const freshness = (status: PodsWatch["status"]) => {
-  if (status === "live") {
-    return "Live";
-  }
-  if (status === "reconnecting") {
-    return "Reconnecting · showing last observed pods";
-  }
-  return "Access denied · showing last observed workload data";
 };
 
 export const linkTo = (group: Group) =>

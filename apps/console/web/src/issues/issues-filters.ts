@@ -112,6 +112,7 @@ export const IssuesFilters = IssuesPageDef.fragment(
         filter: value || undefined,
       }),
       placeholder: "Pod, namespace, node or waiting reason",
+      savedViews: h.children.savedViews(),
       search: search.filter ?? "",
     });
   }

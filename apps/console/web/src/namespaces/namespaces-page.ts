@@ -100,8 +100,8 @@ const Page = Def.make({
       return h.section
         .class("page namespaces-page")
         .children(
-          h.children.savedViews(),
           header,
+          h.children.savedViews(),
           h.p
             .attrs({ role: inventory.state === "denied" ? "alert" : "status" })
             .children(initialText),
@@ -156,16 +156,21 @@ const Page = Def.make({
                   .children("Browse services")
               )
             );
+      let inventoryStatus: string;
+      if (inventory.state === "down" || inventory.state === "reconnecting") {
+        inventoryStatus =
+          "Namespace feed reconnecting · showing last observed inventory";
+      } else if (inventory.data.status === "live") {
+        inventoryStatus = `${inventory.data.namespaces.length} namespaces observed`;
+      } else {
+        inventoryStatus = `Namespace inventory ${inventory.data.status} · Pod and Service counts may be partial`;
+      }
       return h.section
         .class("page namespaces-page")
         .children(
-          h.children.savedViews(),
           header,
-          h.p
-            .attrs({ role: "status" })
-            .children(
-              `Namespace inventory ${inventory.data.status}; observed ${inventory.data.lastUpdatedAt}. Pod and Service counts reflect their own feed availability.`
-            ),
+          h.children.savedViews(),
+          h.p.attrs({ role: "status" }).children(inventoryStatus),
           body
         );
     }
@@ -178,7 +183,6 @@ const Page = Def.make({
       .filter((row) => namespaceMatches(row, search.filter ?? "", phase))
       .toSorted((a, b) => compareNamespaceRows(a, b, sort, direction));
     return h.section.class("page namespaces-page").children(
-      h.children.savedViews(),
       header,
       h.p
         .attrs({ role: "status" })
@@ -222,6 +226,7 @@ const Page = Def.make({
           filter: value || undefined,
         }),
         placeholder: "Name or label",
+        savedViews: h.children.savedViews(),
         search: search.filter ?? "",
       }),
       visible.length === 0
