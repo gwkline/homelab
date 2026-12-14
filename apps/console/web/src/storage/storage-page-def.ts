@@ -7,11 +7,12 @@ import type {
   StorageTrendSeries,
 } from "@homelab/api/storage";
 import { Schema } from "effect";
-import { UiSchema } from "effect/ui";
+import { Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { WatchMachines } from "../machines/queries.ts";
 import { AppRoute } from "../registry/routes.ts";
+import { LocalDiskPanelLive } from "./local-disk-panel.ts";
 import { GetStorage, GetStorageTrends, GetVolumeHistory } from "./queries.ts";
 
 export const StorageSort = Schema.Literals([
@@ -33,6 +34,7 @@ export const StorageMessage = UiSchema.TaggedEnum({
   ChangeRange: { value: Schema.Literals(["1h", "6h", "24h", "7d"]) },
   ClearSelection: {},
   HoveredHistory: { at: Schema.NullOr(Schema.Finite) },
+  LocalDiskPanelChanged: {},
   PickedSort: { column: StorageSort },
   SelectedVolume: {
     claim: Schema.String,
@@ -46,6 +48,12 @@ const rangeOf = (route: AppRoute): StorageRange =>
   route._tag === "Storage" ? (route.search.range ?? "24h") : "24h";
 
 export const StoragePageDef = Html.component({
+  children: ($) => ({
+    localDisk: Component.child(LocalDiskPanelLive, {
+      onEmit: () => StorageMessage.LocalDiskPanelChanged(),
+      props: { route: $.props.route },
+    }),
+  }),
   message: StorageMessage,
   model: Schema.Struct({ historyHoverAt: Schema.NullOr(Schema.Finite) }),
   name: "StoragePage",

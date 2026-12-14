@@ -4,7 +4,6 @@ import { Command, Component, Router } from "effect/ui";
 
 import { readQuery, readStream } from "../data/reading.ts";
 import { AppRoute } from "../registry/routes.ts";
-import { LocalDiskPanelLive } from "./local-disk-panel.ts";
 import { StorageQueries } from "./queries.ts";
 import { StorageCollection, StorageStatus } from "./storage-collection.ts";
 import {
@@ -100,6 +99,7 @@ const StoragePage = StoragePageDef.make({
         : $.model;
     },
     HoveredHistory: ($, { at }) => $.evolve({ historyHoverAt: at }),
+    LocalDiskPanelChanged: ($) => $.model,
     PickedSort: ($, { column }) => {
       const { route } = $.props;
       if (route._tag !== "Storage") {
@@ -158,7 +158,10 @@ const StoragePage = StoragePageDef.make({
         PageHeader(h, {
           title: "Storage",
         }),
-        LocalDiskPanelLive(h, {}),
+        h.children.localDisk({
+          fallback: () =>
+            h.p.attr("role", "status").children("Opening local storage…"),
+        }),
         CollectionToolbar(h, {
           active: route.search.filter
             ? [{ id: "search", label: "Search", value: route.search.filter }]

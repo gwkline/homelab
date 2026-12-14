@@ -125,6 +125,78 @@ test("Storage navigation, URL state, responsive views, themes and accessibility"
   expect(noHorizontalOverflow).toBe(true);
 });
 
+test("local disk fixture has scoped drilldown and accessible history", async ({
+  localDiskConsole,
+  page,
+}, testInfo) => {
+  const fixture = await localDiskConsole();
+  await page.setViewportSize({ height: 900, width: 1280 });
+  await page.goto(`${fixture.url}/storage?range=7d`);
+  const panel = page.getByRole("region", {
+    name: "Directory and worktree size history",
+  });
+  await expect(panel).toBeVisible();
+  await expect(
+    page.getByText(/Some filesystem or directory observations are incomplete/u)
+  ).toBeVisible();
+  await expect(
+    page.getByText(/Physical SSD identity is unsupported/u)
+  ).toBeVisible();
+  await expect(panel.getByText(/\+2\.0 GiB/u)).toBeVisible();
+  await panel.getByRole("button", { name: "Sort by name" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(
+    panel.getByRole("button", { name: "Sort by name" })
+  ).toHaveAttribute("aria-pressed", "true");
+  const worktree = panel.getByRole("link", {
+    name: "worktree · Console checkout fixture",
+  });
+  await worktree.focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/disk=fixture-worktree/u);
+  await expect(
+    page.getByRole("heading", { name: "worktree · Console checkout fixture" })
+  ).toBeVisible();
+  const localChart = page.locator(".storage-detail .ts-frame");
+  await expect(localChart).toBeVisible();
+  await localChart.focus();
+  await localChart.press("ArrowRight");
+  await expect(page.locator(".storage-detail .chart-readout")).toContainText(
+    "Console checkout fixture"
+  );
+  await expect(page.locator(".storage-detail .chart-readout")).toContainText(
+    "Dec"
+  );
+  await page.evaluate(() => {
+    document.querySelector(".main")?.scrollTo(0, 0);
+  });
+  const target = testInfo.outputPath("local-disk-fixture-wide-light.png");
+  mkdirSync(path.dirname(target), { mode: 0o700, recursive: true });
+  chmodSync(path.dirname(target), 0o700);
+  await page.screenshot({ fullPage: true, path: target });
+  chmodSync(target, 0o600);
+  await expectAccessible(page);
+
+  await page.getByRole("button", { name: /dark theme/iu }).click();
+  await expect(page.locator(".shell")).toHaveAttribute("data-theme", "dark");
+  const wideDark = testInfo.outputPath("local-disk-fixture-wide-dark.png");
+  await page.screenshot({ fullPage: true, path: wideDark });
+  chmodSync(wideDark, 0o600);
+  await expectAccessible(page);
+  await page.setViewportSize({ height: 900, width: 390 });
+  const narrow = testInfo.outputPath("local-disk-fixture-narrow-dark.png");
+  await page.screenshot({ fullPage: true, path: narrow });
+  chmodSync(narrow, 0o600);
+  await expectAccessible(page);
+  await page.getByRole("button", { name: /light theme/iu }).click();
+  const narrowLight = testInfo.outputPath(
+    "local-disk-fixture-narrow-light.png"
+  );
+  await page.screenshot({ fullPage: true, path: narrowLight });
+  chmodSync(narrowLight, 0o600);
+  await expectAccessible(page);
+});
+
 test("Storage distinguishes empty, partial, denied, failed and unavailable metrics", async ({
   page,
   storageConsole,
