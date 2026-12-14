@@ -3,6 +3,7 @@ import { AsyncResult } from "effect/reactivity";
 import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
+import { savedViewsChild } from "../collection-saved-views/component.ts";
 import { WatchEvents } from "../events/queries.ts";
 import { AppRoute } from "../registry/routes.ts";
 import { WatchPod } from "./pod-detail-queries.ts";
@@ -10,6 +11,12 @@ import { WatchPods } from "./queries.ts";
 import { WatchPodLogs } from "./watch-pod-logs.ts";
 
 export const PodsPageDef = Html.component({
+  children: ($) => ({
+    savedViews: savedViewsChild(
+      $.props.route._tag === "Pods" ? "pods" : null,
+      $.props.route._tag === "Pods" ? $.props.route.search : {}
+    ),
+  }),
   message: UiSchema.TaggedEnum({
     LogsChanged: {
       container: Schema.optional(Schema.NullOr(Schema.String)),

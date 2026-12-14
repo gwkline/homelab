@@ -10,6 +10,7 @@ import { Schema } from "effect";
 import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
+import { savedViewsChild } from "../collection-saved-views/component.ts";
 import { WatchMachines } from "../machines/queries.ts";
 import { AppRoute } from "../registry/routes.ts";
 import { GetStorage, GetStorageTrends, GetVolumeHistory } from "./queries.ts";
@@ -46,6 +47,12 @@ const rangeOf = (route: AppRoute): StorageRange =>
   route._tag === "Storage" ? (route.search.range ?? "24h") : "24h";
 
 export const StoragePageDef = Html.component({
+  children: ($) => ({
+    savedViews: savedViewsChild(
+      $.props.route._tag === "Storage" ? "storage" : null,
+      $.props.route._tag === "Storage" ? $.props.route.search : {}
+    ),
+  }),
   message: StorageMessage,
   model: Schema.Struct({ historyHoverAt: Schema.NullOr(Schema.Finite) }),
   name: "StoragePage",

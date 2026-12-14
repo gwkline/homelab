@@ -5,6 +5,7 @@ import { Layer, Schema } from "effect";
 import { Command, Component, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
+import { savedViewsChild } from "../collection-saved-views/component.ts";
 import { readStream } from "../data/reading.ts";
 import { WatchPods } from "../pods/queries.ts";
 import { AppRoute } from "../registry/routes.ts";
@@ -12,19 +13,24 @@ import { WatchServices } from "../services/queries.ts";
 import { ServicesClientLive } from "../services/services-client.ts";
 import {
   isNamespaceColumn,
-  namespaceColumns,
   namespaceMatches,
   namespaceRows,
   compareNamespaceRows,
 } from "./namespace-data.ts";
 import { namespaceInitialMessage } from "./namespace-initial.ts";
-import { ariaSortOf } from "./namespace-sort.ts";
 import { NamespacesClientLive } from "./namespaces-client.ts";
+import { NamespacesTable } from "./namespaces-table.ts";
 import { WatchNamespaces } from "./queries.ts";
 
 import "./namespaces.css";
 
 const Def = Html.component({
+  children: ($) => ({
+    savedViews: savedViewsChild(
+      $.props.route._tag === "Namespaces" ? "namespaces" : null,
+      $.props.route._tag === "Namespaces" ? $.props.route.search : {}
+    ),
+  }),
   message: UiSchema.TaggedEnum({
     Changed: {
       dir: Schema.optional(Schema.Literals(["asc", "desc"])),
@@ -94,6 +100,7 @@ const Page = Def.make({
       return h.section
         .class("page namespaces-page")
         .children(
+          h.children.savedViews(),
           header,
           h.p
             .attrs({ role: inventory.state === "denied" ? "alert" : "status" })
@@ -152,6 +159,7 @@ const Page = Def.make({
       return h.section
         .class("page namespaces-page")
         .children(
+          h.children.savedViews(),
           header,
           h.p
             .attrs({ role: "status" })
@@ -170,6 +178,7 @@ const Page = Def.make({
       .filter((row) => namespaceMatches(row, search.filter ?? "", phase))
       .toSorted((a, b) => compareNamespaceRows(a, b, sort, direction));
     return h.section.class("page namespaces-page").children(
+      h.children.savedViews(),
       header,
       h.p
         .attrs({ role: "status" })
@@ -223,63 +232,16 @@ const Page = Def.make({
                 ? "No namespaces match these filters."
                 : "No namespaces are present in the observed inventory."
             )
-        : h.div.class("namespaces-table-wrap").children(
-            h.table
-              .attrs({ "aria-label": "Kubernetes namespace inventory" })
-              .children(
-                h.thead.children(
-                  h.tr.children(
-                    ...namespaceColumns.map((column) =>
-                      h.th
-                        .attrs({
-                          "aria-sort": ariaSortOf(sort === column, direction),
-                          scope: "col",
-                        })
-                        .children(
-                          h.button
-                            .attrs({ type: "button" })
-                            .on("click", () => ({
-                              _tag: "Changed" as const,
-                              dir:
-                                sort === column && direction > 0
-                                  ? ("desc" as const)
-                                  : ("asc" as const),
-                              sort: column,
-                            }))
-                            .children(column)
-                        )
-                    )
-                  )
-                ),
-                h.tbody.children(
-                  ...visible.map((row) =>
-                    h.tr.key(row.name).children(
-                      h.th.attrs({ scope: "row" }).children(
-                        h.a
-                          .attrs({
-                            href: AppRoute.Namespace.href({
-                              params: { namespace: row.name },
-                            }),
-                          })
-                          .children(row.name)
-                      ),
-                      h.td.attrs({ "data-label": "Phase" }).children(row.phase),
-                      h.td
-                        .attrs({ "data-label": "Pods" })
-                        .children(
-                          row.pods === null ? "Unavailable" : String(row.pods)
-                        ),
-                      h.td
-                        .attrs({ "data-label": "Services" })
-                        .children(
-                          row.services === null
-                            ? "Unavailable"
-                            : String(row.services)
-                        )
-                    )
-                  )
-                )
-              )
+        : NamespacesTable(
+            h,
+            visible,
+            sort,
+            direction,
+            (column, nextDirection) => ({
+              _tag: "Changed" as const,
+              dir: nextDirection > 0 ? "asc" : "desc",
+              sort: column,
+            })
           )
     );
   },

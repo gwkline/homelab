@@ -63,6 +63,7 @@ const Issues = Page.fragment((h, watch: PodsWatch, route: AppRoute) => {
       )
     );
   return h.section.class("page issues-page").children(
+    h.children.savedViews(),
     IssuesTitle(h),
     h.p
       .class("issues-description")
@@ -191,6 +192,7 @@ const IssuesPage = Page.make({
       return h.section
         .class("page issues-page")
         .children(
+          h.children.savedViews(),
           IssuesTitle(h),
           reading.state === "down" || denied
             ? h.div
@@ -214,6 +216,7 @@ const IssuesPage = Page.make({
       return h.section
         .class("page issues-page")
         .children(
+          h.children.savedViews(),
           IssuesTitle(h),
           h.p
             .attrs({ role: "status" })
