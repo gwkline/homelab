@@ -1,0 +1,5 @@
+# Reclaimer decision port
+
+`@homelab/domain/factory-reclaimer` is a pure, typed plan for the decisions in `run-reclaimer.sh`. It preserves configured repository order and the oldest-updated-first order returned by the candidate query, excludes issues already stuck, queued, in progress, or attached to a draft PR, checks for an open `code-pr` PR before comments, and chooses at most one action per tick. Unavailable reads are explicit and skip the affected candidate or repository. Marker attempts, timestamp parsing fallback, cooldown hours, and the attempt limit retain the shell behavior.
+
+This branch does not change the shell reclaimer or wire the planner into a runtime caller. It performs no GitHub reads or writes. The offline tests run the current shell script against stubbed `gh` and `date` commands with a fixed UTC clock, then compare its selected action with the typed planner. A later cutover must connect the typed plan to the existing read and write adapters before changing the CronJob runtime.
