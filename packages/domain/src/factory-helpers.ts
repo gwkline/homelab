@@ -124,3 +124,42 @@ export const classifyChecksJson = (json: string): FactoryCheckVerdict =>
       return classifyValues(values);
     },
   });
+
+const PROTECTED_PATH_PREFIXES = [
+  ".github/",
+  "apps/factory/reviewer/",
+  "apps/factory/collector/",
+  "apps/factory/lib/",
+] as const;
+
+/** Returns grep's protected input lines in order, retaining duplicates and LF endings. */
+export const factoryProtectedPaths = (input?: string): string => {
+  const matches = (input ?? "")
+    .split("\n")
+    .filter(
+      (path) =>
+        path === "renovate.json" ||
+        PROTECTED_PATH_PREFIXES.some((prefix) => path.startsWith(prefix))
+    );
+  return matches.length === 0 ? "" : `${matches.join("\n")}\n`;
+};
+
+/** Returns verify_for's command as inert shell text, including echo's LF. */
+export const verifyFor = (repo?: string): string => {
+  if (repo?.includes("launchpad")) {
+    return "cargo check --workspace --all-targets\n";
+  }
+  if (repo?.includes("homelab")) {
+    return 'for f in $(git diff --name-only HEAD -- \'*.sh\'); do shellcheck -s sh "$f" 2>/dev/null || dash -n "$f" || exit 1; done; echo verify-ok\n';
+  }
+  return "\n";
+};
+
+/** Mirrors factory_medic_marker; None represents either required arg being absent or empty. */
+export const factoryMedicMarker = (
+  headSha?: string,
+  state?: string
+): Option.Option<string> =>
+  headSha && state
+    ? Option.some(`factory:medic:${headSha}:${state}`)
+    : Option.none();
