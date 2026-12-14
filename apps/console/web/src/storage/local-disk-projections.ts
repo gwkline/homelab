@@ -11,8 +11,16 @@ export const localDiskStateText = {
   failed: "Filesystem usage response could not be read.",
   partial: "Some filesystem or directory observations are incomplete.",
   unavailable: "Filesystem usage source unavailable.",
-  unconfigured:
-    "Unconfigured · no host paths scanned. Physical SSD attribution is unsupported. Enabling requires reviewed roots, mount boundaries, bounded scans, and safe Git object handling.",
+  unconfigured: "Unconfigured · no host paths scanned.",
+} as const;
+
+export const localDiskSummary = {
+  available: "Host storage readings available",
+  empty: "No host storage readings",
+  failed: "Host storage unavailable",
+  partial: "Some host storage readings incomplete",
+  unavailable: "Host storage unavailable",
+  unconfigured: "Host storage isn't connected",
 } as const;
 
 export const rangeOf = (route: AppRoute): StorageRange =>

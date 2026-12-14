@@ -33,6 +33,6 @@ export const StorageRoute = Route.make("/storage", {
 export const StorageNav: Omit<NavEntry, "href"> = {
   active: (route) => route._tag === "Storage",
   group: "Infrastructure",
-  icon: "database",
+  icon: "hardDrive",
   label: "Storage",
 };
