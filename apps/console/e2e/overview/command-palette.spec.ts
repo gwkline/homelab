@@ -32,6 +32,30 @@ test("the shell palette opens from its shortcut and restores focus on Escape", a
   await expect(trigger).toBeFocused();
 });
 
+test("the palette keeps common technical route names searchable", async ({
+  console,
+  page,
+}) => {
+  await page.goto(console.url);
+  await page.keyboard.press("Control+k");
+  const input = page.getByRole("combobox", { name: "Search commands" });
+  // oxlint-disable no-await-in-loop -- input state is intentionally changed serially.
+  for (const [query, result] of [
+    ["apps", "Workloads"],
+    ["cronjobs", "Jobs"],
+    ["networking", "Services"],
+    ["timeline", "Events"],
+  ]) {
+    await input.fill(query);
+    await expect(
+      page.getByRole("dialog", { name: "Command palette" }).getByText(result, {
+        exact: true,
+      })
+    ).toBeVisible();
+  }
+  // oxlint-enable no-await-in-loop
+});
+
 test("route and palette modules load on first use instead of at shell startup", async ({
   console,
   page,
@@ -63,7 +87,10 @@ test("route and palette modules load on first use instead of at shell startup", 
   ).toBe(true);
   await page.keyboard.press("Escape");
 
-  await page.getByRole("link", { exact: true, name: "Machines" }).click();
+  await page
+    .getByRole("navigation", { name: "Console" })
+    .getByRole("link", { exact: true, name: "Machines" })
+    .click();
   await expect(page.getByRole("heading", { name: "Machines" })).toBeVisible();
   expect(
     scripts.some((url) => /machines-page-[A-Za-z0-9_-]+\.js$/u.test(url))
@@ -85,7 +112,14 @@ test("mobile shell navigation wraps cleanly and keeps its keyboard focus visible
 }) => {
   await page.setViewportSize({ height: 844, width: 320 });
   await page.goto(console.url);
+  await page.keyboard.press("Tab");
+  await expect(
+    page.getByRole("link", { name: "Skip to main content" })
+  ).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: /Search/u })).toBeFocused();
 
+  await page.getByRole("button", { name: "Menu" }).click();
   const links = page.locator(".sidebar-link");
   await expect(links).toHaveCount(10);
   const bounds = await links.evaluateAll((items) =>
@@ -102,15 +136,6 @@ test("mobile shell navigation wraps cleanly and keeps its keyboard focus visible
   expect(
     await page.locator("body").evaluate((body) => body.scrollWidth)
   ).toBeLessThanOrEqual(320);
-
-  await page.keyboard.press("Tab");
-  await expect(
-    page.getByRole("link", { name: "Skip to main content" })
-  ).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(
-    page.getByRole("link", { exact: true, name: "Overview" })
-  ).toBeFocused();
 });
 
 test("machine detail commands use loaded machines and restore the URL after reload", async ({

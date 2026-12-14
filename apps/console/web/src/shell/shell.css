@@ -1,21 +1,17 @@
-/* The shell fills the viewport; the page and sidebar each own their scroll. */
-
+/* The sidebar and page each own their scroll; shell controls stay visible. */
 .shell {
   display: grid;
-  /* minmax(0, …): the track must shrink below its content's min width —
-   * the wide data table and the charts scroll inside their own
-   * viewports instead of widening the page. */
   grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
   height: 100vh;
   height: 100dvh;
   overflow: hidden;
+  background: var(--bg);
 }
 
 .sidebar {
-  position: relative;
   display: flex;
   flex-direction: column;
-  gap: var(--s4);
+  gap: var(--s6);
   height: 100%;
   overflow-y: auto;
   padding: var(--s4) var(--s3);
@@ -25,18 +21,20 @@
 
 .sidebar-brand {
   display: flex;
-  flex-direction: column;
+  align-items: baseline;
   gap: var(--s1);
-  padding: 0 var(--s2);
+  padding: var(--s1) var(--s2);
 }
 
 .sidebar-mark {
   font-size: var(--text-md);
   font-weight: var(--weight-semibold);
+  letter-spacing: -0.02em;
 }
 
-.sidebar-sub {
-  color: var(--fg-muted);
+.sidebar-sub,
+.sidebar-group-label {
+  color: var(--fg-subtle);
   font-size: var(--text-xs);
 }
 
@@ -47,18 +45,14 @@
 }
 
 .sidebar-group-label {
-  color: var(--fg-subtle);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
   padding: 0 var(--s2);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  font-weight: var(--weight-medium);
 }
 
 .sidebar-nav {
   display: flex;
   flex-direction: column;
-  gap: var(--s1);
+  gap: var(--hairline);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -68,19 +62,26 @@
   display: flex;
   align-items: center;
   gap: var(--s2);
+  min-height: 2.5rem;
   padding: var(--s1) var(--s2);
   border-radius: var(--r-sm);
   color: var(--fg-muted);
   font-size: var(--text-sm);
   text-decoration: none;
-  min-height: 2.25rem;
+}
+
+.sidebar-link:visited {
+  color: var(--fg-muted);
+}
+.main a:visited {
+  color: var(--accent);
 }
 
 .sidebar-link:focus-visible,
 .palette-trigger:focus-visible,
-.theme-toggle:focus-visible {
-  /* slop: focus rings need a crisp outline independent of text spacing tokens */
-  outline-offset: 2px;
+.theme-toggle:focus-visible,
+.mobile-menu-toggle:focus-visible {
+  outline-offset: var(--hairline);
 }
 
 .sidebar-link:hover {
@@ -94,7 +95,6 @@
   font-weight: var(--weight-medium);
 }
 
-/* The status bar stays fixed above the independently scrolling page. */
 .main-col {
   display: flex;
   flex-direction: column;
@@ -103,8 +103,19 @@
   height: 100%;
 }
 
-.statusbar {
+.console-header {
+  display: flex;
+  align-items: center;
+  gap: var(--s4);
+  min-height: 3.5rem;
+  padding: var(--s2) var(--s6);
   border-bottom: var(--hairline) solid var(--border);
+  background: var(--surface);
+}
+
+.statusbar {
+  flex: 1;
+  min-width: 0;
   background: var(--surface);
   font-size: var(--text-sm);
 }
@@ -114,7 +125,6 @@
   align-items: center;
   gap: var(--s3);
   width: 100%;
-  padding: var(--s2) var(--s6);
 }
 
 .status-pill {
@@ -126,20 +136,18 @@
   border-radius: var(--r-full);
   background: var(--surface-muted);
   color: var(--fg);
+  white-space: nowrap;
 }
 
 .status-pill[data-status="ok"] .status-dot {
   background: var(--ok);
 }
-
 .status-pill[data-status="warn"] .status-dot {
   background: var(--warn);
 }
-
 .status-pill[data-status="danger"] .status-dot {
   background: var(--danger);
 }
-
 .status-pill[data-status="info"] .status-dot {
   background: var(--border-strong);
 }
@@ -150,7 +158,8 @@
   border-radius: var(--r-full);
 }
 
-.status-asof {
+.status-asof,
+.status-readonly {
   color: var(--fg-muted);
   font-size: var(--text-xs);
   white-space: nowrap;
@@ -167,12 +176,13 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  width: min(26rem, calc(100% - var(--s8)));
-  margin: var(--s3) auto 0;
-  padding: var(--s2) var(--s3);
+  gap: var(--s6);
+  width: min(19rem, 40%);
+  min-height: 2.25rem;
+  padding: var(--s1) var(--s3);
   border: var(--hairline) solid var(--border);
   border-radius: var(--r-md);
-  background: var(--surface);
+  background: var(--bg);
   color: var(--fg-muted);
   font: inherit;
   text-align: left;
@@ -186,12 +196,16 @@
 .palette-trigger kbd {
   color: var(--fg-subtle);
   font-size: var(--text-xs);
+  white-space: nowrap;
 }
 
-.theme-toggle {
+.theme-toggle,
+.mobile-menu-toggle {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: var(--s1);
+  min-height: 2.25rem;
   padding: var(--s1) var(--s2);
   border: var(--hairline) solid var(--border);
   border-radius: var(--r-sm);
@@ -201,94 +215,93 @@
   font-size: var(--text-xs);
 }
 
-.theme-toggle:hover {
+.theme-toggle:hover,
+.mobile-menu-toggle:hover {
   background: var(--surface-muted);
   color: var(--fg);
 }
 
-/* Phone: keep the brand fixed above a wrapping navigation grid. This
- * keeps every destination visible without making the whole shell a
- * horizontal scroller. */
+.mobile-menu-toggle {
+  display: none;
+}
+
 /* slop: media queries cannot read var() tokens */
 @media (max-width: 720px) {
   .shell {
     grid-template-columns: minmax(0, 1fr);
-    /* The compact navigation block sizes to its links; the page takes
-     * the remaining height. */
     grid-template-rows: auto minmax(0, 1fr);
   }
 
   .sidebar {
-    position: static;
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--s2);
+    display: none;
     height: auto;
-    overflow: visible;
-    padding: var(--s3) var(--s4) var(--s2);
-    border-right: none;
+    max-height: 55dvh;
+    padding: var(--s3) var(--s4);
+    border-right: 0;
     border-bottom: var(--hairline) solid var(--border);
   }
 
+  .sidebar.sidebar-open {
+    display: flex;
+  }
+
   .sidebar-brand {
-    flex-direction: row;
-    align-items: baseline;
-    gap: var(--s1);
-    padding: 0 var(--s1);
-    flex: 0 0 100%;
-    white-space: nowrap;
-  }
-
-  .statusbar-inner {
-    padding: var(--s2) var(--s4);
-  }
-
-  .sidebar-group {
-    display: contents;
-  }
-
-  .sidebar-group-label {
-    display: none;
+    padding: 0 var(--s2);
   }
 
   .sidebar-nav {
-    display: contents;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--s1);
   }
 
-  .sidebar-nav > li {
-    flex: 0 0 auto;
+  .console-header {
+    gap: var(--s2);
+    min-height: 3.25rem;
+    padding: var(--s2) var(--s3);
   }
 
-  .sidebar-link {
-    min-height: 2.5rem;
-    padding: var(--s1) var(--s2);
+  .palette-trigger {
+    flex: 1;
+    width: auto;
+    min-width: 5rem;
+    gap: var(--s2);
   }
 
+  .statusbar-inner {
+    gap: var(--s2);
+  }
+  .status-readonly {
+    display: none;
+  }
+  .status-asof {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .statusbar-actions {
+    margin-left: auto;
+  }
+  .theme-toggle {
+    width: 2.25rem;
+    padding: var(--s1);
+  }
+  .theme-toggle span {
+    display: none;
+  }
+  .mobile-menu-toggle {
+    display: inline-flex;
+  }
   .main {
     padding: var(--s3) var(--s4) var(--s4);
   }
+}
 
-  .main {
-    padding: var(--s4);
+@media (max-width: 26rem) {
+  .status-pill {
+    padding: var(--s1);
+    font-size: var(--text-xs);
   }
-}
-
-/* Wide: a little more air around the page content. */
-/* slop: media queries cannot read var() tokens */
-@media (min-width: 1600px) {
-  .main {
-    padding: var(--s8) var(--s10);
-  }
-}
-
-.status-readonly {
-  color: var(--fg-muted);
-  white-space: nowrap;
-}
-@media (max-width: 45rem) {
-  .statusbar-inner {
-    flex-wrap: wrap;
-    gap: var(--s2);
+  .status-asof {
+    display: none;
   }
 }
