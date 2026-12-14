@@ -160,7 +160,14 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
   ],
   jobsDeniedConsole: [
     async ({ browserName: _browserName }, use) => {
-      const server = await startConsole(false, undefined, false, false, false, true);
+      const server = await startConsole(
+        false,
+        undefined,
+        false,
+        false,
+        false,
+        true
+      );
       await use(server);
       await server.close();
     },
@@ -168,7 +175,16 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
   ],
   logsDeniedConsole: [
     async ({ browserName: _browserName }, use) => {
-      const server = await startConsole(false, undefined, false, false, false, false, false, true);
+      const server = await startConsole(
+        false,
+        undefined,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true
+      );
       await use(server);
       await server.close();
     },

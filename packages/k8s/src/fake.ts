@@ -128,7 +128,14 @@ const valuesForKind = (name: string): readonly unknown[] => {
 };
 // Denial fixtures keep RPC open while reporting a permanent RBAC refusal.
 const KubernetesDenied = (
-  kind: "pods" | "services" | "namespaces" | "events" | "logs" | "jobs" | "cronjobs"
+  kind:
+    | "pods"
+    | "services"
+    | "namespaces"
+    | "events"
+    | "logs"
+    | "jobs"
+    | "cronjobs"
 ) =>
   Layer.succeed(Kubernetes)(
     Kubernetes.of({
