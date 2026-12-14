@@ -76,21 +76,26 @@ const SavedFilterBar = MachinesPageDef.fragment(
       readonly selectedFilter: string;
     }
   ) =>
-    SavedFilters(h, {
-      feedback: model.feedback,
-      name: model.nameDraft,
-      onName: (value) => MachinesMessage.UpdatedSavedFilterName({ value }),
-      onOpen: MachinesMessage.OpenSavedFilter(),
-      onRemove: MachinesMessage.RemoveSavedFilter(),
-      onRename: MachinesMessage.RenameSavedFilter(),
-      onSave: MachinesMessage.SaveCurrentFilter(),
-      onSelected: (value) => MachinesMessage.PickedSavedFilter({ value }),
-      options: model.savedFilters.map((saved) => ({
-        name: saved.name,
-        value: saved.name,
-      })),
-      selected: model.selectedFilter,
-    })
+    h.details
+      .class("machine-saved-views", "collection-toolbar-disclosure")
+      .children(
+        h.summary.children("Saved views"),
+        SavedFilters(h, {
+          feedback: model.feedback,
+          name: model.nameDraft,
+          onName: (value) => MachinesMessage.UpdatedSavedFilterName({ value }),
+          onOpen: MachinesMessage.OpenSavedFilter(),
+          onRemove: MachinesMessage.RemoveSavedFilter(),
+          onRename: MachinesMessage.RenameSavedFilter(),
+          onSave: MachinesMessage.SaveCurrentFilter(),
+          onSelected: (value) => MachinesMessage.PickedSavedFilter({ value }),
+          options: model.savedFilters.map((saved) => ({
+            name: saved.name,
+            value: saved.name,
+          })),
+          selected: model.selectedFilter,
+        })
+      )
 );
 
 export const MachinesPageView = MachinesPageDef.fragment(

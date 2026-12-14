@@ -8,21 +8,30 @@ test("observed workload groups filter, scope, sort and link to scoped member pod
   page,
 }) => {
   await page.goto(`${console.url}/workloads`);
-  await expect(page.getByRole("heading", { name: "Workloads" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Apps" })).toBeVisible();
   await page.getByText("Filters", { exact: true }).click();
   await expect(
     page.getByRole("table", { name: "Observed workload groups" })
   ).toBeVisible();
   await expect(
-    page.getByText(
-      /Deployment and ReplicaSet inventory is controller-reported/u
-    )
+    page.getByText(/Deployments show rollout readiness/u)
   ).toBeVisible();
   await expect(
     page
       .getByRole("link", { exact: true, name: "knowledge-embedder" })
       .locator("../..")
   ).toContainText("Deployment");
+  await expect(
+    page.getByRole("row", { name: /knowledge-ingest-4b8d6f5c9/u })
+  ).toHaveCount(0);
+  const revisions = page.getByRole("checkbox", {
+    name: "Show inactive owned revisions",
+  });
+  await revisions.check();
+  await expect(page).toHaveURL(/revisions%3Dall/u);
+  await expect(
+    page.getByRole("row", { name: /knowledge-ingest-4b8d6f5c9/u })
+  ).toBeVisible();
   await expect(page.getByRole("row", { name: /crashy/u })).toContainText("Job");
   await page
     .getByRole("combobox", { name: "Namespace" })
@@ -113,7 +122,7 @@ test("denied Pod inventory remains visible beside independent workload feeds", a
 }) => {
   await page.goto(`${deniedConsole.url}/workloads`);
   await expect(page.getByRole("status").first()).toContainText(
-    "Pods permission-denied"
+    "pods permission-denied"
   );
   await expect(
     page.getByRole("table", { name: "Observed workload groups" })

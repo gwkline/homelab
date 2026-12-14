@@ -131,7 +131,11 @@ const deploymentGroup = (
     replicaSets: [...replicaSets],
     uid: deployment.uid ?? null,
   };
-  const owned = new Set(replicaSets.map((replicaSet) => replicaSet.uid));
+  const owned = new Set(
+    replicaSets
+      .filter((replicaSet) => replicaSet.desiredReplicas > 0)
+      .map((replicaSet) => replicaSet.uid)
+  );
   for (const observed of observedGroups) {
     if (
       observed.kind !== "ReplicaSet" ||
@@ -173,6 +177,24 @@ export const inventoryOf = (
     );
   }
   return groups;
+};
+
+export const isInactiveOwnedRevision = (
+  group: Group,
+  deployments: readonly DeploymentInventory[]
+): boolean => {
+  const set = group.replicaSet;
+  return (
+    set !== undefined &&
+    set.desiredReplicas === 0 &&
+    set.ownerKind === "Deployment" &&
+    set.ownerUid !== null &&
+    deployments.some(
+      (deployment) =>
+        deployment.namespace === set.namespace &&
+        deployment.uid === set.ownerUid
+    )
+  );
 };
 
 export const healthOf = (pods: readonly PodSummary[]) => {

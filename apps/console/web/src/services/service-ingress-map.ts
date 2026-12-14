@@ -59,8 +59,46 @@ export const ServiceIngressRouteMap = ServicesPageDef.fragment(
               );
               let target;
               if (mapping.state === "mapped" && mapping.service !== null) {
+                const observed = watch.services.find(
+                  ({ service }) =>
+                    service.namespace === mapping.service?.namespace &&
+                    service.name === mapping.service?.name
+                );
+                const readyPods =
+                  observed?.pods.filter(
+                    (pod) =>
+                      pod.phase === "Running" &&
+                      pod.totalContainers > 0 &&
+                      pod.readyContainers === pod.totalContainers
+                  ) ?? [];
+                let podsSummary: string;
+                if (watch.podsStatus !== "live") {
+                  podsSummary = ` · Pod readiness ${watch.podsStatus}`;
+                } else if (observed === undefined) {
+                  podsSummary = " · Matching Pods unavailable";
+                } else if (readyPods.length === 0) {
+                  podsSummary = " · No ready matching Pods";
+                } else {
+                  podsSummary = ` · ${readyPods.length} ready matching Pods`;
+                }
+                const podLinks =
+                  watch.podsStatus === "live" && observed !== undefined
+                    ? h.span.class("services-route-pods").children(
+                        readyPods.map((pod) =>
+                          h.a
+                            .attrs({
+                              href: AppRoute.Pod.href({
+                                params: {
+                                  name: pod.name,
+                                  namespace: pod.namespace,
+                                },
+                              }),
+                            })
+                            .children(pod.name)
+                        )
+                      )
+                    : null;
                 target = h.span.children(
-                  "Backend ",
                   h.a
                     .attrs({
                       href: AppRoute.Service.href({
@@ -73,7 +111,9 @@ export const ServiceIngressRouteMap = ServicesPageDef.fragment(
                     .children(
                       `${mapping.service.namespace}/${mapping.service.name}`
                     ),
-                  ` · ${routePort(backend, mapping.service, watch.servicesStatus)}`
+                  `:${routePort(backend, mapping.service, watch.servicesStatus)}`,
+                  h.span.class("services-route-pods").children(podsSummary),
+                  podLinks
                 );
               } else if (mapping.state === "unmapped") {
                 target = `Unmapped backend: no observed Service ${ingress.namespace}/${backend.service}.`;
@@ -92,11 +132,9 @@ export const ServiceIngressRouteMap = ServicesPageDef.fragment(
       .class("panel services-routing-map")
       .attrs({ "aria-labelledby": "services-routing-title" })
       .children(
-        h.h2
-          .attrs({ id: "services-routing-title" })
-          .children("Ingress route map"),
+        h.h2.attrs({ id: "services-routing-title" }).children("Ingress paths"),
         h.p.children(
-          "Declared Ingress host/path backends link to Services in the same namespace. Selector-matched Pods below are observations only; this view does not confirm EndpointSlices, proxy health, or network reachability."
+          "Declared host and path → service port → matching ready Pods. This shows configuration and observed readiness, not network reachability."
         ),
         availability === null
           ? null

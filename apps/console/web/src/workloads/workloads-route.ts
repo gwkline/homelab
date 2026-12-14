@@ -11,6 +11,6 @@ export const WorkloadsRoute = Route.make("/workloads/*", {
 export const WorkloadsNav: Omit<NavEntry, "href"> = {
   active: (route) => route._tag === "Workloads",
   group: "Infrastructure",
-  icon: "server",
+  icon: "memoryStick",
   label: "Workloads",
 };

@@ -155,7 +155,7 @@
   min-height: 2.5rem;
   padding: var(--s2) var(--s3);
 }
-@media (max-width: 40rem) {
+@media (max-width: 68rem) {
   .pods-controls {
     display: grid;
     grid-template-columns: 1fr;

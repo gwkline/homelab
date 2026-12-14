@@ -84,6 +84,16 @@
   gap: var(--s2);
   padding-inline-start: var(--s4);
 }
+.services-route-pods {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s2);
+  margin-left: var(--s1);
+  font-size: var(--text-sm);
+}
+.services-route-pods a {
+  color: var(--accent);
+}
 .services-table-wrap td[data-label="Ingress routes"] {
   min-width: 14rem;
 }
@@ -107,7 +117,7 @@
   gap: var(--s2);
   padding-inline-start: var(--s4);
 }
-@media (max-width: 40rem) {
+@media (max-width: 68rem) {
   .services-controls {
     display: grid;
     grid-template-columns: 1fr;

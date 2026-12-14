@@ -8,6 +8,7 @@ import type { AsyncResult } from "effect/reactivity";
 import type { Html } from "effect/ui/html";
 
 import type { Reading } from "../data/reading.ts";
+import { localTimestamp } from "../data/time.ts";
 import { AppRoute } from "../registry/routes.ts";
 import { encodeWorkloadsSearch } from "../workloads/workloads-search.ts";
 import { containerStateLabel, PodDiagnostics } from "./pod-diagnostics-view.ts";
@@ -65,7 +66,7 @@ export const PodDetail = <M>(
     ),
     h.div.children(
       h.dt.children("Created"),
-      h.dd.children(pod?.created ?? "Unavailable")
+      h.dd.children(localTimestamp(pod?.created))
     ),
     h.div.children(
       h.dt.children("Node"),

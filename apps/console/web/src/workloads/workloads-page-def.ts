@@ -17,6 +17,7 @@ export const WorkloadsPageDef = Html.component({
     Changed: {
       filter: Schema.optional(Schema.String),
       namespace: Schema.optional(Schema.String),
+      revisions: Schema.optional(Schema.Literals(["all"])),
       sort: Schema.optional(
         Schema.Literals([
           "name",

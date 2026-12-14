@@ -43,7 +43,7 @@ const ServicesPage = Page.make({
     }
     if (watch === null) {
       return h.section.class("page services-page").children(
-        PageHeader(h, { title: "Services" }),
+        PageHeader(h, { title: "Networking" }),
         h.children.savedViews(),
         h.p
           .attrs({

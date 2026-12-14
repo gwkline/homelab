@@ -10,6 +10,7 @@ import {
   groupsOf,
   healthOf,
   inventoryOf,
+  isInactiveOwnedRevision,
   matches,
 } from "../web/src/workloads/workloads-model.ts";
 import {
@@ -98,6 +99,7 @@ it("restores encoded collection filters and ignores malformed route state", () =
     dir: "desc" as const,
     filter: "api & worker",
     namespace: "sandbox",
+    revisions: "all" as const,
     sort: "age" as const,
   };
   assert.deepEqual(decodeWorkloadsSearch(encodeWorkloadsSearch(state)), state);
@@ -165,7 +167,7 @@ it("joins by namespace, kind and UID while retaining full ReplicaSet hashes and 
         group.kind === "Deployment" &&
         group.name === "api" &&
         group.namespace === "one" &&
-        group.pods.length === 1
+        group.pods.length === 0
     ),
     true
   );
@@ -185,6 +187,10 @@ it("joins by namespace, kind and UID while retaining full ReplicaSet hashes and 
     ),
     true
   );
+  const revision = groups.find((group) => group.kind === "ReplicaSet");
+  assert.isDefined(revision);
+  assert.equal(isInactiveOwnedRevision(revision, deployments), true);
+  assert.equal(isInactiveOwnedRevision(revision, deployments.slice(1)), false);
   assert.equal(
     groups.find(
       (group) => group.namespace === "one" && group.kind === "Deployment"

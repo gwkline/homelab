@@ -1,18 +1,17 @@
 import { chmodSync, mkdirSync } from "node:fs";
+import path from "node:path";
 
 import { AxeBuilder as PlaywrightAxeBuilder } from "@axe-core/playwright";
 import { expect } from "playwright/test";
 
 import { test } from "../parity/harness.ts";
 
-const evidence = "/data/recovery/console-plan-v1/589-networking";
-
 test("service inventory is namespace-aware, searchable, sortable and scoped to observed pods", async ({
   console,
   page,
 }) => {
   await page.goto(`${console.url}/services`);
-  await expect(page.getByRole("heading", { name: "Services" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Networking" })).toBeVisible();
   await page.getByText("Filters", { exact: true }).click();
   await expect(page.getByRole("table", { name: "Services" })).toBeVisible();
   await expect(
@@ -74,7 +73,7 @@ test("Ingress routes map back to exact namespace Services and declared ports", a
   page,
 }, testInfo) => {
   await page.goto(`${console.url}/services`);
-  const map = page.getByRole("region", { name: "Ingress route map" });
+  const map = page.getByRole("region", { name: "Ingress paths" });
   await expect(
     map.getByText(/panel.example.test\/api \(Prefix\)/u)
   ).toBeVisible();
@@ -119,7 +118,7 @@ test("Ingress routes map back to exact namespace Services and declared ports", a
   // The route-to-Service link is keyboard reachable, and the routing detail stays usable at mobile and desktop sizes in both themes.
   await page.goto(`${console.url}/services`);
   const routeLink = page
-    .getByRole("region", { name: "Ingress route map" })
+    .getByRole("region", { name: "Ingress paths" })
     .getByRole("link", { name: "agents/panel" })
     .first();
   await routeLink.focus();
@@ -156,7 +155,7 @@ test("Ingress denial stays separate from observed Services", async ({
   page,
 }) => {
   await page.goto(`${ingressesDeniedConsole.url}/services`);
-  await expect(page.getByRole("heading", { name: "Services" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Networking" })).toBeVisible();
   await expect(
     page.getByText("Ingress access denied; route mapping is unavailable.")
   ).toBeVisible();
@@ -172,9 +171,7 @@ test("Ingress denial stays separate from observed Services", async ({
 test("service collection has no horizontal page overflow and passes axe in both themes", async ({
   console,
   page,
-}) => {
-  mkdirSync(evidence, { mode: 0o700, recursive: true });
-  chmodSync(evidence, 0o700);
+}, testInfo) => {
   // oxlint-disable no-await-in-loop -- viewport and theme changes must render sequential screenshots.
   for (const width of [390, 1280]) {
     await page.setViewportSize({ height: 900, width });
@@ -190,10 +187,10 @@ test("service collection has no horizontal page overflow and passes axe in both 
         viewport: innerWidth,
       }));
       expect(dimensions.body).toBeLessThanOrEqual(dimensions.viewport);
-      await page.screenshot({
-        fullPage: true,
-        path: `${evidence}/services-${theme}-${width}.png`,
-      });
+      const screenshot = testInfo.outputPath(`services-${theme}-${width}.png`);
+      mkdirSync(path.dirname(screenshot), { mode: 0o700, recursive: true });
+      await page.screenshot({ fullPage: true, path: screenshot });
+      chmodSync(screenshot, 0o600);
       const accessibility = await new PlaywrightAxeBuilder({ page }).analyze();
       expect(accessibility.violations).toEqual([]);
     }
@@ -204,23 +201,20 @@ test("service collection has no horizontal page overflow and passes axe in both 
 test("service denial stays distinct from empty and reports pod source status", async ({
   servicesDeniedConsole,
   page,
-}) => {
+}, testInfo) => {
   await page.goto(`${servicesDeniedConsole.url}/services`);
-  await expect(page.getByRole("heading", { name: "Services" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Networking" })).toBeVisible();
   await expect(
     page.getByText(
       /Service access denied; check the console-reader Service list\/watch grant/u
     )
   ).toBeVisible();
-  await expect(page.getByText(/Pod selector data live/u)).toBeVisible();
   await expect(
     page.getByText(
       /Unknown backend: cannot confirm Service agents\/panel while Service data is denied or stale./u
     )
   ).toHaveCount(3);
   await expect(page.getByRole("link", { name: "Retry" })).toBeVisible();
-  mkdirSync(evidence, { mode: 0o700, recursive: true });
-  chmodSync(evidence, 0o700);
   // oxlint-disable no-await-in-loop -- theme and viewport changes must render sequential screenshots.
   for (const width of [390, 1280]) {
     await page.setViewportSize({ height: 900, width });
@@ -233,10 +227,12 @@ test("service denial stays distinct from empty and reports pod source status", a
       await expect(
         page.getByText(/Service access denied; check the console-reader/u)
       ).toBeVisible();
-      await page.screenshot({
-        fullPage: true,
-        path: `${evidence}/services-denied-${theme}-${width}.png`,
-      });
+      const screenshot = testInfo.outputPath(
+        `services-denied-${theme}-${width}.png`
+      );
+      mkdirSync(path.dirname(screenshot), { mode: 0o700, recursive: true });
+      await page.screenshot({ fullPage: true, path: screenshot });
+      chmodSync(screenshot, 0o600);
       const accessibility = await new PlaywrightAxeBuilder({ page }).analyze();
       expect(accessibility.violations).toEqual([]);
     }

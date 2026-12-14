@@ -1,11 +1,10 @@
-import { mkdirSync } from "node:fs";
+import { chmodSync, mkdirSync } from "node:fs";
+import path from "node:path";
 
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect } from "playwright/test";
 
 import { test } from "../parity/harness.ts";
-
-const evidence = "/data/recovery/console-plan-v1/pod-detail";
 
 test("namespaced pod details distinguish duplicate names and expose observed state", async ({
   console,
@@ -59,8 +58,7 @@ test("namespaced pod details distinguish duplicate names and expose observed sta
 test("pod details link from machines and fit narrow keyboard and themed layouts", async ({
   console,
   page,
-}) => {
-  mkdirSync(evidence, { recursive: true });
+}, testInfo) => {
   await page.goto(`${console.url}/machines/agent-2`);
   const podLink = page.getByRole("link", { exact: true, name: "crashy" });
   await expect(podLink).toBeVisible();
@@ -86,10 +84,13 @@ test("pod details link from machines and fit narrow keyboard and themed layouts"
       }));
       expect(dimensions.body).toBeLessThanOrEqual(dimensions.viewport);
       if (width === 390 || width === 1280) {
+        const screenshot = testInfo.outputPath(`pod-${theme}-${width}.png`);
+        mkdirSync(path.dirname(screenshot), { mode: 0o700, recursive: true });
         await page.screenshot({
           fullPage: true,
-          path: `${evidence}/pod-${theme}-${width}.png`,
+          path: screenshot,
         });
+        chmodSync(screenshot, 0o600);
         const result = await new AxeBuilder({ page }).analyze();
         expect(result.violations).toEqual([]);
       }

@@ -12,6 +12,7 @@ import type { Group } from "./workloads-model.ts";
 import {
   inventoryOf,
   identity,
+  isInactiveOwnedRevision,
   matches,
   sortValue,
 } from "./workloads-model.ts";
@@ -82,13 +83,12 @@ const collection = Page.fragment(
     ].toSorted();
     return h.section.class("page workloads-page").children(
       PageHeader(h, {
-        breadcrumbs: [{ label: "Infrastructure" }, { label: "Workloads" }],
-        title: "Workloads",
+        title: "Apps",
       }),
       h.p
         .class("workloads-note")
         .children(
-          "Deployment and ReplicaSet inventory is controller-reported. Other groups are observed from Pods; their counts and health are pod-derived."
+          "Deployments show rollout readiness. Other entries group observed Pods by controller."
         ),
       h.p
         .attrs({ "aria-live": "polite", role: "status" })
@@ -103,6 +103,9 @@ const collection = Page.fragment(
             : []),
           ...(search.namespace
             ? [{ id: "namespace", label: "Namespace", value: search.namespace }]
+            : []),
+          ...(search.revisions === "all"
+            ? [{ id: "revisions", label: "Revisions", value: "All" }]
             : []),
         ],
         filters: h.div.class("workloads-controls").children(
@@ -121,6 +124,19 @@ const collection = Page.fragment(
                   h.option.attrs({ value: namespace }).children(namespace)
                 )
               )
+          ),
+          h.label.class("workloads-revisions-toggle").children(
+            h.input
+              .attrs({
+                "aria-label": "Show inactive owned revisions",
+                checked: search.revisions === "all" ? "checked" : undefined,
+                type: "checkbox",
+              })
+              .on("change", ({ checked }) => ({
+                _tag: "Changed" as const,
+                revisions: checked ? ("all" as const) : undefined,
+              })),
+            "Show inactive revisions"
           ),
           h.label.children(
             h.span.children("Sort by"),
@@ -152,11 +168,17 @@ const collection = Page.fragment(
           _tag: "Changed" as const,
           filter: undefined,
           namespace: undefined,
+          revisions: undefined,
         }),
-        onRemove: (id) =>
-          id === "search"
-            ? { _tag: "Changed" as const, filter: undefined }
-            : { _tag: "Changed" as const, namespace: undefined },
+        onRemove: (id) => {
+          if (id === "search") {
+            return { _tag: "Changed" as const, filter: undefined };
+          }
+          if (id === "revisions") {
+            return { _tag: "Changed" as const, revisions: undefined };
+          }
+          return { _tag: "Changed" as const, namespace: undefined };
+        },
         onSearch: (value) => ({
           _tag: "Changed" as const,
           filter: value || undefined,
@@ -188,6 +210,7 @@ const WorkloadsPage = Page.make({
       );
     },
   },
+  // slop: Route-scoped workload summaries and controls share one response state.
   view: (h) => {
     const reading = readStream(h.queries.workloads);
     const denied = reading.data?.status === "permission-denied";
@@ -206,7 +229,7 @@ const WorkloadsPage = Page.make({
         message = "Workload inventory unavailable. Retry the live watch.";
       }
       return h.section.class("page workloads-page").children(
-        PageHeader(h, { title: "Workloads" }),
+        PageHeader(h, { title: "Apps" }),
         h.children.savedViews(),
         h.p
           .attrs({
@@ -223,6 +246,11 @@ const WorkloadsPage = Page.make({
       watch.deployments,
       watch.replicaSets,
       watch.pods
+    );
+    const search = decodeWorkloadsSearch(
+      h.props.route._tag === "Workloads"
+        ? h.props.route.search.state
+        : undefined
     );
     const sourceStatus = {
       deployments: watch.deploymentStatus,
@@ -243,7 +271,11 @@ const WorkloadsPage = Page.make({
     if (h.props.route._tag === "Workloads") {
       return collection(
         h,
-        groups,
+        search.revisions === "all"
+          ? groups
+          : groups.filter(
+              (group) => !isInactiveOwnedRevision(group, watch.deployments)
+            ),
         h.props.route,
         statusSummary,
         Object.values(sourceStatus).includes("permission-denied")

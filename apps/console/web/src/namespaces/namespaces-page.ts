@@ -7,6 +7,7 @@ import { Html } from "effect/ui/html";
 
 import { savedViewsChild } from "../collection-saved-views/component.ts";
 import { readStream } from "../data/reading.ts";
+import { localTimestamp } from "../data/time.ts";
 import { WatchPods } from "../pods/queries.ts";
 import { AppRoute } from "../registry/routes.ts";
 import { WatchServices } from "../services/queries.ts";
@@ -87,12 +88,9 @@ const Page = Def.make({
     const detail = route._tag === "Namespace";
     const name = detail ? route.params.namespace : "";
     const header = PageHeader(h, {
-      breadcrumbs: [
-        { label: "Infrastructure" },
-        ...(detail
-          ? [{ href: AppRoute.Namespaces.href(), label: "Namespaces" }]
-          : []),
-      ],
+      breadcrumbs: detail
+        ? [{ href: AppRoute.Namespaces.href(), label: "Namespaces" }]
+        : undefined,
       title: detail ? name : "Namespaces",
     });
     if (inventory.data === null || inventory.data.lastUpdatedAt === null) {
@@ -130,7 +128,9 @@ const Page = Def.make({
                   : `Namespace ${name} is absent from the last observed inventory; current status is ${inventory.data.status}.`
               )
           : h.div.children(
-              h.p.children(`${found.phase} · created ${found.created}`),
+              h.p.children(
+                `${found.phase} · created ${localTimestamp(found.created)}`
+              ),
               h.dl.children(
                 ...Object.entries(found.labels).flatMap(([key, value]) => [
                   h.dt.children(key),

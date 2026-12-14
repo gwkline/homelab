@@ -116,7 +116,6 @@ const Pods = Page.fragment((h, watch: PodsWatch, route: AppRoute) => {
   const rows = sorted.slice((page - 1) * pageSize, page * pageSize);
   return h.section.class("page pods-page").children(
     PageHeader(h, {
-      breadcrumbs: [{ label: "Infrastructure" }, { label: "Pods" }],
       title: "Pods",
     }),
     h.p

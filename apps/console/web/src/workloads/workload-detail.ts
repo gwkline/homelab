@@ -5,6 +5,7 @@ import type {
 import { PageHeader } from "@homelab/design/PageHeader";
 import type { LabelSelector } from "@homelab/domain/replicaset";
 
+import { localTimestamp } from "../data/time.ts";
 import { AppRoute } from "../registry/routes.ts";
 import { healthOf } from "./workloads-model.ts";
 import type { Group } from "./workloads-model.ts";
@@ -63,7 +64,7 @@ const DeploymentFields = Page.fragment((h, deployment: DeploymentInventory) =>
       ),
       h.div.children(
         h.dt.children("Created"),
-        h.dd.children(deployment.created)
+        h.dd.children(localTimestamp(deployment.created))
       ),
       h.div.children(
         h.dt.children("Rollout conditions"),
@@ -98,7 +99,10 @@ const ReplicaSetFields = Page.fragment((h, replicaSet: ReplicaSetInventory) =>
       h.dt.children("Selector"),
       h.dd.children(selectorText(replicaSet.selector))
     ),
-    h.div.children(h.dt.children("Created"), h.dd.children(replicaSet.created)),
+    h.div.children(
+      h.dt.children("Created"),
+      h.dd.children(localTimestamp(replicaSet.created))
+    ),
     h.div.children(
       h.dt.children("Conditions"),
       h.dd.children(
@@ -131,7 +135,7 @@ const OwnedReplicaSets = Page.fragment(
                   }),
                 })
                 .children(replicaSet.name),
-              ` · ${replicaSet.readyReplicas ?? "Unavailable"}/${replicaSet.desiredReplicas} ready · ${replicaSet.created}`
+              ` · ${replicaSet.readyReplicas ?? "Unavailable"}/${replicaSet.desiredReplicas} ready · created ${localTimestamp(replicaSet.created)}`
             )
         )
       )

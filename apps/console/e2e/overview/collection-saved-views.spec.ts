@@ -91,6 +91,7 @@ test("collection saved views persist, restore URL state, and stay scoped", async
   ]);
 
   await page.goto(`${console.url}/machines?filter=server`);
+  await page.getByText("Saved views", { exact: true }).click();
   await page.getByRole("textbox", { name: "Saved filter name" }).fill("Server");
   await page.getByRole("button", { name: "Save filter" }).click();
   const afterMachineSave = await page.evaluate(() =>
