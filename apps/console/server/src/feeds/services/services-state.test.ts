@@ -197,6 +197,7 @@ it.effect(
         Stream.runHead,
         Effect.flatMap((value) => Effect.fromOption(value))
       );
+      assert.equal(watch.ingressesStatus, "live");
       const panel = watch.services.find(
         (entry) => entry.service.name === "console"
       );
@@ -206,10 +207,6 @@ it.effect(
       ]);
       assert.deepEqual(
         watch.services.find((entry) => entry.service.name === "ghost")?.pods,
-        []
-      );
-      assert.deepEqual(
-        watch.services.find((entry) => entry.service.name === "external")?.pods,
         []
       );
       assert.deepEqual(
@@ -229,6 +226,7 @@ it.effect("a reconnecting watch keeps the last state and says so", () =>
       Stream.runHead,
       Effect.flatMap((value) => Effect.fromOption(value))
     );
+    assert.equal(watch.ingressesStatus, "reconnecting");
     assert.deepEqual(
       watch.services.find((entry) => entry.service.name === "console")?.pods
         .length,
@@ -246,6 +244,7 @@ it.effect("a denied watch carries the refusal in the data", () =>
       Stream.runHead,
       Effect.flatMap((value) => Effect.fromOption(value))
     );
+    assert.equal(watch.ingressesStatus, "permission-denied");
     assert.deepEqual(
       watch.services.find((entry) => entry.service.name === "console")?.pods
         .length,

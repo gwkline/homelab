@@ -69,6 +69,106 @@ test("service inventory is namespace-aware, searchable, sortable and scoped to o
   ).toBeVisible();
 });
 
+test("Ingress routes map back to exact namespace Services and declared ports", async ({
+  console,
+  page,
+}, testInfo) => {
+  await page.goto(`${console.url}/services`);
+  const map = page.getByRole("region", { name: "Ingress route map" });
+  await expect(
+    map.getByText(/panel.example.test\/api \(Prefix\)/u)
+  ).toBeVisible();
+  await expect(map.getByText(/web · 80\/TCP → 8080/u)).toBeVisible();
+  await expect(map.getByText(/metrics · 9090\/TCP → 9090/u)).toBeVisible();
+  await expect(
+    map.getByText(/Unmapped: Service does not declare port 8080/u)
+  ).toBeVisible();
+  await expect(
+    map.getByText(
+      /Unmapped backend: no observed Service agents\/missing-backend/u
+    )
+  ).toBeVisible();
+  await expect(
+    map.getByRole("link", { name: "agents/panel" }).first()
+  ).toHaveAttribute("href", "/services/agents/panel");
+
+  await page.goto(`${console.url}/services/agents/panel`);
+  const inbound = page.getByRole("region", { name: "Inbound Ingress routes" });
+  await expect(inbound.getByText(/panel.example.test\/api/u)).toBeVisible();
+  await expect(
+    inbound.getByText(/backend web · 80\/TCP → 8080/u)
+  ).toBeVisible();
+  await expect(
+    inbound.getByText(/Unmapped: Service does not declare port 8080/u)
+  ).toBeVisible();
+  await expect(page.getByText(/1\/1 containers ready/u)).toBeVisible();
+  await expect(inbound.getByText(/sandbox-panel-front-door/u)).toHaveCount(0);
+
+  await page.goto(`${console.url}/services/sandbox/panel`);
+  await expect(
+    page
+      .getByRole("region", { name: "Inbound Ingress routes" })
+      .getByText(/sandbox.example.test/u)
+  ).toBeVisible();
+  await expect(
+    page
+      .getByRole("region", { name: "Inbound Ingress routes" })
+      .getByText(/panel.example.test/u)
+  ).toHaveCount(0);
+
+  // The route-to-Service link is keyboard reachable, and the routing detail stays usable at mobile and desktop sizes in both themes.
+  await page.goto(`${console.url}/services`);
+  const routeLink = page
+    .getByRole("region", { name: "Ingress route map" })
+    .getByRole("link", { name: "agents/panel" })
+    .first();
+  await routeLink.focus();
+  await expect(routeLink).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/services\/agents\/panel$/u);
+  // oxlint-disable no-await-in-loop -- screenshots and axe checks need each rendered theme/viewport.
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ height: 900, width });
+    for (const theme of ["light", "dark"] as const) {
+      await page.goto(`${console.url}/services/agents/panel`);
+      const toggle = page.getByRole("button", { name: /theme/iu });
+      if ((await page.locator(".shell").getAttribute("data-theme")) !== theme) {
+        await toggle.click();
+      }
+      const routeDetail = page.getByRole("region", {
+        name: "Inbound Ingress routes",
+      });
+      await expect(routeDetail).toBeVisible();
+      await routeDetail.scrollIntoViewIfNeeded();
+      await page.screenshot({
+        fullPage: true,
+        path: testInfo.outputPath(`service-routing-${theme}-${width}.png`),
+      });
+      const accessibility = await new PlaywrightAxeBuilder({ page }).analyze();
+      expect(accessibility.violations).toEqual([]);
+    }
+  }
+  // oxlint-enable no-await-in-loop
+});
+
+test("Ingress denial stays separate from observed Services", async ({
+  ingressesDeniedConsole,
+  page,
+}) => {
+  await page.goto(`${ingressesDeniedConsole.url}/services`);
+  await expect(page.getByRole("heading", { name: "Services" })).toBeVisible();
+  await expect(
+    page.getByText("Ingress access denied; route mapping is unavailable.")
+  ).toBeVisible();
+  await expect(
+    page.getByRole("row", { name: /panel agents ClusterIP/u })
+  ).toBeVisible();
+  await page.goto(`${ingressesDeniedConsole.url}/services/agents/panel`);
+  await expect(
+    page.getByText("Ingress access denied; inbound routes are unknown.")
+  ).toBeVisible();
+});
+
 test("service collection has no horizontal page overflow and passes axe in both themes", async ({
   console,
   page,
@@ -113,6 +213,11 @@ test("service denial stays distinct from empty and reports pod source status", a
     )
   ).toBeVisible();
   await expect(page.getByText(/Pod selector data live/u)).toBeVisible();
+  await expect(
+    page.getByText(
+      /Unknown backend: cannot confirm Service agents\/panel while Service data is denied or stale./u
+    )
+  ).toHaveCount(3);
   await expect(page.getByRole("link", { name: "Retry" })).toBeVisible();
   mkdirSync(evidence, { mode: 0o700, recursive: true });
   chmodSync(evidence, 0o700);

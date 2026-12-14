@@ -8,7 +8,11 @@ import { eventFixtures } from "./fake-events.ts";
 import { initialNodes } from "./fake-initial.ts";
 import { initialNamespaces } from "./fake-namespaces.ts";
 import { initialPods } from "./fake-pods.ts";
-import { selectorPod, serviceFixture } from "./fake-services.ts";
+import {
+  ingressFixture,
+  serviceFixture,
+  serviceSelectorPods,
+} from "./fake-services.ts";
 import { workloadDeployments, workloadReplicaSets } from "./fake-workloads.ts";
 import { Kubernetes } from "./kubernetes.ts";
 import type { ReconnectHooks } from "./reconnect.ts";
@@ -72,8 +76,10 @@ export const KubernetesFake = Layer.succeed(Kubernetes)(
         values = initialNamespaces;
       } else if (spec.name === "services") {
         values = serviceFixture;
+      } else if (spec.name === "ingresses") {
+        values = ingressFixture;
       } else if (spec.name === "pods") {
-        values = [selectorPod];
+        values = serviceSelectorPods;
       } else if (spec.name === "deployments") {
         values = workloadDeployments;
       } else if (spec.name === "replicasets") {
@@ -109,8 +115,11 @@ const valuesForKind = (name: string): readonly unknown[] => {
   if (name === "services") {
     return serviceFixture;
   }
+  if (name === "ingresses") {
+    return ingressFixture;
+  }
   if (name === "pods") {
-    return [selectorPod];
+    return serviceSelectorPods;
   }
   if (name === "deployments") {
     return workloadDeployments;
@@ -133,6 +142,7 @@ const KubernetesDenied = (
     | "services"
     | "namespaces"
     | "events"
+    | "ingresses"
     | "logs"
     | "jobs"
     | "cronjobs"
@@ -187,6 +197,7 @@ export const KubernetesPodsDenied = KubernetesDenied("pods");
 export const KubernetesServicesDenied = KubernetesDenied("services");
 export const KubernetesNamespacesDenied = KubernetesDenied("namespaces");
 export const KubernetesEventsDenied = KubernetesDenied("events");
+export const KubernetesIngressesDenied = KubernetesDenied("ingresses");
 export const KubernetesJobsDenied = KubernetesDenied("jobs");
 export const KubernetesCronJobsDenied = KubernetesDenied("cronjobs");
 export const KubernetesLogsDenied = KubernetesDenied("logs");

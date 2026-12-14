@@ -151,6 +151,18 @@ export const podStatusLabel = (status: ServicesWatch["podsStatus"]) => {
   return "Pod data reconnecting";
 };
 
+export const podReadinessText = (
+  pod: ServicesWatch["services"][number]["pods"][number]
+): string => {
+  if (pod.readyContainers === null) {
+    return "Container readiness unknown";
+  }
+  if (pod.totalContainers === 0) {
+    return "No containers reported";
+  }
+  return `${pod.readyContainers}/${pod.totalContainers} containers ready`;
+};
+
 const noServicesText = (watch: ServicesWatch) => {
   if (watch.servicesStatus === "permission-denied") {
     return "Service access denied; check the console-reader Service list/watch grant. No last observed services are available.";

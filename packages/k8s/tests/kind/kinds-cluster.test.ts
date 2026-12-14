@@ -46,7 +46,14 @@ itKind(
     assert.deepEqual(ingress.hosts, ["console"]);
     assert.deepEqual(ingress.tags, ["tag:k8s-operator"]);
     assert.deepEqual(ingress.backends, [
-      { portName: null, portNumber: 8788, service: "console-http" },
+      {
+        host: "console",
+        path: "/",
+        pathType: "Prefix",
+        portName: null,
+        portNumber: 8788,
+        service: "console-http",
+      },
     ]);
   }
 );

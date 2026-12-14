@@ -33,6 +33,7 @@ interface State extends ServicesFeed {
 
 const initial: State = {
   ingresses: new Map(),
+  ingressesStatus: "reconnecting",
   lastUpdatedAt: null,
   pods: new Map(),
   podsStatus: "reconnecting",
@@ -83,6 +84,7 @@ export class ServicesState extends Context.Service<
             const combined = combinedStatus(Object.values(sources));
             const next: State = {
               ...(apply === undefined ? current : apply(current)),
+              ingressesStatus: sources.ingresses,
               lastUpdatedAt: apply === undefined ? current.lastUpdatedAt : now,
               podsStatus: sources.pods,
               servicesStatus: sources.services,

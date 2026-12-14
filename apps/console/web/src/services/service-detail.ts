@@ -2,11 +2,13 @@ import type { ServicesWatch } from "@homelab/api/services";
 import { PageHeader } from "@homelab/design/PageHeader";
 
 import { AppRoute } from "../registry/routes.ts";
+import { ServiceInboundRoutes } from "./service-inbound-routes.ts";
 import {
   addressText,
   declaredPorts,
   freshness,
   missingServiceText,
+  podReadinessText,
   serviceMissingRole,
   selectorMatchMessage,
   selectorText,
@@ -136,12 +138,13 @@ export const ServiceDetail = Page.fragment(
                       }),
                     })
                     .children(`${pod.namespace}/${pod.name}`),
-                  ` · ${pod.phase}`
+                  ` · ${pod.phase} · ${podReadinessText(pod)}`
                 )
               )
             )
           : h.p.attrs({ role: "status" }).children(matchMessage)
-      )
+      ),
+      ServiceInboundRoutes(h, watch, service)
     );
   }
 );

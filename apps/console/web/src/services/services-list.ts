@@ -4,6 +4,10 @@ import { PageHeader } from "@homelab/design/PageHeader";
 
 import { AppRoute } from "../registry/routes.ts";
 import {
+  ServiceIngressRouteMap,
+  ServiceIngressRoutesCell,
+} from "./service-ingress-map.ts";
+import {
   addressText,
   declaredPorts,
   emptyResultText,
@@ -74,6 +78,9 @@ export const ServiceList = Page.fragment(
                 }))
                 .children(column[0]?.toUpperCase() + column.slice(1))
             )
+          ),
+          ...["Addresses", "Ports", "Selector matches", "Ingress routes"].map(
+            (label) => h.th.attrs({ scope: "col" }).children(label)
           )
         )
       ),
@@ -104,7 +111,10 @@ export const ServiceList = Page.fragment(
               .children(declaredPorts(service)),
             h.td
               .attrs({ "data-label": "Selector matches" })
-              .children(selectorCountText(service, pods, watch.podsStatus))
+              .children(selectorCountText(service, pods, watch.podsStatus)),
+            h.td
+              .attrs({ "data-label": "Ingress routes" })
+              .children(ServiceIngressRoutesCell(h, watch, service))
           )
         )
       )
@@ -213,6 +223,7 @@ export const ServiceList = Page.fragment(
       transport === "down" || watch.servicesStatus !== "live"
         ? h.a.attrs({ href: globalThis.location.href }).children("Retry")
         : null,
+      ServiceIngressRouteMap(h, watch),
       rows.length === 0
         ? h.p
             .class("services-empty")
