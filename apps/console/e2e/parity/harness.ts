@@ -176,6 +176,7 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
         false,
         false,
         false,
+        false,
         true
       );
       await use(server);
