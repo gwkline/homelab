@@ -10,6 +10,7 @@
     "./events": "./src/events.ts",
     "./live": "./src/live.ts",
     "./machines": "./src/machines.ts",
+    "./pod-logs": "./src/pod-logs.ts",
     "./services": "./src/services.ts",
     "./storage": "./src/storage.ts",
     "./upstream": "./src/upstream.ts",

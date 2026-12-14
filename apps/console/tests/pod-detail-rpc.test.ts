@@ -1,5 +1,6 @@
 import { it } from "@effect/vitest";
 import { MachinesRpcs } from "@homelab/api/machines";
+import { PodLogsRpcs } from "@homelab/api/pod-logs";
 import {
   KubernetesFake,
   KubernetesLogsDenied,
@@ -13,6 +14,7 @@ import { assert } from "vitest";
 
 import { MachinesRpcHandlers } from "../server/src/machines-rpc.ts";
 import { MachinesState } from "../server/src/machines-state.ts";
+import { PodLogsRpcHandlers } from "../server/src/pod-logs-rpc.ts";
 
 it.effect(
   "WatchPod serves shared folded details to subscribers without opening another watch",
@@ -60,9 +62,10 @@ it.effect(
     ).pipe(Layer.provide(KubernetesFake));
     const deps = Layer.mergeAll(countedKubernetes, VictoriaMetricsFake);
     const state = MachinesState.layer.pipe(Layer.provide(deps));
-    const handlers = MachinesRpcHandlers.pipe(
-      Layer.provide(Layer.mergeAll(state, deps))
-    );
+    const handlers = Layer.mergeAll(
+      MachinesRpcHandlers,
+      PodLogsRpcHandlers
+    ).pipe(Layer.provide(Layer.mergeAll(state, deps)));
 
     return Effect.gen(function* () {
       const client = yield* RpcTest.makeClient(MachinesRpcs);
@@ -126,9 +129,10 @@ it.effect(
   () => {
     const deps = Layer.mergeAll(KubernetesPodsDenied, VictoriaMetricsFake);
     const state = MachinesState.layer.pipe(Layer.provide(deps));
-    const handlers = MachinesRpcHandlers.pipe(
-      Layer.provide(Layer.mergeAll(state, deps))
-    );
+    const handlers = Layer.mergeAll(
+      MachinesRpcHandlers,
+      PodLogsRpcHandlers
+    ).pipe(Layer.provide(Layer.mergeAll(state, deps)));
     return Effect.gen(function* () {
       const client = yield* RpcTest.makeClient(MachinesRpcs);
       const result = yield* client
@@ -155,11 +159,13 @@ it.effect(
   () => {
     const deps = Layer.mergeAll(KubernetesFake, VictoriaMetricsFake);
     const state = MachinesState.layer.pipe(Layer.provide(deps));
-    const handlers = MachinesRpcHandlers.pipe(
-      Layer.provide(Layer.mergeAll(state, deps))
-    );
+    const handlers = Layer.mergeAll(
+      MachinesRpcHandlers,
+      PodLogsRpcHandlers
+    ).pipe(Layer.provide(Layer.mergeAll(state, deps)));
     return Effect.gen(function* () {
       const client = yield* RpcTest.makeClient(MachinesRpcs);
+      const logsClient = yield* RpcTest.makeClient(PodLogsRpcs);
       const pod = yield* client
         .WatchPod({ namespace: "sandbox", name: "crashy" })
         .pipe(
@@ -186,7 +192,7 @@ it.effect(
         tailLines: 50,
       };
       const read = (input: typeof base) =>
-        client.WatchPodLogs(input).pipe(
+        logsClient.WatchPodLogs(input).pipe(
           Stream.runHead,
           Effect.flatMap(
             Option.match({
@@ -231,11 +237,12 @@ it.effect(
   () => {
     const deps = Layer.mergeAll(KubernetesLogsDenied, VictoriaMetricsFake);
     const state = MachinesState.layer.pipe(Layer.provide(deps));
-    const handlers = MachinesRpcHandlers.pipe(
-      Layer.provide(Layer.mergeAll(state, deps))
-    );
+    const handlers = Layer.mergeAll(
+      MachinesRpcHandlers,
+      PodLogsRpcHandlers
+    ).pipe(Layer.provide(Layer.mergeAll(state, deps)));
     return Effect.gen(function* () {
-      const client = yield* RpcTest.makeClient(MachinesRpcs);
+      const client = yield* RpcTest.makeClient(PodLogsRpcs);
       const result = yield* client
         .WatchPodLogs({
           container: "main",

@@ -99,28 +99,6 @@ export const PodDetailWatch = Schema.Struct({
 });
 export type PodDetailWatch = typeof PodDetailWatch.Type;
 
-export const PodLogLine = Schema.Struct({
-  at: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-  line: Schema.String,
-});
-export type PodLogLine = typeof PodLogLine.Type;
-
-export const PodLogsWatch = Schema.Struct({
-  containerRestarts: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-  lines: Schema.Array(PodLogLine),
-  podUid: Schema.String,
-  status: Schema.Literals([
-    "live",
-    "stale",
-    "denied",
-    "previous-missing",
-    "unavailable",
-  ]),
-});
-export type PodLogsWatch = typeof PodLogsWatch.Type;
-
-// Each detail reading has an independent typed outcome: a missing or
-// failed series cannot erase other fields, and neither state is a zero.
 export const MachineMetric = Schema.Union([
   Schema.TaggedStruct("ok", { value: Schema.Finite }),
   Schema.TaggedStruct("no-samples", {}),
@@ -172,23 +150,6 @@ export const MachinesRpcs = RpcGroup.make(
     payload: { name: Schema.String, namespace: Schema.String },
     stream: true,
     success: PodDetailWatch,
-  }),
-  Rpc.make("WatchPodLogs", {
-    payload: {
-      container: Schema.String,
-      containerRestarts: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-      follow: Schema.Boolean,
-      name: Schema.String,
-      namespace: Schema.String,
-      podUid: Schema.String,
-      previous: Schema.Boolean,
-      tailLines: Schema.Int.check(
-        Schema.isGreaterThan(0),
-        Schema.isLessThanOrEqualTo(200)
-      ),
-    },
-    stream: true,
-    success: PodLogsWatch,
   }),
   Rpc.make("GetMachineLoad", {
     error: MachineHistoryError,

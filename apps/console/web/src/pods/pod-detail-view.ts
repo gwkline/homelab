@@ -1,5 +1,6 @@
 import type { EventsWatch } from "@homelab/api/events";
-import type { PodDetailWatch, PodLogsWatch } from "@homelab/api/machines";
+import type { PodDetailWatch } from "@homelab/api/machines";
+import type { PodLogsWatch } from "@homelab/api/pod-logs";
 import { Freshness } from "@homelab/design/Freshness";
 import { PageHeader } from "@homelab/design/PageHeader";
 import type { Pod } from "@homelab/domain/pod";
