@@ -51,8 +51,8 @@ export const startConsole = (
           CONSOLE_AUTH_DIR: authDir,
           CONSOLE_FIXTURE_CRONJOBS_DENIED: cronJobsDenied ? "true" : "false",
           CONSOLE_FIXTURE_EVENTS_DENIED: eventsDenied ? "true" : "false",
-          CONSOLE_FIXTURE_LOCAL_DISK: localDiskFixture ? "true" : "false",
           CONSOLE_FIXTURE_JOBS_DENIED: jobsDenied ? "true" : "false",
+          CONSOLE_FIXTURE_LOCAL_DISK: localDiskFixture ? "true" : "false",
           CONSOLE_FIXTURE_LOGS_DENIED: logsDenied ? "true" : "false",
           CONSOLE_FIXTURE_NAMESPACES_DENIED: namespacesDenied
             ? "true"
