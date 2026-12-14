@@ -99,6 +99,7 @@ const StoragePage = StoragePageDef.make({
         : $.model;
     },
     HoveredHistory: ($, { at }) => $.evolve({ historyHoverAt: at }),
+    LocalDiskPanelChanged: ($) => $.model,
     PickedSort: ($, { column }) => {
       const { route } = $.props;
       if (route._tag !== "Storage") {
@@ -157,6 +158,10 @@ const StoragePage = StoragePageDef.make({
         h.children.savedViews(),
         PageHeader(h, {
           title: "Storage",
+        }),
+        h.children.localDisk({
+          fallback: () =>
+            h.p.attr("role", "status").children("Opening local storage…"),
         }),
         CollectionToolbar(h, {
           active: route.search.filter

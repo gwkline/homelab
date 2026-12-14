@@ -20,6 +20,7 @@ import {
 import { Clock, Layer } from "effect";
 
 import { pinnedClock } from "./dev-clock.ts";
+import { LocalDiskFixtureSource } from "./local-disk-fixture.ts";
 import { consoleServer } from "./server.ts";
 
 const { env: fixtureEnvironment } = process;
@@ -96,8 +97,13 @@ const storageFixture = (
   return VictoriaMetricsFake;
 };
 const metrics = storageFixture(storageState);
+// slop: local browser fixture injection is read only by the dev entry.
+const localDiskFixture =
+  fixtureEnvironment.CONSOLE_FIXTURE_LOCAL_DISK === "true"
+    ? LocalDiskFixtureSource
+    : undefined;
 
-const server = consoleServer(kubernetes, metrics).pipe(
+const server = consoleServer(kubernetes, metrics, localDiskFixture).pipe(
   clockLayer === undefined
     ? (self) => self
     : (self) => Layer.provide(self, clockLayer)

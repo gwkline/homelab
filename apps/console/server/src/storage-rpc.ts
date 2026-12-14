@@ -1,6 +1,9 @@
+import { LocalDiskRpcs } from "@homelab/api/local-disk";
 import { StorageRpcs } from "@homelab/api/storage";
 import { Effect, Layer } from "effect";
 
+import type { LocalDiskSource } from "./local-disk-source.ts";
+import { LocalDiskCollectorSource } from "./local-disk-source.ts";
 import { getStorageSnapshot, getVolumeHistory } from "./storage-data.ts";
 import { getStorageTrends } from "./storage-trends.ts";
 
@@ -33,3 +36,14 @@ export const StorageRpcHandlers = Layer.mergeAll(
     )
   )
 );
+
+export const localDiskRpcHandlers = (
+  source: LocalDiskSource = LocalDiskCollectorSource
+) =>
+  LocalDiskRpcs.toLayerHandler(
+    "GetLocalDiskInventory",
+    Effect.succeed(
+      ({ range }: { readonly range: "1h" | "6h" | "24h" | "7d" }) =>
+        source(range)
+    )
+  );

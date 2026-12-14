@@ -117,7 +117,7 @@
   position: absolute;
   z-index: 2;
   top: var(--s1);
-  left: clamp(6rem, var(--ts-hover-x), calc(100% - 6rem));
+  left: clamp(10rem, var(--ts-hover-x), calc(100% - 10rem));
   max-width: min(20rem, calc(100% - var(--s3)));
   margin: 0;
   padding: var(--s1) var(--s2);
@@ -130,6 +130,12 @@
   font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
   pointer-events: none;
+}
+
+@media (max-width: 22rem) {
+  .chart-readout {
+    left: 50%;
+  }
 }
 
 .chart-state {
