@@ -5,6 +5,7 @@ import { AxeBuilder } from "@axe-core/playwright";
 import { expect } from "playwright/test";
 
 import { test } from "../parity/harness.ts";
+import { expectJobsInventoryState } from "./jobs-inventory-assertions.ts";
 
 test("Jobs page shows observed Job Pods and Job/CronJob Events with URL filters and UID links", async ({
   console,
@@ -14,13 +15,7 @@ test("Jobs page shows observed Job Pods and Job/CronJob Events with URL filters 
   await page.getByRole("link", { name: "Jobs" }).focus();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/jobs$/u);
-  await expect(page.locator(".jobs-source")).toHaveCount(0);
-  await expect(
-    page.getByRole("heading", { exact: true, name: "Jobs" })
-  ).toBeVisible();
-  await expect(
-    page.getByRole("heading", { exact: true, name: "Schedules" })
-  ).toBeVisible();
+  await expectJobsInventoryState(page, "live", "live");
   const crashy = page.locator(".jobs-card").filter({ hasText: "Job crashy" });
   await expect(crashy).toBeVisible();
   await expect(crashy.getByText("Warning: BackoffLimitExceeded")).toBeVisible();
@@ -198,14 +193,7 @@ test("denied batch APIs keep observed activity available independently", async (
   page,
 }) => {
   await page.goto(`${jobsDeniedConsole.url}/jobs`);
-  await expect(
-    page.getByText(/Job inventory: permission-denied/u)
-  ).toBeVisible();
-  await expect(
-    page.getByText(
-      /Job inventory: permission-denied · CronJob inventory: live/u
-    )
-  ).toBeVisible();
+  await expectJobsInventoryState(page, "permission-denied", "live");
   await expect(
     page.getByText(
       "Showing available schedule, Job, Pod and Event observations."
@@ -213,13 +201,6 @@ test("denied batch APIs keep observed activity available independently", async (
   ).toBeVisible();
   await expect(page.getByText("Normal: SawActiveJob")).toBeVisible();
   await page.goto(`${cronJobsDeniedConsole.url}/jobs`);
-  await expect(
-    page.getByText(
-      /Job inventory: live · CronJob inventory: permission-denied/u
-    )
-  ).toBeVisible();
-  await expect(
-    page.getByText(/CronJob inventory: permission-denied/u)
-  ).toBeVisible();
+  await expectJobsInventoryState(page, "live", "permission-denied");
   await expect(page.getByText("Warning: BackoffLimitExceeded")).toBeVisible();
 });
