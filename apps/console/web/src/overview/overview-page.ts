@@ -1,14 +1,21 @@
 import type { MachinesWatch } from "@homelab/api/machines";
 import { PageHeader } from "@homelab/design/PageHeader";
-import { Sparkline } from "@homelab/design/Sparkline";
+import { Layer } from "effect";
 import { Component } from "effect/ui";
 import type { Html } from "effect/ui/html";
 
 import { readStream } from "../data/reading.ts";
+import { JobsClientLive } from "../jobs/jobs-client.ts";
+import { WatchBatch } from "../jobs/jobs-queries.ts";
 import { MachineQueries } from "../machines/queries.ts";
 import { AppRoute } from "../registry/routes.ts";
+import {
+  WatchWorkloads,
+  WorkloadsClientLive,
+} from "../workloads/workloads-queries.ts";
 import { meanUsage } from "./capacity.ts";
-import { historyCaption, historyState } from "./overview-history.ts";
+import { appAndJobAttention } from "./overview-attention.ts";
+import { historyPanel } from "./overview-history-panel.ts";
 import { OverviewDef, OverviewMessage } from "./overview-page-def.ts";
 
 import "./overview.css";
@@ -42,24 +49,26 @@ const machinePanel = <M>(
       .children(
         h.strong.children(
           current
-            ? `${notReady.length} need attention`
-            : `${notReady.length} last reported not ready`
+            ? `${notReady.length} ${notReady.length === 1 ? "machine" : "machines"} not ready`
+            : `${notReady.length} ${notReady.length === 1 ? "machine" : "machines"} last reported not ready`
         ),
         h.ul.children(
-          ...notReady
-            .slice(0, 3)
-            .map((machine) =>
-              h.li
-                .key(machine.name)
-                .children(
-                  h.a
-                    .attr(
-                      "href",
-                      AppRoute.Machine.href({ params: { name: machine.name } })
-                    )
-                    .children(machine.name)
-                )
-            )
+          ...notReady.slice(0, 3).map((machine) => {
+            const ready = machine.conditions?.find(
+              (condition) => condition.type === "Ready"
+            );
+            return h.li
+              .key(machine.name)
+              .children(
+                h.a
+                  .attr(
+                    "href",
+                    AppRoute.Machine.href({ params: { name: machine.name } })
+                  )
+                  .children(machine.name),
+                ` · ${ready?.reason ?? `Ready=${ready?.status ?? "False"}`}`
+              );
+          })
         ),
         notReady.length > 3 ? h.p.children(`${notReady.length - 3} more`) : null
       );
@@ -85,20 +94,16 @@ const machinePanel = <M>(
       h.p
         .class("overview-fleet-count")
         .children(
-          current
-            ? `${readyCount} of ${machines.length}`
-            : `${machines.length} observed`
+          current ? `${readyCount} ready` : `${machines.length} observed`
         ),
       h.p
         .class("overview-fleet-label")
         .children(
-          current ? "machines ready" : "last observed · status may be stale"
+          current
+            ? `of ${machines.length} machines`
+            : "last observed · status may be stale"
         ),
-      attention,
-      h.a
-        .class("overview-storage-link")
-        .attr("href", AppRoute.Storage.href())
-        .children("Review PVC storage pressure →")
+      attention
     );
 };
 
@@ -126,8 +131,8 @@ const capacityPanel = <M>(h: Html.H<M>, watch: MachinesWatch) => {
         .class("overview-subtitle")
         .children(
           watch.usageUnavailable
-            ? "Metrics are unavailable; showing the last successful readings."
-            : "Mean of available machine readings. Missing values stay unavailable."
+            ? "Last successful mean per-machine readings."
+            : "Mean utilization across machines."
         ),
       h.div
         .class("capacity-rows")
@@ -160,78 +165,14 @@ const capacityPanel = <M>(h: Html.H<M>, watch: MachinesWatch) => {
               );
           })
         ),
-      h.p
-        .class("overview-storage-note")
+      h.details
+        .class("overview-technical-note")
         .children(
-          "PVC claim utilization is reported separately from physical machine disk."
+          h.summary.children("About these readings"),
+          h.p.children(
+            "Machine capacity and PVC claim utilization are separate observations; claim readings are not physical disk totals."
+          )
         )
-    );
-};
-
-const historyPanel = <M>(
-  h: Html.H<M>,
-  watch: MachinesWatch,
-  hover: { readonly at: number; readonly chart: "cpu" | "memory" } | null,
-  onHover: (at: number | null, chart: "cpu" | "memory") => M
-) => {
-  const series = [
-    {
-      history: historyState(watch.usageTrend.cpu, watch.usageTrend.cpuStale),
-      key: "cpu" as const,
-      label: "CPU",
-    },
-    {
-      history: historyState(
-        watch.usageTrend.memory,
-        watch.usageTrend.memoryStale
-      ),
-      key: "memory" as const,
-      label: "Memory",
-    },
-  ];
-  return h.section
-    .class("overview-panel", "history-card")
-    .attrs({ "aria-labelledby": "history-title" })
-    .children(
-      h.div
-        .class("history-heading")
-        .children(
-          h.div.children(
-            h.span.class("overview-eyebrow").children("LAST 6 HOURS"),
-            h.h2.attr("id", "history-title").children("Usage trends")
-          ),
-          h.p.children("Percent of observed cluster capacity")
-        ),
-      h.div.class("history-grid").children(
-        series.map(({ label, history, key }) => {
-          const latest = history.readings.at(-1) ?? null;
-          const samples =
-            key === "cpu" ? watch.usageTrend.cpu : watch.usageTrend.memory;
-          const stale = history.stale || watch.usageUnavailable;
-          return h.div
-            .key(label)
-            .class("history-series")
-            .children(
-              h.div
-                .class("history-series-heading")
-                .children(
-                  h.h3.children(label),
-                  h.span.children(percent(latest))
-                ),
-              Sparkline(h, {
-                format: percent,
-                hoverAt: hover?.chart === key ? hover.at : null,
-                label: `${label} utilization over the last six hours${stale ? ", last successful samples shown" : ""}`,
-                onHover: (at: number | null) => onHover(at, key),
-                points: samples,
-                state: history.state,
-              }),
-              h.p
-                .class("history-caption")
-                .children(historyCaption(stale, history.state, history.gaps))
-            );
-        })
-      )
     );
 };
 
@@ -244,6 +185,8 @@ const Overview = OverviewDef.make({
   },
   view: (h, model) => {
     const reading = readStream(h.queries.machines);
+    const workloadReading = readStream(h.queries.workloads);
+    const batchReading = readStream(h.queries.batch);
     const watch = reading.data;
     const current = reading.state === "live" && watch?.status === "live";
     return h.section.class("page", "overview-page").children(
@@ -258,6 +201,15 @@ const Overview = OverviewDef.make({
                 reading.state === "denied"
                   ? "Machine inventory access is denied. Status and capacity are unknown."
                   : "Machine inventory is connecting. Status and capacity will appear when the feed responds."
+              ),
+              appAndJobAttention(
+                h,
+                workloadReading.data,
+                workloadReading.state === "live" &&
+                  workloadReading.data?.deploymentStatus === "live",
+                batchReading.data,
+                batchReading.state === "live" &&
+                  batchReading.data?.jobStatus === "live"
               )
             )
         : h.div.class("overview-section-stack").children(
@@ -267,6 +219,15 @@ const Overview = OverviewDef.make({
                 machinePanel(h, watch, current),
                 capacityPanel(h, watch)
               ),
+            appAndJobAttention(
+              h,
+              workloadReading.data,
+              workloadReading.state === "live" &&
+                workloadReading.data?.deploymentStatus === "live",
+              batchReading.data,
+              batchReading.state === "live" &&
+                batchReading.data?.jobStatus === "live"
+            ),
             historyPanel(h, watch, model.hover, (at, chart) =>
               OverviewMessage.Hovered({ at, chart })
             )
@@ -276,5 +237,11 @@ const Overview = OverviewDef.make({
 });
 
 export const OverviewPageLive = Overview.pipe(
-  Component.provide(MachineQueries)
+  Component.provide(
+    Layer.mergeAll(
+      MachineQueries,
+      WatchBatch.layer.pipe(Layer.provide(JobsClientLive)),
+      WatchWorkloads.layer.pipe(Layer.provide(WorkloadsClientLive))
+    )
+  )
 );

@@ -19,15 +19,13 @@ test("mobile navigation opens, closes on Escape with focus restored, and follows
     "aria-expanded",
     "true"
   );
-  await expect(
-    navigation.getByRole("link", { name: "Workloads" })
-  ).toBeVisible();
+  await expect(navigation.getByRole("link", { name: "Apps" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(menu).toBeFocused();
   await expect(navigation).toBeHidden();
 
   await page.keyboard.press("Enter");
-  await navigation.getByRole("link", { name: "Services" }).click();
+  await navigation.getByRole("link", { name: "Networking" }).click();
   await expect(page).toHaveURL(/\/services/u);
   await expect(navigation).toBeHidden();
 });

@@ -46,7 +46,7 @@
 
 .sidebar-group-label {
   padding: 0 var(--s2);
-  font-weight: var(--weight-medium);
+  font-weight: var(--weight-semibold);
 }
 
 .sidebar-nav {
@@ -73,8 +73,20 @@
 .sidebar-link:visited {
   color: var(--fg-muted);
 }
+.main a,
 .main a:visited {
   color: var(--accent);
+  text-decoration-line: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+  text-decoration-thickness: 0.06em;
+  text-underline-offset: 0.15em;
+}
+.shell[data-theme="dark"] .main a,
+.shell[data-theme="dark"] .main a:visited {
+  color: var(--accent);
+}
+.main a:hover {
+  text-decoration: underline;
 }
 
 .sidebar-link:focus-visible,
@@ -173,10 +185,10 @@
 }
 
 .palette-trigger {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--s6);
+  justify-content: flex-start;
+  gap: var(--s2);
   width: min(19rem, 40%);
   min-height: 2.25rem;
   padding: var(--s1) var(--s3);
@@ -186,6 +198,9 @@
   color: var(--fg-muted);
   font: inherit;
   text-align: left;
+}
+.palette-trigger .icon {
+  margin-left: auto;
 }
 
 .palette-trigger:hover {
@@ -296,12 +311,15 @@
   }
 }
 
-@media (max-width: 26rem) {
+@media (max-width: 34rem) {
   .status-pill {
     padding: var(--s1);
     font-size: var(--text-xs);
   }
   .status-asof {
+    display: none;
+  }
+  .palette-trigger kbd {
     display: none;
   }
 }

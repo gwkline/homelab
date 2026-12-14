@@ -4,11 +4,11 @@ import { bindShortcuts } from "@homelab/design/Keyboard";
 import { Schema } from "effect";
 import { Command, Component, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import type { Html as HtmlTypes } from "effect/ui/html";
 
 import { MachineSavedFilter } from "./machines/saved-filter-decode.ts";
 import { childrenOf, navEntries } from "./registry/index.ts";
 import { AppRoute } from "./registry/routes.ts";
+import { lazyFallback } from "./shell/lazy-fallback.ts";
 import { focusMobileMenuToggle, ShellSidebar } from "./shell/sidebar.ts";
 import { ShellStatusbar } from "./shell/statusbar.ts";
 import { Theme, ThemeLayers, ThemeKind } from "./theme.ts";
@@ -91,16 +91,6 @@ const Sidebar = AppDef.fragment((h, route: AppRoute, expanded: boolean) =>
   })
 );
 
-const lazyFallback = <M>(
-  h: HtmlTypes.H<M>,
-  state: { readonly _tag: string }
-) => {
-  const failed = state._tag === "Failure";
-  return h.p
-    .attr("role", failed ? "alert" : "status")
-    .children(failed ? "Page failed. Reload." : "Opening page…");
-};
-
 const isPodRoute = (route: AppRoute): boolean =>
   route._tag === "Pods" || route._tag === "Pod";
 
@@ -119,8 +109,13 @@ const closeMobileMenu = () => {
 };
 
 const ShellHeader = AppDef.fragment(
-  (h, model: { readonly mobileMenuOpen: boolean }) =>
-    h.div.class("console-header").children(
+  (h, model: { readonly mobileMenuOpen: boolean }) => {
+    const shortcut = globalThis.navigator.platform
+      .toLocaleLowerCase()
+      .startsWith("mac")
+      ? "⌘ K"
+      : "Ctrl K";
+    return h.div.class("console-header").children(
       h.button
         .attrs({
           "aria-keyshortcuts": "Meta+K Control+K",
@@ -130,9 +125,9 @@ const ShellHeader = AppDef.fragment(
         .class("palette-trigger")
         .on("click", openPalette)
         .children(
-          Icon(h, { name: "search" }),
           h.span.children("Search"),
-          h.kbd.children("⌘/Ctrl K")
+          Icon(h, { name: "search" }),
+          h.kbd.children(shortcut)
         ),
       h.children.statusbar(),
       h.button
@@ -144,7 +139,8 @@ const ShellHeader = AppDef.fragment(
         })
         .on("click", AppMessage.ToggleMobileMenu())
         .children(model.mobileMenuOpen ? "Close" : "Menu")
-    )
+    );
+  }
 );
 
 const AppNoDeps = AppDef.make({

@@ -67,9 +67,9 @@ export const commandListOf = (
     { id: "route:gallery", section: "Navigate", title: "Design Gallery" },
     {
       id: "route:workloads",
-      keywords: ["apps", "deployments"],
+      keywords: ["workloads", "deployments"],
       section: "Navigate",
-      title: "Workloads",
+      title: "Apps",
     },
     {
       id: "route:issues",
@@ -85,9 +85,9 @@ export const commandListOf = (
     },
     {
       id: "route:services",
-      keywords: ["networking", "network"],
+      keywords: ["services", "network"],
       section: "Navigate",
-      title: "Services",
+      title: "Networking",
     },
     {
       id: "route:events",

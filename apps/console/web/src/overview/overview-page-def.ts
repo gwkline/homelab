@@ -2,7 +2,9 @@ import { Schema } from "effect";
 import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
+import { WatchBatch } from "../jobs/jobs-queries.ts";
 import { WatchMachines } from "../machines/queries.ts";
+import { WatchWorkloads } from "../workloads/workloads-queries.ts";
 
 export const OverviewMessage = UiSchema.TaggedEnum({
   Hovered: {
@@ -26,6 +28,8 @@ export const OverviewDef = Html.component({
   name: "Overview",
   props: Schema.Struct({ title: Schema.String }),
   queries: {
+    batch: { args: () => ({}), query: WatchBatch },
     machines: { args: () => ({}), query: WatchMachines },
+    workloads: { args: () => ({}), query: WatchWorkloads },
   },
 });

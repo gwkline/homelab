@@ -55,7 +55,7 @@ test("Gallery keyboard focus rings name the owning primitive in both themes", as
   });
   expect(tableHasTokenFocus).toBe(true);
   const paletteTrigger = page.getByRole("button", {
-    name: "Search ⌘/Ctrl K",
+    name: /Search.*(?:Ctrl K|⌘ K)/u,
   });
   await paletteTrigger.focus();
   await page.keyboard.press("Enter");

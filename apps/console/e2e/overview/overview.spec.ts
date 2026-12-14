@@ -17,7 +17,7 @@ test("root opens the live overview and capacity links preserve machine sort", as
   await expect(
     page.locator('header[aria-label="Cluster status"]')
   ).toContainText("live");
-  await expect(page.getByText(/machines ready/u)).toBeVisible();
+  await expect(page.getByText(/\d+ ready/u)).toBeVisible();
   await expect
     .poll(() => websocketUrls)
     .toContain(`${console.url.replace(/^http/u, "ws")}/rpc`);
@@ -50,8 +50,8 @@ test("root opens the live overview and capacity links preserve machine sort", as
   await verifySegment("cpu");
   await verifySegment("memory");
   await expect(
-    page.getByRole("link", { name: "Review PVC storage pressure" })
-  ).toHaveAttribute("href", "/storage");
+    page.getByRole("heading", { name: "Apps and jobs" })
+  ).toBeVisible();
 });
 
 test("capacity summary retains unavailable labels instead of zero", async ({
@@ -63,9 +63,10 @@ test("capacity summary retains unavailable labels instead of zero", async ({
   await expect(capacity).toContainText("CPU");
   await expect(capacity).toContainText("Memory");
   await expect(capacity).toContainText(/\d+% available/u);
-  await expect(page.locator(".overview-storage-note")).toContainText(
-    "PVC claim utilization is reported separately from physical machine disk."
-  );
+  await page.getByText("About these readings").click();
+  await expect(
+    page.getByText(/Machine capacity and PVC claim utilization/u)
+  ).toBeVisible();
 });
 
 test("Overview fits viewport widths and machine filters compose through route history", async ({

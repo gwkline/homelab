@@ -41,9 +41,9 @@ test("the palette keeps common technical route names searchable", async ({
   const input = page.getByRole("combobox", { name: "Search commands" });
   // oxlint-disable no-await-in-loop -- input state is intentionally changed serially.
   for (const [query, result] of [
-    ["apps", "Workloads"],
+    ["workloads", "Apps"],
     ["cronjobs", "Jobs"],
-    ["networking", "Services"],
+    ["services", "Networking"],
     ["timeline", "Events"],
   ]) {
     await input.fill(query);

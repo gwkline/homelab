@@ -146,17 +146,28 @@ export const navEntries: readonly NavEntry[] = [
   { ...OverviewNav, href: () => AppRoute.Overview.href() },
   {
     ...WorkloadsNav,
-    group: "Apps",
+    group: "Applications",
     href: () => AppRoute.Workloads.href({ params: { "*": "" } }),
+    label: "Apps",
   },
-  { ...ServicesNav, group: "Networking", href: () => AppRoute.Services.href() },
+  {
+    ...ServicesNav,
+    group: "Network",
+    href: () => AppRoute.Services.href(),
+    label: "Networking",
+  },
   {
     ...JobsNav,
     group: "Operations",
     href: () => AppRoute.Jobs.href(),
     label: "Jobs",
   },
-  { ...IssuesNav, group: "Operations", href: () => AppRoute.Issues.href() },
+  {
+    ...IssuesNav,
+    group: "Operations",
+    href: () => AppRoute.Issues.href(),
+    label: "Issues",
+  },
   { ...EventsNav, group: "Operations", href: () => AppRoute.Events.href() },
   {
     ...MachinesNav,
