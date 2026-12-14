@@ -18,16 +18,25 @@ test("Pod issues navigation, route filters, reload and Pod detail links", async 
   await expect(page).toHaveURL(/\/issues$/u);
   await expect(page.getByRole("heading", { name: "Issues" })).toBeVisible();
   await page.getByText("Filters", { exact: true }).click();
-  await expect(
-    page.getByText(/Pods with observed issue signals/u)
-  ).toBeVisible();
+  await expect(page.getByText(/current issue/u)).toBeVisible();
   await expect(
     page.getByRole("link", { exact: true, name: "crashy" })
   ).toHaveAttribute("href", "/pods/sandbox/crashy");
-  const crashyCard = page.locator(".issues-card").filter({ hasText: "crashy" });
-  await expect(crashyCard.getByText(/Unhealthy/u)).toBeVisible();
-  await expect(crashyCard.getByText("Observed restarts: 4")).toHaveCount(0);
-  await expect(page.getByText(/do not by themselves mean/u)).toBeVisible();
+  const crashyRow = page.locator(".issues-row").filter({ hasText: "crashy" });
+  await expect(crashyRow.getByText("Container restarting")).toBeVisible();
+  await expect(crashyRow.getByText("4 restarts observed")).toBeVisible();
+  await expect(
+    crashyRow.getByRole("link", { exact: true, name: "crashy" })
+  ).toHaveCount(1);
+  await expect(
+    crashyRow.getByRole("link", { name: "Show Events for sandbox/crashy" })
+  ).toBeVisible();
+  await expect(crashyRow.getByText("CrashLoopBackOff")).not.toBeVisible();
+  await page.getByText("About issue signals", { exact: true }).click();
+  await expect(
+    page.getByText(/Restart counts alone do not mean/u)
+  ).toBeVisible();
+  await page.getByText("About issue signals", { exact: true }).click();
 
   await page
     .getByRole("combobox", { name: "Namespace" })
@@ -40,16 +49,26 @@ test("Pod issues navigation, route filters, reload and Pod detail links", async 
   await expect(page).toHaveURL(/status=unhealthy/u);
   await expect(page).toHaveURL(/filter=crashy/u);
   await expect(
-    page.getByRole("link", { name: "Open sandbox/crashy details" })
+    page
+      .locator(".issues-row")
+      .getByRole("link", { exact: true, name: "crashy" })
   ).toBeVisible();
   await expect(
-    page.locator(".issues-card").getByText(/Unhealthy/u)
+    page.locator(".issues-row").getByText("Container restarting")
+  ).toHaveCount(1);
+  await expect(
+    page.locator(".issues-row a[href='/pods/sandbox/crashy']")
   ).toHaveCount(1);
   await page.reload();
   await expect(
-    page.getByRole("link", { name: "Open sandbox/crashy details" })
+    page
+      .locator(".issues-row")
+      .getByRole("link", { exact: true, name: "crashy" })
   ).toBeVisible();
-  await page.getByRole("link", { name: "Open sandbox/crashy details" }).click();
+  await page
+    .locator(".issues-row")
+    .getByRole("link", { exact: true, name: "crashy" })
+    .click();
   await expect(page).toHaveURL(/\/pods\/sandbox\/crashy$/u);
   await expect(page.getByRole("heading", { name: "crashy" })).toBeVisible();
 });

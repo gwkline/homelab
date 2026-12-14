@@ -2,10 +2,16 @@
   display: grid;
   gap: 1rem;
 }
-.workloads-note {
+.workloads-scope {
   color: var(--text-muted);
   max-width: 78rem;
   line-height: 1.55;
+}
+.workloads-scope summary {
+  cursor: pointer;
+}
+.workloads-scope p {
+  margin-block: 0.5rem 0;
 }
 .workloads-controls {
   display: flex;

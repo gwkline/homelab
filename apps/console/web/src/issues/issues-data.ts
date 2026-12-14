@@ -51,6 +51,34 @@ export const podIssuesOf = (pods: readonly PodSummary[]): readonly PodIssue[] =>
     return kinds.length === 0 ? [] : [{ kinds, pod }];
   });
 
+export const issueSummaryOf = ({ kinds, pod }: PodIssue): string => {
+  if (kinds.includes("unhealthy")) {
+    if (pod.phase === "Failed") {
+      return "Pod failed";
+    }
+    if (pod.waitingReason === "CrashLoopBackOff") {
+      return "Container restarting";
+    }
+    if (
+      pod.waitingReason === "ErrImagePull" ||
+      pod.waitingReason === "ImagePullBackOff" ||
+      pod.waitingReason === "InvalidImageName"
+    ) {
+      return "Image unavailable";
+    }
+    return "Container problem";
+  }
+  if (kinds.includes("unscheduled")) {
+    return "Waiting for a node";
+  }
+  if (kinds.includes("unready")) {
+    return pod.readyContainers === null
+      ? "Readiness unavailable"
+      : `${pod.readyContainers} of ${pod.totalContainers} containers ready`;
+  }
+  return "Status unavailable";
+};
+
 export const matchesPodIssue = (
   issue: PodIssue,
   options: {

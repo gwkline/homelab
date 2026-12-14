@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   issueKindsOf,
+  issueSummaryOf,
   matchesPodIssue,
   podIssuesOf,
 } from "../web/src/issues/issues-data.ts";
@@ -56,6 +57,22 @@ describe("Pod issue projection", () => {
       issueKindsOf(pod({ phase: "Succeeded", readyContainers: 0, restarts: 9 }))
     ).toEqual([]);
     expect(issueKindsOf(pod({ restarts: 9 }))).toEqual([]);
+  });
+
+  it("summarizes current signals once in plain language", () => {
+    const [crashy] = podIssuesOf([
+      pod({ name: "crashy", waitingReason: "CrashLoopBackOff", restarts: 4 }),
+    ]);
+    const [unready] = podIssuesOf([
+      pod({ name: "unready", readyContainers: 1, totalContainers: 2 }),
+    ]);
+    expect(crashy).toBeDefined();
+    expect(unready).toBeDefined();
+    if (crashy === undefined || unready === undefined) {
+      return;
+    }
+    expect(issueSummaryOf(crashy)).toBe("Container restarting");
+    expect(issueSummaryOf(unready)).toBe("1 of 2 containers ready");
   });
 
   it("matches namespace, search and a combined issue filter", () => {

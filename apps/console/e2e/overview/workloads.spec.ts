@@ -14,8 +14,17 @@ test("observed workload groups filter, scope, sort and link to scoped member pod
     page.getByRole("table", { name: "Observed workload groups" })
   ).toBeVisible();
   await expect(
-    page.getByText(/Deployments show rollout readiness/u)
+    page.getByText("About this list", { exact: true })
   ).toBeVisible();
+  await page.getByText("About this list", { exact: true }).click();
+  await expect(
+    page.getByText(/terminal Pods are excluded from active readiness counts/u)
+  ).toBeVisible();
+  const completedJob = page.getByRole("row", { name: /done-job/u });
+  await expect(
+    completedJob.getByText("Completed", { exact: true })
+  ).toBeVisible();
+  await expect(completedJob).not.toContainText("0/1 running");
   await expect(
     page
       .getByRole("link", { exact: true, name: "knowledge-embedder" })

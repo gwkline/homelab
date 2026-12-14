@@ -78,11 +78,89 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.services-routing-map ul,
 .service-routing ul {
   display: grid;
   gap: var(--s2);
   padding-inline-start: var(--s4);
+}
+.services-routing-scope {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+.services-routing-scope summary,
+.services-route-address details summary,
+.services-route-target details summary {
+  color: var(--accent);
+  cursor: pointer;
+}
+.services-routing-scope p {
+  margin-block: var(--s2) 0;
+}
+.services-routing-map table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  text-align: left;
+}
+.services-routing-map th,
+.services-routing-map td {
+  border-bottom: var(--hairline) solid var(--border);
+  padding: var(--s3);
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.services-routing-map thead th {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+.services-routing-map tbody th {
+  font-weight: 500;
+}
+.services-route-address,
+.services-route-target {
+  display: grid;
+  gap: var(--s1);
+  min-width: 0;
+}
+.services-route-address strong,
+.services-route-address span,
+.services-route-address details,
+.services-route-target span {
+  overflow-wrap: anywhere;
+}
+.services-route-address details,
+.services-route-target details {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+.services-route-port,
+.services-route-state {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+.services-route-secondary {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+.services-route-pods {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s2);
+  min-width: 0;
+}
+.services-route-pod-status {
+  display: grid;
+  gap: var(--s1);
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+.services-route-pods a {
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+.services-routing-availability {
+  color: var(--fg-muted);
 }
 .services-route-pods {
   display: inline-flex;
@@ -162,6 +240,41 @@
     overflow-wrap: anywhere;
   }
   .services-table-wrap td::before {
+    content: attr(data-label);
+    color: var(--fg-muted);
+    font-size: var(--text-sm);
+  }
+  .services-routing-map table,
+  .services-routing-map tbody {
+    display: block;
+    width: 100%;
+  }
+  .services-routing-map thead {
+    position: absolute;
+    width: var(--hairline);
+    height: var(--hairline);
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .services-routing-map tbody {
+    display: grid;
+  }
+  .services-routing-map tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    border-bottom: var(--hairline) solid var(--border);
+  }
+  .services-routing-map tr > th {
+    grid-column: 1 / -1;
+  }
+  .services-routing-map td {
+    display: grid;
+    align-content: start;
+    gap: var(--s1);
+    min-width: 0;
+  }
+  .services-routing-map td::before {
     content: attr(data-label);
     color: var(--fg-muted);
     font-size: var(--text-sm);

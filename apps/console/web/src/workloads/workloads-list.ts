@@ -2,12 +2,13 @@ import type { Html } from "effect/ui/html";
 
 import { localTimestamp } from "../data/time.ts";
 import type { Group } from "./workloads-model.ts";
-import { healthOf, identity, linkTo } from "./workloads-model.ts";
+import { identity, linkTo } from "./workloads-model.ts";
+import { appStatusOf } from "./workloads-status.ts";
 
 const statusOf = (group: Group): string => {
   const { deployment } = group;
   if (!deployment) {
-    return healthOf(group.pods);
+    return appStatusOf(group.pods);
   }
   if (deployment.desiredReplicas === 0) {
     return "Scaled to zero";
@@ -56,7 +57,7 @@ export const WorkloadsList = <M>(
                     "Workload",
                     "Namespace",
                     "Kind",
-                    "Readiness / pods",
+                    "Pods",
                     "Created",
                     "Status",
                   ].map((value) => h.th.attrs({ scope: "col" }).children(value))
@@ -85,12 +86,8 @@ export const WorkloadsList = <M>(
                         )
                         .attrs({ "data-label": "Kind" }),
                       h.td
-                        .attrs({ "data-label": "Readiness / pods" })
-                        .children(
-                          group.deployment
-                            ? `${group.deployment.readyReplicas ?? "Unavailable"}/${group.deployment.desiredReplicas} ready · ${group.deployment.updatedReplicas ?? "Unavailable"} updated · ${group.deployment.availableReplicas ?? "Unavailable"} available`
-                            : String(group.pods.length)
-                        ),
+                        .attrs({ "data-label": "Pods" })
+                        .children(String(group.pods.length)),
                       h.td
                         .attrs({ "data-label": "Created" })
                         .children(

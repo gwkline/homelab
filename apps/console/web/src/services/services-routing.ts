@@ -122,3 +122,21 @@ export const ingressBackendState = (
   }
   return { service, state: "mapped" };
 };
+
+export const routePodReadiness = (
+  service: Service,
+  podsStatus: ServicesWatch["podsStatus"],
+  observed: boolean,
+  readyCount: number
+): string => {
+  if (Object.keys(service.selector).length === 0) {
+    return "No selector";
+  }
+  if (podsStatus !== "live") {
+    return `Ready Pods unknown · ${podsStatus}`;
+  }
+  if (!observed) {
+    return "Ready Pods unknown";
+  }
+  return readyCount === 0 ? "0 ready observed" : `${readyCount} ready observed`;
+};

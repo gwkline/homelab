@@ -85,10 +85,13 @@ const collection = Page.fragment(
       PageHeader(h, {
         title: "Apps",
       }),
-      h.p
-        .class("workloads-note")
+      h.details
+        .class("workloads-scope")
         .children(
-          "Deployments show rollout readiness. Other entries group observed Pods by controller."
+          h.summary.children("About this list"),
+          h.p.children(
+            "Deployments show rollout state. Other entries group observed Pods by controller identity; terminal Pods are excluded from active readiness counts. Inactive ReplicaSets are hidden unless requested."
+          )
         ),
       h.p
         .attrs({ "aria-live": "polite", role: "status" })
