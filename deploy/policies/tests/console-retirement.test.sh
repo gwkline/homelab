@@ -26,7 +26,6 @@ jq -e '
     and ([.rules[] | {apiGroups: (.apiGroups | sort), resources: (.resources | sort), verbs: (.verbs | sort)}]
       | sort_by([.apiGroups[0], .resources[0]])) == [
         {apiGroups: [""], resources: ["events", "namespaces", "nodes", "pods", "services"], verbs: ["list", "watch"]},
-        {apiGroups: [""], resources: ["pods/log"], verbs: ["get"]},
         {apiGroups: ["apps"], resources: ["deployments", "replicasets"], verbs: ["list", "watch"]},
         {apiGroups: ["batch"], resources: ["cronjobs", "jobs"], verbs: ["list", "watch"]},
         {apiGroups: ["networking.k8s.io"], resources: ["ingresses"], verbs: ["list", "watch"]}
@@ -35,6 +34,14 @@ jq -e '
   any(.[]; .kind == "ClusterRoleBinding" and .metadata.name == "console-reader"
     and .roleRef.kind == "ClusterRole" and .roleRef.name == "console-reader"
     and .subjects == [{kind: "ServiceAccount", name: "console", namespace: "agents"}]) and
+  ([.[] | select(.kind == "Role" and .metadata.name == "console-pod-log-reader")] | length) == 2 and
+  ([.[] | select(.kind == "RoleBinding" and .metadata.name == "console-pod-log-reader")] | length) == 2 and
+  (. as $docs | all(["agents", "sandbox"][]; . as $ns |
+    any($docs[]; .kind == "Role" and .metadata.name == "console-pod-log-reader" and .metadata.namespace == $ns
+      and .rules == [{apiGroups: [""], resources: ["pods/log"], verbs: ["get"]}]) and
+    any($docs[]; .kind == "RoleBinding" and .metadata.name == "console-pod-log-reader" and .metadata.namespace == $ns
+      and .roleRef.kind == "Role" and .roleRef.name == "console-pod-log-reader"
+      and .subjects == [{kind: "ServiceAccount", name: "console", namespace: "agents"}])) ) and
   any(.[]; .kind == "PersistentVolumeClaim" and .metadata.namespace == "agents" and .metadata.name == "panel-stats"
     and .spec.resources.requests.storage == "1Gi") and
   ( [ .[] | select(.kind == "PersistentVolumeClaim" and .metadata.namespace == "agents" and .metadata.name == "panel-stats") ] | length ) == 1
