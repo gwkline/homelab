@@ -11,10 +11,8 @@ import { BrowserRouter, BrowserHost } from "effect/ui/html";
 
 import { App } from "./app.ts";
 import { MachinesClient } from "./client.ts";
-import { MachineQueries } from "./machines/queries.ts";
 import { loadMachineSavedFilters } from "./machines/saved-filters.ts";
-import { NamespacesClient } from "./namespaces/namespaces-client.ts";
-import { WatchNamespaces } from "./namespaces/queries.ts";
+import { WatchMachinesLayer } from "./machines/watch-machines.ts";
 import { PodsQueries } from "./pods/queries.ts";
 import { AppRoute } from "./registry/routes.ts";
 
@@ -56,17 +54,11 @@ const mount = (
   ).pipe(
     Layer.provide([
       BrowserRouter.layer({ routes: AppRoute }),
-      // The status bar reads the machines watch the pages read: one
-      // UiRpc entry serves every watcher, so the whole app mounts one
-      // query stack. The client stays in the context alongside the
-      // queries — the pages provide their own MachineQueries layer,
-      // which the same client serves through the memo map.
+      // Shell and route queries share one client. Collection services start
+      // their streams only while a page or the command palette is mounted.
       Layer.provideMerge(
-        Layer.mergeAll(MachineQueries, PodsQueries, WatchNamespaces.layer),
-        Layer.mergeAll(
-          MachinesClient.layer.pipe(Layer.provide(Transport)),
-          NamespacesClient.layer.pipe(Layer.provide(NamespacesTransport))
-        )
+        Layer.mergeAll(WatchMachinesLayer, PodsQueries),
+        MachinesClient.layer.pipe(Layer.provide(Transport))
       ),
       Query.layer().pipe(
         Layer.provide(
@@ -80,21 +72,6 @@ const mount = (
   );
   return Main;
 };
-
-const NamespacesTransport = RpcClient.layerProtocolSocket({
-  retryTransientErrors: true,
-}).pipe(
-  Layer.provide(
-    Socket.layerWebSocket(
-      Effect.sync(
-        () =>
-          `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/rpc/namespaces`
-      )
-    )
-  ),
-  Layer.provide(Socket.layerWebSocketConstructorGlobal),
-  Layer.provide(RpcSerialization.layerNdjson)
-);
 
 const root = document.querySelector("#app");
 if (root === null) {

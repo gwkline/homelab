@@ -28,7 +28,8 @@ export const startConsole = (
   servicesDenied = false,
   namespacesDenied = false,
   eventsDenied = false,
-  localDiskFixture = false
+  localDiskFixture = false,
+  logsDenied = false
 ): Promise<ConsoleServer> =>
   // slop: node:child_process is callback-shaped; this promise is the spawn boundary
   // oxlint-disable-next-line promise/avoid-new
@@ -48,6 +49,7 @@ export const startConsole = (
           CONSOLE_AUTH_DIR: authDir,
           CONSOLE_FIXTURE_EVENTS_DENIED: eventsDenied ? "true" : "false",
           CONSOLE_FIXTURE_LOCAL_DISK: localDiskFixture ? "true" : "false",
+          CONSOLE_FIXTURE_LOGS_DENIED: logsDenied ? "true" : "false",
           CONSOLE_FIXTURE_NAMESPACES_DENIED: namespacesDenied
             ? "true"
             : "false",
@@ -98,6 +100,7 @@ interface WorkerFixtures {
   readonly console: ConsoleServer;
   readonly deniedConsole: ConsoleServer;
   readonly eventsDeniedConsole: ConsoleServer;
+  readonly logsDeniedConsole: ConsoleServer;
   readonly namespaceDeniedConsole: ConsoleServer;
   readonly servicesDeniedConsole: ConsoleServer;
 }
@@ -152,6 +155,22 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     });
     await Promise.all(servers.map((server) => server.close()));
   },
+  logsDeniedConsole: [
+    async ({ browserName: _browserName }, use) => {
+      const server = await startConsole(
+        false,
+        undefined,
+        false,
+        false,
+        false,
+        false,
+        true
+      );
+      await use(server);
+      await server.close();
+    },
+    { scope: "worker" },
+  ],
   namespaceDeniedConsole: [
     async ({ browserName: _browserName }, use) => {
       const server = await startConsole(false, undefined, false, true);

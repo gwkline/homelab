@@ -5,6 +5,7 @@ import nodePath from "node:path";
 
 import { NodeFileSystem, NodeHttpServer } from "@effect/platform-node";
 import { ConsoleRpcs } from "@homelab/api/console";
+import { PodLogsRpcs } from "@homelab/api/pod-logs";
 import type { KubernetesError } from "@homelab/k8s/errors";
 import type { Kubernetes } from "@homelab/k8s/kubernetes";
 import type { VictoriaMetrics } from "@homelab/victoriametrics/victoriametrics";
@@ -20,6 +21,7 @@ import type { HttpClient } from "effect/http";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 import type { RpcSerialization as SerializationService } from "effect/rpc/RpcSerialization";
 
+import { contentTypeOf } from "./assets.ts";
 import { callerAuth, tailnetCallerFrom } from "./auth/caller.ts";
 import { timelineRpc } from "./feeds/events/timeline-rpc.ts";
 import { servicesRpc } from "./feeds/services/services-rpc.ts";
@@ -30,30 +32,11 @@ import { LocalDiskCollectorSource } from "./local-disk-source.ts";
 import { MachinesRpcHandlers } from "./machines-rpc.ts";
 import { MachinesState } from "./machines-state.ts";
 import { namespacesRpc } from "./namespaces-rpc.ts";
+import { PodLogsRpcHandlers } from "./pod-logs-rpc.ts";
 import { StorageRpcHandlers } from "./storage-rpc.ts";
 
 // The port answers the cluster; probes and ingress configure it.
 const port = Config.Number("CONSOLE_PORT").pipe(Config.withDefault(8788));
-
-// The content type table serves the built app's assets.
-const contentTypeOf = (file: string): string => {
-  if (file.endsWith(".html")) {
-    return "text/html";
-  }
-  if (file.endsWith(".js")) {
-    return "text/javascript";
-  }
-  if (file.endsWith(".css")) {
-    return "text/css";
-  }
-  if (file.endsWith(".svg")) {
-    return "image/svg+xml";
-  }
-  if (file.endsWith(".woff2")) {
-    return "font/woff2";
-  }
-  return "application/octet-stream";
-};
 
 // Serve built assets and route misses through the client index.
 const staticRoutes = Layer.unwrap(
@@ -248,7 +231,12 @@ const consoleLayer = (
       Layer.provide(Layer.mergeAll(MachinesRpcHandlers, StorageRpcHandlers)),
       Layer.provide(dependencies)
     ),
-    localDiskRpcRoute(localDiskSource, dependencies)
+    localDiskRpcRoute(localDiskSource, dependencies),
+    RpcServer.layerHttp({
+      group: PodLogsRpcs,
+      path: "/rpc/pod-logs",
+      protocol: "websocket",
+    }).pipe(Layer.provide(PodLogsRpcHandlers), Layer.provide(dependencies))
   );
 
 // The whole server. SIGTERM interrupts the launch fiber (NodeRuntime

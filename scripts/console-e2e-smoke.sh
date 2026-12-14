@@ -153,7 +153,7 @@ can get replicasets.apps no --all-namespaces
 can list secrets no --all-namespaces
 can list configmaps no --all-namespaces
 can list events.events.k8s.io no --all-namespaces
-can_subresource get pods log no --all-namespaces
+can_subresource get pods log yes --all-namespaces
 can_subresource create pods exec no -n sandbox
 can_subresource get nodes proxy no
 can create deployments.apps no --all-namespaces

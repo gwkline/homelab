@@ -3,7 +3,9 @@ import type {
   PodDetailWatch,
   PodsWatch,
 } from "@homelab/api/machines";
+import type { LogLine } from "@homelab/domain/logline";
 import type { PodSummary } from "@homelab/domain/pod";
+import type { KubernetesError } from "@homelab/k8s/errors";
 import type { Effect, Stream } from "effect";
 
 export interface MachinesStateShape {
@@ -18,4 +20,7 @@ export interface MachinesStateShape {
     namespace: string,
     name: string
   ) => Stream.Stream<PodDetailWatch>;
+  readonly podLogs?: (
+    input: unknown
+  ) => Stream.Stream<LogLine, KubernetesError>;
 }

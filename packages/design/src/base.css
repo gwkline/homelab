@@ -193,6 +193,7 @@ body {
   align-items: center;
   gap: var(--s1);
   width: 100%;
+  min-height: 2.25rem;
   padding: var(--s2) var(--s3);
   border: 0;
   background: none;
@@ -202,6 +203,7 @@ body {
 
 .data-table td {
   padding: var(--s2) var(--s3);
+  height: var(--table-row);
   border-bottom: var(--hairline) solid var(--border);
   white-space: nowrap;
 }

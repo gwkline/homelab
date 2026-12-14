@@ -19,9 +19,9 @@ test("Pod diagnostics distinguish current, previous, recovered and replaced inst
   await expect(diagnostics).toContainText("Previous termination");
   await expect(diagnostics).toContainText("Reason");
   await expect(diagnostics).toContainText("Exit code");
-  await expect(diagnostics).toContainText(
-    "Container logs are unavailable in Console because no approved log source is connected."
-  );
+  await expect(
+    diagnostics.getByRole("button", { name: "Open logs" })
+  ).toBeVisible();
   await expect(diagnostics).toContainText("1 retained Warning Event");
   await expect(diagnostics).toContainText("BackOff");
   await expect(diagnostics).not.toContainText("ImagePullBackOff");

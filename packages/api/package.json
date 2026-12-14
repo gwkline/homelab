@@ -11,6 +11,7 @@
     "./live": "./src/live.ts",
     "./local-disk": "./src/local-disk.ts",
     "./machines": "./src/machines.ts",
+    "./pod-logs": "./src/pod-logs.ts",
     "./services": "./src/services.ts",
     "./storage": "./src/storage.ts",
     "./upstream": "./src/upstream.ts",

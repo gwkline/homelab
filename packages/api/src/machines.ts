@@ -99,8 +99,6 @@ export const PodDetailWatch = Schema.Struct({
 });
 export type PodDetailWatch = typeof PodDetailWatch.Type;
 
-// Each detail reading has an independent typed outcome: a missing or
-// failed series cannot erase other fields, and neither state is a zero.
 export const MachineMetric = Schema.Union([
   Schema.TaggedStruct("ok", { value: Schema.Finite }),
   Schema.TaggedStruct("no-samples", {}),
