@@ -18,6 +18,7 @@ const collectionRouteOfCommand: Record<string, () => AppRoute> = {
   "route:gallery": () => AppRoute.Gallery({}),
   "route:issues": () => AppRoute.Issues({}),
   "route:jobs": () => AppRoute.Jobs({}),
+  "route:knowledge": () => AppRoute.Knowledge({}),
   "route:machines": () => AppRoute.Machines({}),
   "route:namespaces": () => AppRoute.Namespaces({}),
   "route:overview": () => AppRoute.Overview({}),
@@ -94,6 +95,12 @@ export const commandListOf = (
       keywords: ["timeline", "kubernetes"],
       section: "Navigate",
       title: "Events",
+    },
+    {
+      id: "route:knowledge",
+      keywords: ["reference", "docs", "search"],
+      section: "Navigate",
+      title: "Knowledge",
     },
     {
       id: "route:storage",

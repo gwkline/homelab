@@ -27,6 +27,9 @@ import { timelineRpc } from "./feeds/events/timeline-rpc.ts";
 import { jobsRpc } from "./feeds/jobs/jobs-rpc.ts";
 import { servicesRpc } from "./feeds/services/services-rpc.ts";
 import { workloadsRpc } from "./feeds/workloads/workloads-rpc.ts";
+import { knowledgeSearchRpcLayer } from "./knowledge/knowledge-search-server.ts";
+import { KnowledgeSearchLive } from "./knowledge/knowledge-search.ts";
+import type { KnowledgeSearchService } from "./knowledge/knowledge-search.ts";
 import { localDiskRpcRoute } from "./local-disk-rpc-route.ts";
 import type { LocalDiskSource } from "./local-disk-source.ts";
 import { LocalDiskCollectorSource } from "./local-disk-source.ts";
@@ -217,7 +220,8 @@ const consoleLayer = (
     never,
     Config.ConfigError | KubernetesError,
     HttpRouter.HttpRouter
-  >
+  >,
+  knowledgeSearch: Layer.Layer<KnowledgeSearchService, Config.ConfigError>
 ) =>
   Layer.mergeAll(
     healthRoutes(fold),
@@ -237,7 +241,8 @@ const consoleLayer = (
       group: PodLogsRpcs,
       path: "/rpc/pod-logs",
       protocol: "websocket",
-    }).pipe(Layer.provide(PodLogsRpcHandlers), Layer.provide(dependencies))
+    }).pipe(Layer.provide(PodLogsRpcHandlers), Layer.provide(dependencies)),
+    knowledgeSearchRpcLayer(knowledgeSearch)
   );
 
 // The whole server. SIGTERM interrupts the launch fiber (NodeRuntime
@@ -254,7 +259,11 @@ export const consoleServer = (
     Config.ConfigError,
     HttpClient.HttpClient
   >,
-  localDiskSource: LocalDiskSource = LocalDiskCollectorSource
+  localDiskSource: LocalDiskSource = LocalDiskCollectorSource,
+  knowledgeSearch: Layer.Layer<
+    KnowledgeSearchService,
+    Config.ConfigError
+  > = KnowledgeSearchLive
 ) =>
   Layer.unwrap(
     Effect.map(port, (listenPort) => {
@@ -271,7 +280,8 @@ export const consoleServer = (
               jobsRpc(kubernetes),
               timelineRpc(kubernetes),
               namespacesRpc(kubernetes)
-            )
+            ),
+            knowledgeSearch
           )
         ),
         NodeHttpServer.layerServer(createServer, {

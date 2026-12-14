@@ -45,6 +45,7 @@ test("the palette keeps common technical route names searchable", async ({
     ["cronjobs", "Jobs"],
     ["services", "Networking"],
     ["timeline", "Events"],
+    ["knowledge", "Knowledge"],
   ]) {
     await input.fill(query);
     await expect(
@@ -121,7 +122,10 @@ test("mobile shell navigation wraps cleanly and keeps its keyboard focus visible
 
   await page.getByRole("button", { name: "Menu" }).click();
   const links = page.locator(".sidebar-link");
-  await expect(links).toHaveCount(10);
+  await expect(links).toHaveCount(11);
+  await expect(
+    page.getByRole("link", { exact: true, name: "Knowledge" })
+  ).toBeVisible();
   const bounds = await links.evaluateAll((items) =>
     items.map((item) => {
       const { height, width, x } = item.getBoundingClientRect();

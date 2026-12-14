@@ -1,5 +1,5 @@
 import { SkipLink } from "@homelab/design/Accessibility";
-import { Icon, IconSprite } from "@homelab/design/Icon";
+import { IconSprite } from "@homelab/design/Icon";
 import { bindShortcuts } from "@homelab/design/Keyboard";
 import { Schema } from "effect";
 import { Command, Component, Router, UiSchema } from "effect/ui";
@@ -9,6 +9,13 @@ import { MachineSavedFilter } from "./machines/saved-filter-decode.ts";
 import { childrenOf, navEntries } from "./registry/index.ts";
 import { AppRoute } from "./registry/routes.ts";
 import { lazyFallback } from "./shell/lazy-fallback.ts";
+import {
+  afterScheduledFocus,
+  focusPaletteInput,
+  isPodRoute,
+  isReferenceRoute,
+} from "./shell/route-helpers.ts";
+import { SearchTrigger } from "./shell/search-trigger.ts";
 import { focusMobileMenuToggle, ShellSidebar } from "./shell/sidebar.ts";
 import { ShellStatusbar } from "./shell/statusbar.ts";
 import { Theme, ThemeLayers, ThemeKind } from "./theme.ts";
@@ -91,44 +98,19 @@ const Sidebar = AppDef.fragment((h, route: AppRoute, expanded: boolean) =>
   })
 );
 
-const isPodRoute = (route: AppRoute): boolean =>
-  route._tag === "Pods" || route._tag === "Pod";
-
-const openPalette = () => {
-  globalThis.requestAnimationFrame(() => {
-    globalThis.document
-      .querySelector<HTMLInputElement>(".palette-input")
-      ?.focus();
-  });
-  return AppMessage.OpenPalette();
-};
-
-const closeMobileMenu = () => {
-  focusMobileMenuToggle();
-  return AppMessage.CloseMobileMenu();
-};
+const openPalette = afterScheduledFocus(
+  focusPaletteInput,
+  AppMessage.OpenPalette
+);
+const closeMobileMenu = afterScheduledFocus(
+  focusMobileMenuToggle,
+  AppMessage.CloseMobileMenu
+);
 
 const ShellHeader = AppDef.fragment(
-  (h, model: { readonly mobileMenuOpen: boolean }) => {
-    const shortcut = globalThis.navigator.platform
-      .toLocaleLowerCase()
-      .startsWith("mac")
-      ? "⌘ K"
-      : "Ctrl K";
-    return h.div.class("console-header").children(
-      h.button
-        .attrs({
-          "aria-keyshortcuts": "Meta+K Control+K",
-          id: "console-palette-trigger",
-          type: "button",
-        })
-        .class("palette-trigger")
-        .on("click", openPalette)
-        .children(
-          h.span.children("Search"),
-          Icon(h, { name: "search" }),
-          h.kbd.children(shortcut)
-        ),
+  (h, model: { readonly mobileMenuOpen: boolean }) =>
+    h.div.class("console-header").children(
+      SearchTrigger(h, openPalette),
       h.children.statusbar(),
       h.button
         .class("mobile-menu-toggle")
@@ -139,9 +121,20 @@ const ShellHeader = AppDef.fragment(
         })
         .on("click", AppMessage.ToggleMobileMenu())
         .children(model.mobileMenuOpen ? "Close" : "Menu")
-    );
-  }
+    )
 );
+
+const ReferencePage = AppDef.fragment((h, route: AppRoute) => {
+  if (route._tag === "Events") {
+    return h.children.events({ fallback: (state) => lazyFallback(h, state) });
+  }
+  if (route._tag === "Knowledge") {
+    return h.children.knowledge({
+      fallback: (state) => lazyFallback(h, state),
+    });
+  }
+  return null;
+});
 
 const AppNoDeps = AppDef.make({
   init: ($) => ({
@@ -234,8 +227,8 @@ const pageFor = AppDef.fragment((h, model: { route: AppRoute }) => {
       fallback: (state) => lazyFallback(h, state),
     });
   }
-  if (model.route._tag === "Events") {
-    return h.children.events({ fallback: (state) => lazyFallback(h, state) });
+  if (isReferenceRoute(model.route)) {
+    return ReferencePage(h, model.route);
   }
   if (model.route._tag.startsWith("Job")) {
     return h.children.jobs({ fallback: (state) => lazyFallback(h, state) });
