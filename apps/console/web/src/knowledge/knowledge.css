@@ -1,0 +1,107 @@
+.knowledge-page {
+  display: grid;
+  gap: var(--s4);
+}
+.knowledge-description,
+.knowledge-status,
+.knowledge-citation,
+.knowledge-rank {
+  color: var(--fg-muted);
+}
+.knowledge-search-controls {
+  display: grid;
+  grid-template-columns: minmax(16rem, 1fr) minmax(9rem, 12rem) minmax(
+      6rem,
+      8rem
+    ) auto;
+  align-items: end;
+  gap: var(--s3);
+  padding: var(--s4);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface);
+}
+.knowledge-search-controls label {
+  display: grid;
+  gap: var(--s1);
+  color: var(--fg-muted);
+}
+.knowledge-search-controls input,
+.knowledge-search-controls select,
+.knowledge-search-button {
+  min-width: 0;
+  min-height: 2.5rem;
+  padding: var(--s2) var(--s3);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+}
+.knowledge-search-button {
+  border-color: var(--accent);
+  background: var(--surface);
+  color: var(--accent);
+  cursor: pointer;
+}
+.knowledge-status {
+  margin: 0;
+}
+.knowledge-results {
+  display: grid;
+  gap: var(--s3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.knowledge-result {
+  display: grid;
+  gap: var(--s3);
+  padding: var(--s4);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface);
+}
+.knowledge-result-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+.knowledge-result-heading h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+}
+.knowledge-result-text,
+.knowledge-citation {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.knowledge-citation {
+  font-size: var(--text-sm);
+}
+.knowledge-anchors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s4);
+  margin: 0;
+  padding-left: var(--s4);
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+.knowledge-source-link {
+  width: fit-content;
+  color: var(--accent);
+}
+@media (max-width: 47.5rem) {
+  .knowledge-search-controls {
+    grid-template-columns: 1fr 1fr;
+  }
+  .knowledge-query-field {
+    grid-column: 1 / -1;
+  }
+  .knowledge-search-button {
+    grid-column: 1 / -1;
+  }
+}

@@ -6,6 +6,12 @@ import path from "node:path";
 
 import { test as base } from "playwright/test";
 
+import type {
+  ConsoleServer,
+  TestFixtures,
+  WorkerFixtures,
+} from "./fixture-types.ts";
+
 // The fixture server boots the assembled console (the fixture
 // boundaries, the static serving) on an ephemeral port, the same way the
 // screenshot harness does, so two runs cannot collide and the test never
@@ -13,11 +19,6 @@ import { test as base } from "playwright/test";
 const APP_ROOT = path.resolve(import.meta.dirname, "../..");
 const DEV_ENTRY = path.join(APP_ROOT, "server/src/dev.ts");
 const WEB_DIST = path.join(APP_ROOT, "web/dist");
-
-export interface ConsoleServer {
-  readonly close: () => Promise<void>;
-  readonly url: string;
-}
 
 // The promise wrapper is the child-process boundary: node:child_process
 // is callback-shaped, and the spawned server is closed by hand at the end
@@ -55,8 +56,8 @@ export const startConsole = (
           CONSOLE_FIXTURE_EVENTS_DENIED: eventsDenied ? "true" : "false",
           CONSOLE_FIXTURE_INGRESSES_DENIED: ingressesDenied ? "true" : "false",
           CONSOLE_FIXTURE_JOBS_DENIED: jobsDenied ? "true" : "false",
-          CONSOLE_FIXTURE_LOCAL_DISK: localDiskFixture ? "true" : "false",
           CONSOLE_FIXTURE_KNOWLEDGE_STATE: knowledgeState,
+          CONSOLE_FIXTURE_LOCAL_DISK: localDiskFixture ? "true" : "false",
           CONSOLE_FIXTURE_LOGS_DENIED: logsDenied ? "true" : "false",
           CONSOLE_FIXTURE_NAMESPACES_DENIED: namespacesDenied
             ? "true"
@@ -104,26 +105,22 @@ export const startConsole = (
     );
   });
 
-interface WorkerFixtures {
-  readonly console: ConsoleServer;
-  readonly deniedConsole: ConsoleServer;
-  readonly eventsDeniedConsole: ConsoleServer;
-  readonly ingressesDeniedConsole: ConsoleServer;
-  readonly logsDeniedConsole: ConsoleServer;
-  readonly namespaceDeniedConsole: ConsoleServer;
-  readonly servicesDeniedConsole: ConsoleServer;
-  readonly jobsDeniedConsole: ConsoleServer;
-  readonly cronJobsDeniedConsole: ConsoleServer;
-  readonly knowledgeDeniedConsole: ConsoleServer;
-  readonly knowledgeUnconfiguredConsole: ConsoleServer;
-}
-
-interface TestFixtures {
-  readonly localDiskConsole: () => Promise<ConsoleServer>;
-  readonly storageConsole: (
-    state: "denied" | "empty" | "failed" | "partial" | "unavailable"
-  ) => Promise<ConsoleServer>;
-}
+const startKnowledgeConsole = (
+  state: "denied" | "unconfigured"
+): Promise<ConsoleServer> =>
+  startConsole(
+    false,
+    undefined,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    state
+  );
 
 // One console per worker: every spec walks the same fixture world, as
 // the smoke suite drives one Console fixture world for the whole run.
@@ -204,6 +201,22 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     },
     { scope: "worker" },
   ],
+  knowledgeDeniedConsole: [
+    async ({ browserName: _browserName }, use) => {
+      const server = await startKnowledgeConsole("denied");
+      await use(server);
+      await server.close();
+    },
+    { scope: "worker" },
+  ],
+  knowledgeUnconfiguredConsole: [
+    async ({ browserName: _browserName }, use) => {
+      const server = await startKnowledgeConsole("unconfigured");
+      await use(server);
+      await server.close();
+    },
+    { scope: "worker" },
+  ],
   localDiskConsole: async ({ browserName: _browserName }, use) => {
     const servers: ConsoleServer[] = [];
     await use(async () => {
@@ -220,46 +233,6 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     });
     await Promise.all(servers.map((server) => server.close()));
   },
-  knowledgeDeniedConsole: [
-    async ({ browserName: _browserName }, use) => {
-      const server = await startConsole(
-        false,
-        undefined,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        "denied"
-      );
-      await use(server);
-      await server.close();
-    },
-    { scope: "worker" },
-  ],
-  knowledgeUnconfiguredConsole: [
-    async ({ browserName: _browserName }, use) => {
-      const server = await startConsole(
-        false,
-        undefined,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        "unconfigured"
-      );
-      await use(server);
-      await server.close();
-    },
-    { scope: "worker" },
-  ],
   logsDeniedConsole: [
     async ({ browserName: _browserName }, use) => {
       const server = await startConsole(
