@@ -73,6 +73,14 @@
   color: var(--fg-muted);
   font-size: var(--text-sm);
   text-decoration: none;
+  min-height: 2.25rem;
+}
+
+.sidebar-link:focus-visible,
+.palette-trigger:focus-visible,
+.theme-toggle:focus-visible {
+  /* slop: focus rings need a crisp outline independent of text spacing tokens */
+  outline-offset: 2px;
 }
 
 .sidebar-link:hover {
@@ -198,25 +206,27 @@
   color: var(--fg);
 }
 
-/* Phone: the nav collapses into a horizontal band above the status
- * bar; the brand sits with it. The band sizes to its content. */
+/* Phone: keep the brand fixed above a wrapping navigation grid. This
+ * keeps every destination visible without making the whole shell a
+ * horizontal scroller. */
 /* slop: media queries cannot read var() tokens */
 @media (max-width: 720px) {
   .shell {
     grid-template-columns: minmax(0, 1fr);
-    /* The band sizes to its content; the page takes the rest. Without
-     * this the grid stretches the band to share the leftover height. */
+    /* The compact navigation block sizes to its links; the page takes
+     * the remaining height. */
     grid-template-rows: auto minmax(0, 1fr);
   }
 
   .sidebar {
     position: static;
     flex-direction: row;
+    flex-wrap: wrap;
     align-items: center;
-    gap: var(--s3);
+    gap: var(--s2);
     height: auto;
-    overflow-x: auto;
-    padding: var(--s2) var(--s4);
+    overflow: visible;
+    padding: var(--s3) var(--s4) var(--s2);
     border-right: none;
     border-bottom: var(--hairline) solid var(--border);
   }
@@ -225,7 +235,8 @@
     flex-direction: row;
     align-items: baseline;
     gap: var(--s1);
-    padding: 0;
+    padding: 0 var(--s1);
+    flex: 0 0 100%;
     white-space: nowrap;
   }
 
@@ -234,8 +245,7 @@
   }
 
   .sidebar-group {
-    flex-direction: row;
-    gap: var(--s3);
+    display: contents;
   }
 
   .sidebar-group-label {
@@ -243,9 +253,20 @@
   }
 
   .sidebar-nav {
-    flex-direction: row;
-    gap: var(--s2);
-    white-space: nowrap;
+    display: contents;
+  }
+
+  .sidebar-nav > li {
+    flex: 0 0 auto;
+  }
+
+  .sidebar-link {
+    min-height: 2.5rem;
+    padding: var(--s1) var(--s2);
+  }
+
+  .main {
+    padding: var(--s3) var(--s4) var(--s4);
   }
 
   .main {
