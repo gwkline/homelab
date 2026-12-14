@@ -24,6 +24,9 @@ import { callerAuth, tailnetCallerFrom } from "./auth/caller.ts";
 import { timelineRpc } from "./feeds/events/timeline-rpc.ts";
 import { servicesRpc } from "./feeds/services/services-rpc.ts";
 import { workloadsRpc } from "./feeds/workloads/workloads-rpc.ts";
+import { localDiskRpcRoute } from "./local-disk-rpc-route.ts";
+import type { LocalDiskSource } from "./local-disk-source.ts";
+import { LocalDiskCollectorSource } from "./local-disk-source.ts";
 import { MachinesRpcHandlers } from "./machines-rpc.ts";
 import { MachinesState } from "./machines-state.ts";
 import { namespacesRpc } from "./namespaces-rpc.ts";
@@ -215,19 +218,13 @@ const healthRoutes = (
         )
       );
     })
-    // provideRequest takes the layer that provides EXACTLY the route's
-    // service: its Request machinery registers one opaque marker per
-    // service, and a marker for MachinesState cannot be cleared by a layer
-    // providing a wider union.
+    // The request marker is route-specific, so provide exactly MachinesState.
   ).pipe(HttpRouter.provideRequest(fold));
 
-// Every dependency is closed BEFORE serve: its Request machinery tracks
-// per-route requirements as opaque markers, and a marker registered for
-// one service cannot be cleared by a layer providing a wider union.
-// The dependencies parameter carries its OUTPUT union: providing a
-// layer whose declared outputs are erased would leave RPC requirements unprovided.
+// Close dependencies before serve; route markers require the visible output union.
 const consoleLayer = (
   fold: Layer.Layer<MachinesState, Config.ConfigError | KubernetesError>,
+  localDiskSource: LocalDiskSource,
   dependencies: Layer.Layer<
     MachinesState | SerializationService | VictoriaMetrics,
     Config.ConfigError | KubernetesError
@@ -250,7 +247,8 @@ const consoleLayer = (
     }).pipe(
       Layer.provide(Layer.mergeAll(MachinesRpcHandlers, StorageRpcHandlers)),
       Layer.provide(dependencies)
-    )
+    ),
+    localDiskRpcRoute(localDiskSource, dependencies)
   );
 
 // The whole server. SIGTERM interrupts the launch fiber (NodeRuntime
@@ -266,7 +264,8 @@ export const consoleServer = (
     VictoriaMetrics,
     Config.ConfigError,
     HttpClient.HttpClient
-  >
+  >,
+  localDiskSource: LocalDiskSource = LocalDiskCollectorSource
 ) =>
   Layer.unwrap(
     Effect.map(port, (listenPort) => {
@@ -275,6 +274,7 @@ export const consoleServer = (
         HttpRouter.serve(
           consoleLayer(
             fold,
+            localDiskSource,
             stateDependencies(fold, metrics),
             Layer.mergeAll(
               servicesRpc(kubernetes),

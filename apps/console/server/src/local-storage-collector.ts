@@ -21,7 +21,7 @@ export interface LocalStorageSample {
   readonly value: number;
 }
 
-interface LocalStorageMeasurement {
+export interface LocalStorageMeasurement {
   readonly id: string;
   readonly label: string;
   readonly kind: "filesystem" | "directory" | "worktree";

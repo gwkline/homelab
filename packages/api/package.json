@@ -9,6 +9,7 @@
     "./errors/catalogue": "./src/errors/catalogue.ts",
     "./events": "./src/events.ts",
     "./live": "./src/live.ts",
+    "./local-disk": "./src/local-disk.ts",
     "./machines": "./src/machines.ts",
     "./services": "./src/services.ts",
     "./storage": "./src/storage.ts",
