@@ -16,6 +16,6 @@ export const IssuesRoute = Route.make("/issues", {
 export const IssuesNav: Omit<NavEntry, "href"> = {
   active: (route) => route._tag === "Issues",
   group: "Infrastructure",
-  icon: "warning",
-  label: "Pod issues",
+  icon: "triangleAlert",
+  label: "Issues",
 };

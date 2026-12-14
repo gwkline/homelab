@@ -20,7 +20,7 @@ const IssuesTitle = <M>(h: Html.H<M>) =>
     .children(
       h.div
         .class("pageheader-main")
-        .children(h.h1.class("page-title").children("Pod issues"))
+        .children(h.h1.class("page-title").children("Issues"))
     );
 
 const issueLabels: Record<PodIssueKind, string> = {
@@ -28,6 +28,19 @@ const issueLabels: Record<PodIssueKind, string> = {
   unhealthy: "Unhealthy",
   unready: "Unready",
   unscheduled: "Unscheduled",
+};
+
+const signalDetail = (kind: PodIssueKind, pod: PodsWatch["pods"][number]) => {
+  if (kind === "unhealthy") {
+    return ` · ${pod.waitingReason ?? pod.phase}`;
+  }
+  if (kind === "unready") {
+    return ` · ${pod.readyContainers ?? "?"}/${pod.totalContainers} containers ready`;
+  }
+  if (kind === "unscheduled") {
+    return " · No node assigned";
+  }
+  return "";
 };
 
 const statusText = (status: PodsWatch["status"]): string => {
@@ -112,10 +125,7 @@ const Issues = Page.fragment((h, watch: PodsWatch, route: AppRoute) => {
                     kinds.map((kind) =>
                       h.li
                         .key(kind)
-                        .children(
-                          issueLabels[kind],
-                          kind === "restarts" ? `: ${pod.restarts}` : ""
-                        )
+                        .children(issueLabels[kind], signalDetail(kind, pod))
                     )
                   ),
                 h.dl.children(

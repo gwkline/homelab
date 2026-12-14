@@ -30,5 +30,5 @@ export const JobsNav: Omit<NavEntry, "href"> = {
   active: (route) => route._tag === "Jobs" || route._tag === "Job",
   group: "Infrastructure",
   icon: "clock",
-  label: "Jobs & CronJobs",
+  label: "Jobs",
 };

@@ -17,10 +17,11 @@ test("Events timeline filters and links to current Pod issues", async ({
   await expect(
     page.getByRole("heading", { name: "Kubernetes Events" })
   ).toBeVisible();
-  await expect(page.getByText("Live Events stream")).toBeVisible();
+  await expect(page.locator(".events-freshness")).toContainText("Events");
   const backoff = page.locator(".events-card").filter({ hasText: "×35" });
   await expect(backoff).toHaveCount(1);
   await expect(backoff.getByText("×35")).toBeVisible();
+  await backoff.getByText("Details").click();
   await expect(
     backoff.getByRole("link", { name: "Pod/crashy" })
   ).toHaveAttribute("href", "/pods/sandbox/crashy");

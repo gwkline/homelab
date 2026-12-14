@@ -1,5 +1,7 @@
 import type { PodSummary } from "@homelab/domain/pod";
 
+// `restarts` remains a URL-compatible filter value, but historical restart
+// counts are deliberately not projected as a current issue signal.
 export type PodIssueKind = "unhealthy" | "unscheduled" | "unready" | "restarts";
 
 export interface PodIssue {
@@ -33,14 +35,12 @@ export const issueKindsOf = (pod: PodSummary): readonly PodIssueKind[] => {
     kinds.push("unscheduled");
   }
   if (
+    (pod.phase === "Pending" || pod.phase === "Running") &&
     pod.totalContainers > 0 &&
     pod.readyContainers !== null &&
     pod.readyContainers < pod.totalContainers
   ) {
     kinds.push("unready");
-  }
-  if (pod.restarts !== null && pod.restarts > 0) {
-    kinds.push("restarts");
   }
   return kinds;
 };
