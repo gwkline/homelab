@@ -14,7 +14,8 @@
     "./storage": "./src/storage.ts",
     "./upstream": "./src/upstream.ts",
     "./namespaces": "./src/namespaces.ts",
-    "./workloads": "./src/workloads.ts"
+    "./workloads": "./src/workloads.ts",
+    "./jobs": "./src/jobs.ts"
   },
   "scripts": {
     "test": "vitest run",

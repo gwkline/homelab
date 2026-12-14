@@ -22,6 +22,7 @@ import type { RpcSerialization as SerializationService } from "effect/rpc/RpcSer
 
 import { callerAuth, tailnetCallerFrom } from "./auth/caller.ts";
 import { timelineRpc } from "./feeds/events/timeline-rpc.ts";
+import { jobsRpc } from "./feeds/jobs/jobs-rpc.ts";
 import { servicesRpc } from "./feeds/services/services-rpc.ts";
 import { workloadsRpc } from "./feeds/workloads/workloads-rpc.ts";
 import { MachinesRpcHandlers } from "./machines-rpc.ts";
@@ -279,6 +280,7 @@ export const consoleServer = (
             Layer.mergeAll(
               servicesRpc(kubernetes),
               workloadsRpc(kubernetes),
+              jobsRpc(kubernetes),
               timelineRpc(kubernetes),
               namespacesRpc(kubernetes)
             )

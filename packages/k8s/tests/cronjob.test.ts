@@ -1,6 +1,3 @@
-// The CronJob kind against its decoder and the generic watch: the wire
-// objects are CronJobs, so add, modify, delete and resync all run through
-// this kind's own decoder, with a bad object skipped and logged.
 import { NodeFileSystem } from "@effect/platform-node";
 import { it } from "@effect/vitest";
 import { CronJob } from "@homelab/domain/cronjob";
@@ -128,10 +125,14 @@ it.effect("a full CronJob decodes every domain field and encodes back", () =>
       ...sample,
       metadata: { ...sample.metadata, uid: "uid-ignored" },
     });
-    assert.deepEqual<unknown>(decoded, sample);
+    const expected = {
+      ...sample,
+      metadata: { ...sample.metadata, uid: "uid-ignored" },
+    };
+    assert.deepEqual<unknown>(decoded, expected);
     const encoded = yield* Schema.encodeEffect(CronJob)(decoded);
-    assert.deepEqual<unknown>(encoded, sample);
-    assert.notProperty(decoded.metadata, "uid");
+    assert.deepEqual<unknown>(encoded, expected);
+    assert.equal(decoded.metadata.uid, "uid-ignored");
     assert.include(registeredKinds(), "cronjobs");
     assert.equal(kindFor("cronjobs"), cronJobSpec);
   })

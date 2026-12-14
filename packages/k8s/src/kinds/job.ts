@@ -24,10 +24,13 @@ const JobJson = Schema.Struct({
       Schema.Array(
         Schema.Struct({
           controller: Schema.optional(Schema.Boolean),
+          kind: Schema.String,
           name: Schema.String,
+          uid: Schema.optional(Schema.String),
         })
       )
     ),
+    uid: Schema.optional(Schema.String),
   }),
   spec: Schema.Struct({
     activeDeadlineSeconds: Schema.optional(Schema.Natural),
@@ -62,16 +65,17 @@ type ApiJob = typeof JobJson.Type;
 // The controlling owner reference is the CronJob that created this run; an
 // ad-hoc Job has no controller, so its owner is the honest null rather than
 // the name of some non-controlling reference.
-const ownerOf = (json: ApiJob): string | null =>
-  json.metadata.ownerReferences?.find((owner) => owner.controller === true)
-    ?.name ?? null;
+const ownerOf = (json: ApiJob) =>
+  json.metadata.ownerReferences?.find((owner) => owner.controller === true);
 
 // The pure projection from the decoded API object to the domain aggregate.
 // Counters the API omits stay absent; the two timestamps become null because
 // the domain reads "not finished yet" as null rather than a fabricated time.
+// oxlint-disable-next-line complexity -- this decoder projection keeps omitted API fields explicit.
 const jobFromJson = (json: ApiJob): Job => {
   const status = json.status ?? {};
   const { spec } = json;
+  const owner = ownerOf(json);
   return {
     ...(status.active === undefined ? {} : { active: status.active }),
     ...(spec.activeDeadlineSeconds === undefined
@@ -94,7 +98,10 @@ const jobFromJson = (json: ApiJob): Job => {
     labels: json.metadata.labels ?? {},
     name: json.metadata.name,
     namespace: json.metadata.namespace,
-    owner: ownerOf(json),
+    owner: owner?.name ?? null,
+    ...(owner?.kind === undefined ? {} : { ownerKind: owner.kind }),
+    ...(owner?.uid === undefined ? {} : { ownerUid: owner.uid }),
+    ...(json.metadata.uid === undefined ? {} : { uid: json.metadata.uid }),
     ...(spec.parallelism === undefined
       ? {}
       : { parallelism: spec.parallelism }),
