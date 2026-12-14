@@ -29,7 +29,8 @@ export const startConsole = (
   namespacesDenied = false,
   eventsDenied = false,
   jobsDenied = false,
-  cronJobsDenied = false
+  cronJobsDenied = false,
+  logsDenied = false
 ): Promise<ConsoleServer> =>
   // slop: node:child_process is callback-shaped; this promise is the spawn boundary
   // oxlint-disable-next-line promise/avoid-new
@@ -50,6 +51,7 @@ export const startConsole = (
           CONSOLE_FIXTURE_CRONJOBS_DENIED: cronJobsDenied ? "true" : "false",
           CONSOLE_FIXTURE_EVENTS_DENIED: eventsDenied ? "true" : "false",
           CONSOLE_FIXTURE_JOBS_DENIED: jobsDenied ? "true" : "false",
+          CONSOLE_FIXTURE_LOGS_DENIED: logsDenied ? "true" : "false",
           CONSOLE_FIXTURE_NAMESPACES_DENIED: namespacesDenied
             ? "true"
             : "false",
@@ -100,6 +102,7 @@ interface WorkerFixtures {
   readonly console: ConsoleServer;
   readonly deniedConsole: ConsoleServer;
   readonly eventsDeniedConsole: ConsoleServer;
+  readonly logsDeniedConsole: ConsoleServer;
   readonly namespaceDeniedConsole: ConsoleServer;
   readonly servicesDeniedConsole: ConsoleServer;
   readonly jobsDeniedConsole: ConsoleServer;
@@ -157,14 +160,15 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
   ],
   jobsDeniedConsole: [
     async ({ browserName: _browserName }, use) => {
-      const server = await startConsole(
-        false,
-        undefined,
-        false,
-        false,
-        false,
-        true
-      );
+      const server = await startConsole(false, undefined, false, false, false, true);
+      await use(server);
+      await server.close();
+    },
+    { scope: "worker" },
+  ],
+  logsDeniedConsole: [
+    async ({ browserName: _browserName }, use) => {
+      const server = await startConsole(false, undefined, false, false, false, false, false, true);
       await use(server);
       await server.close();
     },

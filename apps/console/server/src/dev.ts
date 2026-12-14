@@ -6,6 +6,7 @@ import {
   KubernetesFake,
   KubernetesPodsDenied,
   KubernetesEventsDenied,
+  KubernetesLogsDenied,
   KubernetesNamespacesDenied,
   KubernetesServicesDenied,
   KubernetesJobsDenied,
@@ -38,6 +39,9 @@ const fixturePodsDenied = process.env.CONSOLE_FIXTURE_PODS_DENIED === "true";
 // slop: the dev entry reads this isolated browser-test fixture mode, not app configuration
 const fixtureEventsDenied =
   fixtureEnvironment.CONSOLE_FIXTURE_EVENTS_DENIED === "true";
+const fixtureLogsDenied =
+  // slop: the fixture entry's own isolated authorization test switch
+  fixtureEnvironment.CONSOLE_FIXTURE_LOGS_DENIED === "true";
 // slop: the dev entry reads this isolated browser-test fixture mode, not app configuration
 const fixtureNamespacesDenied =
   // slop: local fixture selector for the independent namespace permission test.
@@ -57,6 +61,9 @@ if (fixturePodsDenied) {
 }
 if (fixtureEventsDenied) {
   kubernetes = KubernetesEventsDenied;
+}
+if (fixtureLogsDenied) {
+  kubernetes = KubernetesLogsDenied;
 }
 if (fixtureNamespacesDenied) {
   kubernetes = KubernetesNamespacesDenied;

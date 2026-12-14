@@ -1,5 +1,4 @@
 import { SkipLink } from "@homelab/design/Accessibility";
-import { CommandPalette, searchCommands } from "@homelab/design/CommandPalette";
 // The app shell: the sidebar, the theme toggle, and the routed pages.
 // The theme provider is hosted here so any depth can read and toggle it.
 // Every page, route and nav entry comes from the registry — this file
@@ -11,14 +10,9 @@ import { Command, Component, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import type { Html as HtmlTypes } from "effect/ui/html";
 
-import { readStream } from "./data/reading.ts";
-import { WatchMachines } from "./machines/queries.ts";
 import { MachineSavedFilter } from "./machines/saved-filter-decode.ts";
-import { WatchNamespaces } from "./namespaces/queries.ts";
-import { WatchPods } from "./pods/queries.ts";
 import { childrenOf, navEntries } from "./registry/index.ts";
 import { AppRoute } from "./registry/routes.ts";
-import { commandListOf, routeOfCommand } from "./shell/command-index.ts";
 import { ShellSidebar } from "./shell/sidebar.ts";
 import { ShellStatusbar } from "./shell/statusbar.ts";
 import { Theme, ThemeLayers, ThemeKind } from "./theme.ts";
@@ -29,8 +23,8 @@ const AppMessage = UiSchema.TaggedEnum({
   ChangedRoute: { route: AppRoute },
   ClosePalette: {},
   OpenPalette: {},
-  PaletteMove: { delta: Schema.Finite },
-  PalettePick: { id: Schema.String },
+  PaletteMove: { count: Schema.Finite, delta: Schema.Finite },
+  PalettePick: { route: AppRoute },
   PaletteQuery: { value: Schema.String },
 });
 
@@ -41,6 +35,39 @@ const AppDef = Html.component({
   // stream.
   children: ($) => ({
     ...childrenOf($.model.route, $.props.initialSavedFilters),
+    palette:
+      $.model.paletteOpen &&
+      Component.child(CommandPaletteLazy, {
+        onEmit: (event) => {
+          switch (event._tag) {
+            case "Closed": {
+              globalThis.document
+                .querySelector<HTMLButtonElement>("#console-palette-trigger")
+                ?.focus();
+              return AppMessage.ClosePalette();
+            }
+            case "Moved": {
+              return AppMessage.PaletteMove({
+                count: event.count,
+                delta: event.delta,
+              });
+            }
+            case "Picked": {
+              return AppMessage.PalettePick({ route: event.route });
+            }
+            case "Queried": {
+              return AppMessage.PaletteQuery({ value: event.value });
+            }
+            default: {
+              return AppMessage.ClosePalette();
+            }
+          }
+        },
+        props: {
+          highlighted: $.model.paletteHighlight,
+          query: $.model.paletteQuery,
+        },
+      }),
     statusbar: Component.child(ShellStatusbar, {}),
   }),
   message: AppMessage,
@@ -56,11 +83,6 @@ const AppDef = Html.component({
     initialTheme: ThemeKind,
     route: AppRoute,
   }),
-  queries: {
-    machines: { args: () => ({}), query: WatchMachines },
-    namespaces: { args: () => ({}), query: WatchNamespaces },
-    pods: { args: () => ({}), query: WatchPods },
-  },
   // The shell reads the hosted theme so a toggle re-themes the whole
   // page, not just <html>: tokens.css redefines tokens on any
   // [data-theme] element, so a stale attribute here would pin the
@@ -81,6 +103,9 @@ const lazyFallback = <M>(
     .attr("role", failed ? "alert" : "status")
     .children(failed ? "Page failed. Reload." : "Opening page…");
 };
+
+const isPodRoute = (route: AppRoute): boolean =>
+  route._tag === "Pods" || route._tag === "Pod";
 
 const openPalette = () => {
   globalThis.requestAnimationFrame(() => {
@@ -112,36 +137,18 @@ const AppNoDeps = AppDef.make({
     ClosePalette: ($) => $.evolve({ paletteOpen: false }),
     OpenPalette: ($) =>
       $.evolve({ paletteHighlight: 0, paletteOpen: true, paletteQuery: "" }),
-    PaletteMove: ($, { delta }) => {
-      const commands = commandListOf(
-        readStream($.queries.machines).data?.machines,
-        readStream($.queries.pods).data?.pods,
-        readStream($.queries.namespaces).data?.namespaces
-      );
-      const matches = searchCommands(commands, $.model.paletteQuery);
-      const count = matches.slice(0, 12).length;
-      return $.evolve({
+    PaletteMove: ($, { count, delta }) =>
+      $.evolve({
         paletteHighlight:
           count === 0 ? 0 : ($.model.paletteHighlight + delta + count) % count,
-      });
-    },
-    PalettePick: ($, { id }) => {
-      const route = routeOfCommand(id);
-      if (route === undefined) {
-        return $.evolve({ paletteOpen: false });
-      }
-      return $.run(Router.push(AppRoute, route).pipe(Command.asNoop));
-    },
+      }),
+    PalettePick: ($, { route }) =>
+      $.run(Router.push(AppRoute, route).pipe(Command.asNoop)),
     PaletteQuery: ($, { value }) =>
       $.evolve({ paletteHighlight: 0, paletteQuery: value }),
   },
-  view: (h, model) => {
-    const commands = commandListOf(
-      readStream(h.queries.machines).data?.machines,
-      readStream(h.queries.pods).data?.pods,
-      readStream(h.queries.namespaces).data?.namespaces
-    );
-    return h.div
+  view: (h, model) =>
+    h.div
       .class("shell")
       .attrs({ "data-theme": h.reads.theme })
       .children(
@@ -164,24 +171,13 @@ const AppNoDeps = AppDef.make({
             .class("main")
             .children(pageFor(h, model))
         ),
-        CommandPalette(h, {
-          commands,
-          highlighted: model.paletteHighlight,
-          onClose: () => {
-            globalThis.document
-              .querySelector<HTMLButtonElement>("#console-palette-trigger")
-              ?.focus();
-            return AppMessage.ClosePalette();
-          },
-          onMove: (delta) => AppMessage.PaletteMove({ delta }),
-          onPick: (id) => AppMessage.PalettePick({ id }),
-          onQuery: (value) => AppMessage.PaletteQuery({ value }),
-          open: model.paletteOpen,
-          query: model.paletteQuery,
-          recent: [],
-        })
-      );
-  },
+        model.paletteOpen
+          ? h.children.palette({
+              fallback: () =>
+                h.p.attr("role", "status").children("Opening search…"),
+            })
+          : null
+      ),
 });
 
 // The route picks the placed child; the nested branches name themselves.
@@ -192,6 +188,11 @@ const pageFor = AppDef.fragment((h, model: { route: AppRoute }) => {
   if (model.route._tag === "Machine") {
     return h.children.detail({
       fallback: () => h.p.attr("role", "status").children("Opening machine…"),
+    });
+  }
+  if (model.route._tag === "Machines") {
+    return h.children.list({
+      fallback: (state) => lazyFallback(h, state),
     });
   }
   if (model.route._tag === "Gallery") {
@@ -210,7 +211,7 @@ const pageFor = AppDef.fragment((h, model: { route: AppRoute }) => {
   if (model.route._tag.startsWith("Job")) {
     return h.children.jobs({ fallback: (state) => lazyFallback(h, state) });
   }
-  if (model.route._tag === "Pods" || model.route._tag === "Pod") {
+  if (isPodRoute(model.route)) {
     return h.children.pods({
       fallback: () => h.p.attr("role", "status").children("Opening pods…"),
     });
@@ -251,6 +252,13 @@ const pageFor = AppDef.fragment((h, model: { route: AppRoute }) => {
   }
   return h.children.list();
 });
+
+const CommandPaletteLazy = Component.lazy("CommandPalette", () =>
+  // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded palette.
+  import("./shell/command-palette.ts").then(
+    (module) => module.CommandPaletteLive
+  )
+);
 
 // Theme takes a required prop, so it is listed with the host's props
 // mapped onto it — the auth example's Session pattern.

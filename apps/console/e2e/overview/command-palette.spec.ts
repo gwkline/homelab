@@ -32,6 +32,87 @@ test("the shell palette opens from its shortcut and restores focus on Escape", a
   await expect(trigger).toBeFocused();
 });
 
+test("route and palette modules load on first use instead of at shell startup", async ({
+  console,
+  page,
+}) => {
+  const scripts: string[] = [];
+  page.on("request", (request) => {
+    const { pathname } = new URL(request.url());
+    if (pathname.endsWith(".js")) {
+      scripts.push(pathname);
+    }
+  });
+
+  await page.goto(console.url);
+  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  expect(scripts.some((url) => /machines-page|machine-page/u.test(url))).toBe(
+    false
+  );
+  expect(
+    scripts.some((url) => /command-palette-[A-Za-z0-9_-]+\.js$/u.test(url))
+  ).toBe(false);
+
+  await page.getByRole("button", { name: /Search/u }).click();
+  await expect(
+    page.getByRole("dialog", { name: "Command palette" })
+  ).toBeVisible();
+  expect(
+    scripts.some((url) => /command-palette-[A-Za-z0-9_-]+\.js$/u.test(url)),
+    scripts.join("\n")
+  ).toBe(true);
+  await page.keyboard.press("Escape");
+
+  await page.getByRole("link", { exact: true, name: "Machines" }).click();
+  await expect(page.getByRole("heading", { name: "Machines" })).toBeVisible();
+  expect(
+    scripts.some((url) => /machines-page-[A-Za-z0-9_-]+\.js$/u.test(url))
+  ).toBe(true);
+  expect(
+    scripts.some((url) => /machine-page-[A-Za-z0-9_-]+\.js$/u.test(url))
+  ).toBe(false);
+
+  await page.getByRole("link", { name: "agent-2" }).click();
+  await expect(page.getByRole("heading", { name: "agent-2" })).toBeVisible();
+  expect(
+    scripts.some((url) => /machine-page-[A-Za-z0-9_-]+\.js$/u.test(url))
+  ).toBe(true);
+});
+
+test("mobile shell navigation wraps cleanly and keeps its keyboard focus visible", async ({
+  console,
+  page,
+}) => {
+  await page.setViewportSize({ height: 844, width: 320 });
+  await page.goto(console.url);
+
+  const links = page.locator(".sidebar-link");
+  await expect(links).toHaveCount(10);
+  const bounds = await links.evaluateAll((items) =>
+    items.map((item) => {
+      const { height, width, x } = item.getBoundingClientRect();
+      return { height, right: x + width, x };
+    })
+  );
+  expect(
+    bounds.every(
+      ({ height, right, x }) => height >= 40 && x >= 0 && right <= 320
+    )
+  ).toBe(true);
+  expect(
+    await page.locator("body").evaluate((body) => body.scrollWidth)
+  ).toBeLessThanOrEqual(320);
+
+  await page.keyboard.press("Tab");
+  await expect(
+    page.getByRole("link", { name: "Skip to main content" })
+  ).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(
+    page.getByRole("link", { exact: true, name: "Overview" })
+  ).toBeFocused();
+});
+
 test("machine detail commands use loaded machines and restore the URL after reload", async ({
   console,
   page,

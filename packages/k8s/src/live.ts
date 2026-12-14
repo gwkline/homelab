@@ -11,6 +11,7 @@ import { decodeNodeJson, machineFromNodeJson } from "./decode.ts";
 import { resolveEndpoint } from "./endpoint.ts";
 import { decodePod } from "./kinds/pod.ts";
 import { Kubernetes } from "./kubernetes.ts";
+import { podLogs as readPodLogs } from "./logs.ts";
 import type { ReconnectHooks } from "./reconnect.ts";
 import type { KindSpec } from "./registry.ts";
 import { watchKind } from "./watch-kind.ts";
@@ -41,6 +42,12 @@ export const KubernetesLive = Layer.effect(
     const endpoint = yield* resolveEndpoint;
     const fs = yield* FileSystem.FileSystem;
     return Kubernetes.of({
+      podLogs: (input) =>
+        Stream.provideService(
+          readPodLogs(client, endpoint, input),
+          FileSystem.FileSystem,
+          fs
+        ),
       watchKind: <A>(spec: KindSpec<A>, hooks?: ReconnectHooks | undefined) =>
         Stream.provideService(
           watchKind(client, endpoint, spec, hooks),

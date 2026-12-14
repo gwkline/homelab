@@ -1,3 +1,4 @@
+import type { LogLine } from "@homelab/domain/logline";
 import type { Stream } from "effect";
 import { Context } from "effect";
 
@@ -33,5 +34,8 @@ export class Kubernetes extends Context.Service<
       spec: KindSpec<A>,
       hooks?: ReconnectHooks | undefined
     ) => Stream.Stream<ResourceEvent<A>, KubernetesError>;
+    readonly podLogs?: (
+      input: unknown
+    ) => Stream.Stream<LogLine, KubernetesError>;
   }
 >()("homelab/Kubernetes") {}

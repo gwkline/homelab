@@ -7,6 +7,7 @@ import type {
 import type { Machine } from "@homelab/domain/machine";
 import type { Pod } from "@homelab/domain/pod";
 import { podSummaryOf } from "@homelab/domain/pod";
+import { kubernetesError } from "@homelab/k8s/errors";
 import type { NodeEvent, PodEvent } from "@homelab/k8s/errors";
 import { Kubernetes } from "@homelab/k8s/kubernetes";
 import type { ReconnectStatus } from "@homelab/k8s/reconnect";
@@ -279,6 +280,15 @@ export class MachinesState extends Context.Service<
             )
           ),
         podDetailChanges: podDetailChangesOf(podFeeds, readPodDetail),
+        ...(kubernetes.podLogs === undefined
+          ? {}
+          : {
+              podLogs: (input: unknown) =>
+                kubernetes.podLogs?.(input) ??
+                Stream.fail(
+                  kubernetesError("watch", "pod log source is unavailable")
+                ),
+            }),
         podsOnMachine: (machine: string) =>
           Effect.map(Ref.get(podsRef), (pods) => podsOnMachine(pods, machine)),
       });
