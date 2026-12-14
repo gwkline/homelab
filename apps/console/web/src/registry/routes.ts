@@ -7,6 +7,7 @@ import { EventsRoute } from "../events/events-route.ts";
 import { GalleryRoute } from "../gallery/route-file.ts";
 import { IssuesRoute } from "../issues/issues-route.ts";
 import { JobRoute, JobsRoute } from "../jobs/jobs-route.ts";
+import { KnowledgeRoute } from "../knowledge/knowledge-route.ts";
 import { MachineRoute } from "../machines/machine-route.ts";
 import { MachinesRoute } from "../machines/machines-route.ts";
 import {
@@ -24,6 +25,7 @@ import { WorkloadsRoute } from "../workloads/workloads-route.ts";
 export const AppRoute = Route.union({
   Gallery: GalleryRoute,
   Issues: IssuesRoute,
+  Knowledge: KnowledgeRoute,
   Jobs: JobsRoute,
   Job: JobRoute,
   Events: EventsRoute,

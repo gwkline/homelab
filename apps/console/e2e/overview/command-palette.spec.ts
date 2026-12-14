@@ -87,7 +87,10 @@ test("mobile shell navigation wraps cleanly and keeps its keyboard focus visible
   await page.goto(console.url);
 
   const links = page.locator(".sidebar-link");
-  await expect(links).toHaveCount(10);
+  await expect(links).toHaveCount(11);
+  await expect(
+    page.getByRole("link", { exact: true, name: "Knowledge" })
+  ).toBeVisible();
   const bounds = await links.evaluateAll((items) =>
     items.map((item) => {
       const { height, width, x } = item.getBoundingClientRect();

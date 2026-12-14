@@ -21,6 +21,7 @@ import {
 import { Clock, Layer } from "effect";
 
 import { pinnedClock } from "./dev-clock.ts";
+import { KnowledgeSearchFixture } from "./knowledge/knowledge-search-fixture.ts";
 import { LocalDiskFixtureSource } from "./local-disk-fixture.ts";
 import { consoleServer } from "./server.ts";
 
@@ -60,6 +61,11 @@ const fixtureJobsDenied =
   fixtureEnvironment.CONSOLE_FIXTURE_JOBS_DENIED === "true";
 const fixtureCronJobsDenied =
   fixtureEnvironment.CONSOLE_FIXTURE_CRONJOBS_DENIED === "true";
+const knowledgeFixtureState =
+  fixtureEnvironment.CONSOLE_FIXTURE_KNOWLEDGE_STATE === "denied" ||
+  fixtureEnvironment.CONSOLE_FIXTURE_KNOWLEDGE_STATE === "unconfigured"
+    ? fixtureEnvironment.CONSOLE_FIXTURE_KNOWLEDGE_STATE
+    : "available";
 let kubernetes = KubernetesFake;
 if (fixturePodsDenied) {
   kubernetes = KubernetesPodsDenied;
@@ -110,7 +116,12 @@ const localDiskFixture =
     ? LocalDiskFixtureSource
     : undefined;
 
-const server = consoleServer(kubernetes, metrics, localDiskFixture).pipe(
+const server = consoleServer(
+  kubernetes,
+  metrics,
+  localDiskFixture,
+  KnowledgeSearchFixture(knowledgeFixtureState)
+).pipe(
   clockLayer === undefined
     ? (self) => self
     : (self) => Layer.provide(self, clockLayer)

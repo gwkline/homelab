@@ -17,7 +17,8 @@
     "./upstream": "./src/upstream.ts",
     "./namespaces": "./src/namespaces.ts",
     "./workloads": "./src/workloads.ts",
-    "./jobs": "./src/jobs.ts"
+    "./jobs": "./src/jobs.ts",
+    "./knowledge": "./src/knowledge.ts"
   },
   "scripts": {
     "test": "vitest run",
