@@ -85,6 +85,11 @@ export type IngressJson = typeof IngressJson.Type;
 // A Service a route forwards to. The API names the port one way, so exactly
 // one of the two fields is set; both null means the object named neither.
 export const IngressBackend = Schema.Struct({
+  host: Schema.NullOr(Schema.String),
+  path: Schema.NullOr(Schema.String),
+  pathType: Schema.NullOr(
+    Schema.Literals(["Exact", "Prefix", "ImplementationSpecific"])
+  ),
   portName: Schema.NullOr(Schema.String),
   portNumber: Schema.NullOr(Schema.Finite),
   service: Schema.String,
@@ -123,26 +128,41 @@ const splitTags = (raw: string | undefined): readonly string[] => {
   return tags;
 };
 
-const backendFromJson = (backend: typeof BackendJson.Type): IngressBackend => {
+const backendFromJson = (
+  backend: typeof BackendJson.Type,
+  route: {
+    readonly host?: string;
+    readonly path?: string;
+    readonly pathType?: "Exact" | "Prefix" | "ImplementationSpecific";
+  } = {}
+): IngressBackend => {
   const { port } = backend.service;
   return {
+    host: route.host ?? null,
+    path: route.path ?? null,
+    pathType: route.pathType ?? null,
     portName: port !== undefined && "name" in port ? port.name : null,
     portNumber: port !== undefined && "number" in port ? port.number : null,
     service: backend.service.name,
   };
 };
 
-// An Ingress either names one default backend or lists one per path; both
-// front Services, so the projection flattens them into one list the page
-// can join against Services and their pods.
+// Preserve the fallback backend alongside each rule path so the projection
+// can show every declared route without collapsing distinct hosts or paths.
 const backendsFromJson = (json: IngressJson): readonly IngressBackend[] => {
-  if (json.spec.defaultBackend !== undefined) {
-    return [backendFromJson(json.spec.defaultBackend)];
-  }
   const backends: IngressBackend[] = [];
+  if (json.spec.defaultBackend !== undefined) {
+    backends.push(backendFromJson(json.spec.defaultBackend));
+  }
   for (const rule of json.spec.rules ?? []) {
     for (const path of rule.http.paths) {
-      backends.push(backendFromJson(path.backend));
+      backends.push(
+        backendFromJson(path.backend, {
+          ...(rule.host === undefined ? {} : { host: rule.host }),
+          ...(path.path === undefined ? {} : { path: path.path }),
+          pathType: path.pathType,
+        })
+      );
     }
   }
   return backends;

@@ -9,6 +9,7 @@ import {
   KubernetesLogsDenied,
   KubernetesNamespacesDenied,
   KubernetesServicesDenied,
+  KubernetesIngressesDenied,
   KubernetesJobsDenied,
   KubernetesCronJobsDenied,
 } from "@homelab/k8s/fake";
@@ -51,6 +52,9 @@ const fixtureNamespacesDenied =
 const fixtureServicesDenied =
   // slop: this fixture selector is test-only configuration.
   process.env.CONSOLE_FIXTURE_SERVICES_DENIED === "true";
+const fixtureIngressesDenied =
+  // slop: this isolated fixture switch covers only the existing Ingress watch.
+  fixtureEnvironment.CONSOLE_FIXTURE_INGRESSES_DENIED === "true";
 // slop: fixture selector for independently denied batch APIs.
 const fixtureJobsDenied =
   fixtureEnvironment.CONSOLE_FIXTURE_JOBS_DENIED === "true";
@@ -71,6 +75,9 @@ if (fixtureNamespacesDenied) {
 }
 if (fixtureServicesDenied) {
   kubernetes = KubernetesServicesDenied;
+}
+if (fixtureIngressesDenied) {
+  kubernetes = KubernetesIngressesDenied;
 }
 if (fixtureJobsDenied) {
   kubernetes = KubernetesJobsDenied;

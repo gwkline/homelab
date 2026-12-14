@@ -72,7 +72,16 @@ it("services and ingresses fold SYNC, upsert and delete like the machines fold",
   assert.deepEqual([...removed.keys()], []);
 
   const ingress = {
-    backends: [{ portName: null, portNumber: 8788, service: "console" }],
+    backends: [
+      {
+        host: null,
+        path: null,
+        pathType: null,
+        portName: null,
+        portNumber: 8788,
+        service: "console",
+      },
+    ],
     created: stamp,
     hostname: "console.tailtest.example",
     hosts: ["console"],

@@ -11,6 +11,7 @@ import type { ServicePod } from "./services-kinds.ts";
 
 export interface ServicesFeed {
   readonly ingresses: ReadonlyMap<string, Ingress>;
+  readonly ingressesStatus: WatchStatus;
   readonly lastUpdatedAt: string | null;
   readonly pods: ReadonlyMap<string, ServicePod>;
   readonly services: ReadonlyMap<string, Service>;
@@ -25,6 +26,7 @@ export const servicesFeedToWatch = (feed: ServicesFeed): ServicesWatch => ({
     ingress,
     routes: ingress.backends,
   })),
+  ingressesStatus: feed.ingressesStatus,
   lastUpdatedAt: feed.lastUpdatedAt,
   podsStatus: feed.podsStatus,
   services: servicesWithPods(feed.services, feed.pods),

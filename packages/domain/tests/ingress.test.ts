@@ -66,7 +66,16 @@ const namedPort = {
 
 it("a real Console Ingress decodes into its tailnet details", () => {
   assert.deepEqual(project(panel), {
-    backends: [{ portName: null, portNumber: 8788, service: "console-http" }],
+    backends: [
+      {
+        host: null,
+        path: null,
+        pathType: null,
+        portName: null,
+        portNumber: 8788,
+        service: "console-http",
+      },
+    ],
     created: "2026-11-19T10:04:00Z",
     hosts: ["console"],
     hostname: "console.tailtest.example",
@@ -84,8 +93,37 @@ it("a missing status leaves the hostname absent rather than inventing one", () =
 
 it("a rules-shaped Ingress flattens its paths and keeps a named port", () => {
   assert.deepEqual(project(namedPort).backends, [
-    { portName: "http", portNumber: null, service: "knowledge-http" },
+    {
+      host: "knowledge",
+      path: "/",
+      pathType: "Prefix",
+      portName: "http",
+      portNumber: null,
+      service: "knowledge-http",
+    },
   ]);
+});
+
+it("keeps a default backend beside path-specific Ingress backends", () => {
+  const withFallback = {
+    ...namedPort,
+    spec: {
+      ...namedPort.spec,
+      defaultBackend: {
+        service: { name: "fallback", port: { number: 8080 } },
+      },
+    },
+  };
+  assert.deepEqual(
+    project(withFallback).backends.map(({ service, path }) => ({
+      path,
+      service,
+    })),
+    [
+      { path: null, service: "fallback" },
+      { path: "/", service: "knowledge-http" },
+    ]
+  );
 });
 
 it("the tags annotation splits into individual tags and drops empties", () => {

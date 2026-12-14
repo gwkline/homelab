@@ -56,7 +56,16 @@ it.effect("a full Ingress decodes every domain field honestly", () =>
       },
     });
     assert.deepEqual(decoded, {
-      backends: [{ portName: null, portNumber: 8788, service: "console-http" }],
+      backends: [
+        {
+          host: null,
+          path: null,
+          pathType: null,
+          portName: null,
+          portNumber: 8788,
+          service: "console-http",
+        },
+      ],
       created: "2026-11-19T10:04:00Z",
       hostname: "console.tailtest.example",
       hosts: ["console"],
@@ -105,6 +114,9 @@ it.effect(
       assert.equal(decoded.hostname, null);
       assert.deepEqual(decoded.backends, [
         {
+          host: "knowledge",
+          path: "/",
+          pathType: "Prefix",
           portName: "http",
           portNumber: null,
           service: "knowledge-retrieval-http",
