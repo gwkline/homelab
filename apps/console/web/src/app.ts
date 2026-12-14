@@ -107,6 +107,9 @@ const lazyFallback = <M>(
 const isPodRoute = (route: AppRoute): boolean =>
   route._tag === "Pods" || route._tag === "Pod";
 
+const isReferenceRoute = (route: AppRoute): boolean =>
+  route._tag === "Events" || route._tag === "Knowledge";
+
 const openPalette = () => {
   globalThis.requestAnimationFrame(() => {
     globalThis.document
@@ -115,6 +118,18 @@ const openPalette = () => {
   });
   return AppMessage.OpenPalette();
 };
+
+const ReferencePage = AppDef.fragment((h, route: AppRoute) => {
+  if (route._tag === "Events") {
+    return h.children.events({ fallback: (state) => lazyFallback(h, state) });
+  }
+  if (route._tag === "Knowledge") {
+    return h.children.knowledge({
+      fallback: (state) => lazyFallback(h, state),
+    });
+  }
+  return null;
+});
 
 const AppNoDeps = AppDef.make({
   init: ($) => ({
@@ -205,8 +220,8 @@ const pageFor = AppDef.fragment((h, model: { route: AppRoute }) => {
       fallback: (state) => lazyFallback(h, state),
     });
   }
-  if (model.route._tag === "Events") {
-    return h.children.events({ fallback: (state) => lazyFallback(h, state) });
+  if (isReferenceRoute(model.route)) {
+    return ReferencePage(h, model.route);
   }
   if (model.route._tag.startsWith("Job")) {
     return h.children.jobs({ fallback: (state) => lazyFallback(h, state) });

@@ -9,6 +9,7 @@ import { Component } from "effect/ui";
 import { EventsNav } from "../events/events-route.ts";
 import { IssuesNav } from "../issues/issues-route.ts";
 import { JobsNav } from "../jobs/jobs-route.ts";
+import { KnowledgeNav } from "../knowledge/knowledge-route.ts";
 import { MachinesNav } from "../machines/machines-route.ts";
 import type { MachineSavedFilter } from "../machines/saved-filter-decode.ts";
 import { NamespacesNav } from "../namespaces/namespaces-route.ts";
@@ -42,6 +43,12 @@ const IssuesPage = Component.lazy("Issues", () =>
 const JobsPage = Component.lazy("Jobs", () =>
   // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
   import("../jobs/jobs-page.ts").then((module) => module.JobsPageLive)
+);
+const KnowledgePage = Component.lazy("Knowledge", () =>
+  // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
+  import("../knowledge/knowledge-page.ts").then(
+    (module) => module.KnowledgePageLive
+  )
 );
 const EventsPage = Component.lazy("Events", () =>
   // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
@@ -104,6 +111,7 @@ export const childrenOf = (
   jobs:
     (route._tag === "Jobs" || route._tag === "Job") &&
     Component.child(JobsPage, { props: { route } }),
+  knowledge: route._tag === "Knowledge" && Component.child(KnowledgePage, {}),
   list: machineList(route, savedFilters),
   ns:
     route._tag.startsWith("Namespace") &&
@@ -155,5 +163,6 @@ export const navEntries: readonly NavEntry[] = [
   { ...ServicesNav, href: () => AppRoute.Services.href() },
   { ...IssuesNav, href: () => AppRoute.Issues.href() },
   { ...JobsNav, href: () => AppRoute.Jobs.href() },
+  { ...KnowledgeNav, href: () => AppRoute.Knowledge.href() },
   { ...EventsNav, href: () => AppRoute.Events.href() },
 ];

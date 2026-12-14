@@ -32,7 +32,8 @@ export const startConsole = (
   jobsDenied = false,
   cronJobsDenied = false,
   logsDenied = false,
-  ingressesDenied = false
+  ingressesDenied = false,
+  knowledgeState: "available" | "denied" | "unconfigured" = "available"
 ): Promise<ConsoleServer> =>
   // slop: node:child_process is callback-shaped; this promise is the spawn boundary
   // oxlint-disable-next-line promise/avoid-new
@@ -55,6 +56,7 @@ export const startConsole = (
           CONSOLE_FIXTURE_INGRESSES_DENIED: ingressesDenied ? "true" : "false",
           CONSOLE_FIXTURE_JOBS_DENIED: jobsDenied ? "true" : "false",
           CONSOLE_FIXTURE_LOCAL_DISK: localDiskFixture ? "true" : "false",
+          CONSOLE_FIXTURE_KNOWLEDGE_STATE: knowledgeState,
           CONSOLE_FIXTURE_LOGS_DENIED: logsDenied ? "true" : "false",
           CONSOLE_FIXTURE_NAMESPACES_DENIED: namespacesDenied
             ? "true"
@@ -112,6 +114,8 @@ interface WorkerFixtures {
   readonly servicesDeniedConsole: ConsoleServer;
   readonly jobsDeniedConsole: ConsoleServer;
   readonly cronJobsDeniedConsole: ConsoleServer;
+  readonly knowledgeDeniedConsole: ConsoleServer;
+  readonly knowledgeUnconfiguredConsole: ConsoleServer;
 }
 
 interface TestFixtures {
@@ -216,6 +220,46 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     });
     await Promise.all(servers.map((server) => server.close()));
   },
+  knowledgeDeniedConsole: [
+    async ({ browserName: _browserName }, use) => {
+      const server = await startConsole(
+        false,
+        undefined,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        "denied"
+      );
+      await use(server);
+      await server.close();
+    },
+    { scope: "worker" },
+  ],
+  knowledgeUnconfiguredConsole: [
+    async ({ browserName: _browserName }, use) => {
+      const server = await startConsole(
+        false,
+        undefined,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        "unconfigured"
+      );
+      await use(server);
+      await server.close();
+    },
+    { scope: "worker" },
+  ],
   logsDeniedConsole: [
     async ({ browserName: _browserName }, use) => {
       const server = await startConsole(
