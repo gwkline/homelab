@@ -9,8 +9,6 @@ import { Component } from "effect/ui";
 import { EventsNav } from "../events/events-route.ts";
 import { IssuesNav } from "../issues/issues-route.ts";
 import { JobsNav } from "../jobs/jobs-route.ts";
-import { MachinePageLive } from "../machines/machine-page.ts";
-import { MachinesPageLive } from "../machines/machines-page.ts";
 import { MachinesNav } from "../machines/machines-route.ts";
 import type { MachineSavedFilter } from "../machines/saved-filter-decode.ts";
 import { NamespacesNav } from "../namespaces/namespaces-route.ts";
@@ -26,6 +24,16 @@ import { AppRoute } from "./routes.ts";
 const Gallery = Component.lazy("Gallery", () =>
   // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
   import("../gallery/route.ts").then((module) => module.GalleryLive)
+);
+const MachinesPage = Component.lazy("Machines", () =>
+  // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
+  import("../machines/machines-page.ts").then(
+    (module) => module.MachinesPageLive
+  )
+);
+const MachineDetailPage = Component.lazy("MachineDetail", () =>
+  // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
+  import("../machines/machine-page.ts").then((module) => module.MachinePageLive)
 );
 const IssuesPage = Component.lazy("Issues", () =>
   // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
@@ -66,19 +74,26 @@ const Storage = Component.lazy("StoragePage", () =>
   import("../storage/storage-page.ts").then((module) => module.StoragePageLive)
 );
 
-// The shell's children, keyed as its view places them. Each entry
-// carries its own condition: the detail page unmounts when its route
-// leaves, the list stays mounted so it keeps its scroll and results.
+const machineDetail = (route: AppRoute) =>
+  route._tag === "Machine" &&
+  Component.child(MachineDetailPage, {
+    key: route.params.name,
+    props: { machine: route.params.name },
+  });
+
+const machineList = (
+  route: AppRoute,
+  savedFilters: readonly MachineSavedFilter[]
+) =>
+  (route._tag === "Machines" || route._tag === "Machine") &&
+  Component.child(MachinesPage, { props: { route, savedFilters } });
+
+// The shell's children are mounted only when their routes are shown.
 export const childrenOf = (
   route: AppRoute,
   savedFilters: readonly MachineSavedFilter[]
 ) => ({
-  detail:
-    route._tag === "Machine" &&
-    Component.child(MachinePageLive, {
-      key: route.params.name,
-      props: { machine: route.params.name },
-    }),
+  detail: machineDetail(route),
   events:
     route._tag === "Events" &&
     Component.child(EventsPage, { props: { route } }),
@@ -89,9 +104,7 @@ export const childrenOf = (
   jobs:
     (route._tag === "Jobs" || route._tag === "Job") &&
     Component.child(JobsPage, { props: { route } }),
-  list: Component.child(MachinesPageLive, {
-    props: { route, savedFilters },
-  }),
+  list: machineList(route, savedFilters),
   ns:
     route._tag.startsWith("Namespace") &&
     Component.child(NamespacesPage, { props: { route } }),
