@@ -1,6 +1,10 @@
 import { it } from "@effect/vitest";
 import { MachinesRpcs } from "@homelab/api/machines";
-import { KubernetesFake, KubernetesPodsDenied } from "@homelab/k8s/fake";
+import {
+  KubernetesFake,
+  KubernetesLogsDenied,
+  KubernetesPodsDenied,
+} from "@homelab/k8s/fake";
 import { Kubernetes } from "@homelab/k8s/kubernetes";
 import { VictoriaMetricsFake } from "@homelab/victoriametrics/fake";
 import { Effect, Layer, Option, Stream } from "effect";
@@ -142,6 +146,118 @@ it.effect(
       assert.equal(result.pod, null);
       assert.equal(result.status, "permission-denied");
       assert.equal(result.lastUpdatedAt, null);
+    }).pipe(Effect.provide(handlers), Effect.scoped);
+  }
+);
+
+it.effect(
+  "WatchPodLogs binds reads to the live Pod and container identity",
+  () => {
+    const deps = Layer.mergeAll(KubernetesFake, VictoriaMetricsFake);
+    const state = MachinesState.layer.pipe(Layer.provide(deps));
+    const handlers = MachinesRpcHandlers.pipe(
+      Layer.provide(Layer.mergeAll(state, deps))
+    );
+    return Effect.gen(function* () {
+      const client = yield* RpcTest.makeClient(MachinesRpcs);
+      const pod = yield* client
+        .WatchPod({ namespace: "sandbox", name: "crashy" })
+        .pipe(
+          Stream.filter((watch) => watch.availability === "found"),
+          Stream.runHead,
+          Effect.flatMap(
+            Option.match({
+              onNone: () => Effect.fail("missing synthetic Pod"),
+              onSome: Effect.succeed,
+            })
+          )
+        );
+      assert.equal(pod.status, "live");
+      assert.equal(pod.pod?.containers[0]?.name, "main");
+      assert.equal(pod.pod?.containers[0]?.restarts, 4);
+      const base = {
+        container: "main",
+        containerRestarts: 4,
+        follow: false,
+        name: "crashy",
+        namespace: "sandbox",
+        podUid: pod.pod?.uid ?? "",
+        previous: false,
+        tailLines: 50,
+      };
+      const read = (input: typeof base) =>
+        client.WatchPodLogs(input).pipe(
+          Stream.runHead,
+          Effect.flatMap(
+            Option.match({
+              onNone: () => Effect.fail("missing log status"),
+              onSome: Effect.succeed,
+            })
+          )
+        );
+      const current = yield* read(base);
+      assert.equal(current.status, "live");
+      assert.equal(current.podUid, pod.pod?.uid);
+      assert.equal(current.lines[0]?.line, "synthetic container message 1");
+
+      const sameNameReplacement = yield* read({
+        ...base,
+        podUid: "replacement-uid",
+      });
+      assert.equal(sameNameReplacement.status, "unavailable");
+      assert.deepEqual(sameNameReplacement.lines, []);
+
+      const differentContainer = yield* read({
+        ...base,
+        container: "not-observed",
+      });
+      assert.equal(differentContainer.status, "unavailable");
+
+      const restartedContainer = yield* read({
+        ...base,
+        containerRestarts: 3,
+      });
+      assert.equal(restartedContainer.status, "unavailable");
+
+      const missingPrevious = yield* read({ ...base, previous: true });
+      assert.equal(missingPrevious.status, "previous-missing");
+      assert.deepEqual(missingPrevious.lines, []);
+    }).pipe(Effect.provide(handlers), Effect.scoped);
+  }
+);
+
+it.effect(
+  "WatchPodLogs reports source denial without exposing response text",
+  () => {
+    const deps = Layer.mergeAll(KubernetesLogsDenied, VictoriaMetricsFake);
+    const state = MachinesState.layer.pipe(Layer.provide(deps));
+    const handlers = MachinesRpcHandlers.pipe(
+      Layer.provide(Layer.mergeAll(state, deps))
+    );
+    return Effect.gen(function* () {
+      const client = yield* RpcTest.makeClient(MachinesRpcs);
+      const result = yield* client
+        .WatchPodLogs({
+          container: "main",
+          containerRestarts: 4,
+          follow: false,
+          name: "crashy",
+          namespace: "sandbox",
+          podUid: "sandbox-crashy-uid",
+          previous: false,
+          tailLines: 50,
+        })
+        .pipe(
+          Stream.runHead,
+          Effect.flatMap(
+            Option.match({
+              onNone: () => Effect.fail("missing denial status"),
+              onSome: Effect.succeed,
+            })
+          )
+        );
+      assert.equal(result.status, "denied");
+      assert.deepEqual(result.lines, []);
     }).pipe(Effect.provide(handlers), Effect.scoped);
   }
 );

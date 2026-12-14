@@ -1,9 +1,13 @@
+// slop: one lazy Pod detail fragment keeps diagnostics controls and states together
 import type { EventsWatch, TimelineEvent } from "@homelab/api/events";
+import type { PodLogsWatch } from "@homelab/api/machines";
 import type { Pod, PodTermination } from "@homelab/domain/pod";
+import { AsyncResult } from "effect/reactivity";
 import type { Html } from "effect/ui/html";
 
 import type { Reading } from "../data/reading.ts";
 import { AppRoute } from "../registry/routes.ts";
+import type { PodLogChange, PodLogControls } from "./pod-detail-view.ts";
 import { warningEventsForPod } from "./pod-diagnostics.ts";
 
 export const containerStateLabel = (container: Pod["containers"][number]) => {
@@ -111,12 +115,66 @@ const eventObservation = (
   return `${matching.length} retained Warning Event${matching.length === 1 ? "" : "s"} match this Pod UID.`;
 };
 
+const logStatusMessage = (
+  logs: AsyncResult.AsyncResult<PodLogsWatch, unknown>,
+  logData: PodLogsWatch | null,
+  blockedMessage: string | null,
+  visibleLineCount: number,
+  controls: PodLogControls
+): string => {
+  if (blockedMessage !== null) {
+    return blockedMessage;
+  }
+  if (logData === null) {
+    return AsyncResult.isFailure(logs)
+      ? "Logs are unavailable or access was denied. No response body or log text is shown in the error."
+      : "Waiting for the bounded log request…";
+  }
+  if (logData.status === "denied") {
+    return "Pod log access was denied. Ask an administrator to review the Console pod/log permission.";
+  }
+  if (logData.status === "previous-missing") {
+    return "No previous container log is available.";
+  }
+  if (logData.status === "unavailable") {
+    return "Logs are unavailable for this Pod identity or the stream ended unexpectedly.";
+  }
+  if (logData.status === "stale") {
+    return "The follow stream stopped at its safety bound or ended. Showing only the last observed redacted lines.";
+  }
+  return `${visibleLineCount} redacted lines · bounded tail ${controls.logsTailLines} · ${controls.logsFollow ? "following" : "paused"}`;
+};
+
+const logStatusRole = (
+  blockedMessage: string | null,
+  staleLogs: boolean,
+  logData: PodLogsWatch | null,
+  failed: boolean
+): "alert" | "status" => {
+  if (blockedMessage !== null && !staleLogs) {
+    return "status";
+  }
+  if (
+    failed ||
+    logData?.status === "denied" ||
+    logData?.status === "unavailable"
+  ) {
+    return "alert";
+  }
+  return "status";
+};
+
+// slop: the diagnostics panel maps independent live sources and mutually exclusive states into one accessible section.
+// oxlint-disable-next-line complexity -- finite live data maps into one accessible detail panel.
 export const PodDiagnostics = <M>(
   h: Html.H<M>,
   pod: Pod | null,
   eventReading: Reading<EventsWatch>,
   namespace: string,
-  name: string
+  name: string,
+  logs: AsyncResult.AsyncResult<PodLogsWatch, unknown>,
+  controls: PodLogControls,
+  onLogChange: (change: PodLogChange) => M
 ) => {
   const eventHref = AppRoute.Events.href({
     search: {
@@ -138,6 +196,35 @@ export const PodDiagnostics = <M>(
       ? null
       : warningEventsForPod(eventReading.data?.events ?? [], pod);
   const observation = eventObservation(pod, matching);
+  const logData = AsyncResult.isSuccess(logs) ? logs.value : null;
+  const containers = [
+    ...(pod?.containers ?? []),
+    ...(pod?.initContainers ?? []),
+  ];
+  const selectedContainer = controls.logsContainer ?? containers[0]?.name ?? "";
+  const selected = containers.find(
+    (container) => container.name === selectedContainer
+  );
+  const staleLogs =
+    logData !== null &&
+    (logData.podUid !== pod?.uid ||
+      selected?.restarts !== logData.containerRestarts);
+  const visibleLines = (logData?.lines ?? []).filter((line) =>
+    line.line
+      .toLocaleLowerCase()
+      .includes(controls.logsSearch.toLocaleLowerCase())
+  );
+  let blockedMessage: string | null = null;
+  if (pod?.uid === null || pod === null) {
+    blockedMessage =
+      "Logs need the current observed Pod identity; access is not requested while it is unavailable.";
+  } else if (staleLogs) {
+    blockedMessage =
+      "This Pod was replaced. The previous log stream is stale; close and reopen logs for the current Pod.";
+  } else if (selected === undefined || selected.restarts === null) {
+    blockedMessage =
+      "Container identity is not fully observed. Logs are withheld until the restart count is available.";
+  }
   return h.section
     .class("panel pod-diagnostics")
     .attrs({ "aria-label": "Diagnostics" })
@@ -145,12 +232,148 @@ export const PodDiagnostics = <M>(
       h.div
         .class("panel-header")
         .children(h.h2.class("panel-title").children("Diagnostics")),
-      h.p
-        .class("pod-log-unavailable")
-        .attrs({ role: "note" })
-        .children(
-          "Container logs are unavailable in Console because no approved log source is connected."
+      h.div.class("pod-log-viewer").children(
+        h.div.class("pod-log-controls").children(
+          h.h3.children("Container logs"),
+          h.button
+            .attrs({
+              "aria-expanded": controls.logsOpen ? "true" : "false",
+              type: "button",
+            })
+            .on("click", () => onLogChange({ open: !controls.logsOpen }))
+            .children(controls.logsOpen ? "Close logs" : "Open logs")
         ),
+        controls.logsOpen
+          ? h.div.class("pod-log-session").children(
+              containers.length === 0
+                ? h.p
+                    .attrs({ role: "status" })
+                    .children(
+                      "No observed containers are available for a log request."
+                    )
+                : h.div.class("pod-log-options").children(
+                    h.label.children(
+                      h.span.children("Container"),
+                      h.select
+                        .attrs({ "aria-label": "Log container" })
+                        .value(selectedContainer)
+                        .on("change", ({ value }) =>
+                          onLogChange({ container: value })
+                        )
+                        .children(
+                          ...containers.map((container) =>
+                            h.option
+                              .attrs({ value: container.name })
+                              .children(container.name)
+                          )
+                        )
+                    ),
+                    h.label.children(
+                      h.span.children("Log source"),
+                      h.select
+                        .attrs({ "aria-label": "Log source" })
+                        .value(controls.logsPrevious ? "previous" : "current")
+                        .on("change", ({ value }) =>
+                          onLogChange({ previous: value === "previous" })
+                        )
+                        .children(
+                          h.option
+                            .attrs({ value: "current" })
+                            .children("Current container"),
+                          h.option
+                            .attrs({ value: "previous" })
+                            .children("Previous container")
+                        )
+                    ),
+                    h.label.children(
+                      h.span.children("Tail lines"),
+                      h.select
+                        .attrs({ "aria-label": "Tail lines" })
+                        .value(String(controls.logsTailLines))
+                        .on("change", ({ value }) => {
+                          const count = Number(value);
+                          return count === 50 || count === 100 || count === 200
+                            ? onLogChange({ tailLines: count })
+                            : undefined;
+                        })
+                        .children(
+                          h.option.attrs({ value: "50" }).children("50"),
+                          h.option.attrs({ value: "100" }).children("100"),
+                          h.option.attrs({ value: "200" }).children("200")
+                        )
+                    ),
+                    h.label.class("pod-log-search").children(
+                      h.span.children("Search displayed lines"),
+                      h.input
+                        .attrs({
+                          "aria-label": "Search displayed log lines",
+                          type: "search",
+                        })
+                        .value(controls.logsSearch)
+                        .on("input", ({ value }) =>
+                          onLogChange({ search: value })
+                        )
+                    ),
+                    h.button
+                      .attrs({ type: "button" })
+                      .on("click", () =>
+                        onLogChange({ follow: !controls.logsFollow })
+                      )
+                      .children(
+                        controls.logsFollow ? "Pause follow" : "Resume follow"
+                      ),
+                    h.button
+                      .attrs({ type: "button" })
+                      .on("click", () =>
+                        onLogChange({
+                          container: null,
+                          follow: false,
+                          open: false,
+                          previous: false,
+                          search: "",
+                        })
+                      )
+                      .children("Clear logs and close")
+                  ),
+              h.p
+                .attrs({
+                  role: logStatusRole(
+                    blockedMessage,
+                    staleLogs,
+                    logData,
+                    AsyncResult.isFailure(logs)
+                  ),
+                })
+                .children(
+                  logStatusMessage(
+                    logs,
+                    logData,
+                    blockedMessage,
+                    visibleLines.length,
+                    controls
+                  )
+                ),
+              (logData?.status === "live" || logData?.status === "stale") &&
+                !staleLogs
+                ? h.pre
+                    .attrs({ "aria-label": "Redacted container logs" })
+                    .children(
+                      ...visibleLines.map((line, index) =>
+                        h.code
+                          .key(`${line.at}-${index}`)
+                          .children(
+                            `${new Date(line.at).toISOString()} ${line.line}\n`
+                          )
+                      )
+                    )
+                : null
+            )
+          : h.p
+              .attrs({ role: "note" })
+              .children(
+                "Logs open only on request and are not saved in the URL or browser storage."
+              )
+      ),
       pod === null
         ? h.p
             .attrs({ role: "status" })

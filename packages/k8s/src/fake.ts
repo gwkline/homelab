@@ -1,3 +1,4 @@
+// slop: shared fixture keeps synthetic cluster feeds together
 import { Effect, Layer, Stream } from "effect";
 
 import { KubernetesError } from "./errors.ts";
@@ -171,6 +172,35 @@ const initialPods: readonly PodEvent[] = [
 ];
 export const KubernetesFake = Layer.succeed(Kubernetes)(
   Kubernetes.of({
+    podLogs: (input) => {
+      // slop: typed fake boundary receives the narrower test request shape.
+      const options = input as {
+        readonly follow?: boolean;
+        readonly previous?: boolean;
+        readonly tailLines?: number;
+      };
+      if (options.previous === true) {
+        return Stream.fail(
+          new KubernetesError({
+            kind: "watch",
+            message: "fixture: previous container log is unavailable",
+            status: 404,
+          })
+        );
+      }
+      const count = Math.min(Math.max(options.tailLines ?? 50, 1), 200);
+      const lines = Stream.fromIterable(
+        Array.from({ length: count }, (_, index) => ({
+          // slop: fixed fixture timestamps avoid wall-clock nondeterminism.
+          at: Date.parse("2026-12-01T00:00:00.000Z") + index * 1000,
+          labels: {},
+          line: `synthetic container message ${index + 1}`,
+        }))
+      );
+      return options.follow === true
+        ? Stream.concat(lines, Stream.never)
+        : lines;
+    },
     watchKind: <A>(spec: KindSpec<A>, hooks?: ReconnectHooks | undefined) => {
       let values: readonly unknown[] = [];
       if (spec.name === "namespaces") {
@@ -223,10 +253,18 @@ const valuesForKind = (name: string): readonly unknown[] => {
 };
 // Denial fixtures keep RPC open while reporting a permanent RBAC refusal.
 const KubernetesDenied = (
-  kind: "pods" | "services" | "namespaces" | "events"
+  kind: "pods" | "services" | "namespaces" | "events" | "logs"
 ) =>
   Layer.succeed(Kubernetes)(
     Kubernetes.of({
+      podLogs: () =>
+        Stream.fail(
+          new KubernetesError({
+            kind: "watch",
+            message: "fixture: pod log access denied",
+            status: 403,
+          })
+        ),
       watchKind: <A>(spec: KindSpec<A>, hooks?: ReconnectHooks | undefined) =>
         spec.name === kind
           ? Stream.unwrap(
@@ -267,10 +305,19 @@ export const KubernetesPodsDenied = KubernetesDenied("pods");
 export const KubernetesServicesDenied = KubernetesDenied("services");
 export const KubernetesNamespacesDenied = KubernetesDenied("namespaces");
 export const KubernetesEventsDenied = KubernetesDenied("events");
+export const KubernetesLogsDenied = KubernetesDenied("logs");
 // The degraded boundary: the API server is unreachable, so the UI's
 // offline state can be tested without taking a cluster away.
 export const KubernetesDown = Layer.succeed(Kubernetes)(
   Kubernetes.of({
+    podLogs: () =>
+      Stream.fail(
+        new KubernetesError({
+          kind: "watch",
+          message: "fixture: api server unreachable",
+          status: 0,
+        })
+      ),
     watchKind: () =>
       Stream.fail(
         new KubernetesError({

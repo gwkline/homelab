@@ -1,3 +1,4 @@
+// slop: existing Pod route model now carries bounded log controls with its list state
 import type { PodsWatch } from "@homelab/api/machines";
 import { CollectionToolbar } from "@homelab/design/CollectionToolbar";
 import { PageHeader } from "@homelab/design/PageHeader";
@@ -181,8 +182,26 @@ const Pods = Page.fragment((h, watch: PodsWatch, route: AppRoute) => {
 });
 
 const PodsPage = Page.make({
-  init: () => ({ version: 0 }),
+  init: () => ({
+    logsContainer: null,
+    logsFollow: true,
+    logsOpen: false,
+    logsPrevious: false,
+    logsSearch: "",
+    logsTailLines: 100 as const,
+    version: 0,
+  }),
   update: {
+    LogsChanged: ($, next) => ({
+      ...$.model,
+      logsContainer:
+        "container" in next ? (next.container ?? null) : $.model.logsContainer,
+      logsFollow: next.follow ?? $.model.logsFollow,
+      logsOpen: next.open ?? $.model.logsOpen,
+      logsPrevious: next.previous ?? $.model.logsPrevious,
+      logsSearch: next.search?.slice(0, 128) ?? $.model.logsSearch,
+      logsTailLines: next.tailLines ?? $.model.logsTailLines,
+    }),
     SearchChanged: ($, next) => {
       const { route } = $.props;
       if (route._tag !== "Pods") {
@@ -206,7 +225,7 @@ const PodsPage = Page.make({
       );
     },
   },
-  view: (h) => {
+  view: (h, model) => {
     if (h.props.route._tag === "Pod") {
       const { namespace, name } = h.props.route.params;
       const eventReading = readStream(h.queries.events);
@@ -232,7 +251,16 @@ const PodsPage = Page.make({
                     .children(" Retry")
                 )
             : h.p.attrs({ role: "status" }).children("Loading pod detail…"),
-          PodDiagnostics(h, null, eventReading, namespace, name)
+          PodDiagnostics(
+            h,
+            null,
+            eventReading,
+            namespace,
+            name,
+            h.queries.logs,
+            model,
+            (change) => ({ _tag: "LogsChanged" as const, ...change })
+          )
         );
       }
       let detail = reading.data;
@@ -243,7 +271,16 @@ const PodsPage = Page.make({
           status: "reconnecting",
         };
       }
-      return PodDetail(h, detail, namespace, name, eventReading);
+      return PodDetail(
+        h,
+        detail,
+        namespace,
+        name,
+        eventReading,
+        h.queries.logs,
+        model,
+        (change) => ({ _tag: "LogsChanged" as const, ...change })
+      );
     }
     const reading = readStream(h.queries.pods);
     if (

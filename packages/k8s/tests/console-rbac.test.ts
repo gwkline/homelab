@@ -1,25 +1,24 @@
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import path from "node:path";
 
-import { describe, it } from "vitest";
-import { assert } from "vitest";
+import { assert, describe, it } from "vitest";
 
 const manifest = readFileSync(
-  resolve(import.meta.dirname, "../../../deploy/console/base/rbac.yaml"),
-  "utf8"
+  path.resolve(import.meta.dirname, "../../../deploy/console/base/rbac.yaml"),
+  "utf-8"
 );
 
 describe("Console pod log RBAC", () => {
   it("grants only get on the namespaced pod log subresource", () => {
     const rule = manifest.match(
-      /- apiGroups: \[""\]\n    resources: \["pods\/log"\]\n    verbs: \["([^"]+)"\]/u
+      /- apiGroups: \[""\]\n {4}resources: \["pods\/log"\]\n {4}verbs: \["(?<verbs>[^"]+)"\]/u
     );
     assert.isNotNull(rule, "the pod log rule is explicit and narrow");
-    assert.equal(rule?.[1], "get");
+    assert.equal(rule?.groups?.verbs, "get");
     assert.notMatch(manifest, /resources: \[[^\]]*pods\/exec/u);
     assert.notMatch(
       manifest,
-      /resources: \[[^\]]*pods\/log[^\]]*\]\n    verbs: \[[^\]]*(?:create|update|patch|delete|list|watch)/u
+      /resources: \[[^\]]*pods\/log[^\]]*\]\n {4}verbs: \[[^\]]*(?:create|update|patch|delete|list|watch)/u
     );
   });
 });
