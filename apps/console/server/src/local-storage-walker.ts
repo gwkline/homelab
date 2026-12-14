@@ -1,14 +1,18 @@
 import { lstat, readdir } from "node:fs/promises";
 import path from "node:path";
 
-import { Effect } from "effect";
+import { Data, Effect } from "effect";
 
 const MAX_ENTRIES = 20_000;
 const MAX_DEPTH = 8;
 
+class LocalStorageReadError extends Data.TaggedError("LocalStorageReadError")<{
+  readonly operation: "inspect";
+}> {}
+
 export const localIo = <A>(run: () => Promise<A>): Effect.Effect<A | null> =>
   Effect.tryPromise({
-    catch: () => new Error("local storage read failed"),
+    catch: () => new LocalStorageReadError({ operation: "inspect" }),
     try: run,
   }).pipe(Effect.match({ onFailure: () => null, onSuccess: (value) => value }));
 

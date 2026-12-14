@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Data, Effect } from "effect";
 import { assert } from "vitest";
 
 import {
@@ -12,23 +12,28 @@ import {
   collectLocalStorage,
 } from "../server/src/local-storage-collector.ts";
 
-const io = <A>(run: () => Promise<A>): Effect.Effect<A, Error> =>
-  Effect.tryPromise({ try: run, catch: (cause) => new Error(String(cause)) });
+class LocalStorageFixtureError extends Data.TaggedError(
+  "LocalStorageFixtureError"
+)<{
+  readonly operation: "fixture";
+}> {}
+
+const io = <A>(
+  run: () => Promise<A>
+): Effect.Effect<A, LocalStorageFixtureError> =>
+  Effect.tryPromise({
+    try: run,
+    catch: () => new LocalStorageFixtureError({ operation: "fixture" }),
+  });
 
 const withTemp = <A, E, R>(
   use: (root: string) => Effect.Effect<A, E, R>
-): Effect.Effect<A, Error | E, R> =>
+): Effect.Effect<A, LocalStorageFixtureError | E, R> =>
   Effect.acquireUseRelease(
     io(() => mkdtemp(path.join(tmpdir(), "console-disk-fixture-"))),
     use,
     (root) =>
-      Effect.tryPromise({
-        try: () => rm(root, { force: true, recursive: true }),
-        catch: () => new Error("fixture cleanup failed"),
-      }).pipe(
-        Effect.asVoid,
-        Effect.catch(() => Effect.void)
-      )
+      Effect.ignore(io(() => rm(root, { force: true, recursive: true })))
   );
 
 it.effect(
