@@ -1,7 +1,7 @@
 import type { StorageSnapshot, StorageTrends } from "@homelab/api/storage";
 
 import { localTimestamp } from "../data/time.ts";
-import { AppRoute } from "../registry/routes.ts";
+import type { AppRoute } from "../registry/routes.ts";
 import { MachinePressure } from "./machine-pressure.ts";
 import {
   filterVolumes,
