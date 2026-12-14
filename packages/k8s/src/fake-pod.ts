@@ -1,5 +1,29 @@
 import type { Pod, PodSummary } from "@homelab/domain/pod";
 
+const ownersOf = (name: string): Pod["owners"] => {
+  if (name === "crashy" || name === "mixed-ready") {
+    return [
+      {
+        controller: true,
+        kind: "Job",
+        name: "crashy",
+        uid: "sandbox-crashy-job",
+      },
+    ];
+  }
+  if (name === "nightly-run-42-pod") {
+    return [
+      {
+        controller: true,
+        kind: "Job",
+        name: "nightly-run-42",
+        uid: "fixture-job-42",
+      },
+    ];
+  }
+  return [];
+};
+
 export const podFixture = (
   name: string,
   namespace: string,
@@ -66,17 +90,7 @@ export const podFixture = (
     name,
     namespace,
     nodeName,
-    owners:
-      name === "crashy" || name === "mixed-ready"
-        ? [
-            {
-              controller: true,
-              kind: "Job",
-              name: "crashy",
-              uid: "sandbox-crashy-job",
-            },
-          ]
-        : [],
+    owners: ownersOf(name),
     phase,
     qosClass: null,
     uid: `${namespace}-${name}-uid`,

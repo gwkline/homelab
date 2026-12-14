@@ -155,6 +155,7 @@ const StoragePage = StoragePageDef.make({
       .attrs({ "aria-label": "Storage" })
       .class("page", "storage-page")
       .children(
+        h.children.savedViews(),
         PageHeader(h, {
           title: "Storage",
         }),

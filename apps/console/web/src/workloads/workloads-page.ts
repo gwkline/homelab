@@ -188,6 +188,7 @@ const WorkloadsPage = Page.make({
         message = "Workload inventory unavailable. Retry the live watch.";
       }
       return h.section.class("page workloads-page").children(
+        h.children.savedViews(),
         PageHeader(h, { title: "Workloads" }),
         h.p
           .attrs({
@@ -221,14 +222,19 @@ const WorkloadsPage = Page.make({
       return WorkloadDetail(h, { groups, route: h.props.route, sourceStatus });
     }
     if (h.props.route._tag === "Workloads") {
-      return collection(
-        h,
-        groups,
-        h.props.route,
-        `${status} · Deployments ${sourceStatus.deployments} · ReplicaSets ${sourceStatus.replicaSets} · Pods ${sourceStatus.pods}`,
-        watch.lastUpdatedAt,
-        Object.values(sourceStatus).includes("permission-denied")
-      );
+      return h.div
+        .class("collection-page-with-saved-views")
+        .children(
+          h.children.savedViews(),
+          collection(
+            h,
+            groups,
+            h.props.route,
+            `${status} · Deployments ${sourceStatus.deployments} · ReplicaSets ${sourceStatus.replicaSets} · Pods ${sourceStatus.pods}`,
+            watch.lastUpdatedAt,
+            Object.values(sourceStatus).includes("permission-denied")
+          )
+        );
     }
     return h.p
       .attrs({ role: "status" })

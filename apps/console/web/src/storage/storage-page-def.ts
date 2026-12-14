@@ -10,6 +10,7 @@ import { Schema } from "effect";
 import { Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
+import { savedViewsChild } from "../collection-saved-views/component.ts";
 import { WatchMachines } from "../machines/queries.ts";
 import { AppRoute } from "../registry/routes.ts";
 import { LocalDiskPanelLive } from "./local-disk-panel.ts";
@@ -53,6 +54,10 @@ export const StoragePageDef = Html.component({
       onEmit: () => StorageMessage.LocalDiskPanelChanged(),
       props: { route: $.props.route },
     }),
+    savedViews: savedViewsChild(
+      $.props.route._tag === "Storage" ? "storage" : null,
+      $.props.route._tag === "Storage" ? $.props.route.search : {}
+    ),
   }),
   message: StorageMessage,
   model: Schema.Struct({ historyHoverAt: Schema.NullOr(Schema.Finite) }),

@@ -3,9 +3,11 @@ import { Effect, Layer, Stream } from "effect";
 
 import { KubernetesError } from "./errors.ts";
 import type { ResourceEvent } from "./errors.ts";
+import { fakeCronJobs, fakeJobs } from "./fake-batch.ts";
 import { eventFixtures } from "./fake-events.ts";
-import { initialNodes, initialPods } from "./fake-initial.ts";
+import { initialNodes } from "./fake-initial.ts";
 import { initialNamespaces } from "./fake-namespaces.ts";
+import { initialPods } from "./fake-pods.ts";
 import { selectorPod, serviceFixture } from "./fake-services.ts";
 import { workloadDeployments, workloadReplicaSets } from "./fake-workloads.ts";
 import { Kubernetes } from "./kubernetes.ts";
@@ -78,6 +80,10 @@ export const KubernetesFake = Layer.succeed(Kubernetes)(
         values = workloadReplicaSets;
       } else if (spec.name === "events") {
         values = eventFixtures;
+      } else if (spec.name === "jobs") {
+        values = fakeJobs;
+      } else if (spec.name === "cronjobs") {
+        values = fakeCronJobs;
       }
       return reportsLive<ResourceEvent<A>, never>(
         hooks,
@@ -112,11 +118,24 @@ const valuesForKind = (name: string): readonly unknown[] => {
   if (name === "replicasets") {
     return workloadReplicaSets;
   }
+  if (name === "jobs") {
+    return fakeJobs;
+  }
+  if (name === "cronjobs") {
+    return fakeCronJobs;
+  }
   return [];
 };
 // Denial fixtures keep RPC open while reporting a permanent RBAC refusal.
 const KubernetesDenied = (
-  kind: "pods" | "services" | "namespaces" | "events" | "logs"
+  kind:
+    | "pods"
+    | "services"
+    | "namespaces"
+    | "events"
+    | "logs"
+    | "jobs"
+    | "cronjobs"
 ) =>
   Layer.succeed(Kubernetes)(
     Kubernetes.of({
@@ -168,6 +187,8 @@ export const KubernetesPodsDenied = KubernetesDenied("pods");
 export const KubernetesServicesDenied = KubernetesDenied("services");
 export const KubernetesNamespacesDenied = KubernetesDenied("namespaces");
 export const KubernetesEventsDenied = KubernetesDenied("events");
+export const KubernetesJobsDenied = KubernetesDenied("jobs");
+export const KubernetesCronJobsDenied = KubernetesDenied("cronjobs");
 export const KubernetesLogsDenied = KubernetesDenied("logs");
 // The degraded boundary: the API server is unreachable, so the UI's
 // offline state can be tested without taking a cluster away.

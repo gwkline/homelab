@@ -29,6 +29,8 @@ export const startConsole = (
   namespacesDenied = false,
   eventsDenied = false,
   localDiskFixture = false,
+  jobsDenied = false,
+  cronJobsDenied = false,
   logsDenied = false
 ): Promise<ConsoleServer> =>
   // slop: node:child_process is callback-shaped; this promise is the spawn boundary
@@ -47,8 +49,10 @@ export const startConsole = (
           // slop: the spawn env is this entry point's own wiring
           ...process.env,
           CONSOLE_AUTH_DIR: authDir,
+          CONSOLE_FIXTURE_CRONJOBS_DENIED: cronJobsDenied ? "true" : "false",
           CONSOLE_FIXTURE_EVENTS_DENIED: eventsDenied ? "true" : "false",
           CONSOLE_FIXTURE_LOCAL_DISK: localDiskFixture ? "true" : "false",
+          CONSOLE_FIXTURE_JOBS_DENIED: jobsDenied ? "true" : "false",
           CONSOLE_FIXTURE_LOGS_DENIED: logsDenied ? "true" : "false",
           CONSOLE_FIXTURE_NAMESPACES_DENIED: namespacesDenied
             ? "true"
@@ -103,6 +107,8 @@ interface WorkerFixtures {
   readonly logsDeniedConsole: ConsoleServer;
   readonly namespaceDeniedConsole: ConsoleServer;
   readonly servicesDeniedConsole: ConsoleServer;
+  readonly jobsDeniedConsole: ConsoleServer;
+  readonly cronJobsDeniedConsole: ConsoleServer;
 }
 
 interface TestFixtures {
@@ -123,6 +129,23 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     },
     { scope: "worker" },
   ],
+  cronJobsDeniedConsole: [
+    async ({ browserName: _browserName }, use) => {
+      const server = await startConsole(
+        false,
+        undefined,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true
+      );
+      await use(server);
+      await server.close();
+    },
+    { scope: "worker" },
+  ],
   deniedConsole: [
     async ({ browserName: _browserName }, use) => {
       const server = await startConsole(true);
@@ -134,6 +157,22 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
   eventsDeniedConsole: [
     async ({ browserName: _browserName }, use) => {
       const server = await startConsole(false, undefined, false, false, true);
+      await use(server);
+      await server.close();
+    },
+    { scope: "worker" },
+  ],
+  jobsDeniedConsole: [
+    async ({ browserName: _browserName }, use) => {
+      const server = await startConsole(
+        false,
+        undefined,
+        false,
+        false,
+        false,
+        false,
+        true
+      );
       await use(server);
       await server.close();
     },
@@ -160,6 +199,8 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
       const server = await startConsole(
         false,
         undefined,
+        false,
+        false,
         false,
         false,
         false,

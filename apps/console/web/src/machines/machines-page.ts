@@ -14,7 +14,7 @@ import type { MachineSavedFilter } from "./saved-filter-decode.ts";
 import {
   SavedFilterLayers,
   WriteMachineSavedFiltersCommand,
-} from "./saved-filters.ts";
+} from "./saved-filters-write.ts";
 
 import "./machines-list.css";
 

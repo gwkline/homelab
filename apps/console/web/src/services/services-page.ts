@@ -43,6 +43,7 @@ const ServicesPage = Page.make({
     }
     if (watch === null) {
       return h.section.class("page services-page").children(
+        h.children.savedViews(),
         PageHeader(h, { title: "Services" }),
         h.p
           .attrs({
@@ -54,7 +55,12 @@ const ServicesPage = Page.make({
           : null
       );
     }
-    return ServiceList(h, watch, route, reading.state);
+    return h.div
+      .class("collection-page-with-saved-views")
+      .children(
+        h.children.savedViews(),
+        ServiceList(h, watch, route, reading.state)
+      );
   },
 });
 

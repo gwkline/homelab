@@ -1,5 +1,3 @@
-// The Job kind against a real in-process API server: the decoder boundary,
-// the registration, and the wire events with a bad object skipped and logged.
 import { NodeFileSystem } from "@effect/platform-node";
 import { it } from "@effect/vitest";
 import type { Endpoint } from "@homelab/k8s/endpoint";
@@ -20,8 +18,6 @@ const suspendCondition = {
   type: "Suspended",
 } as const;
 
-// A Job as the API sends it: a CronJob owner, the factory's batch spec,
-// the pod template's image, and an observed active run.
 const jobJson = (name: string) => ({
   metadata: {
     creationTimestamp: "2026-12-09T00:20:00Z",
@@ -67,9 +63,15 @@ it.effect("a full Job decodes every domain field honestly", () =>
         ...base.metadata,
         creationTimestamp: "2026-12-09T00:05:00Z",
         labels: { "app.kubernetes.io/name": "factory" },
+        uid: "job-uid",
         ownerReferences: [
           { controller: false, kind: "ConfigMap", name: "factory-config" },
-          { controller: true, kind: "CronJob", name: "factory-orchestrator" },
+          {
+            controller: true,
+            kind: "CronJob",
+            name: "factory-orchestrator",
+            uid: "cron-uid",
+          },
         ],
       },
       spec: {
@@ -105,6 +107,9 @@ it.effect("a full Job decodes every domain field honestly", () =>
       labels: { "app.kubernetes.io/name": "factory" },
       name: "factory-orchestrator-29321400",
       namespace: "sandbox",
+      uid: "job-uid",
+      ownerKind: "CronJob",
+      ownerUid: "cron-uid",
       owner: "factory-orchestrator",
       parallelism: 2,
       startTime: "2026-12-09T00:05:02Z",
@@ -219,7 +224,6 @@ const listBody = (items: readonly unknown[], resourceVersion: string): string =>
 const watchLine = (type: string, object: unknown): string =>
   JSON.stringify({ type, object });
 
-// Not a Job: the watch and the snapshot must skip it and keep going.
 const MALFORMED = { metadata: { name: 7 } };
 const orchestrator = jobJson("factory-orchestrator-29321400");
 const worker = jobJson("factory-issue-53-1796776267");
@@ -234,9 +238,6 @@ it.live(
 
     return Effect.gen(function* () {
       const api = yield* startFakeApi();
-      // Each attempt is one list then one watch, and the shared helper keys
-      // its script by connection index: list bodies sit at even slots and
-      // watch groups at odd ones.
       api.lists.push(
         { body: listBody([orchestrator], "1"), status: 200 },
         { body: listBody([orchestrator], "1"), status: 200 },
