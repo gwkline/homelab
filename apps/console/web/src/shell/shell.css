@@ -17,6 +17,7 @@
   padding: var(--s4) var(--s3);
   border-right: var(--hairline) solid var(--border);
   background: var(--surface);
+  color: var(--fg);
 }
 
 .sidebar-brand {
@@ -92,7 +93,8 @@
 .sidebar-link:focus-visible,
 .palette-trigger:focus-visible,
 .theme-toggle:focus-visible,
-.mobile-menu-toggle:focus-visible {
+.mobile-menu-toggle:focus-visible,
+.mobile-menu-close:focus-visible {
   outline-offset: var(--hairline);
 }
 
@@ -236,7 +238,9 @@
   color: var(--fg);
 }
 
-.mobile-menu-toggle {
+.mobile-menu-toggle,
+.mobile-menu-close,
+.mobile-menu-backdrop {
   display: none;
 }
 
@@ -244,30 +248,62 @@
 @media (max-width: 720px) {
   .shell {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
   }
 
   .sidebar {
+    position: fixed;
+    z-index: 40;
+    inset: 0 auto 0 0;
     display: none;
-    height: auto;
-    max-height: 55dvh;
-    padding: var(--s3) var(--s4);
-    border-right: 0;
-    border-bottom: var(--hairline) solid var(--border);
+    width: min(19rem, calc(100vw - 3rem));
+    height: 100vh;
+    height: 100dvh;
+    max-height: none;
+    padding: max(var(--s4), env(safe-area-inset-top)) var(--s3)
+      max(var(--s4), env(safe-area-inset-bottom));
+    border-right: var(--hairline) solid var(--border);
+    box-shadow: 0 0 2rem rgb(0 0 0 / 20%);
   }
 
   .sidebar.sidebar-open {
     display: flex;
   }
 
+  .mobile-menu-backdrop {
+    position: fixed;
+    z-index: 30;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    background: rgb(0 0 0 / 50%);
+  }
+
   .sidebar-brand {
+    align-items: center;
     padding: 0 var(--s2);
   }
 
-  .sidebar-nav {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--s1);
+  .mobile-menu-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.75rem;
+    min-height: 2.75rem;
+    margin-left: auto;
+    padding: var(--s1);
+    border: 0;
+    border-radius: var(--r-sm);
+    background: transparent;
+    color: var(--fg-muted);
+  }
+
+  .mobile-menu-close:hover {
+    background: var(--surface-muted);
+    color: var(--fg);
   }
 
   .console-header {
@@ -305,6 +341,10 @@
   }
   .mobile-menu-toggle {
     display: inline-flex;
+    flex: 0 0 2.75rem;
+    width: 2.75rem;
+    min-height: 2.75rem;
+    padding: var(--s1);
   }
   .main {
     padding: var(--s3) var(--s4) var(--s4);

@@ -118,9 +118,11 @@ test("mobile shell navigation wraps cleanly and keeps its keyboard focus visible
     page.getByRole("link", { name: "Skip to main content" })
   ).toBeFocused();
   await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Open menu" })).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: /Search/u })).toBeFocused();
 
-  await page.getByRole("button", { name: "Menu" }).click();
+  await page.getByRole("button", { name: "Open menu" }).click();
   const links = page.locator(".sidebar-link");
   await expect(links).toHaveCount(11);
   await expect(
