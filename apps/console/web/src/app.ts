@@ -16,7 +16,13 @@ import {
   isReferenceRoute,
 } from "./shell/route-helpers.ts";
 import { SearchTrigger } from "./shell/search-trigger.ts";
-import { focusMobileMenuToggle, ShellSidebar } from "./shell/sidebar.ts";
+import {
+  focusMobileMenuClose,
+  focusMobileMenuToggle,
+  MobileMenuBackdrop,
+  MobileMenuToggle,
+  ShellSidebar,
+} from "./shell/sidebar.ts";
 import { ShellStatusbar } from "./shell/statusbar.ts";
 import { Theme, ThemeLayers, ThemeKind } from "./theme.ts";
 
@@ -93,6 +99,7 @@ const Sidebar = AppDef.fragment((h, route: AppRoute, expanded: boolean) =>
   ShellSidebar(h, {
     entries: navEntries,
     expanded,
+    onClose: closeMobileMenu,
     onNavigate: closeMobileMenu,
     route,
   })
@@ -106,21 +113,21 @@ const closeMobileMenu = afterScheduledFocus(
   focusMobileMenuToggle,
   AppMessage.CloseMobileMenu
 );
+const openMobileMenu = afterScheduledFocus(
+  focusMobileMenuClose,
+  AppMessage.ToggleMobileMenu
+);
 
 const ShellHeader = AppDef.fragment(
   (h, model: { readonly mobileMenuOpen: boolean }) =>
     h.div.class("console-header").children(
+      MobileMenuToggle(h, {
+        expanded: model.mobileMenuOpen,
+        onClose: closeMobileMenu,
+        onOpen: openMobileMenu,
+      }),
       SearchTrigger(h, openPalette),
-      h.children.statusbar(),
-      h.button
-        .class("mobile-menu-toggle")
-        .attrs({
-          "aria-controls": "console-navigation",
-          "aria-expanded": `${model.mobileMenuOpen}`,
-          type: "button",
-        })
-        .on("click", AppMessage.ToggleMobileMenu())
-        .children(model.mobileMenuOpen ? "Close" : "Menu")
+      h.children.statusbar()
     )
 );
 
@@ -184,6 +191,7 @@ const AppNoDeps = AppDef.make({
       .children(
         IconSprite(h),
         SkipLink(h),
+        model.mobileMenuOpen ? MobileMenuBackdrop(h, closeMobileMenu) : null,
         Sidebar(h, model.route, model.mobileMenuOpen),
         h.div
           .class("main-col")
