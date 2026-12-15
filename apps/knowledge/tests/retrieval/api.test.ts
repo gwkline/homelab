@@ -419,7 +419,7 @@ test("readyz follows the store's database check; healthz never does", async () =
 test("the search token searches, but every ingest route answers 403", async () => {
   const searchToken = "retrieval-search-token-0987654321";
   const app = createApp({
-    config: baseConfig(TOKEN, { searchToken }),
+    config: baseConfig(TOKEN, { searchNamespace: "default", searchToken }),
     logger: noopLogger,
     store: new MemoryStore({ documents: documents() }),
   });

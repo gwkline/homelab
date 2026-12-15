@@ -311,8 +311,13 @@ const handleSearch = (
   deps: AppDeps,
   contract: ReturnType<typeof buildContract>,
   request: HttpServerRequest.HttpServerRequest
-): Effect.Effect<SearchResponse | HttpServerResponse.HttpServerResponse> =>
+): Effect.Effect<
+  SearchResponse | HttpServerResponse.HttpServerResponse,
+  never,
+  Auth
+> =>
   Effect.gen(function* handleSearchEffect() {
+    const { role } = yield* Auth;
     const requestId = requestIdFrom(request.headers["x-request-id"]);
     const startedAt = yield* Clock.currentTimeMillis;
     const text = yield* request.text.pipe(
@@ -356,6 +361,14 @@ const handleSearch = (
     // Without a real embedding model the vector channel is noise.
     const mode = deps.store.vectorSearch === false ? "bm25" : requestedMode;
     const namespace = body.namespace ?? deps.config.defaultNamespace;
+    if (role === "search" && namespace !== deps.config.searchNamespace) {
+      return errorResponse(
+        "forbidden",
+        "the search token cannot access this namespace",
+        requestId,
+        403
+      );
+    }
     const topK = body.topK ?? deps.config.defaultTopK;
     const runId = `run_${randomUUID()}`;
     const limitPerChannel = topK * deps.config.channelWindowFactor;

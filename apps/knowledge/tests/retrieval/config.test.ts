@@ -25,15 +25,33 @@ test("the search token is optional until its secret is provisioned", async (t) =
 
   await writeFile(file, "retrieval-search-token-0987654321\n");
   const provisioned = configFromEnv({
+    KNOWLEDGE_RETRIEVAL_SEARCH_NAMESPACE: "personal",
     KNOWLEDGE_RETRIEVAL_SEARCH_TOKEN_FILE: file,
     KNOWLEDGE_RETRIEVAL_TOKEN: ADMIN,
   });
   assert.equal(provisioned.searchToken, "retrieval-search-token-0987654321");
+  assert.equal(provisioned.searchNamespace, "personal");
+  assert.throws(
+    () =>
+      configFromEnv({
+        KNOWLEDGE_RETRIEVAL_SEARCH_TOKEN_FILE: file,
+        KNOWLEDGE_RETRIEVAL_TOKEN: ADMIN,
+      }),
+    /requires KNOWLEDGE_RETRIEVAL_SEARCH_NAMESPACE/u
+  );
+  assert.throws(() =>
+    configFromEnv({
+      KNOWLEDGE_RETRIEVAL_SEARCH_NAMESPACE: "Bad Namespace!",
+      KNOWLEDGE_RETRIEVAL_SEARCH_TOKEN_FILE: file,
+      KNOWLEDGE_RETRIEVAL_TOKEN: ADMIN,
+    })
+  );
 
   await writeFile(file, `${ADMIN}\n`);
   assert.throws(
     () =>
       configFromEnv({
+        KNOWLEDGE_RETRIEVAL_SEARCH_NAMESPACE: "personal",
         KNOWLEDGE_RETRIEVAL_SEARCH_TOKEN_FILE: file,
         KNOWLEDGE_RETRIEVAL_TOKEN: ADMIN,
       }),

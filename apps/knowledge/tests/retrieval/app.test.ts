@@ -143,7 +143,9 @@ test("a missing or unknown bearer is a 401 envelope with no run id", async () =>
 
 test("the search token is scoped to search, even on undeclared /v1 paths", async () => {
   const searchToken = "retrieval-search-token-0987654321";
-  const app = harness({ config: baseConfig(TOKEN, { searchToken }) });
+  const app = harness({
+    config: baseConfig(TOKEN, { searchNamespace: "default", searchToken }),
+  });
   try {
     const allowed = await post(
       app,
@@ -174,6 +176,59 @@ test("the search token is scoped to search, even on undeclared /v1 paths", async
     });
     assert.equal(adminUnknown.status, 404);
     assert.equal((await envelope(adminUnknown)).code, "not_found");
+  } finally {
+    await app.dispose();
+  }
+});
+
+test("the search token cannot search another namespace or omit its scope", async () => {
+  const searchToken = "retrieval-search-token-0987654321";
+  const app = harness({
+    config: baseConfig(TOKEN, { searchNamespace: "personal", searchToken }),
+  });
+  try {
+    const allowed = await post(
+      app,
+      "/v1/search",
+      { namespace: "personal", query: "restart" },
+      searchToken
+    );
+    assert.equal(allowed.status, 200);
+    assert.equal(
+      ((await allowed.json()) as { namespace: string }).namespace,
+      "personal"
+    );
+
+    for (const body of [
+      { namespace: "default", query: "restart" },
+      { namespace: "work", query: "restart" },
+      { query: "restart" },
+    ]) {
+      const denied = await post(app, "/v1/search", body, searchToken);
+      assert.equal(denied.status, 403);
+      assert.equal((await envelope(denied)).code, "forbidden");
+    }
+    const admin = await post(app, "/v1/search", {
+      namespace: "default",
+      query: "restart",
+    });
+    assert.equal(admin.status, 200);
+  } finally {
+    await app.dispose();
+  }
+});
+
+test("a search token without a namespace is denied even if config validation is bypassed", async () => {
+  const searchToken = "retrieval-search-token-0987654321";
+  const app = harness({ config: baseConfig(TOKEN, { searchToken }) });
+  try {
+    const denied = await post(
+      app,
+      "/v1/search",
+      { query: "restart" },
+      searchToken
+    );
+    assert.equal(denied.status, 403);
   } finally {
     await app.dispose();
   }

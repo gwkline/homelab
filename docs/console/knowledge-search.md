@@ -2,10 +2,12 @@
 
 The Console's Knowledge page sends an explicit search request through its authenticated server RPC. It uses only `POST /v1/search`; it does not ingest documents or generate answers. Search text stays in memory for the active page and is not put in the route, browser storage, telemetry, or logs. Result content is rendered as text, and links are emitted only for validated GitHub citations.
 
-The feature remains unconfigured until the Console server is wired with all three settings:
+The home deployment configures all three settings:
 
-- `CONSOLE_KNOWLEDGE_API_BASE`: trusted retrieval API origin, configured by an operator and restricted to an HTTP(S) origin with no path or credentials.
-- `CONSOLE_KNOWLEDGE_NAMESPACE`: one fixed namespace for this Console instance; the browser cannot choose a namespace.
-- `CONSOLE_KNOWLEDGE_API_TOKEN`: a server-side search-only token mounted by the deployment operator.
+- `CONSOLE_KNOWLEDGE_API_BASE`: the cluster-internal retrieval Service on port 3000.
+- `CONSOLE_KNOWLEDGE_NAMESPACE`: `personal`, fixed server-side; the browser cannot choose a namespace.
+- `CONSOLE_KNOWLEDGE_API_TOKEN`: the `knowledge-search-token` Secret, populated from its matching 1Password item. The Secret is optional so an unprovisioned installation stays available and reports that search is unconfigured.
 
-No deployment, Secret mount, network policy, or access policy is included here. Before rollout, an operator must arrange those settings through the existing deployment process and verify that the token can call only the intended search route and that the fixed namespace is appropriate. Until then the page reports that search is not configured. The server bounds concurrency, request timeout, response bytes, projected hit count, citation lengths, and excerpt lengths; the retrieved excerpts may still contain sensitive indexed text, so access to the Console and retrieval token must remain restricted.
+The retrieval service enforces `personal` for this search-only token, including when a request omits a namespace, and rejects non-search routes. Dedicated NetworkPolicy rules permit the Console to reach only the retrieval pods on TCP 3000. Provision the real token in 1Password and verify the scoped retrieval image is running before making the Secret available; do not substitute the admin token. Verify same-namespace search, other-namespace denial, and non-search denial before considering this enabled.
+
+The server bounds concurrency, request timeout, response bytes, projected hit count, citation lengths, and excerpt lengths; retrieved excerpts may still contain sensitive indexed text, so access to the Console and retrieval token must remain restricted.
