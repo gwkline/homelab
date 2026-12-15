@@ -37,6 +37,9 @@ export const RetrievalConfigSchema = Schema.Struct({
   port: Port,
   requestTimeoutMs: PositiveInt,
   rrfK: PositiveInt,
+  searchNamespace: Schema.NullOr(
+    Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,63}$/u))
+  ),
   searchToken: Schema.NullOr(Schema.NonEmptyString),
   seedFile: Schema.NullOr(Schema.NonEmptyString),
   token: Schema.NonEmptyString,
@@ -46,6 +49,11 @@ export const RetrievalConfigSchema = Schema.Struct({
     if (config.defaultTopK > config.maxTopK) {
       issues.push(
         `KNOWLEDGE_DEFAULT_TOP_K (${config.defaultTopK}) must not exceed KNOWLEDGE_MAX_TOP_K (${config.maxTopK})`
+      );
+    }
+    if (config.searchToken !== null && config.searchNamespace === null) {
+      issues.push(
+        "a search token requires KNOWLEDGE_RETRIEVAL_SEARCH_NAMESPACE"
       );
     }
     if (config.searchToken !== null && config.searchToken === config.token) {
@@ -100,6 +108,7 @@ const NAMES = {
   port: "PORT",
   requestTimeoutMs: "KNOWLEDGE_TIMEOUT_MS",
   rrfK: "KNOWLEDGE_RRF_K",
+  searchNamespace: "KNOWLEDGE_RETRIEVAL_SEARCH_NAMESPACE",
   searchToken: "KNOWLEDGE_RETRIEVAL_SEARCH_TOKEN",
   searchTokenFile: "KNOWLEDGE_RETRIEVAL_SEARCH_TOKEN_FILE",
   seedFile: "KNOWLEDGE_SEED_FILE",
@@ -141,6 +150,7 @@ const RawConfig = Config.all({
     CONFIG_DEFAULTS.requestTimeoutMs
   ),
   rrfK: positiveInt(NAMES.rrfK, CONFIG_DEFAULTS.rrfK),
+  searchNamespace: text(NAMES.searchNamespace),
   searchToken: text(NAMES.searchToken),
   searchTokenFile: text(NAMES.searchTokenFile),
   seedFile: text(NAMES.seedFile),
@@ -254,6 +264,7 @@ const assemble = (
       port: raw.port,
       requestTimeoutMs: raw.requestTimeoutMs,
       rrfK: raw.rrfK,
+      searchNamespace: trimOrNull(raw.searchNamespace),
       searchToken: yield* searchToken(raw),
       seedFile: trimOrNull(raw.seedFile),
       token,
@@ -312,6 +323,7 @@ export const baseConfig = (
   port: CONFIG_DEFAULTS.port,
   requestTimeoutMs: CONFIG_DEFAULTS.requestTimeoutMs,
   rrfK: CONFIG_DEFAULTS.rrfK,
+  searchNamespace: null,
   searchToken: null,
   seedFile: null,
   token,

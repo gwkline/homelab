@@ -82,6 +82,9 @@ spec:
         - podSelector:
             matchLabels:
               app: t3code
+        - podSelector:
+            matchLabels:
+              app: console
       ports:
         - protocol: TCP
           port: 3000

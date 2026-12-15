@@ -30,6 +30,8 @@ spec:
             - name: KNOWLEDGE_RETRIEVAL_TOKEN_FILE
               value: /secrets/token
             # Read-only token: /v1/search only. Absent until provisioned.
+            - name: KNOWLEDGE_RETRIEVAL_SEARCH_NAMESPACE
+              value: personal
             - name: KNOWLEDGE_RETRIEVAL_SEARCH_TOKEN_FILE
               value: /secrets-search/token
             - name: KNOWLEDGE_INGEST_BASE_URL

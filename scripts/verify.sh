@@ -197,6 +197,9 @@ node_ip="$(KUBECONFIG=/dev/null kubectl label --local -f clusters/home/node/node
 console_api_cidr="$(KUBECONFIG=/dev/null kubectl label --local -f "$work/render/deploy_console_trial.yaml" verify=render -o json | jq -s -r '.[] | select(.kind == "NetworkPolicy" and .metadata.name == "console-kube-api") | .spec.egress[0].to[1].ipBlock.cidr')"
 [[ -n "$node_ip" && "$console_api_cidr" == "$node_ip/32" ]] || fail 'Console trial API egress does not match the home node IP'
 
+echo '==> Console Knowledge access contract'
+sh deploy/policies/tests/console-knowledge.test.sh
+
 echo '==> factory CronJob schedule collision lint'
 # Two factory CronJobs whose schedules expand to the same minute/hour pattern
 # hit the GitHub API at the same instant; fail on any such pair.

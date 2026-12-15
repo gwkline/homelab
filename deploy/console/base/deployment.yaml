@@ -31,6 +31,16 @@ spec:
               value: /secrets-console-auth
             - name: CONSOLE_TRUST_TAILNET_LOGIN
               value: "true"
+            - name: CONSOLE_KNOWLEDGE_API_BASE
+              value: http://knowledge-retrieval-http.agents.svc.cluster.local:3000
+            - name: CONSOLE_KNOWLEDGE_NAMESPACE
+              value: personal
+            - name: CONSOLE_KNOWLEDGE_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: knowledge-search-token
+                  key: token
+                  optional: true
           ports:
             - name: http
               containerPort: 8788
