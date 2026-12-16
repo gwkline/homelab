@@ -14,17 +14,14 @@ rules:
   - apiGroups: [""]
     resources: ["events", "namespaces", "nodes", "pods", "services"]
     verbs: ["list", "watch"]
-  - apiGroups: [""]
-    resources: ["pods/log"]
-    verbs: ["get"]
   - apiGroups: ["apps"]
     resources: ["deployments", "replicasets"]
     verbs: ["list", "watch"]
-  - apiGroups: ["batch"]
-    resources: ["cronjobs", "jobs"]
-    verbs: ["list", "watch"]
   - apiGroups: ["networking.k8s.io"]
     resources: ["ingresses"]
+    verbs: ["list", "watch"]
+  - apiGroups: ["batch"]
+    resources: ["cronjobs", "jobs"]
     verbs: ["list", "watch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -35,6 +32,56 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
   name: console-reader
+subjects:
+  - kind: ServiceAccount
+    name: console
+    namespace: agents
+---
+# Logs may include arbitrary sensitive data. Restrict access to these two
+# namespaces; cluster-wide pod inventory does not imply cluster-wide logs.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: console-pod-log-reader
+  namespace: agents
+rules:
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: console-pod-log-reader
+  namespace: agents
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: console-pod-log-reader
+subjects:
+  - kind: ServiceAccount
+    name: console
+    namespace: agents
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: console-pod-log-reader
+  namespace: sandbox
+rules:
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: console-pod-log-reader
+  namespace: sandbox
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: console-pod-log-reader
 subjects:
   - kind: ServiceAccount
     name: console
