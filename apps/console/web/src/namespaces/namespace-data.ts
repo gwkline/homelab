@@ -3,6 +3,10 @@ import type { PodSummary } from "@homelab/domain/pod";
 
 export type NamespaceRow = Namespace & {
   pods: number | null;
+  ready: number | null;
+  unknownReadiness: number | null;
+  pending: number | null;
+  failed: number | null;
   services: number | null;
 };
 export const namespaceColumns = [
@@ -10,12 +14,46 @@ export const namespaceColumns = [
   "phase",
   "labels",
   "pods",
+  "ready",
+  "pending",
+  "failed",
   "services",
 ] as const;
 export const isNamespaceColumn = (
   value: string
 ): value is (typeof namespaceColumns)[number] =>
   namespaceColumns.some((column) => column === value);
+// Phase and readiness come from independent fields. Show each count against
+// the observed total, since the categories need not partition that total.
+const podCounts = (pods: readonly PodSummary[] | null) => {
+  if (pods === null) {
+    return {
+      failed: null,
+      pending: null,
+      pods: null,
+      ready: null,
+      unknownReadiness: null,
+    };
+  }
+  const unknownReadiness = pods.filter(
+    (pod) => pod.readyContainers === null || pod.totalContainers === 0
+  ).length;
+  return {
+    failed: pods.filter((pod) => pod.phase === "Failed").length,
+    pending: pods.filter((pod) => pod.phase === "Pending").length,
+    pods: pods.length,
+    ready:
+      pods.length > 0 && unknownReadiness === pods.length
+        ? null
+        : pods.filter(
+            (pod) =>
+              pod.totalContainers > 0 &&
+              pod.readyContainers === pod.totalContainers
+          ).length,
+    unknownReadiness,
+  };
+};
+
 export const namespaceRows = (
   namespaces: readonly Namespace[],
   pods: readonly PodSummary[] | null,
@@ -23,10 +61,7 @@ export const namespaceRows = (
 ): NamespaceRow[] =>
   namespaces.map((ns) => ({
     ...ns,
-    pods:
-      pods === null
-        ? null
-        : pods.filter((pod) => pod.namespace === ns.name).length,
+    ...podCounts(pods?.filter((pod) => pod.namespace === ns.name) ?? null),
     services:
       services === null
         ? null
