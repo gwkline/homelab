@@ -2,6 +2,8 @@ import type { PodSummary } from "@homelab/domain/pod";
 import { describe, expect, it } from "vitest";
 
 import {
+  emptyMessage,
+  reasonOf,
   issueKindsOf,
   issueSummaryOf,
   matchesPodIssue,
@@ -71,7 +73,7 @@ describe("Pod issue projection", () => {
     if (crashy === undefined || unready === undefined) {
       return;
     }
-    expect(issueSummaryOf(crashy)).toBe("Container restarting");
+    expect(issueSummaryOf(crashy)).toBe("Keeps restarting after exiting");
     expect(issueSummaryOf(unready)).toBe("1 of 2 containers ready");
   });
 
@@ -109,4 +111,23 @@ describe("Pod issue projection", () => {
       })
     ).toBe(false);
   });
+});
+
+it("counts overlapping signals once by primary symptom", () => {
+  const issues = podIssuesOf([
+    pod({ readyContainers: 0, waitingReason: "CrashLoopBackOff" }),
+    pod({ nodeName: null, phase: "Pending", readyContainers: 0 }),
+    pod({ readyContainers: 0, waitingReason: "ImagePullBackOff" }),
+    pod({ restarts: 31 }),
+  ]);
+  expect(issues.map(reasonOf)).toEqual(["restarting", "machine", "image"]);
+});
+it("limits empty-state claims to observed data", () => {
+  expect(emptyMessage(0, true)).toBe(
+    "No issues detected in observed instances."
+  );
+  expect(emptyMessage(0, false)).toBe(
+    "No issues were reported at the last check."
+  );
+  expect(emptyMessage(1, true)).toMatch(/No matching issues/u);
 });

@@ -51,32 +51,54 @@ export const podIssuesOf = (pods: readonly PodSummary[]): readonly PodIssue[] =>
     return kinds.length === 0 ? [] : [{ kinds, pod }];
   });
 
-export const issueSummaryOf = ({ kinds, pod }: PodIssue): string => {
+export const reasons = [
+  "failed",
+  "restarting",
+  "image",
+  "startup",
+  "readiness",
+  "machine",
+] as const;
+
+export const reasonLabels = {
+  failed: "Instance failed",
+  image: "Can’t download the application image",
+  machine: "Waiting for a machine",
+  readiness: "Not ready",
+  restarting: "Keeps restarting after exiting",
+  startup: "Container problem",
+} as const;
+export type IssueReason = keyof typeof reasonLabels;
+
+// An instance can match multiple status filters. Count it once under the
+// most specific symptom so group totals agree with the number of instances.
+export const reasonOf = ({ kinds, pod }: PodIssue): IssueReason => {
+  if (pod.phase === "Failed") {
+    return "failed";
+  }
+  if (pod.waitingReason === "CrashLoopBackOff") {
+    return "restarting";
+  }
+  if (
+    ["ErrImagePull", "ImagePullBackOff", "InvalidImageName"].includes(
+      pod.waitingReason ?? ""
+    )
+  ) {
+    return "image";
+  }
   if (kinds.includes("unhealthy")) {
-    if (pod.phase === "Failed") {
-      return "Pod failed";
-    }
-    if (pod.waitingReason === "CrashLoopBackOff") {
-      return "Container restarting";
-    }
-    if (
-      pod.waitingReason === "ErrImagePull" ||
-      pod.waitingReason === "ImagePullBackOff" ||
-      pod.waitingReason === "InvalidImageName"
-    ) {
-      return "Image unavailable";
-    }
-    return "Container problem";
+    return "startup";
   }
-  if (kinds.includes("unscheduled")) {
-    return "Waiting for a node";
+  return kinds.includes("unscheduled") ? "machine" : "readiness";
+};
+
+export const issueSummaryOf = (issue: PodIssue): string => {
+  const reason = reasonOf(issue);
+  const { pod } = issue;
+  if (reason === "readiness" && pod.readyContainers !== null) {
+    return `${pod.readyContainers} of ${pod.totalContainers} containers ready`;
   }
-  if (kinds.includes("unready")) {
-    return pod.readyContainers === null
-      ? "Readiness unavailable"
-      : `${pod.readyContainers} of ${pod.totalContainers} containers ready`;
-  }
-  return "Status unavailable";
+  return reasonLabels[reason];
 };
 
 export const matchesPodIssue = (
@@ -94,10 +116,20 @@ export const matchesPodIssue = (
     (options.status === undefined || issue.kinds.includes(options.status)) &&
     (needle === "" ||
       [
+        reasonLabels[reasonOf(issue)],
         pod.name,
         pod.namespace,
         pod.nodeName ?? "",
         pod.waitingReason ?? "",
       ].some((value) => value.toLocaleLowerCase().includes(needle)))
   );
+};
+
+export const emptyMessage = (total: number, live: boolean) => {
+  if (total > 0) {
+    return "No matching issues. Try clearing a filter.";
+  }
+  return live
+    ? "No issues detected in observed instances."
+    : "No issues were reported at the last check.";
 };

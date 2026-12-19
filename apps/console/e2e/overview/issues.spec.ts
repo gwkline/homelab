@@ -4,6 +4,7 @@ import path from "node:path";
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect } from "playwright/test";
 
+import { reconnectingPods } from "../harness/baseline.ts";
 import { test } from "../parity/harness.ts";
 
 test("Pod issues navigation, route filters, reload and Pod detail links", async ({
@@ -17,60 +18,47 @@ test("Pod issues navigation, route filters, reload and Pod detail links", async 
     .click();
   await expect(page).toHaveURL(/\/issues$/u);
   await expect(page.getByRole("heading", { name: "Issues" })).toBeVisible();
+  const row = page.locator(".issues-row").filter({ hasText: "crashy" });
+  const reason = page
+    .getByRole("button", { name: /Keeps restarting after exiting/u })
+    .first();
+  await expect(reason).toHaveText(/Keeps restarting after exiting1/u);
+  await reason.click();
+  await expect(page).toHaveURL(/reason=restarting/u);
+  await expect(page.locator(".issues-row")).toHaveCount(1);
+  await page.getByRole("button", { name: "Clear filters" }).click();
   await page.getByText("Filters", { exact: true }).click();
-  await expect(page.getByText(/current issue/u)).toBeVisible();
-  await expect(
-    page.getByRole("link", { exact: true, name: "crashy" })
-  ).toHaveAttribute("href", "/pods/sandbox/crashy");
-  const crashyRow = page.locator(".issues-row").filter({ hasText: "crashy" });
-  await expect(crashyRow.getByText("Container restarting")).toBeVisible();
-  await expect(crashyRow.getByText("4 restarts observed")).toBeVisible();
-  await expect(
-    crashyRow.getByRole("link", { exact: true, name: "crashy" })
-  ).toHaveCount(1);
-  await expect(
-    crashyRow.getByRole("link", { name: "Show activity for sandbox/crashy" })
-  ).toBeVisible();
-  await expect(crashyRow.getByText("CrashLoopBackOff")).not.toBeVisible();
-  await page.getByText("About issue signals", { exact: true }).click();
-  await expect(
-    page.getByText(/Restart counts alone do not mean/u)
-  ).toBeVisible();
-  await page.getByText("About issue signals", { exact: true }).click();
-
   await page
     .getByRole("combobox", { name: "Namespace" })
     .selectOption("sandbox");
   await page
     .getByRole("combobox", { name: "Issue filter" })
     .selectOption("unhealthy");
-  await page.getByRole("textbox", { name: "Search pod issues" }).fill("crashy");
+  const input = page.getByRole("textbox", { name: "Search pod issues" });
+  await input.fill("no-such-instance");
+  await expect(page.getByText(/No matching issues/u)).toBeVisible();
+  await input.fill("crashy");
   await expect(page).toHaveURL(/namespace=sandbox/u);
   await expect(page).toHaveURL(/status=unhealthy/u);
   await expect(page).toHaveURL(/filter=crashy/u);
-  await expect(
-    page
-      .locator(".issues-row")
-      .getByRole("link", { exact: true, name: "crashy" })
-  ).toBeVisible();
-  await expect(
-    page.locator(".issues-row").getByText("Container restarting")
-  ).toHaveCount(1);
-  await expect(
-    page.locator(".issues-row a[href='/pods/sandbox/crashy']")
-  ).toHaveCount(1);
+  await expect(row).not.toContainText("CrashLoopBackOff");
+  await row.press("Enter");
+  const inspector = page.getByRole("region", { name: "crashy" });
+  await expect(inspector).toBeFocused();
+  await expect(inspector).toContainText("CrashLoopBackOff");
+  await expect(inspector).toContainText("Restarts observed4");
+  await expect(page).toHaveURL(/selected=/u);
   await page.reload();
-  await expect(
-    page
-      .locator(".issues-row")
-      .getByRole("link", { exact: true, name: "crashy" })
-  ).toBeVisible();
-  await page
-    .locator(".issues-row")
-    .getByRole("link", { exact: true, name: "crashy" })
+  await expect(inspector).toBeFocused();
+  await inspector
+    .getByRole("link", { name: "Open instance diagnostics" })
     .click();
   await expect(page).toHaveURL(/\/pods\/sandbox\/crashy$/u);
-  await expect(page.getByRole("heading", { name: "crashy" })).toBeVisible();
+  await page.goBack();
+  await expect(inspector).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(row).toBeFocused();
+  await expect(page).not.toHaveURL(/selected=/u);
 });
 
 test("Pod issues reports denied access and offers a retry", async ({
@@ -80,10 +68,14 @@ test("Pod issues reports denied access and offers a retry", async ({
   await page.goto(
     `${deniedConsole.url}/issues?namespace=sandbox&status=unhealthy`
   );
-  await expect(page.getByRole("alert")).toContainText("Pod access denied");
+  await expect(page.getByRole("alert")).toContainText(
+    "No access to instance data"
+  );
   await expect(page.getByRole("link", { name: "Retry" })).toBeVisible();
   await page.getByRole("link", { name: "Retry" }).click();
-  await expect(page.getByRole("alert")).toContainText("Pod access denied");
+  await expect(page.getByRole("alert")).toContainText(
+    "No access to instance data"
+  );
 });
 
 test("Pod issues stays usable at mobile widths in both themes", async ({
@@ -101,6 +93,7 @@ test("Pod issues stays usable at mobile widths in both themes", async ({
         await toggle.click();
       }
       await expect(page.getByRole("heading", { name: "Issues" })).toBeVisible();
+      await expect(page.locator(".issues-row").first()).toBeVisible();
       const dimensions = await page.evaluate(() => ({
         body: document.body.scrollWidth,
         viewport: innerWidth,
@@ -115,7 +108,34 @@ test("Pod issues stays usable at mobile widths in both themes", async ({
         chmodSync(screenshot, 0o600);
         const accessibility = await new AxeBuilder({ page }).analyze();
         expect(accessibility.violations).toEqual([]);
+        await page.locator(".issues-row").filter({ hasText: "crashy" }).click();
+        await expect(
+          page.getByRole("region", { name: "crashy" })
+        ).toBeFocused();
+        await page.screenshot({
+          path: testInfo.outputPath(`inspector-${theme}-${width}.png`),
+        });
+        const selectedReport = await new AxeBuilder({ page }).analyze();
+        expect(selectedReport.violations).toEqual([]);
+        await page.getByRole("button", { name: "Back to list" }).click();
+        await expect(
+          page.locator(".issues-row").filter({ hasText: "crashy" })
+        ).toBeFocused();
       }
     }
   }
+});
+
+test("issues distinguish the last observation from live counts", async ({
+  console,
+  page,
+}, testInfo) => {
+  await reconnectingPods(page);
+  await page.goto(`${console.url}/issues`);
+  await expect(
+    page.getByText(/Instance updates paused · Last known at/u)
+  ).toBeVisible();
+  await expect(page.getByText("29 at last check")).toBeVisible();
+  await expect(page.getByText("29 affected")).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath("paused.png") });
 });
