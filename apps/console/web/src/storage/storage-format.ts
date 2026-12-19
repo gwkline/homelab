@@ -1,5 +1,10 @@
-import type { StorageObservation, StorageValue } from "@homelab/api/storage";
+import type {
+  StorageTrends,
+  StorageObservation,
+  StorageValue,
+} from "@homelab/api/storage";
 
+import { localTimestamp } from "../data/time.ts";
 import { formatBytes } from "./storage-number-format.ts";
 import { utilizationOf } from "./storage-page-def.ts";
 
@@ -48,4 +53,34 @@ export const utilizationLabel = (
   }
   const percent = utilizationOf(observation);
   return percent === undefined ? "Unknown" : `${percent.toFixed(1)}%`;
+};
+
+export const trendMessageOf = (
+  trends: StorageTrends | null,
+  status: "connecting" | "down" | "live"
+): string => {
+  if (trends === null) {
+    return status === "connecting"
+      ? "Loading range comparisons…"
+      : "Range comparisons unavailable; growth sort has unknown values.";
+  }
+  if (status === "down") {
+    return `Stale range comparison (${trends.state}) · last queried ${localTimestamp(trends.queriedAt)}. Reload to retry.`;
+  }
+  if (trends.state === "denied") {
+    return "Metrics access denied for range comparisons.";
+  }
+  if (trends.state === "unavailable") {
+    return "Metrics range history is unavailable. Reload to retry.";
+  }
+  if (trends.state === "failed") {
+    return "Metrics range history failed validation. Reload to retry.";
+  }
+  if (trends.state === "empty") {
+    return "No range samples were returned.";
+  }
+  if (trends.state === "partial") {
+    return `Some changes are unavailable. Comparisons cover up to 250 changes · queried ${localTimestamp(trends.queriedAt)}`;
+  }
+  return `Change in space used over ${trends.range}`;
 };

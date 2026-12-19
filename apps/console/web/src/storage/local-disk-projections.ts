@@ -57,3 +57,30 @@ export const measurementValue = (measurement: LocalDiskMeasurement) => {
   }
   return formatBytes(measurement.usedBytes);
 };
+
+export const directoriesOf = (
+  measurements: readonly LocalDiskMeasurement[],
+  route: AppRoute
+) =>
+  measurements
+    .filter(({ kind }) => kind !== "filesystem")
+    .toSorted((left, right) => {
+      const column =
+        route._tag === "Storage"
+          ? (route.search.diskSort ?? "growth")
+          : "growth";
+      const direction =
+        route._tag === "Storage" && route.search.diskDir === "asc" ? 1 : -1;
+      if (column === "label") {
+        return direction * left.label.localeCompare(right.label);
+      }
+      const a = deltaOf(left)?.bytes;
+      const b = deltaOf(right)?.bytes;
+      if (a === undefined) {
+        return b === undefined ? 0 : 1;
+      }
+      if (b === undefined) {
+        return -1;
+      }
+      return direction * (a - b);
+    });

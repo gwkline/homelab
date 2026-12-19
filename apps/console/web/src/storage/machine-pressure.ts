@@ -51,7 +51,9 @@ export const MachinePressure = Page.fragment(
         }
       }
     }
-    const rows = [...byNode].toSorted(([a], [b]) => a.localeCompare(b));
+    const rows = [...byNode].toSorted(
+      ([a, x], [b, y]) => y.percent - x.percent || a.localeCompare(b)
+    );
     return rows.length === 0
       ? null
       : h.section
@@ -66,11 +68,8 @@ export const MachinePressure = Page.fragment(
                     .attr("id", "storage-pressure-title")
                     .children("Fullest volume by machine"),
                   h.p.children(
-                    "Highest reported used-to-capacity reading with used and free byte observations."
+                    "Volumes can share a filesystem, so their readings are shown separately."
                   )
-                ),
-                h.span.children(
-                  "Claims may share a filesystem; readings aren't added together"
                 )
               ),
             h.div.class("storage-pressure-list").children(
@@ -116,9 +115,9 @@ export const MachinePressure = Page.fragment(
                     }),
                     h.strong
                       .class("storage-pressure-percent")
-                      .children(`${row.percent.toFixed(0)}%`),
+                      .children(`${row.percent.toFixed(1)}%`),
                     h.p.children(
-                      `${used === undefined ? "Used unavailable" : `${formatBytes(used)} used`} · ${available === undefined ? "free unavailable" : `${formatBytes(available)} free`}${growth === undefined ? "" : ` · ${formatBytes(growth)} over ${props.range}`}`
+                      `${used === undefined ? "Used unavailable" : `${formatBytes(used)} used`} · ${available === undefined ? "free unavailable" : `${formatBytes(available)} free`}${growth === undefined ? "" : ` · ${growth > 0 ? "+" : ""}${formatBytes(growth)} over ${props.range}`}`
                     )
                   );
               })

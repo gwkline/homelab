@@ -40,7 +40,7 @@ export const baseline = [
   [
     "volume",
     "/storage?namespace=database&claim=pg-primary&range=6h",
-    '[aria-label*="Kubelet-reported used bytes"]',
+    '[aria-label*="Volume usage in bytes"]',
   ],
   ["host", "/storage?range=7d", "text=Some host storage readings incomplete"],
   [
@@ -82,7 +82,9 @@ export const reveal = async (page: Page, name: string) => {
     await page.getByText("Some host storage readings incomplete").waitFor();
   }
   if (name === "host" || name === "directory") {
-    await page.getByText("Some host storage readings incomplete").click();
+    if (name === "host") {
+      await page.getByText("Some host storage readings incomplete").click();
+    }
     await page
       .getByText(name === "host" ? "Sort by name" : "Close directory detail")
       .waitFor();
