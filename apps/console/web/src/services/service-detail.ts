@@ -1,5 +1,6 @@
 import type { ServicesWatch } from "@homelab/api/services";
 import { PageHeader } from "@homelab/design/PageHeader";
+import { PageLayout } from "@homelab/design/PageLayout";
 
 import { localTimestamp } from "../data/time.ts";
 import { AppRoute } from "../registry/routes.ts";
@@ -58,95 +59,72 @@ export const ServiceDetail = Page.fragment(
       pods,
       watch?.podsStatus ?? "reconnecting"
     );
-    return h.section.class("page services-page service-detail").children(
-      PageHeader(h, {
-        breadcrumbs: [
-          { label: "Infrastructure" },
-          { href: "/services", label: "Network" },
-          { label: service.namespace },
-        ],
-        title: service.name,
-      }),
-      h.p
-        .class("services-freshness")
-        .attrs({ role: "status" })
-        .children(
-          `${freshness(watch?.servicesStatus ?? "reconnecting")}${state === "down" ? " · showing last observed data" : ""} · last update ${localTimestamp(watch?.lastUpdatedAt)}`
-        ),
-      state === "down" || watch?.servicesStatus !== "live"
-        ? h.a
-            .attrs({
-              href: globalThis.location.href,
-            })
-            .children("Retry")
-        : null,
-      h.div
-        .class("service-facts")
-        .children(
-          h.section
-            .class("panel")
-            .children(
-              h.h2.children("Service"),
-              h.dl.children(
-                h.div.children(
-                  h.dt.children("Namespace"),
-                  h.dd.children(service.namespace)
-                ),
-                h.div.children(
-                  h.dt.children("Type"),
-                  h.dd.children(service.type)
-                ),
-                h.div.children(
-                  h.dt.children("Addresses"),
-                  h.dd.children(addressText(service))
-                ),
-                service.externalIps.length === 0
-                  ? null
-                  : h.div.children(
-                      h.dt.children("External IPs"),
-                      h.dd.children(service.externalIps.join(", "))
-                    ),
-                h.div.children(
-                  h.dt.children("Created"),
-                  h.dd.children(localTimestamp(service.created))
+    const stale = state === "down" || watch?.servicesStatus !== "live";
+    const fact = (label: string, value: string) =>
+      h.div.children(h.dt.children(label), h.dd.children(value));
+    return PageLayout(h, {
+      body: h.div.class("service-detail").children(
+        ServiceInboundRoutes(h, watch, service),
+        h.section.class("service-matches").children(
+          h.h2.children("Matching instances"),
+          h.p.children(
+            "These instances match the service selector. A match doesn’t confirm connectivity."
+          ),
+          matchMessage === null
+            ? h.ul.children(
+                pods.map((pod) =>
+                  h.li.key(`${pod.namespace}/${pod.name}`).children(
+                    h.a
+                      .attrs({
+                        href: AppRoute.Pod.href({
+                          params: {
+                            name: pod.name,
+                            namespace: pod.namespace,
+                          },
+                        }),
+                      })
+                      .children(`${pod.namespace}/${pod.name}`),
+                    ` · ${pod.phase} · ${podReadinessText(pod)}`
+                  )
                 )
               )
-            ),
-          h.section
-            .class("panel")
+            : h.p.attrs({ role: "status" }).children(matchMessage)
+        ),
+        h.section.children(
+          h.h2.children("Service details"),
+          h.dl
+            .class("service-facts")
             .children(
-              h.h2.children("Declared ports"),
-              h.p.children(declaredPorts(service)),
-              h.h2.children("Selector"),
-              h.p.children(selectorText(service))
+              fact("Addresses", addressText(service)),
+              fact("Declared ports", declaredPorts(service)),
+              fact("Selector", selectorText(service)),
+              service.externalIps.length
+                ? fact("External IPs", service.externalIps.join(", "))
+                : null,
+              fact("Type", service.type),
+              fact("Namespace", service.namespace),
+              fact("Created", localTimestamp(service.created))
             )
-        ),
-      h.section.class("panel service-matches").children(
-        h.h2.children("Selector-matched pods"),
-        h.p.children(
-          "These observed pods match the declared selector in this namespace. They are not endpoint or reachability evidence."
-        ),
-        matchMessage === null
-          ? h.ul.children(
-              pods.map((pod) =>
-                h.li.key(`${pod.namespace}/${pod.name}`).children(
-                  h.a
-                    .attrs({
-                      href: AppRoute.Pod.href({
-                        params: {
-                          name: pod.name,
-                          namespace: pod.namespace,
-                        },
-                      }),
-                    })
-                    .children(`${pod.namespace}/${pod.name}`),
-                  ` · ${pod.phase} · ${podReadinessText(pod)}`
-                )
-              )
-            )
-          : h.p.attrs({ role: "status" }).children(matchMessage)
+        )
       ),
-      ServiceInboundRoutes(h, watch, service)
-    );
+      breadcrumbs: [
+        { label: "Infrastructure" },
+        { href: "/services", label: "Network" },
+        { label: service.namespace },
+      ],
+      layout: "detail",
+      notice: stale
+        ? h.p
+            .attrs({ role: "status" })
+            .children(
+              freshness(watch?.servicesStatus ?? "reconnecting"),
+              " · Last update ",
+              localTimestamp(watch?.lastUpdatedAt),
+              " · ",
+              h.a.attrs({ href: globalThis.location.href }).children("Retry")
+            )
+        : null,
+      title: service.name,
+    });
   }
 );

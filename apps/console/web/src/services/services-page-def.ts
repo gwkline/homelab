@@ -10,13 +10,16 @@ export const ServicesPageDef = Html.component({
   children: ($) => ({
     savedViews: savedViewsChild(
       $.props.route._tag === "Services" ? "services" : null,
-      $.props.route._tag === "Services" ? $.props.route.search : {}
+      $.props.route._tag === "Services"
+        ? { ...$.props.route.search, selected: undefined }
+        : {}
     ),
   }),
   message: UiSchema.TaggedEnum({
     SearchChanged: {
       filter: Schema.optional(Schema.String),
       namespace: Schema.optional(Schema.String),
+      selected: Schema.optional(Schema.String),
       sort: Schema.optional(
         Schema.Literals([
           "name",

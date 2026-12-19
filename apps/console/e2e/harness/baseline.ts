@@ -20,7 +20,7 @@ export const baseline = [
     "text=1 of 1 container ready",
   ],
   ["network", "/services", "text=panel.example.test"],
-  ["service", "/services/agents/panel", "text=Selector-matched pods"],
+  ["service", "/services/agents/panel", "text=Matching instances"],
   ["jobs", "/jobs", "text=Standalone runs"],
   [
     "schedule",

@@ -69,7 +69,7 @@ export const routeMappingAvailability = (
     return "Ingress data is stale or reconnecting; showing last observed routes where available.";
   }
   if (servicesStatus === "permission-denied") {
-    return "Service access denied; Ingress backends cannot be confirmed against current Services.";
+    return "Route destinations can’t be checked against current services.";
   }
   if (servicesStatus === "reconnecting") {
     return "Service data is stale or reconnecting; Ingress backend mappings may be incomplete.";
@@ -127,16 +127,57 @@ export const routePodReadiness = (
   service: Service,
   podsStatus: ServicesWatch["podsStatus"],
   observed: boolean,
-  readyCount: number
+  readyCount: number | null
 ): string => {
   if (Object.keys(service.selector).length === 0) {
     return "No selector";
   }
   if (podsStatus !== "live") {
-    return `Ready Pods unknown · ${podsStatus}`;
+    return `Readiness unknown · ${podsStatus}`;
   }
-  if (!observed) {
-    return "Ready Pods unknown";
+  if (!observed || readyCount === null) {
+    return "Readiness unknown";
   }
-  return readyCount === 0 ? "0 ready observed" : `${readyCount} ready observed`;
+  return `${readyCount} ready`;
+};
+
+// Keep the selected path stable when a watch reorders its entries.
+export const routeIdentityOf = ({ ingress, route }: ServiceRoute) =>
+  JSON.stringify([
+    ingress.namespace,
+    ingress.name,
+    route.host,
+    route.path,
+    route.pathType,
+    route.service,
+    route.portName,
+    route.portNumber,
+  ]);
+
+export const matchingRoutes = (
+  watch: ServicesWatch,
+  term: string,
+  namespace?: string,
+  type?: string
+) => {
+  const entries = watch.ingresses.flatMap(({ ingress, routes }) =>
+    routes.map((route) => ({ ingress, route }))
+  );
+  const unique = new Map(
+    entries.map((entry) => [routeIdentityOf(entry), entry])
+  );
+  return [...unique.values()].filter(
+    ({ ingress, route }) =>
+      (!namespace || ingress.namespace === namespace) &&
+      (!type ||
+        ingressBackendState(watch, ingress.namespace, route).service?.type ===
+          type) &&
+      [
+        route.host,
+        route.path,
+        route.service,
+        ingress.namespace,
+        ingress.name,
+      ].some((value) => value?.toLocaleLowerCase().includes(term))
+  );
 };

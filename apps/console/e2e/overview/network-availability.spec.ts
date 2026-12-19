@@ -1,0 +1,52 @@
+import { expect } from "playwright/test";
+
+import { test } from "../parity/harness.ts";
+
+test("Ingress denial stays separate from observed Services", async ({
+  ingressesDeniedConsole,
+  page,
+}) => {
+  await page.goto(`${ingressesDeniedConsole.url}/services`);
+  await expect(page.getByRole("heading", { name: "Network" })).toBeVisible();
+  await expect(
+    page.getByText("Ingress access denied; route mapping is unavailable.")
+  ).toBeVisible();
+  await expect(
+    page.getByRole("row", { name: /panel agents ClusterIP/u })
+  ).toBeVisible();
+  await page.goto(`${ingressesDeniedConsole.url}/services/agents/panel`);
+  await expect(
+    page.getByText("Ingress access denied; inbound routes are unknown.")
+  ).toBeVisible();
+});
+
+test("stale route data and long hostnames stay readable on phones", async ({
+  console,
+  page,
+}) => {
+  const host = `${"l".repeat(60)}.${"a".repeat(60)}.test`;
+  await page.setViewportSize({ height: 850, width: 320 });
+  await page.routeWebSocket("**/rpc/services", (socket) => {
+    const upstream = socket.connectToServer();
+    upstream.onMessage((frame) => {
+      socket.send(
+        typeof frame === "string"
+          ? frame
+              .replaceAll("panel.example.test", host)
+              .replaceAll(
+                '"ingressesStatus":"live"',
+                '"ingressesStatus":"reconnecting"'
+              )
+          : frame
+      );
+    });
+  });
+  await page.goto(`${console.url}/services`);
+  await expect(page.getByText(host, { exact: true }).first()).toBeVisible();
+  await expect(page.getByText(/stale or reconnecting/u)).toBeVisible();
+  expect(
+    await page
+      .locator(".network-routes")
+      .evaluate((node) => node.scrollWidth <= node.clientWidth)
+  ).toBe(true);
+});

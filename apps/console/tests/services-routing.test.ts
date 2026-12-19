@@ -153,9 +153,10 @@ it("distinguishes selectorless, unknown, and zero-ready route observations", () 
   );
   assert.equal(
     routePodReadiness(api, "permission-denied", false, 0),
-    "Ready Pods unknown · permission-denied"
+    "Readiness unknown · permission-denied"
   );
-  assert.equal(routePodReadiness(api, "live", false, 0), "Ready Pods unknown");
-  assert.equal(routePodReadiness(api, "live", true, 0), "0 ready observed");
-  assert.equal(routePodReadiness(api, "live", true, 2), "2 ready observed");
+  assert.equal(routePodReadiness(api, "live", false, 0), "Readiness unknown");
+  assert.equal(routePodReadiness(api, "live", true, null), "Readiness unknown");
+  assert.equal(routePodReadiness(api, "live", true, 0), "0 ready");
+  assert.equal(routePodReadiness(api, "live", true, 2), "2 ready");
 });

@@ -1,12 +1,9 @@
 import type { ServicesWatch } from "@homelab/api/services";
 import { CollectionToolbar } from "@homelab/design/CollectionToolbar";
-import { PageHeader } from "@homelab/design/PageHeader";
+import { PageLayout } from "@homelab/design/PageLayout";
 
 import { AppRoute } from "../registry/routes.ts";
-import {
-  ServiceIngressRouteMap,
-  ServiceIngressRoutesCell,
-} from "./service-ingress-map.ts";
+import { ServiceIngressRouteMap } from "./service-ingress-map.ts";
 import {
   addressText,
   declaredPorts,
@@ -18,6 +15,7 @@ import {
   serviceSortValue,
 } from "./services-format.ts";
 import { ServicesPageDef } from "./services-page-def.ts";
+import { matchingRoutes } from "./services-routing.ts";
 
 const Page = ServicesPageDef;
 
@@ -61,13 +59,25 @@ export const ServiceList = Page.fragment(
     const { search } = route;
     const term = (search.filter ?? "").trim().toLocaleLowerCase();
     const namespaces = [
-      ...new Set(watch.services.map(({ service }) => service.namespace)),
+      ...new Set([
+        ...watch.services.map(({ service }) => service.namespace),
+        ...watch.ingresses.map(({ ingress }) => ingress.namespace),
+      ]),
     ].toSorted();
     const types = [
       ...new Set(watch.services.map(({ service }) => service.type)),
     ].toSorted();
-    const matched = watch.services.filter(({ service }) =>
-      matchesService(service, search.namespace, search.type, term)
+    const routes = matchingRoutes(watch, term, search.namespace, search.type);
+    const targets = new Set(
+      routes.map(
+        ({ ingress, route: backend }) =>
+          `${ingress.namespace}/${backend.service}`
+      )
+    );
+    const matched = watch.services.filter(
+      ({ service }) =>
+        matchesService(service, search.namespace, search.type, term) ||
+        targets.has(`${service.namespace}/${service.name}`)
     );
     const sort = search.sort ?? "name";
     const descending = sort.endsWith("-desc");
@@ -87,22 +97,28 @@ export const ServiceList = Page.fragment(
       watch.servicesStatus,
       watch.podsStatus
     );
+    const direction = descending ? "descending" : "ascending";
     const table = h.table.attrs({ "aria-label": "Services" }).children(
       h.thead.children(
         h.tr.children(
           ...(["name", "namespace", "type"] as const).map((column) =>
-            h.th.attrs({ scope: "col" }).children(
-              h.button
-                .attrs({ "aria-label": `Sort by ${column}`, type: "button" })
-                .on("click", () => ({
-                  _tag: "SearchChanged" as const,
-                  sort: sort === column ? `${column}-desc` : column,
-                }))
-                .children(column[0]?.toUpperCase() + column.slice(1))
-            )
+            h.th
+              .attrs({
+                "aria-sort": sortColumn === column ? direction : "none",
+                scope: "col",
+              })
+              .children(
+                h.button
+                  .attrs({ "aria-label": `Sort by ${column}`, type: "button" })
+                  .on("click", () => ({
+                    _tag: "SearchChanged" as const,
+                    sort: sort === column ? `${column}-desc` : column,
+                  }))
+                  .children(column[0]?.toUpperCase() + column.slice(1))
+              )
           ),
-          ...["Addresses", "Ports", "Selector matches", "Ingress routes"].map(
-            (label) => h.th.attrs({ scope: "col" }).children(label)
+          ...["Addresses", "Ports", "Selector matches"].map((label) =>
+            h.th.attrs({ scope: "col" }).children(label)
           )
         )
       ),
@@ -133,24 +149,46 @@ export const ServiceList = Page.fragment(
               .children(declaredPorts(service)),
             h.td
               .attrs({ "data-label": "Selector matches" })
-              .children(selectorCountText(service, pods, watch.podsStatus)),
-            h.td
-              .attrs({ "data-label": "Ingress routes" })
-              .children(ServiceIngressRoutesCell(h, watch, service))
+              .children(selectorCountText(service, pods, watch.podsStatus))
           )
         )
       )
     );
-    return h.section.class("page services-page").children(
-      PageHeader(h, {
-        title: "Network",
-      }),
-      h.p
-        .class("services-scope")
+    return PageLayout(h, {
+      body: h.div
+        .class("network-body")
         .children(
-          `${matched.length} of ${watch.services.length} observed services`
+          feedWarnings.length === 0
+            ? null
+            : h.p
+                .attrs({ role: "status" })
+                .class("services-freshness")
+                .children(feedWarnings.join(" · ")),
+          transport === "down" || watch.servicesStatus !== "live"
+            ? h.a.attrs({ href: globalThis.location.href }).children("Retry")
+            : null,
+          watch.servicesStatus === "permission-denied"
+            ? h.details.children(
+                h.summary.children("Permission details"),
+                h.p.children(
+                  "Check the console-reader Service list/watch grant."
+                )
+              )
+            : null,
+          ServiceIngressRouteMap(h, watch, routes, search.selected),
+          h.h2.children(
+            `Services · ${matched.length} of ${watch.services.length}`
+          ),
+          rows.length === 0
+            ? h.p
+                .class("services-empty")
+                .attrs({ role: "status" })
+                .children(emptyResultText(watch, matched.length))
+            : h.div.class("services-table-wrap").children(table)
         ),
-      CollectionToolbar(h, {
+      layout: "collection",
+      title: "Network",
+      toolbar: CollectionToolbar(h, {
         active: [
           ...(search.filter
             ? [{ id: "search", label: "Search", value: search.filter }]
@@ -234,26 +272,10 @@ export const ServiceList = Page.fragment(
           _tag: "SearchChanged" as const,
           filter: value || undefined,
         }),
-        placeholder: "Name or namespace",
+        placeholder: "Host, path, service or namespace",
         savedViews: h.children.savedViews(),
         search: search.filter ?? "",
       }),
-      feedWarnings.length === 0
-        ? null
-        : h.p
-            .attrs({ role: "status" })
-            .class("services-freshness")
-            .children(feedWarnings.join(" · ")),
-      transport === "down" || watch.servicesStatus !== "live"
-        ? h.a.attrs({ href: globalThis.location.href }).children("Retry")
-        : null,
-      ServiceIngressRouteMap(h, watch),
-      rows.length === 0
-        ? h.p
-            .class("services-empty")
-            .attrs({ role: "status" })
-            .children(emptyResultText(watch, matched.length))
-        : h.div.class("services-table-wrap").children(table)
-    );
+    });
   }
 );
