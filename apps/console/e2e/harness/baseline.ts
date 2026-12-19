@@ -56,7 +56,7 @@ export const baseline = [
   ["knowledge", "/knowledge", "text=Search indexed knowledge"],
   ["results", "/knowledge", "text=Search indexed knowledge"],
   ["gallery", "/gallery", "text=Design gallery"],
-  ["missing", "/no-such-page", "text=Not found"],
+  ["missing", "/no-such-page", "text=Page not found"],
   ["disconnected", "/issues", "text=Reconnecting · showing last observed pods"],
 ] as const;
 

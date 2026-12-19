@@ -35,7 +35,8 @@ export const ServiceDetail = Page.fragment(
         PageHeader(h, {
           breadcrumbs: [
             { label: "Infrastructure" },
-            { href: "/services", label: "Services" },
+            { href: "/services", label: "Network" },
+            { label: namespace },
           ],
           title: name,
         }),
@@ -61,7 +62,7 @@ export const ServiceDetail = Page.fragment(
       PageHeader(h, {
         breadcrumbs: [
           { label: "Infrastructure" },
-          { href: "/services", label: "Services" },
+          { href: "/services", label: "Network" },
           { label: service.namespace },
         ],
         title: service.name,

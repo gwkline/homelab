@@ -28,7 +28,7 @@ export const PodRoute = Route.make("/pods/:namespace/:name", {
 
 export const PodsNav: Omit<NavEntry, "href"> = {
   active: (route) => route._tag === "Pods",
-  group: "Infrastructure",
+  group: "Advanced",
   icon: "cpu",
   label: "Pods",
 };

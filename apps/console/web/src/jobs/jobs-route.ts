@@ -28,7 +28,7 @@ export const JobRoute = Route.make("/jobs/:namespace/:kind/:name", {
 
 export const JobsNav: Omit<NavEntry, "href"> = {
   active: (route) => route._tag === "Jobs" || route._tag === "Job",
-  group: "Infrastructure",
+  group: "Home",
   icon: "clock",
-  label: "Jobs",
+  label: "Automations",
 };

@@ -6,7 +6,7 @@ export const KnowledgeRoute = Route.make("/knowledge");
 
 export const KnowledgeNav: Omit<NavEntry, "href"> = {
   active: (route) => route._tag === "Knowledge",
-  group: "Reference",
+  group: "Home",
   icon: "search",
   label: "Knowledge",
 };

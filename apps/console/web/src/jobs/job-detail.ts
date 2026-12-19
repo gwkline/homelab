@@ -70,7 +70,7 @@ export const JobDetail = JobsPageDef.fragment(
     return h.section.class("page jobs-page").children(
       PageHeader(h, {
         breadcrumbs: [
-          { href: AppRoute.Jobs.href(), label: "Jobs & CronJobs" },
+          { href: AppRoute.Jobs.href(), label: "Automations" },
           { label: route.params.namespace },
         ],
         title: `${route.params.kind} ${route.params.name}`,
@@ -154,9 +154,7 @@ export const JobDetail = JobsPageDef.fragment(
                 )
           )
         : h.p.attrs({ role: "status" }).children(missingMessage),
-      h.a
-        .attrs({ href: AppRoute.Jobs.href() })
-        .children("Back to Jobs & CronJobs")
+      h.a.attrs({ href: AppRoute.Jobs.href() }).children("Back to Automations")
     );
   }
 );

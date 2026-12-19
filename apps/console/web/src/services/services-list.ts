@@ -143,7 +143,7 @@ export const ServiceList = Page.fragment(
     );
     return h.section.class("page services-page").children(
       PageHeader(h, {
-        title: "Networking",
+        title: "Network",
       }),
       h.p
         .class("services-scope")

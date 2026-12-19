@@ -21,6 +21,8 @@ export const lucideIcons: Readonly<Record<string, string>> = {
     '<path d="M15 3h6v6" />\n  <path d="M10 14 21 3" />\n  <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />',
   hardDrive:
     '<path d="M10 16h.01" />\n  <path d="M2.212 11.577a2 2 0 0 0-.212.896V18a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-5.527a2 2 0 0 0-.212-.896L18.55 5.11A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" />\n  <path d="M21.946 12.013H2.054" />\n  <path d="M6 16h.01" />',
+  layoutDashboard:
+    '<rect width="7" height="9" x="3" y="3" rx="1" /><rect width="7" height="5" x="14" y="3" rx="1" /><rect width="7" height="9" x="14" y="12" rx="1" /><rect width="7" height="5" x="3" y="16" rx="1" />',
   memoryStick:
     '<path d="M12 12v-2" />\n  <path d="M12 18v-2" />\n  <path d="M16 12v-2" />\n  <path d="M16 18v-2" />\n  <path d="M2 11h1.5" />\n  <path d="M20 18v-2" />\n  <path d="M20.5 11H22" />\n  <path d="M4 18v-2" />\n  <path d="M8 12v-2" />\n  <path d="M8 18v-2" />\n  <rect x="2" y="6" width="20" height="10" rx="2" />',
   menu: '<path d="M4 5h16" />\n  <path d="M4 12h16" />\n  <path d="M4 19h16" />',

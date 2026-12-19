@@ -14,9 +14,7 @@ test("Knowledge search is explicit, cited, keyboard usable, and keeps query out 
   await page.getByRole("link", { name: "Knowledge" }).focus();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/knowledge$/u);
-  await expect(
-    page.getByRole("heading", { name: "Knowledge search" })
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Knowledge" })).toBeVisible();
   const query = page.getByRole("searchbox", {
     name: "Search indexed knowledge",
   });
@@ -76,7 +74,7 @@ test("Knowledge search has no overflow and passes axe across themes and widths",
         await page.getByRole("button", { name: /theme/iu }).click();
       }
       await expect(
-        page.getByRole("heading", { name: "Knowledge search" })
+        page.getByRole("heading", { name: "Knowledge" })
       ).toBeVisible();
       const size = await page.evaluate(() => ({
         body: document.body.scrollWidth,

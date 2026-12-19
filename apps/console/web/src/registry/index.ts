@@ -154,48 +154,33 @@ export const navEntries: readonly NavEntry[] = [
   { ...OverviewNav, href: () => AppRoute.Overview.href() },
   {
     ...WorkloadsNav,
-    group: "Applications",
     href: () => AppRoute.Workloads.href({ params: { "*": "" } }),
-    label: "Apps",
-  },
-  {
-    ...ServicesNav,
-    group: "Network",
-    href: () => AppRoute.Services.href(),
-    label: "Networking",
   },
   {
     ...JobsNav,
-    group: "Operations",
     href: () => AppRoute.Jobs.href(),
-    label: "Jobs",
   },
   {
-    ...IssuesNav,
-    group: "Operations",
-    href: () => AppRoute.Issues.href(),
-    label: "Issues",
+    ...EventsNav,
+    href: () => AppRoute.Events.href(),
   },
-  { ...EventsNav, group: "Operations", href: () => AppRoute.Events.href() },
+  { ...IssuesNav, href: () => AppRoute.Issues.href() },
+  { ...KnowledgeNav, href: () => AppRoute.Knowledge.href() },
   {
     ...MachinesNav,
-    group: "Infrastructure",
     href: () => AppRoute.Machines.href(),
   },
   {
+    ...ServicesNav,
+    href: () => AppRoute.Services.href(),
+  },
+  {
     ...StorageNav,
-    group: "Infrastructure",
     href: () => AppRoute.Storage.href(),
   },
-  { ...PodsNav, group: "Advanced", href: () => AppRoute.Pods.href() },
+  { ...PodsNav, href: () => AppRoute.Pods.href() },
   {
     ...NamespacesNav,
-    group: "Advanced",
     href: () => AppRoute.Namespaces.href(),
-  },
-  {
-    ...KnowledgeNav,
-    group: "Reference",
-    href: () => AppRoute.Knowledge.href(),
   },
 ];

@@ -11,12 +11,10 @@ test("Events timeline filters and links to current Pod issues", async ({
   page,
 }) => {
   await page.goto(console.url);
-  await page.getByRole("link", { name: "Events" }).focus();
+  await page.getByRole("link", { name: "Activity" }).focus();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/events$/u);
-  await expect(
-    page.getByRole("heading", { name: "Kubernetes Events" })
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Activity" })).toBeVisible();
   await expect(page.locator(".events-freshness")).toContainText("Events");
   const backoff = page.locator(".events-card").filter({ hasText: "×35" });
   await expect(backoff).toHaveCount(1);
@@ -31,7 +29,7 @@ test("Events timeline filters and links to current Pod issues", async ({
   await backoff.getByRole("link", { name: "Show Pod issues" }).click();
   await expect(page).toHaveURL(/\/issues\?filter=crashy&namespace=sandbox/u);
   await page
-    .getByRole("link", { name: "Show Events for sandbox/crashy" })
+    .getByRole("link", { name: "Show activity for sandbox/crashy" })
     .click();
   await expect(page).toHaveURL(
     /\/events\?involved=Pod%2Fcrashy&objectNamespace=sandbox/u
@@ -76,7 +74,7 @@ test("Events layout fits narrow and wide screens in both themes with no axe find
         await toggle.click();
       }
       await expect(
-        page.getByRole("heading", { name: "Kubernetes Events" })
+        page.getByRole("heading", { name: "Activity" })
       ).toBeVisible();
       const dimensions = await page.evaluate(() => ({
         body: document.body.scrollWidth,

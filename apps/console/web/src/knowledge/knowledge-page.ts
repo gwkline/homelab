@@ -83,7 +83,7 @@ const Page = KnowledgePageDef.make({
         .children(
           h.div
             .class("pageheader-main")
-            .children(h.h1.class("page-title").children("Knowledge search"))
+            .children(h.h1.class("page-title").children("Knowledge"))
         ),
       h.p
         .class("knowledge-description")

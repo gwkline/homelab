@@ -42,9 +42,15 @@ test("the palette keeps common technical route names searchable", async ({
   // oxlint-disable no-await-in-loop -- input state is intentionally changed serially.
   for (const [query, result] of [
     ["workloads", "Apps"],
-    ["cronjobs", "Jobs"],
-    ["services", "Networking"],
-    ["timeline", "Events"],
+    ["cronjobs", "Automations"],
+    ["jobs", "Automations"],
+    ["automations", "Automations"],
+    ["services", "Network"],
+    ["networking", "Network"],
+    ["network", "Network"],
+    ["timeline", "Activity"],
+    ["events", "Activity"],
+    ["activity", "Activity"],
     ["knowledge", "Knowledge"],
   ]) {
     await input.fill(query);

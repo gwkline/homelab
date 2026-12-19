@@ -12,7 +12,7 @@ test("Jobs page shows observed Job Pods and Job/CronJob Events with URL filters 
   page,
 }) => {
   await page.goto(console.url);
-  await page.getByRole("link", { name: "Jobs" }).focus();
+  await page.getByRole("link", { name: "Automations" }).focus();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/jobs$/u);
   await expectJobsInventoryState(page, "live", "live");
@@ -156,7 +156,7 @@ test("Jobs layout and denied Pod source retain honest Events in both themes and 
         await toggle.click();
       }
       await expect(
-        page.getByRole("heading", { exact: true, name: "Jobs" })
+        page.getByRole("heading", { exact: true, name: "Automations" })
       ).toBeVisible();
       const dimensions = await page.evaluate(() => ({
         body: document.body.scrollWidth,

@@ -80,21 +80,21 @@ export const commandListOf = (
     },
     {
       id: "route:jobs",
-      keywords: ["cronjob", "cronjobs"],
+      keywords: ["jobs", "cronjob", "cronjobs"],
       section: "Navigate",
-      title: "Jobs",
+      title: "Automations",
     },
     {
       id: "route:services",
-      keywords: ["services", "network"],
+      keywords: ["services", "networking"],
       section: "Navigate",
-      title: "Networking",
+      title: "Network",
     },
     {
       id: "route:events",
-      keywords: ["timeline", "kubernetes"],
+      keywords: ["events", "timeline", "kubernetes"],
       section: "Navigate",
-      title: "Events",
+      title: "Activity",
     },
     {
       id: "route:knowledge",

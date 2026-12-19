@@ -21,7 +21,7 @@ const title = <M>(h: Html.H<M>) =>
     .children(
       h.div
         .class("pageheader-main")
-        .children(h.h1.class("page-title").children("Kubernetes Events"))
+        .children(h.h1.class("page-title").children("Activity"))
     );
 const statusText = (watch: EventsWatch) => {
   if (watch.status === "live") {

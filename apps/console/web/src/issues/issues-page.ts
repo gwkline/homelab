@@ -61,7 +61,7 @@ const Issues = Page.fragment((h, watch: PodsWatch, route: AppRoute) => {
       .children(
         h.summary.children("About issue signals"),
         h.p.children(
-          "Issues use the current Pod watch. Restart counts alone do not mean a Pod is failing. Kubernetes Events remain on the Events page."
+          "Issues use the current Pod watch. Restart counts alone do not mean a Pod is failing. See Activity for Kubernetes events."
         )
       ),
     IssuesFilters(h, { namespaces, route }),
@@ -136,7 +136,7 @@ const Issues = Page.fragment((h, watch: PodsWatch, route: AppRoute) => {
                 h.a
                   .class("issues-events-link")
                   .attrs({
-                    "aria-label": `Show Events for ${pod.namespace}/${pod.name}`,
+                    "aria-label": `Show activity for ${pod.namespace}/${pod.name}`,
                     href: AppRoute.Events.href({
                       search: {
                         involved: `Pod/${pod.name}`,
@@ -145,7 +145,7 @@ const Issues = Page.fragment((h, watch: PodsWatch, route: AppRoute) => {
                       },
                     }),
                   })
-                  .children("Events")
+                  .children("Activity")
               )
           )
         )

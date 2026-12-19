@@ -9,7 +9,7 @@ export const expectJobsInventoryState = async (
   cronJobStatus: InventoryStatus
 ): Promise<void> => {
   await expect(
-    page.getByRole("heading", { exact: true, name: "Jobs" })
+    page.getByRole("heading", { exact: true, name: "Automations" })
   ).toBeVisible();
   await expect(
     page.getByRole("heading", { exact: true, name: "Schedules" })
