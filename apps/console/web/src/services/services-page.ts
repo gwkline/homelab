@@ -24,14 +24,28 @@ const ServicesPage = Page.make({
         return $.model;
       }
       return $.run(
-        Router.patchSearch(AppRoute, route, change).pipe(Command.asNoop)
+        Router.patchSearch(
+          AppRoute,
+          route,
+          "selected" in change || "sort" in change
+            ? change
+            : { ...change, selected: undefined }
+        ).pipe(Command.asNoop)
       );
     },
   },
   view: (h) => {
     const { route } = h.props;
     const reading = readStream(h.queries.services);
-    const watch = reading.data;
+    const watch =
+      reading.state === "down" && reading.data
+        ? {
+            ...reading.data,
+            ingressesStatus: "reconnecting" as const,
+            podsStatus: "reconnecting" as const,
+            servicesStatus: "reconnecting" as const,
+          }
+        : reading.data;
     if (route._tag === "Service") {
       return ServiceDetail(
         h,

@@ -33,21 +33,27 @@ export const ServiceInboundRoutes = ServicesPageDef.fragment(
             h.li
               .key(`${ingress.namespace}/${ingress.name}/${index}`)
               .children(
-                `${ingress.namespace}/${ingress.name} · ${routeAddress(route)} · backend ${watch === null ? "unknown" : routePort(route, service, watch.servicesStatus)}`
+                h.strong.children(routeAddress(route)),
+                h.span.children(
+                  watch === null
+                    ? "Unknown port"
+                    : routePort(route, service, watch.servicesStatus)
+                ),
+                h.span.children(ingress.name)
               )
           )
         )
       );
     }
     return h.section
-      .class("panel service-routing")
+      .class("service-routing")
       .attrs({ "aria-labelledby": "service-inbound-routes-title" })
       .children(
         h.h2
           .attrs({ id: "service-inbound-routes-title" })
-          .children("Inbound Ingress routes"),
+          .children("Incoming routes"),
         h.p.children(
-          "These are declared host/path backends for this exact namespace and Service. They do not confirm endpoints, proxy health, or network reachability."
+          "These paths are configured for this service. Public access hasn’t been tested."
         ),
         routeContent
       );

@@ -57,130 +57,47 @@
   font: inherit;
   cursor: pointer;
 }
+.services-table-wrap [aria-sort="ascending"] button::after {
+  content: " ↑";
+}
+.services-table-wrap [aria-sort="descending"] button::after {
+  content: " ↓";
+}
 .services-empty {
   padding: var(--s5);
   border: var(--hairline) solid var(--border);
   border-radius: var(--r-sm);
   color: var(--fg-muted);
 }
+.service-detail {
+  display: grid;
+  gap: var(--s5);
+  font-size: var(--text-sm);
+}
+.service-detail p,
+.service-routing span {
+  color: var(--fg-muted);
+}
+.service-detail ul {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.service-detail li {
+  padding-block: var(--s3);
+  border-top: var(--hairline) solid var(--border);
+}
+.service-routing li {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: var(--s2);
+}
 .service-facts {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 23rem), 1fr));
-  gap: var(--s3);
-}
-.service-facts > .panel,
-.service-matches {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.services-routing-map,
-.service-routing {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.service-routing ul {
-  display: grid;
-  gap: var(--s2);
-  padding-inline-start: var(--s4);
-}
-.services-routing-scope {
-  color: var(--fg-muted);
-  font-size: var(--text-sm);
-}
-.services-routing-scope summary,
-.services-route-address details summary,
-.services-route-target details summary {
-  color: var(--accent);
-  cursor: pointer;
-}
-.services-routing-scope p {
-  margin-block: var(--s2) 0;
-}
-.services-routing-map table {
-  width: 100%;
-  border-collapse: collapse;
-  table-layout: fixed;
-  text-align: left;
-}
-.services-routing-map th,
-.services-routing-map td {
-  border-bottom: var(--hairline) solid var(--border);
-  padding: var(--s3);
-  vertical-align: top;
-  overflow-wrap: anywhere;
-}
-.services-routing-map thead th {
-  color: var(--fg-muted);
-  font-size: var(--text-sm);
-  font-weight: 500;
-}
-.services-routing-map tbody th {
-  font-weight: 500;
-}
-.services-route-address,
-.services-route-target {
-  display: grid;
-  gap: var(--s1);
-  min-width: 0;
-}
-.services-route-address strong,
-.services-route-address span,
-.services-route-address details,
-.services-route-target span {
-  overflow-wrap: anywhere;
-}
-.services-route-address details,
-.services-route-target details {
-  color: var(--fg-muted);
-  font-size: var(--text-sm);
-}
-.services-route-port,
-.services-route-state {
-  color: var(--fg-muted);
-  font-size: var(--text-sm);
-}
-.services-route-secondary {
-  color: var(--fg-muted);
-  font-size: var(--text-sm);
-}
-.services-route-pods {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s1) var(--s2);
-  min-width: 0;
-}
-.services-route-pod-status {
-  display: grid;
-  gap: var(--s1);
-  color: var(--fg-muted);
-  font-size: var(--text-sm);
-}
-.services-route-pods a {
-  color: var(--accent);
-  overflow-wrap: anywhere;
-}
-.services-routing-availability {
-  color: var(--fg-muted);
-}
-.services-route-pods {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: var(--s1) var(--s2);
-  margin-left: var(--s1);
-  font-size: var(--text-sm);
-}
-.services-route-pods a {
-  color: var(--accent);
-}
-.services-table-wrap td[data-label="Ingress routes"] {
-  min-width: 14rem;
-}
-.service-facts dl {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
-  gap: var(--s3);
-  margin: 0;
-  padding: var(--s3);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: var(--s4);
+  border-top: var(--hairline) solid var(--border);
+  padding-block: var(--s3);
 }
 .service-facts dt {
   color: var(--fg-muted);
@@ -188,12 +105,6 @@
 }
 .service-facts dd {
   margin: var(--s1) 0 0;
-}
-.service-matches ul {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s2);
-  padding-inline-start: var(--s4);
 }
 @media (max-width: 68rem) {
   .services-controls {
@@ -203,7 +114,13 @@
   .services-controls label {
     min-width: 0;
   }
-  .services-table-wrap thead {
+  .services-table-wrap thead,
+  .services-table-wrap thead tr {
+    display: flex;
+    flex-wrap: wrap;
+    border: none;
+  }
+  .services-table-wrap thead th:not(:has(button)) {
     position: absolute;
     width: var(--hairline);
     height: var(--hairline);
@@ -244,39 +161,125 @@
     color: var(--fg-muted);
     font-size: var(--text-sm);
   }
-  .services-routing-map table,
-  .services-routing-map tbody {
-    display: block;
-    width: 100%;
+}
+.network-body {
+  display: grid;
+  gap: var(--s3);
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  font-size: var(--text-sm);
+}
+.network-body h2,
+.service-detail h2 {
+  margin: var(--s3) 0 0;
+  font-size: var(--text-lg);
+}
+.network-routes > p {
+  color: var(--fg-muted);
+  margin: var(--s2) 0 var(--s4);
+}
+.network-routes > p[role="status"] {
+  color: var(--warn);
+}
+.route-entry {
+  border-top: var(--hairline) solid var(--border);
+}
+.route-entry > button {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s3);
+  width: 100%;
+  border: 0;
+  border-radius: var(--r-md);
+  text-align: start;
+  cursor: pointer;
+  color: var(--fg);
+  background: transparent;
+  font: inherit;
+  overflow-wrap: anywhere;
+}
+.route-entry > button::after {
+  content: "";
+  width: 0.4rem;
+  height: 0.4rem;
+  border-bottom: var(--hairline) solid currentColor;
+  border-right: var(--hairline) solid currentColor;
+  transform: rotate(45deg);
+}
+.route-entry > button[aria-expanded="true"]::after {
+  transform: rotate(225deg);
+}
+.route-entry > button:hover {
+  background: var(--surface-muted);
+}
+.route-entry > button:focus-visible {
+  outline: calc(2 * var(--hairline)) solid var(--accent);
+}
+.route-entry > button[aria-expanded="true"] {
+  background: var(--accent-surface);
+}
+.route-entry [data-warning="true"] {
+  color: var(--warn);
+}
+.network-trace {
+  padding: var(--s4) var(--s3);
+}
+.network-trace ol {
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 0;
+  margin: 0;
+  gap: var(--s6);
+}
+.network-trace ol > li {
+  display: grid;
+  align-content: start;
+  position: relative;
+  padding: var(--s3);
+  gap: var(--s1);
+  background: var(--surface);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-md);
+}
+.network-trace ol > li:not(:last-child)::after {
+  position: absolute;
+  content: "";
+  top: 50%;
+  left: 100%;
+  width: calc(var(--s6) + var(--hairline));
+  border-top: var(--hairline) dashed var(--fg-muted);
+}
+.network-trace span,
+.network-trace summary {
+  color: var(--fg-muted);
+}
+.network-trace summary {
+  cursor: pointer;
+  margin-top: var(--s3);
+}
+@container (max-width:42rem) {
+  .route-entry > button {
+    grid-template-columns: minmax(0, 1fr) auto auto;
   }
-  .services-routing-map thead {
-    position: absolute;
-    width: var(--hairline);
-    height: var(--hairline);
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
+  .route-entry > button strong {
+    grid-column: 1/3;
   }
-  .services-routing-map tbody {
-    display: grid;
+  .route-entry > button::after {
+    grid-column: 3;
+    grid-row: 1/3;
   }
-  .services-routing-map tr {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    border-bottom: var(--hairline) solid var(--border);
+  .network-trace ol {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--s3);
   }
-  .services-routing-map tr > th {
-    grid-column: 1 / -1;
-  }
-  .services-routing-map td {
-    display: grid;
-    align-content: start;
-    gap: var(--s1);
-    min-width: 0;
-  }
-  .services-routing-map td::before {
-    content: attr(data-label);
-    color: var(--fg-muted);
-    font-size: var(--text-sm);
+  .network-trace ol > li:not(:last-child)::after {
+    top: 100%;
+    left: var(--s4);
+    width: 0;
+    height: calc(var(--s3) + var(--hairline));
+    border-left: var(--hairline) dashed var(--fg-muted);
   }
 }
