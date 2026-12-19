@@ -1,106 +1,69 @@
 import type { Html } from "effect/ui/html";
 
-import { localTimestamp } from "../data/time.ts";
+import { readinessOf } from "./readiness.ts";
 import type { Group } from "./workloads-model.ts";
 import { identity, linkTo } from "./workloads-model.ts";
-import { appStatusOf } from "./workloads-status.ts";
+import type { WorkloadsSearch } from "./workloads-search.ts";
 
-const statusOf = (group: Group): string => {
-  const { deployment } = group;
-  if (!deployment) {
-    return appStatusOf(group.pods);
-  }
-  if (deployment.desiredReplicas === 0) {
-    return "Scaled to zero";
-  }
-  const condition = deployment.conditions.find(
-    (item) =>
-      item.status === "False" &&
-      (item.type === "Available" || item.type === "Progressing")
-  );
-  if (condition?.reason) {
-    return condition.reason.replaceAll(
-      /(?<lower>[a-z])(?<upper>[A-Z])/gu,
-      "$<lower> $<upper>"
+export const ReadinessLine = <M>(h: Html.H<M>, group: Group) => {
+  const { label, note, ready, target, attention } = readinessOf(group);
+  return h.div
+    .class("app-readiness")
+    .attrs({ "data-attention": String(Boolean(attention)) })
+    .children(
+      h.span.class("app-outcome").children(note),
+      h.span.class("app-count").children(label),
+      ready !== undefined && target !== undefined && target > 0
+        ? h.span
+            .class("app-track")
+            .attrs({ "aria-hidden": "true" })
+            .children(
+              ...(target <= 16
+                ? Array.from({ length: target }, (_, i) =>
+                    h.span.attrs({ "data-filled": String(i < ready) })
+                  )
+                : [
+                    h.span
+                      .attrs({ "data-filled": "true" })
+                      .style({ flex: String(ready) }),
+                    h.span.style({ flex: String(target - ready) }),
+                  ])
+            )
+        : null
     );
-  }
-  if (deployment.readyReplicas === undefined) {
-    return "Readiness unavailable";
-  }
-  return deployment.readyReplicas < deployment.desiredReplicas
-    ? "Rollout in progress"
-    : "Available";
 };
 
 export const WorkloadsList = <M>(
   h: Html.H<M>,
   sorted: readonly Group[],
-  groups: readonly Group[]
+  groups: readonly Group[],
+  search: WorkloadsSearch
 ) =>
   sorted.length === 0
     ? h.p
         .attrs({ role: "status" })
         .children(
           groups.length
-            ? "No observed groups match this search and namespace."
-            : "No pods are currently observed; workload inventory is unavailable."
+            ? "No matching apps. Try clearing a filter."
+            : "No apps observed."
         )
-    : h.div
-        .class("workloads-table-wrap")
+    : h.ul
+        .class("app-list")
+        .attrs({ "aria-label": "Apps" })
         .children(
-          h.table
-            .attrs({ "aria-label": "Observed workload groups" })
-            .children(
-              h.thead.children(
-                h.tr.children(
-                  ...[
-                    "Workload",
-                    "Namespace",
-                    "Kind",
-                    "Pods",
-                    "Created",
-                    "Status",
-                  ].map((value) => h.th.attrs({ scope: "col" }).children(value))
-                )
-              ),
-              h.tbody.children(
-                ...sorted.map((group) =>
-                  h.tr
-                    .key(identity(group))
-                    .children(
-                      h.th
-                        .attrs({ scope: "row" })
-                        .children(
-                          h.a
-                            .attrs({ href: linkTo(group) })
-                            .children(group.name)
-                        ),
-                      h.td
-                        .attrs({ "data-label": "Namespace" })
-                        .children(group.namespace),
-                      h.td
-                        .children(
-                          group.kind === "Standalone"
-                            ? "Standalone / unknown owner"
-                            : group.kind
-                        )
-                        .attrs({ "data-label": "Kind" }),
-                      h.td
-                        .attrs({ "data-label": "Pods" })
-                        .children(String(group.pods.length)),
-                      h.td
-                        .attrs({ "data-label": "Created" })
-                        .children(
-                          localTimestamp(
-                            group.deployment?.created ??
-                              group.pods.map((pod) => pod.created).toSorted()[0]
-                          )
-                        ),
-                      h.td
-                        .attrs({ "data-label": "Status" })
-                        .children(statusOf(group))
-                    )
-                )
+          ...sorted.map((group) =>
+            h.li
+              .key(identity(group))
+              .children(
+                h.div
+                  .class("app-identity")
+                  .children(
+                    h.a
+                      .attrs({ href: linkTo(group, search) })
+                      .children(group.name),
+                    h.span.children(group.namespace)
+                  ),
+                ReadinessLine(h, group)
               )
-            )
+          )
         );

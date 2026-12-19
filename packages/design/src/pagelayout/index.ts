@@ -8,7 +8,7 @@ import type { PageHeaderOptions } from "../pageheader/index.ts";
 
 import "./pagelayout.css";
 
-export interface PageLayoutOptions<M> extends PageHeaderOptions<M> {
+export interface PageLayoutOptions<M, R = never> extends PageHeaderOptions<M> {
   readonly body: Input<M>;
   readonly layout:
     | "dashboard"
@@ -18,12 +18,15 @@ export interface PageLayoutOptions<M> extends PageHeaderOptions<M> {
     | "detail";
   readonly notice?: Input<M>;
   readonly supporting?: Input<M>;
-  readonly toolbar?: Input<M>;
+  readonly toolbar?: Input<M, R>;
 }
 
 // The caller owns selection and routing. Keeping the primary content
 // mounted preserves the list position while a narrow inspector is open.
-export const PageLayout = <M>(h: Html.H<M>, options: PageLayoutOptions<M>) =>
+export const PageLayout = <M, R = never>(
+  h: Html.H<M>,
+  options: PageLayoutOptions<M, R>
+) =>
   h.section
     .class("page-layout")
     .attrs({ "data-layout": options.layout })

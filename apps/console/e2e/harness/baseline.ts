@@ -2,22 +2,22 @@ import type { Page } from "playwright";
 
 export const baseline = [
   ["overview", "/", "text=sandbox/reindex-failed"],
-  ["apps", "/workloads", "text=CrashLoopBackOff"],
+  ["apps", "/workloads", "text=Keeps restarting after exiting"],
   [
     "deployment",
     "/workloads/agents/Deployment/knowledge-embedder",
-    "text=RollingUpdate",
+    "text=Waiting for an update",
   ],
   [
     "revision",
     "/workloads/agents/ReplicaSet/knowledge-embedder-7c8d9e0f2",
-    "text=Desired replicas",
+    "text=Rollout blocked",
   ],
-  ["failing", "/workloads/sandbox/Job/crashy", "text=1/3 containers ready"],
+  ["failing", "/workloads/sandbox/Job/crashy", "text=1 of 3 containers ready"],
   [
     "standalone",
     "/workloads/sandbox/Standalone/builder-7",
-    "text=Pod-derived health",
+    "text=1 of 1 container ready",
   ],
   ["network", "/services", "text=panel.example.test"],
   ["service", "/services/agents/panel", "text=Selector-matched pods"],

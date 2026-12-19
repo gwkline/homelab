@@ -5,7 +5,9 @@ import type {
 import type { PodSummary } from "@homelab/domain/pod";
 
 import { AppRoute } from "../registry/routes.ts";
+import { readinessOf } from "./readiness.ts";
 import { encodeWorkloadsSearch } from "./workloads-search.ts";
+import type { WorkloadsSearch } from "./workloads-search.ts";
 
 export interface Group {
   namespace: string;
@@ -179,14 +181,13 @@ export const inventoryOf = (
   return groups;
 };
 
-export const isInactiveOwnedRevision = (
+export const isOwnedRevision = (
   group: Group,
   deployments: readonly DeploymentInventory[]
 ): boolean => {
   const set = group.replicaSet;
   return (
     set !== undefined &&
-    set.desiredReplicas === 0 &&
     set.ownerKind === "Deployment" &&
     set.ownerUid !== null &&
     deployments.some(
@@ -226,15 +227,8 @@ export const sortValue = (
   sort: "name" | "namespace" | "kind" | "pods" | "health" | "age" | "readiness"
 ) => {
   if (sort === "readiness") {
-    if (!group.deployment) {
-      return group.pods.length;
-    }
-    if (group.deployment.desiredReplicas === 0) {
-      return 1;
-    }
-    return (
-      (group.deployment.readyReplicas ?? -1) / group.deployment.desiredReplicas
-    );
+    const { ready, target } = readinessOf(group);
+    return ready === undefined || !target ? -1 : ready / target;
   }
   if (sort === "pods") {
     return group.pods.length;
@@ -261,8 +255,10 @@ export const sortValue = (
   return group.name;
 };
 
-export const linkTo = (group: Group) =>
+export const linkTo = (group: Group, search: WorkloadsSearch) =>
   AppRoute.Workloads.href({
     params: { "*": `${group.namespace}/${group.kind}/${group.name}` },
-    search: { state: encodeWorkloadsSearch({ uid: group.uid ?? undefined }) },
+    search: {
+      state: encodeWorkloadsSearch({ ...search, uid: group.uid ?? undefined }),
+    },
   });

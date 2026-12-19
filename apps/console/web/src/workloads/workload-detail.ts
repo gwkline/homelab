@@ -2,18 +2,21 @@ import type {
   DeploymentInventory,
   ReplicaSetInventory,
 } from "@homelab/api/workloads";
-import { PageHeader } from "@homelab/design/PageHeader";
+import { PageLayout } from "@homelab/design/PageLayout";
 import type { LabelSelector } from "@homelab/domain/replicaset";
 
 import { localTimestamp } from "../data/time.ts";
 import { AppRoute } from "../registry/routes.ts";
-import { healthOf } from "./workloads-model.ts";
+import { containerState } from "./readiness.ts";
+import { ReadinessLine } from "./workloads-list.ts";
 import type { Group } from "./workloads-model.ts";
 import { WorkloadsPageDef } from "./workloads-page-def.ts";
 import {
   decodeWorkloadsSearch,
   encodeWorkloadsSearch,
 } from "./workloads-search.ts";
+import type { WorkloadsSearch } from "./workloads-search.ts";
+import { appStatusOf } from "./workloads-status.ts";
 
 const Page = WorkloadsPageDef;
 type WorkloadRoute = Extract<AppRoute, { _tag: "Workloads" }>;
@@ -51,6 +54,12 @@ const DeploymentFields = Page.fragment((h, deployment: DeploymentInventory) =>
         h.dd.children(String(deployment.availableReplicas ?? "Unavailable"))
       ),
       h.div.children(
+        h.dt.children("Generation"),
+        h.dd.children(
+          `${deployment.generation} · observed ${deployment.observedGeneration ?? "unknown"}`
+        )
+      ),
+      h.div.children(
         h.dt.children("Strategy"),
         h.dd.children(deployment.strategy)
       ),
@@ -69,12 +78,13 @@ const DeploymentFields = Page.fragment((h, deployment: DeploymentInventory) =>
       h.div.children(
         h.dt.children("Rollout conditions"),
         h.dd.children(
-          ...(deployment.conditions.length
+          (deployment.conditions.length
             ? deployment.conditions.map(
                 (condition) =>
                   `${condition.type}: ${condition.status}${condition.reason ? ` (${condition.reason})` : ""}`
               )
-            : ["No conditions reported"])
+            : ["No conditions reported"]
+          ).join(" · ")
         )
       )
     )
@@ -96,6 +106,10 @@ const ReplicaSetFields = Page.fragment((h, replicaSet: ReplicaSetInventory) =>
       h.dd.children(String(replicaSet.availableReplicas ?? "Unavailable"))
     ),
     h.div.children(
+      h.dt.children("Owner"),
+      h.dd.children(replicaSet.owner ?? "Unknown")
+    ),
+    h.div.children(
       h.dt.children("Selector"),
       h.dd.children(selectorText(replicaSet.selector))
     ),
@@ -115,7 +129,7 @@ const ReplicaSetFields = Page.fragment((h, replicaSet: ReplicaSetInventory) =>
 );
 
 const OwnedReplicaSets = Page.fragment(
-  (h, replicaSets: readonly ReplicaSetInventory[]) =>
+  (h, replicaSets: readonly ReplicaSetInventory[], search: WorkloadsSearch) =>
     h.div.children(
       h.h2.children("Owned ReplicaSets"),
       h.ul.children(
@@ -130,7 +144,10 @@ const OwnedReplicaSets = Page.fragment(
                       "*": `${replicaSet.namespace}/ReplicaSet/${replicaSet.name}`,
                     },
                     search: {
-                      state: encodeWorkloadsSearch({ uid: replicaSet.uid }),
+                      state: encodeWorkloadsSearch({
+                        ...search,
+                        uid: replicaSet.uid,
+                      }),
                     },
                   }),
                 })
@@ -148,7 +165,7 @@ export const WorkloadDetail = Page.fragment(
     options: {
       route: WorkloadRoute;
       groups: readonly Group[];
-      sourceStatus: { deployments: string; replicaSets: string; pods: string };
+      statusSummary: string;
     }
   ) => {
     const { route, groups } = options;
@@ -165,52 +182,15 @@ export const WorkloadDetail = Page.fragment(
       (search.uid === undefined && candidates.length === 1
         ? candidates[0]
         : undefined);
-    const note = selected?.deployment
-      ? `Deployment · ${options.sourceStatus.deployments}; ReplicaSets · ${options.sourceStatus.replicaSets}; Pods · ${options.sourceStatus.pods}.`
-      : "Observed pod group · controller inventory is unavailable for this owner kind.";
-    return h.section.class("page workloads-page").children(
-      PageHeader(h, {
-        breadcrumbs: [
-          {
-            href: AppRoute.Workloads.href({ params: { "*": "" } }),
-            label: "Apps",
-          },
-          { label: namespace ?? "Namespace unavailable" },
-        ],
-        title: `${kind ?? "Workload"} ${name ?? ""}`,
-      }),
-      selected
-        ? h.div.children(
-            h.p.class("workloads-note").children(note),
-            h.dl.children(
-              h.div.children(
-                h.dt.children("Namespace"),
-                h.dd.children(selected.namespace)
-              ),
-              h.div.children(
-                h.dt.children("Group identity UID"),
-                h.dd.children(selected.uid ?? "Unavailable")
-              ),
-              h.div.children(
-                h.dt.children("Pod-derived health"),
-                h.dd.children(healthOf(selected.pods))
-              ),
-              h.div.children(
-                h.dt.children("Observed member pods"),
-                h.dd.children(String(selected.pods.length))
-              )
-            ),
-            selected.deployment
-              ? DeploymentFields(h, selected.deployment)
+    return PageLayout(h, {
+      body: selected
+        ? h.div.class("app-detail").children(
+            ReadinessLine(h, selected),
+            h.h2.children("Instances"),
+            selected.pods.length === 0
+              ? h.p.children("No instances observed.")
               : null,
-            selected.replicaSet
-              ? ReplicaSetFields(h, selected.replicaSet)
-              : null,
-            selected.deployment
-              ? OwnedReplicaSets(h, selected.replicaSets ?? [])
-              : null,
-            h.h2.children("Member pods"),
-            h.ul.children(
+            h.ul.class("app-instances").children(
               ...selected.pods
                 .toSorted((a, b) => a.name.localeCompare(b.name))
                 .map((pod) =>
@@ -225,8 +205,10 @@ export const WorkloadDetail = Page.fragment(
                         }),
                       })
                       .children(pod.name),
-                    ` · ${pod.phase} · ${pod.restarts === null ? "restarts unavailable" : `${pod.restarts} restarts`}`,
-                    pod.nodeName === null ? " · node unavailable" : " · ",
+                    h.span.children(
+                      containerState({ kind: selected.kind, pods: [pod] }).label
+                    ),
+
                     pod.nodeName === null
                       ? null
                       : h.a
@@ -238,7 +220,39 @@ export const WorkloadDetail = Page.fragment(
                           .children(pod.nodeName)
                   )
                 )
-            )
+            ),
+            h.details
+              .class("app-diagnostics")
+              .children(
+                h.summary.children("Technical details"),
+                h.dl.children(
+                  h.div.children(
+                    h.dt.children("Kind"),
+                    h.dd.children(selected.kind)
+                  ),
+                  h.div.children(
+                    h.dt.children("Group identity UID"),
+                    h.dd.children(selected.uid ?? "Unavailable")
+                  ),
+                  h.div.children(
+                    h.dt.children("Pod-derived health"),
+                    h.dd.children(appStatusOf(selected.pods))
+                  ),
+                  h.div.children(
+                    h.dt.children("Observed member pods"),
+                    h.dd.children(String(selected.pods.length))
+                  )
+                ),
+                selected.deployment
+                  ? DeploymentFields(h, selected.deployment)
+                  : null,
+                selected.replicaSet
+                  ? ReplicaSetFields(h, selected.replicaSet)
+                  : null,
+                selected.deployment
+                  ? OwnedReplicaSets(h, selected.replicaSets ?? [], search)
+                  : null
+              )
           )
         : h.p
             .attrs({ role: "status" })
@@ -246,13 +260,31 @@ export const WorkloadDetail = Page.fragment(
               candidates.length > 1
                 ? "Multiple observed owners share this name. Open a UID-scoped link from the collection."
                 : "This owner is not present in the current observed inventory."
-            )
-    );
+            ),
+      breadcrumbs: [
+        {
+          href: AppRoute.Workloads.href({
+            params: { "*": "" },
+            search: {
+              state: encodeWorkloadsSearch({ ...search, uid: undefined }),
+            },
+          }),
+          label: "Apps",
+        },
+        { label: namespace ?? "Namespace unavailable" },
+      ],
+      layout: "detail",
+      notice: options.statusSummary
+        ? h.p
+            .class("app-notice")
+            .attrs({ role: "status" })
+            .children(options.statusSummary)
+        : null,
+      title: name || "App",
+    });
   }
 );
 
 export const RetryDeniedWorkloadFeed = Page.fragment((h) =>
-  h.a
-    .attrs({ href: globalThis.location.href })
-    .children("Retry denied workload feed")
+  h.a.attrs({ href: globalThis.location.href }).children("Retry")
 );
