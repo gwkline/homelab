@@ -3,6 +3,15 @@ import type { Html } from "effect/ui/html";
 
 import { AppRoute } from "../registry/routes.ts";
 
+const labels = new Map([
+  ["BackOff", "Retry delayed"],
+  ["NodeNotReady", "Machine isn’t ready"],
+  ["ImagePullBackOff", "Image download delayed"],
+  ["BackoffLimitExceeded", "Retry limit reached"],
+  ["SawActiveJob", "Run in progress"],
+]);
+const reasonLabel = (reason: string) => labels.get(reason) ?? reason;
+
 // slop: One compact event card keeps object navigation, exact time and details together.
 export const eventCard = <M>(
   h: Html.H<M>,
@@ -28,7 +37,12 @@ export const eventCard = <M>(
   const localTime =
     observedDate === null || Number.isNaN(observedDate.getTime())
       ? "Time unavailable"
-      : observedDate.toLocaleString();
+      : observedDate.toLocaleString(undefined, {
+          day: "numeric",
+          hour: "numeric",
+          minute: "2-digit",
+          month: "short",
+        });
   const eventsHref = AppRoute.Events.href({
     search: {
       involved: objectName,
@@ -44,7 +58,7 @@ export const eventCard = <M>(
         h.span
           .class(`events-type events-type-${event.type.toLocaleLowerCase()}`)
           .children(event.type),
-        h.strong.children(event.reason),
+        h.strong.children(reasonLabel(event.reason)),
         objectHref
           ? h.a.attrs({ href: objectHref }).children(objectName)
           : h.span.children(objectName),
@@ -61,13 +75,13 @@ export const eventCard = <M>(
           .children(localTime),
         h.span
           .class("events-count")
-          .children(
-            event.count === null ? "Count unavailable" : `×${event.count}`
-          )
+          .children(event.count === null ? "—" : `×${event.count}`)
       ),
       h.details.class("events-details").children(
         h.summary.children("Details"),
         h.dl.children(
+          h.dt.children("Reason"),
+          h.dd.children(event.reason),
           h.dt.children("Event namespace"),
           h.dd.children(event.namespace),
           h.dt.children("Object"),
