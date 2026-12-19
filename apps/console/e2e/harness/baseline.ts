@@ -33,7 +33,7 @@ export const baseline = [
     "text=Technical details",
   ],
   ["issues", "/issues", "text=Keeps restarting after exiting"],
-  ["events", "/events", "text=NodeNotReady"],
+  ["events", "/events", "text=Machine isn’t ready"],
   ["machines", "/machines", "text=agent-3"],
   ["machine", "/machines/server", '[aria-label="Conditions for server"]'],
   ["storage", "/storage", 'a[href*="claim=pg-primary"]:visible'],

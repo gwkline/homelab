@@ -16,6 +16,7 @@ export const EventsPageDef = Html.component({
   message: UiSchema.TaggedEnum({
     SearchChanged: {
       filter: Schema.optional(Schema.String),
+      interval: Schema.optional(Schema.String),
       involved: Schema.optional(Schema.String),
       namespace: Schema.optional(Schema.String),
       objectNamespace: Schema.optional(Schema.String),

@@ -15,7 +15,7 @@ test("Events timeline filters and links to current Pod issues", async ({
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/events$/u);
   await expect(page.getByRole("heading", { name: "Activity" })).toBeVisible();
-  await expect(page.locator(".events-freshness")).toContainText("Events");
+  await expect(page.locator(".events-freshness")).toContainText("events");
   const backoff = page.locator(".events-card").filter({ hasText: "×35" });
   await expect(backoff).toHaveCount(1);
   await expect(backoff.getByText("×35")).toBeVisible();
@@ -53,7 +53,7 @@ test("Events timeline filters and links to current Pod issues", async ({
   await expect(page).toHaveURL(/involved=Pod%2Fcrashy/u);
   await expect(page.locator(".events-card")).toHaveCount(2);
   await expect(
-    page.locator(".events-card").filter({ hasText: "ImagePullBackOff" })
+    page.locator(".events-card").filter({ hasText: "Image download delayed" })
   ).toBeVisible();
   await page.reload();
   await expect(page.locator(".events-card")).toHaveCount(2);
@@ -89,4 +89,58 @@ test("Events layout fits narrow and wide screens in both themes with no axe find
       expect(accessibility.violations).toEqual([]);
     }
   }
+});
+
+test("time selection narrows observed events and preserves scoped filters", async ({
+  console,
+  page,
+}) => {
+  await page.goto(
+    `${console.url}/events?type=Warning&filter=crashy&objectNamespace=sandbox&namespace=sandbox&involved=Pod%2Fcrashy`
+  );
+  const bars = page.locator(".activity-bars button:enabled");
+  await expect(bars).toHaveCount(2);
+  await bars.last().focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".events-card")).toHaveCount(1);
+  await expect(page.getByText("×35")).toBeVisible();
+  await page.reload();
+  await expect(page.locator(".events-card")).toHaveCount(1);
+  await page.getByRole("button", { name: /Clear time filter/u }).click();
+  await expect(page.locator(".events-card")).toHaveCount(2);
+  expect(Object.fromEntries(new URL(page.url()).searchParams)).toEqual({
+    filter: "crashy",
+    involved: "Pod/crashy",
+    namespace: "sandbox",
+    objectNamespace: "sandbox",
+    type: "Warning",
+  });
+  await page.goto(`${console.url}/events?objectUid=sandbox-crashy-uid`);
+  await bars.first().click();
+  await expect(page).toHaveURL(/interval=/u);
+  await expect(page).toHaveURL(/objectUid=sandbox-crashy-uid/u);
+  await page.getByText("Details", { exact: true }).click();
+  await expect(page.getByText("BackOff", { exact: true })).toBeVisible();
+  await expect(page.getByText(/Fixture detail/u)).toHaveCount(0);
+});
+
+test("reconnecting activity keeps the last observed rows visible", async ({
+  console,
+  page,
+}) => {
+  await page.routeWebSocket("**/rpc/events", (socket) => {
+    const server = socket.connectToServer();
+    server.onMessage((frame) =>
+      socket.send(
+        typeof frame === "string"
+          ? frame.replaceAll('"status":"live"', '"status":"reconnecting"')
+          : frame
+      )
+    );
+  });
+  await page.goto(`${console.url}/events`);
+  await expect(
+    page.getByText(/Reconnecting · showing the last update/u)
+  ).toBeVisible();
+  await expect(page.locator(".events-card")).toHaveCount(5);
 });

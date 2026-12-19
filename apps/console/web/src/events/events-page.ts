@@ -1,12 +1,15 @@
 // slop: the event timeline keeps its typed filter projection and card navigation together.
 import type { EventsWatch } from "@homelab/api/events";
 import { CollectionToolbar } from "@homelab/design/CollectionToolbar";
+import { PageHeader } from "@homelab/design/PageHeader";
+import { PageLayout } from "@homelab/design/PageLayout";
 import { Layer } from "effect";
 import { Component, Command, Router } from "effect/ui";
-import type { Html } from "effect/ui/html";
 
 import { readStream } from "../data/reading.ts";
 import { AppRoute } from "../registry/routes.ts";
+import { ActivityStrip } from "./activity-strip.ts";
+import { withinInterval } from "./activity-window.ts";
 import { eventCard } from "./event-card.ts";
 import { EventsClientLive } from "./events-client.ts";
 import { EventsPageDef } from "./events-page-def.ts";
@@ -15,22 +18,14 @@ import { WatchEvents } from "./queries.ts";
 import "./events.css";
 
 const Page = EventsPageDef;
-const title = <M>(h: Html.H<M>) =>
-  h.header
-    .class("pageheader")
-    .children(
-      h.div
-        .class("pageheader-main")
-        .children(h.h1.class("page-title").children("Activity"))
-    );
 const statusText = (watch: EventsWatch) => {
   if (watch.status === "live") {
     return "Live Events stream";
   }
   if (watch.status === "reconnecting") {
-    return "Reconnecting · showing last observed Events";
+    return "Reconnecting · showing the last update";
   }
-  return "Event access denied · showing last observed Events";
+  return "Event access denied · showing the last update";
 };
 const routeFilter = (route: AppRoute) =>
   route._tag === "Events" ? route.search : {};
@@ -52,7 +47,7 @@ const eventsFor = (
           .toLocaleLowerCase()
           .includes(search.involved.toLocaleLowerCase())) &&
       (search.filter === undefined ||
-        `${event.reason} ${event.involvedKind} ${event.involvedName} ${event.involvedNamespace ?? ""}`
+        `${event.reason} ${event.namespace} ${event.involvedKind} ${event.involvedName} ${event.involvedNamespace ?? ""}`
           .toLocaleLowerCase()
           .includes(search.filter.toLocaleLowerCase()))
   );
@@ -62,7 +57,8 @@ const Events = Page.fragment((h, watch: EventsWatch, route: AppRoute) => {
   const namespaces = [
     ...new Set(watch.events.map((event) => event.namespace)),
   ].toSorted();
-  const events = eventsFor(watch, search);
+  const matching = eventsFor(watch, search);
+  const events = withinInterval(matching, search.interval);
   const controls = CollectionToolbar(h, {
     active: [
       ...(search.filter
@@ -166,6 +162,7 @@ const Events = Page.fragment((h, watch: EventsWatch, route: AppRoute) => {
     onClear: () => ({
       _tag: "SearchChanged" as const,
       filter: undefined,
+      interval: undefined,
       involved: undefined,
       namespace: undefined,
       objectNamespace: undefined,
@@ -197,33 +194,32 @@ const Events = Page.fragment((h, watch: EventsWatch, route: AppRoute) => {
     savedViews: h.children.savedViews(),
     search: search.filter ?? "",
   });
-  return h.section.class("page events-page").children(
-    title(h),
-    h.p
-      .class("events-description")
-      .children(
-        "Observed Kubernetes Events from the shared cluster watch. This feed reflects currently retained API objects; it does not reconstruct earlier history."
-      ),
-    controls,
-    h.p
-      .attrs({ "aria-live": "polite", role: "status" })
-      .class("events-freshness")
-      .children(
-        `${watch.status === "live" ? "" : `${statusText(watch)} · `}${events.length} of ${watch.events.length} Events`
-      ),
-    events.length === 0
-      ? h.p
-          .attrs({ role: "status" })
-          .class("events-empty")
-          .children(
-            watch.events.length === 0
-              ? "No current Events are observed."
-              : "No Events match the current filters."
-          )
-      : h.div
-          .class("events-list")
-          .children(events.map((event) => eventCard(h, event)))
-  );
+  return PageLayout(h, {
+    body: h.div.class("events-stream").children(
+      ActivityStrip(h, matching, search.interval),
+      h.p
+        .attrs({ "aria-live": "polite", role: "status" })
+        .class("events-freshness")
+        .children(
+          `${watch.status === "live" ? "" : `${statusText(watch)} · `}${events.length} of ${watch.events.length} events`
+        ),
+      events.length === 0
+        ? h.p
+            .attrs({ role: "status" })
+            .class("events-empty")
+            .children(
+              watch.events.length === 0
+                ? "No retained events."
+                : "No events match these filters."
+            )
+        : h.div
+            .class("events-list")
+            .children(events.map((event) => eventCard(h, event)))
+    ),
+    layout: "collection",
+    title: "Activity",
+    toolbar: controls,
+  });
 });
 const EventsPage = Page.make({
   init: () => ({}),
@@ -255,7 +251,7 @@ const EventsPage = Page.make({
         .class("page events-page")
         .children(
           h.children.savedViews(),
-          title(h),
+          PageHeader(h, { title: "Activity" }),
           reading.state === "down" || denied
             ? h.div
                 .attrs({ role: "alert" })
@@ -277,7 +273,7 @@ const EventsPage = Page.make({
         .class("page events-page")
         .children(
           h.children.savedViews(),
-          title(h),
+          PageHeader(h, { title: "Activity" }),
           h.p
             .attrs({ role: "status" })
             .children("Waiting for the initial Event snapshot…")
