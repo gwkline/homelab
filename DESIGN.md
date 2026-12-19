@@ -71,6 +71,23 @@ Use [shared components](packages/design/src) and [tokens](packages/design/src/to
 - **Graphics.** Choose one visual that answers the page question. Use aligned bars for capacity, segments for readiness, a time series for history or a path for routing. Label units, time window, missing samples and a text equivalent. Skip decoration when the answer is a sentence or an empty state.
 - **Narrow screens.** Keep name, state and next action together. Move secondary fields into inspection before labels split mid-word. Allow long identifiers to wrap or be copied in full. Keep horizontal scrolling local to keyboard-accessible regions.
 
+## Keep the component choices consistent
+
+Start with the live **Page layouts** section of the design gallery. Try searching the sample Apps collection, clearing a filter and opening the Issues inspector by keyboard. Match the closest composition and reuse its controls.
+
+| Need | Default | Specialized case |
+| --- | --- | --- |
+| Page title | `PageLayout` or `PageHeader` | Within a page use a correctly nested section heading. |
+| Input | `TextField`, `Checkbox`, `Select` or `CollectionToolbar` | A controlled native selector or search needs an accessible name, value and change or input handler. Label filter fields and keep their state bound to the model. |
+| Action | `Button` or `IconButton` | A native button with custom content needs an explicit type and the shared button, size and variant classes. A stateful toggle may instead expose pressed or expanded state with a click handler. |
+| Rows | `DataTable` with `NarrowDataTable` | A specialized measurement grid needs a named region, readable narrow layout and keyboard access. |
+| State | `Status` or `StatusBadge` | Keep live announcements in a status region. Use labelled charts for quantitative comparisons. |
+| Style | Tokens in the design package | Use measured percentages for chart geometry. Put new color literals in the token file. |
+
+`npm run lint` and `./scripts/verify.sh` run the same [Console checks](scripts/console-patterns.mjs) and [fixtures](scripts/ts-slop-fixtures). They check the Console's TypeScript HTML builders, literal status classes, color values and pixel units. They cannot judge whether a label is helpful or a layout works on a phone.
+
+When a shared primitive cannot express a specialized interaction, document the specific reason immediately above that element using its rule name. For example, `// ui-button: The keyboard shortcut and search icon share this command palette trigger.` The comment covers only the matching rule on the next line. Keep other checks active. Extend the shared component for a recurring need.
+
 ## Review before shipping
 
 Compare with the [fixture index](docs/screens/console/baseline/README.md) at 390 and 1280 pixels in both themes. Capture changes into a separate directory so the original evidence stays intact. Check long names, loading, healthy, failure, no matches, stale and denied states where applicable. Tab through controls, open and dismiss detail, verify focus returns, and confirm the page works without hover, color or motion. Include the relevant comparisons and any remaining gaps in the PR.

@@ -140,6 +140,7 @@ export const MachinesNarrowList = MachinesPageDef.fragment(
               )
           ),
           h.button
+            .class("button", "button-secondary", "button-sm")
             .attrs({
               "aria-label": "Previous page",
               disabled: currentPage <= 1 ? "" : undefined,
@@ -151,6 +152,7 @@ export const MachinesNarrowList = MachinesPageDef.fragment(
             .attrs({ "aria-live": "polite" })
             .children(`Page ${currentPage} of ${pageCount}`),
           h.button
+            .class("button", "button-secondary", "button-sm")
             .attrs({
               "aria-label": "Next page",
               disabled: currentPage >= pageCount ? "" : undefined,

@@ -1,4 +1,5 @@
 import type { KnowledgeSearchResult } from "@homelab/api/knowledge";
+import { Button } from "@homelab/design/Button";
 import { PageLayout } from "@homelab/design/PageLayout";
 import { Layer } from "effect";
 import { Component } from "effect/ui";
@@ -129,7 +130,12 @@ const Page = KnowledgePageDef.make({
                   disabled: model.draft.trim() ? undefined : "",
                   type: "submit",
                 })
-                .class("knowledge-search-button")
+                .class(
+                  "button",
+                  "button-primary",
+                  "button-sm",
+                  "knowledge-search-button"
+                )
                 .children("Search")
             ),
             h.details.class("knowledge-options").children(
@@ -138,7 +144,7 @@ const Page = KnowledgePageDef.make({
                 h.label.class("knowledge-select-field").children(
                   h.span.children("Retrieval mode"),
                   h.select
-                    .attrs({ name: "mode" })
+                    .attrs({ "aria-label": "Retrieval mode", name: "mode" })
                     .value(model.mode)
                     .on("change", ({ value }) => ({
                       _tag: "ModeChanged" as const,
@@ -153,7 +159,7 @@ const Page = KnowledgePageDef.make({
                 h.label.class("knowledge-select-field").children(
                   h.span.children("Results"),
                   h.select
-                    .attrs({ name: "topK" })
+                    .attrs({ "aria-label": "Results", name: "topK" })
                     .value(String(model.topK))
                     .on("change", ({ value }) => ({
                       _tag: "TopKChanged" as const,
@@ -168,18 +174,17 @@ const Page = KnowledgePageDef.make({
               )
             ),
             model.query === ""
-              ? h.div
-                  .class("knowledge-examples")
-                  .children(
-                    h.span.children("Try"),
-                    ...["Backups", "Network access", "Deployments"].map(
-                      (value) =>
-                        h.button
-                          .attrs({ type: "button" })
-                          .on("click", { _tag: "DraftChanged", value })
-                          .children(value)
-                    )
+              ? h.div.class("knowledge-examples").children(
+                  h.span.children("Try"),
+                  ...["Backups", "Network access", "Deployments"].map((value) =>
+                    Button(h, {
+                      label: value,
+                      onClick: { _tag: "DraftChanged", value },
+                      size: "sm",
+                      variant: "ghost",
+                    })
                   )
+                )
               : null
           ),
         h.p

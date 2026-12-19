@@ -62,6 +62,7 @@ const MobileSort = PodsPageDef.fragment(
           )
         ),
       h.button
+        .class("button", "button-ghost", "button-sm")
         .attrs({
           "aria-label":
             options.dir === "asc" ? "Sort descending" : "Sort ascending",
@@ -103,6 +104,7 @@ export const PodsResults = PodsPageDef.fragment(
     return [
       MobileSort(h, options),
       h.div.class("pods-table-wrap").children(
+        // ui-table: Pod rows pair a readiness graphic with linkable identity and a separate phone view.
         h.table.attrs({ "aria-label": "Pods" }).children(
           h.thead.children(
             h.tr.children(
@@ -114,6 +116,7 @@ export const PodsResults = PodsPageDef.fragment(
                   })
                   .children(
                     h.button
+                      .class("button", "button-ghost", "button-sm")
                       .attrs({
                         "aria-label": `Sort by ${column}`,
                         type: "button",
@@ -196,6 +199,7 @@ export const PodsResults = PodsPageDef.fragment(
             .class("pods-pagination")
             .children(
               h.button
+                .class("button", "button-ghost", "button-sm")
                 .attrs({
                   disabled: options.page <= 1 ? "" : undefined,
                   type: "button",
@@ -209,6 +213,7 @@ export const PodsResults = PodsPageDef.fragment(
                 .attrs({ "aria-live": "polite" })
                 .children(`Page ${options.page} of ${options.pageCount}`),
               h.button
+                .class("button", "button-ghost", "button-sm")
                 .attrs({
                   disabled: options.page >= options.pageCount ? "" : undefined,
                   type: "button",

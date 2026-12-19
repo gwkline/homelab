@@ -7,6 +7,7 @@ export const SearchTrigger = <M>(h: Html.H<M>, onOpen: () => M) => {
     .startsWith("mac")
     ? "⌘ K"
     : "Ctrl K";
+  // ui-button: The palette trigger contains a platform-specific keyboard shortcut and search icon.
   return h.button
     .attrs({
       "aria-keyshortcuts": "Meta+K Control+K",

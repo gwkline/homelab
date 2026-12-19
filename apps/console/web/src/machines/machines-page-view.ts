@@ -40,6 +40,7 @@ const MachineSort = MachinesPageDef.fragment(
           )
         ),
       h.button
+        .class("button", "button-secondary", "button-sm")
         .attrs({
           "aria-label": dir === "asc" ? "Sort descending" : "Sort ascending",
           type: "button",

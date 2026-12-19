@@ -1,5 +1,6 @@
 import type { MachinesWatch } from "@homelab/api/machines";
 import { DataTable } from "@homelab/design/DataTable";
+import { Status } from "@homelab/design/Status";
 import type { Machine } from "@homelab/domain/machine";
 
 import { AppRoute } from "../registry/routes.ts";
@@ -60,15 +61,7 @@ export const MachinesWideTable = MachinesPageDef.fragment(
                 .children(machine.name)
             ),
             rowH.td.children(
-              rowH.span
-                .attrs({ "data-status": statusDataOf(machine) })
-                .class("status")
-                .children(
-                  rowH.span
-                    .class("status-dot")
-                    .attrs({ "aria-hidden": "true" }),
-                  statusOf(machine)
-                )
+              Status(rowH, statusDataOf(machine), statusOf(machine))
             ),
             rowH.td.children(UsageCell(rowH, machine, usage, issues, "cpu")),
             rowH.td.children(UsageCell(rowH, machine, usage, issues, "memory")),
@@ -81,7 +74,12 @@ export const MachinesWideTable = MachinesPageDef.fragment(
                     popovertarget: `capacity-${machine.name}`,
                     type: "button",
                   })
-                  .class("machine-capacity-trigger")
+                  .class(
+                    "button",
+                    "button-ghost",
+                    "button-sm",
+                    "machine-capacity-trigger"
+                  )
                   .children("Capacity"),
                 rowH.div
                   .attrs({ id: `capacity-${machine.name}`, popover: "auto" })

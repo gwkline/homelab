@@ -107,18 +107,17 @@ const renderLogOptions = <M>(
     h.label.class("pod-log-search").children(
       h.span.children("Search displayed lines"),
       h.input
-        .attrs({
-          "aria-label": "Search displayed log lines",
-          type: "search",
-        })
+        .attrs({ "aria-label": "Search displayed log lines", type: "search" })
         .value(controls.logsSearch)
         .on("input", ({ value }) => onLogChange({ search: value }))
     ),
     h.button
+      .class("button", "button-ghost", "button-sm")
       .attrs({ type: "button" })
       .on("click", () => onLogChange({ follow: !controls.logsFollow }))
       .children(controls.logsFollow ? "Pause follow" : "Resume follow"),
     h.button
+      .class("button", "button-ghost", "button-sm")
       .attrs({ type: "button" })
       .on("click", () =>
         onLogChange({

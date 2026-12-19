@@ -1,3 +1,4 @@
+import { Button } from "@homelab/design/Button";
 import { Card, Panel, SectionHeader } from "@homelab/design/Panel";
 import { Status } from "@homelab/design/Status";
 import type { Html } from "effect/ui/html";
@@ -21,7 +22,7 @@ export const PanelGallery = <M>(h: Html.H<M>) =>
           title: "Header and body",
         }),
         Panel(h, {
-          actions: h.button.attrs({ type: "button" }).children("Open"),
+          actions: Button(h, { label: "Open", size: "sm" }),
           children: h.p.children("Status and actions are the caller's slots."),
           status: Status(h, "ok", "live"),
           title: "Status and actions",

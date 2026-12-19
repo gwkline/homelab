@@ -151,6 +151,7 @@ export const StorageCollection = Page.fragment(
             )
         ),
         h.button
+          .class("button", "button-secondary", "button-sm")
           .attrs({ type: "button" })
           .on("click", StorageMessage.PickedSort({ column: sort }))
           .children(dir === "asc" ? "Ascending ↑" : "Descending ↓")
@@ -194,6 +195,7 @@ export const StorageCollection = Page.fragment(
             `${ordered.length === 0 ? 0 : (page - 1) * size + 1}–${Math.min(page * size, ordered.length)} of ${ordered.length}`
           ),
         h.button
+          .class("button", "button-secondary", "button-sm")
           .attrs({
             "aria-label": "Previous page",
             disabled: page <= 1 ? "disabled" : undefined,
@@ -202,6 +204,7 @@ export const StorageCollection = Page.fragment(
           .on("click", StorageMessage.ChangePage({ page: page - 1 }))
           .children("Previous"),
         h.button
+          .class("button", "button-secondary", "button-sm")
           .attrs({
             "aria-label": "Next page",
             disabled: page >= pageCount ? "disabled" : undefined,

@@ -197,6 +197,7 @@ const Page = Def.make({
               )
             ),
           h.button
+            .class("button", "button-ghost", "button-sm")
             .attrs({
               "aria-label":
                 direction > 0 ? "Sort descending" : "Sort ascending",

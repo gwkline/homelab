@@ -194,6 +194,7 @@ export const VolumeRows = Page.fragment(
     });
     return [
       h.div.class("storage-table-wrap").children(
+        // ui-table: The desktop measurement grid shares its observation and selection with phone cards.
         h.table
           .class("storage-table")
           .attrs({ "aria-label": "Application volumes" })

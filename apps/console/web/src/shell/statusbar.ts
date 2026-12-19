@@ -4,6 +4,8 @@
 // switch. The state word comes from the data conventions, so the bar
 // can never claim fresher data than the server last reported.
 import { Icon } from "@homelab/design/Icon";
+import { Status } from "@homelab/design/Status";
+import type { StatusKind } from "@homelab/design/Status";
 import { Schema } from "effect";
 import { Html } from "effect/ui/html";
 
@@ -16,7 +18,7 @@ import { Theme, ThemeMessage } from "../theme.ts";
 // wears. Colour never carries the state alone — the word does.
 const statusOf = (
   reading: Reading<unknown>
-): { data: string; word: string } => {
+): { data: StatusKind; word: string } => {
   if (reading.state === "live") {
     return { data: "ok", word: "live" };
   }
@@ -61,12 +63,8 @@ export const ShellStatusbar = Html.component({
       .children(
         h.div.class("statusbar-inner").children(
           h.span
-            .attrs({ "data-status": status.data })
-            .class("status-pill")
-            .children(
-              h.span.class("status-dot").attrs({ "aria-hidden": "true" }),
-              status.word
-            ),
+            .class("connection-label")
+            .children(Status(h, status.data, status.word)),
           asOf === null
             ? null
             : h.span.class("status-asof").children(`data as of ${asOf}`),

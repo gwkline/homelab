@@ -64,6 +64,7 @@ const trapMobileMenuFocus = (event: KeyboardEvent) => {
 };
 
 export const MobileMenuBackdrop = <M>(h: Html.H<M>, onClose: () => M) =>
+  // ui-button: The menu backdrop is a full-screen pointer target beside the keyboard close button.
   h.button
     .class("mobile-menu-backdrop")
     .attrs({ "aria-hidden": "true", tabindex: "-1", type: "button" })
@@ -128,7 +129,7 @@ export const ShellSidebar = <M>(
         h.span.class("sidebar-mark").children("homelab"),
         h.span.class("sidebar-sub").children("console"),
         h.button
-          .class("mobile-menu-close")
+          .class("button", "button-ghost", "button-sm", "mobile-menu-close")
           .attrs({ "aria-label": "Close menu", type: "button" })
           .on("click", options.onClose)
           .children(Icon(h, { name: "x", size: "1.25rem" }))
