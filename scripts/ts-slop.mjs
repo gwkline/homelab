@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Anti-slop gate for the Effect v4 code (packages/** and apps/console/**).
 // Every rule here exists because a worker (or I) produced the failure it
-// bans. A violation is legal only with an inline marker carrying a
+// bans. Console elements require their exact ui-* rule above the builder.
+// Other violations require an inline marker carrying a
 // written reason:
 //
 //   const x = Date.now() // slop: clock service lives behind this adapter
@@ -24,6 +25,12 @@ import { SyntaxKind as K } from "typescript-api/ast";
 import * as is from "typescript-api/ast/is";
 import { API } from "typescript-api/sync";
 
+import { primitiveInventory } from "../apps/console/e2e/overview/primitive-inventory.ts";
+import design from "../packages/design/package.json" with { type: "json" };
+import { checkConsolePattern } from "./console-patterns.mjs";
+
+const rawColour =
+  /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|oklch|oklab|hwb|lab|lch)\(/iu;
 const ROOT = path.join(import.meta.dirname, "..");
 const SCOPE_DIRS = ["packages", "apps/console"];
 const MAX_LINES = 300;
@@ -78,6 +85,11 @@ const RULES = [
   "no-console",
   "no-clamp",
   "boundary",
+  "ui-heading",
+  "ui-button",
+  "ui-field",
+  "ui-table",
+  "ui-status",
   "ui-token",
   "complexity",
   "file-length",
@@ -352,10 +364,14 @@ const scan = (tsPaths, cssPaths) => {
 
   const checkUiLiteral = (file, node, fileName) => {
     const rawColor =
-      is.isStringLiteral(node) &&
+      (is.isStringLiteral(node) ||
+        node.kind === K.NoSubstitutionTemplateLiteral ||
+        node.kind === K.TemplateHead ||
+        node.kind === K.TemplateMiddle ||
+        node.kind === K.TemplateTail) &&
       isUiFile(fileName) &&
       !isDesignPkg(fileName) &&
-      /#[0-9a-fA-F]{3,8}\b/u.test(node.text);
+      rawColour.test(node.text);
     if (rawColor) {
       report(
         file.fileName,
@@ -443,7 +459,27 @@ const scan = (tsPaths, cssPaths) => {
       });
     }
 
+    const ancestors = [];
+    const checkUI = isUiFile(fileName);
+    const lines = file.text.split("\n");
+    const flag = (node, rule, detail) => {
+      const { line } = file.getLineAndCharacterOfPosition(node.getStart());
+      const marker = `// ${rule}: `;
+      const previous = lines[line - 1]?.trim() ?? "";
+      if (previous.startsWith(marker) && previous.slice(marker.length).trim()) {
+        return;
+      }
+      found.push({
+        detail,
+        file: path.relative(ROOT, fileName),
+        line: line + 1,
+        rule,
+      });
+    };
     const visit = (node) => {
+      if (checkUI) {
+        checkConsolePattern(node, ancestors, flag);
+      }
       checkTypes(file, node);
       checkFlow(file, node);
       checkAccess(file, node);
@@ -453,11 +489,12 @@ const scan = (tsPaths, cssPaths) => {
       checkImports(file, node, fileName);
       checkUiLiteral(file, node, fileName);
       checkFunctionShape(file, node);
+      ancestors.push(node);
       node.forEachChild(visit);
+      ancestors.pop();
     };
     file.forEachChild(visit);
 
-    const lines = file.text.split("\n");
     for (const [i, text] of lines.entries()) {
       checkLine(fileName, file, i, text);
     }
@@ -475,7 +512,7 @@ const scan = (tsPaths, cssPaths) => {
       if (SLOP.test(line) || markedAbove) {
         continue;
       }
-      if (/#[0-9a-fA-F]{3,8}\b/u.test(line) && !isTokenFile) {
+      if (rawColour.test(line) && !isTokenFile) {
         found.push({
           detail: "raw colour outside tokens.css",
           file: path.relative(ROOT, fileName),
@@ -516,8 +553,19 @@ const fixturePass = [];
 if (existsSync(failingDir) && existsSync(passingDir)) {
   const failing = walk(failingDir, /\.ts$/u);
   const passing = walk(passingDir, /\.ts$/u);
-  const failingFound = scan(failing, []);
-  const passingFound = scan(passing, []);
+  const badCss = walk(failingDir, /\.css$/u);
+  const goodCss = walk(passingDir, /\.css$/u);
+  const failingFound = scan(failing, badCss);
+  const passingFound = scan(passing, goodCss);
+  for (const css of badCss) {
+    if (
+      !failingFound.some(
+        (v) => v.file === path.relative(ROOT, css) && v.rule === "ui-token"
+      )
+    ) {
+      fixtureFailures.push(`${path.relative(ROOT, css)}: expected ui-token`);
+    }
+  }
 
   for (const fileName of failing) {
     // The rule a failing fixture exercises rides in its header:
@@ -539,7 +587,7 @@ if (existsSync(failingDir) && existsSync(passingDir)) {
       );
     }
   }
-  for (const fileName of passing) {
+  for (const fileName of [...passing, ...goodCss]) {
     const hit = passingFound.filter(
       (v) => v.file === path.relative(ROOT, fileName)
     );
@@ -566,8 +614,17 @@ if (existsSync(failingDir) && existsSync(passingDir)) {
   fixtureFailures.push("fixture set missing: scripts/ts-slop-fixtures");
 }
 
+const unclassified = Object.keys(design.exports).filter(
+  (key) =>
+    !primitiveInventory.some(
+      (entry) => entry.exportPath === key && entry.kind !== "missing-example"
+    )
+);
 const violations = scan(repoFiles, repoCss);
 const problems = [
+  ...unclassified.map(
+    (key) => `Classify design export ${key} in the Console gallery inventory`
+  ),
   ...fixtureFailures,
   ...fixturePass,
   ...violations.map((v) => `${v.file}:${v.line} ${v.rule}: ${v.detail}`),

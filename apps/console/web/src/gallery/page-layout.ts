@@ -1,7 +1,7 @@
+import { CollectionToolbar } from "@homelab/design/CollectionToolbar";
 import { EmptyState } from "@homelab/design/EmptyState";
 import { Meter } from "@homelab/design/Meter";
 import { Inspector, PageLayout } from "@homelab/design/PageLayout";
-import { SkeletonRows } from "@homelab/design/Skeleton";
 import { Status } from "@homelab/design/Status";
 import { Schema } from "effect";
 import { UiSchema } from "effect/ui";
@@ -11,17 +11,22 @@ import { GalleryHeading } from "./heading.ts";
 
 import "./page-layout.css";
 
-const Message = UiSchema.TaggedEnum({ Closed: {}, Selected: {} });
+const Message = UiSchema.TaggedEnum({
+  Closed: {},
+  Searched: { value: Schema.String },
+  Selected: {},
+});
 const app = "knowledge-embedder-7c8d9e0f2";
 
 export const PageLayoutGallery = Html.component({
   message: Message,
-  model: Schema.Struct({ selected: Schema.Boolean }),
+  model: Schema.Struct({ search: Schema.String, selected: Schema.Boolean }),
   name: "PageLayoutGallery",
 }).make({
-  init: () => ({ selected: false }),
+  init: () => ({ search: "", selected: false }),
   update: {
     Closed: ($) => $.evolve({ selected: false }),
+    Searched: ($, { value }) => $.evolve({ search: value }),
     Selected: ($) => $.evolve({ selected: true }),
   },
   view: (h, model) => {
@@ -48,11 +53,27 @@ export const PageLayoutGallery = Html.component({
             title: "Overview",
           }),
           PageLayout(h, {
-            body: SkeletonRows(h, { label: "Loading applications", rows: 2 }),
+            body: "knowledge".includes(model.search.trim().toLowerCase())
+              ? h.div.children(
+                  h.strong.children("Knowledge"),
+                  " · ",
+                  Status(h, "neutral", "Scaled to zero")
+                )
+              : EmptyState(h, { icon: "search", reason: "No matching apps" }),
             headingLevel: 3,
             layout: "collection",
             title: "Apps",
-            toolbar: h.div.class("muted").children("All apps · Sorted by name"),
+            toolbar: CollectionToolbar(h, {
+              active: model.search
+                ? [{ id: "search", label: "Search", value: model.search }]
+                : [],
+              id: h.id("gallery-search"),
+              label: "Search example apps",
+              onRemove: () => Message.Searched({ value: "" }),
+              onSearch: (value) => Message.Searched({ value }),
+              placeholder: "Search apps…",
+              search: model.search,
+            }),
           }),
           PageLayout(h, {
             body: h.button

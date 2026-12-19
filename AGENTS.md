@@ -35,3 +35,5 @@ Comments and docs say why the code is the way it is now; history belongs in git.
 ## Console UI
 
 Read [DESIGN.md](DESIGN.md) before changing the Console or its shared design components. Use its page compositions, plain-language status guidance and fixture review checklist.
+
+Start with the gallery and shared design components. Run `node scripts/ts-slop.mjs` for fast feedback on [Console component rules](DESIGN.md#keep-the-component-choices-consistent). Explain any specialized exception on the individual element.

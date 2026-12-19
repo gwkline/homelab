@@ -1,6 +1,7 @@
 import type { WatchStatus } from "@homelab/api/machines";
 import { DataTable } from "@homelab/design/DataTable";
 import { Freshness } from "@homelab/design/Freshness";
+import { Status } from "@homelab/design/Status";
 import { Data } from "@homelab/design/Text";
 import type { PodSummary } from "@homelab/domain/pod";
 import { AsyncResult } from "effect/reactivity";
@@ -14,6 +15,26 @@ import {
   podOrder,
   sourceOf,
 } from "./machine-page-def.ts";
+
+const phaseKind = (phase: string) => {
+  switch (phase) {
+    case "Running": {
+      return "ok";
+    }
+    case "Pending": {
+      return "warn";
+    }
+    case "Failed": {
+      return "danger";
+    }
+    case "Succeeded": {
+      return "neutral";
+    }
+    default: {
+      return "unknown";
+    }
+  }
+};
 
 const freshnessWord = <M>(h: Html.H<M>, status: WatchStatus) =>
   Freshness(h, {
@@ -95,15 +116,11 @@ export const Pods = MachinePageDef.fragment(
                                     ),
                                     rowH.td.children(pod.namespace),
                                     rowH.td.children(
-                                      rowH.span
-                                        .attrs({ "data-status": pod.phase })
-                                        .class("status")
-                                        .children(
-                                          rowH.span
-                                            .class("status-dot")
-                                            .attrs({ "aria-hidden": "true" }),
-                                          pod.phase
-                                        ),
+                                      Status(
+                                        rowH,
+                                        phaseKind(pod.phase),
+                                        pod.phase
+                                      ),
                                       ...(pod.waitingReason === null
                                         ? []
                                         : [

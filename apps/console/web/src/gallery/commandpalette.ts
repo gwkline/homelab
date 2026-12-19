@@ -90,7 +90,12 @@ export const CommandPaletteGallery = Html.component({
             ),
           h.button
             .attrs({ type: "button" })
-            .class("palette-demo-toggle")
+            .class(
+              "button",
+              "button-secondary",
+              "button-sm",
+              "palette-demo-toggle"
+            )
             .on("click", CommandPaletteMessage.ToggledDemoOpen())
             .children(
               model.open ? "Close the demo palette" : "Open the demo palette"

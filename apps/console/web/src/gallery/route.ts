@@ -4,6 +4,7 @@
 // theme rides the shell's own toggle, so both themes are one click
 // apart on the same page. Each primitive task adds one file beside
 // this one; the registry composes them here and nowhere else.
+import { PageHeader } from "@homelab/design/PageHeader";
 import { Schema } from "effect";
 import { Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
@@ -92,7 +93,7 @@ export const GalleryLive = GalleryDef.make({
       .attrs({ "aria-label": "Design gallery" })
       .class("page")
       .children(
-        h.h1.class("page-title").children("Design gallery"),
+        PageHeader(h, { title: "Design gallery" }),
         h.p
           .class("muted")
           .children(

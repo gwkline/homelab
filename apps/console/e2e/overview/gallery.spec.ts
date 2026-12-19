@@ -56,6 +56,12 @@ for (const width of [320, 390, 1280]) {
     await expect(layouts.locator(".page-layout")).toHaveCount(5);
     await expect(page.locator("main h1")).toHaveCount(1);
     await expect(layouts.getByRole("heading", { level: 3 })).toHaveCount(5);
+    const search = layouts.getByLabel("Search example apps", { exact: true });
+    await search.fill("missing");
+    await expect(layouts.getByText("No matching apps")).toBeVisible();
+    await search.fill("knowledge");
+    await expect(layouts.getByText("Scaled to zero")).toBeVisible();
+    await search.fill("");
     const trigger = layouts.getByRole("button", {
       name: "knowledge-embedder-7c8d9e0f2",
     });
@@ -71,6 +77,10 @@ for (const width of [320, 390, 1280]) {
     ).toBe(true);
     await page.setViewportSize({ height: 1800, width });
     await layouts.screenshot({ path: testInfo.outputPath("layouts.png") });
+    await page.getByRole("button", { name: "Switch to dark theme" }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    await inspector.focus();
+    await layouts.screenshot({ path: testInfo.outputPath("layouts-dark.png") });
     await page.keyboard.press("Escape");
     await expect(trigger).toBeFocused();
     await trigger.click();

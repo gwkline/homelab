@@ -25,6 +25,11 @@ export const primitiveInventory: readonly PrimitiveInventoryEntry[] = [
     gallerySection: "Checkbox and Switch",
     kind: "visual",
   },
+  {
+    exportPath: "./CollectionToolbar",
+    gallerySection: "Page layouts",
+    kind: "visual",
+  },
   { exportPath: "./CodeBlock", gallerySection: "CodeBlock", kind: "visual" },
   {
     exportPath: "./CommandPalette",

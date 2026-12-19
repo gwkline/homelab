@@ -80,7 +80,7 @@ export const ActivityStrip = EventsPageDef.fragment(
           : null,
         active
           ? h.button
-              .class("activity-reset")
+              .class("button", "button-ghost", "button-sm", "activity-reset")
               .attrs({ type: "button" })
               .on("click", { _tag: "SearchChanged", interval: undefined })
               .children(

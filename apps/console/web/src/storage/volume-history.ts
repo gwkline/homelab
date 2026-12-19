@@ -97,6 +97,7 @@ export const VolumeHistory = Page.fragment(
                 )
           ),
           h.button
+            .class("button", "button-secondary", "button-sm")
             .attrs({ type: "button" })
             .on("click", StorageMessage.ClearSelection())
             .children("Close detail")

@@ -66,51 +66,48 @@ export const DataTableUrlGallery = <M>(h: Html.H<M>) => {
     .class("panel")
     .children(
       GalleryHeading(h, "DataTable URL state"),
-      h.div
-        .class("panel-body")
-        .children(
-          h.table
-            .class("data-table")
-            .children(
-              h.caption
-                .class("sr-only")
-                .children("Machines as the encoded state arranges them"),
-              h.thead.children(
-                h.tr.children(
-                  ...visible.map((column) =>
-                    h.th
-                      .class(column === "cpu" ? "num" : "")
-                      .children(LABELS[column])
-                  )
-                )
-              ),
-              h.tbody.children(
-                ...ROWS.map((row) =>
-                  h.tr
-                    .key(row.name)
-                    .children(
-                      ...visible.map((column) =>
-                        h.td
-                          .class(column === "cpu" ? "num" : "")
-                          .children(
-                            column === "cpu" ? `${row.cpu}` : row[column]
-                          )
-                      )
-                    )
+      h.div.class("panel-body").children(
+        // ui-table: The URL demo isolates column order with a caption and a fixed set of rows.
+        h.table
+          .class("data-table")
+          .children(
+            h.caption
+              .class("sr-only")
+              .children("Machines as the encoded state arranges them"),
+            h.thead.children(
+              h.tr.children(
+                ...visible.map((column) =>
+                  h.th
+                    .class(column === "cpu" ? "num" : "")
+                    .children(LABELS[column])
                 )
               )
             ),
-          h.p
-            .class("url-state-line")
-            .children(
-              h.span.class("url-state-label").children("Encoded: "),
-              h.code.children(encoded)
-            ),
-          h.p
-            .class("muted")
-            .children(
-              `Decoded back to sort ${decoded.sort?.column ?? "none"} and ${decoded.filters.length} filter(s) — the same words, read again.`
+            h.tbody.children(
+              ...ROWS.map((row) =>
+                h.tr
+                  .key(row.name)
+                  .children(
+                    ...visible.map((column) =>
+                      h.td
+                        .class(column === "cpu" ? "num" : "")
+                        .children(column === "cpu" ? `${row.cpu}` : row[column])
+                    )
+                  )
+              )
             )
-        )
+          ),
+        h.p
+          .class("url-state-line")
+          .children(
+            h.span.class("url-state-label").children("Encoded: "),
+            h.code.children(encoded)
+          ),
+        h.p
+          .class("muted")
+          .children(
+            `Decoded back to sort ${decoded.sort?.column ?? "none"} and ${decoded.filters.length} filter(s) — the same words, read again.`
+          )
+      )
     );
 };

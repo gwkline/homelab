@@ -98,6 +98,7 @@ export const ServiceList = Page.fragment(
       watch.podsStatus
     );
     const direction = descending ? "descending" : "ascending";
+    // ui-table: Service rows compare matched pods and port mappings alongside a mobile view.
     const table = h.table.attrs({ "aria-label": "Services" }).children(
       h.thead.children(
         h.tr.children(
@@ -109,6 +110,7 @@ export const ServiceList = Page.fragment(
               })
               .children(
                 h.button
+                  .class("button", "button-ghost", "button-sm")
                   .attrs({ "aria-label": `Sort by ${column}`, type: "button" })
                   .on("click", () => ({
                     _tag: "SearchChanged" as const,

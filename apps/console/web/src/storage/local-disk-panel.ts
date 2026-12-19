@@ -184,6 +184,7 @@ const Page = Def.make({
                     .children("Sort by name")
                 ),
                 h.div.class("storage-table-wrap").children(
+                  // ui-table: Directory sizes use a labelled scroll region to keep full paths and deltas together.
                   h.table
                     .class("storage-table")
                     .attrs({

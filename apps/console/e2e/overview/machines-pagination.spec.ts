@@ -36,6 +36,7 @@ test("narrow machine pages follow URL history, filter resets, and live bounds", 
   await expect(page).toHaveURL(/filter=agent-3/u);
   await expect(page).not.toHaveURL(/page=\d/u);
   await expect(page.getByText("Page 1 of 1")).toBeVisible();
+  await page.locator(".filter-disclosure summary").click();
   await page.getByRole("button", { name: "Not ready" }).click();
   await expect(page).toHaveURL(/readiness=not-ready/u);
   await expect(page.getByText("Showing 1–1 of 1 machines")).toBeVisible();
