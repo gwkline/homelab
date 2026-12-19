@@ -52,6 +52,7 @@ export const MachinesSummary = <M>(
   return h.ul
     .class("machines-summary")
     .attr("aria-label", "Cluster summary")
+    .attr("data-machine-count", String(watch.machines.length))
     .children(
       h.li
         .class("machines-tile")
