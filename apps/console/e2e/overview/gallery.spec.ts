@@ -54,6 +54,11 @@ for (const width of [320, 390, 1280]) {
     await page.goto(`${console.url}/gallery`);
     const layouts = page.getByRole("region", { name: "Page layouts" });
     await expect(layouts.locator(".page-layout")).toHaveCount(5);
+    expect(
+      await page
+        .locator("main")
+        .evaluate((main) => main.scrollWidth <= main.clientWidth)
+    ).toBe(true);
     await expect(page.locator("main h1")).toHaveCount(1);
     await expect(layouts.getByRole("heading", { level: 3 })).toHaveCount(5);
     const search = layouts.getByLabel("Search example apps", { exact: true });

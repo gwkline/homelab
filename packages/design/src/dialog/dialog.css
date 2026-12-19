@@ -80,7 +80,10 @@
 
 .dialog-gallery-row {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(calc(var(--s12) * 6), 1fr));
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(min(100%, calc(var(--s12) * 6)), 1fr)
+  );
   gap: var(--s4);
   align-items: start;
 }
