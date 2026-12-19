@@ -37,6 +37,7 @@ export const StorageMessage = UiSchema.TaggedEnum({
   HoveredHistory: { at: Schema.NullOr(Schema.Finite) },
   LocalDiskPanelChanged: {},
   PickedSort: { column: StorageSort },
+  ResetFilters: {},
   SelectedVolume: {
     claim: Schema.String,
     namespace: Schema.String,

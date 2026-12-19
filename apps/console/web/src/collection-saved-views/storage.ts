@@ -3,14 +3,12 @@ import { KeyValueStore } from "effect/persistence";
 import { Command } from "effect/ui";
 
 import {
+  CollectionPageScope,
   cleanSavedViews,
   CollectionSavedView,
   StoredSavedView,
 } from "./schema.ts";
-import type {
-  CollectionPageScope,
-  CollectionSavedView as SavedView,
-} from "./schema.ts";
+import type { CollectionSavedView as SavedView } from "./schema.ts";
 
 const KEY = "console.saved-filters.v1";
 const AllSavedViewsSchema = Schema.Array(StoredSavedView);
@@ -28,15 +26,7 @@ class WriteCollectionSavedViews extends Command.Service<WriteCollectionSavedView
   "console/WriteCollectionSavedViews",
   {
     args: {
-      scope: Schema.Literals([
-        "events",
-        "issues",
-        "namespaces",
-        "pods",
-        "services",
-        "storage",
-        "workloads",
-      ]),
+      scope: CollectionPageScope,
       views: SavedViewsSchema,
     },
     success: Schema.Boolean,

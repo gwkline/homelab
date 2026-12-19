@@ -5,6 +5,7 @@ import { MachineSavedFilter } from "../machines/saved-filter-decode.ts";
 const COLLECTION_SCOPES = [
   "events",
   "issues",
+  "jobs",
   "namespaces",
   "pods",
   "services",
@@ -17,12 +18,13 @@ export const CollectionScope = Schema.Literals([
   ...COLLECTION_SCOPES,
 ]);
 export type CollectionScope = typeof CollectionScope.Type;
-export type CollectionPageScope = (typeof COLLECTION_SCOPES)[number];
+export const CollectionPageScope = Schema.Literals(COLLECTION_SCOPES);
+export type CollectionPageScope = typeof CollectionPageScope.Type;
 
 export const CollectionSavedView = Schema.Struct({
   name: Schema.String,
   query: Schema.Record(Schema.String, Schema.String),
-  scope: Schema.Literals(COLLECTION_SCOPES),
+  scope: CollectionPageScope,
 });
 export type CollectionSavedView = typeof CollectionSavedView.Type;
 
@@ -56,7 +58,7 @@ export const SavedViewMessages = {
   SavedViewsStored: {
     feedback: Schema.String,
     savedViews: Schema.Array(CollectionSavedView),
-    scope: Schema.Literals(COLLECTION_SCOPES),
+    scope: CollectionPageScope,
     selectedView: Schema.String,
   },
   UpdatedSavedViewName: { value: Schema.String },

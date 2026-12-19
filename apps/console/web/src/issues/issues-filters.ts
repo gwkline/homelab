@@ -51,6 +51,7 @@ export const IssuesFilters = IssuesPageDef.fragment(
         h.label.children(
           h.span.children("Namespace"),
           h.select
+            .attr("data-filter", "namespace")
             .attrs({ "aria-label": "Namespace" })
             .value(search.namespace ?? "")
             .on("change", ({ value }) => ({
@@ -74,6 +75,7 @@ export const IssuesFilters = IssuesPageDef.fragment(
         h.label.children(
           h.span.children("Issue filter"),
           h.select
+            .attr("data-filter", "status")
             .attrs({ "aria-label": "Issue filter" })
             .value(search.status ?? "")
             .on("change", ({ value }) => ({

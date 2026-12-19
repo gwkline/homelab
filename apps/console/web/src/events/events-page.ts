@@ -92,21 +92,9 @@ const Events = Page.fragment((h, watch: EventsWatch, route: AppRoute) => {
     ],
     filters: h.div.class("events-controls").children(
       h.label.children(
-        h.span.children("Search Events"),
-        h.input
-          .attrs({
-            placeholder: "Reason, object or namespace",
-            type: "search",
-            value: search.filter ?? "",
-          })
-          .on("input", ({ value }) => ({
-            _tag: "SearchChanged" as const,
-            filter: value || undefined,
-          }))
-      ),
-      h.label.children(
         h.span.children("Namespace"),
         h.select
+          .attr("data-filter", "namespace")
           .attrs({ "aria-label": "Namespace" })
           .value(search.namespace ?? "")
           .on("change", ({ value }) => ({
@@ -130,6 +118,7 @@ const Events = Page.fragment((h, watch: EventsWatch, route: AppRoute) => {
       h.label.children(
         h.span.children("Type"),
         h.select
+          .attr("data-filter", "type")
           .attrs({ "aria-label": "Event type" })
           .value(search.type ?? "")
           .on("change", ({ value }) => ({
@@ -146,6 +135,7 @@ const Events = Page.fragment((h, watch: EventsWatch, route: AppRoute) => {
         h.span.children("Involved object"),
         h.input
           .attrs({
+            "data-filter": "involved",
             placeholder: "Kind/name",
             type: "search",
             value: search.involved ?? "",
@@ -154,6 +144,21 @@ const Events = Page.fragment((h, watch: EventsWatch, route: AppRoute) => {
             _tag: "SearchChanged" as const,
             involved: value || undefined,
           }))
+      ),
+      ...(["objectNamespace", "objectUid"] as const).map((key) =>
+        search[key] === undefined
+          ? null
+          : h.label.children(
+              h.span.children(
+                key === "objectUid" ? "Object UID" : "Object namespace"
+              ),
+              h.input
+                .attrs({ "data-filter": key, type: "text", value: search[key] })
+                .on("input", ({ value }) => ({
+                  _tag: "SearchChanged" as const,
+                  [key]: value || undefined,
+                }))
+            )
       )
     ),
     id: "events-filter",

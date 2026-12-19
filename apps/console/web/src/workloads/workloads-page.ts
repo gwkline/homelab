@@ -111,10 +111,34 @@ const collection = Page.fragment(
             ? [{ id: "revisions", label: "Revisions", value: "All" }]
             : []),
         ],
+        display: h.label.class("collection-sort").children(
+          h.span.children("Sort by"),
+          h.select
+            .attrs({ "aria-label": "Sort by" })
+            .value(sort)
+            .on("change", ({ value }) => ({
+              _tag: "Changed" as const,
+              sort: sortOf(value),
+            }))
+            .children(
+              ...(
+                [
+                  "name",
+                  "namespace",
+                  "kind",
+                  "pods",
+                  "health",
+                  "age",
+                  "readiness",
+                ] as const
+              ).map((value) => h.option.attrs({ value }).children(value))
+            )
+        ),
         filters: h.div.class("workloads-controls").children(
           h.label.children(
             h.span.children("Namespace"),
             h.select
+              .attr("data-filter", "namespace")
               .attrs({ "aria-label": "Namespace" })
               .value(search.namespace ?? "")
               .on("change", ({ value }) => ({
@@ -133,6 +157,7 @@ const collection = Page.fragment(
               .attrs({
                 "aria-label": "Show inactive owned revisions",
                 checked: search.revisions === "all" ? "checked" : undefined,
+                "data-filter": "revisions",
                 type: "checkbox",
               })
               .on("change", ({ checked }) => ({
@@ -140,29 +165,6 @@ const collection = Page.fragment(
                 revisions: checked ? ("all" as const) : undefined,
               })),
             "Show inactive revisions"
-          ),
-          h.label.children(
-            h.span.children("Sort by"),
-            h.select
-              .attrs({ "aria-label": "Sort by" })
-              .value(sort)
-              .on("change", ({ value }) => ({
-                _tag: "Changed" as const,
-                sort: sortOf(value),
-              }))
-              .children(
-                ...(
-                  [
-                    "name",
-                    "namespace",
-                    "kind",
-                    "pods",
-                    "health",
-                    "age",
-                    "readiness",
-                  ] as const
-                ).map((value) => h.option.attrs({ value }).children(value))
-              )
           )
         ),
         id: "workload-filter",

@@ -1,4 +1,3 @@
-import { CollectionToolbar } from "@homelab/design/CollectionToolbar";
 import { PageHeader } from "@homelab/design/PageHeader";
 import { Command, Component, Router } from "effect/ui";
 
@@ -6,6 +5,7 @@ import { readQuery, readStream } from "../data/reading.ts";
 import { AppRoute } from "../registry/routes.ts";
 import { StorageQueries } from "./queries.ts";
 import { StorageCollection, StorageStatus } from "./storage-collection.ts";
+import { StorageFilters } from "./storage-filters.ts";
 import {
   StorageMessage,
   StoragePageDef,
@@ -37,7 +37,6 @@ const StoragePage = StoragePageDef.make({
             Router.patchSearch(AppRoute, route, {
               claim: undefined,
               namespace: value || undefined,
-              node: undefined,
               page: undefined,
             }).pipe(Command.asNoop)
           )
@@ -117,6 +116,20 @@ const StoragePage = StoragePageDef.make({
         }).pipe(Command.asNoop)
       );
     },
+    ResetFilters: ($) => {
+      const { route } = $.props;
+      return route._tag === "Storage"
+        ? $.run(
+            Router.patchSearch(AppRoute, route, {
+              claim: undefined,
+              filter: undefined,
+              namespace: undefined,
+              node: undefined,
+              page: undefined,
+            }).pipe(Command.asNoop)
+          )
+        : $.model;
+    },
     SelectedVolume: ($, { claim, namespace, node }) => {
       const { route } = $.props;
       return route._tag === "Storage"
@@ -162,19 +175,7 @@ const StoragePage = StoragePageDef.make({
           fallback: () =>
             h.p.attr("role", "status").children("Loading host storage status…"),
         }),
-        CollectionToolbar(h, {
-          active: route.search.filter
-            ? [{ id: "search", label: "Search", value: route.search.filter }]
-            : [],
-          id: "storage-filter",
-          label: "Filter volumes",
-          onClear: () => StorageMessage.UpdatedFilter({ value: "" }),
-          onRemove: () => StorageMessage.UpdatedFilter({ value: "" }),
-          onSearch: (value) => StorageMessage.UpdatedFilter({ value }),
-          placeholder: "Search namespace or claim…",
-          savedViews: h.children.savedViews(),
-          search: route.search.filter ?? "",
-        }),
+        StorageFilters(h, route, snapshot),
         h.div.class("storage-insight-controls").children(
           h.label.children(
             h.span.children("Comparison period"),
@@ -200,59 +201,7 @@ const StoragePage = StoragePageDef.make({
                   h.option.attrs({ value }).children(label)
                 )
               )
-          ),
-          snapshot === null
-            ? null
-            : h.label.children(
-                h.span.children("Namespace scope"),
-                h.select
-                  .attrs({ "aria-label": "Namespace scope" })
-                  .value(route.search.namespace ?? "")
-                  .on("change", ({ value }) =>
-                    StorageMessage.ChangeNamespace({ value })
-                  )
-                  .children(
-                    h.option.attrs({ value: "" }).children("All namespaces"),
-                    ...[
-                      ...new Set(
-                        snapshot.volumes.map((volume) => volume.namespace)
-                      ),
-                    ]
-                      .toSorted()
-                      .map((namespace) =>
-                        h.option.attrs({ value: namespace }).children(namespace)
-                      )
-                  )
-              ),
-          snapshot === null
-            ? null
-            : h.label.children(
-                h.span.children("Node scope"),
-                h.select
-                  .attrs({ "aria-label": "Node scope" })
-                  .value(route.search.node ?? "")
-                  .on("change", ({ value }) =>
-                    StorageMessage.ChangeNode({ value })
-                  )
-                  .children(
-                    h.option
-                      .attrs({ value: "" })
-                      .children("All observed nodes"),
-                    ...[
-                      ...new Set(
-                        snapshot.volumes.flatMap((volume) =>
-                          volume.observations.flatMap((observation) =>
-                            observation.node === null ? [] : [observation.node]
-                          )
-                        )
-                      ),
-                    ]
-                      .toSorted()
-                      .map((node) =>
-                        h.option.attrs({ value: node }).children(node)
-                      )
-                  )
-              )
+          )
         ),
         StorageStatus(h, {
           snapshot,
