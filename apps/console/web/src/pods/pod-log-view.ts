@@ -162,7 +162,7 @@ const renderLogOutcome = <M>(
       ),
     (logData?.status === "live" || logData?.status === "stale") && !staleLogs
       ? h.pre
-          .attrs({ "aria-label": "Redacted container logs" })
+          .attrs({ "aria-label": "Redacted container logs", tabindex: "0" })
           .children(
             ...visibleLines.map((line, index) =>
               h.code
