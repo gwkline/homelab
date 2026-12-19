@@ -3,16 +3,12 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-// SP-18: one command regenerates every screenshot deterministically.
-// Boots the assembled console server (the fixture boundaries, the
-// static serving) on an ephemeral port, drives the real app in
-// Chromium at three widths in both themes, writes the matrix under
-// docs/screens/console/shots/, and fails on any axe violation —
-// accessibility is part of the screenshot's contract, not a garnish.
 import { AxeBuilder } from "@axe-core/playwright";
 import { NodeRuntime } from "@effect/platform-node";
 import { Config, ConfigProvider, Effect } from "effect";
 import { chromium } from "playwright";
+
+import { baseline, reconnectingPods, reveal } from "./baseline.ts";
 
 // Paths resolve from this harness's own module, so the command runs
 // from the repo root or the app folder with the same result.
@@ -20,18 +16,24 @@ const APP_ROOT = path.resolve(import.meta.dirname, "../..");
 const REPO_ROOT = path.resolve(APP_ROOT, "../..");
 const DEV_ENTRY = path.join(APP_ROOT, "server/src/dev.ts");
 const WEB_DIST = path.join(APP_ROOT, "web/dist");
-const DEFAULT_OUT_DIR = path.join(REPO_ROOT, "docs/screens/console/shots");
-const OVERVIEW_ROUTE = "/";
-const MACHINES_ROUTE = "/machines";
-// The fixture world's named machine: the detail page's shot uses the
-// node every scenario keeps, so the archive shows the reference
-// slice's second half too.
-const MACHINE_ROUTE = "/machines/server";
-const GALLERY_ROUTE = "/gallery";
+// slop: the archive entry point selects the full review matrix explicitly
+const review = process.env.CONSOLE_SHOTS_BASELINE === "true";
+const DEFAULT_OUT_DIR = path.join(
+  REPO_ROOT,
+  "docs/screens/console",
+  review ? "baseline" : "shots"
+);
+const archive = [
+  ["overview", "/", ".capacity-card:visible"],
+  ["machines", "/machines", ".machines-results:visible"],
+  ["machine", "/machines/server", '[aria-label="Conditions for server"]'],
+  ["gallery", "/gallery", '[aria-label="Design gallery"]'],
+] as const;
+const instant = "2026-12-10T11:00:00Z";
 const THEME_KEY = "console.theme";
 // slop: the screenshot harness's own opt-in mode is a process entrypoint setting
 const OVERVIEW_ONLY = process.env.CONSOLE_SHOTS_OVERVIEW_ONLY === "true";
-const WIDTHS = [320, 390, 1280, 1920] as const;
+const widths = review ? [390, 1280] : [320, 390, 1280, 1920];
 const THEMES = ["dark", "light"] as const;
 
 // The console server serving the built web app from web/dist. The
@@ -62,8 +64,9 @@ const startServer = (): Promise<{
           // slop: the spawn env is this entry point's own wiring
           ...process.env,
           CONSOLE_AUTH_DIR: authDir,
+          CONSOLE_FIXTURE_LOCAL_DISK: String(review),
           CONSOLE_PORT: "0",
-          CONSOLE_SHOTS_NOW: "2026-12-10T11:00:00Z",
+          CONSOLE_SHOTS_NOW: instant,
           CONSOLE_TRUST_TAILNET_LOGIN: "true",
           CONSOLE_WEB_DIST: WEB_DIST,
         },
@@ -120,72 +123,77 @@ const run = async (outDir: string): Promise<void> => {
   // a shot fails.
   // slop: the cleanup boundary, not a failure flow
   try {
-    for (const theme of THEMES) {
-      const context = await browser.newContext({
-        extraHTTPHeaders: { "tailscale-user-login": "fixture@example.test" },
-      });
-      await context.addInitScript(
-        ([key, value]) => {
-          window.localStorage.setItem(key, value);
-        },
-        [THEME_KEY, theme]
-      );
-      const page = await context.newPage();
-      // Every capture runs with motion reduced: the repo's own
-      // contract is that every animation turns off under
-      // prefers-reduced-motion, so this both freezes the frame for a
-      // byte-deterministic screenshot and mechanically enforces that
-      // contract — an animation without its off-switch shows up here
-      // as regeneration churn.
-      await page.emulateMedia({ reducedMotion: "reduce" });
-      for (const width of WIDTHS) {
-        await page.setViewportSize({ height: 800, width });
-        for (const [name, route, ready] of [
-          ["overview", OVERVIEW_ROUTE, ".capacity-card:visible"],
-          ["machines", MACHINES_ROUTE, ".machines-results:visible"],
-          ["machine", MACHINE_ROUTE, '[aria-label="Conditions for server"]'],
-          ["gallery", GALLERY_ROUTE, '[aria-label="Design gallery"]'],
-        ] as const) {
-          if (OVERVIEW_ONLY && name !== "overview") {
-            continue;
-          }
-          await page.goto(`http://127.0.0.1:${server.port}${route}`);
-          // The page must answer before a screenshot is honest: a
-          // connecting page is a state, not the one we archive.
-          await waitForText(page, ready);
-          // The capture must also be deterministic: the self-hosted
-          // woff2 faces swap in asynchronously, and a screenshot taken
-          // mid-swap rasterises fallback glyphs — different bytes on
-          // every run. Fonts ready, then two frames so the swapped
-          // text has painted, THEN the shot.
-          await page.evaluate(async () => {
-            await document.fonts.ready;
-            await new Promise<void>((resolve) => {
-              // slop: in-page paint settle, one frame is the page's own
-              // primitive and Effect does not exist inside the browser
-              requestAnimationFrame(() => {
+    await Promise.all(
+      THEMES.map(async (theme) => {
+        const context = await browser.newContext({
+          extraHTTPHeaders: { "tailscale-user-login": "fixture@example.test" },
+          locale: "en-US",
+          reducedMotion: "reduce",
+          timezoneId: "UTC",
+        });
+        await context.addInitScript(
+          ([key, value]) => {
+            window.localStorage.setItem(key, value);
+          },
+          [THEME_KEY, theme]
+        );
+
+        for (const width of widths) {
+          for (const [name, route, ready] of review ? baseline : archive) {
+            if (OVERVIEW_ONLY && name !== "overview") {
+              continue;
+            }
+            const page = await context.newPage();
+            page.setDefaultTimeout(10_000);
+            await page.setViewportSize({ height: 800, width });
+            await page.clock.setFixedTime(new Date(instant));
+            if (name === "disconnected") {
+              await reconnectingPods(page);
+            }
+            process.stdout.write(`opening ${name} (${theme} ${width})\n`);
+            await page.goto(`http://127.0.0.1:${server.port}${route}`);
+            // The page must answer before a screenshot is honest: a
+            // connecting page is a state, not the one we archive.
+            await waitForText(page, ready);
+            await reveal(page, name);
+            // Keep a click from highlighting the control that replaces it.
+            await page.mouse.move(0, 0);
+
+            // The capture must also be deterministic: the self-hosted
+            // woff2 faces swap in asynchronously, and a screenshot taken
+            // mid-swap rasterises fallback glyphs — different bytes on
+            // every run. Fonts ready, then two frames so the swapped
+            // text has painted, THEN the shot.
+            await page.evaluate(async () => {
+              await document.fonts.ready;
+              await new Promise<void>((resolve) => {
+                // slop: in-page paint settle, one frame is the page's own
+                // primitive and Effect does not exist inside the browser
                 requestAnimationFrame(() => {
-                  resolve();
+                  requestAnimationFrame(() => {
+                    resolve();
+                  });
                 });
               });
             });
-          });
-          // The app scrolls inside the viewport; expand that scroll container for evidence.
-          await page.addStyleTag({
-            content:
-              ".shell, .main-col { height: auto !important; overflow: visible !important; } .main { overflow: visible !important; }",
-          });
-          const file = `${outDir}/${theme}-${width}-${name}.png`;
-          await page.screenshot({ fullPage: true, path: file });
-          process.stdout.write(`shot ${file}\n`);
-          const results = await new AxeBuilder({ page }).analyze();
-          for (const violation of results.violations) {
-            violations.push(`${file}: ${violation.id} — ${violation.help}`);
+            // The app scrolls inside the viewport; expand that scroll container for evidence.
+            await page.addStyleTag({
+              content:
+                ".shell, .main-col { height: auto !important; overflow: visible !important; } .main { overflow: visible !important; }",
+            });
+            const file = `${outDir}/${theme}-${width}-${name}.png`;
+            await page.screenshot({ fullPage: true, path: file });
+            process.stdout.write(`shot ${file}\n`);
+            const results = await new AxeBuilder({ page }).analyze();
+            await page.close();
+            for (const violation of results.violations) {
+              violations.push(`${file}: ${violation.id} — ${violation.help}`);
+            }
           }
         }
-      }
-      await context.close();
-    }
+        await context.close();
+      })
+    );
   } finally {
     await browser.close();
     await server.close();

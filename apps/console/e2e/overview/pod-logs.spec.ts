@@ -19,6 +19,17 @@ test("Pod logs are on-demand, bounded, searchable and identity scoped", async ({
   await expect(diagnostics).toContainText("synthetic container message 100");
   await expect(diagnostics).toContainText("bounded tail 100 · following");
 
+  const output = diagnostics.getByLabel("Redacted container logs");
+  await diagnostics
+    .getByRole("button", { name: "Clear logs and close" })
+    .focus();
+  await page.keyboard.press("Tab");
+  await expect(output).toBeFocused();
+  await page.keyboard.press("PageDown");
+  await expect
+    .poll(() => output.evaluate((node) => node.scrollTop))
+    .toBeGreaterThan(0);
+
   const container = diagnostics.getByRole("combobox", {
     name: "Log container",
   });
