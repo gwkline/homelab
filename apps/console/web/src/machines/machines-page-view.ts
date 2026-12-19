@@ -1,7 +1,7 @@
 import { CollectionToolbar } from "@homelab/design/CollectionToolbar";
 // The Machines page's view and list-control fragments.
 import { SavedFilters } from "@homelab/design/DataTable/SavedFilters";
-import { PageHeader } from "@homelab/design/PageHeader";
+import { PageLayout } from "@homelab/design/PageLayout";
 
 import { readStream } from "../data/reading.ts";
 import { AppRoute } from "../registry/routes.ts";
@@ -9,6 +9,45 @@ import { listBodyFragment } from "./machines-list.ts";
 import { MachinesMessage, MachinesPageDef } from "./machines-page-def.ts";
 import type { SortColumn } from "./machines-page-def.ts";
 import type { MachineSavedFilter } from "./saved-filter-decode.ts";
+
+const sortOptions = [
+  ["name", "Machine"],
+  ["status", "Status"],
+  ["cpu", "CPU"],
+  ["memory", "Memory"],
+  ["disk", "Fullest claim"],
+  ["roles", "Role"],
+  ["ip", "Address"],
+  ["age", "Age"],
+  ["change", "Last change"],
+] as const;
+
+const MachineSort = MachinesPageDef.fragment(
+  (h, sort: SortColumn, dir: "asc" | "desc") =>
+    h.div.class("machine-sort").children(
+      h.select
+        .attrs({ "aria-label": "Sort machines" })
+        .value(sort)
+        .on("change", ({ value }) => {
+          const selected = sortOptions.find(([key]) => key === value);
+          return selected
+            ? MachinesMessage.PressedSort({ column: selected[0] })
+            : undefined;
+        })
+        .children(
+          ...sortOptions.map(([key, label]) =>
+            h.option.attrs({ value: key }).children(`Sort by ${label}`)
+          )
+        ),
+      h.button
+        .attrs({
+          "aria-label": dir === "asc" ? "Sort descending" : "Sort ascending",
+          type: "button",
+        })
+        .on("click", MachinesMessage.PressedSort({ column: sort }))
+        .children(dir === "asc" ? "↑" : "↓")
+    )
+);
 
 const MachineFilterBar = MachinesPageDef.fragment(
   (
@@ -139,84 +178,87 @@ export const MachinesPageView = MachinesPageDef.fragment(
         (reading.data?.machines ?? []).flatMap((machine) => machine.roles)
       ),
     ].toSorted();
-    return h.section
-      .attrs({ "aria-label": "Machines" })
-      .class("page", "machines-page")
-      .children(
-        PageHeader(h, {
-          title:
-            capacity === undefined
-              ? "Machines"
-              : `Machines · ${capacity.toUpperCase()} readings`,
-        }),
-        reading.data === null
-          ? h.p.attr("role", "status").children("Connecting to the cluster…")
-          : [
-              CollectionToolbar(h, {
-                active: [
-                  ...(filter === ""
-                    ? []
-                    : [{ id: "search", label: "Search", value: filter }]),
-                  ...(readiness === undefined
-                    ? []
-                    : [
-                        {
-                          id: "readiness",
-                          label: "Readiness",
-                          value: readiness,
-                        },
-                      ]),
-                  ...(role === undefined
-                    ? []
-                    : [{ id: "role", label: "Role", value: role }]),
-                  ...(unhealthy === "true"
-                    ? [
-                        {
-                          id: "unhealthy",
-                          label: "Health",
-                          value: "Unhealthy",
-                        },
-                      ]
-                    : []),
-                ],
-                filters: MachineFilterBar(h, {
-                  readiness: readiness ?? "",
-                  role,
-                  roles,
-                  unhealthy: unhealthy === "true",
-                }),
-                id: "machines-filter",
-                label: "Filter machines",
-                onClear: () => MachinesMessage.ResetFilters(),
-                onRemove: (id) => {
-                  if (id === "search") {
-                    return MachinesMessage.UpdatedFilter({ value: "" });
-                  }
-                  if (id === "readiness") {
-                    return MachinesMessage.UpdatedReadiness({ value: "" });
-                  }
-                  if (id === "role") {
-                    return MachinesMessage.UpdatedRole({ value: "" });
-                  }
-                  return MachinesMessage.UpdatedUnhealthy({ value: false });
+    const title =
+      capacity === undefined
+        ? "Machines"
+        : `Machines · ${capacity.toUpperCase()} readings`;
+    if (reading.data === null) {
+      return PageLayout(h, {
+        body: h.p.attr("role", "status").children("Connecting to the cluster…"),
+        layout: "collection",
+        title,
+      });
+    }
+    return PageLayout(h, {
+      body: h.div.class("machines-page").children(
+        listBodyFragment(h, reading.data, reading, {
+          capacity,
+          dir,
+          filter,
+          page,
+          pageSize,
+          readiness,
+          role,
+          sort,
+          unhealthy: unhealthy === "true",
+        })
+      ),
+      layout: "collection",
+      title,
+      toolbar: CollectionToolbar(h, {
+        active: [
+          ...(filter === ""
+            ? []
+            : [{ id: "search", label: "Search", value: filter }]),
+          ...(readiness === undefined
+            ? []
+            : [
+                {
+                  id: "readiness",
+                  label: "Readiness",
+                  value: readiness,
                 },
-                onSearch: (value) => MachinesMessage.UpdatedFilter({ value }),
-                placeholder: "Filter machines…",
-                savedViews: SavedFilterBar(h, model),
-                search: filter,
-              }),
-              listBodyFragment(h, reading.data, reading, {
-                capacity,
-                dir,
-                filter,
-                page,
-                pageSize,
-                readiness,
-                role,
-                sort,
-                unhealthy: unhealthy === "true",
-              }),
-            ]
-      );
+              ]),
+          ...(role === undefined
+            ? []
+            : [{ id: "role", label: "Role", value: role }]),
+          ...(unhealthy === "true"
+            ? [
+                {
+                  id: "unhealthy",
+                  label: "Health",
+                  value: "Unhealthy",
+                },
+              ]
+            : []),
+        ],
+        display: MachineSort(h, sort, dir),
+        filters: MachineFilterBar(h, {
+          readiness: readiness ?? "",
+          role,
+          roles,
+          unhealthy: unhealthy === "true",
+        }),
+        id: "machines-filter",
+        label: "Filter machines",
+        onClear: () => MachinesMessage.ResetFilters(),
+        onRemove: (id) => {
+          if (id === "search") {
+            return MachinesMessage.UpdatedFilter({ value: "" });
+          }
+          if (id === "readiness") {
+            return MachinesMessage.UpdatedReadiness({ value: "" });
+          }
+          if (id === "role") {
+            return MachinesMessage.UpdatedRole({ value: "" });
+          }
+          return MachinesMessage.UpdatedUnhealthy({ value: false });
+        },
+        onSearch: (value) => MachinesMessage.UpdatedFilter({ value }),
+        placeholder: "Filter machines…",
+        savedViews: SavedFilterBar(h, model),
+        search: filter,
+      }),
+    });
   }
 );

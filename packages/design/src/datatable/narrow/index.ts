@@ -1,4 +1,5 @@
 import type { Html } from "effect/ui/html";
+import type { Input } from "effect/ui/View";
 
 import "./narrow.css";
 
@@ -26,6 +27,8 @@ export interface DataTableNarrowColumn<K extends string, A> {
 
 export interface DataTableNarrowOptions<M, A, K extends string> {
   readonly caption: string;
+  // Cards can supplement the plain table value with an accessible meter.
+  readonly cardValue?: (row: A, key: K) => Input<M> | undefined;
   readonly columns: readonly DataTableNarrowColumn<K, A>[];
   readonly empty: string;
   readonly mode: DataTableNarrowMode;
@@ -66,16 +69,19 @@ const cardElement = <M, A, K extends string>(
 const cardField = <M, A, K extends string>(
   h: Html.H<M>,
   column: DataTableNarrowColumn<K, A>,
-  row: A
-) =>
-  h.div
+  row: A,
+  render: DataTableNarrowOptions<M, A, K>["cardValue"]
+) => {
+  const value = render?.(row, column.key) ?? column.cell(row);
+  return h.div
     .class("data-table-card-field")
     .children(
       h.dt.children(column.label),
       column.align === "end"
-        ? h.dd.class("num").children(column.cell(row))
-        : h.dd.children(column.cell(row))
+        ? h.dd.class("num").children(value)
+        : h.dd.children(value)
     );
+};
 
 const card = <M, A, K extends string>(
   h: Html.H<M>,
@@ -100,7 +106,11 @@ const card = <M, A, K extends string>(
       ? null
       : h.dl
           .class("data-table-card-fields")
-          .children(...rest.map((column) => cardField(h, column, row))),
+          .children(
+            ...rest.map((column) =>
+              cardField(h, column, row, options.cardValue)
+            )
+          ),
     hidden.length === 0
       ? null
       : h.p

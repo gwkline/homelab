@@ -40,6 +40,8 @@ export interface TimeSeriesChartOptions<M> {
   };
   readonly series: readonly ChartSeries[];
   readonly subject: string;
+  // Keep sparse series aligned across adjacent charts without inventing samples.
+  readonly timeWindow?: { readonly from: number; readonly to: number };
   // Unavailable: the source could not be read at all — a different
   // sentence from no-data, because it is a different fact.
   readonly unavailable?: string | undefined;
@@ -80,8 +82,8 @@ export const TimeSeriesChart = <M>(
       .children("No samples in this window.");
   }
   const ats = withData.flatMap((series) => series.points.map((p) => p.at));
-  const from = Math.min(...ats);
-  const to = Math.max(...ats);
+  const from = options.timeWindow?.from ?? Math.min(...ats);
+  const to = options.timeWindow?.to ?? Math.max(...ats);
   const crossesDays =
     new Date(from).toDateString() !== new Date(to).toDateString();
 

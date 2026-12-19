@@ -1,8 +1,9 @@
 .machines-summary {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--s3);
   padding: 0;
+  margin: 0;
   list-style: none;
 }
 
@@ -54,6 +55,9 @@
   .machines-summary {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .machines-tile:first-child {
+    grid-column: 1/-1;
+  }
   .machines-wide {
     display: none;
   }
@@ -63,24 +67,6 @@
   .machines-narrow .data-table-card-title a {
     color: var(--accent);
     overflow-wrap: anywhere;
-  }
-  .machines-sort {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--s2);
-    margin-bottom: var(--s3);
-  }
-  .machines-sort .th-sort {
-    width: auto;
-    border: var(--hairline) solid var(--border);
-    border-radius: var(--r-sm);
-    background: var(--surface);
-    font-size: var(--text-sm);
-  }
-  .machines-sort .th-sort:hover,
-  .machines-sort .th-sort[aria-pressed="true"] {
-    background: var(--accent-surface);
-    color: var(--accent);
   }
 }
 
@@ -172,4 +158,94 @@
 .machine-capacity-disclosure dd {
   margin: 0;
   color: var(--fg);
+}
+.machine-sort {
+  display: flex;
+  gap: var(--s1);
+}
+.machine-sort select,
+.machine-sort button {
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--text-sm);
+  padding: var(--s2);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+.machines-wide .meter {
+  min-width: 7rem;
+}
+.machines-wide .meter-value,
+.machines-narrow .meter-value {
+  min-width: 4ch;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+.machines-wide .data-table {
+  table-layout: fixed;
+  width: 100%;
+}
+.machines-wide .data-table :is(td, th) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.machine-capacity-popover-wrap {
+  flex-wrap: wrap;
+}
+.machines-tile-detail,
+.machine-capacity-popover,
+.machines-narrow .data-table-card-disclosure {
+  overflow-wrap: anywhere;
+}
+.machines-narrow .data-table-card-fields {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s2);
+}
+.machines-narrow .data-table-card-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
+  align-items: center;
+  gap: var(--s2);
+}
+.machines-narrow .data-table-card-disclosure {
+  margin-top: var(--s3);
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+.machines-narrow summary {
+  cursor: pointer;
+}
+.machines-narrow .data-table-card-disclosure dd {
+  margin: 0;
+  color: var(--fg);
+}
+.machines-narrow .data-table-card-disclosure dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s2);
+}
+.machine-claim-note {
+  margin-block: var(--s2) var(--s3);
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+
+.machines-wide .status {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  white-space: normal;
+  align-items: baseline;
+  gap: var(--s1);
+}
+.machines-wide .status-dot {
+  align-self: center;
+}
+.machines-wide .machine-link {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.machines-narrow .data-table-card-title {
+  overflow-wrap: anywhere;
 }

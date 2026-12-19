@@ -4,7 +4,6 @@ import { ResultSummary } from "@homelab/design/ResultSummary";
 import type { Machine } from "@homelab/domain/machine";
 
 import { AppRoute } from "../registry/routes.ts";
-import type { SortColumn } from "./machines-page-def.ts";
 import {
   MachinesMessage,
   MachinesPageDef,
@@ -13,10 +12,9 @@ import {
   lastChangeOf,
   pageCountOf,
   pageSizeValueOf,
-  streamLabelOf,
   statusOf,
 } from "./machines-page-def.ts";
-import { percentOf } from "./machines-usage.ts";
+import { percentOf, UsageCell } from "./machines-usage.ts";
 
 export const MachinesNarrowList = MachinesPageDef.fragment(
   (
@@ -31,15 +29,7 @@ export const MachinesNarrowList = MachinesPageDef.fragment(
       readonly rows: readonly Machine[];
       readonly currentPage: number;
       readonly pageSize: number;
-      readonly sort: SortColumn;
-      readonly dir: "asc" | "desc";
       readonly filter: string;
-      readonly transport:
-        | "live"
-        | "reconnecting"
-        | "down"
-        | "denied"
-        | "connecting";
     }
   ) => {
     const {
@@ -49,10 +39,8 @@ export const MachinesNarrowList = MachinesPageDef.fragment(
       rows,
       currentPage,
       pageSize,
-      sort,
-      dir,
+
       filter,
-      transport,
     } = props;
     const pageCount = pageCountOf(rows.length, pageSize);
     const rangeEnd =
@@ -61,55 +49,12 @@ export const MachinesNarrowList = MachinesPageDef.fragment(
         : rows.length;
     return h.div.class("machines-narrow").children(
       h.h2.class("sr-only").children("Machine list"),
-      h.div
-        .class("machines-sort")
-        .attrs({ "aria-label": "Sort machines", role: "group" })
-        .children(
-          ...(
-            [
-              "name",
-              "status",
-              "roles",
-              "ip",
-              "cpu",
-              "memory",
-              "disk",
-              "age",
-              "change",
-            ] as const
-          ).map((column) => {
-            const labels = {
-              age: "Age",
-              change: "Last change",
-              cpu: "CPU",
-              disk: "PVC",
-              ip: "Address",
-              memory: "Memory",
-              name: "Machine",
-              roles: "Roles",
-              status: "Status",
-            } as const;
-            return h.button
-              .attrs({
-                "aria-label": `Sort by ${labels[column]}`,
-                "aria-pressed": sort === column ? "true" : "false",
-                type: "button",
-              })
-              .class("th-sort")
-              .on("click", MachinesMessage.PressedSort({ column }))
-              .children(
-                labels[column],
-                sort === column
-                  ? h.span
-                      .class("sort-arrow")
-                      .attrs({ "aria-hidden": "true" })
-                      .children(dir === "asc" ? "↑" : "↓")
-                  : null
-              );
-          })
-        ),
       DataTableNarrow(h, {
         caption: "Machines in this cluster",
+        cardValue: (machine: Machine, key) =>
+          key === "cpu" || key === "memory" || key === "disk"
+            ? UsageCell(h, machine, usage, issues, key)
+            : undefined,
         columns: [
           {
             cell: (machine: Machine) => machine.name,
@@ -118,23 +63,10 @@ export const MachinesNarrowList = MachinesPageDef.fragment(
             priority: 1,
           },
           {
-            cell: (machine: Machine) =>
-              `${statusOf(machine)} · stream ${streamLabelOf(watch, transport)}`,
+            cell: (machine: Machine) => statusOf(machine),
             key: "status",
             label: "Status",
             priority: 2,
-          },
-          {
-            cell: (machine: Machine) => machine.roles.join(", ") || "—",
-            key: "roles",
-            label: "Roles",
-            priority: 3,
-          },
-          {
-            cell: (machine: Machine) => machine.internalIp ?? "—",
-            key: "ip",
-            label: "Address",
-            priority: 4,
           },
           ...(["cpu", "memory", "disk"] as const).map((field, index) => ({
             cell: (machine: Machine) => {
@@ -148,29 +80,24 @@ export const MachinesNarrowList = MachinesPageDef.fragment(
                 : `${Math.round(value)}%`;
             },
             key: field,
-            label: { cpu: "CPU", disk: "PVC utilization", memory: "Memory" }[
-              field
-            ],
+            label: {
+              cpu: "CPU",
+              disk: "Fullest storage claim",
+              memory: "Memory",
+            }[field],
             priority: 5 + index,
           })),
-          {
-            cell: (machine: Machine) =>
-              ageOf(machine.created, watch.lastUpdatedAt),
-            key: "age",
-            label: "Age",
-            priority: 8,
-          },
-          {
-            cell: (machine: Machine) =>
-              lastChangeOf(machine, watch.lastUpdatedAt),
-            key: "change",
-            label: "Last change",
-            priority: 9,
-          },
         ],
         empty: filter === "" ? "No machines." : "No machines match.",
         mode: "cards",
         rowDisclosure: (machine) => [
+          { label: "Roles", value: machine.roles.join(", ") || "Unavailable" },
+          { label: "Address", value: machine.internalIp ?? "Unavailable" },
+          { label: "Age", value: ageOf(machine.created, watch.lastUpdatedAt) },
+          {
+            label: "Last change",
+            value: lastChangeOf(machine, watch.lastUpdatedAt),
+          },
           {
             label: "CPU capacity",
             value:

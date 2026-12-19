@@ -93,5 +93,9 @@ test("invalid saved-filter shapes are ignored safely", async ({
   await expect(
     page.getByRole("combobox", { name: "Choose saved filter" })
   ).toHaveValue("");
-  await expect(page.getByRole("option")).toHaveCount(1);
+  await expect(
+    page
+      .getByRole("combobox", { name: "Choose saved filter" })
+      .getByRole("option")
+  ).toHaveCount(1);
 });

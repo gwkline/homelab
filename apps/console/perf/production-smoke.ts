@@ -114,17 +114,10 @@ const runBody = async (
   await cdp.send("Network.setCacheDisabled", { cacheDisabled: true });
   await cdp.send("Network.clearBrowserCache");
   await page.goto(`http://127.0.0.1:${portResult.port}/machines`);
-  await page.locator(".machines-summary").waitFor({
+  await page.locator('.machines-summary[data-machine-count="0"]').waitFor({
     state: "visible",
     timeout: 20_000,
   });
-  await page.waitForFunction(
-    () =>
-      document.querySelector(".machines-summary .stat-tile-number")
-        ?.textContent === "0",
-    undefined,
-    { timeout: 20_000 }
-  );
   await page.evaluate(() => document.fonts.ready);
   const initialAssets = await captureAssets(page);
   if (
