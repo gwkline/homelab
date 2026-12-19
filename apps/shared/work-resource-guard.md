@@ -30,6 +30,8 @@ exec python3 /usr/local/lib/work_resource_guard.py build --tool npm -- \
 
 Repeat for the selected `pnpm`, `yarn`, `bun`, `cargo`, `make`, `docker`, and `depot` commands, changing `--tool` and the real executable path. Resolve/save the real executable **before** adding shims to PATH. Never call the shim itself as its real executable. Preserve symlink-aware layouts for npm/pnpm launchers and rustup cargo; moving a binary or link can break its installation. Python must exist in the image. This component does not install shims, change manifests, or change PATH.
 
+The T3 image additionally wraps Corepack's `pnpm.js` entrypoint, so project-specific symlinks that prepend their own bin directory still use the shared lock. If no `pnpm` is on PATH at startup, the shim installer falls back to Corepack's saved original entrypoint. Unguarded and personal invocations execute Corepack unchanged. Explicit `corepack pnpm` calls and unrelated pnpm binaries can still bypass this cooperative guard.
+
 All work threads using one filesystem must share **the same lock inode** at `WORK_BUILD_LOCK`. A common `/data/.work-build.lock` serializes threads in one work container; distinct per-thread lock files would not. Separate PVCs do not serialize against each other merely because they share the same underlying ext4 filesystem: use one shared lock volume/path if multiple containers need a common slot. Do not unlink or replace a live lock file.
 
 ## Configuration

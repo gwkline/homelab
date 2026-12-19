@@ -94,6 +94,15 @@ COPY apps/shared/skills-lib.sh /usr/local/lib/skills-lib.sh
 COPY apps/shared/work_resource_guard.py /usr/local/lib/work_resource_guard.py
 COPY apps/shared/install_work_build_shims.py /usr/local/lib/install_work_build_shims.py
 COPY apps/shared/work-build-shim.py /usr/local/lib/work-build-shim.py
+# Project-specific pnpm links can bypass PATH shims. Wrap Corepack's common
+# pnpm entrypoint itself; the wrapper is a no-op outside guarded work pods.
+COPY apps/shared/work-corepack-pnpm.cjs /usr/local/lib/work-corepack-pnpm.cjs
+RUN corepack_dist="$(dirname "$(readlink -f "$(command -v corepack)")")" \
+  && test -f "${corepack_dist}/pnpm.js" \
+  && test ! -e "${corepack_dist}/pnpm-corepack-original.js" \
+  && mv "${corepack_dist}/pnpm.js" "${corepack_dist}/pnpm-corepack-original.js" \
+  && cp /usr/local/lib/work-corepack-pnpm.cjs "${corepack_dist}/pnpm.js" \
+  && chmod 0755 "${corepack_dist}/pnpm.js"
 COPY apps/shared/work-resource-guard-profile.sh /etc/profile.d/work-resource-guard.sh
 COPY apps/t3code/docker-port-client.py /usr/local/lib/docker-port-client.py
 COPY apps/t3code/systemd-inhibit-stub.sh /usr/local/bin/systemd-inhibit

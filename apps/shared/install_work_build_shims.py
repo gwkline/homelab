@@ -21,6 +21,15 @@ def install(root, env, shim):
     original_path = env.get("PATH", os.defpath)
     for tool in guard.TOOLS:
         executable = shutil.which(tool, path=original_path)
+        if tool == "pnpm" and not executable:
+            # Corepack may ship the pnpm entrypoint without a PATH link at boot.
+            # Use the saved original when the image-level entrypoint is wrapped,
+            # avoiding a second guard for calls already going through this shim.
+            corepack = shutil.which("corepack", path=original_path)
+            if corepack:
+                dist = Path(corepack).resolve().parent
+                candidates = (dist / "pnpm-corepack-original.js", dist / "pnpm.js")
+                executable = next((str(p) for p in candidates if p.is_file() and os.access(p, os.X_OK)), None)
         if executable:
             # Keep npm launchers and rustup cargo at their original paths.
             commands[tool] = executable
