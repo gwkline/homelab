@@ -11,7 +11,7 @@ import type { PodLogChange, PodLogControls } from "./pod-detail-view.ts";
 import { warningEventsForPod } from "./pod-diagnostics.ts";
 import { PodLogViewer } from "./pod-log-view.ts";
 
-export const containerStateLabel = (container: Pod["containers"][number]) => {
+const containerStateLabel = (container: Pod["containers"][number]) => {
   const { state } = container;
   if (state === null) {
     return "Unavailable";
@@ -51,6 +51,13 @@ const terminationDetails = <M>(h: Html.H<M>, value: PodTermination) =>
       )
     );
 
+const readyText = (ready: boolean | null) => {
+  if (ready === null) {
+    return "Readiness unavailable";
+  }
+  return ready ? "Ready" : "Not ready";
+};
+
 const diagnosticContainer = <M>(
   h: Html.H<M>,
   kind: "Container" | "Init container",
@@ -62,23 +69,32 @@ const diagnosticContainer = <M>(
     .key(`${kind}/${container.name}`)
     .class("pod-diagnostic-container")
     .children(
-      h.h3.children(`${kind}: ${container.name}`),
-      h.p.children(`Current state: ${containerStateLabel(container)}`),
-      h.p.children(
-        `Restart count: ${container.restarts === null ? "Unavailable" : container.restarts}`
-      ),
-      current === null
-        ? h.p.children("No current termination details reported.")
-        : h.div.children(
-            h.h4.children("Current termination"),
-            terminationDetails(h, current)
+      h.div
+        .class("pod-container-line")
+        .children(
+          h.h3.children(
+            kind === "Container" ? container.name : `Init · ${container.name}`
           ),
-      container.previousTermination === null
-        ? h.p.children("No previous termination reported.")
-        : h.div.children(
-            h.h4.children("Previous termination"),
-            terminationDetails(h, container.previousTermination)
-          )
+          h.span.children(containerStateLabel(container)),
+          h.span.children(readyText(container.ready)),
+          h.span.children(`Restarts · ${container.restarts ?? "Unavailable"}`)
+        ),
+      h.details.children(
+        h.summary.children("Image and history"),
+        h.p.children(container.image),
+        current === null
+          ? null
+          : h.div.children(
+              h.h4.children("Current termination"),
+              terminationDetails(h, current)
+            ),
+        container.previousTermination === null
+          ? h.p.children("No previous termination reported.")
+          : h.div.children(
+              h.h4.children("Previous termination"),
+              terminationDetails(h, container.previousTermination)
+            )
+      )
     );
 };
 
@@ -94,7 +110,7 @@ const eventSourceMessage = (reading: Reading<EventsWatch>): string => {
   }
   return reading.data === null
     ? "Loading the shared Warning Events feed."
-    : "Live Warning Events feed; only Events with this Pod UID are associated below.";
+    : "Live";
 };
 
 const eventObservation = (
@@ -111,9 +127,9 @@ const eventObservation = (
     return "Warning Events are not currently available for this Pod identity.";
   }
   if (matching.length === 0) {
-    return "No retained Warning Events match this Pod UID.";
+    return "No recent warnings for this pod.";
   }
-  return `${matching.length} retained Warning Event${matching.length === 1 ? "" : "s"} match this Pod UID.`;
+  return `${matching.length} retained Warning Event${matching.length === 1 ? "" : "s"} for this pod.`;
 };
 
 // slop: the diagnostics panel maps independent live sources and mutually exclusive states into one accessible section.
@@ -149,12 +165,10 @@ export const PodDiagnostics = <M>(
       : warningEventsForPod(eventReading.data?.events ?? [], pod);
   const observation = eventObservation(pod, matching);
   return h.section
-    .class("panel pod-diagnostics")
+    .class("pod-diagnostics")
     .attrs({ "aria-label": "Diagnostics" })
     .children(
-      h.div
-        .class("panel-header")
-        .children(h.h2.class("panel-title").children("Diagnostics")),
+      h.h2.children("Containers"),
       PodLogViewer(h, pod, logs, controls, onLogChange),
       pod === null
         ? h.p
@@ -173,13 +187,13 @@ export const PodDiagnostics = <M>(
               )
             ),
       h.div.class("pod-warning-events").children(
-        h.h3.children("Related Warning Events"),
+        h.h2.children("Warnings"),
         h.p
           .attrs({
             "aria-live": "polite",
             role: unavailable ? "alert" : "status",
           })
-          .children(sourceMessage),
+          .children(eventReading.state === "live" ? null : sourceMessage),
         h.p.children(observation),
         matching === null || matching.length === 0
           ? null

@@ -15,6 +15,14 @@ import "./pods.css";
 
 const Page = PodsPageDef;
 
+const podBreadcrumb = (route: Extract<AppRoute, { _tag: "Pod" }>) => {
+  const { from, ...scope } = route.search;
+  const back = from === "list" ? scope : { namespace: route.params.namespace };
+  return {
+    href: AppRoute.Pods.href({ search: back }),
+    label: back.namespace ? `Pods · ${back.namespace}` : "Pods",
+  };
+};
 const PodsPage = Page.make({
   init: () => ({
     logsContainer: null,
@@ -62,17 +70,13 @@ const PodsPage = Page.make({
   view: (h, model) => {
     if (h.props.route._tag === "Pod") {
       const { namespace, name } = h.props.route.params;
+      const breadcrumb = podBreadcrumb(h.props.route);
       const eventReading = readStream(h.queries.events);
       const reading = readStream(h.queries.pod);
       if (reading.data === null) {
         return h.section.class("page pod-detail").children(
           PageHeader(h, {
-            breadcrumbs: [
-              {
-                href: AppRoute.Pods.href({ search: { namespace } }),
-                label: `Pods · ${namespace}`,
-              },
-            ],
+            breadcrumbs: [breadcrumb, { label: name }],
             title: name,
           }),
           reading.state === "down"
@@ -108,6 +112,7 @@ const PodsPage = Page.make({
       return PodDetail(
         h,
         detail,
+        breadcrumb,
         namespace,
         name,
         eventReading,

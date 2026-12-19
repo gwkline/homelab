@@ -2,8 +2,7 @@ import type { EventsWatch } from "@homelab/api/events";
 import type { PodDetailWatch } from "@homelab/api/machines";
 import type { PodLogsWatch } from "@homelab/api/pod-logs";
 import { Freshness } from "@homelab/design/Freshness";
-import { PageHeader } from "@homelab/design/PageHeader";
-import type { Pod } from "@homelab/domain/pod";
+import { PageLayout } from "@homelab/design/PageLayout";
 import type { AsyncResult } from "effect/reactivity";
 import type { Html } from "effect/ui/html";
 
@@ -11,7 +10,7 @@ import type { Reading } from "../data/reading.ts";
 import { localTimestamp } from "../data/time.ts";
 import { AppRoute } from "../registry/routes.ts";
 import { encodeWorkloadsSearch } from "../workloads/workloads-search.ts";
-import { containerStateLabel, PodDiagnostics } from "./pod-diagnostics-view.ts";
+import { PodDiagnostics } from "./pod-diagnostics-view.ts";
 
 export interface PodLogControls {
   readonly logsContainer: string | null;
@@ -31,27 +30,12 @@ export interface PodLogChange {
   readonly tailLines?: 50 | 100 | 200;
 }
 
-const readinessLabel = (ready: boolean | null) => {
-  if (ready === null) {
-    return "Unavailable";
-  }
-  return ready ? "Yes" : "No";
-};
-
-// oxlint-disable-next-line complexity -- keeps the identity facts and diagnostics together in the existing detail fragment.
-export const PodDetail = <M>(
-  // oxlint-disable-next-line complexity -- this typed read-only detail maps the finite Pod projection into labeled sections.
+const PodIdentity = <M>(
   h: Html.H<M>,
-  watch: PodDetailWatch,
-  namespace: string,
-  name: string,
-  eventReading: Reading<EventsWatch>,
-  logs: AsyncResult.AsyncResult<PodLogsWatch, unknown>,
-  controls: PodLogControls,
-  onLogChange: (change: PodLogChange) => M
-) => {
-  const { pod } = watch;
-  const identity = h.dl.class("pod-detail-facts").children(
+  pod: PodDetailWatch["pod"],
+  namespace: string
+) =>
+  h.dl.class("pod-detail-facts").children(
     h.div.children(
       h.dt.children("Namespace"),
       h.dd.children(
@@ -91,142 +75,129 @@ export const PodDetail = <M>(
       h.dd.children(pod?.uid ?? "Unavailable")
     )
   );
-  const containerRows = (title: string, containers: Pod["containers"]) =>
-    h.section.class("panel").children(
+
+const PodState = <M>(h: Html.H<M>, pod: NonNullable<PodDetailWatch["pod"]>) => {
+  const waiting = pod.containers.find(
+    (container) => container.state?._tag === "Waiting"
+  );
+  const ready = pod.containers.filter(
+    (container) => container.ready === true
+  ).length;
+  const unknown = pod.containers.some((container) => container.ready === null);
+  let state = pod.phase ?? "State unavailable";
+  if (pod.phase === "Succeeded") {
+    state = "Completed";
+  } else if (waiting?.state?._tag === "Waiting") {
+    state = waiting.state.reason ?? "Waiting";
+  }
+  return h.div.class("pod-state").children(
+    h.strong.children(state),
+    pod.nodeName
+      ? h.a
+          .attrs({
+            href: AppRoute.Machine.href({ params: { name: pod.nodeName } }),
+          })
+          .children(pod.nodeName)
+      : h.span.children("Unscheduled"),
+    pod.phase === "Succeeded" || pod.phase === "Failed"
+      ? null
+      : h.span.children(
+          unknown || pod.containers.length === 0
+            ? "Readiness unavailable"
+            : `${ready}/${pod.containers.length} containers ready`
+        )
+  );
+};
+
+export const PodDetail = <M>(
+  h: Html.H<M>,
+  watch: PodDetailWatch,
+  breadcrumb: { href: string; label: string },
+  namespace: string,
+  name: string,
+  eventReading: Reading<EventsWatch>,
+  logs: AsyncResult.AsyncResult<PodLogsWatch, unknown>,
+  controls: PodLogControls,
+  onLogChange: (change: PodLogChange) => M
+) => {
+  const { pod } = watch;
+  return PageLayout(h, {
+    body: h.div.class("pod-detail").children(
+      pod ? PodState(h, pod) : null,
       h.div
-        .class("panel-header")
-        .children(h.h2.class("panel-title").children(title)),
-      containers.length === 0
-        ? h.p.children("No observed containers.")
-        : h.div.class("pod-container-list").children(
-            ...containers.map((container) =>
-              h.article
-                .key(container.name)
-                .class("pod-container")
-                .children(
-                  h.h3.children(container.name),
-                  h.dl.children(
-                    h.div.children(
-                      h.dt.children("Image"),
-                      h.dd.children(container.image)
-                    ),
-                    h.div.children(
-                      h.dt.children("Ready"),
-                      h.dd.children(readinessLabel(container.ready))
-                    ),
-                    h.div.children(
-                      h.dt.children("Restarts"),
-                      h.dd.children(
-                        container.restarts === null
-                          ? "Unavailable"
-                          : String(container.restarts)
-                      )
-                    ),
-                    h.div.children(
-                      h.dt.children("State"),
-                      h.dd.children(containerStateLabel(container))
-                    )
-                  )
-                )
+        .class("pod-related")
+        .attrs({ "aria-label": "Related resources" })
+        .children(
+          h.a
+            .attrs({ href: AppRoute.Namespace.href({ params: { namespace } }) })
+            .children(`Namespace ${namespace}`),
+          ...(pod?.owners.map((owner) =>
+            owner.controller
+              ? h.a
+                  .attrs({
+                    class: "pod-owner",
+                    href: AppRoute.Workloads.href({
+                      params: {
+                        "*": `${namespace}/${owner.kind}/${owner.name}`,
+                      },
+                      search: {
+                        state: encodeWorkloadsSearch({
+                          uid: owner.uid ?? undefined,
+                        }),
+                      },
+                    }),
+                  })
+                  .children(`${owner.kind} ${owner.name} · controller`)
+              : h.span
+                  .class("pod-owner")
+                  .children(`${owner.kind} ${owner.name}`)
+          ) ?? [])
+        ),
+      watch.availability === "loading"
+        ? h.p.attrs({ role: "status" }).children("Loading pod detail…")
+        : null,
+      watch.availability === "missing"
+        ? h.div
+            .attrs({ role: "alert" })
+            .children(
+              "This pod was not found in the live snapshot.",
+              h.a
+                .attrs({ href: AppRoute.Pods.href({ search: { namespace } }) })
+                .children(" Back to namespace pods")
             )
-          )
-    );
-  return h.section.class("page pod-detail").children(
-    PageHeader(h, {
-      breadcrumbs: [
-        {
-          href: AppRoute.Pods.href({ search: { namespace } }),
-          label: `Pods · ${namespace}`,
-        },
-        { label: name },
-      ],
-      title: name,
-    }),
-    h.div
-      .class("pod-related")
-      .attrs({ "aria-label": "Related resources" })
-      .children(
-        h.a
-          .attrs({ href: AppRoute.Namespace.href({ params: { namespace } }) })
-          .children(`Namespace ${namespace}`),
-        ...(pod?.owners.map((owner) =>
-          owner.controller
-            ? h.a
-                .attrs({
-                  class: "pod-owner",
-                  href: AppRoute.Workloads.href({
-                    params: {
-                      "*": `${namespace}/${owner.kind}/${owner.name}`,
-                    },
-                    search: {
-                      state: encodeWorkloadsSearch({
-                        uid: owner.uid ?? undefined,
-                      }),
-                    },
-                  }),
-                })
-                .children(`${owner.kind} ${owner.name} · controller`)
-            : h.span.class("pod-owner").children(`${owner.kind} ${owner.name}`)
-        ) ?? [])
+        : null,
+      watch.availability === "unavailable"
+        ? h.p
+            .attrs({ role: "alert" })
+            .children(
+              "Pod detail is unavailable because the watch has no current pod record."
+            )
+        : null,
+      pod === null || watch.status === "live"
+        ? null
+        : Freshness(h, {
+            staleAfter: Number.MAX_SAFE_INTEGER,
+            status:
+              watch.status === "permission-denied" ? "denied" : watch.status,
+          }),
+      PodDiagnostics(
+        h,
+        pod,
+        eventReading,
+        namespace,
+        name,
+        logs,
+        controls,
+        onLogChange
       ),
-    watch.availability === "loading"
-      ? h.p.attrs({ role: "status" }).children("Loading pod detail…")
-      : null,
-    watch.availability === "missing"
-      ? h.div
-          .attrs({ role: "alert" })
-          .children(
-            "This pod was not found in the live snapshot.",
-            h.a
-              .attrs({ href: AppRoute.Pods.href({ search: { namespace } }) })
-              .children(" Back to namespace pods")
-          )
-      : null,
-    watch.availability === "unavailable"
-      ? h.p
-          .attrs({ role: "alert" })
-          .children(
-            "Pod detail is unavailable because the watch has no current pod record."
-          )
-      : null,
-    pod === null
-      ? null
-      : Freshness(h, {
-          staleAfter: Number.MAX_SAFE_INTEGER,
-          status:
-            watch.status === "permission-denied" ? "denied" : watch.status,
-        }),
-    PodDiagnostics(
-      h,
-      pod,
-      eventReading,
-      namespace,
-      name,
-      logs,
-      controls,
-      onLogChange
-    ),
-    pod === null
-      ? null
-      : h.div
-          .class("pod-detail-grid")
-          .children(
-            h.section
-              .class("panel")
-              .children(
-                h.div
-                  .class("panel-header")
-                  .children(
-                    h.h2.class("panel-title").children("Observed details")
-                  ),
-                identity
-              ),
-            h.section
-              .class("panel")
-              .children(
-                h.div
-                  .class("panel-header")
-                  .children(h.h2.class("panel-title").children("Labels")),
+      pod === null
+        ? null
+        : h.div
+            .class("pod-detail-grid")
+            .children(
+              h.details.children(
+                h.summary.children("Pod details and labels"),
+                PodIdentity(h, pod, namespace),
                 Object.keys(pod.labels).length > 0
                   ? h.dl
                       .class("pod-labels")
@@ -239,16 +210,10 @@ export const PodDetail = <M>(
                       )
                   : h.p.children("No allowlisted labels observed.")
               ),
-            containerRows("Containers", pod.containers),
-            containerRows("Init containers", pod.initContainers),
-            h.section
-              .class("panel")
-              .children(
-                h.div
-                  .class("panel-header")
-                  .children(h.h2.class("panel-title").children("Conditions")),
-                pod.conditions.length
-                  ? h.ul.children(
+              pod.conditions.length
+                ? h.section.children(
+                    h.h2.children("Conditions"),
+                    h.ul.children(
                       ...pod.conditions.map((condition) =>
                         h.li
                           .key(condition.type)
@@ -262,8 +227,12 @@ export const PodDetail = <M>(
                           )
                       )
                     )
-                  : h.p.children("No conditions observed.")
-              )
-          )
-  );
+                  )
+                : null
+            )
+    ),
+    breadcrumbs: [breadcrumb, { label: name }],
+    layout: "detail",
+    title: name,
+  });
 };
