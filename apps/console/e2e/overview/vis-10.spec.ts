@@ -8,10 +8,10 @@ test("VIS-10 reduced motion removes shared transitions while controls still chan
 }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto(`${console.url}/gallery`);
-  await expect(page.locator(".button").first()).toBeVisible();
+  await expect(page.locator("main .button").first()).toBeVisible();
   await expect(page.locator(".select-trigger").first()).toBeVisible();
   const motion = await page.evaluate(() => {
-    const selectors = [".button", ".tab", ".select-trigger"];
+    const selectors = ["main .button", ".tab", ".select-trigger"];
     return selectors.map((selector) => {
       const element = document.querySelector(selector);
       return element === null

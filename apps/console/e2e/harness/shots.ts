@@ -18,10 +18,14 @@ const DEV_ENTRY = path.join(APP_ROOT, "server/src/dev.ts");
 const WEB_DIST = path.join(APP_ROOT, "web/dist");
 // slop: the archive entry point selects the full review matrix explicitly
 const review = process.env.CONSOLE_SHOTS_BASELINE === "true";
+// slop: final review uses the fixture matrix at all supported widths.
+const finalReview = process.env.CONSOLE_SHOTS_REVIEW === "true";
+const matrix = review || finalReview;
+const standardDir = review ? "baseline" : "shots";
 const DEFAULT_OUT_DIR = path.join(
   REPO_ROOT,
   "docs/screens/console",
-  review ? "baseline" : "shots"
+  finalReview ? "review" : standardDir
 );
 const archive = [
   ["overview", "/", ".capacity-card:visible"],
@@ -33,7 +37,7 @@ const instant = "2026-12-10T11:00:00Z";
 const THEME_KEY = "console.theme";
 // slop: the screenshot harness's own opt-in mode is a process entrypoint setting
 const OVERVIEW_ONLY = process.env.CONSOLE_SHOTS_OVERVIEW_ONLY === "true";
-const widths = review ? [390, 1280] : [320, 390, 1280, 1920];
+const widths = review && !finalReview ? [390, 1280] : [320, 390, 1280, 1920];
 const THEMES = ["dark", "light"] as const;
 
 // The console server serving the built web app from web/dist. The
@@ -64,7 +68,7 @@ const startServer = (): Promise<{
           // slop: the spawn env is this entry point's own wiring
           ...process.env,
           CONSOLE_AUTH_DIR: authDir,
-          CONSOLE_FIXTURE_LOCAL_DISK: String(review),
+          CONSOLE_FIXTURE_LOCAL_DISK: String(matrix),
           CONSOLE_PORT: "0",
           CONSOLE_SHOTS_NOW: instant,
           CONSOLE_TRUST_TAILNET_LOGIN: "true",
@@ -108,10 +112,29 @@ const waitForText = async (
   >["page"],
   selector: string
 ): Promise<void> => {
-  await page.locator(selector).first().waitFor({
+  await page.locator(selector).filter({ visible: true }).first().waitFor({
     state: "visible",
     timeout: 10_000,
   });
+};
+
+const checkLayout = (expectedTheme: string) => {
+  const issues: string[] = [];
+  const main = document.querySelector("main");
+  if (!main || main.querySelectorAll("h1").length !== 1) {
+    issues.push("expected one page title");
+  }
+  if (document.documentElement.dataset.theme !== expectedTheme) {
+    issues.push("incorrect theme");
+  }
+  for (const element of [document.documentElement, main]) {
+    if (element && element.scrollWidth > element.clientWidth) {
+      issues.push(
+        `${element.tagName} overflow ${element.scrollWidth - element.clientWidth}`
+      );
+    }
+  }
+  return issues;
 };
 
 const run = async (outDir: string): Promise<void> => {
@@ -139,8 +162,8 @@ const run = async (outDir: string): Promise<void> => {
         );
 
         for (const width of widths) {
-          for (const [name, route, ready] of review ? baseline : archive) {
-            if (OVERVIEW_ONLY && name !== "overview") {
+          for (const [name, route, ready] of matrix ? baseline : archive) {
+            if (!finalReview && OVERVIEW_ONLY && name !== "overview") {
               continue;
             }
             const page = await context.newPage();
@@ -176,15 +199,21 @@ const run = async (outDir: string): Promise<void> => {
                 });
               });
             });
+            const file = `${outDir}/${theme}-${width}-${name}.png`;
+            if (finalReview) {
+              const problems = await page.evaluate(checkLayout, theme);
+              violations.push(
+                ...problems.map((problem) => `${file}: ${problem}`)
+              );
+            }
+            const results = await new AxeBuilder({ page }).analyze();
             // The app scrolls inside the viewport; expand that scroll container for evidence.
             await page.addStyleTag({
               content:
                 ".shell, .main-col { height: auto !important; overflow: visible !important; } .main { overflow: visible !important; }",
             });
-            const file = `${outDir}/${theme}-${width}-${name}.png`;
             await page.screenshot({ fullPage: true, path: file });
             process.stdout.write(`shot ${file}\n`);
-            const results = await new AxeBuilder({ page }).analyze();
             await page.close();
             for (const violation of results.violations) {
               violations.push(`${file}: ${violation.id} — ${violation.help}`);
@@ -200,7 +229,7 @@ const run = async (outDir: string): Promise<void> => {
   }
   if (violations.length > 0) {
     for (const violation of violations) {
-      process.stderr.write(`axe ${violation}\n`);
+      process.stderr.write(`review ${violation}\n`);
     }
     process.exit(1);
   }

@@ -14,7 +14,12 @@ test("global search indexes the live namespace inventory, including namespaces w
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/namespaces\/empty-fixture$/u);
-  await expect(page.getByText(/Pods: 0 · Services:/u)).toBeVisible();
+  await expect(
+    page.getByRole("heading", { exact: true, name: "Pods · 0" })
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { exact: true, name: "Services · 0" })
+  ).toBeVisible();
   await page.keyboard.press("Control+k");
   await expect(input).toBeFocused();
   await input.fill("panel");

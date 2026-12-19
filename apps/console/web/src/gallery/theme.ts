@@ -1,5 +1,5 @@
 // The Theme gallery entry: the three preferences, each resolved against
-// both system faces so light and dark sit side by side. Every specimen
+// both system faces so light and dark can be compared. Every specimen
 // carries its own data-theme — the attribute the tokens key on — so the
 // face proves the resolver rather than the shell's one toggle. The
 // toggle specimens carry no handler: a specimen shows a state, it does
@@ -26,7 +26,7 @@ export const ThemeGallery = <M>(h: Html.H<M>) =>
         h.p
           .class("muted")
           .children(
-            "Three preferences: follow reads the system's preference, light and dark override it. The initial value is resolved before mount, so the first paint is already the right theme. Each specimen carries its own data-theme, so both faces show side by side."
+            "Follow uses the system preference. Light and Dark override it. Compare the same choices under both system settings."
           ),
         h.div.class("theme-faces").children(
           themeKinds.map((system: ThemeKind) =>

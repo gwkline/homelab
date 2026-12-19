@@ -1,10 +1,10 @@
-/* The gallery shows both system faces side by side. Each face is its own
+/* The gallery compares both system faces and stacks them on phones. Each face is its own
  * themed surface, so a preference specimen inside it resolves against
  * that face's system value — "follow" is visible reading either way, and
  * an override visibly ignores the face around it. */
 .theme-faces {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
   gap: var(--s4);
 }
 
@@ -20,6 +20,7 @@
 }
 
 .theme-specimen {
+  flex-wrap: wrap;
   display: flex;
   gap: var(--s3);
   align-items: center;

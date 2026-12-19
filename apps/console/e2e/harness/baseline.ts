@@ -48,7 +48,7 @@ export const baseline = [
     "/storage?disk=fixture-worktree&range=7d",
     "text=Some host storage readings incomplete",
   ],
-  ["pods", "/pods", "text=CrashLoopBackOff"],
+  ["pods", "/pods", 'a[href*="sandbox/crashy"]:visible'],
   ["pod", "/pods/sandbox/mixed-ready", "text=Pod details and labels"],
   ["logs", "/pods/sandbox/mixed-ready", "text=Pod details and labels"],
   ["namespaces", "/namespaces", "text=cosign-system"],
