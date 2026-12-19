@@ -12,15 +12,12 @@ export const stateText = (
   value: string | null,
   lastUpdatedAt: string | null
 ) => {
-  let state = "waiting for first observation";
   if (value === "live") {
-    state = "live";
-  } else if (value === "permission-denied") {
-    state = "access denied; showing last observed data";
-  } else if (value === "reconnecting") {
-    state = "reconnecting; showing last observed data";
+    return "";
   }
-  return `${name}: ${state} · last update ${localTimestamp(lastUpdatedAt)}`;
+  const state =
+    value === "permission-denied" ? "access denied" : "updates paused";
+  return `${name} data · ${state}${lastUpdatedAt ? ` · Last observation ${localTimestamp(lastUpdatedAt)}` : ""}`;
 };
 
 export const JobsFilters = Page.fragment(
@@ -123,7 +120,7 @@ export const JobsFilters = Page.fragment(
         _tag: "SearchChanged" as const,
         filter: value || undefined,
       }),
-      placeholder: "Job, CronJob, Pod, UID or Event reason",
+      placeholder: "Schedule, run, instance or event reason",
       savedViews: h.children.savedViews(),
       search: search.filter ?? "",
     });

@@ -64,9 +64,7 @@ const JobsPage = Page.make({
         .class("page jobs-page")
         .children(
           PageHeader(h, { title: "Automations" }),
-          h.p
-            .attrs({ role: "status" })
-            .children("Waiting for observed Pod and Event sources…")
+          h.p.attrs({ role: "status" }).children("Loading automations…")
         );
     }
     const { route } = h.props;

@@ -1,69 +1,159 @@
-.jobs-page {
-  display: grid;
-  gap: 1rem;
-}
-.jobs-note,
-.jobs-source {
-  color: var(--muted-foreground);
-}
-.jobs-controls {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.75rem;
-}
-.jobs-controls label {
-  display: grid;
-  gap: 0.25rem;
-}
-.jobs-controls select,
-.jobs-controls input {
-  min-height: 2.5rem;
-}
+.jobs-page,
+.automation-list,
+.automation-detail,
 .jobs-list {
   display: grid;
-  gap: 0.75rem;
+  min-width: 0;
+  gap: var(--s2);
+}
+.automation-list h2,
+.automation-detail h2 {
+  font-size: var(--text-lg);
+  margin: var(--s4) 0 var(--s1);
 }
 .jobs-card {
-  border: 0.0625rem solid var(--border);
-  border-radius: 0.75rem;
-  padding: 1rem;
+  font-size: var(--text-sm);
+  min-width: 0;
 }
-.jobs-card h2 {
-  margin: 0 0 0.5rem;
+.jobs-list {
+  gap: 0;
+}
+.jobs-list .jobs-card {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--s3);
+  border-top: var(--hairline) solid var(--border);
+  padding: var(--s3) var(--s1);
+}
+.jobs-list .run-row {
+  grid-template-columns: 1fr 2fr;
 }
 .jobs-card h3 {
   margin: 0;
-  font-size: var(--text-md);
-}
-.jobs-card-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: var(--s2);
-}
-.jobs-card > p {
-  color: var(--muted-foreground);
   font-size: var(--text-sm);
 }
-.jobs-card a {
-  color: var(--accent);
+.jobs-card h3 a:not(:hover) {
+  text-decoration: none;
+  color: var(--fg);
 }
-.jobs-result {
+.jobs-list .jobs-card > div {
+  display: grid;
+  gap: var(--s1);
+  min-width: 0;
+}
+.jobs-card span,
+.jobs-card dt,
+.automation-list p,
+.jobs-card summary,
+.jobs-card time {
   color: var(--fg-muted);
-  font-size: var(--text-sm);
-}
-.jobs-card details {
-  font-size: var(--text-sm);
 }
 .jobs-card summary {
   cursor: pointer;
-  color: var(--fg-muted);
-}
-.jobs-card time {
-  color: var(--fg-muted);
-  font-variant-numeric: tabular-nums;
 }
 .jobs-card ul {
-  margin-bottom: 0;
+  margin: var(--s2) 0;
+  padding-inline-start: var(--s4);
+  line-height: 1.8;
+}
+.jobs-card dl {
+  display: grid;
+  grid-template-columns: minmax(7rem, 1fr) minmax(0, 3fr);
+  gap: var(--s3);
+}
+.jobs-card dd {
+  margin: 0;
+}
+.jobs-source p,
+.jobs-card [data-outcome="Failed"] {
+  color: var(--danger);
+}
+.jobs-source p {
+  font-size: var(--text-sm);
+  margin: 0;
+}
+.run-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+}
+.run-strip a {
+  display: grid;
+  place-items: center;
+  grid-auto-flow: column;
+  gap: var(--s1);
+  padding: 0 var(--s2);
+  font-size: var(--text-xs);
+  min-width: 1.8rem;
+  min-height: 1.8rem;
+  border-radius: var(--r-sm);
+  background: var(--surface-muted);
+  font-weight: var(--weight-semibold);
+}
+.jobs-card .run-strip a {
+  text-decoration: none;
+}
+.run-strip a:hover {
+  outline: var(--hairline) solid currentColor;
+}
+.run-strip a[data-outcome="Failed"] {
+  background: var(--danger-surface);
+}
+.automation-list .run-strip a[data-outcome="Succeeded"] {
+  background: var(--ok-surface);
+  color: var(--ok);
+}
+.automation-list .run-strip a[data-outcome="Running"] {
+  background: var(--accent-surface);
+  color: var(--accent);
+}
+.run-strip a span {
+  color: inherit;
+}
+.jobs-card a:focus-visible,
+.jobs-card summary:focus-visible {
+  outline: calc(2 * var(--hairline)) solid var(--accent);
+  outline-offset: var(--hairline);
+}
+@container (max-width:42rem) {
+  .jobs-list .jobs-card {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--s2);
+  }
+  .jobs-list .jobs-card > div:first-child {
+    grid-column: 1/-1;
+    display: flex;
+    justify-content: space-between;
+    gap: var(--s2);
+  }
+  .jobs-list .jobs-card > div:last-child {
+    grid-column: 1/-1;
+  }
+  .jobs-list .activity-row details {
+    grid-column: 1/-1;
+  }
+  .run-strip a {
+    min-width: 2.5rem;
+    min-height: 2.5rem;
+  }
+}
+.jobs-card .run-history {
+  list-style: none;
+  padding: 0;
+}
+.run-history li {
+  padding: var(--s3) 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 7rem minmax(0, 1fr);
+  gap: var(--s2);
+  border-top: var(--hairline) solid var(--border);
+}
+@container (max-width:38rem) {
+  .run-history li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .run-history time {
+    grid-column: 1/-1;
+  }
 }
