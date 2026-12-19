@@ -142,3 +142,12 @@ describe("the Sparkline", () => {
     assert.include(d, "L 120.0 ");
   });
 });
+
+it("leaves missing intervals blank at their actual position", () => {
+  const path = sparklinePath(
+    [0, 1, 1, 0],
+    { height: 12, width: 102 },
+    { maxGapMs: 15, times: [0, 10, 90, 100] }
+  );
+  assert.equal(path, "M 1.0 11.0 L 11.0 1.0 M 91.0 1.0 L 101.0 11.0");
+});

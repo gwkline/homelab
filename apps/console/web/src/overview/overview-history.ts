@@ -1,5 +1,7 @@
 import type { SparklineState } from "@homelab/design/Sparkline";
 
+export const maxGapMs = 450_000;
+
 export const historyState = (
   samples: readonly { readonly at: number; readonly value: number }[],
   stale: boolean
@@ -7,7 +9,7 @@ export const historyState = (
   const ordered = samples.toSorted((left, right) => left.at - right.at);
   const gaps = ordered.slice(1).filter((sample, index) => {
     const previous = ordered[index];
-    return previous !== undefined && sample.at - previous.at > 450_000;
+    return previous !== undefined && sample.at - previous.at > maxGapMs;
   }).length;
   let state: SparklineState;
   if (ordered.length === 0) {
@@ -29,8 +31,8 @@ export const historyCaption = (
   state: SparklineState,
   gaps: number
 ): string => {
-  if (stale) {
-    return "Trend query failed; showing the last successful samples.";
+  if (stale && state._tag === "ok") {
+    return "Updates paused · last known samples";
   }
   if (state._tag === "no-data") {
     return "No samples available.";
@@ -40,7 +42,7 @@ export const historyCaption = (
   }
   if (gaps > 0) {
     const countLabel = gaps === 1 ? "sampling gap" : "sampling gaps";
-    return `Percent of total cluster capacity. ${gaps} ${countLabel}; line connects available points.`;
+    return `Share of total capacity. ${gaps} ${countLabel}.`;
   }
-  return "Percent of total cluster capacity.";
+  return "Share of total capacity.";
 };

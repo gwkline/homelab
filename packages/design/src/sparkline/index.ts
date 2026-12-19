@@ -25,6 +25,7 @@ export interface SparklineOptions<M = unknown> {
   readonly points?:
     | readonly { readonly at: number; readonly value: number }[]
     | undefined;
+  readonly maxGapMs?: number | undefined;
   readonly hoverAt?: number | null | undefined;
   readonly onHover?: ((at: number | null) => M) | undefined;
 }
@@ -46,7 +47,8 @@ export interface SparklineBox {
 // the box once, and the view only renders the finished path.
 export const sparklinePath = (
   readings: readonly number[],
-  box: SparklineBox
+  box: SparklineBox,
+  timing?: { times: readonly number[]; maxGapMs: number }
 ): string => {
   const min = Math.min(...readings);
   const max = Math.max(...readings);
@@ -55,10 +57,31 @@ export const sparklinePath = (
   const right = box.width - INSET;
   const top = INSET;
   const bottom = box.height - INSET;
-  const xAt = (index: number): number =>
-    readings.length === 1
+  const times = timing?.times;
+  const start = times?.[0] ?? 0;
+  const duration = (times?.at(-1) ?? start) - start;
+  const xAt = (index: number): number => {
+    const at = times?.[index];
+    if (at !== undefined && duration > 0) {
+      return left + ((right - left) * (at - start)) / duration;
+    }
+    return readings.length === 1
       ? left
       : left + ((right - left) * index) / (readings.length - 1);
+  };
+  const move = (index: number) => {
+    if (!index) {
+      return true;
+    }
+    const before = times?.[index - 1];
+    const at = times?.[index];
+    return (
+      before !== undefined &&
+      at !== undefined &&
+      timing !== undefined &&
+      at - before > timing.maxGapMs
+    );
+  };
   const yAt = (value: number): number =>
     range === 0
       ? top + (bottom - top) / 2
@@ -77,10 +100,12 @@ export const sparklinePath = (
     return `M ${left.toFixed(1)} ${first.y.toFixed(1)} L ${right.toFixed(1)} ${first.y.toFixed(1)}`;
   }
   return points
-    .map(
-      (point, index) =>
-        `${index === 0 ? "M" : "L"} ${point.x.toFixed(1)} ${point.y.toFixed(1)}`
-    )
+    .map((point, index) => {
+      const startSegment = move(index);
+      const isolated =
+        startSegment && (index === points.length - 1 || move(index + 1));
+      return `${startSegment ? "M" : "L"} ${point.x.toFixed(1)} ${point.y.toFixed(1)}${isolated ? " l 0 0" : ""}`;
+    })
     .join(" ");
 };
 
@@ -161,8 +186,15 @@ export const Sparkline = <M>(h: Html.H<M>, options: SparklineOptions<M>) => {
     .children(
       h.path
         .attrs({
-          d: sparklinePath(options.state.readings, { height, width }),
+          d: sparklinePath(
+            options.state.readings,
+            { height, width },
+            options.maxGapMs === undefined
+              ? undefined
+              : { maxGapMs: options.maxGapMs, times: points.map((p) => p.at) }
+          ),
           fill: "none",
+          "stroke-linecap": "round",
           "stroke-width": "1.5",
         })
         .attr("style", "stroke: var(--accent)")

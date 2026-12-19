@@ -51,6 +51,8 @@ Readiness describes what the platform reports. A running process can be unready.
 
 ## Compose the page
 
+See the [Overview, Apps and Issues review](docs/screens/console/overview/README.md) for examples of choosing between a dashboard, a collection and a list with an inspector.
+
 Use [shared components](packages/design/src) and [tokens](packages/design/src/tokens.css). Start with the closest gallery example. Extend a shared pattern when the same need occurs twice. Keep domain-specific drawings and explanations with their feature.
 
 | Composition | Use when | Layout |

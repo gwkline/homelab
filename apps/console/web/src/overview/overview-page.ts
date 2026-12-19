@@ -1,5 +1,5 @@
 import type { MachinesWatch } from "@homelab/api/machines";
-import { PageHeader } from "@homelab/design/PageHeader";
+import { PageLayout } from "@homelab/design/PageLayout";
 import { Layer } from "effect";
 import { Component } from "effect/ui";
 import type { Html } from "effect/ui/html";
@@ -14,7 +14,8 @@ import {
   WorkloadsClientLive,
 } from "../workloads/workloads-queries.ts";
 import { meanUsage } from "./capacity.ts";
-import { appAndJobAttention } from "./overview-attention.ts";
+import { attentionPanel } from "./overview-attention.ts";
+import { healthOf, machineState } from "./overview-health.ts";
 import { historyPanel } from "./overview-history-panel.ts";
 import { OverviewDef, OverviewMessage } from "./overview-page-def.ts";
 
@@ -40,44 +41,6 @@ const machinePanel = <M>(
 ) => {
   const { machines } = watch;
   const readyCount = machines.filter((machine) => machine.ready).length;
-  const notReady = machines.filter((machine) => !machine.ready);
-  let attention;
-  if (notReady.length > 0) {
-    attention = h.div
-      .class("overview-attention")
-      .attrs({ role: current ? "status" : undefined })
-      .children(
-        h.strong.children(
-          current
-            ? `${notReady.length} ${notReady.length === 1 ? "machine" : "machines"} not ready`
-            : `${notReady.length} ${notReady.length === 1 ? "machine" : "machines"} last reported not ready`
-        ),
-        h.ul.children(
-          ...notReady.slice(0, 3).map((machine) => {
-            const ready = machine.conditions?.find(
-              (condition) => condition.type === "Ready"
-            );
-            return h.li
-              .key(machine.name)
-              .children(
-                h.a
-                  .attr(
-                    "href",
-                    AppRoute.Machine.href({ params: { name: machine.name } })
-                  )
-                  .children(machine.name),
-                ` · ${ready?.reason ?? `Ready=${ready?.status ?? "False"}`}`
-              );
-          })
-        ),
-        notReady.length > 3 ? h.p.children(`${notReady.length - 3} more`) : null
-      );
-  } else {
-    const text = current
-      ? "No machines currently need attention."
-      : "Current readiness is unknown while the feed reconnects.";
-    attention = h.p.class("overview-attention-clear").children(text);
-  }
   return h.section
     .class("overview-panel", "overview-fleet")
     .attrs({ "aria-labelledby": "fleet-heading" })
@@ -85,29 +48,42 @@ const machinePanel = <M>(
       h.div
         .class("overview-panel-heading")
         .children(
-          h.div.children(
-            h.span.class("overview-eyebrow").children("FLEET"),
-            h.h2.attr("id", "fleet-heading").children("Machines")
-          ),
+          h.h2.attr("id", "fleet-heading").children("Machines"),
           h.a.attr("href", AppRoute.Machines.href()).children("View all")
         ),
       h.p
-        .class("overview-fleet-count")
-        .children(
-          current ? `${readyCount} ready` : `${machines.length} observed`
-        ),
-      h.p
-        .class("overview-fleet-label")
+        .class("overview-subtitle")
         .children(
           current
-            ? `of ${machines.length} machines`
-            : "last observed · status may be stale"
+            ? `${readyCount} ready out of ${machines.length}`
+            : "Last observed · updates paused"
         ),
-      attention
+      h.div.class("overview-machines").children(
+        ...machines.map((machine) =>
+          h.a
+            .key(machine.name)
+            .attrs({
+              "data-ready": String(machine.ready),
+              href: AppRoute.Machine.href({ params: { name: machine.name } }),
+            })
+            .children(
+              h.strong.children(machine.name),
+              h.span.children(
+                machineState(machine) === "Readiness unknown"
+                  ? "Unknown"
+                  : machineState(machine)
+              )
+            )
+        )
+      )
     );
 };
 
-const capacityPanel = <M>(h: Html.H<M>, watch: MachinesWatch) => {
+const capacityPanel = <M>(
+  h: Html.H<M>,
+  watch: MachinesWatch,
+  disconnected: boolean
+) => {
   const usage = new Map(watch.usage.map((entry) => [entry.name, entry]));
   const values = capacitySegments.map(({ field }) =>
     meanUsage([...usage.values()], field)
@@ -119,25 +95,19 @@ const capacityPanel = <M>(h: Html.H<M>, watch: MachinesWatch) => {
       h.div
         .class("overview-panel-heading")
         .children(
-          h.div.children(
-            h.span
-              .class("overview-eyebrow")
-              .children(watch.usageUnavailable ? "LAST READING" : "CAPACITY"),
-            h.h2.attr("id", "capacity-title").children("Compute utilization")
-          ),
-          h.a.attr("href", AppRoute.Machines.href()).children("Machines")
+          h.h2.attr("id", "capacity-title").children("Compute utilization")
         ),
       h.p
         .class("overview-subtitle")
         .children(
-          watch.usageUnavailable
-            ? "Last successful mean per-machine readings."
-            : "Mean utilization across machines."
+          watch.usageUnavailable || disconnected
+            ? "Last known average across reporting machines."
+            : "Current average across reporting machines."
         ),
       h.div
         .class("capacity-rows")
         .attrs({
-          "aria-label": "Average CPU and memory utilization by capacity",
+          "aria-label": "Average machine usage",
         })
         .children(
           capacitySegments.map(({ label, sort }, index) => {
@@ -170,7 +140,7 @@ const capacityPanel = <M>(h: Html.H<M>, watch: MachinesWatch) => {
         .children(
           h.summary.children("About these readings"),
           h.p.children(
-            "Machine capacity and PVC claim utilization are separate observations; claim readings are not physical disk totals."
+            "Each reporting machine counts equally here. In the six-hour trends, larger machines contribute more in proportion to their capacity."
           )
         )
     );
@@ -189,50 +159,44 @@ const Overview = OverviewDef.make({
     const batchReading = readStream(h.queries.batch);
     const watch = reading.data;
     const current = reading.state === "live" && watch?.status === "live";
-    return h.section.class("page", "overview-page").children(
-      PageHeader(h, { title: h.props.title }),
-      watch === null
-        ? h.section
-            .class("overview-unavailable")
-            .attrs({ "aria-label": "Cluster overview unavailable" })
-            .children(
-              h.h2.children("Cluster status is unavailable"),
-              h.p.children(
-                reading.state === "denied"
-                  ? "Machine inventory access is denied. Status and capacity are unknown."
-                  : "Machine inventory is connecting. Status and capacity will appear when the feed responds."
-              ),
-              appAndJobAttention(
+    const health = healthOf({
+      apps:
+        workloadReading.state === "live" &&
+        workloadReading.data?.deploymentStatus === "live"
+          ? workloadReading.data.deployments
+          : null,
+      jobs:
+        batchReading.state === "live" && batchReading.data?.jobStatus === "live"
+          ? batchReading.data.jobs
+          : null,
+      machines: current ? watch.machines : null,
+    });
+    return PageLayout(h, {
+      body: h.div
+        .class("overview-section-stack")
+        .children(
+          attentionPanel(h, health),
+          watch
+            ? h.div
+                .class("overview-grid")
+                .children(
+                  machinePanel(h, watch, current),
+                  capacityPanel(h, watch, reading.state === "down")
+                )
+            : null,
+          watch
+            ? historyPanel(
                 h,
-                workloadReading.data,
-                workloadReading.state === "live" &&
-                  workloadReading.data?.deploymentStatus === "live",
-                batchReading.data,
-                batchReading.state === "live" &&
-                  batchReading.data?.jobStatus === "live"
+                watch,
+                model.hover,
+                (at, chart) => OverviewMessage.Hovered({ at, chart }),
+                reading.state === "down"
               )
-            )
-        : h.div.class("overview-section-stack").children(
-            h.div
-              .class("overview-grid")
-              .children(
-                machinePanel(h, watch, current),
-                capacityPanel(h, watch)
-              ),
-            appAndJobAttention(
-              h,
-              workloadReading.data,
-              workloadReading.state === "live" &&
-                workloadReading.data?.deploymentStatus === "live",
-              batchReading.data,
-              batchReading.state === "live" &&
-                batchReading.data?.jobStatus === "live"
-            ),
-            historyPanel(h, watch, model.hover, (at, chart) =>
-              OverviewMessage.Hovered({ at, chart })
-            )
-          )
-    );
+            : null
+        ),
+      layout: "dashboard",
+      title: h.props.title,
+    });
   },
 });
 
