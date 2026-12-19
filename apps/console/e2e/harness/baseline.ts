@@ -32,7 +32,7 @@ export const baseline = [
     "/jobs/sandbox/Job/reindex-failed?uid=fixture-job-failed",
     "text=BackoffLimitExceeded",
   ],
-  ["issues", "/issues", "text=Container restarting"],
+  ["issues", "/issues", "text=Keeps restarting after exiting"],
   ["events", "/events", "text=NodeNotReady"],
   ["machines", "/machines", "text=agent-3"],
   ["machine", "/machines/server", '[aria-label="Conditions for server"]'],
@@ -57,7 +57,7 @@ export const baseline = [
   ["results", "/knowledge", "text=Search indexed knowledge"],
   ["gallery", "/gallery", "text=Design gallery"],
   ["missing", "/no-such-page", "text=Page not found"],
-  ["disconnected", "/issues", "text=Reconnecting · showing last observed pods"],
+  ["disconnected", "/issues", "text=Instance updates paused"],
 ] as const;
 
 // Model the cluster watch losing its upstream while the Console RPC

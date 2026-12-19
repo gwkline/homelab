@@ -1,6 +1,7 @@
 import { CollectionToolbar } from "@homelab/design/CollectionToolbar";
 
 import type { AppRoute } from "../registry/routes.ts";
+import { reasonLabels, reasons } from "./issues-data.ts";
 import type { PodIssueKind } from "./issues-data.ts";
 import { IssuesPageDef } from "./issues-page-def.ts";
 
@@ -36,6 +37,15 @@ export const IssuesFilters = IssuesPageDef.fragment(
           : []),
         ...(search.namespace
           ? [{ id: "namespace", label: "Namespace", value: search.namespace }]
+          : []),
+        ...(search.reason
+          ? [
+              {
+                id: "reason",
+                label: "Reason",
+                value: reasonLabels[search.reason],
+              },
+            ]
           : []),
         ...(search.status
           ? [
@@ -73,6 +83,22 @@ export const IssuesFilters = IssuesPageDef.fragment(
             )
         ),
         h.label.children(
+          h.span.children("Reason"),
+          h.select
+            .attrs({ "aria-label": "Reason", "data-filter": "reason" })
+            .value(search.reason ?? "")
+            .on("change", ({ value }) => ({
+              _tag: "SearchChanged" as const,
+              reason: reasons.find((r) => r === value),
+            }))
+            .children(
+              h.option.attrs({ value: "" }).children("All reasons"),
+              ...reasons.map((r) =>
+                h.option.attrs({ value: r }).children(reasonLabels[r])
+              )
+            )
+        ),
+        h.label.children(
           h.span.children("Issue filter"),
           h.select
             .attr("data-filter", "status")
@@ -84,10 +110,9 @@ export const IssuesFilters = IssuesPageDef.fragment(
             }))
             .children(
               h.option.attrs({ value: "" }).children("All observed signals"),
-              ...(
-                ["unhealthy", "unscheduled", "unready", "restarts"] as const
-              ).map((kind) =>
-                h.option.attrs({ value: kind }).children(issueLabels[kind])
+              ...(["unhealthy", "unscheduled", "unready"] as const).map(
+                (kind) =>
+                  h.option.attrs({ value: kind }).children(issueLabels[kind])
               )
             )
         )
@@ -98,9 +123,13 @@ export const IssuesFilters = IssuesPageDef.fragment(
         _tag: "SearchChanged" as const,
         filter: undefined,
         namespace: undefined,
+        reason: undefined,
         status: undefined,
       }),
       onRemove: (id) => {
+        if (id === "reason") {
+          return { _tag: "SearchChanged" as const, reason: undefined };
+        }
         if (id === "search") {
           return { _tag: "SearchChanged" as const, filter: undefined };
         }
@@ -113,7 +142,7 @@ export const IssuesFilters = IssuesPageDef.fragment(
         _tag: "SearchChanged" as const,
         filter: value || undefined,
       }),
-      placeholder: "Pod, namespace, node or waiting reason",
+      placeholder: "Instance, namespace, machine or reason",
       savedViews: h.children.savedViews(),
       search: search.filter ?? "",
     });

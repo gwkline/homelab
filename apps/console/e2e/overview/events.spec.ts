@@ -28,8 +28,9 @@ test("Events timeline filters and links to current Pod issues", async ({
   ).toHaveAttribute("href", /\/issues\?filter=crashy&namespace=sandbox/u);
   await backoff.getByRole("link", { name: "Show Pod issues" }).click();
   await expect(page).toHaveURL(/\/issues\?filter=crashy&namespace=sandbox/u);
+  await page.locator(".issues-row").filter({ hasText: "crashy" }).click();
   await page
-    .getByRole("link", { name: "Show activity for sandbox/crashy" })
+    .getByRole("link", { name: "Related activity for sandbox/crashy" })
     .click();
   await expect(page).toHaveURL(
     /\/events\?involved=Pod%2Fcrashy&objectNamespace=sandbox/u
