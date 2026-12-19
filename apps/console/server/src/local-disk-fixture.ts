@@ -11,7 +11,7 @@ const fixtureMeasurements = [
   {
     capacityBytes: 200 * gib,
     complete: true,
-    freeBytes: 70 * gib,
+    freeBytes: 2 * gib,
     id: "filesystem-fixture",
     kind: "filesystem" as const,
     label: "Fixture filesystem",
@@ -19,9 +19,9 @@ const fixtureMeasurements = [
       { at: fixtureAt - week, value: 120 * gib },
       { at: fixtureAt - week * 0.75, value: 122 * gib },
       { at: fixtureAt - week * 0.25, value: 127 * gib },
-      { at: fixtureAt, value: 130 * gib },
+      { at: fixtureAt, value: 198 * gib },
     ],
-    usedBytes: 130 * gib,
+    usedBytes: 198 * gib,
   },
   {
     capacityBytes: null,

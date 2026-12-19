@@ -2,7 +2,7 @@ import type { StorageSnapshot, StorageTrends } from "@homelab/api/storage";
 
 import { localTimestamp } from "../data/time.ts";
 import type { AppRoute } from "../registry/routes.ts";
-import { MachinePressure } from "./machine-pressure.ts";
+import { trendMessageOf } from "./storage-format.ts";
 import {
   filterVolumes,
   pageCountOf,
@@ -15,36 +15,6 @@ import {
 import { VolumeRows } from "./volume-rows.ts";
 
 const Page = StoragePageDef;
-
-const trendMessageOf = (
-  trends: StorageTrends | null,
-  status: "connecting" | "down" | "live"
-): string => {
-  if (trends === null) {
-    return status === "connecting"
-      ? "Loading range comparisons…"
-      : "Range comparisons unavailable; growth sort has unknown values.";
-  }
-  if (status === "down") {
-    return `Stale range comparison (${trends.state}) · last queried ${localTimestamp(trends.queriedAt)}. Reload to retry.`;
-  }
-  if (trends.state === "denied") {
-    return "Metrics access denied for range comparisons.";
-  }
-  if (trends.state === "unavailable") {
-    return "Metrics range history is unavailable. Reload to retry.";
-  }
-  if (trends.state === "failed") {
-    return "Metrics range history failed validation. Reload to retry.";
-  }
-  if (trends.state === "empty") {
-    return "No range samples were returned.";
-  }
-  if (trends.state === "partial") {
-    return `Comparisons are sparse, invalid, or capped at the 250 fastest returned series · queried ${localTimestamp(trends.queriedAt)}`;
-  }
-  return `Compared actual samples over ${trends.range}`;
-};
 
 const stateMessage: Record<StorageSnapshot["state"], string> = {
   available: "Live metrics snapshot",
@@ -95,7 +65,7 @@ export const StorageStatus = Page.fragment(
       }
       if (snapshot.state === "empty") {
         empty =
-          "No observed volume series. A claim without a mounted pod may not emit kubelet volume statistics.";
+          "Volumes may only report usage while an application is using them.";
       }
     }
     return h.div
@@ -150,15 +120,10 @@ export const StorageCollection = Page.fragment(
       ["available", "Available"],
       ["capacity", "Capacity"],
       ["namespace", "Namespace"],
-      ["claim", "Claim"],
+      ["claim", "Volume name"],
     ] as const;
     const trendMessage = trendMessageOf(trends, trendStatus);
     return h.div.class("storage-results").children(
-      MachinePressure(h, {
-        range: route.search.range ?? "24h",
-        snapshot,
-        trends,
-      }),
       h.p
         .attrs({
           role:
@@ -168,29 +133,32 @@ export const StorageCollection = Page.fragment(
         })
         .class("storage-freshness")
         .children(trendMessage),
-      h.div
-        .class("storage-sort")
-        .attrs({ "aria-label": "Sort observed volumes", role: "group" })
-        .children(
-          ...columns.map(([column, label]) => {
-            let suffix = "";
-            if (sort === column) {
-              suffix = dir === "asc" ? " ↑" : " ↓";
-            }
-            return h.button
-              .attrs({
-                "aria-label": `Sort by ${label}`,
-                "aria-pressed": sort === column ? "true" : "false",
-                type: "button",
+      h.div.class("storage-insight-controls", "storage-sort").children(
+        h.label.children(
+          "Sort by",
+          h.select
+            .attrs({ "aria-label": "Sort volumes by" })
+            .value(sort)
+            .on("change", ({ value }) =>
+              StorageMessage.PickedSort({
+                column: columns.find(([key]) => key === value)?.[0] ?? sort,
               })
-              .on("click", StorageMessage.PickedSort({ column }))
-              .children(label, suffix);
-          })
+            )
+            .children(
+              ...columns.map(([key, label]) =>
+                h.option.attrs({ value: key }).children(label)
+              )
+            )
         ),
+        h.button
+          .attrs({ type: "button" })
+          .on("click", StorageMessage.PickedSort({ column: sort }))
+          .children(dir === "asc" ? "Ascending ↑" : "Descending ↓")
+      ),
       filtered.length === 0
         ? h.p
             .attrs({ role: "status" })
-            .children("No observed claims match this filter.")
+            .children("No volumes match these filters.")
         : VolumeRows(h, {
             machines,
             range: route.search.range ?? "24h",

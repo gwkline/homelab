@@ -23,13 +23,44 @@ export const FilesystemCapacity = <M>(
     : h.section
         .attrs({ "aria-label": "Observed filesystem capacity" })
         .children(
-          h.h3.children("Filesystem capacity"),
-          h.ul.children(
-            ...filesystems.map((filesystem) =>
-              h.li.children(
-                `${filesystem.label}: used ${measurementValue(filesystem)} · free ${filesystem.complete && filesystem.freeBytes !== null ? formatBytes(filesystem.freeBytes) : "Unknown"} · capacity ${filesystem.complete && filesystem.capacityBytes !== null ? formatBytes(filesystem.capacityBytes) : "Unknown"}`
-              )
-            )
+          h.h3.children(`Filesystem capacity · ${range}`),
+          h.div.class("storage-pressure-list").children(
+            ...filesystems.map((filesystem) => {
+              const {
+                capacityBytes: capacity,
+                usedBytes: used,
+                freeBytes: free,
+                complete,
+                label,
+              } = filesystem;
+              const percent =
+                complete &&
+                capacity !== null &&
+                capacity > 0 &&
+                used !== null &&
+                used >= 0 &&
+                used <= capacity
+                  ? (used / capacity) * 100
+                  : undefined;
+              return h.div.class("storage-pressure-row").children(
+                h.strong.children(label),
+                percent === undefined
+                  ? null
+                  : h.progress.attrs({
+                      "aria-label": `${label} space used`,
+                      max: "100",
+                      value: String(percent),
+                    }),
+                h.strong.children(
+                  percent === undefined
+                    ? "Usage unknown"
+                    : `${percent.toFixed(1)}%`
+                ),
+                h.p.children(
+                  `${measurementValue(filesystem)} used · ${complete && free !== null ? formatBytes(free) : "Unknown"} free · ${complete && capacity !== null ? formatBytes(capacity) : "Unknown"} capacity`
+                )
+              );
+            })
           ),
           TimeSeriesChart(h, {
             format: formatBytes,

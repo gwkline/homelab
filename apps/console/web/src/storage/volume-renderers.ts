@@ -39,8 +39,11 @@ export const Growth = Page.fragment(
     const percent =
       change.percent === null
         ? " · percent unavailable (zero baseline)"
-        : ` · ${change.percent > 0 ? "+" : ""}${change.percent.toFixed(1)}% of starting used bytes`;
+        : ` · ${change.percent > 0 ? "+" : ""}${change.percent.toFixed(1)}%`;
     const sampleTimes = `${new Date(change.firstAt).toISOString()} to ${new Date(change.lastAt).toISOString()}`;
+    const multiple =
+      props.node === undefined && props.volume.observations.length > 1;
+    const label = `${sign}${formatBytes(Math.abs(change.bytes))}${percent}${multiple ? ` · ${series.node ?? "Unknown machine"}` : ""}`;
     const machine =
       series.node !== null && props.machines.has(series.node)
         ? series.node
@@ -58,22 +61,13 @@ export const Growth = Page.fragment(
         title: `Samples ${sampleTimes}; ${series.node === null ? "node unknown" : `node ${series.node}`}. Percent is relative to the first used-bytes sample.`,
       })
       .children(
-        h.span
-          .attrs({
-            "aria-label": `${sign}${formatBytes(Math.abs(change.bytes))} over ${props.range}${percent}; samples ${sampleTimes}; ${series.node === null ? "node unavailable" : `node ${series.node}`}`,
-          })
-          .children(
-            sign,
-            formatBytes(Math.abs(change.bytes)),
-            " / ",
-            props.range,
-            percent
-          ),
-        " · ",
         h.a
-          .attrs({ href: scopeHref })
-          .children(series.node ?? "Node unavailable"),
-        machine === undefined
+          .attrs({
+            "aria-label": `${label} over ${props.range}, samples ${sampleTimes}, ${series.node ?? "unknown machine"}`,
+            href: scopeHref,
+          })
+          .children(label),
+        !multiple || machine === undefined
           ? null
           : [
               " · ",

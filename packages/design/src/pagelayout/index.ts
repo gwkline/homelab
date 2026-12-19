@@ -9,7 +9,7 @@ import type { PageHeaderOptions } from "../pageheader/index.ts";
 import "./pagelayout.css";
 
 export interface PageLayoutOptions<M, R = never> extends PageHeaderOptions<M> {
-  readonly body: Input<M>;
+  readonly body: Input<M, R>;
   readonly layout:
     | "dashboard"
     | "collection"
