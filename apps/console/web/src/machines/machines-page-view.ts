@@ -34,6 +34,7 @@ const MachineFilterBar = MachinesPageDef.fragment(
           h.button
             .attrs({
               "aria-pressed": props.readiness === value ? "true" : "false",
+              "data-filter": "readiness",
               type: "button",
             })
             .on("click", MachinesMessage.UpdatedReadiness({ value }))
@@ -43,6 +44,7 @@ const MachineFilterBar = MachinesPageDef.fragment(
           h.button
             .attrs({
               "aria-pressed": props.role === role ? "true" : "false",
+              "data-filter": "role",
               type: "button",
             })
             .on(
@@ -56,6 +58,7 @@ const MachineFilterBar = MachinesPageDef.fragment(
         h.button
           .attrs({
             "aria-pressed": props.unhealthy ? "true" : "false",
+            "data-filter": "unhealthy",
             type: "button",
           })
           .on(
@@ -77,24 +80,28 @@ const SavedFilterBar = MachinesPageDef.fragment(
     }
   ) =>
     h.details
+      .attrs({ name: "collection-tools" })
       .class("machine-saved-views", "collection-toolbar-disclosure")
       .children(
         h.summary.children("Saved views"),
-        SavedFilters(h, {
-          feedback: model.feedback,
-          name: model.nameDraft,
-          onName: (value) => MachinesMessage.UpdatedSavedFilterName({ value }),
-          onOpen: MachinesMessage.OpenSavedFilter(),
-          onRemove: MachinesMessage.RemoveSavedFilter(),
-          onRename: MachinesMessage.RenameSavedFilter(),
-          onSave: MachinesMessage.SaveCurrentFilter(),
-          onSelected: (value) => MachinesMessage.PickedSavedFilter({ value }),
-          options: model.savedFilters.map((saved) => ({
-            name: saved.name,
-            value: saved.name,
-          })),
-          selected: model.selectedFilter,
-        })
+        h.div.class("collection-toolbar-panel").children(
+          SavedFilters(h, {
+            feedback: model.feedback,
+            name: model.nameDraft,
+            onName: (value) =>
+              MachinesMessage.UpdatedSavedFilterName({ value }),
+            onOpen: MachinesMessage.OpenSavedFilter(),
+            onRemove: MachinesMessage.RemoveSavedFilter(),
+            onRename: MachinesMessage.RenameSavedFilter(),
+            onSave: MachinesMessage.SaveCurrentFilter(),
+            onSelected: (value) => MachinesMessage.PickedSavedFilter({ value }),
+            options: model.savedFilters.map((saved) => ({
+              name: saved.name,
+              value: saved.name,
+            })),
+            selected: model.selectedFilter,
+          })
+        )
       )
 );
 

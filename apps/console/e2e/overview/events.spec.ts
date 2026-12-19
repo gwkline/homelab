@@ -46,7 +46,6 @@ test("Events timeline filters and links to current Pod issues", async ({
     page.locator(".events-card").filter({ hasText: "BackOff" })
   ).toHaveCount(0);
   await page.getByRole("combobox", { name: "Event type" }).selectOption("");
-  await page.getByText("Filters", { exact: true }).click();
   await page
     .getByRole("searchbox", { name: "Involved object" })
     .fill("Pod/crashy");

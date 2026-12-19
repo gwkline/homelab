@@ -199,6 +199,7 @@ const Page = Def.make({
         filters: h.label.children(
           h.span.children("Phase"),
           h.select
+            .attr("data-filter", "phase")
             .attrs({ "aria-label": "Phase", value: phase })
             .on("change", ({ value }) => ({
               _tag: "Changed" as const,

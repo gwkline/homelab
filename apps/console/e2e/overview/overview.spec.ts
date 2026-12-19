@@ -118,18 +118,19 @@ test("Overview fits viewport widths and machine filters compose through route hi
   await expect(table.getByRole("row", { name: /agent-3/u })).toContainText(
     "NotReady"
   );
+  await page.getByRole("button", { name: /Edit filter Readiness/u }).click();
   await page.getByRole("button", { name: "All readiness" }).click();
   await expect(page).toHaveURL(/role=agent/u);
   await expect(table.getByRole("row")).toHaveCount(5);
   await page.getByRole("button", { exact: true, name: "agent" }).click();
   await expect(page).toHaveURL(/\/machines\/?$/u);
-  await page.getByText("Filters", { exact: true }).click();
   await page.getByRole("button", { name: "Unhealthy only" }).click();
   await expect(page).toHaveURL(/unhealthy=true/u);
   await expect(table.getByRole("row")).toHaveCount(2);
   await page.reload();
   await expect(page).toHaveURL(/unhealthy=true/u);
   await expect(table.getByRole("row")).toHaveCount(2);
+  await page.getByRole("button", { name: /Edit filter Health/u }).click();
   await page.getByRole("button", { name: "Unhealthy only" }).click();
   await expect(table.getByRole("row")).toHaveCount(6);
   await page.goto(
@@ -143,6 +144,7 @@ test("Overview fits viewport widths and machine filters compose through route hi
   await expect(page).toHaveURL(/unhealthy=true/u);
   await expect(table.getByRole("row")).toHaveCount(2);
 
+  await page.getByRole("button", { name: /Edit filter Health/u }).click();
   await page.getByRole("button", { name: "Not ready" }).focus();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/readiness=not-ready/u);

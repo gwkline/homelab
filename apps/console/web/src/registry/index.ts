@@ -142,7 +142,7 @@ export const childrenOf = (
   workloads:
     route._tag === "Workloads" &&
     Component.child(Workloads, {
-      key: `${route.params["*"]}/${route.search.state ?? ""}`,
+      key: route.params["*"],
       props: { route },
     }),
 });

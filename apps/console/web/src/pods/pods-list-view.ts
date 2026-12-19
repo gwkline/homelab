@@ -135,6 +135,7 @@ const Pods = Page.fragment((h, watch: PodsWatch, route: AppRoute) => {
         h.label.children(
           h.span.children("Namespace"),
           h.select
+            .attr("data-filter", "namespace")
             .attrs({ "aria-label": "Namespace" })
             .value(scope ?? "")
             .on("change", ({ value }) => ({

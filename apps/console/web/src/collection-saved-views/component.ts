@@ -4,12 +4,12 @@ import { Html } from "effect/ui/html";
 
 import { SavedViewsBar, mutateSavedViews, queryFromSearch } from "./index.ts";
 import {
+  CollectionPageScope,
   SavedViewMessages,
   StoredSavedView,
   decodeSavedViewsJson,
   scopedViews,
 } from "./schema.ts";
-import type { CollectionPageScope } from "./schema.ts";
 import {
   WriteCollectionSavedViewsCommand,
   CollectionSavedViewsLayer,
@@ -29,17 +29,7 @@ const App = Html.component({
   }),
   name: "CollectionSavedViews",
   props: Schema.Struct({
-    scope: Schema.NullOr(
-      Schema.Literals([
-        "events",
-        "issues",
-        "namespaces",
-        "pods",
-        "services",
-        "storage",
-        "workloads",
-      ])
-    ),
+    scope: Schema.NullOr(CollectionPageScope),
     search: Schema.Record(Schema.String, Schema.String),
   }),
 });
@@ -210,7 +200,7 @@ const AppNoDeps = App.make({
       return h.span.attrs({ "aria-hidden": "true", hidden: "" });
     }
     return h.details
-      .attrs({ "aria-label": "Saved views" })
+      .attrs({ "aria-label": "Saved views", name: "collection-tools" })
       .class("collection-toolbar-disclosure", "collection-saved-views")
       .children(
         h.summary.children("Saved views"),

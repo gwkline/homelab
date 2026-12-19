@@ -10,7 +10,7 @@ test("collection saved views persist, restore URL state, and stay scoped", async
   await page.setViewportSize({ height: 850, width: 390 });
   await page.goto(`${console.url}/events?namespace=payments&type=Warning`);
   await expect(
-    page.getByRole("searchbox", { name: "Search Events" })
+    page.getByRole("textbox", { name: "Search Events" })
   ).toBeVisible();
   await page.getByText("Saved views", { exact: true }).click();
   const savedSelect = page.getByRole("combobox", {
@@ -26,7 +26,7 @@ test("collection saved views persist, restore URL state, and stay scoped", async
 
   await page.reload();
   await expect(
-    page.getByRole("searchbox", { name: "Search Events" })
+    page.getByRole("textbox", { name: "Search Events" })
   ).toBeVisible();
   await page.getByText("Saved views", { exact: true }).click();
   await expect(savedSelect).toBeVisible();
@@ -73,7 +73,7 @@ test("collection saved views persist, restore URL state, and stay scoped", async
 
   await page.goto(`${console.url}/events?namespace=other`);
   await expect(
-    page.getByRole("searchbox", { name: "Search Events" })
+    page.getByRole("textbox", { name: "Search Events" })
   ).toBeVisible();
   await page.getByText("Saved views", { exact: true }).click();
   await expect(savedSelect).toBeVisible();

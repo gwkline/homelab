@@ -54,6 +54,7 @@ export const JobsFilters = Page.fragment(
         h.label.children(
           h.span.children("Namespace"),
           h.select
+            .attr("data-filter", "namespace")
             .attrs({ "aria-label": "Namespace" })
             .value(search.namespace ?? "")
             .on("change", ({ value }) => ({
@@ -77,6 +78,7 @@ export const JobsFilters = Page.fragment(
         h.label.children(
           h.span.children("Observed evidence"),
           h.select
+            .attr("data-filter", "status")
             .attrs({ "aria-label": "Observed evidence" })
             .value(search.status ?? "")
             .on("change", ({ value }) => ({
@@ -122,6 +124,7 @@ export const JobsFilters = Page.fragment(
         filter: value || undefined,
       }),
       placeholder: "Job, CronJob, Pod, UID or Event reason",
+      savedViews: h.children.savedViews(),
       search: search.filter ?? "",
     });
   }

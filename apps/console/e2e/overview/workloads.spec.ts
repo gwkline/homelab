@@ -52,6 +52,7 @@ test("observed workload groups filter, scope, sort and link to scoped member pod
   await expect(page).toHaveURL(/state=/u);
   await expect(page.getByRole("row", { name: /crashy/u })).toBeVisible();
   await page.reload();
+  await page.getByRole("button", { name: /Edit filter Namespace/u }).click();
   await expect(page.getByRole("combobox", { name: "Namespace" })).toHaveValue(
     "sandbox"
   );

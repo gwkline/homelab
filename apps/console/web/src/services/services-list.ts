@@ -166,6 +166,7 @@ export const ServiceList = Page.fragment(
           h.label.children(
             h.span.children("Namespace"),
             h.select
+              .attr("data-filter", "namespace")
               .attrs({ "aria-label": "Namespace" })
               .value(search.namespace ?? "")
               .on("change", ({ value }) => ({
@@ -190,6 +191,7 @@ export const ServiceList = Page.fragment(
           h.label.children(
             h.span.children("Type"),
             h.select
+              .attr("data-filter", "type")
               .attrs({ "aria-label": "Service type" })
               .value(search.type ?? "")
               .on("change", ({ value }) => ({
