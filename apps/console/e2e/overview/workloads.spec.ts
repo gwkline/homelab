@@ -11,16 +11,18 @@ test("observed workload groups filter, scope, sort and link to scoped member pod
   await expect(page.getByRole("heading", { name: "Apps" })).toBeVisible();
   await page.getByText("Filters", { exact: true }).click();
   await expect(
-    page.getByRole("table", { name: "Observed workload groups" })
+    page.getByRole("list", { exact: true, name: "Apps" })
   ).toBeVisible();
   await expect(
     page.getByText("About this list", { exact: true })
   ).toBeVisible();
   await page.getByText("About this list", { exact: true }).click();
   await expect(
-    page.getByText(/terminal Pods are excluded from active readiness counts/u)
+    page.getByText(/Completed and failed pods are excluded/u)
   ).toBeVisible();
-  const completedJob = page.getByRole("row", { name: /done-job/u });
+  const completedJob = page
+    .locator(".app-list > li")
+    .filter({ hasText: /done-job/u });
   await expect(
     completedJob.getByText("Completed", { exact: true })
   ).toBeVisible();
@@ -29,19 +31,25 @@ test("observed workload groups filter, scope, sort and link to scoped member pod
     page
       .getByRole("link", { exact: true, name: "knowledge-embedder" })
       .locator("../..")
-  ).toContainText("Deployment");
+  ).toContainText("Waiting for an update");
   await expect(
-    page.getByRole("row", { name: /knowledge-ingest-4b8d6f5c9/u })
+    page
+      .locator(".app-list > li")
+      .filter({ hasText: /knowledge-ingest-4b8d6f5c9/u })
   ).toHaveCount(0);
   const revisions = page.getByRole("checkbox", {
-    name: "Show inactive owned revisions",
+    name: "Show app revisions",
   });
   await revisions.check();
   await expect(page).toHaveURL(/revisions%3Dall/u);
   await expect(
-    page.getByRole("row", { name: /knowledge-ingest-4b8d6f5c9/u })
+    page
+      .locator(".app-list > li")
+      .filter({ hasText: /knowledge-ingest-4b8d6f5c9/u })
   ).toBeVisible();
-  await expect(page.getByRole("row", { name: /crashy/u })).toContainText("Job");
+  await expect(
+    page.locator(".app-list > li").filter({ hasText: /crashy/u })
+  ).toContainText("Keeps restarting");
   await page
     .getByRole("combobox", { name: "Namespace" })
     .selectOption("sandbox");
@@ -50,7 +58,9 @@ test("observed workload groups filter, scope, sort and link to scoped member pod
   await expect(page).toHaveURL(/state=/u);
   await page.getByRole("combobox", { name: "Sort by" }).selectOption("age");
   await expect(page).toHaveURL(/state=/u);
-  await expect(page.getByRole("row", { name: /crashy/u })).toBeVisible();
+  await expect(
+    page.locator(".app-list > li").filter({ hasText: /crashy/u })
+  ).toBeVisible();
   await page.reload();
   await page.getByRole("button", { name: /Edit filter Namespace/u }).click();
   await expect(page.getByRole("combobox", { name: "Namespace" })).toHaveValue(
@@ -62,14 +72,21 @@ test("observed workload groups filter, scope, sort and link to scoped member pod
   await expect(
     page.getByRole("textbox", { name: "Search workloads" })
   ).toHaveValue("crashy");
-  await expect(page.getByRole("row", { name: /crashy/u })).toBeVisible();
+  await expect(
+    page.locator(".app-list > li").filter({ hasText: /crashy/u })
+  ).toBeVisible();
   await page.getByRole("link", { exact: true, name: "crashy" }).click();
   await expect(page).toHaveURL(/\/workloads\/sandbox\/Job\/crashy/u);
+  await expect(page.getByText("1 of 3 containers ready")).toBeVisible();
+  await page.locator(".pageheader-crumb-link").click();
   await expect(
-    page.getByText(
-      "Observed pod group · controller inventory is unavailable for this owner kind."
-    )
-  ).toBeVisible();
+    page.getByRole("textbox", { name: "Search workloads" })
+  ).toHaveValue("crashy");
+  await expect(page.getByRole("combobox", { name: "Sort by" })).toHaveValue(
+    "age"
+  );
+  await expect(page).toHaveURL(/namespace%3Dsandbox/u);
+  await page.getByRole("link", { exact: true, name: "crashy" }).click();
   const pod = page.getByRole("link", { exact: true, name: "crashy" });
   await expect(pod).toHaveAttribute("href", "/pods/sandbox/crashy");
   await pod.focus();
@@ -98,7 +115,7 @@ test("workload views fit narrow and wide layouts and pass axe in both themes", a
         await toggle.click();
       }
       await expect(
-        page.getByRole("table", { name: "Observed workload groups" })
+        page.getByRole("list", { exact: true, name: "Apps" })
       ).toBeVisible();
       expect(
         await page.evaluate(() => document.body.scrollWidth)
@@ -110,9 +127,7 @@ test("workload views fit narrow and wide layouts and pass axe in both themes", a
       const collectionAxe = await new AxeBuilder({ page }).analyze();
       expect(collectionAxe.violations).toEqual([]);
       await page.goto(`${console.url}/workloads/sandbox/Job/crashy`);
-      await expect(
-        page.getByRole("heading", { name: "Job crashy" })
-      ).toBeVisible();
+      await expect(page.getByRole("heading", { name: "crashy" })).toBeVisible();
       await expect(
         page.getByRole("link", { exact: true, name: "crashy" })
       ).toBeVisible();
@@ -131,18 +146,16 @@ test("denied Pod inventory remains visible beside independent workload feeds", a
   page,
 }) => {
   await page.goto(`${deniedConsole.url}/workloads`);
-  await expect(page.getByRole("status").first()).toContainText(
-    "pods permission-denied"
+  await expect(page.locator(".app-notice")).toContainText(
+    "No access to instance data"
   );
   await expect(
-    page.getByRole("table", { name: "Observed workload groups" })
+    page.getByRole("list", { exact: true, name: "Apps" })
   ).toBeVisible();
   await expect(
     page.getByRole("link", { exact: true, name: "knowledge-ingest" })
   ).toBeVisible();
-  await expect(
-    page.getByRole("link", { name: "Retry denied workload feed" })
-  ).toBeVisible();
+  await expect(page.getByRole("link", { name: "Retry" })).toBeVisible();
 });
 
 test("Deployment detail links the exact owned ReplicaSets and preserves zero counts", async ({
@@ -153,8 +166,10 @@ test("Deployment detail links the exact owned ReplicaSets and preserves zero cou
     `${console.url}/workloads/agents/Deployment/knowledge-ingest?state=uid%3Dfake-deployment-knowledge-ingest`
   );
   await expect(
-    page.getByRole("heading", { name: "Deployment knowledge-ingest" })
+    page.getByRole("heading", { name: "knowledge-ingest" })
   ).toBeVisible();
+  await expect(page.getByText("Desired replicas")).toBeHidden();
+  await page.getByText("Technical details").click();
   await expect(page.getByText("Desired replicas").locator("..")).toContainText(
     "1"
   );

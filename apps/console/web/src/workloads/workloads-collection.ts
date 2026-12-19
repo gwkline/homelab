@@ -1,0 +1,197 @@
+import { CollectionToolbar } from "@homelab/design/CollectionToolbar";
+import { PageLayout } from "@homelab/design/PageLayout";
+
+import type { AppRoute } from "../registry/routes.ts";
+import { readinessOf } from "./readiness.ts";
+import { RetryDeniedWorkloadFeed } from "./workload-detail.ts";
+import { WorkloadsList } from "./workloads-list.ts";
+import type { Group } from "./workloads-model.ts";
+import { identity, matches, sortValue } from "./workloads-model.ts";
+import { WorkloadsPageDef as Page } from "./workloads-page-def.ts";
+import { decodeWorkloadsSearch } from "./workloads-search.ts";
+
+const sortOf = (value: string) =>
+  (
+    ["name", "namespace", "kind", "pods", "health", "age", "readiness"] as const
+  ).find((candidate) => candidate === value);
+
+// slop: collection sorting, route facets, and controller counts form one row projection.
+export const collection = Page.fragment(
+  // slop: collection sorting, route facets, and controller counts form one row projection.
+  (
+    h,
+    groups: Group[],
+    route: Extract<AppRoute, { _tag: "Workloads" }>,
+    status: string,
+    hasDeniedSource: boolean
+  ) => {
+    const search = decodeWorkloadsSearch(route.search.state);
+    const term = (search.filter ?? "").trim().toLocaleLowerCase();
+    const visible = groups.filter((group) =>
+      matches(group, term, search.namespace)
+    );
+    const sort = search.sort ?? "name";
+    const sign = search.dir === "desc" ? -1 : 1;
+    const sorted = visible.toSorted((a, b) => {
+      if (!search.sort) {
+        const priority =
+          Number(Boolean(readinessOf(b).attention)) -
+          Number(Boolean(readinessOf(a).attention));
+        if (priority) {
+          return priority;
+        }
+      }
+      const left = sortValue(a, sort);
+      const right = sortValue(b, sort);
+      return (
+        sign *
+          (typeof left === "number" && typeof right === "number"
+            ? left - right
+            : String(left).localeCompare(String(right))) ||
+        identity(a).localeCompare(identity(b))
+      );
+    });
+    const namespaces = [
+      ...new Set(groups.map((group) => group.namespace)),
+    ].toSorted();
+    return PageLayout(h, {
+      body: h.div.children(
+        WorkloadsList(h, sorted, groups, search),
+        h.details
+          .class("workloads-scope")
+          .children(
+            h.summary.children("About this list"),
+            h.p.children(
+              "Apps report ready instances against their target. Where no target is reported, we count containers in active pods. Completed and failed pods are excluded. Readiness does not test whether you can reach an app."
+            )
+          )
+      ),
+      layout: "collection",
+      notice: status
+        ? h.div
+            .class("app-notice")
+            .attrs({ role: "status" })
+            .children(
+              status,
+              " ",
+              hasDeniedSource ? RetryDeniedWorkloadFeed(h) : null
+            )
+        : null,
+      status: h.span
+        .class("app-result")
+        .attrs({ role: "status" })
+        .children(
+          sorted.length === groups.length
+            ? String(groups.length)
+            : `${sorted.length} of ${groups.length}`
+        ),
+      title: "Apps",
+      toolbar: CollectionToolbar(h, {
+        active: [
+          ...(search.filter
+            ? [{ id: "search", label: "Search", value: search.filter }]
+            : []),
+          ...(search.namespace
+            ? [{ id: "namespace", label: "Namespace", value: search.namespace }]
+            : []),
+          ...(search.revisions === "all"
+            ? [{ id: "revisions", label: "Revisions", value: "All" }]
+            : []),
+        ],
+        display: h.label.class("collection-sort").children(
+          h.span.children("Sort by"),
+          h.select
+            .attrs({ "aria-label": "Sort by" })
+            .value(search.sort ?? "")
+            .on("change", ({ value }) => ({
+              _tag: "Changed" as const,
+              sort: sortOf(value),
+            }))
+            .children(
+              h.option.attrs({ value: "" }).children("Attention first"),
+              ...(
+                [
+                  "name",
+                  "namespace",
+                  "kind",
+                  "pods",
+                  "health",
+                  "age",
+                  "readiness",
+                ] as const
+              ).map((value) =>
+                h.option.attrs({ value }).children(
+                  {
+                    age: "Created",
+                    health: "Running share",
+                    kind: "Kind",
+                    name: "Name",
+                    namespace: "Namespace",
+                    pods: "Instances",
+                    readiness: "Readiness",
+                  }[value]
+                )
+              )
+            )
+        ),
+        filters: h.div.class("workloads-controls").children(
+          h.label.children(
+            h.span.children("Namespace"),
+            h.select
+              .attr("data-filter", "namespace")
+              .attrs({ "aria-label": "Namespace" })
+              .value(search.namespace ?? "")
+              .on("change", ({ value }) => ({
+                _tag: "Changed" as const,
+                namespace: value || undefined,
+              }))
+              .children(
+                h.option.attrs({ value: "" }).children("All namespaces"),
+                ...namespaces.map((namespace) =>
+                  h.option.attrs({ value: namespace }).children(namespace)
+                )
+              )
+          ),
+          h.label.class("workloads-revisions-toggle").children(
+            h.input
+              .attrs({
+                "aria-label": "Show app revisions",
+                checked: search.revisions === "all" ? "checked" : undefined,
+                "data-filter": "revisions",
+                type: "checkbox",
+              })
+              .on("change", ({ checked }) => ({
+                _tag: "Changed" as const,
+                revisions: checked ? ("all" as const) : undefined,
+              })),
+            "Show app revisions"
+          )
+        ),
+        id: "workload-filter",
+        label: "Search workloads",
+        onClear: () => ({
+          _tag: "Changed" as const,
+          filter: undefined,
+          namespace: undefined,
+          revisions: undefined,
+        }),
+        onRemove: (id) => {
+          if (id === "search") {
+            return { _tag: "Changed" as const, filter: undefined };
+          }
+          if (id === "revisions") {
+            return { _tag: "Changed" as const, revisions: undefined };
+          }
+          return { _tag: "Changed" as const, namespace: undefined };
+        },
+        onSearch: (value) => ({
+          _tag: "Changed" as const,
+          filter: value || undefined,
+        }),
+        placeholder: "Name, namespace, kind or UID",
+        savedViews: h.children.savedViews(),
+        search: search.filter ?? "",
+      }),
+    });
+  }
+);

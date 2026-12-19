@@ -6,11 +6,12 @@ import type {
 import type { PodSummary } from "@homelab/domain/pod";
 import { assert } from "vitest";
 
+import { readinessOf } from "../web/src/workloads/readiness.ts";
 import {
   groupsOf,
   healthOf,
   inventoryOf,
-  isInactiveOwnedRevision,
+  isOwnedRevision,
   matches,
 } from "../web/src/workloads/workloads-model.ts";
 import {
@@ -209,8 +210,8 @@ it("joins by namespace, kind and UID while retaining full ReplicaSet hashes and 
   );
   const revision = groups.find((group) => group.kind === "ReplicaSet");
   assert.isDefined(revision);
-  assert.equal(isInactiveOwnedRevision(revision, deployments), true);
-  assert.equal(isInactiveOwnedRevision(revision, deployments.slice(1)), false);
+  assert.equal(isOwnedRevision(revision, deployments), true);
+  assert.equal(isOwnedRevision(revision, deployments.slice(1)), false);
   assert.equal(
     groups.find(
       (group) => group.namespace === "one" && group.kind === "Deployment"
@@ -228,5 +229,51 @@ it("joins by namespace, kind and UID while retaining full ReplicaSet hashes and 
       (group) => group.namespace === "two" && group.kind === "Deployment"
     )?.deployment?.readyReplicas,
     0
+  );
+});
+
+it("distinguishes partial rollouts, stale status and intentionally stopped apps", () => {
+  const deployment: DeploymentInventory = {
+    conditions: [],
+    created: "2026-01-02T00:00:00Z",
+    desiredReplicas: 3,
+    generation: 2,
+    name: "api",
+    namespace: "sandbox",
+    observedGeneration: 2,
+    strategy: "RollingUpdate",
+  };
+  const state = (changes: Partial<DeploymentInventory>) =>
+    readinessOf({
+      deployment: { ...deployment, ...changes },
+      kind: "Deployment",
+      name: "api",
+      namespace: "sandbox",
+      pods: [],
+      uid: null,
+    });
+  assert.equal(state({}).label, "Readiness unknown");
+  assert.equal(state({ readyReplicas: 3 }).label, "3 of 3 instances ready");
+  assert.equal(
+    state({ readyReplicas: 1, updatedReplicas: 2 }).note,
+    "Updating"
+  );
+  assert.equal(state({ readyReplicas: 1 }).attention, true);
+  assert.equal(
+    state({ observedGeneration: 1, readyReplicas: 3 }).ready,
+    undefined
+  );
+  assert.equal(
+    state({ desiredReplicas: 0, readyReplicas: 0 }).label,
+    "Scaled to zero"
+  );
+  assert.equal(
+    state({ desiredReplicas: 0, readyReplicas: 1 }).label,
+    "1 still ready"
+  );
+  assert.equal(state({ readyReplicas: 4 }).label, "4 ready · target 3");
+  assert.equal(
+    state({ conditions: [{ status: "False", type: "Progressing" }] }).note,
+    "Rollout blocked"
   );
 });
