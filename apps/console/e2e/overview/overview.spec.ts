@@ -50,7 +50,7 @@ test("root opens the live overview and capacity links preserve machine sort", as
   await verifySegment("cpu");
   await verifySegment("memory");
   await expect(
-    page.getByRole("heading", { name: "Apps and automations" })
+    page.getByRole("link", { name: /sandbox\/reindex-failed/u })
   ).toBeVisible();
 });
 
@@ -65,7 +65,7 @@ test("capacity summary retains unavailable labels instead of zero", async ({
   await expect(capacity).toContainText(/\d+% available/u);
   await page.getByText("About these readings").click();
   await expect(
-    page.getByText(/Machine capacity and PVC claim utilization/u)
+    page.getByText(/Each reporting machine counts equally/u)
   ).toBeVisible();
 });
 
@@ -85,7 +85,7 @@ test("Overview fits viewport widths and machine filters compose through route hi
       page.getByRole("heading", { name: "Machines" }).first()
     ).toBeVisible();
     const layout = await page.evaluate(() => {
-      const content = document.querySelector(".page");
+      const content = document.querySelector(".page-layout");
       const centerpiece = document.querySelector(".capacity-card");
       const track = document.querySelector(".capacity-track");
       if (!content || !centerpiece || !track) {

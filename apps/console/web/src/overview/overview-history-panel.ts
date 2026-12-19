@@ -2,7 +2,7 @@ import type { MachinesWatch } from "@homelab/api/machines";
 import { Sparkline } from "@homelab/design/Sparkline";
 import type { Html } from "effect/ui/html";
 
-import { historyCaption, historyState } from "./overview-history.ts";
+import { historyCaption, historyState, maxGapMs } from "./overview-history.ts";
 
 const percent = (value: number | null): string =>
   value === null ? "Unavailable" : `${Math.round(value)}%`;
@@ -11,7 +11,8 @@ export const historyPanel = <M>(
   h: Html.H<M>,
   watch: MachinesWatch,
   hover: { readonly at: number; readonly chart: "cpu" | "memory" } | null,
-  onHover: (at: number | null, chart: "cpu" | "memory") => M
+  onHover: (at: number | null, chart: "cpu" | "memory") => M,
+  transportDown: boolean
 ) => {
   const series = [
     {
@@ -36,17 +37,16 @@ export const historyPanel = <M>(
         .class("history-heading")
         .children(
           h.div.children(
-            h.span.class("overview-eyebrow").children("LAST 6 HOURS"),
-            h.h2.attr("id", "history-title").children("Usage trends")
+            h.h2.attr("id", "history-title").children("Usage trends · 6 hours")
           ),
-          h.p.children("Capacity-weighted historical samples")
+          h.p.children("Weighted by machine capacity")
         ),
       h.div.class("history-grid").children(
         series.map(({ label, history, key }) => {
           const latest = history.readings.at(-1) ?? null;
           const samples =
             key === "cpu" ? watch.usageTrend.cpu : watch.usageTrend.memory;
-          const stale = history.stale || watch.usageUnavailable;
+          const stale = history.stale || transportDown;
           return h.div
             .key(label)
             .class("history-series")
@@ -61,6 +61,7 @@ export const historyPanel = <M>(
                 format: percent,
                 hoverAt: hover?.chart === key ? hover.at : null,
                 label: `${label} utilization over the last six hours${stale ? ", last successful samples shown" : ""}`,
+                maxGapMs,
                 onHover: (at: number | null) => onHover(at, key),
                 points: samples,
                 state: history.state,
