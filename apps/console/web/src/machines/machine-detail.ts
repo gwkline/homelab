@@ -176,6 +176,7 @@ export const Load = MachinePageDef.fragment(
                     : null),
                 currentLabel,
                 range,
+                referenceAt,
                 hover?.chart === chart ? hover.at : null,
                 (at) => onHover(chart, at)
               );
@@ -195,6 +196,11 @@ export const Load = MachinePageDef.fragment(
                       .children(item)
                   )
                 ),
+              h.p
+                .class("machine-claim-note")
+                .children(
+                  "Fullest claim shows the highest percentage used across storage claims. It doesn’t measure physical disk space."
+                ),
               h.div
                 .class("machine-charts")
                 .children(
@@ -213,10 +219,10 @@ export const Load = MachinePageDef.fragment(
                     capacity.bytes
                   ),
                   series(
-                    "PVC utilization",
+                    "Fullest claim",
                     value.disk,
                     value.diskHistory,
-                    "Fullest observed PVC utilization; this is not physical SSD usage or disk capacity"
+                    "Fullest storage claim usage"
                   )
                 )
             );

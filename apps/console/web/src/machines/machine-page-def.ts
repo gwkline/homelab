@@ -135,17 +135,13 @@ export const scaled = (
         value: (100 * point.value) / denominator,
       }));
 
+const durations = { "1h": 3_600_000, "24h": 86_400_000, "6h": 21_600_000 };
 export const pointsInRange = <A extends { readonly at: number }>(
   points: readonly A[],
   referenceAt: number,
   range: "1h" | "6h" | "24h"
 ): readonly A[] => {
-  let duration = 86_400_000;
-  if (range === "1h") {
-    duration = 3_600_000;
-  } else if (range === "6h") {
-    duration = 21_600_000;
-  }
+  const duration = durations[range];
   return points
     .filter(({ at }) => at >= referenceAt - duration && at <= referenceAt)
     .toSorted((left, right) => left.at - right.at);
@@ -162,6 +158,7 @@ export const chartPanel = MachinePageDef.fragment(
     historyState: string | null,
     subject: string,
     range: "1h" | "6h" | "24h",
+    referenceAt: number,
     hoverAt: number | null,
     onHover: (
       at: number | null
@@ -191,6 +188,10 @@ export const chartPanel = MachinePageDef.fragment(
                 scale: { max: 100, min: 0 },
                 series: [{ label, points }],
                 subject,
+                timeWindow: {
+                  from: referenceAt - durations[range],
+                  to: referenceAt,
+                },
               })
             : h.p.attr("role", "status").class("chart-state").children(state)
         )

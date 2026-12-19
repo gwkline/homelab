@@ -70,8 +70,8 @@ it.effect(
       assert.notInclude(text, "kubelet is posting ready status");
       assert.match(text, /CPU\s*Current:\s*0%/u);
       assert.match(text, /Memory\s*Current:\s*50%/u);
-      assert.match(text, /PVC utilization\s*Current:\s*no samples\./u);
-      assert.match(text, /PVC utilizationCurrent: no samples\.0%50%100%/u);
+      assert.match(text, /Fullest claim\s*Current:\s*no samples\./u);
+      assert.match(text, /Fullest claimCurrent: no samples\.0%50%100%/u);
     })
 );
 
@@ -105,7 +105,7 @@ it.effect(
       assert.include(text, "1h");
       assert.include(text, "6h");
       assert.include(text, "24h");
-      assert.include(text, "PVC utilization");
+      assert.include(text, "Fullest claim");
     })
 );
 
@@ -118,7 +118,7 @@ it.effect(
         disk: { _tag: "ok", value: 67 },
         diskHistory: { _tag: "failed" },
       });
-      assert.match(text, /PVC utilization\s*Current:\s*67%/u);
+      assert.match(text, /Fullest claim\s*Current:\s*67%/u);
       assert.include(text, "History: metrics query failed.");
       assert.notInclude(text, "History: no samples.");
       assert.match(text, /CPUCurrent: 0%0%50%100%/u);

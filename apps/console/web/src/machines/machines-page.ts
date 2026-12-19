@@ -106,7 +106,8 @@ const MachinesPage = MachinesPageDef.make({
       const { route } = $.props;
       if (route._tag === "Machines") {
         const dir =
-          route.search.sort === column && route.search.dir === "asc"
+          (route.search.sort ?? "name") === column &&
+          route.search.dir !== "desc"
             ? "desc"
             : "asc";
         return $.run(

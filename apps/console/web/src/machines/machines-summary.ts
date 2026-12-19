@@ -56,15 +56,7 @@ export const MachinesSummary = <M>(
       h.li
         .class("machines-tile")
         .children(
-          h.span.class("stat-tile-label").children("Machines"),
-          h.strong
-            .class("stat-tile-number")
-            .children(`${watch.machines.length}`)
-        ),
-      h.li
-        .class("machines-tile")
-        .children(
-          h.span.class("stat-tile-label").children("Ready"),
+          h.span.class("stat-tile-label").children("Machines ready"),
           h.strong
             .class("stat-tile-number")
             .children(`${ready} of ${watch.machines.length}`),

@@ -42,3 +42,30 @@
     white-space: normal;
   }
 }
+.machine-chart-ranges {
+  display: flex;
+  gap: var(--s1);
+}
+.machine-chart-ranges button {
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--text-sm);
+  padding: var(--s2) var(--s3);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+.machine-chart-ranges button[aria-pressed="true"] {
+  background: var(--accent-surface);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.machine-detail .machine-claim-note {
+  margin-block: var(--s2) var(--s3);
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+.machine-health {
+  margin: 0;
+}

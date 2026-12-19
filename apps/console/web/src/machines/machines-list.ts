@@ -18,6 +18,7 @@ import {
   pageSizeOf,
   pageUrlValue,
   tableStateOf,
+  streamLabelOf,
 } from "./machines-page-def.ts";
 import { MachinesSummary } from "./machines-summary.ts";
 
@@ -130,15 +131,22 @@ export const listBodyFragment = MachinesPageDef.fragment(
                 ),
           ]
         : h.div.class("machines-results").children(
+            reading.state === "live"
+              ? null
+              : h.p
+                  .class("muted")
+                  .children(streamLabelOf(watch, reading.state)),
+            h.p
+              .class("machine-claim-note")
+              .children(
+                "Fullest claim shows the most-used storage claim by percentage. It doesn’t measure physical disk space."
+              ),
             MachinesNarrowList(h, {
               currentPage,
-              dir: view.dir,
               filter: view.filter,
               issues,
               pageSize,
               rows,
-              sort: view.sort,
-              transport: reading.state,
               usage,
               watch,
             }),
@@ -147,7 +155,6 @@ export const listBodyFragment = MachinesPageDef.fragment(
               issues,
               rows,
               sort: view.sort,
-              transport: reading.state,
               usage,
               watch,
             })
