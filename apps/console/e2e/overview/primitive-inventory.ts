@@ -103,6 +103,11 @@ export const primitiveInventory: readonly PrimitiveInventoryEntry[] = [
   { exportPath: "./Page", gallerySection: null, kind: "helper" },
   { exportPath: "./PageHeader", gallerySection: "PageHeader", kind: "visual" },
   {
+    exportPath: "./PageLayout",
+    gallerySection: "Page layouts",
+    kind: "visual",
+  },
+  {
     exportPath: "./ResultSummary",
     gallerySection: "ResultSummary",
     kind: "visual",

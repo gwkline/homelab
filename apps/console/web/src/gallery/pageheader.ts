@@ -24,9 +24,10 @@ export const PageHeaderGallery = <M>(h: Html.H<M>) =>
             { href: "#/machines", label: "Machines" },
             { label: "node-a" },
           ],
+          headingLevel: 3,
           status: Status(h, "ok", "live"),
           title: "node-a",
         }),
-        PageHeader(h, { title: "Bare page" })
+        PageHeader(h, { headingLevel: 3, title: "Bare page" })
       )
     );
