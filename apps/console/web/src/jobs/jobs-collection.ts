@@ -1,7 +1,7 @@
 import type { EventsWatch } from "@homelab/api/events";
 import type { JobsWatch } from "@homelab/api/jobs";
 import type { PodsWatch } from "@homelab/api/machines";
-import { PageHeader } from "@homelab/design/PageHeader";
+import { PageLayout } from "@homelab/design/PageLayout";
 import type { Html } from "effect/ui/html";
 
 import { AppRoute } from "../registry/routes.ts";
@@ -44,15 +44,26 @@ const eventTime = <M>(h: Html.H<M>, value: string | null) => {
     .children(date.toLocaleString());
 };
 
+const activityLabel = (group: ActivityGroup) =>
+  [
+    group.pods.length
+      ? `${group.pods.length} instance${group.pods.length === 1 ? "" : "s"}`
+      : "",
+    group.events.length
+      ? `${group.events.length} event${group.events.length === 1 ? "" : "s"}`
+      : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 const BatchActivityCards = Page.fragment(
   (h, groups: readonly ActivityGroup[]) =>
     h.div.class("jobs-list").children(
       ...groups.map((group) =>
         h.article
           .key(group.key)
-          .class("jobs-card")
+          .class("jobs-card", "activity-row")
           .children(
-            h.h2.children(
+            h.h3.children(
               h.a
                 .attrs({
                   href: AppRoute.Job.href({
@@ -64,60 +75,61 @@ const BatchActivityCards = Page.fragment(
                     search: searchFor(group),
                   }),
                 })
-                .children(`${group.kind} ${group.name}`)
+                .children(group.name)
             ),
-            h.p.children(
-              `${group.namespace} · ${group.uid ? `UID ${group.uid}` : "identity UID unavailable"} · ${group.pods.length} observed Pod${group.pods.length === 1 ? "" : "s"} · ${group.events.length} directly reported Event${group.events.length === 1 ? "" : "s"}`
-            ),
-            group.pods.length
-              ? h.ul.children(
-                  ...group.pods.map((pod) =>
-                    h.li
-                      .key(pod.uid ?? `${pod.namespace}/${pod.name}`)
-                      .children(
-                        h.a
-                          .attrs({
-                            href: AppRoute.Pod.href({
-                              params: {
-                                name: pod.name,
-                                namespace: pod.namespace,
-                              },
-                            }),
-                          })
-                          .children(pod.name),
-                        ` · Pod phase ${pod.phase}${pod.waitingReason ? ` · waiting ${pod.waitingReason}` : ""}`
+            h.span.children(group.namespace),
+            h.details.children(
+              h.summary.children(activityLabel(group)),
+              group.pods.length
+                ? h.ul.children(
+                    ...group.pods.map((pod) =>
+                      h.li
+                        .key(pod.uid ?? `${pod.namespace}/${pod.name}`)
+                        .children(
+                          h.a
+                            .attrs({
+                              href: AppRoute.Pod.href({
+                                params: {
+                                  name: pod.name,
+                                  namespace: pod.namespace,
+                                },
+                              }),
+                            })
+                            .children(pod.name),
+                          ` · Pod phase ${pod.phase}${pod.waitingReason ? ` · waiting ${pod.waitingReason}` : ""}`
+                        )
+                    )
+                  )
+                : null,
+              group.events.length
+                ? h.ul.children(
+                    ...group.events
+                      .toSorted((a, b) =>
+                        (b.lastObservedAt ?? "").localeCompare(
+                          a.lastObservedAt ?? ""
+                        )
+                      )
+                      .map((event) =>
+                        h.li.key(event.uid).children(
+                          h.a
+                            .attrs({
+                              href: AppRoute.Events.href({
+                                search: {
+                                  involved: `${event.involvedKind}/${event.involvedName}`,
+                                  objectNamespace:
+                                    event.involvedNamespace ?? undefined,
+                                  objectUid: event.involvedUid ?? undefined,
+                                },
+                              }),
+                            })
+                            .children(`${event.type}: ${event.reason}`),
+                          " · ",
+                          eventTime(h, event.lastObservedAt)
+                        )
                       )
                   )
-                )
-              : null,
-            group.events.length
-              ? h.ul.children(
-                  ...group.events
-                    .toSorted((a, b) =>
-                      (b.lastObservedAt ?? "").localeCompare(
-                        a.lastObservedAt ?? ""
-                      )
-                    )
-                    .map((event) =>
-                      h.li.key(event.uid).children(
-                        h.a
-                          .attrs({
-                            href: AppRoute.Events.href({
-                              search: {
-                                involved: `${event.involvedKind}/${event.involvedName}`,
-                                objectNamespace:
-                                  event.involvedNamespace ?? undefined,
-                                objectUid: event.involvedUid ?? undefined,
-                              },
-                            }),
-                          })
-                          .children(`${event.type}: ${event.reason}`),
-                        " · ",
-                        eventTime(h, event.lastObservedAt)
-                      )
-                    )
-                )
-              : null
+                : null
+            )
           )
       )
     )
@@ -145,56 +157,36 @@ export const JobsCollection = Page.fragment(
       ]),
     ].toSorted();
     const sourceWarnings = [
-      ...(pods.status === "live"
-        ? []
-        : [stateText("Job-owned Pod source", pods.status, pods.lastUpdatedAt)]),
-      ...(events.status === "live"
-        ? []
-        : [
-            stateText(
-              "Job/CronJob Event source",
-              events.status,
-              events.lastUpdatedAt
-            ),
-          ]),
-      ...(inventory.jobStatus === "live" && inventory.cronJobStatus === "live"
-        ? []
-        : [
-            `Job inventory: ${inventory.jobStatus} · CronJob inventory: ${inventory.cronJobStatus}`,
-          ]),
-    ];
-    return h.section.class("page jobs-page").children(
-      PageHeader(h, { title: "Automations" }),
-      h.p
-        .class("jobs-note")
+      stateText("Instance", pods.status, pods.lastUpdatedAt),
+      stateText("Activity", events.status, events.lastUpdatedAt),
+      stateText("Run", inventory.jobStatus, inventory.lastUpdatedAt),
+      stateText("Schedule", inventory.cronJobStatus, inventory.lastUpdatedAt),
+    ].filter(Boolean);
+    return PageLayout(h, {
+      body: h.div
+        .class("automation-list")
         .children(
-          inventory.jobStatus === "live" && inventory.cronJobStatus === "live"
-            ? "Schedules, latest results and linked activity."
-            : "Showing available schedule, Job, Pod and Event observations."
+          search.status ? null : JobsInventoryLists(h, inventory, route, term),
+          h.h2.children("Related activity"),
+          visible.length
+            ? BatchActivityCards(h, visible)
+            : h.p
+                .attrs({ role: "status" })
+                .children(
+                  groups.length
+                    ? "No observed activity matches these filters."
+                    : "No activity observed."
+                )
         ),
-      JobsFilters(h, route, namespaces),
-      sourceWarnings.length === 0
-        ? null
-        : h.div.class("jobs-source").children(
-            ...sourceWarnings.map((warning) =>
-              h.p
-                .attrs({
-                  "aria-live": "polite",
-                  role: warning.includes("access denied") ? "alert" : "status",
-                })
-                .children(warning)
-            )
-          ),
-      JobsInventoryLists(h, inventory, route, term),
-      visible.length === 0
-        ? h.p
+      layout: "collection",
+      notice: sourceWarnings.length
+        ? h.div
+            .class("jobs-source")
             .attrs({ role: "status" })
-            .children(
-              groups.length
-                ? "No observed activity matches these filters."
-                : "No Job-owned Pods or Job/CronJob Events are currently observed."
-            )
-        : BatchActivityCards(h, visible)
-    );
+            .children(...sourceWarnings.map((warning) => h.p.children(warning)))
+        : null,
+      title: "Automations",
+      toolbar: JobsFilters(h, route, namespaces),
+    });
   }
 );

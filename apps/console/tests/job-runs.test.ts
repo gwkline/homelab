@@ -1,7 +1,13 @@
 import type { CronJobInventory, JobInventory } from "@homelab/api/jobs";
 import { describe, expect, it } from "vitest";
 
-import { cronJobRunsOf, jobOutcome } from "../web/src/jobs/job-runs.ts";
+import {
+  cronJobRunsOf,
+  dailySchedule,
+  jobOutcome,
+  scheduleResult,
+  runDuration,
+} from "../web/src/jobs/job-runs.ts";
 
 const cron: CronJobInventory = {
   activeJobs: [],
@@ -67,6 +73,7 @@ describe("CronJob run history", () => {
     ];
     const [history] = cronJobRunsOf([cron], jobs);
     expect(history?.recovered).toBe(true);
+    expect(history && scheduleResult(history, true)).toBe("Recovered");
     expect(history?.latest?.uid).toBe("job-4");
     expect(history?.previous.map(jobOutcome)).toEqual([
       "Failed",
@@ -85,4 +92,34 @@ describe("CronJob run history", () => {
     expect(history?.latest).toBeUndefined();
     expect(history?.recovered).toBe(false);
   });
+});
+
+it("keeps sparse history distinct from unavailable runs", () => {
+  const [empty] = cronJobRunsOf([cron], []);
+  expect(empty && scheduleResult(empty, true)).toBe("No runs observed");
+  expect(empty && scheduleResult(empty, false)).toBe("History unavailable");
+  const [single] = cronJobRunsOf(
+    [cron],
+    [run({ at: 3, outcome: "Succeeded" })]
+  );
+  expect(single?.previous).toHaveLength(0);
+  expect(single && scheduleResult(single, true)).toBe("Succeeded");
+});
+it("only reports elapsed time with a valid start and finish", () => {
+  const job = run({ at: 2, outcome: "Succeeded" });
+  expect(runDuration(job)).toBe("0s");
+  expect(runDuration({ ...job, startTime: null })).toBe("Not reported");
+  expect(runDuration({ ...job, completionTime: null })).toBe("Not reported");
+  expect(runDuration({ ...job, startTime: "2026-12-01T00:03:00Z" })).toBe(
+    "Not reported"
+  );
+  expect(runDuration({ ...job, startTime: "2026-12-01T00:00:03Z" })).toBe(
+    "1m 57s"
+  );
+});
+
+it("describes only unambiguous daily times", () => {
+  expect(dailySchedule("15 2 * * *")).toBe("Daily at 02:15 (schedule time)");
+  expect(dailySchedule("*/15 * * * *")).toBeNull();
+  expect(dailySchedule("0 12 * * 1")).toBeNull();
 });

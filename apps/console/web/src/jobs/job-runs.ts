@@ -66,3 +66,44 @@ export const cronJobRunsOf = (
         previous.some((job) => jobOutcome(job) === "Failed"),
     };
   });
+
+export const runDuration = (job: JobInventory) => {
+  if (!job.startTime || !job.completionTime) {
+    return "Not reported";
+  }
+  const seconds = Math.floor(
+    (new Date(job.completionTime).getTime() -
+      new Date(job.startTime).getTime()) /
+      1000
+  );
+  if (!Number.isFinite(seconds) || seconds < 0) {
+    return "Not reported";
+  }
+  if (seconds < 60) {
+    return `${seconds}s`;
+  }
+  return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+};
+
+export const scheduleResult = (history: CronJobRunHistory, live: boolean) => {
+  if (!live || !history.cronJob.uid) {
+    return "History unavailable";
+  }
+  if (!history.latest) {
+    return "No runs observed";
+  }
+  return history.recovered ? "Recovered" : jobOutcome(history.latest);
+};
+
+// No timezone is included in the inventory. Show the configured clock
+// time without converting it to the browser's local zone.
+export const dailySchedule = (expression: string) => {
+  const parts =
+    /^(?<minute>[0-5]?\d)\s+(?<hour>[01]?\d|2[0-3])\s+\*\s+\*\s+\*$/u.exec(
+      expression.trim()
+    )?.groups;
+  if (!parts?.hour || !parts.minute) {
+    return null;
+  }
+  return `Daily at ${parts.hour.padStart(2, "0")}:${parts.minute.padStart(2, "0")} (schedule time)`;
+};

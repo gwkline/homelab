@@ -16,27 +16,27 @@ test("Jobs page shows observed Job Pods and Job/CronJob Events with URL filters 
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/jobs$/u);
   await expectJobsInventoryState(page, "live", "live");
-  const crashy = page.locator(".jobs-card").filter({ hasText: "Job crashy" });
+  const crashy = page.locator(".jobs-card").filter({ hasText: "crashy" });
   await expect(crashy).toBeVisible();
+  await crashy.locator("summary").click();
   await expect(crashy.getByText("Warning: BackoffLimitExceeded")).toBeVisible();
   const cron = page
     .locator(".jobs-card")
     .filter({ hasText: "factory-orchestrator" });
+  await cron.locator("summary").click();
   await expect(cron.getByText("Normal: SawActiveJob")).toBeVisible();
-  await cron
-    .getByRole("link", { name: "CronJob factory-orchestrator" })
-    .click();
+  await cron.getByRole("link", { name: "factory-orchestrator" }).click();
   await expect(page).toHaveURL(
     /\/jobs\/sandbox\/CronJob\/factory-orchestrator\?uid=sandbox-factory-orchestrator-cronjob/u
   );
-  await expect(page.getByText("Schedule and suspension")).toBeVisible();
   await expect(
-    page.getByText("Unavailable without CronJob inventory")
+    page.getByText("Schedule and suspension status unavailable.")
   ).toBeVisible();
   await page.goto(`${console.url}/jobs`);
   const refreshedCron = page
     .locator(".jobs-card")
     .filter({ hasText: "factory-orchestrator" });
+  await refreshedCron.locator("summary").click();
   await refreshedCron
     .getByRole("link", { name: "Normal: SawActiveJob" })
     .click();
@@ -45,20 +45,21 @@ test("Jobs page shows observed Job Pods and Job/CronJob Events with URL filters 
   );
   await expect(page.locator(".events-card")).toHaveCount(1);
   await page.goto(`${console.url}/jobs`);
-  await crashy.getByRole("link", { name: "Job crashy" }).click();
+  await crashy.getByRole("link", { exact: true, name: "crashy" }).click();
   await expect(page).toHaveURL(
     /\/jobs\/sandbox\/Job\/crashy\?uid=sandbox-crashy-job/u
   );
-  await expect(page.getByText("Job start time")).toBeVisible();
   await expect(
-    page.getByText("Unavailable without Job inventory").first()
+    page.getByText("Run result and timing unavailable.")
   ).toBeVisible();
   await expect(page.getByRole("link", { name: "crashy" })).toHaveAttribute(
     "href",
     "/pods/sandbox/crashy"
   );
   await page.reload();
-  await expect(page.getByRole("heading", { name: "Job crashy" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { exact: true, name: "crashy" })
+  ).toBeVisible();
   await page.goto(`${console.url}/jobs`);
   await page.getByText("Filters", { exact: true }).click();
   await page
@@ -94,8 +95,8 @@ test("batch inventory shows reported outcomes and CronJob history by owner UID",
     .locator(".jobs-card")
     .filter({ hasText: "reindex-failed" });
   await expect(failed.locator(".jobs-result")).toHaveText("Failed");
-  const cron = page.locator(".jobs-card").filter({ hasText: "15 2 * * *" });
-  await expect(cron).toContainText("15 2 * * *");
+  const cron = page.locator(".jobs-card").filter({ hasText: "nightly-run" });
+  await expect(cron.locator(".jobs-result")).toHaveText("Running");
   await cron.getByRole("link", { exact: true, name: "nightly-run" }).click();
   await expect(page).toHaveURL(
     /\/jobs\/sandbox\/CronJob\/nightly-run\?uid=fixture-cron-nightly/u
@@ -103,6 +104,10 @@ test("batch inventory shows reported outcomes and CronJob history by owner UID",
   await expect(
     page.locator('[aria-label="Exact timestamp 2026-12-08T02:17:04Z"]')
   ).toBeVisible();
+  await expect(page.getByText("Daily at 02:15 (schedule time)")).toBeVisible();
+  await page.getByText("Technical details").click();
+  await expect(page.getByText("15 2 * * *")).toBeVisible();
+  await page.getByText("Technical details").click();
   const activeRun = page.getByRole("link", { name: "nightly-run-43" }).first();
   await expect(activeRun).toHaveAttribute("href", /uid=fixture-job-43/u);
   await activeRun.click();
@@ -112,15 +117,17 @@ test("batch inventory shows reported outcomes and CronJob history by owner UID",
   await page.goBack();
   await page.goBack();
   const history = page.getByRole("link", {
-    exact: true,
-    name: "nightly-run-42",
+    name: "nightly-run-42 · Succeeded",
   });
-  await cron.getByText(/Earlier runs/u).click();
+  await expect(cron.locator(".run-strip a")).toHaveCount(2);
   await expect(history).toHaveAttribute("href", /uid=fixture-job-42/u);
-  await history.click();
+  await history.focus();
+  await page.keyboard.press("Enter");
   await expect(page).toHaveURL(
     /\/jobs\/sandbox\/Job\/nightly-run-42\?uid=fixture-job-42/u
   );
+  await expect(page.getByText("1m 57s")).toBeVisible();
+  await page.getByText("Technical details").click();
   await expect(
     page.getByText("Complete: True · CompletionsReached")
   ).toBeVisible();
@@ -129,13 +136,11 @@ test("batch inventory shows reported outcomes and CronJob history by owner UID",
   ).toHaveAttribute("href", "/pods/sandbox/nightly-run-42-pod");
   await page.reload();
   await expect(
-    page.getByRole("heading", { name: "Job nightly-run-42" })
+    page.getByRole("heading", { name: "nightly-run-42" })
   ).toBeVisible();
   await page.goto(`${console.url}/jobs/sandbox/Job/deleted-run`);
   await expect(
-    page.getByText(
-      "This workload is not present in the current inventory; it may have been deleted."
-    )
+    page.getByText("This automation is no longer in the observed list.")
   ).toBeVisible();
 });
 
@@ -169,6 +174,26 @@ test("Jobs layout and denied Pod source retain honest Events in both themes and 
       chmodSync(screenshot, 0o600);
       const accessibility = await new AxeBuilder({ page }).analyze();
       expect(accessibility.violations).toEqual([]);
+      await page
+        .getByRole("link", { exact: true, name: "nightly-run" })
+        .click();
+      await expect(
+        page.getByRole("heading", { name: "Run history" })
+      ).toBeVisible();
+      await page.screenshot({
+        path: testInfo.outputPath(`schedule-${theme}-${width}.png`),
+      });
+      const scheduleReport = await new AxeBuilder({ page }).analyze();
+      expect(scheduleReport.violations).toEqual([]);
+      await page.goto(
+        `${console.url}/jobs/sandbox/Job/reindex-failed?uid=fixture-job-failed`
+      );
+      await expect(page.getByText("Technical details")).toBeVisible();
+      await page.screenshot({
+        path: testInfo.outputPath(`job-${theme}-${width}.png`),
+      });
+      const runReport = await new AxeBuilder({ page }).analyze();
+      expect(runReport.violations).toEqual([]);
     }
   }
 });
@@ -178,12 +203,13 @@ test("denied Pod reports remain separate from the live Event source", async ({
   page,
 }) => {
   await page.goto(`${deniedConsole.url}/jobs`);
-  await expect(
-    page.getByText(/Job-owned Pod source: access denied/u)
-  ).toBeVisible();
-  await expect(page.getByText(/Job\/CronJob Event source: live/u)).toHaveCount(
-    0
-  );
+  await expect(page.getByText(/Instance data · access denied/u)).toBeVisible();
+  await expect(page.getByText(/Activity data ·/u)).toHaveCount(0);
+  await page
+    .locator(".activity-row")
+    .filter({ hasText: "factory-orchestrator" })
+    .locator("summary")
+    .click();
   await expect(page.getByText("Normal: SawActiveJob")).toBeVisible();
 });
 
@@ -194,13 +220,33 @@ test("denied batch APIs keep observed activity available independently", async (
 }) => {
   await page.goto(`${jobsDeniedConsole.url}/jobs`);
   await expectJobsInventoryState(page, "permission-denied", "live");
-  await expect(
-    page.getByText(
-      "Showing available schedule, Job, Pod and Event observations."
-    )
-  ).toBeVisible();
+  await expect(page.getByText("History unavailable")).toBeVisible();
+  await page
+    .locator(".activity-row")
+    .filter({ hasText: "factory-orchestrator" })
+    .locator("summary")
+    .click();
   await expect(page.getByText("Normal: SawActiveJob")).toBeVisible();
   await page.goto(`${cronJobsDeniedConsole.url}/jobs`);
   await expectJobsInventoryState(page, "live", "permission-denied");
+  await page
+    .locator(".activity-row")
+    .filter({ hasText: "crashy" })
+    .locator("summary")
+    .click();
   await expect(page.getByText("Warning: BackoffLimitExceeded")).toBeVisible();
+});
+
+test("finding an earlier run preserves the schedule’s latest result", async ({
+  console,
+  page,
+}) => {
+  await page.goto(`${console.url}/jobs?filter=nightly-run-42`);
+  const schedule = page
+    .locator(".jobs-card")
+    .filter({ hasText: "nightly-run" });
+  await expect(schedule.locator(".jobs-result")).toHaveText("Running");
+  await expect(
+    schedule.getByRole("link", { name: "nightly-run-43" })
+  ).toHaveAttribute("href", /uid=fixture-job-43/u);
 });

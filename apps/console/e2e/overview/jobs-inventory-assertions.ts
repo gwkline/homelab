@@ -15,22 +15,15 @@ export const expectJobsInventoryState = async (
     page.getByRole("heading", { exact: true, name: "Schedules" })
   ).toBeVisible();
   await expect(
-    page.getByRole("heading", { exact: true, name: "Standalone Jobs" })
+    page.getByRole("heading", { exact: true, name: "Standalone runs" })
   ).toBeVisible();
 
-  if (jobStatus === "live" && cronJobStatus === "live") {
-    await expect(
-      page.getByText("Schedules, latest results and linked activity.", {
-        exact: true,
-      })
-    ).toBeVisible();
-    return;
+  if (jobStatus !== "live") {
+    await expect(page.getByText(/Run data · access denied/u)).toBeVisible();
   }
-
-  await expect(
-    page.getByText(
-      `Job inventory: ${jobStatus} · CronJob inventory: ${cronJobStatus}`,
-      { exact: true }
-    )
-  ).toBeVisible();
+  if (cronJobStatus !== "live") {
+    await expect(
+      page.getByText(/Schedule data · access denied/u)
+    ).toBeVisible();
+  }
 };
