@@ -22,6 +22,8 @@ export const KnowledgePageDef = Html.component({
     mode: Schema.Literals(["bm25", "hybrid", "vector"]),
     query: Schema.String,
     revision: Schema.Natural,
+    submittedLimit: Schema.Literals([5, 10, 20]),
+    submittedMode: Schema.Literals(["bm25", "hybrid", "vector"]),
     topK: Schema.Literals([5, 10, 20]),
   }),
   name: "KnowledgePage",
@@ -29,10 +31,10 @@ export const KnowledgePageDef = Html.component({
   queries: {
     search: {
       args: ({ model }) => ({
-        mode: model.mode,
+        mode: model.submittedMode,
         query: model.query,
         revision: model.revision,
-        topK: model.topK,
+        topK: model.submittedLimit,
       }),
       query: SearchKnowledge,
     },

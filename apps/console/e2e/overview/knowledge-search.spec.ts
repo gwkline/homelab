@@ -2,6 +2,7 @@ import { chmodSync, mkdirSync } from "node:fs";
 import path from "node:path";
 
 import { AxeBuilder } from "@axe-core/playwright";
+import { Option, Schema } from "effect";
 import { expect } from "playwright/test";
 
 import { test } from "../parity/harness.ts";
@@ -87,7 +88,145 @@ test("Knowledge search has no overflow and passes axe across themes and widths",
       chmodSync(screenshot, 0o600);
       const accessibility = await new AxeBuilder({ page }).analyze();
       expect(accessibility.violations).toEqual([]);
+      const input = page.getByRole("searchbox");
+      await input.fill("synthetic query text");
+      await input.press("Enter");
+      await expect(page.locator(".knowledge-result")).toHaveCount(2);
+      await page.screenshot({
+        fullPage: true,
+        path: testInfo.outputPath(`results-${theme}-${width}.png`),
+      });
+      await page.getByText("Source details").first().click();
+      await expect(page.getByText("Characters 180–420")).toBeVisible();
+      const results = await new AxeBuilder({ page }).analyze();
+      expect(results.violations).toEqual([]);
     }
   }
   // oxlint-enable no-await-in-loop
+});
+
+test("examples and pending options only search on explicit submit", async ({
+  console,
+  page,
+}) => {
+  const searches: string[] = [];
+  await page.routeWebSocket("**/rpc/knowledge", (socket) => {
+    const server = socket.connectToServer();
+    socket.onMessage((frame) => {
+      if (typeof frame === "string" && frame.includes("Backups")) {
+        searches.push(frame);
+      }
+      server.send(frame);
+    });
+  });
+  await page.goto(`${console.url}/knowledge`);
+  await page.getByRole("button", { name: "Backups" }).click();
+  const input = page.getByRole("searchbox");
+  await expect(input).toHaveValue("Backups");
+  const options = page.locator(".knowledge-options summary");
+  await options.focus();
+  await page.keyboard.press("Enter");
+  const mode = page.getByLabel("Retrieval mode");
+  await mode.selectOption("bm25");
+  await page.getByRole("combobox", { name: "Results" }).selectOption("5");
+  await options.click();
+  await expect(options).toContainText("Keyword · 5 results");
+  expect(searches).toHaveLength(0);
+  await input.press("Enter");
+  await expect(page.locator(".knowledge-result")).toHaveCount(2);
+  expect(searches[0]).toContain('"mode":"bm25"');
+  expect(searches[0]).toContain('"topK":5');
+  await options.click();
+  await mode.selectOption("vector");
+  await page.getByRole("combobox", { name: "Results" }).selectOption("20");
+  await input.fill("Backups guide");
+  await expect(options).toContainText("Semantic · 20 results");
+  await input.press("Enter");
+  await expect.poll(() => searches.length).toBe(2);
+  expect(searches[1]).toContain('"mode":"vector"');
+  expect(searches[1]).toContain('"topK":20');
+  expect(searches[1]).toContain("Backups guide");
+});
+
+test("pending, empty and unavailable searches stay distinct on phones", async ({
+  console,
+  page,
+}) => {
+  await page.setViewportSize({ height: 850, width: 320 });
+  let response = "pending";
+  const release = Promise.withResolvers<boolean>();
+  await page.routeWebSocket("**/rpc/knowledge", (socket) => {
+    const server = socket.connectToServer();
+    server.onMessage(async (frame) => {
+      if (
+        typeof frame !== "string" ||
+        !frame.includes("Knowledge search integration")
+      ) {
+        socket.send(frame);
+        return;
+      }
+      if (response === "pending") {
+        await release.promise;
+      }
+      const message = Option.getOrThrow(
+        Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))(frame)
+      );
+      const replacement =
+        response === "empty"
+          ? {
+              _tag: "available",
+              response: {
+                hits: [],
+                mode: "hybrid",
+                namespace: "fixture",
+                totalCandidates: 0,
+              },
+            }
+          : { _tag: "unavailable" };
+      socket.send(
+        `${JSON.stringify(message, (_key, value) =>
+          value?._tag === "available" ? replacement : value
+        )}\n`
+      );
+    });
+  });
+  await page.goto(`${console.url}/knowledge`);
+  const input = page.getByRole("searchbox");
+  await input.fill("example");
+  await input.press("Enter");
+  await expect(page.getByText("Searching documents…")).toBeVisible();
+  response = "empty";
+  release.resolve(true);
+  await expect(page.getByText(/No matches/u)).toBeVisible();
+  response = "unavailable";
+  await input.press("Enter");
+  await expect(page.getByRole("alert")).toContainText("unavailable");
+  await expect(page.locator(".knowledge-result")).toHaveCount(0);
+});
+
+test("long source paths wrap on a narrow phone", async ({ page, console }) => {
+  const source = `https://docs.example.test/${"path".repeat(65)}`;
+  await page.routeWebSocket("**/rpc/knowledge", (socket) => {
+    const server = socket.connectToServer();
+    server.onMessage((frame) =>
+      socket.send(
+        typeof frame === "string"
+          ? frame.replace(
+              '"sourcePath":"docs/knowledge.md"',
+              `"sourcePath":"${source}"`
+            )
+          : frame
+      )
+    );
+  });
+  await page.setViewportSize({ height: 850, width: 320 });
+  await page.goto(`${console.url}/knowledge`);
+  await page.getByRole("searchbox").fill("example");
+  await page.getByRole("searchbox").press("Enter");
+  await expect(page.getByText(source)).toBeVisible();
+  expect(
+    await page
+      .locator(".knowledge-page")
+      .evaluate((el) => el.scrollWidth <= el.clientWidth)
+  ).toBe(true);
 });

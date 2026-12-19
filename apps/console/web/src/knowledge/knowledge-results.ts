@@ -1,19 +1,21 @@
-import type { KnowledgeSearchResult } from "@homelab/api/knowledge";
+import type { KnowledgeSearchResponse } from "@homelab/api/knowledge";
 import type { Html } from "effect/ui/html";
+
+const sources = {
+  file: "File",
+  git: "Git",
+  github: "GitHub",
+  note: "Note",
+  url: "URL",
+  web: "Web",
+} as const;
 
 export const KnowledgeResults = <M>(
   h: Html.H<M>,
-  result: KnowledgeSearchResult
+  response: KnowledgeSearchResponse
 ) => {
-  if (result._tag !== "available") {
-    return null;
-  }
-  const { response } = result;
   if (response.hits.length === 0) {
-    return h.p
-      .attrs({ role: "status" })
-      .class("knowledge-empty")
-      .children(`No matching documents in ${response.namespace}.`);
+    return null;
   }
   return h.ol
     .attrs({ "aria-label": "Ranked knowledge search results" })
@@ -22,55 +24,54 @@ export const KnowledgeResults = <M>(
       response.hits.map((hit) =>
         h.li.key(`${hit.sourceId}/${hit.fusedRank}`).children(
           h.article.class("knowledge-result").children(
-            h.header
-              .class("knowledge-result-heading")
-              .children(
-                h.h2.children(hit.title || "Untitled source"),
-                h.span
-                  .class("knowledge-rank")
-                  .children(
-                    `Rank ${hit.fusedRank} · ${hit.fusedScore.toFixed(3)}`
-                  )
-              ),
-            h.p.class("knowledge-result-text").children(hit.text),
-            h.p
+            h.div
               .class("knowledge-citation")
               .children(
-                h.span.children(`${hit.sourceKind} · ${hit.sourceId}`),
-                hit.sourcePath === null
+                h.strong.children(sources[hit.sourceKind]),
+                h.span.children(hit.sourcePath ?? hit.sourceId),
+                hit.versionStatus === "current"
                   ? null
-                  : h.span.children(` · ${hit.sourcePath}`),
+                  : h.strong.children(hit.versionStatus)
+              ),
+            h.h2.children(hit.title || "Untitled source"),
+            h.p.class("knowledge-result-text").children(hit.text),
+            h.div.class("knowledge-actions").children(
+              hit.sourceHref === null
+                ? null
+                : h.a
+                    .attrs({
+                      "aria-label": `Open cited source · ${hit.title || hit.sourceId}`,
+                      href: hit.sourceHref,
+                      rel: "noreferrer",
+                      target: "_blank",
+                    })
+                    .children("Open cited source"),
+              h.details.children(
+                h.summary.children("Source details"),
+                h.p.children(
+                  `${response.namespace} · ${hit.sourceId} · ${hit.versionStatus}`
+                ),
                 hit.versionCommit === null
                   ? null
-                  : h.span.children(` · ${hit.versionCommit}`),
-                h.span.children(` · ${hit.versionStatus}`)
-              ),
-            hit.anchors.length === 0
-              ? null
-              : h.ul
-                  .attrs({ "aria-label": "Cited locations" })
-                  .class("knowledge-anchors")
-                  .children(
-                    hit.anchors.map((anchor, index) =>
-                      h.li
-                        .key(`${hit.fusedRank}/anchor/${index}`)
-                        .children(
-                          anchor.type === "heading"
-                            ? anchor.value
-                            : `Characters ${anchor.start}–${anchor.end}`
+                  : h.p.children(`Commit ${hit.versionCommit}`),
+                hit.anchors.length === 0
+                  ? null
+                  : h.ul
+                      .attrs({ "aria-label": "Cited locations" })
+                      .children(
+                        hit.anchors.map((anchor) =>
+                          h.li.children(
+                            anchor.type === "heading"
+                              ? anchor.value
+                              : `Characters ${anchor.start}–${anchor.end}`
+                          )
                         )
-                    )
-                  ),
-            hit.sourceHref === null
-              ? null
-              : h.a
-                  .attrs({
-                    href: hit.sourceHref,
-                    rel: "noreferrer",
-                    target: "_blank",
-                  })
-                  .class("knowledge-source-link")
-                  .children("Open cited source")
+                      ),
+                h.p.children(
+                  `Rank ${hit.fusedRank} · Score ${hit.fusedScore.toFixed(3)}`
+                )
+              )
+            )
           )
         )
       )
