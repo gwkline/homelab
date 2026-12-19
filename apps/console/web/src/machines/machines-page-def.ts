@@ -116,9 +116,9 @@ export const pageUrlValue = (page: number): string | undefined =>
 // node is the alarm — colour never carries this alone, the word does.
 export const statusOf = (machine: Machine): string => {
   if (!machine.ready) {
-    return "NotReady";
+    return machine.cordoned ? "Not ready · scheduling paused" : "Not ready";
   }
-  return machine.cordoned ? "Cordoned" : "Ready";
+  return machine.cordoned ? "Ready · scheduling paused" : "Ready";
 };
 
 // The colour behind the word, as the table's data attribute: the same

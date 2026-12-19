@@ -15,26 +15,26 @@ test("VIS-07 narrow Machines cards retain labels, actions, and keyboard sorting"
     const first = cards.first();
     await expect(first.locator(".data-table-card-title")).toBeVisible();
     await expect(first.getByText("Status", { exact: true })).toBeVisible();
-    await expect(first.getByText("Roles", { exact: true })).toBeVisible();
+
     await expect(first.getByText("CPU", { exact: true })).toBeVisible();
     await expect(first.getByText("Memory", { exact: true })).toBeVisible();
     await expect(
-      first.getByText("PVC utilization", { exact: true })
+      first.getByText("Fullest storage claim", { exact: true })
     ).toBeVisible();
     const details = first.locator("summary");
     await expect(details).toBeVisible();
 
-    const sort = page.getByRole("button", { name: "Sort by Machine" });
-    await sort.focus();
-    await page.keyboard.press("Enter");
-    await expect(sort).toHaveAttribute("aria-pressed", "true");
-    await expect(sort).toContainText("↑");
+    const sort = page.getByRole("combobox", { name: "Sort machines" });
+    await expect(sort).toHaveValue("name");
     const ascendingTitle = await cards
       .first()
       .locator(".data-table-card-title")
       .textContent();
+    await page.getByRole("button", { name: "Sort descending" }).focus();
     await page.keyboard.press("Enter");
-    await expect(sort).toContainText("↓");
+    await expect(
+      page.getByRole("button", { name: "Sort ascending" })
+    ).toBeVisible();
     const descendingTitle = await cards
       .first()
       .locator(".data-table-card-title")
@@ -43,6 +43,7 @@ test("VIS-07 narrow Machines cards retain labels, actions, and keyboard sorting"
 
     await details.focus();
     await page.keyboard.press("Enter");
+    await expect(first.getByText("Roles", { exact: true })).toBeVisible();
     await expect(first.getByText("CPU capacity")).toBeVisible();
     await expect(first.getByText("Memory capacity")).toBeVisible();
   }

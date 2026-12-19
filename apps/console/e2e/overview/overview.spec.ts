@@ -116,7 +116,7 @@ test("Overview fits viewport widths and machine filters compose through route hi
   const table = page.getByRole("table", { name: "Machines in this cluster" });
   await expect(table.getByRole("row")).toHaveCount(2);
   await expect(table.getByRole("row", { name: /agent-3/u })).toContainText(
-    "NotReady"
+    "Not ready"
   );
   await page.getByRole("button", { name: /Edit filter Readiness/u }).click();
   await page.getByRole("button", { name: "All readiness" }).click();
@@ -215,7 +215,7 @@ test("Machines table sort and text filter restore from URLs without dropping oth
     const card = page
       .getByRole("link", { exact: true, name: "agent-3" })
       .locator("xpath=ancestor::li[contains(@class, 'data-table-card')]");
-    await expect(card).toContainText("NotReady");
+    await expect(card).toContainText("Not ready");
     await expect(card.getByRole("link", { name: "agent-3" })).toBeVisible();
     expect(
       await page.evaluate(() => document.body.scrollWidth)
@@ -264,6 +264,6 @@ test("machine capacity disclosures and chart ranges work at desktop and mobile w
     page.getByRole("region", { name: /over the last 1h/u })
   ).toHaveCount(3);
   await expect(
-    page.getByRole("region", { name: /Fullest observed PVC utilization/u })
+    page.getByRole("region", { name: /Fullest storage claim usage/u })
   ).toBeVisible();
 });

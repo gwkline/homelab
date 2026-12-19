@@ -1,12 +1,6 @@
-// One machine's page (SP-29's detail half — the reference slice):
-// crumbs that lead back to the list, the facts as the landed grid with
-// a copyable address, the node's conditions with their own words, the
-// load charts side by side on the axis system, and the pods table.
-// Every panel degrades independently and says which state it is in —
-// a metrics outage dims the charts but the facts still answer, an
-// unknown machine says so instead of rendering an empty page.
 import { Freshness } from "@homelab/design/Freshness";
 import { PageHeader } from "@homelab/design/PageHeader";
+import type { Machine } from "@homelab/domain/machine";
 import { AsyncResult } from "effect/reactivity";
 import { Component } from "effect/ui";
 
@@ -19,14 +13,30 @@ import {
   sourceOf,
 } from "./machine-page-def.ts";
 import { Pods } from "./machine-pods.ts";
+import { statusOf } from "./machines-page-def.ts";
 import { MachineQueries } from "./queries.ts";
 
+const healthText = (machine: Machine) => {
+  const reason = machine.conditions?.find(
+    (condition) => condition.type === "Ready"
+  )?.reason;
+  const parts = [statusOf(machine)];
+  if (!machine.ready) {
+    parts.push(
+      reason || "The cluster can’t confirm this machine can run pods."
+    );
+  }
+  if (machine.cordoned) {
+    parts.push("Existing pods can keep running. Most new pods go elsewhere.");
+  }
+  return parts.join(" · ");
+};
 const MachinePage = MachinePageDef.make({
   init: () => ({ hover: null }),
   update: {
     HoveredChart: ($, { at, chart }) =>
       $.evolve({ hover: at === null ? null : { at, chart } }),
-    PickedRange: ($, { range }) => $.evolve({ range }),
+    PickedRange: ($, { range }) => $.evolve({ hover: null, range }),
     PressedSort: ($, { column }) => ({
       ...$.model,
       podDir:
@@ -71,12 +81,7 @@ const MachinePage = MachinePageDef.make({
                     staleAfter: Number.MAX_SAFE_INTEGER,
                     status: sourceOf(value.status),
                   }),
-              h.div
-                .class("page-body")
-                .children(
-                  Facts(h, machine, value.lastUpdatedAt),
-                  Conditions(h, machine)
-                ),
+              h.p.class("machine-health").children(healthText(machine)),
               Load(
                 h,
                 h.props.machine,
@@ -84,6 +89,12 @@ const MachinePage = MachinePageDef.make({
                 model.hover,
                 (chart, at) => MachineMessage.HoveredChart({ at, chart })
               ),
+              h.div
+                .class("page-body")
+                .children(
+                  Facts(h, machine, value.lastUpdatedAt),
+                  Conditions(h, machine)
+                ),
               Pods(h, {
                 column: model.podSort ?? "name",
                 dir: model.podDir ?? "asc",

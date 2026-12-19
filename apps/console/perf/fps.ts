@@ -128,16 +128,9 @@ const run = Effect.gen(function* () {
     const page = yield* promise(() => context.newPage());
     yield* promise(() => page.goto(`http://127.0.0.1:${port}/machines`));
     yield* promise(() =>
-      page.locator(".machines-summary").waitFor({ state: "visible" })
-    );
-    yield* promise(() =>
-      page.waitForFunction(
-        (count) =>
-          document.querySelector(".machines-summary .stat-tile-number")
-            ?.textContent === String(count),
-        BUDGETS.tableRows,
-        { timeout: 45_000 }
-      )
+      page
+        .locator(`.machines-summary[data-machine-count="${BUDGETS.tableRows}"]`)
+        .waitFor({ state: "visible", timeout: 45_000 })
     );
 
     const before = yield* promise(() =>

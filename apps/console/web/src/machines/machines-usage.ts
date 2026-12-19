@@ -53,7 +53,7 @@ export const UsageCell = <M>(
   }
   const percent = percentOf(usage.get(machine.name), field);
   return Meter(h, {
-    label: `${field === "disk" ? "fullest observed PVC utilization" : `${field} usage`} of ${machine.name}`,
+    label: `${field === "disk" ? "fullest storage claim usage" : `${field} usage`} of ${machine.name}`,
     thresholds: USAGE_THRESHOLDS,
     value: percent === undefined ? undefined : percent / 100,
   });
