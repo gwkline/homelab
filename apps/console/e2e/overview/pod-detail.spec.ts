@@ -14,17 +14,20 @@ test("namespaced pod details distinguish duplicate names and expose observed sta
     `${console.url}/pods?namespace=sandbox&filter=panel&sort=phase&page=1`
   );
   await page.getByRole("link", { exact: true, name: "panel" }).click();
-  await expect(page).toHaveURL(/\/pods\/sandbox\/panel$/u);
+  await expect(page).toHaveURL(/\/pods\/sandbox\/panel\?/u);
   await expect(
     page.getByRole("heading", { exact: true, name: "panel" })
   ).toBeVisible();
   await expect(page.getByRole("heading", { name: "Conditions" })).toBeVisible();
   await expect(page.getByText("PodScheduled")).toBeVisible();
   await expect(page.getByText("Unschedulable").first()).toBeVisible();
-  await expect(page.getByText("Unavailable").first()).toBeVisible();
+  await expect(page.getByText(/unavailable/iu).first()).toBeVisible();
   await expect(
     page.getByRole("link", { name: "Pods · sandbox" })
-  ).toHaveAttribute("href", "/pods?namespace=sandbox");
+  ).toHaveAttribute(
+    "href",
+    /filter=panel.*namespace=sandbox.*page=1.*sort=phase/u
+  );
   await expect(
     page.getByRole("link", { exact: true, name: "Namespace sandbox" })
   ).toHaveAttribute("href", "/namespaces/sandbox");
@@ -36,7 +39,7 @@ test("namespaced pod details distinguish duplicate names and expose observed sta
     "panel"
   );
   await page.getByRole("link", { exact: true, name: "panel" }).click();
-  await expect(page).toHaveURL(/\/pods\/sandbox\/panel$/u);
+  await expect(page).toHaveURL(/\/pods\/sandbox\/panel\?/u);
   await page.goto(`${console.url}/pods/agents/panel`);
   await expect(
     page.getByRole("heading", { exact: true, name: "panel" })
@@ -75,9 +78,7 @@ test("pod details link from machines and fit narrow keyboard and themed layouts"
       if ((await page.locator(".shell").getAttribute("data-theme")) !== theme) {
         await toggle.click();
       }
-      await expect(
-        page.getByRole("heading", { name: "Observed details" })
-      ).toBeVisible();
+      await expect(page.getByText("Pod details and labels")).toBeVisible();
       const dimensions = await page.evaluate(() => ({
         body: document.body.scrollWidth,
         viewport: innerWidth,
@@ -93,6 +94,16 @@ test("pod details link from machines and fit narrow keyboard and themed layouts"
         chmodSync(screenshot, 0o600);
         const result = await new AxeBuilder({ page }).analyze();
         expect(result.violations).toEqual([]);
+        await page.getByRole("button", { name: "Open logs" }).click();
+        await expect(page.getByLabel("Redacted container logs")).toContainText(
+          "synthetic container message 100"
+        );
+        await page.screenshot({
+          fullPage: true,
+          path: testInfo.outputPath(`logs-${theme}-${width}.png`),
+        });
+        const logs = await new AxeBuilder({ page }).analyze();
+        expect(logs.violations).toEqual([]);
       }
     }
   }

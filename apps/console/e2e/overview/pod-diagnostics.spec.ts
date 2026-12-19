@@ -12,11 +12,10 @@ test("Pod diagnostics distinguish current, previous, recovered and replaced inst
 }, testInfo) => {
   await page.goto(`${console.url}/pods/sandbox/crashy`);
   const diagnostics = page.getByRole("region", { name: "Diagnostics" });
-  await expect(diagnostics).toContainText(
-    "Current state: Waiting · CrashLoopBackOff"
-  );
-  await expect(diagnostics).toContainText("Restart count: 4");
-  await expect(diagnostics).toContainText("Previous termination");
+  await expect(diagnostics).toContainText("Waiting · CrashLoopBackOff");
+  await expect(diagnostics).toContainText("Restarts · 4");
+  await diagnostics.getByText("Image and history").first().click();
+  await expect(diagnostics.getByText("Previous termination")).toBeVisible();
   await expect(diagnostics).toContainText("Reason");
   await expect(diagnostics).toContainText("Exit code");
   await expect(
@@ -37,11 +36,12 @@ test("Pod diagnostics distinguish current, previous, recovered and replaced inst
   await expect(page).toHaveURL(/type=Warning/u);
   await page.reload();
   await expect(page).toHaveURL(/objectUid=sandbox-crashy-uid/u);
+  await page.getByText("Details", { exact: true }).click();
   await expect(page.getByText("BackOff", { exact: true })).toBeVisible();
 
   await page.goto(`${console.url}/pods/sandbox/recovered`);
   await expect(page.getByRole("region", { name: "Diagnostics" })).toContainText(
-    "Current state: Running"
+    "Running"
   );
   await expect(page.getByRole("region", { name: "Diagnostics" })).toContainText(
     "Previous termination"
@@ -56,9 +56,7 @@ test("Pod diagnostics distinguish current, previous, recovered and replaced inst
   await page.goto(`${console.url}/pods/sandbox/worker-x`);
   const healthy = page.getByRole("region", { name: "Diagnostics" });
   await expect(healthy).toContainText("No previous termination reported.");
-  await expect(healthy).toContainText(
-    "No retained Warning Events match this Pod UID."
-  );
+  await expect(healthy).toContainText("No recent warnings for this pod.");
 
   await page.goto(`${console.url}/pods/sandbox/not-present`);
   const absent = page.getByRole("region", { name: "Diagnostics" });

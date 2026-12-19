@@ -1,4 +1,5 @@
 import type { PodSummary } from "@homelab/domain/pod";
+import type { Html } from "effect/ui/html";
 
 import { AppRoute } from "../registry/routes.ts";
 import { PodsPageDef } from "./pods-page-def.ts";
@@ -26,6 +27,55 @@ const readinessText = (pod: PodSummary): string => {
   return `${pod.readyContainers}/${pod.totalContainers} ready`;
 };
 
+const readinessBar = <M>(h: Html.H<M>, pod: PodSummary) => {
+  if (
+    pod.readyContainers === null ||
+    pod.totalContainers === 0 ||
+    pod.phase === "Succeeded" ||
+    pod.phase === "Failed"
+  ) {
+    return null;
+  }
+  return h.span
+    .class("pod-ready-track")
+    .attrs({ "aria-hidden": "true" })
+    .children(
+      h.span.style({
+        width: `${(pod.readyContainers / pod.totalContainers) * 100}%`,
+      })
+    );
+};
+
+const MobileSort = PodsPageDef.fragment(
+  (h, options: { readonly dir: "asc" | "desc"; readonly sort: Column }) =>
+    h.div.class("pods-mobile-sort").children(
+      h.select
+        .attrs({ "aria-label": "Sort pods" })
+        .value(options.sort)
+        .on("change", ({ value }) => ({
+          _tag: "SearchChanged" as const,
+          sort: columns.find((column) => column === value),
+        }))
+        .children(
+          ...columns.map((column) =>
+            h.option.attrs({ value: column }).children(`Sort by ${column}`)
+          )
+        ),
+      h.button
+        .attrs({
+          "aria-label":
+            options.dir === "asc" ? "Sort descending" : "Sort ascending",
+          type: "button",
+        })
+        .on("click", {
+          _tag: "SearchChanged",
+          dir: options.dir === "asc" ? "desc" : "asc",
+          sort: options.sort,
+        })
+        .children(options.dir === "asc" ? "↑" : "↓")
+    )
+);
+
 export const PodsResults = PodsPageDef.fragment(
   (
     h,
@@ -48,30 +98,38 @@ export const PodsResults = PodsPageDef.fragment(
             : "No pods are currently observed."
         );
     }
+    const { route } = h.props;
+    const direction = options.dir === "asc" ? "ascending" : "descending";
     return [
+      MobileSort(h, options),
       h.div.class("pods-table-wrap").children(
         h.table.attrs({ "aria-label": "Pods" }).children(
           h.thead.children(
             h.tr.children(
               ...columns.map((column) =>
-                h.th.attrs({ scope: "col" }).children(
-                  h.button
-                    .attrs({
-                      "aria-label": `Sort by ${column}`,
-                      type: "button",
-                    })
-                    .on("click", () => ({
-                      _tag: "SearchChanged" as const,
-                      dir:
-                        options.sort === column && options.dir !== "desc"
-                          ? ("desc" as const)
-                          : ("asc" as const),
-                      sort: column,
-                    }))
-                    .children(
-                      `${column.at(0)?.toUpperCase() ?? ""}${column.slice(1)}`
-                    )
-                )
+                h.th
+                  .attrs({
+                    "aria-sort": options.sort === column ? direction : "none",
+                    scope: "col",
+                  })
+                  .children(
+                    h.button
+                      .attrs({
+                        "aria-label": `Sort by ${column}`,
+                        type: "button",
+                      })
+                      .on("click", () => ({
+                        _tag: "SearchChanged" as const,
+                        dir:
+                          options.sort === column && options.dir !== "desc"
+                            ? ("desc" as const)
+                            : ("asc" as const),
+                        sort: column,
+                      }))
+                      .children(
+                        `${column.at(0)?.toUpperCase() ?? ""}${column.slice(1)}`
+                      )
+                  )
               )
             )
           ),
@@ -83,6 +141,10 @@ export const PodsResults = PodsPageDef.fragment(
                     .attrs({
                       href: AppRoute.Pod.href({
                         params: { name: pod.name, namespace: pod.namespace },
+                        search:
+                          route._tag === "Pods"
+                            ? { ...route.search, from: "list" }
+                            : {},
                       }),
                     })
                     .children(pod.name)
@@ -102,7 +164,11 @@ export const PodsResults = PodsPageDef.fragment(
                   ),
                 h.td
                   .attrs({ "data-label": "Readiness" })
-                  .children(readinessText(pod)),
+                  .children(
+                    h.div
+                      .class("pod-readiness")
+                      .children(readinessText(pod), readinessBar(h, pod))
+                  ),
                 h.td
                   .attrs({ "data-label": "Restarts" })
                   .children(

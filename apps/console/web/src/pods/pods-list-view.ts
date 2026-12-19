@@ -1,6 +1,6 @@
 import type { PodsWatch } from "@homelab/api/machines";
 import { CollectionToolbar } from "@homelab/design/CollectionToolbar";
-import { PageHeader } from "@homelab/design/PageHeader";
+import { PageLayout } from "@homelab/design/PageLayout";
 import type { PodSummary } from "@homelab/domain/pod";
 
 import type { AppRoute } from "../registry/routes.ts";
@@ -57,6 +57,7 @@ const matchesPod = (
   (namespace === undefined || pod.namespace === namespace) &&
   (term === "" ||
     pod.name.toLocaleLowerCase().includes(term) ||
+    (pod.waitingReason ?? "").toLocaleLowerCase().includes(term) ||
     (pod.nodeName ?? "").toLocaleLowerCase().includes(term));
 
 const freshnessText = (status: PodsWatch["status"]): string => {
@@ -114,15 +115,30 @@ const Pods = Page.fragment((h, watch: PodsWatch, route: AppRoute) => {
   const requestedPage = Math.trunc(Number(search.page ?? "1"));
   const page = requestedPage > 0 ? requestedPage : 1;
   const rows = sorted.slice((page - 1) * pageSize, page * pageSize);
-  return h.section.class("page pods-page").children(
-    PageHeader(h, {
-      title: "Pods",
-    }),
-    h.p
-      .class("pods-scope")
-      .attrs({ "aria-live": "polite" })
-      .children(scopeLabel(scope, matching.length, watch.pods.length)),
-    CollectionToolbar(h, {
+  return PageLayout(h, {
+    body: h.div.class("pods-page").children(
+      h.p
+        .class("pods-scope")
+        .attrs({ "aria-live": "polite" })
+        .children(scopeLabel(scope, matching.length, watch.pods.length)),
+      watch.status === "live"
+        ? null
+        : h.p
+            .attrs({ role: "status" })
+            .class("pods-freshness")
+            .children(freshnessText(watch.status)),
+      PodsResults(h, {
+        dir: search.dir ?? "asc",
+        hasFilter: Boolean(term || scope),
+        page,
+        pageCount,
+        rows,
+        sort: search.sort ?? "name",
+      })
+    ),
+    layout: "collection",
+    title: "Pods",
+    toolbar: CollectionToolbar(h, {
       active: [
         ...(search.filter
           ? [{ id: "search", label: "Search", value: search.filter }]
@@ -168,25 +184,11 @@ const Pods = Page.fragment((h, watch: PodsWatch, route: AppRoute) => {
         _tag: "SearchChanged" as const,
         filter: value || undefined,
       }),
-      placeholder: "Name or node",
+      placeholder: "Name, node or waiting reason",
       savedViews: h.children.savedViews(),
       search: search.filter ?? "",
     }),
-    watch.status === "live"
-      ? null
-      : h.p
-          .attrs({ role: "status" })
-          .class("pods-freshness")
-          .children(freshnessText(watch.status)),
-    PodsResults(h, {
-      dir: search.dir ?? "asc",
-      hasFilter: Boolean(term || scope),
-      page,
-      pageCount,
-      rows,
-      sort: search.sort ?? "name",
-    })
-  );
+  });
 });
 
 export const PodsListView = Pods;

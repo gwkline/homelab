@@ -149,3 +149,23 @@ test("pod pagination retains namespace and filter through navigation and reload"
   await expect(page).toHaveURL(/filter=pending-/u);
   await expect(page.getByRole("row", { name: /pending-00/u })).toBeVisible();
 });
+
+test("pod breadcrumb restores filtered page after refresh", async ({
+  console,
+  page,
+}) => {
+  await page.goto(
+    `${console.url}/pods?namespace=sandbox&filter=pending-&page=2&sort=name`
+  );
+  await page.getByRole("link", { name: "pending-25" }).click();
+  await page.reload();
+  await page.getByRole("link", { name: "Pods · sandbox" }).click();
+  await expect(page.getByText("Page 2 of 2")).toBeVisible();
+  await expect(page.getByRole("link", { name: "pending-25" })).toBeVisible();
+  expect(Object.fromEntries(new URL(page.url()).searchParams)).toEqual({
+    filter: "pending-",
+    namespace: "sandbox",
+    page: "2",
+    sort: "name",
+  });
+});
