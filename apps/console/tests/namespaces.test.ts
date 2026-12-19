@@ -76,3 +76,32 @@ it("filters on phase and allowlisted label text, preserves old sort URLs, and so
   assert.equal(compareNamespaceRows(first, second, "pods", 1), 0);
   assert.ok(compareNamespaceRows({ ...first, pods: 1 }, second, "pods", 1) < 0);
 });
+
+it("counts phases independently of readiness and leaves incomplete readiness unknown", () => {
+  const running = pod("a", "api");
+  const pending = { ...pod("a", "worker"), phase: "Pending" as const };
+  const failed = {
+    ...pod("a", "task"),
+    phase: "Failed" as const,
+    readyContainers: 0,
+  };
+  const [row] = namespaceRows([ns("a")], [running, pending, failed], []);
+  assert.equal(row?.ready, 2);
+  assert.equal(row?.pending, 1);
+  assert.equal(row?.failed, 1);
+  const [partial] = namespaceRows(
+    [ns("a")],
+    [running, { ...pending, readyContainers: null }],
+    null
+  );
+  assert.equal(partial?.ready, 1);
+  assert.equal(partial?.unknownReadiness, 1);
+  const [missing] = namespaceRows(
+    [ns("a")],
+    [{ ...pending, readyContainers: null }],
+    []
+  );
+  assert.equal(missing?.ready, null);
+  assert.equal(partial?.pending, 1);
+  assert.equal(partial?.services, null);
+});

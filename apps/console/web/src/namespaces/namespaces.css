@@ -1,82 +1,112 @@
-.namespaces-page > p[role="note"] {
-  color: var(--fg-subtle);
-  max-width: 72ch;
+.namespace-sort {
+  display: flex;
+  gap: var(--s1);
+  align-items: stretch;
 }
-.namespaces-page > div {
-  margin-top: var(--s4);
-}
-.namespaces-page label {
-  display: grid;
-  gap: var(--s2);
-  max-width: 28rem;
-}
-.namespaces-page input {
-  min-width: 0;
-}
-.namespaces-table-wrap {
-  overflow-x: auto;
-}
-.namespaces-table-wrap table {
-  border-collapse: collapse;
-  min-width: 40rem;
-  width: 100%;
-}
-.namespaces-table-wrap th,
-.namespaces-table-wrap td {
-  border-bottom: var(--hairline) solid var(--border);
-  padding: var(--s3);
-  text-align: left;
-}
-.namespaces-table-wrap button {
-  background: none;
-  border: 0;
-  color: inherit;
-  cursor: pointer;
+.namespace-sort select,
+.namespace-sort button {
   font: inherit;
+  font-size: var(--text-sm);
+  color: var(--fg);
+  background: var(--surface);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  padding: var(--s2);
+}
+.namespace-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.namespace-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: var(--s4);
+  padding-block: var(--s4);
+  border-top: var(--hairline) solid var(--border);
+  align-items: center;
+}
+.namespace-identity,
+.namespace-activity > div {
+  display: grid;
+  gap: var(--s1);
+}
+.namespace-identity a {
   font-weight: 600;
-  padding: var(--s1);
+  width: fit-content;
+  max-width: 100%;
+  font-size: var(--text-md);
 }
-.namespaces-page a:focus-visible,
-.namespaces-page button:focus-visible,
-.namespaces-page input:focus-visible {
-  outline: calc(var(--hairline) + var(--hairline)) solid var(--accent);
-  outline-offset: calc(var(--hairline) + var(--hairline));
+.namespace-identity,
+.namespace-activity,
+.namespace-detail {
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
 }
-@media (max-width: 68rem) {
-  .namespaces-table-wrap table {
-    min-width: 0;
-  }
-  .namespaces-table-wrap thead {
-    position: absolute;
-    width: var(--hairline);
-    height: var(--hairline);
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-  }
-  .namespaces-table-wrap tbody,
-  .namespaces-table-wrap tr,
-  .namespaces-table-wrap th,
-  .namespaces-table-wrap td {
-    display: block;
-  }
-  .namespaces-table-wrap tr {
-    border: var(--hairline) solid var(--border);
-    border-radius: var(--r-md);
-    margin-block: var(--s3);
-    padding: var(--s2);
-  }
-  .namespaces-table-wrap td {
-    border: 0;
-    padding: var(--s1) var(--s2);
-    text-align: right;
-  }
-  .namespaces-table-wrap td::before {
-    content: attr(data-label);
-    float: left;
-    color: var(--fg-subtle);
-  }
+.namespace-activity {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s4);
+  align-items: start;
 }
-
-.namespaces-page > label {
-  margin-top: var(--s3);
+.namespace-activity strong {
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+.namespace-track {
+  display: block;
+  height: var(--s1);
+  border-radius: var(--r-full);
+  overflow: hidden;
+  background: var(--surface-muted);
+}
+.namespace-track span {
+  display: block;
+  height: 100%;
+  background: var(--ok);
+}
+.namespace-pending .namespace-track span {
+  background: var(--warn);
+}
+.namespace-failed .namespace-track span {
+  background: var(--danger);
+}
+.namespace-ending {
+  color: var(--warn);
+}
+.namespace-detail {
+  max-width: 46rem;
+}
+.namespace-detail section,
+.namespace-detail details {
+  border-top: var(--hairline) solid var(--border);
+  padding-block: var(--s4);
+}
+.namespace-detail h2 {
+  margin: 0 0 var(--s3);
+  color: var(--fg);
+  font-size: var(--text-lg);
+}
+.namespace-detail summary {
+  cursor: pointer;
+  width: fit-content;
+}
+.namespace-detail dl {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: var(--s3);
+}
+.namespace-detail dd {
+  margin: 0;
+  color: var(--fg);
+}
+@container (max-width:44rem) {
+  .namespace-list li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--s2);
+  }
+  .namespace-activity {
+    gap: var(--s2);
+  }
 }

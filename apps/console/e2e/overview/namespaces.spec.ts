@@ -19,16 +19,17 @@ test("namespace inventory filters, sorts, reloads, and opens scoped detail links
   ).toHaveValue("agents");
   await expect(
     page.getByRole("link", { exact: true, name: "agents" })
-  ).toHaveAttribute("href", "/namespaces/agents");
+  ).toHaveAttribute("href", /namespaces\/agents\?.*filter=agents/u);
   await page.reload();
   await expect(
     page.getByRole("textbox", { name: "Search namespaces" })
   ).toHaveValue("agents");
-  await page.getByRole("button", { name: "Name" }).focus();
-  await page.keyboard.press("Enter");
+  await page
+    .getByRole("combobox", { name: "Sort namespaces" })
+    .selectOption("name");
   await expect(page).toHaveURL(/sort=name/u);
   await page.getByRole("link", { exact: true, name: "agents" }).click();
-  await expect(page).toHaveURL(/\/namespaces\/agents$/u);
+  await expect(page).toHaveURL(/\/namespaces\/agents\?/u);
   await expect(page.getByText(/Active · created/u)).toBeVisible();
   await expect(page.getByRole("link", { name: "Browse pods" })).toHaveAttribute(
     "href",
@@ -37,6 +38,10 @@ test("namespace inventory filters, sorts, reloads, and opens scoped detail links
   await expect(
     page.getByRole("link", { name: "Browse services" })
   ).toHaveAttribute("href", "/services?namespace=agents");
+  await page.locator("main").getByRole("link", { name: "Namespaces" }).click();
+  await expect(page).toHaveURL(/filter=agents/u);
+  await expect(page).toHaveURL(/sort=name/u);
+  await expect(page).toHaveURL(/dir=desc/u);
   await page.goto(`${console.url}/namespaces/not-seen`);
   await expect(
     page.getByText("Namespace not-seen was not found in the current inventory.")
@@ -50,8 +55,10 @@ test("namespace inventory and direct detail navigation appear in Console", async
   await page.goto(`${console.url}/pods`);
   await page.getByRole("link", { name: "Namespaces" }).click();
   await expect(page).toHaveURL(/\/namespaces$/u);
-  await expect(page.getByRole("row", { name: /kube-system/u })).toBeVisible();
-  await expect(page.getByRole("row", { name: /empty-fixture/u })).toBeVisible();
+  await expect(page.getByRole("link", { name: "kube-system" })).toBeVisible();
+  await expect(
+    page.locator(".namespace-list li").filter({ hasText: "empty-fixture" })
+  ).toBeVisible();
   await page.goto(`${console.url}/namespaces/sandbox`);
   await expect(page.getByRole("heading", { name: "sandbox" })).toBeVisible();
 });
@@ -72,10 +79,12 @@ test("a denied Pod feed does not erase namespaces or fabricate Pod counts", asyn
   page,
 }) => {
   await page.goto(`${deniedConsole.url}/namespaces`);
-  const row = page.getByRole("row", { name: /empty-fixture/u });
+  const row = page
+    .locator(".namespace-list li")
+    .filter({ hasText: "empty-fixture" });
   await expect(row).toBeVisible();
   await expect(row).toContainText("Unavailable");
-  await expect(row).toContainText("0");
+  await expect(row).toContainText("Services 0");
 });
 
 test("namespace list supports keyboard use and passes axe at narrow and wide sizes in both themes", async ({
@@ -93,8 +102,7 @@ test("namespace list supports keyboard use and passes axe at narrow and wide siz
       await expect(
         page.getByRole("heading", { name: "Namespaces" })
       ).toBeVisible();
-      await page.keyboard.press("Tab");
-      await expect(page.locator(":focus-visible")).toHaveCount(1);
+      await expect(page.getByRole("link", { name: "agents" })).toBeVisible();
       expect(
         await page.evaluate(() => document.body.scrollWidth)
       ).toBeLessThanOrEqual(width);
@@ -106,6 +114,50 @@ test("namespace list supports keyboard use and passes axe at narrow and wide siz
       chmodSync(screenshot, 0o600);
       const accessibility = await new AxeBuilder({ page }).analyze();
       expect(accessibility.violations).toEqual([]);
+      await page.keyboard.press("Tab");
+      await expect(page.locator(":focus-visible")).toHaveCount(1);
+      await page.goto(`${console.url}/namespaces/sandbox`);
+      await expect(
+        page.getByRole("link", { name: "Browse services" })
+      ).toBeVisible();
+      await page.screenshot({
+        fullPage: true,
+        path: testInfo.outputPath(`namespace-${theme}-${width}.png`),
+      });
+      await page.getByText(/Labels ·/u).click();
+      const detail = await new AxeBuilder({ page }).analyze();
+      expect(detail.violations).toEqual([]);
     }
   }
+});
+
+test("empty and terminating groups fit on a small phone", async ({
+  console,
+  page,
+}) => {
+  const name = `long-${"x".repeat(58)}`;
+  await page.setViewportSize({ height: 850, width: 320 });
+  await page.routeWebSocket("**/rpc/namespaces", (socket) => {
+    const server = socket.connectToServer();
+    server.onMessage((frame) =>
+      socket.send(
+        typeof frame === "string"
+          ? frame
+              .replaceAll("empty-fixture", name)
+              .replaceAll('"phase":"Active"', '"phase":"Terminating"')
+          : frame
+      )
+    );
+  });
+  await page.goto(`${console.url}/namespaces?phase=Terminating`);
+  const item = page.locator(".namespace-list li").filter({ hasText: name });
+  await expect(item).toContainText("Terminating");
+  await expect(item).toContainText("Pods 0 · Services 0");
+  await expect(item).toContainText("Ready 0");
+  expect(await item.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true
+  );
+  await item.getByRole("link").click();
+  await expect(page.getByText(/Terminating · created/u)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Pods · 0" })).toBeVisible();
 });

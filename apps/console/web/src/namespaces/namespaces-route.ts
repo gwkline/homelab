@@ -3,29 +3,29 @@ import { Route } from "effect/ui";
 
 import type { NavEntry } from "../registry/page.ts";
 
-export const NamespacesRoute = Route.make("/namespaces", {
-  search: {
-    dir: Schema.optional(Schema.Literals(["asc", "desc"])),
-    filter: Schema.optional(Schema.String),
-    page: Schema.optional(Schema.String),
-    phase: Schema.optional(Schema.String),
-    sort: Schema.optional(
-      Schema.Literals([
-        "name",
-        "phase",
-        "labels",
-        "pods",
-        "services",
-        "ready",
-        "pending",
-        "failed",
-        "restarts",
-      ])
-    ),
-  },
-});
+const search = {
+  dir: Schema.optional(Schema.Literals(["asc", "desc"])),
+  filter: Schema.optional(Schema.String),
+  page: Schema.optional(Schema.String),
+  phase: Schema.optional(Schema.String),
+  sort: Schema.optional(
+    Schema.Literals([
+      "name",
+      "phase",
+      "labels",
+      "pods",
+      "services",
+      "ready",
+      "pending",
+      "failed",
+      "restarts",
+    ])
+  ),
+};
+export const NamespacesRoute = Route.make("/namespaces", { search });
 export const NamespaceRoute = Route.make("/namespaces/:namespace", {
   params: { namespace: Schema.String },
+  search,
 });
 export const NamespacesNav: Omit<NavEntry, "href"> = {
   active: (route) => route._tag.startsWith("Namespace"),
