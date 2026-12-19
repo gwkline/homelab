@@ -31,3 +31,7 @@ A factory PR must not change what admits or merges it: `.github/`, `apps/factory
 ## Writing
 
 Comments and docs say why the code is the way it is now; history belongs in git. A doc claim that a change makes false is part of that change. README's security model is checked against the live cluster: re-verify it and update its date when you touch it.
+
+## Console UI
+
+Read [DESIGN.md](DESIGN.md) before changing the Console or its shared design components. Use its page compositions, plain-language status guidance and fixture review checklist.
