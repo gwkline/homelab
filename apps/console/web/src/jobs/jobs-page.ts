@@ -63,7 +63,7 @@ const JobsPage = Page.make({
       return h.section
         .class("page jobs-page")
         .children(
-          PageHeader(h, { title: "Jobs" }),
+          PageHeader(h, { title: "Automations" }),
           h.p
             .attrs({ role: "status" })
             .children("Waiting for observed Pod and Event sources…")
@@ -74,7 +74,7 @@ const JobsPage = Page.make({
       return JobDetail(h, route, activityOf(pods.pods, events.events), batch);
     }
     if (route._tag !== "Jobs") {
-      return h.p.attrs({ role: "status" }).children("Opening Jobs collection…");
+      return h.p.attrs({ role: "status" }).children("Opening automations…");
     }
     return JobsCollection(
       h,

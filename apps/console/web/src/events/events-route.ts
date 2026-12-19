@@ -15,7 +15,7 @@ export const EventsRoute = Route.make("/events", {
 });
 export const EventsNav: Omit<NavEntry, "href"> = {
   active: (route) => route._tag === "Events",
-  group: "Infrastructure",
+  group: "Home",
   icon: "activity",
-  label: "Events",
+  label: "Activity",
 };

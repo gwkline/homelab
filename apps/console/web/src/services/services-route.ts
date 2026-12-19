@@ -31,5 +31,5 @@ export const ServicesNav: Omit<NavEntry, "href"> = {
   active: (route) => route._tag === "Services" || route._tag === "Service",
   group: "Infrastructure",
   icon: "network",
-  label: "Services",
+  label: "Network",
 };

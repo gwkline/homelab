@@ -50,7 +50,7 @@ test("root opens the live overview and capacity links preserve machine sort", as
   await verifySegment("cpu");
   await verifySegment("memory");
   await expect(
-    page.getByRole("heading", { name: "Apps and jobs" })
+    page.getByRole("heading", { name: "Apps and automations" })
   ).toBeVisible();
 });
 

@@ -29,7 +29,7 @@ test("Pod issues navigation, route filters, reload and Pod detail links", async 
     crashyRow.getByRole("link", { exact: true, name: "crashy" })
   ).toHaveCount(1);
   await expect(
-    crashyRow.getByRole("link", { name: "Show Events for sandbox/crashy" })
+    crashyRow.getByRole("link", { name: "Show activity for sandbox/crashy" })
   ).toBeVisible();
   await expect(crashyRow.getByText("CrashLoopBackOff")).not.toBeVisible();
   await page.getByText("About issue signals", { exact: true }).click();

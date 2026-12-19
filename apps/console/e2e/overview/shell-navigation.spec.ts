@@ -39,7 +39,7 @@ test("mobile hamburger opens a left drawer without pushing the page", async ({
   // Tabbing wraps within the drawer; Escape closes and restores focus.
   await page.keyboard.press("Shift+Tab");
   await expect(
-    navigation.getByRole("link", { name: "Knowledge" })
+    navigation.getByRole("link", { name: "Namespaces" })
   ).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(close).toBeFocused();
@@ -61,7 +61,7 @@ test("mobile hamburger opens a left drawer without pushing the page", async ({
   await expect(menu).toBeFocused();
 
   await menu.click();
-  await navigation.getByRole("link", { name: "Networking" }).click();
+  await navigation.getByRole("link", { name: "Network" }).click();
   await expect(page).toHaveURL(/\/services/u);
   await expect(navigation).toBeHidden();
 });
@@ -103,4 +103,74 @@ test("drawer is accessible at phone sizes and desktop retains the sidebar", asyn
   await expect(nav).toBeVisible();
   await expect(menu).toBeHidden();
   await expect(nav.getByRole("button", { name: "Close menu" })).toBeHidden();
+});
+
+test("missing pages offer search and a direct route home", async ({
+  console,
+  page,
+}) => {
+  await page.goto(`${console.url}/missing-route`);
+  await page.getByRole("button", { name: "Search the Console" }).click();
+  await expect(
+    page.getByRole("combobox", { name: "Search commands" })
+  ).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(
+    page.getByRole("button", { name: "Search the Console" })
+  ).toBeFocused();
+  await page.getByRole("link", { name: "Go to Overview" }).click();
+  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  await page.goBack();
+  await expect(
+    page.getByRole("heading", { name: "Page not found" })
+  ).toBeVisible();
+});
+
+test("network links preserve namespace deep links through browser history", async ({
+  console,
+  page,
+}) => {
+  await page.goto(`${console.url}/services/agents/panel`);
+  const crumb = page.getByRole("navigation", { name: "Breadcrumb" });
+  await crumb.getByRole("link", { name: "Network" }).click();
+  await expect(
+    page.getByRole("heading", { exact: true, name: "Network" })
+  ).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/services\/agents\/panel$/u);
+  await expect(crumb.getByText("agents")).toBeVisible();
+});
+
+test("navigation groups everyday destinations and keeps technical tools under Advanced", async ({
+  console,
+  page,
+}, testInfo) => {
+  await page.goto(`${console.url}/no-such-page`);
+  const nav = page.getByRole("navigation", { name: "Console" });
+  await expect(nav.locator(".sidebar-group-label")).toHaveText([
+    "Home",
+    "Infrastructure",
+    "Advanced",
+  ]);
+  await expect(
+    nav.locator(".sidebar-group").last().getByRole("link")
+  ).toHaveText(["Pods", "Namespaces"]);
+  // oxlint-disable no-await-in-loop -- one shell changes theme and viewport in sequence.
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ height: 820, width });
+    if (width === 390) {
+      await page.getByRole("button", { name: "Open menu" }).click();
+    }
+    await expect(nav).toBeVisible();
+    for (const theme of ["light", "dark"]) {
+      await page.locator(".shell").evaluate((shell, value) => {
+        shell.dataset.theme = value;
+        document.documentElement.dataset.theme = value;
+      }, theme);
+      await page.screenshot({
+        path: testInfo.outputPath(`navigation-${theme}-${width}.png`),
+      });
+    }
+  }
+  // oxlint-enable no-await-in-loop
 });

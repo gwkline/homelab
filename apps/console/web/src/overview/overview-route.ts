@@ -6,6 +6,6 @@ export const OverviewRoute = Route.make("/", {});
 export const OverviewNav: Omit<NavEntry, "href"> = {
   active: (route) => route._tag === "Overview",
   group: "Home",
-  icon: "activity",
+  icon: "layoutDashboard",
   label: "Overview",
 };

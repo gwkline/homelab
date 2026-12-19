@@ -11,7 +11,7 @@ test("service inventory is namespace-aware, searchable, sortable and scoped to o
   page,
 }) => {
   await page.goto(`${console.url}/services`);
-  await expect(page.getByRole("heading", { name: "Networking" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Network" })).toBeVisible();
   await page.getByText("Filters", { exact: true }).click();
   await expect(page.getByRole("table", { name: "Services" })).toBeVisible();
   await expect(
@@ -171,7 +171,7 @@ test("Ingress denial stays separate from observed Services", async ({
   page,
 }) => {
   await page.goto(`${ingressesDeniedConsole.url}/services`);
-  await expect(page.getByRole("heading", { name: "Networking" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Network" })).toBeVisible();
   await expect(
     page.getByText("Ingress access denied; route mapping is unavailable.")
   ).toBeVisible();
@@ -219,7 +219,7 @@ test("service denial stays distinct from empty and reports pod source status", a
   page,
 }, testInfo) => {
   await page.goto(`${servicesDeniedConsole.url}/services`);
-  await expect(page.getByRole("heading", { name: "Networking" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Network" })).toBeVisible();
   await expect(
     page.getByText(
       /Service access denied; check the console-reader Service list\/watch grant/u

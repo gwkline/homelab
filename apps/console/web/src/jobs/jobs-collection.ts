@@ -164,7 +164,7 @@ export const JobsCollection = Page.fragment(
           ]),
     ];
     return h.section.class("page jobs-page").children(
-      PageHeader(h, { title: "Jobs" }),
+      PageHeader(h, { title: "Automations" }),
       h.p
         .class("jobs-note")
         .children(

@@ -60,7 +60,9 @@ export const appAndJobAttention = <M>(
         .children(
           h.div.children(
             h.span.class("overview-eyebrow").children("CURRENT SIGNALS"),
-            h.h2.attr("id", "overview-issues-title").children("Apps and jobs")
+            h.h2
+              .attr("id", "overview-issues-title")
+              .children("Apps and automations")
           ),
           h.a.attr("href", AppRoute.Issues.href()).children("Issues")
         ),

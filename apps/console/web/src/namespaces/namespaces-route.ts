@@ -29,7 +29,7 @@ export const NamespaceRoute = Route.make("/namespaces/:namespace", {
 });
 export const NamespacesNav: Omit<NavEntry, "href"> = {
   active: (route) => route._tag.startsWith("Namespace"),
-  group: "Infrastructure",
+  group: "Advanced",
   icon: "settings",
   label: "Namespaces",
 };

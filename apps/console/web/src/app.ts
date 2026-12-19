@@ -9,6 +9,7 @@ import { MachineSavedFilter } from "./machines/saved-filter-decode.ts";
 import { childrenOf, navEntries } from "./registry/index.ts";
 import { AppRoute } from "./registry/routes.ts";
 import { lazyFallback } from "./shell/lazy-fallback.ts";
+import { MissingPage } from "./shell/missing-page.ts";
 import {
   afterScheduledFocus,
   focusPaletteInput,
@@ -32,7 +33,7 @@ const AppMessage = UiSchema.TaggedEnum({
   ChangedRoute: { route: AppRoute },
   CloseMobileMenu: {},
   ClosePalette: {},
-  OpenPalette: {},
+  OpenPalette: { recovery: Schema.Boolean },
   PaletteMove: { count: Schema.Finite, delta: Schema.Finite },
   PalettePick: { route: AppRoute },
   PaletteQuery: { value: Schema.String },
@@ -49,7 +50,11 @@ const AppDef = Html.component({
           switch (event._tag) {
             case "Closed": {
               globalThis.document
-                .querySelector<HTMLButtonElement>("#console-palette-trigger")
+                .querySelector<HTMLButtonElement>(
+                  $.model.recovery
+                    ? "#recovery-search"
+                    : "#console-palette-trigger"
+                )
                 ?.focus();
               return AppMessage.ClosePalette();
             }
@@ -83,6 +88,7 @@ const AppDef = Html.component({
     paletteHighlight: Schema.Finite,
     paletteOpen: Schema.Boolean,
     paletteQuery: Schema.String,
+    recovery: Schema.Boolean,
     route: AppRoute,
   }),
   name: "App",
@@ -105,9 +111,11 @@ const Sidebar = AppDef.fragment((h, route: AppRoute, expanded: boolean) =>
   })
 );
 
-const openPalette = afterScheduledFocus(
-  focusPaletteInput,
-  AppMessage.OpenPalette
+const openPalette = afterScheduledFocus(focusPaletteInput, () =>
+  AppMessage.OpenPalette({ recovery: false })
+);
+const openRecoverySearch = afterScheduledFocus(focusPaletteInput, () =>
+  AppMessage.OpenPalette({ recovery: true })
 );
 const closeMobileMenu = afterScheduledFocus(
   focusMobileMenuToggle,
@@ -149,6 +157,7 @@ const AppNoDeps = AppDef.make({
     paletteHighlight: 0,
     paletteOpen: false,
     paletteQuery: "",
+    recovery: false,
     route: $.props.route,
   }),
   subscriptions: ({ model }) => [
@@ -165,8 +174,13 @@ const AppNoDeps = AppDef.make({
       $.evolve({ mobileMenuOpen: false, paletteOpen: false, route }),
     CloseMobileMenu: ($) => $.evolve({ mobileMenuOpen: false }),
     ClosePalette: ($) => $.evolve({ paletteOpen: false }),
-    OpenPalette: ($) =>
-      $.evolve({ paletteHighlight: 0, paletteOpen: true, paletteQuery: "" }),
+    OpenPalette: ($, { recovery }) =>
+      $.evolve({
+        paletteHighlight: 0,
+        paletteOpen: true,
+        paletteQuery: "",
+        recovery,
+      }),
     PaletteMove: ($, { count, delta }) =>
       $.evolve({
         paletteHighlight:
@@ -258,27 +272,16 @@ const pageFor = AppDef.fragment((h, model: { route: AppRoute }) => {
   }
   if (model.route._tag === "Workloads") {
     return h.children.workloads({
-      fallback: () => h.p.attr("role", "status").children("Opening workloads…"),
+      fallback: () => h.p.attr("role", "status").children("Opening apps…"),
     });
   }
   if (model.route._tag === "Services" || model.route._tag === "Service") {
     return h.children.services({
-      fallback: (state) =>
-        state._tag === "Failure"
-          ? h.p
-              .attrs({ role: "alert" })
-              .children("Services page could not load. Reload to try again.")
-          : h.p.attrs({ role: "status" }).children("Opening services…"),
+      fallback: (state) => lazyFallback(h, state),
     });
   }
   if (model.route._tag === "NotFound") {
-    return h.section.class("page").children(
-      h.h1.class("page-title").children("Not found"),
-      h.a
-        .attr("href", navEntries[0]?.href() ?? "/")
-        .class("back-link")
-        .children(navEntries[0]?.label ?? "home")
-    );
+    return MissingPage(h, openRecoverySearch);
   }
   return h.children.list();
 });

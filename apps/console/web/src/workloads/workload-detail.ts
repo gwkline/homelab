@@ -173,7 +173,7 @@ export const WorkloadDetail = Page.fragment(
         breadcrumbs: [
           {
             href: AppRoute.Workloads.href({ params: { "*": "" } }),
-            label: "Workloads",
+            label: "Apps",
           },
           { label: namespace ?? "Namespace unavailable" },
         ],
