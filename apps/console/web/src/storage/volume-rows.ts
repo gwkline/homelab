@@ -61,16 +61,8 @@ export const VolumeRows = Page.fragment(
     };
     const desktop = props.volumes.map((volume) => {
       const { href, machine, nodes, observation, selected } = cellsFor(volume);
-      const percent = utilizationOf(
-        observation ?? {
-          available: { _tag: "missing" },
-          capacity: { _tag: "missing" },
-          growthBytes24h: { _tag: "missing" },
-          lastObservedAt: { _tag: "missing" },
-          node: null,
-          used: { _tag: "missing" },
-        }
-      );
+      const percent =
+        observation === undefined ? undefined : utilizationOf(observation);
       return h.tr
         .key(`${volume.namespace}/${volume.claim}`)
         .attrs({ "aria-selected": selected ? "true" : undefined })
@@ -108,9 +100,7 @@ export const VolumeRows = Page.fragment(
           h.td.children(
             h.div.class("storage-utilization").children(
               percent === undefined
-                ? h.span
-                    .attrs({ role: "status" })
-                    .children(utilizationLabel(observation))
+                ? null
                 : h.progress.attrs({
                     "aria-label": `${percent.toFixed(1)} percent used`,
                     max: "100",
@@ -137,16 +127,8 @@ export const VolumeRows = Page.fragment(
     });
     const mobile = props.volumes.map((volume) => {
       const { href, machine, nodes, observation, selected } = cellsFor(volume);
-      const percent = utilizationOf(
-        observation ?? {
-          available: { _tag: "missing" },
-          capacity: { _tag: "missing" },
-          growthBytes24h: { _tag: "missing" },
-          lastObservedAt: { _tag: "missing" },
-          node: null,
-          used: { _tag: "missing" },
-        }
-      );
+      const percent =
+        observation === undefined ? undefined : utilizationOf(observation);
       return h.article
         .key(`${volume.namespace}/${volume.claim}`)
         .class("storage-card")
@@ -169,9 +151,7 @@ export const VolumeRows = Page.fragment(
             .children(NodeLabel(h, { machine, nodes })),
           h.div.class("storage-utilization").children(
             percent === undefined
-              ? h.span
-                  .attrs({ role: "status" })
-                  .children(utilizationLabel(observation))
+              ? null
               : h.progress.attrs({
                   "aria-label": `${percent.toFixed(1)} percent used`,
                   max: "100",
@@ -217,20 +197,20 @@ export const VolumeRows = Page.fragment(
         // ui-table: The desktop measurement grid shares its observation and selection with phone cards.
         h.table
           .class("storage-table")
-          .attrs({ "aria-label": "Observed kubelet filesystem series" })
+          .attrs({ "aria-label": "Application volumes" })
           .children(
             h.thead.children(
               h.tr.children(
                 ...(
                   [
-                    "Claim / namespace",
-                    "Observed node",
+                    "Volume",
+                    "Machine",
                     "Used",
                     "Available",
                     "Capacity",
-                    "Utilization",
+                    "% used",
                     `Change · ${props.range}`,
-                    "Last observed",
+                    "Sample time",
                   ] as const
                 ).map((label) => h.th.attrs({ scope: "col" }).children(label))
               )

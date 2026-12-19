@@ -1,8 +1,9 @@
-import { PageHeader } from "@homelab/design/PageHeader";
+import { PageLayout } from "@homelab/design/PageLayout";
 import { Command, Component, Router } from "effect/ui";
 
 import { readQuery, readStream } from "../data/reading.ts";
 import { AppRoute } from "../registry/routes.ts";
+import { MachinePressure } from "./machine-pressure.ts";
 import { StorageQueries } from "./queries.ts";
 import { StorageCollection, StorageStatus } from "./storage-collection.ts";
 import { StorageFilters } from "./storage-filters.ts";
@@ -104,10 +105,11 @@ const StoragePage = StoragePageDef.make({
       if (route._tag !== "Storage") {
         return $.model;
       }
-      const dir =
-        route.search.sort === column && route.search.dir === "asc"
-          ? "desc"
-          : "asc";
+      const ascending =
+        (route.search.sort ?? "growth") === column
+          ? route.search.dir !== "asc"
+          : column === "claim" || column === "namespace";
+      const dir = ascending ? "asc" : "desc";
       return $.run(
         Router.patchSearch(AppRoute, route, {
           dir,
@@ -164,58 +166,39 @@ const StoragePage = StoragePageDef.make({
     const trends = trendReading.data;
     const selected =
       route.search.claim !== undefined && route.search.namespace !== undefined;
-    return h.section
-      .attrs({ "aria-label": "Storage" })
-      .class("page", "storage-page")
-      .children(
-        PageHeader(h, {
-          title: "Storage",
-        }),
-        h.children.localDisk({
-          fallback: () =>
-            h.p.attr("role", "status").children("Loading host storage status…"),
-        }),
-        StorageFilters(h, route, snapshot),
-        h.div.class("storage-insight-controls").children(
-          h.label.children(
-            h.span.children("Comparison period"),
-            h.select
-              .attrs({ "aria-label": "Comparison period" })
-              .value(route.search.range ?? "24h")
-              .on("change", ({ value }) => {
-                const range =
-                  (["1h", "6h", "24h", "7d"] as const).find(
-                    (item) => item === value
-                  ) ?? "24h";
-                return StorageMessage.ChangeRange({ value: range });
-              })
-              .children(
-                ...(
-                  [
-                    ["1h", "Last hour"],
-                    ["6h", "Last 6 hours"],
-                    ["24h", "Last 24 hours"],
-                    ["7d", "Last 7 days"],
-                  ] as const
-                ).map(([value, label]) =>
-                  h.option.attrs({ value }).children(label)
-                )
+    return PageLayout(h, {
+      actions: h.div.class("storage-insight-controls").children(
+        h.label.children(
+          h.span.children("Comparison period"),
+          h.select
+            .attrs({ "aria-label": "Comparison period" })
+            .value(route.search.range ?? "24h")
+            .on("change", ({ value }) => {
+              const range =
+                (["1h", "6h", "24h", "7d"] as const).find(
+                  (item) => item === value
+                ) ?? "24h";
+              return StorageMessage.ChangeRange({ value: range });
+            })
+            .children(
+              ...(
+                [
+                  ["1h", "Last hour"],
+                  ["6h", "Last 6 hours"],
+                  ["24h", "Last 24 hours"],
+                  ["7d", "Last 7 days"],
+                ] as const
+              ).map(([value, label]) =>
+                h.option.attrs({ value }).children(label)
               )
-          )
-        ),
+            )
+        )
+      ),
+      body: h.div.class("storage-page").children(
         StorageStatus(h, {
           snapshot,
           transport: transportOf(reading.state),
         }),
-        snapshot === null
-          ? null
-          : StorageCollection(h, {
-              machines: machineSetOf(machines ?? undefined),
-              route,
-              snapshot,
-              trendStatus: transportOf(trendReading.state),
-              trends,
-            }),
         selected
           ? VolumeHistory(
               h,
@@ -227,8 +210,33 @@ const StoragePage = StoragePageDef.make({
               model.historyHoverAt,
               (at) => StorageMessage.HoveredHistory({ at })
             )
-          : null
-      );
+          : null,
+        snapshot === null
+          ? null
+          : MachinePressure(h, {
+              range: route.search.range ?? "24h",
+              snapshot,
+              trends: trendReading.state === "down" ? null : trends,
+            }),
+        h.children.localDisk({
+          fallback: () =>
+            h.p.attr("role", "status").children("Loading host storage status…"),
+        }),
+        h.h2.children("Application volumes"),
+        StorageFilters(h, route, snapshot),
+        snapshot === null
+          ? null
+          : StorageCollection(h, {
+              machines: machineSetOf(machines ?? undefined),
+              route,
+              snapshot,
+              trendStatus: transportOf(trendReading.state),
+              trends,
+            })
+      ),
+      layout: "dashboard",
+      title: "Storage",
+    });
   },
 });
 

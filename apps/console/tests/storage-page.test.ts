@@ -1,6 +1,7 @@
 import type { StorageTrendSeries, StorageVolume } from "@homelab/api/storage";
 import { assert, it } from "vitest";
 
+import { trendMessageOf } from "../web/src/storage/storage-format.ts";
 import {
   fastestChangeOf,
   filterVolumes,
@@ -70,4 +71,25 @@ it("sorts unavailable growth after observed change without inventing zero", () =
   ]);
   assert.deepEqual(sorted, [known, unknown]);
   assert.equal(fastestChangeOf(unknown, []), undefined);
+});
+
+it("marks retained changes as stale and keeps missing samples distinct", () => {
+  const trends = {
+    queriedAt: "2026-12-10T11:00:00Z",
+    range: "6h",
+    series: [],
+    state: "empty",
+  } as const;
+  assert.match(
+    trendMessageOf(trends, "down"),
+    /Stale range comparison.*last queried/u
+  );
+  assert.equal(
+    trendMessageOf(trends, "live"),
+    "No range samples were returned."
+  );
+  assert.match(
+    trendMessageOf({ ...trends, state: "partial" }, "live"),
+    /Some changes are unavailable/u
+  );
 });

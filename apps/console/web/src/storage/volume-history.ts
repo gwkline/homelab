@@ -53,14 +53,14 @@ export const VolumeHistory = Page.fragment(
         }
         const subject =
           node === undefined
-            ? `${namespace}/${claim} · maximum matching node sample`
+            ? `${namespace}/${claim} · highest machine reading`
             : `${namespace}/${claim} · node ${node}`;
         return TimeSeriesChart(h, {
           format: formatBytes,
           hoverAt,
           onHover: (at) => onHover(at),
           series: [{ label: subject, points: value.points }],
-          subject: `Kubelet-reported used bytes over ${range}`,
+          subject: `Volume usage in bytes over ${range}`,
         });
       },
     });
@@ -79,13 +79,15 @@ export const VolumeHistory = Page.fragment(
       .children(
         h.div.class("storage-detail-heading").children(
           h.div.children(
-            h.span.class("storage-eyebrow").children("FILESYSTEM OBSERVATION"),
+            h.span
+              .class("storage-eyebrow")
+              .children(`APPLICATION VOLUME · ${range}`),
             h.h2
               .attrs({ id: "storage-detail-title" })
               .children(`${namespace}/${claim}`),
             node
               ? h.p.children(
-                  "Node scope: ",
+                  "Machine · ",
                   h.a
                     .attrs({
                       href: AppRoute.Machine.href({ params: { name: node } }),
@@ -93,7 +95,7 @@ export const VolumeHistory = Page.fragment(
                     .children(node)
                 )
               : h.p.children(
-                  `Node scope: maximum sample across ${selectedNodes.length || "unknown"} observed nodes; not summed.`
+                  `Highest reading across machines (${selectedNodes.length || "count unknown"}).`
                 )
           ),
           h.button
@@ -102,13 +104,13 @@ export const VolumeHistory = Page.fragment(
             .on("click", StorageMessage.ClearSelection())
             .children("Close detail")
         ),
-        h.p.children(
-          "This metric has namespace, claim-name, and node labels but no stable PVC UID. If a claim is replaced with the same labels, the metric cannot identify that boundary; interpret changes as filesystem-stat series changes."
-        ),
-        h.p.children(
-          "Chart points and hover readouts use the actual metric sample timestamps."
-        ),
-        selected
+        selected,
+        h.details.children(
+          h.summary.children("How to read this history"),
+          h.p.children(
+            "Each point uses the recorded sample time. Replacing a volume under the same name can combine its history with the previous volume."
+          )
+        )
       );
   }
 );

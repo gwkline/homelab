@@ -37,17 +37,13 @@ test("Storage navigation, URL state, responsive views, themes and accessibility"
   await expect(
     page.getByRole("heading", { exact: true, name: "Storage" })
   ).toBeVisible();
-  await expect(
-    page.getByText(
-      /Claims may share a filesystem; readings aren't added together/u
-    )
-  ).toBeVisible();
+  await expect(page.getByText(/Volumes can share a filesystem/u)).toBeVisible();
   await expect(
     page.getByRole("heading", { name: "Fullest volume by machine" })
   ).toBeVisible();
   await expect(page.getByRole("progressbar").first()).toHaveAttribute(
     "aria-label",
-    /agent-[^,]+, [^/]+\/[^:]+: \d+(?<decimal>\.\d+)? percent used/u
+    "server, agents/console-data: 53.1 percent used"
   );
   await expect(
     page.getByText("Host storage isn't connected", { exact: true })
@@ -64,7 +60,7 @@ test("Storage navigation, URL state, responsive views, themes and accessibility"
     page.getByText(/Physical SSD identity is unsupported/u)
   ).toBeVisible();
   const table = page.getByRole("table", {
-    name: "Observed kubelet filesystem series",
+    name: "Application volumes",
   });
   await expect(
     table.getByRole("link", { name: "agents/console-data" })
@@ -72,6 +68,12 @@ test("Storage navigation, URL state, responsive views, themes and accessibility"
   await expect(
     table.getByRole("link", { name: "database/pg-primary" })
   ).toBeVisible();
+  await page.getByLabel("Sort volumes by").selectOption("utilization");
+  await expect(
+    page.getByRole("button", { name: "Descending ↓" })
+  ).toBeVisible();
+  await page.getByLabel("Sort volumes by").selectOption("growth");
+  await expect(page).toHaveURL(/sort=growth/u);
   await saveShot(page, testInfo, "storage-desktop-light.png");
   await expectAccessible(page);
 
@@ -86,9 +88,7 @@ test("Storage navigation, URL state, responsive views, themes and accessibility"
   await page
     .getByRole("textbox", { name: "Filter volumes" })
     .fill("not-a-claim");
-  await expect(
-    page.getByText("No observed claims match this filter.")
-  ).toBeVisible();
+  await expect(page.getByText("No volumes match these filters.")).toBeVisible();
   await expect(page).toHaveURL(/filter=not-a-claim/u);
   await page.getByRole("textbox", { name: "Filter volumes" }).fill("");
   await page.getByText("Filters", { exact: true }).click();
@@ -111,12 +111,12 @@ test("Storage navigation, URL state, responsive views, themes and accessibility"
     page.getByRole("heading", { name: "database/pg-primary" })
   ).toBeVisible();
   await expect(
-    page.getByRole("img", { name: /Kubelet-reported used bytes over 6h/u })
+    page.getByRole("img", { name: /Volume usage in bytes over 6h/u })
   ).toBeVisible();
   await page.reload();
   await expect(page).toHaveURL(/namespace=database.*claim=pg-primary/u);
   await expect(
-    page.getByRole("img", { name: /Kubelet-reported used bytes over 6h/u })
+    page.getByRole("img", { name: /Volume usage in bytes over 6h/u })
   ).toBeVisible();
 
   await page.getByRole("button", { name: "Switch to dark theme" }).click();
@@ -152,6 +152,12 @@ test("local disk fixture has scoped drilldown and accessible history", async ({
     name: "Directory and worktree size history",
   });
   await expect(panel).toBeVisible();
+  await expect(
+    page.getByRole("progressbar", { name: "Fixture filesystem space used" })
+  ).toHaveAttribute("value", "99");
+  await expect(
+    panel.getByText(/Unknown · incomplete observation/u)
+  ).toBeVisible();
   await expect(
     page.getByText(/Some filesystem or directory observations are incomplete/u)
   ).toBeVisible();
@@ -201,6 +207,7 @@ test("local disk fixture has scoped drilldown and accessible history", async ({
   chmodSync(wideDark, 0o600);
   await expectAccessible(page);
   await page.setViewportSize({ height: 900, width: 390 });
+  await expect(worktree).toBeVisible();
   const narrow = testInfo.outputPath("local-disk-fixture-narrow-dark.png");
   await page.screenshot({ fullPage: true, path: narrow });
   chmodSync(narrow, 0o600);
