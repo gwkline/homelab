@@ -33,6 +33,7 @@ import { KeyboardGallery } from "./keyboard.ts";
 import { KeyValueGridGallery } from "./keyvaluegrid.ts";
 import { LogViewerGallery } from "./logviewer.ts";
 import { MeterGallery } from "./meter.ts";
+import { PageLayoutGallery } from "./page-layout.ts";
 import { PageHeaderGallery } from "./pageheader.ts";
 import { PanelGallery } from "./panel.ts";
 import { SelectGallery } from "./select.ts";
@@ -71,6 +72,7 @@ export const GalleryDef = Html.component({
     dataTableCore: Component.child(DataTableCoreGallery, {}),
     dataTableFilter: Component.child(DataTableFilterGallery, {}),
     dataTableRow: Component.child(DataTableRowGallery, {}),
+    layouts: Component.child(PageLayoutGallery, {}),
     stackedAreaChart: Component.child(StackedAreaChartGallery, {}),
     timeSeriesChart: Component.child(TimeSeriesChartGallery, {}),
   }),
@@ -96,6 +98,7 @@ export const GalleryLive = GalleryDef.make({
           .children(
             "Every primitive in every state; the theme switch above flips the whole page."
           ),
+        h.children.layouts(),
         TextGallery(h),
         AccessibilityGallery(h),
         StatusGallery(h),

@@ -13,6 +13,7 @@ export interface PageCrumb {
 export interface PageHeaderOptions<M> {
   readonly actions?: Input<M> | undefined;
   readonly breadcrumbs?: readonly PageCrumb[] | undefined;
+  readonly headingLevel?: 1 | 2 | 3;
   readonly status?: Input<M> | undefined;
   readonly title: string;
 }
@@ -52,6 +53,7 @@ const Breadcrumbs = <M>(h: Html.H<M>, crumbs: readonly PageCrumb[]) =>
 // status and action fragments beside it. An absent slot is absent, not
 // an empty box, so a bare header stays a bare header.
 export const PageHeader = <M>(h: Html.H<M>, options: PageHeaderOptions<M>) => {
+  const heading = { 1: h.h1, 2: h.h2, 3: h.h3 }[options.headingLevel ?? 1];
   const crumbs = options.breadcrumbs ?? [];
   const hasTrailing =
     options.status !== undefined || options.actions !== undefined;
@@ -62,7 +64,7 @@ export const PageHeader = <M>(h: Html.H<M>, options: PageHeaderOptions<M>) => {
       h.div
         .class("pageheader-main")
         .children(
-          h.h1.class("page-title").children(options.title),
+          heading.class("page-title").children(options.title),
           hasTrailing
             ? h.div
                 .class("pageheader-slots")

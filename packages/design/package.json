@@ -35,6 +35,7 @@
     "./Meter": "./src/meter/meter.ts",
     "./Page": "./src/page.ts",
     "./PageHeader": "./src/pageheader/index.ts",
+    "./PageLayout": "./src/pagelayout/index.ts",
     "./ResultSummary": "./src/result-summary/index.ts",
     "./Panel": "./src/panel.ts",
     "./Select": "./src/select/index.ts",
