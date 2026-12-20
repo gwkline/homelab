@@ -1,6 +1,5 @@
 // Executed inside the disposable server. Never include response bodies in CI logs.
-import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 
 const request = async (method, path, token, body, denied) => {
   const multipart = body instanceof FormData;
@@ -26,9 +25,12 @@ const request = async (method, path, token, body, denied) => {
   return response.status === 204 ? undefined : response.json();
 };
 
-const upload = async (token, name, kind) => {
+const loadCard = async (token, name, kind, originalId) => {
   const filename = `${kind}.png`;
   const bytes = await readFile(`/tmp/cards/${name}/${filename}`);
+  if (originalId) {
+    return { id: originalId, bytes, path: `assets/${originalId}/original` };
+  }
   const form = new FormData();
   const timestamp = new Date().toISOString();
   form.set("fileCreatedAt", timestamp);
@@ -38,15 +40,23 @@ const upload = async (token, name, kind) => {
   return { id, bytes, path: `assets/${id}/original` };
 };
 
-const member = async (admin, name) => {
-  const credentials = { email: `${name}@example.com`, password: randomUUID() };
-  const user = await request("POST", "admin/users", admin, {
-    ...credentials,
-    name,
-    shouldChangePassword: false,
-    notify: false,
-    isAdmin: false,
-  });
+const member = async (admin, name, expected) => {
+  if (!admin && !(expected?.id && expected.personal && expected.shared)) {
+    throw new Error("Missing pre-restore identifiers");
+  }
+  const credentials = {
+    email: `${name}@example.com`,
+    password: name === "A" ? process.env.member_a : process.env.member_b,
+  };
+  const user =
+    expected ??
+    (await request("POST", "admin/users", admin, {
+      ...credentials,
+      name,
+      shouldChangePassword: false,
+      notify: false,
+      isAdmin: false,
+    }));
   const { accessToken: token } = await request(
     "POST",
     "auth/login",
@@ -56,8 +66,8 @@ const member = async (admin, name) => {
   return {
     id: user.id,
     token,
-    personal: await upload(token, name, "private"),
-    shared: await upload(token, name, "shared"),
+    personal: await loadCard(token, name, "private", expected?.personal),
+    shared: await loadCard(token, name, "shared", expected?.shared),
   };
 };
 
@@ -88,6 +98,22 @@ const contribute = async (memberAccount, path) => {
   }
 };
 
+const verifyAlbum = async (a, b, albumId) => {
+  const path = `albums/${albumId}`;
+  const shared = await request("GET", path, b.token);
+  if (shared.id !== albumId || shared.assetCount !== 2) {
+    throw new Error("Expected both contributed cards");
+  }
+  await checkLibraries(a, b, true);
+  await checkLibraries(b, a, true);
+};
+
+const ids = (person) => ({
+  id: person.id,
+  personal: person.personal.id,
+  shared: person.shared.id,
+});
+
 const exerciseLibraries = async (admin) => {
   const a = await member(admin, "A");
   const b = await member(admin, "B");
@@ -112,12 +138,19 @@ const exerciseLibraries = async (admin) => {
   await checkLibraries(b, a, true);
   await request("PUT", `${path}/user/${b.id}`, a.token, { role: "editor" });
   await contribute(b, path);
-  const shared = await request("GET", path, b.token);
-  if (shared.id !== album.id || shared.assetCount !== 2) {
-    throw new Error("Expected both contributed cards");
-  }
-  await checkLibraries(a, b, true);
-  await checkLibraries(b, a, true);
+  await verifyAlbum(a, b, album.id);
+  await writeFile(
+    "/tmp/expected.json",
+    JSON.stringify({ a: ids(a), b: ids(b), albumId: album.id })
+  );
+};
+
+const restoredLibraries = async () => {
+  const expected = JSON.parse(await readFile("/tmp/expected.json", "utf-8"));
+  const a = await member(undefined, "A", expected.a);
+  const b = await member(undefined, "B", expected.b);
+  const path = `albums/${expected.albumId}`;
+  await verifyAlbum(a, b, expected.albumId);
   await request("DELETE", `${path}/user/${b.id}`, a.token);
   await denied(b, path);
   await checkLibraries(b, a, false);
@@ -156,6 +189,11 @@ if (control) {
     { type: "ALBUM", albumId: album.id },
     [403, 500]
   );
-  await exerciseLibraries(accessToken);
-  console.log("Link refused, invitation and removal verified");
+  if (process.argv[2] === "restored") {
+    await restoredLibraries();
+    console.log("Restored invitation and removal verified");
+  } else {
+    await exerciseLibraries(accessToken);
+    console.log("Link refused and invitation verified");
+  }
 }
