@@ -201,10 +201,36 @@ const exerciseLibraries = async (admin) => {
   );
 };
 
-const restoredLibraries = async () => {
+const signOutOtherDevices = async (token) => {
+  await request("DELETE", "sessions", token);
+  const sessions = await request("GET", "sessions", token);
+  if (sessions.length !== 1 || !sessions[0].current) {
+    throw new Error("Expected only the replacement session to remain");
+  }
+};
+
+// Both logins happen after recovery. No device token leaves this process.
+const replaceDevice = async (expected) => {
+  const lost = await member(undefined, "B", expected);
+  const replacement = await member(undefined, "B", expected);
+  await download(lost, lost.personal);
+  await download(replacement, replacement.personal);
+  await signOutOtherDevices(replacement.token);
+  await request("GET", lost.personal.path, lost.token, undefined, [401]);
+  await request("GET", lost.personal.previewPath, lost.token, undefined, [401]);
+  await download(replacement, replacement.personal);
+  console.log(
+    "Lost session denied original and preview, replacement retained access"
+  );
+  return replacement;
+};
+
+const restoredLibraries = async (admin) => {
   const expected = JSON.parse(await readFile("/tmp/expected.json", "utf-8"));
   const a = await member(undefined, "A", expected.a);
-  const b = await member(undefined, "B", expected.b);
+  await signOutOtherDevices(admin);
+  await signOutOtherDevices(a.token);
+  const b = await replaceDevice(expected.b);
   const path = `albums/${expected.albumId}`;
   await verifyAlbum(a, b, expected.albumId);
   await request("DELETE", `${path}/user/${b.id}`, a.token);
@@ -246,7 +272,7 @@ if (control) {
     [403, 500]
   );
   if (process.argv[2] === "restored") {
-    await restoredLibraries();
+    await restoredLibraries(accessToken);
     console.log("Restored invitation and removal verified");
   } else {
     await exerciseLibraries(accessToken);
