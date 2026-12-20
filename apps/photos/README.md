@@ -98,13 +98,13 @@ This file stays on the host. No endpoint or Console mount is enabled. Export onl
 
 The Console server reserves `GET /api/photos/capacity` for the owner. Access defaults to denied. Set `CONSOLE_PHOTOS_OWNER` to one unique, case-sensitive caller name on the left of a Console users entry. The request must come from the Console origin through the trusted Tailscale ingress with that user's login. Keep the backend isolated from direct callers.
 
-The reader expects a regular file at `/run/photos-evidence/disk.json` in a dedicated, read-only directory. No transfer or mount is provisioned. A future publisher must copy only the aggregate file and replace it atomically inside that directory. Do not expose the monitor state directory, notification credentials or media to Console.
+The reader expects a regular file at `/run/photos-evidence/disk/disk.json` in a dedicated, read-only directory. No transfer or mount is provisioned. Use the publisher below to export only the aggregate file. Do not expose the monitor state directory, notification credentials or media to Console.
 
 The response reports available and total bytes for a current media reading. Below 25% free it reports pressure. Stale responses omit capacity and retain the observation time. Unknown responses omit all measurements. This endpoint covers only the media volume. System disk alerts remain independent.
 
 ### Recovery history in Overview
 
-The same owner check protects recovery data. A future publisher should refresh `/run/photos-evidence/recovery.json` every five minutes from a successful `history.py "$HISTORY" summary` run. Replace the file atomically, keep its original observation time and never copy the SQLite database. The reader accepts at most 8 KiB. No transfer is provisioned here.
+The same owner check protects recovery data. The recovery publisher should refresh `/run/photos-evidence/recovery/recovery.json` every five minutes from a successful `history.py "$HISTORY" summary` run. Replace the file atomically, keep its original observation time and never copy the SQLite database. The reader accepts at most 8 KiB. No transfer is provisioned here.
 
 Overview treats reports over 15 minutes old as stale. It flags recovery points older than 24 hours and recommends another drill after 90 days. A failed attempt remains visible alongside the previous successful point. A missing or inconsistent summary leaves recovery unknown even when the disk is healthy.
 
@@ -113,3 +113,18 @@ Overview treats reports over 15 minutes old as stale. It flags recovery points o
 Overview uses the live app inventory for the Photos server, database and cache. All three must have current observations and meet their readiness targets before Console reports the services ready. The staged probes check listening ports. They cannot verify sign-in, external access, uploads or whether a device has synced. A paused pilot has all three targets set to zero.
 
 Keep `CONSOLE_PHOTOS_LINK` unset until the dedicated Photos proxy has passed the [access checks](../../docs/family-cloud-plan.md). Then set it to `true` on Console through the reviewed deployment. Only the configured owner sees the link. Console uses the tailnet label of its own HTTPS host and the reserved name `photos`. Direct IPs, unrelated domains and alternate ports do not produce a link. Opening Immich uses its own login. No Console token is passed.
+
+### Publish reports from separate hosts
+
+The [publisher](publish.py) and [Console trial](../../deploy/console/trial/photos/kustomization.yaml) are inactive. No storage backend, network share, credentials or schedule is created. The trial uses separate report directories so a disk publisher needs no recovery account and a recovery publisher needs no access to originals.
+
+1. Provision a small dedicated export on each host, separate from the source directory. Use a filesystem that supports atomic replacement and Unix permissions. Use absolute paths. Each empty directory must be owned by its publisher, with a dedicated reader group, mode `2750` and no extra ACLs. Give Console read and traverse access through the storage backend. Keep the export private from other workloads. The publisher refuses unrelated files. After a crash inspect any abandoned temporary file privately before removing it.
+2. Install `publish.py` and `history.py` together on each host. Run the disk command as the monitor account on the storage host and the recovery command as the history owner on the independent host. Use a separate five-minute job per host. Require the intended filesystem before each job and monitor nonzero exits. Keep these jobs separate from alert delivery.
+
+```sh
+python3 -B apps/photos/publish.py disk /var/lib/photos-monitor/disk.json "$DISK_EXPORT"
+python3 -B apps/photos/publish.py recovery "$HISTORY" "$RECOVERY_EXPORT"
+```
+
+3. Present only these directories as separate read-only claims in `agents` named `photos-disk-report` and `photos-recovery-report`. Verify Console can read files with mode `0640` and cannot write or traverse into source data. The trial mounts directories so new files appear after atomic replacement. Never expose the original database, state directory, credentials or media. Verify the backend stays responsive during a host outage before considering it for Console.
+4. Render with `kubectl kustomize deploy/console/trial/photos`. The image digest is a sentinel. Do not apply the trial to production. Activation requires a reviewed change to the Console base with the verified mounts and owner setting. The deployer renders that base directly. With disposable data, stop one publisher for over 15 minutes and check that only its report expires. Check a failed backup after a pass, an unverified media mount and a denied non-owner request. Removing the mounts and owner setting disables reporting.

@@ -1,0 +1,20 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Explicit private trial entry point. Replace the sentinel with the signed
+# image digest approved for the cluster before applying this overlay.
+resources:
+  - ../../base
+
+# The standalone trial is not in clusters/home, so it must apply the same
+# node-IP replacement as the home root to reach the real Kubernetes API.
+components:
+  - ../../../../clusters/home/node
+
+images:
+  - name: ghcr.io/gwkline/homelab/console
+    newName: ghcr.io/gwkline/homelab/console
+    digest: sha256:REPLACE_WITH_SIGNED_IMAGE_DIGEST
+
+patches:
+  - path: reports.yaml
