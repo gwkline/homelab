@@ -142,7 +142,7 @@ export const IssuesFilters = IssuesPageDef.fragment(
         _tag: "SearchChanged" as const,
         filter: value || undefined,
       }),
-      placeholder: "Instance, namespace, machine or reason",
+      placeholder: "Search issues",
       savedViews: h.children.savedViews(),
       search: search.filter ?? "",
     });

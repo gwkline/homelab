@@ -120,7 +120,7 @@ export const JobsFilters = Page.fragment(
         _tag: "SearchChanged" as const,
         filter: value || undefined,
       }),
-      placeholder: "Schedule, run, instance or event reason",
+      placeholder: "Search schedules and runs",
       savedViews: h.children.savedViews(),
       search: search.filter ?? "",
     });

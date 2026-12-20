@@ -190,7 +190,7 @@ const Events = Page.fragment((h, watch: EventsWatch, route: AppRoute) => {
       _tag: "SearchChanged" as const,
       filter: value || undefined,
     }),
-    placeholder: "Reason, object or namespace",
+    placeholder: "Search activity",
     savedViews: h.children.savedViews(),
     search: search.filter ?? "",
   });

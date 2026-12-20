@@ -188,7 +188,7 @@ export const collection = Page.fragment(
           _tag: "Changed" as const,
           filter: value || undefined,
         }),
-        placeholder: "Name, namespace, kind or UID",
+        placeholder: "Search apps",
         savedViews: h.children.savedViews(),
         search: search.filter ?? "",
       }),

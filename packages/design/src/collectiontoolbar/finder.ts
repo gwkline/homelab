@@ -49,6 +49,37 @@ const choices = (root: HTMLElement, term: string) => {
   return matches;
 };
 
+const bindResultKeys = (input: HTMLInputElement, hits: HTMLElement) => {
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      hits.querySelector("button")?.click();
+    }
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      const result = hits.querySelector<HTMLButtonElement>(
+        event.key === "ArrowDown" ? "button:first-child" : "button:last-child"
+      );
+      if (result) {
+        event.preventDefault();
+        result.focus();
+      }
+    }
+  });
+  hits.addEventListener("keydown", (event) => {
+    if (!(event.target instanceof HTMLButtonElement)) {
+      return;
+    }
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const next =
+        event.key === "ArrowDown"
+          ? event.target.nextElementSibling
+          : event.target.previousElementSibling;
+      (next instanceof HTMLButtonElement ? next : input).focus();
+    }
+  });
+};
+
 const bindFinder = (root: HTMLElement) => {
   const input = root.querySelector<HTMLInputElement>(".filter-finder");
   const hits = root.querySelector<HTMLElement>(".filter-hits");
@@ -82,17 +113,14 @@ const bindFinder = (root: HTMLElement) => {
       hits.append(button);
     }
   });
-  input.addEventListener("keydown", (event) => {
-    if (event.key === "Enter") {
-      event.preventDefault();
-      hits.querySelector("button")?.click();
-    }
-    if (event.key === "ArrowDown") {
-      hits.querySelector("button")?.focus();
-    }
-  });
+  bindResultKeys(input, hits);
   disclosure.addEventListener("toggle", () => {
-    if (!disclosure.open) {
+    if (
+      disclosure.open &&
+      document.activeElement === disclosure.querySelector("summary")
+    ) {
+      input.focus();
+    } else if (!disclosure.open) {
       reset();
     }
   });
