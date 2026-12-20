@@ -5,6 +5,13 @@ resources:
   - namespace.yaml
   - services.yaml
   - networkpolicy.yaml
+  - workloads.yaml
+
+configMapGenerator:
+  - name: photos-settings
+    namespace: photos
+    files:
+      - config.json
 
 components:
   - ../../components/labels

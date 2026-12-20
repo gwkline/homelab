@@ -11,6 +11,16 @@ Every runtime credential, where it comes from, and who consumes it. No secret va
 - Secrets are created by ESO or by server-side apply, so none carries a `kubectl.kubernetes.io/last-applied-configuration` annotation (which would hold a copy of the data).
 - Any new secret reference gets a row here before its manifest lands. Never widen a token's scope as part of an unrelated change.
 
+## Planned Photos credentials
+
+These are required references in the inactive pilot. No ExternalSecrets are provisioned. The shared store excludes Photos. Use a separate, narrowly scoped source before activation.
+
+| Secret (keys) | Namespace | Planned 1Password item | Consumer |
+| --- | --- | --- | --- |
+| `photos-db-bootstrap` (`password`) | photos | `photos-db-bootstrap` | PostgreSQL bootstrap only |
+| `photos-server` (`database-password`, `cache-password`) | photos | `photos-server` | Immich application role and Valkey login |
+| `photos-cache` (`users.acl`) | photos | `photos-cache` | Valkey ACL file with the default user's password hash corresponding to the server credential |
+
 ## Synced from 1Password (ExternalSecret)
 
 | Secret (keys) | Namespace | 1Password item → fields | Consumers | Notes |

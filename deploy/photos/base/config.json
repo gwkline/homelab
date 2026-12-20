@@ -1,0 +1,6 @@
+{
+  "machineLearning": { "enabled": false },
+  "map": { "enabled": false },
+  "reverseGeocoding": { "enabled": false },
+  "newVersionCheck": { "enabled": false }
+}
