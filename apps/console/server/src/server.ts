@@ -36,6 +36,7 @@ import { LocalDiskCollectorSource } from "./local-disk-source.ts";
 import { MachinesRpcHandlers } from "./machines-rpc.ts";
 import { MachinesState } from "./machines-state.ts";
 import { namespacesRpc } from "./namespaces-rpc.ts";
+import { photosCapacityRoute } from "./photos-capacity.ts";
 import { PodLogsRpcHandlers } from "./pod-logs-rpc.ts";
 import { StorageRpcHandlers } from "./storage-rpc.ts";
 
@@ -225,6 +226,7 @@ const consoleLayer = (
 ) =>
   Layer.mergeAll(
     healthRoutes(fold),
+    photosCapacityRoute,
     staticRoutes,
     tailnetHandshakeAuth,
     services,

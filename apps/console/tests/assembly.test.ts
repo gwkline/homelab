@@ -226,6 +226,14 @@ describe("the assembled console server", () => {
             }),
             403
           );
+          // An allowed Console login has no Photos access by default.
+          const capacity = yield* get("/api/photos/capacity", {
+            "sec-fetch-site": "same-origin",
+            "tailscale-user-login": "gavin@example.com",
+          });
+          assert.equal(capacity.status, 403);
+          assert.equal(capacity.headers["cache-control"], "private, no-store");
+          assert.equal(capacity.body, "");
           const ready = yield* get("/readyz");
           assert.equal(ready.status, 200);
         })
