@@ -215,3 +215,26 @@ export const tailnetCallerFrom = (
     }
     return Caller.of({ name });
   });
+
+// An allowlisted Console user is not necessarily the Photos owner.
+export const isPhotosOwner = (
+  auth: CallerAuth,
+  headers: HeadersModule.Headers,
+  owner: string
+) =>
+  tailnetCallerFrom(auth, headers).pipe(
+    Effect.map(({ name }) => {
+      if (owner === "" || name !== owner) {
+        return false;
+      }
+      const matches = readPairs(path.join(auth.authDir, "users")).filter(
+        (pair) => pair.name === owner
+      );
+      return (
+        matches.length === 1 &&
+        matches[0]?.credential.toLowerCase() ===
+          headers["tailscale-user-login"]?.toLowerCase()
+      );
+    }),
+    Effect.catchTag("Unauthorized", () => Effect.succeed(false))
+  );

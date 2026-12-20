@@ -67,3 +67,11 @@ This file stays on the host. No endpoint or Console mount is enabled. Export onl
 3. The [inventory](../../docs/secrets-inventory.md) identifies the existing topic. A protected bridge from External Secrets to the host is not provisioned here. Use a root-only credential file at `/etc/photos-monitor/notify-url` with [systemd LoadCredential](https://man7.org/linux/man-pages/man5/systemd.exec.5.html). Never put the URL in unit arguments, environment variables, logs or Git. Only HTTPS on ntfy.sh with a single 22–64 character topic is supported.
 4. Validate the units with `systemd-analyze verify` on the target. After daemon reload, start the service once and confirm receipt on a subscribed phone over cellular. On a disposable host, exercise a missing mount and recovery while Console is unavailable. Confirm the system disk reading agrees with available blocks on the host. Enable the timer only after the checks pass. Record receipt times privately.
 5. Exit 0 means the checks passed. Exit 1 means a disk needs attention. Exit 2 means reporting failed. A successful HTTP response does not prove the phone received an alert. If the disk is low, pause new imports and investigate growth without deleting originals.
+
+### Console capacity reader
+
+The Console server reserves `GET /api/photos/capacity` for the owner. Access defaults to denied. Set `CONSOLE_PHOTOS_OWNER` to one unique, case-sensitive caller name on the left of a Console users entry. The request must come from the Console origin through the trusted Tailscale ingress with that user's login. Keep the backend isolated from direct callers.
+
+The reader expects a regular file at `/run/photos-evidence/disk.json` in a dedicated, read-only directory. No transfer or mount is provisioned. A future publisher must copy only the aggregate file and replace it atomically inside that directory. Do not expose the monitor state directory, notification credentials or media to Console.
+
+The response reports available and total bytes for a current media reading. Below 25% free it reports pressure. Stale responses omit capacity and retain the observation time. Unknown responses omit all measurements. This endpoint covers only the media volume. System disk alerts remain independent.
