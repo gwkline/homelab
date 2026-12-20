@@ -136,6 +136,7 @@ const SingleSeriesProbe = Html.component({
   view: (h) =>
     TimeSeriesChart(h, {
       format: (value) => `${value}%`,
+      hoverAt: FROM - 1,
       scale: { max: 100, min: 0 },
       series: [
         { label: "CPU", points: seriesOf(0) },
@@ -159,7 +160,7 @@ const HoverProbe = Html.component({
         hoverAt: TO,
         series: [
           { label: "CPU", points: seriesOf(20) },
-          { label: "Memory", points: seriesOf(45) },
+          { label: "Memory", points: seriesOf(45).slice(0, 1) },
         ],
         subject: "Machine load",
       })
@@ -220,13 +221,17 @@ describe("the chart", () => {
   );
 
   it.effect(
-    "keeps a single plotted series at 0% visible without a legend",
+    "keeps one 0% series visible without a legend or expired cursor",
     () =>
       Effect.gen(function* () {
         const root = yield* TestHost.mount(SingleSeriesProbe, {});
-        assert.isEmpty(
-          Locator.all(root.container, Locator.className("chart-legend"))
-        );
+        for (const name of [
+          "chart-legend",
+          "chart-readout",
+          "chart-crosshair",
+        ]) {
+          assert.isEmpty(Locator.all(root.container, Locator.className(name)));
+        }
 
         const svg = root.get(Locator.tag("svg"));
         const [width, height] =
@@ -271,6 +276,7 @@ describe("the chart", () => {
       const readout = root.get(Locator.className("chart-readout"));
       assert.include(Locator.textOf(readout), "CPU");
       assert.include(Locator.textOf(readout), "40%");
+      assert.include(Locator.textOf(readout), "Memory: no sample");
     }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
   );
 

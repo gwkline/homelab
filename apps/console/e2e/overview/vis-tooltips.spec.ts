@@ -155,3 +155,26 @@ test("Stacked charts use the visible plot position after scrolling", async ({
   );
   await expect(frame.locator(".sa-crosshair")).toHaveAttribute("x1", "640");
 });
+
+test("line and stacked charts jump to sample boundaries and release focus", async ({
+  console,
+  page,
+}) => {
+  await page.goto(`${console.url}/gallery`);
+  // oxlint-disable no-await-in-loop -- keyboard focus moves through the gallery in order.
+  for (const selector of [".ts-frame", ".sa-frame"]) {
+    const chart = page.locator(selector).first();
+    const tooltip = chart.locator(".chart-readout, .sa-readout");
+    await chart.focus();
+    await chart.press("Home");
+    await expect(tooltip).toBeVisible();
+    const first = await tooltip.textContent();
+    await chart.press("End");
+    await expect(tooltip).not.toHaveText(first);
+    await chart.press("Home");
+    await expect(tooltip).toHaveText(first);
+    await chart.press("Tab");
+    await expect(chart).not.toBeFocused();
+    await expect(tooltip).toBeHidden();
+  }
+});

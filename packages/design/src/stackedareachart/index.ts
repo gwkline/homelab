@@ -1,5 +1,6 @@
 import type { Html } from "effect/ui/html";
 
+import { chartKey, selectedSample } from "../chart-inspection.ts";
 import { chartPointer } from "../chart-pointer.ts";
 import type { TimeSeriesPoint, TimeTick } from "../timeserieschart/axis.ts";
 import {
@@ -126,51 +127,26 @@ export const StackedAreaChart = <M>(
       : `; total now ${format(totalNow)}, range ${format(totalLow)}–${format(totalHigh)}`;
   const alternative = `${seriesWords.join("; ")}${totalWords}`;
   const { onHover } = options;
-  const hoverAt = options.hoverAt ?? null;
   const timestamps = [...new Set(stacked.map(({ at }) => at))].toSorted(
     (left, right) => left - right
   );
+  const hoverAt = selectedSample(timestamps, options.hoverAt);
 
-  // The readout: the nearest sample's time and every part's value at it,
+  // The readout: the selected sample's time and every part's value at it,
   // in the same order the legend reads.
   const readoutWords = (): string => {
     if (hoverAt === null) {
       return "";
     }
-    const selectedAt = nearestAt(
-      timestamps.map((at) => ({ at, value: 0 })),
-      hoverAt
-    );
     const words = withData
       .map((series) => {
-        const point =
-          selectedAt === undefined
-            ? undefined
-            : series.points.find((candidate) => candidate.at === selectedAt);
+        const point = series.points.find(({ at }) => at === hoverAt);
         return point === undefined
           ? `${series.label}: no sample`
           : `${series.label} ${format(point.value)}`;
       })
       .join(", ");
-    return `${timeLabel(selectedAt ?? hoverAt, crossesDays)} — ${words}`;
-  };
-  const moveKeyboard = (key: string, emit: (at: number | null) => M): M => {
-    if (key === "Escape") {
-      return emit(null);
-    }
-    if (key !== "ArrowLeft" && key !== "ArrowRight") {
-      return emit(hoverAt);
-    }
-    const direction = key === "ArrowRight" ? 1 : -1;
-    let index = hoverAt === null ? -1 : timestamps.indexOf(hoverAt);
-    if (index < 0 && direction < 0) {
-      index = timestamps.length;
-    }
-    return emit(
-      timestamps[
-        Math.max(0, Math.min(timestamps.length - 1, index + direction))
-      ] ?? null
-    );
+    return `${timeLabel(hoverAt, crossesDays)} — ${words}`;
   };
   const plot = h.svg
     .attrs({
@@ -213,7 +189,11 @@ export const StackedAreaChart = <M>(
   const interactiveFrame =
     onHover === undefined
       ? frame
-      : frame.on("keydown", (event) => moveKeyboard(event.key, onHover));
+      : frame
+          .on("blur", () => onHover(null))
+          .on("keydown", chartKey(timestamps, hoverAt, onHover), {
+            preventDefault: true,
+          });
   return interactiveFrame.children(
     interactive.children(
       h.g.children(

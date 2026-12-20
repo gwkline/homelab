@@ -185,9 +185,7 @@ export const chartPanel = MachinePageDef.fragment(
             ? TimeSeriesChart(h, {
                 announceReadout: active,
                 format: percent,
-                hoverAt: points.some(({ at }) => at === hoverAt)
-                  ? hoverAt
-                  : null,
+                hoverAt,
                 onHover,
                 scale: { max: 100, min: 0 },
                 series: [{ label, points }],

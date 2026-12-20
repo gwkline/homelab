@@ -1,5 +1,6 @@
 import type { Html } from "effect/ui/html";
 
+import { chartKey, selectedSample } from "../chart-inspection.ts";
 import type { TimeSeriesPoint } from "./axis.ts";
 import { nearestAt, scaleOf, timeLabel } from "./axis.ts";
 import { TimeSeriesPlot } from "./plot.ts";
@@ -103,20 +104,19 @@ export const TimeSeriesChart = <M>(
     })
     .join("; ");
 
-  // The hover readout: the nearest sample's time and every series'
+  // The hover readout: the selected sample's time and every series'
   // value at it, in series order — the same order the legend reads.
-  const hoverAt = options.hoverAt ?? null;
+  const timestamps = [...new Set(ats)]
+    .filter((at) => at >= from && at <= to)
+    .toSorted((left, right) => left - right);
+  const hoverAt = selectedSample(timestamps, options.hoverAt);
   const readoutWords = (): string => {
     if (hoverAt === null) {
       return "";
     }
     const words = options.series
       .map((series) => {
-        const at = nearestAt(series.points, hoverAt);
-        const point =
-          at === undefined
-            ? undefined
-            : series.points.find((candidate) => candidate.at === at);
+        const point = series.points.find(({ at }) => at === hoverAt);
         return point === undefined
           ? `${series.label}: no sample`
           : `${series.label} ${format(point.value)}`;
@@ -124,9 +124,7 @@ export const TimeSeriesChart = <M>(
       .join(", ");
     return `${timeLabel(hoverAt, crossesDays)} — ${words}`;
   };
-  const timestamps = [
-    ...new Set(withData.flatMap((series) => series.points.map(({ at }) => at))),
-  ].toSorted((left, right) => left - right);
+
   const { onHover } = options;
   const hover =
     onHover === undefined
@@ -153,34 +151,13 @@ export const TimeSeriesChart = <M>(
     })
     .class("ts-frame");
   const interactiveFrame =
-    hover === undefined
+    onHover === undefined
       ? frame
-      : frame.on("keydown", (event) => {
-          if (event.key === "Escape") {
-            return hover(null);
-          }
-          if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") {
-            return hover(hoverAt);
-          }
-          const direction = event.key === "ArrowRight" ? 1 : -1;
-          const activeAt =
-            hoverAt === null
-              ? undefined
-              : nearestAt(
-                  timestamps.map((at) => ({ at, value: 0 })),
-                  hoverAt
-                );
-          let index =
-            activeAt === undefined ? -1 : timestamps.indexOf(activeAt);
-          if (index < 0 && direction < 0) {
-            index = timestamps.length;
-          }
-          return hover(
-            timestamps[
-              Math.max(0, Math.min(timestamps.length - 1, index + direction))
-            ] ?? null
-          );
-        });
+      : frame
+          .on("blur", () => onHover(null))
+          .on("keydown", chartKey(timestamps, hoverAt, onHover), {
+            preventDefault: true,
+          });
   return interactiveFrame.children(
     TimeSeriesPlot(h, {
       format,
