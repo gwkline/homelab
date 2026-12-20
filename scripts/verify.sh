@@ -79,7 +79,7 @@ while IFS= read -r k; do
   fi
   # Explicit opt-in trials are separate entry points, not canonical component
   # bases. Keep their two-level shape narrow and render each one below.
-  [[ "$k" =~ ^deploy/console/trial(/egress-opt-in)?/kustomization\.yaml$ ]] ||
+  [[ "$k" =~ ^deploy/console/trial(/(egress-opt-in|photos))?/kustomization\.yaml$ ]] ||
     fail "kustomization outside deploy/<component>/base or Console trial: $k"
 done < <(git ls-files -- 'deploy/*kustomization.yaml')
 

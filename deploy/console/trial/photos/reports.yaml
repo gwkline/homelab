@@ -1,0 +1,26 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: console
+  namespace: agents
+spec:
+  template:
+    spec:
+      containers:
+        - name: console
+          volumeMounts:
+            - name: photos-disk
+              mountPath: /run/photos-evidence/disk
+              readOnly: true
+            - name: photos-recovery
+              mountPath: /run/photos-evidence/recovery
+              readOnly: true
+      volumes:
+        - name: photos-disk
+          persistentVolumeClaim:
+            claimName: photos-disk-report
+            readOnly: true
+        - name: photos-recovery
+          persistentVolumeClaim:
+            claimName: photos-recovery-report
+            readOnly: true

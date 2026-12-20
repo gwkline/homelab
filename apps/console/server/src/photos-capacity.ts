@@ -146,8 +146,8 @@ export const photosCapacityRoute = Layer.unwrap(
           auth,
           owner,
           request.headers,
-          readCapacity("/run/photos-evidence/disk.json"),
-          readCapacity("/run/photos-evidence/recovery.json", 8192),
+          readCapacity("/run/photos-evidence/disk/disk.json"),
+          readCapacity("/run/photos-evidence/recovery/recovery.json", 8192),
           linkEnabled === "true"
         )
       )
