@@ -91,7 +91,8 @@ it.effect("only a unique configured owner can trigger a read", () =>
         auth,
         owner,
         Headers.fromInput(input),
-        Effect.die("unauthorized read")
+        Effect.die("unauthorized read"),
+        Effect.die("unauthorized recovery read")
       );
     for (const check of [
       denied("", headers),
@@ -111,6 +112,7 @@ it.effect("only a unique configured owner can trigger a read", () =>
       auth,
       "owner",
       Headers.fromInput(headers),
+      Effect.succeed(null),
       Effect.succeed(null)
     );
     assert.equal(allowed.status, 200);
