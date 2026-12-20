@@ -96,12 +96,21 @@ export const readCapacity = (file: string, limit = 1024) =>
 
 const privateHeaders = { "cache-control": "private, no-store" };
 
+// The reserved Photos name is meaningful only on Console's own tailnet.
+export const photosTailnet = (enabled: boolean, host: string | undefined) =>
+  enabled
+    ? (/^console\.(?<label>[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\.ts\.net(?::443)?$/u.exec(
+        host ?? ""
+      )?.groups?.label ?? null)
+    : null;
+
 export const capacityResponse = (
   auth: CallerAuth,
   owner: string,
   headers: Headers.Headers,
   source: Effect.Effect<string | null>,
-  recovery: Effect.Effect<string | null>
+  recovery: Effect.Effect<string | null>,
+  linkEnabled = false
 ) =>
   Effect.gen(function* () {
     if (!(yield* isPhotosOwner(auth, headers, owner))) {
@@ -111,7 +120,11 @@ export const capacityResponse = (
     const report = yield* recovery;
     const now = Math.floor((yield* Clock.currentTimeMillis) / 1000);
     return HttpServerResponse.jsonUnsafe(
-      { ...capacityFrom(raw, now), recovery: recoveryFrom(report, now) },
+      {
+        ...capacityFrom(raw, now),
+        recovery: recoveryFrom(report, now),
+        tailnet: photosTailnet(linkEnabled, headers.host),
+      },
       {
         headers: privateHeaders,
       }
@@ -124,6 +137,9 @@ export const photosCapacityRoute = Layer.unwrap(
     const owner = yield* Config.String("CONSOLE_PHOTOS_OWNER").pipe(
       Config.withDefault("")
     );
+    const linkEnabled = yield* Config.String("CONSOLE_PHOTOS_LINK").pipe(
+      Config.withDefault("false")
+    );
     return HttpRouter.use((router) =>
       router.add("GET", "/api/photos/capacity", (request) =>
         capacityResponse(
@@ -131,7 +147,8 @@ export const photosCapacityRoute = Layer.unwrap(
           owner,
           request.headers,
           readCapacity("/run/photos-evidence/disk.json"),
-          readCapacity("/run/photos-evidence/recovery.json", 8192)
+          readCapacity("/run/photos-evidence/recovery.json", 8192),
+          linkEnabled === "true"
         )
       )
     );

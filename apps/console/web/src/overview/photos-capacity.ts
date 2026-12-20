@@ -5,20 +5,25 @@ import type { Html } from "effect/ui/html";
 
 import { formatBytes } from "../storage/storage-number-format.ts";
 import { Recovery } from "./photos-recovery.ts";
+import { immichHref } from "./photos-service.ts";
+import type { photosService } from "./photos-service.ts";
 
-const recovery = Schema.optionalKey(Recovery);
+const extras = {
+  recovery: Schema.optionalKey(Recovery),
+  tailnet: Schema.optionalKey(Schema.NullOr(Schema.String)),
+};
 const Reading = Schema.Union([
-  Schema.Struct({ recovery, state: Schema.Literal("unknown") }),
+  Schema.Struct({ ...extras, state: Schema.Literal("unknown") }),
   Schema.Struct({
     observedAt: Schema.Int,
-    recovery,
+    ...extras,
     state: Schema.Literal("stale"),
   }),
   Schema.Struct({
     availableBytes: Schema.Int,
     capacityBytes: Schema.Int,
     observedAt: Schema.Int,
-    recovery,
+    ...extras,
     state: Schema.Literals(["available", "pressure"]),
   }),
 ]);
@@ -55,12 +60,22 @@ const checked = (seconds: number) =>
 
 export const photosPanel = <M>(
   h: Html.H<M>,
-  reading: typeof Reading.Type | null
+  reading: typeof Reading.Type | null,
+  service: ReturnType<typeof photosService>
 ) => {
   if (!reading) {
     return null;
   }
-  const title = h.h2.attr("id", "photos-heading").children("Photos storage");
+  const href = immichHref(reading.tailnet);
+  const title = h.div
+    .class("overview-panel-heading")
+    .children(
+      h.h2.attr("id", "photos-heading").children("Photos"),
+      href
+        ? h.a.attrs({ href, rel: "noreferrer" }).children("Open Immich")
+        : null
+    );
+  const status = h.p.children(service.label);
   const panel = h.section.class("overview-panel", "photos-storage").attrs({
     "aria-labelledby": "photos-heading",
     "data-state": reading.state,
@@ -68,6 +83,7 @@ export const photosPanel = <M>(
   if (reading.state === "unknown" || reading.state === "stale") {
     return panel.children(
       title,
+      status,
       h.p.children(
         reading.state === "unknown"
           ? "Free space is unknown. Check the media disk and its monitor."
@@ -77,10 +93,11 @@ export const photosPanel = <M>(
   }
   const used = 100 * (1 - reading.availableBytes / reading.capacityBytes);
   return panel.children(
+    title,
     h.div
       .class("overview-panel-heading")
       .children(
-        title,
+        status,
         h.strong.children(`${formatBytes(reading.availableBytes)} free`)
       ),
     h.div
