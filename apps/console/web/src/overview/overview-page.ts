@@ -8,6 +8,7 @@ import { readStream } from "../data/reading.ts";
 import { JobsClientLive } from "../jobs/jobs-client.ts";
 import { WatchBatch } from "../jobs/jobs-queries.ts";
 import { MachineQueries } from "../machines/queries.ts";
+import { machineState } from "../machines/readiness.ts";
 import { AppRoute } from "../registry/routes.ts";
 import {
   WatchWorkloads,
@@ -15,7 +16,7 @@ import {
 } from "../workloads/workloads-queries.ts";
 import { meanUsage } from "./capacity.ts";
 import { attentionPanel } from "./overview-attention.ts";
-import { healthOf, machineState } from "./overview-health.ts";
+import { healthOf } from "./overview-health.ts";
 import { historyPanel } from "./overview-history-panel.ts";
 import { OverviewDef, OverviewMessage } from "./overview-page-def.ts";
 

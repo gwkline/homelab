@@ -8,6 +8,7 @@ import type { Machine } from "@homelab/domain/machine";
 import type { Html } from "effect/ui/html";
 
 import { percentOf, USAGE_THRESHOLDS } from "./machines-usage.ts";
+import { machineState } from "./readiness.ts";
 
 // Weight only observed, valid readings by the capacity they describe.
 export const clusterUsage = (
@@ -47,6 +48,7 @@ export const MachinesSummary = <M>(
 ) => {
   const ready = watch.machines.filter((machine) => machine.ready).length;
   const unready = watch.machines.filter((machine) => !machine.ready);
+  const summary = ready ? "All machines ready" : "No machines observed";
   const cpu = clusterUsage(watch.machines, usage, issues, "cpu");
   const memory = clusterUsage(watch.machines, usage, issues, "memory");
   return h.ul
@@ -65,8 +67,12 @@ export const MachinesSummary = <M>(
             .class("machines-tile-detail")
             .children(
               unready.length === 0
-                ? "All machines ready"
-                : `Not ready: ${unready.map((machine) => machine.name).join(", ")}`
+                ? summary
+                : unready.map((machine) =>
+                    h.span
+                      .key(machine.name)
+                      .children(machine.name, " · ", machineState(machine))
+                  )
             )
         ),
       ...(

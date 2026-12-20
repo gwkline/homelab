@@ -68,7 +68,7 @@ export const MachinePressure = Page.fragment(
                     .attr("id", "storage-pressure-title")
                     .children("Fullest volume by machine"),
                   h.p.children(
-                    "Volumes can share a filesystem, so their readings are shown separately."
+                    "These are app volumes. Several can share one physical disk."
                   )
                 )
               ),
@@ -117,7 +117,12 @@ export const MachinePressure = Page.fragment(
                       .class("storage-pressure-percent")
                       .children(`${row.percent.toFixed(1)}%`),
                     h.p.children(
-                      `${used === undefined ? "Used unavailable" : `${formatBytes(used)} used`} · ${available === undefined ? "free unavailable" : `${formatBytes(available)} free`}${growth === undefined ? "" : ` · ${growth > 0 ? "+" : ""}${formatBytes(growth)} over ${props.range}`}`
+                      h.strong.children(
+                        available === undefined
+                          ? "Free space unavailable"
+                          : `${formatBytes(available)} free`
+                      ),
+                      ` · ${used === undefined ? "Used unavailable" : `${formatBytes(used)} used`}${growth === undefined ? "" : ` · ${growth > 0 ? "+" : ""}${formatBytes(growth)} over ${props.range}`}`
                     )
                   );
               })

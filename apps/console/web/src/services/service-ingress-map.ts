@@ -85,7 +85,7 @@ const Trace = Page.fragment(
           h.span.children(port ?? warning)
         ),
         h.li.children(
-          h.span.children("Selector matches"),
+          h.span.children("Matching instances"),
           service
             ? h.strong.children(
                 routePodReadiness(
@@ -145,6 +145,8 @@ export const ServiceIngressRouteMap = Page.fragment(
       watch.ingressesStatus,
       watch.servicesStatus
     );
+    const traces = entries.map((entry) => traceOf(watch, entry));
+    const warnings = traces.filter((trace) => trace.warning).length;
     const active = selected ?? (entries[0] && routeIdentityOf(entries[0]));
     return h.section
       .class("network-routes")
@@ -152,6 +154,13 @@ export const ServiceIngressRouteMap = Page.fragment(
       .children(
         h.h2.attrs({ id: "network-routes-title" }).children("Incoming routes"),
         h.p.children(
+          warnings && !availability
+            ? h.strong
+                .class("route-warning-count")
+                .children(
+                  `${warnings} ${warnings === 1 ? "route needs" : "routes need"} review. `
+                )
+            : null,
           "Configured paths and matching instances. Traffic and public access haven’t been tested."
         ),
         availability && entries.length > 0
@@ -166,11 +175,12 @@ export const ServiceIngressRouteMap = Page.fragment(
                   : emptyIngressRoutesText(watch.ingressesStatus)
               )
           : h.div.class("route-list").children(
-              ...entries.map((entry) => {
+              ...traces.map((trace) => {
+                const { entry } = trace;
                 const { route } = entry;
                 const id = routeIdentityOf(entry);
                 const expanded = id === active;
-                const trace = traceOf(watch, entry);
+
                 return h.div
                   .key(id)
                   .class("route-entry")

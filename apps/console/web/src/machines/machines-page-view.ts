@@ -68,7 +68,7 @@ const MachineFilterBar = MachinesPageDef.fragment(
           [
             ["", "All readiness"],
             ["ready", "Ready"],
-            ["not-ready", "Not ready"],
+            ["not-ready", "Not ready or unknown"],
           ] as const
         ).map(([value, label]) =>
           h.button
@@ -217,7 +217,10 @@ export const MachinesPageView = MachinesPageDef.fragment(
                 {
                   id: "readiness",
                   label: "Readiness",
-                  value: readiness,
+                  value:
+                    readiness === "not-ready"
+                      ? "Not ready or unknown"
+                      : "Ready",
                 },
               ]),
           ...(role === undefined
@@ -256,7 +259,7 @@ export const MachinesPageView = MachinesPageDef.fragment(
           return MachinesMessage.UpdatedUnhealthy({ value: false });
         },
         onSearch: (value) => MachinesMessage.UpdatedFilter({ value }),
-        placeholder: "Filter machines…",
+        placeholder: "Search machines",
         savedViews: SavedFilterBar(h, model),
         search: filter,
       }),

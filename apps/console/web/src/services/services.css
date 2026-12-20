@@ -178,6 +178,7 @@
   color: var(--fg-muted);
   margin: var(--s2) 0 var(--s4);
 }
+.route-warning-count,
 .network-routes > p[role="status"] {
   color: var(--warn);
 }
