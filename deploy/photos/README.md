@@ -34,6 +34,17 @@ The server has no database bootstrap credential. Before its first start, provisi
 
 The server settings disable machine learning, maps, reverse geocoding and version checks during isolation. Verify the effective settings on first boot. No ingress is configured. This alone cannot prevent users from creating bearer links within a reachable instance. Block creation and redemption and test both before granting family access. TCP readiness only checks for an open port. Test sign-in, uploads and database persistence across a restart separately.
 
+## Prevent startup on a substitute media directory
+
+The server starts only after a read-only check of the `photos-media` claim. Keep this claim dedicated to one verified filesystem. The application gets only its `library` directory at `/data`. A separate root-level marker prevents a blank directory from passing the check. This is an accidental mount check. A copied marker cannot authenticate hardware or detect a lost mount after startup.
+
+1. On a disposable host, keep the filesystem unmounted and verify the underlying mount point is empty. Never put a marker or library there. Require the dedicated mount at boot and keep the underlying directory inaccessible to the application. Use a statically bound local volume with node affinity and retention. Do not use automatic directory creation or a default storage class.
+2. Mount the disk and run the [host check](../../apps/photos/README.md) against its independently recorded filesystem UUID. Only after that passes, prepare the volume root as administrator. Keep the root and marker owned by root and unwritable by the server. Create a real `library` directory writable by UID and GID 1000. Verify the cache is writable separately. The server pod deliberately omits automatic volume group changes.
+3. Put the lowercase filesystem UUID followed by one newline in a regular, readable file named `.photos-volume` beside `library`. Use the independently recorded lowercase UUID without a newline for key `id` in the required `photos-volume` ConfigMap in namespace `photos`. Keep host identifiers out of Git. The base omits this environment-specific input and cannot start as rendered.
+4. Before admitting uploads, verify the pinned image runs the Node check as the configured user. Stop the disposable pod, remove the mount and recreate the pod. Confirm the server never starts and the underlying root directory stays empty. Repeat with the wrong disk. Restore the correct mount, verify the host UUID and check that only the library is writable by Immich. Repeat after replacement or recovery, provisioning a fresh marker for the verified destination outside restored media.
+
+The offline test runs the rendered check against disposable directories. It does not exercise the storage driver, container image or boot order.
+
 ## Before activation
 
 1. Verify dedicated media mounts and independent recovery storage using the [host checks](../../apps/photos/README.md). Keep the database on a separate local SSD. Test missing mounts and low space on disposable data.
