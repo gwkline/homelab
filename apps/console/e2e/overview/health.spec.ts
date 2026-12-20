@@ -3,7 +3,7 @@ import { expect } from "playwright/test";
 
 import { test } from "../parity/harness.ts";
 
-for (const width of [390, 1280]) {
+for (const width of [320, 390, 1280, 1920]) {
   for (const theme of ["light", "dark"]) {
     test(`Overview orders exceptions before capacity in ${theme} at ${width}`, async ({
       console,
@@ -30,6 +30,16 @@ for (const width of [390, 1280]) {
       await expect(
         page.locator(".overview-section-stack > :first-child")
       ).toHaveClass("overview-attention");
+      const failed = attention.getByRole("link", {
+        name: /Latest run failed.*reindex-failed/u,
+      });
+      await expect(failed).toHaveAttribute("data-unknown", "false");
+      await expect(
+        attention.getByRole("link", { name: /agent-3/u })
+      ).toHaveAttribute("data-unknown", "true");
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth)
+      ).toBeLessThanOrEqual(width);
       await page.screenshot({
         path: info.outputPath(`${theme}-${width}-overview.png`),
       });

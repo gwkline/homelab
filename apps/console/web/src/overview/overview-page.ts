@@ -63,7 +63,7 @@ const machinePanel = <M>(
           h.a
             .key(machine.name)
             .attrs({
-              "data-ready": String(machine.ready),
+              "data-state": machineState(machine),
               href: AppRoute.Machine.href({ params: { name: machine.name } }),
             })
             .children(
