@@ -13,6 +13,16 @@
   /* Self-hosted (fonts.css) so every browser and every CI screenshot
    * host renders the same faces; the system stack is only the
    * last-resort fallback. */
+  /* Categorical chart fills. These identify items without assigning status. */
+  --plot-blue: #396ae0;
+  --plot-teal: #008d86;
+  --plot-purple: #8856c7;
+  --plot-rose: #c74784;
+  --plot-ochre: #b56417;
+  --plot-cyan: #187ba6;
+  --plot-indigo: #5359bd;
+  --plot-moss: #568326;
+
   --font-sans: "Inter", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
 

@@ -17,7 +17,7 @@ import { VolumeRows } from "./volume-rows.ts";
 const Page = StoragePageDef;
 
 const stateMessage: Record<StorageSnapshot["state"], string> = {
-  available: "Live metrics snapshot",
+  available: "Checks every 30 seconds",
   denied: "Metrics access denied",
   empty: "Metrics answered, but no observed volume series were returned.",
   failed: "Metrics response failed validation.",
@@ -48,8 +48,7 @@ export const StorageStatus = Page.fragment(
           ? "Connecting to metrics…"
           : "Metrics snapshot unavailable.";
       if (transport === "down") {
-        alert =
-          "No storage snapshot is available. Retry by reloading this page.";
+        alert = "No storage snapshot is available. Retrying automatically.";
       }
     } else {
       note =

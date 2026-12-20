@@ -19,6 +19,7 @@ import {
   measurementValue,
   rangeOf,
 } from "./local-disk-projections.ts";
+import { spaceMap } from "./space-map.ts";
 import { formatBytes } from "./storage-number-format.ts";
 
 const Page = Def.make({
@@ -129,6 +130,17 @@ const Page = Def.make({
             : h.p.children(
                 `Inventory observed ${new Date(inventory.observedAt).toLocaleString()}.`
               ),
+          spaceMap(
+            h,
+            directories.map((item) => ({
+              bytes: item.complete ? (item.usedBytes ?? 0) : 0,
+              href: AppRoute.Storage.href({
+                search: { ...search, disk: item.id },
+              }),
+              label: item.label,
+            })),
+            "Measured folders"
+          ),
           FilesystemCapacity(
             h,
             filesystems,

@@ -8,6 +8,7 @@ export class GetStorageTrends extends UiRpc.QueryService<GetStorageTrends>()(
   {
     client: MachinesClient,
     group: ConsoleRpcs,
+    refetchInterval: "1 minute",
     staleTime: "5 minutes",
     tag: "GetStorageTrends",
   }

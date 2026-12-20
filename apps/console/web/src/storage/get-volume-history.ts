@@ -8,6 +8,7 @@ export class GetVolumeHistory extends UiRpc.QueryService<GetVolumeHistory>()(
   {
     client: MachinesClient,
     group: ConsoleRpcs,
+    refetchInterval: (_, args) => (args.claim ? "1 minute" : undefined),
     staleTime: "5 minutes",
     tag: "GetVolumeHistory",
   }
