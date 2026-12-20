@@ -3,6 +3,7 @@ import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import { Query } from "effect/ui";
 import type { Html } from "effect/ui/html";
 
+import { AppRoute } from "../registry/routes.ts";
 import { formatBytes } from "../storage/storage-number-format.ts";
 import { Recovery } from "./photos-recovery.ts";
 import { immichHref } from "./photos-service.ts";
@@ -75,7 +76,19 @@ export const photosPanel = <M>(
         ? h.a.attrs({ href, rel: "noreferrer" }).children("Open Immich")
         : null
     );
-  const status = h.p.children(service.label);
+  const status = service.app
+    ? h.p.class("photos-outage").children(
+        h.strong.children(service.label),
+        h.a
+          .attr(
+            "href",
+            AppRoute.Workloads.href({
+              params: { "*": `photos/Deployment/${service.app}` },
+            })
+          )
+          .children("View app")
+      )
+    : h.p.children(service.label);
   const panel = h.section.class("overview-panel", "photos-storage").attrs({
     "aria-labelledby": "photos-heading",
     "data-state": reading.state,

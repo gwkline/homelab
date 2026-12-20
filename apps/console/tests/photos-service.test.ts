@@ -92,3 +92,15 @@ it("links only to the reserved Photos name on an enabled Console tailnet", () =>
     expect(immichHref(invalid)).toBeNull();
   }
 });
+
+it("surfaces a confirmed shortfall even when another service is missing", () => {
+  expect(
+    photosService(
+      services.slice(1, 2).map((app) => ({ ...app, desiredReplicas: 2 }))
+    )
+  ).toEqual({
+    app: "immich-db",
+    label: "Photo database is below capacity",
+    urgent: true,
+  });
+});
