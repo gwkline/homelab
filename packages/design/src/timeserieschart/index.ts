@@ -25,6 +25,8 @@ export interface TimeSeriesChartOptions<M> {
   // readout speak in it. The default is the bare number — honest, if
   // blunt; percent charts pass their own.
   readonly format?: ((value: number) => string) | undefined;
+  // Only the chart being explored should speak when several share a cursor.
+  readonly announceReadout?: boolean;
   // The caller's hover state, in both directions: where the readout
   // points now, and the message a pointer move or leave emits. Hover
   // is state the page owns, exactly like a table's sort, and its
@@ -205,7 +207,10 @@ export const TimeSeriesChart = <M>(
     hoverAt === null
       ? null
       : h.p
-          .attrs({ "aria-live": "polite", role: "status" })
+          .attrs({
+            "aria-live": options.announceReadout === false ? "off" : "polite",
+            role: "status",
+          })
           .class("chart-readout")
           .style({
             "--ts-hover-x": `${((hoverAt - from) / (to - from || 1)) * 100}%`,

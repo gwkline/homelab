@@ -82,7 +82,7 @@ export const MachinesNarrowList = MachinesPageDef.fragment(
             key: field,
             label: {
               cpu: "CPU",
-              disk: "Fullest storage claim",
+              disk: "Fullest volume",
               memory: "Memory",
             }[field],
             priority: 5 + index,

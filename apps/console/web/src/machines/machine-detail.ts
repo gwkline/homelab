@@ -8,6 +8,7 @@ import { KeyValueGrid } from "@homelab/design/KeyValueGrid";
 import type { Machine } from "@homelab/domain/machine";
 import { AsyncResult } from "effect/reactivity";
 
+import { AppRoute } from "../registry/routes.ts";
 import { MachineConditions } from "./machine-conditions.ts";
 import {
   MachineMessage,
@@ -177,7 +178,8 @@ export const Load = MachinePageDef.fragment(
                 currentLabel,
                 range,
                 referenceAt,
-                hover?.chart === chart ? hover.at : null,
+                hover?.at ?? null,
+                hover?.chart === chart,
                 (at) => onHover(chart, at)
               );
             };
@@ -196,11 +198,17 @@ export const Load = MachinePageDef.fragment(
                       .children(item)
                   )
                 ),
-              h.p
-                .class("machine-claim-note")
-                .children(
-                  "Fullest claim shows the highest percentage used across storage claims. It doesn’t measure physical disk space."
-                ),
+              h.p.class("machine-claim-note").children(
+                "Several app volumes can share one disk. ",
+                h.a
+                  .attr(
+                    "href",
+                    AppRoute.Storage.href({
+                      search: { node: machine, range },
+                    })
+                  )
+                  .children("Explore volumes")
+              ),
               h.div
                 .class("machine-charts")
                 .children(
@@ -219,10 +227,10 @@ export const Load = MachinePageDef.fragment(
                     capacity.bytes
                   ),
                   series(
-                    "Fullest claim",
+                    "Fullest volume",
                     value.disk,
                     value.diskHistory,
-                    "Fullest storage claim usage"
+                    "Fullest volume usage"
                   )
                 )
             );

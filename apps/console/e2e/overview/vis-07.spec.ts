@@ -19,7 +19,7 @@ test("VIS-07 narrow Machines cards retain labels, actions, and keyboard sorting"
     await expect(first.getByText("CPU", { exact: true })).toBeVisible();
     await expect(first.getByText("Memory", { exact: true })).toBeVisible();
     await expect(
-      first.getByText("Fullest storage claim", { exact: true })
+      first.getByText("Fullest volume", { exact: true })
     ).toBeVisible();
     const details = first.locator("summary");
     await expect(details).toBeVisible();

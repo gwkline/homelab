@@ -15,7 +15,7 @@ const sortOptions = [
   ["status", "Status"],
   ["cpu", "CPU"],
   ["memory", "Memory"],
-  ["disk", "Fullest claim"],
+  ["disk", "Fullest volume"],
   ["roles", "Role"],
   ["ip", "Address"],
   ["age", "Age"],

@@ -39,7 +39,7 @@ export const MachinesWideTable = MachinesPageDef.fragment(
           { key: "status", label: "Status" },
           { align: "end", key: "cpu", label: "CPU" },
           { align: "end", key: "memory", label: "Memory" },
-          { align: "end", key: "disk", label: "Fullest claim" },
+          { align: "end", key: "disk", label: "Fullest volume" },
           { key: "roles", label: "Role" },
         ],
         empty: "No machines match.",

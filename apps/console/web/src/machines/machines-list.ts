@@ -140,7 +140,7 @@ export const listBodyFragment = MachinesPageDef.fragment(
             h.p
               .class("machine-claim-note")
               .children(
-                "Fullest claim measures an app volume. ",
+                "Several volumes can share one disk. ",
                 h.a
                   .attr("href", AppRoute.Storage.href())
                   .children("Check host storage")
