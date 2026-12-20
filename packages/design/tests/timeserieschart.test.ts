@@ -136,6 +136,7 @@ const SingleSeriesProbe = Html.component({
   view: (h) =>
     TimeSeriesChart(h, {
       format: (value) => `${value}%`,
+      hoverAt: FROM - 1,
       scale: { max: 100, min: 0 },
       series: [
         { label: "CPU", points: seriesOf(0) },
@@ -159,7 +160,7 @@ const HoverProbe = Html.component({
         hoverAt: TO,
         series: [
           { label: "CPU", points: seriesOf(20) },
-          { label: "Memory", points: seriesOf(45) },
+          { label: "Memory", points: seriesOf(45).slice(0, 1) },
         ],
         subject: "Machine load",
       })
@@ -201,6 +202,20 @@ const DeniedProbe = Html.component({
 });
 
 describe("the chart", () => {
+  it.effect(
+    "drops the cursor when the selected sample leaves the live window",
+    () =>
+      Effect.gen(function* () {
+        const root = yield* TestHost.mount(SingleSeriesProbe, {});
+        assert.isEmpty(
+          Locator.all(root.container, Locator.className("chart-readout"))
+        );
+        assert.isEmpty(
+          Locator.all(root.container, Locator.className("chart-crosshair"))
+        );
+      }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
+  );
+
   it.effect("renders one polyline per series and speaks the trend", () =>
     Effect.gen(function* () {
       const root = yield* TestHost.mount(Probe, {});
@@ -271,6 +286,7 @@ describe("the chart", () => {
       const readout = root.get(Locator.className("chart-readout"));
       assert.include(Locator.textOf(readout), "CPU");
       assert.include(Locator.textOf(readout), "40%");
+      assert.include(Locator.textOf(readout), "Memory: no sample");
     }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
   );
 
