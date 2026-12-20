@@ -5,12 +5,15 @@ import { readQuery, readStream } from "../data/reading.ts";
 import { AppRoute } from "../registry/routes.ts";
 import { MachinePressure } from "./machine-pressure.ts";
 import { StorageQueries } from "./queries.ts";
+import { spaceMap } from "./space-map.ts";
 import { StorageCollection, StorageStatus } from "./storage-collection.ts";
 import { StorageFilters } from "./storage-filters.ts";
 import {
   StorageMessage,
   StoragePageDef,
   machineSetOf,
+  filterVolumes,
+  observationOf,
 } from "./storage-page-def.ts";
 import { VolumeHistory } from "./volume-history.ts";
 
@@ -199,6 +202,42 @@ const StoragePage = StoragePageDef.make({
           snapshot,
           transport: transportOf(reading.state),
         }),
+        !selected && snapshot
+          ? spaceMap(
+              h,
+              filterVolumes(
+                snapshot.volumes,
+                route.search.filter ?? "",
+                route.search.namespace,
+                route.search.node
+              ).map((volume) => {
+                const sample = observationOf(volume, route.search.node);
+                const used = sample?.used;
+                const capacity = sample?.capacity;
+                return {
+                  bytes:
+                    used?._tag === "observed" &&
+                    !(
+                      capacity?._tag === "observed" &&
+                      used.value > capacity.value
+                    )
+                      ? used.value
+                      : 0,
+                  href: AppRoute.Storage.href({
+                    search: {
+                      ...route.search,
+                      claim: volume.claim,
+                      namespace: volume.namespace,
+                      node: sample?.node ?? undefined,
+                    },
+                  }),
+                  label: `${volume.namespace}/${volume.claim}`,
+                  shortLabel: volume.claim,
+                };
+              }),
+              "Space by app volume"
+            )
+          : null,
         selected
           ? VolumeHistory(
               h,

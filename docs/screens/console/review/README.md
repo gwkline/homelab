@@ -24,7 +24,7 @@ The harness checks the theme, a single main heading, document and main content w
 | [Activity](events.webp) | The time strip separates warnings and supports selection. Raw event messages remain outside this review pending [#636](https://github.com/gwkline/homelab/issues/636). |
 | [Machines](machines.webp) | The readiness count and observed CPU and memory coverage stay visible above the list. |
 | [Machine](machine.webp) | History uses a common time range. Hardware and conditions remain available. |
-| [Storage](storage.webp) | The fullest observed volume on each machine comes first. Shared space is never summed. |
+| [Storage](storage.webp) | Compare volume usage in the treemap, then check the fullest volume on each machine. Host folder measurements stay separate because they can include the same data. |
 | [Volume](volume.webp) | A selected volume opens its six-hour history above the list. |
 | [Host](host.webp) | The 99% used filesystem shows free space and incomplete coverage separately. |
 | [Directory](directory.webp) | A worktree deep link opens host details and its size history. Narrow tables scroll locally. |

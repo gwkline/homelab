@@ -8,6 +8,7 @@ export class GetStorage extends UiRpc.QueryService<GetStorage>()(
   {
     client: MachinesClient,
     group: ConsoleRpcs,
+    refetchInterval: "30 seconds",
     staleTime: "30 seconds",
     tag: "GetStorage",
   }

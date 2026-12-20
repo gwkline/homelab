@@ -9,6 +9,7 @@ export class GetMachineLoad extends UiRpc.QueryService<GetMachineLoad>()(
   {
     client: MachinesClient,
     group: MachinesRpcs,
+    refetchInterval: "30 seconds",
     staleTime: "30 seconds",
     tag: "GetMachineLoad",
   }

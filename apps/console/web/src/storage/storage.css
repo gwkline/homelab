@@ -407,3 +407,140 @@
 .storage-local-disk-content .storage-pressure-list {
   margin-bottom: var(--s3);
 }
+
+.space-map {
+  container-type: inline-size;
+  padding: var(--s4);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+}
+.space-map-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s1) var(--s4);
+  margin-bottom: var(--s3);
+}
+.space-map-heading h2,
+.space-map-heading p {
+  margin: 0;
+}
+.space-map-heading h2 {
+  font-size: var(--text-lg);
+}
+.space-map-heading p {
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+}
+.space-map-body {
+  --plot-width: 60%;
+  --plot-height: 100%;
+  position: relative;
+  display: grid;
+  align-content: center;
+  min-height: 15rem;
+  padding-left: calc(var(--plot-width) + var(--s4));
+}
+.space-key {
+  --tone: var(--fg-muted);
+}
+.storage-page .space-map .space-key {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: var(--s2);
+  align-items: center;
+  padding: var(--s3) var(--s1);
+  font-size: var(--text-sm);
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+  text-decoration: none;
+}
+.space-key + .space-key {
+  border-top: var(--hairline) solid var(--border);
+}
+.space-key[data-tone="0"] {
+  --tone: var(--plot-blue);
+}
+.space-key[data-tone="1"] {
+  --tone: var(--plot-teal);
+}
+.space-key[data-tone="2"] {
+  --tone: var(--plot-purple);
+}
+.space-key[data-tone="3"] {
+  --tone: var(--plot-rose);
+}
+.space-key[data-tone="4"] {
+  --tone: var(--plot-ochre);
+}
+.space-key[data-tone="5"] {
+  --tone: var(--plot-cyan);
+}
+.space-key[data-tone="6"] {
+  --tone: var(--plot-indigo);
+}
+.space-key[data-tone="7"] {
+  --tone: var(--plot-moss);
+}
+.space-dot {
+  width: 0.65rem;
+  height: 0.65rem;
+  background: var(--tone);
+  border-radius: 50%;
+}
+.space-name {
+  overflow-wrap: anywhere;
+}
+.space-tile {
+  position: absolute;
+  left: calc(var(--plot-width) * var(--x));
+  top: calc(var(--plot-height) * var(--y));
+  width: calc(var(--plot-width) * var(--w));
+  height: calc(var(--plot-height) * var(--h));
+  border: var(--hairline) solid var(--surface);
+  border-radius: var(--r-md);
+  container-type: size;
+  overflow: hidden;
+  color: var(--fg);
+  background: color-mix(in srgb, var(--tone) 20%, var(--surface));
+}
+.space-tile > span {
+  display: none;
+}
+@container (min-width: 4rem) and (min-height: 3.5rem) {
+  .space-tile > span {
+    display: grid;
+    gap: var(--s1);
+    padding: var(--s2);
+  }
+  .space-tile strong {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+}
+@container (min-width: 13rem) and (min-height: 7rem) {
+  .space-tile > span {
+    font-size: var(--text-md);
+    padding: var(--s4);
+  }
+  .space-tile > span > span {
+    font-size: var(--text-xl);
+    font-weight: var(--weight-semibold);
+  }
+}
+.space-map a.space-key:is(:hover, :focus-visible) .space-tile {
+  box-shadow: inset 0 0 0 0.15rem var(--tone);
+}
+.space-map a.space-key:is(:hover, :focus-visible) .space-name {
+  text-decoration: underline;
+}
+@container (max-width: 44rem) {
+  .space-map-body {
+    --plot-width: 100%;
+    --plot-height: 13rem;
+    padding: calc(var(--plot-height) + var(--s2)) 0 0;
+  }
+}
