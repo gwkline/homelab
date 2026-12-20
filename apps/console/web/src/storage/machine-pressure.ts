@@ -4,7 +4,6 @@ import type {
   StorageTrends,
 } from "@homelab/api/storage";
 
-import { AppRoute } from "../registry/routes.ts";
 import { formatBytes } from "./storage-number-format.ts";
 import {
   fastestChangeOf,
@@ -12,6 +11,7 @@ import {
   StoragePageDef,
   utilizationOf,
 } from "./storage-page-def.ts";
+import { volumeLink } from "./volume-link.ts";
 
 const observedNumber = (value: {
   readonly _tag: string;
@@ -86,14 +86,7 @@ export const MachinePressure = Page.fragment(
                     ? undefined
                     : fastestChangeOf(row.volume, props.trends.series, node)
                         ?.change.bytes;
-                const href = AppRoute.Storage.href({
-                  search: {
-                    claim: row.volume.claim,
-                    namespace: row.volume.namespace,
-                    node,
-                    range: props.range,
-                  },
-                });
+                const href = volumeLink(h.props.route, row.volume, node);
                 return h.article
                   .key(node)
                   .class("storage-pressure-row")

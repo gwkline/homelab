@@ -12,6 +12,7 @@ import {
   StoragePageDef,
   utilizationOf,
 } from "./storage-page-def.ts";
+import { volumeLink } from "./volume-link.ts";
 import { Growth, NodeLabel } from "./volume-renderers.ts";
 
 const Page = StoragePageDef;
@@ -44,14 +45,11 @@ export const VolumeRows = Page.fragment(
           ? displayNodes[0]
           : undefined;
       const fastest = fastestChangeOf(volume, props.trends, props.selectedNode);
-      const href = AppRoute.Storage.href({
-        search: {
-          claim: volume.claim,
-          namespace: volume.namespace,
-          node: props.selectedNode ?? fastest?.series.node ?? undefined,
-          range: props.range,
-        },
-      });
+      const href = volumeLink(
+        h.props.route,
+        volume,
+        props.selectedNode ?? fastest?.series.node ?? undefined
+      );
       const selected =
         props.selectedNamespace === volume.namespace &&
         props.selectedClaim === volume.claim &&

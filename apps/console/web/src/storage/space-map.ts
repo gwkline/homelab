@@ -63,8 +63,8 @@ export const spaceMap = <M>(
   if (!ranked.length) {
     return null;
   }
-  const visible = ranked.slice(0, 8);
-  const rest = ranked.slice(8);
+  const visible = ranked.slice(0, ranked.length === 9 ? 9 : 8);
+  const rest = ranked.slice(visible.length);
   if (rest.length) {
     visible.push({
       bytes: rest.reduce((sum, item) => sum + item.bytes, 0),
@@ -105,8 +105,8 @@ export const spaceMap = <M>(
                 h.span.children(size)
               )
             );
-          const row = href ? h.a.attr("href", href) : h.div;
-          return row
+          const row = href ? h.a.attr("href", href) : h.summary;
+          const key = row
             .key(href || label)
             .class("space-key")
             .attrs({ "data-tone": String(index) })
@@ -116,6 +116,25 @@ export const spaceMap = <M>(
               h.span.class("space-name").children(label),
               h.strong.children(size)
             );
+          return href
+            ? key
+            : h.details
+                .class("space-more")
+                .key("remaining")
+                .children(
+                  key,
+                  h.div.class("space-rest").children(
+                    ...rest.map((item) =>
+                      h.a
+                        .key(item.href)
+                        .attr("href", item.href)
+                        .children(
+                          h.span.class("space-name").children(item.label),
+                          h.strong.children(formatBytes(item.bytes))
+                        )
+                    )
+                  )
+                );
         })
       )
     );
