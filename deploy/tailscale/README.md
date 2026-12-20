@@ -74,3 +74,36 @@ Not done: per-UI tags and a ProxyGroup. Per-UI tags need `tagOwners` entries for
 The suffix (e.g. `tailabc1234.ts.net`) is never committed — `scripts/verify.sh` rejects real `*.ts.net` names. The Console reads it from its own Ingress status unless `PANEL_TAILNET_NAME` is set; no runtime ConfigMap is needed for the landing page. Read the full hostname with `kubectl get ingress Console -n agents -o jsonpath='{.status.loadBalancer.ingress[0].hostname}'`, or set `TAILNET_NAME` in the shell.
 
 The optional, undeployed Executor reads the suffix from ConfigMap `agents/tailnet-env` key `tailnet-name`. Before deploying it, create that runtime config (never commit the value): `kubectl -n agents create configmap tailnet-env --from-literal=tailnet-name=<tailnet>.ts.net`.
+
+## Reserve a private destination for Photos
+
+The [rendered manifest check](../../scripts/tailnet.jq) reserves the hostname `photos` and tag `tag:photos` for one dedicated Tailscale Ingress named `photos` in namespace `photos`. Its sole backend is `immich-server` on port 2283. No shared proxy, second route, operator tag or Funnel annotation is permitted on that ingress. The check does not provision the proxy or change tailnet access.
+
+Before enabling the proxy, review [operator tag ownership](https://tailscale.com/docs/kubernetes-operator/reference/tags) against the installed version and #492. Restrict who can change the ingress, backend Service and its endpoints. Verify the actual proxy identity after provisioning. Keep the default operator tag on existing services.
+
+Merge the following fields into the private tailnet policy only after reviewing existing access. Replace the example identity privately. Preserve existing owners and administrator access. Grants are additive. Remove any broader access for the pilot user, including wildcard rules, overlapping groups, subnet routes and SSH permissions. The deny entries below are [policy tests](https://tailscale.com/docs/reference/syntax/policy-file), not enforcement rules.
+
+```json
+{
+  "tagOwners": { "tag:photos": ["tag:k8s-operator"] },
+  "groups": { "group:family": ["pilot@example.com"] },
+  "grants": [
+    { "src": ["group:family"], "dst": ["tag:photos"], "ip": ["tcp:443"] }
+  ],
+  "tests": [
+    {
+      "src": "pilot@example.com",
+      "proto": "tcp",
+      "accept": ["tag:photos:443"],
+      "deny": [
+        "tag:photos:22",
+        "tag:photos:80",
+        "tag:photos:2283",
+        "tag:k8s-operator:443"
+      ]
+    }
+  ]
+}
+```
+
+Add tests for actual node, work and admin destinations privately. Verify family denial and owner access using the [pilot matrix](../../docs/family-cloud-plan.md#3-establish-the-family-boundary) over cellular before inviting relatives. If any test fails, withhold access and check grants and active sessions again. Removing the narrow grant alone cannot revoke another grant.
