@@ -1,9 +1,10 @@
 // Executed inside the disposable server. Never include response bodies in CI logs.
 import { readFile, writeFile } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 
-const request = async (method, path, token, body, denied) => {
+const send = (method, path, token, body) => {
   const multipart = body instanceof FormData;
-  const response = await fetch(`http://127.0.0.1:2283/api/${path}`, {
+  return fetch(`http://127.0.0.1:2283/api/${path}`, {
     method,
     headers: {
       ...(!multipart && { "Content-Type": "application/json" }),
@@ -13,6 +14,10 @@ const request = async (method, path, token, body, denied) => {
     redirect: "error",
     signal: AbortSignal.timeout(10_000),
   });
+};
+
+const request = async (method, path, token, body, denied) => {
+  const response = await send(method, path, token, body);
   if (denied?.includes(response.status)) {
     return;
   }
@@ -25,19 +30,50 @@ const request = async (method, path, token, body, denied) => {
   return response.status === 204 ? undefined : response.json();
 };
 
-const loadCard = async (token, name, kind, originalId) => {
-  const filename = `${kind}.png`;
-  const bytes = await readFile(`/tmp/cards/${name}/${filename}`);
-  if (originalId) {
-    return { id: originalId, bytes, path: `assets/${originalId}/original` };
+// Generation is asynchronous. Prove the owner's preview exists before a
+// denial on the same URL can count as evidence of privacy.
+const preview = async (token, path, remaining = 30) => {
+  const response = await send("GET", path, token);
+  if (response.status === 404 && remaining > 0) {
+    await response.body?.cancel();
+    await delay(1000);
+    return preview(token, path, remaining - 1);
   }
+  if (
+    response.status !== 200 ||
+    !response.headers.get("content-type")?.startsWith("image/")
+  ) {
+    throw new Error(`Expected preview image, received ${response.status}`);
+  }
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (!bytes.length) {
+    throw new Error("Empty preview");
+  }
+  return bytes;
+};
+
+const upload = async (token, filename, bytes) => {
   const form = new FormData();
   const timestamp = new Date().toISOString();
   form.set("fileCreatedAt", timestamp);
   form.set("fileModifiedAt", timestamp);
   form.set("assetData", new Blob([bytes], { type: "image/png" }), filename);
   const { id } = await request("POST", "assets", token, form);
-  return { id, bytes, path: `assets/${id}/original` };
+  return id;
+};
+
+const loadCard = async (token, name, kind, originalId) => {
+  const filename = `${kind}.png`;
+  const bytes = await readFile(`/tmp/cards/${name}/${filename}`);
+  const id = originalId ?? (await upload(token, filename, bytes));
+  const previewPath = `assets/${id}/thumbnail?size=preview`;
+  return {
+    id,
+    bytes,
+    path: `assets/${id}/original`,
+    previewPath,
+    previewBytes: await preview(token, previewPath),
+  };
 };
 
 const member = async (admin, name, expected) => {
@@ -73,6 +109,10 @@ const member = async (admin, name, expected) => {
 
 const download = async (viewer, card) => {
   const bytes = await request("GET", card.path, viewer.token);
+  const visible = await preview(viewer.token, card.previewPath, 0);
+  if (!card.previewBytes.equals(visible)) {
+    throw new Error("Preview differs from the owner's copy");
+  }
   if (!card.bytes.equals(bytes)) {
     throw new Error("Original differs from the uploaded card");
   }
@@ -80,13 +120,29 @@ const download = async (viewer, card) => {
 const denied = (viewer, path) =>
   request("GET", path, viewer.token, undefined, [400, 403, 404]);
 
+const hidden = async (viewer, card) => {
+  await denied(viewer, card.path);
+  await denied(viewer, card.previewPath);
+};
+
 const checkLibraries = async (viewer, other, invited) => {
+  // Both accounts uploaded a private.png, so an empty result also fails.
+  const { assets } = await request("POST", "search/metadata", viewer.token, {
+    filter: { originalFileName: { endsWith: "private.png" } },
+  });
+  if (
+    assets.items.length !== 1 ||
+    assets.items[0].id !== viewer.personal.id ||
+    assets.nextCursor
+  ) {
+    throw new Error("Private search must return only the viewer's own card");
+  }
   await download(viewer, viewer.personal);
   await download(viewer, viewer.shared);
-  await denied(viewer, other.personal.path);
+  await hidden(viewer, other.personal);
   return invited
     ? download(viewer, other.shared)
-    : denied(viewer, other.shared.path);
+    : hidden(viewer, other.shared);
 };
 
 const contribute = async (memberAccount, path) => {
@@ -154,9 +210,9 @@ const restoredLibraries = async () => {
   await request("DELETE", `${path}/user/${b.id}`, a.token);
   await denied(b, path);
   await checkLibraries(b, a, false);
-  await denied(a, b.personal.path);
+  await hidden(a, b.personal);
   console.log(
-    "Private originals and shared bytes verified for two non-admin accounts"
+    "Private search, previews and originals verified for two non-admin accounts"
   );
 };
 
