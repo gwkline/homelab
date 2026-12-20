@@ -1,5 +1,6 @@
 import type { Html } from "effect/ui/html";
 
+import { chartPointer } from "../chart-pointer.ts";
 import type { TimeSeriesPoint, TimeTick } from "../timeserieschart/axis.ts";
 import {
   nearestAt,
@@ -177,18 +178,22 @@ export const StackedAreaChart = <M>(
       viewBox: `0 0 ${WIDTH} ${PLOT_HEIGHT}`,
     })
     .class("sa-chart");
+  const inspect = chartPointer(".sa-chart", from, to, (at) =>
+    onHover?.(
+      nearestAt(
+        timestamps.map((time) => ({ at: time, value: 0 })),
+        at
+      ) ?? at
+    )
+  );
   const interactive =
     onHover === undefined
       ? plot
       : plot
-          .on("pointermove", (payload: { readonly x: number }) => {
-            const pointerAt = from + (payload.x / WIDTH) * span;
-            const nearest = nearestAt(
-              timestamps.map((at) => ({ at, value: 0 })),
-              pointerAt
-            );
-            return onHover(nearest ?? pointerAt);
-          })
+          .on("pointermove", inspect)
+          .on("pointerup", (event) =>
+            event.pointerType === "touch" ? inspect(event) : undefined
+          )
           .on("pointerleave", ({ pointerType }) =>
             pointerType === "touch" ? undefined : onHover(null)
           );

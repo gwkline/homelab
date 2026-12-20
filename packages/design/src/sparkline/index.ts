@@ -1,5 +1,7 @@
 import type { Html } from "effect/ui/html";
 
+import { chartPointer } from "../chart-pointer.ts";
+
 import "./sparkline.css";
 
 // A series is either readable readings, absent samples, or a source that
@@ -199,26 +201,21 @@ export const Sparkline = <M>(h: Html.H<M>, options: SparklineOptions<M>) => {
         })
         .attr("style", "stroke: var(--accent)")
     );
+  const inspect = chartPointer(
+    ".sparkline",
+    firstPoint?.at ?? 0,
+    lastPoint?.at ?? 0,
+    onHover
+  );
   const interactive =
     onHover === undefined || points.length === 0
       ? svg
       : svg
-          .on("pointermove", ({ x, y }) => {
-            const box = globalThis.document
-              ?.elementFromPoint(x, y)
-              ?.closest(".sparkline")
-              ?.getBoundingClientRect();
-            if (box === undefined || box.width === 0) {
-              return;
-            }
-            if (firstPoint === undefined || lastPoint === undefined) {
-              return onHover(null);
-            }
-            const at =
-              firstPoint.at +
-              ((x - box.left) / box.width) * (lastPoint.at - firstPoint.at);
-            return onHover(at);
-          })
+          .on("blur", () => onHover(null))
+          .on("pointermove", inspect)
+          .on("pointerup", (event) =>
+            event.pointerType === "touch" ? inspect(event) : undefined
+          )
           .on("pointerleave", ({ pointerType }) =>
             pointerType === "touch" ? undefined : onHover(null)
           )
@@ -234,7 +231,11 @@ export const Sparkline = <M>(h: Html.H<M>, options: SparklineOptions<M>) => {
               if (event.key === "ArrowRight") {
                 return move(1, onHover);
               }
-              return onHover(hovered?.at ?? null);
+              if (event.key === "Home" || event.key === "End") {
+                return onHover(
+                  (event.key === "Home" ? firstPoint : lastPoint)?.at ?? null
+                );
+              }
             },
             { preventDefault: true }
           );
@@ -244,18 +245,22 @@ export const Sparkline = <M>(h: Html.H<M>, options: SparklineOptions<M>) => {
       role: "group",
     })
     .class("sparkline-frame")
+    .style({
+      "--spark-hover-x": `${!hovered || !firstPoint || !lastPoint || firstPoint.at === lastPoint.at ? 50 : ((hovered.at - firstPoint.at) / (lastPoint.at - firstPoint.at)) * 100}%`,
+    })
     .children(
       interactive,
+      hovered
+        ? h.span.class("sparkline-guide").attr("aria-hidden", "true")
+        : null,
       hovered === undefined
         ? null
         : h.p
             .attrs({ "aria-live": "polite", role: "status" })
             .class("sparkline-tooltip")
-            .style({
-              "--spark-hover-x": `${firstPoint === undefined || lastPoint === undefined || points.length < 2 ? 50 : ((hovered.at - firstPoint.at) / (lastPoint.at - firstPoint.at)) * 100}%`,
-            })
             .children(
-              `${new Date(hovered.at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })} · ${options.label}: ${format(hovered.value)}`
+              h.span.class("sr-only").children(`${options.label}: `),
+              `${new Date(hovered.at).toLocaleTimeString([], { timeStyle: "medium" })} · ${format(hovered.value)}`
             )
     );
 };

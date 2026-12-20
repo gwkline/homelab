@@ -349,3 +349,15 @@
   color: var(--warn);
   font-weight: bold;
 }
+
+/* Keep the inspected sample between the metric name and current value,
+   even at either end of the plot. */
+.history-series .sparkline-tooltip {
+  left: 50%;
+  bottom: calc(100% + var(--s1));
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+  color: var(--fg);
+  background: transparent;
+}

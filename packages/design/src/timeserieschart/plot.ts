@@ -1,5 +1,6 @@
 import type { Html } from "effect/ui/html";
 
+import { chartPointer } from "../chart-pointer.ts";
 import type { TimeSeriesPoint, TimeSeriesScale } from "./axis.ts";
 import { clockLabel, dateLabel, timeTicks, valueTicks } from "./axis.ts";
 
@@ -67,24 +68,15 @@ export const TimeSeriesPlot = <M>(
       viewBox: `0 0 ${PLOT_WIDTH} ${PLOT_HEIGHT}`,
     })
     .class("ts-chart");
+  const inspect = chartPointer(".ts-chart", from, to, onHover);
   const interactive =
     onHover === undefined
       ? plot
       : plot
-          .on("pointermove", ({ x, y }) => {
-            // The HTML host reports viewport coordinates. Read the current
-            // plot bounds so scrolling and resizing preserve the time under
-            // the pointer.
-            const box = globalThis.document
-              ?.elementFromPoint(x, y)
-              ?.closest(".ts-chart")
-              ?.getBoundingClientRect();
-            return onHover(
-              box === undefined || box.width === 0
-                ? null
-                : from + ((x - box.left) / box.width) * span
-            );
-          })
+          .on("pointermove", inspect)
+          .on("pointerup", (event) =>
+            event.pointerType === "touch" ? inspect(event) : undefined
+          )
           .on("pointerleave", ({ pointerType }) =>
             pointerType === "touch" ? undefined : onHover(null)
           );

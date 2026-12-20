@@ -86,3 +86,72 @@ test("chart tooltips track real samples with pointer, keyboard, touch, and Escap
   await volumeChart.press("Escape");
   await expect(volumeTooltip).toBeHidden();
 });
+
+test("Overview shows sample times and lets Tab leave inspected charts", async ({
+  console,
+  page,
+}) => {
+  await page.goto(console.url);
+  const charts = page.locator(".history-series svg.sparkline");
+  const cpu = charts.first();
+  const guide = page.locator(".sparkline-guide");
+  await expect(
+    page
+      .locator(".history-caption")
+      .filter({ hasText: /Last sample.+\d+:\d+:\d+/u })
+  ).toHaveCount(2);
+  await cpu.focus();
+  await cpu.press("Home");
+  await expect(guide).toBeVisible();
+  const start = await guide.boundingBox();
+  await cpu.press("End");
+  await expect
+    .poll(async () => {
+      const box = await guide.boundingBox();
+      return box?.x;
+    })
+    .toBeGreaterThan(start?.x ?? 0);
+  await page.keyboard.press("Tab");
+  await expect(charts.nth(1)).toBeFocused();
+  await expect(guide).toHaveCount(0);
+});
+
+test.describe("Touch inspection", () => {
+  test.use({ hasTouch: true, viewport: { height: 844, width: 390 } });
+  test("a single tap selects a sample without dragging", async ({
+    console,
+    page,
+  }) => {
+    await page.goto(console.url);
+    await page.locator(".history-series .sparkline").first().tap();
+    await expect(page.locator(".sparkline-tooltip")).toBeVisible();
+    await page.goto(`${console.url}/machines/server`);
+    const chart = page.locator(".machine-charts .ts-frame").first();
+    await chart.locator(".ts-chart").tap({ position: { x: 64, y: 45 } });
+    await expect(chart.locator(".chart-readout")).toBeVisible();
+  });
+});
+
+test("Stacked charts use the visible plot position after scrolling", async ({
+  console,
+  page,
+}) => {
+  await page.setViewportSize({ height: 844, width: 390 });
+  await page.goto(`${console.url}/gallery`);
+  const frame = page.locator(".sa-frame");
+  await frame.scrollIntoViewIfNeeded();
+  await frame.evaluate((node) => {
+    node.scrollLeft = node.scrollWidth;
+  });
+  const plot = frame.locator(".sa-chart");
+  const bounds = await plot.evaluate((node) => {
+    const { height, width, x, y } = node.getBoundingClientRect();
+    return { height, width, x, y };
+  });
+  expect(bounds.x).toBeLessThan(0);
+  await page.mouse.move(
+    bounds.x + bounds.width - 4,
+    bounds.y + bounds.height / 2
+  );
+  await expect(frame.locator(".sa-crosshair")).toHaveAttribute("x1", "640");
+});

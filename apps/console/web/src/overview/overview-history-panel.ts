@@ -68,7 +68,14 @@ export const historyPanel = <M>(
               }),
               h.p
                 .class("history-caption")
-                .children(historyCaption(stale, history.state, history.gaps))
+                .children(
+                  historyCaption(
+                    stale,
+                    history.state,
+                    history.gaps,
+                    history.latestAt
+                  )
+                )
             );
         })
       )

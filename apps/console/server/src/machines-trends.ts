@@ -146,7 +146,9 @@ export const collectTrendOnce = (
 
 // The source scrape interval is thirty seconds. Short, overlapping range
 // refreshes make new real samples visible without rescanning six hours.
-const trendSchedule = Schedule.spaced("30 seconds").pipe(Schedule.jittered);
+// Queries end on step boundaries. Waiting less than a full step can
+// repeat the previous window and leave the chart unchanged for two polls.
+const trendSchedule = Schedule.spaced(`${TREND_STEP_SECONDS} seconds`);
 
 // The trend poll as the state layer runs it: the window's bounds from
 // the clock (the server may read it; renders never do), the failure

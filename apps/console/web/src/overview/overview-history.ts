@@ -29,20 +29,26 @@ export const historyState = (
 export const historyCaption = (
   stale: boolean,
   state: SparklineState,
-  gaps: number
+  gaps: number,
+  latestAt: number | null
 ): string => {
-  if (stale && state._tag === "ok") {
-    return "Updates paused · last known samples";
-  }
   if (state._tag === "no-data") {
     return "No samples available.";
   }
   if (state._tag === "unavailable") {
     return "Trend unavailable.";
   }
-  if (gaps > 0) {
-    const countLabel = gaps === 1 ? "sampling gap" : "sampling gaps";
-    return `Share of total capacity. ${gaps} ${countLabel}.`;
-  }
-  return "Share of total capacity.";
+  const latest =
+    latestAt === null
+      ? "Time unavailable"
+      : new Date(latestAt).toLocaleString(undefined, {
+          day: "numeric",
+          hour: "numeric",
+          minute: "2-digit",
+          month: "short",
+          second: "2-digit",
+        });
+  const status = stale ? "Updates paused · Last sample" : "Last sample";
+  const gap = gaps ? ` · ${gaps} sampling ${gaps === 1 ? "gap" : "gaps"}` : "";
+  return `${status} ${latest}${gap}`;
 };
