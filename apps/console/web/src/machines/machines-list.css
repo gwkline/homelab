@@ -19,6 +19,9 @@
 }
 
 .machines-tile-detail {
+  display: grid;
+  gap: var(--s1);
+  overflow-wrap: anywhere;
   color: var(--fg-muted);
   font-size: var(--text-sm);
 }
@@ -226,6 +229,10 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--s2);
 }
+.machine-claim-note a {
+  display: inline-block;
+}
+
 .machine-claim-note {
   margin-block: var(--s2) var(--s3);
   color: var(--fg-muted);

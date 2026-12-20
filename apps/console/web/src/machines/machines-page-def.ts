@@ -12,6 +12,7 @@ import { Html } from "effect/ui/html";
 import type { Reading } from "../data/reading.ts";
 import { AppRoute } from "../registry/routes.ts";
 import { WatchMachines } from "./queries.ts";
+import { machineState } from "./readiness.ts";
 import { MachineSavedFilter } from "./saved-filter-decode.ts";
 import { ageOf as sharedAgeOf } from "./time.ts";
 
@@ -112,18 +113,15 @@ export const currentPageOf = (
 export const pageUrlValue = (page: number): string | undefined =>
   page <= 1 ? undefined : String(page);
 
-// The row headline: a cordoned ready node is still serving, a not-ready
-// node is the alarm — colour never carries this alone, the word does.
-export const statusOf = (machine: Machine): string => {
-  if (!machine.ready) {
-    return machine.cordoned ? "Not ready · scheduling paused" : "Not ready";
-  }
-  return machine.cordoned ? "Ready · scheduling paused" : "Ready";
-};
+export const statusOf = (machine: Machine): string =>
+  machineState(machine) + (machine.cordoned ? " · scheduling paused" : "");
 
-// The colour behind the word, as the table's data attribute: the same
-// branch order the word itself speaks, never colour alone.
-export const statusDataOf = (machine: Machine): "danger" | "ok" | "warn" => {
+export const statusDataOf = (
+  machine: Machine
+): "danger" | "ok" | "warn" | "unknown" => {
+  if (machineState(machine) === "Readiness unknown") {
+    return "unknown";
+  }
   if (!machine.ready) {
     return "danger";
   }

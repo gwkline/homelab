@@ -116,7 +116,7 @@ test("Overview fits viewport widths and machine filters compose through route hi
   const table = page.getByRole("table", { name: "Machines in this cluster" });
   await expect(table.getByRole("row")).toHaveCount(2);
   await expect(table.getByRole("row", { name: /agent-3/u })).toContainText(
-    "Not ready"
+    "Readiness unknown"
   );
   await page.getByRole("button", { name: /Edit filter Readiness/u }).click();
   await page.getByRole("button", { name: "All readiness" }).click();
@@ -215,7 +215,7 @@ test("Machines table sort and text filter restore from URLs without dropping oth
     const card = page
       .getByRole("link", { exact: true, name: "agent-3" })
       .locator("xpath=ancestor::li[contains(@class, 'data-table-card')]");
-    await expect(card).toContainText("Not ready");
+    await expect(card).toContainText("Readiness unknown");
     await expect(card.getByRole("link", { name: "agent-3" })).toBeVisible();
     expect(
       await page.evaluate(() => document.body.scrollWidth)

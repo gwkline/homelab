@@ -3,6 +3,7 @@ import type { DeploymentInventory } from "@homelab/api/workloads";
 import type { Machine } from "@homelab/domain/machine";
 
 import { jobOutcome } from "../jobs/job-runs.ts";
+import { machineState } from "../machines/readiness.ts";
 import { AppRoute } from "../registry/routes.ts";
 import { readinessOf } from "../workloads/readiness.ts";
 import { linkTo } from "../workloads/workloads-model.ts";
@@ -154,16 +155,4 @@ const titleOf = (findings: Finding[], partial: boolean, observed: boolean) => {
   return observed
     ? "No problems reported in observed resources"
     : "No resources observed";
-};
-export const machineState = (
-  machine: Pick<Machine, "ready" | "conditions">
-) => {
-  if (machine.ready) {
-    return "Ready";
-  }
-  return machine.conditions?.some(
-    (c) => c.type === "Ready" && c.status === "Unknown"
-  )
-    ? "Readiness unknown"
-    : "Not ready";
 };

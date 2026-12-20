@@ -37,7 +37,9 @@ test("Storage navigation, URL state, responsive views, themes and accessibility"
   await expect(
     page.getByRole("heading", { exact: true, name: "Storage" })
   ).toBeVisible();
-  await expect(page.getByText(/Volumes can share a filesystem/u)).toBeVisible();
+  await expect(
+    page.getByText(/Several can share one physical disk/u)
+  ).toBeVisible();
   await expect(
     page.getByRole("heading", { name: "Fullest volume by machine" })
   ).toBeVisible();

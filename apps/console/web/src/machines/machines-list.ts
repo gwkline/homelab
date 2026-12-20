@@ -7,6 +7,7 @@ import { Effect, Schema } from "effect";
 import { Mount } from "effect/ui";
 
 import type { Reading } from "../data/reading.ts";
+import { AppRoute } from "../registry/routes.ts";
 import { MachinesNarrowList } from "./machines-list-narrow.ts";
 import { MachinesWideTable } from "./machines-list-wide.ts";
 import type { SortColumn } from "./machines-page-def.ts";
@@ -139,7 +140,10 @@ export const listBodyFragment = MachinesPageDef.fragment(
             h.p
               .class("machine-claim-note")
               .children(
-                "Fullest claim shows the most-used storage claim by percentage. It doesn’t measure physical disk space."
+                "Fullest claim measures an app volume. ",
+                h.a
+                  .attr("href", AppRoute.Storage.href())
+                  .children("Check host storage")
               ),
             MachinesNarrowList(h, {
               currentPage,
