@@ -1,0 +1,23 @@
+[Unit]
+Description=Check system and Photos storage and report changes
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=photos-monitor
+Group=photos-monitor
+EnvironmentFile=/etc/photos-monitor/volume.conf
+LoadCredential=notify-url:/etc/photos-monitor/notify-url
+StateDirectory=photos-monitor
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/bin/python3 -B /opt/photos-monitor/monitor.py
+TimeoutStartSec=45
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateTmp=yes
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
