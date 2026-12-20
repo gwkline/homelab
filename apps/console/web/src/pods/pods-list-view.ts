@@ -5,7 +5,7 @@ import type { PodSummary } from "@homelab/domain/pod";
 
 import type { AppRoute } from "../registry/routes.ts";
 import { PodsPageDef } from "./pods-page-def.ts";
-import { PodsResults } from "./pods-results.ts";
+import { PodsResults, podState } from "./pods-results.ts";
 
 const Page = PodsPageDef;
 type PodSort =
@@ -30,7 +30,7 @@ const sortValue = (
       return pod.namespace;
     }
     case "phase": {
-      return pod.phase;
+      return podState(pod);
     }
     case "readiness": {
       return pod.readyContainers === null || pod.totalContainers === 0
@@ -57,6 +57,8 @@ const matchesPod = (
   (namespace === undefined || pod.namespace === namespace) &&
   (term === "" ||
     pod.name.toLocaleLowerCase().includes(term) ||
+    pod.phase.toLocaleLowerCase().includes(term) ||
+    podState(pod).toLocaleLowerCase().includes(term) ||
     (pod.waitingReason ?? "").toLocaleLowerCase().includes(term) ||
     (pod.nodeName ?? "").toLocaleLowerCase().includes(term));
 
@@ -184,7 +186,7 @@ const Pods = Page.fragment((h, watch: PodsWatch, route: AppRoute) => {
         _tag: "SearchChanged" as const,
         filter: value || undefined,
       }),
-      placeholder: "Name, node or waiting reason",
+      placeholder: "Search pods, machines or status",
       savedViews: h.children.savedViews(),
       search: search.filter ?? "",
     }),

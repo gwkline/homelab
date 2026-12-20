@@ -12,7 +12,7 @@ test("Knowledge search is explicit, cited, keyboard usable, and keeps query out 
   page,
 }) => {
   await page.goto(console.url);
-  await page.getByRole("link", { name: "Knowledge" }).focus();
+  await page.getByRole("link", { exact: true, name: "Knowledge" }).focus();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/knowledge$/u);
   await expect(page.getByRole("heading", { name: "Knowledge" })).toBeVisible();

@@ -99,6 +99,9 @@
   margin: 0;
   font-size: var(--text-lg);
 }
+.knowledge-result h2 a:not(:hover, :focus-visible) {
+  text-decoration: none;
+}
 .knowledge-result-text {
   margin: 0;
   white-space: pre-wrap;
