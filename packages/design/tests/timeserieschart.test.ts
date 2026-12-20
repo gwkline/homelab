@@ -202,20 +202,6 @@ const DeniedProbe = Html.component({
 });
 
 describe("the chart", () => {
-  it.effect(
-    "drops the cursor when the selected sample leaves the live window",
-    () =>
-      Effect.gen(function* () {
-        const root = yield* TestHost.mount(SingleSeriesProbe, {});
-        assert.isEmpty(
-          Locator.all(root.container, Locator.className("chart-readout"))
-        );
-        assert.isEmpty(
-          Locator.all(root.container, Locator.className("chart-crosshair"))
-        );
-      }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
-  );
-
   it.effect("renders one polyline per series and speaks the trend", () =>
     Effect.gen(function* () {
       const root = yield* TestHost.mount(Probe, {});
@@ -235,13 +221,17 @@ describe("the chart", () => {
   );
 
   it.effect(
-    "keeps a single plotted series at 0% visible without a legend",
+    "keeps one 0% series visible without a legend or expired cursor",
     () =>
       Effect.gen(function* () {
         const root = yield* TestHost.mount(SingleSeriesProbe, {});
-        assert.isEmpty(
-          Locator.all(root.container, Locator.className("chart-legend"))
-        );
+        for (const name of [
+          "chart-legend",
+          "chart-readout",
+          "chart-crosshair",
+        ]) {
+          assert.isEmpty(Locator.all(root.container, Locator.className(name)));
+        }
 
         const svg = root.get(Locator.tag("svg"));
         const [width, height] =
