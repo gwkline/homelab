@@ -52,20 +52,23 @@ const preview = async (token, path, remaining = 30) => {
   return bytes;
 };
 
-const upload = async (token, filename, bytes) => {
+const upload = async (token, filename, bytes, previousId) => {
   const form = new FormData();
   const timestamp = new Date().toISOString();
   form.set("fileCreatedAt", timestamp);
   form.set("fileModifiedAt", timestamp);
   form.set("assetData", new Blob([bytes], { type: "image/png" }), filename);
-  const { id } = await request("POST", "assets", token, form);
+  const { id, status } = await request("POST", "assets", token, form);
+  if (!id || status !== (previousId ? "duplicate" : "created")) {
+    throw new Error("Unexpected upload result for this library");
+  }
+  if (previousId && id !== previousId) {
+    throw new Error("Retry returned a different photo");
+  }
   return id;
 };
 
-const loadCard = async (token, name, kind, originalId) => {
-  const filename = `${kind}.png`;
-  const bytes = await readFile(`/tmp/cards/${name}/${filename}`);
-  const id = originalId ?? (await upload(token, filename, bytes));
+const readCard = async (token, id, bytes) => {
   const previewPath = `assets/${id}/thumbnail?size=preview`;
   return {
     id,
@@ -74,6 +77,13 @@ const loadCard = async (token, name, kind, originalId) => {
     previewPath,
     previewBytes: await preview(token, previewPath),
   };
+};
+
+const loadCard = async (token, name, kind, originalId) => {
+  const filename = `${kind}.png`;
+  const bytes = await readFile(`/tmp/cards/${name}/${filename}`);
+  const id = originalId ?? (await upload(token, filename, bytes));
+  return readCard(token, id, bytes);
 };
 
 const member = async (admin, name, expected) => {
@@ -116,6 +126,7 @@ const download = async (viewer, card) => {
   if (!card.bytes.equals(bytes)) {
     throw new Error("Original differs from the uploaded card");
   }
+  return bytes;
 };
 const denied = (viewer, path) =>
   request("GET", path, viewer.token, undefined, [400, 403, 404]);
@@ -173,6 +184,7 @@ const ids = (person) => ({
 const exerciseLibraries = async (admin) => {
   const a = await member(admin, "A");
   const b = await member(admin, "B");
+  await upload(a.token, "private.png", a.personal.bytes, a.personal.id);
   const album = await request("POST", "albums", a.token, {
     albumName: "Cards",
   });
@@ -225,6 +237,24 @@ const replaceDevice = async (expected) => {
   return replacement;
 };
 
+// Someone may have saved a copy while invited. Importing that copy must
+// leave the original URL private and give the new owner a separate asset.
+const importSavedCopy = async (owner, formerGuest, albumPath, bytes) => {
+  const id = await upload(formerGuest.token, "shared.png", bytes);
+  if (id === owner.shared.id || id === formerGuest.shared.id) {
+    throw new Error("Saved copy reused an existing photo");
+  }
+  const copy = await readCard(formerGuest.token, id, bytes);
+  await upload(formerGuest.token, "renamed.png", bytes, id);
+  await download(formerGuest, copy);
+  await hidden(owner, copy);
+  await hidden(formerGuest, owner.shared);
+  await denied(formerGuest, albumPath);
+  await download(formerGuest, formerGuest.shared);
+  await download(owner, owner.shared);
+  console.log("Upload retries and independent family copies verified");
+};
+
 const restoredLibraries = async (admin) => {
   const expected = JSON.parse(await readFile("/tmp/expected.json", "utf-8"));
   const a = await member(undefined, "A", expected.a);
@@ -233,10 +263,15 @@ const restoredLibraries = async (admin) => {
   const b = await replaceDevice(expected.b);
   const path = `albums/${expected.albumId}`;
   await verifyAlbum(a, b, expected.albumId);
+  const saved = await download(b, a.shared);
   await request("DELETE", `${path}/user/${b.id}`, a.token);
   await denied(b, path);
   await checkLibraries(b, a, false);
   await hidden(a, b.personal);
+  // Finish all recovery checks before attempting any uploads.
+  await upload(a.token, "private.png", a.personal.bytes, a.personal.id);
+  await download(a, a.personal);
+  await importSavedCopy(a, b, path, saved);
   console.log(
     "Private search, previews and originals verified for two non-admin accounts"
   );
