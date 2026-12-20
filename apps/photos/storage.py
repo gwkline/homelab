@@ -24,8 +24,10 @@ def evaluate(mount, expected_uuid, required_bytes):
         return {"status": "read_only"}
     available = stats.f_bavail * stats.f_frsize
     capacity = stats.f_blocks * stats.f_frsize
+    if capacity <= 0 or not 0 <= available <= capacity:
+        return {"status": "unverified"}
     # Keep the reserve even after the planned batch and derived files land.
-    enough = capacity > 0 and (available - required_bytes) * 4 >= capacity
+    enough = (available - required_bytes) * 4 >= capacity
     return {"status": "ready" if enough else "pressure",
             "available_bytes": available, "capacity_bytes": capacity}
 

@@ -52,6 +52,14 @@ The optional [service](systemd/photos-disk.service) and [timer](systemd/photos-d
 
 The monitor checks the system filesystem for less than 10% available to ordinary users and the dedicated media filesystem for less than 25%. The latter keeps the import reserve intact. A missing, replaced or read-only mount triggers an unverified alert. The monitor sends the first result, changes, six-hour problem reminders and recovery via [ntfy](https://docs.ntfy.sh/publish/). It retries failed deliveries on the next run. Inspect the local journal for delivery failures. No uploads are stopped automatically.
 
+### Local capacity evidence
+
+Each scheduled check replaces `/var/lib/photos-monitor/disk.json` atomically with a private file (mode 0600). The five-minute timer refreshes this observation even when no notification is due. The separate `last.json` records notification delivery. Its timestamp cannot establish disk freshness.
+
+The snapshot contains format version 1, `observed_at` in Unix seconds, a list of `findings` and a `media` object with `capacity_bytes` and `available_bytes`. A failed media check replaces the measurement with null. The system disk can independently trigger `root` or `unverified`. Missing or invalid evidence means unknown. Treat future timestamps as invalid and readings older than 15 minutes as stale. A write failure can leave an older snapshot in place.
+
+This file stays on the host. No endpoint or Console mount is enabled. Export only the aggregate snapshot through an owner-only channel when one is available. Disk readings say nothing about backup success, restore tests or phone uploads.
+
 ### Activation checklist
 
 1. Keep the units inactive until the host, mount UUID and protected credential delivery are available. Use a dedicated unprivileged account and group named `photos-monitor`. Allow it to traverse the mount point and read its filesystem identity without granting permission to read originals. Verify that findmnt returns the expected UUID under that account.

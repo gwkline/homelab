@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 
@@ -23,19 +24,40 @@ MESSAGES = {
 
 
 def observe(mount, expected):
-    findings = []
+    findings = set()
+    volume = None
     try:
         root = os.statvfs("/")
         if root.f_blocks <= 0 or root.f_flag & os.ST_RDONLY:
-            findings.append("unverified")
+            findings.add("unverified")
         elif root.f_bavail * 10 < root.f_blocks:
-            findings.append("root")
-        result = evaluate(mount, expected, 0)["status"]
-        if result != "ready":
-            findings.append("pressure" if result == "pressure" else "unverified")
+            findings.add("root")
+    except OSError:
+        findings.add("unverified")
+    try:
+        result = evaluate(mount, expected, 0)
+        if result["status"] in ("ready", "pressure"):
+            volume = {key: result[key] for key in ("available_bytes", "capacity_bytes")}
+            if result["status"] == "pressure":
+                findings.add("pressure")
+        else:
+            findings.add("unverified")
     except (OSError, RuntimeError, subprocess.SubprocessError):
-        findings.append("unverified")
-    return sorted(set(findings)) or ["ready"]
+        findings.add("unverified")
+    return sorted(findings) or ["ready"], volume
+
+
+def write_snapshot(directory, findings, volume, now):
+    # Readers must see one complete observation, even during replacement.
+    fd, name = tempfile.mkstemp(dir=directory)
+    path = Path(name)
+    try:
+        with os.fdopen(fd, "w", encoding="ascii") as out:
+            json.dump({"format": 1, "observed_at": now, "findings": findings,
+                       "media": volume}, out)
+        path.replace(directory / "disk.json")
+    finally:
+        path.unlink(missing_ok=True)
 
 
 def notify(credential, findings):
@@ -81,13 +103,18 @@ def main():
         if args.test:
             notify(credential, ["test"])
             return 0
-        state = Path(os.environ["STATE_DIRECTORY"]) / "last.json"
+        directory = Path(os.environ["STATE_DIRECTORY"])
+        now = int(time.time())
         try:
-            findings = observe(Path(os.environ["MEDIA_MOUNT"]), uuid.UUID(os.environ["MEDIA_UUID"]))
+            findings, volume = observe(Path(os.environ["MEDIA_MOUNT"]), uuid.UUID(os.environ["MEDIA_UUID"]))
         except (ValueError, KeyError):
-            findings = ["unverified"]
+            findings, volume = ["unverified"], None
         print(json.dumps({"disk_status": findings}))
-        report(state, credential, findings, int(time.time()))
+        # A local write failure must not suppress an independent phone alert.
+        try:
+            write_snapshot(directory, findings, volume, now)
+        finally:
+            report(directory / "last.json", credential, findings, now)
         return int(findings != ["ready"])
     except (OSError, KeyError, ValueError, http.client.HTTPException):
         print("Disk monitor reporting failed", file=sys.stderr)
