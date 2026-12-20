@@ -4,14 +4,21 @@ import { Query } from "effect/ui";
 import type { Html } from "effect/ui/html";
 
 import { formatBytes } from "../storage/storage-number-format.ts";
+import { Recovery } from "./photos-recovery.ts";
 
+const recovery = Schema.optionalKey(Recovery);
 const Reading = Schema.Union([
-  Schema.Struct({ state: Schema.Literal("unknown") }),
-  Schema.Struct({ observedAt: Schema.Int, state: Schema.Literal("stale") }),
+  Schema.Struct({ recovery, state: Schema.Literal("unknown") }),
+  Schema.Struct({
+    observedAt: Schema.Int,
+    recovery,
+    state: Schema.Literal("stale"),
+  }),
   Schema.Struct({
     availableBytes: Schema.Int,
     capacityBytes: Schema.Int,
     observedAt: Schema.Int,
+    recovery,
     state: Schema.Literals(["available", "pressure"]),
   }),
 ]);

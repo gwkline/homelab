@@ -21,6 +21,7 @@ import { healthOf } from "./overview-health.ts";
 import { historyPanel } from "./overview-history-panel.ts";
 import { OverviewDef, OverviewMessage } from "./overview-page-def.ts";
 import { PhotosCapacity, photosPanel } from "./photos-capacity.ts";
+import { needsRecovery, recoveryPanel } from "./photos-recovery.ts";
 
 import "./overview.css";
 
@@ -164,6 +165,8 @@ const Overview = OverviewDef.make({
       ? h.queries.photos.value
       : null;
     const urgent = photos?.state === "pressure";
+    const recovery = photos?.recovery;
+    const failed = needsRecovery(recovery);
     const watch = reading.data;
     const current = reading.state === "live" && watch?.status === "live";
     const health = healthOf({
@@ -183,8 +186,10 @@ const Overview = OverviewDef.make({
         .class("overview-section-stack")
         .children(
           urgent ? photosPanel(h, photos) : null,
+          failed ? recoveryPanel(h, recovery) : null,
           attentionPanel(h, health),
           urgent ? null : photosPanel(h, photos),
+          failed ? null : recoveryPanel(h, recovery),
           watch
             ? h.div
                 .class("overview-grid")

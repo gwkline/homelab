@@ -310,3 +310,34 @@
   justify-content: space-between;
   gap: var(--s1) var(--s3);
 }
+
+.recovery-copy {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: var(--s2) var(--s4);
+  align-items: center;
+  padding-top: var(--s3);
+  border-top: var(--hairline) solid var(--border);
+  font-size: var(--text-sm);
+}
+.recovery-copy h3 {
+  margin: 0;
+  font-size: inherit;
+}
+.recovery-attempts {
+  display: flex;
+  gap: var(--s1);
+  margin-top: var(--s1);
+}
+.recovery-attempts > span {
+  display: grid;
+  place-items: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  border-radius: var(--r-sm);
+  background: var(--surface-muted);
+}
+.recovery-attempts [data-outcome="Failed"] {
+  color: var(--warn);
+  font-weight: bold;
+}

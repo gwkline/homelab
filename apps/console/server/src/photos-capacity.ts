@@ -8,6 +8,7 @@ import type { Headers } from "effect/http";
 import { callerAuth, isPhotosOwner } from "./auth/caller.ts";
 import type { CallerAuth } from "./auth/caller.ts";
 import { localIo } from "./local-storage-walker.ts";
+import { recoveryFrom } from "./photos-recovery.ts";
 
 const snapshot = Schema.fromJsonString(
   Schema.Struct({
@@ -66,7 +67,7 @@ export const capacityFrom = (raw: string | null, now: number) => {
 };
 
 // The mount contains only the aggregate file. Never accept a browser path.
-export const readCapacity = (file: string) =>
+export const readCapacity = (file: string, limit = 1024) =>
   Effect.acquireUseRelease(
     localIo(() =>
       open(
@@ -81,10 +82,10 @@ export const readCapacity = (file: string) =>
           return null;
         }
         const stats = yield* localIo(() => handle.stat());
-        if (!stats?.isFile() || stats.size > 1024) {
+        if (!stats?.isFile() || stats.size > limit) {
           return null;
         }
-        const buffer = Buffer.alloc(1025);
+        const buffer = Buffer.alloc(limit + 1);
         const result = yield* localIo(() => handle.read(buffer));
         return result?.bytesRead === stats.size
           ? buffer.toString("utf-8", 0, result.bytesRead)
@@ -99,17 +100,22 @@ export const capacityResponse = (
   auth: CallerAuth,
   owner: string,
   headers: Headers.Headers,
-  source: Effect.Effect<string | null>
+  source: Effect.Effect<string | null>,
+  recovery: Effect.Effect<string | null>
 ) =>
   Effect.gen(function* () {
     if (!(yield* isPhotosOwner(auth, headers, owner))) {
       return HttpServerResponse.empty({ headers: privateHeaders, status: 403 });
     }
     const raw = yield* source;
+    const report = yield* recovery;
     const now = Math.floor((yield* Clock.currentTimeMillis) / 1000);
-    return HttpServerResponse.jsonUnsafe(capacityFrom(raw, now), {
-      headers: privateHeaders,
-    });
+    return HttpServerResponse.jsonUnsafe(
+      { ...capacityFrom(raw, now), recovery: recoveryFrom(report, now) },
+      {
+        headers: privateHeaders,
+      }
+    );
   });
 
 export const photosCapacityRoute = Layer.unwrap(
@@ -124,7 +130,8 @@ export const photosCapacityRoute = Layer.unwrap(
           auth,
           owner,
           request.headers,
-          readCapacity("/run/photos-evidence/disk.json")
+          readCapacity("/run/photos-evidence/disk.json"),
+          readCapacity("/run/photos-evidence/recovery.json", 8192)
         )
       )
     );

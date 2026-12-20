@@ -101,3 +101,9 @@ The Console server reserves `GET /api/photos/capacity` for the owner. Access def
 The reader expects a regular file at `/run/photos-evidence/disk.json` in a dedicated, read-only directory. No transfer or mount is provisioned. A future publisher must copy only the aggregate file and replace it atomically inside that directory. Do not expose the monitor state directory, notification credentials or media to Console.
 
 The response reports available and total bytes for a current media reading. Below 25% free it reports pressure. Stale responses omit capacity and retain the observation time. Unknown responses omit all measurements. This endpoint covers only the media volume. System disk alerts remain independent.
+
+### Recovery history in Overview
+
+The same owner check protects recovery data. A future publisher should refresh `/run/photos-evidence/recovery.json` every five minutes from a successful `history.py "$HISTORY" summary` run. Replace the file atomically, keep its original observation time and never copy the SQLite database. The reader accepts at most 8 KiB. No transfer is provisioned here.
+
+Overview treats reports over 15 minutes old as stale. It flags recovery points older than 24 hours and recommends another drill after 90 days. A failed attempt remains visible alongside the previous successful point. A missing or inconsistent summary leaves recovery unknown even when the disk is healthy.
