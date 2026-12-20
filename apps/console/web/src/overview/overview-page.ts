@@ -1,6 +1,7 @@
 import type { MachinesWatch } from "@homelab/api/machines";
 import { PageLayout } from "@homelab/design/PageLayout";
 import { Layer } from "effect";
+import { AsyncResult } from "effect/reactivity";
 import { Component } from "effect/ui";
 import type { Html } from "effect/ui/html";
 
@@ -19,6 +20,7 @@ import { attentionPanel } from "./overview-attention.ts";
 import { healthOf } from "./overview-health.ts";
 import { historyPanel } from "./overview-history-panel.ts";
 import { OverviewDef, OverviewMessage } from "./overview-page-def.ts";
+import { PhotosCapacity, photosPanel } from "./photos-capacity.ts";
 
 import "./overview.css";
 
@@ -158,6 +160,10 @@ const Overview = OverviewDef.make({
     const reading = readStream(h.queries.machines);
     const workloadReading = readStream(h.queries.workloads);
     const batchReading = readStream(h.queries.batch);
+    const photos = AsyncResult.isSuccess(h.queries.photos)
+      ? h.queries.photos.value
+      : null;
+    const urgent = photos?.state === "pressure";
     const watch = reading.data;
     const current = reading.state === "live" && watch?.status === "live";
     const health = healthOf({
@@ -176,7 +182,9 @@ const Overview = OverviewDef.make({
       body: h.div
         .class("overview-section-stack")
         .children(
+          urgent ? photosPanel(h, photos) : null,
           attentionPanel(h, health),
+          urgent ? null : photosPanel(h, photos),
           watch
             ? h.div
                 .class("overview-grid")
@@ -205,6 +213,7 @@ export const OverviewPageLive = Overview.pipe(
   Component.provide(
     Layer.mergeAll(
       MachineQueries,
+      PhotosCapacity.layer,
       WatchBatch.layer.pipe(Layer.provide(JobsClientLive)),
       WatchWorkloads.layer.pipe(Layer.provide(WorkloadsClientLive))
     )
