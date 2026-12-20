@@ -1,0 +1,226 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: immich-server
+  namespace: photos
+  labels:
+    app.kubernetes.io/name: immich-server
+spec:
+  replicas: 0
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: immich-server
+  template:
+    metadata:
+      labels:
+        app: immich-server
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: immich-server
+          image: ghcr.io/immich-app/immich-server:v4.0.0@sha256:88829492f94adbfd74200408039fb0be870ebeff1c374976a55a8bfdc7f90ed0
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: server
+              containerPort: 2283
+          readinessProbe:
+            tcpSocket:
+              port: 2283
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 100m, memory: 1Gi, ephemeral-storage: 128Mi }
+            limits: { cpu: "3", memory: 4Gi, ephemeral-storage: 3Gi }
+          env:
+            - name: DB_HOSTNAME
+              value: "immich-db"
+            - name: DB_DATABASE_NAME
+              value: "immich"
+            - name: DB_USERNAME
+              value: "immich_app"
+            - name: DB_VECTOR_EXTENSION
+              value: "vectorchord"
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: photos-server
+                  key: database-password
+            - name: REDIS_HOSTNAME
+              value: "immich-cache"
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: photos-server
+                  key: cache-password
+            - name: IMMICH_CONFIG_FILE
+              value: "/etc/immich/config.json"
+          volumeMounts:
+            - { name: media, mountPath: /data }
+            - { name: scratch, mountPath: /cache }
+            - { name: settings, mountPath: /etc/immich, readOnly: true }
+      volumes:
+        - name: media
+          persistentVolumeClaim:
+            claimName: photos-media
+        - name: scratch
+          emptyDir:
+            sizeLimit: 2Gi
+        - name: settings
+          configMap:
+            name: photos-settings
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: immich-db
+  namespace: photos
+  labels:
+    app.kubernetes.io/name: immich-db
+spec:
+  replicas: 0
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: immich-db
+  template:
+    metadata:
+      labels:
+        app: immich-db
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: immich-db
+          image: ghcr.io/immich-app/postgres:19-vectorchord1.5.0@sha256:a1c18549fff597b92a7b7dbe25aac3f0a284195b2ca49d89a5fb15a1a226e0c3
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: db
+              containerPort: 5432
+          readinessProbe:
+            tcpSocket:
+              port: 5432
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 100m, memory: 2Gi, ephemeral-storage: 128Mi }
+            limits: { cpu: "2", memory: 4Gi, ephemeral-storage: 1Gi }
+          env:
+            - name: POSTGRES_USER
+              value: "postgres"
+            - name: POSTGRES_DB
+              value: "immich"
+            - name: POSTGRES_INITDB_ARGS
+              value: "--data-checksums"
+            - name: PGDATA
+              value: "/var/lib/postgresql/19/docker"
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: photos-db-bootstrap
+                  key: password
+          volumeMounts:
+            - { name: database, mountPath: /var/lib/postgresql }
+            - { name: shared-memory, mountPath: /dev/shm }
+      volumes:
+        - name: database
+          persistentVolumeClaim:
+            claimName: photos-db
+        - name: shared-memory
+          emptyDir:
+            medium: Memory
+            sizeLimit: 128Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: immich-cache
+  namespace: photos
+  labels:
+    app.kubernetes.io/name: immich-cache
+spec:
+  replicas: 0
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: immich-cache
+  template:
+    metadata:
+      labels:
+        app: immich-cache
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: immich-cache
+          image: docker.io/valkey/valkey:9@sha256:3add1a336a920ea54770a001ab6feb3da5fceea96a40373a3a2cd469b815f0b7
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: cache
+              containerPort: 6379
+          readinessProbe:
+            tcpSocket:
+              port: 6379
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 100m, memory: 128Mi, ephemeral-storage: 128Mi }
+            limits: { cpu: "1", memory: 512Mi, ephemeral-storage: 512Mi }
+          args:
+            [
+              "valkey-server",
+              "--aclfile",
+              "/etc/valkey/users.acl",
+              "--appendonly",
+              "yes",
+              "--maxmemory-policy",
+              "noeviction",
+            ]
+          volumeMounts:
+            - { name: queue, mountPath: /data }
+            - { name: acl, mountPath: /etc/valkey, readOnly: true }
+      volumes:
+        - name: queue
+          persistentVolumeClaim:
+            claimName: photos-queue
+        - name: acl
+          secret:
+            secretName: photos-cache
+            defaultMode: 288
