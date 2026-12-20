@@ -17,7 +17,7 @@ test("Volume detail restores the filtered map after a reload", async ({
   await expect(facts).toContainText("53.1%");
   await page.reload();
   await page.getByRole("button", { name: "Close detail" }).click();
-  await expect(map).toBeVisible();
+  await expect(map.getByRole("link", { name: /console-data/u })).toBeFocused();
   const search = new URL(page.url()).searchParams;
   expect(Object.fromEntries(search)).toEqual({
     dir: "desc",
@@ -75,4 +75,9 @@ test("Smaller volumes remain reachable by keyboard on narrow screens", async ({
   await expect(
     page.getByRole("region", { name: "archive/small-0" })
   ).toBeVisible();
+  const title = page.locator("#storage-detail-title");
+  await expect(title).toBeFocused();
+  await title.press("Escape");
+  await expect(smallest).toBeFocused();
+  await expect(smallest).toBeInViewport();
 });

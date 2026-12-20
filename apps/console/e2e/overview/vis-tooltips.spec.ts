@@ -85,6 +85,9 @@ test("chart tooltips track real samples with pointer, keyboard, touch, and Escap
   await expect(volumeTooltip).toContainText(/Dec \d{1,2},/u);
   await volumeChart.press("Escape");
   await expect(volumeTooltip).toBeHidden();
+  await expect(volumeChart).toBeVisible();
+  await volumeChart.press("Escape");
+  await expect(volumeChart).toBeHidden();
 });
 
 test("Overview shows sample times and lets Tab leave inspected charts", async ({
