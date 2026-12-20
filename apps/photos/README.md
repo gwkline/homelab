@@ -3,7 +3,7 @@
 Run locally with Python 3.9+ on macOS or Linux. Use a quiet, fully downloaded export of unmodified originals, including paired videos and sidecars. Keep edits separately. Never point at a live Photos library, cloud-sync folder or employer data. Do not sign out, erase devices or remove originals during recovery.
 
 1. Record the source app's totals and inaccessible or optimized-only items privately. An export cannot report items omitted by the app. A Live Photo can produce multiple files.
-2. Estimate capacity with the first command. Replace 250 with expected annual additions in decimal GB. The estimate uses all regular files, including unknown extensions, and the [three-year assumptions](../../docs/family-cloud-plan.md).
+2. Estimate capacity with the first command. Replace 250 with expected annual additions in decimal GB. The estimate checks the first byte of each regular file for read access and reports counts and bytes by extension group. It includes unknown extensions and the [three-year assumptions](../../docs/family-cloud-plan.md).
 3. Make an independent copy on separate storage outside this tool. Run the second command against both static trees. Hashing reads both in full. The tool writes no manifest and prints aggregate counts only.
 
 ```sh
@@ -11,9 +11,11 @@ python3 apps/photos/inventory.py "$EXPORT" --annual-gb 250
 python3 apps/photos/inventory.py "$EXPORT" --annual-gb 250 --copy "$SECOND_COPY"
 ```
 
+If the source app reports originals that could not be exported, add `--unexported N` to either command with the count of missing source items. Do not subtract folder file counts from library totals. A positive count requires review and withholds the capacity projection even if both folders match. An omitted count is reported as null, meaning unknown. Supply zero only after checking the source.
+
 Exit 0 means the estimate completed or both trees matched by SHA-256 including duplicate counts. Names and folder structure can differ. Exit 1 means review empty, unreadable, linked, changing, missing or extra files, library bundles or detected placeholders. Placeholder detection is best effort. Exit 2 means invalid input. Resolve discrepancies privately and rerun from a stable export. Hidden files count too. Never delete extras based on a mismatch.
 
-A match on the same filesystem is useful for testing only. Different filesystem IDs also cannot prove independent hardware. Verify physical separation yourself. A match cannot establish source completeness, correct metadata, album membership, decodability or recoverability. Check those separately during the restore drill.
+A nonzero `shared_files` count means files in the second folder refer to the same filesystem objects as originals, for example through hard links. These require review even when the content and counts match. A match on the same filesystem is useful for testing only. Different filesystem IDs also cannot prove independent hardware. Verify physical separation yourself. A match cannot establish source completeness, correct metadata, album membership, decodability or recoverability. Check those separately during the restore drill.
 
 ## Check storage on the Linux media host
 
