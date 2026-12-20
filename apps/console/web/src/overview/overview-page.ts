@@ -22,6 +22,7 @@ import { historyPanel } from "./overview-history-panel.ts";
 import { OverviewDef, OverviewMessage } from "./overview-page-def.ts";
 import { PhotosCapacity, photosPanel } from "./photos-capacity.ts";
 import { needsRecovery, recoveryPanel } from "./photos-recovery.ts";
+import { photosService } from "./photos-service.ts";
 
 import "./overview.css";
 
@@ -164,17 +165,19 @@ const Overview = OverviewDef.make({
     const photos = AsyncResult.isSuccess(h.queries.photos)
       ? h.queries.photos.value
       : null;
-    const urgent = photos?.state === "pressure";
+    const apps =
+      workloadReading.state === "live" &&
+      workloadReading.data?.deploymentStatus === "live"
+        ? workloadReading.data.deployments
+        : null;
+    const service = photosService(apps);
+    const urgent = photos?.state === "pressure" || service.urgent;
     const recovery = photos?.recovery;
     const failed = needsRecovery(recovery);
     const watch = reading.data;
     const current = reading.state === "live" && watch?.status === "live";
     const health = healthOf({
-      apps:
-        workloadReading.state === "live" &&
-        workloadReading.data?.deploymentStatus === "live"
-          ? workloadReading.data.deployments
-          : null,
+      apps,
       jobs:
         batchReading.state === "live" && batchReading.data?.jobStatus === "live"
           ? batchReading.data.jobs
@@ -185,10 +188,10 @@ const Overview = OverviewDef.make({
       body: h.div
         .class("overview-section-stack")
         .children(
-          urgent ? photosPanel(h, photos) : null,
+          urgent ? photosPanel(h, photos, service) : null,
           failed ? recoveryPanel(h, recovery) : null,
           attentionPanel(h, health),
-          urgent ? null : photosPanel(h, photos),
+          urgent ? null : photosPanel(h, photos, service),
           failed ? null : recoveryPanel(h, recovery),
           watch
             ? h.div

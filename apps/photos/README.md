@@ -107,3 +107,9 @@ The response reports available and total bytes for a current media reading. Belo
 The same owner check protects recovery data. A future publisher should refresh `/run/photos-evidence/recovery.json` every five minutes from a successful `history.py "$HISTORY" summary` run. Replace the file atomically, keep its original observation time and never copy the SQLite database. The reader accepts at most 8 KiB. No transfer is provisioned here.
 
 Overview treats reports over 15 minutes old as stale. It flags recovery points older than 24 hours and recommends another drill after 90 days. A failed attempt remains visible alongside the previous successful point. A missing or inconsistent summary leaves recovery unknown even when the disk is healthy.
+
+### Service status and Immich access
+
+Overview uses the live app inventory for the Photos server, database and cache. All three must have current observations and meet their readiness targets before Console reports the services ready. The staged probes check listening ports. They cannot verify sign-in, external access, uploads or whether a device has synced. A paused pilot has all three targets set to zero.
+
+Keep `CONSOLE_PHOTOS_LINK` unset until the dedicated Photos proxy has passed the [access checks](../../docs/family-cloud-plan.md). Then set it to `true` on Console through the reviewed deployment. Only the configured owner sees the link. Console uses the tailnet label of its own HTTPS host and the reserved name `photos`. Direct IPs, unrelated domains and alternate ports do not produce a link. Opening Immich uses its own login. No Console token is passed.

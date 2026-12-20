@@ -30,10 +30,10 @@ for (const width of [320, 390, 1280, 1920]) {
       }, info) => {
         await page.setViewportSize({ height: 900, width });
         await page.emulateMedia({ reducedMotion: "reduce" });
-        const panel = page.getByRole("region", { name: "Photos storage" });
+        const panel = page.getByRole("region", { exact: true, name: "Photos" });
         await page.route(
           "**/api/photos/capacity",
-          (route) => route.fulfill({ json: data }),
+          (route) => route.fulfill({ json: { ...data, tailnet: "fixture" } }),
           { times: 1 }
         );
         await page.goto(console.url);
@@ -43,6 +43,13 @@ for (const width of [320, 390, 1280, 1920]) {
         }
         await expect(shell).toHaveAttribute("data-theme", theme);
         await expect(panel).toHaveAttribute("data-state", data.state);
+        await expect(
+          panel.getByRole("link", { name: "Open Immich" })
+        ).toHaveAttribute(
+          "href",
+          ["https://photos", "fixture", "ts", "net/"].join(".")
+        );
+        await expect(panel).toContainText("Service status unknown");
         if (data.state === "pressure") {
           await expect(
             page.locator(".overview-section-stack > :first-child")
@@ -74,6 +81,6 @@ test("Overview hides Photos storage without owner access", async ({
   expect(denied.status()).toBe(403);
   await expect(page.locator(".overview-attention")).toBeVisible();
   await expect(
-    page.getByRole("region", { name: "Photos storage" })
+    page.getByRole("region", { exact: true, name: "Photos" })
   ).toHaveCount(0);
 });
