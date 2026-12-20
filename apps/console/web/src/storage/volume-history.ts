@@ -3,8 +3,12 @@ import { TimeSeriesChart } from "@homelab/design/TimeSeriesChart";
 import { AsyncResult } from "effect/reactivity";
 
 import { AppRoute } from "../registry/routes.ts";
-import { formatBytes } from "./storage-format.ts";
-import { StorageMessage, StoragePageDef } from "./storage-page-def.ts";
+import { formatBytes, utilizationLabel, valueOf } from "./storage-format.ts";
+import {
+  StorageMessage,
+  StoragePageDef,
+  observationOf,
+} from "./storage-page-def.ts";
 
 const Page = StoragePageDef;
 
@@ -27,6 +31,10 @@ export const VolumeHistory = Page.fragment(
     const volume = snapshot?.volumes.find(
       (entry) => entry.claim === claim && entry.namespace === namespace
     );
+    const sample =
+      volume && (node || volume.observations.length === 1)
+        ? observationOf(volume, node)
+        : undefined;
     const selected = AsyncResult.match(h.queries.history, {
       onFailure: () =>
         h.p.attrs({ role: "alert" }).children("Volume history query failed."),
@@ -38,9 +46,9 @@ export const VolumeHistory = Page.fragment(
         if (value.state !== "ok") {
           const messages = {
             denied: "Metrics access denied.",
-            failed: "History response could not be read. Reload to retry.",
+            failed: "History could not be read. Retrying automatically.",
             "no-samples": "No historical samples for this scope.",
-            unavailable: "Metrics history unavailable. Reload to retry.",
+            unavailable: "History unavailable. Retrying automatically.",
           } as const;
           return h.p
             .attrs({
@@ -54,7 +62,7 @@ export const VolumeHistory = Page.fragment(
         const subject =
           node === undefined
             ? `${namespace}/${claim} · highest machine reading`
-            : `${namespace}/${claim} · node ${node}`;
+            : `${namespace}/${claim} · machine ${node}`;
         return TimeSeriesChart(h, {
           format: formatBytes,
           hoverAt,
@@ -64,39 +72,29 @@ export const VolumeHistory = Page.fragment(
         });
       },
     });
-    const selectedNodes = [
-      ...new Set(
-        volume === undefined
-          ? []
-          : volume.observations.flatMap(({ node: name }) =>
-              name === null ? [] : [name]
-            )
-      ),
-    ].toSorted();
+    const machine = node ?? sample?.node;
     return h.section
       .class("storage-detail")
       .attrs({ "aria-labelledby": "storage-detail-title" })
       .children(
         h.div.class("storage-detail-heading").children(
           h.div.children(
-            h.span
-              .class("storage-eyebrow")
-              .children(`APPLICATION VOLUME · ${range}`),
+            h.span.class("storage-eyebrow").children(`App volume · ${range}`),
             h.h2
               .attrs({ id: "storage-detail-title" })
               .children(`${namespace}/${claim}`),
-            node
+            machine
               ? h.p.children(
                   "Machine · ",
                   h.a
                     .attrs({
-                      href: AppRoute.Machine.href({ params: { name: node } }),
+                      href: AppRoute.Machine.href({
+                        params: { name: machine },
+                      }),
                     })
-                    .children(node)
+                    .children(machine)
                 )
-              : h.p.children(
-                  `Highest reading across machines (${selectedNodes.length || "count unknown"}).`
-                )
+              : h.p.children("Highest reported usage across machines")
           ),
           h.button
             .class("button", "button-secondary", "button-sm")
@@ -104,6 +102,26 @@ export const VolumeHistory = Page.fragment(
             .on("click", StorageMessage.ClearSelection())
             .children("Close detail")
         ),
+        sample
+          ? h.dl.class("volume-facts").children(
+              ...[
+                { label: "Used", value: valueOf(sample.used, "used") },
+                {
+                  label: "Free",
+                  value: valueOf(sample.available, "free space"),
+                },
+                {
+                  label: "Capacity",
+                  value: valueOf(sample.capacity, "capacity"),
+                },
+                { label: "Full", value: utilizationLabel(sample) },
+              ].map(({ label, value }) =>
+                h.div
+                  .key(label)
+                  .children(h.dt.children(label), h.dd.children(value))
+              )
+            )
+          : null,
         selected,
         h.details.children(
           h.summary.children("How to read this history"),

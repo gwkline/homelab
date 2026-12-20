@@ -7,6 +7,7 @@ import type {
 import { AppRoute } from "../registry/routes.ts";
 import { formatBytes } from "./storage-format.ts";
 import { fastestChangeOf, StoragePageDef } from "./storage-page-def.ts";
+import { volumeLink } from "./volume-link.ts";
 
 const Page = StoragePageDef;
 
@@ -48,14 +49,11 @@ export const Growth = Page.fragment(
       series.node !== null && props.machines.has(series.node)
         ? series.node
         : undefined;
-    const scopeHref = AppRoute.Storage.href({
-      search: {
-        claim: props.volume.claim,
-        namespace: props.volume.namespace,
-        node: series.node ?? undefined,
-        range: props.range,
-      },
-    });
+    const scopeHref = volumeLink(
+      h.props.route,
+      props.volume,
+      series.node ?? undefined
+    );
     return h.span
       .attrs({
         title: `Samples ${sampleTimes}; ${series.node === null ? "node unknown" : `node ${series.node}`}. Percent is relative to the first used-bytes sample.`,

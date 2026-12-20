@@ -16,6 +16,7 @@ import {
   observationOf,
 } from "./storage-page-def.ts";
 import { VolumeHistory } from "./volume-history.ts";
+import { volumeLink } from "./volume-link.ts";
 
 import "./storage.css";
 
@@ -39,6 +40,8 @@ const StoragePage = StoragePageDef.make({
       return route._tag === "Storage"
         ? $.run(
             Router.patchSearch(AppRoute, route, {
+              backNamespace: undefined,
+              backNode: undefined,
               claim: undefined,
               namespace: value || undefined,
               page: undefined,
@@ -51,6 +54,7 @@ const StoragePage = StoragePageDef.make({
       return route._tag === "Storage"
         ? $.run(
             Router.patchSearch(AppRoute, route, {
+              backNode: route.search.claim ? value || undefined : undefined,
               node: value || undefined,
               page: undefined,
             }).pipe(Command.asNoop)
@@ -94,9 +98,11 @@ const StoragePage = StoragePageDef.make({
       return route._tag === "Storage"
         ? $.run(
             Router.patchSearch(AppRoute, route, {
+              backNamespace: undefined,
+              backNode: undefined,
               claim: undefined,
-              namespace: undefined,
-              node: undefined,
+              namespace: route.search.backNamespace,
+              node: route.search.backNode,
             }).pipe(Command.asNoop)
           )
         : $.model;
@@ -126,6 +132,8 @@ const StoragePage = StoragePageDef.make({
       return route._tag === "Storage"
         ? $.run(
             Router.patchSearch(AppRoute, route, {
+              backNamespace: undefined,
+              backNode: undefined,
               claim: undefined,
               filter: undefined,
               namespace: undefined,
@@ -223,14 +231,7 @@ const StoragePage = StoragePageDef.make({
                     )
                       ? used.value
                       : 0,
-                  href: AppRoute.Storage.href({
-                    search: {
-                      ...route.search,
-                      claim: volume.claim,
-                      namespace: volume.namespace,
-                      node: sample?.node ?? undefined,
-                    },
-                  }),
+                  href: volumeLink(route, volume, sample?.node ?? undefined),
                   label: `${volume.namespace}/${volume.claim}`,
                   shortLabel: volume.claim,
                 };

@@ -5,6 +5,8 @@ import type { NavEntry } from "../registry/page.ts";
 
 export const StorageRoute = Route.make("/storage", {
   search: {
+    backNamespace: Schema.optional(Schema.String),
+    backNode: Schema.optional(Schema.String),
     claim: Schema.optional(Schema.String),
     dir: Schema.optional(Schema.Literals(["asc", "desc"])),
     disk: Schema.optional(Schema.String),
