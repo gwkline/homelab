@@ -1,6 +1,10 @@
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 
+// Raw Photos logs can include private filenames and account details.
+export const podLogsRestricted = (namespace: string | undefined): boolean =>
+  namespace === "photos";
+
 export const PodLogLine = Schema.Struct({
   at: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   line: Schema.String,

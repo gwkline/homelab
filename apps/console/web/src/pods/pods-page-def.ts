@@ -1,3 +1,4 @@
+import { podLogsRestricted } from "@homelab/api/pod-logs";
 import { Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { UiSchema } from "effect/ui";
@@ -61,7 +62,11 @@ export const PodsPageDef = Html.component({
     },
     logs: {
       args: ({ model, props, queries }) => {
-        if (!model.logsOpen || props.route._tag !== "Pod") {
+        if (
+          !model.logsOpen ||
+          props.route._tag !== "Pod" ||
+          podLogsRestricted(props.route.params.namespace)
+        ) {
           return;
         }
         if (!AsyncResult.isSuccess(queries.pod)) {

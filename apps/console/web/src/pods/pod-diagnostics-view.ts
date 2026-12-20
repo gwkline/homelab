@@ -1,5 +1,6 @@
 // slop: one lazy Pod detail fragment keeps diagnostics controls and states together
 import type { EventsWatch, TimelineEvent } from "@homelab/api/events";
+import { podLogsRestricted } from "@homelab/api/pod-logs";
 import type { PodLogsWatch } from "@homelab/api/pod-logs";
 import type { Pod, PodTermination } from "@homelab/domain/pod";
 import type { AsyncResult } from "effect/reactivity";
@@ -169,7 +170,13 @@ export const PodDiagnostics = <M>(
     .attrs({ "aria-label": "Diagnostics" })
     .children(
       h.h2.children("Containers"),
-      PodLogViewer(h, pod, logs, controls, onLogChange),
+      podLogsRestricted(pod?.namespace)
+        ? h.p
+            .attrs({ role: "note" })
+            .children(
+              "Console hides Photos logs because they can include filenames and account details."
+            )
+        : PodLogViewer(h, pod, logs, controls, onLogChange),
       pod === null
         ? h.p
             .attrs({ role: "status" })
