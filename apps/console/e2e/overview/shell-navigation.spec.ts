@@ -174,3 +174,29 @@ test("navigation groups everyday destinations and keeps technical tools under Ad
   }
   // oxlint-enable no-await-in-loop
 });
+
+const bounds = (el: Element) => {
+  const { x, width } = el.getBoundingClientRect();
+  return { width, x };
+};
+
+test("machine feed stays separate from search across header breakpoints", async ({
+  console,
+  page,
+}) => {
+  await page.goto(console.url);
+  const feed = page.locator(".connection-label");
+  await expect(feed).toContainText("Machine feed");
+  await expect(feed).toContainText("live");
+  // oxlint-disable no-await-in-loop -- resize the same header around each breakpoint.
+  for (const width of [320, 390, 720, 721, 896, 897, 1280, 1920]) {
+    await page.setViewportSize({ height: 820, width });
+    const search = await page.locator(".palette-trigger").evaluate(bounds);
+    const status = await feed.evaluate(bounds);
+    const theme = await page.locator(".theme-toggle").evaluate(bounds);
+    expect(search.x + search.width).toBeLessThan(status.x);
+    expect(status.x + status.width).toBeLessThan(theme.x);
+    expect(theme.x + theme.width).toBeLessThanOrEqual(width);
+  }
+  // oxlint-enable no-await-in-loop
+});

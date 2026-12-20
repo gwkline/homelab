@@ -26,10 +26,10 @@ const statusOf = (
     return { data: "warn", word: "reconnecting" };
   }
   if (reading.state === "denied") {
-    return { data: "danger", word: "permission denied" };
+    return { data: "danger", word: "no access" };
   }
   if (reading.state === "down") {
-    return { data: "danger", word: "down" };
+    return { data: "danger", word: "offline" };
   }
   return { data: "info", word: "connecting…" };
 };
@@ -58,17 +58,19 @@ export const ShellStatusbar = Html.component({
     const status = statusOf(reading);
     const asOf = clockOf(reading.asOf);
     return h.header
-      .attrs({ "aria-label": "Cluster status" })
+      .attrs({ "aria-label": "Machine feed status" })
       .class("statusbar")
       .children(
         h.div.class("statusbar-inner").children(
           h.span
             .class("connection-label")
-            .children(Status(h, status.data, status.word)),
+            .children(
+              h.span.children("Machine feed"),
+              Status(h, status.data, status.word)
+            ),
           asOf === null
             ? null
-            : h.span.class("status-asof").children(`data as of ${asOf}`),
-          h.span.class("status-readonly").children("Read-only"),
+            : h.span.class("status-asof").children(`as of ${asOf}`),
           h.div.class("statusbar-actions").children(
             h.button
               .attrs({

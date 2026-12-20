@@ -153,12 +153,13 @@ export const ShellSidebar = <M>(
                     .on("click", options.onNavigate)
                     .class("sidebar-link")
                     .children(
-                      Icon(h, { name: entry.icon }),
+                      Icon(h, { name: entry.icon, size: "1rem" }),
                       h.span.children(entry.label)
                     )
                 )
               )
             )
           )
-      )
+      ),
+      h.span.class("status-readonly").children("Read-only console")
     );
