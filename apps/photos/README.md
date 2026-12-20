@@ -46,6 +46,32 @@ python3 apps/photos/recovery.py verify "$RESTORED" "$PRIVATE_REFERENCE"
 5. Stop on any nonzero exit. A mismatch names only the affected sections. Missing inputs, links, unreadable files and malformed references fail closed. A successful check covers relative names, file contents and directory structure. It cannot prove ownership, valid SQL, correct permissions, inclusion of every original, a consistent snapshot or working privacy controls.
 6. Follow the version-specific restore procedure on an isolated instance with no production storage or network access. Verify the [two-account recovery tests](../../docs/family-cloud-plan.md#4-prove-recovery-before-bulk-import), including private downloads and revocation. Record the recovery point, elapsed time, destination, failures and next drill privately. A file verification alone must never mark a restore drill successful.
 
+### Record backup attempts and restore drills
+
+Keep a private log on an independent Linux recovery host. Use a directory accessible only to the operator. Initialize once with a path outside Git and outside the snapshots. Keep a separate copy of the log. Never mount the database in Console.
+
+```sh
+python3 apps/photos/history.py "$HISTORY" init
+```
+
+Record **each destination separately**. Use Unix seconds throughout. The recovery point is the time of the consistent source snapshot. A slow copy does not make old data newer. Record a pass only after checking completion on the independent local target or encrypted offsite target. Record failures even when no snapshot was produced.
+
+```sh
+python3 apps/photos/history.py "$HISTORY" backup local --point "$POINT" --finished "$FINISHED" --passed
+python3 apps/photos/history.py "$HISTORY" backup offsite --finished "$FAILED_AT" --failed
+```
+
+For a drill, record the start before retrieving data. Record the finish after the last check or at failure. The four flags attest to a successful file comparison, an isolated restore without the primary host or phone, a working library with correct metadata and albums, and the two-account privacy and revocation checks above. Use `--failed` without the confirmation flags if any step fails.
+
+```sh
+python3 apps/photos/history.py "$HISTORY" drill local --point "$POINT" --started "$STARTED" --finished "$FINISHED" --passed --files --isolated --library --privacy
+python3 apps/photos/history.py "$HISTORY" summary
+```
+
+The summary contains seven recent attempts per operation and destination, newest first, plus the last reported success. A newer failure stays visible alongside an older success. Empty history means no recorded attempts. An unavailable log exits 1. Never substitute empty history for a read error. The summary timestamp records when the log was read. Judge the 24-hour recovery target against the snapshot point and the one-day sample restore target against the drill duration. Repeat drills quarterly and after moves.
+
+These are operator reports. The recorder does not run a backup, independently verify attestations, or send data to Console. Keep detailed evidence privately alongside the log.
+
 ## Stage independent disk alerts
 
 The optional [service](systemd/photos-disk.service) and [timer](systemd/photos-disk.timer) run on the Linux storage host. They do not require Console, Grafana, Kubernetes API access or access to media contents. This is a local monitor. A powered-off server, lost network, absent credential or stopped timer can prevent delivery. Arrange independent missed-check monitoring before relying on it.
