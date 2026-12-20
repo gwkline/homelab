@@ -56,7 +56,8 @@ class Boundary(unittest.TestCase):
             self.assertIs(pod["automountServiceAccountToken"], False)
             self.assertTrue(pod["securityContext"]["runAsNonRoot"])
             self.assertEqual(pod["securityContext"]["seccompProfile"]["type"], "RuntimeDefault")
-            self.assertNotIn("initContainers", pod)
+            if name != "immich-server":
+                self.assertNotIn("initContainers", pod)
             container, = pod["containers"]
             self.assertRegex(container["image"], r"@sha256:[0-9a-f]{64}$")
             self.assertIs(container["securityContext"]["allowPrivilegeEscalation"], False)
@@ -73,6 +74,19 @@ class Boundary(unittest.TestCase):
                 self.assertEqual(env["PGDATA"]["value"], "/var/lib/postgresql/19/docker")
                 self.assertEqual(env["POSTGRES_PASSWORD"]["valueFrom"]["secretKeyRef"]["name"], "photos-db-bootstrap")
             elif name == "immich-server":
+                self.assertNotIn("fsGroup", pod["securityContext"])
+                guard, = pod["initContainers"]
+                self.assertEqual(guard["image"], container["image"])
+                self.assertEqual(guard["command"], ["node", "/etc/immich/check-media.mjs", "/volume"])
+                self.assertEqual(guard["env"], [{"name": "PHOTOS_VOLUME_ID", "valueFrom": {
+                    "configMapKeyRef": {"name": "photos-volume", "key": "id"}}}])
+                self.assertEqual(guard["securityContext"], {"allowPrivilegeEscalation": False,
+                    "readOnlyRootFilesystem": True, "capabilities": {"drop": ["ALL"]}})
+                self.assertCountEqual(guard["volumeMounts"], [
+                    {"name": "media", "mountPath": "/volume", "readOnly": True},
+                    {"name": "settings", "mountPath": "/etc/immich", "readOnly": True}])
+                self.assertEqual([m for m in container["volumeMounts"] if m["name"] == "media"],
+                                 [{"name": "media", "mountPath": "/data", "subPath": "library"}])
                 self.assertEqual(mounts["/data"]["persistentVolumeClaim"]["claimName"], "photos-media")
                 self.assertIn("sizeLimit", mounts["/cache"]["emptyDir"])
                 self.assertEqual(env["DB_USERNAME"]["value"], "immich_app")

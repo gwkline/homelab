@@ -12,6 +12,7 @@ configMapGenerator:
     namespace: photos
     files:
       - config.json
+      - check-media.mjs
 
 components:
   - ../../components/labels
