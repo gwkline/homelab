@@ -56,7 +56,7 @@ export const NamespaceList = <M>(
               `Pods ${countText(row.pods)} · Services ${countText(row.services)}`
             )
           ),
-          PodActivity(h, row)
+          row.pods === 0 ? null : PodActivity(h, row)
         )
       )
     );
@@ -70,10 +70,14 @@ export const NamespaceDetail = <M>(h: Html.H<M>, row: NamespaceRow) => {
       h.p.children(`${row.phase} · created ${localTimestamp(row.created)}`),
       h.section.children(
         h.h2.children(`Pods · ${countText(row.pods)}`),
-        PodActivity(h, row),
-        h.p.children(
-          "Ready counts pods with all containers ready. Pending and failed are separate phase counts."
-        ),
+        row.pods === 0
+          ? h.p.children("No pods observed.")
+          : PodActivity(h, row),
+        row.pods
+          ? h.p.children(
+              "Ready counts pods with all containers ready. Pending and failed are separate phase counts."
+            )
+          : null,
         h.a
           .attrs({ href: AppRoute.Pods.href({ search }) })
           .children("Browse pods")

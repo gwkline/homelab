@@ -209,6 +209,19 @@
     padding: var(--s2);
     white-space: normal;
   }
+  .pods-table-wrap td[data-label="Status"] {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-content: flex-start;
+    padding-top: 0;
+  }
+  .pods-table-wrap td[data-label="Status"]::before {
+    display: none;
+  }
+  .pods-table-wrap tr > th[scope="row"] {
+    padding-bottom: var(--s1);
+    border-bottom: 0;
+  }
   .pods-table-wrap td::before {
     content: attr(data-label);
     color: var(--fg-muted);

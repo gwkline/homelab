@@ -153,7 +153,7 @@ test("empty and terminating groups fit on a small phone", async ({
   const item = page.locator(".namespace-list li").filter({ hasText: name });
   await expect(item).toContainText("Terminating");
   await expect(item).toContainText("Pods 0 · Services 0");
-  await expect(item).toContainText("Ready 0");
+  await expect(item.locator(".namespace-activity")).toHaveCount(0);
   expect(await item.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
     true
   );

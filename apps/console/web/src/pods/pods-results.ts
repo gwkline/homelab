@@ -1,6 +1,7 @@
 import type { PodSummary } from "@homelab/domain/pod";
 import type { Html } from "effect/ui/html";
 
+import { issueKindsOf, reasonLabels, reasonOf } from "../issues/issues-data.ts";
 import { AppRoute } from "../registry/routes.ts";
 import { PodsPageDef } from "./pods-page-def.ts";
 
@@ -13,6 +14,20 @@ const columns = [
   "node",
 ] as const;
 type Column = (typeof columns)[number];
+
+export const podState = (pod: PodSummary) => {
+  const kinds = issueKindsOf(pod);
+  if (kinds.includes("unhealthy") || kinds.includes("unscheduled")) {
+    return reasonLabels[reasonOf({ kinds, pod })];
+  }
+  if (pod.waitingReason) {
+    return pod.waitingReason;
+  }
+  if (pod.phase === "Running" && kinds.includes("unready")) {
+    return reasonLabels.readiness;
+  }
+  return pod.phase === "Pending" ? "Waiting to start" : pod.phase;
+};
 
 const readinessText = (pod: PodSummary): string => {
   if (pod.phase === "Succeeded") {
@@ -58,7 +73,9 @@ const MobileSort = PodsPageDef.fragment(
         }))
         .children(
           ...columns.map((column) =>
-            h.option.attrs({ value: column }).children(`Sort by ${column}`)
+            h.option
+              .attrs({ value: column })
+              .children(`Sort by ${column === "phase" ? "status" : column}`)
           )
         ),
       h.button
@@ -118,7 +135,7 @@ export const PodsResults = PodsPageDef.fragment(
                     h.button
                       .class("button", "button-ghost", "button-sm")
                       .attrs({
-                        "aria-label": `Sort by ${column}`,
+                        "aria-label": `Sort by ${column === "phase" ? "status" : column}`,
                         type: "button",
                       })
                       .on("click", () => ({
@@ -130,7 +147,9 @@ export const PodsResults = PodsPageDef.fragment(
                         sort: column,
                       }))
                       .children(
-                        `${column.at(0)?.toUpperCase() ?? ""}${column.slice(1)}`
+                        column === "phase"
+                          ? "Status"
+                          : `${column.at(0)?.toUpperCase() ?? ""}${column.slice(1)}`
                       )
                   )
               )
@@ -156,14 +175,11 @@ export const PodsResults = PodsPageDef.fragment(
                   .attrs({ "data-label": "Namespace" })
                   .children(pod.namespace),
                 h.td
-                  .attrs({ "data-label": "Phase" })
+                  .attrs({ "data-label": "Status" })
                   .children(
-                    pod.phase,
-                    pod.waitingReason === null
-                      ? null
-                      : h.span
-                          .class("pods-waiting")
-                          .children(` · ${pod.waitingReason}`)
+                    h.span
+                      .class(issueKindsOf(pod).length > 0 ? "pods-waiting" : "")
+                      .children(podState(pod))
                   ),
                 h.td
                   .attrs({ "data-label": "Readiness" })

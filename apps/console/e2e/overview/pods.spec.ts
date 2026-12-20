@@ -16,7 +16,7 @@ test("pod collection navigation, namespaced identity, filters, sort and reload",
   await expect(page.getByRole("heading", { name: "Pods" })).toBeVisible();
   await expect(page.getByRole("table", { name: "Pods" })).toBeVisible();
   await expect(page.getByRole("row", { name: /crashy/u })).toContainText(
-    "Running"
+    "Keeps restarting after exiting"
   );
   await expect(page.getByRole("row", { name: /crashy/u })).toContainText(
     "0/1 ready"
@@ -33,7 +33,7 @@ test("pod collection navigation, namespaced identity, filters, sort and reload",
   ).toContainText("Unscheduled");
   await expect(
     page.getByRole("row", { name: /panel.*sandbox/u })
-  ).toContainText("Pending");
+  ).toContainText("Waiting for a machine");
   await page.getByText("Filters", { exact: true }).click();
   await page.getByRole("button", { name: "Sort by restarts" }).focus();
   await page.keyboard.press("Enter");
