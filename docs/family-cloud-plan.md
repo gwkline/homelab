@@ -63,7 +63,7 @@ Use two non-admin test accounts and a disposable album with HEIC, Live Photos, e
 
 Proposed targets after upload are at most 24 hours of lost changes and a usable sample library restored in one day. Time a full restore separately against measured bandwidth. Restore a consistent database and media snapshot into an isolated environment, compare the original manifest and confirm account boundaries and album membership. Record the date, duration, failures and next drill. Repeat quarterly and after storage migrations.
 
-Invite one relative for a two-week pilot. Expand only after the restore and access tests pass. Keep the source library until reconciliation is complete. Never infer completeness from a successful upload job alone.
+Follow the [owner runbook](photos-pilot.md) before inviting one relative for a two-week pilot. Expand only after the restore and access tests pass. Keep the source library until reconciliation is complete. Never infer completeness from a successful upload job alone.
 
 ### 5. Make the dashboard earn its space
 
