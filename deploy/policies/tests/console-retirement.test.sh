@@ -26,7 +26,6 @@ jq -e '
     and ([.rules[] | {apiGroups: (.apiGroups | sort), resources: (.resources | sort), verbs: (.verbs | sort)}]
       | sort_by([.apiGroups[0], .resources[0]])) == [
         {apiGroups: [""], resources: ["events", "namespaces", "nodes", "pods", "services"], verbs: ["list", "watch"]},
-        {apiGroups: [""], resources: ["pods/log"], verbs: ["get"]},
         {apiGroups: ["apps"], resources: ["deployments", "replicasets"], verbs: ["list", "watch"]},
         {apiGroups: ["batch"], resources: ["cronjobs", "jobs"], verbs: ["list", "watch"]},
         {apiGroups: ["networking.k8s.io"], resources: ["ingresses"], verbs: ["list", "watch"]}
@@ -35,6 +34,16 @@ jq -e '
   any(.[]; .kind == "ClusterRoleBinding" and .metadata.name == "console-reader"
     and .roleRef.kind == "ClusterRole" and .roleRef.name == "console-reader"
     and .subjects == [{kind: "ServiceAccount", name: "console", namespace: "agents"}]) and
+  any(.[]; .kind == "ClusterRole" and .metadata.name == "console-logs"
+    and .rules == [{apiGroups: [""], resources: ["pods/log"], verbs: ["get"]}]) and
+  ([.[] | select(.kind == "RoleBinding" or .kind == "ClusterRoleBinding")
+    | select(.roleRef.name == "console-logs" or
+        any(.subjects[]?; .kind == "ServiceAccount" and .name == "console" and .namespace == "agents"))
+    | [.kind, .metadata.namespace, .roleRef.kind, .roleRef.name, .subjects]] | sort) ==
+    ([["ClusterRoleBinding", null, "ClusterRole", "console-reader"],
+      ["RoleBinding", "agents", "ClusterRole", "console-logs"],
+      ["RoleBinding", "sandbox", "ClusterRole", "console-logs"]]
+      | map(. + [[{kind: "ServiceAccount", name: "console", namespace: "agents"}]]) | sort) and
   any(.[]; .kind == "PersistentVolumeClaim" and .metadata.namespace == "agents" and .metadata.name == "panel-stats"
     and .spec.resources.requests.storage == "1Gi") and
   ( [ .[] | select(.kind == "PersistentVolumeClaim" and .metadata.namespace == "agents" and .metadata.name == "panel-stats") ] | length ) == 1

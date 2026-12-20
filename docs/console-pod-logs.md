@@ -6,4 +6,15 @@ The Kubernetes response is decoded and redacted in the server before the RPC pro
 
 This is a conservative filter, not a complete secret detector. Application logs can contain credentials in formats the marker list does not recognize, and a previously safe line may become sensitive when combined with other context. Treat access to `pods/log` as access to potentially sensitive application data. Review the redaction rules and the applications' logging practices before enabling the permission. No live logs or cluster permissions were inspected for this change.
 
-The source RBAC change adds only `get` on the `pods/log` subresource to the Console reader ClusterRole. Repository deployment guidance requires a human to apply RBAC separately; this change does not apply it. Until that reviewed RBAC change is applied, Console reports denied logs and does not display response bodies.
+The Console reader has cluster-wide list and watch access to infrastructure metadata. Separate RoleBindings grant `get` on `pods/log` only in `agents` and `sandbox`. New namespaces have no log grant by default. The server also rejects `photos` before pod lookup, even during rollout.
+
+Apply the reviewed [Console RBAC](../deploy/console/base/rbac.yaml) separately. Verify the effective grant with the owner kubeconfig. Expect yes for agents and sandbox, then no for photos and cluster-wide access.
+
+```sh
+for ns in agents sandbox photos; do
+  KUBECONFIG=~/kubeconfig-homelab kubectl auth can-i get pods --subresource=log -n "$ns" --as=system:serviceaccount:agents:console
+done
+KUBECONFIG=~/kubeconfig-homelab kubectl auth can-i get pods --subresource=log --all-namespaces --as=system:serviceaccount:agents:console
+```
+
+A denial prints `no` and exits 1. Treat errors or missing output as inconclusive.

@@ -21,16 +21,20 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/console-e2e.XXXXXX")"
 KUBECONFIG="${WORK}/config"
 export KUBECONFIG
 OWNED=
+SANDBOX_OWNED=
 PF_PID=
 
 fail() { echo "FAIL: $1" >&2; exit 1; }
 cleanup() {
   rc=$?
   [ -z "$PF_PID" ] || kill "$PF_PID" 2>/dev/null || true
+  if [ -n "$SANDBOX_OWNED" ]; then
+    kubectl delete namespace sandbox --ignore-not-found --wait=true >/dev/null 2>&1 || true
+  fi
   if [ -n "$OWNED" ]; then
     kubectl delete pod "$POD" "$FIXTURE" -n "$NS" --ignore-not-found --wait=true >/dev/null 2>&1 || true
     kubectl delete secret console-runtime-e2e-auth -n "$NS" --ignore-not-found >/dev/null 2>&1 || true
-    kubectl delete clusterrolebinding/console-reader clusterrole/console-reader --ignore-not-found >/dev/null 2>&1 || true
+    kubectl delete clusterrolebinding/console-reader clusterrole/console-reader clusterrole/console-logs --ignore-not-found >/dev/null 2>&1 || true
     kubectl delete serviceaccount console -n "$NS" --ignore-not-found >/dev/null 2>&1 || true
     kubectl delete namespace "$NS" --ignore-not-found --wait=true >/dev/null 2>&1 || true
   fi
@@ -51,7 +55,8 @@ context="$(kubectl config current-context 2>/dev/null || true)"
 server="$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}' 2>/dev/null || true)"
 case "$server" in https://127.0.0.1:*|https://localhost:*|https://\[::1\]:*) ;; *) fail "API server ${server} is not loopback" ;; esac
 kubectl get namespace "$NS" >/dev/null 2>&1 && fail "namespace ${NS} already exists; refusing a non-disposable cluster"
-for object in serviceaccount/console clusterrole/console-reader clusterrolebinding/console-reader; do
+kubectl get namespace sandbox >/dev/null 2>&1 && fail "namespace sandbox already exists; refusing a non-disposable cluster"
+for object in clusterrole/console-logs serviceaccount/console clusterrole/console-reader clusterrolebinding/console-reader; do
   kubectl get "$object" -n "$NS" >/dev/null 2>&1 && fail "${object} already exists; refusing to overwrite it"
 done
 
@@ -62,6 +67,8 @@ kind load docker-image "$IMAGE" --name "$CLUSTER"
 echo "==> create isolated namespace and Console RBAC"
 kubectl create namespace "$NS" >/dev/null
 OWNED=1
+kubectl create namespace sandbox >/dev/null
+SANDBOX_OWNED=1
 kubectl apply -f deploy/console/base/rbac.yaml >/dev/null
 LOGIN=trial@example.invalid
 kubectl create secret generic console-runtime-e2e-auth -n "$NS" \
@@ -153,7 +160,10 @@ can get replicasets.apps no --all-namespaces
 can list secrets no --all-namespaces
 can list configmaps no --all-namespaces
 can list events.events.k8s.io no --all-namespaces
-can_subresource get pods log yes --all-namespaces
+can_subresource get pods log yes -n "$NS"
+can_subresource get pods log yes -n sandbox
+can_subresource get pods log no -n photos
+can_subresource get pods log no --all-namespaces
 can_subresource create pods exec no -n sandbox
 can_subresource get nodes proxy no
 can create deployments.apps no --all-namespaces

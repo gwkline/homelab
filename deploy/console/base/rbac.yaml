@@ -14,9 +14,6 @@ rules:
   - apiGroups: [""]
     resources: ["events", "namespaces", "nodes", "pods", "services"]
     verbs: ["list", "watch"]
-  - apiGroups: [""]
-    resources: ["pods/log"]
-    verbs: ["get"]
   - apiGroups: ["apps"]
     resources: ["deployments", "replicasets"]
     verbs: ["list", "watch"]
@@ -35,6 +32,44 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
   name: console-reader
+subjects:
+  - kind: ServiceAccount
+    name: console
+    namespace: agents
+---
+# Bind log access per namespace so new workloads stay private by default.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: console-logs
+rules:
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: console-logs
+  namespace: agents
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: console-logs
+subjects:
+  - kind: ServiceAccount
+    name: console
+    namespace: agents
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: console-logs
+  namespace: sandbox
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: console-logs
 subjects:
   - kind: ServiceAccount
     name: console
