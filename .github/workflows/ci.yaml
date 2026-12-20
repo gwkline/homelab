@@ -154,7 +154,7 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          git diff --name-only "$BASE_SHA" HEAD -- deploy/photos > "$RUNNER_TEMP/photos-changes"
+          git diff --name-only "$BASE_SHA" HEAD -- deploy/photos apps/photos/pilot.py > "$RUNNER_TEMP/photos-changes"
           if [ -s "$RUNNER_TEMP/photos-changes" ]; then
             sh deploy/photos/tests/runtime.sh
           fi
