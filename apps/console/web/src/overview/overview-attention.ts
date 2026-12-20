@@ -1,3 +1,4 @@
+import { Icon } from "@homelab/design/Icon";
 import type { Html } from "effect/ui/html";
 
 import { AppRoute } from "../registry/routes.ts";
@@ -38,9 +39,17 @@ export const attentionPanel = <M>(
                     href: item.href,
                   })
                   .children(
-                    h.span.children(item.kind),
-                    h.strong.children(item.name),
-                    h.span.children(item.detail)
+                    Icon(h, {
+                      name: item.unknown ? "clock" : "triangleAlert",
+                      size: "1.125rem",
+                    }),
+                    h.span
+                      .class("finding-copy")
+                      .children(
+                        h.strong.children(item.detail),
+                        h.span.children(item.kind, " · ", item.name)
+                      ),
+                    Icon(h, { name: "chevronRight" })
                   )
               )
             )
