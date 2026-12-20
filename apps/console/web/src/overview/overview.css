@@ -282,3 +282,31 @@
     gap: var(--s1);
   }
 }
+
+.photos-storage {
+  display: grid;
+  gap: var(--s2);
+}
+.photos-storage .overview-panel-heading {
+  flex-wrap: wrap;
+}
+.photos-storage h2,
+.photos-storage p {
+  margin: 0;
+}
+.photos-storage h2 {
+  font-size: var(--text-lg);
+}
+.photos-storage p {
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+}
+.photos-storage[data-state="pressure"] .capacity-fill {
+  background: var(--warn);
+}
+.photos-caption {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--s1) var(--s3);
+}
