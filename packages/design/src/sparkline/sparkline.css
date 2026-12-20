@@ -12,9 +12,10 @@
 .sparkline-tooltip {
   position: absolute;
   z-index: 2;
-  top: 0;
+  bottom: calc(100% + var(--s1));
   left: clamp(5rem, var(--spark-hover-x), calc(100% - 5rem));
-  max-width: min(18rem, calc(100% - var(--s2)));
+  width: max-content;
+  max-width: min(10rem, calc(100% - var(--s2)));
   margin: 0;
   padding: var(--s1) var(--s2);
   transform: translateX(-50%);
@@ -25,5 +26,13 @@
   box-shadow: var(--shadow-overlay);
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.sparkline-guide {
+  position: absolute;
+  inset-block: 0;
+  left: var(--spark-hover-x);
+  border-left: var(--hairline) dashed var(--fg-muted);
   pointer-events: none;
 }

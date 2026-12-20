@@ -12,6 +12,9 @@ test("a mounted Overview chart advances when the next real fixture sample arrive
   const chart = page.locator("svg.sparkline[data-sparkline-state=ok]").first();
   await expect(chart).toBeVisible();
   await chart.focus();
+  const caption = page.locator(".history-caption").first();
+  await expect(caption).toContainText("Last sample");
+  const firstCaption = (await caption.textContent()) ?? "";
   const firstPath = await chart.locator("path").getAttribute("d");
   const timeOrigin = await page.evaluate(() => performance.timeOrigin);
   const startedAt = performance.now();
@@ -21,6 +24,7 @@ test("a mounted Overview chart advances when the next real fixture sample arrive
       timeout: 60_000,
     })
     .not.toBe(firstPath);
+  await expect(caption).not.toHaveText(firstCaption);
   const elapsedMs = performance.now() - startedAt;
   expect(await page.evaluate(() => performance.timeOrigin)).toBe(timeOrigin);
   expect(
