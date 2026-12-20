@@ -301,6 +301,14 @@
   font-size: var(--text-sm);
   color: var(--fg-muted);
 }
+.photos-outage {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s3);
+}
+.photos-outage strong {
+  color: var(--warn);
+}
 .photos-storage[data-state="pressure"] .capacity-fill {
   background: var(--warn);
 }
