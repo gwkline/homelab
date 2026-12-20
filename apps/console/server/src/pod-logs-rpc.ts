@@ -1,4 +1,4 @@
-import { PodLogsRpcs } from "@homelab/api/pod-logs";
+import { podLogsRestricted, PodLogsRpcs } from "@homelab/api/pod-logs";
 import { Effect, Layer, Option, Semaphore, Stream } from "effect";
 
 import { MachinesState } from "./machines-state.ts";
@@ -75,6 +75,14 @@ export const PodLogsRpcHandlers = Layer.mergeAll(
       }) =>
         Stream.unwrap(
           Effect.gen(function* () {
+            if (podLogsRestricted(input.namespace)) {
+              return Stream.succeed({
+                containerRestarts: input.containerRestarts,
+                lines: [],
+                podUid: input.podUid,
+                status: "denied" as const,
+              });
+            }
             const observations = state.podDetailChanges(
               input.namespace,
               input.name

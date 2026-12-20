@@ -18,6 +18,10 @@ The photos namespace enforces restricted pod security and opts into image verifi
 
 [Kubernetes policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/) combine grants. The test checks the entire rendered policy set and the absence of Photos from the home deployment. This does not establish runtime enforcement. DNS queries can leave the cluster through the resolver. Node traffic and privileged administrator access require separate controls.
 
+## Console access
+
+The Console refuses current, previous and streaming container logs for the entire `photos` namespace before looking up a pod. Infrastructure metadata, including pod names and event reasons, remains visible to operators. The Console service account still has cluster-wide `pods/log` access. The RPC guard limits what the app serves. Review that grant before importing family data and keep family accounts out of the Console.
+
 ## Staged runtime
 
 Use the [Immich v4.0.0 release](https://github.com/immich-app/immich/releases/tag/v4.0.0) for a new disposable pilot only. The [rootless example](https://github.com/immich-app/immich/releases/download/v4.0.0/docker-compose.rootless.yml) supplies the user ID, PostgreSQL 19 with VectorChord 1.5.0 and Valkey 9 pairing. Image references pin registry index digests. The homelab signature policy covers first-party images only. Recheck upstream provenance, supported architectures and advisories before activation. Review major upgrades separately from any data migration.
