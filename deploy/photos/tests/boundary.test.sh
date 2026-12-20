@@ -9,7 +9,9 @@ for target in deploy/photos/base clusters/home; do
   kubectl label --local -f "$tmp/render.yaml" verify=render -o json > "$tmp/objects"
   jq -s . "$tmp/objects" > "$tmp/${target##*/}.json"
 done
-python3 -B deploy/photos/tests/boundary.py "$tmp/base.json" "$tmp/home.json"
+kubectl label --local -f deploy/photos/credentials.yaml verify=render -o json > "$tmp/credentials"
+jq -s . "$tmp/credentials" > "$tmp/credentials.json"
+python3 -B deploy/photos/tests/boundary.py "$tmp/base.json" "$tmp/home.json" "$tmp/credentials.json"
 
 # Run the exact script shipped in the rendered settings. The disposable
 # directory represents the root-disk fallback when a mount is absent.

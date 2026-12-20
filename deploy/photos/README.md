@@ -2,7 +2,7 @@
 
 This base is an offline staging target for [the family pilot](../../docs/family-cloud-plan.md). It stays out of the home cluster and deployer targets. Rendering the base creates no accounts, traffic, storage or credentials. The three Deployments have zero replicas. No public or tailnet entry points exist.
 
-Run the policy contract from the repository root with kubectl, jq and Python 3.9+.
+Run the policy contract from the repository root with kubectl, jq, Node.js 24 and Python 3.9+.
 
 ```sh
 deploy/photos/tests/boundary.test.sh
@@ -45,9 +45,20 @@ The server starts only after a read-only check of the `photos-media` claim. Keep
 
 The offline test runs the rendered check against disposable directories. It does not exercise the storage driver, container image or boot order.
 
+## Stage credentials separately
+
+[Credential manifests](credentials.yaml) stay outside both the workload base and the home deployment. Zero replicas do not stop External Secrets from syncing credentials. Keep these manifests unapplied until storage isolation and the access review pass.
+
+1. Create a dedicated `photos` vault containing only the three items and exact fields in the [inventory](../../docs/secrets-inventory.md#planned-photos-credentials). Use independent bootstrap and application passwords. Store the Valkey ACL file as a single field with the matching password hash. Preserve its line breaks. Do not copy the shared vault token or add Photos to the shared store.
+2. Give a new 1Password service account read access only to this vault. Provision its bootstrap token separately in `external-secrets` through the approved owner credential path. The shared store bootstrap script targets the existing homelab credential and must not be reused unchanged. Review who can change stores, create ExternalSecrets or launch pods in Photos before enabling sync.
+3. In an isolated trial with the namespace present, check the separate store and all three ExternalSecrets against the installed controller. Confirm the store accepts only Photos and the shared store still rejects Photos. Inspect readiness and synchronization conditions without printing secret data. Confirm the application role cannot perform administrator operations and the cache rejects unauthenticated access.
+4. Test rotation on disposable data. Coordinate password changes at the database and cache with the dependent application settings. Confirm the new credentials work after restart and the previous credentials fail. A successful sync alone does not update an initialized database role. Keep the server stopped on any mismatch.
+
+The offline contract checks the store, field mapping and workload references. It cannot verify actual vault permissions, controller behavior or credentials.
+
 ## Before activation
 
 1. Verify dedicated media mounts and independent recovery storage using the [host checks](../../apps/photos/README.md). Keep the database on a separate local SSD. Test missing mounts and low space on disposable data.
-2. Verify the pinned release and measured resource limits, then provision dedicated credentials. The shared 1Password store excludes this namespace. Use a scoped secret source for the planned references in the [inventory](../../docs/secrets-inventory.md).
+2. Verify the pinned release and measured resource limits, then provision dedicated credentials. The shared 1Password store excludes this namespace. Complete the [separate credential checks](#stage-credentials-separately).
 3. Verify policy enforcement in isolation with disposable workloads. Test both directions of each intended flow. Check that an unrelated pod using the same labels in another namespace cannot reach either backend, that the server cannot contact unrelated workloads or internet services directly, and that no proxy can reach registration.
 4. Only after owner setup, test a separate grant for the [dedicated Photos proxy](../tailscale/README.md#reserve-a-private-destination-for-photos). Verify denials, account isolation and restoration before inviting family. Update the offline-only assertion as part of the reviewed activation change.

@@ -5,7 +5,7 @@ import sys
 import unittest
 
 
-base, home = (json.loads(Path(path).read_text()) for path in sys.argv[1:])
+base, home, credentials = (json.loads(Path(path).read_text()) for path in sys.argv[1:])
 ports = {"immich-server": 2283, "immich-db": 5432, "immich-cache": 6379}
 
 
@@ -14,6 +14,70 @@ def selector(app):
 
 
 class Boundary(unittest.TestCase):
+    def test_separate_credential_source(self):
+        names = {
+            "photos-db-bootstrap": ["password"],
+            "photos-server": ["database-password", "cache-password"],
+            "photos-cache": ["users.acl"],
+        }
+        store = "onepassword-photos"
+        for obj in home + base:
+            self.assertNotIn(obj["metadata"]["name"], [store, *names])
+            self.assertNotEqual(obj.get("spec", {}).get("secretStoreRef", {}).get("name"), store)
+        self.assertCountEqual([obj["kind"] for obj in credentials],
+                              ["ClusterSecretStore"] + ["ExternalSecret"] * 3)
+        self.assertCountEqual([obj["metadata"]["name"] for obj in credentials], [store, *names])
+        for obj in credentials:
+            self.assertEqual(obj["apiVersion"], "external-secrets.io/v1")
+            name = obj["metadata"]["name"]
+            if obj["kind"] == "ClusterSecretStore":
+                self.assertEqual(name, store)
+                self.assertNotIn("namespace", obj["metadata"])
+                self.assertEqual(obj["spec"], {
+                    "conditions": [{"namespaces": ["photos"]}],
+                    "provider": {"onepasswordSDK": {
+                        "vault": "photos",
+                        "auth": {"serviceAccountSecretRef": {
+                            "namespace": "external-secrets",
+                            "name": "onepassword-photos-service-account", "key": "token"}},
+                    }},
+                })
+            else:
+                self.assertEqual(obj["metadata"]["namespace"], "photos")
+                self.assertEqual(obj["spec"], {
+                    "refreshInterval": "1h",
+                    "secretStoreRef": {"kind": "ClusterSecretStore", "name": store},
+                    "target": {"name": name, "creationPolicy": "Owner"},
+                    "data": [{"secretKey": key, "remoteRef": {"key": f"{name}/{key}"}}
+                             for key in names[name]],
+                })
+
+    def test_workload_credentials(self):
+        expected = {
+            "immich-server": {
+                "DB_PASSWORD": {"name": "photos-server", "key": "database-password"},
+                "REDIS_PASSWORD": {"name": "photos-server", "key": "cache-password"},
+            },
+            "immich-db": {"POSTGRES_PASSWORD": {"name": "photos-db-bootstrap", "key": "password"}},
+            "immich-cache": {},
+        }
+        for obj in base:
+            if obj["kind"] != "Deployment":
+                continue
+            name = obj["metadata"]["name"]
+            pod = obj["spec"]["template"]["spec"]
+            self.assertNotIn("imagePullSecrets", pod)
+            for container in pod["containers"] + pod.get("initContainers", []):
+                self.assertNotIn("envFrom", container)
+                refs = {e["name"]: e["valueFrom"]["secretKeyRef"] for e in container.get("env", [])
+                        if "secretKeyRef" in e.get("valueFrom", {})}
+                self.assertEqual(refs, expected.get(container["name"], {}))
+            for volume in pod["volumes"]:
+                self.assertNotIn("projected", volume)
+            self.assertEqual([v["secret"] for v in pod["volumes"] if "secret" in v],
+                             [{"secretName": "photos-cache", "defaultMode": 288}]
+                             if name == "immich-cache" else [])
+
     def test_log_collection(self):
         config, = (obj["data"]["config.alloy"] for obj in home
                    if obj["kind"] == "ConfigMap" and obj["metadata"]["name"] == "alloy-config")
