@@ -36,7 +36,9 @@ Only `album_matched` passes the byte comparison. `private_fixture_found` means a
 
 Restore each independent destination separately with primary storage unavailable. Follow the [restore procedure](../apps/photos/README.md#check-a-restored-photos-snapshot-without-the-original-host). On the isolated instance, use fresh sessions and fresh download folders. Before uploading anything or changing membership, confirm the restored accounts see the original two-card album and their own private cards. Repeat the private-card denials and the album comparison in section 2. Compare the restored sample media against the pre-loss state. Recheck revocation and verify any access removed since the backup stays revoked before reopening the service.
 
-Record failures, snapshot times and elapsed time [in the private history](../apps/photos/README.md#record-backup-attempts-and-restore-drills). Confirm the latest recovery point is within 24 hours and the sample library was usable within a day. Rehearse a lost phone by revoking its network access and application sessions. Verify denial on the old device and recovery on a replacement. Stop if either destination or identity recovery fails.
+Keep family access closed while checking for sessions and grants that were valid at the snapshot date. For each test account, sign in from a trusted replacement device. Confirm it can open its own private original and preview, then sign out all other sessions. Verify only the replacement session remains. While the simulated lost device still has a network route to the isolated instance, request the same original and preview again. Both must require a new login. Check that the replacement still works. Then remove the old device’s network access and verify it cannot reach Photos at all. Do not reconnect a real lost device for this test.
+
+Record failures, snapshot times and elapsed time [in the private history](../apps/photos/README.md#record-backup-attempts-and-restore-drills). Confirm the latest recovery point is within 24 hours and the sample library was usable within a day. Stop if either destination or identity recovery fails.
 
 ## 4. Run a two-week pilot
 
