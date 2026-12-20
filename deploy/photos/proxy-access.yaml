@@ -1,0 +1,24 @@
+# Separate activation step after the proxy has been checked while denied.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: photos-proxy-to-server
+  namespace: photos
+spec:
+  podSelector:
+    matchLabels:
+      app: immich-server
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: tailscale
+          podSelector:
+            matchLabels:
+              tailscale.com/parent-resource: photos
+              tailscale.com/parent-resource-ns: photos
+              tailscale.com/parent-resource-type: ingress
+      ports:
+        - protocol: TCP
+          port: 2283

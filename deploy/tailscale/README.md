@@ -77,7 +77,7 @@ The optional, undeployed Executor reads the suffix from ConfigMap `agents/tailne
 
 ## Reserve a private destination for Photos
 
-The [rendered manifest check](../../scripts/tailnet.jq) reserves the hostname `photos` and tag `tag:photos` for one dedicated Tailscale Ingress named `photos` in namespace `photos`. Its sole backend is `immich-server` on port 2283. No shared proxy, second route, operator tag or Funnel annotation is permitted on that ingress. The check does not provision the proxy or change tailnet access.
+The [rendered manifest check](../../scripts/tailnet.jq) reserves the hostname `photos` and tag `tag:photos` for one dedicated Tailscale Ingress named `photos` in namespace `photos`. Its sole backend is `immich-server` on port 2283. No shared proxy, second route, operator tag or Funnel annotation is permitted on that ingress. The check rejects any other ingress in the Photos namespace and requires unannotated internal Services there. The [two-stage private proxy trial](../photos/README.md#private-proxy-trial) stays out of the home deployment. The check does not provision the proxy or change tailnet access.
 
 Before enabling the proxy, review [operator tag ownership](https://tailscale.com/docs/kubernetes-operator/reference/tags) against the installed version and #492. Restrict who can change the ingress, backend Service and its endpoints. Verify the actual proxy identity after provisioning. Keep the default operator tag on existing services.
 
