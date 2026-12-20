@@ -13,10 +13,11 @@ Every runtime credential, where it comes from, and who consumes it. No secret va
 
 ## Planned Photos credentials
 
-These are required references in the inactive pilot. No ExternalSecrets are provisioned. The shared store excludes Photos. Use a separate, narrowly scoped source before activation.
+The [inactive Photos credential manifests](../deploy/photos/credentials.yaml) are outside the home deployment and the Photos workload base. The active vault and store above exclude Photos. The planned `onepassword-photos` store accepts only the `photos` namespace and uses a separate, read-only service account for a dedicated `photos` vault. No credentials are provisioned. The additional bootstrap token requires separate owner provisioning before activation.
 
 | Secret (keys) | Namespace | Planned 1Password item | Consumer |
 | --- | --- | --- | --- |
+| `onepassword-photos-service-account` (`token`) | external-secrets | Separate bootstrap credential for the `photos` vault only | ESO controller only |
 | `photos-db-bootstrap` (`password`) | photos | `photos-db-bootstrap` | PostgreSQL bootstrap only |
 | `photos-server` (`database-password`, `cache-password`) | photos | `photos-server` | Immich application role and Valkey login |
 | `photos-cache` (`users.acl`) | photos | `photos-cache` | Valkey ACL file with the default user's password hash corresponding to the server credential |
