@@ -30,10 +30,21 @@ def fingerprint(path, before):
         return digest.digest()
 
 
-def scan(root, verify):
+def check_readable(path, before):
+    # Estimation checks access without reading a whole library.
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb", buffering=0) as stream:
+        if os.fstat(fd) != before or not stream.read(1):
+            raise OSError
+
+
+def scan(root, verify, source_files=None):
     totals = Counter(files=0, bytes=0, photos=0, videos=0, other=0,
+                     photos_bytes=0, videos_bytes=0, other_bytes=0,
                      placeholders=0, unresolved=0)
     hashes = Counter()
+    identities = set()
+    shared = 0
 
     def error(_):
         totals["unresolved"] += 1
@@ -58,12 +69,23 @@ def scan(root, verify):
                     continue
                 if verify:
                     hashes[fingerprint(path, info)] += 1
+                    # Even matching content is not a second copy if both
+                    # directory entries point at the same filesystem object.
+                    identity = (info.st_dev, info.st_ino)
+                    if source_files is None:
+                        identities.add(identity)
+                    elif identity in source_files:
+                        shared += 1
+                else:
+                    check_readable(path, info)
                 totals["files"] += 1
                 totals["bytes"] += info.st_size
-                totals["photos" if ext in PHOTOS else "videos" if ext in VIDEOS else "other"] += 1
+                category = "photos" if ext in PHOTOS else "videos" if ext in VIDEOS else "other"
+                totals[category] += 1
+                totals[category + "_bytes"] += info.st_size
             except OSError as exc:
                 error(exc)
-    return totals, hashes
+    return totals, hashes, identities, shared
 
 
 def main():
@@ -71,33 +93,38 @@ def main():
     parser.add_argument("export", type=Path)
     parser.add_argument("--copy", type=Path, help="also hash and compare a separate static tree")
     parser.add_argument("--annual-gb", type=int, required=True, help="expected whole family additions")
+    parser.add_argument("--unexported", type=int, help="known source items missing from this export")
     args = parser.parse_args()
+    if args.unexported is not None and args.unexported < 0:
+        parser.error("missing item count must be nonnegative")
     if args.annual_gb < 0:
         parser.error("growth must be nonnegative")
     roots = [args.export] + ([args.copy] if args.copy else [])
     try:
-        if any(p.is_symlink() or not p.is_dir() or p.resolve().name.lower().endswith(".photoslibrary")
+        if any(p.is_symlink() or not p.is_dir() or any(
+                part.lower().endswith(".photoslibrary") for part in p.resolve(strict=True).parts)
                for p in roots):
             parser.error("use exported folders, without links or library bundles")
         if args.copy:
             a, b = (p.resolve(strict=True) for p in roots)
+            same_filesystem = a.stat().st_dev == b.stat().st_dev
             if a.samefile(b) or a in b.parents or b in a.parents:
                 parser.error("use separate, non-overlapping folders")
     except (RuntimeError, OSError):
         parser.error("cannot inspect the supplied folders")
-    source, expected = scan(args.export, bool(args.copy))
-    result = {"export": source, "annual_gb": args.annual_gb}
-    failed = bool(source["unresolved"] or not source["files"])
+    source, expected, identities, _ = scan(args.export, bool(args.copy))
+    result = {"export": source, "annual_gb": args.annual_gb, "unexported": args.unexported}
+    failed = bool(source["unresolved"] or not source["files"] or args.unexported)
     if not failed:
         # 20% for derived files and 25% free space, rounded up to decimal GB.
         projected = source["bytes"] + 3 * args.annual_gb * 10**9
         result["primary_gb_3y"] = -(-projected * 8 // (5 * 10**9))
     if args.copy:
-        copy, actual = scan(args.copy, True)
+        copy, actual, _, shared = scan(args.copy, True, identities)
         result.update(copy=copy, missing=sum((expected - actual).values()),
                       extra=sum((actual - expected).values()),
-                      same_filesystem=a.stat().st_dev == b.stat().st_dev)
-        failed |= bool(copy["unresolved"] or expected != actual)
+                      same_filesystem=same_filesystem, shared_files=shared)
+        failed |= bool(copy["unresolved"] or shared or expected != actual)
     result["status"] = "review" if failed else "matched" if args.copy else "estimate_only"
     print(json.dumps(result, indent=2))
     return int(failed)
