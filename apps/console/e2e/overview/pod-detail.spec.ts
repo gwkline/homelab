@@ -49,6 +49,7 @@ test("namespaced pod details distinguish duplicate names and expose observed sta
     page.getByRole("link", { exact: true, name: "server" })
   ).toBeVisible();
   await page.goto(`${console.url}/pods/sandbox/mixed-ready`);
+  await expect(page.locator(".pod-state strong")).toHaveText("Not ready");
   await expect(
     page.getByRole("heading", { exact: true, name: "Containers" })
   ).toBeVisible();

@@ -1,8 +1,9 @@
 import type { PodSummary } from "@homelab/domain/pod";
 import type { Html } from "effect/ui/html";
 
-import { issueKindsOf, reasonLabels, reasonOf } from "../issues/issues-data.ts";
+import { issueKindsOf } from "../issues/issues-data.ts";
 import { AppRoute } from "../registry/routes.ts";
+import { podState } from "./pod-state.ts";
 import { PodsPageDef } from "./pods-page-def.ts";
 
 const columns = [
@@ -14,20 +15,6 @@ const columns = [
   "node",
 ] as const;
 type Column = (typeof columns)[number];
-
-export const podState = (pod: PodSummary) => {
-  const kinds = issueKindsOf(pod);
-  if (kinds.includes("unhealthy") || kinds.includes("unscheduled")) {
-    return reasonLabels[reasonOf({ kinds, pod })];
-  }
-  if (pod.waitingReason) {
-    return pod.waitingReason;
-  }
-  if (pod.phase === "Running" && kinds.includes("unready")) {
-    return reasonLabels.readiness;
-  }
-  return pod.phase === "Pending" ? "Waiting to start" : pod.phase;
-};
 
 const readinessText = (pod: PodSummary): string => {
   if (pod.phase === "Succeeded") {

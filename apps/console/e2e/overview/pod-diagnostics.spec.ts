@@ -11,6 +11,9 @@ test("Pod diagnostics distinguish current, previous, recovered and replaced inst
   page,
 }, testInfo) => {
   await page.goto(`${console.url}/pods/sandbox/crashy`);
+  await expect(page.locator(".pod-state strong")).toHaveText(
+    "Keeps restarting after exiting"
+  );
   const diagnostics = page.getByRole("region", { name: "Diagnostics" });
   await expect(diagnostics).toContainText("Waiting · CrashLoopBackOff");
   await expect(diagnostics).toContainText("Restarts · 4");

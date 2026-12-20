@@ -3,6 +3,7 @@ import type { PodDetailWatch } from "@homelab/api/machines";
 import type { PodLogsWatch } from "@homelab/api/pod-logs";
 import { Freshness } from "@homelab/design/Freshness";
 import { PageLayout } from "@homelab/design/PageLayout";
+import { podSummaryOf } from "@homelab/domain/pod";
 import type { AsyncResult } from "effect/reactivity";
 import type { Html } from "effect/ui/html";
 
@@ -11,6 +12,7 @@ import { localTimestamp } from "../data/time.ts";
 import { AppRoute } from "../registry/routes.ts";
 import { encodeWorkloadsSearch } from "../workloads/workloads-search.ts";
 import { PodDiagnostics } from "./pod-diagnostics-view.ts";
+import { podState } from "./pod-state.ts";
 
 export interface PodLogControls {
   readonly logsContainer: string | null;
@@ -77,21 +79,10 @@ const PodIdentity = <M>(
   );
 
 const PodState = <M>(h: Html.H<M>, pod: NonNullable<PodDetailWatch["pod"]>) => {
-  const waiting = pod.containers.find(
-    (container) => container.state?._tag === "Waiting"
-  );
-  const ready = pod.containers.filter(
-    (container) => container.ready === true
-  ).length;
+  const summary = podSummaryOf(pod);
   const unknown = pod.containers.some((container) => container.ready === null);
-  let state = pod.phase ?? "State unavailable";
-  if (pod.phase === "Succeeded") {
-    state = "Completed";
-  } else if (waiting?.state?._tag === "Waiting") {
-    state = waiting.state.reason ?? "Waiting";
-  }
   return h.div.class("pod-state").children(
-    h.strong.children(state),
+    h.strong.children(podState(summary)),
     pod.nodeName
       ? h.a
           .attrs({
@@ -102,9 +93,9 @@ const PodState = <M>(h: Html.H<M>, pod: NonNullable<PodDetailWatch["pod"]>) => {
     pod.phase === "Succeeded" || pod.phase === "Failed"
       ? null
       : h.span.children(
-          unknown || pod.containers.length === 0
+          unknown || summary.readyContainers === null
             ? "Readiness unavailable"
-            : `${ready}/${pod.containers.length} containers ready`
+            : `${summary.readyContainers}/${summary.totalContainers} containers ready`
         )
   );
 };

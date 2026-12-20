@@ -4,8 +4,9 @@ import { PageLayout } from "@homelab/design/PageLayout";
 import type { PodSummary } from "@homelab/domain/pod";
 
 import type { AppRoute } from "../registry/routes.ts";
+import { podState } from "./pod-state.ts";
 import { PodsPageDef } from "./pods-page-def.ts";
-import { PodsResults, podState } from "./pods-results.ts";
+import { PodsResults } from "./pods-results.ts";
 
 const Page = PodsPageDef;
 type PodSort =
