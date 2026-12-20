@@ -19,6 +19,25 @@ The photos namespace enforces restricted pod security and opts into image verifi
 
 [Kubernetes policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/) combine grants. The test checks the entire rendered policy set and the absence of Photos from the home deployment. This does not establish runtime enforcement. DNS queries can leave the cluster through the resolver. Node traffic and privileged administrator access require separate controls.
 
+## Test invitation-only sharing
+
+The [Immich sharing guide](https://docs.immich.app/features/sharing/) distinguishes local album invitations from public links. In the pinned v4.0.0 source, [link creation](https://github.com/immich-app/immich/blob/v4.0.0/server/src/repositories/shared-link.repository.ts) inserts into `shared_link`. [Album membership](https://github.com/immich-app/immich/blob/v4.0.0/server/src/schema/tables/album-user.table.ts) uses `album_user`. The [authentication service](https://github.com/immich-app/immich/blob/v4.0.0/server/src/services/auth.service.ts) looks up existing links. Blocking new inserts alone leaves previously issued links in place.
+
+The SQL in this directory is an **optional pilot experiment** for a disposable, isolated database after migrations. It changes a [PostgreSQL table privilege](https://www.postgresql.org/docs/current/ddl-priv.html). It is outside the deployment and does not hide sharing controls in Immich. Creating a public link may return an application error. The database owner can grant itself permission again. A migration or restore may also undo the change.
+
+1. Keep the proxy disconnected. On the isolated instance, confirm normal invited album sharing. Use only synthetic cards. Remove any test links through Immich and stop all writers. Keep a private recovery point.
+2. From a trusted operator session already configured for the disposable `immich` database and non-superuser `immich_app` role, run the following from the repository root. Do not pass credentials on the command line. The first script requires an empty link table and revokes only the application role's insert privilege. A remaining effective grant causes rollback. The second script is a read-only check.
+
+```sh
+psql -X -f deploy/photos/sql/disable-links.sql
+psql -X -f deploy/photos/sql/check-links.sql
+```
+
+3. Restart the isolated instance and rerun the read-only check. Confirm attempts to create both album and individual public links fail. Confirm a previously revoked link cannot return a preview or original from a fresh session. Use the [two-account drill](../../docs/photos-pilot.md) to test private assets and invited contributions. Check application and database logging for accidental disclosure using only synthetic inputs. Stop on any discrepancy.
+4. Repeat after every upgrade, restart and restore before allowing traffic. If the schema or behavior changes, keep access closed and reassess the control. To abandon the experiment, discard the disposable database or restore its isolated pre-test snapshot. Do not expose a restored copy until the checks pass.
+
+Run `sh deploy/photos/tests/link-policy.test.sh` as a non-root user with PostgreSQL server tools to exercise the SQL against disposable tables. This tests permission behavior only. It does not run Immich or verify the deployed schema.
+
 ## Private proxy trial
 
 The [Photos ingress](tailnet.yaml) and [backend access rule](proxy-access.yaml) are separate, inactive manifests. Neither is part of the base or home deployment. Never apply this directory as a group. The ingress routes directly to Immich. It does not disable Immich public links or restrict registration.
