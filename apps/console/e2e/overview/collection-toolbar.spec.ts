@@ -57,6 +57,20 @@ test("find a property and choose a value with the keyboard", async ({
   const finder = page.getByRole("searchbox", {
     name: "Find a filter or value",
   });
+  await expect(finder).toBeFocused();
+  await finder.fill("a");
+  const matches = page.locator(".filter-hits button");
+  await finder.press("ArrowDown");
+  await expect(matches.first()).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(matches.nth(1)).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowUp");
+  await expect(finder).toBeFocused();
+  await finder.press("ArrowUp");
+  await expect(matches.last()).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(finder).toBeFocused();
   await finder.fill("namesp");
   await expect(page.locator(".filter-hits button").first()).toHaveText(
     "Namespace"
