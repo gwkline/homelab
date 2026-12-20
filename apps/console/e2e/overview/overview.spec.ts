@@ -264,6 +264,6 @@ test("machine capacity disclosures and chart ranges work at desktop and mobile w
     page.getByRole("region", { name: /over the last 1h/u })
   ).toHaveCount(3);
   await expect(
-    page.getByRole("region", { name: /Fullest storage claim usage/u })
+    page.getByRole("region", { name: /Fullest volume usage/u })
   ).toBeVisible();
 });

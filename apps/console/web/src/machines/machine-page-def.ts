@@ -160,6 +160,7 @@ export const chartPanel = MachinePageDef.fragment(
     range: "1h" | "6h" | "24h",
     referenceAt: number,
     hoverAt: number | null,
+    active: boolean,
     onHover: (
       at: number | null
     ) => ReturnType<typeof MachineMessage.HoveredChart>
@@ -182,8 +183,11 @@ export const chartPanel = MachinePageDef.fragment(
         h.div.class("panel-body").children(
           state === null && points !== null
             ? TimeSeriesChart(h, {
+                announceReadout: active,
                 format: percent,
-                hoverAt,
+                hoverAt: points.some(({ at }) => at === hoverAt)
+                  ? hoverAt
+                  : null,
                 onHover,
                 scale: { max: 100, min: 0 },
                 series: [{ label, points }],

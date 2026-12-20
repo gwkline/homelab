@@ -84,3 +84,32 @@ test("long machine names and paused scheduling fit a small phone", async ({
     await card.evaluate((node) => node.scrollWidth <= node.clientWidth)
   ).toBe(true);
 });
+
+test("inspect the same instant across machine charts and open its storage map", async ({
+  console,
+  page,
+}) => {
+  await page.goto(`${console.url}/machines/server`);
+  const cpu = page.locator(".machine-charts .ts-frame").first();
+  await cpu.focus();
+  await cpu.press("ArrowRight");
+  const readouts = page.locator(".machine-charts .chart-readout");
+  await expect(readouts).toHaveCount(3);
+  await expect(readouts).toHaveText([/CPU/u, /Memory/u, /Fullest volume/u]);
+  const labels = await readouts.allTextContents();
+  expect(new Set(labels.map((text) => text.split(" — ")[0])).size).toBe(1);
+  await expect(
+    page.locator('.machine-charts .chart-readout[aria-live="polite"]')
+  ).toHaveCount(1);
+  await cpu.press("Escape");
+  await expect(readouts).toHaveCount(0);
+  await page.getByRole("button", { exact: true, name: "6h" }).click();
+  await page.getByRole("link", { name: "Explore volumes" }).click();
+  await expect(page).toHaveURL(/\/storage\?/u);
+  const map = page.getByRole("region", { name: "Space by app volume" });
+  await expect(map.getByRole("link", { name: /console-data/u })).toBeVisible();
+  await expect(map.getByRole("link", { name: /cache-data/u })).toHaveCount(0);
+  const search = new URL(page.url()).searchParams;
+  expect(search.get("node")).toBe("server");
+  expect(search.get("range")).toBe("6h");
+});
