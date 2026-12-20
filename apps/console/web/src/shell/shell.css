@@ -65,7 +65,7 @@
   gap: var(--s2);
   min-height: 2.5rem;
   padding: var(--s1) var(--s2);
-  border-radius: var(--r-sm);
+  border-radius: var(--r-md);
   color: var(--fg-muted);
   font-size: var(--text-sm);
   text-decoration: none;
@@ -106,7 +106,7 @@
 .sidebar-link[aria-current="page"] {
   background: var(--accent-surface);
   color: var(--accent);
-  font-weight: var(--weight-medium);
+  font-weight: var(--weight-semibold);
 }
 
 .main-col {
@@ -137,20 +137,27 @@
 .statusbar-inner {
   display: flex;
   align-items: center;
-  gap: var(--s3);
+  gap: var(--s2);
+  justify-content: flex-end;
   width: 100%;
 }
 
 .connection-label {
   display: inline-flex;
   align-items: center;
-  gap: var(--s1);
-  padding: var(--s1) var(--s2);
-  border: var(--hairline) solid var(--border);
-  border-radius: var(--r-full);
-  background: var(--surface-muted);
-  color: var(--fg);
+  gap: var(--s2);
+  font-size: var(--text-xs);
   white-space: nowrap;
+}
+
+.connection-label .status-dot {
+  flex-shrink: 0;
+}
+
+.status-readonly {
+  margin-top: auto;
+  padding: var(--s2);
+  border-top: var(--hairline) solid var(--border);
 }
 
 .status-asof,
@@ -164,7 +171,7 @@
   display: flex;
   align-items: center;
   gap: var(--s2);
-  margin-left: auto;
+  margin-left: var(--s2);
 }
 
 .palette-trigger {
@@ -183,7 +190,7 @@
   text-align: left;
 }
 .palette-trigger .icon {
-  margin-left: auto;
+  flex-shrink: 0;
 }
 
 .palette-trigger:hover {
@@ -192,6 +199,11 @@
 }
 
 .palette-trigger kbd {
+  margin-left: auto;
+  padding: 0 var(--s1);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface);
   color: var(--fg-subtle);
   font-size: var(--text-xs);
   white-space: nowrap;
@@ -296,22 +308,15 @@
   .palette-trigger {
     flex: 1;
     width: auto;
-    min-width: 5rem;
+    min-width: 5.75rem;
     gap: var(--s2);
   }
 
-  .statusbar-inner {
-    gap: var(--s2);
-  }
-  .status-readonly {
-    display: none;
-  }
-  .status-asof {
-    overflow: hidden;
-    text-overflow: ellipsis;
+  .statusbar {
+    flex: none;
   }
   .statusbar-actions {
-    margin-left: auto;
+    margin-left: 0;
   }
   .theme-toggle {
     width: 2.25rem;
@@ -332,14 +337,18 @@
   }
 }
 
-@media (max-width: 34rem) {
+@media (max-width: 56rem) {
   .connection-label {
-    padding: var(--s1);
-    font-size: var(--text-xs);
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
   }
+
   .status-asof {
     display: none;
   }
+}
+@media (max-width: 34rem) {
   .palette-trigger kbd {
     display: none;
   }

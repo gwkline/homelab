@@ -15,7 +15,7 @@ test("root opens the live overview and capacity links preserve machine sort", as
     "page"
   );
   await expect(
-    page.locator('header[aria-label="Cluster status"]')
+    page.locator('header[aria-label="Machine feed status"]')
   ).toContainText("live");
   await expect(page.getByText(/\d+ ready/u)).toBeVisible();
   await expect

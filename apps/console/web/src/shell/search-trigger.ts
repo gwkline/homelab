@@ -17,8 +17,8 @@ export const SearchTrigger = <M>(h: Html.H<M>, onOpen: () => M) => {
     .class("palette-trigger")
     .on("click", onOpen)
     .children(
-      h.span.children("Search"),
       Icon(h, { name: "search" }),
+      h.span.children("Search"),
       h.kbd.children(shortcut)
     );
 };
