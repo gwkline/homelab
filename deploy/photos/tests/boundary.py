@@ -14,6 +14,17 @@ def selector(app):
 
 
 class Boundary(unittest.TestCase):
+    def test_log_collection(self):
+        config, = (obj["data"]["config.alloy"] for obj in home
+                   if obj["kind"] == "ConfigMap" and obj["metadata"]["name"] == "alloy-config")
+        rules = config.split('discovery.relabel "pods" {', 1)[1].split('loki.source.kubernetes', 1)[0]
+        first = rules.split("rule {", 1)[1].split("}", 1)[0]
+        self.assertEqual(" ".join(first.split()),
+                         'source_labels = ["__meta_kubernetes_namespace"] regex = "^photos$" action = "drop"')
+        self.assertEqual(config.count("loki.source.kubernetes"), 1)
+        self.assertIn('loki.source.kubernetes "pods" { targets = discovery.relabel.pods.output',
+                      " ".join(config.split()))
+
     def test_inactive(self):
         for obj in home:
             meta = obj["metadata"]

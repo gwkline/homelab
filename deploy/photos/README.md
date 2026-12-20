@@ -20,7 +20,9 @@ The photos namespace enforces restricted pod security and opts into image verifi
 
 ## Console access
 
-The Console refuses current, previous and streaming container logs for the entire `photos` namespace before looking up a pod. Infrastructure metadata, including pod names and event reasons, remains visible to operators. The Console service account still has cluster-wide `pods/log` access. The RPC guard limits what the app serves. Review that grant before importing family data and keep family accounts out of the Console.
+The Console refuses current, previous and streaming container logs for the entire `photos` namespace before looking up a pod. Infrastructure metadata, including pod names and event reasons, remains visible to operators. Before starting even a disposable pilot, apply and [verify the Console log permissions](../../docs/console-pod-logs.md). Keep family accounts out of the Console.
+
+Apply the reviewed Loki base separately and confirm Alloy has rolled out with the Photos exclusion. Alloy retains cluster-wide log credentials but drops Photos targets before collection. Use a synthetic marker from a disposable Photos pod and a control in an ordinary namespace to confirm only the control reaches Loki. Review other privileged log readers separately before importing family data.
 
 ## Staged runtime
 

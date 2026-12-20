@@ -17,7 +17,7 @@ Do not remove unrelated Factory resources, credentials, policies, or stored data
 
 ## Console read access
 
-`deploy/console/base/rbac.yaml` binds `console-reader` only to the `agents/console` ServiceAccount. Current shared feeds read core Nodes, Pods and Services plus networking.k8s.io Ingresses. Additional cluster-wide list/watch is granted for core Namespaces and Events and apps Deployments/ReplicaSets for the active Namespaces, Workloads and troubleshooting page work; those four inventory watches are not yet consumed by the Console server. Events use the core `/api/v1/events` endpoint. Storage reads VictoriaMetrics, not the Kubernetes API. No `get`, mutation, subresource, Secret, ConfigMap or RBAC-object access is granted. The server projects watched objects into typed page contracts rather than returning Kubernetes objects.
+The `agents/console` service account uses `console-reader` for cluster-wide list and watch access to nodes, namespaces, pods, services, events, deployments, replica sets, jobs, scheduled jobs and ingresses. Separate [log permissions](../console-pod-logs.md) allow reading container logs only in `agents` and `sandbox`. Storage reads VictoriaMetrics. Console has no mutation, Secret, ConfigMap or RBAC-object grants.
 
 The deployer image target does not apply RBAC. A cluster operator must apply the RBAC file after reviewing it; a rollout alone does not activate these grants. The disposable Console Kind smoke checks the effective positive and negative permissions before browser checks.
 

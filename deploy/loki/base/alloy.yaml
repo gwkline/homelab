@@ -1,4 +1,4 @@
-# Reads every pod's logs via the API (no hostPath, no privilege), relabels to
+# Reads pod logs outside Photos via the API (no hostPath, no privilege), relabels to
 # the bounded vocabulary in deploy/loki/README.md, redacts credentials, pushes to Loki.
 apiVersion: v1
 kind: ConfigMap
@@ -9,7 +9,7 @@ metadata:
     app: alloy
 data:
   config.alloy: |
-    // Single collector replica reads the whole cluster via the API. Positions
+    // Single collector replica discovers pods via the API. Positions
     // live on the data volume (--storage.path flag on the Deployment) so
     // container restarts don't replay old lines.
     discovery.kubernetes "pods" {
@@ -22,6 +22,13 @@ data:
     // cardinality stays bounded, see deploy/loki/README.md.
     discovery.relabel "pods" {
       targets = discovery.kubernetes.pods.targets
+
+      // Exclude private library logs before the source opens a stream.
+      rule {
+        source_labels = ["__meta_kubernetes_namespace"]
+        regex         = "^photos$"
+        action        = "drop"
+      }
 
       rule {
         source_labels = ["__meta_kubernetes_namespace"]
@@ -130,6 +137,8 @@ spec:
       app: alloy
   template:
     metadata:
+      annotations:
+        homelab.gwkline.io/log-scope: exclude-photos
       labels:
         app: alloy
     spec:
