@@ -80,4 +80,33 @@ test("Smaller volumes remain reachable by keyboard on narrow screens", async ({
   await title.press("Escape");
   await expect(smallest).toBeFocused();
   await expect(smallest).toBeInViewport();
+  await map.getByRole("button", { name: "Growth" }).click();
+  await expect(map).toContainText(
+    "3 of 3 grew over 24h · 10 without comparison"
+  );
+  await expect(map.getByRole("link")).toHaveCount(3);
+});
+
+test("growth map compares increases and preserves scope through volume history", async ({
+  console,
+  page,
+}) => {
+  await page.setViewportSize({ height: 844, width: 390 });
+  await page.goto(`${console.url}/storage?range=6h&node=server`);
+  const map = page.getByRole("region", { name: "Space by app volume" });
+  await map.getByRole("button", { name: "Growth" }).click();
+  await expect(map).toContainText("2 of 2 grew over 6h");
+  const largest = map.getByRole("link").first();
+  await expect(largest).toContainText("console-data");
+  await expect(largest).toContainText("+3.0 GiB");
+  await expect(map.getByRole("link", { name: /cache-data/u })).toHaveCount(0);
+  await largest.click();
+  await page.reload();
+  await page.getByRole("button", { name: "Close detail" }).click();
+  await expect(
+    map.getByRole("button", { name: "Growth", pressed: true })
+  ).toBeVisible();
+  await expect(largest).toBeFocused();
+  await map.getByRole("button", { name: "Used" }).click();
+  await expect(largest).toContainText("68.0 GiB");
 });

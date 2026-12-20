@@ -36,10 +36,24 @@ for (const [name, route, ready] of baseline.filter(([key]) =>
       const results = await new AxeBuilder({ page }).analyze();
       expect(results.violations).toEqual([]);
     };
+    if (name === "storage") {
+      await page.getByRole("button", { exact: true, name: "Growth" }).click();
+      await expect(page.locator(".space-map").first()).toContainText(
+        "+3.0 GiB"
+      );
+      await capture("growth-light", 390);
+      await capture("growth-light", 1280);
+      await page.getByRole("button", { exact: true, name: "Used" }).click();
+    }
     await capture("light", 390);
     await capture("light", 1280);
     await page.getByRole("button", { name: /dark theme/iu }).click();
     await capture("dark", 390);
     await capture("dark", 1280);
+    if (name === "storage") {
+      await page.getByRole("button", { exact: true, name: "Growth" }).click();
+      await capture("growth-dark", 390);
+      await capture("growth-dark", 1280);
+    }
   });
 }

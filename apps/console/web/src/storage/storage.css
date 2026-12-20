@@ -599,3 +599,28 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+.space-map-heading:has(.space-mode) p {
+  flex-basis: 100%;
+}
+.space-mode {
+  display: flex;
+  gap: var(--s1);
+  padding: var(--s1);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-md);
+}
+.space-mode button {
+  font: inherit;
+  font-size: var(--text-sm);
+  border: none;
+  padding: var(--s1) var(--s3);
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+.space-mode button[aria-pressed="true"] {
+  background: var(--accent-surface);
+  color: var(--accent);
+}
