@@ -26,5 +26,8 @@ class Storage(unittest.TestCase):
         statvfs.return_value = stats
         self.assertEqual(storage.evaluate(mount, "expected", 100)["status"], "ready")
         self.assertEqual(storage.evaluate(mount, "expected", 101)["status"], "pressure")
+        for stats.f_bavail in (-1, 101):
+            self.assertEqual(storage.evaluate(mount, "expected", 0), {"status": "unverified"})
+        stats.f_bavail = 35
         stats.f_flag = storage.os.ST_RDONLY
         self.assertEqual(storage.evaluate(mount, "expected", 0)["status"], "read_only")
