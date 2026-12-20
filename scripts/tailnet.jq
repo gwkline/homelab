@@ -2,16 +2,23 @@
 def tailnet_valid:
   (.metadata.annotations // {}) as $a
   | ($a["tailscale.com/tags"] // "") as $tags
-  | (.kind == "Ingress" and .metadata.namespace == "photos" and .metadata.name == "photos") as $photos
+  | (.metadata.namespace == "photos") as $photos
   | (.kind == "Ingress" and .spec.ingressClassName == "tailscale") as $ingress
   | (.kind == "Service" and (.spec.loadBalancerClass == "tailscale" or $a["tailscale.com/expose"] == "true")) as $service
   | if ($a | has("tailscale.com/funnel")) then false
-    elif $photos then
-      $ingress and $tags == "tag:photos"
-      and .spec.tls == [{"hosts":["photos"]}]
-      and .spec.defaultBackend == {"service":{"name":"immich-server","port":{"number":2283}}}
-      and (.spec.rules // []) == []
-      and ([$a | keys[] | select(startswith("tailscale.com/"))] == ["tailscale.com/tags"])
+    elif $photos and .kind == "Ingress" then
+      .metadata.name == "photos"
+      and $a == {"tailscale.com/tags":"tag:photos"}
+      and .spec == {
+        ingressClassName:"tailscale",
+        tls:[{hosts:["photos"]}],
+        defaultBackend:{service:{name:"immich-server",port:{number:2283}}}
+      }
+    elif $photos and .kind == "Service" then
+      $a == {} and .spec.type == "ClusterIP"
+      and (.spec.externalIPs // []) == []
+      and (.spec.loadBalancerClass == null)
+      and all(.spec.ports[]?; .nodePort == null)
     elif $ingress then
       $tags == "tag:k8s-operator"
       and any(.spec.tls[]?.hosts[]?; type == "string" and test("^[a-z0-9-]+$"))

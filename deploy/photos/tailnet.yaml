@@ -1,0 +1,18 @@
+# Offline only. Keep the backend closed until owner registration is complete
+# and the dedicated proxy identity and effective grants have been verified.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: photos
+  namespace: photos
+  annotations:
+    tailscale.com/tags: tag:photos
+spec:
+  ingressClassName: tailscale
+  tls:
+    - hosts: [photos]
+  defaultBackend:
+    service:
+      name: immich-server
+      port:
+        number: 2283

@@ -6,6 +6,7 @@ Run the policy contract from the repository root with kubectl, jq, Node.js 24 an
 
 ```sh
 deploy/photos/tests/boundary.test.sh
+sh deploy/photos/tests/tailnet.test.sh
 ```
 
 ## Intended traffic
@@ -17,6 +18,16 @@ The photos namespace enforces restricted pod security and opts into image verifi
 - The server Service on TCP 2283 has no ingress grant. Keep the first administrator registration private. No remote processing endpoint is configured.
 
 [Kubernetes policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/) combine grants. The test checks the entire rendered policy set and the absence of Photos from the home deployment. This does not establish runtime enforcement. DNS queries can leave the cluster through the resolver. Node traffic and privileged administrator access require separate controls.
+
+## Private proxy trial
+
+The [Photos ingress](tailnet.yaml) and [backend access rule](proxy-access.yaml) are separate, inactive manifests. Neither is part of the base or home deployment. Never apply this directory as a group. The ingress routes directly to Immich. It does not disable Immich public links or restrict registration.
+
+1. Complete owner registration in isolation. Confirm that new administrator registration, public link creation and redemption are unavailable. Keep all family grants off during bootstrap. Use disposable accounts and media throughout the trial.
+2. Review [the operator upgrade issue](https://github.com/gwkline/homelab/issues/492) before relying on tag reconciliation. Record the installed version, active proxy tags, effective grants and rollback plan privately. The repository cannot establish the current operator state. Verify only the owner can reach the reserved destination and no legacy wildcard grants include it.
+3. In a reviewed trial, stage the ingress alone with default deny still in place. Confirm the proxy has exactly `tag:photos`, the expected hostname and the three parent labels in the backend rule. Confirm the backend is still unreachable from that proxy. Stop if a grant already allows traffic or the operator assigns a shared tag. Do not loosen the selector to compensate.
+4. Only after these checks, stage the backend rule for the dedicated proxy. Verify owner HTTPS and denial from unrelated proxies. Test [the family matrix](../../docs/family-cloud-plan.md#3-establish-the-family-boundary) with a disposable identity over cellular, including a repeat after revocation. Confirm the absence of public access and Funnel. Enable the Console link only after the HTTPS destination is verified.
+5. To withdraw access, revoke application sessions and network grants, remove the backend rule and retire the ingress through the reviewed deployment process. Confirm both the previously signed-in client and a new connection fail. Check for other grants and remaining proxy devices. Keep originals and recovery copies intact.
 
 ## Console access
 
