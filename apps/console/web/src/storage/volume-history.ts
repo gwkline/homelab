@@ -9,6 +9,7 @@ import {
   StoragePageDef,
   observationOf,
 } from "./storage-page-def.ts";
+import { focusVolume, returnToVolume } from "./volume-focus.ts";
 
 const Page = StoragePageDef;
 
@@ -35,6 +36,10 @@ export const VolumeHistory = Page.fragment(
       volume && (node || volume.observations.length === 1)
         ? observationOf(volume, node)
         : undefined;
+    const close = () => {
+      returnToVolume(namespace, claim);
+      return StorageMessage.ClearSelection();
+    };
     const selected = AsyncResult.match(h.queries.history, {
       onFailure: () =>
         h.p.attrs({ role: "alert" }).children("Volume history query failed."),
@@ -66,6 +71,7 @@ export const VolumeHistory = Page.fragment(
         return TimeSeriesChart(h, {
           format: formatBytes,
           hoverAt,
+          onDismiss: close,
           onHover: (at) => onHover(at),
           series: [{ label: subject, points: value.points }],
           subject: `Volume usage in bytes over ${range}`,
@@ -74,6 +80,10 @@ export const VolumeHistory = Page.fragment(
     });
     const machine = node ?? sample?.node;
     return h.section
+      .key(`${namespace}/${claim}`)
+      .on("keydown", (event) =>
+        event.key === "Escape" && hoverAt === null ? close() : undefined
+      )
       .class("storage-detail")
       .attrs({ "aria-labelledby": "storage-detail-title" })
       .children(
@@ -81,7 +91,8 @@ export const VolumeHistory = Page.fragment(
           h.div.children(
             h.span.class("storage-eyebrow").children(`App volume · ${range}`),
             h.h2
-              .attrs({ id: "storage-detail-title" })
+              .attrs({ id: "storage-detail-title", tabindex: "-1" })
+              .onMount(focusVolume({}))
               .children(`${namespace}/${claim}`),
             machine
               ? h.p.children(
@@ -99,7 +110,7 @@ export const VolumeHistory = Page.fragment(
           h.button
             .class("button", "button-secondary", "button-sm")
             .attrs({ type: "button" })
-            .on("click", StorageMessage.ClearSelection())
+            .on("click", close)
             .children("Close detail")
         ),
         sample

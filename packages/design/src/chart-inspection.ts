@@ -9,11 +9,12 @@ export const chartKey =
   <M>(
     timestamps: readonly number[],
     selected: number | null,
-    emit: (at: number | null) => M
+    emit: (at: number | null) => M,
+    onDismiss?: () => M
   ) =>
   ({ key }: { readonly key: string }) => {
     if (key === "Escape") {
-      return emit(null);
+      return selected === null && onDismiss ? onDismiss() : emit(null);
     }
     if (key === "Home") {
       return emit(timestamps[0] ?? null);

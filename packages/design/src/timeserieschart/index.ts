@@ -34,6 +34,8 @@ export interface TimeSeriesChartOptions<M> {
   // empty value is null — the optional-property conventions stay for
   // absence of the option itself.
   readonly hoverAt?: number | null | undefined;
+  // Escape clears a selection before closing the enclosing inspector.
+  readonly onDismiss?: () => M;
   readonly onHover?: ((at: number | null) => M) | undefined;
   // Anchors pin the value window's ends; absent ends are auto from
   // the data. A fixed window the data walks out of shows the walk.
@@ -155,9 +157,13 @@ export const TimeSeriesChart = <M>(
       ? frame
       : frame
           .on("blur", () => onHover(null))
-          .on("keydown", chartKey(timestamps, hoverAt, onHover), {
-            preventDefault: true,
-          });
+          .on(
+            "keydown",
+            chartKey(timestamps, hoverAt, onHover, options.onDismiss),
+            {
+              preventDefault: true,
+            }
+          );
   return interactiveFrame.children(
     TimeSeriesPlot(h, {
       format,
