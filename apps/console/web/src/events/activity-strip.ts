@@ -3,11 +3,15 @@ import type { TimelineEvent } from "@homelab/api/events";
 import { activityWindow, intervalOf, rangeText } from "./activity-window.ts";
 import { EventsPageDef } from "./events-page-def.ts";
 
+const quantity = (count: number, noun: string) =>
+  `${count} ${noun}${count === 1 ? "" : "s"}`;
+
 export const ActivityStrip = EventsPageDef.fragment(
   (h, events: readonly TimelineEvent[], selected?: string) => {
     const { buckets, unknown } = activityWindow(events);
     const first = buckets.at(0);
     const last = buckets.at(-1);
+    const single = buckets.length === 1;
     const active = intervalOf(selected);
     let peak = 0;
     let warnings = 0;
@@ -26,50 +30,69 @@ export const ActivityStrip = EventsPageDef.fragment(
 
                 h.span
                   .class("activity-warnings")
-                  .children(`${warnings} warning${warnings === 1 ? "" : "s"}`)
+                  .children(quantity(warnings, "warning"))
               ),
-              h.div.class("activity-bars").children(
-                ...buckets.map(({ start, end, count, warnings: total }) => {
-                  const key = `${start}_${end}`;
-                  const label = `${rangeText(start, end)} · ${count} events · ${total} warnings`;
-                  return h.button
-                    .key(key)
-                    .attrs({
-                      "aria-label": label,
-                      "aria-pressed": selected === key ? "true" : "false",
-                      disabled: count === 0 ? "" : undefined,
-                      title: label,
-                      type: "button",
-                    })
-                    .on("click", {
-                      _tag: "SearchChanged",
-                      interval: selected === key ? undefined : key,
-                    })
-                    .children(
-                      count ? h.span.children(String(count)) : null,
-                      h.span
-                        .class("activity-normal")
-                        .style({ height: `${((count - total) / peak) * 65}%` }),
-                      h.span
-                        .class("activity-warning")
-                        .style({ height: `${(total / peak) * 65}%` })
-                    );
-                })
-              ),
-              h.div.class("activity-axis").children(
-                ...[first.start, last.end].map((time) =>
-                  h.span.children(
-                    new Date(time).toLocaleString(undefined, {
-                      day: "numeric",
-                      hour: "numeric",
-                      minute: "2-digit",
-                      month: "short",
-                    })
-                  )
-                )
-              ),
+              h.div
+                .class("activity-bars")
+                .attrs({ "data-single": String(single) })
+                .children(
+                  ...buckets.map(({ start, end, count, warnings: total }) => {
+                    const key = `${start}_${end}`;
+                    const time = rangeText(start, end);
+                    const label = `${time} · ${quantity(count, "event")} · ${quantity(total, "warning")}`;
+                    return h.button
+                      .key(key)
+                      .attrs({
+                        "aria-label": label,
+                        "aria-pressed": selected === key ? "true" : "false",
+                        disabled: count === 0 ? "" : undefined,
+                        title: label,
+                        type: "button",
+                      })
+                      .on("click", {
+                        _tag: "SearchChanged",
+                        interval: selected === key ? undefined : key,
+                      })
+                      .children(
+                        ...(single
+                          ? [
+                              h.span.children(time),
+                              h.span
+                                .class(
+                                  total ? "activity-warning" : "activity-normal"
+                                )
+                                .attrs({ "aria-hidden": "true" }),
+                            ]
+                          : [
+                              count ? h.span.children(String(count)) : null,
+                              h.span.class("activity-normal").style({
+                                height: `${((count - total) / peak) * 65}%`,
+                              }),
+                              h.span
+                                .class("activity-warning")
+                                .style({ height: `${(total / peak) * 65}%` }),
+                            ])
+                      );
+                  })
+                ),
+              single
+                ? null
+                : h.div.class("activity-axis").children(
+                    ...[first.start, last.end].map((time) =>
+                      h.span.children(
+                        new Date(time).toLocaleString(undefined, {
+                          day: "numeric",
+                          hour: "numeric",
+                          minute: "2-digit",
+                          month: "short",
+                        })
+                      )
+                    )
+                  ),
               h.span.children(
-                "Each event appears once at its latest observation. × shows reported occurrences."
+                single
+                  ? "× shows reported occurrences."
+                  : "Each event appears once at its latest observation. × shows reported occurrences."
               )
             )
           : null,

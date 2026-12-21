@@ -8,6 +8,7 @@ import { Component, Command, Router } from "effect/ui";
 
 import { readStream } from "../data/reading.ts";
 import { AppRoute } from "../registry/routes.ts";
+import { activityScope } from "./activity-scope.ts";
 import { ActivityStrip } from "./activity-strip.ts";
 import { withinInterval } from "./activity-window.ts";
 import { eventCard } from "./event-card.ts";
@@ -59,6 +60,7 @@ const Events = Page.fragment((h, watch: EventsWatch, route: AppRoute) => {
   ].toSorted();
   const matching = eventsFor(watch, search);
   const events = withinInterval(matching, search.interval);
+  const scope = activityScope(search);
   const controls = CollectionToolbar(h, {
     active: [
       ...(search.filter
@@ -70,21 +72,7 @@ const Events = Page.fragment((h, watch: EventsWatch, route: AppRoute) => {
       ...(search.type
         ? [{ id: "type", label: "Type", value: search.type }]
         : []),
-      ...(search.involved
-        ? [{ id: "involved", label: "Object", value: search.involved }]
-        : []),
-      ...(search.objectNamespace
-        ? [
-            {
-              id: "objectNamespace",
-              label: "Object namespace",
-              value: search.objectNamespace,
-            },
-          ]
-        : []),
-      ...(search.objectUid
-        ? [{ id: "objectUid", label: "Object UID", value: search.objectUid }]
-        : []),
+      ...scope,
     ],
     filters: h.div.class("events-controls").children(
       h.label.children(
@@ -139,6 +127,7 @@ const Events = Page.fragment((h, watch: EventsWatch, route: AppRoute) => {
           .on("input", ({ value }) => ({
             _tag: "SearchChanged" as const,
             involved: value || undefined,
+            objectUid: undefined,
           }))
       ),
       ...(["objectNamespace", "objectUid"] as const).map((key) =>
@@ -152,6 +141,9 @@ const Events = Page.fragment((h, watch: EventsWatch, route: AppRoute) => {
                 .attrs({ "data-filter": key, type: "text", value: search[key] })
                 .on("input", ({ value }) => ({
                   _tag: "SearchChanged" as const,
+                  ...(key === "objectNamespace"
+                    ? { objectUid: undefined }
+                    : {}),
                   [key]: value || undefined,
                 }))
             )
@@ -178,6 +170,14 @@ const Events = Page.fragment((h, watch: EventsWatch, route: AppRoute) => {
       }
       if (id === "type") {
         return { _tag: "SearchChanged" as const, type: undefined };
+      }
+      if (id === "involved" && scope.length === 1) {
+        return {
+          _tag: "SearchChanged" as const,
+          involved: undefined,
+          objectNamespace: undefined,
+          objectUid: undefined,
+        };
       }
       if (id === "involved") {
         return { _tag: "SearchChanged" as const, involved: undefined };

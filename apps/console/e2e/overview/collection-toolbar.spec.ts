@@ -116,7 +116,18 @@ test("object identity survives changing another filter and long names wrap", asy
   await expect(page).toHaveURL(/type=Normal/u);
   await expect(page).toHaveURL(new RegExp(uid, "u"));
   await expect(page).toHaveURL(/objectNamespace=sandbox/u);
-  await page.getByRole("button", { name: /Edit filter Object UID/u }).click();
+  const subject = page.getByRole("button", {
+    name: "Edit filter Instance crashy · sandbox",
+  });
+  await expect(
+    page.getByRole("group", { name: "Active filters" })
+  ).not.toContainText(uid);
+  await subject.click();
+  await expect(
+    page.getByRole("searchbox", { name: "Involved object" })
+  ).toBeFocused();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
   await expect(page.getByRole("textbox", { name: "Object UID" })).toBeFocused();
   await page.screenshot({ path: testInfo.outputPath("object.png") });
   expect(
@@ -127,6 +138,19 @@ test("object identity survives changing another filter and long names wrap", asy
   const report = await new AxeBuilder({ page })
     .include(".collection-toolbar")
     .analyze();
+  await page.keyboard.press("Escape");
+  await page
+    .getByRole("button", { name: "Remove filter Instance crashy · sandbox" })
+    .click();
+  await expect(page).toHaveURL(/events\?type=Normal$/u);
+  await page.goBack();
+  await subject.click();
+  await page
+    .getByRole("searchbox", { name: "Involved object" })
+    .fill("Pod/another");
+  await expect(page).toHaveURL(/involved=Pod%2Fanother/u);
+  await expect(page).not.toHaveURL(/objectUid=/u);
+  await expect(page).toHaveURL(/objectNamespace=sandbox/u);
   expect(report.violations).toEqual([]);
 });
 
