@@ -67,38 +67,83 @@ const badgeStatus = (
   return "neutral";
 };
 
-export const MachineConditions = <M>(h: Html.H<M>, machine: Machine) =>
-  h.section
+const checks = new Map<string, readonly [string, string, string]>([
+  ["Ready", ["Ready", "Not ready", "Readiness"]],
+  ["DiskPressure", ["Disk space OK", "Low disk space", "Disk space"]],
+  ["MemoryPressure", ["Memory OK", "Low memory", "Memory"]],
+  [
+    "PIDPressure",
+    ["Process capacity OK", "Low process capacity", "Process capacity"],
+  ],
+  [
+    "NetworkUnavailable",
+    ["Network available", "Network unavailable", "Network"],
+  ],
+] as const);
+
+const checkLabel = (condition: DisplayCondition) => {
+  const labels = checks.get(condition.type);
+  if (!labels) {
+    return `${condition.type} ${condition.status}`;
+  }
+  if (condition.status === "Unknown" || condition.status === "Unreported") {
+    return `${labels[2]} ${condition.status === "Unknown" ? "unknown" : "not reported"}`;
+  }
+  return badgeStatus(condition) === "ok" ? labels[0] : labels[1];
+};
+
+const priority = { danger: 0, neutral: 2, ok: 3, warn: 1 };
+
+export const MachineConditions = <M>(h: Html.H<M>, machine: Machine) => {
+  const rows = conditionRows(machine.conditions).toSorted(
+    (a, b) => priority[badgeStatus(a)] - priority[badgeStatus(b)]
+  );
+  return h.section
     .attrs({ "aria-label": `Conditions for ${machine.name}` })
     .class("panel")
     .children(
       h.div
         .class("panel-header")
-        .children(h.h2.class("panel-title").children("Conditions")),
+        .children(h.h2.class("panel-title").children("Health checks")),
       h.div.class("panel-body").children(
-        h.ul.class("machine-conditions").children(
-          ...conditionRows(machine.conditions).map((condition) =>
-            h.li
-              .key(condition.type)
-              .class("machine-condition")
-              .children(
-                StatusSummaryRow(
-                  h,
-                  badgeStatus(condition),
-                  `${condition.type} ${condition.status}`
-                ),
-                h.span
-                  .class("machine-condition-transition")
-                  .children(transitionTime(condition.lastTransitionTime)),
-                ...(condition.reason
-                  ? [
-                      h.span
+        h.ul
+          .class("machine-checks")
+          .children(
+            ...rows.map((condition) =>
+              h.li
+                .key(condition.type)
+                .children(
+                  StatusSummaryRow(
+                    h,
+                    badgeStatus(condition),
+                    checkLabel(condition)
+                  )
+                )
+            )
+          ),
+        h.details.class("machine-technical").children(
+          h.summary.children("Check details"),
+          h.ul.class("machine-conditions").children(
+            ...rows.map((condition) =>
+              h.li
+                .key(condition.type)
+                .class("machine-condition")
+                .children(
+                  h.strong
+                    .class("machine-condition-type")
+                    .children(`${condition.type} ${condition.status}`),
+                  h.span
+                    .class("machine-condition-transition")
+                    .children(transitionTime(condition.lastTransitionTime)),
+                  condition.reason
+                    ? h.span
                         .class("machine-condition-reason")
-                        .children(condition.reason),
-                    ]
-                  : [])
-              )
+                        .children(condition.reason)
+                    : null
+                )
+            )
           )
         )
       )
     );
+};

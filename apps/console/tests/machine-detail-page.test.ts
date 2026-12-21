@@ -62,7 +62,7 @@ it.effect(
     Effect.gen(function* () {
       const text = yield* render(load);
       assert.include(text, "permission denied");
-      assert.include(text, "Facts");
+      assert.include(text, "Machine details");
       assert.include(text, "fixture-pod");
       assert.include(text, "Running");
       assert.include(text, "Waiting: CrashLoopBackOff");
@@ -100,6 +100,8 @@ it.effect(
       assert.include(text, "Cores");
       assert.include(text, "Memory");
       assert.include(text, "KubeletNotReady");
+      assert.include(text, "Memory not reported");
+      assert.notInclude(text, "Memory OK");
       assert.include(text, "Transition time unavailable");
       assert.notInclude(text, "Invalid Date");
       assert.include(text, "1h");
@@ -124,7 +126,7 @@ it.effect(
       assert.match(text, /CPUCurrent: 0%0%50%100%/u);
       assert.match(text, /MemoryCurrent: 50%0%50%100%/u);
       assert.include(text, "fixture-pod");
-      assert.include(text, "Facts");
+      assert.include(text, "Machine details");
     })
 );
 
@@ -175,4 +177,21 @@ it.effect(
       assert.notInclude(expired, "Last sample");
       assert.include(expired, "Current: 50%");
     })
+);
+
+it.effect("puts low disk space ahead of unknown and clear checks", () =>
+  Effect.gen(function* () {
+    const text = yield* render(load, {
+      server: {
+        conditions: [
+          { type: "Ready", status: "True" },
+          { type: "MemoryPressure", status: "Unknown" },
+          { type: "DiskPressure", status: "True" },
+        ],
+      },
+    });
+    assert.include(text, "Health checksLow disk spaceMemory unknown");
+    assert.include(text, "Network not reported");
+    assert.notInclude(text, "Disk space OK");
+  })
 );

@@ -123,11 +123,11 @@ it.effect("renders condition status and transition times", () =>
     assert.deepEqual(
       badges.map((badge) => Locator.textOf(badge)),
       [
-        "Ready True",
-        "MemoryPressure False",
-        "DiskPressure False",
-        "PIDPressure False",
-        "NetworkUnavailable False",
+        "Ready",
+        "Memory OK",
+        "Disk space OK",
+        "Process capacity OK",
+        "Network available",
       ]
     );
     assert.equal(

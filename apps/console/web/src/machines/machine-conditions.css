@@ -1,3 +1,4 @@
+.machine-checks,
 .machine-conditions {
   display: flex;
   flex-wrap: wrap;
@@ -7,9 +8,24 @@
   list-style: none;
 }
 
+.machine-checks {
+  gap: var(--s2);
+}
+.machine-technical {
+  margin-top: var(--s3);
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+.machine-technical summary {
+  cursor: pointer;
+}
+.machine-technical[open] summary {
+  margin-bottom: var(--s3);
+}
 .machine-condition {
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   align-items: center;
   justify-items: start;
   min-width: 0;
