@@ -75,6 +75,13 @@ describe("Pod issue projection", () => {
     }
     expect(issueSummaryOf(crashy)).toBe("Keeps restarting after exiting");
     expect(issueSummaryOf(unready)).toBe("1 of 2 containers ready");
+    expect(
+      matchesPodIssue(unready, {
+        filter: "1 of 2 containers ready",
+        namespace: undefined,
+        status: undefined,
+      })
+    ).toBe(true);
   });
 
   it("matches namespace, search and a combined issue filter", () => {

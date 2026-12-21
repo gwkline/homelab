@@ -109,10 +109,28 @@
   gap: var(--s2);
   flex-wrap: wrap;
 }
-.issue-evidence dl {
+.issue-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+.issue-actions a.button {
+  color: var(--fg);
+  text-decoration: none;
+  min-height: 2.25rem;
+}
+.issue-evidence p {
+  line-height: 1.5;
+  color: var(--fg-muted);
+}
+.issue-evidence details dl {
+  margin-top: var(--s3);
+}
+.issue-evidence > dl {
   padding-block: var(--s4);
   border-block: var(--hairline) solid var(--border);
 }
+.issue-evidence summary,
 .issues-scope summary {
   cursor: pointer;
 }

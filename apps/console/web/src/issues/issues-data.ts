@@ -96,7 +96,7 @@ export const issueSummaryOf = (issue: PodIssue): string => {
   const reason = reasonOf(issue);
   const { pod } = issue;
   if (reason === "readiness" && pod.readyContainers !== null) {
-    return `${pod.readyContainers} of ${pod.totalContainers} containers ready`;
+    return `${pod.readyContainers} of ${pod.totalContainers} ${pod.totalContainers === 1 ? "container" : "containers"} ready`;
   }
   return reasonLabels[reason];
 };
@@ -117,6 +117,7 @@ export const matchesPodIssue = (
     (needle === "" ||
       [
         reasonLabels[reasonOf(issue)],
+        issueSummaryOf(issue),
         pod.name,
         pod.namespace,
         pod.nodeName ?? "",
