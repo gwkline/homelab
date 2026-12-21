@@ -22,9 +22,6 @@ import {
 } from "./machine-page-def.ts";
 import { PartialDataWarning } from "./partial-data-warning.ts";
 
-// The Kubernetes facts as the landed grid reads them: two columns, the
-// address copyable through the landed composition, absent values the
-// grid's own dash. Numbers keep the data family so figures align.
 export const Facts = MachinePageDef.fragment(
   (h, machine: Machine, asOf: string | null) =>
     h.section
@@ -33,7 +30,7 @@ export const Facts = MachinePageDef.fragment(
       .children(
         h.div
           .class("panel-header")
-          .children(h.h2.class("panel-title").children("Facts")),
+          .children(h.h2.class("panel-title").children("Machine details")),
         h.div.class("panel-body").children(
           PartialDataWarning(h, [
             ...(machine.internalIp === null ? ["address"] : []),
@@ -47,30 +44,39 @@ export const Facts = MachinePageDef.fragment(
             columns: 2,
             facts: [
               {
-                copyable: true,
-                term: "Machine name",
-                value: machine.name,
-              },
-              {
                 copyLabel: "address",
                 copyable: true,
                 term: "Address",
                 value: machine.internalIp ?? undefined,
               },
-              { term: "Role", value: machine.roles.join(", ") || undefined },
-              { term: "Kubelet", value: machine.kubeletVersion || undefined },
-              { term: "Kernel", value: machine.kernelVersion || undefined },
               { term: "OS", value: `${machine.os} (${machine.arch})` },
               { term: "Cores", value: `${machine.cpuCores}` },
               { term: "Memory", value: gib(machine.memoryBytes) },
-              { term: "Pods", value: `${machine.podCapacity} capacity` },
-              {
-                term: "Created",
-                value: `${Number.isFinite(new Date(machine.created).getTime()) ? machine.created.slice(0, 10) : "Unavailable"} (${ageOf(machine.created, asOf)})`,
-              },
             ],
             label: `Facts for ${machine.name}`,
-          })
+          }),
+          h.details.class("machine-technical").children(
+            h.summary.children("Technical details"),
+            KeyValueGrid(h, {
+              columns: 2,
+              facts: [
+                {
+                  copyable: true,
+                  term: "Machine name",
+                  value: machine.name,
+                },
+                { term: "Role", value: machine.roles.join(", ") || undefined },
+                { term: "Kubelet", value: machine.kubeletVersion || undefined },
+                { term: "Kernel", value: machine.kernelVersion || undefined },
+                { term: "Pods", value: `${machine.podCapacity} capacity` },
+                {
+                  term: "Created",
+                  value: `${Number.isFinite(new Date(machine.created).getTime()) ? machine.created.slice(0, 10) : "Unavailable"} (${ageOf(machine.created, asOf)})`,
+                },
+              ],
+              label: `Technical details for ${machine.name}`,
+            })
+          )
         )
       )
 );

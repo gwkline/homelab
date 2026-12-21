@@ -17,17 +17,14 @@ import { statusOf } from "./machines-page-def.ts";
 import { MachineQueries } from "./queries.ts";
 
 const healthText = (machine: Machine) => {
-  const reason = machine.conditions?.find(
-    (condition) => condition.type === "Ready"
-  )?.reason;
   const parts = [statusOf(machine)];
   if (!machine.ready) {
-    parts.push(
-      reason || "The cluster can’t confirm this machine can run pods."
-    );
+    parts.push("The cluster can’t confirm this machine can run apps.");
   }
   if (machine.cordoned) {
-    parts.push("Existing pods can keep running. Most new pods go elsewhere.");
+    parts.push(
+      "Existing apps can keep running. Most new instances go elsewhere."
+    );
   }
   return parts.join(" · ");
 };
@@ -92,8 +89,8 @@ const MachinePage = MachinePageDef.make({
               h.div
                 .class("page-body")
                 .children(
-                  Facts(h, machine, value.lastUpdatedAt),
-                  Conditions(h, machine)
+                  Conditions(h, machine),
+                  Facts(h, machine, value.lastUpdatedAt)
                 ),
               Pods(h, {
                 column: model.podSort ?? "name",

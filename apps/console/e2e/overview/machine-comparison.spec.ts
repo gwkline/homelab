@@ -34,6 +34,11 @@ test("machine capacity and history stay readable across sizes", async ({
       await expect(
         page.getByRole("region", { name: "Conditions for server" })
       ).toBeVisible();
+      await expect(page.getByText("Memory OK", { exact: true })).toBeVisible();
+      await expect(
+        page.getByText("MemoryPressure False", { exact: true })
+      ).toBeHidden();
+      await expect(page.getByText("Kubelet", { exact: true })).toBeHidden();
       const charts = page.locator(".machine-charts .ts-frame");
       await expect(charts.first()).toBeVisible();
       const ranges = await charts.evaluateAll((nodes) =>
@@ -51,6 +56,18 @@ test("machine capacity and history stay readable across sizes", async ({
         fullPage: true,
         path: testInfo.outputPath(`machine-${theme}-${width}.png`),
       });
+      const checks = page.getByRole("region", {
+        name: "Conditions for server",
+      });
+      await checks.screenshot({
+        path: testInfo.outputPath(`health-${theme}-${width}.png`),
+      });
+      await page.getByText("Check details", { exact: true }).press("Enter");
+      await expect(
+        page.getByText("MemoryPressure False", { exact: true })
+      ).toBeVisible();
+      await page.getByText("Technical details", { exact: true }).click();
+      await expect(page.getByText("Kubelet", { exact: true })).toBeVisible();
       const detailReport = await new AxeBuilder({ page }).analyze();
       expect(detailReport.violations).toEqual([]);
       expect(
