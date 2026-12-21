@@ -95,7 +95,7 @@ const PodState = <M>(h: Html.H<M>, pod: NonNullable<PodDetailWatch["pod"]>) => {
       : h.span.children(
           unknown || summary.readyContainers === null
             ? "Readiness unavailable"
-            : `${summary.readyContainers}/${summary.totalContainers} containers ready`
+            : `${summary.readyContainers} of ${summary.totalContainers} ${summary.totalContainers === 1 ? "container" : "containers"} ready`
         )
   );
 };
