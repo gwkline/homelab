@@ -157,3 +157,54 @@
     grid-column: 1/-1;
   }
 }
+
+.run-timeline {
+  padding: var(--s4);
+  margin-block: var(--s3);
+  border: var(--hairline) solid var(--border);
+  background: var(--surface);
+  border-radius: var(--r-lg);
+  overflow-wrap: anywhere;
+}
+.run-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s2);
+}
+.run-heading h2 {
+  margin: 0;
+}
+.run-heading strong {
+  color: var(--danger);
+}
+.run-timeline p {
+  margin: var(--s1) 0;
+  color: var(--fg-muted);
+}
+.run-timeline .timeline {
+  margin-top: var(--s4);
+}
+.run-timeline .timeline-body {
+  flex-flow: row wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s1) var(--s3);
+}
+.jobs-card .run-timeline .status-badge {
+  color: var(--status);
+}
+@container (min-width: 46rem) {
+  .run-timeline {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(22rem, 1.25fr);
+    gap: var(--s6);
+    align-items: center;
+  }
+  .run-timeline .timeline {
+    margin-top: 0;
+  }
+  .run-timeline .timeline-event:last-child {
+    padding-bottom: var(--s1);
+  }
+}

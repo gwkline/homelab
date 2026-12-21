@@ -82,14 +82,15 @@ export const cronJobRunsOf = (
     };
   });
 
-export const runDuration = (job: JobInventory) => {
-  if (!job.startTime || !job.completionTime) {
+export const runDuration = (job: JobInventory) =>
+  elapsedTime(job.startTime, job.completionTime);
+
+export const elapsedTime = (start: string | null, end: string | null) => {
+  if (!start || !end) {
     return "Not reported";
   }
   const seconds = Math.floor(
-    (new Date(job.completionTime).getTime() -
-      new Date(job.startTime).getTime()) /
-      1000
+    (new Date(end).getTime() - new Date(start).getTime()) / 1000
   );
   if (!Number.isFinite(seconds) || seconds < 0) {
     return "Not reported";

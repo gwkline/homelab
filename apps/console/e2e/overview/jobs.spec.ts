@@ -114,6 +114,11 @@ test("batch inventory shows reported outcomes and CronJob history by owner UID",
   await expect(page).toHaveURL(
     /\/jobs\/sandbox\/Job\/nightly-run-43\?uid=fixture-job-43/u
   );
+  const timeline = page.getByRole("list", { name: "Run timeline" });
+  await expect(timeline.getByRole("listitem")).toHaveCount(2);
+  await expect(
+    page.getByRole("link", { exact: true, name: "nightly-run" })
+  ).toHaveAttribute("href", /CronJob\/nightly-run\?uid=fixture-cron-nightly/u);
   await page.goBack();
   await page.goBack();
   const history = page.getByRole("link", {
@@ -126,7 +131,8 @@ test("batch inventory shows reported outcomes and CronJob history by owner UID",
   await expect(page).toHaveURL(
     /\/jobs\/sandbox\/Job\/nightly-run-42\?uid=fixture-job-42/u
   );
-  await expect(page.getByText("1m 57s")).toBeVisible();
+  await expect(page.getByText("Duration · 1m 57s")).toBeVisible();
+  await expect(timeline).toContainText("Completed");
   await page.getByText("Technical details").click();
   await expect(
     page.getByText("Complete: True · CompletionsReached")
@@ -187,6 +193,15 @@ test("Jobs layout and denied Pod source retain honest Events in both themes and 
       expect(scheduleReport.violations).toEqual([]);
       await page.goto(
         `${console.url}/jobs/sandbox/Job/reindex-failed?uid=fixture-job-failed`
+      );
+      const summary = page.getByRole("region", { name: "Run summary" });
+      await expect(summary).toContainText(
+        "Failure reported 4m 58s after start"
+      );
+      await expect(summary).not.toContainText("Completed");
+      await expect(summary.locator("time").last()).toHaveAttribute(
+        "datetime",
+        "2026-12-08T11:00:00Z"
       );
       await expect(page.getByText("Technical details")).toBeVisible();
       await page.screenshot({
