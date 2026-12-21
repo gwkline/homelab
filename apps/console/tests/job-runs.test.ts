@@ -5,6 +5,7 @@ import {
   cronJobRunsOf,
   dailySchedule,
   jobOutcome,
+  runFailureReason,
   scheduleResult,
   runDuration,
 } from "../web/src/jobs/job-runs.ts";
@@ -122,4 +123,21 @@ it("describes only unambiguous daily times", () => {
   expect(dailySchedule("15 2 * * *")).toBe("Daily at 02:15 (schedule time)");
   expect(dailySchedule("*/15 * * * *")).toBeNull();
   expect(dailySchedule("0 12 * * 1")).toBeNull();
+});
+
+it("explains only confirmed failures with recognized reasons", () => {
+  const job = run({ at: 1, outcome: "Failed" });
+  const reason = (code: string, status: "True" | "False") =>
+    runFailureReason({
+      ...job,
+      conditions: job.conditions.map((condition) => ({
+        ...condition,
+        reason: code,
+        status,
+      })),
+    });
+  expect(runFailureReason(job)).toBe("Retry limit reached");
+  expect(reason("DeadlineExceeded", "True")).toBe("Time limit reached");
+  expect(reason("DeadlineExceeded", "False")).toBeNull();
+  expect(reason("Other", "True")).toBeNull();
 });

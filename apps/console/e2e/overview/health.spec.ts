@@ -31,8 +31,14 @@ for (const width of [320, 390, 1280, 1920]) {
         page.locator(".overview-section-stack > :first-child")
       ).toHaveClass("overview-attention");
       const failed = attention.getByRole("link", {
-        name: /Latest run failed.*reindex-failed/u,
+        name: /reindex-failed.*Latest run failed.*Retry limit reached/u,
       });
+      await expect(
+        attention.getByRole("link", { name: /knowledge-ingest/u })
+      ).toContainText("1 instance unavailable");
+      await expect(
+        attention.getByRole("heading", { name: "Awaiting updates (2)" })
+      ).toBeVisible();
       await expect(failed).toHaveAttribute("data-unknown", "false");
       await expect(
         attention.getByRole("link", { name: /agent-3/u })

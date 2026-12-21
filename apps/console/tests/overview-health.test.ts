@@ -82,3 +82,19 @@ it("ignores a recovered failure only for the same schedule", () => {
       .findings
   ).toHaveLength(1);
 });
+
+it("keeps missing availability counts unknown and ignores stale failures", () => {
+  const unavailable: DeploymentInventory = {
+    ...app,
+    conditions: [{ status: "False", type: "Available" }],
+  };
+  const detail = (deployment: DeploymentInventory) =>
+    healthOf({ ...healthy, apps: [deployment] }).findings[0]?.detail;
+  expect(detail(unavailable)).toBe("Availability below target");
+  expect(detail({ ...unavailable, unavailableReplicas: 2 })).toBe(
+    "2 instances unavailable"
+  );
+  expect(
+    detail({ ...unavailable, unavailableReplicas: 2, observedGeneration: 0 })
+  ).toBe("Waiting for an update");
+});

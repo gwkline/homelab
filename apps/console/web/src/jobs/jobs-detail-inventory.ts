@@ -7,6 +7,7 @@ import {
   dailySchedule,
   jobOutcome,
   runDuration,
+  runFailureReason,
   scheduleResult,
 } from "./job-runs.ts";
 import { JobsPageDef } from "./jobs-page-def.ts";
@@ -28,19 +29,13 @@ const timestamp = <M>(h: Html.H<M>, value: string | null | undefined) => {
 };
 
 export const JobInventoryDetail = JobsPageDef.fragment(
-  (h, job: JobsWatch["jobs"][number]) =>
-    h.div
+  (h, job: JobsWatch["jobs"][number]) => {
+    const reason = runFailureReason(job);
+    return h.div
       .class("jobs-card")
       .children(
         h.h2.children(jobOutcome(job)),
-        job.conditions.some(
-          (condition) =>
-            condition.type === "Failed" &&
-            condition.status === "True" &&
-            condition.reason === "BackoffLimitExceeded"
-        )
-          ? h.p.children("The run reached its retry limit.")
-          : null,
+        reason ? h.p.children(reason) : null,
         h.dl.children(
           h.dt.children("Started"),
           h.dd.children(timestamp(h, job.startTime)),
@@ -83,7 +78,8 @@ export const JobInventoryDetail = JobsPageDef.fragment(
               )
             : h.p.children("No conditions reported.")
         )
-      )
+      );
+  }
 );
 
 export const CronJobInventoryDetail = JobsPageDef.fragment(
