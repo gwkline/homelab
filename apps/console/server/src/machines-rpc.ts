@@ -3,6 +3,7 @@ import {
   MachineHistoryError,
   MachineLoad,
   MachinesRpcs,
+  machineHistoryStepSeconds,
 } from "@homelab/api/machines";
 import type { SeriesPoint } from "@homelab/domain/series";
 import { VictoriaMetrics } from "@homelab/victoriametrics/victoriametrics";
@@ -16,7 +17,6 @@ import { MachinesState } from "./machines-state.ts";
 
 // The chart window the server slices.
 const HISTORY_SECONDS = 24 * 60 * 60;
-const STEP_SECONDS = 300;
 
 // Per-machine history over the kubelet families the cluster scrapes —
 // the same series the repo's node dashboards plot (ADR-005: no
@@ -130,7 +130,7 @@ export const MachinesRpcHandlers = Layer.mergeAll(
                     endSeconds,
                     promql: cpuCores(machine),
                     startSeconds,
-                    stepSeconds: STEP_SECONDS,
+                    stepSeconds: machineHistoryStepSeconds,
                   })
                 ),
                 Effect.exit(
@@ -138,7 +138,7 @@ export const MachinesRpcHandlers = Layer.mergeAll(
                     endSeconds,
                     promql: memoryBytes(machine),
                     startSeconds,
-                    stepSeconds: STEP_SECONDS,
+                    stepSeconds: machineHistoryStepSeconds,
                   })
                 ),
                 Effect.exit(
@@ -146,7 +146,7 @@ export const MachinesRpcHandlers = Layer.mergeAll(
                     endSeconds,
                     promql: diskPercent(machine),
                     startSeconds,
-                    stepSeconds: STEP_SECONDS,
+                    stepSeconds: machineHistoryStepSeconds,
                   })
                 ),
               ],
@@ -168,6 +168,7 @@ export const MachinesRpcHandlers = Layer.mergeAll(
                 ? { _tag: "failed" }
                 : metric(memory, capacity.memoryBytes),
             memoryHistory: history(memoryHistory),
+            queriedAt: endSeconds * 1000,
           });
         });
     })

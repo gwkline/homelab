@@ -69,3 +69,18 @@
 .machine-health {
   margin: 0;
 }
+
+.machine-history-note {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s3);
+  justify-content: space-between;
+  padding-top: var(--s2);
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.machine-history-delay {
+  flex-basis: 100%;
+  color: var(--warn);
+}

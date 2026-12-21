@@ -56,6 +56,7 @@ const runLoad = (options: {
   readonly name?: string;
 }) => {
   const calls: string[] = [];
+  let queriedAt: number | undefined;
   const state = Layer.succeed(
     MachinesState,
     MachinesState.of({
@@ -100,6 +101,7 @@ const runLoad = (options: {
       querySeries: ({ promql, startSeconds, endSeconds, stepSeconds }) => {
         const key = family(promql);
         calls.push(`range:${key}`);
+        queriedAt = endSeconds * 1000;
         assert.equal(endSeconds - startSeconds, 86_400);
         assert.equal(stepSeconds, 300);
         return key === "disk" && options.diskRangeFails
@@ -117,7 +119,7 @@ const runLoad = (options: {
     const result = yield* Effect.exit(
       client.GetMachineLoad({ machine: options.name ?? "node-a" })
     );
-    return { calls, result };
+    return { calls, result, queriedAt };
   }).pipe(Effect.provide(handlers), Effect.scoped);
 };
 
@@ -125,12 +127,15 @@ it.effect(
   "retains CPU and memory readings and histories when disk instant has no samples",
   () =>
     Effect.gen(function* () {
-      const { calls, result } = yield* runLoad({ diskMissing: true });
+      const { calls, result, queriedAt } = yield* runLoad({
+        diskMissing: true,
+      });
       assert.equal(result._tag, "Success");
       if (result._tag !== "Success") {
         return;
       }
       assert.deepEqual(result.value, {
+        queriedAt,
         cpu: { _tag: "ok", value: 50 },
         memory: { _tag: "ok", value: 50 },
         disk: { _tag: "no-samples" },
@@ -146,12 +151,13 @@ it.effect(
   "keeps disk instant and sibling histories when disk range fails",
   () =>
     Effect.gen(function* () {
-      const { result } = yield* runLoad({ diskRangeFails: true });
+      const { result, queriedAt } = yield* runLoad({ diskRangeFails: true });
       assert.equal(result._tag, "Success");
       if (result._tag !== "Success") {
         return;
       }
       assert.deepEqual(result.value, {
+        queriedAt,
         cpu: { _tag: "ok", value: 50 },
         memory: { _tag: "ok", value: 50 },
         disk: { _tag: "ok", value: 67 },
