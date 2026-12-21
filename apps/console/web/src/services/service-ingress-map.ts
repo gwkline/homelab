@@ -1,7 +1,8 @@
 import type { ServicesWatch } from "@homelab/api/services";
+import { Status } from "@homelab/design/Status";
 
-import { instanceStatus } from "../pods/instance-status.ts";
 import { AppRoute } from "../registry/routes.ts";
+import { serviceReadiness } from "./service-readiness.ts";
 import { ServicesPageDef } from "./services-page-def.ts";
 import type { ServiceRoute } from "./services-routing.ts";
 import {
@@ -10,7 +11,6 @@ import {
   routeIdentityOf,
   routeMappingAvailability,
   routePort,
-  routePodReadiness,
 } from "./services-routing.ts";
 
 const Page = ServicesPageDef;
@@ -23,6 +23,8 @@ const traceOf = (watch: ServicesWatch, entry: ServiceRoute) => {
     route
   );
   const port = service ? routePort(route, service, watch.servicesStatus) : null;
+  const observed = watch.services.find((item) => item.service === service);
+  const readiness = serviceReadiness(watch, observed);
   let warning = "";
   if (state === "unmapped") {
     warning = "No matching service";
@@ -35,7 +37,10 @@ const traceOf = (watch: ServicesWatch, entry: ServiceRoute) => {
   } else if (route.portName === null && route.portNumber === null) {
     warning = "Port unspecified";
   }
-  return { entry, port, service, warning };
+  if (!warning && readiness.kind === "warn") {
+    warning = readiness.label;
+  }
+  return { entry, observed, port, readiness, service, warning };
 };
 
 const Trace = Page.fragment(
@@ -46,13 +51,18 @@ const Trace = Page.fragment(
       service,
       warning,
     } = trace;
-    const observed = watch.services.find((item) => item.service === service);
+    const { observed, readiness } = trace;
     const pods = observed?.pods ?? [];
-    const ready = pods.filter((pod) => instanceStatus(pod).kind === "ok");
     const matches =
       service &&
+      watch.servicesStatus === "live" &&
       watch.podsStatus === "live" &&
       Object.keys(service.selector).length > 0;
+    const instanceLink = ({ name, namespace }: (typeof pods)[number]) =>
+      h.a
+        .attrs({ href: AppRoute.Pod.href({ params: { name, namespace } }) })
+        .children(name);
+    const single = matches && pods.length === 1 ? pods[0] : undefined;
     const target = `${ingress.namespace}/${route.service}`;
     return h.div.class("network-trace").children(
       h.ol.attrs({ "aria-label": "Configured route" }).children(
@@ -83,45 +93,18 @@ const Trace = Page.fragment(
         h.li.children(
           h.span.children("Matching instances"),
           service
-            ? h.strong.children(
-                routePodReadiness(
-                  service,
-                  watch.podsStatus,
-                  Boolean(observed),
-                  pods.some(
-                    (pod) =>
-                      pod.readyContainers === null || pod.totalContainers === 0
-                  )
-                    ? null
-                    : ready.length
-                )
-              )
+            ? Status(h, readiness.kind, readiness.label)
             : h.strong.children("Not evaluated"),
-          matches
-            ? h.span.children(
-                `${pods.length} matching instance${pods.length === 1 ? "" : "s"}`
-              )
-            : null
+          single ? instanceLink(single) : null
         )
       ),
       h.details.children(
         h.summary.children("Route details"),
         h.p.children(`Ingress ${ingress.namespace}/${ingress.name}`),
-        matches
+        matches && pods.length > 1
           ? h.ul.children(
               ...pods.map((pod) =>
-                h.li.key(pod.name).children(
-                  h.a
-                    .attrs({
-                      href: AppRoute.Pod.href({
-                        params: {
-                          name: pod.name,
-                          namespace: pod.namespace,
-                        },
-                      }),
-                    })
-                    .children(pod.name)
-                )
+                h.li.key(pod.name).children(instanceLink(pod))
               )
             )
           : null
