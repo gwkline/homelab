@@ -15,6 +15,7 @@ test("Ingress denial stays separate from observed Services", async ({
     page.getByRole("row", { name: /panel agents ClusterIP/u })
   ).toBeVisible();
   await page.goto(`${ingressesDeniedConsole.url}/services/agents/panel`);
+  await expect(page.getByText(/Select a path to trace/u)).toHaveCount(0);
   await expect(
     page.getByText("Ingress access denied; inbound routes are unknown.")
   ).toBeVisible();
@@ -49,4 +50,12 @@ test("stale route data and long hostnames stay readable on phones", async ({
       .locator(".network-routes")
       .evaluate((node) => node.scrollWidth <= node.clientWidth)
   ).toBe(true);
+  await page.goto(`${console.url}/services/agents/panel`);
+  await expect(page.locator(".service-routing")).toContainText(
+    "stale or reconnecting"
+  );
+  await expect(page.locator(".service-port-summary")).toHaveCount(0);
+  expect(
+    await page.evaluate(() => document.body.scrollWidth)
+  ).toBeLessThanOrEqual(320);
 });

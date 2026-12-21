@@ -11,7 +11,7 @@ import { Order, Schema } from "effect";
 import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
-import { instanceStatus } from "./instance-status.ts";
+import { instanceStatus } from "../pods/instance-status.ts";
 import { GetMachineLoad, WatchMachinePods, WatchMachines } from "./queries.ts";
 
 import "./machine-charts.css";

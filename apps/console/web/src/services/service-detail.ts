@@ -1,8 +1,10 @@
 import type { ServicesWatch } from "@homelab/api/services";
 import { PageHeader } from "@homelab/design/PageHeader";
 import { PageLayout } from "@homelab/design/PageLayout";
+import { Status } from "@homelab/design/Status";
 
 import { localTimestamp } from "../data/time.ts";
+import { instanceStatus, needsAttention } from "../pods/instance-status.ts";
 import { AppRoute } from "../registry/routes.ts";
 import { ServiceInboundRoutes } from "./service-inbound-routes.ts";
 import {
@@ -67,26 +69,40 @@ export const ServiceDetail = Page.fragment(
         ServiceInboundRoutes(h, watch, service),
         h.section.class("service-matches").children(
           h.h2.children("Matching instances"),
-          h.p.children(
-            "These instances match the service selector. A match doesn’t confirm connectivity."
-          ),
           matchMessage === null
             ? h.ul.children(
-                pods.map((pod) =>
-                  h.li.key(`${pod.namespace}/${pod.name}`).children(
-                    h.a
-                      .attrs({
-                        href: AppRoute.Pod.href({
-                          params: {
-                            name: pod.name,
-                            namespace: pod.namespace,
-                          },
-                        }),
-                      })
-                      .children(`${pod.namespace}/${pod.name}`),
-                    ` · ${pod.phase} · ${podReadinessText(pod)}`
+                pods
+                  .toSorted(
+                    (a, b) =>
+                      Number(needsAttention(b)) - Number(needsAttention(a)) ||
+                      a.name.localeCompare(b.name)
                   )
-                )
+                  .map((pod) => {
+                    const { kind, label } = instanceStatus(pod);
+                    return h.li.key(`${pod.namespace}/${pod.name}`).children(
+                      h.a
+                        .attrs({
+                          href: AppRoute.Pod.href({
+                            params: {
+                              name: pod.name,
+                              namespace: pod.namespace,
+                            },
+                          }),
+                        })
+                        .children(`${pod.namespace}/${pod.name}`),
+                      Status(h, kind, label),
+                      h.span.children(podReadinessText(pod)),
+                      pod.nodeName
+                        ? h.a
+                            .attrs({
+                              href: AppRoute.Machine.href({
+                                params: { name: pod.nodeName },
+                              }),
+                            })
+                            .children(pod.nodeName)
+                        : null
+                    );
+                  })
               )
             : h.p.attrs({ role: "status" }).children(matchMessage)
         ),
@@ -97,13 +113,22 @@ export const ServiceDetail = Page.fragment(
             .children(
               fact("Addresses", addressText(service)),
               fact("Declared ports", declaredPorts(service)),
-              fact("Selector", selectorText(service)),
-              service.externalIps.length
-                ? fact("External IPs", service.externalIps.join(", "))
-                : null,
               fact("Type", service.type),
-              fact("Namespace", service.namespace),
-              fact("Created", localTimestamp(service.created))
+              fact("Namespace", service.namespace)
+            ),
+          h.details
+            .class("service-technical")
+            .children(
+              h.summary.children("Technical details"),
+              h.dl
+                .class("service-facts")
+                .children(
+                  fact("Selector", selectorText(service)),
+                  service.externalIps.length
+                    ? fact("External IPs", service.externalIps.join(", "))
+                    : null,
+                  fact("Created", localTimestamp(service.created))
+                )
             )
         )
       ),

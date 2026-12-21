@@ -53,16 +53,14 @@ test("service inventory is namespace-aware, searchable, sortable and scoped to o
   await page.goto(`${console.url}/services/agents/panel-headless`);
   await expect(page.getByText("Headless · no cluster IP")).toBeVisible();
   await expect(
-    page.getByText(
-      "No observed pods match this selector in the service namespace."
-    )
+    page.getByText("No instances in this namespace match the service.")
   ).toBeVisible();
   await expect(page.getByText("No ports declared")).toBeVisible();
 
   await page.goto(`${console.url}/services/sandbox/external-alias`);
   await expect(page.getByText("fixture.internal")).toBeVisible();
   await expect(
-    page.getByText("No selector is declared, so pod matches are not evaluated.")
+    page.getByText("This service doesn’t select instances directly.")
   ).toBeVisible();
 });
 
@@ -120,8 +118,23 @@ test("Ingress routes map back to exact namespace Services and declared ports", a
   await expect(
     inbound.getByText(/Unmapped: Service does not declare port 8080/u)
   ).toBeVisible();
-  await expect(page.getByText(/1\/1 containers ready/u)).toBeVisible();
-  await expect(inbound.getByText(/sandbox-panel-front-door/u)).toHaveCount(0);
+  await expect(inbound).toContainText("2 of 3 routes map to declared ports");
+  await expect(inbound.getByRole("listitem").first()).toContainText(
+    "/bad-port"
+  );
+  await expect(page.getByText("1 of 1 container ready")).toBeVisible();
+  await expect(
+    page.getByRole("link", { exact: true, name: "server" })
+  ).toHaveAttribute("href", "/machines/server");
+  await inbound.getByRole("link", { name: /bad-port/u }).click();
+  await expect(map.getByRole("button", { name: /bad-port/u })).toHaveAttribute(
+    "aria-expanded",
+    "true"
+  );
+  await expect(trace).toContainText("Service does not declare port 8080");
+  await expect(trace).toContainText("agents/panel");
+  await page.goBack();
+  await expect(inbound).toContainText("2 of 3 routes");
 
   await page.goto(`${console.url}/services/sandbox/panel`);
   await expect(

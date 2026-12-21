@@ -1,7 +1,7 @@
 import type { PodSummary } from "@homelab/domain/pod";
 
 import { issueKindsOf } from "../issues/issues-data.ts";
-import { podState } from "../pods/pod-state.ts";
+import { podState } from "./pod-state.ts";
 
 export const needsAttention = (pod: PodSummary) => issueKindsOf(pod).length > 0;
 export const instanceStatus = (pod: PodSummary) => {
