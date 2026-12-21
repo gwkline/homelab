@@ -297,6 +297,14 @@
   border-top: var(--hairline) solid var(--border);
   padding-block: var(--s3);
 }
+.pod-previous-exit {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s3);
+  padding-block: var(--s2);
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
 .pod-diagnostic-container details {
   margin-top: var(--s2);
 }

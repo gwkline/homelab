@@ -19,3 +19,20 @@ export const warningEventsForPod = (
       event.involvedUid === pod.uid
   );
 };
+
+// Exit 137 alone does not establish an out-of-memory kill.
+export const exitLabel = ({
+  reason,
+  exitCode,
+}: {
+  reason: string | null;
+  exitCode: number;
+}) => {
+  if (reason === "OOMKilled") {
+    return `Stopped due to low memory · exit code ${exitCode}`;
+  }
+  if (reason === "Completed" && exitCode === 0) {
+    return "Completed · exit code 0";
+  }
+  return `${reason && reason !== "Error" ? reason.slice(0, 120) : "Stopped"} · exit code ${exitCode}`;
+};

@@ -7,9 +7,11 @@ import type { AsyncResult } from "effect/reactivity";
 import type { Html } from "effect/ui/html";
 
 import type { Reading } from "../data/reading.ts";
+import { localTimestamp } from "../data/time.ts";
+import { reasonLabel } from "../events/reason-label.ts";
 import { AppRoute } from "../registry/routes.ts";
 import type { PodLogChange, PodLogControls } from "./pod-detail-view.ts";
-import { warningEventsForPod } from "./pod-diagnostics.ts";
+import { exitLabel, warningEventsForPod } from "./pod-diagnostics.ts";
 import { PodLogViewer } from "./pod-log-view.ts";
 
 const containerStateLabel = (container: Pod["containers"][number]) => {
@@ -21,13 +23,12 @@ const containerStateLabel = (container: Pod["containers"][number]) => {
     return "Running";
   }
   if (state._tag === "Waiting") {
-    return state.reason === null
-      ? "Waiting"
-      : `Waiting · ${state.reason.slice(0, 120)}`;
+    if (state.reason === "CrashLoopBackOff") {
+      return "Waiting to restart";
+    }
+    return state.reason ? reasonLabel(state.reason).slice(0, 120) : "Waiting";
   }
-  return state.reason === null
-    ? `Terminated · exit ${state.exitCode}`
-    : `Terminated · exit ${state.exitCode} · ${state.reason.slice(0, 120)}`;
+  return exitLabel(state);
 };
 
 const terminationDetails = <M>(h: Html.H<M>, value: PodTermination) =>
@@ -78,10 +79,25 @@ const diagnosticContainer = <M>(
           ),
           h.span.children(containerStateLabel(container)),
           h.span.children(readyText(container.ready)),
-          h.span.children(`Restarts · ${container.restarts ?? "Unavailable"}`)
+          h.span.children(
+            container.restarts === null
+              ? "Restarts unavailable"
+              : `${container.restarts} restart${container.restarts === 1 ? "" : "s"}`
+          )
         ),
+      container.previousTermination
+        ? h.div
+            .class("pod-previous-exit")
+            .children(
+              h.span.children("Previous run"),
+              h.span.children(exitLabel(container.previousTermination))
+            )
+        : null,
       h.details.children(
         h.summary.children("Image and history"),
+        container.state?._tag === "Waiting" && container.state.reason
+          ? h.p.children(`Waiting · ${container.state.reason.slice(0, 120)}`)
+          : null,
         h.p.children(container.image),
         current === null
           ? null
@@ -99,19 +115,17 @@ const diagnosticContainer = <M>(
     );
 };
 
-const eventSourceMessage = (reading: Reading<EventsWatch>): string => {
+const eventSourceMessage = (reading: Reading<EventsWatch>): string | null => {
   if (
     reading.state === "denied" ||
     reading.data?.status === "permission-denied"
   ) {
-    return "Warning Events access denied; Pod diagnostics remain available.";
+    return "No access to warnings. Container details are still available.";
   }
   if (reading.state === "down" || reading.data?.status === "reconnecting") {
-    return "Warning Events are reconnecting; showing the last observed data where available.";
+    return "Warning updates paused. Showing the last available reports.";
   }
-  return reading.data === null
-    ? "Loading the shared Warning Events feed."
-    : "Live";
+  return reading.data === null ? "Loading warnings…" : null;
 };
 
 const eventObservation = (
@@ -119,19 +133,34 @@ const eventObservation = (
   matching: readonly TimelineEvent[] | null
 ): string => {
   if (pod === null) {
-    return "This Pod is absent from the current snapshot. Its UID is unknown, so Events are not attributed to a same-name replacement.";
+    return "This instance isn’t listed. Warnings for the same name may belong to a different instance.";
   }
   if (pod.uid === null) {
-    return "This Pod has no observed UID. Events cannot be matched safely to this instance.";
+    return "The instance ID is missing. Warnings for the same name may belong to a different instance.";
   }
-  if (matching === null) {
-    return "Warning Events are not currently available for this Pod identity.";
+  if (matching?.length === 0) {
+    return "No recent warnings for this instance.";
   }
-  if (matching.length === 0) {
-    return "No recent warnings for this pod.";
-  }
-  return `${matching.length} retained Warning Event${matching.length === 1 ? "" : "s"} for this pod.`;
+  return "";
 };
+
+const warningList = <M>(
+  h: Html.H<M>,
+  matching: readonly TimelineEvent[] | null
+) =>
+  matching === null || matching.length === 0
+    ? null
+    : h.ul.children(
+        ...matching.map((event) =>
+          h.li
+            .key(event.uid)
+            .children(
+              h.strong.children(reasonLabel(event.reason).slice(0, 120)),
+              ` · ${event.count === null ? "count unreported" : `${event.count} report${event.count === 1 ? "" : "s"}`}`,
+              ` · ${localTimestamp(event.lastObservedAt ?? event.firstObservedAt)}`
+            )
+        )
+      );
 
 // slop: the diagnostics panel maps independent live sources and mutually exclusive states into one accessible section.
 // oxlint-disable-next-line complexity -- finite live data maps into one accessible detail panel.
@@ -170,13 +199,6 @@ export const PodDiagnostics = <M>(
     .attrs({ "aria-label": "Diagnostics" })
     .children(
       h.h2.children("Containers"),
-      podLogsRestricted(pod?.namespace)
-        ? h.p
-            .attrs({ role: "note" })
-            .children(
-              "Console hides Photos logs because they can include filenames and account details."
-            )
-        : PodLogViewer(h, pod, logs, controls, onLogChange),
       pod === null
         ? h.p
             .attrs({ role: "status" })
@@ -193,6 +215,13 @@ export const PodDiagnostics = <M>(
                 diagnosticContainer(h, "Init container", container)
               )
             ),
+      podLogsRestricted(pod?.namespace)
+        ? h.p
+            .attrs({ role: "note" })
+            .children(
+              "Console hides Photos logs because they can include filenames and account details."
+            )
+        : PodLogViewer(h, pod, logs, controls, onLogChange),
       h.div.class("pod-warning-events").children(
         h.h2.children("Warnings"),
         h.p
@@ -200,28 +229,16 @@ export const PodDiagnostics = <M>(
             "aria-live": "polite",
             role: unavailable ? "alert" : "status",
           })
-          .children(eventReading.state === "live" ? null : sourceMessage),
-        h.p.children(observation),
-        matching === null || matching.length === 0
-          ? null
-          : h.ul.children(
-              ...matching.map((event) =>
-                h.li
-                  .key(event.uid)
-                  .children(
-                    h.strong.children(event.reason.slice(0, 120)),
-                    ` · ${event.count === null ? "count unreported" : `${event.count} occurrences`}`,
-                    ` · last observed ${event.lastObservedAt ?? "unavailable"}`
-                  )
-              )
-            ),
+          .children(sourceMessage),
+        observation ? h.p.children(observation) : null,
+        warningList(h, matching),
         h.a
           .class("pod-events-link")
           .attrs({ href: eventHref })
           .children(
             pod?.uid === null || pod === null
-              ? "Review Warning Events by Pod name"
-              : "Open Warning Events for this Pod instance"
+              ? "Search warnings by name"
+              : "View warnings in Activity"
           )
       )
     );

@@ -3,15 +3,7 @@ import type { Html } from "effect/ui/html";
 
 import { AppRoute } from "../registry/routes.ts";
 import { subjectLabel } from "./activity-scope.ts";
-
-const labels = new Map([
-  ["BackOff", "Retry delayed"],
-  ["NodeNotReady", "Machine isn’t ready"],
-  ["ImagePullBackOff", "Image download delayed"],
-  ["BackoffLimitExceeded", "Retry limit reached"],
-  ["SawActiveJob", "Run in progress"],
-]);
-const reasonLabel = (reason: string) => labels.get(reason) ?? reason;
+import { reasonLabel } from "./reason-label.ts";
 
 const subjectContext = (event: EventsWatch["events"][number]) => {
   const subject = subjectLabel(event.involvedKind) ?? event.involvedKind;

@@ -2,7 +2,10 @@ import type { TimelineEvent } from "@homelab/api/events";
 import type { Pod } from "@homelab/domain/pod";
 import { describe, expect, it } from "vitest";
 
-import { warningEventsForPod } from "../web/src/pods/pod-diagnostics.ts";
+import {
+  exitLabel,
+  warningEventsForPod,
+} from "../web/src/pods/pod-diagnostics.ts";
 
 const pod = (uid: string | null): Pod => ({
   conditions: [],
@@ -53,4 +56,16 @@ describe("Pod diagnostics Event identity", () => {
     expect(warningEventsForPod([event()], pod(null))).toBeNull();
     expect(warningEventsForPod([event()], null)).toBeNull();
   });
+});
+
+it("only attributes an exit to memory pressure when the reason confirms it", () => {
+  expect(exitLabel({ exitCode: 137, reason: null })).toBe(
+    "Stopped · exit code 137"
+  );
+  expect(exitLabel({ exitCode: 137, reason: "OOMKilled" })).toContain(
+    "low memory"
+  );
+  expect(exitLabel({ exitCode: 0, reason: "Completed" })).toBe(
+    "Completed · exit code 0"
+  );
 });
