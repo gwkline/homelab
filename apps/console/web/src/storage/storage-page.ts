@@ -5,18 +5,15 @@ import { readQuery, readStream } from "../data/reading.ts";
 import { AppRoute } from "../registry/routes.ts";
 import { MachinePressure } from "./machine-pressure.ts";
 import { StorageQueries } from "./queries.ts";
-import { spaceMap } from "./space-map.ts";
 import { StorageCollection, StorageStatus } from "./storage-collection.ts";
 import { StorageFilters } from "./storage-filters.ts";
 import {
   StorageMessage,
   StoragePageDef,
   machineSetOf,
-  filterVolumes,
-  observationOf,
 } from "./storage-page-def.ts";
 import { VolumeHistory } from "./volume-history.ts";
-import { volumeLink } from "./volume-link.ts";
+import { VolumeMap } from "./volume-map.ts";
 
 import "./storage.css";
 
@@ -35,6 +32,16 @@ const transportOf = (
 const StoragePage = StoragePageDef.make({
   init: () => ({ historyHoverAt: null }),
   update: {
+    ChangeMap: ($, { growth }) => {
+      const { route } = $.props;
+      return route._tag === "Storage"
+        ? $.run(
+            Router.patchSearch(AppRoute, route, {
+              map: growth ? "growth" : undefined,
+            }).pipe(Command.asNoop)
+          )
+        : $.model;
+    },
     ChangeNamespace: ($, { value }) => {
       const { route } = $.props;
       return route._tag === "Storage"
@@ -211,32 +218,12 @@ const StoragePage = StoragePageDef.make({
           transport: transportOf(reading.state),
         }),
         !selected && snapshot
-          ? spaceMap(
+          ? VolumeMap(
               h,
-              filterVolumes(
-                snapshot.volumes,
-                route.search.filter ?? "",
-                route.search.namespace,
-                route.search.node
-              ).map((volume) => {
-                const sample = observationOf(volume, route.search.node);
-                const used = sample?.used;
-                const capacity = sample?.capacity;
-                return {
-                  bytes:
-                    used?._tag === "observed" &&
-                    !(
-                      capacity?._tag === "observed" &&
-                      used.value > capacity.value
-                    )
-                      ? used.value
-                      : 0,
-                  href: volumeLink(route, volume, sample?.node ?? undefined),
-                  label: `${volume.namespace}/${volume.claim}`,
-                  shortLabel: volume.claim,
-                };
-              }),
-              "Space by app volume"
+              route,
+              snapshot,
+              trends,
+              transportOf(trendReading.state)
             )
           : null,
         selected

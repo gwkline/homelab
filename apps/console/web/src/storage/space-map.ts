@@ -1,4 +1,5 @@
 import type { Html } from "effect/ui/html";
+import type { Input } from "effect/ui/View";
 
 import { formatBytes } from "./storage-number-format.ts";
 
@@ -55,14 +56,21 @@ export const partition = (
 export const spaceMap = <M>(
   h: Html.H<M>,
   entries: readonly Entry[],
-  subject: string
+  subject: string,
+  options?: {
+    controls: Input<M>;
+    caption?: string | undefined;
+    growth: boolean;
+  }
 ) => {
   const ranked = entries
     .filter((item) => Number.isFinite(item.bytes) && item.bytes > 0)
     .toSorted((a, b) => b.bytes - a.bytes || a.label.localeCompare(b.label));
-  if (!ranked.length) {
+  if (!ranked.length && !options) {
     return null;
   }
+  const amount = (bytes: number) =>
+    options?.growth ? `+${formatBytes(bytes)}` : formatBytes(bytes);
   const visible = ranked.slice(0, ranked.length === 9 ? 9 : 8);
   const rest = ranked.slice(visible.length);
   if (rest.length) {
@@ -81,61 +89,65 @@ export const spaceMap = <M>(
         .class("space-map-heading")
         .children(
           h.h2.children(subject),
+          options?.controls,
           h.p.children(
-            `${ranked.length} of ${entries.length} sized by usage · Select for history`
+            options?.caption ??
+              `${ranked.length} of ${entries.length} sized by usage · Select for history`
           )
         ),
-      h.div.class("space-map-body").children(
-        ...visible.map(({ bytes, href, label, shortLabel }, index) => {
-          const box = boxes[index];
-          if (!box) {
-            return null;
-          }
-          const size = formatBytes(bytes);
-          const tile = h.span
-            .class("space-tile")
-            .attrs({
-              "aria-hidden": "true",
-              style: `--x:${box.left / 100};--y:${box.top / 100};--w:${box.width / 100};--h:${box.height / 100}`,
-              title: `${label} · ${size}`,
-            })
-            .children(
-              h.span.children(
-                h.strong.children(shortLabel ?? label),
-                h.span.children(size)
-              )
-            );
-          const row = href ? h.a.attr("href", href) : h.summary;
-          const key = row
-            .key(href || label)
-            .class("space-key")
-            .attrs({ "data-tone": String(index) })
-            .children(
-              tile,
-              h.span.class("space-dot").attr("aria-hidden", "true"),
-              h.span.class("space-name").children(label),
-              h.strong.children(size)
-            );
-          return href
-            ? key
-            : h.details
-                .class("space-more")
-                .key("remaining")
+      ranked.length
+        ? h.div.class("space-map-body").children(
+            ...visible.map(({ bytes, href, label, shortLabel }, index) => {
+              const box = boxes[index];
+              if (!box) {
+                return null;
+              }
+              const size = amount(bytes);
+              const tile = h.span
+                .class("space-tile")
+                .attrs({
+                  "aria-hidden": "true",
+                  style: `--x:${box.left / 100};--y:${box.top / 100};--w:${box.width / 100};--h:${box.height / 100}`,
+                  title: `${label} · ${size}`,
+                })
                 .children(
-                  key,
-                  h.div.class("space-rest").children(
-                    ...rest.map((item) =>
-                      h.a
-                        .key(item.href)
-                        .attr("href", item.href)
-                        .children(
-                          h.span.class("space-name").children(item.label),
-                          h.strong.children(formatBytes(item.bytes))
-                        )
-                    )
+                  h.span.children(
+                    h.strong.children(shortLabel ?? label),
+                    h.span.children(size)
                   )
                 );
-        })
-      )
+              const row = href ? h.a.attr("href", href) : h.summary;
+              const key = row
+                .key(href || label)
+                .class("space-key")
+                .attrs({ "data-tone": String(index) })
+                .children(
+                  tile,
+                  h.span.class("space-dot").attr("aria-hidden", "true"),
+                  h.span.class("space-name").children(label),
+                  h.strong.children(size)
+                );
+              return href
+                ? key
+                : h.details
+                    .class("space-more")
+                    .key("remaining")
+                    .children(
+                      key,
+                      h.div.class("space-rest").children(
+                        ...rest.map((item) =>
+                          h.a
+                            .key(item.href)
+                            .attr("href", item.href)
+                            .children(
+                              h.span.class("space-name").children(item.label),
+                              h.strong.children(amount(item.bytes))
+                            )
+                        )
+                      )
+                    );
+            })
+          )
+        : null
     );
 };

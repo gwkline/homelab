@@ -28,6 +28,7 @@ export const StorageSort = Schema.Literals([
 export type StorageSort = typeof StorageSort.Type;
 
 export const StorageMessage = UiSchema.TaggedEnum({
+  ChangeMap: { growth: Schema.Boolean },
   ChangeNamespace: { value: Schema.String },
   ChangeNode: { value: Schema.String },
   ChangePage: { page: Schema.Finite },

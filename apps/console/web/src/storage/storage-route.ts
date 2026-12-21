@@ -13,6 +13,7 @@ export const StorageRoute = Route.make("/storage", {
     diskDir: Schema.optional(Schema.Literals(["asc", "desc"])),
     diskSort: Schema.optional(Schema.Literals(["growth", "label"])),
     filter: Schema.optional(Schema.String),
+    map: Schema.optional(Schema.Literal("growth")),
     namespace: Schema.optional(Schema.String),
     node: Schema.optional(Schema.String),
     page: Schema.optional(Schema.String),
