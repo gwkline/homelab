@@ -64,14 +64,6 @@
   height: 100%;
   background: var(--ok);
 }
-.machine-pod-groups {
-  display: grid;
-  gap: var(--s4);
-}
-.machine-pod-groups h3 {
-  margin: 0 0 var(--s2);
-  font-size: var(--text-base);
-}
 .pods-scope {
   color: var(--fg-muted);
   margin: 0;

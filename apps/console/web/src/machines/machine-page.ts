@@ -29,8 +29,9 @@ const healthText = (machine: Machine) => {
   return parts.join(" · ");
 };
 const MachinePage = MachinePageDef.make({
-  init: () => ({ hover: null }),
+  init: () => ({ attentionOnly: false, hover: null }),
   update: {
+    FilterInstances: ($, { attentionOnly }) => $.evolve({ attentionOnly }),
     HoveredChart: ($, { at, chart }) =>
       $.evolve({ hover: at === null ? null : { at, chart } }),
     PickedRange: ($, { range }) => $.evolve({ hover: null, range }),
@@ -92,10 +93,16 @@ const MachinePage = MachinePageDef.make({
                   Conditions(h, machine),
                   Facts(h, machine, value.lastUpdatedAt)
                 ),
-              Pods(h, {
-                column: model.podSort ?? "name",
-                dir: model.podDir ?? "asc",
-              }),
+              Pods(
+                h,
+                model.attentionOnly,
+                model.podSort
+                  ? {
+                      column: model.podSort,
+                      dir: model.podDir ?? "asc",
+                    }
+                  : undefined
+              ),
             ];
           },
         })

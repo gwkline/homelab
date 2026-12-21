@@ -64,8 +64,9 @@ it.effect(
       assert.include(text, "permission denied");
       assert.include(text, "Machine details");
       assert.include(text, "fixture-pod");
-      assert.include(text, "Running");
-      assert.include(text, "Waiting: CrashLoopBackOff");
+      assert.include(text, "Keeps restarting after exiting");
+      assert.include(text, "Needs attention · 1");
+      assert.notInclude(text, "CrashLoopBackOff");
       assert.include(text, "KubeletReady");
       assert.notInclude(text, "kubelet is posting ready status");
       assert.match(text, /CPU\s*Current:\s*0%/u);

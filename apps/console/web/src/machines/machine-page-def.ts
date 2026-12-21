@@ -11,19 +11,16 @@ import { Order, Schema } from "effect";
 import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
+import { instanceStatus } from "./instance-status.ts";
 import { GetMachineLoad, WatchMachinePods, WatchMachines } from "./queries.ts";
 
 import "./machine-charts.css";
 
-export const PodSort = Schema.Literals([
-  "name",
-  "namespace",
-  "phase",
-  "restarts",
-]);
+export const PodSort = Schema.Literals(["name", "phase", "restarts"]);
 export type PodSort = typeof PodSort.Type;
 
 export const MachineMessage = UiSchema.TaggedEnum({
+  FilterInstances: { attentionOnly: Schema.Boolean },
   HoveredChart: {
     at: Schema.NullOr(Schema.Finite),
     chart: Schema.Literals(["cpu", "memory", "disk"]),
@@ -35,6 +32,7 @@ export const MachineMessage = UiSchema.TaggedEnum({
 export const MachinePageDef = Html.component({
   message: MachineMessage,
   model: Schema.Struct({
+    attentionOnly: Schema.Boolean,
     hover: Schema.NullOr(
       Schema.Struct({
         at: Schema.Finite,
@@ -89,8 +87,7 @@ export const podOrder = (
 ): ((left: PodSummary, right: PodSummary) => number) => {
   const keyOf: Record<PodSort, (pod: PodSummary) => string | number> = {
     name: (pod) => pod.name,
-    namespace: (pod) => pod.namespace,
-    phase: (pod) => pod.waitingReason ?? pod.phase,
+    phase: (pod) => instanceStatus(pod).label,
     restarts: (pod) => pod.restarts ?? 0,
   };
   const key = keyOf[column];
