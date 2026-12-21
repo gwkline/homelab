@@ -30,6 +30,21 @@ export const jobOutcome = (job: JobInventory): JobOutcome => {
   return "Result unknown";
 };
 
+// Only a confirmed failure can explain why a run stopped. A failed
+// attempt alone may be followed by a successful retry.
+export const runFailureReason = (job: JobInventory) => {
+  const failure = job.conditions.find(
+    (condition) => condition.type === "Failed" && condition.status === "True"
+  );
+  if (failure?.reason === "BackoffLimitExceeded") {
+    return "Retry limit reached";
+  }
+  if (failure?.reason === "DeadlineExceeded") {
+    return "Time limit reached";
+  }
+  return null;
+};
+
 export interface CronJobRunHistory {
   readonly cronJob: CronJobInventory;
   readonly latest: JobInventory | undefined;

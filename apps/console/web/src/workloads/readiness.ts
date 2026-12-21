@@ -144,7 +144,13 @@ const rolloutNote = (
   if (blocked) {
     note = "Rollout blocked";
   } else if (unavailable) {
-    note = "Availability below target";
+    const count =
+      "unavailableReplicas" in controller
+        ? controller.unavailableReplicas
+        : undefined;
+    note = count
+      ? `${count} ${count === 1 ? "instance" : "instances"} unavailable`
+      : "Availability below target";
   } else if (updated !== undefined && updated < target) {
     note = "Updating";
   }

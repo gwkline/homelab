@@ -2,7 +2,7 @@ import type { JobInventory } from "@homelab/api/jobs";
 import type { DeploymentInventory } from "@homelab/api/workloads";
 import type { Machine } from "@homelab/domain/machine";
 
-import { jobOutcome } from "../jobs/job-runs.ts";
+import { jobOutcome, runFailureReason } from "../jobs/job-runs.ts";
 import { machineState } from "../machines/readiness.ts";
 import { AppRoute } from "../registry/routes.ts";
 import { readinessOf } from "../workloads/readiness.ts";
@@ -83,7 +83,12 @@ const jobFinding = (job: JobInventory): Finding[] => {
   }
   return [
     {
-      detail: outcome === "Failed" ? "Latest run failed" : "Result unknown",
+      detail:
+        outcome === "Failed"
+          ? ["Latest run failed", runFailureReason(job)]
+              .filter(Boolean)
+              .join(" · ")
+          : "Result unknown",
       href: AppRoute.Job.href({
         params: { kind: "Job", name: job.name, namespace: job.namespace },
         search: job.uid ? { uid: job.uid } : {},
@@ -124,7 +129,7 @@ export const healthOf = ({ apps, jobs, machines }: Coverage) => {
   const observed = [
     countLabel(machines?.length ?? 0, "machine"),
     countLabel(apps?.length ?? 0, "app"),
-    countLabel(runs.length, "latest run"),
+    countLabel(runs.length, "automation run"),
   ];
   const title = titleOf(
     findings,

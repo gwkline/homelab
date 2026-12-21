@@ -16,7 +16,7 @@ export const attentionPanel = <M>(
         .class("overview-panel-heading")
         .children(
           h.h2.attr("id", "overview-health").children(health.title),
-          h.a.attr("href", AppRoute.Issues.href()).children("Instance issues")
+          h.a.attr("href", AppRoute.Issues.href()).children("View issues")
         ),
       h.p.attrs({ role: "status" }).children(health.coverage),
       ...[false, true].map((unknown) => {
@@ -28,7 +28,7 @@ export const attentionPanel = <M>(
         }
         return h.div.children(
           unknown && items.length < health.findings.length
-            ? h.h3.children("Waiting for confirmation")
+            ? h.h3.children(`Awaiting updates (${items.length})`)
             : null,
           h.ul.children(
             ...items.map((item) =>
@@ -46,8 +46,8 @@ export const attentionPanel = <M>(
                     h.span
                       .class("finding-copy")
                       .children(
-                        h.strong.children(item.detail),
-                        h.span.children(item.kind, " · ", item.name)
+                        h.strong.children(item.name),
+                        h.span.children(item.kind, " · ", item.detail)
                       ),
                     Icon(h, { name: "chevronRight" })
                   )
