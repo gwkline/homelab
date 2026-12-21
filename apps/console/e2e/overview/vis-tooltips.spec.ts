@@ -97,7 +97,8 @@ test("Overview shows sample times and lets Tab leave inspected charts", async ({
   await page.goto(console.url);
   const charts = page.locator(".history-series svg.sparkline");
   const cpu = charts.first();
-  const guide = page.locator(".sparkline-guide");
+  const guides = page.locator(".sparkline-guide");
+  const guide = guides.first();
   await expect(
     page
       .locator(".history-caption")
@@ -105,6 +106,16 @@ test("Overview shows sample times and lets Tab leave inspected charts", async ({
   ).toHaveCount(2);
   await cpu.focus();
   await cpu.press("Home");
+  await expect(guides).toHaveCount(2);
+  await expect(page.locator(".history-peak")).toHaveCount(2);
+  await expect(
+    page.locator('.sparkline-tooltip[aria-live="polite"]')
+  ).toHaveCount(1);
+  const tips = await page.locator(".sparkline-tooltip").allTextContents();
+  const times = tips.map((tip) => tip.split(": ").at(-1)?.split(" · ")[0]);
+  expect(times).toHaveLength(2);
+  expect(times[0]).toMatch(/\d+:\d+/u);
+  expect(times[1]).toBe(times[0]);
   await expect(guide).toBeVisible();
   const start = await guide.boundingBox();
   await cpu.press("End");
@@ -127,7 +138,7 @@ test.describe("Touch inspection", () => {
   }) => {
     await page.goto(console.url);
     await page.locator(".history-series .sparkline").first().tap();
-    await expect(page.locator(".sparkline-tooltip")).toBeVisible();
+    await expect(page.locator(".sparkline-tooltip")).toHaveCount(2);
     await page.goto(`${console.url}/machines/server`);
     const chart = page.locator(".machine-charts .ts-frame").first();
     await chart.locator(".ts-chart").tap({ position: { x: 64, y: 45 } });

@@ -1,6 +1,8 @@
 import type { Html } from "effect/ui/html";
 
+import { chartKey } from "../chart-inspection.ts";
 import { chartPointer } from "../chart-pointer.ts";
+import { nearestAt } from "../timeserieschart/axis.ts";
 
 import "./sparkline.css";
 
@@ -28,6 +30,8 @@ export interface SparklineOptions<M = unknown> {
     | readonly { readonly at: number; readonly value: number }[]
     | undefined;
   readonly maxGapMs?: number | undefined;
+  readonly scale?: { readonly min: number; readonly max: number };
+  readonly announceReadout?: boolean;
   readonly hoverAt?: number | null | undefined;
   readonly onHover?: ((at: number | null) => M) | undefined;
 }
@@ -50,10 +54,11 @@ export interface SparklineBox {
 export const sparklinePath = (
   readings: readonly number[],
   box: SparklineBox,
-  timing?: { times: readonly number[]; maxGapMs: number }
+  timing?: { times: readonly number[]; maxGapMs: number },
+  scale?: SparklineOptions["scale"]
 ): string => {
-  const min = Math.min(...readings);
-  const max = Math.max(...readings);
+  const min = Math.min(scale?.min ?? Infinity, ...readings);
+  const max = Math.max(scale?.max ?? -Infinity, ...readings);
   const range = max - min;
   const left = INSET;
   const right = box.width - INSET;
@@ -150,27 +155,8 @@ export const Sparkline = <M>(h: Html.H<M>, options: SparklineOptions<M>) => {
   const lastPoint = points.at(-1);
   const hoverAt = options.hoverAt ?? null;
   const { onHover } = options;
-  let hovered: (typeof points)[number] | undefined;
-  if (hoverAt !== null) {
-    for (const point of points) {
-      if (
-        hovered === undefined ||
-        Math.abs(point.at - hoverAt) < Math.abs(hovered.at - hoverAt)
-      ) {
-        hovered = point;
-      }
-    }
-  }
-  const move = (direction: -1 | 1, emit: (at: number | null) => M): M => {
-    const ordered = points.toSorted((left, right) => left.at - right.at);
-    const index = hovered === undefined ? -1 : ordered.indexOf(hovered);
-    let next = index < 0 ? 0 : index + direction;
-    if (index < 0 && direction < 0) {
-      next = ordered.length - 1;
-    }
-    next = Math.max(0, Math.min(ordered.length - 1, next));
-    return emit(ordered[next]?.at ?? null);
-  };
+  const hovered = points.find((point) => point.at === hoverAt);
+  const times = points.map((point) => point.at);
   const low = Math.min(...readings);
   const high = Math.max(...readings);
   const svg = h.svg
@@ -193,7 +179,8 @@ export const Sparkline = <M>(h: Html.H<M>, options: SparklineOptions<M>) => {
             { height, width },
             options.maxGapMs === undefined
               ? undefined
-              : { maxGapMs: options.maxGapMs, times: points.map((p) => p.at) }
+              : { maxGapMs: options.maxGapMs, times },
+            options.scale
           ),
           fill: "none",
           "stroke-linecap": "round",
@@ -205,7 +192,7 @@ export const Sparkline = <M>(h: Html.H<M>, options: SparklineOptions<M>) => {
     ".sparkline",
     firstPoint?.at ?? 0,
     lastPoint?.at ?? 0,
-    onHover
+    (at) => onHover?.(nearestAt(points, at) ?? null)
   );
   const interactive =
     onHover === undefined || points.length === 0
@@ -219,26 +206,9 @@ export const Sparkline = <M>(h: Html.H<M>, options: SparklineOptions<M>) => {
           .on("pointerleave", ({ pointerType }) =>
             pointerType === "touch" ? undefined : onHover(null)
           )
-          .on(
-            "keydown",
-            (event) => {
-              if (event.key === "Escape") {
-                return onHover(null);
-              }
-              if (event.key === "ArrowLeft") {
-                return move(-1, onHover);
-              }
-              if (event.key === "ArrowRight") {
-                return move(1, onHover);
-              }
-              if (event.key === "Home" || event.key === "End") {
-                return onHover(
-                  (event.key === "Home" ? firstPoint : lastPoint)?.at ?? null
-                );
-              }
-            },
-            { preventDefault: true }
-          );
+          .on("keydown", chartKey(times, hovered?.at ?? null, onHover), {
+            preventDefault: true,
+          });
   return h.div
     .attrs({
       "aria-label": `${options.label}: latest ${format(latest)}, range ${format(low)}–${format(high)}`,
@@ -256,7 +226,10 @@ export const Sparkline = <M>(h: Html.H<M>, options: SparklineOptions<M>) => {
       hovered === undefined
         ? null
         : h.p
-            .attrs({ "aria-live": "polite", role: "status" })
+            .attrs({
+              "aria-live": options.announceReadout === false ? "off" : "polite",
+              role: "status",
+            })
             .class("sparkline-tooltip")
             .children(
               h.span.class("sr-only").children(`${options.label}: `),

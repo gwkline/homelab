@@ -43,6 +43,9 @@ for (const width of [320, 390, 1280, 1920]) {
       await page.screenshot({
         path: info.outputPath(`${theme}-${width}-overview.png`),
       });
+      await page.locator(".history-card").screenshot({
+        path: info.outputPath(`${theme}-${width}-trends.png`),
+      });
       const report = await new AxeBuilder({ page }).analyze();
       expect(report.violations).toEqual([]);
     });
