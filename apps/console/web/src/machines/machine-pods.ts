@@ -1,5 +1,6 @@
 import type { WatchStatus } from "@homelab/api/machines";
 import { DataTable } from "@homelab/design/DataTable";
+import { DataTableNarrow } from "@homelab/design/DataTable/Narrow";
 import { Freshness } from "@homelab/design/Freshness";
 import { Status } from "@homelab/design/Status";
 import { Data } from "@homelab/design/Text";
@@ -8,6 +9,7 @@ import { AsyncResult } from "effect/reactivity";
 import type { Html } from "effect/ui/html";
 
 import { AppRoute } from "../registry/routes.ts";
+import { instanceStatus, needsAttention } from "./instance-status.ts";
 import type { PodSort } from "./machine-page-def.ts";
 import {
   MachineMessage,
@@ -16,25 +18,26 @@ import {
   sourceOf,
 } from "./machine-page-def.ts";
 
-const phaseKind = (phase: string) => {
-  switch (phase) {
-    case "Running": {
-      return "ok";
-    }
-    case "Pending": {
-      return "warn";
-    }
-    case "Failed": {
-      return "danger";
-    }
-    case "Succeeded": {
-      return "neutral";
-    }
-    default: {
-      return "unknown";
-    }
-  }
+const rowHref = ({ name, namespace }: PodSummary) =>
+  AppRoute.Pod.href({ params: { name, namespace } });
+const rowKey = (pod: PodSummary) => `${pod.namespace}/${pod.name}`;
+
+const statusCell = <M>(h: Html.H<M>, pod: PodSummary) => {
+  const { kind, label } = instanceStatus(pod);
+  return Status(h, kind, label);
 };
+const emptyText = (live: boolean, attentionOnly: boolean) => {
+  if (!live) {
+    return "No matching instances in the last available data.";
+  }
+  return attentionOnly
+    ? "No observed instances need attention."
+    : "Nothing scheduled here.";
+};
+
+const attentionFirst = (a: PodSummary, b: PodSummary) =>
+  Number(needsAttention(b)) - Number(needsAttention(a)) ||
+  a.name.localeCompare(b.name);
 
 const freshnessWord = <M>(h: Html.H<M>, status: WatchStatus) =>
   Freshness(h, {
@@ -43,31 +46,74 @@ const freshnessWord = <M>(h: Html.H<M>, status: WatchStatus) =>
   });
 
 export const Pods = MachinePageDef.fragment(
-  (h, sort: { column: PodSort; dir: "asc" | "desc" } | undefined) =>
+  (
+    h,
+    attentionOnly: boolean,
+    sort: { column: PodSort; dir: "asc" | "desc" } | undefined
+  ) =>
     AsyncResult.match(h.queries.pods, {
-      onFailure: () => h.p.attr("role", "alert").children("Pods unavailable."),
-      onInitial: () => h.p.attr("role", "status").children("Loading pods…"),
-      onSuccess: ({ value }) =>
-        h.section
+      onFailure: () =>
+        h.p.attr("role", "alert").children("Instances unavailable."),
+      onInitial: () =>
+        h.p.attr("role", "status").children("Loading instances…"),
+      onSuccess: ({ value }) => {
+        const affected = value.pods.filter(needsAttention);
+        const visible = attentionOnly ? affected : value.pods;
+        return h.section
           .attrs({ "aria-label": "Pods on this machine" })
           .class("panel")
           .children(
-            h.div
-              .class("panel-header")
-              .children(h.h2.class("panel-title").children("Pods")),
+            h.div.class("panel-header").children(
+              h.h2.class("panel-title").children("Instances"),
+              h.div
+                .class("machine-instance-filter")
+                .attrs({ "aria-label": "Filter instances", role: "group" })
+                .children(
+                  ...[false, true].map((only) =>
+                    h.button
+                      .class("button", "button-secondary", "button-sm")
+                      .attrs({
+                        "aria-pressed":
+                          only === attentionOnly ? "true" : "false",
+                        type: "button",
+                      })
+                      .on(
+                        "click",
+                        MachineMessage.FilterInstances({ attentionOnly: only })
+                      )
+                      .children(
+                        only
+                          ? `Needs attention · ${affected.length}`
+                          : `All · ${value.pods.length}`
+                      )
+                  )
+                )
+            ),
             h.div.class("panel-body").children(
               // The page header already states the fold's status; this
               // line appears only when the PODS watch itself degrades.
               value.status === "live" ? null : freshnessWord(h, value.status),
-              value.pods.length === 0
-                ? h.p.attr("role", "status").children("Nothing scheduled here.")
+              visible.length === 0
+                ? h.p
+                    .attr("role", "status")
+                    .children(emptyText(value.status === "live", attentionOnly))
                 : h.div.class("machine-pod-groups").children(
-                    ...[...new Set(value.pods.map((pod) => pod.namespace))]
+                    ...[...new Set(visible.map((pod) => pod.namespace))]
                       .toSorted()
                       .map((namespace) => {
-                        const pods = value.pods.filter(
+                        const pods = visible.filter(
                           (pod) => pod.namespace === namespace
                         );
+                        const collection = {
+                          caption: `Pods in namespace ${namespace}`,
+                          empty: "Nothing scheduled here.",
+                          rowKey,
+                          rows: pods.toSorted(
+                            sort
+                              ? podOrder(sort.column, sort.dir)
+                              : attentionFirst
+                          ),
+                        };
                         return h.section
                           .key(namespace)
                           .attrs({
@@ -83,19 +129,47 @@ export const Pods = MachinePageDef.fragment(
                                 })
                                 .children(namespace)
                             ),
-                            DataTable(h, {
-                              caption: `Pods in namespace ${namespace}`,
+                            DataTableNarrow(h, {
+                              ...collection,
+                              cardValue: (pod, key) =>
+                                key === "phase"
+                                  ? statusCell(h, pod)
+                                  : undefined,
                               columns: [
-                                { key: "name", label: "Pod" },
-                                { key: "namespace", label: "Namespace" },
-                                { key: "phase", label: "Phase" },
+                                {
+                                  cell: (pod: PodSummary) => pod.name,
+                                  key: "name",
+                                  label: "Instance",
+                                  priority: 0,
+                                },
+                                {
+                                  cell: (pod: PodSummary) =>
+                                    instanceStatus(pod).label,
+                                  key: "phase",
+                                  label: "Status",
+                                  priority: 1,
+                                },
+                                {
+                                  cell: (pod: PodSummary) =>
+                                    String(pod.restarts ?? "Unavailable"),
+                                  key: "restarts",
+                                  label: "Restarts",
+                                  priority: 2,
+                                },
+                              ],
+                              mode: "cards",
+                              rowHref,
+                            }),
+                            DataTable(h, {
+                              columns: [
+                                { key: "name", label: "Instance" },
+                                { key: "phase", label: "Status" },
                                 {
                                   align: "end",
                                   key: "restarts",
                                   label: "Restarts",
                                 },
                               ],
-                              empty: "Nothing scheduled here.",
                               onSortColumn: (key) =>
                                 MachineMessage.PressedSort({ column: key }),
                               row: (rowH, { row: pod }: { row: PodSummary }) =>
@@ -105,49 +179,27 @@ export const Pods = MachinePageDef.fragment(
                                     rowH.td.children(
                                       rowH.a
                                         .attrs({
-                                          href: AppRoute.Pod.href({
-                                            params: {
-                                              name: pod.name,
-                                              namespace: pod.namespace,
-                                            },
-                                          }),
+                                          href: rowHref(pod),
                                         })
                                         .children(pod.name)
                                     ),
-                                    rowH.td.children(pod.namespace),
-                                    rowH.td.children(
-                                      Status(
-                                        rowH,
-                                        phaseKind(pod.phase),
-                                        pod.phase
-                                      ),
-                                      ...(pod.waitingReason === null
-                                        ? []
-                                        : [
-                                            rowH.span
-                                              .class("status-summary-detail")
-                                              .children(
-                                                `Waiting: ${pod.waitingReason}`
-                                              ),
-                                          ])
-                                    ),
-                                    rowH.td.children(
-                                      pod.restarts === null
-                                        ? "Unavailable"
-                                        : Data(rowH, pod.restarts)
-                                    )
+                                    rowH.td.children(statusCell(rowH, pod)),
+                                    rowH.td
+                                      .class("num")
+                                      .children(
+                                        pod.restarts === null
+                                          ? "Unavailable"
+                                          : Data(rowH, pod.restarts)
+                                      )
                                   ),
-                              rowKey: (pod) => `${pod.namespace}/${pod.name}`,
-                              rows: [...pods].toSorted(
-                                sort === undefined
-                                  ? undefined
-                                  : podOrder(sort.column, sort.dir)
-                              ),
+                              ...collection,
+                              sort,
                             })
                           );
                       })
                   )
             )
-          ),
+          );
+      },
     })
 );

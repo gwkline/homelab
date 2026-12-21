@@ -113,13 +113,34 @@ test("pod details link from machines and fit narrow keyboard and themed layouts"
 test("machine pod section exposes the named region and namespace table used by runtime smoke", async ({
   console,
   page,
-}) => {
+}, testInfo) => {
   await page.goto(`${console.url}/machines/agent-2`);
   const region = page.getByRole("region", { name: "Pods on this machine" });
   await expect(region).toBeVisible();
   const sandbox = region.getByRole("table", {
     name: "Pods in namespace sandbox",
   });
+  const rows = sandbox.locator("tbody tr");
+  await expect(rows.first()).toContainText("Keeps restarting after exiting");
+  await expect(rows.first()).not.toContainText("Running");
+  await expect(rows.filter({ hasText: "recovered" })).toContainText("Ready");
+  await region.screenshot({ path: testInfo.outputPath("instances-wide.png") });
+  await page.setViewportSize({ height: 900, width: 390 });
+  await region.screenshot({ path: testInfo.outputPath("instances-phone.png") });
+  await region
+    .getByRole("button", { name: "Needs attention · 1" })
+    .press("Enter");
+  const cards = region.locator(".data-table-card");
+  await expect(cards).toHaveCount(1);
+  await expect(cards.first()).toContainText("Keeps restarting after exiting");
+  await expect(
+    cards.first().getByRole("link", { name: "crashy" })
+  ).toHaveAttribute("href", "/pods/sandbox/crashy");
+  await page.setViewportSize({ height: 900, width: 1280 });
+  await expect(rows).toHaveCount(1);
+  await region.getByRole("button", { name: /All ·/u }).click();
+  await sandbox.getByRole("button", { name: "Sort by Status" }).click();
+  await expect(rows.first()).toContainText("Completed");
   await expect(sandbox).toBeVisible();
   await expect(
     sandbox.getByRole("row").filter({ hasText: "crashy" })
