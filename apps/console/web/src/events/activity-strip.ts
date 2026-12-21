@@ -89,11 +89,11 @@ export const ActivityStrip = EventsPageDef.fragment(
                       )
                     )
                   ),
-              h.span.children(
-                single
-                  ? "× shows reported occurrences."
-                  : "Each event appears once at its latest observation. × shows reported occurrences."
-              )
+              single
+                ? null
+                : h.span.children(
+                    "Each event is shown at its latest observation."
+                  )
             )
           : null,
         unknown

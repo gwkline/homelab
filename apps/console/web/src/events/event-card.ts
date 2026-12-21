@@ -2,6 +2,7 @@ import type { EventsWatch } from "@homelab/api/events";
 import type { Html } from "effect/ui/html";
 
 import { AppRoute } from "../registry/routes.ts";
+import { subjectLabel } from "./activity-scope.ts";
 
 const labels = new Map([
   ["BackOff", "Retry delayed"],
@@ -12,25 +13,64 @@ const labels = new Map([
 ]);
 const reasonLabel = (reason: string) => labels.get(reason) ?? reason;
 
+const subjectContext = (event: EventsWatch["events"][number]) => {
+  const subject = subjectLabel(event.involvedKind) ?? event.involvedKind;
+  return event.involvedNamespace
+    ? `${subject} · ${event.involvedNamespace}`
+    : subject;
+};
+
+export const matchesActivity = (
+  event: EventsWatch["events"][number],
+  filter: string
+) => {
+  const {
+    reason,
+    namespace,
+    involvedKind: kind,
+    involvedName: name,
+    involvedNamespace,
+  } = event;
+  return [
+    `${reason} ${namespace} ${kind} ${name} ${involvedNamespace ?? ""}`,
+    `${kind}/${name}`,
+    reasonLabel(reason),
+    `${subjectLabel(kind) ?? kind} ${name}`,
+    subjectContext(event),
+    event.type,
+  ].some((text) =>
+    text.toLocaleLowerCase().includes(filter.toLocaleLowerCase())
+  );
+};
+
+const subjectHref = (event: EventsWatch["events"][number]) => {
+  const {
+    involvedKind: kind,
+    involvedNamespace: namespace,
+    involvedName: name,
+    involvedUid: uid,
+  } = event;
+  if (kind.toLowerCase() === "pod" && namespace !== null) {
+    return AppRoute.Pod.href({ params: { name, namespace } });
+  }
+  if (kind.toLowerCase() === "node" && namespace === null) {
+    return AppRoute.Machine.href({ params: { name } });
+  }
+  if ((kind === "Job" || kind === "CronJob") && namespace !== null) {
+    return AppRoute.Job.href({
+      params: { kind, name, namespace },
+      search: uid ? { uid } : { eventUid: event.uid },
+    });
+  }
+};
+
 // slop: One compact event card keeps object navigation, exact time and details together.
 export const eventCard = <M>(
   h: Html.H<M>,
   event: EventsWatch["events"][number]
 ) => {
   const namespace = event.involvedNamespace;
-  let objectHref: string | undefined;
-  if (event.involvedKind.toLocaleLowerCase() === "pod" && namespace !== null) {
-    objectHref = AppRoute.Pod.href({
-      params: { name: event.involvedName, namespace },
-    });
-  } else if (
-    event.involvedKind.toLocaleLowerCase() === "node" &&
-    namespace === null
-  ) {
-    objectHref = AppRoute.Machine.href({
-      params: { name: event.involvedName },
-    });
-  }
+  const objectHref = subjectHref(event);
   const objectName = `${event.involvedKind}/${event.involvedName}`;
   const observedAt = event.lastObservedAt ?? event.firstObservedAt;
   const observedDate = observedAt === null ? null : new Date(observedAt);
@@ -59,9 +99,14 @@ export const eventCard = <M>(
           .class(`events-type events-type-${event.type.toLocaleLowerCase()}`)
           .children(event.type),
         h.strong.children(reasonLabel(event.reason)),
-        objectHref
-          ? h.a.attrs({ href: objectHref }).children(objectName)
-          : h.span.children(objectName),
+        h.div
+          .class("event-subject")
+          .children(
+            objectHref
+              ? h.a.attrs({ href: objectHref }).children(event.involvedName)
+              : h.span.children(event.involvedName),
+            h.span.class("event-context").children(subjectContext(event))
+          ),
         h.time
           .attrs(
             observedAt === null
@@ -75,7 +120,11 @@ export const eventCard = <M>(
           .children(localTime),
         h.span
           .class("events-count")
-          .children(event.count === null ? "—" : `×${event.count}`)
+          .children(
+            event.count === null
+              ? "—"
+              : `${event.count} report${event.count === 1 ? "" : "s"}`
+          )
       ),
       h.details.class("events-details").children(
         h.summary.children("Details"),
@@ -100,7 +149,7 @@ export const eventCard = <M>(
         h.a
           .class("events-related")
           .attrs({ href: eventsHref })
-          .children("Show Events for this object"),
+          .children("Related activity"),
         namespace !== null && event.involvedKind.toLocaleLowerCase() === "pod"
           ? h.a
               .class("events-related")
@@ -109,7 +158,7 @@ export const eventCard = <M>(
                   search: { filter: event.involvedName, namespace },
                 }),
               })
-              .children("Show Pod issues")
+              .children("Current instance issues")
           : null
       )
     );

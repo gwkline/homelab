@@ -11,7 +11,7 @@ import { AppRoute } from "../registry/routes.ts";
 import { activityScope } from "./activity-scope.ts";
 import { ActivityStrip } from "./activity-strip.ts";
 import { withinInterval } from "./activity-window.ts";
-import { eventCard } from "./event-card.ts";
+import { eventCard, matchesActivity } from "./event-card.ts";
 import { EventsClientLive } from "./events-client.ts";
 import { EventsPageDef } from "./events-page-def.ts";
 import { WatchEvents } from "./queries.ts";
@@ -47,10 +47,7 @@ const eventsFor = (
         `${event.involvedKind}/${event.involvedName}`
           .toLocaleLowerCase()
           .includes(search.involved.toLocaleLowerCase())) &&
-      (search.filter === undefined ||
-        `${event.reason} ${event.namespace} ${event.involvedKind} ${event.involvedName} ${event.involvedNamespace ?? ""}`
-          .toLocaleLowerCase()
-          .includes(search.filter.toLocaleLowerCase()))
+      (search.filter === undefined || matchesActivity(event, search.filter))
   );
 // slop: the event view combines five independent, URL-scoped filter dimensions.
 const Events = Page.fragment((h, watch: EventsWatch, route: AppRoute) => {

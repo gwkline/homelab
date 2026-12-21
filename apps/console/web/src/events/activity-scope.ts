@@ -11,13 +11,15 @@ const subjects: Readonly<Record<string, string>> = {
   Service: "Service",
 };
 
+export const subjectLabel = (kind: string) =>
+  Object.hasOwn(subjects, kind) ? subjects[kind] : undefined;
+
 // Links from other pages pin a single identity. Keep the raw ID editable
 // in Filters without making it the name people scan in the toolbar.
 export const activityScope = (search: Search) => {
   const { involved, objectNamespace, objectUid } = search;
   const [kind, name, extra] = involved?.split("/") ?? [];
-  const label =
-    kind && Object.hasOwn(subjects, kind) ? subjects[kind] : undefined;
+  const label = kind && subjectLabel(kind);
   if (label && name && extra === undefined && objectUid && objectNamespace) {
     return [
       {
