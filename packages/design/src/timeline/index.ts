@@ -16,6 +16,8 @@ export interface TimelineEvent {
   // One kind from the shared console vocabulary; the badge spells it, so
   // colour only ever reinforces a word the reader can see.
   readonly kind: StatusKind;
+  readonly label?: string;
+  readonly datetime?: string;
   // The caller's sentence for what happened. Absent (or blank) leaves the
   // kind word to speak alone rather than opening an empty line.
   readonly reason?: string | undefined;
@@ -43,7 +45,10 @@ const reasonOf = <M>(h: Html.H<M>, event: TimelineEvent) =>
     : null;
 
 const timeOf = <M>(h: Html.H<M>, event: TimelineEvent) =>
-  h.time.class("event-time", "data").children(event.time);
+  h.time
+    .attrs({ datetime: event.datetime, title: event.datetime })
+    .class("event-time", "data")
+    .children(event.time);
 
 const moreLine = <M>(h: Html.H<M>, text: string | undefined) =>
   hasText(text) ? h.li.class("event-more").children(text) : null;
@@ -59,7 +64,7 @@ export const EventList = <M>(h: Html.H<M>, options: EventListOptions) => {
         .attrs({ "data-status": event.kind })
         .class("event", "event-list-item")
         .children(
-          StatusBadge(h, event.kind),
+          StatusBadge(h, event.kind, event.label),
           reasonOf(h, event),
           timeOf(h, event)
         )
@@ -85,7 +90,10 @@ export const Timeline = <M>(h: Html.H<M>, options: EventListOptions) => {
             .children(
               h.div
                 .class("timeline-head")
-                .children(StatusBadge(h, event.kind), reasonOf(h, event)),
+                .children(
+                  StatusBadge(h, event.kind, event.label),
+                  reasonOf(h, event)
+                ),
               timeOf(h, event)
             )
         )

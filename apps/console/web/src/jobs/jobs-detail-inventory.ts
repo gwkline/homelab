@@ -6,11 +6,10 @@ import {
   cronJobRunsOf,
   dailySchedule,
   jobOutcome,
-  runDuration,
-  runFailureReason,
   scheduleResult,
 } from "./job-runs.ts";
 import { JobsPageDef } from "./jobs-page-def.ts";
+import { RunTimeline } from "./run-timeline.ts";
 
 const timestamp = <M>(h: Html.H<M>, value: string | null | undefined) => {
   if (value === null || value === undefined) {
@@ -29,21 +28,11 @@ const timestamp = <M>(h: Html.H<M>, value: string | null | undefined) => {
 };
 
 export const JobInventoryDetail = JobsPageDef.fragment(
-  (h, job: JobsWatch["jobs"][number]) => {
-    const reason = runFailureReason(job);
-    return h.div
+  (h, job: JobsWatch["jobs"][number]) =>
+    h.div
       .class("jobs-card")
       .children(
-        h.h2.children(jobOutcome(job)),
-        reason ? h.p.children(reason) : null,
-        h.dl.children(
-          h.dt.children("Started"),
-          h.dd.children(timestamp(h, job.startTime)),
-          h.dt.children("Completed"),
-          h.dd.children(timestamp(h, job.completionTime)),
-          h.dt.children("Duration"),
-          h.dd.children(runDuration(job))
-        ),
+        RunTimeline(h, job),
         h.details.children(
           h.summary.children("Technical details"),
           h.dl.children(
@@ -78,8 +67,7 @@ export const JobInventoryDetail = JobsPageDef.fragment(
               )
             : h.p.children("No conditions reported.")
         )
-      );
-  }
+      )
 );
 
 export const CronJobInventoryDetail = JobsPageDef.fragment(
