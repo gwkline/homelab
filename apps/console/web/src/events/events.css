@@ -92,6 +92,28 @@
 .activity-warning {
   background: var(--warn);
 }
+.activity-bars[data-single="true"] {
+  border: 0;
+}
+.activity-bars[data-single="true"] button {
+  flex: none;
+  flex-direction: row-reverse;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  height: auto;
+  padding: var(--s2) var(--s3);
+  background: var(--surface-muted);
+}
+.activity-bars[data-single="true"] span:first-child {
+  margin-left: var(--s2);
+}
+.activity-bars[data-single="true"] :is(.activity-warning, .activity-normal) {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
 .activity-reset {
   display: block;
   margin-top: var(--s3);

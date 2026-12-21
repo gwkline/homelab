@@ -87,6 +87,17 @@ test("Events layout fits narrow and wide screens in both themes with no axe find
       chmodSync(screenshot, 0o600);
       const accessibility = await new AxeBuilder({ page }).analyze();
       expect(accessibility.violations).toEqual([]);
+      await page.goto(
+        `${console.url}/events?involved=Pod%2Fcrashy&objectNamespace=sandbox&objectUid=sandbox-crashy-uid&type=Warning`
+      );
+      await expect(
+        page.getByRole("button", {
+          name: "Edit filter Instance crashy · sandbox",
+        })
+      ).toBeVisible();
+      await page.screenshot({
+        path: testInfo.outputPath(`scope-${theme}-${width}.png`),
+      });
     }
   }
 });
