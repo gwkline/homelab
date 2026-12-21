@@ -45,7 +45,19 @@ test("Pod issues navigation, route filters, reload and Pod detail links", async 
   await row.press("Enter");
   const inspector = page.getByRole("region", { name: "crashy" });
   await expect(inspector).toBeFocused();
-  await expect(inspector).toContainText("CrashLoopBackOff");
+  await expect(inspector).toContainText("Check the previous exit code");
+  await expect(inspector.getByRole("link").first()).toHaveText(
+    "Open instance diagnostics"
+  );
+  await expect(
+    inspector.getByRole("link", { name: "agent-2" })
+  ).toHaveAttribute("href", "/machines/agent-2");
+  await expect(
+    inspector.getByRole("link", { exact: true, name: "sandbox" })
+  ).toHaveAttribute("href", "/namespaces/sandbox");
+  await expect(inspector.getByText("CrashLoopBackOff")).toBeHidden();
+  await inspector.getByText("Technical details").click();
+  await expect(inspector.getByText("CrashLoopBackOff")).toBeVisible();
   await expect(inspector).toContainText("Restarts observed4");
   await expect(page).toHaveURL(/selected=/u);
   await page.reload();
@@ -59,6 +71,23 @@ test("Pod issues navigation, route filters, reload and Pod detail links", async 
   await page.keyboard.press("Escape");
   await expect(row).toBeFocused();
   await expect(page).not.toHaveURL(/selected=/u);
+});
+
+test("unassigned instances lead to activity without a machine link", async ({
+  console,
+  page,
+}) => {
+  await page.goto(`${console.url}/issues?filter=panel`);
+  await page.locator(".issues-row").filter({ hasText: "panel" }).click();
+  const inspector = page.getByRole("region", { name: "panel" });
+  await expect(inspector).toContainText("Not assigned");
+  await expect(inspector.locator('a[href^="/machines/"]')).toHaveCount(0);
+  const activity = inspector.getByRole("link").first();
+  await expect(activity).toHaveText("Related activity");
+  await activity.click();
+  await expect(page).toHaveURL(/objectUid=sandbox-panel-uid/u);
+  await page.goBack();
+  await expect(inspector).toBeFocused();
 });
 
 test("Pod issues reports denied access and offers a retry", async ({
