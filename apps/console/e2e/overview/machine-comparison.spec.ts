@@ -41,6 +41,10 @@ test("machine capacity and history stay readable across sizes", async ({
           node.getAttribute("aria-label")?.split("Window ").at(-1)
         )
       );
+      const notes = page.locator(".machine-history-note");
+      await expect(notes).toHaveCount(3);
+      await expect(notes.first()).toContainText(/Last sample .+Peak \d+%/u);
+      await expect(page.locator(".machine-history-delay")).toHaveCount(0);
       expect(ranges.length).toBe(3);
       expect(new Set(ranges).size).toBe(1);
       await page.screenshot({

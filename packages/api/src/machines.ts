@@ -111,6 +111,7 @@ export const MachineHistory = Schema.Union([
   Schema.TaggedStruct("failed", {}),
 ]);
 export type MachineHistory = typeof MachineHistory.Type;
+export const machineHistoryStepSeconds = 300;
 export const MachineLoad = Schema.Struct({
   cpu: MachineMetric,
   cpuHistory: MachineHistory,
@@ -118,6 +119,8 @@ export const MachineLoad = Schema.Struct({
   diskHistory: MachineHistory,
   memory: MachineMetric,
   memoryHistory: MachineHistory,
+  // Server query boundary in milliseconds, independent of the newest sample.
+  queriedAt: Schema.optional(Schema.Finite),
 });
 export type MachineLoad = typeof MachineLoad.Type;
 

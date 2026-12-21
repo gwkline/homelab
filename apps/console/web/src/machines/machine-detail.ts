@@ -125,16 +125,20 @@ export const Load = MachinePageDef.fragment(
           onInitial: () =>
             h.p.attr("role", "status").children("Reading this machine's load…"),
           onSuccess: ({ value }) => {
-            const referenceAt = Math.max(
-              ...[
-                value.cpuHistory,
-                value.memoryHistory,
-                value.diskHistory,
-              ].flatMap((history) =>
-                history._tag === "ok" ? history.points.map(({ at }) => at) : []
-              ),
-              Number.NEGATIVE_INFINITY
-            );
+            const referenceAt =
+              value.queriedAt ??
+              Math.max(
+                ...[
+                  value.cpuHistory,
+                  value.memoryHistory,
+                  value.diskHistory,
+                ].flatMap((history) =>
+                  history._tag === "ok"
+                    ? history.points.map(({ at }) => at)
+                    : []
+                ),
+                Number.NEGATIVE_INFINITY
+              );
             const series = (
               label: string,
               metric: MachineMetric,

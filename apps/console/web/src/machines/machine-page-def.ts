@@ -1,6 +1,7 @@
 // The machine page's component definition and its pure helpers. The
 // def is its own module so the fragments and the page in
 // machine-page.ts can attach to it without a cycle.
+import { machineHistoryStepSeconds } from "@homelab/api/machines";
 import type { MachinesWatch, WatchStatus } from "@homelab/api/machines";
 import type { FreshnessSource } from "@homelab/design/Freshness";
 import { TimeSeriesChart } from "@homelab/design/TimeSeriesChart";
@@ -149,6 +150,41 @@ export const pointsInRange = <A extends { readonly at: number }>(
 
 const percent = (value: number): string => `${value.toFixed(0)}%`;
 
+const historyNote = MachinePageDef.fragment(
+  (
+    h,
+    points: readonly { readonly at: number; readonly value: number }[],
+    referenceAt: number
+  ) => {
+    const latest = points.at(-1);
+    if (!latest) {
+      return null;
+    }
+    const peak = Math.max(...points.map((point) => point.value));
+    const lag = referenceAt - latest.at;
+    const delayed = lag >= 2 * machineHistoryStepSeconds * 1000;
+    const date = new Date(latest.at);
+    return h.div.class("machine-history-note").children(
+      h.span.children(
+        "Last sample ",
+        h.time.attrs({ title: date.toLocaleString() }).children(
+          date.toLocaleTimeString(undefined, {
+            hour: "numeric",
+            minute: "2-digit",
+            second: "2-digit",
+          })
+        )
+      ),
+      h.span.children(`Peak ${percent(peak)}`),
+      delayed
+        ? h.span
+            .class("machine-history-delay")
+            .children(`Missing the last ${Math.floor(lag / 60_000)} min`)
+        : null
+    );
+  }
+);
+
 export const chartPanel = MachinePageDef.fragment(
   (
     h,
@@ -195,7 +231,8 @@ export const chartPanel = MachinePageDef.fragment(
                   to: referenceAt,
                 },
               })
-            : h.p.attr("role", "status").class("chart-state").children(state)
+            : h.p.attr("role", "status").class("chart-state").children(state),
+          state === null && points ? historyNote(h, points, referenceAt) : null
         )
       );
   }

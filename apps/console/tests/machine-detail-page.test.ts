@@ -159,3 +159,20 @@ it("selects supported history ranges in chronological order with inclusive bound
     { at: 3_610_000, value: 3 },
   ]);
 });
+
+it.effect(
+  "keeps missing time visible even when every series stops together",
+  () =>
+    Effect.gen(function* () {
+      const delayed = yield* render({ ...load, queriedAt: 1_700_000_600_000 });
+      assert.equal(delayed.match(/Missing the last 10 min/gu)?.length, 3);
+      assert.include(delayed, "Peak 67%");
+      const expired = yield* render({ ...load, queriedAt: 1_700_086_401_000 });
+      assert.equal(
+        expired.match(/History: no samples in this range/gu)?.length,
+        3
+      );
+      assert.notInclude(expired, "Last sample");
+      assert.include(expired, "Current: 50%");
+    })
+);
