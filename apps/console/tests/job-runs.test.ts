@@ -83,6 +83,19 @@ describe("CronJob run history", () => {
     ]);
   });
 
+  it("returns to succeeded after the first recovery", () => {
+    const [history] = cronJobRunsOf(
+      [cron],
+      [
+        run({ at: 1, outcome: "Failed" }),
+        run({ at: 2, outcome: "Succeeded" }),
+        run({ at: 3, outcome: "Succeeded" }),
+      ]
+    );
+    expect(history?.recovered).toBe(false);
+    expect(history && scheduleResult(history, true)).toBe("Succeeded");
+  });
+
   it("does not join by schedule name when controller identity is absent", () => {
     const unowned = run({
       at: 1,

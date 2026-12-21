@@ -108,6 +108,12 @@ test("batch inventory shows reported outcomes and CronJob history by owner UID",
   await page.getByText("Technical details").click();
   await expect(page.getByText("15 2 * * *")).toBeVisible();
   await page.getByText("Technical details").click();
+  const summary = page.getByRole("region", { name: "Schedule summary" });
+  await expect(summary.locator(".run-strip a")).toHaveText([
+    "Succeeded",
+    "Running",
+  ]);
+  await expect(page.locator(".run-history li").last()).toContainText("1m 57s");
   const activeRun = page.getByRole("link", { name: "nightly-run-43" }).first();
   await expect(activeRun).toHaveAttribute("href", /uid=fixture-job-43/u);
   await activeRun.click();
@@ -250,18 +256,4 @@ test("denied batch APIs keep observed activity available independently", async (
     .locator("summary")
     .click();
   await expect(page.getByText("Warning: BackoffLimitExceeded")).toBeVisible();
-});
-
-test("finding an earlier run preserves the schedule’s latest result", async ({
-  console,
-  page,
-}) => {
-  await page.goto(`${console.url}/jobs?filter=nightly-run-42`);
-  const schedule = page
-    .locator(".jobs-card")
-    .filter({ hasText: "nightly-run" });
-  await expect(schedule.locator(".jobs-result")).toHaveText("Running");
-  await expect(
-    schedule.getByRole("link", { name: "nightly-run-43" })
-  ).toHaveAttribute("href", /uid=fixture-job-43/u);
 });

@@ -1,49 +1,12 @@
 import type { JobInventory, JobsWatch } from "@homelab/api/jobs";
-import { Icon } from "@homelab/design/Icon";
-import type { Html } from "effect/ui/html";
 
 import { localTimestamp } from "../data/time.ts";
 import { AppRoute } from "../registry/routes.ts";
 import { cronJobRunsOf, jobOutcome, scheduleResult } from "./job-runs.ts";
 import { JobsPageDef } from "./jobs-page-def.ts";
+import { runHref, runStrip } from "./run-strip.ts";
 
 type JobsRoute = Extract<AppRoute, { _tag: "Jobs" }>;
-
-const runHref = (job: JobInventory) =>
-  AppRoute.Job.href({
-    params: { kind: "Job", name: job.name, namespace: job.namespace },
-    search: job.uid ? { uid: job.uid } : {},
-  });
-
-const marks = { Failed: "x", Running: "clock", Succeeded: "check" } as const;
-
-const runStrip = <M>(h: Html.H<M>, runs: readonly JobInventory[]) =>
-  h.div
-    .class("run-strip")
-    .attrs({ "aria-label": "Recent runs, oldest first", role: "group" })
-    .children(
-      ...runs
-        .slice(0, 8)
-        .toReversed()
-        .map((job) => {
-          const outcome = jobOutcome(job);
-          const label = `${job.name} · ${outcome}`;
-          return h.a
-            .key(job.uid ?? job.name)
-            .attrs({
-              "aria-label": label,
-              "data-outcome": outcome,
-              href: runHref(job),
-              title: label,
-            })
-            .children(
-              outcome === "Result unknown"
-                ? "?"
-                : Icon(h, { name: marks[outcome] }),
-              runs.length <= 2 ? h.span.children(outcome) : null
-            );
-        })
-    );
 
 const runTime = (job: JobInventory) => {
   if (job.completionTime) {
