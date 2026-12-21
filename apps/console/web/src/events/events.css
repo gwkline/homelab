@@ -138,9 +138,19 @@
 }
 .events-row {
   display: grid;
-  grid-template-columns: 5rem minmax(0, 1fr) minmax(0, 1fr) 10rem 3rem;
+  grid-template-columns: 5rem minmax(0, 1fr) minmax(0, 1fr) 10rem 6rem;
   gap: var(--s2);
   align-items: baseline;
+}
+.event-subject {
+  display: grid;
+  justify-items: start;
+  gap: var(--s1);
+  overflow-wrap: anywhere;
+}
+.event-context {
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
 }
 .events-row time,
 .events-count,

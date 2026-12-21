@@ -16,17 +16,20 @@ test("Events timeline filters and links to current Pod issues", async ({
   await expect(page).toHaveURL(/\/events$/u);
   await expect(page.getByRole("heading", { name: "Activity" })).toBeVisible();
   await expect(page.locator(".events-freshness")).toContainText("events");
-  const backoff = page.locator(".events-card").filter({ hasText: "×35" });
+  const backoff = page
+    .locator(".events-card")
+    .filter({ hasText: "35 reports" });
   await expect(backoff).toHaveCount(1);
-  await expect(backoff.getByText("×35")).toBeVisible();
+  await expect(backoff.getByText("35 reports")).toBeVisible();
   await backoff.getByText("Details").click();
+  await expect(backoff.getByRole("link", { name: "crashy" })).toHaveAttribute(
+    "href",
+    "/pods/sandbox/crashy"
+  );
   await expect(
-    backoff.getByRole("link", { name: "Pod/crashy" })
-  ).toHaveAttribute("href", "/pods/sandbox/crashy");
-  await expect(
-    backoff.getByRole("link", { name: "Show Pod issues" })
+    backoff.getByRole("link", { name: "Current instance issues" })
   ).toHaveAttribute("href", /\/issues\?filter=crashy&namespace=sandbox/u);
-  await backoff.getByRole("link", { name: "Show Pod issues" }).click();
+  await backoff.getByRole("link", { name: "Current instance issues" }).click();
   await expect(page).toHaveURL(/\/issues\?filter=crashy&namespace=sandbox/u);
   await page.locator(".issues-row").filter({ hasText: "crashy" }).click();
   await page
@@ -57,6 +60,34 @@ test("Events timeline filters and links to current Pod issues", async ({
   ).toBeVisible();
   await page.reload();
   await expect(page.locator(".events-card")).toHaveCount(2);
+});
+
+test("Activity searches visible and technical labels and opens the exact automation", async ({
+  console,
+  page,
+}) => {
+  await page.goto(`${console.url}/events`);
+  const search = page.getByRole("textbox", { name: "Search Events" });
+  await search.fill("Retry delayed");
+  const rows = page.locator(".events-row");
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText("Instance · sandbox");
+  await search.fill("Pod/crashy");
+  await expect(rows).toHaveCount(2);
+  await search.fill("Schedule");
+  await expect(
+    rows.getByRole("link", { name: "factory-orchestrator" })
+  ).toHaveAttribute(
+    "href",
+    "/jobs/sandbox/CronJob/factory-orchestrator?uid=sandbox-factory-orchestrator-cronjob"
+  );
+  await search.fill("Run crashy");
+  await rows.getByRole("link", { name: "crashy" }).click();
+  await expect(page).toHaveURL(
+    /jobs\/sandbox\/Job\/crashy\?uid=sandbox-crashy-job$/u
+  );
+  await page.goBack();
+  await expect(search).toHaveValue("Run crashy");
 });
 
 test("Events layout fits narrow and wide screens in both themes with no axe findings", async ({
@@ -114,7 +145,7 @@ test("time selection narrows observed events and preserves scoped filters", asyn
   await bars.last().focus();
   await page.keyboard.press("Enter");
   await expect(page.locator(".events-card")).toHaveCount(1);
-  await expect(page.getByText("×35")).toBeVisible();
+  await expect(page.getByText("35 reports")).toBeVisible();
   await page.reload();
   await expect(page.locator(".events-card")).toHaveCount(1);
   await page.getByRole("button", { name: /Clear time filter/u }).click();
