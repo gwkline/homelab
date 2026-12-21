@@ -1,16 +1,17 @@
 import type { ServicesWatch } from "@homelab/api/services";
 import { CollectionToolbar } from "@homelab/design/CollectionToolbar";
 import { PageLayout } from "@homelab/design/PageLayout";
+import { Status } from "@homelab/design/Status";
 
 import { AppRoute } from "../registry/routes.ts";
 import { ServiceIngressRouteMap } from "./service-ingress-map.ts";
+import { serviceReadiness } from "./service-readiness.ts";
 import {
   addressText,
   declaredPorts,
   emptyResultText,
   freshness,
   podStatusLabel,
-  selectorCountText,
   serviceSortColumn,
   serviceSortValue,
 } from "./services-format.ts";
@@ -119,14 +120,16 @@ export const ServiceList = Page.fragment(
                   .children(column[0]?.toUpperCase() + column.slice(1))
               )
           ),
-          ...["Addresses", "Ports", "Selector matches"].map((label) =>
+          ...["Addresses", "Ports", "Instances"].map((label) =>
             h.th.attrs({ scope: "col" }).children(label)
           )
         )
       ),
       h.tbody.children(
-        rows.map(({ service, pods }) =>
-          h.tr.key(`${service.namespace}/${service.name}`).children(
+        rows.map((entry) => {
+          const { service } = entry;
+          const { kind, label } = serviceReadiness(watch, entry);
+          return h.tr.key(`${service.namespace}/${service.name}`).children(
             h.th.attrs({ scope: "row" }).children(
               h.a
                 .attrs({
@@ -150,10 +153,10 @@ export const ServiceList = Page.fragment(
               .attrs({ "data-label": "Ports" })
               .children(declaredPorts(service)),
             h.td
-              .attrs({ "data-label": "Selector matches" })
-              .children(selectorCountText(service, pods, watch.podsStatus))
-          )
-        )
+              .attrs({ "data-label": "Instances" })
+              .children(Status(h, kind, label))
+          );
+        })
       )
     );
     return PageLayout(h, {

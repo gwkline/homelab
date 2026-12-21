@@ -129,24 +129,6 @@ export const ingressBackendState = (
   return { service, state: "mapped" };
 };
 
-export const routePodReadiness = (
-  service: Service,
-  podsStatus: ServicesWatch["podsStatus"],
-  observed: boolean,
-  readyCount: number | null
-): string => {
-  if (Object.keys(service.selector).length === 0) {
-    return "No selector";
-  }
-  if (podsStatus !== "live") {
-    return `Readiness unknown · ${podsStatus}`;
-  }
-  if (!observed || readyCount === null) {
-    return "Readiness unknown";
-  }
-  return `${readyCount} ready`;
-};
-
 // Keep the selected path stable when a watch reorders its entries.
 export const routeIdentityOf = ({ ingress, route }: ServiceRoute) =>
   JSON.stringify([

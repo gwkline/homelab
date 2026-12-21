@@ -4,12 +4,12 @@ import type { IngressBackend } from "@homelab/domain/ingress";
 import type { Service } from "@homelab/domain/service";
 import { assert } from "vitest";
 
+import { serviceReadiness } from "../web/src/services/service-readiness.ts";
 import {
   ingressBackendState,
   routeAddress,
   routeMappingAvailability,
   routePort,
-  routePodReadiness,
   routesToService,
 } from "../web/src/services/services-routing.ts";
 
@@ -145,18 +145,66 @@ it("keeps absent, denied and stale mappings distinct", () => {
   );
 });
 
-it("distinguishes selectorless, unknown, and zero-ready route observations", () => {
+it("distinguishes absent, stale and selectorless services from missing instances", () => {
   const api = service("agents");
+  const live = watch([api]);
+  const entry = { service: api, pods: [] };
   assert.equal(
-    routePodReadiness({ ...api, selector: {} }, "live", true, 0),
-    "No selector"
+    serviceReadiness(live, { service: { ...api, selector: {} }, pods: [] })
+      .kind,
+    "neutral"
   );
   assert.equal(
-    routePodReadiness(api, "permission-denied", false, 0),
-    "Readiness unknown · permission-denied"
+    serviceReadiness({ ...live, podsStatus: "permission-denied" }, entry).kind,
+    "unknown"
   );
-  assert.equal(routePodReadiness(api, "live", false, 0), "Readiness unknown");
-  assert.equal(routePodReadiness(api, "live", true, null), "Readiness unknown");
-  assert.equal(routePodReadiness(api, "live", true, 0), "0 ready");
-  assert.equal(routePodReadiness(api, "live", true, 2), "2 ready");
+  assert.equal(
+    serviceReadiness({ ...live, servicesStatus: "reconnecting" }, entry).kind,
+    "unknown"
+  );
+  assert.equal(serviceReadiness(live).kind, "unknown");
+  assert.equal(serviceReadiness(live, entry).label, "No matching instances");
+});
+
+it("counts recovered instances, separates unknown readings and flags restart loops", () => {
+  const api = service("agents");
+  const live = watch([api]);
+  const pod = {
+    created: api.created,
+    name: "panel",
+    namespace: "agents",
+    nodeName: "server",
+    phase: "Running" as const,
+    readyContainers: 1,
+    totalContainers: 1,
+    restarts: 3,
+    waitingReason: null,
+  };
+  const stopped = {
+    ...pod,
+    name: "stopped",
+    readyContainers: 0,
+    waitingReason: "CrashLoopBackOff",
+  };
+  const unknown = { ...pod, name: "unknown", readyContainers: null };
+  assert.deepEqual(serviceReadiness(live, { service: api, pods: [pod] }), {
+    kind: "ok",
+    label: "1 of 1 ready",
+  });
+  assert.equal(
+    serviceReadiness(live, { service: api, pods: [stopped] }).label,
+    "No ready instances"
+  );
+  assert.equal(
+    serviceReadiness(live, { service: api, pods: [pod, stopped] }).label,
+    "1 of 2 ready"
+  );
+  assert.equal(
+    serviceReadiness(live, { service: api, pods: [pod, unknown] }).label,
+    "1 of 2 ready · 1 unknown"
+  );
+  assert.equal(
+    serviceReadiness(live, { service: api, pods: [unknown] }).kind,
+    "unknown"
+  );
 });

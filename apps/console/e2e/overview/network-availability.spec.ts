@@ -59,3 +59,35 @@ test("stale route data and long hostnames stay readable on phones", async ({
     await page.evaluate(() => document.body.scrollWidth)
   ).toBeLessThanOrEqual(320);
 });
+
+test("Network flags unready instances without hiding a port mismatch", async ({
+  console,
+  page,
+}) => {
+  await page.routeWebSocket("**/rpc/services", (socket) => {
+    const upstream = socket.connectToServer();
+    upstream.onMessage((frame) =>
+      socket.send(
+        typeof frame === "string"
+          ? frame.replaceAll('"readyContainers":1', '"readyContainers":0')
+          : frame
+      )
+    );
+  });
+  await page.goto(`${console.url}/services`);
+  const routes = page.getByRole("region", { name: "Incoming routes" });
+  await expect(
+    routes.getByRole("button", {
+      name: /panel.example.test.*\/api.*No ready instances/u,
+    })
+  ).toBeVisible();
+  await expect(
+    routes.getByRole("button", { name: /bad-port.*Port mismatch/u })
+  ).toBeVisible();
+  await expect(
+    routes.getByRole("list", { name: "Configured route" })
+  ).toContainText("No ready instances");
+  await expect(
+    page.getByRole("row", { name: /panel agents ClusterIP/u })
+  ).toContainText("No ready instances");
+});

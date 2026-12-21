@@ -124,23 +124,6 @@ export const selectorMatchMessage = (
   return null;
 };
 
-export const selectorCountText = (
-  service: Service,
-  pods: ServicesWatch["services"][number]["pods"],
-  status: ServicesWatch["podsStatus"]
-) => {
-  if (Object.keys(service.selector).length === 0) {
-    return "No selector";
-  }
-  if (status === "permission-denied") {
-    return "Pod access denied";
-  }
-  if (status === "reconnecting") {
-    return "Pod data reconnecting";
-  }
-  return `${pods.length} instance${pods.length === 1 ? "" : "s"}`;
-};
-
 export const podStatusLabel = (status: ServicesWatch["podsStatus"]) => {
   if (status === "live") {
     return "Pod selector data live";

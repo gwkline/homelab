@@ -253,7 +253,7 @@
   width: calc(var(--s6) + var(--hairline));
   border-top: var(--hairline) dashed var(--fg-muted);
 }
-.network-trace span,
+.network-trace span:not(.status, .status-dot),
 .network-trace summary {
   color: var(--fg-muted);
 }
@@ -326,4 +326,8 @@
   .service-matches li {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
+}
+
+.services-table-wrap td[data-label="Instances"] {
+  grid-column: 1/-1;
 }

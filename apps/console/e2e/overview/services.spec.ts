@@ -21,6 +21,15 @@ test("service inventory is namespace-aware, searchable, sortable and scoped to o
     page.getByRole("row", { name: /panel agents ClusterIP/u })
   ).toContainText("80/TCP → 8080");
 
+  await expect(
+    page.getByRole("row", { name: /panel agents ClusterIP/u })
+  ).toContainText("1 of 1 ready");
+  await expect(
+    page.getByRole("row", { name: /panel-headless/u })
+  ).toContainText("No matching instances");
+  await expect(
+    page.getByRole("row", { name: /external-alias/u })
+  ).toContainText("External alias");
   await page.getByRole("button", { name: "Sort by namespace" }).focus();
   await expect(
     page.getByRole("button", { name: "Sort by namespace" })
@@ -74,11 +83,12 @@ test("Ingress routes map back to exact namespace Services and declared ports", a
   const api = map.getByRole("button", { name: /panel.example.test.*\/api/u });
   await expect(api).toHaveAttribute("aria-expanded", "true");
   await expect(trace).toContainText("web · 80/TCP → 8080");
-  await expect(trace).toContainText("1 ready");
-  await map.getByText("Route details").click();
+  await expect(trace).toContainText("1 of 1 ready");
   await expect(
-    map.getByRole("link", { exact: true, name: "panel" })
+    trace.getByRole("link", { exact: true, name: "panel" })
   ).toHaveAttribute("href", "/pods/agents/panel");
+  await map.getByText("Route details").click();
+  await expect(map.getByText("Ingress agents/panel-front-door")).toBeVisible();
   const metrics = map.getByRole("button", { name: /\/metrics/u });
   await metrics.press("Enter");
   await expect(trace).toContainText("metrics · 9090/TCP → 9090");
@@ -96,7 +106,7 @@ test("Ingress routes map back to exact namespace Services and declared ports", a
   await expect(trace).toContainText("Not evaluated");
   await map.getByRole("button", { name: /sandbox.example.test/u }).click();
   await expect(trace).toContainText("sandbox/panel");
-  await expect(trace).toContainText("1 ready");
+  await expect(trace).toContainText("1 of 1 ready");
   const search = page.getByRole("textbox", { name: "Search services" });
   await search.fill("/metrics");
   await expect(map.getByRole("button")).toHaveCount(1);
