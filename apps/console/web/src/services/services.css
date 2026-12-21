@@ -284,3 +284,46 @@
     border-left: var(--hairline) dashed var(--fg-muted);
   }
 }
+
+.service-port-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s3);
+  margin-block: var(--s3);
+}
+.service-port-track {
+  width: 6rem;
+  height: var(--s2);
+  border-radius: var(--r-full);
+  background: var(--warn);
+  overflow: hidden;
+}
+.service-port-track span {
+  display: block;
+  height: 100%;
+  background: var(--ok);
+}
+.service-routing li[data-mismatch="true"] > span {
+  color: var(--warn);
+}
+.service-matches li {
+  display: grid;
+  align-items: baseline;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 2fr) minmax(0, 2fr) minmax(
+      0,
+      1fr
+    );
+  gap: var(--s2);
+}
+.service-detail {
+  overflow-wrap: anywhere;
+}
+.service-technical summary {
+  cursor: pointer;
+}
+@container (max-width:42rem) {
+  .service-matches li {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}

@@ -1,5 +1,6 @@
 import type { ServicesWatch } from "@homelab/api/services";
 
+import { instanceStatus } from "../pods/instance-status.ts";
 import { AppRoute } from "../registry/routes.ts";
 import { ServicesPageDef } from "./services-page-def.ts";
 import type { ServiceRoute } from "./services-routing.ts";
@@ -47,12 +48,7 @@ const Trace = Page.fragment(
     } = trace;
     const observed = watch.services.find((item) => item.service === service);
     const pods = observed?.pods ?? [];
-    const ready = pods.filter(
-      (p) =>
-        p.phase === "Running" &&
-        p.totalContainers > 0 &&
-        p.readyContainers === p.totalContainers
-    );
+    const ready = pods.filter((pod) => instanceStatus(pod).kind === "ok");
     const matches =
       service &&
       watch.podsStatus === "live" &&

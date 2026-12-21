@@ -8,8 +8,8 @@ import type { PodSummary } from "@homelab/domain/pod";
 import { AsyncResult } from "effect/reactivity";
 import type { Html } from "effect/ui/html";
 
+import { instanceStatus, needsAttention } from "../pods/instance-status.ts";
 import { AppRoute } from "../registry/routes.ts";
-import { instanceStatus, needsAttention } from "./instance-status.ts";
 import type { PodSort } from "./machine-page-def.ts";
 import {
   MachineMessage,

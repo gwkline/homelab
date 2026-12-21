@@ -29,6 +29,16 @@ export const routeAddress = (route: IngressBackend): string => {
     : `${host}${displayedPath}${displayedType}`;
 };
 
+export const declaredPort = (
+  { portName, portNumber }: IngressBackend,
+  service: Service
+) =>
+  service.ports.find((candidate) =>
+    portName === null
+      ? candidate.port === portNumber
+      : candidate.name === portName
+  );
+
 export const routePort = (
   route: IngressBackend,
   service: Service,
@@ -45,11 +55,7 @@ export const routePort = (
   if (portName === null && portNumber === null) {
     return "Ingress backend port not specified";
   }
-  const port = service.ports.find((candidate) =>
-    portName === null
-      ? candidate.port === portNumber
-      : candidate.name === portName
-  );
+  const port = declaredPort(route, service);
   if (port !== undefined) {
     return `${port.name ?? port.port} · ${port.port}/${port.protocol} → ${port.targetPort}`;
   }

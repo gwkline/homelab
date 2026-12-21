@@ -110,16 +110,16 @@ export const selectorMatchMessage = (
   status: ServicesWatch["podsStatus"]
 ): string | null => {
   if (Object.keys(service.selector).length === 0) {
-    return "No selector is declared, so pod matches are not evaluated.";
+    return "This service doesn’t select instances directly.";
   }
   if (status === "permission-denied") {
-    return "Pod access denied; selector matches are unavailable.";
+    return "No access to instance data.";
   }
   if (status === "reconnecting") {
-    return "Pod data is reconnecting; selector matches may be incomplete.";
+    return "Instance updates paused. Matches may be incomplete.";
   }
   if (pods.length === 0) {
-    return "No observed pods match this selector in the service namespace.";
+    return "No instances in this namespace match the service.";
   }
   return null;
 };
@@ -160,7 +160,7 @@ export const podReadinessText = (
   if (pod.totalContainers === 0) {
     return "No containers reported";
   }
-  return `${pod.readyContainers}/${pod.totalContainers} containers ready`;
+  return `${pod.readyContainers} of ${pod.totalContainers} ${pod.totalContainers === 1 ? "container" : "containers"} ready`;
 };
 
 const noServicesText = (watch: ServicesWatch) => {
