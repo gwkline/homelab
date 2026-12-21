@@ -252,3 +252,32 @@
 .run-history a {
   overflow-wrap: anywhere;
 }
+
+.run-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+.run-filters button {
+  min-height: 2.5rem;
+  gap: var(--s2);
+  border-radius: var(--r-md);
+  border-color: var(--border);
+}
+.run-filters button[data-outcome="failed"] strong {
+  color: var(--danger);
+}
+.run-filters button[data-outcome="running"] strong {
+  color: var(--accent);
+}
+.run-filters button[data-outcome="succeeded"] strong {
+  color: var(--ok);
+}
+.run-filters strong {
+  font-variant-numeric: tabular-nums;
+}
+.run-filters button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-surface);
+}

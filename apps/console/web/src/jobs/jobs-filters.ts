@@ -3,6 +3,7 @@ import { CollectionToolbar } from "@homelab/design/CollectionToolbar";
 import { localTimestamp } from "../data/time.ts";
 import type { AppRoute } from "../registry/routes.ts";
 import { JobsPageDef } from "./jobs-page-def.ts";
+import { isOutcome, outcomes } from "./jobs-route.ts";
 
 type JobsRoute = Extract<AppRoute, { _tag: "Jobs" }>;
 const Page = JobsPageDef;
@@ -34,8 +35,9 @@ export const JobsFilters = Page.fragment(
         ? [
             {
               id: "status",
-              label: "Evidence",
+              label: isOutcome(search.status) ? "Run" : "Evidence",
               value: {
+                ...outcomes,
                 events: "Any Event",
                 normal: "Normal Event",
                 pods: "Pods observed",
@@ -77,7 +79,7 @@ export const JobsFilters = Page.fragment(
           h.select
             .attr("data-filter", "status")
             .attrs({ "aria-label": "Observed evidence" })
-            .value(search.status ?? "")
+            .value(isOutcome(search.status) ? "" : (search.status ?? ""))
             .on("change", ({ value }) => ({
               _tag: "SearchChanged" as const,
               status:

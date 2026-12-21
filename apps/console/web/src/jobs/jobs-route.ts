@@ -3,13 +3,32 @@ import { Route } from "effect/ui";
 
 import type { NavEntry } from "../registry/page.ts";
 
+export const JobStatusFilter = Schema.Literals([
+  "pods",
+  "warning",
+  "normal",
+  "events",
+  "failed",
+  "running",
+  "succeeded",
+  "unknown",
+]);
+export const outcomes = {
+  failed: "Failed",
+  running: "Running",
+  succeeded: "Succeeded",
+  unknown: "Result unknown",
+} as const;
+export const isOutcome = (
+  status: string | undefined
+): status is keyof typeof outcomes =>
+  status !== undefined && Object.hasOwn(outcomes, status);
+
 export const JobsRoute = Route.make("/jobs", {
   search: {
     filter: Schema.optional(Schema.String),
     namespace: Schema.optional(Schema.String),
-    status: Schema.optional(
-      Schema.Literals(["pods", "warning", "normal", "events"])
-    ),
+    status: Schema.optional(JobStatusFilter),
   },
 });
 
