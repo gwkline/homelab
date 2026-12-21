@@ -1,12 +1,13 @@
 import type {
   StorageTrends,
+  StorageHistory,
   StorageObservation,
   StorageValue,
 } from "@homelab/api/storage";
 
 import { localTimestamp } from "../data/time.ts";
 import { formatBytes } from "./storage-number-format.ts";
-import { utilizationOf } from "./storage-page-def.ts";
+import { changeOf, utilizationOf } from "./storage-page-def.ts";
 
 export { formatBytes } from "./storage-number-format.ts";
 
@@ -83,4 +84,43 @@ export const trendMessageOf = (
     return `Some changes are unavailable. Comparisons cover up to 250 changes · queried ${localTimestamp(trends.queriedAt)}`;
   }
   return `Change in space used over ${trends.range}`;
+};
+
+const sampleTime = new Intl.DateTimeFormat(undefined, {
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+  month: "short",
+});
+
+export const snapshotTime = (value: StorageValue) => {
+  if (value._tag !== "observed" || value.value <= 0) {
+    return "Snapshot time unavailable";
+  }
+  const date = new Date(value.value * 1000);
+  return Number.isFinite(date.getTime())
+    ? `Snapshot · ${sampleTime.format(date)}`
+    : "Snapshot time unavailable";
+};
+
+export const historySummary = (points: StorageHistory["points"]) => {
+  const change = changeOf({ node: null, points });
+  if (!change) {
+    return null;
+  }
+  const { bytes, firstAt, firstBytes, lastAt, lastBytes } = change;
+  const first = new Date(firstAt);
+  const last = new Date(lastAt);
+  if (!Number.isFinite(first.getTime()) || !Number.isFinite(last.getTime())) {
+    return null;
+  }
+  let label = "No net change";
+  if (bytes !== 0) {
+    label = `${formatBytes(Math.abs(bytes))} ${bytes > 0 ? "more" : "less"} used`;
+  }
+  return {
+    label,
+    readings: `${formatBytes(firstBytes)} → ${formatBytes(lastBytes)}`,
+    window: sampleTime.formatRange(first, last),
+  };
 };

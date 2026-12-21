@@ -131,10 +131,12 @@ export interface StorageChange {
   readonly node: string | null;
 }
 
-const changeOf = (series: StorageTrendSeries): StorageChange | undefined => {
+export const changeOf = (
+  series: Pick<StorageTrendSeries, "node" | "points">
+): StorageChange | undefined => {
   const first = series.points.at(0);
   const last = series.points.at(-1);
-  if (series.points.length < 2 || first === undefined || last === undefined) {
+  if (first === undefined || last === undefined || first.at >= last.at) {
     return undefined;
   }
   return {
