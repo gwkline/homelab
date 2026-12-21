@@ -136,7 +136,28 @@
   margin: var(--s3) 0 0;
 }
 .app-instances > li {
-  grid-template-columns: 2fr 1fr 1fr;
+  grid-template-columns: minmax(0, 2fr) minmax(11rem, 1fr) minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.instance-identity {
+  display: grid;
+  justify-items: start;
+  gap: var(--s1);
+}
+.app-instances .instance-note {
+  color: var(--warn);
+}
+.instance-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--s2) var(--s4);
+}
+.instance-links a {
+  padding-block: var(--s2);
+}
+.app-instances .instance-links a[aria-label] {
+  color: var(--accent);
 }
 .app-diagnostics,
 .workloads-scope {
@@ -177,7 +198,13 @@
   .app-outcome:empty {
     display: none;
   }
-  .app-instances > li > a:first-child {
+  .app-instances > li {
+    grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+  }
+  .instance-links {
+    align-items: center;
+  }
+  .instance-identity {
     grid-column: 1/-1;
   }
 }
