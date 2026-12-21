@@ -17,9 +17,16 @@ export const historyState = (
   } else {
     state = { _tag: "ok", readings: ordered.map((sample) => sample.value) };
   }
+  let peak: (typeof ordered)[number] | null = null;
+  for (const point of ordered) {
+    if (!peak || point.value >= peak.value) {
+      peak = point;
+    }
+  }
   return {
     gaps,
     latestAt: ordered.at(-1)?.at ?? null,
+    peak,
     readings: ordered.map((sample) => sample.value),
     stale,
     state,

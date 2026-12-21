@@ -151,3 +151,16 @@ it("leaves missing intervals blank at their actual position", () => {
   );
   assert.equal(path, "M 1.0 11.0 L 11.0 1.0 M 91.0 1.0 L 101.0 11.0");
 });
+
+it("keeps small movements in proportion on a shared scale", () => {
+  const box = { width: 102, height: 102 };
+  const scale = { min: 0, max: 100 };
+  assert.equal(
+    sparklinePath([50, 51], box, undefined, scale),
+    "M 1.0 51.0 L 101.0 50.0"
+  );
+  assert.equal(
+    sparklinePath([0, 100], box, undefined, scale),
+    "M 1.0 101.0 L 101.0 1.0"
+  );
+});

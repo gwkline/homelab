@@ -361,3 +361,14 @@
   color: var(--fg);
   background: transparent;
 }
+
+.history-peak {
+  margin: var(--s2) 0 0;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.history-series .sparkline-frame {
+  border-block: var(--hairline) solid var(--border);
+  background: linear-gradient(var(--border), var(--border)) center / 100%
+    var(--hairline) no-repeat;
+}
