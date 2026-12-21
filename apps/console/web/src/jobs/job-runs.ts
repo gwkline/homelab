@@ -78,7 +78,8 @@ export const cronJobRunsOf = (
       recovered:
         latest !== undefined &&
         jobOutcome(latest) === "Succeeded" &&
-        previous.some((job) => jobOutcome(job) === "Failed"),
+        previous[0] !== undefined &&
+        jobOutcome(previous[0]) === "Failed",
     };
   });
 

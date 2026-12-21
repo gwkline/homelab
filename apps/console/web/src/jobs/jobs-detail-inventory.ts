@@ -7,8 +7,11 @@ import {
   dailySchedule,
   jobOutcome,
   scheduleResult,
+  runDuration,
+  runFailureReason,
 } from "./job-runs.ts";
 import { JobsPageDef } from "./jobs-page-def.ts";
+import { runHref, runStrip, recentRunLimit } from "./run-strip.ts";
 import { RunTimeline } from "./run-timeline.ts";
 
 const timestamp = <M>(h: Html.H<M>, value: string | null | undefined) => {
@@ -70,6 +73,27 @@ export const JobInventoryDetail = JobsPageDef.fragment(
       )
 );
 
+const recentSummary = (jobs: JobsWatch["jobs"]) => {
+  const runs = jobs.slice(0, recentRunLimit);
+  if (runs.length === 1) {
+    return "One observed run";
+  }
+  const failures = runs.filter((job) => jobOutcome(job) === "Failed").length;
+  const count = failures
+    ? `${failures} failed in the last ${runs.length} observed runs`
+    : `${runs.length} recent runs`;
+  return `${count} · Newest last`;
+};
+
+const runContext = <M>(h: Html.H<M>, job: JobsWatch["jobs"][number]) => {
+  const reason = runFailureReason(job);
+  const duration = runDuration(job);
+  if (reason) {
+    return h.strong.children(reason);
+  }
+  return duration === "Not reported" ? null : h.span.children(duration);
+};
+
 export const CronJobInventoryDetail = JobsPageDef.fragment(
   (h, cron: JobsWatch["cronJobs"][number], inventory: JobsWatch) => {
     const [history] = cronJobRunsOf([cron], inventory.jobs);
@@ -86,21 +110,34 @@ export const CronJobInventoryDetail = JobsPageDef.fragment(
       reference,
     }));
     return h.div.class("jobs-card").children(
-      h.h2.children(
-        cron.suspend
-          ? "Suspended"
-          : history && scheduleResult(history, inventory.jobStatus === "live")
-      ),
-      h.dl.children(
-        h.dt.children("Schedule"),
-        h.dd.children(dailySchedule(cron.schedule) ?? cron.schedule),
-        h.dt.children("Suspended"),
-        h.dd.children(cron.suspend ? "Yes" : "No"),
-        h.dt.children("Last schedule"),
-        h.dd.children(timestamp(h, cron.lastScheduleTime)),
-        h.dt.children("Last successful run"),
-        h.dd.children(timestamp(h, cron.lastSuccessfulTime))
-      ),
+      h.section
+        .class("schedule-summary")
+        .attrs({ "aria-label": "Schedule summary" })
+        .children(
+          h.div.children(
+            h.h2.children(
+              cron.suspend
+                ? "Suspended"
+                : history &&
+                    scheduleResult(history, inventory.jobStatus === "live")
+            ),
+            h.p.children(dailySchedule(cron.schedule) ?? cron.schedule),
+            childJobs.length
+              ? h.div
+                  .class("schedule-results")
+                  .children(
+                    runStrip(h, childJobs),
+                    h.span.children(recentSummary(childJobs))
+                  )
+              : null
+          ),
+          h.dl.children(
+            h.dt.children("Last scheduled"),
+            h.dd.children(timestamp(h, cron.lastScheduleTime)),
+            h.dt.children("Last success"),
+            h.dd.children(timestamp(h, cron.lastSuccessfulTime))
+          )
+        ),
       h.details.children(
         h.summary.children("Technical details"),
         h.p.children("Schedule expression"),
@@ -134,26 +171,23 @@ export const CronJobInventoryDetail = JobsPageDef.fragment(
         ? h.p.children("Run updates paused. Showing last known history.")
         : null,
       childJobs.length
-        ? h.ul.class("run-history").children(
-            ...childJobs.map((row) =>
-              h.li.key(row.uid ?? row.name).children(
-                h.a
-                  .attrs({
-                    href: AppRoute.Job.href({
-                      params: {
-                        kind: "Job",
-                        name: row.name,
-                        namespace: row.namespace,
-                      },
-                      search: row.uid ? { uid: row.uid } : {},
-                    }),
-                  })
-                  .children(row.name),
-                h.span.children(jobOutcome(row)),
-                timestamp(h, row.startTime)
+        ? h.ul
+            .class("run-history")
+            .children(
+              ...childJobs.map((row) =>
+                h.li
+                  .key(row.uid ?? row.name)
+                  .children(
+                    h.a.attr("href", runHref(row)).children(row.name),
+                    h.span
+                      .attr("data-outcome", jobOutcome(row))
+                      .children(jobOutcome(row)),
+                    h.div
+                      .class("history-time")
+                      .children(timestamp(h, row.startTime), runContext(h, row))
+                  )
               )
             )
-          )
         : h.p.children(
             inventory.jobStatus === "live" && cron.uid
               ? "No runs observed."
