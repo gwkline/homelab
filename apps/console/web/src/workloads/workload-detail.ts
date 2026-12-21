@@ -7,7 +7,7 @@ import type { LabelSelector } from "@homelab/domain/replicaset";
 
 import { localTimestamp } from "../data/time.ts";
 import { AppRoute } from "../registry/routes.ts";
-import { containerState } from "./readiness.ts";
+import { Instances } from "./workload-instances.ts";
 import { ReadinessLine } from "./workloads-list.ts";
 import type { Group } from "./workloads-model.ts";
 import { WorkloadsPageDef } from "./workloads-page-def.ts";
@@ -184,76 +184,51 @@ export const WorkloadDetail = Page.fragment(
         : undefined);
     return PageLayout(h, {
       body: selected
-        ? h.div.class("app-detail").children(
-            ReadinessLine(h, selected),
-            h.h2.children("Instances"),
-            selected.pods.length === 0
-              ? h.p.children("No instances observed.")
-              : null,
-            h.ul.class("app-instances").children(
-              ...selected.pods
-                .toSorted((a, b) => a.name.localeCompare(b.name))
-                .map((pod) =>
-                  h.li.key(`${pod.namespace}/${pod.name}`).children(
-                    h.a
-                      .attrs({
-                        href: AppRoute.Pod.href({
-                          params: {
-                            name: pod.name,
-                            namespace: pod.namespace,
-                          },
-                        }),
-                      })
-                      .children(pod.name),
-                    h.span.children(
-                      containerState({ kind: selected.kind, pods: [pod] }).label
+        ? h.div
+            .class("app-detail")
+            .children(
+              ReadinessLine(h, selected),
+              h.h2.children("Instances"),
+              selected.pods.length === 0
+                ? h.p.children(
+                    options.statusSummary
+                      ? "No linked instances in the available data."
+                      : "No instances observed."
+                  )
+                : Instances(h, selected),
+              h.details
+                .class("app-diagnostics")
+                .children(
+                  h.summary.children("Technical details"),
+                  h.dl.children(
+                    h.div.children(
+                      h.dt.children("Kind"),
+                      h.dd.children(selected.kind)
                     ),
-
-                    pod.nodeName === null
-                      ? null
-                      : h.a
-                          .attrs({
-                            href: AppRoute.Machine.href({
-                              params: { name: pod.nodeName },
-                            }),
-                          })
-                          .children(pod.nodeName)
-                  )
+                    h.div.children(
+                      h.dt.children("Group identity UID"),
+                      h.dd.children(selected.uid ?? "Unavailable")
+                    ),
+                    h.div.children(
+                      h.dt.children("Pod-derived health"),
+                      h.dd.children(appStatusOf(selected.pods))
+                    ),
+                    h.div.children(
+                      h.dt.children("Observed member pods"),
+                      h.dd.children(String(selected.pods.length))
+                    )
+                  ),
+                  selected.deployment
+                    ? DeploymentFields(h, selected.deployment)
+                    : null,
+                  selected.replicaSet
+                    ? ReplicaSetFields(h, selected.replicaSet)
+                    : null,
+                  selected.deployment
+                    ? OwnedReplicaSets(h, selected.replicaSets ?? [], search)
+                    : null
                 )
-            ),
-            h.details
-              .class("app-diagnostics")
-              .children(
-                h.summary.children("Technical details"),
-                h.dl.children(
-                  h.div.children(
-                    h.dt.children("Kind"),
-                    h.dd.children(selected.kind)
-                  ),
-                  h.div.children(
-                    h.dt.children("Group identity UID"),
-                    h.dd.children(selected.uid ?? "Unavailable")
-                  ),
-                  h.div.children(
-                    h.dt.children("Pod-derived health"),
-                    h.dd.children(appStatusOf(selected.pods))
-                  ),
-                  h.div.children(
-                    h.dt.children("Observed member pods"),
-                    h.dd.children(String(selected.pods.length))
-                  )
-                ),
-                selected.deployment
-                  ? DeploymentFields(h, selected.deployment)
-                  : null,
-                selected.replicaSet
-                  ? ReplicaSetFields(h, selected.replicaSet)
-                  : null,
-                selected.deployment
-                  ? OwnedReplicaSets(h, selected.replicaSets ?? [], search)
-                  : null
-              )
-          )
+            )
         : h.p
             .attrs({ role: "status" })
             .children(

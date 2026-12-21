@@ -78,6 +78,21 @@ test("observed workload groups filter, scope, sort and link to scoped member pod
   await page.getByRole("link", { exact: true, name: "crashy" }).click();
   await expect(page).toHaveURL(/\/workloads\/sandbox\/Job\/crashy/u);
   await expect(page.getByText("1 of 3 containers ready")).toBeVisible();
+  const instances = page.locator(".app-instances > li");
+  await expect(instances.first()).toContainText(
+    "Waiting to retry after 4 restarts"
+  );
+  await expect(instances.last()).not.toContainText("Waiting to retry");
+  const activity = instances
+    .first()
+    .getByRole("link", { name: "Activity for crashy" });
+  await expect(activity).toHaveAttribute(
+    "href",
+    /objectUid=sandbox-crashy-uid/u
+  );
+  await activity.click();
+  await expect(page).toHaveURL(/events\?.*objectNamespace=sandbox/u);
+  await page.goBack();
   await page.locator(".pageheader-crumb-link").click();
   await expect(
     page.getByRole("textbox", { name: "Search workloads" })
