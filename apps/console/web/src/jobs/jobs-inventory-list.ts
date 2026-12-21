@@ -2,8 +2,14 @@ import type { JobInventory, JobsWatch } from "@homelab/api/jobs";
 
 import { localTimestamp } from "../data/time.ts";
 import { AppRoute } from "../registry/routes.ts";
-import { cronJobRunsOf, jobOutcome, scheduleResult } from "./job-runs.ts";
+import {
+  cronJobRunsOf,
+  jobOutcome,
+  scheduleResult,
+  runFailureReason,
+} from "./job-runs.ts";
 import { JobsPageDef } from "./jobs-page-def.ts";
+import { isOutcome, outcomes } from "./jobs-route.ts";
 import { runHref, runStrip } from "./run-strip.ts";
 
 type JobsRoute = Extract<AppRoute, { _tag: "Jobs" }>;
@@ -27,7 +33,7 @@ const inventoryRows = (
   const jobs = inventory.jobs.filter(
     (job) =>
       (!namespace || job.namespace === namespace) &&
-      `${job.name} ${job.namespace} ${job.uid ?? ""}`
+      `${job.name} ${job.namespace} ${job.uid ?? ""} ${job.ownerName ?? ""}`
         .toLocaleLowerCase()
         .includes(term)
   );
@@ -58,40 +64,119 @@ const inventoryRows = (
           cron.uid === job.ownerUid
       )
   );
-  return { histories, orphaned, standalone };
+  return { histories, jobs, orphaned, standalone };
 };
+const OutcomeFilters = JobsPageDef.fragment(
+  (
+    h,
+    jobs: readonly JobInventory[],
+    status: JobsRoute["search"]["status"],
+    live: boolean
+  ) =>
+    live && (jobs.length || isOutcome(status))
+      ? h.div
+          .class("run-filters")
+          .attrs({ "aria-label": "Filter observed runs", role: "group" })
+          .children(
+            ...(["failed", "running", "succeeded", "unknown"] as const).map(
+              (key) => {
+                const count = jobs.filter(
+                  (job) => jobOutcome(job) === outcomes[key]
+                ).length;
+                if (key === "unknown" && !count && status !== key) {
+                  return null;
+                }
+                return h.button
+                  .key(key)
+                  .class("button", "button-secondary", "button-sm")
+                  .attrs({
+                    "aria-pressed": key === status ? "true" : "false",
+                    "data-outcome": key,
+                    type: "button",
+                  })
+                  .on("click", {
+                    _tag: "SearchChanged" as const,
+                    status: key === status ? undefined : key,
+                  })
+                  .children(outcomes[key], h.strong.children(String(count)));
+              }
+            )
+          )
+      : null
+);
+const RunRows = JobsPageDef.fragment(
+  (h, rows: readonly JobInventory[], selection: boolean) =>
+    h.div.class("jobs-list").children(
+      ...rows.map((job) =>
+        h.article
+          .key(job.uid ?? `${job.namespace}/${job.name}`)
+          .class("jobs-card", "run-row")
+          .children(
+            h.div.children(
+              h.h3.children(
+                h.a.attrs({ href: runHref(job) }).children(job.name)
+              ),
+              h.span.children(
+                job.namespace,
+                job.ownerKind === "CronJob" && job.ownerName
+                  ? ` · ${job.ownerName}`
+                  : ""
+              )
+            ),
+            h.div.children(
+              h.strong
+                .class("jobs-result")
+                .attrs({ "data-outcome": jobOutcome(job) })
+                .children(
+                  job.suspend && !selection ? "Suspended" : jobOutcome(job)
+                ),
+              runFailureReason(job)
+                ? h.span.children(runFailureReason(job))
+                : null,
+              h.span.children(runTime(job))
+            )
+          )
+      )
+    )
+);
+const MatchingRuns = JobsPageDef.fragment(
+  (h, jobs: readonly JobInventory[], selection: string, live: boolean) => {
+    const matches = jobs
+      .filter((job) => jobOutcome(job) === selection)
+      .toSorted((a, b) =>
+        (b.startTime ?? b.created).localeCompare(a.startTime ?? a.created)
+      );
+    const empty = live
+      ? "No observed runs match this outcome."
+      : "Run data unavailable.";
+    return [
+      h.h2.children(
+        selection === "Result unknown"
+          ? "Runs with unknown results"
+          : `${selection} runs`
+      ),
+      matches.length
+        ? RunRows(h, matches, true)
+        : h.p.attrs({ role: "status" }).children(empty),
+    ];
+  }
+);
 export const JobsInventoryLists = JobsPageDef.fragment(
   (h, inventory: JobsWatch, route: JobsRoute, term: string) => {
-    const { histories, orphaned, standalone } = inventoryRows(
+    const { histories, jobs, orphaned, standalone } = inventoryRows(
       inventory,
       route,
       term
     );
     const live = inventory.jobStatus === "live";
-    const runRows = (rows: readonly JobInventory[]) =>
-      h.div.class("jobs-list").children(
-        ...rows.map((job) =>
-          h.article
-            .key(job.uid ?? `${job.namespace}/${job.name}`)
-            .class("jobs-card", "run-row")
-            .children(
-              h.div.children(
-                h.h3.children(
-                  h.a.attrs({ href: runHref(job) }).children(job.name)
-                ),
-                h.span.children(job.namespace)
-              ),
-              h.div.children(
-                h.strong
-                  .class("jobs-result")
-                  .attrs({ "data-outcome": jobOutcome(job) })
-                  .children(job.suspend ? "Suspended" : jobOutcome(job)),
-                h.span.children(runTime(job))
-              )
-            )
-        )
-      );
+    const { status } = route.search;
+    const selection = isOutcome(status) ? outcomes[status] : null;
+    const controls = OutcomeFilters(h, jobs, status, live);
+    if (selection) {
+      return [controls, ...MatchingRuns(h, jobs, selection, live)];
+    }
     return [
+      controls,
       h.h2.children("Schedules"),
       histories.length
         ? h.div.class("jobs-list").children(
@@ -149,12 +234,12 @@ export const JobsInventoryLists = JobsPageDef.fragment(
           ),
       h.h2.children("Standalone runs"),
       standalone.length
-        ? runRows(standalone)
+        ? RunRows(h, standalone, false)
         : h.p.children(
             live ? "No matching standalone runs." : "Run data unavailable."
           ),
       orphaned.length ? h.h2.children("Runs without a known schedule") : null,
-      orphaned.length ? runRows(orphaned) : null,
+      orphaned.length ? RunRows(h, orphaned, false) : null,
     ];
   }
 );

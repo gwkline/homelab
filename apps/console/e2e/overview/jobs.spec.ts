@@ -182,7 +182,11 @@ test("Jobs layout and denied Pod source retain honest Events in both themes and 
       expect(dimensions.body).toBeLessThanOrEqual(dimensions.viewport);
       const screenshot = testInfo.outputPath(`jobs-${theme}-${width}.png`);
       mkdirSync(path.dirname(screenshot), { mode: 0o700, recursive: true });
-      await page.screenshot({ fullPage: true, path: screenshot });
+      await page.screenshot({
+        animations: "disabled",
+        fullPage: true,
+        path: screenshot,
+      });
       chmodSync(screenshot, 0o600);
       const accessibility = await new AxeBuilder({ page }).analyze();
       expect(accessibility.violations).toEqual([]);

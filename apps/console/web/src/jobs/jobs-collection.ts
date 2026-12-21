@@ -10,6 +10,7 @@ import { JobsInventoryLists } from "./jobs-inventory-list.ts";
 import { activityOf, matchesActivity } from "./jobs-model.ts";
 import type { ActivityGroup } from "./jobs-model.ts";
 import { JobsPageDef } from "./jobs-page-def.ts";
+import { isOutcome } from "./jobs-route.ts";
 
 const Page = JobsPageDef;
 
@@ -162,21 +163,25 @@ export const JobsCollection = Page.fragment(
       stateText("Run", inventory.jobStatus, inventory.lastUpdatedAt),
       stateText("Schedule", inventory.cronJobStatus, inventory.lastUpdatedAt),
     ].filter(Boolean);
+    const runsOnly = isOutcome(search.status);
+    const activity = visible.length
+      ? BatchActivityCards(h, visible)
+      : h.p
+          .attrs({ role: "status" })
+          .children(
+            groups.length
+              ? "No observed activity matches these filters."
+              : "No activity observed."
+          );
     return PageLayout(h, {
       body: h.div
         .class("automation-list")
         .children(
-          search.status ? null : JobsInventoryLists(h, inventory, route, term),
-          h.h2.children("Related activity"),
-          visible.length
-            ? BatchActivityCards(h, visible)
-            : h.p
-                .attrs({ role: "status" })
-                .children(
-                  groups.length
-                    ? "No observed activity matches these filters."
-                    : "No activity observed."
-                )
+          search.status && !runsOnly
+            ? null
+            : JobsInventoryLists(h, inventory, route, term),
+          runsOnly ? null : h.h2.children("Related activity"),
+          runsOnly ? null : activity
         ),
       layout: "collection",
       notice: sourceWarnings.length
