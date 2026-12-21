@@ -15,6 +15,12 @@ test("Volume detail restores the filtered map after a reload", async ({
   await expect(facts).toContainText("68.0 GiB");
   await expect(facts).toContainText("60.0 GiB");
   await expect(facts).toContainText("53.1%");
+  const summary = page.locator(".volume-change");
+  await expect(summary).toContainText("3.0 GiB more used");
+  await expect(summary).toContainText("68.0 GiB → 71.0 GiB");
+  await expect(page.locator(".storage-detail-heading")).toContainText(
+    "Snapshot ·"
+  );
   await page.reload();
   await page.getByRole("button", { name: "Close detail" }).click();
   await expect(map.getByRole("link", { name: /console-data/u })).toBeFocused();

@@ -1,9 +1,15 @@
-import type { StorageSnapshot } from "@homelab/api/storage";
+import type { StorageObservation, StorageSnapshot } from "@homelab/api/storage";
 import { TimeSeriesChart } from "@homelab/design/TimeSeriesChart";
 import { AsyncResult } from "effect/reactivity";
 
 import { AppRoute } from "../registry/routes.ts";
-import { formatBytes, utilizationLabel, valueOf } from "./storage-format.ts";
+import {
+  formatBytes,
+  historySummary,
+  snapshotTime,
+  utilizationLabel,
+  valueOf,
+} from "./storage-format.ts";
 import {
   StorageMessage,
   StoragePageDef,
@@ -12,6 +18,24 @@ import {
 import { focusVolume, returnToVolume } from "./volume-focus.ts";
 
 const Page = StoragePageDef;
+
+const VolumeSource = Page.fragment(
+  (
+    h,
+    machine: string | null | undefined,
+    sample: StorageObservation | undefined
+  ) =>
+    h.p.children(
+      machine
+        ? h.a
+            .attrs({
+              href: AppRoute.Machine.href({ params: { name: machine } }),
+            })
+            .children(machine)
+        : "Highest reported usage across machines",
+      sample ? ` · ${snapshotTime(sample.lastObservedAt)}` : null
+    )
+);
 
 export const VolumeHistory = Page.fragment(
   (
@@ -68,14 +92,28 @@ export const VolumeHistory = Page.fragment(
           node === undefined
             ? `${namespace}/${claim} · highest machine reading`
             : `${namespace}/${claim} · machine ${node}`;
-        return TimeSeriesChart(h, {
-          format: formatBytes,
-          hoverAt,
-          onDismiss: close,
-          onHover: (at) => onHover(at),
-          series: [{ label: subject, points: value.points }],
-          subject: `Volume usage in bytes over ${range}`,
-        });
+        const summary = historySummary(value.points);
+        return h.div.class("volume-trend").children(
+          summary
+            ? h.div
+                .class("volume-change")
+                .children(
+                  h.strong.children(summary.label),
+                  h.span.children(summary.readings),
+                  h.span.children(summary.window)
+                )
+            : h.p.children(
+                "Two readings at different times are needed to show a change."
+              ),
+          TimeSeriesChart(h, {
+            format: formatBytes,
+            hoverAt,
+            onDismiss: close,
+            onHover: (at) => onHover(at),
+            series: [{ label: subject, points: value.points }],
+            subject: `Volume usage in bytes over ${range}`,
+          })
+        );
       },
     });
     const machine = node ?? sample?.node;
@@ -87,32 +125,23 @@ export const VolumeHistory = Page.fragment(
       .class("storage-detail")
       .attrs({ "aria-labelledby": "storage-detail-title" })
       .children(
-        h.div.class("storage-detail-heading").children(
-          h.div.children(
-            h.span.class("storage-eyebrow").children(`App volume · ${range}`),
-            h.h2
-              .attrs({ id: "storage-detail-title", tabindex: "-1" })
-              .onMount(focusVolume({}))
-              .children(`${namespace}/${claim}`),
-            machine
-              ? h.p.children(
-                  "Machine · ",
-                  h.a
-                    .attrs({
-                      href: AppRoute.Machine.href({
-                        params: { name: machine },
-                      }),
-                    })
-                    .children(machine)
-                )
-              : h.p.children("Highest reported usage across machines")
+        h.div
+          .class("storage-detail-heading")
+          .children(
+            h.div.children(
+              h.span.class("storage-eyebrow").children(`App volume · ${range}`),
+              h.h2
+                .attrs({ id: "storage-detail-title", tabindex: "-1" })
+                .onMount(focusVolume({}))
+                .children(`${namespace}/${claim}`),
+              VolumeSource(h, machine, sample)
+            ),
+            h.button
+              .class("button", "button-secondary", "button-sm")
+              .attrs({ type: "button" })
+              .on("click", close)
+              .children("Close detail")
           ),
-          h.button
-            .class("button", "button-secondary", "button-sm")
-            .attrs({ type: "button" })
-            .on("click", close)
-            .children("Close detail")
-        ),
         sample
           ? h.dl.class("volume-facts").children(
               ...[

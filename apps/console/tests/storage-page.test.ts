@@ -1,7 +1,10 @@
 import type { StorageTrendSeries, StorageVolume } from "@homelab/api/storage";
 import { assert, it } from "vitest";
 
-import { trendMessageOf } from "../web/src/storage/storage-format.ts";
+import {
+  historySummary,
+  trendMessageOf,
+} from "../web/src/storage/storage-format.ts";
 import {
   fastestChangeOf,
   filterVolumes,
@@ -91,5 +94,22 @@ it("marks retained changes as stale and keeps missing samples distinct", () => {
   assert.match(
     trendMessageOf({ ...trends, state: "partial" }, "live"),
     /Some changes are unavailable/u
+  );
+});
+
+it("compares actual endpoints and leaves missing time spans unknown", () => {
+  const { points } = trend("agents", "data", "node-a", 3072, 1024);
+  const summary = historySummary(points);
+  assert.equal(summary?.label, "2.0 KiB less used");
+  assert.equal(summary?.readings, "3.0 KiB → 1.0 KiB");
+  assert.equal(
+    historySummary(trend("agents", "data", "node-a", 0, 0).points)?.label,
+    "No net change"
+  );
+  assert.isNull(historySummary([]));
+  assert.isNull(historySummary(points.slice(1)));
+  assert.isNull(historySummary(points.toReversed()));
+  assert.isNull(
+    historySummary(points.map((point) => ({ ...point, at: 1000 })))
   );
 });

@@ -281,7 +281,11 @@
   justify-content: space-between;
   gap: var(--s3);
 }
+.storage-detail-heading > div {
+  flex: 1 1 0;
+}
 .storage-detail-heading p {
+  overflow-wrap: anywhere;
   margin: var(--s1) 0 0;
   color: var(--fg-muted);
   font-size: var(--text-sm);
@@ -623,4 +627,32 @@
 .space-mode button[aria-pressed="true"] {
   background: var(--accent-surface);
   color: var(--accent);
+}
+
+.volume-trend {
+  min-width: 0;
+}
+.volume-change {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s3);
+  margin-bottom: var(--s2);
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+.volume-change strong {
+  color: var(--fg);
+  font-size: var(--text-md);
+}
+@media (min-width: 45rem) {
+  .volume-change span:last-child {
+    margin-inline-start: auto;
+  }
+}
+
+.storage-detail-heading p,
+.storage-freshness {
+  text-wrap: balance;
 }
