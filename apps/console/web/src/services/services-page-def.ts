@@ -19,6 +19,7 @@ export const ServicesPageDef = Html.component({
     SearchChanged: {
       filter: Schema.optional(Schema.String),
       namespace: Schema.optional(Schema.String),
+      review: Schema.optional(Schema.Literal("needed")),
       selected: Schema.optional(Schema.String),
       sort: Schema.optional(
         Schema.Literals([

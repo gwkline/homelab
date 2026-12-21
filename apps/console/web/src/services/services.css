@@ -178,7 +178,28 @@
   color: var(--fg-muted);
   margin: var(--s2) 0 var(--s4);
 }
-.route-warning-count,
+.network-route-heading,
+.network-route-filter {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+.network-route-heading {
+  justify-content: space-between;
+  margin-top: var(--s3);
+}
+.network-route-heading h2 {
+  margin: 0;
+}
+.network-route-filter button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-surface);
+  border-color: var(--accent);
+}
+.network-route-filter button span {
+  font-variant-numeric: tabular-nums;
+}
 .network-routes > p[role="status"] {
   color: var(--warn);
 }

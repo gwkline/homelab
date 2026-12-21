@@ -109,13 +109,13 @@ test("Ingress routes map back to exact namespace Services and declared ports", a
   await expect(trace).toContainText("1 of 1 ready");
   const search = page.getByRole("textbox", { name: "Search services" });
   await search.fill("/metrics");
-  await expect(map.getByRole("button")).toHaveCount(1);
+  await expect(map.locator(".route-entry > button")).toHaveCount(1);
   await expect(trace).toContainText("agents/panel");
   await expect(
     page.getByRole("table", { name: "Services" }).getByRole("row")
   ).toHaveCount(2);
   await search.fill("panel.example.test");
-  await expect(map.getByRole("button")).toHaveCount(3);
+  await expect(map.locator(".route-entry > button")).toHaveCount(3);
   await expect(map.getByRole("link", { name: "agents/panel" })).toHaveAttribute(
     "href",
     "/services/agents/panel"
@@ -217,7 +217,11 @@ test("service collection has no horizontal page overflow and passes axe in both 
       expect(dimensions.body).toBeLessThanOrEqual(dimensions.viewport);
       const screenshot = testInfo.outputPath(`services-${theme}-${width}.png`);
       mkdirSync(path.dirname(screenshot), { mode: 0o700, recursive: true });
-      await page.screenshot({ fullPage: true, path: screenshot });
+      await page.screenshot({
+        animations: "disabled",
+        fullPage: true,
+        path: screenshot,
+      });
       chmodSync(screenshot, 0o600);
       const accessibility = await new PlaywrightAxeBuilder({ page }).analyze();
       expect(accessibility.violations).toEqual([]);
@@ -265,7 +269,11 @@ test("service denial stays distinct from empty and reports pod source status", a
         `services-denied-${theme}-${width}.png`
       );
       mkdirSync(path.dirname(screenshot), { mode: 0o700, recursive: true });
-      await page.screenshot({ fullPage: true, path: screenshot });
+      await page.screenshot({
+        animations: "disabled",
+        fullPage: true,
+        path: screenshot,
+      });
       chmodSync(screenshot, 0o600);
       const accessibility = await new PlaywrightAxeBuilder({ page }).analyze();
       expect(accessibility.violations).toEqual([]);

@@ -180,7 +180,13 @@ export const ServiceList = Page.fragment(
                 )
               )
             : null,
-          ServiceIngressRouteMap(h, watch, routes, search.selected),
+          ServiceIngressRouteMap(
+            h,
+            watch,
+            routes,
+            search.selected,
+            search.review === "needed"
+          ),
           h.h2.children(
             `Services · ${matched.length} of ${watch.services.length}`
           ),
@@ -262,6 +268,7 @@ export const ServiceList = Page.fragment(
           _tag: "SearchChanged" as const,
           filter: undefined,
           namespace: undefined,
+          review: undefined,
           type: undefined,
         }),
         onRemove: (id) => {

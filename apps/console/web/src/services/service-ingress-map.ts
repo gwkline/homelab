@@ -113,48 +113,98 @@ const Trace = Page.fragment(
   }
 );
 
+const emptyRoutes = (
+  watch: ServicesWatch,
+  total: number,
+  complete: boolean
+) => {
+  if (!total) {
+    return watch.ingresses.some((i) => i.routes.length)
+      ? "No matching routes."
+      : emptyIngressRoutesText(watch.ingressesStatus);
+  }
+  return complete
+    ? "No matching routes need review."
+    : "Route checks are incomplete. Show all routes to see the available data.";
+};
+
+const RouteFilter = Page.fragment(
+  (h, review: boolean, total: number, count: number | null) =>
+    h.div
+      .class("network-route-filter")
+      .attrs({ "aria-label": "Filter incoming routes", role: "group" })
+      .children(
+        ...[false, true].map((only) => {
+          const label = only ? "Needs review" : "All routes";
+          const amount = only ? count : total;
+          const button = h.button
+            .class("button", "button-secondary", "button-sm")
+            .attrs({
+              "aria-pressed": review === only ? "true" : "false",
+              type: "button",
+            });
+          return (
+            only === review
+              ? button
+              : button.on("click", {
+                  _tag: "SearchChanged",
+                  review: only ? "needed" : undefined,
+                })
+          ).children(
+            label,
+            amount === null ? null : h.span.children(String(amount))
+          );
+        })
+      )
+);
+
 export const ServiceIngressRouteMap = Page.fragment(
   (
     h,
     watch: ServicesWatch,
     entries: readonly ServiceRoute[],
-    selected: string | undefined
+    selected: string | undefined,
+    review: boolean
   ) => {
     const availability = routeMappingAvailability(
       watch.ingressesStatus,
       watch.servicesStatus
     );
     const traces = entries.map((entry) => traceOf(watch, entry));
-    const warnings = traces.filter((trace) => trace.warning).length;
-    const active = selected ?? (entries[0] && routeIdentityOf(entries[0]));
+    const flagged = traces.filter((trace) => trace.warning);
+    const visible = review ? flagged : traces;
+    const active =
+      selected ?? (visible[0] && routeIdentityOf(visible[0].entry));
+    const complete = !availability && watch.podsStatus === "live";
     return h.section
       .class("network-routes")
       .attrs({ "aria-labelledby": "network-routes-title" })
       .children(
-        h.h2.attrs({ id: "network-routes-title" }).children("Incoming routes"),
+        h.div
+          .class("network-route-heading")
+          .children(
+            h.h2
+              .attrs({ id: "network-routes-title" })
+              .children("Incoming routes"),
+            RouteFilter(
+              h,
+              review,
+              traces.length,
+              complete ? flagged.length : null
+            )
+          ),
         h.p.children(
-          warnings && !availability
-            ? h.strong
-                .class("route-warning-count")
-                .children(
-                  `${warnings} ${warnings === 1 ? "route needs" : "routes need"} review. `
-                )
-            : null,
           "Configured paths and matching instances. Traffic and public access haven’t been tested."
         ),
         availability && entries.length > 0
           ? h.p.attrs({ role: "status" }).children(availability)
           : null,
-        entries.length === 0
+        visible.length === 0
           ? h.p
               .attrs({ role: "status" })
-              .children(
-                watch.ingresses.some((i) => i.routes.length)
-                  ? "No matching routes."
-                  : emptyIngressRoutesText(watch.ingressesStatus)
-              )
+              .children(emptyRoutes(watch, entries.length, complete))
           : h.div.class("route-list").children(
-              ...traces.map((trace) => {
+              ...visible.map((trace) => {
                 const { entry } = trace;
                 const { route } = entry;
                 const id = routeIdentityOf(entry);

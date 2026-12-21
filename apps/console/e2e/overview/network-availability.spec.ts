@@ -50,6 +50,11 @@ test("stale route data and long hostnames stay readable on phones", async ({
       .locator(".network-routes")
       .evaluate((node) => node.scrollWidth <= node.clientWidth)
   ).toBe(true);
+  await page.goto(`${console.url}/services?review=needed&filter=%2Fmetrics`);
+  await expect(page.getByText(/Route checks are incomplete/u)).toBeVisible();
+  await expect(page.getByRole("button", { name: /Needs review/u })).toHaveText(
+    "Needs review"
+  );
   await page.goto(`${console.url}/services/agents/panel`);
   await expect(page.locator(".service-routing")).toContainText(
     "stale or reconnecting"
@@ -90,4 +95,42 @@ test("Network flags unready instances without hiding a port mismatch", async ({
   await expect(
     page.getByRole("row", { name: /panel agents ClusterIP/u })
   ).toContainText("No ready instances");
+});
+
+test("route review follows search and restores the previous trace", async ({
+  console,
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ height: 900, width: 390 });
+  await page.goto(`${console.url}/services`);
+  const map = page.getByRole("region", { name: "Incoming routes" });
+  const entries = map.locator(".route-entry > button");
+  const review = map.getByRole("button", { name: /Needs review/u });
+  const metrics = map.getByRole("button", { name: /\/metrics/u });
+  await expect(entries).toHaveCount(5);
+  await expect(review).toContainText("2");
+  await metrics.click();
+  await expect(metrics).toHaveAttribute("aria-expanded", "true");
+  await map.getByRole("button", { name: /All routes/u }).click();
+  await expect(metrics).toHaveAttribute("aria-expanded", "true");
+  await review.press("Enter");
+  await expect(page).toHaveURL(/review=needed/u);
+  await expect(page).not.toHaveURL(/selected=/u);
+  await expect(entries).toHaveCount(2);
+  await expect(entries.first()).toContainText("/bad-port");
+  await expect(entries.first()).toHaveAttribute("aria-expanded", "true");
+  await map.screenshot({ path: testInfo.outputPath("review-phone.png") });
+  await page.goBack();
+  await expect(metrics).toHaveAttribute("aria-expanded", "true");
+  await page.goForward();
+  await page.reload();
+  await expect(review).toHaveAttribute("aria-pressed", "true");
+  const search = page.getByRole("textbox", { name: "Search services" });
+  await search.fill("panel.example.test");
+  await expect(entries).toHaveCount(1);
+  await search.fill("/metrics");
+  await expect(map).toContainText("No matching routes need review.");
+  await map.getByRole("button", { name: /All routes/u }).click();
+  await expect(page).not.toHaveURL(/review=needed/u);
+  await expect(metrics).toHaveAttribute("aria-expanded", "true");
 });

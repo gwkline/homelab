@@ -29,7 +29,8 @@ const ServicesPage = Page.make({
           route,
           "selected" in change || "sort" in change
             ? change
-            : { ...change, selected: undefined }
+            : { ...change, selected: undefined },
+          "review" in change ? { history: "push" } : {}
         ).pipe(Command.asNoop)
       );
     },
