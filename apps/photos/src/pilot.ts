@@ -43,10 +43,11 @@ const adler32 = (bytes: Buffer) => {
   return b * 65_536 + a;
 };
 
-const storedPixels = (pixels: Buffer) => {
-  // Preserve the Python pilot's level-0 zlib block boundaries so existing
-  // album downloads still match by original bytes across Node zlib versions.
-  const blockSizes = [65_531, 32_772, 65_535, 65_535, 65_535, 65_508, 65_531];
+// Python's level-0 zlib stream depends on the linked zlib version.
+const legacyBlocks = [65_531, 32_772, 65_535, 65_535, 65_535, 65_508, 65_531];
+const newerBlocks = [65_531, 32_773, 65_535, 65_535, 65_535, 65_507, 65_531];
+
+const storedPixels = (pixels: Buffer, blockSizes: readonly number[]) => {
   const stream: Buffer[] = [Buffer.from([0x78, 0x01])];
   let offset = 0;
   for (const size of [
@@ -66,7 +67,8 @@ const storedPixels = (pixels: Buffer) => {
 
 const card = (
   account: (typeof accounts)[number],
-  kind: (typeof kinds)[number]
+  kind: (typeof kinds)[number],
+  blockSizes: readonly number[] = legacyBlocks
 ) => {
   const background = Buffer.from(
     kind === "private" ? "172033" : "fff3db",
@@ -91,7 +93,7 @@ const card = (
   return Buffer.concat([
     Buffer.from("89504e470d0a1a0a", "hex"),
     chunk("IHDR", header),
-    chunk("IDAT", storedPixels(pixels)),
+    chunk("IDAT", storedPixels(pixels, blockSizes)),
     chunk("IEND", Buffer.alloc(0)),
   ]);
 };
@@ -125,12 +127,20 @@ const checkAlbum = Effect.fnUntraced(function* checkAlbum(
   }
   const hash = (
     account: (typeof accounts)[number],
-    kind: (typeof kinds)[number]
-  ) => createHash("sha256").update(card(account, kind)).digest("hex");
-  const expected = new Map(
-    accounts.map((account) => [hash(account, "shared"), 1])
+    kind: (typeof kinds)[number],
+    blocks: readonly number[]
+  ) =>
+    createHash("sha256")
+      .update(card(account, kind, blocks))
+      .digest("hex");
+  const encodings = [legacyBlocks, newerBlocks];
+  const expected = encodings.map(
+    (blocks) =>
+      new Map(accounts.map((account) => [hash(account, "shared", blocks), 1]))
   );
-  const privateHashes = accounts.map((account) => hash(account, "private"));
+  const privateHashes = encodings.flatMap((blocks) =>
+    accounts.map((account) => hash(account, "private", blocks))
+  );
   const source = yield* scan(first, true);
   const copy = yield* scan(second, true, source.identities);
   if (
@@ -138,14 +148,16 @@ const checkAlbum = Effect.fnUntraced(function* checkAlbum(
   ) {
     return "private_fixture_found";
   }
-  const failed = [source, copy].some(
-    ({ totals, hashes, shared }) =>
-      totals.unresolved > 0 ||
-      shared > 0 ||
-      missing(expected, hashes) > 0 ||
-      missing(hashes, expected) > 0
+  const matched = expected.some((variant) =>
+    [source, copy].every(
+      ({ totals, hashes, shared }) =>
+        totals.unresolved === 0 &&
+        shared === 0 &&
+        missing(variant, hashes) === 0 &&
+        missing(hashes, variant) === 0
+    )
   );
-  return failed ? "review" : "album_matched";
+  return matched ? "album_matched" : "review";
 });
 
 const showResult = <E, R>(program: Effect.Effect<string, E, R>) =>

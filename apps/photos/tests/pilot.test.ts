@@ -8,10 +8,11 @@ import {
   statSync,
   symlinkSync,
   unlinkSync,
+  writeFileSync,
 } from "node:fs";
 import Path from "node:path";
 import { test } from "node:test";
-import { inflateSync } from "node:zlib";
+import { crc32, inflateSync } from "node:zlib";
 
 import { cli, scratch } from "./fixtures.ts";
 
@@ -84,6 +85,60 @@ test("reports private cards even among incorrect album contents", (t) => {
   unlinkSync(unexpected);
   copyFileSync(Path.join(a, "A.png"), Path.join(b, "B.png"));
   command("review", "check-album", a, b);
+});
+
+const newerPythonCard = (image: Buffer, expected: string) => {
+  const chunkEnd = 41 + image.readUInt32BE(33);
+  const data = image.subarray(41, chunkEnd);
+  const pixels = inflateSync(data);
+  const parts: Buffer[] = [Buffer.from("IDAT"), data.subarray(0, 2)];
+  let offset = 0;
+  for (const size of [
+    65_531, 32_773, 65_535, 65_535, 65_535, 65_507, 65_531, 35_173,
+  ]) {
+    const header = Buffer.alloc(5);
+    header[0] = Number(offset + size === pixels.length);
+    header.writeUInt16LE(size, 1);
+    header.writeUInt16LE(65_535 - size, 3);
+    parts.push(header, pixels.subarray(offset, offset + size));
+    offset += size;
+  }
+  parts.push(data.subarray(-4));
+  const payload = Buffer.concat(parts);
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(payload));
+  const png = Buffer.concat([
+    image.subarray(0, 37),
+    payload,
+    crc,
+    image.subarray(chunkEnd + 4),
+  ]);
+  assert.equal(createHash("sha256").update(png).digest("hex"), expected);
+  return png;
+};
+
+test("recognizes legacy Python cards from zlib 1.2.13 and 1.3.1 by original bytes", (t) => {
+  const { source, a, b } = fixture(scratch(t));
+  const shared = {
+    A: "1c302bffffe0db2146ce0feada9781e698dd091e8b487ce546b4f81bbab0f38e",
+    B: "9999c2a6a75fbfc8a6b12acd110acb4cb48fed80c6b9ac88c8969619649a1e96",
+  };
+  for (const [account, digest] of Object.entries(shared)) {
+    const png = newerPythonCard(
+      readFileSync(Path.join(source, account, "shared.png")),
+      digest
+    );
+    writeFileSync(Path.join(a, `${account}.png`), png);
+    command("review", "check-album", a, b);
+    writeFileSync(Path.join(b, `${account}.png`), png);
+  }
+  command("album_matched", "check-album", a, b);
+  const other = newerPythonCard(
+    readFileSync(Path.join(source, "A", "private.png")),
+    "711855858f2ce44c38ac7afcaf3c92f0f7801bf9ec038613a8b240ec4f7b2d92"
+  );
+  writeFileSync(Path.join(b, "renamed.png"), other);
+  command("private_fixture_found", "check-album", a, b);
 });
 
 test("rejects overlap, missing shared cards and linked files", (t) => {
