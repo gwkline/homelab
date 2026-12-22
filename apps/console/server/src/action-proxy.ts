@@ -1,9 +1,10 @@
-import { Config, Effect, Layer } from "effect";
+import { ByteSize, Config, Effect, Layer } from "effect";
 import {
   FetchHttpClient,
   HttpClient,
   HttpClientRequest,
   HttpRouter,
+  HttpServerRequest,
   HttpServerResponse,
 } from "effect/http";
 
@@ -29,10 +30,12 @@ export const actionProxy = Layer.unwrap(
           if (caller._tag === "Failure" || !login) {
             return HttpServerResponse.empty({ status: 403 });
           }
-          const body = yield* request.text;
-          if (body.length > 8192) {
-            return HttpServerResponse.empty({ status: 413 });
-          }
+          const body = yield* request.text.pipe(
+            Effect.provideService(
+              HttpServerRequest.MaxBodySize,
+              ByteSize.kibibytes(8)
+            )
+          );
           return yield* HttpClientRequest.post(endpoint.value).pipe(
             HttpClientRequest.bodyText(body, "application/json"),
             HttpClientRequest.setHeaders({
@@ -56,7 +59,17 @@ export const actionProxy = Layer.unwrap(
             )
           );
         }).pipe(
-          Effect.orElseSucceed(() => HttpServerResponse.empty({ status: 400 }))
+          Effect.catch(({ reason }) =>
+            Effect.succeed(
+              HttpServerResponse.empty({
+                status:
+                  reason._tag === "RequestParseError" &&
+                  reason.reason === "BodyTooLarge"
+                    ? 413
+                    : 400,
+              })
+            )
+          )
         )
       )
     );
