@@ -279,6 +279,7 @@ def drill(args):
             ]
             if len(candidates) > 1 or (new_uid and (not candidates or uid(candidates[0]) != new_uid)):
                 raise DrillError("replacement changed or is ambiguous; rerun without a concurrent rollout")
+            endpoint_ready = False
             if candidates:
                 new = candidates[0]
                 new_uid = uid(new)
@@ -295,14 +296,15 @@ def drill(args):
                     timeline.record("new_pod_started", sourceAt=max(running))
                 if ready:
                     timeline.record("new_pod_ready", sourceAt=ready.get("lastTransitionTime"))
-                if ready and services <= endpoints(slices(), new_uid):
+                endpoint_ready = bool(ready and services <= endpoints(slices(), new_uid))
+                if endpoint_ready:
                     timeline.record("endpoint_ready", services=sorted(services))
                     endpoint_seen.set()
                 else:
                     endpoint_seen.clear()
                     recovered.clear()
             deletion_observed = previous is None or previous["metadata"].get("deletionTimestamp")
-            if (recovered.is_set() and deletion_observed
+            if (endpoint_ready and recovered.is_set() and deletion_observed
                 and {"new_pod_scheduled", "new_pod_started", "new_pod_ready"} <= timeline.events):
                 timeline.record("complete", oldPodGone=previous is None)
                 return

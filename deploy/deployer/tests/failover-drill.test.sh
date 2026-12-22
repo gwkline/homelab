@@ -74,17 +74,26 @@ class DrillTests(unittest.TestCase):
             with self.subTest(mode=mode):
                 self.run_mode(mode)
 
-    def run_mode(self, mode):
+    def test_recovery_signal_cannot_complete_with_withdrawn_endpoint(self):
+        self.run_mode("pod", withdraw=True)
+
+    def run_mode(self, mode, withdraw=False):
         args = argparse.Namespace(mode=mode, node="worker", namespace="test", selector="app=canary",
                                   url="http://localhost", timeout=10)
         pods = chain([[pod("old", "worker")]], repeat([pod("old", "worker", terminating=True), pod("new", "other")]))
-        slices = chain([[service("old")]], repeat([service("new")]))
+        slices = chain([[service("old")]], repeat([service("new", ready=not withdraw)]))
         nodes = chain(
             [{"metadata": {}, "spec": {}, "status": {"conditions": [{"type": "Ready", "status": "True"}]}}],
             repeat({"spec": {"taints": [{"key": "node.kubernetes.io/unreachable", "effect": "NoExecute"}]},
                     "status": {"conditions": [{"type": "Ready", "status": "Unknown"}]}}),
         )
         sampled = threading.Event()
+
+        class RecoverySignal(threading.Event):
+            def clear(self):
+                super().clear()
+                if withdraw:
+                    self.set()
 
         def kubectl(verb, resource, *argv, data=None):
             if verb == "delete":
@@ -104,9 +113,18 @@ class DrillTests(unittest.TestCase):
                 sampled.set()
 
         # Resolve the sampled HTTP success before the next API poll.
+        event = threading.Event
+        events = iter((event(), event(), RecoverySignal()))
         with patch.object(drill, "kubectl", side_effect=kubectl) as api, patch.object(drill, "emit") as emit, \
              patch.object(drill, "http_ok", return_value=True), patch.object(drill, "probe", side_effect=probe), \
-             patch.object(drill.time, "sleep", side_effect=lambda _: self.assertTrue(sampled.wait(2))):
+             patch.object(drill.time, "sleep", side_effect=lambda _: self.assertTrue(sampled.wait(2))) as sleep, \
+             patch.object(drill.threading, "Event", side_effect=lambda: next(events, None) or event()):
+            if withdraw:
+                sleep.side_effect = DrillIterationEnded
+                with self.assertRaises(DrillIterationEnded):
+                    drill.drill(args)
+                self.assertNotIn("complete", [c.args[0]["event"] for c in emit.call_args_list])
+                return
             drill.drill(args)
         reports = [c.args[0] for c in emit.call_args_list]
         events = [r["event"] for r in reports]
@@ -142,6 +160,10 @@ class DrillTests(unittest.TestCase):
         self.assertEqual([r["ok"] for r in reports[:-1]], [True, True, False, True, True, True])
         self.assertEqual(reports[-1]["event"], "http_sustained_success")
         self.assertEqual(reports[-1]["consecutiveSamples"], 3)
+
+
+class DrillIterationEnded(Exception):
+    pass
 
 
 unittest.main()
