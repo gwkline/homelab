@@ -1,14 +1,12 @@
 #!/usr/bin/env bash
 # Repo static checks; CI's `validate` job runs this. It does not cover the
-# `check` job (ultracite, oxfmt, typecheck), unit tests, shell fixture tests,
-# or the Console runtime e2e. The TypeScript gates parse the code through the workspace
-# devDependencies, which the validate job installs only after this script, so
-# the anti-slop gate skips there and the check job's `npm run lint` runs it.
+# `check` job (ultracite, oxfmt, typecheck), the general unit or shell fixture
+# suites, or the Console runtime e2e.
 #
 # Usage: ./scripts/verify.sh
-# Needs bash, git, shellcheck, kubectl, jq, openssl and gitleaks, plus
-# `npm ci` for the TypeScript gates. actionlint,
-# zizmor and hadolint are skipped when absent, except in CI, which installs
+# Needs bash, git, shellcheck, kubectl, jq, openssl and gitleaks, plus Node 24
+# and `npm ci` for the TypeScript gates and personal-skills fixtures.
+# actionlint, zizmor and hadolint are skipped when absent, except in CI, which installs
 # every tool at a pinned version with scripts/install-ci-tools.sh.
 set -euo pipefail
 
@@ -36,10 +34,9 @@ git ls-files -z '*.sh' | xargs -0 shellcheck -S warning || fail 'shell script li
 echo '==> TypeScript gates (self-tested)'
 # The allowed dependency directions from docs/console/architecture.md and the
 # anti-slop rules, each proven against deliberate fixture violations on every
-# run. The anti-slop gate parses through `typescript-api`, so it can only run
-# where the workspace dependencies are installed; CI's validate job runs this
-# script before `npm ci`, and its check job runs the same gate in `npm run
-# lint`, so a skip here loses no coverage in CI.
+# run. The anti-slop gate parses through `typescript-api`; CI's validate job
+# installs the workspace dependencies before this script, and its check job
+# runs the same gate in `npm run lint`.
 node scripts/boundaries.mjs || fail 'package boundary gate'
 # A workspace whose package.json gained a dependency after the last
 # npm install passes npm ci locally through hoisting and fails only in
@@ -392,7 +389,7 @@ git ls-files -z --cached --others --exclude-standard \
   || fail 'secret-looking string in working tree'
 
 echo '==> personal-skills fixture contract'
-sh scripts/check-personal-skills.sh >/dev/null || fail 'personal-skills contract (run scripts/check-personal-skills.sh)'
+npm --prefix tools/personal-skills test || fail 'personal-skills contract (run npm --prefix tools/personal-skills test)'
 
 echo '==> homelab image references match the published namespace'
 while IFS=: read -r file line; do

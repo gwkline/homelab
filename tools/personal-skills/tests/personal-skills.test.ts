@@ -2,7 +2,7 @@
 // scenarios and the assertions are the shell check's; the code under test is
 // the Effect service. Extra cases characterise the old installer's adapters
 // and degradation contract that the shell check did not observe.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -66,6 +66,13 @@ const makeSandbox = (): Sandbox => {
 
 type Env = Readonly<Record<string, string | undefined>>;
 
+const cli = (args: readonly string[], env: Env = {}) =>
+  spawnSync(
+    process.execPath,
+    [path.join(import.meta.dirname, "../src/main.ts"), ...args],
+    { encoding: "utf-8", env }
+  );
+
 const envFor = (sandbox: Sandbox, overrides: Env = {}): Env => ({
   HERMES_HOME: sandbox.hermes,
   HOME: sandbox.home,
@@ -86,15 +93,11 @@ const entries = (
 ): Effect.Effect<readonly ManifestEntry[], PersonalSkillsError> =>
   manifestEntries(dir).pipe(Effect.provide(NodeServices.layer));
 
+const readStatusText = (sandbox: Sandbox) =>
+  readFileSync(path.join(sandbox.home, ".agent-skills/status.json"), "utf-8");
+
 const readStatus = (sandbox: Sandbox) =>
-  Schema.decodeUnknownSync(StatusRecord)(
-    JSON.parse(
-      readFileSync(
-        path.join(sandbox.home, ".agent-skills/status.json"),
-        "utf-8"
-      )
-    )
-  );
+  Schema.decodeUnknownSync(StatusRecord)(JSON.parse(readStatusText(sandbox)));
 
 const walk = (root: string): string[] => {
   const out: string[] = [];
@@ -161,6 +164,25 @@ const makeGitRepo = (): { readonly repo: string; readonly sha: string } => {
 };
 
 const effect = it.live;
+
+it("the CLI prints the fixture manifest and rejects unsupported invocations", () => {
+  const manifest = cli(["manifest", fixture, "ignored"]);
+  assert.equal(manifest.status, 0, manifest.stderr);
+  assert.equal(manifest.stdout, `${SAMPLE} allow \n`);
+  assert.equal(manifest.stderr, "");
+
+  for (const args of [
+    ["manifest"],
+    ["manifest", makeRoot()],
+    ["--help"],
+    ["--"],
+  ]) {
+    const invalid = cli(args);
+    assert.equal(invalid.status, 1);
+    assert.match(invalid.stderr, /^usage: /u);
+    assert.equal(invalid.stdout, "");
+  }
+});
 
 effect("the fixture manifest matches its directories", () =>
   Effect.gen(function* testManifest1() {
@@ -473,6 +495,26 @@ effect("a secret-looking skill is refused", () =>
     assert.isFalse(
       existsSync(path.join(sandbox.home, `.claude/skills/${SAMPLE}`))
     );
+
+    for (const strict of ["0", "1"]) {
+      const result = cli(
+        [],
+        envFor(sandbox, {
+          SKILLS_ADAPTERS: "claude",
+          SKILLS_ALLOWLIST: SAMPLE,
+          SKILLS_SOURCE: source,
+          SKILLS_STRICT: strict,
+        })
+      );
+      assert.equal(result.status, strict === "1" ? 1 : 0, result.stderr);
+      assert.include(result.stderr, "secret-pattern scan hit");
+      assert.notInclude(result.stderr, token);
+      assert.notInclude(result.stdout, token);
+      const status = readStatus(sandbox);
+      assert.isFalse(status.ok);
+      assert.include(status.errors.join("\n"), "secret-pattern scan hit");
+      assert.notInclude(readStatusText(sandbox), token);
+    }
   })
 );
 
