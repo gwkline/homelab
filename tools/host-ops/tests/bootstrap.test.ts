@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -82,7 +82,18 @@ describe("bootstrap", () => {
           const tsSha = sha256Hex(tsBody);
           const k3sSha = sha256Hex(k3sBody);
 
+          let installedTailnetYaml = "";
           const host = makeHostFake((spec) => {
+            if (
+              spec.command === "sudo" &&
+              spec.args[0] === "install" &&
+              spec.args.includes(
+                "/etc/rancher/k3s/config.yaml.d/10-tailnet.yaml"
+              )
+            ) {
+              const sourcePath = spec.args.at(-2) ?? "";
+              installedTailnetYaml = readFileSync(sourcePath, "utf-8");
+            }
             if (spec.command === "dpkg") {
               return {
                 command: "dpkg",
@@ -172,7 +183,8 @@ describe("bootstrap", () => {
               c.command === "sudo" &&
               c.args.includes("/etc/rancher/k3s/config.yaml.d/10-tailnet.yaml")
           );
-          expect(tailnetInstall?.stdin).toBe(
+          expect(tailnetInstall?.args).not.toContain("/dev/stdin");
+          expect(installedTailnetYaml).toBe(
             "tls-san:\n  - node1.example.ts.net\n  - 100.64.0.10\n"
           );
           expect(

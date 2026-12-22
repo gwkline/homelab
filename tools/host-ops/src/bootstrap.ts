@@ -445,11 +445,22 @@ export const runBootstrap = (
           }
 
           stdout.push(`==> API certificate SANs: ${tsName} ${tsIp}`);
+          const tailnetTmpPath = path.join(tmpDir, "10-tailnet.yaml");
+          yield* fs
+            .writeFileString(
+              tailnetTmpPath,
+              `tls-san:\n  - ${tsName}\n  - ${tsIp}\n`,
+              { mode: 0o600 }
+            )
+            .pipe(
+              Effect.mapError(() =>
+                hostOpsError("io", "failed writing tailnet k3s config")
+              )
+            );
           yield* installRootFile(
             "0600",
-            "/dev/stdin",
-            "/etc/rancher/k3s/config.yaml.d/10-tailnet.yaml",
-            `tls-san:\n  - ${tsName}\n  - ${tsIp}\n`
+            tailnetTmpPath,
+            "/etc/rancher/k3s/config.yaml.d/10-tailnet.yaml"
           );
 
           stdout.push(
