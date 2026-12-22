@@ -59,17 +59,17 @@ export const actionProxy = Layer.unwrap(
             )
           );
         }).pipe(
-          Effect.catch(({ reason }) =>
-            Effect.succeed(
+          Effect.match({
+            onFailure: ({ reason }) =>
               HttpServerResponse.empty({
                 status:
                   reason._tag === "RequestParseError" &&
                   reason.reason === "BodyTooLarge"
                     ? 413
                     : 400,
-              })
-            )
-          )
+              }),
+            onSuccess: (response) => response,
+          })
         )
       )
     );

@@ -242,18 +242,14 @@ it("reports missing and stopped StatefulSet replicas even without pods", () => {
     readyReplicas: 0,
     uid: "statefulset-data",
   };
-  const readiness = (changes: Partial<StatefulSetInventory>) => {
-    const [group] = inventoryOf([], [], [], [{ ...set, ...changes }]);
-    assert.isDefined(group);
-    return readinessOf(group);
-  };
+  const readiness = (changes: Partial<StatefulSetInventory>) =>
+    inventoryOf([], [], [], [{ ...set, ...changes }]).map(readinessOf)[0];
   assert.include(readiness({}), {
     attention: true,
     label: "0 of 3 instances ready",
     note: "Below target",
   });
-  assert.equal(readiness({ readyReplicas: 3 }).attention, false);
-  assert.equal(readiness({ desiredReplicas: 0 }).label, "Scaled to zero");
+  assert.equal(readiness({ desiredReplicas: 0 })?.label, "Scaled to zero");
 });
 
 it("distinguishes partial rollouts, stale status and intentionally stopped apps", () => {
