@@ -7,3 +7,16 @@ spec:
   clusterIP: None
   selector:
     app: hermes
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: hermes-api
+  namespace: agents
+spec:
+  selector:
+    app: hermes
+  ports:
+    - name: http
+      port: 8642
+      targetPort: api

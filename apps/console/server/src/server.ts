@@ -198,11 +198,11 @@ const consoleLayer = (
   logSearch: Layer.Layer<LogSearchService, Config.ConfigError>,
   askModel: typeof AskModelLive,
   corpus: Layer.Layer<KnowledgeCorpus, Config.ConfigError>,
-  actions: typeof actionProxy
+  actionRoutes: Layer.Layer<never, Config.ConfigError, HttpRouter.HttpRouter>
 ) =>
   Layer.mergeAll(
     healthRoutes(fold),
-    actions,
+    actionRoutes,
     photosCapacityRoute,
     staticRoutes,
     tailnetHandshakeAuth,
@@ -251,7 +251,11 @@ export const consoleServer = (
     KnowledgeCorpus,
     Config.ConfigError
   > = KnowledgeCorpus.layer,
-  actions = actionProxy
+  actionRoutes: Layer.Layer<
+    never,
+    Config.ConfigError,
+    HttpRouter.HttpRouter
+  > = actionProxy
 ) =>
   Layer.unwrap(
     Effect.map(port, (listenPort) => {
@@ -274,7 +278,7 @@ export const consoleServer = (
             logSearch,
             askModel,
             corpus,
-            actions
+            actionRoutes
           )
         ),
         NodeHttpServer.layerServer(createServer, {

@@ -8,6 +8,7 @@ import { Component } from "effect/ui";
 
 import { AskNav } from "../ask/ask-route.ts";
 import { EventsNav } from "../events/events-route.ts";
+import { HermesNav } from "../hermes/hermes-route.ts";
 import { IssuesNav } from "../issues/issues-route.ts";
 import { JobsNav } from "../jobs/jobs-route.ts";
 import { KnowledgeNav } from "../knowledge/knowledge-route.ts";
@@ -95,6 +96,10 @@ const T3Code = Component.lazy("T3CodePage", () =>
   // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
   import("../t3code/t3code-page.ts").then((module) => module.T3CodePageLive)
 );
+const Hermes = Component.lazy("HermesPage", () =>
+  // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
+  import("../hermes/hermes-page.ts").then((module) => module.HermesPageLive)
+);
 
 const machineDetail = (route: AppRoute) =>
   route._tag === "Machine" &&
@@ -113,6 +118,9 @@ const machineList = (
 const t3CodeChild = (route: AppRoute) =>
   route._tag === "T3Code" && Component.child(T3Code, {});
 
+const hermesChild = (route: AppRoute) =>
+  route._tag === "Hermes" && Component.child(Hermes, {});
+
 const logsChild = (route: AppRoute) =>
   route._tag === "Logs" && Component.child(LogsPage, {});
 
@@ -130,6 +138,7 @@ export const childrenOf = (
     route._tag === "Events" &&
     Component.child(EventsPage, { props: { route } }),
   gallery: route._tag === "Gallery" && Component.child(Gallery, {}),
+  hermes: hermesChild(route),
   issues:
     route._tag === "Issues" &&
     Component.child(IssuesPage, { props: { route } }),
@@ -185,6 +194,7 @@ export const navEntries: readonly NavEntry[] = [
     href: () => AppRoute.Workloads.href({ params: { "*": "" } }),
   },
   { ...T3CodeNav, href: () => AppRoute.T3Code.href() },
+  { ...HermesNav, href: () => AppRoute.Hermes.href() },
   {
     ...JobsNav,
     href: () => AppRoute.Jobs.href(),

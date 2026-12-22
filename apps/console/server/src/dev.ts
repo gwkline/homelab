@@ -21,7 +21,7 @@ import {
 } from "@homelab/victoriametrics/fake";
 import { Clock, Layer } from "effect";
 
-import { actionAuditFixture } from "./action-audit-fixture.ts";
+import { actionFixtureRoute } from "./action-fixture.ts";
 import { AskModelFixture } from "./ask/model.ts";
 import { pinnedClock } from "./dev-clock.ts";
 import { KnowledgeCorpusFixture } from "./knowledge/knowledge-corpus-fixture.ts";
@@ -130,7 +130,7 @@ const server = consoleServer(
   LogSearchFixture,
   AskModelFixture,
   KnowledgeCorpusFixture(knowledgeFixtureState, audit),
-  actionAuditFixture(audit)
+  actionFixtureRoute(audit)
 ).pipe(
   clockLayer === undefined
     ? (self) => self

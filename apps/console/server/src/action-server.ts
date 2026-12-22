@@ -18,6 +18,8 @@ import { actionFailure, kubeTransport } from "./action-kube-transport.ts";
 import { mutate } from "./action-kube.ts";
 import { callerAuth, tailnetCallerFrom } from "./auth/caller.ts";
 import { getDeployerStatus } from "./deployer-action-kube.ts";
+import { hermesActions } from "./hermes-actions.ts";
+import { hermesRuns } from "./hermes-runs.ts";
 import { getBackupStatus, getPvcStatus } from "./storage-action-kube.ts";
 
 export const actionCallerLayer = Layer.effect(
@@ -63,6 +65,7 @@ export const actionSerialization = withTransportHeaders(RpcSerialization.json);
 const handlers = ActionRpcs.toLayer(
   Effect.gen(function* () {
     const send = yield* kubeTransport;
+    const hermes = yield* hermesRuns;
     const deployerActions = yield* Semaphore.make(1);
     const storageActions = yield* Semaphore.make(1);
     const configured = yield* Config.String("CONSOLE_ACTION_ACTORS").pipe(
@@ -71,6 +74,7 @@ const handlers = ActionRpcs.toLayer(
     const actors = new Set(configured.split(/[\s,]+/u).filter(Boolean));
 
     return {
+      ...hermesActions(actors, send, hermes),
       CanExecuteActions: Effect.fnUntraced(function* () {
         return actors.has(yield* ActionActor);
       }),
