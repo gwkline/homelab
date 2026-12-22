@@ -196,6 +196,7 @@ jobs:
       - name: Console runtime smoke against the real Kubernetes API
         env:
           CONSOLE_E2E_DISPOSABLE: "1"
+          CONSOLE_E2E_KIND_OWNS_CLEANUP: "1"
         run: ./scripts/console-e2e-smoke.sh
 
   # The console's fixture world against a real API server (SP-17):
