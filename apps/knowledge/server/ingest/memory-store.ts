@@ -168,10 +168,14 @@ const sourceStatus = (
   jobs: Map<string, JobRow>
 ): SourceStatus => {
   const sourceJobs = [...jobs.values()]
-    .filter((job) => job.sourceId === source.sourceId)
+    .filter(
+      (job) =>
+        job.sourceId === source.sourceId && job.namespace === source.namespace
+    )
     .toSorted((a, b) => a.enqueuedAt.getTime() - b.enqueuedAt.getTime());
   const sourceDocs = [...documents.values()].filter(
-    (doc) => doc.sourceId === source.sourceId
+    (doc) =>
+      doc.sourceId === source.sourceId && doc.namespace === source.namespace
   );
   const active = sourceJobs.toReversed().find(isActive);
   const lastErrorRow = sourceJobs
@@ -402,9 +406,16 @@ export const createMemoryIngestStore = (
       return Promise.resolve({ duplicate: false, job: toRecord(row) });
     },
 
-    enqueueSourceSync(sourceId: string): Promise<EnqueueResult> {
+    enqueueSourceSync(
+      sourceId: string,
+      namespace?: string
+    ): Promise<EnqueueResult> {
       const source = sources.get(sourceId);
-      if (!source) {
+      if (
+        !source ||
+        (namespace !== undefined &&
+          (source.namespace !== namespace || source.kind !== "github"))
+      ) {
         return Promise.reject(
           new SourceNotFoundError(`unknown source: ${sourceId}`)
         );
@@ -413,6 +424,7 @@ export const createMemoryIngestStore = (
         if (
           row.kind === "source_sync" &&
           row.sourceId === sourceId &&
+          row.namespace === source.namespace &&
           isActive(row)
         ) {
           return Promise.resolve({ duplicate: true, job: toRecord(row) });
@@ -478,10 +490,12 @@ export const createMemoryIngestStore = (
       return Promise.resolve();
     },
 
-    listSources(): Promise<SourceStatus[]> {
-      const rows = [...sources.values()].toSorted((a, b) =>
-        a.sourceId.localeCompare(b.sourceId)
-      );
+    listSources(namespace?: string): Promise<SourceStatus[]> {
+      const rows = [...sources.values()]
+        .filter(
+          (source) => namespace === undefined || source.namespace === namespace
+        )
+        .toSorted((a, b) => a.sourceId.localeCompare(b.sourceId));
       return Promise.resolve(
         rows.map((source) => sourceStatus(source, documents, jobs))
       );

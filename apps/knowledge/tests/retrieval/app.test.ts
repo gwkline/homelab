@@ -141,7 +141,7 @@ test("a missing or unknown bearer is a 401 envelope with no run id", async () =>
   }
 });
 
-test("the search token is scoped to search, even on undeclared /v1 paths", async () => {
+test("the scoped token cannot publish versions, ingest content, or use unknown routes", async () => {
   const searchToken = "retrieval-search-token-0987654321";
   const app = harness({
     config: baseConfig(TOKEN, { searchNamespace: "default", searchToken }),
@@ -155,14 +155,11 @@ test("the search token is scoped to search, even on undeclared /v1 paths", async
     );
     assert.equal(allowed.status, 200);
 
-    for (const path of [
-      "/v1/sources",
-      "/v1/sources/homelab-docs/sync",
-      "/v1/sync-jobs/job-1",
-      "/v1/anything-added-later",
-    ]) {
-      const method =
-        path.includes("/sync") || path.includes("/sources/") ? "POST" : "GET";
+    for (const [method, path] of [
+      ["POST", "/v1/ingest/version"],
+      ["POST", "/v1/ingest"],
+      ["GET", "/v1/anything-added-later"],
+    ] as const) {
       const res = await app.request(path, {
         headers: bearer(searchToken),
         method,

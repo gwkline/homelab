@@ -95,6 +95,28 @@ subjects:
   - { kind: ServiceAccount, name: console-actions, namespace: agents }
 ---
 apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: console-knowledge-audit
+  namespace: console-audit
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: console-knowledge-audit
+  namespace: console-audit
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: console-knowledge-audit
+subjects:
+  - { kind: ServiceAccount, name: console, namespace: agents }
+---
+apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: console-actions-apps

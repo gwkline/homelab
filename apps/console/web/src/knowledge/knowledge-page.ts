@@ -96,6 +96,8 @@ const Page = KnowledgePageDef.make({
         : `Search options · ${modes[model.mode]} · ${model.topK} results`;
     return PageLayout(h, {
       body: h.div.class("knowledge-page").children(
+        h.children.corpus(),
+        h.h2.class("knowledge-retrieval-heading").children("Test retrieval"),
         h.form
           .attrs({ "aria-label": "Knowledge search" })
           .on(
@@ -198,7 +200,7 @@ const Page = KnowledgePageDef.make({
           ? null
           : KnowledgeResults(h, data.response)
       ),
-      layout: "explorer",
+      layout: "collection",
       title: "Knowledge",
     });
   },

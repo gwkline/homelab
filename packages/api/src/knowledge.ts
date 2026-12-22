@@ -1,11 +1,15 @@
 import {
   KnowledgeAnchor,
+  KnowledgeIngestJob,
+  KnowledgeSourceList,
   KnowledgeRetrievalMode,
   KnowledgeSourceRefKind,
   KnowledgeVersionStatus,
 } from "@homelab/domain/knowledge";
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
+
+import { ActionCaller } from "./actions.ts";
 
 const SearchQuery = Schema.String.check(Schema.isMaxLength(500));
 
@@ -54,4 +58,43 @@ const SearchKnowledge = Rpc.make("SearchKnowledge", {
   success: KnowledgeSearchResult,
 }).annotate(Rpc.TracingEnabled, "none");
 
-export const KnowledgeRpcs = RpcGroup.make(SearchKnowledge);
+const corpusFailure = [
+  Schema.TaggedStruct("unconfigured", {}),
+  Schema.TaggedStruct("denied", {}),
+  Schema.TaggedStruct("unavailable", {}),
+  Schema.TaggedStruct("notFound", {}),
+] as const;
+
+export const KnowledgeSourcesResult = Schema.Union([
+  Schema.TaggedStruct("available", {
+    canSync: Schema.Boolean,
+    sources: KnowledgeSourceList.fields.sources,
+  }),
+  ...corpusFailure,
+]);
+export const KnowledgeJobResult = Schema.Union([
+  Schema.TaggedStruct("available", { job: KnowledgeIngestJob }),
+  Schema.TaggedStruct("unknownOutcome", {}),
+  ...corpusFailure,
+]);
+const ListKnowledgeSources = Rpc.make("ListKnowledgeSources", {
+  success: KnowledgeSourcesResult,
+}).middleware(ActionCaller);
+const SyncKnowledgeSource = Rpc.make("SyncKnowledgeSource", {
+  payload: {
+    confirmed: Schema.Literal(true),
+    sourceId: KnowledgeIngestJob.fields.sourceId,
+  },
+  success: KnowledgeJobResult,
+}).middleware(ActionCaller);
+const GetKnowledgeJob = Rpc.make("GetKnowledgeJob", {
+  payload: { jobId: KnowledgeIngestJob.fields.jobId },
+  success: KnowledgeJobResult,
+});
+
+export const KnowledgeRpcs = RpcGroup.make(
+  SearchKnowledge,
+  ListKnowledgeSources,
+  SyncKnowledgeSource,
+  GetKnowledgeJob
+);

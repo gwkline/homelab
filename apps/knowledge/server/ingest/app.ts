@@ -233,7 +233,8 @@ const jobResponse = (
   });
 
 const listSourcesResponse = (
-  store: IngestStore
+  store: IngestStore,
+  namespace: string | undefined
 ): Effect.Effect<
   HttpServerResponse.HttpServerResponse,
   ErrorEnvelope<"store_unavailable"> | ErrorEnvelope<"internal_error">
@@ -241,7 +242,7 @@ const listSourcesResponse = (
   Effect.gen(function* encodeSourcesResponse() {
     const sources = yield* Effect.tryPromise({
       catch: (cause) => storeFailure(cause, null),
-      try: () => store.listSources(),
+      try: () => store.listSources(namespace),
     });
     const body = yield* Schema.decodeUnknownEffect(SourcesResponseSchema)({
       sources,
@@ -287,6 +288,9 @@ const liveness: typeof Liveness.Type = { status: "ok" };
 
 const IngestAccepted = IngestResponseSchema.pipe(HttpApiSchema.status(202));
 const IngestDuplicate = IngestResponseSchema.pipe(HttpApiSchema.status(200));
+const Corpus = Schema.String.check(
+  Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,63}$/u)
+);
 
 const IngestGroup = HttpApiGroup.make("ingestion").add(
   HttpApiEndpoint.post("ingest", "/v1/ingest", {
@@ -313,6 +317,29 @@ const IngestGroup = HttpApiGroup.make("ingestion").add(
     params: { sourceId: Schema.String },
     success: [IngestAccepted, IngestDuplicate],
   }),
+  HttpApiEndpoint.get(
+    "getCorpusJob",
+    "/v1/corpora/:namespace/sync-jobs/:jobId",
+    {
+      error: apiErrors,
+      params: { jobId: Schema.String, namespace: Corpus },
+      success: IngestResponseSchema,
+    }
+  ),
+  HttpApiEndpoint.get("listCorpusSources", "/v1/corpora/:namespace/sources", {
+    error: apiErrors,
+    params: { namespace: Corpus },
+    success: SourcesResponseSchema,
+  }),
+  HttpApiEndpoint.post(
+    "triggerCorpusSync",
+    "/v1/corpora/:namespace/sources/:sourceId/sync",
+    {
+      error: apiErrors,
+      params: { namespace: Corpus, sourceId: Schema.String },
+      success: [IngestAccepted, IngestDuplicate],
+    }
+  ),
   HttpApiEndpoint.get("health", "/healthz", { success: Liveness }),
   HttpApiEndpoint.get("readiness", "/readyz", { success: Readiness })
 );
@@ -321,6 +348,47 @@ const IngestApi = HttpApi.make("knowledge-ingest").add(IngestGroup);
 
 export const createApp = (deps: AppDeps): IngestApp => {
   const { config, store, logger } = deps;
+
+  const getJob = Effect.fnUntraced(function* readJob(
+    request: HttpServerRequest.HttpServerRequest,
+    jobId: string,
+    namespace?: string
+  ) {
+    yield* authorize(request, config.token);
+    const job = yield* Effect.tryPromise({
+      catch: (cause) => storeFailure(cause, null),
+      try: () => store.getJob(jobId),
+    });
+    if (
+      job === null ||
+      (namespace !== undefined && job.namespace !== namespace)
+    ) {
+      return yield* Effect.fail(apiError("not_found", `no job ${jobId}`));
+    }
+    return yield* jobResponse(job, 200);
+  });
+  const listSources = Effect.fnUntraced(function* readSources(
+    request: HttpServerRequest.HttpServerRequest,
+    namespace?: string
+  ) {
+    yield* authorize(request, config.token);
+    return yield* listSourcesResponse(store, namespace);
+  });
+  const triggerSync = Effect.fnUntraced(function* enqueueSync(
+    request: HttpServerRequest.HttpServerRequest,
+    sourceId: string,
+    namespace?: string
+  ) {
+    yield* authorize(request, config.token);
+    const { duplicate, job } = yield* Effect.tryPromise({
+      catch: (cause) =>
+        cause instanceof SourceNotFoundError
+          ? apiError("not_found", `unknown source ${sourceId}`)
+          : storeFailure(cause, null),
+      try: () => store.enqueueSourceSync(sourceId, namespace),
+    });
+    return yield* jobResponse(job, duplicate ? 200 : 202, duplicate);
+  });
 
   const GroupLayer = HttpApiBuilder.group(IngestApi, "ingestion", (handlers) =>
     handlers
@@ -443,38 +511,20 @@ export const createApp = (deps: AppDeps): IngestApp => {
         })
       )
       .handle("getSyncJob", ({ params, request }) =>
-        Effect.gen(function* getSyncJob() {
-          yield* authorize(request, config.token);
-          const job = yield* Effect.tryPromise({
-            catch: (cause) => storeFailure(cause, null),
-            try: () => store.getJob(params.jobId),
-          });
-          if (job === null) {
-            return yield* Effect.fail(
-              apiError("not_found", `no job ${params.jobId}`)
-            );
-          }
-          return yield* jobResponse(job, 200);
-        })
+        getJob(request, params.jobId)
       )
-      .handle("listSources", ({ request }) =>
-        Effect.gen(function* listSources() {
-          yield* authorize(request, config.token);
-          return yield* listSourcesResponse(store);
-        })
-      )
+      .handle("listSources", ({ request }) => listSources(request))
       .handle("triggerSync", ({ params, request }) =>
-        Effect.gen(function* triggerSync() {
-          yield* authorize(request, config.token);
-          const { duplicate, job } = yield* Effect.tryPromise({
-            catch: (cause) =>
-              cause instanceof SourceNotFoundError
-                ? apiError("not_found", `unknown source ${params.sourceId}`)
-                : storeFailure(cause, null),
-            try: () => store.enqueueSourceSync(params.sourceId),
-          });
-          return yield* jobResponse(job, duplicate ? 200 : 202, duplicate);
-        })
+        triggerSync(request, params.sourceId)
+      )
+      .handle("getCorpusJob", ({ params, request }) =>
+        getJob(request, params.jobId, params.namespace)
+      )
+      .handle("listCorpusSources", ({ params, request }) =>
+        listSources(request, params.namespace)
+      )
+      .handle("triggerCorpusSync", ({ params, request }) =>
+        triggerSync(request, params.sourceId, params.namespace)
       )
       .handle("health", () => Effect.succeed(liveness))
       .handle("readiness", () => readyResponse(store))

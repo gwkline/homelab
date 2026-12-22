@@ -38,6 +38,11 @@ import type {
 } from "./store.ts";
 
 const READY_TIMEOUT_MS = 2000;
+const corpusPaths = new Set([
+  "/v1/sources",
+  "/v1/sources/:sourceId/sync",
+  "/v1/sync-jobs/:jobId",
+]);
 
 /** Ids in the passthrough paths stay within one path segment. */
 const ID_PATTERN = /^[\w.:-]{1,128}$/u;
@@ -77,7 +82,7 @@ const errorResponse = (
   HttpServerResponse.jsonUnsafe(errorBody(code, message, runId), { status });
 
 // ── Request-scoped identity ────────────────────────────────────────────────
-// The search token may only search, and the whole `/v1` surface checks bearer
+// The scoped token can search and manage sources in one corpus. The `/v1` surface checks bearer
 // before any handler runs; auth failures are responses, not thrown errors, so
 // the envelope shape stays the same as every other failure.
 // slop: HttpApiMiddleware.Service builds the middleware key through a factory
@@ -113,7 +118,10 @@ const requestScopeLayer = (deps: AppDeps): Layer.Layer<RequestScope> =>
           401
         );
       }
-      if (!roleAllowsPath(role, endpoint.path)) {
+      if (
+        !roleAllowsPath(role, endpoint.path) &&
+        !corpusPaths.has(endpoint.path)
+      ) {
         deps.logger.warn("forbidden", {
           path: pathname(request.originalUrl),
           requestId,
@@ -477,7 +485,17 @@ interface Upstream {
   readonly body?: string;
   readonly method: "GET" | "POST";
   readonly path: string;
+  readonly namespace?: string;
 }
+
+const corpusScope = Effect.gen(function* resolveCorpusScope() {
+  const { role } = yield* Auth;
+  return (config: RetrievalConfig) =>
+    role === "admin" ? undefined : config.searchNamespace;
+});
+
+const missingCorpusScope = (requestId: string) =>
+  errorResponse("forbidden", "no corpus scope is configured", requestId, 403);
 
 const passthrough = (
   deps: AppDeps,
@@ -493,7 +511,12 @@ const passthrough = (
         503
       );
     }
-    const url = `${deps.config.ingestBaseUrl.replace(/\/+$/u, "")}${upstream.path}`;
+    const scope =
+      upstream.namespace === undefined
+        ? ""
+        : `/corpora/${encodeURIComponent(upstream.namespace)}`;
+    const path = upstream.path.replace("/v1/", `/v1${scope}/`);
+    const url = `${deps.config.ingestBaseUrl.replace(/\/+$/u, "")}${path}`;
     const attempt = Effect.tryPromise({
       catch: (error) => reasonOf(error),
       try: () =>
@@ -507,6 +530,7 @@ const passthrough = (
             authorization: `Bearer ${deps.config.ingestToken ?? deps.config.token}`,
           },
           method: upstream.method,
+          redirect: "error",
         }),
     }).pipe(
       Effect.match({
@@ -569,11 +593,16 @@ const handlePublish = (
 const handleSources = (
   deps: AppDeps,
   request: HttpServerRequest.HttpServerRequest
-): Effect.Effect<HttpServerResponse.HttpServerResponse> =>
+) =>
   Effect.gen(function* handleSourcesEffect() {
     const requestId = requestIdFrom(request.headers["x-request-id"]);
+    const namespace = (yield* corpusScope)(deps.config);
+    if (namespace === null) {
+      return missingCorpusScope(requestId);
+    }
     return yield* passthrough(deps, requestId, {
       method: "GET",
+      ...(namespace === undefined ? {} : { namespace }),
       path: "/v1/sources",
     });
   });
@@ -582,9 +611,13 @@ const handleSyncSource = (
   deps: AppDeps,
   request: HttpServerRequest.HttpServerRequest,
   sourceId: string
-): Effect.Effect<HttpServerResponse.HttpServerResponse> =>
+) =>
   Effect.gen(function* handleSyncSourceEffect() {
     const requestId = requestIdFrom(request.headers["x-request-id"]);
+    const namespace = (yield* corpusScope)(deps.config);
+    if (namespace === null) {
+      return missingCorpusScope(requestId);
+    }
     if (!ID_PATTERN.test(sourceId)) {
       return errorResponse(
         "invalid_request",
@@ -595,6 +628,7 @@ const handleSyncSource = (
     }
     return yield* passthrough(deps, requestId, {
       method: "POST",
+      ...(namespace === undefined ? {} : { namespace }),
       path: `/v1/sources/${encodeURIComponent(sourceId)}/sync`,
     });
   });
@@ -603,14 +637,19 @@ const handleSyncJob = (
   deps: AppDeps,
   request: HttpServerRequest.HttpServerRequest,
   jobId: string
-): Effect.Effect<HttpServerResponse.HttpServerResponse> =>
+) =>
   Effect.gen(function* handleSyncJobEffect() {
     const requestId = requestIdFrom(request.headers["x-request-id"]);
+    const namespace = (yield* corpusScope)(deps.config);
+    if (namespace === null) {
+      return missingCorpusScope(requestId);
+    }
     if (!ID_PATTERN.test(jobId)) {
       return errorResponse("invalid_request", "invalid job id", requestId, 422);
     }
     return yield* passthrough(deps, requestId, {
       method: "GET",
+      ...(namespace === undefined ? {} : { namespace }),
       path: `/v1/sync-jobs/${encodeURIComponent(jobId)}`,
     });
   });

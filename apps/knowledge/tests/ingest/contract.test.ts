@@ -241,6 +241,59 @@ test("ingest/version enqueues a git-identity document version and dedupes replay
   );
 });
 
+test("corpus source listing, sync and job lookup cannot cross namespaces", async () => {
+  const { app } = createHarness();
+  const headers = bearer();
+  const seed = (namespace: string, sourceId: string) =>
+    app.request("/v1/ingest", {
+      body: JSON.stringify(
+        makeIngestBody({
+          namespace,
+          source: {
+            kind: "github",
+            sourceId,
+            url: "https://github.com/gwkline/homelab",
+          },
+        })
+      ),
+      headers,
+      method: "POST",
+    });
+  assert.equal((await seed("personal", "personal-docs")).status, 202);
+  const other = await seed("work", "work-docs");
+  assert.equal(other.status, 202);
+  const otherJob = await getJson(other);
+  const root = "/v1/corpora/personal";
+  assert.equal((await app.request(`${root}/sources`)).status, 401);
+  const list = await app.request(`${root}/sources`, { headers });
+  assert.equal(list.status, 200);
+  assert.match(JSON.stringify(await list.json()), /personal-docs/u);
+  const work = await app.request("/v1/corpora/work/sources", { headers });
+  assert.doesNotMatch(JSON.stringify(await work.json()), /personal-docs/u);
+  const sync = (id: string) =>
+    app.request(`${root}/sources/${id}/sync`, { headers, method: "POST" });
+  assert.equal((await sync("work-docs")).status, 404);
+  const queued = await sync("personal-docs");
+  assert.equal(queued.status, 202);
+  const queuedJob = await getJson(queued);
+  assert.equal(
+    (
+      await app.request(`${root}/sync-jobs/${String(queuedJob.jobId)}`, {
+        headers,
+      })
+    ).status,
+    200
+  );
+  assert.equal(
+    (
+      await app.request(`${root}/sync-jobs/${String(otherJob.jobId)}`, {
+        headers,
+      })
+    ).status,
+    404
+  );
+});
+
 test("ingest/version refuses unknown sources, namespace mismatches, and bad input", async () => {
   const { app } = createHarness();
   const seeded = await app.request("/v1/ingest", {

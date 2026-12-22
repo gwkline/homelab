@@ -1,7 +1,8 @@
 import { Schema } from "effect";
-import { UiSchema } from "effect/ui";
+import { Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
+import { KnowledgeCorpusPanel } from "./knowledge-corpus-panel.ts";
 import { SearchKnowledge } from "./search-knowledge.ts";
 
 const KnowledgePageMessage = UiSchema.TaggedEnum({
@@ -16,6 +17,7 @@ const KnowledgePageMessage = UiSchema.TaggedEnum({
 });
 
 export const KnowledgePageDef = Html.component({
+  children: () => ({ corpus: Component.child(KnowledgeCorpusPanel, {}) }),
   message: KnowledgePageMessage,
   model: Schema.Struct({
     draft: Schema.String,

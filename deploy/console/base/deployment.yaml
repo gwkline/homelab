@@ -43,6 +43,12 @@ spec:
               value: "true"
             - name: CONSOLE_ACTION_EXECUTOR
               value: http://console-actions.agents.svc.cluster.local:8789/rpc/actions
+            - name: CONSOLE_ACTION_ACTORS
+              valueFrom:
+                configMapKeyRef:
+                  name: console-action-actors
+                  key: actors
+                  optional: true
             - name: CONSOLE_LOKI_URL
               value: http://loki.agents.svc.cluster.local:3100
             - name: CONSOLE_KNOWLEDGE_API_BASE

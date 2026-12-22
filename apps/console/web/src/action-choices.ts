@@ -25,6 +25,7 @@ export const actionLabels = {
   Scale: "Scale replicas",
   StartHermesTask: "Start Hermes task",
   SuspendSchedule: "Suspend schedule",
+  SyncKnowledgeSource: "Sync Knowledge source",
   TriggerBackup: "Trigger backup now",
 } satisfies Record<AuditEntry["action"], string>;
 
