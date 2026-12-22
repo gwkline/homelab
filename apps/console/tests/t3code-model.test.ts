@@ -9,7 +9,10 @@ import {
   commandListOf,
   routeOfCommand,
 } from "../web/src/shell/command-index.ts";
-import { t3CodeRuntimes } from "../web/src/t3code/t3code-model.ts";
+import {
+  t3CodePromptUrl,
+  t3CodeRuntimes,
+} from "../web/src/t3code/t3code-model.ts";
 
 const created = "2026-01-01T00:00:00.000Z";
 const workload: StatefulSetInventory = {
@@ -60,6 +63,29 @@ const ingress = (
     routes,
   };
 };
+
+describe("T3 Code prompt links", () => {
+  const launch = {
+    host: "runtime.tailtest.example",
+    url: "https://runtime.tailtest.example",
+  };
+
+  it("opens the chosen runtime's new thread route with the complete prompt", () => {
+    const prompt = "Review #1 & #2 🧪\nKeep x+y=? as written.";
+    const url = new URL(t3CodePromptUrl(launch, `  ${prompt} \n`) ?? "");
+    expect(url.origin).toBe("https://runtime.tailtest.example");
+    expect(url.pathname).toBe("/new");
+    expect([...url.searchParams]).toEqual([["prompt", prompt]]);
+    expect(url.hash).toBe("");
+  });
+
+  it("does not link blank prompts or prompts T3 Code rejects as too long", () => {
+    const limit = 8000;
+    expect(t3CodePromptUrl(launch, " \n ")).toBeNull();
+    expect(t3CodePromptUrl(launch, "x".repeat(limit))).not.toBeNull();
+    expect(t3CodePromptUrl(launch, "x".repeat(limit + 1))).toBeNull();
+  });
+});
 
 describe("T3 Code runtime discovery", () => {
   it("joins matching backends, StatefulSets and pods within a namespace", () => {

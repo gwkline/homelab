@@ -20,14 +20,22 @@ import {
   WorkloadsClientLive,
 } from "../workloads/workloads-queries.ts";
 import type { T3CodeRuntime } from "./t3code-model.ts";
-import { t3CodeRuntimes } from "./t3code-model.ts";
+import {
+  maxT3CodePromptLength,
+  t3CodePromptUrl,
+  t3CodeRuntimes,
+} from "./t3code-model.ts";
 import { T3CodeNav } from "./t3code-route.ts";
 
 import "./t3code.css";
 
+const messages = UiSchema.TaggedEnum({
+  PromptChanged: { value: Schema.String },
+});
+
 const Page = Html.component({
-  message: UiSchema.TaggedEnum({}),
-  model: Schema.Struct({}),
+  message: messages,
+  model: Schema.Struct({ prompt: Schema.String }),
   name: "T3CodePage",
   queries: {
     pods: { args: () => ({}), query: WatchPods },
@@ -94,7 +102,11 @@ const RuntimeDetails = <M>(h: Html.H<M>, row: T3CodeRuntime) => {
         );
 };
 
-const RuntimeList = <M>(h: Html.H<M>, rows: readonly T3CodeRuntime[]) =>
+const RuntimeList = <M>(
+  h: Html.H<M>,
+  rows: readonly T3CodeRuntime[],
+  prompt: string
+) =>
   h.div.class("t3code-runtime-list").children(
     DataTableNarrow(h, {
       caption: "T3 Code runtimes",
@@ -108,17 +120,33 @@ const RuntimeList = <M>(h: Html.H<M>, rows: readonly T3CodeRuntime[]) =>
         }
         if (key === "launch" && row.launches.length > 0) {
           return h.div.class("t3code-runtime-links").children(
-            row.launches.map(({ host, url }) =>
-              h.a
+            row.launches.map((launch) => {
+              const { host, url } = launch;
+              const promptUrl = t3CodePromptUrl(launch, prompt);
+              return h.div
                 .key(url)
-                .attrs({
-                  "aria-label": `Open ${host} (new tab)`,
-                  href: url,
-                  rel: "noopener noreferrer",
-                  target: "_blank",
-                })
-                .children(`Open ${host}`)
-            )
+                .class("t3code-runtime-links")
+                .children(
+                  h.a
+                    .attrs({
+                      "aria-label": `Open ${host} (new tab)`,
+                      href: url,
+                      rel: "noopener noreferrer",
+                      target: "_blank",
+                    })
+                    .children(`Open ${host}`),
+                  promptUrl === null
+                    ? null
+                    : h.a
+                        .attrs({
+                          "aria-label": `Open draft in ${host} (new tab)`,
+                          href: promptUrl,
+                          rel: "noopener noreferrer",
+                          target: "_blank",
+                        })
+                        .children("Open draft")
+                );
+            })
           );
         }
         if (key === "details") {
@@ -159,9 +187,11 @@ const RuntimeList = <M>(h: Html.H<M>, rows: readonly T3CodeRuntime[]) =>
   );
 
 const T3CodePage = Page.make({
-  init: () => ({}),
-  update: {},
-  view: (h) => {
+  init: () => ({ prompt: "" }),
+  update: {
+    PromptChanged: ($, { value }) => $.evolve({ prompt: value }),
+  },
+  view: (h, model) => {
     const workloads = readStream(h.queries.workloads);
     const services = readStream(h.queries.services);
     const pods = readStream(h.queries.pods);
@@ -188,7 +218,7 @@ const T3CodePage = Page.make({
                 ? "No T3 Code runtimes observed."
                 : "No runtimes can be shown with the data available.",
             })
-          : RuntimeList(h, rows),
+          : RuntimeList(h, rows, model.prompt),
       layout: "collection",
       notice: h.div.children(
         h.p
@@ -201,6 +231,32 @@ const T3CodePage = Page.make({
         FeedNotice(h, "Pods", pods, podsStatus)
       ),
       title: T3CodeNav.label,
+      toolbar: rows.some((row) => row.launches.length > 0)
+        ? h.div.class("field", "t3code-compose").children(
+            h.label
+              .attrs({ for: "t3code-prompt" })
+              .class("field-label")
+              .children("New thread prompt"),
+            // ui-field: Prompt drafts support line breaks; TextField is single-line.
+            h.textarea
+              .attrs({
+                "aria-describedby": "t3code-prompt-help",
+                autoComplete: "off",
+                id: "t3code-prompt",
+                maxlength: String(maxT3CodePromptLength),
+                rows: "3",
+              })
+              .class("field-control", "t3code-prompt")
+              .value(model.prompt)
+              .on("input", ({ value }) => messages.PromptChanged({ value })),
+            h.p
+              .attrs({ id: "t3code-prompt-help" })
+              .class("muted")
+              .children(
+                "Type a prompt, then choose Open draft on a paired runtime to review and send it in T3 Code. The prompt is part of the link, so leave out secrets."
+              )
+          )
+        : null,
     });
   },
 });

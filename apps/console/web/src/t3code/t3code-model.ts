@@ -13,6 +13,18 @@ interface Launch {
   readonly url: string;
 }
 
+export const maxT3CodePromptLength = 8000;
+
+export const t3CodePromptUrl = (launch: Launch, draft: string) => {
+  const prompt = draft.trim();
+  if (prompt.length === 0 || prompt.length > maxT3CodePromptLength) {
+    return null;
+  }
+  const url = new URL("/new", launch.url);
+  url.searchParams.set("prompt", prompt);
+  return url.href;
+};
+
 export interface T3CodeRuntime {
   readonly launches: readonly Launch[];
   readonly name: string;
