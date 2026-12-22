@@ -83,21 +83,6 @@ test("the checked-in profiles match the rendering cases", () => {
   }
 });
 
-test("the Launchpad tick renders the same code-pr profile for its own repo", () => {
-  const job = render(codePrProfile, {
-    target: { ...target, repo: "gwkline/launchpad" },
-  });
-  for (const container of [cloneOf(job), workerOf(job)]) {
-    assert.deepEqual(
-      container.env.find(({ name }) => name === "FACTORY_REPO"),
-      {
-        name: "FACTORY_REPO",
-        value: "gwkline/launchpad",
-      }
-    );
-  }
-});
-
 const request = (
   profile: TestProfile,
   extra: Readonly<Record<string, unknown>> = {}
@@ -139,6 +124,21 @@ const workerOf = (job: WorkerJobManifest) => {
 const envNames = (
   env: readonly { readonly name: string }[]
 ): readonly string[] => env.map((entry) => entry.name);
+
+test("the Launchpad tick renders the same code-pr profile for its own repo", () => {
+  const job = render(codePrProfile, {
+    target: { ...target, repo: "gwkline/launchpad" },
+  });
+  for (const container of [cloneOf(job), workerOf(job)]) {
+    assert.deepEqual(
+      container.env.find(({ name }) => name === "FACTORY_REPO"),
+      {
+        name: "FACTORY_REPO",
+        value: "gwkline/launchpad",
+      }
+    );
+  }
+});
 
 test("each Job follows its RunProfile and carries TTL and storage limits", () => {
   for (const profile of [codePrProfile, securityProfile]) {
