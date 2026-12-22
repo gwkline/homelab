@@ -107,7 +107,7 @@ it.effect(
       ]);
       const config = fixture.calls[0]?.env?.KUBECONFIG ?? "";
       expect(config).toMatch(/console-e2e-kube\..+\/config$/u);
-    const fs = yield* FileSystem.FileSystem;
+      const fs = yield* FileSystem.FileSystem;
       expect(yield* fs.exists(config)).toBe(false);
     }).pipe(Effect.provide(NodeFileSystem.layer))
 );
