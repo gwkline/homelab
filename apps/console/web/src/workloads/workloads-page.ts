@@ -3,6 +3,7 @@ import { Layer } from "effect";
 import { Command, Component, Router } from "effect/ui";
 
 import { readStream } from "../data/reading.ts";
+import { DeployerQueries } from "../get-deployer-status.ts";
 import { AppRoute } from "../registry/routes.ts";
 import { WorkloadDetail } from "./workload-detail.ts";
 import { collection } from "./workloads-collection.ts";
@@ -142,7 +143,8 @@ const WorkloadsPage = Page.make({
 });
 
 export const WorkloadsPageLive = WorkloadsPage.pipe(
-  Component.provide(
-    WatchWorkloads.layer.pipe(Layer.provide(WorkloadsClientLive))
-  )
+  Component.provide([
+    WatchWorkloads.layer.pipe(Layer.provide(WorkloadsClientLive)),
+    DeployerQueries,
+  ])
 );

@@ -85,6 +85,10 @@ while read -r ref; do
   pin_image "$ref" "$d" "$rendered"
 done <"$work/refs"
 
+workloads <"$rendered" >"$work/workloads"
+kubectl create --dry-run=client --validate=false -f "$rendered" -o json >"$work/objects"
+deployer_objects "$sha" <"$work/objects" >"$work/pinned.json"
+
 # Server-side apply: the API server merges per field owner, so an unchanged
 # manifest is a no-op, and a field the manifests leave out (a CronJob's
 # suspend) keeps whatever an operator set. --force-conflicts: for the fields
@@ -96,12 +100,12 @@ ssa="--server-side --field-manager=deployer --force-conflicts"
 # an admission rejection.
 rc=0
 # shellcheck disable=SC2086 # ssa is a word list
-kubectl diff $ssa -f "$rendered" || rc=$?
+kubectl diff $ssa -f "$work/pinned.json" || rc=$?
 case "$rc" in
   0) echo "$(short "$sha"): no changes" ;;
   1)
     # shellcheck disable=SC2086
-    kubectl apply $ssa -f "$rendered"
+    kubectl apply $ssa -f "$work/pinned.json"
     ;;
   *)
     echo "server-side dry run failed; applying nothing" >&2
@@ -113,9 +117,8 @@ esac
 # this pass or not; otherwise the Job fails (../README.md: Alerts).
 rc=0
 pids=
-workloads <"$rendered" >"$work/workloads"
 while read -r ns workload; do
-  kubectl -n "$ns" rollout status "$workload" --timeout=150s &
+  sync_workload "$ns" "$workload" "$sha" &
   pids="$pids $!"
 done <"$work/workloads"
 for pid in $pids; do
