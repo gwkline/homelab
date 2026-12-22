@@ -1,4 +1,4 @@
-import { CronJob } from "@homelab/domain/cronjob";
+import { allowsManualRun, CronJob } from "@homelab/domain/cronjob";
 // The CronJob kind: the batch/v1 objects the API server lists and watches,
 // decoded into the domain projection and registered so the generic
 // list-and-watch serves it without any per-kind connection code.
@@ -13,6 +13,10 @@ import { registerKind } from "../registry.ts";
 // boundary both strips the fields Console does not model and rejects a
 // value the API's contract cannot produce — an absent reading stays absent
 // instead of being filled with a zero or a default the cluster never wrote.
+const ManualRunSource = Schema.Struct({
+  spec: Schema.Struct({ jobTemplate: Schema.Unknown }),
+});
+
 export const decodeCronJob = (
   json: unknown
 ): Effect.Effect<CronJob, KubernetesError> =>
@@ -22,7 +26,15 @@ export const decodeCronJob = (
         "decode",
         "a cronjob object did not match the API contract"
       )
-    )
+    ),
+    Effect.map((cron) => {
+      const raw = Schema.decodeUnknownOption(ManualRunSource)(json);
+      return {
+        ...cron,
+        manualRunAllowed:
+          raw._tag === "Some" && allowsManualRun(raw.value.spec.jobTemplate),
+      };
+    })
   );
 
 // CronJobs live under batch/v1 and are listed across every namespace,

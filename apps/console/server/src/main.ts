@@ -6,8 +6,9 @@ import { NodeRuntime } from "@effect/platform-node";
 import { KubernetesLive } from "@homelab/k8s/live";
 import { TelemetryLive } from "@homelab/telemetry/telemetry";
 import { VictoriaMetricsLive } from "@homelab/victoriametrics/live";
-import { Layer, Logger } from "effect";
+import { Config, Effect, Layer, Logger } from "effect";
 
+import { actionExecutor } from "./action-server.ts";
 import { consoleServer } from "./server.ts";
 
 // The production stack: the live boundaries, the telemetry that traces
@@ -19,7 +20,17 @@ import { consoleServer } from "./server.ts";
 NodeRuntime.runMain(
   Layer.launch(
     Layer.provide(
-      consoleServer(KubernetesLive, VictoriaMetricsLive),
+      Layer.unwrap(
+        Effect.map(
+          Config.Boolean("CONSOLE_ACTION_EXECUTOR_ONLY").pipe(
+            Config.withDefault(false)
+          ),
+          (executor) =>
+            executor
+              ? actionExecutor
+              : consoleServer(KubernetesLive, VictoriaMetricsLive)
+        )
+      ),
       Layer.mergeAll(Logger.layer([Logger.consoleJson]), TelemetryLive)
     )
   )

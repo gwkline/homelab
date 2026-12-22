@@ -2,6 +2,7 @@ import { it } from "@effect/vitest";
 import type {
   DeploymentInventory,
   ReplicaSetInventory,
+  StatefulSetInventory,
 } from "@homelab/api/workloads";
 import type { PodSummary } from "@homelab/domain/pod";
 import { assert } from "vitest";
@@ -230,6 +231,25 @@ it("joins by namespace, kind and UID while retaining full ReplicaSet hashes and 
     )?.deployment?.readyReplicas,
     0
   );
+});
+
+it("reports missing and stopped StatefulSet replicas even without pods", () => {
+  const set: StatefulSetInventory = {
+    created: "2026-01-02T00:00:00Z",
+    desiredReplicas: 3,
+    name: "data",
+    namespace: "work",
+    readyReplicas: 0,
+    uid: "statefulset-data",
+  };
+  const readiness = (changes: Partial<StatefulSetInventory>) =>
+    inventoryOf([], [], [], [{ ...set, ...changes }]).map(readinessOf)[0];
+  assert.include(readiness({}), {
+    attention: true,
+    label: "0 of 3 instances ready",
+    note: "Below target",
+  });
+  assert.equal(readiness({ desiredReplicas: 0 })?.label, "Scaled to zero");
 });
 
 it("distinguishes partial rollouts, stale status and intentionally stopped apps", () => {

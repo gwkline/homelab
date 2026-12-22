@@ -4,6 +4,8 @@ import { AsyncResult } from "effect/reactivity";
 import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
+import { podActions } from "../action-choices.ts";
+import { detailActions } from "../action-controls.ts";
 import { savedViewsChild } from "../collection-saved-views/component.ts";
 import { WatchEvents } from "../events/queries.ts";
 import { AppRoute } from "../registry/routes.ts";
@@ -13,6 +15,12 @@ import { WatchPodLogs } from "./watch-pod-logs.ts";
 
 export const PodsPageDef = Html.component({
   children: ($) => ({
+    actions:
+      $.props.route._tag === "Pod" &&
+      AsyncResult.isSuccess($.queries.pod) &&
+      $.queries.pod.value.status === "live" &&
+      $.queries.pod.value.pod !== null &&
+      detailActions(podActions($.queries.pod.value.pod)),
     savedViews: savedViewsChild(
       $.props.route._tag === "Pods" ? "pods" : null,
       $.props.route._tag === "Pods" ? $.props.route.search : {}

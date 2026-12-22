@@ -1,13 +1,17 @@
+import { ConsoleAction } from "@homelab/api/actions";
 import { SkipLink } from "@homelab/design/Accessibility";
 import { IconSprite } from "@homelab/design/Icon";
 import { bindShortcuts } from "@homelab/design/Keyboard";
 import { Schema } from "effect";
-import { Command, Component, Router, UiSchema } from "effect/ui";
+import { Command, Component, Router } from "effect/ui";
 import { Html } from "effect/ui/html";
 
+import { ActionControls } from "./action-controls.ts";
+import { AppMessage } from "./app-message.ts";
 import { MachineSavedFilter } from "./machines/saved-filter-decode.ts";
 import { childrenOf, navEntries } from "./registry/index.ts";
 import { AppRoute } from "./registry/routes.ts";
+import { CommandPaletteLazy } from "./shell/command-palette-lazy.ts";
 import { lazyFallback } from "./shell/lazy-fallback.ts";
 import { MissingPage } from "./shell/missing-page.ts";
 import {
@@ -29,25 +33,24 @@ import { Theme, ThemeLayers, ThemeKind } from "./theme.ts";
 
 import "./shell/shell.css";
 
-const AppMessage = UiSchema.TaggedEnum({
-  ChangedRoute: { route: AppRoute },
-  CloseMobileMenu: {},
-  ClosePalette: {},
-  OpenPalette: { recovery: Schema.Boolean },
-  PaletteMove: { count: Schema.Finite, delta: Schema.Finite },
-  PalettePick: { route: AppRoute },
-  PaletteQuery: { value: Schema.String },
-  ToggleMobileMenu: {},
-});
-
 const AppDef = Html.component({
   children: ($) => ({
     ...childrenOf($.model.route, $.props.initialSavedFilters),
+    action:
+      $.model.action !== null &&
+      Component.child(ActionControls, {
+        key: JSON.stringify($.model.action),
+        onEmit: () => AppMessage.ActionDismissed(),
+        props: { actions: [], initial: $.model.action },
+      }),
     palette:
       $.model.paletteOpen &&
       Component.child(CommandPaletteLazy, {
         onEmit: (event) => {
           switch (event._tag) {
+            case "ActionPicked": {
+              return AppMessage.ActionPicked({ action: event.action });
+            }
             case "Closed": {
               globalThis.document
                 .querySelector<HTMLButtonElement>(
@@ -84,6 +87,7 @@ const AppDef = Html.component({
   }),
   message: AppMessage,
   model: Schema.Struct({
+    action: Schema.NullOr(ConsoleAction),
     mobileMenuOpen: Schema.Boolean,
     paletteHighlight: Schema.Finite,
     paletteOpen: Schema.Boolean,
@@ -97,7 +101,6 @@ const AppDef = Html.component({
     initialTheme: ThemeKind,
     route: AppRoute,
   }),
-  // The shell owns the theme scope so every routed page updates together.
   reads: { theme: Theme },
 });
 
@@ -153,6 +156,7 @@ const ReferencePage = AppDef.fragment((h, route: AppRoute) => {
 
 const AppNoDeps = AppDef.make({
   init: ($) => ({
+    action: null,
     mobileMenuOpen: false,
     paletteHighlight: 0,
     paletteOpen: false,
@@ -170,6 +174,8 @@ const AppNoDeps = AppDef.make({
     ),
   ],
   update: {
+    ActionDismissed: ($) => $.evolve({ action: null }),
+    ActionPicked: ($, { action }) => $.evolve({ action, paletteOpen: false }),
     ChangedRoute: ($, { route }) =>
       $.evolve({ mobileMenuOpen: false, paletteOpen: false, route }),
     CloseMobileMenu: ($) => $.evolve({ mobileMenuOpen: false }),
@@ -221,7 +227,8 @@ const AppNoDeps = AppDef.make({
               fallback: () =>
                 h.p.attr("role", "status").children("Opening search…"),
             })
-          : null
+          : null,
+        h.children.action()
       ),
 });
 
@@ -285,13 +292,6 @@ const pageFor = AppDef.fragment((h, model: { route: AppRoute }) => {
   }
   return h.children.list();
 });
-
-const CommandPaletteLazy = Component.lazy("CommandPalette", () =>
-  // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded palette.
-  import("./shell/command-palette.ts").then(
-    (module) => module.CommandPaletteLive
-  )
-);
 
 export const App = Component.provide(AppNoDeps, [
   { props: (host) => ({ theme: host.initialTheme }), provider: Theme },

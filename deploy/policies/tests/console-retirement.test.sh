@@ -26,7 +26,7 @@ jq -e '
     and ([.rules[] | {apiGroups: (.apiGroups | sort), resources: (.resources | sort), verbs: (.verbs | sort)}]
       | sort_by([.apiGroups[0], .resources[0]])) == [
         {apiGroups: [""], resources: ["events", "namespaces", "nodes", "pods", "services"], verbs: ["list", "watch"]},
-        {apiGroups: ["apps"], resources: ["deployments", "replicasets"], verbs: ["list", "watch"]},
+        {apiGroups: ["apps"], resources: ["deployments", "replicasets", "statefulsets"], verbs: ["list", "watch"]},
         {apiGroups: ["batch"], resources: ["cronjobs", "jobs"], verbs: ["list", "watch"]},
         {apiGroups: ["networking.k8s.io"], resources: ["ingresses"], verbs: ["list", "watch"]}
       ]) and

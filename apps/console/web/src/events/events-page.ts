@@ -7,7 +7,9 @@ import { Layer } from "effect";
 import { Component, Command, Router } from "effect/ui";
 
 import { readStream } from "../data/reading.ts";
+import { AuditQueries } from "../list-action-audit.ts";
 import { AppRoute } from "../registry/routes.ts";
+import { ActionAudit } from "./action-audit.ts";
 import { activityScope } from "./activity-scope.ts";
 import { ActivityStrip } from "./activity-strip.ts";
 import { withinInterval } from "./activity-window.ts";
@@ -193,6 +195,7 @@ const Events = Page.fragment((h, watch: EventsWatch, route: AppRoute) => {
   });
   return PageLayout(h, {
     body: h.div.class("events-stream").children(
+      ActionAudit(h),
       ActivityStrip(h, matching, search.interval),
       h.p
         .attrs({ "aria-live": "polite", role: "status" })
@@ -249,6 +252,7 @@ const EventsPage = Page.make({
         .children(
           h.children.savedViews(),
           PageHeader(h, { title: "Activity" }),
+          ActionAudit(h),
           reading.state === "down" || denied
             ? h.div
                 .attrs({ role: "alert" })
@@ -271,6 +275,7 @@ const EventsPage = Page.make({
         .children(
           h.children.savedViews(),
           PageHeader(h, { title: "Activity" }),
+          ActionAudit(h),
           h.p
             .attrs({ role: "status" })
             .children("Waiting for the initial Event snapshot…")
@@ -286,5 +291,8 @@ const EventsPage = Page.make({
   },
 });
 export const EventsPageLive = EventsPage.pipe(
-  Component.provide(WatchEvents.layer.pipe(Layer.provide(EventsClientLive)))
+  Component.provide([
+    AuditQueries,
+    WatchEvents.layer.pipe(Layer.provide(EventsClientLive)),
+  ])
 );

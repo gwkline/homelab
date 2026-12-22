@@ -137,6 +137,77 @@ const ObjectReference = Schema.Struct({
   uid: Schema.optional(Schema.String),
 });
 
+const ManualRunContainer = Schema.Struct({
+  env: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        valueFrom: Schema.optionalKey(
+          Schema.Struct({ secretKeyRef: Schema.optionalKey(Schema.Unknown) })
+        ),
+      })
+    )
+  ),
+  envFrom: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({ secretRef: Schema.optionalKey(Schema.Unknown) })
+    )
+  ),
+});
+const ManualRunTemplate = Schema.Struct({
+  spec: Schema.Struct({
+    manualSelector: Schema.optionalKey(Schema.Boolean),
+    template: Schema.Struct({
+      metadata: Schema.optionalKey(
+        Schema.Struct({
+          labels: Schema.optionalKey(
+            Schema.Record(Schema.String, Schema.String)
+          ),
+        })
+      ),
+      spec: Schema.Struct({
+        containers: Schema.Array(ManualRunContainer),
+        imagePullSecrets: Schema.optionalKey(Schema.Array(Schema.Unknown)),
+        initContainers: Schema.optionalKey(Schema.Array(ManualRunContainer)),
+        serviceAccountName: Schema.optionalKey(Schema.String),
+        volumes: Schema.optionalKey(
+          Schema.Array(Schema.Record(Schema.String, Schema.Unknown))
+        ),
+      }),
+    }),
+  }),
+});
+
+const usesSecret = (container: typeof ManualRunContainer.Type) =>
+  container.env?.some(
+    (env) => env.valueFrom && "secretKeyRef" in env.valueFrom
+  ) || container.envFrom?.some((env) => "secretRef" in env);
+
+export const allowsManualRun = (input: unknown): boolean => {
+  const parsed = Schema.decodeUnknownOption(ManualRunTemplate)(input);
+  if (parsed._tag === "None" || parsed.value.spec.manualSelector === true) {
+    return false;
+  }
+  const { metadata, spec } = parsed.value.spec.template;
+  return (
+    (spec.serviceAccountName === undefined ||
+      spec.serviceAccountName === "default") &&
+    (spec.imagePullSecrets?.length ?? 0) === 0 &&
+    !spec.volumes?.some(
+      (volume) =>
+        !(
+          "emptyDir" in volume ||
+          "configMap" in volume ||
+          "downwardAPI" in volume
+        )
+    ) &&
+    !spec.containers.some(usesSecret) &&
+    !spec.initContainers?.some(usesSecret) &&
+    !Object.keys(metadata?.labels ?? {}).some((key) =>
+      key.startsWith("factory.gwkline.io/")
+    )
+  );
+};
+
 // A batch/v1 CronJob as the API returns it. The k8s boundary decodes the
 // watch body into this, so the list and detail pages branch on literals
 // rather than matching strings. Policy fields the API defaults (Allow,
@@ -145,6 +216,7 @@ const ObjectReference = Schema.Struct({
 // neither is a reading the cluster made. The cron grammar itself belongs to
 // its own schema; this one carries the string unchanged.
 export const CronJob = Schema.Struct({
+  manualRunAllowed: Schema.optionalKey(Schema.Boolean),
   metadata: Schema.Struct({
     annotations: Schema.optional(Schema.Record(Schema.String, Schema.String)),
     creationTimestamp: Schema.String,

@@ -98,6 +98,7 @@ export const cronJobInventoryOf = (c: CronJob): CronJobRow => ({
   created: c.metadata.creationTimestamp,
   lastScheduleTime: c.status?.lastScheduleTime ?? null,
   lastSuccessfulTime: c.status?.lastSuccessfulTime ?? null,
+  manualRunAllowed: c.manualRunAllowed ?? false,
   name: c.metadata.name,
   namespace: c.metadata.namespace,
   schedule: c.spec.schedule,

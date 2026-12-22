@@ -1,4 +1,3 @@
-// slop: the combined server assembly keeps the shared service boundaries wired in one place.
 // Production and fixture entries share one server assembly.
 import { createServer } from "node:http";
 import nodePath from "node:path";
@@ -21,6 +20,7 @@ import type { HttpClient } from "effect/http";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 import type { RpcSerialization as SerializationService } from "effect/rpc/RpcSerialization";
 
+import { actionProxy } from "./action-proxy.ts";
 import { contentTypeOf } from "./assets.ts";
 import { callerAuth, tailnetCallerFrom } from "./auth/caller.ts";
 import { timelineRpc } from "./feeds/events/timeline-rpc.ts";
@@ -40,7 +40,6 @@ import { photosCapacityRoute } from "./photos-capacity.ts";
 import { PodLogsRpcHandlers } from "./pod-logs-rpc.ts";
 import { StorageRpcHandlers } from "./storage-rpc.ts";
 
-// The port answers the cluster; probes and ingress configure it.
 const port = Config.Number("CONSOLE_PORT").pipe(Config.withDefault(8788));
 
 // Serve built assets and route misses through the client index.
@@ -226,6 +225,7 @@ const consoleLayer = (
 ) =>
   Layer.mergeAll(
     healthRoutes(fold),
+    actionProxy,
     photosCapacityRoute,
     staticRoutes,
     tailnetHandshakeAuth,

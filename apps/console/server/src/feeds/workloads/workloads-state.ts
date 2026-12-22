@@ -8,10 +8,12 @@ import type { Deployment } from "@homelab/domain/deployment";
 import type { Pod } from "@homelab/domain/pod";
 import { podSummaryOf } from "@homelab/domain/pod";
 import type { ReplicaSet } from "@homelab/domain/replicaset";
+import type { StatefulSet } from "@homelab/domain/statefulset";
 import type { ResourceEvent } from "@homelab/k8s/errors";
 import { isPermanent } from "@homelab/k8s/errors";
 import { deploymentSpec } from "@homelab/k8s/kinds/deployment";
 import { replicaSetSpec } from "@homelab/k8s/kinds/replicaset";
+import { statefulSetSpec } from "@homelab/k8s/kinds/statefulset";
 import { Kubernetes } from "@homelab/k8s/kubernetes";
 import type { KindSpec } from "@homelab/k8s/registry";
 import {
@@ -24,12 +26,13 @@ import {
   SynchronizedRef,
 } from "effect";
 
-type Source = "deployments" | "replicaSets" | "pods";
+type Source = "deployments" | "replicaSets" | "pods" | "statefulSets";
 type Status = WorkloadsWatchType["status"];
 interface State {
   readonly deployments: ReadonlyMap<string, Deployment>;
   readonly replicaSets: ReadonlyMap<string, ReplicaSet>;
   readonly pods: ReadonlyMap<string, Pod>;
+  readonly statefulSets: ReadonlyMap<string, StatefulSet>;
   readonly statuses: Readonly<Record<Source, Status>>;
   readonly lastUpdatedAt: string | null;
   readonly since: string | null;
@@ -37,11 +40,15 @@ interface State {
 const key = (row: { namespace: string; name: string }) =>
   `${row.namespace}/${row.name}`;
 const combined = (statuses: Readonly<Record<Source, Status>>): Status => {
-  const values = Object.values(statuses);
-  if (values.includes("permission-denied")) {
+  const values = new Set([
+    statuses.deployments,
+    statuses.replicaSets,
+    statuses.pods,
+  ]);
+  if (values.has("permission-denied")) {
     return "permission-denied";
   }
-  if (values.includes("reconnecting")) {
+  if (values.has("reconnecting")) {
     return "reconnecting";
   }
   return "live";
@@ -52,10 +59,12 @@ const initial: State = {
   pods: new Map(),
   replicaSets: new Map(),
   since: null,
+  statefulSets: new Map(),
   statuses: {
     deployments: "reconnecting",
     pods: "reconnecting",
     replicaSets: "reconnecting",
+    statefulSets: "reconnecting",
   },
 };
 export const foldWorkloadResources = <
@@ -102,6 +111,7 @@ const deploymentInventoryOf = (
   generation: deployment.generation,
   name: deployment.name,
   namespace: deployment.namespace,
+  ...(deployment.paused === undefined ? {} : { paused: deployment.paused }),
   ...(deployment.observedGeneration === undefined
     ? {}
     : { observedGeneration: deployment.observedGeneration }),
@@ -177,6 +187,19 @@ export class WorkloadsState extends Context.Service<
           ),
           replicaSetsStatus: value.statuses.replicaSets,
           since: value.since,
+          ...(value.statuses.statefulSets === "live"
+            ? {
+                statefulSets: [...value.statefulSets.values()].map((row) => ({
+                  created: row.created,
+                  desiredReplicas: row.replicas,
+                  name: row.name,
+                  namespace: row.namespace,
+                  readyReplicas: row.readyReplicas,
+                  ...(row.uid === undefined ? {} : { uid: row.uid }),
+                  updateStrategy: row.updateStrategy,
+                })),
+              }
+            : {}),
           status,
         });
       };
@@ -203,7 +226,7 @@ export class WorkloadsState extends Context.Service<
           })
         );
       const watchKind = <A extends { name: string; namespace: string }>(
-        source: "deployments" | "replicaSets",
+        source: "deployments" | "replicaSets" | "statefulSets",
         spec: KindSpec<A>,
         apply: (current: State, event: ResourceEvent<A>) => State
       ) =>
@@ -238,6 +261,10 @@ export class WorkloadsState extends Context.Service<
       yield* watchKind("replicaSets", replicaSetSpec, (current, event) => ({
         ...current,
         replicaSets: foldWorkloadResources(current.replicaSets, event),
+      }));
+      yield* watchKind("statefulSets", statefulSetSpec, (current, event) => ({
+        ...current,
+        statefulSets: foldWorkloadResources(current.statefulSets, event),
       }));
       yield* kubernetes
         .watchPods({

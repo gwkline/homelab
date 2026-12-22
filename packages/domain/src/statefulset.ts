@@ -52,6 +52,7 @@ export const StatefulSet = Schema.Struct({
   readyReplicas: Schema.Natural,
   replicas: Schema.Natural,
   serviceName: Schema.NonEmptyString,
+  uid: Schema.optionalKey(Schema.String),
   updateRevision: Schema.NullOr(Schema.NonEmptyString),
   updateStrategy: StatefulSetUpdateStrategy,
   updatedReplicas: Schema.Natural,

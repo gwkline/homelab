@@ -66,6 +66,7 @@ export const Deployment = Schema.Struct({
   name: Schema.String,
   namespace: Schema.String,
   observedGeneration: Schema.optionalKey(Schema.Natural),
+  paused: Schema.optionalKey(Schema.Boolean),
   readyReplicas: Schema.optionalKey(Schema.Natural),
   selector: Schema.optionalKey(LabelSelector),
   // spec.strategy.type; the API defaults it to RollingUpdate.

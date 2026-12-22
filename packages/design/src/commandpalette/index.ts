@@ -154,6 +154,9 @@ export const CommandPalette = <M>(
                                 ? "palette-result palette-result-active"
                                 : "palette-result"
                             )
+                            .on("click", () =>
+                              options.onPick?.(match.command.id)
+                            )
                             .children(
                               h.span
                                 .class(

@@ -40,6 +40,7 @@ export const CronJobInventory = Schema.Struct({
   created: Schema.String,
   lastScheduleTime: Schema.NullOr(Schema.String),
   lastSuccessfulTime: Schema.NullOr(Schema.String),
+  manualRunAllowed: Schema.optionalKey(Schema.Boolean),
   name: Schema.String,
   namespace: Schema.String,
   schedule: Schema.String,

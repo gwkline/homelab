@@ -4,6 +4,8 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./actions": "./src/actions.ts",
+    "./action-policy": "./src/action-policy.ts",
     "./change": "./src/change.ts",
     "./console": "./src/console.ts",
     "./errors/catalogue": "./src/errors/catalogue.ts",

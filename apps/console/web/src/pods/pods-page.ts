@@ -118,7 +118,8 @@ const PodsPage = Page.make({
         eventReading,
         h.queries.logs,
         model,
-        (change) => ({ _tag: "LogsChanged" as const, ...change })
+        (change) => ({ _tag: "LogsChanged" as const, ...change }),
+        h.children.actions()
       );
     }
     const reading = readStream(h.queries.pods);

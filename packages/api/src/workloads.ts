@@ -5,6 +5,7 @@ import {
 } from "@homelab/domain/deployment";
 import { PodSummary } from "@homelab/domain/pod";
 import { LabelSelector, ReplicaSetCondition } from "@homelab/domain/replicaset";
+import { StatefulSetUpdateStrategy } from "@homelab/domain/statefulset";
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 
@@ -27,6 +28,7 @@ export const DeploymentInventory = Schema.Struct({
   name: Schema.String,
   namespace: Schema.String,
   observedGeneration: Schema.optionalKey(Schema.Natural),
+  paused: Schema.optionalKey(Schema.Boolean),
   readyReplicas: Schema.optionalKey(Schema.Natural),
   selector: Schema.optionalKey(LabelSelector),
   strategy: DeploymentStrategyType,
@@ -53,6 +55,17 @@ export const ReplicaSetInventory = Schema.Struct({
 });
 export type ReplicaSetInventory = typeof ReplicaSetInventory.Type;
 
+export const StatefulSetInventory = Schema.Struct({
+  created: Schema.String,
+  desiredReplicas: Schema.Natural,
+  name: Schema.String,
+  namespace: Schema.String,
+  readyReplicas: Schema.Natural,
+  uid: Schema.optionalKey(Schema.String),
+  updateStrategy: Schema.optionalKey(StatefulSetUpdateStrategy),
+});
+export type StatefulSetInventory = typeof StatefulSetInventory.Type;
+
 export const WorkloadsWatch = Schema.Struct({
   deploymentStatus: WatchStatus,
   deployments: Schema.Array(DeploymentInventory),
@@ -62,6 +75,7 @@ export const WorkloadsWatch = Schema.Struct({
   replicaSets: Schema.Array(ReplicaSetInventory),
   replicaSetsStatus: WatchStatus,
   since: Schema.NullOr(Schema.String),
+  statefulSets: Schema.optionalKey(Schema.Array(StatefulSetInventory)),
   status: WatchStatus,
 });
 export type WorkloadsWatch = typeof WorkloadsWatch.Type;

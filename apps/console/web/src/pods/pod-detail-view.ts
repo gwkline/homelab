@@ -6,6 +6,7 @@ import { PageLayout } from "@homelab/design/PageLayout";
 import { podSummaryOf } from "@homelab/domain/pod";
 import type { AsyncResult } from "effect/reactivity";
 import type { Html } from "effect/ui/html";
+import type { Input } from "effect/ui/View";
 
 import type { Reading } from "../data/reading.ts";
 import { localTimestamp } from "../data/time.ts";
@@ -109,12 +110,14 @@ export const PodDetail = <M>(
   eventReading: Reading<EventsWatch>,
   logs: AsyncResult.AsyncResult<PodLogsWatch, unknown>,
   controls: PodLogControls,
-  onLogChange: (change: PodLogChange) => M
+  onLogChange: (change: PodLogChange) => M,
+  actions?: Input<M>
 ) => {
   const { pod } = watch;
   return PageLayout(h, {
     body: h.div.class("pod-detail").children(
       pod ? PodState(h, pod) : null,
+      actions,
       h.div
         .class("pod-related")
         .attrs({ "aria-label": "Related resources" })
