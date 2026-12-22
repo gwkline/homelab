@@ -28,10 +28,10 @@ const readLineFromTtyHidden = (
       wasRaw = ttyStream.isRaw;
       process.stderr.write(prompt);
       ttyStream.setRawMode(true);
-    } catch (cause) {
+    } catch (error) {
       resume(
         Effect.fail(
-          hostOpsError("io", `failed reading secret from tty: ${String(cause)}`)
+          hostOpsError("io", `failed reading secret from tty: ${String(error)}`)
         )
       );
       return;
