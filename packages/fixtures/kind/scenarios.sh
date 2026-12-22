@@ -67,30 +67,38 @@ kubectl apply -f packages/fixtures/kind/seed/namespaces.yaml
 # Replay from before seeding so even a waiting state that ends before the
 # watch connects is observed.
 CRASHY_PODS="/api/v1/namespaces/${NS_SANDBOX}/pods?fieldSelector=metadata.name%3Dcrashy"
-CRASHY_VERSION="$(kubectl get --raw "${CRASHY_PODS}" |
-  jq -er '.metadata.resourceVersion | select(type == "string" and length > 0)')" ||
+CRASHY_SNAPSHOT="${KUBE_DIR}/crashy-list.json"
+kubectl get --raw "${CRASHY_PODS}" > "${CRASHY_SNAPSHOT}" ||
+  fail "could not list crashy before seeding"
+CRASHY_VERSION="$(jq -er '.metadata.resourceVersion | select(type == "string" and length > 0)' \
+  "${CRASHY_SNAPSHOT}")" ||
   fail "could not read the pre-seed resourceVersion for crashy"
 kubectl apply -f packages/fixtures/kind/seed/pods.yaml
 kubectl apply -f packages/fixtures/kind/seed/rbac-denied.yaml
 
 echo "==> crashloop: the API server reports it, not a label"
-CRASH_WATCH="${KUBE_DIR}/crashy-watch"
-mkfifo "${CRASH_WATCH}"
-CRASH_WATCH_URL="${CRASHY_PODS}&watch=true&resourceVersion=${CRASHY_VERSION}&timeoutSeconds=${WAIT}"
-kubectl get --request-timeout="${WAIT}s" --raw "${CRASH_WATCH_URL}" > "${CRASH_WATCH}" &
-CRASH_WATCH_PID=$!
-if ! jq -ne '
-  first(inputs
-    | if .type == "ERROR" then error(.object.message) else . end
-    | select(.type == "ADDED" or .type == "MODIFIED")
-    | select(.object.metadata.name == "crashy")
-    | .object.status.containerStatuses[]?
+crashy_backoff() {
+  jq -ne 'first(inputs | '"$1"'
+    | select(.metadata.name == "crashy")
+    | .status.containerStatuses[]?
     | select(.name == "main" and .state.waiting.reason == "CrashLoopBackOff")
-    | true)
-' < "${CRASH_WATCH}" > /dev/null; then
-  fail "did not observe crashy in CrashLoopBackOff within ${WAIT}s"
+    | true)' > /dev/null
+}
+if ! crashy_backoff '.items[]' < "${CRASHY_SNAPSHOT}"; then
+  CRASH_WATCH="${KUBE_DIR}/crashy-watch"
+  mkfifo "${CRASH_WATCH}"
+  CRASH_WATCH_URL="${CRASHY_PODS}&watch=true&resourceVersion=${CRASHY_VERSION}&timeoutSeconds=${WAIT}"
+  kubectl get --request-timeout="${WAIT}s" --raw "${CRASH_WATCH_URL}" > "${CRASH_WATCH}" &
+  CRASH_WATCH_PID=$!
+  if ! crashy_backoff '
+    if .type == "ERROR" then error(.object.message) else . end
+    | select(.type == "ADDED" or .type == "MODIFIED")
+    | .object
+  ' < "${CRASH_WATCH}"; then
+    fail "did not observe crashy in CrashLoopBackOff within ${WAIT}s"
+  fi
+  stop_crash_watch
 fi
-stop_crash_watch
 pass "crashy waits in CrashLoopBackOff"
 
 # wait_for <description> <namespace> <pod> <jsonpath> <expected> — one
