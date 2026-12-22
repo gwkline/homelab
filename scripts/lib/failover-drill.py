@@ -171,9 +171,13 @@ class Timeline:
         with self.lock:
             if event not in self.events:
                 self.events.add(event)
-                self.write(event, **fields)
+                self._write(event, **fields)
 
     def write(self, event, **fields):
+        with self.lock:
+            self._write(event, **fields)
+
+    def _write(self, event, **fields):
         emit({
             "event": event, "observedAt": timestamp(),
             "elapsedSeconds": round(time.monotonic() - self.origin, 3), **fields,

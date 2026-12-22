@@ -143,6 +143,18 @@ class DrillTests(unittest.TestCase):
                                          service("new", terminating=True)], "new"), set())
         self.assertEqual(drill.endpoints([service("new")], "new"), {"canary"})
 
+    def test_repeated_and_one_shot_events_share_output_lock(self):
+        timeline = drill.Timeline()
+
+        def emit(_):
+            self.assertTrue(timeline.lock.locked())
+
+        with patch.object(drill, "emit", side_effect=emit) as output:
+            timeline.write("http_probe", ok=True)
+            timeline.record("endpoint_ready")
+            timeline.record("endpoint_ready")
+        self.assertEqual(output.call_count, 2)
+
     def test_probe_requires_three_consecutive_successes_after_endpoint(self):
         stop, endpoint, recovered = threading.Event(), threading.Event(), threading.Event()
         samples = iter((True, True, False, True, True, True))
