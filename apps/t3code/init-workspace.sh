@@ -7,9 +7,9 @@ set -eu
 if [ "${WORK_RESOURCE_GUARD:-0}" = 1 ] && [ "${WORK_RESOURCE_SCOPE:-}" = work ]; then
   if [ "${WORK_GUARD_SUPERVISED:-0}" != 1 ]; then
     export WORK_GUARD_SUPERVISED=1
-    exec python3 /usr/local/lib/work_resource_guard.py run -- /usr/local/bin/init-workspace "$@"
+    exec /usr/local/bin/work-resource-guard run -- /usr/local/bin/init-workspace "$@"
   fi
-  python3 /usr/local/lib/install_work_build_shims.py
+  /usr/local/bin/install-work-build-shims
   export WORK_GUARD_COMMAND_MAP=/tmp/work-resource-guard/commands.json
   export PATH="/tmp/work-resource-guard/bin:${PATH}"
 fi

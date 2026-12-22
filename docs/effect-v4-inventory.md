@@ -71,7 +71,7 @@ ADR-001 D5/D6/D7 and ADR-003 are behaviour contracts; the port must keep exit co
 | --- | --- | --- |
 | `shared/skills-lib.sh` (362) | pinned private-skills sync (ADR-007) | port (skills-sync service; git via ChildProcess; token never in argv/env) |
 | `shared/workspace-lib.sh` (68) | git auth plumbing | port |
-| `shared/work_resource_guard.py` (431) + shims + profile | disk backpressure, build serialization | port (careful: process-group supervision; kept if the port cannot prove identical teardown semantics) |
+| Work resource guard and shims, `shared/work-resource-guard-profile.sh` | disk backpressure, build serialization | Linux guard and shims in `tools/resource-guard/` and `tools/build-shims/`; keep the sourced profile in shell |
 | `shared/install-*.sh` | pinned CLI installers at image build | leave (image build steps, no runtime logic; rennovate pins stay) |
 | `t3code/init-workspace.sh` (212), `agent-state.sh` (155) | pod entrypoint logic | port entry logic where SQLite/rsync semantics are provable; else leave as shell (see PR notes) |
 | `t3code/docker-port-client.py` (62), `systemd-inhibit-stub.sh` | small runtime helpers | port (62-line TCP relay; stub ported trivially) |
