@@ -1,0 +1,50 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: deployer-rollback
+  namespace: agents
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: deployer-rollback
+  namespace: agents
+spec:
+  schedule: "* * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 45
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 220
+      backoffLimit: 0
+      ttlSecondsAfterFinished: 3600
+      template:
+        metadata:
+          labels:
+            app: deployer
+        spec:
+          restartPolicy: Never
+          serviceAccountName: deployer
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile: { type: RuntimeDefault }
+          containers:
+            - name: rollback
+              image: ghcr.io/gwkline/homelab/ops:latest
+              command: ["sh", "/opt/deployer/rollback.sh"]
+              resources:
+                requests: { cpu: 25m, memory: 32Mi }
+                limits: { memory: 128Mi }
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities: { drop: [ALL] }
+                readOnlyRootFilesystem: true
+              volumeMounts:
+                - { name: tmp, mountPath: /tmp }
+                - { name: script, mountPath: /opt/deployer, readOnly: true }
+          volumes:
+            - { name: tmp, emptyDir: { sizeLimit: 16Mi } }
+            - { name: script, configMap: { name: deployer-script } }

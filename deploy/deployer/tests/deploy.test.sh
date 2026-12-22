@@ -14,6 +14,92 @@ fail() {
   exit 1
 }
 
+cat >"$tmp/workload.json" <<'EOF'
+{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"app","namespace":"agents"},"spec":{"replicas":1,"template":{"metadata":{},"spec":{"containers":[{"name":"app","image":"app:v1"}]}}}}
+{"kind":"CronJob","metadata":{"name":"untracked"}}
+EOF
+deployer_objects first <"$tmp/workload.json" >"$tmp/pinned.json"
+jq -e '.items[0].metadata.annotations["deployer.homelab/revision"] == "first" and .items[1].metadata.annotations == null' "$tmp/pinned.json" >/dev/null
+jq '.items[0] | .metadata += {resourceVersion:"1",uid:"test-app"}' "$tmp/pinned.json" >"$tmp/current.json"
+good_rollout_patch first 2026-01-01T00:00:00Z <"$tmp/current.json" >"$tmp/good.json"
+jq -s '.[0] * .[1] | .metadata.annotations["deployer.homelab/revision"] = "second" |
+  .spec.template.spec.containers[0].image = "app:v2"' "$tmp/current.json" "$tmp/good.json" >"$tmp/new.json"
+good_rollout_patch second 2026-01-02T00:00:00Z <"$tmp/new.json" >"$tmp/promoted.json"
+jq -e '.metadata.annotations["deployer.homelab/history"] | fromjson |
+  .good.revision == "second" and .previous.template.spec.containers[0].image == "app:v1"' "$tmp/promoted.json" >/dev/null
+jq -s '.[0] * .[1] | .metadata.annotations["deployer.homelab/revision"] = "third" |
+  .spec.template.metadata.annotations["kubectl.kubernetes.io/restartedAt"] = "now"' "$tmp/new.json" "$tmp/promoted.json" >"$tmp/unchanged.json"
+good_rollout_patch third 2026-01-03T00:00:00Z <"$tmp/unchanged.json" |
+  jq -e '.metadata.annotations | .["deployer.homelab/synced-at"] == "2026-01-03T00:00:00Z" and
+    (.["deployer.homelab/history"] | fromjson | .good.revision == "second" and .previous.revision == "first")' >/dev/null
+if good_rollout_patch stale 2026-01-04T00:00:00Z <"$tmp/unchanged.json"; then
+  fail 'recorded a rollout for a stale revision'
+fi
+request='{"id":"request","app":{"uid":"test-app"},"previous":{"revision":"first","at":"2026-01-01T00:00:00Z"}}'
+jq '.spec.replicas = 3 | .spec.progressDeadlineSeconds = 600' "$tmp/unchanged.json" |
+  rollback_manifest "$request" |
+  jq -e '.spec.template.spec.containers[0].image == "app:v1" and .spec.replicas == 3 and
+    .spec.progressDeadlineSeconds == null and .metadata.resourceVersion == "1" and .metadata.uid == "test-app" and
+    (.metadata.annotations | .["deployer.homelab/revision"] == "first" and
+    .["deployer.homelab/rollback-id"] == "request" and .["deployer.homelab/history"] == null)' >/dev/null
+jq '.metadata.generation = 4 |
+  .metadata.annotations["deployer.homelab/rollback-id"] = "request" |
+  .metadata.annotations["deployer.homelab/revision"] = "first" |
+  .spec.template = (.metadata.annotations["deployer.homelab/history"] | fromjson | .previous.template)' "$tmp/unchanged.json" >"$tmp/restored.json"
+confirmed_rollback_patch "$request" 4 <"$tmp/restored.json" |
+  jq -e '.metadata.annotations["deployer.homelab/history"] | fromjson |
+    .good.revision == "first" and .previous.revision == "second"' >/dev/null
+if confirmed_rollback_patch "$request" 5 <"$tmp/restored.json"; then
+  fail 'recorded rollback confirmation for a different rollout generation'
+fi
+if jq '.spec.template.spec.containers[0].env = [{name:"EXTERNAL",value:"kept"}]' "$tmp/restored.json" |
+  confirmed_rollback_patch "$request" 4; then
+  fail 'confirmed a rollback with unrelated settings not in the recorded template'
+fi
+if rollback_manifest "$(printf '%s' "$request" | jq '.app.uid = "replacement"')" <"$tmp/unchanged.json"; then
+  fail 'allowed rollback of a replacement workload'
+fi
+if rollback_manifest "$(printf '%s' "$request" | jq '.previous.at = "stale"')" <"$tmp/unchanged.json"; then
+  fail 'allowed rollback to stale history'
+fi
+
+pods=$(jq -nc '
+  def pod($name; $owner; $rev; $ready):
+    {metadata:{name:$name,uid:"pod-uid",resourceVersion:"12",
+      labels:{"controller-revision-hash":$rev},
+      ownerReferences:[{controller:true,kind:"StatefulSet",uid:$owner}]},
+     status:{conditions:[{type:"Ready",status:$ready}]}};
+  {items:[pod("stuck";"app";"bad";"False"), pod("ready";"app";"bad";"True"),
+    pod("restored";"app";"good";"False"), pod("unrelated";"other";"bad";"False")]}
+')
+victims=$(printf '%s' "$pods" | stateful_rollback_pods app good)
+[ "$victims" = "$(printf 'stuck\tpod-uid\t12')" ] || fail 'picked the wrong StatefulSet rollback pods'
+victims=$(printf '%s' "$pods" | stateful_rollback_pods missing good)
+[ -z "$victims" ] || fail 'picked pods for an unknown StatefulSet'
+
+(
+  kubectl() {
+    jq -e '.preconditions == {uid:"pod-uid", resourceVersion:"12"}' >/dev/null || return 1
+    printf 'Error from server (%s): fixture\n' "$status" >&2
+    return 1
+  }
+  status=NotFound
+  delete_stateful_rollback_pod agents stuck pod-uid 12
+  status=Conflict
+  count=0
+  recover() {
+    count=$((count + 1))
+    if [ "$count" = 2 ]; then status=NotFound; fi
+    delete_stateful_rollback_pod agents stuck pod-uid 12
+  }
+  retry_stateful_recovery recover
+  [ "$count" = 2 ] || fail 'did not retry the stale deletion preconditions'
+  status=Conflict
+  result=0
+  retry_stateful_recovery delete_stateful_rollback_pod agents stuck pod-uid 12 || result=$?
+  [ "$result" = 2 ] || fail 'did not preserve the retryable conflict'
+)
+
 # expect WANT GOT WHAT
 expect() {
   [ "$1" = "$2" ] || fail "$3: want '$1', got '$2'"

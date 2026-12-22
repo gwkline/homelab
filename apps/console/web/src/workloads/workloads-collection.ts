@@ -2,6 +2,7 @@ import { CollectionToolbar } from "@homelab/design/CollectionToolbar";
 import { PageLayout } from "@homelab/design/PageLayout";
 
 import type { AppRoute } from "../registry/routes.ts";
+import { DeployerSchedule } from "./deployer-status.ts";
 import { readinessOf } from "./readiness.ts";
 import { RetryDeniedWorkloadFeed } from "./workload-detail.ts";
 import { WorkloadsList } from "./workloads-list.ts";
@@ -56,6 +57,7 @@ export const collection = Page.fragment(
     ].toSorted();
     return PageLayout(h, {
       body: h.div.children(
+        DeployerSchedule(h),
         WorkloadsList(h, sorted, groups, search),
         h.details
           .class("workloads-scope")

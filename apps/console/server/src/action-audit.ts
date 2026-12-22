@@ -2,8 +2,8 @@ import { AuditEntry } from "@homelab/api/actions";
 import { Effect, Schema } from "effect";
 import { HttpClientRequest } from "effect/http";
 
-import { actionFailure } from "./action-kube.ts";
-import type { kubeTransport } from "./action-kube.ts";
+import { actionFailure } from "./action-kube-transport.ts";
+import type { kubeTransport } from "./action-kube-transport.ts";
 
 type Transport = Effect.Success<typeof kubeTransport>;
 const path = "/api/v1/namespaces/console-audit/configmaps";

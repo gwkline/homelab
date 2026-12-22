@@ -29,6 +29,9 @@ export const ActionAudit = EventsPageDef.fragment((h) => {
                     .children(localTimestamp(entry.at)),
                   ` · ${entry.actor} · ${actionLabels[entry.action]} · ${entry.target.namespace}/${entry.target.name}`,
                   entry.replicas === undefined ? "" : ` (${entry.replicas})`,
+                  entry.revision === undefined
+                    ? ""
+                    : ` · revision ${entry.revision}`,
                   ` · ${entry.phase}`
                 )
             )

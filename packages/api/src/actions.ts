@@ -18,6 +18,53 @@ export const ActionTarget = Schema.Struct({
 export type ActionTarget = typeof ActionTarget.Type;
 
 const Controller = Schema.Literals(["Deployment", "StatefulSet"]);
+const Revision = Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/u));
+const RollbackRevision = Schema.Struct({
+  at: Schema.String,
+  revision: Revision,
+});
+export const DeployerApp = Schema.Struct({
+  kind: Controller,
+  name: Name,
+  namespace: Name,
+});
+export type DeployerApp = typeof DeployerApp.Type;
+export const RollbackRequest = Schema.Struct({
+  app: Schema.Struct({ ...DeployerApp.fields, uid: ActionTarget.fields.uid }),
+  id: Schema.String,
+  previous: RollbackRevision,
+});
+export const RollbackOutcome = Schema.Struct({
+  id: Schema.String,
+  message: Schema.String,
+  state: Schema.Literals(["applied", "failed"]),
+});
+const DeployerStatus = Schema.Struct({
+  app: Schema.NullOr(
+    Schema.Struct({
+      previous: Schema.NullOr(RollbackRevision),
+      revision: Revision,
+      syncedAt: Schema.NullOr(Schema.String),
+      uid: ActionTarget.fields.uid,
+    })
+  ),
+  queuePending: Schema.NullOr(Schema.Boolean),
+  rollback: Schema.NullOr(
+    Schema.Struct({
+      message: Schema.String,
+      revision: Revision,
+      state: Schema.Literals(["pending", "applied", "failed"]),
+    })
+  ),
+  schedule: Schema.NullOr(
+    Schema.Struct({
+      active: Schema.Boolean,
+      paused: Schema.Boolean,
+      target: ActionTarget,
+    })
+  ),
+});
+export type DeployerStatus = typeof DeployerStatus.Type;
 const common = {
   confirmation: Schema.Union([Schema.Literal(true), Name]),
   target: ActionTarget,
@@ -25,9 +72,12 @@ const common = {
 
 export const ConsoleAction = Schema.TaggedUnion({
   DeletePod: common,
+  PauseDeployer: common,
   Restart: { ...common, kind: Controller },
+  ResumeDeployer: common,
   ResumeSchedule: common,
   RetryJob: common,
+  RollbackApp: { ...common, kind: Controller, previous: RollbackRevision },
   RunSchedule: common,
   Scale: {
     ...common,
@@ -50,9 +100,12 @@ export class ActionCaller extends RpcMiddleware.Service<
 export const AuditEntry = Schema.Struct({
   action: Schema.Literals([
     "DeletePod",
+    "PauseDeployer",
     "Restart",
+    "ResumeDeployer",
     "ResumeSchedule",
     "RetryJob",
+    "RollbackApp",
     "RunSchedule",
     "Scale",
     "SuspendSchedule",
@@ -62,6 +115,7 @@ export const AuditEntry = Schema.Struct({
   id: Schema.String,
   phase: Schema.Literals(["requested", "succeeded", "failed", "unknown"]),
   replicas: Schema.optionalKey(Schema.Natural),
+  revision: Schema.optionalKey(Revision),
   target: ActionTarget,
 });
 export type AuditEntry = typeof AuditEntry.Type;
@@ -78,5 +132,10 @@ export const ActionRpcs = RpcGroup.make(
   }).middleware(ActionCaller),
   Rpc.make("CanExecuteActions", { success: Schema.Boolean }).middleware(
     ActionCaller
-  )
+  ),
+  Rpc.make("GetDeployerStatus", {
+    error: ActionError,
+    payload: Schema.Struct({ app: Schema.optionalKey(DeployerApp) }),
+    success: DeployerStatus,
+  }).middleware(ActionCaller)
 );
