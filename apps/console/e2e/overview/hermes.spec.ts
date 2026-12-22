@@ -1,0 +1,89 @@
+import { expect } from "playwright/test";
+
+import { test } from "../parity/harness.ts";
+
+const fixture = {
+  endedAt: "2026-12-22T10:09:00Z",
+  id: "fixture-network-check",
+  prompt: "Review the network inventory for unreachable services.",
+  source: "api_server",
+  startedAt: "2026-12-22T10:07:00Z",
+  status: "completed",
+  summary: "Checked 18 services. All reported endpoints were reachable.",
+  task: "Review network availability",
+};
+
+test("lists Hermes runs and confirms new and repeated tasks", async ({
+  console,
+  page,
+}) => {
+  const submissions: unknown[] = [];
+  await page.route(/\/rpc\/actions\/?$/u, async (route) => {
+    const requests = route.request().postDataJSON();
+    await route.fulfill({
+      json: (Array.isArray(requests) ? requests : [requests]).map((request) => {
+        if (request.tag === "StartHermesTask") {
+          submissions.push(request.payload);
+        }
+        return {
+          _tag: "Exit",
+          exit: {
+            _tag: "Success",
+            value: request.tag === "ListHermesRuns" ? [fixture] : "run-fixture",
+          },
+          requestId: request.id,
+        };
+      }),
+    });
+  });
+  await page.goto(`${console.url}/hermes`);
+  await expect(
+    page.getByRole("heading", { exact: true, name: "Hermes" })
+  ).toBeVisible();
+  await expect(page.getByText("Review network availability")).toBeVisible();
+  await expect(
+    page.getByText("Checked 18 services.", { exact: false })
+  ).toBeVisible();
+  const prompt = page.getByRole("textbox", { name: "Task prompt" });
+  await expect(
+    page.getByRole("button", { name: "Review task" })
+  ).toBeDisabled();
+  await prompt.fill("Summarize workloads by namespace.");
+  await page.getByRole("button", { name: "Review task" }).click();
+  const start = page.getByRole("dialog", { name: "Start task" });
+  await expect(
+    start.getByText("Summarize workloads by namespace.")
+  ).toBeVisible();
+  expect(submissions).toHaveLength(0);
+  await start.getByRole("button", { name: "Start task" }).click();
+  await expect(
+    page.getByText("Hermes accepted the task.", { exact: false })
+  ).toBeVisible();
+  await expect(prompt).toHaveValue("");
+  await page.getByRole("button", { name: "Re-run task" }).first().click();
+  const rerun = page.getByRole("dialog", { name: "Re-run task" });
+  await expect(
+    rerun.getByText("Review the network inventory for unreachable services.")
+  ).toBeVisible();
+  await rerun.getByRole("button", { name: "Cancel" }).click();
+  await expect(rerun).toHaveCount(0);
+  expect(submissions).toHaveLength(1);
+  await page.getByRole("button", { name: "Re-run task" }).first().click();
+  await rerun.getByRole("button", { name: "Re-run task" }).click();
+  await expect
+    .poll(() => submissions)
+    .toEqual([
+      {
+        confirmation: true,
+        task: { _tag: "New", prompt: "Summarize workloads by namespace." },
+      },
+      {
+        confirmation: true,
+        task: {
+          _tag: "Rerun",
+          id: "fixture-network-check",
+          prompt: "Review the network inventory for unreachable services.",
+        },
+      },
+    ]);
+});

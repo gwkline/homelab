@@ -133,12 +133,43 @@ export class ActionCaller extends RpcMiddleware.Service<
   { provides: typeof ActionActor.Identifier }
 >()("console/ActionCaller", { error: ActionError }) {}
 
+export const maxHermesPrompt = 1200;
+const HermesPrompt = Schema.String.check(
+  Schema.isMaxLength(maxHermesPrompt),
+  Schema.isPattern(/\S/u)
+);
+export const HermesSessionId = Schema.String.check(
+  Schema.isPattern(/^[a-zA-Z0-9_-]{1,160}$/u)
+);
+export const HermesRun = Schema.Struct({
+  endedAt: Schema.NullOr(Schema.String),
+  id: HermesSessionId,
+  prompt: Schema.NullOr(HermesPrompt),
+  source: Schema.String,
+  startedAt: Schema.String,
+  status: Schema.String,
+  summary: Schema.NullOr(Schema.String),
+  task: Schema.String,
+});
+export type HermesRun = typeof HermesRun.Type;
+export const HermesTask = Schema.TaggedUnion({
+  New: { prompt: HermesPrompt },
+  Rerun: { id: HermesSessionId, prompt: HermesPrompt },
+});
+export type HermesTask = typeof HermesTask.Type;
+export const StartHermesTask = Schema.Struct({
+  confirmation: Schema.Boolean,
+  task: HermesTask,
+});
+export type StartHermesTask = typeof StartHermesTask.Type;
+
 export const AuditEntry = Schema.Struct({
   action: Schema.Literals([
     "CleanupPvc",
     "DeletePod",
     "ExpandPvc",
     "PauseDeployer",
+    "RerunHermesTask",
     "Restart",
     "ResumeDeployer",
     "ResumeSchedule",
@@ -147,6 +178,7 @@ export const AuditEntry = Schema.Struct({
     "RunRestoreDrill",
     "RunSchedule",
     "Scale",
+    "StartHermesTask",
     "SuspendSchedule",
     "TriggerBackup",
   ]),
@@ -160,6 +192,18 @@ export const AuditEntry = Schema.Struct({
   target: ActionTarget,
 });
 export type AuditEntry = typeof AuditEntry.Type;
+
+export const HermesRpcs = RpcGroup.make(
+  Rpc.make("ListHermesRuns", {
+    error: ActionError,
+    success: Schema.Array(HermesRun),
+  }).middleware(ActionCaller),
+  Rpc.make("StartHermesTask", {
+    error: ActionError,
+    payload: StartHermesTask,
+    success: Schema.String,
+  }).middleware(ActionCaller)
+);
 
 export const ActionRpcs = RpcGroup.make(
   Rpc.make("ExecuteAction", {
@@ -188,4 +232,4 @@ export const ActionRpcs = RpcGroup.make(
     payload: PvcLookup,
     success: Schema.NullOr(PvcStatus),
   }).middleware(ActionCaller)
-);
+).merge(HermesRpcs);

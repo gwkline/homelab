@@ -1,6 +1,7 @@
 import { canRestart, isEligible } from "@homelab/api/action-policy";
 import type {
   ActionTarget,
+  AuditEntry,
   ConsoleAction,
   DeployerStatus,
 } from "@homelab/api/actions";
@@ -11,6 +12,7 @@ export const actionLabels = {
   DeletePod: "Delete pod",
   ExpandPvc: "Expand volume",
   PauseDeployer: "Pause deployer",
+  RerunHermesTask: "Re-run Hermes task",
   Restart: "Restart rollout",
   ResumeDeployer: "Resume deployer",
   ResumeSchedule: "Resume schedule",
@@ -19,9 +21,10 @@ export const actionLabels = {
   RunRestoreDrill: "Run restore drill",
   RunSchedule: "Run now",
   Scale: "Scale replicas",
+  StartHermesTask: "Start Hermes task",
   SuspendSchedule: "Suspend schedule",
   TriggerBackup: "Trigger backup now",
-} satisfies Record<ConsoleAction["_tag"], string>;
+} satisfies Record<AuditEntry["action"], string>;
 
 interface Observation {
   readonly name: string;

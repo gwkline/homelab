@@ -18,8 +18,9 @@ import {
   afterScheduledFocus,
   focusPaletteInput,
   isPodRoute,
-  isReferenceRoute,
+  isStandaloneRoute,
 } from "./shell/route-helpers.ts";
+import type { StandaloneRoute } from "./shell/route-helpers.ts";
 import { SearchTrigger } from "./shell/search-trigger.ts";
 import {
   focusMobileMenuClose,
@@ -142,15 +143,17 @@ const ShellHeader = AppDef.fragment(
     )
 );
 
-const ReferencePage = AppDef.fragment(
-  (h, route: Extract<AppRoute, { _tag: "Events" | "Knowledge" | "Logs" }>) => {
-    const { events, knowledge, logs } = h.children;
-    const render = { Events: events, Knowledge: knowledge, Logs: logs }[
-      route._tag
-    ];
-    return render({ fallback: (state) => lazyFallback(h, state) });
-  }
-);
+const StandalonePage = AppDef.fragment((h, route: StandaloneRoute) => {
+  const { events, hermes, knowledge, logs, t3code } = h.children;
+  const render = {
+    Events: events,
+    Hermes: hermes,
+    Knowledge: knowledge,
+    Logs: logs,
+    T3Code: t3code,
+  }[route._tag];
+  return render({ fallback: (state) => lazyFallback(h, state) });
+});
 
 const AppNoDeps = AppDef.make({
   init: ($) => ({
@@ -250,8 +253,8 @@ const pageFor = AppDef.fragment((h, model: { route: AppRoute }) => {
       fallback: (state) => lazyFallback(h, state),
     });
   }
-  if (isReferenceRoute(model.route)) {
-    return ReferencePage(h, model.route);
+  if (isStandaloneRoute(model.route)) {
+    return StandalonePage(h, model.route);
   }
   if (model.route._tag.startsWith("Job")) {
     return h.children.jobs({ fallback: (state) => lazyFallback(h, state) });
@@ -270,9 +273,6 @@ const pageFor = AppDef.fragment((h, model: { route: AppRoute }) => {
     return h.children.storage({
       fallback: (state) => lazyFallback(h, state),
     });
-  }
-  if (model.route._tag === "T3Code") {
-    return h.children.t3code({ fallback: (state) => lazyFallback(h, state) });
   }
   if (model.route._tag === "Workloads") {
     return h.children.workloads({

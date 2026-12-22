@@ -5,6 +5,7 @@ import { Route } from "effect/ui";
 
 import { EventsRoute } from "../events/events-route.ts";
 import { GalleryRoute } from "../gallery/route-file.ts";
+import { HermesRoute } from "../hermes/hermes-route.ts";
 import { IssuesRoute } from "../issues/issues-route.ts";
 import { JobRoute, JobsRoute } from "../jobs/jobs-route.ts";
 import { KnowledgeRoute } from "../knowledge/knowledge-route.ts";
@@ -26,6 +27,7 @@ import { WorkloadsRoute } from "../workloads/workloads-route.ts";
 // oxlint-disable-next-line sort-keys -- route order is semantic here
 export const AppRoute = Route.union({
   Gallery: GalleryRoute,
+  Hermes: HermesRoute,
   Issues: IssuesRoute,
   Knowledge: KnowledgeRoute,
   Jobs: JobsRoute,

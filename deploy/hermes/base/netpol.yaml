@@ -45,3 +45,21 @@ spec:
               - 192.168.0.0/16 # node/LAN
               - 169.254.0.0/16 # link-local metadata
               - 100.64.0.0/10 # tailnet
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: hermes-api-from-console-actions
+  namespace: agents
+spec:
+  podSelector:
+    matchLabels:
+      app: hermes
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: console-actions
+      ports:
+        - { protocol: TCP, port: 8642 }

@@ -191,11 +191,12 @@ const consoleLayer = (
     HttpRouter.HttpRouter
   >,
   knowledgeSearch: Layer.Layer<KnowledgeSearchService, Config.ConfigError>,
-  logSearch: Layer.Layer<LogSearchService, Config.ConfigError>
+  logSearch: Layer.Layer<LogSearchService, Config.ConfigError>,
+  actionRoutes: Layer.Layer<never, Config.ConfigError, HttpRouter.HttpRouter>
 ) =>
   Layer.mergeAll(
     healthRoutes(fold),
-    actionProxy,
+    actionRoutes,
     photosCapacityRoute,
     staticRoutes,
     tailnetHandshakeAuth,
@@ -237,7 +238,12 @@ export const consoleServer = (
     KnowledgeSearchService,
     Config.ConfigError
   > = KnowledgeSearchLive,
-  logSearch: Layer.Layer<LogSearchService, Config.ConfigError> = LogSearchLive
+  logSearch: Layer.Layer<LogSearchService, Config.ConfigError> = LogSearchLive,
+  actionRoutes: Layer.Layer<
+    never,
+    Config.ConfigError,
+    HttpRouter.HttpRouter
+  > = actionProxy
 ) =>
   Layer.unwrap(
     Effect.map(port, (listenPort) => {
@@ -256,7 +262,8 @@ export const consoleServer = (
               namespacesRpc(kubernetes)
             ),
             knowledgeSearch,
-            logSearch
+            logSearch,
+            actionRoutes
           )
         ),
         NodeHttpServer.layerServer(createServer, {

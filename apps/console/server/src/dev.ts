@@ -21,6 +21,7 @@ import {
 import { Clock, Layer } from "effect";
 
 import { pinnedClock } from "./dev-clock.ts";
+import { hermesFixtureRoute } from "./hermes-fixture.ts";
 import { KnowledgeSearchFixture } from "./knowledge/knowledge-search-fixture.ts";
 import { LocalDiskFixtureSource } from "./local-disk-fixture.ts";
 import { LogSearchFixture } from "./logs/log-search-fixture.ts";
@@ -122,7 +123,8 @@ const server = consoleServer(
   metrics,
   localDiskFixture,
   KnowledgeSearchFixture(knowledgeFixtureState),
-  LogSearchFixture
+  LogSearchFixture,
+  hermesFixtureRoute
 ).pipe(
   clockLayer === undefined
     ? (self) => self

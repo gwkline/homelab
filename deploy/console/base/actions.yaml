@@ -38,6 +38,12 @@ spec:
           env:
             - name: CONSOLE_ACTION_EXECUTOR_ONLY
               value: "true"
+            - name: CONSOLE_HERMES_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: hermes-console-api
+                  key: token
+                  optional: true
             - name: CONSOLE_ACTION_ACTORS
               valueFrom:
                 configMapKeyRef:
@@ -141,3 +147,9 @@ spec:
       ports:
         - { protocol: TCP, port: 443 }
         - { protocol: TCP, port: 6443 }
+    - to:
+        - podSelector:
+            matchLabels:
+              app: hermes
+      ports:
+        - { protocol: TCP, port: 8642 }
