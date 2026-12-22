@@ -68,7 +68,7 @@ else
   echo "[prepare] cloned ${REPO} @ $(git -C "${WORK_DIR}/repo" rev-parse --short HEAD)"
 fi
 
-# Medic repair runs (apps/factory/orchestrator/run.sh) work on the existing PR
+# Medic repair runs work on the existing PR
 # branch, not the default branch: check it out so the worker's patch diffs
 # against the branch tip the fix is pushed onto. A vanished branch means the
 # PR was merged or closed while the repair queued — cannot attempt.

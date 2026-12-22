@@ -98,7 +98,7 @@ append ""
 FAIL=0
 
 run_section "gitleaks (secrets)" sh -c 'gitleaks detect --no-git --source . --verbose 2>&1 | head -n 300; echo "gitleaks exit $?"'
-run_section "shellcheck (factory shell)" sh -c 'shellcheck apps/factory/security/entrypoint.sh apps/factory/orchestrator/run.sh apps/factory/worker/entrypoint.sh 2>&1 | head -n 200; echo "shellcheck exit $?"'
+run_section "shellcheck (factory shell)" sh -c 'shellcheck apps/factory/security/entrypoint.sh apps/factory/worker/entrypoint.sh 2>&1 | head -n 200; echo "shellcheck exit $?"'
 run_section "hadolint (Dockerfiles)" sh -c 'hadolint apps/factory/security/Dockerfile 2>&1 | head -n 200; echo "hadolint worker:"; hadolint apps/factory/worker/Dockerfile 2>&1 | head -n 100; echo "hadolint orchestrator:"; hadolint apps/factory/orchestrator/Dockerfile 2>&1 | head -n 100'
 run_section "kustomize verify (deploy/factory)" sh -c 'kubectl kustomize deploy/factory/base 2>&1 | head -n 50; echo "kustomize exit $?"'
 if command -v semgrep >/dev/null 2>&1; then
