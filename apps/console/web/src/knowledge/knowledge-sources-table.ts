@@ -25,8 +25,9 @@ const jobStates = {
 
 export const JobStatus = <M>(
   h: Html.H<M>,
-  state: KnowledgeIngestJob["status"]
-) => Status(h, jobStates[state][0], jobStates[state][1]);
+  state: KnowledgeIngestJob["status"],
+  label: string = jobStates[state][1]
+) => Status(h, jobStates[state][0], label);
 
 const time = new Intl.DateTimeFormat(undefined, {
   dateStyle: "medium",

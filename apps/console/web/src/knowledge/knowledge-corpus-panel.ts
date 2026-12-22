@@ -71,6 +71,10 @@ const JobProgress = Html.component({
     const reading = readQuery(h.queries.job);
     const result = reading.data;
     const job = result?._tag === "available" ? result.job : initial;
+    const label =
+      job.status === "succeeded"
+        ? "Source scan finished. Any new indexing jobs run separately."
+        : undefined;
     return h.div
       .attrs({ "aria-live": "polite" })
       .class("knowledge-job")
@@ -78,7 +82,7 @@ const JobProgress = Html.component({
         h.span.children(`Sync for ${job.sourceId}: `),
         result !== null && result._tag !== "available"
           ? failedStatus[result._tag]
-          : JobStatus(h, job.status),
+          : JobStatus(h, job.status, label),
         reading.state === "down" ? " Updates paused." : null,
         job.error === null ? null : h.p.children(job.error)
       );

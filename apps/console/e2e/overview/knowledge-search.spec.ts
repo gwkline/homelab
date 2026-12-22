@@ -82,7 +82,9 @@ test("Knowledge lists sources, confirms a sync, and tracks it until it finishes"
   await expect(repository.getByRole("button", { name: "Sync" })).toBeFocused();
   await repository.getByRole("button", { name: "Sync" }).click();
   await dialog.getByRole("button", { name: "Start sync" }).click();
-  await expect(page.locator(".knowledge-job")).toContainText("Finished");
+  await expect(page.locator(".knowledge-job")).toContainText(
+    "Source scan finished. Any new indexing jobs run separately."
+  );
   await expect(repository).toContainText("19");
 });
 
