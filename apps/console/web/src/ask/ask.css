@@ -1,4 +1,5 @@
 .ask-page,
+.ask-composer,
 .ask-conversation,
 .ask-exchange,
 .ask-answer {
@@ -52,7 +53,7 @@
   cursor: pointer;
 }
 
-.ask-reply a {
+.ask-page a {
   color: var(--accent);
 }
 
