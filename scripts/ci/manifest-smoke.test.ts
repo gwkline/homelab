@@ -32,11 +32,11 @@ const kindOk = { exitCode: 0, stdout: "" };
 const fixture = ({
   kind = () => Effect.succeed(kindOk),
   probeCode = 0,
-  versionCode = 0,
+  endpointCode = 0,
 }: {
   kind?: SmokeToolService["kind"];
   probeCode?: number;
-  versionCode?: number;
+  endpointCode?: number;
 } = {}) => {
   const kubeCalls: CommandSpec[] = [];
   const kindCalls: {
@@ -69,9 +69,9 @@ const fixture = ({
             exitCode = probeCode;
           } else if (target === "--raw" && third === "/version") {
             stdout = '{"gitVersion":"v1.36.4"}';
-            exitCode = versionCode;
           } else if (target === "endpointslices") {
             stdout = "172.18.0.2";
+            exitCode = endpointCode;
           } else if (target === "service" && third === "kubernetes") {
             stdout = "10.96.0.1";
           } else if (target === "roles") {
@@ -160,7 +160,7 @@ test("a stuck Kind delete does not mask the smoke exit code or leak the temporar
           }
           return Effect.succeed(kindOk);
         },
-        versionCode: 7,
+        endpointCode: 7,
       });
       const fiber = yield* runManifestSmoke({}).pipe(
         Effect.provide(layers),

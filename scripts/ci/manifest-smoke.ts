@@ -640,9 +640,12 @@ export const runManifestSmoke = (
             created = true;
           }
         }
-        const version = yield* kube.read(["get", "--raw", "/version"]);
+        const version = yield* kube.bestEffort(["get", "--raw", "/version"]);
+        if (version.stderr) {
+          yield* Console.error(version.stderr.trimEnd());
+        }
         const { gitVersion } = yield* Schema.decodeEffect(VERSION)(
-          version
+          version.stdout
         ).pipe(Effect.orElseSucceed(() => ({ gitVersion: "" })));
         const minor = MINOR.exec(gitVersion)?.groups?.minor ?? gitVersion;
         if (minor !== KUBE_MINOR) {
