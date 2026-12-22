@@ -202,6 +202,12 @@ sh deploy/policies/tests/console-knowledge.test.sh
 
 echo '==> deployer tests'
 sh deploy/deployer/tests/deploy.test.sh
+jq -e '
+  [.[] | select(.kind == "CronJob" and .metadata.namespace == "agents" and .metadata.name == "deployer") | .spec]
+  | length > 0 and all(.[];
+      .schedule == "*/3 * * * *" and .concurrencyPolicy == "Forbid" and
+      .startingDeadlineSeconds == 20 and .jobTemplate.spec.activeDeadlineSeconds == 210)
+' "$work/rendered.json" >/dev/null || fail 'deployer cadence and Job deadlines'
 
 echo '==> factory CronJob schedule collision lint'
 # Two factory CronJobs whose schedules expand to the same minute/hour pattern
