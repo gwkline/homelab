@@ -9,7 +9,10 @@ import {
   commandListOf,
   routeOfCommand,
 } from "../web/src/shell/command-index.ts";
-import { t3CodeRuntimes } from "../web/src/t3code/t3code-model.ts";
+import {
+  t3CodePromptLink,
+  t3CodeRuntimes,
+} from "../web/src/t3code/t3code-model.ts";
 
 const created = "2026-01-01T00:00:00.000Z";
 const workload: StatefulSetInventory = {
@@ -60,6 +63,33 @@ const ingress = (
     routes,
   };
 };
+
+describe("T3 Code prompt links", () => {
+  it("targets the new thread route with the complete encoded prompt", () => {
+    const prompt = "Review #1 & #2 🧪\nKeep x+y=? as written.";
+    const link = t3CodePromptLink(`  ${prompt} \n`);
+    expect(link.kind).toBe("ready");
+    if (link.kind !== "ready") {
+      return;
+    }
+    const url = new URL(link.path, "https://runtime.tailtest.example");
+    expect(url.pathname).toBe("/new");
+    expect([...url.searchParams]).toEqual([["prompt", prompt]]);
+    expect(url.hash).toBe("");
+  });
+
+  it("does not link blank prompts or prompts T3 Code rejects as too long", () => {
+    const limit = 8000;
+    expect(t3CodePromptLink(" \n ").kind).toBe("empty");
+    expect(t3CodePromptLink("x".repeat(limit)).kind).toBe("ready");
+    expect(t3CodePromptLink("x".repeat(limit + 1)).kind).toBe("too-long");
+  });
+
+  it("limits the request target after URL encoding", () => {
+    expect(t3CodePromptLink("&".repeat(2726)).kind).toBe("ready");
+    expect(t3CodePromptLink("&".repeat(2727)).kind).toBe("too-long");
+  });
+});
 
 describe("T3 Code runtime discovery", () => {
   it("joins matching backends, StatefulSets and pods within a namespace", () => {

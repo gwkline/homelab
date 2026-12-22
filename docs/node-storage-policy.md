@@ -12,15 +12,15 @@ Work data, personal data, container images and system logs currently share the n
 
 Do not rerun the entire bootstrap merely to activate storage settings: it can upgrade k3s/Tailscale and perform other changes. Prepare a maintenance window instead.
 
-1. Compare the installed config with `bootstrap/k3s-config.yaml`, preserving host-specific TLS SANs and all credential locations. Verify any pending secrets-encryption migration and audit-policy prerequisites before restarting an existing server.
+1. Compare the installed config with `bootstrap/k3s-config.yaml` and `bootstrap/kubelet-config.yaml` (plus `bootstrap/k3s-server-config.yaml` under `/etc/rancher/k3s/config.yaml.d/05-server.yaml` on servers only — `k3s agent` rejects server-only keys), preserving host-specific TLS SANs and all credential locations. Verify any pending secrets-encryption migration and audit-policy prerequisites before restarting an existing server.
 2. Preserve diagnostic evidence privately before intentionally reducing old log retention.
 3. Install only the journal drop-in, restart systemd-journald, and verify the effective settings with `systemd-analyze cat-config systemd/journald.conf`. Rotation/vacuum of existing archived journals is a separate, explicit maintenance action; never remove arbitrary files under `/var/log` or containerd directories.
-4. With approval for the cluster maintenance window, restart the existing k3s service to load its already-configured storage policy. Do not upgrade binaries, weaken eviction thresholds, bypass admission or lower the work guard to claim recovery.
+4. With approval for the cluster maintenance window, reload the existing k3s service to load its storage policy. Prefer `sudo /usr/local/bin/k3s-killall.sh && sudo systemctl start k3s-agent` (or `k3s` on a server) over plain `systemctl restart`: the unit's `KillMode=process` can orphan the old containerd process across a plain restart. Do not upgrade binaries, weaken eviction thresholds, bypass admission or lower the work guard to claim recovery.
 5. Verify the live kubelet config, not merely the file on disk:
 
    `kubectl --kubeconfig ~/kubeconfig-homelab --server=https://192.168.1.2:6443 --insecure-skip-tls-verify=false --request-timeout=20s get --raw /api/v1/nodes/agent-1/proxy/configz`
 
-   Check `imageGCHighThresholdPercent=70`, `imageGCLowThresholdPercent=50`, `imageMaximumGCAge=24h0m0s`, and the complete expected eviction/reservation configuration. A successful bootstrap/file copy is not proof the long-running kubelet has reloaded it.
+   Check `imageGCHighThresholdPercent=70`, `imageGCLowThresholdPercent=50`, `imageMaximumGCAge=24h0m0s`, `shutdownGracePeriod=1m30s`, `shutdownGracePeriodCriticalPods=30s`, and the complete expected eviction/reservation configuration. A successful bootstrap/file copy is not proof the long-running kubelet has reloaded it.
 
 6. Read actual `statvfs` available bytes, image-GC events, pod identity/readiness/restart changes, and the work guard state. Exercise the HTTPS route and a real minimal provider call after recovery. Record unmet capacity requirements honestly; a single HTTP 200 is not proof that sustained builds fit.
 

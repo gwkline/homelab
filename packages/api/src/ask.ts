@@ -33,6 +33,9 @@ export const AskResult = Schema.Union([
 export type AskResult = typeof AskResult.Type;
 
 export const AskRpcs = RpcGroup.make(
+  Rpc.make("AskModelStatus", {
+    success: Schema.Literals(["configured", "unconfigured"]),
+  }).annotate(Rpc.TracingEnabled, "none"),
   Rpc.make("AskHomelab", {
     payload: AskInput.fields,
     success: AskResult,

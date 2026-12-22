@@ -7,20 +7,38 @@ import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { ActionControls } from "../action-controls.ts";
-import { AskCommands, AskHomelab } from "./ask-command.ts";
+import { readQuery } from "../data/reading.ts";
+import { AskHomelab, AskServices } from "./ask-command.ts";
+import { AskModelStatus } from "./ask-model-status.ts";
 
 import "./ask.css";
 
 const messages = UiSchema.TaggedEnum({
   DraftChanged: { value: Schema.String },
   Finished: { result: AskResult },
-  Submit: {},
+  Submit: { retry: Schema.Boolean },
 });
 
 const exchange = Schema.Struct({
   question: Schema.String,
   result: Schema.NullOr(AskResult),
 });
+
+const replyStatus = (result: AskResult | null) => {
+  if (result === null) {
+    return "Gathering evidence and waiting for an answer…";
+  }
+  return result._tag === "unavailable" ? "No answer came back." : null;
+};
+
+const configurationStatus = (unconfigured: boolean, down: boolean) => {
+  if (unconfigured) {
+    return "Ask is off because no chat model is configured.";
+  }
+  return down
+    ? "Ask couldn’t check the chat model configuration."
+    : "Checking whether Ask is configured…";
+};
 
 const Page = Html.component({
   children: ({ model }) => {
@@ -40,6 +58,7 @@ const Page = Html.component({
     exchanges: Schema.Array(exchange),
   }),
   name: "AskHomelab",
+  queries: { status: { args: () => ({}), query: AskModelStatus } },
 }).make({
   init: () => ({ draft: "", exchanges: [] }),
   update: {
@@ -52,10 +71,17 @@ const Page = Html.component({
           })
         : $.model;
     },
-    Submit: ($) => {
+    Submit: ($, { retry }) => {
       const { draft, exchanges } = $.model;
-      const question = draft.trim();
-      if (question === "" || exchanges.at(-1)?.result === null) {
+      const last = exchanges.at(-1);
+      if (
+        last?.result === null ||
+        (retry && last?.result?._tag !== "unavailable")
+      ) {
+        return $.model;
+      }
+      const question = retry ? (last?.question ?? "") : draft.trim();
+      if (question === "") {
         return $.model;
       }
       const history = exchanges
@@ -70,8 +96,11 @@ const Page = Html.component({
             : []
         );
       return $.evolve({
-        draft: "",
-        exchanges: [...exchanges, { question, result: null }],
+        draft: retry ? draft : "",
+        exchanges: [
+          ...(retry ? exchanges.slice(0, -1) : exchanges),
+          { question, result: null },
+        ],
       }).run(
         AskHomelab.make({ history, question }).pipe(
           Command.match({
@@ -86,15 +115,14 @@ const Page = Html.component({
   view: (h, model) => {
     const last = model.exchanges.at(-1)?.result;
     const pending = last === null;
+    const status = readQuery(h.queries.status);
+    const unconfigured =
+      last?._tag === "unconfigured" || status.data === "unconfigured";
+    const configured = status.data === "configured" && !unconfigured;
     const target =
       last?._tag === "answered" ? last.proposal?.target : undefined;
     return PageLayout(h, {
       body: h.div.class("ask-page").children(
-        h.p
-          .class("ask-help")
-          .children(
-            "Ask about your machines, pods, metrics, or runbooks. Check the sources before acting."
-          ),
         h.div
           .attrs({ "aria-label": "Conversation", role: "log" })
           .class("ask-conversation")
@@ -133,13 +161,13 @@ const Page = Html.component({
                                   )
                                 ),
                                 h.ul.children(
-                                  result.coverage.map((status) =>
-                                    h.li.children(status)
+                                  result.coverage.map((source) =>
+                                    h.li.children(source)
                                   )
                                 )
                               )
                             )
-                        : h.p.children(statusOf(result))
+                        : h.p.children(replyStatus(result))
                     )
                 )
             )
@@ -149,34 +177,70 @@ const Page = Html.component({
               .class("ask-action")
               .children(
                 h.p.children(
-                  `Suggested action for ${target.namespace}/${target.name}. Operators with action access can open the confirmation here.`
+                  `Suggested action for ${target.namespace}/${target.name}. Nothing has changed.`
                 ),
                 h.children.action()
               )
           : null,
-        h.form
-          .class("ask-form")
-          .on("submit", () => messages.Submit(), { preventDefault: true })
-          .children(
-            TextField(h, {
-              id: "ask-question",
-              label: "Your question",
-              onUpdate: (value) => messages.DraftChanged({ value }),
-              placeholder: "Which machines need attention?",
-              value: model.draft,
-            }),
-            Button(h, {
-              disabled: pending || model.draft.trim() === "",
-              label: "Ask",
-              type: "submit",
-              variant: "primary",
-            })
-          ),
-        h.p
-          .class("ask-help")
-          .children(
-            "Ask about logs to include recent redacted lines. This conversation is kept only while this page is open."
-          )
+        configured
+          ? h.div.class("ask-composer").children(
+              last?._tag === "unavailable" &&
+                h.div.children(
+                  Button(h, {
+                    label: "Retry last question",
+                    onClick: messages.Submit({ retry: true }),
+                    variant: "secondary",
+                  })
+                ),
+              h.form
+                .class("ask-form")
+                .on("submit", () => messages.Submit({ retry: false }), {
+                  preventDefault: true,
+                })
+                .children(
+                  TextField(h, {
+                    id: "ask-question",
+                    label: "Your question",
+                    onUpdate: (value) => messages.DraftChanged({ value }),
+                    placeholder: "Which machines need attention?",
+                    value: model.draft,
+                  }),
+                  Button(h, {
+                    disabled: pending || model.draft.trim() === "",
+                    label: "Ask",
+                    type: "submit",
+                    variant: "primary",
+                  })
+                ),
+              h.p
+                .class("ask-help")
+                .children(
+                  "Ask about machines, pods, or runbooks. Mention logs to include recent redacted lines."
+                )
+            )
+          : h.div
+              .class("ask-composer")
+              .children(
+                h.p
+                  .attrs({ role: "status" })
+                  .children(
+                    configurationStatus(unconfigured, status.state === "down")
+                  ),
+                (unconfigured || status.state === "down") &&
+                  h.p
+                    .class("ask-help")
+                    .children(
+                      "Go directly to ",
+                      h.a.attr("href", "/issues").children("Issues"),
+                      ", ",
+                      h.a.attr("href", "/logs").children("Logs"),
+                      ", or ",
+                      h.a
+                        .attr("href", "/knowledge")
+                        .children("Knowledge search"),
+                      "."
+                    )
+              )
       ),
       layout: "explorer",
       title: "Ask the homelab",
@@ -184,13 +248,4 @@ const Page = Html.component({
   },
 });
 
-const statusOf = (result: AskResult | null) => {
-  if (result === null) {
-    return "Checking Console sources…";
-  }
-  return result._tag === "unconfigured"
-    ? "No chat model is configured for Console."
-    : "The chat model didn’t return an answer. Try asking again.";
-};
-
-export const AskPageLive = Component.provide(Page, [AskCommands]);
+export const AskPageLive = Component.provide(Page, [AskServices]);
