@@ -5,11 +5,13 @@ Continuous delivery for this repo's workloads. A CronJob in `agents` runs [deplo
 ## Each pass
 
 1. **Pick a commit.** Clone `main`. One anonymous GitHub API call (the limit is 60 an hour per source IP) lists the last 100 CI runs on `main`. The deployer deploys the newest of the last 100 first-parent commits that has a successful `ci` run. The log shows the state of HEAD's newest CI run and the commit it deploys. If none of the 100 is green, or the API is unreachable, it applies nothing and the Job fails.
-2. **Render.** Run `kubectl kustomize` on each target at that commit, and keep only the kinds the deployer owns (the `targets` list in `deploy.sh`).
+2. **Render.** Sparsely check out the target bases and their shared components at that commit, then run `kubectl kustomize` on each target and keep only the kinds the deployer owns (the `targets` list in `deploy.sh`).
 3. **Pin images.** Every `ghcr.io/gwkline/homelab/<image>:latest` becomes a digest. The digest comes from the `sha-<short>` tag of the newest green commit, at or before the deployed one, that rebuilt the image. CI rebuilds an image only when its inputs changed since the last green run, so that build has the deployed commit's inputs. `:latest` is never read, because a red run or a re-run can move it.
 4. **Dry run.** `kubectl diff --server-side` is the apply run as a server-side dry run, so admission checks every object first. In particular, policy-controller rejects an unsigned digest. Any error stops the pass before anything changes. If nothing differs, nothing is applied.
 5. **Apply.** `kubectl apply --server-side --field-manager=deployer --force-conflicts`. Fields the manifests set follow git. Fields they leave out keep their live values. That is why no manifest sets `suspend`: an operator's suspend survives.
 6. **Health.** `kubectl rollout status --timeout=150s` runs on every Deployment and StatefulSet in the targets. One that isn't rolled out and ready fails the Job.
+
+The Console's Apps detail shows each workload's applied Git revision and its last successful sync. The deployer records the two most recent distinct healthy pod templates on the workload itself; a failed rollout does not replace the last known-good template. History starts after an updated deployer runs, and a workload recreated with a new identity starts with no history.
 
 ## Alerts
 
@@ -48,3 +50,9 @@ Undo with `"suspend":false`. Resume the deployer first, so a fix merged during t
 ## Rollback
 
 Revert the commit on `main`. The deployer rolls back once the revert's CI is green. `kubectl rollout undo` lasts only until the next pass, unless the deployer is suspended.
+
+Console action operators can pause new runs from **Apps**, wait for any running sync to finish, then choose **Roll back app** on an eligible app's detail. This queues one request at a time in `agents/deployer-rollback`. A separate deployer CronJob checks the queue every minute, including while regular syncs are paused. It verifies the paused schedule, workload identity and previous good revision, then restores the recorded pod template and checks the rollout. It does not restore related objects or replica counts. Apps detail shows the latest request's pending, applied or failed outcome, and **Activity** records the audited request and revision. The Console and its executor are protected from Console actions. Resuming reapplies the latest green revision from `main`.
+
+For StatefulSets, the worker replaces unready pods from the old revision when the controller would otherwise wait for them. It records the restored revision as good only after the rollout is healthy. Rollback uses the same server-side apply manager as regular sync, so resuming also removes settings that the latest Git version no longer declares.
+
+To enable the controls after deployment, manually apply `deploy/deployer/base`, then the Console's `action-admission.yaml` and `action-rbac.yaml` with `kubectl apply -f` before enabling the controls. Apply admission before RBAC so the queue grant cannot be used to change outcomes.

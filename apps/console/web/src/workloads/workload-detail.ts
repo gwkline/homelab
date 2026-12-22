@@ -7,6 +7,7 @@ import type { LabelSelector } from "@homelab/domain/replicaset";
 
 import { localTimestamp } from "../data/time.ts";
 import { AppRoute } from "../registry/routes.ts";
+import { AppDeployerStatus } from "./deployer-status.ts";
 import { Instances } from "./workload-instances.ts";
 import { ReadinessLine } from "./workloads-list.ts";
 import type { Group } from "./workloads-model.ts";
@@ -188,6 +189,7 @@ export const WorkloadDetail = Page.fragment(
             .class("app-detail")
             .children(
               ReadinessLine(h, selected),
+              AppDeployerStatus(h, selected),
               h.children.actions(),
               h.h2.children("Instances"),
               selected.pods.length === 0

@@ -6,7 +6,6 @@ import { Schema } from "effect";
 import { Command, Component, Router } from "effect/ui";
 import { Html } from "effect/ui/html";
 
-import { ActionControls } from "./action-controls.ts";
 import { AppMessage } from "./app-message.ts";
 import { MachineSavedFilter } from "./machines/saved-filter-decode.ts";
 import { childrenOf, navEntries } from "./registry/index.ts";
@@ -14,6 +13,7 @@ import { AppRoute } from "./registry/routes.ts";
 import { CommandPaletteLazy } from "./shell/command-palette-lazy.ts";
 import { lazyFallback } from "./shell/lazy-fallback.ts";
 import { MissingPage } from "./shell/missing-page.ts";
+import { PaletteActionControls } from "./shell/palette-action-controls.ts";
 import {
   afterScheduledFocus,
   focusPaletteInput,
@@ -38,7 +38,7 @@ const AppDef = Html.component({
     ...childrenOf($.model.route, $.props.initialSavedFilters),
     action:
       $.model.action !== null &&
-      Component.child(ActionControls, {
+      Component.child(PaletteActionControls, {
         key: JSON.stringify($.model.action),
         onEmit: () => AppMessage.ActionDismissed(),
         props: { actions: [], initial: $.model.action },
@@ -226,7 +226,7 @@ const AppNoDeps = AppDef.make({
                 h.p.attr("role", "status").children("Opening search…"),
             })
           : null,
-        h.children.action()
+        h.children.action({ fallback: (state) => lazyFallback(h, state) })
       ),
 });
 

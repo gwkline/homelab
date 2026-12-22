@@ -38,9 +38,12 @@ head=$(sed -n 1p "$work/commits")
 # One anonymous GitHub API call per pass (the limit is 60 an hour). A commit is
 # green when any of its CI runs succeeded, the rule CI's `changes` job uses to
 # decide which images to rebuild.
-if ! curl -fsS "https://api.github.com/repos/${repo}/actions/workflows/ci.yaml/runs?branch=main&per_page=100" |
-  ci_runs >"$work/runs"; then
+if ! curl -fsS -o "$work/ci-runs.json" "https://api.github.com/repos/${repo}/actions/workflows/ci.yaml/runs?branch=main&per_page=100"; then
   echo "cannot read CI runs from the GitHub API; applying nothing" >&2
+  exit 1
+fi
+if ! ci_runs <"$work/ci-runs.json" >"$work/runs"; then
+  echo "cannot parse CI runs from the GitHub API; applying nothing" >&2
   exit 1
 fi
 awk '$3 == "success" { print $1 }' "$work/runs" >"$work/green"
@@ -50,7 +53,7 @@ if ! sha=$(newest_green "$work/commits" "$work/green"); then
   exit 1
 fi
 echo "deploying $(short "$sha"): the newest commit with a successful ci run"
-git -c advice.detachedHead=false checkout -q "$sha"
+checkout_targets "$sha" "$targets"
 
 # Rendering keeps each base's labels and namespace. kustomize writes to a file
 # first so a failed render stops the run instead of yielding a short stream.
@@ -85,6 +88,10 @@ while read -r ref; do
   pin_image "$ref" "$d" "$rendered"
 done <"$work/refs"
 
+workloads <"$rendered" >"$work/workloads"
+kubectl create --dry-run=client --validate=false -f "$rendered" -o json >"$work/objects"
+deployer_objects "$sha" <"$work/objects" >"$work/pinned.json"
+
 # Server-side apply: the API server merges per field owner, so an unchanged
 # manifest is a no-op, and a field the manifests leave out (a CronJob's
 # suspend) keeps whatever an operator set. --force-conflicts: for the fields
@@ -96,12 +103,12 @@ ssa="--server-side --field-manager=deployer --force-conflicts"
 # an admission rejection.
 rc=0
 # shellcheck disable=SC2086 # ssa is a word list
-kubectl diff $ssa -f "$rendered" || rc=$?
+kubectl diff $ssa -f "$work/pinned.json" || rc=$?
 case "$rc" in
   0) echo "$(short "$sha"): no changes" ;;
   1)
     # shellcheck disable=SC2086
-    kubectl apply $ssa -f "$rendered"
+    kubectl apply $ssa -f "$work/pinned.json"
     ;;
   *)
     echo "server-side dry run failed; applying nothing" >&2
@@ -113,9 +120,8 @@ esac
 # this pass or not; otherwise the Job fails (../README.md: Alerts).
 rc=0
 pids=
-workloads <"$rendered" >"$work/workloads"
 while read -r ns workload; do
-  kubectl -n "$ns" rollout status "$workload" --timeout=150s &
+  sync_workload "$ns" "$workload" "$sha" &
   pids="$pids $!"
 done <"$work/workloads"
 for pid in $pids; do
