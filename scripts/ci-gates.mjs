@@ -20,8 +20,7 @@ const required = new Map([
 ]);
 
 const tsFixturesName = "TypeScript fixture tests";
-const nodeFixtureCommand =
-  "node --test apps/factory/orchestrator/tests/worker-job.test.ts";
+const nodeFixtureFiles = ["apps/factory/orchestrator/tests/worker-job.test.ts"];
 const vitestFixtureSuites = [
   "deploy/image-policy",
   "deploy/work-t3code",
@@ -42,18 +41,18 @@ const tsFixtureProblems = (step) => {
     }
   }
   const run = String(step.run);
-  if (
-    !run.split("\n").some((line) => {
-      const command = line.trim();
-      return (
-        command === nodeFixtureCommand ||
-        command.startsWith(`${nodeFixtureCommand} `)
-      );
+  const nodeArgs = new Set(
+    run.split("\n").flatMap((line) => {
+      const [command, flag, ...args] = line.trim().split(/\s+/u);
+      return command === "node" && flag === "--test" ? args : [];
     })
-  ) {
-    problems.push(
-      `validate TypeScript fixtures must run ${nodeFixtureCommand}`
-    );
+  );
+  for (const fixture of nodeFixtureFiles) {
+    if (!nodeArgs.has(fixture)) {
+      problems.push(
+        `validate TypeScript fixtures must run node --test ${fixture}`
+      );
+    }
   }
   const words = new Set(run.split(/[\s;]+/u));
   for (const suite of vitestFixtureSuites) {
@@ -260,6 +259,7 @@ const missingConsoleDisposableOptInFixture = (workflow) => {
 };
 
 const workflow = YAML.parse(readFileSync(".github/workflows/ci.yaml", "utf-8"));
+const [nodeFixture] = nodeFixtureFiles;
 const [fixtureSuite] = vitestFixtureSuites;
 const fixtures = [
   [missingUnitFixture(workflow), "Unit tests (including Console)"],
@@ -283,9 +283,9 @@ const fixtures = [
   [
     changedTypeScriptFixtures(workflow, (step) => ({
       ...step,
-      run: step.run.replace(nodeFixtureCommand, ""),
+      run: step.run.replace(nodeFixture, ""),
     })),
-    `TypeScript fixtures must run ${nodeFixtureCommand}`,
+    `TypeScript fixtures must run node --test ${nodeFixture}`,
   ],
   [
     changedTypeScriptFixtures(workflow, (step) => ({
@@ -305,6 +305,14 @@ for (const [fixture, expected] of fixtures) {
     console.error("ci gates: missing-gate regression fixture was not caught");
     process.exit(1);
   }
+}
+const reorderedNodeFixtures = changedTypeScriptFixtures(workflow, (step) => ({
+  ...step,
+  run: step.run.replace("node --test ", "node --test new.test.ts "),
+}));
+if (problemsFor(reorderedNodeFixtures).length) {
+  console.error("ci gates: reordered Node fixtures were rejected");
+  process.exit(1);
 }
 const problems = problemsFor(workflow);
 if (problems.length) {
