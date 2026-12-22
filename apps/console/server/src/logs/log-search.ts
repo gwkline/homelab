@@ -41,16 +41,17 @@ const endpointOf = (base: string | undefined) => {
 };
 
 const logQl = ({ namespace, query, service }: LogSearchInput): string => {
-  const matchers = [
+  const namespaceMatcher =
     namespace === ""
       ? 'namespace=~"agents|sandbox"'
-      : `namespace=${JSON.stringify(namespace)}`,
-  ];
-  if (service !== "") {
-    matchers.push(`workload=${JSON.stringify(service)}`);
-  }
+      : `namespace=${JSON.stringify(namespace)}`;
+  const name = JSON.stringify(service);
+  const serviceFilter =
+    service === ""
+      ? ""
+      : ` | workload=${name} or (workload="" and container=${name})`;
   const lineFilter = query === "" ? "" : ` |= ${JSON.stringify(query)}`;
-  return `{${matchers.join(",")}}${lineFilter}`;
+  return `{${namespaceMatcher}}${serviceFilter}${lineFilter}`;
 };
 
 const requestFailed = () => "Loki request failed" as const;
@@ -96,10 +97,11 @@ const projectEntries = (
   response.data.result
     .flatMap(({ stream, values }) => {
       const { namespace } = stream;
+      const service = stream.workload || stream.container || "";
       if (
         (namespace !== "agents" && namespace !== "sandbox") ||
         (input.namespace !== "" && input.namespace !== namespace) ||
-        (input.service !== "" && input.service !== stream.workload)
+        (input.service !== "" && input.service !== service)
       ) {
         return [];
       }
@@ -113,7 +115,7 @@ const projectEntries = (
                 line: display,
                 namespace,
                 pod: (stream.pod ?? "").slice(0, 253),
-                service: (stream.workload ?? "").slice(0, 100),
+                service: service.slice(0, 100),
               },
             ]
           : [];

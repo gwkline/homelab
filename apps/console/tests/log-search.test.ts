@@ -36,7 +36,7 @@ describe("Log search", () => {
           expect(url.origin).toBe(base);
           expect(url.pathname).toBe("/loki/api/v1/query_range");
           expect(url.searchParams.get("query")).toBe(
-            `{namespace="agents",workload=${JSON.stringify(service)}} |= ${JSON.stringify(query)}`
+            `{namespace="agents"} | workload=${JSON.stringify(service)} or (workload="" and container=${JSON.stringify(service)}) |= ${JSON.stringify(query)}`
           );
           expect(url.searchParams.get("limit")).toBe("100");
           expect(url.searchParams.get("direction")).toBe("backward");
@@ -52,6 +52,39 @@ describe("Log search", () => {
           entries: [],
         });
       })
+  );
+
+  it.effect("finds services by container when Alloy omits workload", () =>
+    Effect.gen(function* () {
+      const service = "knowledge-retrieval";
+      const search = makeLogSearch(base, (target) => {
+        expect(new URL(String(target)).searchParams.get("query")).toBe(
+          '{namespace=~"agents|sandbox"} | workload="knowledge-retrieval" or (workload="" and container="knowledge-retrieval")'
+        );
+        return Promise.resolve(
+          result([
+            {
+              stream: { container: service, namespace: "agents" },
+              values: [["2", "retrieval ready"]],
+            },
+            {
+              stream: {
+                container: service,
+                namespace: "agents",
+                workload: "other-workload",
+              },
+              values: [["1", "not the requested service"]],
+            },
+          ])
+        );
+      });
+      expect(yield* search({ ...blank, service })).toEqual({
+        _tag: "available",
+        entries: [
+          expect.objectContaining({ line: "retrieval ready", service }),
+        ],
+      });
+    })
   );
 
   it.effect(
