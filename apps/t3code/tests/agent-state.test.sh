@@ -157,12 +157,24 @@ first_inode=$(inode "$saved")
 agent_state_save "$HOME_DIR" "$STATE" || die "unchanged idle database save failed"
 [ "$(inode "$saved")" = "$first_inode" ] || die "unchanged idle database was rewritten"
 
-# A long-idle snapshot is refreshed periodically even when metadata is stable.
+# Unchanged snapshots are NOT rewritten at 31 minutes (the old 30m cap), but
+# are refreshed once they age past the 24-hour ceiling even when metadata is
+# stable.
 python3 - "$AGENT_STATE_SQLITE_CACHE" <<'__PY__'
 import json, pathlib, sys, time
 for path in pathlib.Path(sys.argv[1]).glob('*.json'):
     record = json.loads(path.read_text())
     record['recorded_ns'] = time.time_ns() - 31 * 60 * 1_000_000_000
+    path.write_text(json.dumps(record))
+__PY__
+agent_state_save "$HOME_DIR" "$STATE" || die "31m idle save failed"
+[ "$(inode "$saved")" = "$first_inode" ] || die "unchanged snapshot was rewritten at 31 minutes"
+
+python3 - "$AGENT_STATE_SQLITE_CACHE" <<'__PY__'
+import json, pathlib, sys, time
+for path in pathlib.Path(sys.argv[1]).glob('*.json'):
+    record = json.loads(path.read_text())
+    record['recorded_ns'] = time.time_ns() - (24 * 60 * 60 + 60) * 1_000_000_000
     path.write_text(json.dumps(record))
 __PY__
 agent_state_save "$HOME_DIR" "$STATE" || die "periodic refresh failed"
