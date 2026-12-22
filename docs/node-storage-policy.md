@@ -4,7 +4,7 @@ Work data, personal data, container images and system logs currently share the n
 
 ## Capacity and retention
 
-- Keep `bootstrap/k3s-config.yaml` image GC at 70% high / 50% low. Image GC removes unused runtime images, not PVC contents or user worktrees. The low target may be unattainable if persistent data plus required images already exceed it; treat that as a capacity constraint, not permission to delete user files.
+- Keep `bootstrap/k3s-config.yaml` image GC at 70% high / 50% low and install `bootstrap/kubelet-config.yaml` (`imageMaximumGCAge: 24h`, loaded via `kubelet-arg: config=/etc/rancher/k3s/kubelet-config.yaml`). Threshold-only GC never runs on nodes sitting below 70% disk (such as `gkline-desktop`), so `imageMaximumGCAge` evicts unused deploy images after 24h regardless of disk percentage. Image GC removes unused runtime images, not PVC contents or user worktrees. The low target may be unattainable if persistent data plus required images already exceed it; treat that as a capacity constraint, not permission to delete user files.
 - Install `bootstrap/journald.conf` to bound persistent system journals to 512 MiB, with a 25 GiB free-space preference, a 64 MiB journal-file bound and a 14-day retention ceiling. This does not control kubelet container logs, Loki data, syslog files, package caches or worktree output. Journal retention is not a filesystem quota and cannot reclaim space held by other writers.
 - For heavy development, provision a larger dedicated work volume or use an explicitly approved remote build/export destination. Preserve both work claims, Git refs/dirty/untracked/ignored files, benchmark results, authentication and T3 continuity during migration; retain the original copy until restore verification. Do not relocate employer data to a personal/cloud destination without approval.
 
@@ -20,7 +20,7 @@ Do not rerun the entire bootstrap merely to activate storage settings: it can up
 
    `kubectl --kubeconfig ~/kubeconfig-homelab --server=https://192.168.1.2:6443 --insecure-skip-tls-verify=false --request-timeout=20s get --raw /api/v1/nodes/agent-1/proxy/configz`
 
-   Check `imageGCHighThresholdPercent=70`, `imageGCLowThresholdPercent=50`, and the complete expected eviction/reservation configuration. A successful bootstrap/file copy is not proof the long-running kubelet has reloaded it.
+   Check `imageGCHighThresholdPercent=70`, `imageGCLowThresholdPercent=50`, `imageMaximumGCAge=24h0m0s`, and the complete expected eviction/reservation configuration. A successful bootstrap/file copy is not proof the long-running kubelet has reloaded it.
 
 6. Read actual `statvfs` available bytes, image-GC events, pod identity/readiness/restart changes, and the work guard state. Exercise the HTTPS route and a real minimal provider call after recovery. Record unmet capacity requirements honestly; a single HTTP 200 is not proof that sustained builds fit.
 

@@ -22,6 +22,10 @@ kube-apiserver-arg:
   - audit-log-maxsize=100
 
 kubelet-arg:
+  # Drop-in KubeletConfiguration for fields without CLI flags (such as
+  # imageMaximumGCAge). k3s merges this into its kubelet config-dir on top of
+  # 00-k3s-defaults.conf.
+  - config=/etc/rancher/k3s/kubelet-config.yaml
   # The default image GC thresholds (85/80) sit at the eviction line, so pulls
   # raced eviction on a full disk. Start GC at 70% used, stop at 50%.
   - image-gc-high-threshold=70

@@ -1,0 +1,10 @@
+# KubeletConfiguration drop-in, installed by bootstrap.sh as
+# /etc/rancher/k3s/kubelet-config.yaml and loaded via k3s-config.yaml
+# (`kubelet-arg: config=/etc/rancher/k3s/kubelet-config.yaml`). k3s copies this
+# into its managed kubelet config drop-in directory on top of 00-k3s-defaults.conf.
+apiVersion: kubelet.config.k8s.io/v1beta1
+kind: KubeletConfiguration
+# Garbage-collect unused images after 24h even when root disk usage stays below
+# image-gc-high-threshold (70%). On large-disk nodes like gkline-desktop,
+# threshold-only GC never runs and old deploy builds accumulate indefinitely.
+imageMaximumGCAge: 24h
