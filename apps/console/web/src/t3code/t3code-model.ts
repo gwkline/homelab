@@ -135,7 +135,7 @@ export const t3CodeRuntimes = (
   }
   return [
     ...standalone,
-    ...sets.values().map((workload) => {
+    ...[...sets.values()].map((workload) => {
       const instances = pods.filter((pod) => belongsTo(pod, workload));
       const launches = routesByRuntime.get(keyOf(workload)) ?? [];
       return {
