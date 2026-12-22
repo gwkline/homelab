@@ -6,6 +6,7 @@
   "exports": {
     "./actions": "./src/actions.ts",
     "./action-policy": "./src/action-policy.ts",
+    "./ask": "./src/ask.ts",
     "./change": "./src/change.ts",
     "./console": "./src/console.ts",
     "./errors/catalogue": "./src/errors/catalogue.ts",

@@ -20,6 +20,7 @@ import {
 } from "@homelab/victoriametrics/fake";
 import { Clock, Layer } from "effect";
 
+import { AskModelFixture } from "./ask/model.ts";
 import { pinnedClock } from "./dev-clock.ts";
 import { KnowledgeSearchFixture } from "./knowledge/knowledge-search-fixture.ts";
 import { LocalDiskFixtureSource } from "./local-disk-fixture.ts";
@@ -122,7 +123,8 @@ const server = consoleServer(
   metrics,
   localDiskFixture,
   KnowledgeSearchFixture(knowledgeFixtureState),
-  LogSearchFixture
+  LogSearchFixture,
+  AskModelFixture
 ).pipe(
   clockLayer === undefined
     ? (self) => self
