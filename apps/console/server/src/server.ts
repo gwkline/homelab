@@ -23,6 +23,7 @@ import { actionProxy } from "./action-proxy.ts";
 import { contentTypeOf } from "./assets.ts";
 import { tailnetHandshakeAuth } from "./auth/tailnet-handshake.ts";
 import { timelineRpc } from "./feeds/events/timeline-rpc.ts";
+import { externalSecretsRpc } from "./feeds/external-secrets.ts";
 import { jobsRpc } from "./feeds/jobs/jobs-rpc.ts";
 import { servicesRpc } from "./feeds/services/services-rpc.ts";
 import { workloadsRpc } from "./feeds/workloads/workloads-rpc.ts";
@@ -250,6 +251,7 @@ export const consoleServer = (
             stateDependencies(fold, metrics),
             Layer.mergeAll(
               servicesRpc(kubernetes),
+              externalSecretsRpc(kubernetes),
               workloadsRpc(kubernetes),
               jobsRpc(kubernetes),
               timelineRpc(kubernetes),

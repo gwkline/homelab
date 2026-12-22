@@ -1,10 +1,15 @@
+import { allowsManualRefresh } from "@homelab/domain/external-secrets";
 import { Schema } from "effect";
-import { UiSchema } from "effect/ui";
+import { AsyncResult } from "effect/reactivity";
+import { Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
+import { resyncControl } from "../action-choices.ts";
+import { ActionControls } from "../action-controls.ts";
 import { WatchBatch } from "../jobs/jobs-queries.ts";
 import { WatchMachines } from "../machines/queries.ts";
 import { WatchWorkloads } from "../workloads/workloads-queries.ts";
+import { WatchExternalSecrets } from "./external-secrets-query.ts";
 import { PhotosCapacity } from "./photos-capacity.ts";
 
 export const OverviewMessage = UiSchema.TaggedEnum({
@@ -16,6 +21,28 @@ export const OverviewMessage = UiSchema.TaggedEnum({
 });
 
 export const OverviewDef = Html.component({
+  children: ({ queries }) => {
+    const result = queries.externalSecrets;
+    const actions = new Map(
+      AsyncResult.isSuccess(result) && result.value.secrets.status === "live"
+        ? result.value.secrets.rows.flatMap((row) => {
+            const eligible = allowsManualRefresh(
+              row.refreshPolicy,
+              row.refreshInterval
+            )
+              ? resyncControl(row)
+              : [];
+            return eligible.length ? [[row.uid, eligible] as const] : [];
+          })
+        : []
+    );
+    return {
+      resync: Component.childMany(ActionControls, {
+        keys: actions.keys(),
+        props: (uid) => ({ actions: actions.get(uid) ?? [], initial: null }),
+      }),
+    };
+  },
   message: OverviewMessage,
   model: Schema.Struct({
     hover: Schema.NullOr(
@@ -30,6 +57,7 @@ export const OverviewDef = Html.component({
   props: Schema.Struct({ title: Schema.String }),
   queries: {
     batch: { args: () => ({}), query: WatchBatch },
+    externalSecrets: { args: () => ({}), query: WatchExternalSecrets },
     machines: { args: () => ({}), query: WatchMachines },
     photos: { args: () => ({}), query: PhotosCapacity },
     workloads: { args: () => ({}), query: WatchWorkloads },

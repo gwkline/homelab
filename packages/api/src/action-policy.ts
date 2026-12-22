@@ -2,6 +2,13 @@ import type { ConsoleAction, PvcLookup } from "./actions.ts";
 
 const appNamespaces = new Set(["agents", "work"]);
 const operationsNamespace = "sandbox";
+const esoNamespaces = new Set([
+  "agents",
+  "database",
+  "sandbox",
+  "tailscale",
+  "work",
+]);
 const factoryName = (name: string) => name.startsWith("factory-");
 
 export const requiresName = (action: ConsoleAction) =>
@@ -43,6 +50,9 @@ export const isEligible = (action: ConsoleAction) => {
     return isBackupStorage(action.target);
   }
   const { name, namespace } = action.target;
+  if (action._tag === "ResyncExternalSecret") {
+    return esoNamespaces.has(namespace);
+  }
   if (action._tag === "PauseDeployer" || action._tag === "ResumeDeployer") {
     return (
       name === deployerSchedule.name && namespace === deployerSchedule.namespace

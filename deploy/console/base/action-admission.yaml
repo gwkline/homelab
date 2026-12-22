@@ -264,3 +264,36 @@ metadata:
 spec:
   policyName: console-actions-expand-backup
   validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: console-actions-external-secrets
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [external-secrets.io]
+        apiVersions: [v1]
+        operations: [UPDATE]
+        resources: [externalsecrets]
+  matchConditions:
+    - name: console-executor
+      expression: request.userInfo.username == 'system:serviceaccount:agents:console-actions'
+  variables:
+    - name: annotations
+      expression: object.metadata.?annotations.orValue({})
+    - name: previousAnnotations
+      expression: oldObject.metadata.?annotations.orValue({})
+  validations:
+    - expression: >-
+        object.spec == oldObject.spec && object.metadata.?labels == oldObject.metadata.?labels && object.metadata.?finalizers == oldObject.metadata.?finalizers && object.metadata.?ownerReferences == oldObject.metadata.?ownerReferences && 'force-sync' in variables.annotations && variables.annotations.all(key, key == 'force-sync' || (key in variables.previousAnnotations && variables.annotations[key] == variables.previousAnnotations[key])) && variables.previousAnnotations.all(key, key == 'force-sync' || key in variables.annotations)
+      message: Console may only change the force-sync annotation on an ExternalSecret.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: console-actions-external-secrets
+spec:
+  policyName: console-actions-external-secrets
+  validationActions: [Deny]
