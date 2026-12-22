@@ -16,7 +16,7 @@
     "format": "oxfmt .",
     "format:check": "oxfmt --check .",
     "typecheck": "effect-tsgo tsc -b --incremental tsconfig.check.json",
-    "test": "npm test --workspaces && npm --prefix apps/console test"
+    "test": "npm test -w apps/knowledge -w apps/knowledge-embedder -w apps/factory/collector -w apps/factory/github-app && vitest run"
   },
   "dependencies": {
     "@effect/opentelemetry": "4.2.1"
