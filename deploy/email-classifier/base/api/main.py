@@ -35,7 +35,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import joblib
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 from sentence_transformers import SentenceTransformer
 
@@ -184,8 +184,11 @@ def healthz() -> dict[str, bool]:
 
 
 @app.get("/readyz")
-def readyz() -> dict[str, bool]:
-    return {"ok": "clf" in STATE}
+def readyz(response: Response) -> dict[str, bool]:
+    ready = "clf" in STATE
+    if not ready:
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    return {"ok": ready}
 
 
 def neural_predict(neural: dict, email: EmailIn) -> tuple[str, dict]:

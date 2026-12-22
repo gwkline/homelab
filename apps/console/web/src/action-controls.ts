@@ -76,7 +76,10 @@ export const ActionControlsView = Html.component({
             onSuccess: () =>
               messages.Finished({
                 accepted: true,
-                text: "Action accepted by Kubernetes.",
+                text:
+                  next._tag === "RollbackApp"
+                    ? "Rollback requested. The deployer will process it."
+                    : "Action accepted by Kubernetes.",
               }),
           })
         )
@@ -187,13 +190,19 @@ const explanation = (action: ConsoleAction) => {
   if (action._tag === "DeletePod") {
     return "A controller may replace it. An unmanaged pod will not be restarted.";
   }
+  if (action._tag === "RollbackApp") {
+    return `Request restoration of the last known-good app template at ${action.previous.revision}. You can only request a rollback when the deployer is paused and no sync is running. Resuming the deployer may replace the restored revision.`;
+  }
+  if (action._tag === "ResumeDeployer") {
+    return "The deployer will sync from main again and may replace a rolled-back revision.";
+  }
   if (action._tag === "ResumeSchedule") {
     return "Kubernetes may run missed schedules.";
   }
   if (action._tag === "RunSchedule" || action._tag === "RetryJob") {
     return "This starts a separate run; it can run alongside an existing job.";
   }
-  if (action._tag === "SuspendSchedule") {
+  if (action._tag === "SuspendSchedule" || action._tag === "PauseDeployer") {
     return "New scheduled runs pause. Runs in progress continue.";
   }
   return "Kubernetes will replace the instances according to the rollout strategy.";
