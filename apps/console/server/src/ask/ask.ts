@@ -156,12 +156,15 @@ const sourceEvidence = (
       }))
     : []),
   ...(logs?._tag === "available"
-    ? logs.entries.slice(0, 5).map((entry, index) => ({
-        href: "/logs",
-        id: `log-${index + 1}`,
-        label: `Logs: ${entry.namespace}/${entry.service || entry.pod}`,
-        summary: entry.line,
-      }))
+    ? logs.entries.slice(0, 5).map((entry, index) => {
+        const dateTime = new Date(Number(entry.at.slice(0, -6))).toISOString();
+        return {
+          href: "/logs",
+          id: `log-${index + 1}`,
+          label: `Logs: ${entry.namespace}/${entry.service || entry.pod}`,
+          summary: `${dateTime} · ${entry.line}`,
+        };
+      })
     : []),
 ];
 

@@ -36,6 +36,9 @@ test("Ask grounds fixture answers and opens the existing confirmation without ex
   await expect(page.getByRole("log")).toContainText(
     "Here’s what Console found"
   );
+  const timestampedLog =
+    /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z · WARN query timed out; retrying in 2s/u;
+  await expect(page.getByRole("log")).toContainText(timestampedLog);
   await page.getByText(/Sources \(\d+\) and coverage/u).click();
   await expect(
     page.getByRole("link", { name: "Knowledge search integration" })
@@ -43,9 +46,13 @@ test("Ask grounds fixture answers and opens the existing confirmation without ex
   await expect(
     page.getByRole("link", { exact: true, name: "Machine usage" })
   ).toBeVisible();
+  const logLink = page.getByRole("link", {
+    name: "Logs: agents/knowledge-retrieval",
+  });
+  await expect(logLink).toBeVisible();
   await expect(
-    page.getByRole("link", { name: "Logs: agents/knowledge-retrieval" }).first()
-  ).toBeVisible();
+    page.getByRole("listitem").filter({ has: logLink })
+  ).toContainText(timestampedLog);
   await page.getByRole("button", { exact: true, name: "Delete pod" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("sandbox/crashy");
