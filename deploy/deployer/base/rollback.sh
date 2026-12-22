@@ -69,7 +69,7 @@ recover_stateful_rollback() {
     options=$(jq -nc --arg uid "$uid" --arg version "$version" '
       {apiVersion: "v1", kind: "DeleteOptions", preconditions: {uid: $uid, resourceVersion: $version}}
     ') || return 1
-    if ! printf '%s' "$options" | kubectl delete --raw "/api/v1/namespaces/$namespace/pods/$pod" -f - --request-timeout=10s; then
+    if ! printf '%s' "$options" | kubectl delete --raw "/api/v1/namespaces/$namespace/pods/$pod" -f - --request-timeout=10s >/dev/null; then
       return 1
     fi
   done <<EOF
