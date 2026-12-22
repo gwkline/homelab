@@ -2,9 +2,11 @@
 // TTL and storage limits, runs restricted, and gives the GitHub token only to
 // the clone initContainer.
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { readFileSync } from "node:fs";
 
 import { Effect, Result } from "effect";
+import { test } from "vitest";
+import { parseAllDocuments } from "yaml";
 
 import { buildWorkerJob } from "../worker-job.ts";
 import type { WorkerJobError, WorkerJobManifest } from "../worker-job.ts";
@@ -60,6 +62,41 @@ const securityProfile: TestProfile = {
 };
 
 const target = { issue: 7, repo: "gwkline/homelab" } as const;
+
+const deployedProfile = (name: string): unknown => {
+  const manifest = parseAllDocuments(
+    readFileSync(
+      new URL(
+        `../../../../deploy/factory/base/profile-${name}.yaml`,
+        import.meta.url
+      ),
+      "utf-8"
+    )
+  )[0]?.toJS();
+  return JSON.parse(manifest.data["profile.json"]);
+};
+
+test("the checked-in profiles match the rendering cases", () => {
+  for (const profile of [codePrProfile, securityProfile]) {
+    assert.deepEqual(deployedProfile(profile.name), profile);
+    assert.equal(profile.priorityClassName, "homelab-batch");
+  }
+});
+
+test("the Launchpad tick renders the same code-pr profile for its own repo", () => {
+  const job = render(codePrProfile, {
+    target: { ...target, repo: "gwkline/launchpad" },
+  });
+  for (const container of [cloneOf(job), workerOf(job)]) {
+    assert.deepEqual(
+      container.env.find(({ name }) => name === "FACTORY_REPO"),
+      {
+        name: "FACTORY_REPO",
+        value: "gwkline/launchpad",
+      }
+    );
+  }
+});
 
 const request = (
   profile: TestProfile,
@@ -178,6 +215,25 @@ test("the pod runs restricted and the agent never receives a credential", () => 
       assert.equal(workerNames.includes(forbidden), false);
     }
     assert.ok(envNames(cloneOf(job).env).includes("GH_TOKEN"));
+    assert.deepEqual(
+      cloneOf(job).env.find(({ name }) => name === "GH_TOKEN"),
+      {
+        name: "GH_TOKEN",
+        valueFrom: { secretKeyRef: { name: "github-token", key: "token" } },
+      }
+    );
+    assert.deepEqual(
+      workerOf(job).volumeMounts.find(({ name }) => name === "opencode-auth"),
+      {
+        mountPath: "/secrets/opencode",
+        name: "opencode-auth",
+        readOnly: true,
+      }
+    );
+    assert.equal(
+      cloneOf(job).volumeMounts.some(({ name }) => name === "opencode-auth"),
+      false
+    );
   }
 });
 
