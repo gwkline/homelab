@@ -18,6 +18,7 @@ import { OverviewRoute } from "../overview/overview-route.ts";
 import { PodRoute, PodsRoute } from "../pods/pods-route.ts";
 import { ServiceRoute, ServicesRoute } from "../services/services-route.ts";
 import { StorageRoute } from "../storage/storage-route.ts";
+import { T3CodeRoute } from "../t3code/t3code-route.ts";
 import { WorkloadsRoute } from "../workloads/workloads-route.ts";
 
 // The 404 catch-all stays last — Route.union tries members in order.
@@ -40,6 +41,7 @@ export const AppRoute = Route.union({
   Workloads: WorkloadsRoute,
   Service: ServiceRoute,
   Services: ServicesRoute,
+  T3Code: T3CodeRoute,
   NotFound: Route.make("/*", {}),
 });
 export type AppRoute = typeof AppRoute.Type;

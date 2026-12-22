@@ -25,6 +25,7 @@ const collectionRouteOfCommand: Record<string, () => AppRoute> = {
   "route:pods": () => AppRoute.Pods({}),
   "route:services": () => AppRoute.Services({}),
   "route:storage": () => AppRoute.Storage({}),
+  "route:t3code": () => AppRoute.T3Code({}),
   "route:workloads": () => AppRoute.Workloads({ params: { "*": "" } }),
 };
 
@@ -71,6 +72,12 @@ export const commandListOf = (
       keywords: ["workloads", "deployments"],
       section: "Navigate",
       title: "Apps",
+    },
+    {
+      id: "route:t3code",
+      keywords: ["t3code", "t3-code", "coding", "agent", "runtime"],
+      section: "Navigate",
+      title: "T3 Code",
     },
     {
       id: "route:issues",

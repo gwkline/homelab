@@ -18,6 +18,7 @@ import { OverviewNav } from "../overview/overview-route.ts";
 import { PodsNav } from "../pods/pods-route.ts";
 import { ServicesNav } from "../services/services-route.ts";
 import { StorageNav } from "../storage/storage-route.ts";
+import { T3CodeNav } from "../t3code/t3code-route.ts";
 import { WorkloadsNav } from "../workloads/workloads-route.ts";
 import type { NavEntry } from "./page.ts";
 import { AppRoute } from "./routes.ts";
@@ -80,6 +81,10 @@ const Storage = Component.lazy("StoragePage", () =>
   // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
   import("../storage/storage-page.ts").then((module) => module.StoragePageLive)
 );
+const T3Code = Component.lazy("T3CodePage", () =>
+  // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
+  import("../t3code/t3code-page.ts").then((module) => module.T3CodePageLive)
+);
 
 const machineDetail = (route: AppRoute) =>
   route._tag === "Machine" &&
@@ -94,6 +99,9 @@ const machineList = (
 ) =>
   (route._tag === "Machines" || route._tag === "Machine") &&
   Component.child(MachinesPage, { props: { route, savedFilters } });
+
+const t3CodeChild = (route: AppRoute) =>
+  route._tag === "T3Code" && Component.child(T3Code, {});
 
 // The shell's children are mounted only when their routes are shown.
 export const childrenOf = (
@@ -139,6 +147,7 @@ export const childrenOf = (
     }),
   storage:
     route._tag === "Storage" && Component.child(Storage, { props: { route } }),
+  t3code: t3CodeChild(route),
   workloads:
     route._tag === "Workloads" &&
     Component.child(Workloads, {
@@ -156,6 +165,7 @@ export const navEntries: readonly NavEntry[] = [
     ...WorkloadsNav,
     href: () => AppRoute.Workloads.href({ params: { "*": "" } }),
   },
+  { ...T3CodeNav, href: () => AppRoute.T3Code.href() },
   {
     ...JobsNav,
     href: () => AppRoute.Jobs.href(),

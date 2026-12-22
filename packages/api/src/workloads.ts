@@ -61,6 +61,7 @@ export const StatefulSetInventory = Schema.Struct({
   name: Schema.String,
   namespace: Schema.String,
   readyReplicas: Schema.Natural,
+  runsT3Code: Schema.optionalKey(Schema.Boolean),
   uid: Schema.optionalKey(Schema.String),
   updateStrategy: Schema.optionalKey(StatefulSetUpdateStrategy),
 });
@@ -76,6 +77,7 @@ export const WorkloadsWatch = Schema.Struct({
   replicaSetsStatus: WatchStatus,
   since: Schema.NullOr(Schema.String),
   statefulSets: Schema.optionalKey(Schema.Array(StatefulSetInventory)),
+  statefulSetsStatus: Schema.optionalKey(WatchStatus),
   status: WatchStatus,
 });
 export type WorkloadsWatch = typeof WorkloadsWatch.Type;
