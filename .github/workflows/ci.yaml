@@ -95,6 +95,13 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - name: Unit tests (including Console)
         run: npm test
+      - name: Host storage and desktop profile fixtures
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y acl attr rsync
+          npx effect-tsgo tsc -p deploy/work-t3code/src
+          npx effect-tsgo tsc -p deploy/t3code-desktop/node-profiles
+          npx vitest run deploy/work-t3code/src/tests deploy/t3code-desktop/node-profiles
 
   # The knowledge suites gated on DATABASE_URL (schema, channels, queue,
   # service lifecycle), against the cluster's Postgres extensions.
