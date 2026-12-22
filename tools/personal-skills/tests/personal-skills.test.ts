@@ -2,7 +2,8 @@
 // scenarios and the assertions are the shell check's; the code under test is
 // the Effect service. Extra cases characterise the old installer's adapters
 // and degradation contract that the shell check did not observe.
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import {
   existsSync,
   mkdirSync,
@@ -19,7 +20,7 @@ import { NodeServices } from "@effect/platform-node";
 import { it } from "@effect/vitest";
 import { ProcessLive } from "@homelab/process/live";
 import { Effect, Layer, Schema } from "effect";
-import { afterEach, assert } from "vitest";
+import { afterEach, assert, vi } from "vitest";
 
 import { posixChecksum } from "../src/checksum.ts";
 import type { PersonalSkillsError } from "../src/errors.ts";
@@ -66,12 +67,13 @@ const makeSandbox = (): Sandbox => {
 
 type Env = Readonly<Record<string, string | undefined>>;
 
+const entrypoint = path.join(import.meta.dirname, "../src/main.ts");
+
 const cli = (args: readonly string[], env: Env = {}) =>
-  spawnSync(
-    process.execPath,
-    [path.join(import.meta.dirname, "../src/main.ts"), ...args],
-    { encoding: "utf-8", env }
-  );
+  spawnSync(process.execPath, [entrypoint, ...args], {
+    encoding: "utf-8",
+    env,
+  });
 
 const envFor = (sandbox: Sandbox, overrides: Env = {}): Env => ({
   HERMES_HOME: sandbox.hermes,
@@ -183,6 +185,48 @@ it("the CLI prints the fixture manifest and rejects unsupported invocations", ()
     assert.equal(invalid.stdout, "");
   }
 });
+
+effect.each([
+  { code: 130, signal: "SIGINT" },
+  { code: 143, signal: "SIGTERM" },
+] as const)(
+  "$signal interrupts the installer and removes its work directory",
+  ({ code, signal }) =>
+    Effect.gen(function* testSignalCleanup() {
+      const sandbox = makeSandbox();
+      const work = path.join(sandbox.root, "tmp");
+      const ready = path.join(sandbox.root, "git-ready");
+      mkdirSync(work);
+      writeFileSync(
+        path.join(sandbox.root, "git"),
+        '#!/bin/sh\n: > "$READY"\nexec sleep 5\n',
+        { mode: 0o700 }
+      );
+      const child = spawn(process.execPath, [entrypoint], {
+        env: envFor(sandbox, {
+          PATH: [sandbox.root, process.env.PATH ?? ""].join(path.delimiter),
+          READY: ready,
+          SKILLS_REF: "v1",
+          SKILLS_SOURCE: "file:///unused",
+          TMPDIR: work,
+        }),
+        stdio: "ignore",
+      });
+      const exited = once(child, "exit");
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => child.kill()).pipe(
+          Effect.andThen(Effect.promise(() => exited))
+        )
+      );
+      yield* Effect.promise(() =>
+        vi.waitFor(() => assert.isTrue(existsSync(ready)), { timeout: 3000 })
+      );
+      assert.lengthOf(readdirSync(work), 1);
+      assert.isTrue(child.kill(signal));
+      assert.deepEqual(yield* Effect.promise(() => exited), [code, null]);
+      assert.deepEqual(readdirSync(work), []);
+    })
+);
 
 effect("the fixture manifest matches its directories", () =>
   Effect.gen(function* testManifest1() {
