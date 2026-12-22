@@ -678,6 +678,38 @@ effect("the codex block leaves surrounding user content intact", () =>
   })
 );
 
+effect("refreshing a Codex block preserves surrounding non-UTF-8 bytes", () =>
+  Effect.gen(function* testCodexBytes() {
+    const sandbox = makeSandbox();
+    const file = path.join(sandbox.home, ".codex/AGENTS.md");
+    mkdirSync(path.dirname(file), { recursive: true });
+    const before = Buffer.from([0xe9, 0x0a]);
+    const oldBlock = Buffer.from(
+      `<!-- agent-skills:${SAMPLE}:begin -->\nold managed content\n<!-- agent-skills:${SAMPLE}:end -->\n`
+    );
+    const after = Buffer.from([0xff, 0x0d, 0x0a]);
+    writeFileSync(file, Buffer.concat([before, oldBlock, after]));
+
+    const outcome = yield* run(
+      envFor(sandbox, {
+        SKILLS_ADAPTERS: "codex",
+        SKILLS_ALLOWLIST: SAMPLE,
+        SKILLS_STRICT: "1",
+      })
+    );
+
+    assert.isTrue(outcome.ok);
+    const bytes = readFileSync(file);
+    assert.deepEqual(
+      bytes.subarray(0, before.length + after.length),
+      Buffer.concat([before, after])
+    );
+    const updated = bytes.toString("utf-8");
+    assert.notInclude(updated, "old managed content");
+    assert.equal(occurrences(updated, `agent-skills:${SAMPLE}:begin`), 1);
+  })
+);
+
 effect("an unowned cursor rule is skipped, not overwritten", () =>
   Effect.gen(function* testCursor1() {
     const sandbox = makeSandbox();
