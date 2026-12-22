@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { NodeServices } from "@effect/platform-node";
+import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import { ProcessLive } from "@homelab/process/live";
 import { Effect, Layer } from "effect";
 import { FetchHttpClient } from "effect/http";
@@ -20,7 +20,7 @@ const MainLayer = Layer.mergeAll(
 );
 
 if (isMainModule(import.meta.url)) {
-  const exitCode = await Effect.runPromise(
+  NodeRuntime.runMain(
     parseRecoveryDrillArgs(process.argv.slice(2)).pipe(
       Effect.flatMap((options) =>
         runRecoveryDrill(options, repoRootFrom(import.meta.url))
@@ -29,14 +29,14 @@ if (isMainModule(import.meta.url)) {
       Effect.match({
         onFailure: (error) => {
           process.stderr.write(`${error.message}\n`);
-          return exitCodeForError(error);
+          process.exitCode = exitCodeForError(error);
         },
         onSuccess: (outcome) => {
           writeOutcome(outcome);
-          return outcome.exitCode;
+          process.exitCode = outcome.exitCode;
         },
       })
-    )
+    ),
+    { disableErrorReporting: true }
   );
-  process.exit(exitCode);
 }
