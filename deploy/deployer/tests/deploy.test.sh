@@ -219,6 +219,20 @@ if newest_green "$tmp/commits" "$tmp/no-green" >/dev/null; then
   fail 'newest_green succeeded with no green commit'
 fi
 
+printf '%s\n' "$c5" "$c3" "$c1" >"$tmp/ci-green"
+printf '%s\n' "$c3 completed success" >"$tmp/older-e2e"
+green_with_e2e "$tmp/ci-green" "$tmp/older-e2e" >"$tmp/deployable"
+expect "$c3" "$(newest_green "$tmp/commits" "$tmp/deployable")" 'missing E2E run blocks a green HEAD'
+for state in 'in_progress none' 'completed failure' 'completed cancelled'; do
+  printf '%s\n' "$c5 $state" "$c5 completed success" "$c3 completed success" >"$tmp/e2e-runs"
+  green_with_e2e "$tmp/ci-green" "$tmp/e2e-runs" >"$tmp/deployable"
+  expect "$c3" "$(newest_green "$tmp/commits" "$tmp/deployable")" "newest E2E run blocks HEAD: $state"
+done
+printf '%s\n' "$c5 completed success" "$c4 completed success" >"$tmp/e2e-runs"
+expect "$c5" "$(green_with_e2e "$tmp/ci-green" "$tmp/e2e-runs")" 'both CI and E2E must pass'
+: >"$tmp/e2e-runs"
+expect '' "$(green_with_e2e "$tmp/ci-green" "$tmp/e2e-runs")" 'an empty E2E page permits no deployments'
+
 git init -q "$tmp/source"
 mkdir -p "$tmp/source/deploy/demo/base" "$tmp/source/deploy/components/labels" "$tmp/source/models"
 printf '%s\n' selected >"$tmp/source/deploy/demo/base/config"
