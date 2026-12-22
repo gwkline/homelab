@@ -47,15 +47,21 @@ export const powerdown = (path = QMP) =>
 
 const serverConnection = (client: TLSSocket, ports: Config["ports"]) => {
   let backend: Socket | undefined;
+  let ending = false;
   let timer: NodeJS.Timeout;
   const close = () => {
     clearTimeout(timer);
     backend?.destroy();
     client.destroy();
   };
+  const onClose = () => {
+    if (!ending) {
+      close();
+    }
+  };
   timer = setTimeout(close, 5000);
   client.on("error", close);
-  client.once("close", close);
+  client.once("close", onClose);
   const select = () => {
     const header: Buffer | null = client.read(2);
     if (header?.length !== 2) {
@@ -74,13 +80,18 @@ const serverConnection = (client: TLSSocket, ports: Config["ports"]) => {
     backend = upstream;
     timer = setTimeout(close, 5000);
     upstream.on("error", close);
-    upstream.once("close", close);
+    upstream.once("close", onClose);
     upstream.once("connect", () => {
       clearTimeout(timer);
-      // End the destination after flushing its queued writes, then close both
-      // directions when either relay has finished.
-      upstream.once("finish", close);
-      client.once("finish", close);
+      const end = () => {
+        ending = true;
+        upstream.unpipe(client);
+        client.unpipe(upstream);
+        upstream.end();
+        client.end();
+      };
+      upstream.once("end", end);
+      client.once("end", end);
       client.pipe(upstream);
       upstream.pipe(client);
     });

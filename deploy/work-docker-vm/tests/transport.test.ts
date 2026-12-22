@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import nodePath from "node:path";
 import { createInterface } from "node:readline";
 import { connect } from "node:tls";
-import type { ConnectionOptions } from "node:tls";
+import type { ConnectionOptions, Server as TlsServer } from "node:tls";
 
 import { Effect } from "effect";
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -17,6 +17,7 @@ import { powerdown, relayServer } from "../transport.ts";
 
 let root: string;
 let address: number;
+let relay: TlsServer;
 let backendCalls = 0;
 const servers: Server[] = [];
 const host = "127.0.0.1";
@@ -107,12 +108,11 @@ beforeAll(async () => {
       });
     })
   );
-  address = await listen(
-    relayServer(
-      { ca: await load("ca.pem"), ...(await identity("server")) },
-      { "18080": backend }
-    )
+  relay = relayServer(
+    { ca: await load("ca.pem"), ...(await identity("server")) },
+    { "18080": backend }
   );
+  address = await listen(relay);
 });
 
 afterAll(async () => {
@@ -176,6 +176,18 @@ it("rejects missing client certificates and server-only EKU before reaching the 
   expect(await request(18_080)).toBe("");
   expect(await request(18_080, await identity("server"))).toBe("");
   expect(backendCalls).toBe(before);
+});
+
+it("flushes pending TLS writes after the guest closes", async () => {
+  relay.prependOnceListener("secureConnection", (socket) => {
+    const write = socket._write.bind(socket);
+    socket._write = (chunk: unknown, encoding, callback) => {
+      setTimeout(() => write(chunk, encoding, callback), 100);
+    };
+  });
+  expect(await request(18_080, await identity("client"))).toBe(
+    "real-tls-relay"
+  );
 });
 
 it("sends only QMP capabilities and ACPI powerdown, in order, on the Unix socket", async () => {
