@@ -54,8 +54,20 @@ jobs:
         run: npm run lint
       - name: Format check
         run: npx oxfmt --check .
+      - name: Restore TypeScript build info
+        id: tsbuildinfo
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            apps/**/tsconfig.tsbuildinfo
+            packages/*/tsconfig.tsbuildinfo
+          key: tsbuildinfo-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}-${{ github.sha }}
+          restore-keys: tsbuildinfo-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}-
       - name: Typecheck (including Console)
-        run: npm run typecheck
+        run: |
+          # Restored outputs may be newer than this checkout; still compare input contents.
+          find apps packages -name node_modules -prune -o -name tsconfig.tsbuildinfo -exec touch -t 200001010000 {} +
+          npm run typecheck
       - name: ESM only
         run: |
           if grep -rn --include='*.ts' --include='*.tsx' --include='*.mjs' --include='*.js' \
@@ -79,6 +91,14 @@ jobs:
       - name: Console production build, budgets, and production smoke
         working-directory: apps/console
         run: npx vite build && npm run perf
+      - name: Save TypeScript build info
+        if: github.ref == 'refs/heads/main' && steps.tsbuildinfo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            apps/**/tsconfig.tsbuildinfo
+            packages/*/tsconfig.tsbuildinfo
+          key: ${{ steps.tsbuildinfo.outputs.cache-primary-key }}
 
   unit-tests:
     runs-on: ubuntu-latest
