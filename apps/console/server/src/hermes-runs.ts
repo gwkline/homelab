@@ -118,7 +118,11 @@ const messagesReader =
   (send: HermesTransport) => (id: string, order: "oldest" | "latest") =>
     send(
       HttpClientRequest.get(`/api/sessions/${id}/messages`).pipe(
-        HttpClientRequest.setUrlParams({ limit: "8", order })
+        HttpClientRequest.setUrlParams({
+          include_compacted: order === "oldest" ? "true" : "false",
+          limit: "8",
+          order,
+        })
       ),
       Messages
     );

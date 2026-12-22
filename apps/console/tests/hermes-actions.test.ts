@@ -35,9 +35,13 @@ const upstream = (requests: Request[]) =>
           ],
         };
       } else if (url.pathname.endsWith("/messages")) {
+        const firstPrompt =
+          url.searchParams.get("include_compacted") === "true"
+            ? prompt
+            : "Later follow-up";
         reply = {
           data: [
-            { content: prompt, role: "user" },
+            { content: firstPrompt, role: "user" },
             { content: "Private tool result", role: "tool" },
             { content: "Backup is current", role: "assistant" },
           ],
