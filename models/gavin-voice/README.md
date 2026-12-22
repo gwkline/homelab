@@ -22,12 +22,12 @@ models/gavin-voice/
 │   ├── setup_env.sh              ← venv (uv, python 3.12) + base model download
 │   ├── extract_texts.py          ← chat.db texts (streamtyped blobs)
 │   ├── docs/extract-gmail-sent.ts.md ← Gmail Sent sandbox snippet (Executor MCP)
-│   ├── extract_blog.py           ← gwkline/personal-site content
+│   ├── extract-blog.ts           ← gwkline/personal-site content
 │   ├── build_corpus.py           ← clean/dedupe → channels → train/valid/holdout (v5: era-conditioned prompts)
 │   ├── build_corpus_v8.py        ← v8: all-time era-tagged email × recent text + register-naming prompt families
 │   ├── build_corpus_v9.py        ← v9b: email-register rebalance (v8 rebuilt byte-identical + untagged recent email oversampled to ~1:1, train-side only)
 │   ├── gmail_drain_v4.py         ← full-history Gmail Sent drain (executor MCP, resumable)
-│   ├── leak_check.py             ← pre-train twin-leak gate (both holdouts)
+│   ├── leak-check.ts             ← pre-train twin-leak gate (both holdouts)
 │   ├── derive_secondary_v5.py    ← era-tagged prompts for the old-era secondary diagnostic holdout
 │   ├── mix_instructions.py       ← alpaca-cleaned instruction mix (#511)
 │   ├── train.sh                  ← render config → mlx_lm.lora
@@ -102,6 +102,8 @@ With `--commit`, an aggregate-only baseline (`evals/results/baseline-<tag>.json`
 
 ## Rebuild / re-train from scratch
 
+Install the corpus tooling with Node.js 24 and `npm ci` at the repository root before running the commands below from `models/gavin-voice`.
+
 ```sh
 make setup                       # venv + base model
 make instructions                # alpaca-cleaned download + instruction mix (#511)
@@ -109,9 +111,9 @@ make instructions                # alpaca-cleaned download + instruction mix (#5
 #   scripts/gmail_drain_v4.py list && scripts/gmail_drain_v4.py fetch
 #     (complete in:sent drain via the executor MCP endpoint, resumable,
 #      quota-backoff; see docs/extract-gmail-sent.ts.md)
-#   scripts/extract_texts.py && scripts/extract_blog.py
-#   scripts/leak_check.py            # twin-leak gate — must PASS pre-train
+#   scripts/extract_texts.py && make extract-blog
 #   scripts/build_corpus.py
+make leak-check                  # twin-leak gate — must PASS pre-train
 make train                       # ~25 min on the M3 Pro (200 iters)
 make eval TAG=v2                 # judge + perplexity + report
 make merge                       # fused fp16 model for serving
