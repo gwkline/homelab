@@ -50,15 +50,15 @@ _agent_state_rsync() {
   fi
 }
 
-# _agent_state_sqlite_all <home> <state-dir> <delete: 1|0>: in a single Python
-# process, copy every SQLite database across AGENT_STATE_DIRS with the backup
-# API (written to a temporary name, fsynced once, then renamed), drop stale
-# -wal/-shm/-journal files next to the copy, and with delete=1 remove databases
-# that no longer exist in the source. A database whose main file and WAL (if
-# present) are unchanged since the last backup skips repeated saves; it is
-# eligible for a full refresh after 30 minutes. Restore always takes a copy.
+# _agent_state_sqlite_all <home> <state-dir> <delete: 1|0> <dirs-list>: in a
+# single Python process, copy every SQLite database across <dirs-list> with the
+# backup API (written to a temporary name, fsynced once, then renamed), drop
+# stale -wal/-shm/-journal files next to the copy, and with delete=1 remove
+# databases that no longer exist in the source. A database whose main file and
+# WAL (if present) are unchanged since the last backup skips repeated saves; it
+# is eligible for a full refresh after 30 minutes. Restore always takes a copy.
 _agent_state_sqlite_all() {
-  AGENT_STATE_DIRS="$AGENT_STATE_DIRS" python3 - "$1" "$2" "$3" <<'__PY__'
+  AGENT_STATE_DIRS="$4" python3 - "$1" "$2" "$3" <<'__PY__'
 import hashlib, json, os, shutil, sqlite3, stat, sys, tempfile, time
 
 home_root, state_root, delete = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
@@ -191,15 +191,20 @@ def backup(s, tmp):
 
 def databases(root, excluded):
     found = set()
+    walk_err = False
     if not os.path.isdir(root):
-        return found
-    for here, dirs, files in os.walk(root):
+        return found, walk_err
+    def on_error(err):
+        nonlocal walk_err
+        walk_err = True
+        print("[agent-state] cannot scan %s: %s" % (root, err), file=sys.stderr)
+    for here, dirs, files in os.walk(root, onerror=on_error):
         if here == root:
             dirs[:] = [d for d in dirs if d not in excluded]
         for name in files:
             if name.endswith(SUFFIXES) and not (here == root and name in excluded):
                 found.add(os.path.relpath(os.path.join(here, name), root))
-    return found
+    return found, walk_err
 
 failed = False
 for line in os.environ.get("AGENT_STATE_DIRS", "").splitlines():
@@ -213,7 +218,9 @@ for line in os.environ.get("AGENT_STATE_DIRS", "").splitlines():
         src, dst = os.path.join(state_root, state_rel), os.path.join(home_root, home_rel)
     if not os.path.isdir(src):
         continue
-    wanted = databases(src, excluded)
+    wanted, src_err = databases(src, excluded)
+    if src_err:
+        failed = True
     for rel in sorted(wanted):
         s, d = os.path.join(src, rel), os.path.join(dst, rel)
         os.makedirs(os.path.dirname(d), exist_ok=True)
@@ -239,8 +246,9 @@ for line in os.environ.get("AGENT_STATE_DIRS", "").splitlines():
             failed = True
             print("[agent-state] cannot copy %s: %s" % (s, e), file=sys.stderr)
         remove(tmp)
-    if delete:
-        for rel in databases(dst, excluded) - wanted:
+    if delete and not src_err:
+        existing, _ = databases(dst, excluded)
+        for rel in existing - wanted:
             remove(os.path.join(dst, rel))
 sys.exit(1 if failed else 0)
 __PY__
@@ -250,14 +258,20 @@ __PY__
 # the image ships but the PVC lacks are left alone.
 agent_state_restore() {
   _rc=0
+  _ok_dirs=''
   while read -r _home_rel _state_rel _excl; do
     [ -n "$_home_rel" ] || continue
     # shellcheck disable=SC2086 # _excl is a word list
-    _agent_state_rsync "$2/$_state_rel" "$1/$_home_rel" 0 $_excl || _rc=1
+    if _agent_state_rsync "$2/$_state_rel" "$1/$_home_rel" 0 $_excl; then
+      _ok_dirs="${_ok_dirs}${_home_rel} ${_state_rel} ${_excl}
+"
+    else
+      _rc=1
+    fi
   done <<EOF
 $AGENT_STATE_DIRS
 EOF
-  _agent_state_sqlite_all "$1" "$2" 0 || _rc=1
+  [ -z "$_ok_dirs" ] || _agent_state_sqlite_all "$1" "$2" 0 "$_ok_dirs" || _rc=1
   return "$_rc"
 }
 
@@ -273,14 +287,20 @@ agent_state_save() {
     sleep 0.1
   done
   _rc=0
+  _ok_dirs=''
   while read -r _home_rel _state_rel _excl; do
     [ -n "$_home_rel" ] || continue
     # shellcheck disable=SC2086 # _excl is a word list
-    _agent_state_rsync "$1/$_home_rel" "$2/$_state_rel" 1 $_excl || _rc=1
+    if _agent_state_rsync "$1/$_home_rel" "$2/$_state_rel" 1 $_excl; then
+      _ok_dirs="${_ok_dirs}${_home_rel} ${_state_rel} ${_excl}
+"
+    else
+      _rc=1
+    fi
   done <<EOF
 $AGENT_STATE_DIRS
 EOF
-  _agent_state_sqlite_all "$1" "$2" 1 || _rc=1
+  [ -z "$_ok_dirs" ] || _agent_state_sqlite_all "$1" "$2" 1 "$_ok_dirs" || _rc=1
   rmdir "$_lock"
   return "$_rc"
 }

@@ -264,4 +264,15 @@ printf 'not sqlite' >"$OC/other.db"
 agent_state_save "$HOME_DIR" "$STATE" || die "non-SQLite fallback save failed"
 [ "$(cat "$STATE/opencode/share/other.db")" = 'not sqlite' ] || die "non-SQLite fallback content differs"
 
+# An unreadable source directory must fail the save without deleting PVC backups.
+if [ "$(id -u)" -ne 0 ]; then
+  chmod 000 "$OC"
+  if agent_state_save "$HOME_DIR" "$STATE" 2>/dev/null; then
+    chmod 700 "$OC"
+    die "unreadable source directory unexpectedly succeeded"
+  fi
+  chmod 700 "$OC"
+  [ -f "$saved" ] || die "unreadable source directory deleted existing PVC backup"
+fi
+
 echo "PASS: agent-state restore/save"
