@@ -1,4 +1,4 @@
-import { openSync, readSync, closeSync } from "node:fs";
+import { closeSync, openSync } from "node:fs";
 import { ReadStream } from "node:tty";
 
 import { Context, Effect, Layer } from "effect";
@@ -15,53 +15,106 @@ export class SecretPrompt extends Context.Service<
   SecretPromptShape
 >()("homelab/HostOps/SecretPrompt") {}
 
-const readLineFromTtyHidden = (prompt: string): string => {
-  const fd = openSync("/dev/tty", "r+");
-  const ttyStream = new ReadStream(fd);
-  const wasRaw = ttyStream.isRaw;
-  try {
-    process.stderr.write(prompt);
-    ttyStream.setRawMode(true);
+const readLineFromTtyHidden = (
+  prompt: string
+): Effect.Effect<string, HostOpsError> =>
+  Effect.callback<string, HostOpsError>((resume) => {
+    let fd: number;
+    let ttyStream: ReadStream;
+    let wasRaw = false;
+    try {
+      fd = openSync("/dev/tty", "r+");
+      ttyStream = new ReadStream(fd);
+      wasRaw = ttyStream.isRaw;
+      process.stderr.write(prompt);
+      ttyStream.setRawMode(true);
+    } catch (cause) {
+      resume(
+        Effect.fail(
+          hostOpsError("io", `failed reading secret from tty: ${String(cause)}`)
+        )
+      );
+      return;
+    }
+
     const bytes: number[] = [];
-    const buf = Buffer.alloc(1);
-    for (;;) {
-      const n = readSync(fd, buf, 0, 1, null);
-      if (n <= 0) {
-        break;
+    let settled = false;
+
+    const cleanup = (): void => {
+      ttyStream.off("data", onData);
+      ttyStream.off("end", onEnd);
+      ttyStream.off("error", onError);
+      try {
+        ttyStream.setRawMode(wasRaw);
+      } catch {
+        // Ignore tty restore errors on teardown.
       }
-      const [b] = buf;
-      if (b === undefined) {
-        break;
+      ttyStream.destroy();
+      try {
+        closeSync(fd);
+      } catch {
+        // Ignore already-closed fd.
       }
-      if (b === 3) {
-        process.stderr.write("\n");
-        throw new Error("interrupted");
+    };
+
+    const finish = (outcome: Effect.Effect<string, HostOpsError>): void => {
+      if (settled) {
+        return;
       }
-      if (b === 10 || b === 13) {
-        process.stderr.write("\n");
-        break;
+      settled = true;
+      cleanup();
+      resume(outcome);
+    };
+
+    const onData = (chunk: Buffer | string): void => {
+      const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+      for (const b of buf) {
+        if (b === 3) {
+          process.stderr.write("\n");
+          finish(
+            Effect.fail(
+              hostOpsError("io", "failed reading secret from tty: interrupted")
+            )
+          );
+          return;
+        }
+        if (b === 10 || b === 13) {
+          process.stderr.write("\n");
+          finish(Effect.succeed(Buffer.from(bytes).toString("utf-8")));
+          return;
+        }
+        if (b === 127 || b === 8) {
+          bytes.pop();
+          continue;
+        }
+        bytes.push(b);
       }
-      if (b === 127 || b === 8) {
-        bytes.pop();
-        continue;
+    };
+
+    const onEnd = (): void => {
+      finish(Effect.succeed(Buffer.from(bytes).toString("utf-8")));
+    };
+
+    const onError = (err: Error): void => {
+      finish(
+        Effect.fail(
+          hostOpsError("io", `failed reading secret from tty: ${err.message}`)
+        )
+      );
+    };
+
+    ttyStream.on("data", onData);
+    ttyStream.on("end", onEnd);
+    ttyStream.on("error", onError);
+    ttyStream.resume();
+
+    return Effect.sync(() => {
+      if (!settled) {
+        settled = true;
+        cleanup();
       }
-      bytes.push(b);
-    }
-    return Buffer.from(bytes).toString("utf-8");
-  } finally {
-    try {
-      ttyStream.setRawMode(wasRaw);
-    } catch {
-      // Ignore tty restore errors on teardown.
-    }
-    ttyStream.destroy();
-    try {
-      closeSync(fd);
-    } catch {
-      // Ignore already-closed fd.
-    }
-  }
-};
+    });
+  });
 
 const readStdinAll = (): Effect.Effect<string, HostOpsError> =>
   Effect.callback<string, HostOpsError>((resume) => {
@@ -97,14 +150,7 @@ export const SecretPromptLive: Layer.Layer<SecretPrompt> = Layer.succeed(
   SecretPrompt.of({
     readSecret: (prompt) =>
       process.stdin.isTTY
-        ? Effect.try({
-            catch: (cause) =>
-              hostOpsError(
-                "io",
-                `failed reading secret from tty: ${String(cause)}`
-              ),
-            try: () => readLineFromTtyHidden(prompt),
-          })
+        ? readLineFromTtyHidden(prompt)
         : readStdinAll().pipe(
             Effect.map((text) => text.replace(/[\r\n]+$/u, ""))
           ),
