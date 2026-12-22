@@ -50,9 +50,6 @@ export const isEligible = (action: ConsoleAction) => {
     return isBackupStorage(action.target);
   }
   const { name, namespace } = action.target;
-  if (action._tag === "ResyncExternalSecret") {
-    return esoNamespaces.has(namespace);
-  }
   if (action._tag === "PauseDeployer" || action._tag === "ResumeDeployer") {
     return (
       name === deployerSchedule.name && namespace === deployerSchedule.namespace
@@ -60,6 +57,9 @@ export const isEligible = (action: ConsoleAction) => {
   }
   if (name === "console" || name.startsWith("console-") || factoryName(name)) {
     return false;
+  }
+  if (action._tag === "ResyncExternalSecret") {
+    return esoNamespaces.has(namespace);
   }
   if (
     action._tag === "Restart" ||

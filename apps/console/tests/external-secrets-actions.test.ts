@@ -54,6 +54,14 @@ it("requires confirmation and rejects namespaces outside the 1Password store sco
   );
 });
 
+it("excludes Console and Factory ExternalSecrets from resync", () => {
+  for (const name of ["console", "console-auth", "factory-opencode-auth"]) {
+    assert.isFalse(
+      isEligible({ ...action, target: { ...action.target, name } })
+    );
+  }
+});
+
 it.effect("uses a UID check and patches only the resync annotation", () =>
   Effect.gen(function* () {
     const { requests, send } = fixture();
