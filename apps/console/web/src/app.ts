@@ -242,14 +242,10 @@ const pageFor = AppDef.fragment((h, model: { route: AppRoute }) => {
     });
   }
   if (model.route._tag === "Machines") {
-    return h.children.list({
-      fallback: (state) => lazyFallback(h, state),
-    });
+    return h.children.list({ fallback: (state) => lazyFallback(h, state) });
   }
   if (model.route._tag === "Gallery") {
-    return h.children.gallery({
-      fallback: (state) => lazyFallback(h, state),
-    });
+    return h.children.gallery({ fallback: (state) => lazyFallback(h, state) });
   }
   if (model.route._tag === "Issues") {
     return h.children.issues({
@@ -276,6 +272,9 @@ const pageFor = AppDef.fragment((h, model: { route: AppRoute }) => {
     return h.children.storage({
       fallback: (state) => lazyFallback(h, state),
     });
+  }
+  if (model.route._tag === "T3Code") {
+    return h.children.t3code({ fallback: (state) => lazyFallback(h, state) });
   }
   if (model.route._tag === "Workloads") {
     return h.children.workloads({

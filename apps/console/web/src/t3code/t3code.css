@@ -1,0 +1,15 @@
+.t3code-runtime-list .data-table-card-title {
+  overflow-wrap: anywhere;
+}
+
+.t3code-runtime-links {
+  display: grid;
+  justify-items: start;
+  gap: var(--s1);
+}
+
+@media (min-width: 64rem) {
+  .t3code-runtime-list .data-table-card-fields {
+    grid-template-columns: minmax(0, 1fr) repeat(2, minmax(0, 2fr));
+  }
+}

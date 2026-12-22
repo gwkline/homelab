@@ -26,6 +26,8 @@ import {
   SynchronizedRef,
 } from "effect";
 
+import { statefulSetInventoryOf } from "./statefulset-inventory.ts";
+
 type Source = "deployments" | "replicaSets" | "pods" | "statefulSets";
 type Status = WorkloadsWatchType["status"];
 interface State {
@@ -189,17 +191,12 @@ export class WorkloadsState extends Context.Service<
           since: value.since,
           ...(value.statuses.statefulSets === "live"
             ? {
-                statefulSets: [...value.statefulSets.values()].map((row) => ({
-                  created: row.created,
-                  desiredReplicas: row.replicas,
-                  name: row.name,
-                  namespace: row.namespace,
-                  readyReplicas: row.readyReplicas,
-                  ...(row.uid === undefined ? {} : { uid: row.uid }),
-                  updateStrategy: row.updateStrategy,
-                })),
+                statefulSets: [...value.statefulSets.values()].map(
+                  statefulSetInventoryOf
+                ),
               }
             : {}),
+          statefulSetsStatus: value.statuses.statefulSets,
           status,
         });
       };
