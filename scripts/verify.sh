@@ -202,6 +202,7 @@ sh deploy/policies/tests/console-knowledge.test.sh
 
 echo '==> deployer tests'
 sh deploy/deployer/tests/deploy.test.sh
+node --test deploy/deployer/tests/parity.test.ts
 jq -e '
   [.[] | select(.kind == "CronJob" and .metadata.namespace == "agents" and .metadata.name == "deployer") | .spec]
   | length > 0 and all(.[];
