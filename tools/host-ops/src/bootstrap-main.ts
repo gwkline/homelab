@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 import { NodeServices } from "@effect/platform-node";
 import { Effect, Layer } from "effect";
 import { FetchHttpClient } from "effect/http";

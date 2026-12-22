@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 import { NodeServices } from "@effect/platform-node";
 import { ProcessLive } from "@homelab/process/live";
 import { Effect, Layer } from "effect";
