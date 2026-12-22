@@ -93,8 +93,9 @@ sudo systemctl restart systemd-journald
 # All k3s settings live in the repo file; the installer gets no flags, so a
 # re-run (also an upgrade) converges the node to it. k3s reads the file on
 # start, and the installer restarts the service.
-echo "==> installing /etc/rancher/k3s/config.yaml"
+echo "==> installing /etc/rancher/k3s/config.yaml and kubelet-config.yaml"
 sudo install -D -m 0600 -o root -g root "$REPO_DIR/bootstrap/k3s-config.yaml" /etc/rancher/k3s/config.yaml
+sudo install -D -m 0600 -o root -g root "$REPO_DIR/bootstrap/kubelet-config.yaml" /etc/rancher/k3s/kubelet-config.yaml
 
 if [[ "$ROLE" == "server" ]]; then
   # k3s-config.yaml turns on secrets-encryption. Restarting an existing
