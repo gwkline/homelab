@@ -142,6 +142,8 @@ jobs:
   # The knowledge suites gated on DATABASE_URL (schema, channels, queue,
   # service lifecycle), against the cluster's Postgres extensions.
   knowledge-postgres:
+    needs: [changes]
+    if: needs.changes.outputs.knowledge_postgres == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -228,6 +230,7 @@ jobs:
     outputs:
       images: ${{ steps.diff.outputs.images }}
       renovate: ${{ steps.diff.outputs.renovate }}
+      knowledge_postgres: ${{ steps.diff.outputs.knowledge_postgres }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -254,6 +257,18 @@ jobs:
           echo "images=$(cat images.json)" >> "$GITHUB_OUTPUT"
           if $all || ! git diff --quiet "$BASE" HEAD -- renovate.json; then
             echo "renovate=true" >> "$GITHUB_OUTPUT"
+          fi
+          if $all || ! git diff --quiet "$BASE" HEAD -- \
+              apps/knowledge \
+              packages/domain \
+              packages/pg \
+              packages/process \
+              package.json \
+              package-lock.json \
+              .npmrc \
+              .github/workflows/ci.yaml \
+              scripts/ci-gates.mjs; then
+            echo "knowledge_postgres=true" >> "$GITHUB_OUTPUT"
           fi
 
   # renovate.json changed: validate it, then list every dependency the
@@ -294,7 +309,8 @@ jobs:
   # credential. Reads main's build cache and never writes it.
   build:
     needs: [changes, check, unit-tests, knowledge-postgres, validate]
-    if: needs.changes.outputs.images != '[]' && (github.event_name == 'pull_request' || github.ref != 'refs/heads/main')
+    if: >-
+      always() && !cancelled() && needs.changes.result == 'success' && needs.check.result == 'success' && needs.unit-tests.result == 'success' && needs.validate.result == 'success' && (needs.knowledge-postgres.result == 'success' || needs.knowledge-postgres.result == 'skipped') && needs.changes.outputs.images != '[]' && (github.event_name == 'pull_request' || github.ref != 'refs/heads/main')
     name: build ${{ matrix.image.name }}
     strategy:
       matrix:
@@ -331,7 +347,8 @@ jobs:
   # still main's head, so re-running an old run cannot roll it back.
   publish:
     needs: [changes, check, unit-tests, knowledge-postgres, validate]
-    if: needs.changes.outputs.images != '[]' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: >-
+      always() && !cancelled() && needs.changes.result == 'success' && needs.check.result == 'success' && needs.unit-tests.result == 'success' && needs.validate.result == 'success' && (needs.knowledge-postgres.result == 'success' || needs.knowledge-postgres.result == 'skipped') && needs.changes.outputs.images != '[]' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     name: publish ${{ matrix.image.name }}
     strategy:
       # One image failing must not cancel the others mid-publish.
@@ -438,4 +455,6 @@ jobs:
         run: |
           test "${{ needs.check.result }}" = success
           test "${{ needs.unit-tests.result }}" = success
+          test "${{ needs.validate.result }}" = success
+          test "${{ needs.changes.result }}" = success
           test "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = false

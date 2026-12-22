@@ -161,6 +161,33 @@ const unitGateProblems = (workflow, aggregate) => {
   return problems;
 };
 
+const knowledgePostgresGateProblems = (workflow) => {
+  const problems = [];
+  const job = workflow.jobs?.["knowledge-postgres"];
+  if (
+    !(job?.needs ?? []).includes("changes") ||
+    job?.if !== "needs.changes.outputs.knowledge_postgres == 'true'"
+  ) {
+    problems.push(
+      "knowledge-postgres must depend on changes and gate on knowledge_postgres"
+    );
+  }
+  for (const downstream of ["build", "publish"]) {
+    const target = workflow.jobs?.[downstream];
+    const condition = String(target?.if ?? "");
+    if (
+      !(target?.needs ?? []).includes("knowledge-postgres") ||
+      !condition.includes("always()") ||
+      !condition.includes("needs.knowledge-postgres.result == 'skipped'")
+    ) {
+      problems.push(
+        `${downstream} must depend on knowledge-postgres and allow it to be skipped`
+      );
+    }
+  }
+  return problems;
+};
+
 const problemsFor = (workflow) => {
   const problems = [];
   const steps = workflow.jobs?.check?.steps ?? [];
@@ -187,6 +214,7 @@ const problemsFor = (workflow) => {
   }
   problems.push(
     ...unitGateProblems(workflow, aggregate),
+    ...knowledgePostgresGateProblems(workflow),
     ...validateProblems(workflow.jobs?.validate?.steps ?? [])
   );
   return problems;
@@ -237,6 +265,13 @@ const missingNodeFixture = (workflow) => {
   copy.jobs.validate.steps = copy.jobs.validate.steps.filter(
     (step) => !String(step.uses).startsWith("actions/setup-node@")
   );
+  return copy;
+};
+
+const missingKnowledgeSkippedHandlingFixture = (workflow) => {
+  const copy = structuredClone(workflow);
+  copy.jobs.publish.if =
+    "needs.changes.outputs.images != '[]' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'";
   return copy;
 };
 
@@ -305,6 +340,10 @@ const fixtures = [
   [missingUnitDependencyFixture(workflow), "publish must depend on unit-tests"],
   [lateInstallFixture(workflow), "install dependencies before verify.sh"],
   [missingNodeFixture(workflow), "set up pinned Node 24"],
+  [
+    missingKnowledgeSkippedHandlingFixture(workflow),
+    "publish must depend on knowledge-postgres and allow it to be skipped",
+  ],
   [missingGalleryAxeFixture(workflow), "Console Gallery keyboard and axe"],
 ];
 for (const [fixture, expected] of fixtures) {
