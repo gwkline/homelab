@@ -5,8 +5,8 @@ import { Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { resyncControl } from "../action-choices.ts";
-import { ActionControls } from "../action-controls.ts";
 import { WatchBatch } from "../jobs/jobs-queries.ts";
+import { LazyActionControls } from "../lazy-action-controls.ts";
 import { WatchMachines } from "../machines/queries.ts";
 import { WatchWorkloads } from "../workloads/workloads-queries.ts";
 import { WatchExternalSecrets } from "./external-secrets-query.ts";
@@ -37,7 +37,7 @@ export const OverviewDef = Html.component({
         : []
     );
     return {
-      resync: Component.childMany(ActionControls, {
+      resync: Component.childMany(LazyActionControls, {
         keys: actions.keys(),
         props: (uid) => ({ actions: actions.get(uid) ?? [], initial: null }),
       }),
