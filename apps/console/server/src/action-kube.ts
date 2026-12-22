@@ -1,115 +1,21 @@
 import { randomUUID } from "node:crypto";
 
-import { canRestart } from "@homelab/api/action-policy";
-import { ActionError } from "@homelab/api/actions";
-import type { ActionTarget, ConsoleAction } from "@homelab/api/actions";
+import type { ConsoleAction } from "@homelab/api/actions";
 import { allowsManualRun } from "@homelab/domain/cronjob";
-import { connect, resolveEndpoint } from "@homelab/k8s/endpoint";
-import { Effect, FileSystem, Schema } from "effect";
-import { HttpClient, HttpClientRequest } from "effect/http";
+import { Effect, Schema } from "effect";
+import { HttpClientRequest } from "effect/http";
 
-type Code = typeof ActionError.Type.code;
-export const actionFailure = (code: Code) => ActionError.make({ code });
-
-export const kubeTransport = Effect.gen(function* () {
-  const endpoint = yield* resolveEndpoint;
-  const client = yield* HttpClient.HttpClient;
-  const fs = yield* FileSystem.FileSystem;
-
-  return (request: HttpClientRequest.HttpClientRequest) =>
-    Effect.gen(function* () {
-      const connection = yield* connect(endpoint).pipe(
-        Effect.provideService(FileSystem.FileSystem, fs),
-        Effect.mapError(() => actionFailure("unavailable"))
-      );
-      const response = yield* client
-        .execute(
-          request.pipe(
-            HttpClientRequest.prependUrl(connection.base),
-            HttpClientRequest.acceptJson,
-            HttpClientRequest.bearerToken(connection.token)
-          )
-        )
-        .pipe(
-          Effect.timeout("8 seconds"),
-          Effect.mapError(() =>
-            actionFailure(
-              request.method === "GET" ? "unavailable" : "unknown-outcome"
-            )
-          )
-        );
-      if (response.status >= 200 && response.status < 300) {
-        return response;
-      }
-      switch (response.status) {
-        case 403: {
-          return yield* actionFailure("forbidden");
-        }
-        case 404:
-        case 409: {
-          return yield* actionFailure("conflict");
-        }
-        case 422: {
-          return yield* actionFailure("not-eligible");
-        }
-        default: {
-          return yield* actionFailure(
-            request.method !== "GET" && response.status >= 500
-              ? "unknown-outcome"
-              : "unavailable"
-          );
-        }
-      }
-    });
-});
-
-type Transport = Effect.Success<typeof kubeTransport>;
-const RecordJson = Schema.Record(Schema.String, Schema.Unknown);
-const Metadata = Schema.Struct({
-  resourceVersion: Schema.String,
-  uid: Schema.String,
-});
-const LiveObject = Schema.Struct({
-  metadata: Metadata,
-  spec: Schema.optionalKey(RecordJson),
-  status: Schema.optionalKey(RecordJson),
-});
-type LiveObject = typeof LiveObject.Type;
-
-const batch = (namespace: string, resource: string) =>
-  `/apis/batch/v1/namespaces/${namespace}/${resource}`;
-
-const readObject = Effect.fnUntraced(function* (
-  send: Transport,
-  path: string,
-  target: ActionTarget
-) {
-  const response = yield* send(HttpClientRequest.get(path));
-  const value = yield* response.json.pipe(
-    Effect.flatMap(Schema.decodeUnknownEffect(LiveObject)),
-    Effect.mapError(() => actionFailure("unavailable"))
-  );
-  if (value.metadata.uid !== target.uid) {
-    return yield* actionFailure("conflict");
-  }
-  return value;
-});
-
-const patchObject = (
-  send: Transport,
-  path: string,
-  current: LiveObject,
-  spec: unknown
-) =>
-  HttpClientRequest.patch(path).pipe(
-    HttpClientRequest.bodyJsonUnsafe({
-      metadata: { resourceVersion: current.metadata.resourceVersion },
-      spec,
-    }),
-    HttpClientRequest.setHeader("content-type", "application/merge-patch+json"),
-    send,
-    Effect.asVoid
-  );
+import {
+  actionFailure,
+  batch,
+  controllerPath,
+  patchObject,
+  readObject,
+  RecordJson,
+  restartable,
+} from "./action-kube-transport.ts";
+import type { LiveObject, Transport } from "./action-kube-transport.ts";
+import { rollback, setDeployerPaused } from "./deployer-action-kube.ts";
 
 const trueFailure = Schema.Array(
   Schema.Struct({
@@ -202,9 +108,16 @@ const jobBody = Effect.fnUntraced(function* (
 export const mutate = Effect.fnUntraced(function* (
   send: Transport,
   action: ConsoleAction,
-  now: string
+  now: string,
+  id = randomUUID()
 ) {
   const { namespace, name, uid } = action.target;
+  if (action._tag === "PauseDeployer" || action._tag === "ResumeDeployer") {
+    return yield* setDeployerPaused(send, action);
+  }
+  if (action._tag === "RollbackApp") {
+    return yield* rollback(send, action, id);
+  }
   if (action._tag === "DeletePod") {
     yield* HttpClientRequest.delete(
       `/api/v1/namespaces/${namespace}/pods/${name}`
@@ -219,24 +132,14 @@ export const mutate = Effect.fnUntraced(function* (
     return;
   }
   if (action._tag === "Scale" || action._tag === "Restart") {
-    const resource =
-      action.kind === "Deployment" ? "deployments" : "statefulsets";
-    const path = `/apis/apps/v1/namespaces/${namespace}/${resource}/${name}`;
+    const path = controllerPath({ ...action.target, kind: action.kind });
     const current = yield* readObject(send, path, action.target);
     if (action._tag === "Scale") {
       return yield* patchObject(send, `${path}/scale`, current, {
         replicas: action.replicas,
       });
     }
-    const strategy = Schema.decodeUnknownOption(
-      Schema.Struct({ type: Schema.optionalKey(Schema.String) })
-    )(current.spec?.updateStrategy);
-    if (
-      !canRestart(
-        current.spec?.paused,
-        strategy._tag === "Some" ? strategy.value.type : undefined
-      )
-    ) {
+    if (!restartable(current)) {
       return yield* actionFailure("not-eligible");
     }
     return yield* patchObject(send, path, current, {
