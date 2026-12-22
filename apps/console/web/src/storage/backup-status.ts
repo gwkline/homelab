@@ -86,11 +86,10 @@ export const BackupStatusPanel = StoragePageDef.fragment((h) => {
         h.a
           .attr(
             "href",
-            volumeLink(
-              h.props.route,
-              { claim: backupStorage.name, namespace: backupStorage.namespace },
-              undefined
-            )
+            volumeLink(h.props.route, {
+              claim: backupStorage.name,
+              namespace: backupStorage.namespace,
+            })
           )
           .children("View backup volume")
       ),

@@ -7,7 +7,7 @@ import { AppRoute } from "../registry/routes.ts";
 export const volumeLink = (
   route: AppRoute,
   volume: Pick<StorageVolume, "claim" | "namespace">,
-  node: string | undefined
+  node?: string
 ) => {
   const search = route._tag === "Storage" ? route.search : {};
   return AppRoute.Storage.href({
