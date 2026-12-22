@@ -149,6 +149,7 @@ test("a stuck Kind delete does not mask the smoke exit code or leak the temporar
       const deleting = yield* Deferred.make<boolean>();
       let deletes = 0;
       const { kindCalls, kubeCalls, layers } = fixture({
+        endpointCode: 7,
         kind: (args) => {
           if (args[0] === "delete") {
             deletes += 1;
@@ -160,7 +161,6 @@ test("a stuck Kind delete does not mask the smoke exit code or leak the temporar
           }
           return Effect.succeed(kindOk);
         },
-        endpointCode: 7,
       });
       const fiber = yield* runManifestSmoke({}).pipe(
         Effect.provide(layers),
