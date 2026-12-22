@@ -9,7 +9,7 @@ The [Tailscale Kubernetes operator](https://tailscale.com/kb/1236/kubernetes-ope
 | `base/namespace.yaml` | `tailscale` namespace (operator + its `ts-*` proxy pods) |
 | `base/operator-oauth.yaml` | ExternalSecret (via `ClusterSecretStore` `onepassword`) producing Secret `operator-oauth` |
 | `values.yaml` | pinned helm values for the operator chart: operator and proxy image digests, operator resources, default proxy tag and ProxyClass |
-| `proxyclass.yaml` | ProxyClass `homelab`: requests and limits for every proxy. Applied after helm, which installs the CRD |
+| `proxyclass.yaml` | ProxyClasses `homelab` (default) and `homelab-console` (Console only). Applied after helm, which installs the CRD |
 
 ## Install the operator
 
@@ -27,7 +27,8 @@ kubectl apply -f deploy/tailscale/proxyclass.yaml
 
 - OAuth values are never passed to helm. With `oauth.clientId`/`clientSecret` empty, the chart mounts the pre-created Secret `operator-oauth` at `/oauth`.
 - `proxyConfig.defaultTags` sets the operator's `PROXY_TAGS` to `tag:k8s-operator`. Do not set `PROXY_TAGS` via `operatorConfig.extraEnv` — it duplicates the env entry and the release fails.
-- `proxyConfig.defaultProxyClass: homelab` applies `proxyclass.yaml` to every proxy. The operator creates no proxy until that ProxyClass exists, so apply it right after the helm install.
+- `proxyConfig.defaultProxyClass: homelab` applies to proxies unless their parent selects a different class. The operator creates no proxy until its class exists, so apply `proxyclass.yaml` right after the helm install.
+- The Console Ingress selects `homelab-console`, which keeps the default resource bounds but waits only 30 seconds after a node failure taint before eviction. The Console Deployment uses the same tolerations; other proxies and backends keep their existing behavior. On an existing cluster, apply `proxyclass.yaml` before applying the updated Console Ingress. The deployer updates the Console Deployment but does not apply the ProxyClass or Ingress.
 - The chart creates the `tailscale` IngressClass by default.
 - `values.yaml` pins the operator and proxy images by digest to the chart's appVersion. Bump the tags and digests with `--version`, then re-run the `helm upgrade`.
 
