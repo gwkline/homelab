@@ -42,6 +42,7 @@ jq -e '
     | [.kind, .metadata.namespace, .roleRef.kind, .roleRef.name, .subjects]] | sort) ==
     ([["ClusterRoleBinding", null, "ClusterRole", "console-reader"],
       ["RoleBinding", "agents", "ClusterRole", "console-logs"],
+      ["RoleBinding", "console-audit", "Role", "console-knowledge-audit"],
       ["RoleBinding", "sandbox", "ClusterRole", "console-logs"]]
       | map(. + [[{kind: "ServiceAccount", name: "console", namespace: "agents"}]]) | sort) and
   any(.[]; .kind == "PersistentVolumeClaim" and .metadata.namespace == "agents" and .metadata.name == "panel-stats"
