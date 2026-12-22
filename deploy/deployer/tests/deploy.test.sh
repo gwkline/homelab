@@ -77,6 +77,29 @@ victims=$(printf '%s' "$pods" | stateful_rollback_pods app good)
 victims=$(printf '%s' "$pods" | stateful_rollback_pods missing good)
 [ -z "$victims" ] || fail 'picked pods for an unknown StatefulSet'
 
+(
+  kubectl() {
+    jq -e '.preconditions == {uid:"pod-uid", resourceVersion:"12"}' >/dev/null || return 1
+    printf 'Error from server (%s): fixture\n' "$status" >&2
+    return 1
+  }
+  status=NotFound
+  delete_stateful_rollback_pod agents stuck pod-uid 12
+  status=Conflict
+  count=0
+  recover() {
+    count=$((count + 1))
+    if [ "$count" = 2 ]; then status=NotFound; fi
+    delete_stateful_rollback_pod agents stuck pod-uid 12
+  }
+  retry_stateful_recovery recover
+  [ "$count" = 2 ] || fail 'did not retry the stale deletion preconditions'
+  status=Conflict
+  result=0
+  retry_stateful_recovery delete_stateful_rollback_pod agents stuck pod-uid 12 || result=$?
+  [ "$result" = 2 ] || fail 'did not preserve the retryable conflict'
+)
+
 # expect WANT GOT WHAT
 expect() {
   [ "$1" = "$2" ] || fail "$3: want '$1', got '$2'"

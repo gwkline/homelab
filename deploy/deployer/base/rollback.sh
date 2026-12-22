@@ -77,12 +77,7 @@ recover_stateful_rollback() {
   victims=$(printf '%s' "$pods" | stateful_rollback_pods "$expected_uid" "$revision") || return 1
   [ -n "$victims" ] || return 0
   while read -r pod uid version; do
-    options=$(jq -nc --arg uid "$uid" --arg version "$version" '
-      {apiVersion: "v1", kind: "DeleteOptions", preconditions: {uid: $uid, resourceVersion: $version}}
-    ') || return 1
-    if ! printf '%s' "$options" | kubectl delete --raw "/api/v1/namespaces/$namespace/pods/$pod" -f - --request-timeout=10s >/dev/null; then
-      return 1
-    fi
+    delete_stateful_rollback_pod "$namespace" "$pod" "$uid" "$version" || return "$?"
   done <<EOF
 $victims
 EOF
@@ -91,9 +86,13 @@ EOF
 generation=$(printf '%s' "$current" | jq -er '.metadata.generation')
 case "$workload" in
   statefulset/*)
-    if ! recover_stateful_rollback; then
+    retry_stateful_recovery recover_stateful_rollback || {
+      if [ "$?" = 2 ]; then
+        echo "Pod changed during rollback recovery; the next run will retry the pending request." >&2
+        exit 1
+      fi
       finish failed "The deployer could not recover pods from the old StatefulSet revision."
-    fi
+    }
     ;;
 esac
 if ! kubectl -n "$namespace" rollout status "$workload" --timeout=150s; then

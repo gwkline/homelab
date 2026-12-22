@@ -179,6 +179,33 @@ stateful_rollback_pods() {
   '
 }
 
+delete_stateful_rollback_pod() {
+  options=$(jq -nc --arg uid "$3" --arg version "$4" '
+    {apiVersion: "v1", kind: "DeleteOptions", preconditions: {uid: $uid, resourceVersion: $version}}
+  ') || return 1
+  if error=$(printf '%s' "$options" |
+    kubectl delete --raw "/api/v1/namespaces/$1/pods/$2" -f - --request-timeout=10s 2>&1 >/dev/null); then
+    return 0
+  fi
+  case "$error" in
+    'Error from server (NotFound):'*) return 0 ;;
+    'Error from server (Conflict):'*) return 2 ;;
+    *) printf '%s\n' "$error" >&2; return 1 ;;
+  esac
+}
+
+retry_stateful_recovery() {
+  for _attempt in 1 2 3; do
+    if "$@"; then
+      return 0
+    else
+      result=$?
+      [ "$result" = 2 ] || return "$result"
+    fi
+  done
+  return 2
+}
+
 sync_workload() {
   sync_ns=$1 sync_name=$2 sync_revision=$3
   snapshot=$(kubectl -n "$sync_ns" get "$sync_name" -o json) || return 1
