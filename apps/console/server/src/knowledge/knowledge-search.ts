@@ -24,7 +24,7 @@ const MAX_RESPONSE_BYTES = 512 * 1024;
 const MAX_SEARCHES = 2;
 const SEARCH_PATH = "/v1/search";
 
-interface SearchConfig {
+export interface SearchConfig {
   readonly apiBase: string | undefined;
   readonly namespace: string | undefined;
   readonly token: string | undefined;
@@ -35,7 +35,7 @@ export type KnowledgeSearchFetch = (
   init: RequestInit
 ) => Promise<Response>;
 
-const baseUrl = (value: string | undefined): string | null => {
+export const baseUrl = (value: string | undefined): string | null => {
   if (value === undefined || !URL.canParse(value)) {
     return null;
   }
@@ -74,7 +74,7 @@ const projectHit = (hit: KnowledgeHit) => ({
   versionStatus: hit.version.status,
 });
 
-const readBoundedBody = (
+export const readBoundedBody = (
   response: Response
 ): Effect.Effect<unknown, KnowledgeSearchFailure> => {
   const { body, headers } = response;
@@ -211,27 +211,32 @@ export class KnowledgeSearchService extends Context.Service<
   ReturnType<typeof makeKnowledgeSearch>
 >()("console/KnowledgeSearch") {}
 
+export const knowledgeConfig = Effect.gen(function* () {
+  const apiBase = yield* Config.option(
+    Config.String("CONSOLE_KNOWLEDGE_API_BASE")
+  );
+  const namespace = yield* Config.option(
+    Config.String("CONSOLE_KNOWLEDGE_NAMESPACE")
+  );
+  const token = yield* Config.option(
+    Config.String("CONSOLE_KNOWLEDGE_API_TOKEN")
+  );
+  return {
+    apiBase: Option.getOrUndefined(apiBase),
+    namespace: Option.getOrUndefined(namespace),
+    token: Option.getOrUndefined(token),
+  };
+});
+
 export const KnowledgeSearchLive: Layer.Layer<
   KnowledgeSearchService,
   Config.ConfigError
 > = Layer.effect(
   KnowledgeSearchService,
   Effect.gen(function* () {
-    const apiBase = yield* Config.option(
-      Config.String("CONSOLE_KNOWLEDGE_API_BASE")
-    );
-    const namespace = yield* Config.option(
-      Config.String("CONSOLE_KNOWLEDGE_NAMESPACE")
-    );
-    const token = yield* Config.option(
-      Config.String("CONSOLE_KNOWLEDGE_API_TOKEN")
-    );
+    const config = yield* knowledgeConfig;
     const semaphore = yield* Semaphore.make(MAX_SEARCHES);
-    const search = makeKnowledgeSearch({
-      apiBase: Option.getOrUndefined(apiBase),
-      namespace: Option.getOrUndefined(namespace),
-      token: Option.getOrUndefined(token),
-    });
+    const search = makeKnowledgeSearch(config);
     return (input: KnowledgeSearchInput) => semaphore.withPermit(search(input));
   })
 );

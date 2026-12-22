@@ -8,7 +8,7 @@ Two Deployments in `agents` over the `knowledge` database ([deploy/postgres](../
 ## Prerequisites
 
 - `pg-primary` is healthy with the `knowledge` database.
-- 1Password items `knowledge-db` and `knowledge-api-token` (contracts in `base/externalsecret.yaml`). Optionally `knowledge-search-token`, a read-only token restricted to `/v1/search` and `KNOWLEDGE_RETRIEVAL_SEARCH_NAMESPACE` (`personal` in the home deployment). A configured search token without a valid namespace fails startup rather than becoming cluster-wide. The `knowledge-db` password must match Secret `database/pg-primary-knowledge-owner`.
+- 1Password items `knowledge-db` and `knowledge-api-token` (contracts in `base/externalsecret.yaml`). Optionally `knowledge-search-token`, which allows search, source listing, GitHub source sync, and job lookup in `KNOWLEDGE_RETRIEVAL_SEARCH_NAMESPACE` (`personal` in the home deployment), but not raw ingestion or version publishing. A configured scoped token without a valid namespace fails startup rather than becoming cluster-wide. The `knowledge-db` password must match Secret `database/pg-primary-knowledge-owner`.
 - `github-token` in `agents` (for private git sources).
 
 ## Apply

@@ -1,0 +1,128 @@
+import { Button } from "@homelab/design/Button";
+import { DataTableNarrow } from "@homelab/design/DataTable/Narrow";
+import { Status } from "@homelab/design/Status";
+import type {
+  KnowledgeIngestJob,
+  KnowledgeSource,
+} from "@homelab/domain/knowledge";
+import type { Html } from "effect/ui/html";
+
+export const sourceName = (source: KnowledgeSource) => {
+  if (source.repo === null) {
+    return source.sourceId;
+  }
+  return source.path === null ? source.repo : `${source.repo} · ${source.path}`;
+};
+
+const kinds = { file: "File", github: "GitHub", url: "URL", web: "Website" };
+const jobStates = {
+  dead: ["danger", "Failed"],
+  pending: ["neutral", "Waiting to start"],
+  retryable: ["warn", "Waiting to retry"],
+  running: ["neutral", "Running"],
+  succeeded: ["ok", "Finished"],
+} as const;
+
+export const JobStatus = <M>(
+  h: Html.H<M>,
+  state: KnowledgeIngestJob["status"]
+) => Status(h, jobStates[state][0], jobStates[state][1]);
+
+const time = new Intl.DateTimeFormat(undefined, {
+  dateStyle: "medium",
+  timeStyle: "short",
+});
+
+export const SourcesTable = <M>(
+  h: Html.H<M>,
+  rows: readonly KnowledgeSource[],
+  makeSync: (source: KnowledgeSource) => M | undefined
+) => {
+  const options = {
+    caption: "Knowledge sources",
+    cardValue: (row: KnowledgeSource, key: string) => {
+      if (key === "job" && row.currentJob) {
+        return JobStatus(h, row.currentJob.status);
+      }
+      if (key === "sync" && row.kind === "github") {
+        const message = makeSync(row);
+        return Button(h, {
+          disabled: message === undefined,
+          label: "Sync",
+          onClick: message,
+          size: "sm",
+          variant: "secondary",
+        });
+      }
+    },
+    columns: [
+      { cell: sourceName, key: "source", label: "Source", priority: 1 },
+      {
+        cell: (row: KnowledgeSource) => kinds[row.kind],
+        key: "kind",
+        label: "Kind",
+        priority: 4,
+      },
+      {
+        align: "end",
+        cell: (row: KnowledgeSource) => row.documentCount.toLocaleString(),
+        key: "documents",
+        label: "Documents",
+        priority: 5,
+      },
+      {
+        align: "end",
+        cell: (row: KnowledgeSource) => row.chunkCount.toLocaleString(),
+        key: "chunks",
+        label: "Chunks",
+        priority: 6,
+      },
+      {
+        cell: (row: KnowledgeSource) =>
+          row.lastSyncAt === null
+            ? "Not yet"
+            : time.format(new Date(row.lastSyncAt)),
+        key: "lastSync",
+        label: "Last sync",
+        priority: 7,
+      },
+      {
+        cell: (row: KnowledgeSource) =>
+          row.currentJob
+            ? jobStates[row.currentJob.status][1]
+            : "No active job",
+        key: "job",
+        label: "Current job",
+        priority: 2,
+      },
+      {
+        cell: (row: KnowledgeSource) => row.lastError?.message ?? "—",
+        key: "error",
+        label: "Last error",
+        priority: 8,
+      },
+      {
+        cell: (row: KnowledgeSource) =>
+          row.kind === "github" ? "—" : "Imported separately",
+        key: "sync",
+        label: "Action",
+        priority: 3,
+      },
+    ] as const,
+    empty: "No indexed sources in this corpus.",
+    rowKey: (row: KnowledgeSource) => row.sourceId,
+    rows,
+  };
+  return h.div.children(
+    h.div.class("knowledge-source-wide").children(
+      DataTableNarrow(h, {
+        ...options,
+        mode: "table",
+        tableValue: options.cardValue,
+      })
+    ),
+    h.div
+      .class("knowledge-source-narrow")
+      .children(DataTableNarrow(h, { ...options, mode: "cards" }))
+  );
+};

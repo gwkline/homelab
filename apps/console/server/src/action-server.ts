@@ -20,7 +20,7 @@ import { callerAuth, tailnetCallerFrom } from "./auth/caller.ts";
 import { getDeployerStatus } from "./deployer-action-kube.ts";
 import { getBackupStatus, getPvcStatus } from "./storage-action-kube.ts";
 
-const callerLayer = Layer.effect(
+export const actionCallerLayer = Layer.effect(
   ActionCaller,
   Effect.map(
     callerAuth,
@@ -36,10 +36,12 @@ const callerLayer = Layer.effect(
 
 // The Effect transport combines HTTP and RPC-frame headers. Only the HTTP
 // request may supply identity; drop all frame headers before the merge.
-export const actionSerialization = {
-  ...RpcSerialization.json,
+export const withTransportHeaders = (
+  serialization: typeof RpcSerialization.json
+): typeof RpcSerialization.json => ({
+  ...serialization,
   makeUnsafe: () => {
-    const parser = RpcSerialization.json.makeUnsafe();
+    const parser = serialization.makeUnsafe();
     return {
       ...parser,
       decode: (data: string | Uint8Array) =>
@@ -54,7 +56,9 @@ export const actionSerialization = {
           ),
     };
   },
-};
+});
+
+export const actionSerialization = withTransportHeaders(RpcSerialization.json);
 
 const handlers = ActionRpcs.toLayer(
   Effect.gen(function* () {
@@ -155,7 +159,7 @@ export const actionExecutor = HttpRouter.serve(
       protocol: "http",
     }).pipe(
       Layer.provide(handlers),
-      Layer.provide(callerLayer),
+      Layer.provide(actionCallerLayer),
       Layer.provide(
         Layer.succeed(RpcSerialization.RpcSerialization, actionSerialization)
       )

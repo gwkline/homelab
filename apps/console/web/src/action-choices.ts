@@ -20,8 +20,9 @@ export const actionLabels = {
   RunSchedule: "Run now",
   Scale: "Scale replicas",
   SuspendSchedule: "Suspend schedule",
+  SyncKnowledgeSource: "Sync Knowledge source",
   TriggerBackup: "Trigger backup now",
-} satisfies Record<ConsoleAction["_tag"], string>;
+};
 
 interface Observation {
   readonly name: string;

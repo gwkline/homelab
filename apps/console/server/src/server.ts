@@ -26,6 +26,7 @@ import { timelineRpc } from "./feeds/events/timeline-rpc.ts";
 import { jobsRpc } from "./feeds/jobs/jobs-rpc.ts";
 import { servicesRpc } from "./feeds/services/services-rpc.ts";
 import { workloadsRpc } from "./feeds/workloads/workloads-rpc.ts";
+import { KnowledgeCorpus } from "./knowledge/knowledge-corpus.ts";
 import { knowledgeSearchRpcLayer } from "./knowledge/knowledge-search-server.ts";
 import { KnowledgeSearchLive } from "./knowledge/knowledge-search.ts";
 import type { KnowledgeSearchService } from "./knowledge/knowledge-search.ts";
@@ -191,7 +192,8 @@ const consoleLayer = (
     HttpRouter.HttpRouter
   >,
   knowledgeSearch: Layer.Layer<KnowledgeSearchService, Config.ConfigError>,
-  logSearch: Layer.Layer<LogSearchService, Config.ConfigError>
+  logSearch: Layer.Layer<LogSearchService, Config.ConfigError>,
+  corpus: Layer.Layer<KnowledgeCorpus, Config.ConfigError>
 ) =>
   Layer.mergeAll(
     healthRoutes(fold),
@@ -214,7 +216,7 @@ const consoleLayer = (
       path: "/rpc/pod-logs",
       protocol: "websocket",
     }).pipe(Layer.provide(PodLogsRpcHandlers), Layer.provide(dependencies)),
-    knowledgeSearchRpcLayer(knowledgeSearch),
+    knowledgeSearchRpcLayer(knowledgeSearch, corpus),
     logSearchRpcLayer(logSearch)
   );
 
@@ -237,7 +239,11 @@ export const consoleServer = (
     KnowledgeSearchService,
     Config.ConfigError
   > = KnowledgeSearchLive,
-  logSearch: Layer.Layer<LogSearchService, Config.ConfigError> = LogSearchLive
+  logSearch: Layer.Layer<LogSearchService, Config.ConfigError> = LogSearchLive,
+  corpus: Layer.Layer<
+    KnowledgeCorpus,
+    Config.ConfigError
+  > = KnowledgeCorpus.layer
 ) =>
   Layer.unwrap(
     Effect.map(port, (listenPort) => {
@@ -256,7 +262,8 @@ export const consoleServer = (
               namespacesRpc(kubernetes)
             ),
             knowledgeSearch,
-            logSearch
+            logSearch,
+            corpus
           )
         ),
         NodeHttpServer.layerServer(createServer, {

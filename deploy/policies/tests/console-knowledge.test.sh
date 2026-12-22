@@ -1,5 +1,5 @@
 #!/bin/sh
-# Offline contract: Console may reach only the fixed Knowledge search scope.
+# Offline contract: Console may reach only the fixed Knowledge corpus.
 set -eu
 cd "$(dirname "$0")/../../.."
 work=$(mktemp -d "${TMPDIR:-/tmp}/console-knowledge.XXXXXX")
@@ -13,6 +13,7 @@ jq -e '
     and any(.spec.template.spec.containers[]; .name == "console"
       and any(.env[]; .name == "CONSOLE_KNOWLEDGE_API_BASE" and .value == "http://knowledge-retrieval-http.agents.svc.cluster.local:3000")
       and any(.env[]; .name == "CONSOLE_KNOWLEDGE_NAMESPACE" and .value == "personal")
+      and any(.env[]; .name == "CONSOLE_ACTION_ACTORS" and .valueFrom.configMapKeyRef.name == "console-action-actors")
       and any(.env[]; .name == "CONSOLE_KNOWLEDGE_API_TOKEN" and .valueFrom.secretKeyRef.name == "knowledge-search-token" and .valueFrom.secretKeyRef.key == "token"))) and
   any(.[]; .kind == "Deployment" and .metadata.namespace == "agents" and .metadata.name == "knowledge-retrieval"
     and any(.spec.template.spec.containers[]; .name == "knowledge-retrieval"
@@ -26,6 +27,11 @@ jq -e '
     and .spec.podSelector.matchLabels.app == "knowledge-retrieval"
     and any(.spec.ingress[]; any(.from[]; .podSelector.matchLabels.app == "console")
       and any(.ports[]; .protocol == "TCP" and .port == 3000))) and
+  any(.[]; .kind == "Role" and .metadata.namespace == "console-audit" and .metadata.name == "console-knowledge-audit"
+    and .rules == [{"apiGroups":[""],"resources":["configmaps"],"verbs":["create"]}]) and
+  any(.[]; .kind == "RoleBinding" and .metadata.namespace == "console-audit" and .metadata.name == "console-knowledge-audit"
+    and .roleRef.name == "console-knowledge-audit"
+    and .subjects == [{"kind":"ServiceAccount","name":"console","namespace":"agents"}]) and
   any(.[]; .kind == "ExternalSecret" and .metadata.namespace == "agents" and .metadata.name == "knowledge-search-token"
     and .spec.target.name == "knowledge-search-token"
     and any(.spec.data[]; .secretKey == "token" and .remoteRef.key == "knowledge-search-token/token"))

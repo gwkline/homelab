@@ -279,7 +279,10 @@ export interface IngestStore {
   /** Enqueue one document-ingest event; duplicate = an existing job matched the idempotency key. */
   enqueueIngest: (request: IngestRequestInput) => Promise<EnqueueResult>;
   /** Enqueue a source resync; a rejection carries SourceNotFoundError for unknown sources. */
-  enqueueSourceSync: (sourceId: string) => Promise<EnqueueResult>;
+  enqueueSourceSync: (
+    sourceId: string,
+    namespace?: string
+  ) => Promise<EnqueueResult>;
   /**
    * Enqueue one inline-content document version. Idempotent on
    * (documentId, versionId, content), so a retried sync returns the original job.
@@ -293,7 +296,7 @@ export interface IngestStore {
     sourceId: string
   ) => Promise<(IngestSourceInput & { namespace: string }) | null>;
   getJob: (jobId: string) => Promise<IngestJobRecord | null>;
-  listSources: () => Promise<SourceStatus[]>;
+  listSources: (namespace?: string) => Promise<SourceStatus[]>;
   /**
    * Publish a version keyed by (namespace, source_id, external_id, version_id).
    * False when it already existed, which keeps stale-claim recovery from

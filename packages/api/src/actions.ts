@@ -148,6 +148,7 @@ export const AuditEntry = Schema.Struct({
     "RunSchedule",
     "Scale",
     "SuspendSchedule",
+    "SyncKnowledgeSource",
     "TriggerBackup",
   ]),
   actor: Schema.String,
@@ -157,7 +158,15 @@ export const AuditEntry = Schema.Struct({
   replicas: Schema.optionalKey(Schema.Natural),
   revision: Schema.optionalKey(Revision),
   storageGi: Schema.optionalKey(StorageGi),
-  target: ActionTarget,
+  target: Schema.Union([
+    ActionTarget,
+    Schema.Struct({
+      name: Schema.String.check(
+        Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u)
+      ),
+      namespace: Name,
+    }),
+  ]),
 });
 export type AuditEntry = typeof AuditEntry.Type;
 
