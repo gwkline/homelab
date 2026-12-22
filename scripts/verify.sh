@@ -200,6 +200,9 @@ console_api_cidr="$(KUBECONFIG=/dev/null kubectl label --local -f "$work/render/
 echo '==> Console Knowledge access contract'
 sh deploy/policies/tests/console-knowledge.test.sh
 
+echo '==> deployer tests'
+sh deploy/deployer/tests/deploy.test.sh
+
 echo '==> factory CronJob schedule collision lint'
 # Two factory CronJobs whose schedules expand to the same minute/hour pattern
 # hit the GitHub API at the same instant; fail on any such pair.

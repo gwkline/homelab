@@ -130,6 +130,20 @@ EOF
 ci_runs <"$tmp/runs.json" >"$tmp/runs"
 expect "$c5 in_progress none" "$(sed -n 1p "$tmp/runs")" 'ci_runs line for a running build'
 expect 6 "$(wc -l <"$tmp/runs" | tr -d ' ')" 'ci_runs line count'
+
+jq -c '.workflow_runs as $runs | .workflow_runs = [
+  range(100) as $i | $runs[$i % ($runs | length)] + {display_title: ("x" * 12000)}
+]' "$tmp/runs.json" >"$tmp/full-page.json"
+(
+  node() { sh -c 'ulimit -c 0 && kill -s SEGV "$$"'; }
+  ci_runs <"$tmp/full-page.json" >"$tmp/full-page"
+) || fail 'ci_runs could not parse a full page with a crashing Node runtime'
+expect 100 "$(wc -l <"$tmp/full-page" | tr -d ' ')" 'ci_runs full page line count'
+expect "$c3 completed success" "$(tail -n 1 "$tmp/full-page")" 'ci_runs preserves API order'
+if printf '%s\n' '{"workflow_runs":[' | ci_runs >/dev/null 2>&1; then
+  fail 'ci_runs accepted a truncated response'
+fi
+
 awk '$3 == "success" { print $1 }' "$tmp/runs" >"$tmp/green"
 
 expect in_progress "$(ci_state "$c5" "$tmp/runs")" 'ci_state of a running build'
@@ -145,6 +159,26 @@ expect "$c5" "$(newest_green "$tmp/commits" "$tmp/green-head")" 'newest_green ta
 if newest_green "$tmp/commits" "$tmp/no-green" >/dev/null; then
   fail 'newest_green succeeded with no green commit'
 fi
+
+git init -q "$tmp/source"
+mkdir -p "$tmp/source/deploy/demo/base" "$tmp/source/deploy/components/labels" "$tmp/source/models"
+printf '%s\n' selected >"$tmp/source/deploy/demo/base/config"
+printf '%s\n' labels >"$tmp/source/deploy/components/labels/config"
+printf '%s\n' model >"$tmp/source/models/large"
+git -C "$tmp/source" add -- deploy models
+git -C "$tmp/source" -c user.name=fixture -c user.email=fixture@example.invalid commit -qm selected
+selected=$(git -C "$tmp/source" rev-parse HEAD)
+printf '%s\n' newest >"$tmp/source/deploy/demo/base/config"
+git -C "$tmp/source" -c user.name=fixture -c user.email=fixture@example.invalid commit -qam newest
+git clone -q --no-checkout "$tmp/source" "$tmp/checkout"
+(
+  cd "$tmp/checkout"
+  checkout_targets "$selected" 'deploy/demo/base Deployment'
+  expect "$selected" "$(git rev-parse HEAD)" 'checkout_targets selects the green commit'
+  expect selected "$(cat deploy/demo/base/config)" 'checkout_targets includes the target base'
+  expect labels "$(cat deploy/components/labels/config)" 'checkout_targets includes shared components'
+  [ ! -e models/large ] || fail 'checkout_targets materialized an unrelated file'
+)
 
 # build_tag at c3, per image.
 # Rebuilt by c3 itself: its own build.
