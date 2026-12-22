@@ -1,12 +1,16 @@
 import { it } from "@effect/vitest";
 import { isConfirmed, isEligible } from "@homelab/api/action-policy";
-import type { ConsoleAction } from "@homelab/api/actions";
+import type { AuditEntry, ConsoleAction } from "@homelab/api/actions";
 import type { CronJobInventory } from "@homelab/api/jobs";
 import { decodeCronJob } from "@homelab/k8s/kinds/cronjob";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import { HttpClientResponse } from "effect/http";
 import { assert, describe } from "vitest";
 
+import {
+  appendActionAudit,
+  listActionAudit,
+} from "../server/src/action-audit.ts";
 import { mutate } from "../server/src/action-kube.ts";
 import { actionSerialization } from "../server/src/action-server.ts";
 import { cronJobInventoryOf } from "../server/src/feeds/jobs/jobs-state.ts";
@@ -150,6 +154,45 @@ describe("Console actions", () => {
       { ...request, headers: [] },
     ]);
   });
+
+  it.effect("round-trips metadata-only feedback through the action audit", () =>
+    Effect.gen(function* () {
+      const entry = {
+        action: "FlagEmailFeedback",
+        actor: "operator",
+        at: "2026-12-21T00:00:00.000Z",
+        correctLabel: "archive",
+        id: "00000000-0000-4000-8000-000000000000",
+        modelVersion: "test-v4",
+        phase: "succeeded",
+      } satisfies AuditEntry;
+      const items: unknown[] = [];
+      const decode = Schema.decodeUnknownEffect(
+        Schema.fromJsonString(Schema.Unknown)
+      );
+      const send: Parameters<typeof appendActionAudit>[0] = (request) =>
+        Effect.gen(function* () {
+          assert.equal(
+            request.url,
+            "/api/v1/namespaces/console-audit/configmaps"
+          );
+          if (request.method === "POST" && request.body._tag === "Uint8Array") {
+            const item = yield* decode(
+              new TextDecoder().decode(request.body.body)
+            ).pipe(Effect.orDie);
+            items.push(item);
+          }
+          return HttpClientResponse.fromWeb(
+            request,
+            Response.json({ items, metadata: {} })
+          );
+        });
+      yield* appendActionAudit(send, entry);
+      assert.deepInclude(items[0], { immutable: true });
+      const [audited] = yield* listActionAudit(send);
+      assert.deepEqual(audited, entry);
+    })
+  );
 
   it.effect("scales a matching UID to zero through the scale subresource", () =>
     Effect.gen(function* () {

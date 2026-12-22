@@ -2,7 +2,8 @@ import { KnowledgeRpcs } from "@homelab/api/knowledge";
 import { Layer } from "effect";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 
-import { actionCallerLayer, withTransportHeaders } from "../action-server.ts";
+import { withoutFrameHeaders } from "../action-serialization.ts";
+import { actionCallerLayer } from "../action-server.ts";
 import type { KnowledgeCorpus } from "./knowledge-corpus.ts";
 import { KnowledgeSearchRpcHandlers } from "./knowledge-search-rpc.ts";
 import type { KnowledgeSearchService } from "./knowledge-search.ts";
@@ -24,7 +25,7 @@ export const knowledgeSearchRpcLayer = <E, C>(
     Layer.provide(
       Layer.succeed(
         RpcSerialization.RpcSerialization,
-        withTransportHeaders(RpcSerialization.ndjson)
+        withoutFrameHeaders(RpcSerialization.ndjson)
       )
     )
   );

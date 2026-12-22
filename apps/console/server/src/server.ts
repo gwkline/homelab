@@ -41,6 +41,7 @@ import { LogSearchLive } from "./logs/log-search.ts";
 import type { LogSearchService } from "./logs/log-search.ts";
 import { MachinesRpcHandlers } from "./machines-rpc.ts";
 import { MachinesState } from "./machines-state.ts";
+import { modelsLive, modelsRpcLayer } from "./models-rpc.ts";
 import { namespacesRpc } from "./namespaces-rpc.ts";
 import { photosCapacityRoute } from "./photos-capacity.ts";
 import { PodLogsRpcHandlers } from "./pod-logs-rpc.ts";
@@ -198,7 +199,8 @@ const consoleLayer = (
   logSearch: Layer.Layer<LogSearchService, Config.ConfigError>,
   askModel: typeof AskModelLive,
   corpus: Layer.Layer<KnowledgeCorpus, Config.ConfigError>,
-  actionRoutes: Layer.Layer<never, Config.ConfigError, HttpRouter.HttpRouter>
+  actionRoutes: Layer.Layer<never, Config.ConfigError, HttpRouter.HttpRouter>,
+  inference: typeof modelsLive
 ) =>
   Layer.mergeAll(
     healthRoutes(fold),
@@ -223,7 +225,8 @@ const consoleLayer = (
     }).pipe(Layer.provide(PodLogsRpcHandlers), Layer.provide(dependencies)),
     knowledgeSearchRpcLayer(knowledgeSearch, corpus),
     logSearchRpcLayer(logSearch),
-    askRpc(Layer.mergeAll(fold, knowledgeSearch, logSearch, askModel))
+    askRpc(Layer.mergeAll(fold, knowledgeSearch, logSearch, askModel)),
+    modelsRpcLayer(inference)
   );
 
 // The whole server. SIGTERM interrupts the launch fiber (NodeRuntime
@@ -255,7 +258,8 @@ export const consoleServer = (
     never,
     Config.ConfigError,
     HttpRouter.HttpRouter
-  > = actionProxy
+  > = actionProxy,
+  inference = modelsLive
 ) =>
   Layer.unwrap(
     Effect.map(port, (listenPort) => {
@@ -278,7 +282,8 @@ export const consoleServer = (
             logSearch,
             askModel,
             corpus,
-            actionRoutes
+            actionRoutes,
+            inference
           )
         ),
         NodeHttpServer.layerServer(createServer, {

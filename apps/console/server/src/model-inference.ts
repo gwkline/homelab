@@ -1,0 +1,287 @@
+import { appendFile } from "node:fs/promises";
+
+import type {
+  EmailFeedback,
+  EmailInput,
+  ModelCard,
+  ModelHealth,
+  VoiceInput,
+} from "@homelab/api/models";
+import { EmailPrediction } from "@homelab/api/models";
+import { Config, Context, Effect, Layer, Schema, Semaphore } from "effect";
+
+import { readModelResponse } from "./model-response.ts";
+
+interface Endpoint {
+  readonly base: string;
+  readonly device?: string;
+  readonly version?: string;
+}
+
+interface ModelConfig {
+  readonly classic: Endpoint;
+  readonly current: Endpoint;
+  readonly email: Endpoint;
+  readonly feedbackPath: string;
+}
+
+const setting = (name: string) =>
+  Config.String(name).pipe(Config.withDefault(""));
+
+const modelConfig = Effect.all({
+  classic: Effect.all({
+    base: setting("CONSOLE_MODELS_VOICE_CLASSIC_URL"),
+    device: setting("CONSOLE_MODELS_VOICE_DEVICE"),
+    version: setting("CONSOLE_MODELS_VOICE_CLASSIC_VERSION"),
+  }),
+  current: Effect.all({
+    base: setting("CONSOLE_MODELS_VOICE_CURRENT_URL"),
+    device: setting("CONSOLE_MODELS_VOICE_DEVICE"),
+    version: setting("CONSOLE_MODELS_VOICE_CURRENT_VERSION"),
+  }),
+  email: Effect.all({ base: setting("CONSOLE_MODELS_EMAIL_URL") }),
+  feedbackPath: setting("CONSOLE_MODELS_FEEDBACK_PATH"),
+});
+
+const metadata = Schema.Struct({
+  inference_device: Schema.optional(Schema.String),
+  model_version: Schema.optional(Schema.String),
+});
+const completion = Schema.Struct({
+  choices: Schema.Array(
+    Schema.Struct({ message: Schema.Struct({ content: Schema.String }) })
+  ),
+});
+const decodeMetadata = Schema.decodeUnknownOption(metadata);
+const decodePrediction = Schema.decodeUnknownOption(EmailPrediction);
+const decodeCompletion = Schema.decodeUnknownOption(completion);
+
+const target = (base: string, path: string) => {
+  if (!URL.canParse(base)) {
+    return null;
+  }
+  const url = new URL(base);
+  return (url.protocol === "https:" || url.protocol === "http:") &&
+    url.username === "" &&
+    url.password === "" &&
+    url.search === "" &&
+    url.hash === "" &&
+    url.pathname === "/"
+    ? new URL(path, url)
+    : null;
+};
+
+const unconfigured = { _tag: "unconfigured" } as const;
+const unreachable = { _tag: "unreachable" } as const;
+
+type Upstream =
+  | typeof unconfigured
+  | typeof unreachable
+  | { readonly _tag: "available"; readonly data: unknown };
+
+const upstream = (
+  base: string,
+  path: string,
+  send: typeof fetch,
+  body?: object,
+  timeout = 5000
+): Effect.Effect<Upstream> => {
+  const url = target(base, path);
+  if (url === null) {
+    return Effect.succeed(unconfigured);
+  }
+  const encoded = body === undefined ? undefined : JSON.stringify(body);
+  return Effect.gen(function* () {
+    const response = yield* Effect.tryPromise({
+      catch: () => unreachable,
+      try: (signal) =>
+        send(url, {
+          ...(encoded === undefined
+            ? {}
+            : {
+                body: encoded,
+                headers: { "content-type": "application/json" },
+                method: "POST",
+              }),
+          redirect: "error",
+          signal,
+        }),
+    });
+    if (path === "/health" || !response.ok) {
+      yield* Effect.tryPromise({
+        catch: () => unreachable,
+        try: () => response.body?.cancel() ?? Promise.resolve(),
+      });
+      return response.ok
+        ? ({ _tag: "available", data: null } as const)
+        : unreachable;
+    }
+    if (response.body === null) {
+      return unreachable;
+    }
+    const data = yield* readModelResponse(response.body);
+    return { _tag: "available", data } as const;
+  }).pipe(
+    Effect.timeout(timeout),
+    Effect.orElseSucceed(() => unreachable)
+  );
+};
+
+const voiceHealth = (
+  current: typeof ModelHealth.Type,
+  classic: typeof ModelHealth.Type
+) => {
+  if (current === classic) {
+    return current;
+  }
+  return current === "ready" || classic === "ready"
+    ? "degraded"
+    : "unreachable";
+};
+
+const cardFor = (
+  id: typeof ModelCard.Type.id,
+  endpoint: Endpoint,
+  path: string,
+  send: typeof fetch
+) =>
+  upstream(endpoint.base, path, send).pipe(
+    Effect.map((status): typeof ModelCard.Type => {
+      const info =
+        status._tag === "available" ? decodeMetadata(status.data) : undefined;
+      const live = info?._tag === "Some" ? info.value : undefined;
+      return {
+        device: (live?.inference_device ?? endpoint.device) || null,
+        health: status._tag === "available" ? "ready" : status._tag,
+        id,
+        version: (live?.model_version ?? endpoint.version) || null,
+      };
+    })
+  );
+
+export const makeModelInference = (
+  config: ModelConfig,
+  send = fetch,
+  append = appendFile
+) => {
+  const feedbackLock = Semaphore.makeUnsafe(1);
+  return {
+    classify: (email: EmailInput) =>
+      upstream(config.email.base, "/predict", send, email, 20_000).pipe(
+        Effect.map((result) => {
+          if (result._tag !== "available") {
+            return result;
+          }
+          const value = decodePrediction(result.data);
+          return value._tag === "Some"
+            ? ({ _tag: "available", prediction: value.value } as const)
+            : unreachable;
+        })
+      ),
+    generate: (input: VoiceInput) => {
+      const registers =
+        input.mode === "compare"
+          ? (["current", "classic"] as const)
+          : [input.mode];
+      return Effect.forEach(
+        registers,
+        (register) =>
+          upstream(
+            config[register].base,
+            "/v1/chat/completions",
+            send,
+            {
+              max_tokens: 500,
+              messages: [
+                {
+                  content:
+                    register === "classic"
+                      ? `It's ${input.year}. ${input.prompt}`
+                      : input.prompt,
+                  role: "user",
+                },
+              ],
+              stream: false,
+            },
+            60_000
+          ).pipe(
+            Effect.map((result) => {
+              if (result._tag !== "available") {
+                return { register, result };
+              }
+              const draft = decodeCompletion(result.data);
+              const text =
+                draft._tag === "Some"
+                  ? draft.value.choices[0]?.message.content.trim()
+                  : undefined;
+              return {
+                register,
+                result: text
+                  ? ({ _tag: "available", text } as const)
+                  : unreachable,
+              };
+            })
+          ),
+        { concurrency: 2 }
+      );
+    },
+    list: Effect.all(
+      [
+        cardFor("email-classifier", config.email, "/readyz", send),
+        cardFor("gavin-voice", config.current, "/health", send),
+        cardFor("gavin-voice", config.classic, "/health", send),
+      ],
+      { concurrency: 3 }
+    ).pipe(
+      Effect.map(([email, current, classic]) => ({
+        cards: [
+          email,
+          {
+            ...current,
+            device: current.device ?? classic.device,
+            health: voiceHealth(current.health, classic.health),
+            version:
+              [current.version, classic.version].filter(Boolean).join(" / ") ||
+              null,
+          },
+        ],
+        feedbackEnabled: config.feedbackPath !== "",
+      }))
+    ),
+    saveFeedback: (feedback: EmailFeedback) => {
+      if (feedback.predictedLabel === feedback.correctLabel) {
+        return Effect.succeed("invalid" as const);
+      }
+      if (config.feedbackPath === "") {
+        return Effect.succeed("unconfigured" as const);
+      }
+      const line = JSON.stringify({
+        ...feedback.email,
+        label: feedback.correctLabel,
+        predicted_label: feedback.predictedLabel,
+      });
+      return Effect.tryPromise({
+        catch: () => "unreachable" as const,
+        try: () =>
+          append(config.feedbackPath, `${line}\n`, {
+            encoding: "utf-8",
+            mode: 0o600,
+          }),
+      }).pipe(
+        feedbackLock.withPermit,
+        Effect.as("saved" as const),
+        Effect.orElseSucceed(() => "unreachable" as const)
+      );
+    },
+  };
+};
+
+export class ModelInference extends Context.Service<
+  ModelInference,
+  ReturnType<typeof makeModelInference>
+>()("console/ModelInference") {}
+
+export const ModelInferenceLive = Layer.effect(
+  ModelInference,
+  Effect.map(modelConfig, (config) => makeModelInference(config))
+);

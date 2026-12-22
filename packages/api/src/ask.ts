@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 
-import { ConsoleAction } from "./actions.ts";
+import { ConsoleAction } from "./console-action.ts";
 
 export const AskTurn = Schema.Struct({
   role: Schema.Literals(["user", "assistant"]),

@@ -26,6 +26,7 @@ spec:
       serviceAccountName: console
       automountServiceAccountToken: true
       securityContext:
+        fsGroup: 1000
         runAsNonRoot: true
         runAsUser: 1000
         seccompProfile:
@@ -54,12 +55,20 @@ spec:
               value: http://knowledge-retrieval-http.agents.svc.cluster.local:3000
             - name: CONSOLE_KNOWLEDGE_NAMESPACE
               value: personal
+            - name: CONSOLE_MODELS_EMAIL_URL
+              value: http://email-classifier.email-agent.svc.cluster.local
+            - name: CONSOLE_MODELS_FEEDBACK_PATH
+              value: /model-feedback/console-feedback.jsonl
             - name: CONSOLE_KNOWLEDGE_API_TOKEN
               valueFrom:
                 secretKeyRef:
                   name: knowledge-search-token
                   key: token
                   optional: true
+          envFrom:
+            - configMapRef:
+                name: console-voice-endpoints
+                optional: true
           ports:
             - name: http
               containerPort: 8788
@@ -75,6 +84,8 @@ spec:
               drop: [ALL]
             readOnlyRootFilesystem: true
           volumeMounts:
+            - name: model-feedback
+              mountPath: /model-feedback
             - name: console-auth
               mountPath: /secrets-console-auth
               readOnly: true
@@ -94,6 +105,9 @@ spec:
               port: http
             periodSeconds: 10
       volumes:
+        - name: model-feedback
+          persistentVolumeClaim:
+            claimName: console-model-feedback
         - name: console-auth
           secret:
             secretName: console-auth

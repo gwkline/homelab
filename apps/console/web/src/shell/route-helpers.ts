@@ -3,18 +3,23 @@ import type { AppRoute } from "../registry/routes.ts";
 export const isPodRoute = (route: AppRoute): boolean =>
   route._tag === "Pods" || route._tag === "Pod";
 
-export const isStandaloneRoute = (route: AppRoute) =>
-  route._tag === "Ask" ||
-  route._tag === "Events" ||
-  route._tag === "Hermes" ||
-  route._tag === "Knowledge" ||
-  route._tag === "Logs" ||
-  route._tag === "T3Code";
+export const standalonePages = {
+  Ask: "ask",
+  Events: "events",
+  Hermes: "hermes",
+  Knowledge: "knowledge",
+  Logs: "logs",
+  Models: "models",
+  T3Code: "t3code",
+} as const;
 
 export type StandaloneRoute = Extract<
   AppRoute,
-  { _tag: "Ask" | "Events" | "Hermes" | "Knowledge" | "Logs" | "T3Code" }
+  { _tag: keyof typeof standalonePages }
 >;
+
+export const isStandaloneRoute = (route: AppRoute): route is StandaloneRoute =>
+  Object.hasOwn(standalonePages, route._tag);
 
 export const focusPaletteInput = () =>
   globalThis.requestAnimationFrame(() => {
