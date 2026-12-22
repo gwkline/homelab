@@ -59,6 +59,17 @@ spec:
                   name: executor-client
                   key: token
                   optional: true
+            # Redirect large tool caches onto the t3state PVC so they persist
+            # across restarts instead of growing container overlayfs toward the
+            # 8Gi ephemeral-storage eviction limit or redownloading every deploy.
+            - name: PLAYWRIGHT_BROWSERS_PATH
+              value: /home/node/.t3/tools/playwright
+            - name: XDG_CACHE_HOME
+              value: /home/node/.t3/cache
+            - name: npm_config_cache
+              value: /home/node/.t3/cache/npm
+            - name: UV_CACHE_DIR
+              value: /home/node/.t3/cache/uv
           volumeMounts:
             - name: data
               mountPath: /data
