@@ -3,24 +3,24 @@ import type { AuditEntry } from "@homelab/api/actions";
 import { Effect, Layer } from "effect";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 
+import { actionFailure } from "./action-kube-transport.ts";
 import { actionCallerLayer, actionSerialization } from "./action-server.ts";
 
-const AuditRpcs = ActionRpcs.omit(
-  "CanExecuteActions",
-  "ExecuteAction",
-  "GetBackupStatus",
-  "GetDeployerStatus",
-  "GetPvcStatus"
-);
+const unavailable = () => Effect.fail(actionFailure("unavailable"));
 
 export const actionAuditFixture = (audit: readonly AuditEntry[]) =>
   RpcServer.layerHttp({
-    group: AuditRpcs,
+    group: ActionRpcs,
     path: "/rpc/actions",
     protocol: "http",
   }).pipe(
     Layer.provide(
-      AuditRpcs.toLayer({
+      ActionRpcs.toLayer({
+        CanExecuteActions: () => Effect.succeed(false),
+        ExecuteAction: unavailable,
+        GetBackupStatus: unavailable,
+        GetDeployerStatus: unavailable,
+        GetPvcStatus: unavailable,
         ListActionAudit: () => Effect.sync(() => audit.slice(0, 100)),
       })
     ),
