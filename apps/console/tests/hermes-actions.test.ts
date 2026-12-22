@@ -8,8 +8,9 @@ import { hermesActions } from "../server/src/hermes-actions.ts";
 import { hermesRuns } from "../server/src/hermes-runs.ts";
 
 const id = "run_0123456789abcdef0123456789abcdef";
+const continuationId = "20261222_100700_abcdef";
 const prompt = "Inspect backup freshness";
-const upstream = (requests: Request[]) =>
+const upstream = (requests: Request[], rotated: boolean) =>
   HttpClient.make((request, url) =>
     Effect.sync(() => {
       const body =
@@ -27,7 +28,8 @@ const upstream = (requests: Request[]) =>
         reply = {
           data: [
             {
-              id,
+              ...(rotated ? { _lineage_root_id: id } : {}),
+              id: rotated ? continuationId : id,
               source: "api_server",
               started_at: 125,
               title: "Backup freshness",
@@ -58,9 +60,9 @@ const upstream = (requests: Request[]) =>
     })
   );
 
-const withClient = (requests: Request[]) =>
+const withClient = (requests: Request[], rotated = false) =>
   hermesRuns.pipe(
-    Effect.provideService(HttpClient.HttpClient, upstream(requests)),
+    Effect.provideService(HttpClient.HttpClient, upstream(requests, rotated)),
     Effect.provideService(
       ConfigProvider.ConfigProvider,
       ConfigProvider.fromEnvRecord({
@@ -124,6 +126,19 @@ it.effect("projects recent sessions and the observed run outcome", () =>
         (req) =>
           req.headers.get("authorization") === "Bearer test-only-hermes-key"
       )
+    );
+  })
+);
+
+it.effect("uses the original run for a compressed continuation's status", () =>
+  Effect.gen(function* () {
+    const requests: Request[] = [];
+    const hermes = yield* withClient(requests, true);
+    const [row] = yield* hermes.list();
+    assert.equal(row?.id, continuationId);
+    assert.equal(row?.status, "completed");
+    assert.isTrue(
+      requests.some(({ url }) => new URL(url).pathname === `/v1/runs/${id}`)
     );
   })
 );

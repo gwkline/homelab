@@ -10,6 +10,7 @@ const Timestamp = Schema.Finite.check(
   Schema.isLessThan(253_402_300_800)
 );
 const Session = Schema.Struct({
+  _lineage_root_id: Schema.optionalKey(HermesSessionId),
   ended_at: Schema.optionalKey(Schema.NullOr(Timestamp)),
   id: HermesSessionId,
   last_active: Schema.optionalKey(Timestamp),
@@ -202,7 +203,7 @@ const sessionInspector = (
       [
         getPrompt(id).pipe(Effect.orElseSucceed(() => null)),
         messages(id, "latest").pipe(Effect.orElseSucceed(() => null)),
-        getRunStatus(send, id),
+        getRunStatus(send, session._lineage_root_id ?? id),
       ],
       { concurrency: "unbounded" }
     );
