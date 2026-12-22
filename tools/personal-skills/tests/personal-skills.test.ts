@@ -167,23 +167,23 @@ const makeGitRepo = (): { readonly repo: string; readonly sha: string } => {
 
 const effect = it.live;
 
-it("the CLI prints the fixture manifest and rejects unsupported invocations", () => {
+it("the CLI prints the fixture manifest", () => {
   const manifest = cli(["manifest", fixture, "ignored"]);
   assert.equal(manifest.status, 0, manifest.stderr);
   assert.equal(manifest.stdout, `${SAMPLE} allow \n`);
   assert.equal(manifest.stderr, "");
+});
 
-  for (const args of [
-    ["manifest"],
-    ["manifest", makeRoot()],
-    ["--help"],
-    ["--"],
-  ]) {
-    const invalid = cli(args);
-    assert.equal(invalid.status, 1);
-    assert.match(invalid.stderr, /^usage: /u);
-    assert.equal(invalid.stdout, "");
-  }
+it.each([
+  { args: () => ["manifest"], invocation: "missing manifest argument" },
+  { args: () => ["manifest", makeRoot()], invocation: "missing manifest file" },
+  { args: () => ["--help"], invocation: "unsupported help flag" },
+  { args: () => ["--"], invocation: "bare option delimiter" },
+])("the CLI rejects: $invocation", ({ args }) => {
+  const invalid = cli(args());
+  assert.equal(invalid.status, 1);
+  assert.match(invalid.stderr, /^usage: /u);
+  assert.equal(invalid.stdout, "");
 });
 
 effect.each([

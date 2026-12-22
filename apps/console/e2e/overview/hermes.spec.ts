@@ -107,3 +107,95 @@ test("lists Hermes runs and confirms new and repeated tasks", async ({
       },
     ]);
 });
+
+test("keeps the prompt editable when run history is unavailable", async ({
+  console,
+  page,
+}) => {
+  let rejectStart = true;
+  await page.route(/\/rpc\/actions\/?$/u, async (route) => {
+    const requests = route.request().postDataJSON();
+    await route.fulfill({
+      json: (Array.isArray(requests) ? requests : [requests]).map(
+        (request) => ({
+          _tag: "Exit",
+          exit:
+            request.tag === "StartHermesTask" && !rejectStart
+              ? { _tag: "Success", value: "run-fixture" }
+              : {
+                  _tag: "Failure",
+                  cause: [
+                    {
+                      _tag: "Fail",
+                      error: { _tag: "ActionError", code: "unavailable" },
+                    },
+                  ],
+                },
+          requestId: request.id,
+        })
+      ),
+    });
+  });
+  await page.goto(`${console.url}/hermes`);
+  await expect(
+    page.getByText("Recent runs are unavailable.", { exact: false })
+  ).toBeVisible();
+  const prompt = page.getByRole("textbox", { name: "Task prompt" });
+  await prompt.pressSequentially("Check backups");
+  await prompt.press("Enter");
+  await prompt.pressSequentially("Report their age");
+  const draft = "Check backups\nReport their age";
+  await expect(prompt).toHaveValue(draft);
+
+  const review = page.getByRole("button", { name: "Review task" });
+  const start = page.getByRole("dialog", { name: "Start task" });
+  await review.click();
+  await start.getByRole("button", { name: "Start task" }).click();
+  await expect(
+    page.getByText("Hermes is unavailable.", { exact: false })
+  ).toBeVisible();
+  await expect(prompt).toHaveValue(draft);
+
+  rejectStart = false;
+  await review.click();
+  await start.getByRole("button", { name: "Start task" }).click();
+  await expect(
+    page.getByText("Hermes accepted the task.", { exact: false })
+  ).toBeVisible();
+  await expect(prompt).toHaveValue("");
+});
+
+test("explains operator access without treating it as an outage", async ({
+  console,
+  page,
+}) => {
+  await page.route(/\/rpc\/actions\/?$/u, async (route) => {
+    const requests = route.request().postDataJSON();
+    await route.fulfill({
+      json: (Array.isArray(requests) ? requests : [requests]).map(
+        (request) => ({
+          _tag: "Exit",
+          exit: {
+            _tag: "Failure",
+            cause: [
+              {
+                _tag: "Fail",
+                error: { _tag: "ActionError", code: "forbidden" },
+              },
+            ],
+          },
+          requestId: request.id,
+        })
+      ),
+    });
+  });
+  await page.goto(`${console.url}/hermes`);
+  await expect(
+    page.getByText("Only Console operators can start tasks or see recent runs.")
+  ).toBeVisible();
+  const prompt = page.getByRole("textbox", { name: "Task prompt" });
+  await prompt.fill("Check backups");
+  await expect(
+    page.getByRole("button", { name: "Review task" })
+  ).toBeDisabled();
+});
