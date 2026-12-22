@@ -121,6 +121,11 @@ import sqlite3, sys
 with sqlite3.connect(sys.argv[1]) as db:
     assert db.execute("SELECT count(*) FROM t").fetchone()[0] == 5001
 __PY__
+# An unchanged live WAL database must not be rewritten on every periodic tick.
+wal_inode=$(python3 -c 'import os,sys; print(os.stat(sys.argv[1]).st_ino)' "$saved")
+agent_state_save "$HOME_DIR" "$STATE" || die "unchanged live-WAL save failed"
+[ "$(python3 -c 'import os,sys; print(os.stat(sys.argv[1]).st_ino)' "$saved")" = "$wal_inode" ] \
+  || die "unchanged live-WAL database was rewritten"
 
 # --- restore the database, then delete it ---------------------------------
 kill "$WRITER"
