@@ -466,6 +466,21 @@ it(
 );
 
 it(
+  "stops the build when the stderr reader closes before low space",
+  withFixture(async (f) => {
+    const { command, ready } = f.stubbornGroup();
+    const low = f.path("low");
+    const { child, finished } = f.inject(command, "build", low);
+    await waitFile(ready);
+    child.stderr?.destroy();
+    writeFileSync(low, "");
+    assert.equal((await finished).status, 75);
+    await assertGroupDead(ready);
+    assert.equal(f.cli(nothing).status, 0);
+  })
+);
+
+it(
   "kills the group when a running build loses filesystem statistics",
   withFixture(async (f) => {
     const { command, ready } = f.stubbornGroup();

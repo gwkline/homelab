@@ -1,3 +1,5 @@
+import { writeSync } from "node:fs";
+
 export const GIB = 1024 ** 3;
 export const REFUSED = 75;
 export const DEFAULT_PATH = "/bin:/usr/bin";
@@ -74,7 +76,11 @@ export const configFromEnv = (
 };
 
 export const log = (message: string): void => {
-  process.stderr.write(`[work-resource-guard] ${message}\n`);
+  try {
+    writeSync(2, `[work-resource-guard] ${message}\n`);
+  } catch {
+    // Diagnostics must not prevent process cleanup.
+  }
 };
 
 const readonlyByTool: Partial<Record<Tool, readonly string[]>> = {
