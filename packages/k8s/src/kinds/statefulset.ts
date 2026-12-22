@@ -27,6 +27,7 @@ const StatefulSetJson = Schema.Struct({
     creationTimestamp: Schema.String,
     name: Schema.NonEmptyString,
     namespace: Schema.NonEmptyString,
+    uid: Schema.optionalKey(Schema.String),
   }),
   spec: Schema.Struct({
     // The API defaults this to OrderedReady and submits it, so an absent
@@ -107,6 +108,7 @@ export const statefulSetFromJson = (
     readyReplicas: status.readyReplicas ?? 0,
     replicas: json.spec.replicas ?? 1,
     serviceName: json.spec.serviceName,
+    ...(json.metadata.uid === undefined ? {} : { uid: json.metadata.uid }),
     updateRevision: status.updateRevision ?? null,
     updateStrategy: json.spec.updateStrategy?.type ?? "RollingUpdate",
     updatedReplicas: status.updatedReplicas ?? 0,

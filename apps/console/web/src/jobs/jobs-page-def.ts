@@ -2,15 +2,33 @@ import { Schema } from "effect";
 import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
+import { batchActions } from "../action-choices.ts";
+import { detailActions } from "../action-controls.ts";
 import { savedViewsChild } from "../collection-saved-views/component.ts";
+import { readStream } from "../data/reading.ts";
 import { WatchEvents } from "../events/queries.ts";
 import { WatchPods } from "../pods/watch-pods.ts";
 import { AppRoute } from "../registry/routes.ts";
 import { WatchBatch } from "./jobs-queries.ts";
 import { JobStatusFilter } from "./jobs-route.ts";
+import { selectedAutomation } from "./selected-automation.ts";
 
 export const JobsPageDef = Html.component({
   children: ($) => ({
+    actions: (() => {
+      const { route } = $.props;
+      const reading = readStream($.queries.batch);
+      if (route._tag !== "Job" || reading.state === "down" || !reading.data) {
+        return false;
+      }
+      const { cron, inventoryStatus, job } = selectedAutomation(
+        route,
+        reading.data
+      );
+      return (
+        inventoryStatus === "live" && detailActions(batchActions(job, cron))
+      );
+    })(),
     savedViews: savedViewsChild(
       $.props.route._tag === "Jobs" ? "jobs" : null,
       $.props.route._tag === "Jobs" ? $.props.route.search : {}

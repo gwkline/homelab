@@ -15,7 +15,7 @@ rules:
     resources: ["events", "namespaces", "nodes", "pods", "services"]
     verbs: ["list", "watch"]
   - apiGroups: ["apps"]
-    resources: ["deployments", "replicasets"]
+    resources: ["deployments", "replicasets", "statefulsets"]
     verbs: ["list", "watch"]
   - apiGroups: ["batch"]
     resources: ["cronjobs", "jobs"]

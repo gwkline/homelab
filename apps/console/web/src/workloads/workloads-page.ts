@@ -98,7 +98,8 @@ const WorkloadsPage = Page.make({
     const groups = inventoryOf(
       watch.deployments,
       watch.replicaSets,
-      watch.pods
+      watch.pods,
+      watch.statefulSets
     );
     const search = decodeWorkloadsSearch(
       h.props.route._tag === "Workloads"

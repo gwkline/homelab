@@ -12,6 +12,9 @@ resources:
   - service.yaml
   - networkpolicy.yaml
   - externalsecret.yaml
+  - actions.yaml
+  - action-rbac.yaml
+  - action-admission.yaml
 
 components:
   - ../../components/labels

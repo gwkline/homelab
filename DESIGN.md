@@ -1,6 +1,6 @@
 # Homelab Console design guide
 
-The owner wants to run software without learning how Kubernetes represents it. Start each screen with a question they would ask. Make the answer easy to scan, show what needs attention, and offer one useful next step. The Console is read-only. Offer inspection, links and copying only where supported.
+The owner wants to run software without learning how Kubernetes represents it. Start each screen with a question they would ask. Make the answer easy to scan, show what needs attention, and offer one useful next step. Keep inspection read-only; actions for explicitly authorized operators require confirmation and record an audit entry.
 
 ## Decide what earns space
 

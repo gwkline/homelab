@@ -53,6 +53,16 @@ export const ReplicaSetInventory = Schema.Struct({
 });
 export type ReplicaSetInventory = typeof ReplicaSetInventory.Type;
 
+export const StatefulSetInventory = Schema.Struct({
+  created: Schema.String,
+  desiredReplicas: Schema.Natural,
+  name: Schema.String,
+  namespace: Schema.String,
+  readyReplicas: Schema.Natural,
+  uid: Schema.optionalKey(Schema.String),
+});
+export type StatefulSetInventory = typeof StatefulSetInventory.Type;
+
 export const WorkloadsWatch = Schema.Struct({
   deploymentStatus: WatchStatus,
   deployments: Schema.Array(DeploymentInventory),
@@ -62,6 +72,7 @@ export const WorkloadsWatch = Schema.Struct({
   replicaSets: Schema.Array(ReplicaSetInventory),
   replicaSetsStatus: WatchStatus,
   since: Schema.NullOr(Schema.String),
+  statefulSets: Schema.optionalKey(Schema.Array(StatefulSetInventory)),
   status: WatchStatus,
 });
 export type WorkloadsWatch = typeof WorkloadsWatch.Type;

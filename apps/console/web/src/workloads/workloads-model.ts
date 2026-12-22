@@ -1,6 +1,7 @@
 import type {
   DeploymentInventory,
   ReplicaSetInventory,
+  StatefulSetInventory,
 } from "@homelab/api/workloads";
 import type { PodSummary } from "@homelab/domain/pod";
 
@@ -18,6 +19,7 @@ export interface Group {
   deployment?: DeploymentInventory;
   replicaSets?: ReplicaSetInventory[];
   replicaSet?: ReplicaSetInventory;
+  statefulSet?: StatefulSetInventory;
 }
 export const identity = (group: Group) =>
   `${group.namespace}\u0000${group.kind}\u0000${group.name}\u0000${group.uid ?? ""}`;
@@ -165,7 +167,8 @@ const deploymentGroup = (
 export const inventoryOf = (
   deployments: readonly DeploymentInventory[],
   replicaSets: readonly ReplicaSetInventory[],
-  pods: readonly PodSummary[]
+  pods: readonly PodSummary[],
+  statefulSets: readonly StatefulSetInventory[] = []
 ): Group[] => {
   const groups = groupsOf(pods);
   includeReplicaSets(groups, replicaSets);
@@ -177,6 +180,27 @@ export const inventoryOf = (
     groups.push(
       deploymentGroup(deployment, setsByDeployment.get(key) ?? [], groups)
     );
+  }
+  for (const workload of statefulSets) {
+    const group = groups.find(
+      (item) =>
+        item.kind === "StatefulSet" &&
+        item.name === workload.name &&
+        item.namespace === workload.namespace &&
+        item.uid === (workload.uid ?? null)
+    );
+    if (group) {
+      group.statefulSet = workload;
+    } else {
+      groups.push({
+        kind: "StatefulSet",
+        name: workload.name,
+        namespace: workload.namespace,
+        pods: [],
+        statefulSet: workload,
+        uid: workload.uid ?? null,
+      });
+    }
   }
   return groups;
 };

@@ -3,6 +3,7 @@ import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { savedViewsChild } from "../collection-saved-views/component.ts";
+import { ListActionAudit } from "../list-action-audit.ts";
 import { AppRoute } from "../registry/routes.ts";
 import { WatchEvents } from "./queries.ts";
 
@@ -27,5 +28,8 @@ export const EventsPageDef = Html.component({
   model: Schema.Struct({}),
   name: "EventsPage",
   props: Schema.Struct({ route: AppRoute }),
-  queries: { events: { args: () => ({}), query: WatchEvents } },
+  queries: {
+    audit: { args: () => ({}), query: ListActionAudit },
+    events: { args: () => ({}), query: WatchEvents },
+  },
 });

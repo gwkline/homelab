@@ -8,33 +8,9 @@ import {
 } from "./jobs-detail-inventory.ts";
 import type { ActivityGroup } from "./jobs-model.ts";
 import { JobsPageDef } from "./jobs-page-def.ts";
+import { selectedAutomation } from "./selected-automation.ts";
 
 type DetailRoute = Extract<AppRoute, { _tag: "Job" }>;
-const inventoryOf = (route: DetailRoute, inventory: JobsWatch) => {
-  const job =
-    route.search.podUid || route.search.eventUid
-      ? undefined
-      : inventory.jobs.find(
-          (row) =>
-            route.params.kind === "Job" &&
-            row.namespace === route.params.namespace &&
-            row.name === route.params.name &&
-            (route.search.uid === undefined || row.uid === route.search.uid)
-        );
-  const cron =
-    route.search.podUid || route.search.eventUid
-      ? undefined
-      : inventory.cronJobs.find(
-          (row) =>
-            route.params.kind === "CronJob" &&
-            row.namespace === route.params.namespace &&
-            row.name === route.params.name &&
-            (route.search.uid === undefined || row.uid === route.search.uid)
-        );
-  const inventoryStatus =
-    route.params.kind === "Job" ? inventory.jobStatus : inventory.cronJobStatus;
-  return { cron, inventoryStatus, job };
-};
 const activityFor = (
   route: DetailRoute,
   groups: readonly ActivityGroup[],
@@ -116,7 +92,7 @@ export const JobDetail = JobsPageDef.fragment(
     groups: readonly ActivityGroup[],
     inventory: JobsWatch
   ) => {
-    const { job, cron, inventoryStatus } = inventoryOf(route, inventory);
+    const { job, cron, inventoryStatus } = selectedAutomation(route, inventory);
     const { selected, ambiguous } = activityFor(
       route,
       groups,
@@ -140,6 +116,7 @@ export const JobDetail = JobsPageDef.fragment(
       body: h.div
         .class("automation-detail")
         .children(
+          h.children.actions(),
           job ? JobInventoryDetail(h, job) : null,
           cron ? CronJobInventoryDetail(h, cron, inventory) : null,
           job || cron

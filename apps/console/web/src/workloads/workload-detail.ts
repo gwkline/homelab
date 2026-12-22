@@ -188,6 +188,7 @@ export const WorkloadDetail = Page.fragment(
             .class("app-detail")
             .children(
               ReadinessLine(h, selected),
+              h.children.actions(),
               h.h2.children("Instances"),
               selected.pods.length === 0
                 ? h.p.children(
