@@ -3,15 +3,12 @@ import { Command, Component, Router } from "effect/ui";
 
 import { readQuery, readStream } from "../data/reading.ts";
 import { AppRoute } from "../registry/routes.ts";
+import { BackupStatusPanel } from "./backup-status.ts";
 import { MachinePressure } from "./machine-pressure.ts";
 import { StorageQueries } from "./queries.ts";
 import { StorageCollection, StorageStatus } from "./storage-collection.ts";
 import { StorageFilters } from "./storage-filters.ts";
-import {
-  StorageMessage,
-  StoragePageDef,
-  machineSetOf,
-} from "./storage-page-def.ts";
+import { StorageMessage, StoragePageDef } from "./storage-page-def.ts";
 import { VolumeHistory } from "./volume-history.ts";
 import { VolumeMap } from "./volume-map.ts";
 
@@ -217,6 +214,7 @@ const StoragePage = StoragePageDef.make({
           snapshot,
           transport: transportOf(reading.state),
         }),
+        BackupStatusPanel(h),
         !selected && snapshot
           ? VolumeMap(
               h,
@@ -230,6 +228,7 @@ const StoragePage = StoragePageDef.make({
           ? VolumeHistory(
               h,
               snapshot,
+              trendReading.state === "live" ? trends : null,
               route.search.claim,
               route.search.namespace,
               route.search.node,
@@ -254,7 +253,9 @@ const StoragePage = StoragePageDef.make({
         snapshot === null
           ? null
           : StorageCollection(h, {
-              machines: machineSetOf(machines ?? undefined),
+              machines: new Set(
+                (machines?.machines ?? []).map(({ name }) => name)
+              ),
               route,
               snapshot,
               trendStatus: transportOf(trendReading.state),

@@ -7,16 +7,20 @@ import type {
 import type { CronJobInventory, JobInventory } from "@homelab/api/jobs";
 
 export const actionLabels = {
+  CleanupPvc: "Clean up old backups",
   DeletePod: "Delete pod",
+  ExpandPvc: "Expand volume",
   PauseDeployer: "Pause deployer",
   Restart: "Restart rollout",
   ResumeDeployer: "Resume deployer",
   ResumeSchedule: "Resume schedule",
   RetryJob: "Rerun failed job",
   RollbackApp: "Roll back app",
+  RunRestoreDrill: "Run restore drill",
   RunSchedule: "Run now",
   Scale: "Scale replicas",
   SuspendSchedule: "Suspend schedule",
+  TriggerBackup: "Trigger backup now",
 } satisfies Record<ConsoleAction["_tag"], string>;
 
 interface Observation {
