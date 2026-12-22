@@ -38,7 +38,7 @@ set -eu
 DEFAULT_SOURCE="https://github.com/gwkline/.agent-skills"
 
 # Fetched skills are scanned at install time, where gitleaks may not be
-# installed. Same set as apps/shared/skills-lib.sh.
+# installed. Same set as tools/skills/src/secret-scan.ts.
 SECRET_PATTERN='(github_pat_[A-Za-z0-9_]{20,}|gh[oprsu]_[A-Za-z0-9]{20,}|xox[bp]-|AKIA[0-9A-Z]{16}|BEGIN [A-Z ]*PRIVATE KEY|tskey-[a-z]+-[A-Za-z0-9_-]{10,}|ops_eyJ[A-Za-z0-9+/]{100,}|sk-or-v1-[0-9a-f]{64}|sk-ant-[a-z]+[0-9]{2}-[A-Za-z0-9_-]{80,})'
 
 _source="${SKILLS_SOURCE:-${DEFAULT_SOURCE}}"

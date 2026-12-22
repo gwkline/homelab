@@ -152,6 +152,11 @@ jobs:
       # verify.sh includes TypeScript-backed boundary fixtures, and the shell
       # fixtures below use the same lockfile-pinned YAML parser.
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Build, typecheck, and test skills-sync
+        run: |
+          npm --prefix tools/skills run build
+          npm --prefix tools/skills run typecheck
+          npm --prefix tools/skills test
       - run: ./scripts/verify.sh
       - name: Secret scan (git history, first-parent mainline)
         run: gitleaks git --log-opts=--first-parent --config .gitleaks.toml --redact
