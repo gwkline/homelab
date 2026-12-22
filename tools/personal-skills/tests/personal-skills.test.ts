@@ -382,6 +382,40 @@ effect("pre-existing user content is never overwritten", () =>
   })
 );
 
+effect(
+  "a path-valued legacy receipt does not authorize a directory overwrite",
+  () =>
+    Effect.gen(function* testLegacyReceipt() {
+      const sandbox = makeSandbox();
+      const target = path.join(sandbox.home, ".claude/skills", SAMPLE);
+      mkdirSync(target, { recursive: true });
+      writeFileSync(path.join(target, "SKILL.md"), "locally edited skill\n");
+      writeFileSync(path.join(target, "user-note"), "extra user content\n");
+      const before = snapshot(target);
+      const receipt = path.join(
+        sandbox.home,
+        ".agent-skills/receipts/claude",
+        SAMPLE
+      );
+      mkdirSync(path.dirname(receipt), { recursive: true });
+      const legacy = `adapter=claude\nname=${SAMPLE}\nref=local\ncommit=unknown\nsum=${fixture}/skills/${SAMPLE}/SKILL.md\ntime=2026-01-01T00:00:00Z\n`;
+      writeFileSync(receipt, legacy);
+
+      const outcome = yield* run(
+        envFor(sandbox, {
+          SKILLS_ADAPTERS: "claude",
+          SKILLS_ALLOWLIST: SAMPLE,
+          SKILLS_STRICT: "1",
+        })
+      );
+
+      assert.isTrue(outcome.ok);
+      assert.deepEqual(outcome.skipped, [`claude/${SAMPLE} (legacy receipt)`]);
+      assert.deepEqual(snapshot(target), before);
+      assert.equal(readFileSync(receipt, "utf-8"), legacy);
+    })
+);
+
 effect("an unreviewed file blocks the whole skill", () =>
   Effect.gen(function* testInstall6() {
     const sandbox = makeSandbox();

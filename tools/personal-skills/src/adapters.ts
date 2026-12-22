@@ -2,7 +2,12 @@ import { Effect, FileSystem, Path } from "effect";
 
 import { frontmatterField, stripFrontmatter } from "./frontmatter.ts";
 import { copyTree, entryExists } from "./fs-utils.ts";
-import { receiptMatches, receiptPath, writeReceipt } from "./receipt.ts";
+import {
+  hasLegacyDirectoryReceipt,
+  receiptMatches,
+  receiptPath,
+  writeReceipt,
+} from "./receipt.ts";
 import type { Adapter, Settings } from "./settings.ts";
 
 export type AdapterResult =
@@ -82,6 +87,13 @@ const copyAdapter = (
     const receiptExists = yield* entryExists(receipt);
     if (targetExists && !receiptExists) {
       return unowned(input.adapter, input.name, target);
+    }
+    if (targetExists && (yield* hasLegacyDirectoryReceipt(receipt))) {
+      return {
+        _tag: "skipped",
+        label: `${input.adapter}/${input.name} (legacy receipt)`,
+        warning: `adapter ${input.adapter}: ${target} has a legacy receipt without a checksum — leaving existing content untouched`,
+      } satisfies AdapterResult;
     }
     if (
       receiptExists &&
