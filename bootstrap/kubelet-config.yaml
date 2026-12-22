@@ -8,3 +8,8 @@ kind: KubeletConfiguration
 # image-gc-high-threshold (70%). On large-disk nodes like gkline-desktop,
 # threshold-only GC never runs and old deploy builds accumulate indefinitely.
 imageMaximumGCAge: 24h
+# Graceful node shutdown: regular pods (Postgres) get 60s to stop, then
+# critical pods get 30s. These are KubeletConfiguration fields, not kubelet
+# CLI flags.
+shutdownGracePeriod: 90s
+shutdownGracePeriodCriticalPods: 30s
