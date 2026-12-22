@@ -9,9 +9,14 @@ short() {
 # ci_runs: reads the GitHub workflow-runs JSON on stdin and prints one line
 # per run, newest first: "<head sha> <status> <conclusion>".
 ci_runs() {
-  node -e '
-    const { workflow_runs } = JSON.parse(require("fs").readFileSync(0, "utf8"));
-    for (const r of workflow_runs) console.log(r.head_sha, r.status, r.conclusion ?? "none");
+  jq -esj '
+    if length != 1 or (.[0].workflow_runs | type) != "array" then
+      error("expected one workflow runs response")
+    else
+      .[0].workflow_runs
+      | map("\(.head_sha) \(.status) \(.conclusion // "none")\n")
+      | join("")
+    end
   '
 }
 
@@ -32,6 +37,13 @@ newest_green() {
     $1 in green { print $1; found = 1; exit }
     END { exit !found }
   ' "$2" "$1"
+}
+
+# Include each base's local inputs and the shared Kustomize components.
+checkout_targets() {
+  printf '%s\n' "$2" | awk 'NF { print "/" $1 "/" } END { print "/deploy/components/" }' |
+    git sparse-checkout set --no-cone --stdin || return 1
+  git -c advice.detachedHead=false checkout -q "$1"
 }
 
 # build_tag SHA COMMITS GREEN TAGS: the image tag to deploy at SHA. That is
