@@ -214,3 +214,14 @@ it("sends only QMP capabilities and ACPI powerdown, in order, on the Unix socket
     '{"execute":"system_powerdown"}',
   ]);
 });
+
+it.each(["missing", "stale"])(
+  "treats a %s QMP socket as already shut down",
+  async (state) => {
+    const path = join(root, `qmp-${state}.sock`);
+    if (state === "stale") {
+      await writeFile(path, "");
+    }
+    await expect(Effect.runPromise(powerdown(path))).resolves.toBeUndefined();
+  }
+);

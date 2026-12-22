@@ -26,6 +26,7 @@ export const powerdown = (path = QMP) =>
       cleanup();
       resume(Effect.void);
     };
+    lines.on("error", finish);
     client.on("error", finish);
     client.on("close", finish);
     client.setTimeout(3000, () => {
