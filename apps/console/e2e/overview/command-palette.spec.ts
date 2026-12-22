@@ -77,7 +77,7 @@ test("clicking a palette object navigates to its detail page", async ({
   await page.keyboard.press("Control+k");
   const input = page.getByRole("combobox", { name: "Search commands" });
   await input.fill("agent-2");
-  await page.getByRole("option", { name: "agent-2", exact: true }).click();
+  await page.getByRole("option", { exact: true, name: "agent-2" }).click();
   await expect(page).toHaveURL(/\/machines\/agent-2$/u);
   await expect(
     page.getByRole("dialog", { name: "Command palette" })
