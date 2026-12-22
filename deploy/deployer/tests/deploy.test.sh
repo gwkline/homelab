@@ -44,6 +44,20 @@ EOF
 ci_runs <"$tmp/runs.json" >"$tmp/runs"
 expect "$c5 in_progress none" "$(sed -n 1p "$tmp/runs")" 'ci_runs line for a running build'
 expect 6 "$(wc -l <"$tmp/runs" | tr -d ' ')" 'ci_runs line count'
+
+jq -c '.workflow_runs as $runs | .workflow_runs = [
+  range(100) as $i | $runs[$i % ($runs | length)] + {display_title: ("x" * 12000)}
+]' "$tmp/runs.json" >"$tmp/full-page.json"
+(
+  node() { sh -c 'ulimit -c 0 && kill -s SEGV "$$"'; }
+  ci_runs <"$tmp/full-page.json" >"$tmp/full-page"
+) || fail 'ci_runs could not parse a full page with a crashing Node runtime'
+expect 100 "$(wc -l <"$tmp/full-page" | tr -d ' ')" 'ci_runs full page line count'
+expect "$c3 completed success" "$(tail -n 1 "$tmp/full-page")" 'ci_runs preserves API order'
+if printf '%s\n' '{"workflow_runs":[' | ci_runs >/dev/null 2>&1; then
+  fail 'ci_runs accepted a truncated response'
+fi
+
 awk '$3 == "success" { print $1 }' "$tmp/runs" >"$tmp/green"
 
 expect in_progress "$(ci_state "$c5" "$tmp/runs")" 'ci_state of a running build'
