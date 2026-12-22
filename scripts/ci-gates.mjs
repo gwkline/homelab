@@ -1,13 +1,16 @@
 #!/usr/bin/env node
 // Keep the single required CI check tied to the Console gates it promises.
+import { deepStrictEqual } from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import YAML from "yaml";
 
+import { scopeForPaths } from "./ci-workspaces.mjs";
+
 const required = new Map([
   ["Lint (including Console)", "npm run lint"],
   ["Format check", "oxfmt --check ."],
-  ["Typecheck (including Console)", "npm run typecheck"],
+  ["Typecheck (including Console)", "node scripts/ci-workspaces.mjs typecheck"],
   [
     "Console production build, budgets, and production smoke",
     "vite build && npm run perf",
@@ -17,6 +20,10 @@ const required = new Map([
     "npx playwright test --config apps/console/e2e/overview/playwright.config.ts apps/console/e2e/overview/data-primitives.spec.ts apps/console/e2e/overview/primitives-a11y.spec.ts",
   ],
 ]);
+
+const hasWorkspaceScope = (step) =>
+  step?.if === "steps.scope.outputs.workspaces != '[]'" &&
+  step.env?.CI_WORKSPACES === `\${{ steps.scope.outputs.workspaces }}`;
 
 const validateProblems = (validate) => {
   const problems = [];
@@ -85,6 +92,15 @@ const galleryGateProblems = (steps) => {
       "Console Gallery keyboard and axe must run after Chromium installation and before the production performance gate",
     ];
   }
+  if (
+    [browserIndex, galleryIndex, productionIndex].some(
+      (index) => steps[index].if !== "steps.scope.outputs.console != 'false'"
+    )
+  ) {
+    return [
+      "Console browser and production gates must share the Console path scope",
+    ];
+  }
   return [];
 };
 
@@ -113,7 +129,10 @@ const unitGateProblems = (workflow, aggregate) => {
   const unitStep = workflow.jobs?.["unit-tests"]?.steps?.find(
     (step) => step.name === "Unit tests (including Console)"
   );
-  if (!String(unitStep?.run).includes("npm test")) {
+  if (
+    !String(unitStep?.run).includes("node scripts/ci-workspaces.mjs test") ||
+    !hasWorkspaceScope(unitStep)
+  ) {
     problems.push("missing required step: Unit tests (including Console)");
   }
   for (const job of ["ci", "build", "publish"]) {
@@ -142,6 +161,11 @@ const problemsFor = (workflow) => {
       problems.push(`missing required step: ${name}`);
     } else if (!String(step.run).includes(command)) {
       problems.push(`${name} does not run ${command}`);
+    } else if (
+      name === "Typecheck (including Console)" &&
+      !hasWorkspaceScope(step)
+    ) {
+      problems.push(`${name} must use the selected workspaces`);
     }
   }
   const checkSteps = workflow.jobs?.check?.steps ?? [];
@@ -224,6 +248,47 @@ const missingConsoleDisposableOptInFixture = (workflow) => {
   delete smoke.env?.CONSOLE_E2E_DISPOSABLE;
   return copy;
 };
+
+const fullScope = { console: true, workspaces: "all" };
+const scopeFixtures = [
+  [null, fullScope],
+  [["packages/design/src/panel.ts"], fullScope],
+  [["packages/pg/src/live.ts"], { console: false, workspaces: "all" }],
+  [["package-lock.json"], fullScope],
+  [
+    ["docs/console/architecture.md", "apps/console-other/source.ts"],
+    { console: false, workspaces: [] },
+  ],
+  [
+    ["apps/knowledge-embedder/src/app.ts"],
+    { console: false, workspaces: ["apps/knowledge-embedder"] },
+  ],
+  [
+    ["apps/factory/github-app/token-service.ts"],
+    {
+      console: false,
+      workspaces: ["apps/factory/collector", "apps/factory/github-app"],
+    },
+  ],
+  [
+    ["apps/factory/lib/labels.json"],
+    {
+      console: false,
+      workspaces: ["apps/factory/collector", "packages/domain"],
+    },
+  ],
+  [
+    ["apps/console/web/src/shell.ts"],
+    { console: true, workspaces: ["apps/console"] },
+  ],
+  [
+    ["deploy/console/base/rbac.yaml"],
+    { console: true, workspaces: ["apps/console", "packages/k8s"] },
+  ],
+];
+for (const [paths, expected] of scopeFixtures) {
+  deepStrictEqual(scopeForPaths(paths), expected, JSON.stringify(paths));
+}
 
 const workflow = YAML.parse(readFileSync(".github/workflows/ci.yaml", "utf-8"));
 const fixtures = [
