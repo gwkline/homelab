@@ -142,17 +142,15 @@ const ShellHeader = AppDef.fragment(
     )
 );
 
-const ReferencePage = AppDef.fragment((h, route: AppRoute) => {
-  if (route._tag === "Events") {
-    return h.children.events({ fallback: (state) => lazyFallback(h, state) });
+const ReferencePage = AppDef.fragment(
+  (h, route: Extract<AppRoute, { _tag: "Events" | "Knowledge" | "Logs" }>) => {
+    const { events, knowledge, logs } = h.children;
+    const render = { Events: events, Knowledge: knowledge, Logs: logs }[
+      route._tag
+    ];
+    return render({ fallback: (state) => lazyFallback(h, state) });
   }
-  if (route._tag === "Knowledge") {
-    return h.children.knowledge({
-      fallback: (state) => lazyFallback(h, state),
-    });
-  }
-  return null;
-});
+);
 
 const AppNoDeps = AppDef.make({
   init: ($) => ({
