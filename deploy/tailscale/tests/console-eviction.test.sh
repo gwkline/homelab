@@ -10,7 +10,7 @@ kubectl kustomize clusters/home |
       | length == 1 and (.[0] | console)
   ' >/dev/null
 
-source_node='
+kubectl kustomize deploy/console/base | node --input-type=module -e "$(cat <<'JS'
   import {parseAllDocuments} from "yaml";
   import {readFileSync} from "node:fs";
   import {isDeepStrictEqual} from "node:util";
@@ -20,13 +20,16 @@ source_node='
   }));
   const deployment = parseAllDocuments(readFileSync(0, "utf8")).map(d => d.toJS())
     .find(d => d.kind === "Deployment" && d.metadata.name === "console");
-  const {tolerations: proxyTolerations, ...proxy} = console.spec.statefulSet.pod;
+  const {affinity, ...proxy} = console.spec.statefulSet.pod;
+  const controlPlane = {nodeAffinity: {requiredDuringSchedulingIgnoredDuringExecution: {
+    nodeSelectorTerms: [{matchExpressions: [{key: "node-role.kubernetes.io/control-plane", operator: "Exists"}]}]
+  }}};
   const same = (a, b) => isDeepStrictEqual(a, b);
   if (base.metadata.name !== "homelab" || console.metadata.name !== "homelab-console" ||
       base.spec.statefulSet.pod.tolerations || !same(proxy, base.spec.statefulSet.pod) ||
-      !same(proxyTolerations, tolerations) || !same(deployment.spec.template.spec.tolerations, tolerations)) {
+      !same(affinity, controlPlane) || !same(deployment.spec.template.spec.tolerations, tolerations)) {
     throw Error("Console fast-eviction policy is missing, inconsistent, or changes the default");
   }
-'
-kubectl kustomize deploy/console/base | node --input-type=module -e "$source_node"
+JS
+)"
 echo 'Console fast-eviction manifest contract: PASS'
