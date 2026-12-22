@@ -20,6 +20,10 @@
   white-space: nowrap;
 }
 
+.knowledge-source-wide .data-table td:last-child {
+  white-space: normal;
+}
+
 .knowledge-source-narrow {
   display: none;
 }

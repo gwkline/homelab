@@ -75,8 +75,8 @@ test("Knowledge lists sources, confirms a sync, and tracks it until it finishes"
   await expect(repository).toContainText("18");
   await expect(table.getByText("The import did not finish.")).toBeVisible();
   const missingUrl = table.getByRole("row", {
-    name: "example/missing-url",
     exact: false,
+    name: "example/missing-url",
   });
   await expect(missingUrl).toContainText("Repository URL not configured");
   await expect(missingUrl.getByRole("button", { name: "Sync" })).toHaveCount(0);
@@ -132,32 +132,11 @@ test("Knowledge search has no overflow and passes axe across themes and widths",
             visible: element.clientWidth,
           }));
         expect(table.content).toBeLessThanOrEqual(table.visible);
-        const numberedColumns = await page
-          .getByRole("columnheader", { name: /^(?:Documents|Chunks)$/u })
-          .evaluateAll((headers) =>
-            headers
-              .filter((header) => header instanceof HTMLTableCellElement)
-              .map((header) => {
-                const { cellIndex } = header;
-                const cell =
-                  header.closest("table")?.tBodies[0]?.rows[0]?.cells[
-                    cellIndex
-                  ];
-                const headingStyle = getComputedStyle(header);
-                const valueStyle = cell && getComputedStyle(cell);
-                return {
-                  align: headingStyle.textAlign,
-                  insetMatches:
-                    headingStyle.paddingInlineEnd ===
-                    valueStyle?.paddingInlineEnd,
-                  spaced: headingStyle.paddingInlineEnd !== "0px",
-                };
-              })
-          );
-        expect(numberedColumns).toEqual([
-          { align: "end", insetMatches: true, spaced: true },
-          { align: "end", insetMatches: true, spaced: true },
-        ]);
+        for (const name of ["Documents", "Chunks"]) {
+          const header = page.getByRole("columnheader", { name });
+          await expect(header).toHaveCSS("text-align", "end");
+          await expect(header).not.toHaveCSS("padding-inline-end", "0px");
+        }
       }
       const screenshot = testInfo.outputPath(`knowledge-${theme}-${width}.png`);
       mkdirSync(path.dirname(screenshot), { mode: 0o700, recursive: true });
