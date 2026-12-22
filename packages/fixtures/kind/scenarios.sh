@@ -37,7 +37,15 @@ pass() {
 KUBE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/console-e2e-kube.XXXXXX")"
 KUBECONFIG="${KUBE_DIR}/config"
 export KUBECONFIG
+CRASH_WATCH_PID=""
+stop_crash_watch() {
+  [ -n "${CRASH_WATCH_PID}" ] || return 0
+  kill "${CRASH_WATCH_PID}" 2>/dev/null || true
+  wait "${CRASH_WATCH_PID}" 2>/dev/null || true
+  CRASH_WATCH_PID=""
+}
 cleanup() {
+  stop_crash_watch
   rm -rf "${KUBE_DIR}"
 }
 trap cleanup EXIT INT TERM
@@ -56,8 +64,34 @@ git diff --quiet -- packages/fixtures/kind/seed/ ||
 
 echo "==> seed the catalog"
 kubectl apply -f packages/fixtures/kind/seed/namespaces.yaml
+# Replay from before seeding so even a waiting state that ends before the
+# watch connects is observed.
+CRASHY_PODS="/api/v1/namespaces/${NS_SANDBOX}/pods?fieldSelector=metadata.name%3Dcrashy"
+CRASHY_VERSION="$(kubectl get --raw "${CRASHY_PODS}" |
+  jq -er '.metadata.resourceVersion | select(type == "string" and length > 0)')" ||
+  fail "could not read the pre-seed resourceVersion for crashy"
 kubectl apply -f packages/fixtures/kind/seed/pods.yaml
 kubectl apply -f packages/fixtures/kind/seed/rbac-denied.yaml
+
+echo "==> crashloop: the API server reports it, not a label"
+CRASH_WATCH="${KUBE_DIR}/crashy-watch"
+mkfifo "${CRASH_WATCH}"
+CRASH_WATCH_URL="${CRASHY_PODS}&watch=true&resourceVersion=${CRASHY_VERSION}&timeoutSeconds=${WAIT}"
+kubectl get --request-timeout="${WAIT}s" --raw "${CRASH_WATCH_URL}" > "${CRASH_WATCH}" &
+CRASH_WATCH_PID=$!
+if ! jq -ne '
+  first(inputs
+    | if .type == "ERROR" then error(.object.message) else . end
+    | select(.type == "ADDED" or .type == "MODIFIED")
+    | select(.object.metadata.name == "crashy")
+    | .object.status.containerStatuses[]?
+    | select(.name == "main" and .state.waiting.reason == "CrashLoopBackOff")
+    | true)
+' < "${CRASH_WATCH}" > /dev/null; then
+  fail "did not observe crashy in CrashLoopBackOff within ${WAIT}s"
+fi
+stop_crash_watch
+pass "crashy waits in CrashLoopBackOff"
 
 # wait_for <description> <namespace> <pod> <jsonpath> <expected> — one
 # pod's field, polled until it matches or the budget runs out. The
@@ -83,10 +117,6 @@ wait_for "knowledge-retrieval is Running" agents knowledge-retrieval "{.status.p
 wait_for "worker-x is Running" sandbox worker-x "{.status.phase}" Running
 wait_for "done-job has Succeeded" sandbox done-job "{.status.phase}" Succeeded
 wait_for "builder pods are Running" sandbox builder-7 "{.status.phase}" Running
-
-echo "==> crashloop: the API server reports it, not a label"
-wait_for "crashy waits in CrashLoopBackOff" sandbox crashy \
-  "{.status.containerStatuses[0].state.waiting.reason}" CrashLoopBackOff
 
 echo "==> api-denied: the console-denied identity is refused"
 denied="$(kubectl auth can-i list pods -n "${NS_SANDBOX}" \
