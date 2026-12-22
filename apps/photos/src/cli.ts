@@ -1,6 +1,14 @@
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import { Console, Effect, Exit, Runtime } from "effect";
 import { CliConfig, CliOutput, Command, GlobalFlag } from "effect/cli";
+
+export const isMain = (url: string, main?: boolean) =>
+  main ??
+  (process.argv[1] !== undefined &&
+    fileURLToPath(url) === realpathSync(process.argv[1]));
 
 export const run = <Name extends string, I, C, E>(
   command: Command.Command<Name, I, C, E, NodeServices.NodeServices>

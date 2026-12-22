@@ -3,7 +3,7 @@ import type { BigIntStats } from "node:fs";
 import { Console, Effect, Option } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 
-import { print, run } from "./cli.ts";
+import { isMain, print, run } from "./cli.ts";
 import type { ExportRoot } from "./files.ts";
 import {
   checkReadable,
@@ -259,6 +259,6 @@ const command = Command.make(
   )
 );
 
-if (import.meta.main) {
+if (isMain(import.meta.url, import.meta.main)) {
   run(command);
 }

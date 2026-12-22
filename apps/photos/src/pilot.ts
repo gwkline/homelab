@@ -5,7 +5,7 @@ import { crc32 } from "node:zlib";
 import { Effect, FileSystem } from "effect";
 import { Argument, Command } from "effect/cli";
 
-import { printStatus, run } from "./cli.ts";
+import { isMain, printStatus, run } from "./cli.ts";
 import {
   containsLibrary,
   exportRoot,
@@ -181,6 +181,6 @@ const command = Command.make("pilot").pipe(
   ])
 );
 
-if (import.meta.main) {
+if (isMain(import.meta.url, import.meta.main)) {
   run(command);
 }

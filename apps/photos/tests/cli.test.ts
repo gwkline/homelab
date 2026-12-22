@@ -1,10 +1,26 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { Effect } from "effect";
+
+import { isMain } from "../src/cli.ts";
+
+test("the entrypoint fallback distinguishes the script from imported modules", () => {
+  assert.equal(isMain(import.meta.url), true);
+  assert.equal(
+    isMain(new URL("../src/inventory.ts", import.meta.url).href),
+    false
+  );
+  const cli = fileURLToPath(new URL("../src/pilot.ts", import.meta.url));
+  const result = spawnSync(process.execPath, [cli, "--help"], {
+    encoding: "utf-8",
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /check-album/u);
+});
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   test(

@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import { Effect, FileSystem, Schema } from "effect";
 import { Argument, Command } from "effect/cli";
 
-import { print, printStatus, run } from "./cli.ts";
+import { isMain, print, printStatus, run } from "./cli.ts";
 import {
   entryPath,
   existingPath,
@@ -176,6 +176,6 @@ const command = Command.make(
   )
 );
 
-if (import.meta.main) {
+if (isMain(import.meta.url, import.meta.main)) {
   run(command);
 }
