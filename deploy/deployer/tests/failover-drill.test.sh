@@ -152,6 +152,9 @@ class DrillTests(unittest.TestCase):
              "new_pod_ready", "endpoint_ready", "http_sustained_success", "complete"],
         )
         self.assertIs(reports[-1]["oldPodGone"], False)
+        terminating = next(r for r in reports if r["event"] == "old_pod_terminating")
+        self.assertEqual(terminating["graceDeadlineAt"], "2026-01-01T00:00:00Z")
+        self.assertNotIn("sourceAt", terminating)
         self.assertEqual(sum(call.args[0] == "delete" for call in api.call_args_list), int(mode == "pod"))
 
     def test_endpoint_is_attributed_to_ready_nonterminating_pod_uid(self):

@@ -273,7 +273,7 @@ def drill(args):
             if previous is None:
                 timeline.record("old_pod_gone")
             elif previous["metadata"].get("deletionTimestamp"):
-                timeline.record("old_pod_terminating", sourceAt=previous["metadata"]["deletionTimestamp"])
+                timeline.record("old_pod_terminating", graceDeadlineAt=previous["metadata"]["deletionTimestamp"])
 
             candidates = [
                 pod for pod in pods if uid(pod) != uid(old)
