@@ -13,8 +13,32 @@ import { drill, emit, HttpProbe } from "./timeline.ts";
 
 const kubeconfigMessage =
   "set KUBECONFIG explicitly to a readable kubeconfig file for the intended cluster";
-const usage =
-  "expected census, pod <namespace> <selector> <url> [--timeout SECONDS] --confirm-delete, or node <node> <namespace> <selector> <url> [--timeout SECONDS]";
+const commands = {
+  census: "census",
+  node: "node <node> <namespace> <selector> <url> [--timeout SECONDS]",
+  pod: "pod <namespace> <selector> <url> [--timeout SECONDS] --confirm-delete",
+};
+const usage = `expected ${commands.census}, ${commands.pod}, or ${commands.node}`;
+const isHelp = (argument: string | undefined) =>
+  argument === "-h" || argument === "--help";
+
+const help = ([mode, ...args]: readonly string[]) => {
+  if (isHelp(mode)) {
+    return "usage: failover-drill [-h|--help] {census,pod,node}";
+  }
+  if (mode !== "census" && mode !== "pod" && mode !== "node") {
+    return null;
+  }
+  for (const arg of args) {
+    if (arg === "--") {
+      break;
+    }
+    if (isHelp(arg)) {
+      return `usage: failover-drill ${commands[mode]} [-h|--help]`;
+    }
+  }
+  return null;
+};
 
 const readableKubeconfig = (path: string | undefined) => {
   if (!path) {
@@ -124,6 +148,11 @@ const run = Effect.fnUntraced(function* run(
   kubeconfig: string | undefined,
   argv: readonly string[]
 ) {
+  const helpText = help(argv);
+  if (helpText !== null) {
+    yield* Console.log(helpText);
+    return 0;
+  }
   if (!kubeconfig || !readableKubeconfig(kubeconfig)) {
     yield* Console.error(`FAIL: ${kubeconfigMessage}`);
     return 2;

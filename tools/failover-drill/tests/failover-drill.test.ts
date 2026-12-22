@@ -71,6 +71,20 @@ it("refuses pod mode without explicit deletion confirmation", () => {
 });
 
 it.each([
+  [["--help"], "{census,pod,node}"],
+  [["-h"], "{census,pod,node}"],
+  [["census", "--help"], "failover-drill census"],
+  [["pod", "--help"], "--confirm-delete"],
+  [["node", "-h"], "<node> <namespace>"],
+] as const)("prints usage without a kubeconfig for %j", (args, usage) => {
+  const result = runCli("", ...args);
+  expect(result.status).toBe(0);
+  expect(result.stderr).toBe("");
+  expect(result.stdout).toMatch(/^usage: failover-drill/u);
+  expect(result.stdout).toContain(usage);
+});
+
+it.each([
   [
     ["pod", "test", "app=canary", "http://user@localhost", "--confirm-delete"],
     "URL must be HTTP(S) without embedded credentials",
