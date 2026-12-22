@@ -1,6 +1,7 @@
 import { canRestart, isEligible } from "@homelab/api/action-policy";
 import type {
   ActionTarget,
+  AuditEntry,
   ConsoleAction,
   DeployerStatus,
 } from "@homelab/api/actions";
@@ -10,18 +11,22 @@ export const actionLabels = {
   CleanupPvc: "Clean up old backups",
   DeletePod: "Delete pod",
   ExpandPvc: "Expand volume",
+  FlagEmailFeedback: "Flag email feedback",
   PauseDeployer: "Pause deployer",
+  RerunHermesTask: "Re-run Hermes task",
   Restart: "Restart rollout",
   ResumeDeployer: "Resume deployer",
   ResumeSchedule: "Resume schedule",
+  ResyncExternalSecret: "Request resync",
   RetryJob: "Rerun failed job",
   RollbackApp: "Roll back app",
   RunRestoreDrill: "Run restore drill",
   RunSchedule: "Run now",
   Scale: "Scale replicas",
+  StartHermesTask: "Start Hermes task",
   SuspendSchedule: "Suspend schedule",
   TriggerBackup: "Trigger backup now",
-} satisfies Record<ConsoleAction["_tag"], string>;
+} satisfies Record<AuditEntry["action"], string>;
 
 interface Observation {
   readonly name: string;
@@ -35,6 +40,14 @@ const targetOf = ({
   uid,
 }: Observation): ActionTarget | undefined =>
   uid ? { name, namespace, uid } : undefined;
+
+export const resyncControl = (row: Observation): readonly ConsoleAction[] => {
+  const target = targetOf(row);
+  const action = target
+    ? ({ _tag: "ResyncExternalSecret", confirmation: true, target } as const)
+    : null;
+  return action && isEligible(action) ? [action] : [];
+};
 
 export const deployerControl = (
   status: DeployerStatus | null

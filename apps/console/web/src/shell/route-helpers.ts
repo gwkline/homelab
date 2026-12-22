@@ -3,21 +3,23 @@ import type { AppRoute } from "../registry/routes.ts";
 export const isPodRoute = (route: AppRoute): boolean =>
   route._tag === "Pods" || route._tag === "Pod";
 
-export const referencePages = {
+export const standalonePages = {
   Ask: "ask",
   Events: "events",
+  Hermes: "hermes",
   Knowledge: "knowledge",
   Logs: "logs",
   Models: "models",
+  T3Code: "t3code",
 } as const;
 
-export type ReferenceRoute = Extract<
+export type StandaloneRoute = Extract<
   AppRoute,
-  { _tag: keyof typeof referencePages }
+  { _tag: keyof typeof standalonePages }
 >;
 
-export const isReferenceRoute = (route: AppRoute): route is ReferenceRoute =>
-  Object.hasOwn(referencePages, route._tag);
+export const isStandaloneRoute = (route: AppRoute): route is StandaloneRoute =>
+  Object.hasOwn(standalonePages, route._tag);
 
 export const focusPaletteInput = () =>
   globalThis.requestAnimationFrame(() => {

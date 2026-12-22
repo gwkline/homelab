@@ -27,6 +27,12 @@ What the pod gives the agent. `run-hermes.sh` also writes these rules into `$HER
 
 Part of `clusters/home`; the deployer rolls new images. Standalone: `kubectl apply -k deploy/hermes/base`.
 
+### Console control room
+
+The Console action executor uses Hermes' built-in authenticated API on the private `hermes-api.agents.svc:8642` Service. Only `console-actions` is allowed through the Hermes ingress policy. No pod exec privilege or browser access to the Hermes bearer is required. Only allowlisted Console action operators can read recent sessions or start a task. Each confirmed task starts a new Hermes session; re-running repeats the original text prompt without copying the conversation.
+
+For first enablement, add a random 32-byte bearer to the 1Password `hermes-console-api` item, field `token`, and ensure the operator is in `console-action-actors`. From `clusters/home`, manually apply the Hermes Service, NetworkPolicy and ExternalSecret, the Console executor NetworkPolicy, and the updated `agents-egress-default` policy that excludes the executor. Once the Secret has synced, restart `statefulset/hermes` and `deployment/console-actions` in `agents`. Restart both again after key rotation. If existing Hermes profile configuration explicitly disables the API or sets a different host or port, remove those overrides before enabling it.
+
 ## Verify
 
 - Boot logs show `[hermes] GitHub auth OK (<user>)`, or a WARNING naming the check that failed.

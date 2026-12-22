@@ -7,20 +7,21 @@ import { Command, Component, Router } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { AppMessage } from "./app-message.ts";
+import { LazyActionControls } from "./lazy-action-controls.ts";
 import { MachineSavedFilter } from "./machines/saved-filter-decode.ts";
 import { childrenOf, navEntries } from "./registry/index.ts";
 import { AppRoute } from "./registry/routes.ts";
 import { CommandPaletteLazy } from "./shell/command-palette-lazy.ts";
 import { lazyFallback } from "./shell/lazy-fallback.ts";
 import { MissingPage } from "./shell/missing-page.ts";
-import { PaletteActionControls } from "./shell/palette-action-controls.ts";
 import {
   afterScheduledFocus,
   focusPaletteInput,
   isPodRoute,
-  isReferenceRoute,
-  referencePages,
+  isStandaloneRoute,
+  standalonePages,
 } from "./shell/route-helpers.ts";
+import type { StandaloneRoute } from "./shell/route-helpers.ts";
 import { SearchTrigger } from "./shell/search-trigger.ts";
 import {
   focusMobileMenuClose,
@@ -39,7 +40,7 @@ const AppDef = Html.component({
     ...childrenOf($.model.route, $.props.initialSavedFilters),
     action:
       $.model.action !== null &&
-      Component.child(PaletteActionControls, {
+      Component.child(LazyActionControls, {
         key: JSON.stringify($.model.action),
         onEmit: () => AppMessage.ActionDismissed(),
         props: { actions: [], initial: $.model.action },
@@ -143,6 +144,12 @@ const ShellHeader = AppDef.fragment(
     )
 );
 
+const StandalonePage = AppDef.fragment((h, route: StandaloneRoute) =>
+  h.children[standalonePages[route._tag]]({
+    fallback: (state) => lazyFallback(h, state),
+  })
+);
+
 const AppNoDeps = AppDef.make({
   init: ($) => ({
     action: null,
@@ -241,10 +248,8 @@ const pageFor = AppDef.fragment((h, model: { route: AppRoute }) => {
       fallback: (state) => lazyFallback(h, state),
     });
   }
-  if (isReferenceRoute(model.route)) {
-    return h.children[referencePages[model.route._tag]]({
-      fallback: (state) => lazyFallback(h, state),
-    });
+  if (isStandaloneRoute(model.route)) {
+    return StandalonePage(h, model.route);
   }
   if (model.route._tag.startsWith("Job")) {
     return h.children.jobs({ fallback: (state) => lazyFallback(h, state) });
@@ -263,9 +268,6 @@ const pageFor = AppDef.fragment((h, model: { route: AppRoute }) => {
     return h.children.storage({
       fallback: (state) => lazyFallback(h, state),
     });
-  }
-  if (model.route._tag === "T3Code") {
-    return h.children.t3code({ fallback: (state) => lazyFallback(h, state) });
   }
   if (model.route._tag === "Workloads") {
     return h.children.workloads({

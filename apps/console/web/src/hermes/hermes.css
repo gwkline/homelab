@@ -1,0 +1,43 @@
+.hermes-control,
+.hermes-compose {
+  display: grid;
+  gap: var(--s4);
+}
+
+.hermes-control {
+  gap: var(--s6);
+}
+
+.hermes-compose {
+  max-width: 48rem;
+}
+
+.hermes-compose-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s3);
+}
+
+.hermes-prompt {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 5rem;
+  padding: var(--s2) var(--s3);
+  color: inherit;
+  font: inherit;
+  resize: vertical;
+}
+
+.hermes-confirm-prompt,
+.hermes-runs .data-table-card-title,
+.hermes-runs .data-table-card-fields dd {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+@media (min-width: 64rem) {
+  .hermes-runs .data-table-card-fields {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}

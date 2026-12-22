@@ -25,6 +25,7 @@ import { AskModelLive } from "./ask/model.ts";
 import { contentTypeOf } from "./assets.ts";
 import { tailnetHandshakeAuth } from "./auth/tailnet-handshake.ts";
 import { timelineRpc } from "./feeds/events/timeline-rpc.ts";
+import { externalSecretsRpc } from "./feeds/external-secrets.ts";
 import { jobsRpc } from "./feeds/jobs/jobs-rpc.ts";
 import { servicesRpc } from "./feeds/services/services-rpc.ts";
 import { workloadsRpc } from "./feeds/workloads/workloads-rpc.ts";
@@ -39,11 +40,7 @@ import { LogSearchLive } from "./logs/log-search.ts";
 import type { LogSearchService } from "./logs/log-search.ts";
 import { MachinesRpcHandlers } from "./machines-rpc.ts";
 import { MachinesState } from "./machines-state.ts";
-import { ModelFeedbackOperatorLive } from "./model-feedback-operator.ts";
-import type { ModelFeedbackOperator } from "./model-feedback-operator.ts";
-import { ModelInferenceLive } from "./model-inference.ts";
-import type { ModelInference } from "./model-inference.ts";
-import { modelsRpcLayer } from "./models-rpc.ts";
+import { modelsLive, modelsRpcLayer } from "./models-rpc.ts";
 import { namespacesRpc } from "./namespaces-rpc.ts";
 import { photosCapacityRoute } from "./photos-capacity.ts";
 import { PodLogsRpcHandlers } from "./pod-logs-rpc.ts";
@@ -200,14 +197,12 @@ const consoleLayer = (
   knowledgeSearch: Layer.Layer<KnowledgeSearchService, Config.ConfigError>,
   logSearch: Layer.Layer<LogSearchService, Config.ConfigError>,
   askModel: typeof AskModelLive,
-  inference: Layer.Layer<
-    ModelInference | ModelFeedbackOperator,
-    Config.ConfigError
-  >
+  actionRoutes: Layer.Layer<never, Config.ConfigError, HttpRouter.HttpRouter>,
+  inference: typeof modelsLive
 ) =>
   Layer.mergeAll(
     healthRoutes(fold),
-    actionProxy,
+    actionRoutes,
     photosCapacityRoute,
     staticRoutes,
     tailnetHandshakeAuth,
@@ -253,10 +248,12 @@ export const consoleServer = (
   > = KnowledgeSearchLive,
   logSearch: Layer.Layer<LogSearchService, Config.ConfigError> = LogSearchLive,
   askModel = AskModelLive,
-  inference: Layer.Layer<
-    ModelInference | ModelFeedbackOperator,
-    Config.ConfigError
-  > = Layer.merge(ModelInferenceLive, ModelFeedbackOperatorLive)
+  actionRoutes: Layer.Layer<
+    never,
+    Config.ConfigError,
+    HttpRouter.HttpRouter
+  > = actionProxy,
+  inference = modelsLive
 ) =>
   Layer.unwrap(
     Effect.map(port, (listenPort) => {
@@ -269,6 +266,7 @@ export const consoleServer = (
             stateDependencies(fold, metrics),
             Layer.mergeAll(
               servicesRpc(kubernetes),
+              externalSecretsRpc(kubernetes),
               workloadsRpc(kubernetes),
               jobsRpc(kubernetes),
               timelineRpc(kubernetes),
@@ -277,6 +275,7 @@ export const consoleServer = (
             knowledgeSearch,
             logSearch,
             askModel,
+            actionRoutes,
             inference
           )
         ),

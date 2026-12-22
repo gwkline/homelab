@@ -11,6 +11,7 @@
     "./console": "./src/console.ts",
     "./errors/catalogue": "./src/errors/catalogue.ts",
     "./events": "./src/events.ts",
+    "./external-secrets": "./src/external-secrets.ts",
     "./live": "./src/live.ts",
     "./local-disk": "./src/local-disk.ts",
     "./log-search": "./src/log-search.ts",

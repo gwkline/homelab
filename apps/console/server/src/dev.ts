@@ -22,6 +22,7 @@ import { Clock, Layer } from "effect";
 
 import { AskModelFixture } from "./ask/model.ts";
 import { pinnedClock } from "./dev-clock.ts";
+import { hermesFixtureRoute } from "./hermes-fixture.ts";
 import { KnowledgeSearchFixture } from "./knowledge/knowledge-search-fixture.ts";
 import { LocalDiskFixtureSource } from "./local-disk-fixture.ts";
 import { LogSearchFixture } from "./logs/log-search-fixture.ts";
@@ -126,6 +127,7 @@ const server = consoleServer(
   KnowledgeSearchFixture(knowledgeFixtureState),
   LogSearchFixture,
   AskModelFixture,
+  hermesFixtureRoute,
   // slop: the dev entry selects the local fixture availability.
   modelsFixture(fixtureEnvironment.CONSOLE_FIXTURE_MODELS_OFFLINE === "true")
 ).pipe(

@@ -81,7 +81,18 @@ spec:
             allowPrivilegeEscalation: false
             capabilities:
               drop: ["ALL"]
+          ports:
+            - name: api
+              containerPort: 8642
           env:
+            - name: API_SERVER_HOST
+              value: "0.0.0.0"
+            - name: API_SERVER_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: hermes-console-api
+                  key: token
+                  optional: true
             # On the PVC so CLI logins (.claude, .codex) survive rollouts.
             - name: HOME
               value: /data/home

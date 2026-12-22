@@ -148,10 +148,10 @@ groups:
               conditions:
                 - evaluator: { type: lt, params: [1] }
 
-      # Age of the last success in units of the CronJob's own interval (time
-      # between its last and next scheduled runs). The deployer, every factory
-      # loop and any new CronJob are covered without a per-job threshold. The
-      # egress canary has its own rule.
+      # Age of the last success in units of the CronJob's own interval.
+      # Use the deployer's configured interval even when Forbid misses a tick
+      # and the gap between its last and next scheduled runs grows. Other jobs
+      # use that gap as before; the egress canary has its own rule.
       - uid: homelab-cronjob-stale
         title: CronJob has not succeeded in two intervals
         condition: C
@@ -169,7 +169,13 @@ groups:
             model:
               refId: A
               instant: true
-              expr: 'max by (namespace, cronjob) ((time() - kube_cronjob_status_last_successful_time{cronjob!="egress-canary"}) / (kube_cronjob_next_schedule_time - kube_cronjob_status_last_schedule_time)) unless on (namespace, cronjob) (kube_cronjob_spec_suspend == 1)'
+              expr: >-
+                max by (namespace, cronjob) (
+                  (time() - kube_cronjob_status_last_successful_time{cronjob!="egress-canary"}) /
+                  ((kube_cronjob_next_schedule_time{namespace="agents",cronjob="deployer"} * 0 + 180)
+                    or on (namespace, cronjob)
+                   (kube_cronjob_next_schedule_time - kube_cronjob_status_last_schedule_time))
+                ) unless on (namespace, cronjob) (kube_cronjob_spec_suspend == 1)
           - refId: C
             datasourceUid: __expr__
             model:

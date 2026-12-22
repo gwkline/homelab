@@ -31,7 +31,7 @@ export const ActionAudit = EventsPageDef.fragment((h) => {
                     .children(localTimestamp(entry.at)),
                   ` · ${entry.actor} · `,
                   entry.action === "FlagEmailFeedback"
-                    ? `Flag email feedback · ${entry.correctLabel} · model ${entry.modelVersion}`
+                    ? `${actionLabels[entry.action]} · ${entry.correctLabel} · model ${entry.modelVersion}`
                     : resourceDetails(entry),
                   ` · ${entry.phase}`
                 )

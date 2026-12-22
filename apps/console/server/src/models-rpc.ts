@@ -7,8 +7,16 @@ import { RpcSerialization, RpcServer } from "effect/rpc";
 import type { Rpc } from "effect/rpc";
 
 import { withoutFrameHeaders } from "./action-serialization.ts";
-import { ModelFeedbackOperator } from "./model-feedback-operator.ts";
-import { ModelInference } from "./model-inference.ts";
+import {
+  ModelFeedbackOperator,
+  ModelFeedbackOperatorLive,
+} from "./model-feedback-operator.ts";
+import { ModelInference, ModelInferenceLive } from "./model-inference.ts";
+
+export const modelsLive = Layer.merge(
+  ModelInferenceLive,
+  ModelFeedbackOperatorLive
+);
 
 const handlers = ModelsRpcs.toLayer(
   Effect.gen(function* () {

@@ -24,9 +24,11 @@ import { mutate } from "./action-kube.ts";
 import { withoutFrameHeaders } from "./action-serialization.ts";
 import { callerAuth, tailnetCallerFrom } from "./auth/caller.ts";
 import { getDeployerStatus } from "./deployer-action-kube.ts";
+import { hermesActions } from "./hermes-actions.ts";
+import { hermesRuns } from "./hermes-runs.ts";
 import { getBackupStatus, getPvcStatus } from "./storage-action-kube.ts";
 
-const callerLayer = Layer.effect(
+const actionCallerLayer = Layer.effect(
   ActionCaller,
   Effect.map(
     callerAuth,
@@ -52,11 +54,13 @@ const operatorActors = Config.String("CONSOLE_ACTION_ACTORS").pipe(
 const handlers = ActionRpcs.toLayer(
   Effect.gen(function* () {
     const send = yield* kubeTransport;
+    const hermes = yield* hermesRuns;
     const deployerActions = yield* Semaphore.make(1);
     const storageActions = yield* Semaphore.make(1);
     const actors = yield* operatorActors;
 
     return {
+      ...hermesActions(actors, send, hermes),
       CanExecuteActions: Effect.fnUntraced(function* () {
         return actors.has(yield* ActionActor);
       }),
@@ -170,7 +174,7 @@ export const actionExecutor = HttpRouter.serve(
       protocol: "http",
     }).pipe(
       Layer.provide(handlers),
-      Layer.provide(callerLayer),
+      Layer.provide(actionCallerLayer),
       Layer.provide(
         Layer.succeed(RpcSerialization.RpcSerialization, actionSerialization)
       )
@@ -182,7 +186,7 @@ export const actionExecutor = HttpRouter.serve(
       protocol: "http",
     }).pipe(
       Layer.provide(feedbackAudit),
-      Layer.provide(callerLayer),
+      Layer.provide(actionCallerLayer),
       Layer.provide(
         Layer.succeed(RpcSerialization.RpcSerialization, actionSerialization)
       )
