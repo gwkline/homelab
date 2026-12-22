@@ -57,7 +57,7 @@ Accounting for every in-scope file before the rebuild (see the draft PR descript
 | `orchestrator/knowledge-context.sh` (324) | brief knowledge context, fail-open | knowledge-context.test.sh | port |
 | `orchestrator/worker-job.jq` | RunProfile → Job manifest | worker-job.test.sh | port (Schema → manifest builder) |
 | `reviewer/run-reviewer.sh` | verdict comments, auto-merge | review.test.sh (see tests/reviewer) | port |
-| `reviewer/run-sweeper.sh` (399) | stalled-PR sweeper | sweeper.test.sh (319) | port |
+| `reviewer/sweeper.ts` | stalled-PR sweeper | `reviewer/tests/sweeper.test.ts` | ported; `run-sweeper.sh` remains the CronJob shim |
 | `medic/*` | red-PR repair dispatch | medic.test.sh (497) | port |
 | `worker/entrypoint.sh` (616), `prepare.sh` | worker contract, clone isolation, exit codes | entrypoint.test.sh (319), context-eval.sh | port (worker runtime stays shell-thin where the agent CLIs require it; brief.json contract Schema-validated; see PR notes) |
 | `worker/brief.schema.json` | the brief contract | entrypoint tests | port (Schema single source; JSON schema generated) |
