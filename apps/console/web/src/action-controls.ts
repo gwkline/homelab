@@ -1,5 +1,5 @@
 import { requiresName } from "@homelab/api/action-policy";
-import { ConsoleAction } from "@homelab/api/actions";
+import { ConsoleAction, maxStorageGi } from "@homelab/api/actions";
 import { Button } from "@homelab/design/Button";
 import { ConfirmDialog } from "@homelab/design/Dialog";
 import { TextField } from "@homelab/design/TextField";
@@ -15,13 +15,13 @@ import { ActionCommands, ExecuteAction } from "./execute-action.ts";
 
 const disabled = "Action access is unavailable.";
 const messages = UiSchema.TaggedEnum({
+  AmountTyped: { value: Schema.String },
   Cancel: {},
   Confirm: {},
   Dismiss: {},
   Finished: { accepted: Schema.Boolean, text: Schema.String },
   NameTyped: { value: Schema.String },
   Open: { action: ConsoleAction },
-  ReplicasTyped: { value: Schema.String },
 });
 const events = UiSchema.TaggedEnum({ Closed: {} });
 
@@ -30,9 +30,9 @@ export const ActionControlsView = Html.component({
   message: messages,
   model: Schema.Struct({
     action: Schema.NullOr(ConsoleAction),
+    amount: Schema.String,
     busy: Schema.Boolean,
     name: Schema.String,
-    replicas: Schema.String,
     toast: Schema.NullOr(
       Schema.Struct({ accepted: Schema.Boolean, text: Schema.String })
     ),
@@ -46,18 +46,18 @@ export const ActionControlsView = Html.component({
 }).make({
   init: ({ props }) => ({
     action: props.initial,
+    amount: amountOf(props.initial),
     busy: false,
     name: "",
-    replicas:
-      props.initial?._tag === "Scale" ? String(props.initial.replicas) : "",
     toast: null,
   }),
   update: {
+    AmountTyped: ($, { value }) => $.evolve({ amount: value, name: "" }),
     Cancel: ($) =>
       $.props.initial ? $.emit(events.Closed()) : $.evolve({ action: null }),
     Confirm: ($) => {
-      const { action, busy, name, replicas } = $.model;
-      const next = action && withReplicas(action, replicas);
+      const { action, amount, busy, name } = $.model;
+      const next = action && withAmount(action, amount);
       if (!next || busy || (requiresName(next) && name !== next.target.name)) {
         return $.model;
       }
@@ -93,16 +93,16 @@ export const ActionControlsView = Html.component({
     Open: ($, { action }) =>
       $.evolve({
         action,
+        amount: amountOf(action),
         name: "",
-        replicas: action._tag === "Scale" ? String(action.replicas) : "",
       }),
-    ReplicasTyped: ($, { value }) => $.evolve({ name: "", replicas: value }),
   },
   view: (h, model) => {
     const permission = readQuery(h.queries.enabled);
     const allowed = permission.state === "live" && permission.data === true;
     const { action } = model;
-    const next = action && withReplicas(action, model.replicas);
+    const next = action && withAmount(action, model.amount);
+    const amount = amountField(action);
     return h.div.children(
       allowed
         ? h.div.class("dialog-actions").children(
@@ -117,19 +117,16 @@ export const ActionControlsView = Html.component({
         : null,
       action && allowed
         ? ConfirmDialog(h, {
-            children:
-              action._tag === "Scale"
-                ? TextField(h, {
-                    error:
-                      next === null
-                        ? "Enter a whole number between 0 and 2,147,483,647."
-                        : undefined,
-                    id: "action-replicas",
-                    label: "Replicas",
-                    onUpdate: (value) => messages.ReplicasTyped({ value }),
-                    value: model.replicas,
-                  })
-                : undefined,
+            children: amount
+              ? TextField(h, {
+                  error: next === null ? amount.error : undefined,
+                  id: amount.id,
+                  label: amount.label,
+                  onUpdate: (value) => messages.AmountTyped({ value }),
+                  value: model.amount,
+                })
+              : undefined,
+            confirmDisabled: next === null,
             confirmLabel: actionLabels[action._tag],
             description: `${action.target.namespace}/${action.target.name}. ${explanation(action)}`,
             destructive: next !== null && requiresName(next),
@@ -169,21 +166,61 @@ const unavailableToasts = (unavailable: boolean, message: string) =>
     ? [{ id: "action-unavailable", kind: "danger" as const, message }]
     : [];
 
-const withReplicas = (
+const amountOf = (action: ConsoleAction | null) => {
+  if (action?._tag === "Scale") {
+    return String(action.replicas);
+  }
+  return action?._tag === "ExpandPvc" ? String(action.storageGi) : "";
+};
+
+const amountField = (action: ConsoleAction | null) => {
+  if (action?._tag === "Scale") {
+    return {
+      error: "Enter a whole number between 0 and 2,147,483,647.",
+      id: "action-replicas",
+      label: "Replicas",
+    };
+  }
+  return action?._tag === "ExpandPvc"
+    ? {
+        error: `Enter a whole number between ${action.storageGi} and ${maxStorageGi}.`,
+        id: "action-storage-gib",
+        label: "Requested size (GiB)",
+      }
+    : null;
+};
+
+const withAmount = (
   action: ConsoleAction,
   input: string
 ): ConsoleAction | null => {
-  if (action._tag !== "Scale") {
+  if (action._tag !== "Scale" && action._tag !== "ExpandPvc") {
     return action;
   }
   const value = Number(input);
-  return /^\d+$/u.test(input) &&
-    Number.isSafeInteger(value) &&
-    value <= 2_147_483_647
-    ? { ...action, replicas: value }
+  if (!/^\d+$/u.test(input) || !Number.isSafeInteger(value)) {
+    return null;
+  }
+  if (action._tag === "Scale") {
+    return value <= 2_147_483_647 ? { ...action, replicas: value } : null;
+  }
+  return value >= action.storageGi && value <= maxStorageGi
+    ? { ...action, storageGi: value }
     : null;
 };
 const explanation = (action: ConsoleAction) => {
+  if (action._tag === "CleanupPvc") {
+    return "Permanently removes up to 50 older completed dumps, keeping the newest 14.";
+  }
+  if (action._tag === "ExpandPvc") {
+    return "Increase the storage request. Kubernetes cannot shrink the volume again.";
+  }
+  if (action._tag === "TriggerBackup") {
+    return "Start a separate backup of the knowledge database. Acceptance does not mean the backup succeeded.";
+  }
+  if (action._tag === "RunRestoreDrill") {
+    return "Read the newest completed backup and verify its catalog and checksum calculation. No database is restored.";
+  }
   if (action._tag === "Scale") {
     return "Zero stops all instances. Deployment automation may restore the configured count.";
   }

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 
+import { isStorageAction } from "@homelab/api/action-policy";
 import type { ConsoleAction } from "@homelab/api/actions";
 import { allowsManualRun } from "@homelab/domain/cronjob";
 import { Effect, Schema } from "effect";
@@ -9,6 +10,7 @@ import {
   actionFailure,
   batch,
   controllerPath,
+  JobTemplate,
   patchObject,
   readObject,
   RecordJson,
@@ -16,6 +18,7 @@ import {
 } from "./action-kube-transport.ts";
 import type { LiveObject, Transport } from "./action-kube-transport.ts";
 import { rollback, setDeployerPaused } from "./deployer-action-kube.ts";
+import { mutateStorage } from "./storage-action-kube.ts";
 
 const trueFailure = Schema.Array(
   Schema.Struct({
@@ -23,15 +26,6 @@ const trueFailure = Schema.Array(
     type: Schema.String,
   })
 );
-const JobTemplate = Schema.Struct({
-  metadata: Schema.optionalKey(
-    Schema.Struct({
-      annotations: Schema.optionalKey(RecordJson),
-      labels: Schema.optionalKey(RecordJson),
-    })
-  ),
-  spec: RecordJson,
-});
 const PodTemplate = Schema.Struct({
   metadata: Schema.optionalKey(
     Schema.Struct({ labels: Schema.optionalKey(RecordJson) })
@@ -112,6 +106,9 @@ export const mutate = Effect.fnUntraced(function* (
   id = randomUUID()
 ) {
   const { namespace, name, uid } = action.target;
+  if (isStorageAction(action)) {
+    return yield* mutateStorage(send, action, id);
+  }
   if (action._tag === "PauseDeployer" || action._tag === "ResumeDeployer") {
     return yield* setDeployerPaused(send, action);
   }

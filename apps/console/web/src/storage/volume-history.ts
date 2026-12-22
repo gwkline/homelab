@@ -1,7 +1,14 @@
-import type { StorageObservation, StorageSnapshot } from "@homelab/api/storage";
+import { isBackupStorage } from "@homelab/api/action-policy";
+import type {
+  StorageObservation,
+  StorageSnapshot,
+  StorageTrends,
+  StorageVolume,
+} from "@homelab/api/storage";
 import { TimeSeriesChart } from "@homelab/design/TimeSeriesChart";
 import { AsyncResult } from "effect/reactivity";
 
+import { readQuery } from "../data/reading.ts";
 import { AppRoute } from "../registry/routes.ts";
 import {
   formatBytes,
@@ -13,11 +20,107 @@ import {
 import {
   StorageMessage,
   StoragePageDef,
+  fastestChangeOf,
   observationOf,
 } from "./storage-page-def.ts";
 import { focusVolume, returnToVolume } from "./volume-focus.ts";
 
 const Page = StoragePageDef;
+const day = 86_400_000;
+const timeToFull = (bytesPerDay: number, days: number | null) => {
+  if (bytesPerDay <= 0) {
+    return "Usage is not growing";
+  }
+  if (days === null || !Number.isFinite(days)) {
+    return "Free space not available";
+  }
+  if (days <= 0) {
+    return "No free space reported";
+  }
+  return days < 1 ? "Less than a day" : `About ${Math.ceil(days)} days`;
+};
+
+export const capacityTrendOf = (
+  volume: StorageVolume | undefined,
+  trends: StorageTrends | null,
+  node?: string
+) => {
+  if (!volume || !trends) {
+    return null;
+  }
+  const change = fastestChangeOf(volume, trends.series, node)?.change;
+  if (!change) {
+    return null;
+  }
+  const bytesPerDay = (change.bytes * day) / (change.lastAt - change.firstAt);
+  const sample =
+    volume.observations.find((value) => value.node === change.node) ??
+    (change.node === null && volume.observations.length === 1
+      ? volume.observations[0]
+      : undefined);
+  const free = sample?.available;
+  const daysToFull =
+    free?._tag === "observed" && bytesPerDay > 0
+      ? free.value / bytesPerDay
+      : null;
+  return Number.isFinite(bytesPerDay)
+    ? { bytesPerDay, daysToFull, node: change.node }
+    : null;
+};
+
+const VolumeCapacity = Page.fragment(
+  (
+    h,
+    volume: StorageVolume | undefined,
+    trends: StorageTrends | null,
+    claim: string,
+    namespace: string,
+    node: string | undefined
+  ) => {
+    const selectedBackup = isBackupStorage({ name: claim, namespace });
+    const pvc = readQuery(h.queries.pvc);
+    const trend = capacityTrendOf(volume, trends, node);
+    return h.div.children(
+      h.h3.children("Capacity trend"),
+      trend
+        ? h.dl
+            .class("storage-evidence")
+            .children(
+              h.div.children(
+                h.dt.children("Growth rate"),
+                h.dd.children(
+                  `${formatBytes(trend.bytesPerDay)}/day`,
+                  trend.node ? ` · ${trend.node}` : ""
+                )
+              ),
+              h.div.children(
+                h.dt.children("Estimated time to full"),
+                h.dd.children(timeToFull(trend.bytesPerDay, trend.daysToFull))
+              )
+            )
+        : h.p.children("Not enough current data to estimate growth."),
+      trend?.daysToFull !== null && trend?.daysToFull !== undefined
+        ? h.p.children(
+            "Estimate assumes the same growth rate and uses reported filesystem free space, which may be shared."
+          )
+        : null,
+      selectedBackup && pvc.data
+        ? h.p.children(
+            `Requested size: ${pvc.data.requestedStorage}.`,
+            pvc.state === "live" && !pvc.data.canExpand
+              ? " Expansion isn’t available for this volume."
+              : ""
+          )
+        : null,
+      selectedBackup && pvc.state === "down"
+        ? h.p
+            .attr("role", "status")
+            .children("Volume action status unavailable.")
+        : null,
+      selectedBackup ? h.children.pvcActions() : null
+    );
+  }
+);
 
 const VolumeSource = Page.fragment(
   (
@@ -41,6 +144,7 @@ export const VolumeHistory = Page.fragment(
   (
     h,
     snapshot: StorageSnapshot | null,
+    trends: StorageTrends | null,
     claim: string | undefined,
     namespace: string | undefined,
     node: string | undefined,
@@ -163,6 +267,7 @@ export const VolumeHistory = Page.fragment(
             )
           : null,
         selected,
+        VolumeCapacity(h, volume, trends, claim, namespace, node),
         h.details.children(
           h.summary.children("How to read this history"),
           h.p.children(

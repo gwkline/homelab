@@ -65,6 +65,7 @@ spec:
   jobTemplate:
     spec:
       backoffLimit: 2
+      ttlSecondsAfterFinished: 604800
       template:
         metadata:
           labels:
@@ -160,3 +161,129 @@ spec:
                 defaultMode: 0400
             - name: tmp
               emptyDir: {}
+---
+# Console copies these suspended schedules' templates. Admission compares
+# each requested Job with its live template before allowing creation.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: pg-restore-drill
+  namespace: database
+spec:
+  schedule: "0 0 * * *"
+  suspend: true
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 900
+      backoffLimit: 0
+      ttlSecondsAfterFinished: 2592000
+      template:
+        spec:
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 26
+            runAsGroup: 26
+            fsGroup: 26
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: verify-dump
+              image: ghcr.io/cloudnative-pg/postgresql:18.7-202611122305-minimal-trixie@sha256:b98ae0b74a12f20ccff32219be0e33fdd35c7e2e8e73c8bff9173f1128e167d1
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: [ALL]
+                readOnlyRootFilesystem: true
+              resources:
+                requests: { cpu: 100m, memory: 128Mi }
+                limits: { memory: 512Mi }
+              volumeMounts:
+                - { name: backup, mountPath: /backup, readOnly: true }
+                - { name: tmp, mountPath: /tmp }
+              command: ["/bin/sh", "-eu", "-c"]
+              args:
+                - |
+                  export LC_ALL=C
+                  latest=""
+                  for dump in /backup/knowledge-*.dump; do
+                    [ -f "$dump" ] && [ ! -L "$dump" ] || continue
+                    stamp=${dump#/backup/knowledge-}
+                    stamp=${stamp%.dump}
+                    case "$stamp" in *[!0-9]*) continue ;; esac
+                    [ "${#stamp}" -eq 14 ] || continue
+                    latest=$dump
+                  done
+                  [ -n "$latest" ] || { echo "No completed backup dump found"; exit 1; }
+                  pg_restore --list "$latest" >/dev/null
+                  sha256sum -- "$latest"
+          volumes:
+            - name: backup
+              persistentVolumeClaim:
+                claimName: pg-backup
+                readOnly: true
+            - name: tmp
+              emptyDir: {}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: pg-backup-cleanup
+  namespace: database
+spec:
+  schedule: "0 0 * * *"
+  suspend: true
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 300
+      backoffLimit: 0
+      ttlSecondsAfterFinished: 604800
+      template:
+        spec:
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 26
+            runAsGroup: 26
+            fsGroup: 26
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: prune-old-dumps
+              image: ghcr.io/cloudnative-pg/postgresql:18.7-202611122305-minimal-trixie@sha256:b98ae0b74a12f20ccff32219be0e33fdd35c7e2e8e73c8bff9173f1128e167d1
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: [ALL]
+                readOnlyRootFilesystem: true
+              resources:
+                requests: { cpu: 100m, memory: 128Mi }
+                limits: { memory: 512Mi }
+              volumeMounts:
+                - { name: backup, mountPath: /backup }
+              command: ["/bin/sh", "-eu", "-c"]
+              args:
+                - |
+                  export LC_ALL=C
+                  set --
+                  for dump in /backup/knowledge-*.dump; do
+                    [ -f "$dump" ] && [ ! -L "$dump" ] || continue
+                    stamp=${dump#/backup/knowledge-}
+                    stamp=${stamp%.dump}
+                    case "$stamp" in *[!0-9]*) continue ;; esac
+                    [ "${#stamp}" -eq 14 ] || continue
+                    set -- "$@" "$dump"
+                  done
+                  removed=0
+                  while [ "$#" -gt 14 ] && [ "$removed" -lt 50 ]; do
+                    rm -f -- "$1"
+                    shift
+                    removed=$((removed + 1))
+                  done
+                  echo "Pruned $removed old completed dump(s)"
+          volumes:
+            - name: backup
+              persistentVolumeClaim:
+                claimName: pg-backup

@@ -81,7 +81,7 @@ spec:
         resources: [jobs]
   matchConditions:
     - name: console-executor
-      expression: request.userInfo.username == 'system:serviceaccount:agents:console-actions'
+      expression: request.userInfo.username == 'system:serviceaccount:agents:console-actions' && request.namespace != 'database'
   variables:
     - name: pod
       expression: object.spec.template.spec
@@ -108,4 +108,159 @@ metadata:
   name: console-actions-jobs
 spec:
   policyName: console-actions-jobs
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: console-actions-database-jobs
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [batch]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [jobs]
+  matchConditions:
+    - name: console-executor
+      expression: request.userInfo.username == 'system:serviceaccount:agents:console-actions' && request.namespace == 'database'
+  variables:
+    - name: action
+      expression: object.metadata.?labels.orValue({})[?'homelab.gwkline.io/storage-action'].orValue('')
+  validations:
+    - expression: >-
+        (variables.action == 'pg-backup' && object.metadata.name.matches('^pg-backup-now-[0-9a-f-]{36}$')) || (variables.action == 'pg-restore-drill' && object.metadata.name.matches('^pg-restore-drill-[0-9a-f-]{36}$')) || (variables.action == 'pg-backup-cleanup' && object.metadata.name.matches('^pg-backup-cleanup-[0-9a-f-]{36}$'))
+      message: Console may only start one of the designated database jobs.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: console-actions-database-jobs
+spec:
+  policyName: console-actions-database-jobs
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: console-actions-database-job-template
+spec:
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: batch/v1
+    kind: CronJob
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [batch]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [jobs]
+  matchConditions:
+    - name: console-executor
+      expression: request.userInfo.username == 'system:serviceaccount:agents:console-actions' && request.namespace == 'database'
+  variables:
+    - name: template
+      expression: params.spec.jobTemplate
+    - name: expectedPodLabels
+      expression: variables.template.spec.template.metadata.?labels.orValue({})
+    - name: podLabels
+      expression: object.spec.template.metadata.?labels.orValue({})
+    - name: expectedLabels
+      expression: variables.template.metadata.?labels.orValue({})
+    - name: jobLabels
+      expression: object.metadata.labels
+  validations:
+    - expression: >-
+        object.spec.template.spec == variables.template.spec.template.spec && object.spec.template.metadata.?annotations.orValue({}) ==
+          variables.template.spec.template.metadata.?annotations.orValue({}) &&
+        variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabels[k] == variables.expectedPodLabels[k]) && variables.podLabels.all(k, k in variables.expectedPodLabels ||
+          k in ['batch.kubernetes.io/controller-uid', 'batch.kubernetes.io/job-name', 'controller-uid', 'job-name'])
+      message: A Console database Job must use the reviewed pod template.
+    - expression: >-
+        object.spec.parallelism == variables.template.spec.?parallelism.orValue(1) && object.spec.completions == variables.template.spec.?completions.orValue(1) && object.spec.completionMode == 'NonIndexed' && object.spec.?podReplacementPolicy.orValue('TerminatingOrFailed') == 'TerminatingOrFailed' && object.spec.?backoffLimit == variables.template.spec.?backoffLimit && object.spec.?activeDeadlineSeconds == variables.template.spec.?activeDeadlineSeconds && object.spec.?ttlSecondsAfterFinished == variables.template.spec.?ttlSecondsAfterFinished && !object.spec.?manualSelector.orValue(false) && !object.spec.?suspend.orValue(false) && !has(object.spec.managedBy) && !has(object.spec.podFailurePolicy) && !has(object.spec.successPolicy)
+      message: Console cannot change the limits or management of database jobs.
+    - expression: >-
+        !has(object.metadata.ownerReferences) && !has(object.metadata.finalizers) && object.metadata.?annotations.orValue({}) == variables.template.metadata.?annotations.orValue({}) && variables.expectedLabels.all(k, k in variables.jobLabels && variables.jobLabels[k] == variables.expectedLabels[k]) && variables.jobLabels.all(k, k in variables.expectedLabels || k == 'homelab.gwkline.io/storage-action')
+      message: Console cannot attach extra automation or owners to database jobs.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: console-actions-trigger-backup
+spec:
+  policyName: console-actions-database-job-template
+  validationActions: [Deny]
+  matchResources:
+    objectSelector:
+      matchLabels:
+        homelab.gwkline.io/storage-action: pg-backup
+  paramRef:
+    name: pg-backup
+    namespace: database
+    parameterNotFoundAction: Deny
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: console-actions-restore-drill
+spec:
+  policyName: console-actions-database-job-template
+  validationActions: [Deny]
+  matchResources:
+    objectSelector:
+      matchLabels:
+        homelab.gwkline.io/storage-action: pg-restore-drill
+  paramRef:
+    name: pg-restore-drill
+    namespace: database
+    parameterNotFoundAction: Deny
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: console-actions-cleanup-backup
+spec:
+  policyName: console-actions-database-job-template
+  validationActions: [Deny]
+  matchResources:
+    objectSelector:
+      matchLabels:
+        homelab.gwkline.io/storage-action: pg-backup-cleanup
+  paramRef:
+    name: pg-backup-cleanup
+    namespace: database
+    parameterNotFoundAction: Deny
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: console-actions-expand-backup
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [UPDATE]
+        resources: [persistentvolumeclaims]
+  matchConditions:
+    - name: console-executor
+      expression: request.userInfo.username == 'system:serviceaccount:agents:console-actions'
+  variables:
+    - name: resources
+      expression: dyn(object.spec.resources)
+    - name: previousResources
+      expression: dyn(oldObject.spec.resources)
+  validations:
+    - expression: >-
+        request.namespace == 'database' && request.name == 'pg-backup' && object.metadata.?labels == oldObject.metadata.?labels && object.metadata.?annotations == oldObject.metadata.?annotations && object.metadata.?finalizers == oldObject.metadata.?finalizers && object.metadata.?ownerReferences == oldObject.metadata.?ownerReferences && object.spec.?accessModes == oldObject.spec.?accessModes && object.spec.?dataSource == oldObject.spec.?dataSource && object.spec.?dataSourceRef == oldObject.spec.?dataSourceRef && object.spec.?selector == oldObject.spec.?selector && object.spec.?storageClassName == oldObject.spec.?storageClassName && object.spec.?volumeAttributesClassName == oldObject.spec.?volumeAttributesClassName && object.spec.?volumeMode == oldObject.spec.?volumeMode && object.spec.?volumeName == oldObject.spec.?volumeName && variables.resources.?limits == variables.previousResources.?limits && variables.resources.requests.all(k, k == 'storage') && quantity(variables.resources.requests.storage).isGreaterThan(quantity(variables.previousResources.requests.storage))
+      message: Console can only increase the requested storage of the backup claim.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: console-actions-expand-backup
+spec:
+  policyName: console-actions-expand-backup
   validationActions: [Deny]

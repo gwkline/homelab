@@ -62,6 +62,15 @@ export const kubeTransport = Effect.gen(function* () {
 
 export type Transport = Effect.Success<typeof kubeTransport>;
 export const RecordJson = Schema.Record(Schema.String, Schema.Unknown);
+export const JobTemplate = Schema.Struct({
+  metadata: Schema.optionalKey(
+    Schema.Struct({
+      annotations: Schema.optionalKey(RecordJson),
+      labels: Schema.optionalKey(RecordJson),
+    })
+  ),
+  spec: RecordJson,
+});
 const Metadata = Schema.Struct({
   annotations: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   resourceVersion: Schema.String,

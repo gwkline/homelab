@@ -143,6 +143,7 @@ export interface ConfirmDialogOptions<M> {
   readonly typed?: string | undefined;
   readonly onTyped?: ((value: string) => M | undefined) | undefined;
   readonly fieldId: string;
+  readonly confirmDisabled?: boolean | undefined;
   readonly confirmLabel?: string | undefined;
   readonly cancelLabel?: string | undefined;
   readonly children?: Input<M> | undefined;
@@ -172,7 +173,7 @@ export const ConfirmDialog = <M>(
 
   return Dialog(h, {
     action: {
-      disabled: destructive && !matches,
+      disabled: options.confirmDisabled === true || (destructive && !matches),
       label: confirmLabel,
       onClick: options.onConfirm,
       variant: destructive ? "danger" : "primary",

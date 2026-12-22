@@ -2,7 +2,11 @@ import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 
 import { NodeFileSystem, NodeHttpServer } from "@effect/platform-node";
-import { isConfirmed, isEligible } from "@homelab/api/action-policy";
+import {
+  isConfirmed,
+  isEligible,
+  isStorageAction,
+} from "@homelab/api/action-policy";
 import { ActionActor, ActionCaller, ActionRpcs } from "@homelab/api/actions";
 import type { AuditEntry } from "@homelab/api/actions";
 import { Clock, Config, Effect, Layer, Predicate, Semaphore } from "effect";
@@ -14,6 +18,7 @@ import { actionFailure, kubeTransport } from "./action-kube-transport.ts";
 import { mutate } from "./action-kube.ts";
 import { callerAuth, tailnetCallerFrom } from "./auth/caller.ts";
 import { getDeployerStatus } from "./deployer-action-kube.ts";
+import { getBackupStatus, getPvcStatus } from "./storage-action-kube.ts";
 
 const callerLayer = Layer.effect(
   ActionCaller,
@@ -55,6 +60,7 @@ const handlers = ActionRpcs.toLayer(
   Effect.gen(function* () {
     const send = yield* kubeTransport;
     const deployerActions = yield* Semaphore.make(1);
+    const storageActions = yield* Semaphore.make(1);
     const configured = yield* Config.String("CONSOLE_ACTION_ACTORS").pipe(
       Config.withDefault("")
     );
@@ -85,6 +91,9 @@ const handlers = ActionRpcs.toLayer(
           id: randomUUID(),
           phase: "requested",
           ...(action._tag === "Scale" ? { replicas: action.replicas } : {}),
+          ...(action._tag === "ExpandPvc"
+            ? { storageGi: action.storageGi }
+            : {}),
           ...(action._tag === "RollbackApp"
             ? { revision: action.previous.revision }
             : {}),
@@ -92,11 +101,14 @@ const handlers = ActionRpcs.toLayer(
         };
         yield* appendActionAudit(send, entry);
         const mutation = mutate(send, action, timestamp, entry.id);
-        const result = yield* Effect.result(
+        const deployer =
           action._tag === "PauseDeployer" ||
-            action._tag === "ResumeDeployer" ||
-            action._tag === "RollbackApp"
-            ? deployerActions.withPermit(mutation)
+          action._tag === "ResumeDeployer" ||
+          action._tag === "RollbackApp";
+        const permit = deployer ? deployerActions : storageActions;
+        const result = yield* Effect.result(
+          deployer || isStorageAction(action)
+            ? permit.withPermit(mutation)
             : mutation
         );
         const failurePhase =
@@ -116,7 +128,12 @@ const handlers = ActionRpcs.toLayer(
         }
         return outcome;
       }, Effect.uninterruptible),
+      GetBackupStatus: () =>
+        Effect.flatMap(Clock.currentTimeMillis, (now) =>
+          getBackupStatus(send, now)
+        ),
       GetDeployerStatus: ({ app }) => getDeployerStatus(send, app),
+      GetPvcStatus: (target) => getPvcStatus(send, target),
       ListActionAudit: () => listActionAudit(send),
     };
   })
