@@ -1,5 +1,6 @@
 import { it } from "@effect/vitest";
-import { Effect, Redacted, Schema } from "effect";
+import { Effect, Fiber, Redacted, Schema } from "effect";
+import { TestClock } from "effect/testing";
 import { assert, expect, vi } from "vitest";
 
 import { makeAskModel } from "../server/src/ask/model.ts";
@@ -74,4 +75,34 @@ it.effect("rejects malformed replies and invalid configuration", () =>
     const result = yield* model(input);
     expect(result).toBeNull();
   })
+);
+
+it.effect(
+  "aborts the upstream response body when the model times out after headers",
+  () =>
+    Effect.gen(function* () {
+      const reading = Promise.withResolvers<AbortSignal>();
+      const fetcher: typeof fetch = (_, options) => {
+        const signal = options?.signal;
+        assert(signal);
+        const response = new Response();
+        const body = Promise.withResolvers<string>();
+        signal.addEventListener("abort", () => body.reject(signal.reason), {
+          once: true,
+        });
+        vi.spyOn(response, "text").mockImplementation(() => {
+          reading.resolve(signal);
+          return body.promise;
+        });
+        return Promise.resolve(response);
+      };
+      const model = makeAskModel(endpoint, "fixture-model", undefined, fetcher);
+      assert(model);
+      const request = yield* Effect.forkChild(model(input));
+      const signal = yield* Effect.promise(() => reading.promise);
+      expect(signal.aborted).toBe(false);
+      yield* TestClock.adjust("25 seconds");
+      expect(yield* Fiber.join(request)).toBeNull();
+      expect(signal.aborted).toBe(true);
+    })
 );

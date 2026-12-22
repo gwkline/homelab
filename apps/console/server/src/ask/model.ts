@@ -70,47 +70,52 @@ export const makeAskModel = (
     return null;
   }
   return (input) =>
-    Effect.gen(function* () {
-      const headers = {
-        "content-type": "application/json",
-        ...(apiKey
-          ? { authorization: `Bearer ${Redacted.value(apiKey)}` }
-          : {}),
-      };
-      const content = yield* encodeJson(input);
-      const body = yield* encodeJson({
-        max_tokens: 1200,
-        messages: [
-          { content: instructions, role: "system" },
-          { content, role: "user" },
-        ],
-        model,
-        stream: false,
-      });
-      const response = yield* Effect.tryPromise({
-        catch: () => "model request failed",
-        try: (signal) =>
-          fetcher(url, {
-            body,
-            headers,
-            method: "POST",
-            redirect: "error",
-            signal,
-          }),
-      });
-      if (!response.ok) {
-        yield* Effect.tryPromise({
-          catch: () => "model response could not be closed",
-          try: () => response.body?.cancel() ?? Promise.resolve(),
-        });
-        return null;
-      }
-      const reply = yield* Effect.tryPromise({
-        catch: () => "model response could not be read",
-        try: () => response.text(),
-      });
-      return yield* decodeModelReply(reply);
-    }).pipe(
+    Effect.acquireUseRelease(
+      Effect.sync(() => new AbortController()),
+      (controller) =>
+        Effect.gen(function* () {
+          const headers = {
+            "content-type": "application/json",
+            ...(apiKey
+              ? { authorization: `Bearer ${Redacted.value(apiKey)}` }
+              : {}),
+          };
+          const content = yield* encodeJson(input);
+          const body = yield* encodeJson({
+            max_tokens: 1200,
+            messages: [
+              { content: instructions, role: "system" },
+              { content, role: "user" },
+            ],
+            model,
+            stream: false,
+          });
+          const response = yield* Effect.tryPromise({
+            catch: () => "model request failed",
+            try: () =>
+              fetcher(url, {
+                body,
+                headers,
+                method: "POST",
+                redirect: "error",
+                signal: controller.signal,
+              }),
+          });
+          if (!response.ok) {
+            yield* Effect.tryPromise({
+              catch: () => "model response could not be closed",
+              try: () => response.body?.cancel() ?? Promise.resolve(),
+            });
+            return null;
+          }
+          const reply = yield* Effect.tryPromise({
+            catch: () => "model response could not be read",
+            try: () => response.text(),
+          });
+          return yield* decodeModelReply(reply);
+        }),
+      (controller) => Effect.sync(() => controller.abort())
+    ).pipe(
       Effect.timeoutOrElse({
         duration: "25 seconds",
         orElse: () => Effect.succeed(null),
