@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 
 import YAML from "yaml";
 
-import { scopeForPaths } from "./ci-workspaces.mjs";
+import { resolveBaseCommit, scopeForPaths } from "./ci-workspaces.mjs";
 
 const required = new Map([
   ["Lint (including Console)", "npm run lint"],
@@ -188,6 +188,29 @@ const knowledgePostgresGateProblems = (workflow) => {
   return problems;
 };
 
+const scopedJobProblems = (workflow) => {
+  const problems = [];
+  for (const jobName of ["check", "unit-tests"]) {
+    const job = workflow.jobs?.[jobName];
+    if (job?.permissions?.actions !== "read") {
+      problems.push(`${jobName} must request actions: read for main scoping`);
+    }
+    const scopeStep = job?.steps?.find((step) => step.id === "scope");
+    if (scopeStep?.env?.GH_TOKEN !== `\${{ github.token }}`) {
+      problems.push(`${jobName} scope step must pass GH_TOKEN`);
+    }
+  }
+  const saveTs = workflow.jobs?.check?.steps?.find(
+    (step) => step.name === "Save TypeScript build info"
+  );
+  if (!String(saveTs?.if).includes("steps.scope.outputs.workspaces != '[]'")) {
+    problems.push(
+      "Save TypeScript build info must skip when no workspaces are scoped"
+    );
+  }
+  return problems;
+};
+
 const problemsFor = (workflow) => {
   const problems = [];
   const steps = workflow.jobs?.check?.steps ?? [];
@@ -213,6 +236,7 @@ const problemsFor = (workflow) => {
     problems.push("the required ci check does not require check to succeed");
   }
   problems.push(
+    ...scopedJobProblems(workflow),
     ...unitGateProblems(workflow, aggregate),
     ...knowledgePostgresGateProblems(workflow),
     ...validateProblems(workflow.jobs?.validate?.steps ?? [])
@@ -331,6 +355,87 @@ const scopeFixtures = [
 ];
 for (const [paths, expected] of scopeFixtures) {
   deepStrictEqual(scopeForPaths(paths), expected, JSON.stringify(paths));
+}
+
+const shaA = "a".repeat(40);
+const shaB = "b".repeat(40);
+const stubExec = (responses) => (command, args) => {
+  const key = `${command} ${args[0] ?? ""}`.trim();
+  if (!(key in responses)) {
+    throw new Error(`Unexpected command: ${command} ${args.join(" ")}`);
+  }
+  return responses[key];
+};
+const baseFixtures = [
+  [
+    "pr valid base",
+    { GITHUB_EVENT_NAME: "pull_request", PR_BASE: shaA },
+    {},
+    shaA,
+  ],
+  ["pr missing base", { GITHUB_EVENT_NAME: "pull_request" }, {}, null],
+  [
+    "main push uses last green sha",
+    { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/main" },
+    {
+      "gh run": { status: 0, stdout: JSON.stringify([{ headSha: shaA }]) },
+      "git cat-file": { status: 0, stdout: "" },
+      "git rev-parse": { status: 0, stdout: `${shaB}\n` },
+    },
+    shaA,
+  ],
+  [
+    "main push with no prior green run falls back to full",
+    { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/main" },
+    { "gh run": { status: 0, stdout: "[]" } },
+    null,
+  ],
+  [
+    "main push with gh failure falls back to full",
+    { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/main" },
+    { "gh run": { status: 1, stdout: "" } },
+    null,
+  ],
+  [
+    "main push where HEAD matches last green falls back to full",
+    { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/main" },
+    {
+      "gh run": { status: 0, stdout: JSON.stringify([{ headSha: shaA }]) },
+      "git rev-parse": { status: 0, stdout: `${shaA}\n` },
+    },
+    null,
+  ],
+  [
+    "main push where base commit is missing locally falls back to full",
+    { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/main" },
+    {
+      "gh run": { status: 0, stdout: JSON.stringify([{ headSha: shaA }]) },
+      "git cat-file": { status: 1, stdout: "" },
+      "git rev-parse": { status: 0, stdout: `${shaB}\n` },
+    },
+    null,
+  ],
+  [
+    "non-main push falls back to full",
+    { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/other" },
+    {},
+    null,
+  ],
+  [
+    "schedule falls back to full without calling gh",
+    { GITHUB_EVENT_NAME: "schedule", GITHUB_REF: "refs/heads/main" },
+    {},
+    null,
+  ],
+  [
+    "workflow_dispatch falls back to full without calling gh",
+    { GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_REF: "refs/heads/main" },
+    {},
+    null,
+  ],
+];
+for (const [label, env, responses, expected] of baseFixtures) {
+  deepStrictEqual(resolveBaseCommit(env, stubExec(responses)), expected, label);
 }
 
 const workflow = YAML.parse(readFileSync(".github/workflows/ci.yaml", "utf-8"));
