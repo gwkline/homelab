@@ -1,4 +1,3 @@
-import type { IngressWithRoutes } from "@homelab/api/services";
 import { expect } from "playwright/test";
 
 import { test } from "../parity/harness.ts";
@@ -9,7 +8,7 @@ test("a prompt opens a draft on the selected T3 Code runtime", async ({
 }) => {
   const host = "t3code-desktop-0.tailtest.example";
   const draft = "Review #5 & report back 🧪\nKeep x+y as written.";
-  const runtimeIngress: IngressWithRoutes = {
+  const runtimeIngress = {
     ingress: {
       backends: [],
       created: "2026-01-01T00:00:00Z",
