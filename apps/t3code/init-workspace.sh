@@ -193,6 +193,14 @@ stop_saver() {
 stop_docker_proxy() {
   if [ -n "${DOCKER_PROXY_PID}" ]; then
     kill -TERM "${DOCKER_PROXY_PID}" 2>/dev/null || true
+    proxy_wait=0
+    while [ "${proxy_wait}" -lt 20 ] && kill -0 "${DOCKER_PROXY_PID}" 2>/dev/null; do
+      sleep 0.1
+      proxy_wait=$((proxy_wait + 1))
+    done
+    if kill -0 "${DOCKER_PROXY_PID}" 2>/dev/null; then
+      kill -KILL "${DOCKER_PROXY_PID}" 2>/dev/null || true
+    fi
     wait "${DOCKER_PROXY_PID}" 2>/dev/null || true
   fi
 }
