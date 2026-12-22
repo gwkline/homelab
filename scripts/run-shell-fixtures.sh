@@ -17,8 +17,7 @@ if ((${#tests[@]} == 0)); then
   exit 1
 fi
 
-cpus="$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
-jobs="${SHELL_FIXTURE_JOBS:-$((cpus * 2))}"
+jobs="${SHELL_FIXTURE_JOBS:-$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
