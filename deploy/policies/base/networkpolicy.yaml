@@ -26,6 +26,7 @@ spec:
         operator: NotIn
         values:
           - cloudbeaver
+          - console-actions
           - executor
           - grafana
           - headlamp
