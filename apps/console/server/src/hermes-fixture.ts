@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
 
-import { ActionActor, ActionCaller, HermesRpcs } from "@homelab/api/actions";
+import {
+  ActionActor,
+  ActionCaller,
+  CanExecuteActionsRpc,
+  HermesRpcs,
+} from "@homelab/api/actions";
 import type { HermesRun } from "@homelab/api/actions";
 import { Clock, Effect, Layer } from "effect";
 import { RpcSerialization, RpcServer } from "effect/rpc";
@@ -41,10 +46,12 @@ const hermesFixtureRuns: readonly HermesRun[] = [
   },
 ];
 
-const handlers = HermesRpcs.toLayer(
+const fixtureRpcs = HermesRpcs.add(CanExecuteActionsRpc);
+const handlers = fixtureRpcs.toLayer(
   Effect.sync(() => {
     let runs = hermesFixtureRuns;
     return {
+      CanExecuteActions: () => Effect.succeed(false),
       ListHermesRuns: () => Effect.sync(() => runs),
       StartHermesTask: ({ confirmation, task }) =>
         Effect.gen(function* () {
@@ -83,7 +90,7 @@ const handlers = HermesRpcs.toLayer(
 );
 
 export const hermesFixtureRoute = RpcServer.layerHttp({
-  group: HermesRpcs,
+  group: fixtureRpcs,
   path: "/rpc/actions",
   protocol: "http",
 }).pipe(

@@ -205,6 +205,10 @@ export const HermesRpcs = RpcGroup.make(
   }).middleware(ActionCaller)
 );
 
+export const CanExecuteActionsRpc = Rpc.make("CanExecuteActions", {
+  success: Schema.Boolean,
+}).middleware(ActionCaller);
+
 export const ActionRpcs = RpcGroup.make(
   Rpc.make("ExecuteAction", {
     error: ActionError,
@@ -215,9 +219,7 @@ export const ActionRpcs = RpcGroup.make(
     error: ActionError,
     success: Schema.Array(AuditEntry),
   }).middleware(ActionCaller),
-  Rpc.make("CanExecuteActions", { success: Schema.Boolean }).middleware(
-    ActionCaller
-  ),
+  CanExecuteActionsRpc,
   Rpc.make("GetDeployerStatus", {
     error: ActionError,
     payload: Schema.Struct({ app: Schema.optionalKey(DeployerApp) }),
