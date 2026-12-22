@@ -218,7 +218,7 @@ const sections: readonly Section[] = [
   {
     scanners: [
       {
-        args: ["detect", "--no-git", "--source", ".", "--verbose"],
+        args: ["detect", "--no-git", "--source", ".", "--verbose", "--redact"],
         command: "gitleaks",
         exitLabel: "gitleaks exit",
         lines: 300,

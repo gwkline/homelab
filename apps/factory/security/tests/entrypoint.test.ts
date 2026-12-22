@@ -137,7 +137,7 @@ describe("factory security entrypoint", () => {
     expect(
       readFileSync(path.join(root, "calls"), "utf-8").trimEnd().split("\n")
     ).toEqual([
-      "gitleaks detect --no-git --source . --verbose",
+      "gitleaks detect --no-git --source . --verbose --redact",
       "shellcheck apps/factory/security/entrypoint.sh apps/factory/orchestrator/run.sh apps/factory/worker/entrypoint.sh",
       "hadolint apps/factory/security/Dockerfile",
       "hadolint apps/factory/worker/Dockerfile",
