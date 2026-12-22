@@ -17,6 +17,10 @@ class DrillError(Exception):
     pass
 
 
+class Forbidden(DrillError):
+    pass
+
+
 def kubectl(*args, data=None):
     result = subprocess.run(
         ["kubectl", "--kubeconfig", os.environ["KUBECONFIG"], "--request-timeout=5s", *args],
@@ -27,7 +31,8 @@ def kubectl(*args, data=None):
         check=False,
     )
     if result.returncode:
-        raise DrillError(f"kubectl {args[0]} failed; check cluster connectivity, context and permissions")
+        error = Forbidden if "Error from server (Forbidden):" in result.stderr else DrillError
+        raise error(f"kubectl {args[0]} failed; check cluster connectivity, context and permissions")
     return json.loads(result.stdout)
 
 
@@ -51,12 +56,20 @@ def uid(obj):
 
 
 def census():
-    def items(*args):
-        return kubectl("get", *args, "-o", "json")["items"]
+    skipped = []
+
+    def items(*args, optional=False):
+        try:
+            return kubectl("get", *args, "-o", "json")["items"]
+        except Forbidden:
+            if not optional:
+                raise
+            skipped.append({"resource": args[0], "reason": "forbidden"})
+            return []
 
     leases = {
         lease["metadata"]["name"]: lease["spec"].get("renewTime")
-        for lease in items("leases", "-n", "kube-node-lease")
+        for lease in items("leases", "-n", "kube-node-lease", optional=True)
     }
     nodes = [
         {
@@ -107,7 +120,7 @@ def census():
             **ref(s), "provisioner": s["provisioner"], "volumeBindingMode": s.get("volumeBindingMode"),
             "default": s["metadata"].get("annotations", {}).get("storageclass.kubernetes.io/is-default-class") == "true",
         }
-        for s in items("storageclasses")
+        for s in items("storageclasses", optional=True)
     ]
     claims = [
         {
@@ -127,6 +140,7 @@ def census():
         "nodes": nodes, "workloads": workloads,
         "pods": sorted(pods, key=lambda p: (p["node"] or "", p["namespace"], p["name"])),
         "pdbs": budgets, "storageClasses": classes, "pvcs": claims, "pvs": volumes,
+        "skipped": skipped,
     })
 
 
@@ -226,9 +240,12 @@ def drill(args):
     owner = next((r["uid"] for r in old["metadata"].get("ownerReferences", []) if r.get("controller")), None)
     if not owner:
         raise DrillError("target must be managed by a workload controller")
-    services = endpoints(slices(), uid(old))
-    if not services:
-        raise DrillError("target pod must initially be a Ready EndpointSlice backend")
+    try:
+        services = endpoints(slices(), uid(old))
+        if not services:
+            raise DrillError("target pod must initially be a Ready EndpointSlice backend")
+    except Forbidden:
+        services = None
     if args.mode == "node":
         if old["spec"].get("nodeName") != args.node:
             raise DrillError("selected pod is not on the target node")
@@ -242,6 +259,8 @@ def drill(args):
         raise DrillError("baseline URL must return HTTP 2xx before the drill")
 
     timeline = Timeline()
+    if services is None:
+        timeline.record("skipped", milestone="endpoint_ready", reason="forbidden")
     stop, endpoint_seen, recovered = threading.Event(), threading.Event(), threading.Event()
     deadline = timeline.origin + args.timeout
     worker = threading.Thread(target=probe, args=(args.url, timeline, stop, endpoint_seen, recovered))
@@ -300,9 +319,17 @@ def drill(args):
                     timeline.record("new_pod_started", sourceAt=max(running))
                 if ready:
                     timeline.record("new_pod_ready", sourceAt=ready.get("lastTransitionTime"))
-                endpoint_ready = bool(ready and services <= endpoints(slices(), new_uid))
+                if ready and services is not None:
+                    try:
+                        endpoint_ready = services <= endpoints(slices(), new_uid)
+                    except Forbidden:
+                        services = None
+                        timeline.record("skipped", milestone="endpoint_ready", reason="forbidden")
+                if ready and services is None:
+                    endpoint_ready = True
                 if endpoint_ready:
-                    timeline.record("endpoint_ready", services=sorted(services))
+                    if services is not None:
+                        timeline.record("endpoint_ready", services=sorted(services))
                     endpoint_seen.set()
                 else:
                     endpoint_seen.clear()

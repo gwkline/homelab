@@ -11,7 +11,7 @@ if KUBECONFIG=./package.json ./scripts/failover-drill.sh pod test app=canary htt
   exit 1
 fi
 
-PYTHONDONTWRITEBYTECODE=1 python3 - <<'PY'
+KUBECONFIG=./package.json PYTHONDONTWRITEBYTECODE=1 python3 - <<'PY'
 import argparse
 import importlib.util
 from itertools import chain, repeat
@@ -74,13 +74,40 @@ class DrillTests(unittest.TestCase):
             with self.subTest(mode=mode):
                 self.run_mode(mode)
 
+    def test_forbidden_optional_census_resources_are_noted(self):
+        def kubectl(_, resource, *args):
+            if resource in ("leases", "storageclasses"):
+                raise drill.Forbidden()
+            return {"items": []}
+
+        with patch.object(drill, "kubectl", side_effect=kubectl), patch.object(drill, "emit") as emit:
+            drill.census()
+        self.assertEqual(emit.call_args.args[0]["skipped"], [
+            {"resource": "leases", "reason": "forbidden"},
+            {"resource": "storageclasses", "reason": "forbidden"},
+        ])
+
+    def test_forbidden_endpoint_reads_fall_back_to_pod_ready(self):
+        for mode in ("pod", "node"):
+            with self.subTest(mode=mode):
+                self.run_mode(mode, forbidden=True)
+
+    def test_kubectl_distinguishes_server_forbidden_from_connection_failure(self):
+        for stderr, expected in (("Error from server (Forbidden): no access", drill.Forbidden),
+                                 ("The connection to the server was refused", drill.DrillError)):
+            with patch.object(drill.subprocess, "run", return_value=drill.subprocess.CompletedProcess([], 1, "", stderr)):
+                with self.assertRaises(expected) as err:
+                    drill.kubectl("get", "leases")
+                self.assertIs(type(err.exception), expected)
+                self.assertNotIn(stderr, str(err.exception))
+
     def test_recovery_signal_cannot_complete_with_withdrawn_endpoint(self):
         self.run_mode("pod", withdraw=True)
 
     def test_poll_crossing_timeout_cannot_complete(self):
         self.run_mode("pod", late_poll=True)
 
-    def run_mode(self, mode, withdraw=False, late_poll=False):
+    def run_mode(self, mode, withdraw=False, late_poll=False, forbidden=False):
         args = argparse.Namespace(mode=mode, node="worker", namespace="test", selector="app=canary",
                                   url="http://localhost", timeout=10)
         pods = chain([[pod("old", "worker")]], repeat([pod("old", "worker", terminating=True), pod("new", "other")]))
@@ -109,6 +136,8 @@ class DrillTests(unittest.TestCase):
                 return {}
             if resource == "node":
                 return next(nodes)
+            if forbidden and resource == "endpointslices":
+                raise drill.Forbidden()
             if late_poll and resource == "endpointslices":
                 item = next(slices)
                 if item[0]["endpoints"][0]["targetRef"]["uid"] == "new":
@@ -117,7 +146,7 @@ class DrillTests(unittest.TestCase):
             return {"items": next(pods if resource == "pods" else slices)}
 
         def probe(url, timeline, stop, endpoint_seen, recovered):
-            if endpoint_seen.wait(2):
+            if endpoint_seen.wait(0.05 if withdraw else 2):
                 timeline.record("http_sustained_success")
                 recovered.set()
                 sampled.set()
@@ -146,11 +175,15 @@ class DrillTests(unittest.TestCase):
         events = [r["event"] for r in reports]
         self.assertEqual(
             events,
+            (["skipped"] if forbidden else []) +
             (["delete_requested", "delete_accepted"] if mode == "pod" else
              ["armed", "node_ready_unknown", "node_noexecute_unreachable"]) +
             ["old_pod_terminating", "new_pod_seen", "new_pod_scheduled", "new_pod_started",
-             "new_pod_ready", "endpoint_ready", "http_sustained_success", "complete"],
+             "new_pod_ready"] + ([] if forbidden else ["endpoint_ready"]) +
+            ["http_sustained_success", "complete"],
         )
+        if forbidden:
+            self.assertEqual((reports[0]["milestone"], reports[0]["reason"]), ("endpoint_ready", "forbidden"))
         self.assertIs(reports[-1]["oldPodGone"], False)
         terminating = next(r for r in reports if r["event"] == "old_pod_terminating")
         self.assertEqual(terminating["graceDeadlineAt"], "2026-01-01T00:00:00Z")
