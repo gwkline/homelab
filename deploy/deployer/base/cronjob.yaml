@@ -1,4 +1,4 @@
-# Every 5 minutes: run deploy.sh, mounted from the deployer-script ConfigMap.
+# Run deploy.sh, mounted from the deployer-script ConfigMap.
 # Changes to this directory, the script included, need a manual apply.
 apiVersion: batch/v1
 kind: CronJob
@@ -6,16 +6,15 @@ metadata:
   name: deployer
   namespace: agents
 spec:
-  schedule: "*/5 * * * *"
-  # A pass that can't start within a minute is skipped; the next is due soon.
-  startingDeadlineSeconds: 60
+  schedule: "*/3 * * * *"
+  startingDeadlineSeconds: 20
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 1
   failedJobsHistoryLimit: 3
   jobTemplate:
     spec:
-      # Inside the 5-minute schedule, with room for the 150s rollout wait.
-      activeDeadlineSeconds: 280
+      # Leave room for the 150s rollout wait without allowing a second overlap.
+      activeDeadlineSeconds: 210
       backoffLimit: 0
       ttlSecondsAfterFinished: 3600
       template:

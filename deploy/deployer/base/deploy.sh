@@ -2,7 +2,7 @@
 # Deploys the newest commit on main whose CI succeeded: renders the targets at
 # that commit, pins each homelab image to the signed build of its inputs, dry
 # runs the result through admission, applies it server-side, and waits for the
-# workloads to roll out. The deployer CronJob runs this every 5 minutes;
+# workloads to roll out. The deployer CronJob runs this every 3 minutes;
 # ../README.md has the rules.
 set -eu
 

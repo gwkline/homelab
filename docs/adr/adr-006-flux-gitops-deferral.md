@@ -10,14 +10,14 @@ Continuous delivery today is `deploy/deployer`:
 
 | What | How | Cost |
 | --- | --- | --- |
-| Workloads that run homelab images (factory base, t3code, work-t3code, hermes, panel, knowledge) | CronJob every 5 min: newest `main` commit with green CI → pin each `ghcr.io/gwkline/homelab/<app>:latest` to that commit's build → server-side dry run, apply, and rollout status for the target list ([deploy/deployer](../../deploy/deployer/README.md)) | short Job, 50m / 64Mi request; namespaced RBAC for exactly the kinds it applies |
+| Workloads that run homelab images (factory base, t3code, work-t3code, hermes, panel, knowledge) | CronJob every 3 min: newest `main` commit with green CI → pin each `ghcr.io/gwkline/homelab/<app>:latest` to that commit's build → server-side dry run, apply, and rollout status for the target list ([deploy/deployer](../../deploy/deployer/README.md)) | short Job, 50m / 64Mi request; namespaced RBAC for exactly the kinds it applies |
 
 Everything else (namespaces, policies, services, config, operators, the deployer itself) deploys when a human runs `kubectl apply -k clusters/home` or the component base.
 
 ## Options
 
 - **A. Adopt Flux now.** Merge-to-deployed for every manifest, continuous drift correction and prune, HelmReleases for the operators. Costs: four controllers and their CRDs on the recovery path, a second credential at bootstrap (Flux's git key), debugging through `Kustomization`/`HelmRelease` status instead of `kubectl diff`, and prune risk on a cluster that deliberately runs out-of-band objects (Jobs created by the panel and the factory orchestrator).
-- **B. Defer (chosen).** The highest-frequency change class (new images, factory manifests) is already automated by the deployer for one short Job every 5 minutes. Revisit on the triggers in D5.
+- **B. Defer (chosen).** The highest-frequency change class (new images, factory manifests) is already automated by the deployer for one short Job every 3 minutes. Revisit on the triggers in D5.
 - **C. Reject outright.** Rejected: the factory is building toward higher merge rates, and Helm-managed operators are accumulating; a permanent "no" forces a worse choice later.
 
 ## Decisions
@@ -50,7 +50,7 @@ kubectl top pods -n flux-system --sum
 
 | Drift | Today | Flux |
 | --- | --- | --- |
-| New image after a CI build | deployer (≤ 5 min) | absorbed |
+| New image after a CI build | deployer (3 min polling interval) | absorbed |
 | Factory / workload manifest change | deployer (targets only) | absorbed |
 | Other manifest drift (manual edits, partial applies) | `rebuild-check.sh` detects; human re-applies | corrected + pruned |
 | Operator Helm values | runbook commands | HelmRelease — a genuine win |
