@@ -7,15 +7,21 @@ import {
   isEligible,
   isStorageAction,
 } from "@homelab/api/action-policy";
-import { ActionActor, ActionCaller, ActionRpcs } from "@homelab/api/actions";
+import {
+  ActionActor,
+  ActionCaller,
+  ActionRpcs,
+  FeedbackAuditRpcs,
+} from "@homelab/api/actions";
 import type { AuditEntry } from "@homelab/api/actions";
-import { Clock, Config, Effect, Layer, Predicate, Semaphore } from "effect";
+import { Clock, Config, Effect, Layer, Semaphore } from "effect";
 import { FetchHttpClient, HttpRouter, HttpServerResponse } from "effect/http";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 
 import { appendActionAudit, listActionAudit } from "./action-audit.ts";
 import { actionFailure, kubeTransport } from "./action-kube-transport.ts";
 import { mutate } from "./action-kube.ts";
+import { withoutFrameHeaders } from "./action-serialization.ts";
 import { callerAuth, tailnetCallerFrom } from "./auth/caller.ts";
 import { getDeployerStatus } from "./deployer-action-kube.ts";
 import { hermesActions } from "./hermes-actions.ts";
@@ -36,31 +42,14 @@ export const actionCallerLayer = Layer.effect(
   )
 );
 
-// The Effect transport combines HTTP and RPC-frame headers. Only the HTTP
-// request may supply identity; drop all frame headers before the merge.
-export const withTransportHeaders = (
-  serialization: typeof RpcSerialization.json
-): typeof RpcSerialization.json => ({
-  ...serialization,
-  makeUnsafe: () => {
-    const parser = serialization.makeUnsafe();
-    return {
-      ...parser,
-      decode: (data: string | Uint8Array) =>
-        parser
-          .decode(data)
-          .map((entry) =>
-            Predicate.isObject(entry) &&
-            Predicate.hasProperty(entry, "_tag") &&
-            entry._tag === "Request"
-              ? { ...entry, headers: [] }
-              : entry
-          ),
-    };
-  },
-});
+export const actionSerialization = withoutFrameHeaders(RpcSerialization.json);
 
-export const actionSerialization = withTransportHeaders(RpcSerialization.json);
+const operatorActors = Config.String("CONSOLE_ACTION_ACTORS").pipe(
+  Config.withDefault(""),
+  Config.map(
+    (configured) => new Set(configured.split(/[\s,]+/u).filter(Boolean))
+  )
+);
 
 const handlers = ActionRpcs.toLayer(
   Effect.gen(function* () {
@@ -68,10 +57,7 @@ const handlers = ActionRpcs.toLayer(
     const hermes = yield* hermesRuns;
     const deployerActions = yield* Semaphore.make(1);
     const storageActions = yield* Semaphore.make(1);
-    const configured = yield* Config.String("CONSOLE_ACTION_ACTORS").pipe(
-      Config.withDefault("")
-    );
-    const actors = new Set(configured.split(/[\s,]+/u).filter(Boolean));
+    const actors = yield* operatorActors;
 
     return {
       ...hermesActions(actors, send, hermes),
@@ -150,12 +136,37 @@ const handlers = ActionRpcs.toLayer(
   Layer.provide(NodeFileSystem.layer)
 );
 
+const feedbackAudit = FeedbackAuditRpcs.toLayer(
+  Effect.gen(function* () {
+    const send = yield* kubeTransport;
+    const actors = yield* operatorActors;
+    return {
+      RecordEmailFeedback: Effect.fnUntraced(function* (entry) {
+        const actor = yield* ActionActor;
+        if (!actors.has(actor)) {
+          return yield* actionFailure("forbidden");
+        }
+        yield* appendActionAudit(send, {
+          ...entry,
+          action: "FlagEmailFeedback",
+          actor,
+          at: new Date(yield* Clock.currentTimeMillis).toISOString(),
+        });
+        return true as const;
+      }),
+    };
+  })
+).pipe(
+  Layer.provide(FetchHttpClient.layer),
+  Layer.provide(NodeFileSystem.layer)
+);
+
 const health = HttpRouter.use((router) =>
   router.add("GET", "/healthz", HttpServerResponse.text("ok"))
 );
 
 export const actionExecutor = HttpRouter.serve(
-  Layer.merge(
+  Layer.mergeAll(
     health,
     RpcServer.layerHttp({
       group: ActionRpcs,
@@ -163,6 +174,18 @@ export const actionExecutor = HttpRouter.serve(
       protocol: "http",
     }).pipe(
       Layer.provide(handlers),
+      Layer.provide(actionCallerLayer),
+      Layer.provide(
+        Layer.succeed(RpcSerialization.RpcSerialization, actionSerialization)
+      )
+    ),
+    RpcServer.layerHttp({
+      disableTracing: true,
+      group: FeedbackAuditRpcs,
+      path: "/rpc/actions/feedback-audit",
+      protocol: "http",
+    }).pipe(
+      Layer.provide(feedbackAudit),
       Layer.provide(actionCallerLayer),
       Layer.provide(
         Layer.succeed(RpcSerialization.RpcSerialization, actionSerialization)

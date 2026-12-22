@@ -184,11 +184,19 @@ def healthz() -> dict[str, bool]:
 
 
 @app.get("/readyz")
-def readyz(response: Response) -> dict[str, bool]:
+def readyz(response: Response) -> dict[str, bool | str]:
     ready = "clf" in STATE
     if not ready:
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
-    return {"ok": ready}
+        return {"ok": False}
+    neural = STATE.get("neural")
+    return {
+        "ok": True,
+        "model_version": str(neural["version"] if isinstance(neural, dict) and neural else STATE["version"]),
+        "inference_device": "GPU preferred · CPU fallback"
+        if neural and os.environ.get("GPU_CLASSIFIER_ADDRESS") and os.environ.get("GPU_CLASSIFIER_HOSTNAME")
+        else "cpu",
+    }
 
 
 def neural_predict(neural: dict, email: EmailIn) -> tuple[str, dict]:

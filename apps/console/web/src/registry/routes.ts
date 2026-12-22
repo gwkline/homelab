@@ -13,6 +13,7 @@ import { KnowledgeRoute } from "../knowledge/knowledge-route.ts";
 import { LogsRoute } from "../logs/logs-route.ts";
 import { MachineRoute } from "../machines/machine-route.ts";
 import { MachinesRoute } from "../machines/machines-route.ts";
+import { ModelsRoute } from "../models/models-route.ts";
 import {
   NamespaceRoute,
   NamespacesRoute,
@@ -38,6 +39,7 @@ export const AppRoute = Route.union({
   Logs: LogsRoute,
   Machine: MachineRoute,
   Machines: MachinesRoute,
+  Models: ModelsRoute,
   Namespace: NamespaceRoute,
   Namespaces: NamespacesRoute,
   Overview: OverviewRoute,

@@ -1,4 +1,4 @@
-import { ConsoleAction } from "@homelab/api/actions";
+import { ConsoleAction } from "@homelab/api/console-action";
 import { Schema } from "effect";
 import { UiSchema } from "effect/ui";
 
