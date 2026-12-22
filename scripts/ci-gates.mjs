@@ -8,7 +8,6 @@ const required = new Map([
   ["Lint (including Console)", "npm run lint"],
   ["Format check", "oxfmt --check ."],
   ["Typecheck (including Console)", "npm run typecheck"],
-  ["Unit tests (including Console)", "npm test"],
   [
     "Console production build, budgets, and production smoke",
     "vite build && npm run perf",
@@ -109,6 +108,31 @@ const runtimeGateProblems = (workflow) => {
   return problems;
 };
 
+const unitGateProblems = (workflow, aggregate) => {
+  const problems = [];
+  const unitStep = workflow.jobs?.["unit-tests"]?.steps?.find(
+    (step) => step.name === "Unit tests (including Console)"
+  );
+  if (!String(unitStep?.run).includes("npm test")) {
+    problems.push("missing required step: Unit tests (including Console)");
+  }
+  for (const job of ["ci", "build", "publish"]) {
+    if (!(workflow.jobs?.[job]?.needs ?? []).includes("unit-tests")) {
+      problems.push(`${job} must depend on unit-tests`);
+    }
+  }
+  if (
+    !/^test "\$\{\{ needs\.unit-tests\.result \}\}" = success$/mu.test(
+      aggregate
+    )
+  ) {
+    problems.push(
+      "the required ci check does not require unit-tests to succeed"
+    );
+  }
+  return problems;
+};
+
 const problemsFor = (workflow) => {
   const problems = [];
   const steps = workflow.jobs?.check?.steps ?? [];
@@ -129,14 +153,26 @@ const problemsFor = (workflow) => {
   if (!/needs\.check\.result.*success/su.test(aggregate)) {
     problems.push("the required ci check does not require check to succeed");
   }
-  problems.push(...validateProblems(workflow.jobs?.validate?.steps ?? []));
+  problems.push(
+    ...unitGateProblems(workflow, aggregate),
+    ...validateProblems(workflow.jobs?.validate?.steps ?? [])
+  );
   return problems;
 };
 
 const missingUnitFixture = (workflow) => {
   const copy = structuredClone(workflow);
-  copy.jobs.check.steps = copy.jobs.check.steps.filter(
+  const job = copy.jobs["unit-tests"];
+  job.steps = job.steps.filter(
     (step) => step.name !== "Unit tests (including Console)"
+  );
+  return copy;
+};
+
+const missingUnitDependencyFixture = (workflow) => {
+  const copy = structuredClone(workflow);
+  copy.jobs.publish.needs = copy.jobs.publish.needs.filter(
+    (job) => job !== "unit-tests"
   );
   return copy;
 };
@@ -192,6 +228,7 @@ const missingConsoleDisposableOptInFixture = (workflow) => {
 const workflow = YAML.parse(readFileSync(".github/workflows/ci.yaml", "utf-8"));
 const fixtures = [
   [missingUnitFixture(workflow), "Unit tests (including Console)"],
+  [missingUnitDependencyFixture(workflow), "publish must depend on unit-tests"],
   [lateInstallFixture(workflow), "install dependencies before verify.sh"],
   [missingNodeFixture(workflow), "set up pinned Node 24"],
   [missingGalleryAxeFixture(workflow), "Console Gallery keyboard and axe"],

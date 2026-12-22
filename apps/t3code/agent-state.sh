@@ -56,7 +56,8 @@ _agent_state_rsync() {
 # stale -wal/-shm/-journal files next to the copy, and with delete=1 remove
 # databases that no longer exist in the source. A database whose main file and
 # WAL (if present) are unchanged since the last backup skips repeated saves; it
-# is eligible for a full refresh after 30 minutes. Restore always takes a copy.
+# is eligible for a full refresh after 24 hours (configurable via
+# AGENT_STATE_SQLITE_MAX_IDLE_SECS). Restore always takes a copy.
 _agent_state_sqlite_all() {
   AGENT_STATE_DIRS="$4" python3 - "$1" "$2" "$3" <<'__PY__'
 import hashlib, json, os, shutil, sqlite3, stat, sys, tempfile, time
@@ -65,7 +66,17 @@ home_root, state_root, delete = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
 SUFFIXES = (".db", ".sqlite")
 SIDECARS = ("-wal", "-shm", "-journal")
 CACHE = os.environ.get("AGENT_STATE_SQLITE_CACHE", "/tmp/t3-agent-state-sqlite-cache")
-MAX_IDLE_NS = 30 * 60 * 1_000_000_000
+DEFAULT_MAX_IDLE_SECS = 24 * 60 * 60
+
+def parse_max_idle_ns():
+    raw = os.environ.get("AGENT_STATE_SQLITE_MAX_IDLE_SECS", str(DEFAULT_MAX_IDLE_SECS))
+    try:
+        secs = int(raw)
+    except ValueError:
+        secs = DEFAULT_MAX_IDLE_SECS
+    return max(0, secs) * 1_000_000_000
+
+MAX_IDLE_NS = parse_max_idle_ns()
 
 # Cache is an optimization, never an authority: a lost, invalid or unwritable
 # cache must cause another backup. No cache is used for restore. Fingerprint

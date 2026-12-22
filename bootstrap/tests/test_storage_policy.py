@@ -35,6 +35,19 @@ class NodeStoragePolicyTests(unittest.TestCase):
         self.assertLess(low, high)
         self.assertLess(high, 85)
 
+    def test_image_max_gc_age_dropin_is_configured_and_installed(self):
+        k3s_config = (ROOT / "bootstrap/k3s-config.yaml").read_text()
+        self.assertIn("config=/etc/rancher/k3s/kubelet-config.yaml", k3s_config)
+
+        kubelet_config = (ROOT / "bootstrap/kubelet-config.yaml").read_text()
+        self.assertIn("apiVersion: kubelet.config.k8s.io/v1beta1", kubelet_config)
+        self.assertIn("kind: KubeletConfiguration", kubelet_config)
+        self.assertIn("imageMaximumGCAge: 24h", kubelet_config)
+
+        script = (ROOT / "bootstrap/bootstrap.sh").read_text()
+        self.assertIn('"$REPO_DIR/bootstrap/kubelet-config.yaml"', script)
+        self.assertIn('/etc/rancher/k3s/kubelet-config.yaml', script)
+
     def test_bootstrap_installs_dropin_without_vacuuming_user_data(self):
         script = (ROOT / "bootstrap/bootstrap.sh").read_text()
         self.assertIn('"$REPO_DIR/bootstrap/journald.conf"', script)
