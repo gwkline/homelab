@@ -201,6 +201,10 @@ export const runBootstrap = (
             )
           );
 
+        yield* hostExec
+          .run({ args: ["-v"], command: "sudo", inheritStdio: true })
+          .pipe(Effect.flatMap((r) => expectHostSuccess(r, "sudo -v")));
+
         stdout.push("==> installing prerequisites");
         yield* hostExec
           .run({ args: ["apt-get", "update", "-y"], command: "sudo" })

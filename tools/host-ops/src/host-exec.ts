@@ -107,7 +107,7 @@ const executeCommand = (
       }
       const proc = ChildProcess.make(spec.command, [...spec.args], {
         cwd: spec.cwd,
-        detached: false,
+        detached: !spec.inheritStdio,
         env: buildEnv(spec),
         extendEnv: true,
         forceKillAfter: "2 seconds",
