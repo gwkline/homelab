@@ -34,7 +34,8 @@ export const startConsole = (
   cronJobsDenied = false,
   logsDenied = false,
   ingressesDenied = false,
-  knowledgeState: "available" | "denied" | "unconfigured" = "available"
+  knowledgeState: "available" | "denied" | "unconfigured" = "available",
+  modelsOffline = false
 ): Promise<ConsoleServer> =>
   // slop: node:child_process is callback-shaped; this promise is the spawn boundary
   // oxlint-disable-next-line promise/avoid-new
@@ -42,7 +43,7 @@ export const startConsole = (
     const authDir = mkdtempSync(path.join(tmpdir(), "console-e2e-"));
     writeFileSync(
       path.join(authDir, "users"),
-      "fixture=fixture@example.test\n"
+      "fixture=fixture@example.test\nviewer=viewer@example.test\n"
     );
     const child = spawn(
       process.execPath,
@@ -59,6 +60,7 @@ export const startConsole = (
           CONSOLE_FIXTURE_KNOWLEDGE_STATE: knowledgeState,
           CONSOLE_FIXTURE_LOCAL_DISK: localDiskFixture ? "true" : "false",
           CONSOLE_FIXTURE_LOGS_DENIED: logsDenied ? "true" : "false",
+          CONSOLE_FIXTURE_MODELS_OFFLINE: String(modelsOffline),
           CONSOLE_FIXTURE_NAMESPACES_DENIED: namespacesDenied
             ? "true"
             : "false",

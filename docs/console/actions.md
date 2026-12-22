@@ -18,3 +18,5 @@ Backup controls also need the reviewed PostgreSQL base applied for the backup an
 Secret sync health requires the reviewed Console reader RBAC. Install the reviewed Console admission policies and bindings before granting the ExternalSecret action roles. Admission limits the executor to changing the `force-sync` annotation; the executor cannot rewrite the resource spec or read the resulting Secret.
 
 The executor appends immutable, credential-free audit ConfigMaps into the dedicated `console-audit` namespace. Its role can create and list entries, not alter or remove them. Activity shows up to 100 recent records. An action is not attempted without a durable request record; if a request has no outcome record, check the object before retrying. Do not treat an accepted action as a finished rollout or a successful run. Include the audit namespace in cluster backups if those records must survive loss of the cluster.
+
+Only operators can flag email classifier predictions from Models. The action audit records the operator alias, corrected label, and prediction model version, never the email text.

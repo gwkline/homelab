@@ -1,4 +1,4 @@
-import { ConsoleAction } from "@homelab/api/actions";
+import { ConsoleAction } from "@homelab/api/console-action";
 import { SkipLink } from "@homelab/design/Accessibility";
 import { IconSprite } from "@homelab/design/Icon";
 import { bindShortcuts } from "@homelab/design/Keyboard";
@@ -19,6 +19,7 @@ import {
   focusPaletteInput,
   isPodRoute,
   isStandaloneRoute,
+  standalonePages,
 } from "./shell/route-helpers.ts";
 import type { StandaloneRoute } from "./shell/route-helpers.ts";
 import { SearchTrigger } from "./shell/search-trigger.ts";
@@ -143,18 +144,11 @@ const ShellHeader = AppDef.fragment(
     )
 );
 
-const StandalonePage = AppDef.fragment((h, route: StandaloneRoute) => {
-  const { ask, events, hermes, knowledge, logs, t3code } = h.children;
-  const render = {
-    Ask: ask,
-    Events: events,
-    Hermes: hermes,
-    Knowledge: knowledge,
-    Logs: logs,
-    T3Code: t3code,
-  }[route._tag];
-  return render({ fallback: (state) => lazyFallback(h, state) });
-});
+const StandalonePage = AppDef.fragment((h, route: StandaloneRoute) =>
+  h.children[standalonePages[route._tag]]({
+    fallback: (state) => lazyFallback(h, state),
+  })
+);
 
 const AppNoDeps = AppDef.make({
   init: ($) => ({

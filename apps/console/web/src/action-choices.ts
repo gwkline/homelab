@@ -11,6 +11,7 @@ export const actionLabels = {
   CleanupPvc: "Clean up old backups",
   DeletePod: "Delete pod",
   ExpandPvc: "Expand volume",
+  FlagEmailFeedback: "Flag email feedback",
   PauseDeployer: "Pause deployer",
   RerunHermesTask: "Re-run Hermes task",
   Restart: "Restart rollout",

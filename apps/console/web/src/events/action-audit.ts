@@ -1,3 +1,5 @@
+import type { AuditEntry } from "@homelab/api/actions";
+
 import { actionLabels } from "../action-choices.ts";
 import { readQuery } from "../data/reading.ts";
 import { localTimestamp } from "../data/time.ts";
@@ -27,14 +29,10 @@ export const ActionAudit = EventsPageDef.fragment((h) => {
                   h.time
                     .attr("datetime", entry.at)
                     .children(localTimestamp(entry.at)),
-                  ` · ${entry.actor} · ${actionLabels[entry.action]} · ${entry.target.namespace}/${entry.target.name}`,
-                  entry.replicas === undefined ? "" : ` (${entry.replicas})`,
-                  entry.storageGi === undefined
-                    ? ""
-                    : ` (${entry.storageGi} GiB)`,
-                  entry.revision === undefined
-                    ? ""
-                    : ` · revision ${entry.revision}`,
+                  ` · ${entry.actor} · `,
+                  entry.action === "FlagEmailFeedback"
+                    ? `${actionLabels[entry.action]} · ${entry.correctLabel} · model ${entry.modelVersion}`
+                    : resourceDetails(entry),
                   ` · ${entry.phase}`
                 )
             )
@@ -42,3 +40,13 @@ export const ActionAudit = EventsPageDef.fragment((h) => {
         : null
     );
 });
+
+const resourceDetails = (
+  entry: Exclude<AuditEntry, { action: "FlagEmailFeedback" }>
+) =>
+  [
+    `${actionLabels[entry.action]} · ${entry.target.namespace}/${entry.target.name}`,
+    entry.replicas === undefined ? "" : ` (${entry.replicas})`,
+    entry.storageGi === undefined ? "" : ` (${entry.storageGi} GiB)`,
+    entry.revision === undefined ? "" : ` · revision ${entry.revision}`,
+  ].join("");
