@@ -69,3 +69,22 @@ test("Ask grounds fixture answers and opens the existing confirmation without ex
   await expect(input).toHaveValue("");
   await expect(page.getByText(question, { exact: true })).toHaveCount(0);
 });
+
+test("Ask preserves unknown machine readiness in answers and citations", async ({
+  console,
+  page,
+}) => {
+  await page.goto(`${console.url}/ask`);
+  const input = page.getByRole("textbox", { name: "Your question" });
+  await input.fill("Which machines need attention?");
+  await input.press("Enter");
+  const answer = page.getByRole("log");
+  await expect(answer).toContainText("4 of 5 machines report ready.");
+  await expect(answer).toContainText("agent-3: Readiness unknown");
+  await expect(answer).not.toContainText(/agent-3: not ready/iu);
+  await page.getByText(/Sources \(\d+\) and coverage/u).click();
+  const link = page.getByRole("link", { exact: true, name: "Machines" });
+  const citation = answer.getByRole("listitem").filter({ has: link });
+  await expect(citation).toContainText("4 of 5 machines report ready.");
+  await expect(citation).toContainText("agent-3: Readiness unknown");
+});

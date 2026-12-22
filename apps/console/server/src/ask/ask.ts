@@ -5,6 +5,7 @@ import { AskRpcs } from "@homelab/api/ask";
 import type { KnowledgeSearchResult } from "@homelab/api/knowledge";
 import type { LogSearchResult } from "@homelab/api/log-search";
 import type { MachinesWatch, PodsWatch } from "@homelab/api/machines";
+import { machineState } from "@homelab/domain/machine";
 import type { PodSummary } from "@homelab/domain/pod";
 import { Effect, Layer, Option, Stream } from "effect";
 import { RpcSerialization, RpcServer } from "effect/rpc";
@@ -81,28 +82,29 @@ const podProposals = (
           : [];
       });
 
+const machineEvidence = (machines: MachinesWatch["machines"]): Evidence => {
+  const readings = machines.map((machine) => ({
+    name: machine.name,
+    readiness: machineState(machine),
+  }));
+  return {
+    href: "/machines",
+    id: "cluster",
+    label: "Machines",
+    summary: `${readings.filter(({ readiness }) => readiness === "Ready").length} of ${readings.length} machines report ready. ${readings
+      .slice(0, 8)
+      .map(({ name, readiness }) => `${name}: ${readiness}`)
+      .join("; ")}`,
+  };
+};
+
 const clusterEvidence = (
   machines: MachinesWatch,
   pods: PodsWatch | undefined,
   selected: readonly PodSummary[],
   terms: ReadonlySet<string>
 ): readonly Evidence[] => [
-  ...(machines.lastUpdatedAt
-    ? [
-        {
-          href: "/machines",
-          id: "cluster",
-          label: "Machines",
-          summary: `${machines.machines.filter((machine) => machine.ready).length} of ${machines.machines.length} machines report ready. ${machines.machines
-            .slice(0, 8)
-            .map(
-              (machine) =>
-                `${machine.name}: ${machine.ready ? "ready" : "not ready"}`
-            )
-            .join("; ")}`,
-        },
-      ]
-    : []),
+  ...(machines.lastUpdatedAt ? [machineEvidence(machines.machines)] : []),
   ...(machines.usageLastUpdatedAt && machines.usage.length
     ? [
         {
