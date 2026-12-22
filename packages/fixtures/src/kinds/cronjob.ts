@@ -74,7 +74,7 @@ export const CRONJOBS: readonly CronJob[] = [
       failedJobsHistoryLimit: 3,
       jobTemplate: {
         spec: {
-          activeDeadlineSeconds: 280,
+          activeDeadlineSeconds: 210,
           backoffLimit: 0,
           template: {
             metadata: { labels: { app: "deployer" } },
@@ -93,8 +93,8 @@ export const CRONJOBS: readonly CronJob[] = [
           ttlSecondsAfterFinished: 3600,
         },
       },
-      schedule: "*/5 * * * *",
-      startingDeadlineSeconds: 60,
+      schedule: "*/3 * * * *",
+      startingDeadlineSeconds: 20,
       successfulJobsHistoryLimit: 1,
       // Suspended out of band since the work-SSD migration; the manifest
       // deliberately leaves suspend unset so an operator's setting survives.

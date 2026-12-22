@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto";
 import { isStorageAction } from "@homelab/api/action-policy";
 import type { ConsoleAction } from "@homelab/api/actions";
 import { allowsManualRun } from "@homelab/domain/cronjob";
+import { allowsManualRefresh } from "@homelab/domain/external-secrets";
+import { externalSecretsApi } from "@homelab/k8s/kinds/external-secrets";
 import { Effect, Schema } from "effect";
 import { HttpClientRequest } from "effect/http";
 
@@ -114,6 +116,32 @@ export const mutate = Effect.fnUntraced(function* (
   }
   if (action._tag === "RollbackApp") {
     return yield* rollback(send, action, id);
+  }
+  if (action._tag === "ResyncExternalSecret") {
+    const path = `${externalSecretsApi}/namespaces/${namespace}/externalsecrets/${name}`;
+    const current = yield* readObject(send, path, action.target);
+    if (
+      !allowsManualRefresh(
+        current.spec?.refreshPolicy,
+        current.spec?.refreshInterval
+      )
+    ) {
+      return yield* actionFailure("not-eligible");
+    }
+    yield* HttpClientRequest.patch(path).pipe(
+      HttpClientRequest.bodyJsonUnsafe({
+        metadata: {
+          annotations: { "force-sync": `${now}/${id}` },
+          resourceVersion: current.metadata.resourceVersion,
+        },
+      }),
+      HttpClientRequest.setHeader(
+        "content-type",
+        "application/merge-patch+json"
+      ),
+      send
+    );
+    return;
   }
   if (action._tag === "DeletePod") {
     yield* HttpClientRequest.delete(

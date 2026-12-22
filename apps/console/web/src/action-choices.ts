@@ -14,6 +14,7 @@ export const actionLabels = {
   Restart: "Restart rollout",
   ResumeDeployer: "Resume deployer",
   ResumeSchedule: "Resume schedule",
+  ResyncExternalSecret: "Request resync",
   RetryJob: "Rerun failed job",
   RollbackApp: "Roll back app",
   RunRestoreDrill: "Run restore drill",
@@ -36,6 +37,14 @@ const targetOf = ({
   uid,
 }: Observation): ActionTarget | undefined =>
   uid ? { name, namespace, uid } : undefined;
+
+export const resyncControl = (row: Observation): readonly ConsoleAction[] => {
+  const target = targetOf(row);
+  const action = target
+    ? ({ _tag: "ResyncExternalSecret", confirmation: true, target } as const)
+    : null;
+  return action && isEligible(action) ? [action] : [];
+};
 
 export const deployerControl = (
   status: DeployerStatus | null

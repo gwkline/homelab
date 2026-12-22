@@ -5,6 +5,10 @@ import { KubernetesError } from "./errors.ts";
 import type { ResourceEvent } from "./errors.ts";
 import { fakeCronJobs, fakeJobs } from "./fake-batch.ts";
 import { eventFixtures } from "./fake-events.ts";
+import {
+  fakeClusterSecretStores,
+  fakeExternalSecrets,
+} from "./fake-external-secrets.ts";
 import { initialNodes } from "./fake-initial.ts";
 import { initialNamespaces } from "./fake-namespaces.ts";
 import { initialPods } from "./fake-pods.ts";
@@ -70,42 +74,27 @@ export const KubernetesFake = Layer.succeed(Kubernetes)(
         ? Stream.concat(lines, Stream.never)
         : lines;
     },
-    watchKind: <A>(spec: KindSpec<A>, hooks?: ReconnectHooks | undefined) => {
-      let values: readonly unknown[] = [];
-      if (spec.name === "namespaces") {
-        values = initialNamespaces;
-      } else if (spec.name === "services") {
-        values = serviceFixture;
-      } else if (spec.name === "ingresses") {
-        values = ingressFixture;
-      } else if (spec.name === "pods") {
-        values = serviceSelectorPods;
-      } else if (spec.name === "deployments") {
-        values = workloadDeployments;
-      } else if (spec.name === "replicasets") {
-        values = workloadReplicaSets;
-      } else if (spec.name === "events") {
-        values = eventFixtures;
-      } else if (spec.name === "jobs") {
-        values = fakeJobs;
-      } else if (spec.name === "cronjobs") {
-        values = fakeCronJobs;
-      }
-      return reportsLive<ResourceEvent<A>, never>(
+    watchKind: <A>(spec: KindSpec<A>, hooks?: ReconnectHooks | undefined) =>
+      reportsLive<ResourceEvent<A>, never>(
         hooks,
         Stream.succeed<ResourceEvent<A>>({
           type: "SYNC",
           // slop: fixture selection by registered kind name determines its event type
-          values: values as readonly A[],
+          values: valuesForKind(spec.name) as readonly A[],
         })
-      );
-    },
+      ),
     watchNodes: (hooks) =>
       reportsLive(hooks, Stream.fromIterable(initialNodes)),
     watchPods: (hooks) => reportsLive(hooks, Stream.fromIterable(initialPods)),
   })
 );
 const valuesForKind = (name: string): readonly unknown[] => {
+  if (name === "externalsecrets") {
+    return fakeExternalSecrets;
+  }
+  if (name === "clustersecretstores") {
+    return fakeClusterSecretStores;
+  }
   if (name === "events") {
     return eventFixtures;
   }

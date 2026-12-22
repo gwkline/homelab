@@ -34,7 +34,7 @@ HOMELAB_NS="agents sandbox work database"
 # docs/rebuild-runbook.md. Their objects may be live, so they count as
 # rendered.
 EXTRA_BASES="deploy/eso/base deploy/cnpg/base deploy/operator-policies/base deploy/knowledge/base deploy/executor/base"
-DEPLOYER_MAX_AGE=900
+DEPLOYER_MAX_AGE=540 # Three deployer schedule intervals.
 
 fail=0
 ok() { printf '  ok: %s\n' "$*"; }

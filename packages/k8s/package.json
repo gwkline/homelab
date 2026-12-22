@@ -17,6 +17,7 @@
     "./kinds/daemonset": "./src/kinds/daemonset.ts",
     "./kinds/deployment": "./src/kinds/deployment.ts",
     "./kinds/event": "./src/kinds/event.ts",
+    "./kinds/external-secrets": "./src/kinds/external-secrets.ts",
     "./kinds/ingress": "./src/kinds/ingress.ts",
     "./kinds/job": "./src/kinds/job.ts",
     "./kinds/namespace": "./src/kinds/namespace.ts",
