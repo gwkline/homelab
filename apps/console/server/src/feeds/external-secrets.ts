@@ -13,9 +13,11 @@ import type { KindSpec } from "@homelab/k8s/registry";
 import {
   Context,
   DateTime,
+  Duration,
   Effect,
   Layer,
   PubSub,
+  Schedule,
   Stream,
   SynchronizedRef,
 } from "effect";
@@ -30,6 +32,12 @@ const initial = {
   status: "reconnecting",
 } as const;
 
+const rbacBackoff = Schedule.exponential("1 second").pipe(
+  Schedule.modifyDelay(({ duration }) =>
+    Effect.succeed(Duration.min(duration, Duration.seconds(30)))
+  )
+);
+
 const apply = <A>(
   rows: readonly A[],
   event: ResourceEvent<A>,
@@ -42,7 +50,7 @@ const apply = <A>(
   return event.type === "DELETED" ? kept : [...kept, event.value];
 };
 
-class ExternalSecretsState extends Context.Service<
+export class ExternalSecretsState extends Context.Service<
   ExternalSecretsState,
   { readonly changes: Stream.Stream<ExternalSecretsWatch> }
 >()("homelab/ExternalSecretsState") {
@@ -78,8 +86,8 @@ class ExternalSecretsState extends Context.Service<
           );
         const status = (value: WatchStatus) =>
           update((current) => Effect.succeed({ ...current, status: value }));
-        return kubernetes
-          .watchKind(spec, {
+        return Stream.suspend(() =>
+          kubernetes.watchKind(spec, {
             onStatus: (s) =>
               s._tag === "live"
                 ? Effect.void
@@ -89,22 +97,26 @@ class ExternalSecretsState extends Context.Service<
                       : "reconnecting"
                   ),
           })
-          .pipe(
-            Stream.runForEach((event) =>
-              update((current) =>
-                Effect.map(DateTime.now, (now) => ({
-                  ...current,
-                  lastUpdatedAt: DateTime.formatIso(now),
-                  rows: apply(current.rows, event, key),
-                  status: "live",
-                }))
-              )
-            ),
-            Effect.catchTag("KubernetesError", (error) =>
-              status(isPermanent(error) ? "permission-denied" : "reconnecting")
-            ),
-            Effect.forkScoped
-          );
+        ).pipe(
+          Stream.runForEach((event) =>
+            update((current) =>
+              Effect.map(DateTime.now, (now) => ({
+                ...current,
+                lastUpdatedAt: DateTime.formatIso(now),
+                rows: apply(current.rows, event, key),
+                status: "live",
+              }))
+            )
+          ),
+          Effect.retry({
+            schedule: rbacBackoff,
+            while: (error) => error.status === 403,
+          }),
+          Effect.catchTag("KubernetesError", (error) =>
+            status(isPermanent(error) ? "permission-denied" : "reconnecting")
+          ),
+          Effect.forkScoped
+        );
       };
       yield* watch(
         "secrets",
