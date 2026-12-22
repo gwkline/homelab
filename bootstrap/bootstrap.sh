@@ -88,7 +88,7 @@ if need_node24; then
   trap 'rm -rf "$TMP_NODE"' EXIT
   curl -fsSL "$NODE_URL" -o "$TMP_NODE/$NODE_TARBALL"
   printf '%s  %s\n' "$NODE_SHA256" "$TMP_NODE/$NODE_TARBALL" | sha256sum -c -
-  sudo tar -xJf "$TMP_NODE/$NODE_TARBALL" -C /usr/local --strip-components=1
+  sudo tar --no-same-owner --owner=root --group=root -xJf "$TMP_NODE/$NODE_TARBALL" -C /usr/local --strip-components=1
   rm -rf "$TMP_NODE"
   trap - EXIT
 fi
