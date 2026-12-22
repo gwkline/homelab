@@ -84,6 +84,8 @@ const commitShaPattern = /^[a-f0-9]{40}$/u;
 const runCommand = (command, args) =>
   spawnSync(command, args, { encoding: "utf-8" });
 
+const mainRunEvents = new Set(["push", "schedule", "workflow_dispatch"]);
+
 export const resolveBaseCommit = (env = process.env, exec = runCommand) => {
   const event = env.GITHUB_EVENT_NAME;
   if (event === "pull_request") {
@@ -103,9 +105,9 @@ export const resolveBaseCommit = (env = process.env, exec = runCommand) => {
     "--status",
     "success",
     "--limit",
-    "1",
+    "10",
     "--json",
-    "headSha",
+    "headSha,event",
   ]);
   if (runs.status !== 0) {
     console.warn(
@@ -115,7 +117,8 @@ export const resolveBaseCommit = (env = process.env, exec = runCommand) => {
   }
   let base = "";
   try {
-    base = JSON.parse(runs.stdout || "[]")[0]?.headSha ?? "";
+    const list = JSON.parse(runs.stdout || "[]");
+    base = list.find((run) => mainRunEvents.has(run?.event))?.headSha ?? "";
   } catch {
     console.warn(
       "Last green main CI run output was invalid; running full workspace checks"
@@ -135,10 +138,10 @@ export const resolveBaseCommit = (env = process.env, exec = runCommand) => {
     );
     return null;
   }
-  const exists = exec("git", ["cat-file", "-e", `${base}^{commit}`]);
-  if (exists.status !== 0) {
+  const ancestor = exec("git", ["merge-base", "--is-ancestor", base, "HEAD"]);
+  if (ancestor.status !== 0) {
     console.warn(
-      "Last green main commit unavailable locally; running full workspace checks"
+      "Last green main commit is not an ancestor of HEAD; running full workspace checks"
     );
     return null;
   }

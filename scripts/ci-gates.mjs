@@ -375,11 +375,17 @@ const baseFixtures = [
   ],
   ["pr missing base", { GITHUB_EVENT_NAME: "pull_request" }, {}, null],
   [
-    "main push uses last green sha",
+    "main push uses last green push sha and skips pull_request runs",
     { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/main" },
     {
-      "gh run": { status: 0, stdout: JSON.stringify([{ headSha: shaA }]) },
-      "git cat-file": { status: 0, stdout: "" },
+      "gh run": {
+        status: 0,
+        stdout: JSON.stringify([
+          { event: "pull_request", headSha: shaB },
+          { event: "push", headSha: shaA },
+        ]),
+      },
+      "git merge-base": { status: 0, stdout: "" },
       "git rev-parse": { status: 0, stdout: `${shaB}\n` },
     },
     shaA,
@@ -388,6 +394,17 @@ const baseFixtures = [
     "main push with no prior green run falls back to full",
     { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/main" },
     { "gh run": { status: 0, stdout: "[]" } },
+    null,
+  ],
+  [
+    "main push with only pull_request runs falls back to full",
+    { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/main" },
+    {
+      "gh run": {
+        status: 0,
+        stdout: JSON.stringify([{ event: "pull_request", headSha: shaA }]),
+      },
+    },
     null,
   ],
   [
@@ -400,17 +417,23 @@ const baseFixtures = [
     "main push where HEAD matches last green falls back to full",
     { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/main" },
     {
-      "gh run": { status: 0, stdout: JSON.stringify([{ headSha: shaA }]) },
+      "gh run": {
+        status: 0,
+        stdout: JSON.stringify([{ event: "push", headSha: shaA }]),
+      },
       "git rev-parse": { status: 0, stdout: `${shaA}\n` },
     },
     null,
   ],
   [
-    "main push where base commit is missing locally falls back to full",
+    "main push where base commit is not an ancestor falls back to full",
     { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/main" },
     {
-      "gh run": { status: 0, stdout: JSON.stringify([{ headSha: shaA }]) },
-      "git cat-file": { status: 1, stdout: "" },
+      "gh run": {
+        status: 0,
+        stdout: JSON.stringify([{ event: "push", headSha: shaA }]),
+      },
+      "git merge-base": { status: 1, stdout: "" },
       "git rev-parse": { status: 0, stdout: `${shaB}\n` },
     },
     null,
