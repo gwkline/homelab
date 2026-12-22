@@ -284,7 +284,12 @@ export const runBootstrap = (
             Effect.flatMap((r) => expectHostSuccess(r, "tailscale installer"))
           );
         yield* hostExec
-          .run({ args: ["tailscale", "up", "--ssh"], command: "sudo" })
+          .run({
+            args: ["tailscale", "up", "--ssh"],
+            command: "sudo",
+            inheritStdio: true,
+            timeoutMs: 600_000,
+          })
           .pipe(
             Effect.flatMap((r) => expectHostSuccess(r, "sudo tailscale up"))
           );
