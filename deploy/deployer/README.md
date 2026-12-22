@@ -4,9 +4,9 @@ Continuous delivery for this repo's workloads. A CronJob in `agents` runs [deplo
 
 ## Each pass
 
-1. **Pick a commit.** Clone `main`. One anonymous GitHub API call lists the last 100 CI runs on `main`: 20 scheduled calls per hour, leaving 40 of the 60-per-hour source IP limit for other traffic. The deployer deploys the newest of the last 100 first-parent commits that has a successful `ci` run. The log shows the state of HEAD's newest CI run and the commit it deploys. If none of the 100 is green, or the API is unreachable, it applies nothing and the Job fails.
+1. **Pick a commit.** Clone `main`. Two anonymous GitHub API calls list the last 100 `ci` runs and last 100 `e2e` runs on `main`: 40 scheduled calls per hour, leaving 20 of the 60-per-hour source IP limit for other traffic. The deployer picks the newest of the last 100 first-parent commits with a successful `ci` run and a successful newest `e2e` push or manual run. A push to `main` can report an `e2e` result even if no Kind job needs to run; a manual run runs all three jobs. A pending, failed, cancelled or missing `e2e` run does not qualify. The log shows both run states for HEAD and the selected commit. If no commit qualifies, or either API request or response fails, the deployer applies nothing and the Job fails.
 2. **Render.** Sparsely check out the target bases and their shared components at that commit, then run `kubectl kustomize` on each target and keep only the kinds the deployer owns (the `targets` list in `deploy.sh`).
-3. **Pin images.** Every `ghcr.io/gwkline/homelab/<image>:latest` becomes a digest. The digest comes from the `sha-<short>` tag of the newest green commit, at or before the deployed one, that rebuilt the image. CI rebuilds an image only when its inputs changed since the last green run, so that build has the deployed commit's inputs. `:latest` is never read, because a red run or a re-run can move it.
+3. **Pin images.** Every `ghcr.io/gwkline/homelab/<image>:latest` becomes a digest. The digest comes from the `sha-<short>` tag of the newest commit with green `ci`, at or before the deployed one, that rebuilt the image. This lookup includes commits that E2E blocked from deployment: CI rebuilds an image only when its inputs changed since the last green CI run. `:latest` is never read, because a red run or a re-run can move it.
 4. **Dry run.** `kubectl diff --server-side` is the apply run as a server-side dry run, so admission checks every object first. In particular, policy-controller rejects an unsigned digest. Any error stops the pass before anything changes. If nothing differs, nothing is applied.
 5. **Apply.** `kubectl apply --server-side --field-manager=deployer --force-conflicts`. Fields the manifests set follow git. Fields they leave out keep their live values. That is why no manifest sets `suspend`: an operator's suspend survives.
 6. **Health.** `kubectl rollout status --timeout=150s` runs in parallel on the target Deployments and StatefulSets. One that isn't rolled out and ready fails the Job.
@@ -36,6 +36,8 @@ The deployer writes no RBAC. Writing Roles needs `escalate`/`bind`, which would 
 
 - **Anything else in a target base the deployer doesn't own** (Services, PVCs, ClusterRoles): the base, or `kubectl apply -k clusters/home`. That apply resets homelab images to `:latest` until the next pass pins them again.
 
+When adopting the separate E2E gate, suspend the deployer and let any active sync finish before merging the workflow split. After the merge's `ci` and `e2e` pass on `main`, apply `deploy/deployer/base` from that revision before resuming. The old mounted script only checks `ci`; the new script leaves existing workloads in place until it sees a commit with both gates green.
+
 ## Kill switch
 
 Stop the deployer first, so nothing re-applies mid-incident, then the loops:
@@ -52,7 +54,7 @@ Undo with `"suspend":false`. Resume the deployer first, so a fix merged during t
 
 ## Rollback
 
-Revert the commit on `main`. The deployer rolls back once the revert's CI is green. `kubectl rollout undo` lasts only until the next pass, unless the deployer is suspended.
+Revert the commit on `main`. The deployer rolls back once the revert's `ci` and `e2e` are green. `kubectl rollout undo` lasts only until the next pass, unless the deployer is suspended.
 
 Console action operators can pause new runs from **Apps**, wait for any running sync to finish, then choose **Roll back app** on an eligible app's detail. This queues one request at a time in `agents/deployer-rollback`. A separate deployer CronJob checks the queue every minute, including while regular syncs are paused. It verifies the paused schedule, workload identity and previous good revision, then restores the recorded pod template and checks the rollout. It does not restore related objects or replica counts. Apps detail shows the latest request's pending, applied or failed outcome, and **Activity** records the audited request and revision. The Console and its executor are protected from Console actions. Resuming reapplies the latest green revision from `main`.
 

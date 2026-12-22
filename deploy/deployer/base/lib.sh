@@ -8,25 +8,39 @@ short() {
 
 # ci_runs: reads the GitHub workflow-runs JSON on stdin and prints one line
 # per run, newest first: "<head sha> <status> <conclusion>".
+# For E2E, exclude PR runs from source branches that are also named main.
 ci_runs() {
-  jq -esj '
+  jq -esj --arg workflow "${1:-ci}" '
     if length != 1 or (.[0].workflow_runs | type) != "array" then
       error("expected one workflow runs response")
     else
       .[0].workflow_runs
-      | map("\(.head_sha) \(.status) \(.conclusion // "none")\n")
+      | map(select($workflow != "e2e" or .event == "push" or .event == "workflow_dispatch")
+          | "\(.head_sha) \(.status) \(.conclusion // "none")\n")
       | join("")
     end
   '
 }
 
-# ci_state SHA RUNS: the newest CI run of SHA, as its conclusion or, while it
+# ci_state SHA RUNS: the newest workflow run of SHA, as its conclusion or, while it
 # runs, its status.
 ci_state() {
   awk -v sha="$1" '
     $1 == sha { print ($2 == "completed" ? $3 : $2); found = 1; exit }
     END { if (!found) print "not started" }
   ' "$2"
+}
+
+# green_with_e2e GREEN E2E_RUNS: commits in GREEN whose newest E2E run passed.
+# An absent run may not have been created yet, so it cannot permit deployment.
+green_with_e2e() {
+  awk '
+    FILENAME == ARGV[1] {
+      if (!($1 in passed)) passed[$1] = ($2 == "completed" && $3 == "success")
+      next
+    }
+    passed[$1] { print $1 }
+  ' "$2" "$1"
 }
 
 # newest_green COMMITS GREEN: the first commit in COMMITS (newest first) that
