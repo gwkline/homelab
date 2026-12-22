@@ -32,7 +32,7 @@ REPOS_DIR="${DATA_DIR}/repos"
 
 # Agent CLI state (logins, config, the OpenCode database) lives on the data
 # PVC and is copied into $HOME here; agent-state.sh says what is kept and how.
-# It is saved back every 30s and on shutdown, below.
+# It is saved back periodically and on shutdown, below.
 . /usr/local/lib/agent-state.sh
 STATE_DIR="${DATA_DIR}/agent-state"
 HOME_DIR=/home/node
@@ -160,7 +160,9 @@ save_state() {
 }
 
 # The periodic saver is asked to stop rather than killed, so it never leaves
-# a save half done.
+# a save half done. Graceful shutdown saves immediately (before and after
+# stopping t3), so the periodic cadence only bounds crash-loss exposure.
+SAVE_INTERVAL="${AGENT_STATE_SAVE_INTERVAL:-120}"
 SAVER_STOP=/tmp/agent-state.stop
 rm -f "${SAVER_STOP}"
 SAVER_PID=''
@@ -170,14 +172,14 @@ if [ "${STATE_SAVES}" = 1 ]; then
     while [ ! -e "${SAVER_STOP}" ]; do
       sleep 1
       n=$((n + 1))
-      if [ "${n}" -ge 30 ]; then
+      if [ "${n}" -ge "${SAVE_INTERVAL}" ]; then
         n=0
         save_state
       fi
     done
   ) &
   SAVER_PID=$!
-  echo "[t3code] agent-state saves every 30s and on shutdown (${STATE_DIR})"
+  echo "[t3code] agent-state saves every ${SAVE_INTERVAL}s and on shutdown (${STATE_DIR})"
 fi
 
 stop_saver() {
