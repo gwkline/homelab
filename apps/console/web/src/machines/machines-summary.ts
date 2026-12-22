@@ -5,10 +5,10 @@ import type {
 } from "@homelab/api/machines";
 import { Meter } from "@homelab/design/Meter";
 import type { Machine } from "@homelab/domain/machine";
+import { machineState } from "@homelab/domain/machine";
 import type { Html } from "effect/ui/html";
 
 import { percentOf, USAGE_THRESHOLDS } from "./machines-usage.ts";
-import { machineState } from "./readiness.ts";
 
 // Weight only observed, valid readings by the capacity they describe.
 export const clusterUsage = (

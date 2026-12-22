@@ -142,16 +142,6 @@ const ShellHeader = AppDef.fragment(
     )
 );
 
-const ReferencePage = AppDef.fragment(
-  (h, route: Extract<AppRoute, { _tag: "Events" | "Knowledge" | "Logs" }>) => {
-    const { events, knowledge, logs } = h.children;
-    const render = { Events: events, Knowledge: knowledge, Logs: logs }[
-      route._tag
-    ];
-    return render({ fallback: (state) => lazyFallback(h, state) });
-  }
-);
-
 const AppNoDeps = AppDef.make({
   init: ($) => ({
     action: null,
@@ -251,7 +241,14 @@ const pageFor = AppDef.fragment((h, model: { route: AppRoute }) => {
     });
   }
   if (isReferenceRoute(model.route)) {
-    return ReferencePage(h, model.route);
+    const { ask, events, knowledge, logs } = h.children;
+    const render = {
+      Ask: ask,
+      Events: events,
+      Knowledge: knowledge,
+      Logs: logs,
+    }[model.route._tag];
+    return render({ fallback: (state) => lazyFallback(h, state) });
   }
   if (model.route._tag.startsWith("Job")) {
     return h.children.jobs({ fallback: (state) => lazyFallback(h, state) });

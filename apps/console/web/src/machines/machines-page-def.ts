@@ -5,6 +5,7 @@
 import type { MachineUsage, MachinesWatch } from "@homelab/api/machines";
 import type { TableState } from "@homelab/design/DataTable/States";
 import type { Machine } from "@homelab/domain/machine";
+import { machineState } from "@homelab/domain/machine";
 import { Order, Schema } from "effect";
 import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
@@ -12,7 +13,6 @@ import { Html } from "effect/ui/html";
 import type { Reading } from "../data/reading.ts";
 import { AppRoute } from "../registry/routes.ts";
 import { WatchMachines } from "./queries.ts";
-import { machineState } from "./readiness.ts";
 import { MachineSavedFilter } from "./saved-filter-decode.ts";
 import { ageOf as sharedAgeOf } from "./time.ts";
 
