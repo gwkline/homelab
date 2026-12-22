@@ -246,6 +246,11 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           cluster_name: manifest-smoke
@@ -254,7 +259,7 @@ jobs:
           node_image: kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed
           kubectl_version: v1.36.6
       - name: Smoke the rendered manifests against the API server
-        run: ./scripts/manifest-smoke.sh
+        run: node scripts/ci/manifest-smoke.ts
 
   # Images whose build inputs changed: the image's directory plus every
   # path its Dockerfile COPYs. On main the diff starts at the last green

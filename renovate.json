@@ -165,7 +165,7 @@
       "groupName": "k3s",
       "automerge": false,
       "prBodyNotes": [
-        "Update `K3S_INSTALLER_SHA256` in `bootstrap/bootstrap.sh`, the version table in `docs/rebuild-runbook.md`, and the kind node image in `.github/workflows/ci.yaml` and `scripts/manifest-smoke.sh`."
+        "Update `K3S_INSTALLER_SHA256` in `bootstrap/bootstrap.sh`, the version table in `docs/rebuild-runbook.md`, and the kind node image in `.github/workflows/ci.yaml` and `scripts/ci/manifest-smoke.ts`."
       ]
     },
     {
