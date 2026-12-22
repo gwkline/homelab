@@ -10,7 +10,10 @@ import { hermesRuns } from "../server/src/hermes-runs.ts";
 const id = "run_0123456789abcdef0123456789abcdef";
 const continuationId = "20261222_100700_abcdef";
 const prompt = "Inspect backup freshness";
-const upstream = (requests: Request[], rotated: boolean) =>
+const upstream = (
+  requests: Request[],
+  { rotated = false, timestampMissing = false } = {}
+) =>
   HttpClient.make((request, url) =>
     Effect.sync(() => {
       const body =
@@ -30,6 +33,7 @@ const upstream = (requests: Request[], rotated: boolean) =>
             {
               ...(rotated ? { _lineage_root_id: id } : {}),
               id: rotated ? continuationId : id,
+              ...(timestampMissing ? { ended_at: 132 } : {}),
               source: "api_server",
               started_at: 125,
               title: "Backup freshness",
@@ -49,7 +53,11 @@ const upstream = (requests: Request[], rotated: boolean) =>
           ],
         };
       } else if (url.pathname === `/v1/runs/${id}`) {
-        reply = { created_at: 125, status: "completed", updated_at: 130 };
+        reply = {
+          created_at: 125,
+          status: "completed",
+          ...(timestampMissing ? {} : { updated_at: 130 }),
+        };
       } else if (url.pathname === "/v1/runs") {
         reply = { run_id: id };
       }
@@ -60,9 +68,12 @@ const upstream = (requests: Request[], rotated: boolean) =>
     })
   );
 
-const withClient = (requests: Request[], rotated = false) =>
+const withClient = (
+  requests: Request[],
+  options?: Parameters<typeof upstream>[1]
+) =>
   hermesRuns.pipe(
-    Effect.provideService(HttpClient.HttpClient, upstream(requests, rotated)),
+    Effect.provideService(HttpClient.HttpClient, upstream(requests, options)),
     Effect.provideService(
       ConfigProvider.ConfigProvider,
       ConfigProvider.fromEnvRecord({
@@ -133,13 +144,21 @@ it.effect("projects recent sessions and the observed run outcome", () =>
 it.effect("uses the original run for a compressed continuation's status", () =>
   Effect.gen(function* () {
     const requests: Request[] = [];
-    const hermes = yield* withClient(requests, true);
+    const hermes = yield* withClient(requests, { rotated: true });
     const [row] = yield* hermes.list();
     assert.equal(row?.id, continuationId);
     assert.equal(row?.status, "completed");
     assert.isTrue(
       requests.some(({ url }) => new URL(url).pathname === `/v1/runs/${id}`)
     );
+  })
+);
+
+it.effect("falls back to the session end time for a terminal run", () =>
+  Effect.gen(function* () {
+    const hermes = yield* withClient([], { timestampMissing: true });
+    const [row] = yield* hermes.list();
+    assert.equal(row?.endedAt, "1970-01-01T00:02:12.000Z");
   })
 );
 

@@ -106,7 +106,9 @@ const endOf = (
   if (run === null) {
     return session.ended_at ?? null;
   }
-  return finished.has(run.status) ? (run.updated_at ?? null) : null;
+  return finished.has(run.status)
+    ? (run.updated_at ?? session.ended_at ?? null)
+    : null;
 };
 const getRunStatus = (send: HermesTransport, id: string) =>
   /^run_[0-9a-f]{32}$/u.test(id)
