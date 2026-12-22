@@ -9,6 +9,7 @@
     "./ask": "./src/ask.ts",
     "./change": "./src/change.ts",
     "./console": "./src/console.ts",
+    "./console-action": "./src/console-action.ts",
     "./errors/catalogue": "./src/errors/catalogue.ts",
     "./events": "./src/events.ts",
     "./external-secrets": "./src/external-secrets.ts",

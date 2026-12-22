@@ -1,6 +1,10 @@
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 
+import { EmailLabel } from "./email-label.ts";
+
+export { EmailLabel } from "./email-label.ts";
+
 export const ModelId = Schema.Literals(["email-classifier", "gavin-voice"]);
 export const ModelHealth = Schema.Literals([
   "ready",
@@ -26,7 +30,6 @@ export const VoiceInput = Schema.Struct({
 });
 export type VoiceInput = typeof VoiceInput.Type;
 
-export const EmailLabel = Schema.Literals(["respond", "archive", "mark-read"]);
 export const EmailInput = Schema.Struct({
   from: Schema.String.check(Schema.isMaxLength(320)),
   snippet: Schema.String.check(Schema.isMaxLength(4000)),

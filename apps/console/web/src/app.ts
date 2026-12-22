@@ -1,4 +1,4 @@
-import { ConsoleAction } from "@homelab/api/actions";
+import { ConsoleAction } from "@homelab/api/console-action";
 import { SkipLink } from "@homelab/design/Accessibility";
 import { IconSprite } from "@homelab/design/Icon";
 import { bindShortcuts } from "@homelab/design/Keyboard";
