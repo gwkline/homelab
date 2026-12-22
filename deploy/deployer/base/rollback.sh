@@ -50,6 +50,42 @@ if ! printf '%s' "$current" | jq -e --arg id "$id" '.metadata.annotations["deplo
     finish failed "Kubernetes did not confirm the rollback patch."
   fi
 fi
+recover_stateful_rollback() {
+  generation=$(printf '%s' "$current" | jq -er '.metadata.generation') || return 1
+  kubectl -n "$namespace" wait "$workload" --for="jsonpath={.status.observedGeneration}=$generation" --timeout=30s || return 1
+  observed=$(kubectl -n "$namespace" get "$workload" -o json --request-timeout=10s) || return 1
+  identity=$(printf '%s' "$observed" | jq -er --arg generation "$generation" --arg id "$id" '
+    select((.metadata.generation | tostring) == $generation and .status.observedGeneration == .metadata.generation and
+      .metadata.annotations["deployer.homelab/rollback-id"] == $id) |
+    [.metadata.uid, (.status.updateRevision | select(type == "string" and length > 0))] |
+    select(length == 2) | join(" ")
+  ') || return 1
+  read -r owner revision <<EOF
+$identity
+EOF
+  pods=$(kubectl -n "$namespace" get pods -l 'controller-revision-hash' -o json --request-timeout=10s) || return 1
+  victims=$(printf '%s' "$pods" | stateful_rollback_pods "$owner" "$revision") || return 1
+  [ -n "$victims" ] || return 0
+  while read -r pod uid version; do
+    options=$(jq -nc --arg uid "$uid" --arg version "$version" '
+      {apiVersion: "v1", kind: "DeleteOptions", preconditions: {uid: $uid, resourceVersion: $version}}
+    ') || return 1
+    if ! printf '%s' "$options" | kubectl delete --raw "/api/v1/namespaces/$namespace/pods/$pod" -f - --request-timeout=10s; then
+      return 1
+    fi
+  done <<EOF
+$victims
+EOF
+}
+
+case "$workload" in
+  statefulset/*)
+    if ! current=$(kubectl -n "$namespace" get "$workload" -o json --request-timeout=10s) ||
+      ! recover_stateful_rollback; then
+      finish failed "The deployer could not recover pods from the old StatefulSet revision."
+    fi
+    ;;
+esac
 if ! kubectl -n "$namespace" rollout status "$workload" --timeout=150s; then
   finish failed "The restored revision did not finish rolling out."
 fi

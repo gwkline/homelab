@@ -18,6 +18,9 @@ rules:
   - apiGroups: ["apps"]
     resources: ["deployments", "statefulsets"]
     verbs: ["get", "list", "watch", "create", "patch"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list", "delete"]
   - apiGroups: ["batch"]
     resources: ["cronjobs"]
     verbs: ["get", "create", "patch"]
@@ -47,6 +50,9 @@ rules:
   - apiGroups: ["apps"]
     resources: ["statefulsets"]
     verbs: ["get", "list", "watch", "create", "patch"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list", "delete"]
   # The desktop endpoint and public client script are operator-bootstrapped;
   # the deployer may update exactly these two, never arbitrary work config.
   - apiGroups: [""]

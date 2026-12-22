@@ -45,6 +45,20 @@ if rollback_patch "$(printf '%s' "$request" | jq '.previous.at = "stale"')" <"$t
   fail 'allowed rollback to stale history'
 fi
 
+pods=$(jq -nc '
+  def pod($name; $owner; $rev; $ready):
+    {metadata:{name:$name,uid:"pod-uid",resourceVersion:"12",
+      labels:{"controller-revision-hash":$rev},
+      ownerReferences:[{controller:true,kind:"StatefulSet",uid:$owner}]},
+     status:{conditions:[{type:"Ready",status:$ready}]}};
+  {items:[pod("stuck";"app";"bad";"False"), pod("ready";"app";"bad";"True"),
+    pod("restored";"app";"good";"False"), pod("unrelated";"other";"bad";"False")]}
+')
+victims=$(printf '%s' "$pods" | stateful_rollback_pods app good)
+[ "$victims" = "$(printf 'stuck\tpod-uid\t12')" ] || fail 'picked the wrong StatefulSet rollback pods'
+victims=$(printf '%s' "$pods" | stateful_rollback_pods missing good)
+[ -z "$victims" ] || fail 'picked pods for an unknown StatefulSet'
+
 # expect WANT GOT WHAT
 expect() {
   [ "$1" = "$2" ] || fail "$3: want '$1', got '$2'"

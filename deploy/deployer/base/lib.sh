@@ -142,6 +142,18 @@ rollback_patch() {
   '
 }
 
+stateful_rollback_pods() {
+  jq -er --arg uid "$1" --arg revision "$2" '
+    [.items[] |
+    select(.metadata.labels["controller-revision-hash"] != null and
+      .metadata.labels["controller-revision-hash"] != $revision and
+      any(.metadata.ownerReferences[]?; .controller == true and .kind == "StatefulSet" and .uid == $uid) and
+      .metadata.deletionTimestamp == null and
+      (any(.status.conditions[]?; .type == "Ready" and .status == "True") | not)) |
+    .metadata | [.name, .uid, .resourceVersion] | @tsv] | join("\n")
+  '
+}
+
 sync_workload() {
   sync_ns=$1 sync_name=$2 sync_revision=$3
   snapshot=$(kubectl -n "$sync_ns" get "$sync_name" -o json) || return 1
