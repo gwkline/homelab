@@ -92,14 +92,18 @@ def wal_token(path):
         return False
     if st.st_size == 0:
         return None
+    if st.st_size > 16 * 1024 * 1024:
+        return False
+    h = hashlib.sha256()
     try:
-        # Include the 32-byte WAL header (checkpoint seq, salts, checksums) so
-        # a checkpoint + same-size rewrite cannot alias a previous token.
+        # Hash the active WAL so reused frames within the same mtime tick
+        # (e.g. after a PASSIVE/RESTART checkpoint) cannot alias a cached token.
         with open(wal, "rb") as f:
-            header = f.read(32).hex()
+            for chunk in iter(lambda: f.read(65536), b""):
+                h.update(chunk)
     except OSError:
         return False
-    return [st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns, header]
+    return [st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns, h.hexdigest()]
 
 def source_token(path):
     token = file_token(path)
