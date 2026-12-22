@@ -20,6 +20,10 @@ finish() {
   [ "$1" = applied ] || exit 1
 }
 
+apply_rollback() {
+  kubectl -n "$namespace" apply --server-side --field-manager=deployer --force-conflicts -f - -o json --request-timeout=10s "$@"
+}
+
 if ! target=$(printf '%s' "$request" | jq -er '
   .app | select(
     (.namespace == "agents" or .namespace == "work") and
@@ -50,7 +54,14 @@ if ! printf '%s' "$current" | jq -e --arg id "$id" '.metadata.annotations["deplo
   if ! manifest=$(printf '%s' "$current" | rollback_manifest "$request"); then
     finish failed "The workload or its previous good revision changed."
   fi
-  if ! current=$(printf '%s' "$manifest" | kubectl -n "$namespace" apply --server-side --field-manager=deployer --force-conflicts -f - -o json --request-timeout=10s); then
+  if ! projected=$(printf '%s' "$manifest" | apply_rollback --dry-run=server); then
+    finish failed "Kubernetes rejected the rollback dry run."
+  fi
+  projected_generation=$(printf '%s' "$projected" | jq -er '.metadata.generation')
+  if ! printf '%s' "$projected" | confirmed_rollback_patch "$request" "$projected_generation" >/dev/null; then
+    finish failed "Kubernetes would keep pod settings outside the recorded revision. The workload was not changed."
+  fi
+  if ! current=$(printf '%s' "$manifest" | apply_rollback); then
     finish failed "Kubernetes did not confirm the rollback apply."
   fi
 fi

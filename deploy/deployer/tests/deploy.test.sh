@@ -52,6 +52,10 @@ confirmed_rollback_patch "$request" 4 <"$tmp/restored.json" |
 if confirmed_rollback_patch "$request" 5 <"$tmp/restored.json"; then
   fail 'recorded rollback confirmation for a different rollout generation'
 fi
+if jq '.spec.template.spec.containers[0].env = [{name:"EXTERNAL",value:"kept"}]' "$tmp/restored.json" |
+  confirmed_rollback_patch "$request" 4; then
+  fail 'confirmed a rollback with unrelated settings not in the recorded template'
+fi
 if rollback_manifest "$(printf '%s' "$request" | jq '.app.uid = "replacement"')" <"$tmp/unchanged.json"; then
   fail 'allowed rollback of a replacement workload'
 fi
