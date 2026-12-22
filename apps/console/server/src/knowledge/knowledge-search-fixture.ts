@@ -54,7 +54,14 @@ export const KnowledgeSearchFixture = (state: KnowledgeFixtureState) =>
       return Effect.succeed({ _tag: "idle" as const });
     }
     if (state === "available") {
-      return Effect.succeed(available);
+      return Effect.succeed(
+        input.query.trim().toLowerCase() === "fixture-no-matches"
+          ? {
+              ...available,
+              response: { ...available.response, hits: [], totalCandidates: 0 },
+            }
+          : available
+      );
     }
     return Effect.succeed({ _tag: state });
   });

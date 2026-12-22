@@ -1,8 +1,11 @@
+import { randomUUID } from "node:crypto";
+
+import type { AuditEntry } from "@homelab/api/actions";
 import type {
   KnowledgeIngestJob,
   KnowledgeSource,
 } from "@homelab/domain/knowledge";
-import { Effect, Layer } from "effect";
+import { Clock, Effect, Layer } from "effect";
 
 import { KnowledgeCorpus } from "./knowledge-corpus.ts";
 import type { KnowledgeFixtureState } from "./knowledge-search-fixture.ts";
@@ -40,7 +43,21 @@ const queued: KnowledgeIngestJob = {
   status: "pending",
 };
 
-export const KnowledgeCorpusFixture = (state: KnowledgeFixtureState) =>
+const sourceWithJob = (job: KnowledgeIngestJob | null): KnowledgeSource => {
+  if (job === null) {
+    return source;
+  }
+  if (job.status === "succeeded") {
+    return { ...source, chunkCount: 76, documentCount: 19 };
+  }
+  const { jobId, startedAt, status } = job;
+  return { ...source, currentJob: { jobId, startedAt, status } };
+};
+
+export const KnowledgeCorpusFixture = (
+  state: KnowledgeFixtureState,
+  audit: AuditEntry[]
+) =>
   Layer.sync(KnowledgeCorpus, () => {
     let job: KnowledgeIngestJob | null = null;
     return {
@@ -73,9 +90,7 @@ export const KnowledgeCorpusFixture = (state: KnowledgeFixtureState) =>
             _tag: "available",
             canSync: true,
             sources: [
-              job?.status === "succeeded"
-                ? { ...source, chunkCount: 76, documentCount: 19 }
-                : source,
+              sourceWithJob(job),
               {
                 ...source,
                 chunkCount: 12,
@@ -101,15 +116,30 @@ export const KnowledgeCorpusFixture = (state: KnowledgeFixtureState) =>
             ],
           } as const;
         }),
-      sync: (sourceId) =>
-        Effect.sync(() => {
+      sync: (sourceId, actor) =>
+        Effect.gen(function* () {
           if (state !== "available") {
             return { _tag: state } as const;
           }
           if (sourceId !== source.sourceId) {
             return { _tag: "notFound" } as const;
           }
-          job = queued;
+          if (job !== null && job.status !== "succeeded") {
+            return { _tag: "available", job } as const;
+          }
+          const acceptedAt = new Date(
+            yield* Clock.currentTimeMillis
+          ).toISOString();
+          job = { ...queued, enqueuedAt: acceptedAt, jobId: randomUUID() };
+          const entry: AuditEntry = {
+            action: "SyncKnowledgeSource",
+            actor,
+            at: acceptedAt,
+            id: job.jobId,
+            phase: "requested",
+            target: { name: sourceId, namespace: source.namespace },
+          };
+          audit.unshift({ ...entry, phase: "succeeded" }, entry);
           return { _tag: "available", job } as const;
         }),
     };

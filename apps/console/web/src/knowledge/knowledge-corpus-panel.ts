@@ -1,8 +1,9 @@
 import { KnowledgeJobResult } from "@homelab/api/knowledge";
 import type { KnowledgeSourcesResult } from "@homelab/api/knowledge";
 import { ConfirmDialog } from "@homelab/design/Dialog";
-import { KnowledgeIngestJob, KnowledgeSource } from "@homelab/domain/knowledge";
-import { Layer, Schema } from "effect";
+import { KnowledgeSource } from "@homelab/domain/knowledge";
+import type { KnowledgeIngestJob } from "@homelab/domain/knowledge";
+import { Effect, Layer, Schema } from "effect";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
@@ -22,8 +23,13 @@ const messages = UiSchema.TaggedEnum({
   Cancel: {},
   Confirm: {},
   Finished: { result: KnowledgeJobResult },
+  JobSettled: {},
   Open: { source: KnowledgeSource },
 });
+
+const refreshSources = Command.make("RefreshKnowledgeSources", {}, () =>
+  ListKnowledgeSources.invalidate({}).pipe(Effect.as(Component.noop))
+);
 
 const failedStatus = {
   denied: "Corpus access was denied.",
@@ -52,52 +58,57 @@ const inventoryStatus = ({
   return data.canSync ? null : "Only authorized operators can start a sync.";
 };
 
-const JobProgress = Html.component({
-  message: Schema.Never,
-  model: Schema.Struct({}),
-  name: "KnowledgeJobProgress",
-  props: Schema.Struct({ initial: KnowledgeIngestJob }),
-  queries: {
-    job: {
-      args: ({ props }) => ({ jobId: props.initial.jobId }),
-      query: GetKnowledgeJob,
-    },
-  },
-}).make({
-  init: () => ({}),
-  update: {},
-  view: (h) => {
-    const { initial } = h.props;
-    const reading = readQuery(h.queries.job);
-    const result = reading.data;
-    const job = result?._tag === "available" ? result.job : initial;
-    const label =
-      job.status === "succeeded"
-        ? "Source scan finished. Any new indexing jobs run separately."
-        : undefined;
-    return h.div
-      .attrs({ "aria-live": "polite" })
-      .class("knowledge-job")
-      .children(
-        h.span.children(`Sync for ${job.sourceId}: `),
-        result !== null && result._tag !== "available"
-          ? failedStatus[result._tag]
-          : JobStatus(h, job.status, label),
-        reading.state === "down" ? " Updates paused." : null,
-        job.error === null ? null : h.p.children(job.error)
-      );
-  },
-});
+const jobProgress = <M>(
+  h: Html.H<M>,
+  job: KnowledgeIngestJob,
+  { data, state }: Reading<typeof KnowledgeJobResult.Type>
+) => {
+  const label =
+    job.status === "succeeded"
+      ? "Source scan finished. Any new indexing jobs run separately."
+      : undefined;
+  return h.div
+    .attrs({ "aria-live": "polite" })
+    .class("knowledge-job")
+    .children(
+      h.span.children(`Sync for ${job.sourceId}: `),
+      data !== null && data._tag !== "available"
+        ? failedStatus[data._tag]
+        : JobStatus(h, job.status, label),
+      state === "down" ? " Updates paused." : null,
+      job.error === null ? null : h.p.children(job.error)
+    );
+};
+
+const withTrackedJob = (
+  source: KnowledgeSource,
+  job: KnowledgeIngestJob | null
+) => {
+  if (
+    job === null ||
+    job.sourceId !== source.sourceId ||
+    (source.currentJob !== null && source.currentJob.jobId !== job.jobId)
+  ) {
+    return source;
+  }
+  const { jobId, startedAt, status } = job;
+  return {
+    ...source,
+    currentJob: isActiveJob(status) ? { jobId, startedAt, status } : null,
+  };
+};
+
+const trackedJob = (
+  result: typeof KnowledgeJobResult.Type | null,
+  sync: typeof KnowledgeJobResult.Type | null
+) => {
+  if (result?._tag === "available") {
+    return result.job;
+  }
+  return sync?._tag === "available" ? sync.job : null;
+};
 
 const Panel = Html.component({
-  children: ({ model }) => ({
-    progress:
-      model.sync?._tag === "available" &&
-      Component.child(JobProgress, {
-        key: model.sync.job.jobId,
-        props: { initial: model.sync.job },
-      }),
-  }),
   message: messages,
   model: Schema.Struct({
     busy: Schema.Boolean,
@@ -107,6 +118,22 @@ const Panel = Html.component({
   name: "KnowledgeCorpusPanel",
   props: Schema.Struct({}),
   queries: {
+    job: {
+      args: ({ model }) =>
+        model.sync?._tag === "available"
+          ? { jobId: model.sync.job.jobId }
+          : undefined,
+      dropPrevious: true,
+      onChange: (result) => {
+        const { data, state } = readQuery(result);
+        return state === "live" &&
+          data?._tag === "available" &&
+          !isActiveJob(data.job.status)
+          ? messages.JobSettled()
+          : undefined;
+      },
+      query: GetKnowledgeJob,
+    },
     sources: { args: () => ({}), query: ListKnowledgeSources },
   },
 }).make({
@@ -139,11 +166,14 @@ const Panel = Html.component({
       );
     },
     Finished: ($, { result }) => $.evolve({ busy: false, sync: result }),
+    JobSettled: ($) => $.run(refreshSources.make({})),
     Open: ($, { source }) => $.evolve({ selected: source }),
   },
   view: (h, { busy, selected, sync }) => {
     const reading = readQuery(h.queries.sources);
     const { data } = reading;
+    const jobReading = readQuery(h.queries.job);
+    const job = trackedJob(jobReading.data, sync);
     const status = inventoryStatus(reading);
     let progress = busy ? "Requesting sync…" : null;
     if (sync !== null && sync._tag !== "available") {
@@ -157,7 +187,7 @@ const Panel = Html.component({
         status === null
           ? null
           : h.p.attrs({ "aria-live": "polite" }).children(status),
-        h.children.progress(),
+        job === null ? null : jobProgress(h, job, jobReading),
         progress === null
           ? null
           : h.p.attrs({ "aria-live": "polite" }).children(progress),
@@ -170,14 +200,17 @@ const Panel = Html.component({
               })
               .class("knowledge-source-table")
               .children(
-                SourcesTable(h, data.sources, (source) =>
-                  busy ||
-                  reading.state !== "live" ||
-                  !data.canSync ||
-                  (source.currentJob !== null &&
-                    isActiveJob(source.currentJob.status))
-                    ? undefined
-                    : messages.Open({ source })
+                SourcesTable(
+                  h,
+                  data.sources.map((source) => withTrackedJob(source, job)),
+                  (source) =>
+                    busy ||
+                    reading.state !== "live" ||
+                    !data.canSync ||
+                    (source.currentJob !== null &&
+                      isActiveJob(source.currentJob.status))
+                      ? undefined
+                      : messages.Open({ source })
                 )
               )
           : null,
@@ -185,7 +218,7 @@ const Panel = Html.component({
           ? null
           : ConfirmDialog(h, {
               confirmLabel: "Start sync",
-              description: `Queue an indexing job for ${sourceName(selected)}.`,
+              description: `Scan ${sourceName(selected)} for changes. Any new indexing jobs run separately.`,
               fieldId: "confirm-knowledge-sync",
               name: sourceName(selected),
               onClose: () => messages.Cancel(),

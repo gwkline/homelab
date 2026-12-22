@@ -83,15 +83,24 @@ test("Knowledge lists sources, confirms a sync, and tracks it until it finishes"
   await repository.getByRole("button", { name: "Sync" }).click();
   const dialog = page.getByRole("dialog", { name: "Sync source?" });
   await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText("Any new indexing jobs run separately.");
   await page.keyboard.press("Escape");
   await expect(dialog).not.toBeVisible();
   await expect(repository.getByRole("button", { name: "Sync" })).toBeFocused();
   await repository.getByRole("button", { name: "Sync" }).click();
   await dialog.getByRole("button", { name: "Start sync" }).click();
+  await expect(repository.getByText("Running", { exact: true })).toBeVisible();
+  await expect(repository.getByRole("button", { name: "Sync" })).toBeDisabled();
   await expect(page.locator(".knowledge-job")).toContainText(
     "Source scan finished. Any new indexing jobs run separately."
   );
   await expect(repository).toContainText("19");
+  await expect(repository.getByRole("button", { name: "Sync" })).toBeEnabled();
+  await page.getByRole("link", { name: "Activity" }).click();
+  const entries = page.getByText(
+    /Sync Knowledge source · personal\/personal-homelab/u
+  );
+  await expect(entries).toHaveText([/succeeded/u, /requested/u]);
 });
 
 test("Knowledge search has no overflow and passes axe across themes and widths", async ({
