@@ -40,6 +40,13 @@ RUN sh /usr/local/lib/install-agent-clis.sh
 COPY apps/factory/worker/brief.schema.json /usr/local/share/worker/brief.schema.json
 COPY apps/factory/worker/skills /usr/local/share/worker/skills
 
+WORKDIR /opt/factory-prepare
+COPY package.json package-lock.json ./
+COPY packages/process/package.json packages/process/
+RUN npm ci -w packages/process --include=dev --ignore-scripts --no-audit --no-fund && npm cache clean --force
+COPY packages/process/src packages/process/src/
+COPY apps/factory/worker/prepare-main.ts apps/factory/worker/prepare.ts apps/factory/worker/
+
 # node:24 already ships the non-root node user (uid 1000). The agent runs
 # untrusted text, so nothing in the image may raise privilege: strip every
 # setuid/setgid bit the base image and packages ship (su, mount, ssh-keysign…).
@@ -53,7 +60,7 @@ WORKDIR /work
 COPY --chmod=644 --chown=root:root apps/shared/skills-lib.sh /usr/local/lib/skills-lib.sh
 COPY --chmod=755 --chown=root:root apps/factory/worker/entrypoint.sh /usr/local/bin/entrypoint
 # The Job's initContainer: clone + skills sync, the only step with a GitHub token.
-COPY --chmod=755 --chown=root:root apps/factory/worker/prepare.sh /usr/local/bin/prepare
+COPY --chmod=755 --chown=root:root apps/factory/worker/prepare /usr/local/bin/prepare
 # Private skills the entrypoint syncs before the agent runs. A Job may
 # override SKILLS_REF (full SHA, verified by the sync) or SKILLS_ALLOWLIST.
 ENV SKILLS_REF=445e4255288732efb00c8878151610c2669f5e93 \

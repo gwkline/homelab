@@ -8,7 +8,7 @@ set -eu
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../../../.." && pwd)"
 ENTRYPOINT="${REPO_ROOT}/apps/factory/worker/entrypoint.sh"
-PREPARE="${REPO_ROOT}/apps/factory/worker/prepare.sh"
+PREPARE="${REPO_ROOT}/apps/factory/worker/prepare"
 
 FIX="$(mktemp -d)"
 trap 'rm -rf "$FIX"' EXIT
