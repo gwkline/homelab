@@ -124,6 +124,28 @@ API audit events go to `/var/lib/rancher/k3s/server/logs/audit.log`, rotated at 
 
 PVC data on the dead node is gone (local-path). Repos re-clone; unpushed agent work is lost.
 
+### Measure failover on an existing cluster
+
+Use `scripts/failover-drill.sh` with `kubectl`, Python 3 and curl from a machine **outside** the failure domain. This is not `scripts/recovery-drill.sh`, which times a rebuild on a new cluster.
+
+```sh
+CANARY_URL=https://canary.example/health  # replace with the approved canary URL
+WORKER=agent-1                            # replace with the approved worker name
+KUBECONFIG=~/kubeconfig-homelab ./scripts/failover-drill.sh census > census.json
+KUBECONFIG=~/kubeconfig-homelab ./scripts/failover-drill.sh \
+  pod sandbox app=failover-canary "$CANARY_URL" --confirm-delete > pod.jsonl
+KUBECONFIG=~/kubeconfig-homelab ./scripts/failover-drill.sh \
+  node "$WORKER" sandbox app=failover-canary "$CANARY_URL" > node.jsonl
+```
+
+- **Census** is read-only: live node leases and taints, workload replica counts, pods sorted by node with live image pull policies and admitted node-failure tolerations, PDBs, StorageClasses and PVC/PV bindings and affinity. An applicable toleration without `tolerationSeconds` has no time limit.
+- **Pod** deletes exactly one Ready, controller-owned pod by UID, with its normal grace period. Direct deletion does not honor PDBs; use only an approved disposable canary with no persistent state. In both drill modes, use a selector matching only the canary Pod and a dedicated Service with that pod as its sole backend. Use a URL that exercises that Service, returns uncached 2xx only when it is working, and carries no credentials.
+- **Node** is read-only. After approval, and only after the driver prints `Armed`, stop or isolate the selected **worker** out of band and record that time separately. Leave the control plane and probe client running; ensure an eligible surviving node can host the canary. Do not drain for this test: a drain does not measure heartbeat detection or taint-based eviction.
+
+If RBAC forbids EndpointSlice reads, the drill emits a `skipped` event for `endpoint_ready` and uses replacement Pod Ready plus sustained HTTP success instead. If census cannot list Leases or StorageClasses, its `skipped` entries identify which data is unavailable.
+
+The drill emits JSON Lines. Compare `observedAt` and monotonic `elapsedSeconds` across the delete request (or node detection/NoExecute taints), old pod deletion, replacement scheduling, container start, Pod Ready, and EndpointSlice readiness. API reads are sampled, not an audit log; `sourceAt` is the Kubernetes timestamp where available. The old pod may remain Terminating on a disconnected worker; `complete.oldPodGone` distinguishes that from final disappearance. URL samples run once per second; `http_sustained_success` reports the first of three consecutive 2xx responses after the replacement is seen Ready in the EndpointSlices. The default 600-second timeout is adjustable with `--timeout SECONDS`. Compare the same canary and probe location over several runs; note cold/warm image cache and whether the ingress proxy was affected.
+
 ## Troubleshooting
 
 | Symptom | Fix |
