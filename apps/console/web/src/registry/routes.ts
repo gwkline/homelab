@@ -3,6 +3,7 @@
 // bindings can depend on, so no cycle can reach it.
 import { Route } from "effect/ui";
 
+import { AskRoute } from "../ask/ask-route.ts";
 import { EventsRoute } from "../events/events-route.ts";
 import { GalleryRoute } from "../gallery/route-file.ts";
 import { IssuesRoute } from "../issues/issues-route.ts";
@@ -26,6 +27,7 @@ import { WorkloadsRoute } from "../workloads/workloads-route.ts";
 // The 404 catch-all stays last — Route.union tries members in order.
 // oxlint-disable-next-line sort-keys -- route order is semantic here
 export const AppRoute = Route.union({
+  Ask: AskRoute,
   Gallery: GalleryRoute,
   Issues: IssuesRoute,
   Knowledge: KnowledgeRoute,

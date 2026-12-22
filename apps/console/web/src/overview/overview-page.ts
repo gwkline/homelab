@@ -1,5 +1,6 @@
 import type { MachinesWatch } from "@homelab/api/machines";
 import { PageLayout } from "@homelab/design/PageLayout";
+import { machineState } from "@homelab/domain/machine";
 import { Layer } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Component } from "effect/ui";
@@ -9,7 +10,6 @@ import { readStream } from "../data/reading.ts";
 import { JobsClientLive } from "../jobs/jobs-client.ts";
 import { WatchBatch } from "../jobs/jobs-queries.ts";
 import { MachineQueries } from "../machines/queries.ts";
-import { machineState } from "../machines/readiness.ts";
 import { AppRoute } from "../registry/routes.ts";
 import {
   WatchWorkloads,

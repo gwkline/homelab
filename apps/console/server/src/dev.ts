@@ -20,6 +20,7 @@ import {
 } from "@homelab/victoriametrics/fake";
 import { Clock, Layer } from "effect";
 
+import { AskModelFixture } from "./ask/model.ts";
 import { pinnedClock } from "./dev-clock.ts";
 import { KnowledgeSearchFixture } from "./knowledge/knowledge-search-fixture.ts";
 import { LocalDiskFixtureSource } from "./local-disk-fixture.ts";
@@ -124,6 +125,7 @@ const server = consoleServer(
   localDiskFixture,
   KnowledgeSearchFixture(knowledgeFixtureState),
   LogSearchFixture,
+  AskModelFixture,
   // slop: the dev entry selects the local fixture availability.
   modelsFixture(fixtureEnvironment.CONSOLE_FIXTURE_MODELS_OFFLINE === "true")
 ).pipe(

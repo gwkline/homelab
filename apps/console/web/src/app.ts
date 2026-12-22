@@ -21,7 +21,6 @@ import {
   isReferenceRoute,
   referencePages,
 } from "./shell/route-helpers.ts";
-import type { ReferenceRoute } from "./shell/route-helpers.ts";
 import { SearchTrigger } from "./shell/search-trigger.ts";
 import {
   focusMobileMenuClose,
@@ -144,12 +143,6 @@ const ShellHeader = AppDef.fragment(
     )
 );
 
-const ReferencePage = AppDef.fragment((h, route: ReferenceRoute) =>
-  h.children[referencePages[route._tag]]({
-    fallback: (state) => lazyFallback(h, state),
-  })
-);
-
 const AppNoDeps = AppDef.make({
   init: ($) => ({
     action: null,
@@ -249,7 +242,9 @@ const pageFor = AppDef.fragment((h, model: { route: AppRoute }) => {
     });
   }
   if (isReferenceRoute(model.route)) {
-    return ReferencePage(h, model.route);
+    return h.children[referencePages[model.route._tag]]({
+      fallback: (state) => lazyFallback(h, state),
+    });
   }
   if (model.route._tag.startsWith("Job")) {
     return h.children.jobs({ fallback: (state) => lazyFallback(h, state) });

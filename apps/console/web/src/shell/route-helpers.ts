@@ -4,6 +4,7 @@ export const isPodRoute = (route: AppRoute): boolean =>
   route._tag === "Pods" || route._tag === "Pod";
 
 export const referencePages = {
+  Ask: "ask",
   Events: "events",
   Knowledge: "knowledge",
   Logs: "logs",
