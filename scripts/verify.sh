@@ -157,15 +157,12 @@ check_kustomize() {
     [[ -f "$d/kustomization.yaml" ]] || continue
     k_dirs+=("$d")
   done
-  local running=0
   for d in "${k_dirs[@]}"; do
+    while (($(jobs -rp | wc -l) >= jobs)); do
+      wait -n || true
+    done
     kubectl kustomize "$d" >"$work/render/${d//\//_}.yaml" &
     k_pids+=("$!")
-    running=$((running + 1))
-    if ((running >= jobs)); then
-      wait -n || true
-      running=$((running - 1))
-    fi
   done
   for i in "${!k_pids[@]}"; do
     wait "${k_pids[$i]}" || fail "kustomize build: ${k_dirs[$i]}"
@@ -175,15 +172,12 @@ check_kustomize() {
   # All renders as one JSON array. `kubectl label --local` is an offline
   # YAML-to-JSON converter here; the label it adds is never inspected.
   local -a j_pids=()
-  running=0
   for f in "$work/render"/*.yaml; do
+    while (($(jobs -rp | wc -l) >= jobs)); do
+      wait -n || true
+    done
     KUBECONFIG=/dev/null kubectl label --local -f "$f" verify=render -o json >"$work/json/$(basename "$f").json" &
     j_pids+=("$!")
-    running=$((running + 1))
-    if ((running >= jobs)); then
-      wait -n || true
-      running=$((running - 1))
-    fi
   done
   for pid in "${j_pids[@]}"; do
     wait "$pid" || fail 'render YAML to JSON'

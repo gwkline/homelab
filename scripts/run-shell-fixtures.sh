@@ -26,19 +26,16 @@ declare -a pids=()
 declare -a names=()
 declare -a logs=()
 
-running=0
 for idx in "${!tests[@]}"; do
+  while (($(jobs -rp | wc -l) >= jobs)); do
+    wait -n || true
+  done
   t="${tests[$idx]}"
   log="$work/${idx}.log"
   sh "$t" >"$log" 2>&1 &
   pids+=("$!")
   names+=("$t")
   logs+=("$log")
-  running=$((running + 1))
-  if ((running >= jobs)); then
-    wait -n || true
-    running=$((running - 1))
-  fi
 done
 
 failed=0
