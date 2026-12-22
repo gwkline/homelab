@@ -34,6 +34,15 @@ pass() {
   echo "  ok: $1"
 }
 
+scenario() {
+  echo "==> $1"
+  scenario_started=$(date +%s)
+}
+
+scenario_done() {
+  echo "  duration: $(($(date +%s) - scenario_started))s"
+}
+
 KUBE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/console-e2e-kube.XXXXXX")"
 KUBECONFIG="${KUBE_DIR}/config"
 export KUBECONFIG
@@ -77,27 +86,32 @@ wait_for() {
   fail "timed out waiting for: ${desc} (last: ${got:-none})"
 }
 
-echo "==> healthy: the catalog's pods reach their states"
+scenario "crashloop: the API server reports it, not a label"
+kubectl wait -n "${NS_SANDBOX}" pod/crashy --timeout="${WAIT}s" \
+  --for='jsonpath={.status.containerStatuses[?(@.name=="main")].state.waiting.reason}=CrashLoopBackOff' ||
+  fail "timed out or failed waiting for: crashy waits in CrashLoopBackOff"
+pass "crashy waits in CrashLoopBackOff"
+scenario_done
+
+scenario "healthy: the catalog's pods reach their states"
 wait_for "console is Running" agents console "{.status.phase}" Running
 wait_for "knowledge-retrieval is Running" agents knowledge-retrieval "{.status.phase}" Running
 wait_for "worker-x is Running" sandbox worker-x "{.status.phase}" Running
 wait_for "done-job has Succeeded" sandbox done-job "{.status.phase}" Succeeded
 wait_for "builder pods are Running" sandbox builder-7 "{.status.phase}" Running
+scenario_done
 
-echo "==> crashloop: the API server reports it, not a label"
-wait_for "crashy waits in CrashLoopBackOff" sandbox crashy \
-  "{.status.containerStatuses[0].state.waiting.reason}" CrashLoopBackOff
-
-echo "==> api-denied: the console-denied identity is refused"
+scenario "api-denied: the console-denied identity is refused"
 denied="$(kubectl auth can-i list pods -n "${NS_SANDBOX}" \
   --as="system:serviceaccount:${NS_SANDBOX}:console-denied" 2>&1 || true)"
 echo "  can-i list pods as console-denied -> ${denied} (expect no)"
 [ "${denied}" = "no" ] || fail "console-denied can list pods (expected refusal)"
+scenario_done
 
 if [ "${KEEP}" = "1" ]; then
   echo "==> node-down skipped (CONSOLE_E2E_KEEP=1)"
 else
-  echo "==> node-down: one worker stops answering"
+  scenario "node-down: one worker stops answering"
   # Kind nodes are containers on the host; stopping one is the honest
   # way a node goes NotReady — no patching Ready=False by hand.
   NODE="$(kubectl get nodes --no-headers -o custom-columns=NAME:.metadata.name | grep worker | head -n 1 || true)"
@@ -122,6 +136,7 @@ else
     kubectl get node "${NODE}" -o wide >&2 2>&1 || true
     fail "timed out waiting for ${NODE} NotReady (last: ${ready:-none})"
   fi
+  scenario_done
 fi
 
 echo "PASS: every seeded scenario is observable in the cluster"
