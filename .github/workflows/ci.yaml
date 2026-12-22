@@ -162,6 +162,9 @@ jobs:
             sh "$t"
           done
 
+      - name: Factory worker TypeScript fixtures
+        run: node --test apps/factory/worker/tests/*.test.ts
+
       - name: Exercise Photos sharing in disposable containers
         if: github.event_name == 'pull_request'
         timeout-minutes: 12

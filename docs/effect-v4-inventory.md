@@ -59,7 +59,7 @@ Accounting for every in-scope file before the rebuild (see the draft PR descript
 | `reviewer/run-reviewer.sh` | verdict comments, auto-merge | review.test.sh (see tests/reviewer) | port |
 | `reviewer/run-sweeper.sh` (399) | stalled-PR sweeper | sweeper.test.sh (319) | port |
 | `medic/*` | red-PR repair dispatch | medic.test.sh (497) | port |
-| `worker/entrypoint.sh` (616), `prepare.sh` | worker contract, clone isolation, exit codes | entrypoint.test.sh (319), context-eval.sh | port (worker runtime stays shell-thin where the agent CLIs require it; brief.json contract Schema-validated; see PR notes) |
+| `worker/main.ts`, `worker/lifecycle.ts`, `prepare.sh` | worker contract, clone isolation, exit codes | entrypoint.test.ts, brief-validation.test.ts, context-eval.sh | worker runtime ported; prepare retains its independent contract |
 | `worker/brief.schema.json` | the brief contract | entrypoint tests | port (Schema single source; JSON schema generated) |
 | `security/entrypoint.sh` | deterministic scanners | — | port |
 

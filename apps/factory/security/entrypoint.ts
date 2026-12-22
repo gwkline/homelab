@@ -575,7 +575,6 @@ const runSections = (
       args: [
         "apps/factory/security/entrypoint.sh",
         "apps/factory/orchestrator/run.sh",
-        "apps/factory/worker/entrypoint.sh",
       ],
       command: "shellcheck",
       cwd,
