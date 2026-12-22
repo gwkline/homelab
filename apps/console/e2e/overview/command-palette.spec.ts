@@ -3,6 +3,87 @@ import { expect } from "playwright/test";
 
 import { test } from "../parity/harness.ts";
 
+for (const selection of ["mouse", "keyboard"] as const) {
+  test(`a palette action selected by ${selection} opens confirmation before submitting`, async ({
+    console,
+    page,
+  }) => {
+    const submitted: unknown[] = [];
+    await page.route(/\/rpc\/actions\/?$/u, async (route) => {
+      const requests = route.request().postDataJSON();
+      await route.fulfill({
+        json: (Array.isArray(requests) ? requests : [requests]).map(
+          (request) => {
+            if (request.tag === "ExecuteAction") {
+              submitted.push(request.payload);
+            }
+            return {
+              _tag: "Exit",
+              exit: {
+                _tag: "Success",
+                value:
+                  request.tag === "CanExecuteActions"
+                    ? true
+                    : {
+                        action: "Restart",
+                        actor: "fixture",
+                        at: "2026-12-22T00:00:00.000Z",
+                        id: "action-1",
+                        phase: "succeeded",
+                        target: request.payload.target,
+                      },
+              },
+              requestId: request.id,
+            };
+          }
+        ),
+      });
+    });
+    await page.goto(console.url);
+    await page.keyboard.press("Control+k");
+    const input = page.getByRole("combobox", { name: "Search commands" });
+    await input.fill("Restart rollout · agents/knowledge-embedder");
+    const result = page.getByRole("option", {
+      name: /Restart rollout · agents\/knowledge-embedder/u,
+    });
+    await expect(result).toBeVisible();
+    await (selection === "mouse" ? result.click() : input.press("Enter"));
+    const dialog = page.getByRole("dialog", { name: "Restart rollout" });
+    await expect(dialog).toBeVisible();
+    expect(submitted).toEqual([]);
+    await dialog.getByRole("button", { name: "Restart rollout" }).click();
+    await expect(
+      page.getByText("Action accepted by Kubernetes.")
+    ).toBeVisible();
+    expect(submitted).toEqual([
+      expect.objectContaining({
+        _tag: "Restart",
+        confirmation: true,
+        kind: "Deployment",
+        target: expect.objectContaining({
+          name: "knowledge-embedder",
+          namespace: "agents",
+        }),
+      }),
+    ]);
+  });
+}
+
+test("clicking a palette object navigates to its detail page", async ({
+  console,
+  page,
+}) => {
+  await page.goto(console.url);
+  await page.keyboard.press("Control+k");
+  const input = page.getByRole("combobox", { name: "Search commands" });
+  await input.fill("agent-2");
+  await page.getByRole("option", { name: "agent-2", exact: true }).click();
+  await expect(page).toHaveURL(/\/machines\/agent-2$/u);
+  await expect(
+    page.getByRole("dialog", { name: "Command palette" })
+  ).toHaveCount(0);
+});
+
 test("the shell palette opens from its shortcut and restores focus on Escape", async ({
   console,
   page,

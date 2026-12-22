@@ -60,6 +60,7 @@
   padding: var(--s2) var(--s3);
   border-radius: var(--r-md);
   color: var(--fg-muted);
+  cursor: pointer;
 }
 
 .palette-result-active {
