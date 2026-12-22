@@ -25,9 +25,7 @@ SANDBOX_OWNED=
 PF_PID=
 
 fail() { echo "FAIL: $1" >&2; exit 1; }
-cleanup() {
-  rc=$?
-  [ -z "$PF_PID" ] || kill "$PF_PID" 2>/dev/null || true
+cleanup_cluster_resources() {
   if [ -n "$SANDBOX_OWNED" ]; then
     kubectl delete namespace sandbox --ignore-not-found --wait=true >/dev/null 2>&1 || true
   fi
@@ -37,6 +35,13 @@ cleanup() {
     kubectl delete clusterrolebinding/console-reader clusterrole/console-reader clusterrole/console-logs --ignore-not-found >/dev/null 2>&1 || true
     kubectl delete serviceaccount console -n "$NS" --ignore-not-found >/dev/null 2>&1 || true
     kubectl delete namespace "$NS" --ignore-not-found --wait=true >/dev/null 2>&1 || true
+  fi
+}
+cleanup() {
+  rc=$?
+  [ -z "$PF_PID" ] || kill "$PF_PID" 2>/dev/null || true
+  if [ "${CONSOLE_E2E_KIND_OWNS_CLEANUP:-0}" != "1" ]; then
+    cleanup_cluster_resources
   fi
   rm -rf "$WORK"
   exit "$rc"
