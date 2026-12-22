@@ -191,7 +191,7 @@ const explanation = (action: ConsoleAction) => {
     return "A controller may replace it. An unmanaged pod will not be restarted.";
   }
   if (action._tag === "RollbackApp") {
-    return `Request restoration of the last known-good app template at ${action.previous.revision}. The deployer must stay paused until you are ready to reapply main.`;
+    return `Request restoration of the last known-good app template at ${action.previous.revision}. You can only request a rollback when the deployer is paused and no sync is running. Resuming the deployer may replace the restored revision.`;
   }
   if (action._tag === "ResumeDeployer") {
     return "The deployer will sync from main again and may replace a rolled-back revision.";

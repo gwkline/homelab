@@ -118,7 +118,10 @@ for (const outcome of ["applied", "failed"] as const) {
     });
     const screenshot = (name: string) =>
       outcome === "applied"
-        ? page.screenshot({ path: info.outputPath(`${name}.png`) })
+        ? page.screenshot({
+            animations: "disabled",
+            path: info.outputPath(`${name}.png`),
+          })
         : undefined;
     const { actions, setOutcome } = await installFixture(page);
     await page.goto(`${console.url}/workloads`);
@@ -140,6 +143,9 @@ for (const outcome of ["applied", "failed"] as const) {
     const rollback = page.getByRole("dialog", { name: title });
     const submit = rollback.getByRole("button", { name: title });
     await expect(rollback).toContainText(previous.revision);
+    await expect(rollback).toContainText(
+      "when the deployer is paused and no sync is running"
+    );
     await expect(submit).toBeDisabled();
     await rollback.getByRole("textbox").fill(target.name);
     await expect(submit).toBeEnabled();
@@ -172,7 +178,8 @@ for (const outcome of ["applied", "failed"] as const) {
       .getByRole("listitem")
       .filter({ hasText: "fixture-operator · Roll back app" });
     await expect(auditEntry).toContainText(previous.revision);
-    await auditEntry.screenshot({ path: info.outputPath("audit-entry.png") });
+    await expect(auditEntry).toBeInViewport();
+    await screenshot("audit-entry");
     await page.goto(`${console.url}/workloads`);
     await page.getByRole("button", { name: "Resume deployer" }).click();
     const resume = page.getByRole("dialog", { name: "Resume deployer" });
