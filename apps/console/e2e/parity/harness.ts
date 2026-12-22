@@ -43,7 +43,7 @@ export const startConsole = (
     const authDir = mkdtempSync(path.join(tmpdir(), "console-e2e-"));
     writeFileSync(
       path.join(authDir, "users"),
-      "fixture=fixture@example.test\n"
+      "fixture=fixture@example.test\nviewer=viewer@example.test\n"
     );
     const child = spawn(
       process.execPath,

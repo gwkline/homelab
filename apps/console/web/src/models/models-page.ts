@@ -133,34 +133,35 @@ const Page = ModelsPageDef.make({
   view: (h, model) => {
     const registry = readQuery(h.queries.registry);
     return PageLayout(h, {
-      body: h.div
-        .class("models-page")
-        .children(
-          h.p
-            .class("models-intro")
-            .children(
-              "Check which models are ready and try them with your own examples."
-            ),
-          registry.data === null
-            ? h.p
-                .attrs({ role: "status" })
-                .children(
-                  registry.state === "down"
-                    ? "Model status is unavailable."
-                    : "Checking models…"
-                )
-            : ModelCards(h, registry.data.cards),
-          h.div
-            .class("models-playgrounds")
-            .children(
-              EmailPlayground(
-                h,
-                model,
-                registry.data?.feedbackEnabled === true
-              ),
-              VoicePlayground(h, model)
-            )
-        ),
+      body: h.div.class("models-page").children(
+        h.p
+          .class("models-intro")
+          .children(
+            "Check which models are ready and try them with your own examples."
+          ),
+        registry.data === null
+          ? h.p
+              .attrs({ role: "status" })
+              .children(
+                registry.state === "down"
+                  ? "Model status is unavailable."
+                  : "Checking models…"
+              )
+          : ModelCards(h, registry.data.cards),
+        h.div.class("models-playgrounds").children(
+          EmailPlayground(
+            h,
+            model,
+            registry.data === null
+              ? null
+              : {
+                  allowed: registry.data.feedbackAllowed,
+                  enabled: registry.data.feedbackEnabled,
+                }
+          ),
+          VoicePlayground(h, model)
+        )
+      ),
       layout: "dashboard",
       title: "Models",
     });

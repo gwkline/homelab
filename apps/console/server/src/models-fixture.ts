@@ -1,5 +1,6 @@
-import { Layer } from "effect";
+import { Effect, Layer } from "effect";
 
+import { ModelFeedbackOperator } from "./model-feedback-operator.ts";
 import { makeModelInference, ModelInference } from "./model-inference.ts";
 
 const fixtureFetch: typeof fetch = (input) => {
@@ -47,29 +48,34 @@ const fixtureFetch: typeof fetch = (input) => {
 };
 
 export const modelsFixture = (offline: boolean) =>
-  Layer.succeed(
-    ModelInference,
-    makeModelInference(
-      {
-        classic: {
-          base: offline ? "" : "https://classic.example.test",
-          device: "Apple GPU",
-          version: "v5 archive",
+  Layer.merge(
+    Layer.succeed(
+      ModelInference,
+      makeModelInference(
+        {
+          classic: {
+            base: offline ? "" : "https://classic.example.test",
+            device: "Apple GPU",
+            version: "v5 archive",
+          },
+          current: {
+            base: "https://current.example.test",
+            device: "Apple GPU",
+            version: "v3 keeper",
+          },
+          email: { base: "https://classifier.example.test" },
+          feedbackPath: "/fixture/no-disk-write",
         },
-        current: {
-          base: "https://current.example.test",
-          device: "Apple GPU",
-          version: "v3 keeper",
-        },
-        email: { base: "https://classifier.example.test" },
-        feedbackPath: "/fixture/no-disk-write",
-      },
-      offline
-        ? (input, init) =>
-            new URL(String(input)).hostname === "current.example.test"
-              ? Promise.resolve(new Response(null, { status: 503 }))
-              : fixtureFetch(input, init)
-        : fixtureFetch,
-      () => Promise.resolve()
+        offline
+          ? (input, init) =>
+              new URL(String(input)).hostname === "current.example.test"
+                ? Promise.resolve(new Response(null, { status: 503 }))
+                : fixtureFetch(input, init)
+          : fixtureFetch,
+        () => Promise.resolve()
+      )
+    ),
+    Layer.succeed(ModelFeedbackOperator, (headers) =>
+      Effect.succeed(headers["tailscale-user-login"] === "fixture@example.test")
     )
   );

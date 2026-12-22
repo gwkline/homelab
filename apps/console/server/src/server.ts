@@ -39,6 +39,8 @@ import { LogSearchLive } from "./logs/log-search.ts";
 import type { LogSearchService } from "./logs/log-search.ts";
 import { MachinesRpcHandlers } from "./machines-rpc.ts";
 import { MachinesState } from "./machines-state.ts";
+import { ModelFeedbackOperatorLive } from "./model-feedback-operator.ts";
+import type { ModelFeedbackOperator } from "./model-feedback-operator.ts";
 import { ModelInferenceLive } from "./model-inference.ts";
 import type { ModelInference } from "./model-inference.ts";
 import { modelsRpcLayer } from "./models-rpc.ts";
@@ -198,7 +200,10 @@ const consoleLayer = (
   knowledgeSearch: Layer.Layer<KnowledgeSearchService, Config.ConfigError>,
   logSearch: Layer.Layer<LogSearchService, Config.ConfigError>,
   askModel: typeof AskModelLive,
-  inference: Layer.Layer<ModelInference, Config.ConfigError>
+  inference: Layer.Layer<
+    ModelInference | ModelFeedbackOperator,
+    Config.ConfigError
+  >
 ) =>
   Layer.mergeAll(
     healthRoutes(fold),
@@ -249,9 +254,9 @@ export const consoleServer = (
   logSearch: Layer.Layer<LogSearchService, Config.ConfigError> = LogSearchLive,
   askModel = AskModelLive,
   inference: Layer.Layer<
-    ModelInference,
+    ModelInference | ModelFeedbackOperator,
     Config.ConfigError
-  > = ModelInferenceLive
+  > = Layer.merge(ModelInferenceLive, ModelFeedbackOperatorLive)
 ) =>
   Layer.unwrap(
     Effect.map(port, (listenPort) => {

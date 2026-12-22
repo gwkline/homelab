@@ -80,12 +80,14 @@ export const FeedbackResult = Schema.Literals([
   "unconfigured",
   "unreachable",
   "invalid",
+  "forbidden",
 ]);
 
 export const ModelsRpcs = RpcGroup.make(
   Rpc.make("ListModels", {
     success: Schema.Struct({
       cards: Schema.Array(ModelCard),
+      feedbackAllowed: Schema.Boolean,
       feedbackEnabled: Schema.Boolean,
     }),
   }),

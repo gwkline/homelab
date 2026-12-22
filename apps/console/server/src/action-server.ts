@@ -9,13 +9,14 @@ import {
 } from "@homelab/api/action-policy";
 import { ActionActor, ActionCaller, ActionRpcs } from "@homelab/api/actions";
 import type { AuditEntry } from "@homelab/api/actions";
-import { Clock, Config, Effect, Layer, Predicate, Semaphore } from "effect";
+import { Clock, Config, Effect, Layer, Semaphore } from "effect";
 import { FetchHttpClient, HttpRouter, HttpServerResponse } from "effect/http";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 
 import { appendActionAudit, listActionAudit } from "./action-audit.ts";
 import { actionFailure, kubeTransport } from "./action-kube-transport.ts";
 import { mutate } from "./action-kube.ts";
+import { withoutFrameHeaders } from "./action-serialization.ts";
 import { callerAuth, tailnetCallerFrom } from "./auth/caller.ts";
 import { getDeployerStatus } from "./deployer-action-kube.ts";
 import { getBackupStatus, getPvcStatus } from "./storage-action-kube.ts";
@@ -34,27 +35,7 @@ const callerLayer = Layer.effect(
   )
 );
 
-// The Effect transport combines HTTP and RPC-frame headers. Only the HTTP
-// request may supply identity; drop all frame headers before the merge.
-export const actionSerialization = {
-  ...RpcSerialization.json,
-  makeUnsafe: () => {
-    const parser = RpcSerialization.json.makeUnsafe();
-    return {
-      ...parser,
-      decode: (data: string | Uint8Array) =>
-        parser
-          .decode(data)
-          .map((entry) =>
-            Predicate.isObject(entry) &&
-            Predicate.hasProperty(entry, "_tag") &&
-            entry._tag === "Request"
-              ? { ...entry, headers: [] }
-              : entry
-          ),
-    };
-  },
-};
+export const actionSerialization = withoutFrameHeaders(RpcSerialization.json);
 
 const handlers = ActionRpcs.toLayer(
   Effect.gen(function* () {

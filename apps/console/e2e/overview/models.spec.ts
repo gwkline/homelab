@@ -91,6 +91,60 @@ test("lists models and saves email only when an operator flags a corrected predi
   );
 });
 
+test("viewers can classify but cannot flag, even with operator headers in the RPC frame", async ({
+  console,
+  page,
+}) => {
+  await page.setExtraHTTPHeaders({
+    "tailscale-user-login": "viewer@example.test",
+  });
+  await page.goto(`${console.url}/models`);
+  const email = page.getByRole("region", {
+    name: "Email classifier playground",
+  });
+  await email.getByRole("textbox", { name: "Subject" }).fill("Fixture subject");
+  await email.getByRole("button", { name: "Classify email" }).click();
+  await expect(
+    email.getByText("Only Console operators can flag misclassifications.")
+  ).toBeVisible();
+  await expect(
+    email.getByRole("button", { name: "Flag misclassification" })
+  ).toHaveCount(0);
+  const response = await page.evaluate(() => {
+    const socket = new WebSocket(`ws://${location.host}/rpc/models`);
+    const { promise, reject, resolve } = Promise.withResolvers<string>();
+    socket.addEventListener("error", reject, { once: true });
+    socket.addEventListener(
+      "message",
+      ({ data }) => {
+        socket.close();
+        resolve(String(data));
+      },
+      { once: true }
+    );
+    socket.addEventListener(
+      "open",
+      () =>
+        socket.send(
+          `${JSON.stringify({
+            _tag: "Request",
+            headers: [["tailscale-user-login", "fixture@example.test"]],
+            id: "1",
+            payload: {
+              correctLabel: "archive",
+              email: { from: "", snippet: "", subject: "Fixture subject" },
+              predictedLabel: "respond",
+            },
+            tag: "SaveEmailFeedback",
+          })}\n`
+        ),
+      { once: true }
+    );
+    return promise;
+  });
+  expect(response).toContain('"value":"forbidden"');
+});
+
 test("generates one voice or compares with a chosen classic year; prompt and drafts stay ephemeral", async ({
   console,
   page,

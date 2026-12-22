@@ -148,13 +148,23 @@ const Probabilities = (h: H, prediction: typeof EmailPrediction.Type) =>
       )
     );
 
+type FeedbackAccess = { allowed: boolean; enabled: boolean } | null;
+
 const Feedback = (
   h: H,
   model: State,
   predicted: typeof EmailLabel.Type,
-  enabled: boolean
+  access: FeedbackAccess
 ) => {
-  if (!enabled) {
+  if (access === null) {
+    return null;
+  }
+  if (!access.allowed || model.feedbackStatus === "forbidden") {
+    return h.p
+      .class("models-result-meta")
+      .children("Only Console operators can flag misclassifications.");
+  }
+  if (!access.enabled) {
     return h.p
       .class("models-result-meta")
       .children("Training feedback is not configured.");
@@ -206,7 +216,7 @@ const Feedback = (
   );
 };
 
-const EmailResponse = (h: H, model: State, enabled: boolean) => {
+const EmailResponse = (h: H, model: State, access: FeedbackAccess) => {
   const result = model.emailResult;
   if (result === null) {
     return null;
@@ -214,12 +224,12 @@ const EmailResponse = (h: H, model: State, enabled: boolean) => {
   return result._tag === "available"
     ? h.div.children(
         Probabilities(h, result.prediction),
-        Feedback(h, model, result.prediction.label, enabled)
+        Feedback(h, model, result.prediction.label, access)
       )
     : ModelUnavailable(h, result._tag);
 };
 
-export const EmailPlayground = (h: H, model: State, enabled: boolean) => {
+export const EmailPlayground = (h: H, model: State, access: FeedbackAccess) => {
   const locked = model.emailBusy || model.feedbackBusy;
   return h.section
     .class("model-playground")
@@ -273,6 +283,6 @@ export const EmailPlayground = (h: H, model: State, enabled: boolean) => {
             variant: "primary",
           })
         ),
-      EmailResponse(h, model, enabled)
+      EmailResponse(h, model, access)
     );
 };
