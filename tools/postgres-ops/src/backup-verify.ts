@@ -1,3 +1,6 @@
+import { realpathSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import { Process } from "@homelab/process";
 import { ProcessLive } from "@homelab/process/live";
@@ -277,7 +280,11 @@ export const verifyBackup = Effect.fnUntraced(function* verifyBackup(
   output.stdout(`PASS: backup run + restore test into ${scratch} succeeded\n`);
 });
 
-if (import.meta.main) {
+const [, entry] = process.argv;
+if (
+  entry !== undefined &&
+  pathToFileURL(realpathSync(entry)).href === import.meta.url
+) {
   const output: Output = {
     stderr: (text) => {
       process.stderr.write(text);
