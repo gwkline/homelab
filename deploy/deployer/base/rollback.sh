@@ -46,12 +46,11 @@ if ! printf '%s' "$current" | jq -e --arg id "$id" '.metadata.annotations["deplo
   if ! patch=$(printf '%s' "$current" | rollback_patch "$request"); then
     finish failed "The workload or its previous good revision changed."
   fi
-  if ! kubectl -n "$namespace" patch "$workload" --type=json -p "$patch" --request-timeout=10s; then
+  if ! current=$(kubectl -n "$namespace" patch "$workload" --type=json -p "$patch" -o json --request-timeout=10s); then
     finish failed "Kubernetes did not confirm the rollback patch."
   fi
 fi
 recover_stateful_rollback() {
-  generation=$(printf '%s' "$current" | jq -er '.metadata.generation') || return 1
   kubectl -n "$namespace" wait "$workload" --for="jsonpath={.status.observedGeneration}=$generation" --timeout=30s || return 1
   observed=$(kubectl -n "$namespace" get "$workload" -o json --request-timeout=10s) || return 1
   identity=$(printf '%s' "$observed" | jq -er --arg generation "$generation" --arg id "$id" '
@@ -78,10 +77,10 @@ $victims
 EOF
 }
 
+generation=$(printf '%s' "$current" | jq -er '.metadata.generation')
 case "$workload" in
   statefulset/*)
-    if ! current=$(kubectl -n "$namespace" get "$workload" -o json --request-timeout=10s) ||
-      ! recover_stateful_rollback; then
+    if ! recover_stateful_rollback; then
       finish failed "The deployer could not recover pods from the old StatefulSet revision."
     fi
     ;;
@@ -89,4 +88,9 @@ esac
 if ! kubectl -n "$namespace" rollout status "$workload" --timeout=150s; then
   finish failed "The restored revision did not finish rolling out."
 fi
+if ! current=$(kubectl -n "$namespace" get "$workload" -o json --request-timeout=10s) ||
+  ! patch=$(printf '%s' "$current" | confirmed_rollback_patch "$request" "$generation"); then
+  finish failed "The workload changed before the deployer could confirm the restored revision."
+fi
+kubectl -n "$namespace" patch "$workload" --type=merge -p "$patch" --request-timeout=10s
 finish applied "The restored revision finished rolling out."

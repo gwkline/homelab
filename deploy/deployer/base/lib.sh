@@ -135,10 +135,27 @@ rollback_patch() {
       {op: "test", path: "/metadata/resourceVersion", value: $meta.resourceVersion},
       {op: "replace", path: "/spec/template", value: $prior.template},
       {op: "replace", path: "/metadata/annotations/deployer.homelab~1revision", value: $prior.revision},
-      {op: "replace", path: "/metadata/annotations/deployer.homelab~1history",
-        value: ({good: $prior, previous: null} | tojson)},
       {op: "add", path: "/metadata/annotations/deployer.homelab~1rollback-id", value: $request.id}
     ]
+  '
+}
+
+confirmed_rollback_patch() {
+  jq -ec --argjson request "$1" --argjson generation "$2" '
+    '"$template_jq"'
+    .metadata as $meta |
+    select($meta.uid == $request.app.uid and $meta.generation == $generation and
+      $meta.annotations["deployer.homelab/rollback-id"] == $request.id and
+      $meta.annotations["deployer.homelab/revision"] == $request.previous.revision) |
+    ($meta.annotations["deployer.homelab/history"] | fromjson) as $history |
+    template as $template |
+    (if $history.good.template == $template then $history
+     elif $history.previous.template == $template then {good: $history.previous, previous: $history.good}
+     else empty end) as $next |
+    select($next.good.revision == $request.previous.revision and $next.good.at == $request.previous.at) |
+    {metadata: {resourceVersion: $meta.resourceVersion, annotations: {
+      "deployer.homelab/history": ($next | tojson)
+    }}}
   '
 }
 

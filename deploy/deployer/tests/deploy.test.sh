@@ -37,7 +37,18 @@ if good_rollout_patch stale 2026-01-04T00:00:00Z <"$tmp/unchanged.json"; then
 fi
 request='{"id":"request","app":{"uid":"test-app"},"previous":{"revision":"first","at":"2026-01-01T00:00:00Z"}}'
 rollback_patch "$request" <"$tmp/unchanged.json" |
-  jq -e '.[2].value.spec.containers[0].image == "app:v1" and .[3].value == "first" and .[-1].value == "request"' >/dev/null
+  jq -e '.[2].value.spec.containers[0].image == "app:v1" and .[3].value == "first" and .[-1].value == "request" and
+    all(.[]; .path != "/metadata/annotations/deployer.homelab~1history")' >/dev/null
+jq '.metadata.generation = 4 |
+  .metadata.annotations["deployer.homelab/rollback-id"] = "request" |
+  .metadata.annotations["deployer.homelab/revision"] = "first" |
+  .spec.template = (.metadata.annotations["deployer.homelab/history"] | fromjson | .previous.template)' "$tmp/unchanged.json" >"$tmp/restored.json"
+confirmed_rollback_patch "$request" 4 <"$tmp/restored.json" |
+  jq -e '.metadata.annotations["deployer.homelab/history"] | fromjson |
+    .good.revision == "first" and .previous.revision == "second"' >/dev/null
+if confirmed_rollback_patch "$request" 5 <"$tmp/restored.json"; then
+  fail 'recorded rollback confirmation for a different rollout generation'
+fi
 if rollback_patch "$(printf '%s' "$request" | jq '.app.uid = "replacement"')" <"$tmp/unchanged.json"; then
   fail 'allowed rollback of a replacement workload'
 fi
