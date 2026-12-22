@@ -142,12 +142,13 @@ const feedbackAudit = FeedbackAuditRpcs.toLayer(
         if (!actors.has(actor)) {
           return yield* actionFailure("forbidden");
         }
-        return yield* appendActionAudit(send, {
+        yield* appendActionAudit(send, {
           ...entry,
           action: "FlagEmailFeedback",
           actor,
           at: new Date(yield* Clock.currentTimeMillis).toISOString(),
         });
+        return true as const;
       }),
     };
   })

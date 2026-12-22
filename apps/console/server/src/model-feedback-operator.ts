@@ -48,10 +48,12 @@ export const ModelFeedbackOperatorLive = Layer.effect(
                 })
               ),
               url: endpoint.value.replace(/\/$/u, "") + suffix,
-            })
+            }).pipe(
+              Layer.provide(
+                Layer.merge(RpcSerialization.layerJson, FetchHttpClient.layer)
+              )
+            )
           ),
-          Effect.provide(RpcSerialization.layerJson),
-          Effect.provide(FetchHttpClient.layer),
           Effect.provideService(FetchHttpClient.RequestInit, {
             redirect: "error",
           }),
@@ -70,8 +72,7 @@ export const ModelFeedbackOperatorLive = Layer.effect(
             const client = yield* RpcClient.make(FeedbackAuditRpcs, {
               disableTracing: true,
             });
-            yield* client.RecordEmailFeedback(entry);
-            return true;
+            return yield* client.RecordEmailFeedback(entry);
           })
         ).pipe(Effect.map((recorded) => recorded === true)),
       isOperator: (headers) =>

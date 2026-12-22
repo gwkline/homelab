@@ -188,7 +188,7 @@ export const FeedbackAuditRpcs = RpcGroup.make(
   Rpc.make("RecordEmailFeedback", {
     error: ActionError,
     payload: FeedbackAuditRecord,
-    success: Schema.Void,
+    success: Schema.Literal(true),
   }).middleware(ActionCaller)
 );
 
