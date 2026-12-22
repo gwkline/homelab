@@ -5,6 +5,7 @@ import { Effect, Option, Schema } from "effect";
 import { log, REFUSED, tools } from "../resource-guard/config.ts";
 import type { Environment } from "../resource-guard/config.ts";
 import { guard } from "../resource-guard/guard.ts";
+import type { Argument } from "../resource-guard/linux.ts";
 import { isMain, launchArguments, runMain } from "../resource-guard/runtime.ts";
 import { defaultMap } from "./installer.ts";
 
@@ -14,7 +15,7 @@ const parseMap = Schema.decodeUnknownSync(
 
 const shim = Effect.fnUntraced(function* shim(
   invoked: string | undefined,
-  args: readonly string[],
+  args: readonly Argument[],
   env: Environment
 ) {
   const tool = tools.find((name) => name === invoked);

@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 
 import { it } from "@effect/vitest";
@@ -185,6 +186,33 @@ it(
     assert.equal(result.status, 23, result.stderr);
     assert.deepEqual(JSON.parse(result.stdout), [args, "7", env.NODE_OPTIONS]);
     assert.notInclude(result.stderr, "must-not-run");
+  })
+);
+
+it(
+  "passes a non-UTF-8 filename unchanged with and without supervision",
+  withFixture((f) => {
+    const file = Buffer.concat([Buffer.from(f.path("file-")), Buffer.of(255)]);
+    writeFileSync(file, "raw filename");
+    for (const enabled of ["0", "1"]) {
+      const result = spawnSync(
+        "/bin/sh",
+        [
+          "-c",
+          'exec "$1" build --tool npm -- /bin/cat "$2$(printf \'\\377\')"',
+          "raw-argv",
+          cliPath,
+          f.path("file-"),
+        ],
+        {
+          env: { ...f.env, WORK_RESOURCE_GUARD: enabled },
+          encoding: "utf-8",
+          timeout: 7000,
+        }
+      );
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stdout, "raw filename");
+    }
   })
 );
 

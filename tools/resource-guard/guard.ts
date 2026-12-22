@@ -26,7 +26,7 @@ import {
   startChild,
   writeOwner,
 } from "./linux.ts";
-import type { Child, Command, Probe, Signal } from "./linux.ts";
+import type { Argument, Child, Command, Probe, Signal } from "./linux.ts";
 
 const sleep = (seconds: number) =>
   Effect.sleep(Math.min(seconds * 1000, 2_147_483_647));
@@ -253,19 +253,19 @@ export const serializedBuild = Effect.fnUntraced(function* serializedBuild(
   );
 });
 
-const isHelp = (arg: string | undefined) => arg === "--help" || arg === "-h";
-const isMode = (arg: string | undefined) => arg === "run" || arg === "build";
+const isHelp = (arg: Argument | undefined) => arg === "--help" || arg === "-h";
+const isMode = (arg: Argument | undefined) => arg === "run" || arg === "build";
 
 const parseTool = (
-  args: readonly string[]
-): { tool: Tool; rest: readonly string[] } | undefined => {
+  args: readonly Argument[]
+): { tool: Tool; rest: readonly Argument[] } | undefined => {
   const [flag, name] = args;
   if (flag === "--tool") {
     const tool = tools.find((value) => value === name);
     if (tool) {
       return { rest: args.slice(2), tool };
     }
-  } else if (flag?.startsWith("--tool=")) {
+  } else if (typeof flag === "string" && flag.startsWith("--tool=")) {
     const tool = tools.find((value) => value === flag.slice("--tool=".length));
     if (tool) {
       return { rest: args.slice(1), tool };
@@ -274,7 +274,7 @@ const parseTool = (
 };
 
 export const guard = Effect.fnUntraced(function* guard(
-  argv: readonly string[],
+  argv: readonly Argument[],
   env: Environment
 ) {
   const [mode, ...args] = argv;
@@ -299,7 +299,10 @@ export const guard = Effect.fnUntraced(function* guard(
     return 2;
   }
   const command: Command = [name, ...commandArgs];
-  if (!enabled(env) || (build && readonlyCommand(build.tool, commandArgs))) {
+  if (
+    !enabled(env) ||
+    (build && readonlyCommand(build.tool, commandArgs.map(String)))
+  ) {
     return yield* execCommand(command, env);
   }
   const config = yield* Effect.option(

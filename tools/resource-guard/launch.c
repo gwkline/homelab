@@ -32,10 +32,54 @@ static int exec_command(char **args) {
     return status;
 }
 
+static int hex_value(unsigned char digit) {
+    if (digit >= '0' && digit <= '9') return digit - '0';
+    if (digit >= 'a' && digit <= 'f') return digit - 'a' + 10;
+    return -1;
+}
+
+static int exec_bytes(char **args) {
+    char **output = args;
+    char **input = args;
+    while (*input) {
+        const char *type = *input++;
+        if (strcmp(type, "s") == 0 && *input) {
+            *output++ = *input++;
+        } else if (strcmp(type, "b") == 0 && *input) {
+            size_t size = 1;
+            for (char **chunk = input; *chunk && **chunk; chunk++) {
+                size += strlen(*chunk) / 2;
+            }
+            char *decoded = malloc(size);
+            if (!decoded) return 126;
+            char *byte = decoded;
+            while (*input && **input) {
+                const char *hex = *input++;
+                while (*hex) {
+                    int high = hex_value(*hex++);
+                    int low = hex_value(*hex);
+                    if (high < 0 || low < 0 || !(high || low)) return 126;
+                    *byte++ = (char)(high * 16 + low);
+                    hex++;
+                }
+            }
+            if (!*input) return 126;
+            input++;
+            *byte = '\0';
+            *output++ = decoded;
+        } else {
+            return 126;
+        }
+    }
+    *output = NULL;
+    return *args ? exec_command(args) : 126;
+}
+
 int main(int argc, char **argv) {
     const char *name = strrchr(argv[0], '/');
     name = name ? name + 1 : argv[0];
     if (strcmp(name, "work-guard-exec") == 0 && argc > 1) return exec_command(argv + 1);
+    if (strcmp(name, "work-guard-exec-bytes") == 0) return exec_bytes(argv + 1);
 
     const char *script = strcmp(name, "work-resource-guard") == 0 ? "guard.mjs" :
         strcmp(name, "install-work-build-shims") == 0 ? "install.mjs" : "shim.mjs";

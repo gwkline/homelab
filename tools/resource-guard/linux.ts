@@ -12,13 +12,35 @@ import type { Environment } from "./config.ts";
 
 export { closeSync as closeLock } from "node:fs";
 
-export type Command = readonly [string, ...string[]];
+export type Argument = string | Buffer;
+export type Command = readonly [Argument, ...Argument[]];
 export type Signal = "SIGTERM" | "SIGINT";
 export type Probe = (
   path: string
 ) => bigint | number | Promise<bigint | number>;
 export const launcher = paths.resolve(import.meta.dirname, "launch");
 const execArgv0 = "work-guard-exec";
+
+const execArguments = ([name, ...args]: Command) => {
+  const command = [name, ...args];
+  if (command.every((arg) => typeof arg === "string")) {
+    return { args: command, argv0: execArgv0 };
+  }
+  const encoded: string[] = [];
+  for (const arg of command) {
+    if (typeof arg === "string") {
+      encoded.push("s", arg);
+    } else {
+      encoded.push("b");
+      // Stay below Linux's per-argument size limit after hex encoding.
+      for (let offset = 0; offset < arg.length; offset += 16_384) {
+        encoded.push(arg.subarray(offset, offset + 16_384).toString("hex"));
+      }
+      encoded.push("");
+    }
+  }
+  return { args: encoded, argv0: "work-guard-exec-bytes" };
+};
 
 export const availableBytes = async (
   path: string,
@@ -43,7 +65,8 @@ export const execCommand = (
   env: Environment
 ): Effect.Effect<number> =>
   Effect.sync(() => {
-    process.execve?.(launcher, [execArgv0, ...command], env);
+    const { argv0, args } = execArguments(command);
+    process.execve?.(launcher, [argv0, ...args], env);
     log("command could not be started");
     return 127;
   });
@@ -58,8 +81,9 @@ export const startChild = async (
   command: Command,
   env: Environment
 ): Promise<Child> => {
-  const child = spawn(launcher, command, {
-    argv0: execArgv0,
+  const { argv0, args } = execArguments(command);
+  const child = spawn(launcher, args, {
+    argv0,
     detached: true,
     env,
     stdio: "inherit",
