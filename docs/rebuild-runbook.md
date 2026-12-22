@@ -19,18 +19,18 @@ Only documented sources; anything else you need is a drill finding (section 6).
 
 | Component | Version | Pinned in |
 | --- | --- | --- |
-| k3s | `v1.36.4+k3s1` | `bootstrap/bootstrap.sh` (`K3S_VERSION`, sha256-verified installer) |
-| tailscaled | `1.102.4` | `bootstrap/bootstrap.sh` (`TAILSCALE_VERSION`, sha256-verified installer) |
-| External Secrets Operator | chart 2.10.0 (vendored render) | `deploy/eso/base/eso.yaml` |
+| k3s | `v1.36.6+k3s1` | `tools/host-ops/src/versions.ts` (`K3S_VERSION`, sha256-verified installer) |
+| tailscaled | `1.104.7` | `tools/host-ops/src/versions.ts` (`TAILSCALE_VERSION`, sha256-verified installer) |
+| External Secrets Operator | chart 2.15.0 (vendored render) | `deploy/eso/base/eso.yaml` |
 | CloudNativePG | 1.30.0 | `deploy/cnpg/base` |
-| Sigstore policy-controller chart | `0.10.8` | this runbook, `scripts/recovery-drill.sh` |
-| Tailscale operator chart | `1.104.7` | this runbook, `scripts/recovery-drill.sh`, `deploy/tailscale/values.yaml` |
+| Sigstore policy-controller chart | `0.10.8` | this runbook, `tools/host-ops/src/versions.ts` |
+| Tailscale operator chart | `1.104.7` | this runbook, `tools/host-ops/src/versions.ts`, `deploy/tailscale/values.yaml` |
 
 Upgrading k3s/Tailscale: [runbook-server-cluster.md](runbook-server-cluster.md#upgrading-pinned-k3s--tailscale).
 
 ## 3. Procedure
 
-Run from the repo root with `KUBECONFIG` pointing at the new cluster. `scripts/recovery-drill.sh` runs steps 3.2–3.8 and times each (section 4).
+Run from the repo root with `KUBECONFIG` pointing at the new cluster. `node tools/host-ops/src/recovery-drill-main.ts` runs steps 3.2–3.8 and times each (section 4).
 
 ### 3.1 Node
 
@@ -42,7 +42,7 @@ git clone https://github.com/gwkline/homelab.git && cd homelab
 
 Fetch the kubeconfig to the driver ([runbook-server-cluster.md](runbook-server-cluster.md) step 4) and confirm `kubectl get nodes` is Ready. Join agent nodes now or later.
 
-The server must come back on the address in `clusters/home/node/node.yaml` (its DHCP reservation). Otherwise update that file before the core set, or the API allowances in the NetworkPolicies point at the old address: `kubectl get endpointslices -n default -l kubernetes.io/service-name=kubernetes` shows the live one. `scripts/rebuild-check.sh` (3.8) compares them.
+The server must come back on the address in `clusters/home/node/node.yaml` (its DHCP reservation). Otherwise update that file before the core set, or the API allowances in the NetworkPolicies point at the old address: `kubectl get endpointslices -n default -l kubernetes.io/service-name=kubernetes` shows the live one. `node tools/host-ops/src/rebuild-check-main.ts` (3.8) compares them.
 
 ### 3.2 External Secrets Operator
 
@@ -61,7 +61,7 @@ kubectl -n external-secrets rollout status deploy/external-secrets
 
 ```sh
 kubectl apply -k deploy/namespaces/base
-./scripts/create-onepassword-service-account.sh   # external-secrets only; the ClusterSecretStore reads it
+node tools/host-ops/src/onepassword-sa-main.ts   # external-secrets only; the ClusterSecretStore reads it
 ```
 
 That is the only hand-entered secret. Everything else, including the Postgres owner-role password (item `knowledge-db`), syncs from 1Password with the core set ([secrets-inventory.md](secrets-inventory.md)).
@@ -117,7 +117,7 @@ kubectl apply -k deploy/operator-policies/base
 ### 3.8 Verify
 
 ```sh
-./scripts/rebuild-check.sh --phase cluster
+node tools/host-ops/src/rebuild-check-main.ts --phase cluster
 ```
 
 It fails on any of these:
@@ -133,7 +133,7 @@ It fails on any of these:
 - no deployer success in 9 minutes;
 - a tailnet UI not answering HTTPS.
 
-It also lists live objects the repo doesn't define, as a report rather than a failure. After 3.10, `./scripts/rebuild-check.sh` (all phases) adds the checks that need the manual steps.
+It also lists live objects the repo doesn't define, as a report rather than a failure. After 3.10, `node tools/host-ops/src/rebuild-check-main.ts` (all phases) adds the checks that need the manual steps.
 
 ### 3.9 Knowledge
 
@@ -156,15 +156,15 @@ Then prove postgres: `scripts/pg-smoke.sh seed && scripts/pg-smoke.sh restart &&
 | CLI logins (Claude, Codex) | log in again inside hermes/t3code (PVC homes start empty) |
 | Console | open `https://console.<tailnet>.ts.net` over HTTPS and verify the read-only Machines view. The suffix comes from its Ingress status ([deploy/tailscale/README.md](../deploy/tailscale/README.md#tailnet-dns-suffix)) |
 
-Then `./scripts/rebuild-check.sh --phase manual` (the hermes gateway is running).
+Then `node tools/host-ops/src/rebuild-check-main.ts --phase manual` (the hermes gateway is running).
 
 ## 4. Timed drill
 
 ```sh
-./scripts/recovery-drill.sh --from "$DRILL_START"   # prompts for the 1Password token unless OP_SERVICE_ACCOUNT_TOKEN is set
+node tools/host-ops/src/recovery-drill-main.ts --from "$DRILL_START"   # prompts for the 1Password token unless OP_SERVICE_ACCOUNT_TOKEN is set
 ```
 
-Runs and times: ESO → namespaces + 1Password token → image policy → CNPG → core set → Tailscale operator and operator-namespace policies → pods ready → tailnet HTTPS → first deployer success → `rebuild-check.sh --phase cluster`, then prints per-stage times and total RTO. Any failed stage fails the drill. It stops at the cluster phase: 3.10 needs a human, so time it separately as the manual phase.
+Runs and times: ESO → namespaces + 1Password token → image policy → CNPG → core set → Tailscale operator and operator-namespace policies → pods ready → tailnet HTTPS → first deployer success → `rebuild-check` (`--phase cluster`), then prints per-stage times and total RTO. Any failed stage fails the drill. It stops at the cluster phase: 3.10 needs a human, so time it separately as the manual phase.
 
 ## 5. Drill log
 

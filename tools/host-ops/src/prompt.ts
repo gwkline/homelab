@@ -1,0 +1,112 @@
+import { openSync, readSync, closeSync } from "node:fs";
+import { ReadStream } from "node:tty";
+
+import { Context, Effect, Layer } from "effect";
+
+import type { HostOpsError } from "./errors.ts";
+import { hostOpsError } from "./errors.ts";
+
+export interface SecretPromptShape {
+  readonly readSecret: (prompt: string) => Effect.Effect<string, HostOpsError>;
+}
+
+export class SecretPrompt extends Context.Service<
+  SecretPrompt,
+  SecretPromptShape
+>()("homelab/HostOps/SecretPrompt") {}
+
+const readLineFromTtyHidden = (prompt: string): string => {
+  const fd = openSync("/dev/tty", "r+");
+  const ttyStream = new ReadStream(fd);
+  const wasRaw = ttyStream.isRaw;
+  try {
+    process.stderr.write(prompt);
+    ttyStream.setRawMode(true);
+    const bytes: number[] = [];
+    const buf = Buffer.alloc(1);
+    for (;;) {
+      const n = readSync(fd, buf, 0, 1, null);
+      if (n <= 0) {
+        break;
+      }
+      const [b] = buf;
+      if (b === undefined) {
+        break;
+      }
+      if (b === 3) {
+        process.stderr.write("\n");
+        throw new Error("interrupted");
+      }
+      if (b === 10 || b === 13) {
+        process.stderr.write("\n");
+        break;
+      }
+      if (b === 127 || b === 8) {
+        bytes.pop();
+        continue;
+      }
+      bytes.push(b);
+    }
+    return Buffer.from(bytes).toString("utf-8");
+  } finally {
+    try {
+      ttyStream.setRawMode(wasRaw);
+    } catch {
+      // Ignore tty restore errors on teardown.
+    }
+    ttyStream.destroy();
+    try {
+      closeSync(fd);
+    } catch {
+      // Ignore already-closed fd.
+    }
+  }
+};
+
+const readStdinAll = (): Effect.Effect<string, HostOpsError> =>
+  Effect.callback<string, HostOpsError>((resume) => {
+    const chunks: Buffer[] = [];
+    const onData = (chunk: Buffer | string): void => {
+      chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+    };
+    const onEnd = (): void => {
+      cleanup();
+      resume(Effect.succeed(Buffer.concat(chunks).toString("utf-8")));
+    };
+    const onError = (err: Error): void => {
+      cleanup();
+      resume(
+        Effect.fail(hostOpsError("io", `failed reading stdin: ${err.message}`))
+      );
+    };
+    const cleanup = (): void => {
+      process.stdin.off("data", onData);
+      process.stdin.off("end", onEnd);
+      process.stdin.off("error", onError);
+    };
+    process.stdin.on("data", onData);
+    process.stdin.on("end", onEnd);
+    process.stdin.on("error", onError);
+    process.stdin.resume();
+    return Effect.sync(cleanup);
+  });
+
+export const SecretPromptLive: Layer.Layer<SecretPrompt> = Layer.succeed(
+  SecretPrompt
+)(
+  SecretPrompt.of({
+    readSecret: (prompt) =>
+      process.stdin.isTTY
+        ? Effect.try({
+            catch: (cause) =>
+              hostOpsError(
+                "io",
+                `failed reading secret from tty: ${String(cause)}`
+              ),
+            try: () => readLineFromTtyHidden(prompt),
+          })
+        : readStdinAll().pipe(
+            Effect.map((text) => text.replace(/[\r\n]+$/u, ""))
+          ),
+  })
+);

@@ -50,7 +50,7 @@ The [inactive Photos credential manifests](../deploy/photos/credentials.yaml) ar
 
 | Secret (keys) | Namespace | How | Notes |
 | --- | --- | --- | --- |
-| `onepassword-service-account` (`token`) | external-secrets | `scripts/create-onepassword-service-account.sh` (env, stdin, or hidden prompt; server-side apply) | The bootstrap secret. Rotation: `deploy/eso/README.md` |
+| `onepassword-service-account` (`token`) | external-secrets | `node tools/host-ops/src/onepassword-sa-main.ts` (env, stdin, or hidden prompt; server-side apply) | The bootstrap secret. Rotation: `deploy/eso/README.md` |
 | `work-docker-client` (`ca.pem`, `cert.pem`, `key.pem`, `ports.json`) | work | Generated work-only Docker service CA; private files to server-side apply | Guest-root Docker/API and authenticated fixed guest-service ports only. Read-only work mount; no personal consumer. CA signing key stays in a root-only host authority directory outside guest/pod. This generated service authority is manually managed, not an ESO placeholder |
 
 ## Referenced but not provided

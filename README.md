@@ -36,7 +36,7 @@ Every third-party image this repo deploys, and every Dockerfile base, is pinned 
 
 ## Secrets
 
-Long-lived credentials live in 1Password, and External Secrets syncs them into the cluster through one ClusterSecretStore (`deploy/github-tokens/base/secretstore.yaml`), which only `agents`, `database`, `sandbox`, `tailscale` and `work` may use. The one hand-entered secret is that store's 1Password service-account token, which lives only in the `external-secrets` namespace (`scripts/create-onepassword-service-account.sh`). A credential rotated in 1Password propagates within about an hour. [docs/secrets-inventory.md](docs/secrets-inventory.md) lists every credential and who owns it.
+Long-lived credentials live in 1Password, and External Secrets syncs them into the cluster through one ClusterSecretStore (`deploy/github-tokens/base/secretstore.yaml`), which only `agents`, `database`, `sandbox`, `tailscale` and `work` may use. The one hand-entered secret is that store's 1Password service-account token, which lives only in the `external-secrets` namespace (`node tools/host-ops/src/onepassword-sa-main.ts`). A credential rotated in 1Password propagates within about an hour. [docs/secrets-inventory.md](docs/secrets-inventory.md) lists every credential and who owns it.
 
 ## Security model
 
@@ -62,7 +62,7 @@ Source security model reviewed on 2026-12-13 against `main`. Last read-only live
 
 ```sh
 kubectl apply -k clusters/home                  # converge the core set
-scripts/rebuild-check.sh                        # drift + health sweep
+node tools/host-ops/src/rebuild-check-main.ts   # drift + health sweep
 scripts/new-job.sh my-task 'npm ci && npm test' # one-off sandbox Job, run in a clone of this repo
 ./scripts/verify.sh                             # local checks before a PR
 ```
