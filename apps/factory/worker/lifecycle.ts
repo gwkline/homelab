@@ -1,5 +1,6 @@
 // oxlint-disable promise/prefer-await-to-callbacks -- Effect's API uses callbacks.
 import { open } from "node:fs/promises";
+import { constants } from "node:os";
 import nodePath from "node:path";
 
 import { Effect, FileSystem, Option, Schema, Stream } from "effect";
@@ -9,6 +10,8 @@ import { Brief } from "./brief.ts";
 import type { Citation } from "./brief.ts";
 
 const { dirname, join, resolve, sep } = nodePath;
+const signalNumbers: Readonly<Record<string, number | undefined>> =
+  constants.signals;
 
 const promptPath = "/tmp/task-prompt.txt";
 const agentLog = "/tmp/task-prompt-output.log";
@@ -576,7 +579,7 @@ fi`;
         const input = yield* descriptor(promptPath, "r");
         const output = yield* descriptor(agentLog, "w");
         // POSIX field splitting and pathname expansion, not shell evaluation of WORKER_CMD.
-        return yield* execute(
+        const child = yield* spawner.spawn(
           command(
             "sh",
             ["-c", `exec timeout "$1" \${WORKER_CMD}`, "worker-agent", budget],
@@ -587,6 +590,10 @@ fi`;
             }
           )
         );
+        const status = yield* child.exitStatus;
+        return status._tag === "Exited"
+          ? status.code
+          : 128 + (signalNumbers[status.signal] ?? 0);
       })
     );
     if (agentCode !== 0) {

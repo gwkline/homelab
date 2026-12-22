@@ -169,6 +169,7 @@ echo "patched by fixture" >> README.md
 `
   );
   shim("refuse-cli", "exit 97");
+  shim("signaled-cli", 'echo "agent received signal"; kill -TERM "$$"');
   shim("dash-cli", "printf 'if true; then\\n' > bad.sh");
 });
 
@@ -479,6 +480,14 @@ test("an agent exit 97 is recorded as a failed attempt, not a worker refusal", a
   const input = setup("refuse");
   await run(input, { WORKER_CMD: "refuse-cli" }).result(1);
   assert.equal(input.report().summary, "agent CLI failed (exit 97)");
+  assert.equal(input.report().tests, "not-run");
+});
+
+test("a signaled agent emits its log tail and a failed-attempt report", async () => {
+  const input = setup("signaled-agent");
+  const { log } = await run(input, { WORKER_CMD: "signaled-cli" }).result(1);
+  assert.match(log, /agent received signal/u);
+  assert.equal(input.report().summary, "agent CLI failed (exit 143)");
   assert.equal(input.report().tests, "not-run");
 });
 
