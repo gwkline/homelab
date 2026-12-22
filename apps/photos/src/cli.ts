@@ -1,5 +1,5 @@
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
-import { Console, Effect, Exit } from "effect";
+import { Console, Effect, Exit, Runtime } from "effect";
 import { CliConfig, CliOutput, Command, GlobalFlag } from "effect/cli";
 
 export const run = <Name extends string, I, C, E>(
@@ -24,6 +24,9 @@ export const run = <Name extends string, I, C, E>(
     {
       disableErrorReporting: true,
       teardown: (exit, onExit) => {
+        if (Exit.hasInterrupts(exit)) {
+          return Runtime.defaultTeardown(exit, onExit);
+        }
         if (Exit.isFailure(exit)) {
           process.exitCode = 2;
         }
