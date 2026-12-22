@@ -62,16 +62,18 @@ export const checkConsoleRbac = Effect.fnUntraced(function* (
     "pods",
     "services",
     "ingresses.networking.k8s.io",
-  ]) {
-    yield* checkCanI(env, "no", "get", resource, all);
-  }
-  for (const resource of [
     "namespaces",
     "events",
     "deployments.apps",
     "replicasets.apps",
   ]) {
-    yield* checkCanI(env, "no", "get", resource, []);
+    yield* checkCanI(
+      env,
+      "no",
+      "get",
+      resource,
+      resource === "namespaces" ? [] : all
+    );
   }
   for (const resource of [
     "secrets",
