@@ -124,23 +124,24 @@ test("Knowledge search has no overflow and passes axe across themes and widths",
         const numberedColumns = await page
           .getByRole("columnheader", { name: /^(?:Documents|Chunks)$/u })
           .evaluateAll((headers) =>
-            headers.map((header) => {
-              if (!(header instanceof HTMLTableCellElement)) {
-                throw new Error("Expected a native table header");
-              }
-              const { cellIndex } = header;
-              const cell =
-                header.closest("table")?.tBodies[0]?.rows[0]?.cells[cellIndex];
-              const headingStyle = getComputedStyle(header);
-              const valueStyle = cell && getComputedStyle(cell);
-              return {
-                align: headingStyle.textAlign,
-                insetMatches:
-                  headingStyle.paddingInlineEnd ===
-                  valueStyle?.paddingInlineEnd,
-                spaced: headingStyle.paddingInlineEnd !== "0px",
-              };
-            })
+            headers
+              .filter((header) => header instanceof HTMLTableCellElement)
+              .map((header) => {
+                const { cellIndex } = header;
+                const cell =
+                  header.closest("table")?.tBodies[0]?.rows[0]?.cells[
+                    cellIndex
+                  ];
+                const headingStyle = getComputedStyle(header);
+                const valueStyle = cell && getComputedStyle(cell);
+                return {
+                  align: headingStyle.textAlign,
+                  insetMatches:
+                    headingStyle.paddingInlineEnd ===
+                    valueStyle?.paddingInlineEnd,
+                  spaced: headingStyle.paddingInlineEnd !== "0px",
+                };
+              })
           );
         expect(numberedColumns).toEqual([
           { align: "end", insetMatches: true, spaced: true },
