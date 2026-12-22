@@ -25,7 +25,7 @@ const messages = UiSchema.TaggedEnum({
 });
 const events = UiSchema.TaggedEnum({ Closed: {} });
 
-const Controls = Html.component({
+export const ActionControlsView = Html.component({
   events,
   message: messages,
   model: Schema.Struct({
@@ -137,6 +137,7 @@ const Controls = Html.component({
             onTyped: (value) => messages.NameTyped({ value }),
             open: true,
             title: actionLabels[action._tag],
+            typed: model.name,
           })
         : null,
       ToastStack(h, {
@@ -208,7 +209,7 @@ const failureText = {
     "The outcome is unknown. Check Activity and the object before trying again.",
 } as const;
 
-export const ActionControls = Component.provide(Controls, [
+export const ActionControls = Component.provide(ActionControlsView, [
   ActionCommands,
   ActionQueries,
 ]);
