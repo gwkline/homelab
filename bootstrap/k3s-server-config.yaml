@@ -1,0 +1,27 @@
+# Server-only k3s configuration, installed by bootstrap.sh as
+# /etc/rancher/k3s/config.yaml.d/05-server.yaml on control-plane nodes only.
+# k3s agent (v1.36.6+k3s1) fatally rejects server-only keys such as `disable:`,
+# so these stay separate from bootstrap/k3s-config.yaml.
+# Host-specific values (tls-san) go in config.yaml.d/10-tailnet.yaml.
+
+# Every LoadBalancer uses the Tailscale class, so servicelb only adds svclb
+# DaemonSet pods.
+disable:
+  - traefik
+  - servicelb
+
+# AES-CBC encryption of Secrets in the datastore. An existing cluster needs
+# the `k3s secrets-encrypt` steps in docs/runbook-server-cluster.md as well.
+secrets-encryption: true
+
+kube-apiserver-arg:
+  - audit-policy-file=/etc/rancher/k3s/audit-policy.yaml
+  - audit-log-path=/var/lib/rancher/k3s/server/logs/audit.log
+  - audit-log-maxage=30
+  - audit-log-maxbackup=10
+  - audit-log-maxsize=100
+
+kube-controller-manager-arg:
+  # Finished pods are garbage-collected once more than 200 exist, which covers
+  # Jobs without ttlSecondsAfterFinished and Evicted pods.
+  - terminated-pod-gc-threshold=200
