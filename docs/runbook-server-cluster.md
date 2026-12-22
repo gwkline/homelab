@@ -126,15 +126,15 @@ PVC data on the dead node is gone (local-path). Repos re-clone; unpushed agent w
 
 ### Measure failover on an existing cluster
 
-Use `scripts/failover-drill.sh` with `kubectl`, Python 3 and curl from a machine **outside** the failure domain. This is not `scripts/recovery-drill.sh`, which times a rebuild on a new cluster.
+Use the failover drill with `kubectl` and Node.js 24 from a machine **outside** the failure domain. Run `npm ci` from the repository root first. This is not `scripts/recovery-drill.sh`, which times a rebuild on a new cluster.
 
 ```sh
 CANARY_URL=https://canary.example/health  # replace with the approved canary URL
 WORKER=agent-1                            # replace with the approved worker name
-KUBECONFIG=~/kubeconfig-homelab ./scripts/failover-drill.sh census > census.json
-KUBECONFIG=~/kubeconfig-homelab ./scripts/failover-drill.sh \
+KUBECONFIG=~/kubeconfig-homelab node tools/failover-drill/src/main.ts census > census.json
+KUBECONFIG=~/kubeconfig-homelab node tools/failover-drill/src/main.ts \
   pod sandbox app=failover-canary "$CANARY_URL" --confirm-delete > pod.jsonl
-KUBECONFIG=~/kubeconfig-homelab ./scripts/failover-drill.sh \
+KUBECONFIG=~/kubeconfig-homelab node tools/failover-drill/src/main.ts \
   node "$WORKER" sandbox app=failover-canary "$CANARY_URL" > node.jsonl
 ```
 

@@ -15,8 +15,8 @@
     "lint:fix": "ultracite fix",
     "format": "oxfmt .",
     "format:check": "oxfmt --check .",
-    "typecheck": "npm run typecheck --workspaces && npm --prefix apps/console run typecheck",
-    "test": "npm test --workspaces && npm --prefix apps/console test"
+    "typecheck": "npm run typecheck --workspaces && npm --prefix apps/console run typecheck && npm --prefix tools/failover-drill run typecheck",
+    "test": "npm test --workspaces && npm --prefix apps/console test && npm --prefix tools/failover-drill test"
   },
   "dependencies": {
     "@effect/opentelemetry": "4.2.1"
