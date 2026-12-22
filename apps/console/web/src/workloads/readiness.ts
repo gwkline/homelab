@@ -59,8 +59,12 @@ const zeroTarget = (group: Group, ready: number | undefined): Readiness => {
   };
 };
 
+type Controller = NonNullable<
+  Group["deployment"] | Group["replicaSet"] | Group["statefulSet"]
+>;
+
 export const readinessOf = (group: Group): Readiness => {
-  const controller = group.deployment ?? group.replicaSet;
+  const controller = group.deployment ?? group.replicaSet ?? group.statefulSet;
   if (!controller) {
     return containerState(group);
   }
@@ -78,7 +82,7 @@ export const readinessOf = (group: Group): Readiness => {
   return rolloutState(controller, group.deployment?.updatedReplicas);
 };
 const rolloutState = (
-  controller: NonNullable<Group["deployment"] | Group["replicaSet"]>,
+  controller: Controller,
   updated: number | undefined
 ): Readiness => {
   const { desiredReplicas: target, readyReplicas: ready } = controller;
@@ -127,17 +131,15 @@ const containerNote = (active: Group["pods"], failed: number, kind: string) => {
   return note;
 };
 
-const rolloutNote = (
-  controller: NonNullable<Group["deployment"] | Group["replicaSet"]>,
-  updated: number | undefined
-) => {
+const rolloutNote = (controller: Controller, updated: number | undefined) => {
   const target = controller.desiredReplicas;
-  const blocked = controller.conditions.some(
+  const conditions = "conditions" in controller ? controller.conditions : [];
+  const blocked = conditions.some(
     (c) =>
       (c.type === "ReplicaFailure" && c.status === "True") ||
       (c.type === "Progressing" && c.status === "False")
   );
-  const unavailable = controller.conditions.some(
+  const unavailable = conditions.some(
     (c) => c.type === "Available" && c.status === "False"
   );
   let note = "";
