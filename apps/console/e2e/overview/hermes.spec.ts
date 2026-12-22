@@ -13,6 +13,26 @@ const fixture = {
   task: "Review network availability",
 };
 
+test("uses the local Hermes fixture without a tailnet identity", async ({
+  console,
+  page,
+}) => {
+  await page.setExtraHTTPHeaders({});
+  await page.goto(`${console.url}/hermes`);
+  await expect(page.getByText("Check database backup freshness")).toBeVisible();
+  await page
+    .getByRole("textbox", { name: "Task prompt" })
+    .fill("Local fixture task");
+  await page.getByRole("button", { name: "Review task" }).click();
+  await page
+    .getByRole("dialog", { name: "Start task" })
+    .getByRole("button", { name: "Start task" })
+    .click();
+  await expect(
+    page.getByText("Local fixture task", { exact: true })
+  ).toBeVisible();
+});
+
 test("lists Hermes runs and confirms new and repeated tasks", async ({
   console,
   page,

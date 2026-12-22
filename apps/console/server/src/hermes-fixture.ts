@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
 
-import { HermesRpcs } from "@homelab/api/actions";
+import { ActionActor, ActionCaller, HermesRpcs } from "@homelab/api/actions";
 import type { HermesRun } from "@homelab/api/actions";
 import { Clock, Effect, Layer } from "effect";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 
 import { actionFailure } from "./action-kube-transport.ts";
-import { actionCallerLayer, actionSerialization } from "./action-server.ts";
+import { actionSerialization } from "./action-server.ts";
 
 const hermesFixtureRuns: readonly HermesRun[] = [
   {
@@ -88,7 +88,11 @@ export const hermesFixtureRoute = RpcServer.layerHttp({
   protocol: "http",
 }).pipe(
   Layer.provide(handlers),
-  Layer.provide(actionCallerLayer),
+  Layer.provide(
+    Layer.succeed(ActionCaller, (effect) =>
+      Effect.provideService(effect, ActionActor, "fixture")
+    )
+  ),
   Layer.provide(
     Layer.succeed(RpcSerialization.RpcSerialization, actionSerialization)
   )

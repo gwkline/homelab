@@ -22,7 +22,7 @@ import { hermesActions } from "./hermes-actions.ts";
 import { hermesRuns } from "./hermes-runs.ts";
 import { getBackupStatus, getPvcStatus } from "./storage-action-kube.ts";
 
-export const actionCallerLayer = Layer.effect(
+const actionCallerLayer = Layer.effect(
   ActionCaller,
   Effect.map(
     callerAuth,
