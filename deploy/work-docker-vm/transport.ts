@@ -85,11 +85,14 @@ const serverConnection = (client: TLSSocket, ports: Config["ports"]) => {
     upstream.once("connect", () => {
       clearTimeout(timer);
       const end = () => {
+        if (ending) {
+          return;
+        }
         ending = true;
         upstream.unpipe(client);
         client.unpipe(upstream);
-        upstream.end();
-        client.end();
+        upstream.destroySoon();
+        client.destroySoon();
       };
       upstream.once("end", end);
       client.once("end", end);

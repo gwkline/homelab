@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
-import type { Server } from "node:net";
+import type { Server, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import nodePath from "node:path";
 import { createInterface } from "node:readline";
@@ -188,6 +188,47 @@ it("flushes pending TLS writes after the guest closes", async () => {
   expect(await request(18_080, await identity("client"))).toBe(
     "real-tls-relay"
   );
+});
+
+it("closes the guest connection when the client cancels before the guest response", async () => {
+  const requestReceived = Promise.withResolvers<null>();
+  const guestClosed = Promise.withResolvers<null>();
+  let guestSocket: Socket | undefined;
+  const backend = await listen(
+    createServer({ allowHalfOpen: true }, (socket) => {
+      guestSocket = socket;
+      socket.once("data", () => requestReceived.resolve(null));
+      socket.once("end", () => socket.end(Buffer.alloc(16 * 1024 * 1024)));
+      socket.on("error", () => {});
+      socket.once("close", () => guestClosed.resolve(null));
+    })
+  );
+  const port = await listen(
+    relayServer(
+      { ca: await load("ca.pem"), ...(await identity("server")) },
+      { "18080": backend }
+    )
+  );
+  const client = connect({
+    ...(await identity("client")),
+    ca: await load("ca.pem"),
+    host,
+    port,
+  });
+  try {
+    await once(client, "secureConnect");
+    const headerAndBody = Buffer.alloc(3);
+    headerAndBody.writeUInt16BE(18_080);
+    client.write(headerAndBody);
+    await requestReceived.promise;
+    client.end();
+    await Effect.runPromise(
+      Effect.promise(() => guestClosed.promise).pipe(Effect.timeout("1 second"))
+    );
+  } finally {
+    client.destroy();
+    guestSocket?.destroy();
+  }
 });
 
 it("sends only QMP capabilities and ACPI powerdown, in order, on the Unix socket", async () => {
