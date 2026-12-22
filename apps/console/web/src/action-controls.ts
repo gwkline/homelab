@@ -210,7 +210,7 @@ const withAmount = (
 };
 const explanation = (action: ConsoleAction) => {
   if (action._tag === "CleanupPvc") {
-    return "Permanently removes up to 50 older completed dumps, keeping the newest 14.";
+    return "Permanently removes up to 50 completed dumps older than 14 days, keeping at least the newest 14.";
   }
   if (action._tag === "ExpandPvc") {
     return "Increase the storage request. Kubernetes cannot shrink the volume again.";

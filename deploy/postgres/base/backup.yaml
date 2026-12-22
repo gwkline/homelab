@@ -148,7 +148,7 @@ spec:
                   echo "backup ok $out sha256:$(sha256sum "$out" | cut -d' ' -f1) $(du -h "$out" | cut -f1)"
                   keep=$((RETENTION_DAYS + 1))
                   ls -1t /backup/knowledge-*.dump | tail -n +"$keep" | while read -r old; do
-                    rm -f "$old"
+                    find "$old" -type f -mtime +"$RETENTION_DAYS" -delete
                   done
                   echo "kept $(ls -1 /backup/knowledge-*.dump | wc -l) dump(s)"
           volumes:
@@ -253,6 +253,9 @@ spec:
           containers:
             - name: prune-old-dumps
               image: ghcr.io/cloudnative-pg/postgresql:18.7-202611122305-minimal-trixie@sha256:b98ae0b74a12f20ccff32219be0e33fdd35c7e2e8e73c8bff9173f1128e167d1
+              env:
+                - name: RETENTION_DAYS
+                  value: "14"
               securityContext:
                 allowPrivilegeEscalation: false
                 capabilities:
@@ -277,10 +280,13 @@ spec:
                     set -- "$@" "$dump"
                   done
                   removed=0
-                  while [ "$#" -gt 14 ] && [ "$removed" -lt 50 ]; do
-                    rm -f -- "$1"
+                  while [ "$#" -gt "$RETENTION_DAYS" ] && [ "$removed" -lt 50 ]; do
+                    expired="$(find "$1" -type f -mtime +"$RETENTION_DAYS" -print)"
+                    if [ -n "$expired" ]; then
+                      rm -f -- "$expired"
+                      removed=$((removed + 1))
+                    fi
                     shift
-                    removed=$((removed + 1))
                   done
                   echo "Pruned $removed old completed dump(s)"
           volumes:
