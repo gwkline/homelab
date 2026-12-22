@@ -100,6 +100,19 @@ Or serve the merged model as a local OpenAI-compatible API — see [SERVING.md](
 
 With `--commit`, an aggregate-only baseline (`evals/results/baseline-<tag>.json`) is written into the repo — scores and counts only, never sample text — so each re-train is diffable against v1/v2.
 
+### Regenerate aggregate reports
+
+From the repository root, use Node 24 and the root `npm ci` install. Set `GAVIN_VOICE_LOCAL` to the existing local eval directory (the scorecard defaults to `/Users/gkline/git-dev/gavin-voice-local`).
+
+```sh
+node models/gavin-voice/scripts/scorecard.ts --tag v2 --baseline v1
+node models/gavin-voice/scripts/render-pr-body.ts \
+  "$GAVIN_VOICE_LOCAL/evals/results-v2/results.json" \
+  "$GAVIN_VOICE_LOCAL/evals/results-v2/pr-body.md"
+```
+
+The scorecard compares two `results.json` files and writes `scorecard.md` next to the newer run. For a shared base pass, use `--base-tag`; to reproduce the v3 gate, use `--bars text:2.75,email:2.5,blog:none`. If `generations.json` is present, the scorecard includes hygiene counts only. Both reporters omit prompts, generations and judge notes; the private side-by-side `report.md` is still written only by the Python eval harness.
+
 ## Rebuild / re-train from scratch
 
 ```sh
