@@ -61,12 +61,18 @@ RUN curl -fsSLo "/tmp/trivy_${TRIVY_VERSION}_Linux-64bit.deb" \
   && rm -f "/tmp/trivy_${TRIVY_VERSION}_Linux-64bit.deb" \
   && trivy --version
 
-RUN mkdir -p /task /out /work && chown -R node:node /task /out /work
-USER node
-WORKDIR /work
+WORKDIR /app
+COPY package.json package-lock.json ./
+COPY apps/factory/security/package.json apps/factory/security/
+COPY packages/process/package.json packages/process/
+RUN npm ci -w apps/factory/security --omit=dev --no-audit --no-fund && npm cache clean --force
+COPY apps/factory/security/entrypoint.ts apps/factory/security/
+COPY packages/process/src/ packages/process/src/
 
-COPY --chmod=755 --chown=root:root apps/factory/security/entrypoint.sh /usr/local/bin/entrypoint
 # Shared with the code-pr worker: the Job's initContainer clone step.
 COPY --chmod=755 --chown=root:root apps/factory/worker/prepare.sh /usr/local/bin/prepare
 
-ENTRYPOINT ["/usr/local/bin/entrypoint"]
+RUN mkdir -p /task /out /work && chown -R node:node /task /out /work
+USER node
+WORKDIR /work
+ENTRYPOINT ["node", "/app/apps/factory/security/entrypoint.ts"]
