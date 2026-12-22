@@ -86,7 +86,21 @@ test("drawer is accessible at phone sizes and desktop retains the sidebar", asyn
     expect(results.violations, theme).toEqual([]);
   }
   const links = nav.locator(".sidebar-link");
-  await expect(links).toHaveCount(11);
+  await expect(links).toContainText([
+    "Overview",
+    "Apps",
+    "T3 Code",
+    "Automations",
+    "Activity",
+    "Issues",
+    "Logs",
+    "Knowledge",
+    "Machines",
+    "Network",
+    "Storage",
+    "Pods",
+    "Namespaces",
+  ]);
   const bounds = await links.evaluateAll((items) =>
     items.map((item) => {
       const { height, width, x } = item.getBoundingClientRect();

@@ -20,9 +20,11 @@ import {
 } from "@homelab/victoriametrics/fake";
 import { Clock, Layer } from "effect";
 
+import { AskModelFixture } from "./ask/model.ts";
 import { pinnedClock } from "./dev-clock.ts";
 import { KnowledgeSearchFixture } from "./knowledge/knowledge-search-fixture.ts";
 import { LocalDiskFixtureSource } from "./local-disk-fixture.ts";
+import { LogSearchFixture } from "./logs/log-search-fixture.ts";
 import { consoleServer } from "./server.ts";
 
 const { env: fixtureEnvironment } = process;
@@ -120,7 +122,9 @@ const server = consoleServer(
   kubernetes,
   metrics,
   localDiskFixture,
-  KnowledgeSearchFixture(knowledgeFixtureState)
+  KnowledgeSearchFixture(knowledgeFixtureState),
+  LogSearchFixture,
+  AskModelFixture
 ).pipe(
   clockLayer === undefined
     ? (self) => self

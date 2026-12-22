@@ -32,7 +32,7 @@ There is one database instance, so operand changes interrupt the knowledge servi
 
 ## Backups
 
-`base/backup.yaml`: `CronJob/pg-backup` (02:30 UTC daily) dumps the `knowledge` database in custom format to the dedicated `pg-backup` PVC (5Gi budget, 14-day retention pruned in-job) and prints `backup ok <file> sha256:<digest> <size>` on success. Credentials are the owner-role Secret; TLS is `verify-full` against `pg-primary-ca`. The dump image is the operand pin from `cluster-image-catalog.yaml` — bump the two together.
+`base/backup.yaml`: `CronJob/pg-backup` (02:30 UTC daily) dumps the `knowledge` database in custom format to the dedicated `pg-backup` PVC (5Gi budget). The job prunes dumps older than 14 days while keeping at least the newest 14, and prints `backup ok <file> sha256:<digest> <size>` on success. Credentials are the owner-role Secret; TLS is `verify-full` against `pg-primary-ca`. The dump image is the operand pin from `cluster-image-catalog.yaml` — bump the two together.
 
 Proof, not hope: `KUBECONFIG=~/kubeconfig-homelab ./scripts/pg-backup-verify.sh` runs one backup now, restores the newest dump into a scratch database, compares every table's row count (plus the smoke indexes, when seeded), then drops the scratch database. Run it after first deploy, after each operand bump, and whenever the backup path is touched. For deterministic row-count parity, quiet the ingest writer first — `kubectl -n agents scale deploy knowledge-ingest --replicas=0`, restore it after: a live ingest that lands rows between the dump and the count can produce a churn false-fail (seen live once; the paused run passed clean twice).
 

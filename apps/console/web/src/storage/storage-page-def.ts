@@ -1,4 +1,3 @@
-import type { MachinesWatch } from "@homelab/api/machines";
 import type {
   StorageRange,
   StorageObservation,
@@ -10,11 +9,20 @@ import { Schema } from "effect";
 import { Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
+import { ActionControls } from "../action-controls.ts";
 import { savedViewsChild } from "../collection-saved-views/component.ts";
+import { readQuery } from "../data/reading.ts";
 import { WatchMachines } from "../machines/queries.ts";
 import { AppRoute } from "../registry/routes.ts";
+import { GetBackupStatus } from "./get-backup-status.ts";
+import { GetPvcStatus } from "./get-pvc-status.ts";
 import { LocalDiskPanelLive } from "./local-disk-panel.ts";
 import { GetStorage, GetStorageTrends, GetVolumeHistory } from "./queries.ts";
+import {
+  backupActions,
+  pvcActions,
+  pvcTarget,
+} from "./storage-action-choices.ts";
 
 export const StorageSort = Schema.Literals([
   "claim",
@@ -52,9 +60,26 @@ const rangeOf = (route: AppRoute): StorageRange =>
 
 export const StoragePageDef = Html.component({
   children: ($) => ({
+    backupActions: Component.child(ActionControls, {
+      key: "backup",
+      props: {
+        actions: backupActions(liveData(readQuery($.queries.backup))),
+        initial: null,
+      },
+    }),
     localDisk: Component.child(LocalDiskPanelLive, {
       onEmit: () => StorageMessage.LocalDiskPanelChanged(),
       props: { route: $.props.route },
+    }),
+    pvcActions: Component.child(ActionControls, {
+      key: "pvc",
+      props: {
+        actions: pvcActions(
+          liveData(readQuery($.queries.pvc)),
+          liveData(readQuery($.queries.backup))
+        ),
+        initial: null,
+      },
     }),
     savedViews: savedViewsChild(
       $.props.route._tag === "Storage" ? "storage" : null,
@@ -66,6 +91,7 @@ export const StoragePageDef = Html.component({
   name: "StoragePage",
   props: Schema.Struct({ route: AppRoute }),
   queries: {
+    backup: { args: () => ({}), query: GetBackupStatus },
     history: {
       args: ({ props }) =>
         props.route._tag === "Storage"
@@ -81,6 +107,10 @@ export const StoragePageDef = Html.component({
       query: GetVolumeHistory,
     },
     machines: { args: () => ({}), query: WatchMachines },
+    pvc: {
+      args: ({ props }) => pvcTarget(props.route),
+      query: GetPvcStatus,
+    },
     storage: { args: () => ({}), query: GetStorage },
     trends: {
       args: ({ props }) => ({ range: rangeOf(props.route) }),
@@ -88,6 +118,9 @@ export const StoragePageDef = Html.component({
     },
   },
 });
+
+const liveData = <A>(reading: { state: string; data: A | null }) =>
+  reading.state === "live" ? reading.data : null;
 
 const observedValue = (value: StorageValue): number | undefined =>
   value._tag === "observed" ? value.value : undefined;
@@ -264,8 +297,3 @@ export const pageSizeOf = (raw?: string): number =>
 
 export const pageCountOf = (count: number, size: number): number =>
   Math.ceil(count / size) >= 1 ? Math.ceil(count / size) : 1;
-
-export const machineSetOf = (
-  watch: MachinesWatch | undefined
-): ReadonlySet<string> =>
-  new Set((watch?.machines ?? []).map(({ name }) => name));

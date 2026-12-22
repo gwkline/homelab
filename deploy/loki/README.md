@@ -1,6 +1,6 @@
 # Loki
 
-Cluster logs, kept for 30 days: well past the 24-hour TTL on sandbox Jobs, so finished runs stay debuggable after `kubectl logs` stops working. Loki runs single-binary on a 10Gi PVC. One Grafana Alloy replica excludes the `photos` namespace in discovery and reads the remaining pods' logs through the API (`pods/log`; no hostPath, no privilege) and pushes them to Loki. Grafana queries it (`deploy/grafana`). Loki is ClusterIP-only.
+Cluster logs, kept for 30 days: well past the 24-hour TTL on sandbox Jobs, so finished runs stay debuggable after `kubectl logs` stops working. Loki runs single-binary on a 10Gi PVC. One Grafana Alloy replica excludes the `photos` namespace in discovery and reads the remaining pods' logs through the API (`pods/log`; no hostPath, no privilege) and pushes them to Loki. Grafana and [Console](../../docs/console/log-search.md) query it. Loki is ClusterIP-only.
 
 ## Apply
 

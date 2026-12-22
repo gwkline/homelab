@@ -18,16 +18,101 @@ export const ActionTarget = Schema.Struct({
 export type ActionTarget = typeof ActionTarget.Type;
 
 const Controller = Schema.Literals(["Deployment", "StatefulSet"]);
+const Revision = Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/u));
+const RollbackRevision = Schema.Struct({
+  at: Schema.String,
+  revision: Revision,
+});
+export const DeployerApp = Schema.Struct({
+  kind: Controller,
+  name: Name,
+  namespace: Name,
+});
+export type DeployerApp = typeof DeployerApp.Type;
+export const RollbackRequest = Schema.Struct({
+  app: Schema.Struct({ ...DeployerApp.fields, uid: ActionTarget.fields.uid }),
+  id: Schema.String,
+  previous: RollbackRevision,
+});
+export const RollbackOutcome = Schema.Struct({
+  id: Schema.String,
+  message: Schema.String,
+  state: Schema.Literals(["applied", "failed"]),
+});
+const DeployerStatus = Schema.Struct({
+  app: Schema.NullOr(
+    Schema.Struct({
+      previous: Schema.NullOr(RollbackRevision),
+      revision: Revision,
+      syncedAt: Schema.NullOr(Schema.String),
+      uid: ActionTarget.fields.uid,
+    })
+  ),
+  queuePending: Schema.NullOr(Schema.Boolean),
+  rollback: Schema.NullOr(
+    Schema.Struct({
+      message: Schema.String,
+      revision: Revision,
+      state: Schema.Literals(["pending", "applied", "failed"]),
+    })
+  ),
+  schedule: Schema.NullOr(
+    Schema.Struct({
+      active: Schema.Boolean,
+      paused: Schema.Boolean,
+      target: ActionTarget,
+    })
+  ),
+});
+export type DeployerStatus = typeof DeployerStatus.Type;
+const BackupJob = Schema.Struct({
+  at: Schema.String,
+  name: Name,
+  outcome: Schema.Literals(["succeeded", "failed"]),
+});
+const BackupStatus = Schema.Struct({
+  activeBackup: Schema.NullOr(Name),
+  activeCleanup: Schema.NullOr(Name),
+  activeDrill: Schema.NullOr(Name),
+  freshness: Schema.Literals(["fresh", "overdue", "unknown"]),
+  lastDrill: Schema.NullOr(BackupJob),
+  lastSuccess: Schema.NullOr(Schema.String),
+  schedule: Schema.String,
+  target: ActionTarget,
+});
+export type BackupStatus = typeof BackupStatus.Type;
+
+export const PvcLookup = Schema.Struct({ name: Name, namespace: Name });
+export type PvcLookup = typeof PvcLookup.Type;
+const PvcStatus = Schema.Struct({
+  canCleanup: Schema.Boolean,
+  canExpand: Schema.Boolean,
+  requestedBytes: Schema.Finite,
+  requestedStorage: Schema.String,
+  target: ActionTarget,
+});
+export type PvcStatus = typeof PvcStatus.Type;
+export const maxStorageGi = 1_048_576;
+const StorageGi = Schema.Natural.check(
+  Schema.isGreaterThan(0),
+  Schema.isLessThanOrEqualTo(maxStorageGi)
+);
 const common = {
   confirmation: Schema.Union([Schema.Literal(true), Name]),
   target: ActionTarget,
 };
 
 export const ConsoleAction = Schema.TaggedUnion({
+  CleanupPvc: common,
   DeletePod: common,
+  ExpandPvc: { ...common, storageGi: StorageGi },
+  PauseDeployer: common,
   Restart: { ...common, kind: Controller },
+  ResumeDeployer: common,
   ResumeSchedule: common,
   RetryJob: common,
+  RollbackApp: { ...common, kind: Controller, previous: RollbackRevision },
+  RunRestoreDrill: common,
   RunSchedule: common,
   Scale: {
     ...common,
@@ -35,6 +120,7 @@ export const ConsoleAction = Schema.TaggedUnion({
     replicas: Schema.Natural.check(Schema.isLessThanOrEqualTo(2_147_483_647)),
   },
   SuspendSchedule: common,
+  TriggerBackup: common,
 });
 export type ConsoleAction = typeof ConsoleAction.Type;
 
@@ -49,19 +135,28 @@ export class ActionCaller extends RpcMiddleware.Service<
 
 export const AuditEntry = Schema.Struct({
   action: Schema.Literals([
+    "CleanupPvc",
     "DeletePod",
+    "ExpandPvc",
+    "PauseDeployer",
     "Restart",
+    "ResumeDeployer",
     "ResumeSchedule",
     "RetryJob",
+    "RollbackApp",
+    "RunRestoreDrill",
     "RunSchedule",
     "Scale",
     "SuspendSchedule",
+    "TriggerBackup",
   ]),
   actor: Schema.String,
   at: Schema.String,
   id: Schema.String,
   phase: Schema.Literals(["requested", "succeeded", "failed", "unknown"]),
   replicas: Schema.optionalKey(Schema.Natural),
+  revision: Schema.optionalKey(Revision),
+  storageGi: Schema.optionalKey(StorageGi),
   target: ActionTarget,
 });
 export type AuditEntry = typeof AuditEntry.Type;
@@ -78,5 +173,19 @@ export const ActionRpcs = RpcGroup.make(
   }).middleware(ActionCaller),
   Rpc.make("CanExecuteActions", { success: Schema.Boolean }).middleware(
     ActionCaller
-  )
+  ),
+  Rpc.make("GetDeployerStatus", {
+    error: ActionError,
+    payload: Schema.Struct({ app: Schema.optionalKey(DeployerApp) }),
+    success: DeployerStatus,
+  }).middleware(ActionCaller),
+  Rpc.make("GetBackupStatus", {
+    error: ActionError,
+    success: BackupStatus,
+  }).middleware(ActionCaller),
+  Rpc.make("GetPvcStatus", {
+    error: ActionError,
+    payload: PvcLookup,
+    success: Schema.NullOr(PvcStatus),
+  }).middleware(ActionCaller)
 );

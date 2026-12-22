@@ -6,8 +6,8 @@ import { AppRoute } from "../registry/routes.ts";
 // Remember the original scope even if the reader opens a second volume.
 export const volumeLink = (
   route: AppRoute,
-  volume: StorageVolume,
-  node: string | undefined
+  volume: Pick<StorageVolume, "claim" | "namespace">,
+  node?: string
 ) => {
   const search = route._tag === "Storage" ? route.search : {};
   return AppRoute.Storage.href({

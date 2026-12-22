@@ -211,7 +211,10 @@ test("mobile shell navigation wraps cleanly and keeps its keyboard focus visible
 
   await page.getByRole("button", { name: "Open menu" }).click();
   const links = page.locator(".sidebar-link");
-  await expect(links).toHaveCount(11);
+  await expect(links).toHaveCount(14);
+  await expect(
+    page.getByRole("link", { exact: true, name: "Ask the homelab" })
+  ).toBeVisible();
   await expect(
     page.getByRole("link", { exact: true, name: "Knowledge" })
   ).toBeVisible();

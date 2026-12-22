@@ -166,6 +166,7 @@ describe("the assembled console server", () => {
           // none of these spellings can reach a registered RPC without auth.
           for (const path of [
             "/rpc/",
+            "/rpc/logs",
             "/%72pc",
             "/rpc?format=ndjson",
             "//rpc",

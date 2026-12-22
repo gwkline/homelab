@@ -1,15 +1,26 @@
 import { canRestart, isEligible } from "@homelab/api/action-policy";
-import type { ActionTarget, ConsoleAction } from "@homelab/api/actions";
+import type {
+  ActionTarget,
+  ConsoleAction,
+  DeployerStatus,
+} from "@homelab/api/actions";
 import type { CronJobInventory, JobInventory } from "@homelab/api/jobs";
 
 export const actionLabels = {
+  CleanupPvc: "Clean up old backups",
   DeletePod: "Delete pod",
+  ExpandPvc: "Expand volume",
+  PauseDeployer: "Pause deployer",
   Restart: "Restart rollout",
+  ResumeDeployer: "Resume deployer",
   ResumeSchedule: "Resume schedule",
   RetryJob: "Rerun failed job",
+  RollbackApp: "Roll back app",
+  RunRestoreDrill: "Run restore drill",
   RunSchedule: "Run now",
   Scale: "Scale replicas",
   SuspendSchedule: "Suspend schedule",
+  TriggerBackup: "Trigger backup now",
 } satisfies Record<ConsoleAction["_tag"], string>;
 
 interface Observation {
@@ -24,6 +35,48 @@ const targetOf = ({
   uid,
 }: Observation): ActionTarget | undefined =>
   uid ? { name, namespace, uid } : undefined;
+
+export const deployerControl = (
+  status: DeployerStatus | null
+): readonly ConsoleAction[] =>
+  status?.schedule && (!status.schedule.paused || status.queuePending === false)
+    ? [
+        {
+          _tag: status.schedule.paused ? "ResumeDeployer" : "PauseDeployer",
+          confirmation: true,
+          target: status.schedule.target,
+        },
+      ]
+    : [];
+
+export const rollbackControl = (
+  kind: "Deployment" | "StatefulSet",
+  row: Observation,
+  status: DeployerStatus | null
+): readonly ConsoleAction[] => {
+  const target = targetOf(row);
+  if (
+    !target ||
+    !status?.schedule?.paused ||
+    status.schedule.active ||
+    status.queuePending !== false ||
+    status.app?.uid !== target.uid ||
+    !status.app.previous
+  ) {
+    return [];
+  }
+  return (
+    [
+      {
+        _tag: "RollbackApp",
+        confirmation: true,
+        kind,
+        previous: status.app.previous,
+        target,
+      },
+    ] satisfies ConsoleAction[]
+  ).filter(isEligible);
+};
 
 export const podActions = (row: Observation): readonly ConsoleAction[] => {
   const target = targetOf(row);

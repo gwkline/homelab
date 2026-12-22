@@ -40,6 +40,33 @@ subjects:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
+  name: console-actions-deployer
+  namespace: agents
+rules:
+  - apiGroups: [batch]
+    resources: [cronjobs]
+    resourceNames: [deployer]
+    verbs: [get, patch]
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [deployer-rollback]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: console-actions-deployer
+  namespace: agents
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: console-actions-deployer
+subjects:
+  - { kind: ServiceAccount, name: console-actions, namespace: agents }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
   name: console-actions-batch
   namespace: sandbox
 rules:
@@ -62,6 +89,56 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: console-actions-batch
+subjects:
+  - { kind: ServiceAccount, name: console-actions, namespace: agents }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: console-actions-backup
+  namespace: database
+rules:
+  - apiGroups: [batch]
+    resources: [cronjobs]
+    resourceNames: [pg-backup, pg-restore-drill, pg-backup-cleanup]
+    verbs: [get]
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [create, list]
+  - apiGroups: [""]
+    resources: [persistentvolumeclaims]
+    resourceNames: [pg-backup]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: console-actions-backup
+  namespace: database
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: console-actions-backup
+subjects:
+  - { kind: ServiceAccount, name: console-actions, namespace: agents }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: console-actions-storage-class
+rules:
+  - apiGroups: [storage.k8s.io]
+    resources: [storageclasses]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: console-actions-storage-class
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: console-actions-storage-class
 subjects:
   - { kind: ServiceAccount, name: console-actions, namespace: agents }
 ---

@@ -13,16 +13,17 @@ import {
   FetchHttpClient,
   HttpMiddleware,
   HttpRouter,
-  HttpServerRequest,
   HttpServerResponse,
 } from "effect/http";
-import type { HttpClient } from "effect/http";
+import type { HttpClient, HttpServerRequest } from "effect/http";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 import type { RpcSerialization as SerializationService } from "effect/rpc/RpcSerialization";
 
 import { actionProxy } from "./action-proxy.ts";
+import { askRpc } from "./ask/ask.ts";
+import { AskModelLive } from "./ask/model.ts";
 import { contentTypeOf } from "./assets.ts";
-import { callerAuth, tailnetCallerFrom } from "./auth/caller.ts";
+import { tailnetHandshakeAuth } from "./auth/tailnet-handshake.ts";
 import { timelineRpc } from "./feeds/events/timeline-rpc.ts";
 import { jobsRpc } from "./feeds/jobs/jobs-rpc.ts";
 import { servicesRpc } from "./feeds/services/services-rpc.ts";
@@ -33,6 +34,9 @@ import type { KnowledgeSearchService } from "./knowledge/knowledge-search.ts";
 import { localDiskRpcRoute } from "./local-disk-rpc-route.ts";
 import type { LocalDiskSource } from "./local-disk-source.ts";
 import { LocalDiskCollectorSource } from "./local-disk-source.ts";
+import { logSearchRpcLayer } from "./logs/log-search-rpc.ts";
+import { LogSearchLive } from "./logs/log-search.ts";
+import type { LogSearchService } from "./logs/log-search.ts";
 import { MachinesRpcHandlers } from "./machines-rpc.ts";
 import { MachinesState } from "./machines-state.ts";
 import { namespacesRpc } from "./namespaces-rpc.ts";
@@ -144,39 +148,6 @@ const stateDependencies = (
     Layer.provideMerge(RpcSerialization.layerNdjson)
   );
 
-// Tailscale Ingress replaces client-supplied Tailscale-User-* headers with
-// WhoIs identity. Gate every WebSocket upgrade before route matching: this
-// covers the RPC endpoint even when the router normalizes its URL, and cannot
-// accidentally turn a second upgrade route into an unauthenticated RPC path.
-// Ordinary HTTP routes (including health and static assets) are unaffected.
-const tailnetHandshakeAuth = Layer.unwrap(
-  Effect.map(callerAuth, (auth) =>
-    HttpRouter.use((router) =>
-      router.addGlobalMiddleware((next) =>
-        Effect.gen(function* () {
-          const request = yield* HttpServerRequest.HttpServerRequest;
-          const { upgrade } = request.headers;
-          if (
-            !upgrade
-              ?.split(",")
-              .some((protocol) => protocol.trim().toLowerCase() === "websocket")
-          ) {
-            return yield* next;
-          }
-          return yield* tailnetCallerFrom(auth, request.headers).pipe(
-            Effect.flatMap(() => next),
-            Effect.catchTag("Unauthorized", () =>
-              Effect.succeed(
-                HttpServerResponse.text("Unauthorized", { status: 403 })
-              )
-            )
-          );
-        })
-      )
-    )
-  )
-);
-
 // Probes answer without an RPC client: liveness says the process answers;
 // readiness says the fold is live and has actually produced state — a
 // fold that never connected, or that died and left ageing data behind,
@@ -221,7 +192,9 @@ const consoleLayer = (
     Config.ConfigError | KubernetesError,
     HttpRouter.HttpRouter
   >,
-  knowledgeSearch: Layer.Layer<KnowledgeSearchService, Config.ConfigError>
+  knowledgeSearch: Layer.Layer<KnowledgeSearchService, Config.ConfigError>,
+  logSearch: Layer.Layer<LogSearchService, Config.ConfigError>,
+  askModel: typeof AskModelLive
 ) =>
   Layer.mergeAll(
     healthRoutes(fold),
@@ -244,7 +217,9 @@ const consoleLayer = (
       path: "/rpc/pod-logs",
       protocol: "websocket",
     }).pipe(Layer.provide(PodLogsRpcHandlers), Layer.provide(dependencies)),
-    knowledgeSearchRpcLayer(knowledgeSearch)
+    knowledgeSearchRpcLayer(knowledgeSearch),
+    logSearchRpcLayer(logSearch),
+    askRpc(Layer.mergeAll(fold, knowledgeSearch, logSearch, askModel))
   );
 
 // The whole server. SIGTERM interrupts the launch fiber (NodeRuntime
@@ -265,7 +240,9 @@ export const consoleServer = (
   knowledgeSearch: Layer.Layer<
     KnowledgeSearchService,
     Config.ConfigError
-  > = KnowledgeSearchLive
+  > = KnowledgeSearchLive,
+  logSearch: Layer.Layer<LogSearchService, Config.ConfigError> = LogSearchLive,
+  askModel = AskModelLive
 ) =>
   Layer.unwrap(
     Effect.map(port, (listenPort) => {
@@ -283,7 +260,9 @@ export const consoleServer = (
               timelineRpc(kubernetes),
               namespacesRpc(kubernetes)
             ),
-            knowledgeSearch
+            knowledgeSearch,
+            logSearch,
+            askModel
           )
         ),
         NodeHttpServer.layerServer(createServer, {
