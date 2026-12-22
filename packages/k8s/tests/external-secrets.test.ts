@@ -9,7 +9,7 @@ import { Kubernetes } from "@homelab/k8s/kubernetes";
 import { Effect, Stream } from "effect";
 import { assert } from "vitest";
 
-import { session, startFakeApi, TOKEN_FILE } from "./fake-api.ts";
+import { isolatedTokenFile, session, startFakeApi } from "./fake-api.ts";
 
 it.effect(
   "projects only sync metadata and never carries provider messages or values",
@@ -84,14 +84,15 @@ const storeList = (ready: string) =>
 it.live("reads store updates without opening a Kubernetes watch", () =>
   Effect.gen(function* () {
     const api = yield* startFakeApi();
-    writeFileSync(TOKEN_FILE, "fixture");
+    const tokenFile = yield* isolatedTokenFile();
+    writeFileSync(tokenFile, "fixture");
     api.lists.push(
       { body: storeList("True"), status: 200 },
       { body: storeList("False"), status: 200 }
     );
     const kubernetes = yield* Effect.provide(
       Kubernetes,
-      session(api, TOKEN_FILE)
+      session(api, tokenFile)
     );
     const results = yield* kubernetes
       .watchKind({ ...clusterSecretStoreSpec, pollInterval: "10 millis" })

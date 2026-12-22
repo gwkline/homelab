@@ -15,6 +15,7 @@ import {
   foldMachines,
   FORBIDDEN_BODY,
   GONE_LINE,
+  isolatedTokenFile,
   listBody,
   MALFORMED_LINE,
   nameEvent,
@@ -162,13 +163,14 @@ it.live("an ERROR envelope reconnects with a fresh snapshot", () =>
 it.live("the service-account token is re-read on every connection", () =>
   Effect.gen(function* () {
     const api = yield* startFakeApi();
-    writeFileSync(TOKEN_FILE, "token-one");
+    const tokenFile = yield* isolatedTokenFile();
+    writeFileSync(tokenFile, "token-one");
     api.lists.push({ status: 200, body: listBody(["server"], "1") });
     api.watches.push([]);
 
     const kubernetes = yield* Effect.provide(
       Kubernetes,
-      session(api, TOKEN_FILE)
+      session(api, tokenFile)
     );
     const queue = yield* Effect.acquireRelease(
       Queue.unbounded<NodeEvent>(),
@@ -186,7 +188,7 @@ it.live("the service-account token is re-read on every connection", () =>
 
     // The projected token file rotates; the next connection must carry
     // the new value without a restart.
-    writeFileSync(TOKEN_FILE, "token-two");
+    writeFileSync(tokenFile, "token-two");
     api.lists.push({ status: 200, body: listBody(["server"], "2") });
     api.watches.push([]);
     const second = yield* takeSync(queue, "second sync never arrived");
