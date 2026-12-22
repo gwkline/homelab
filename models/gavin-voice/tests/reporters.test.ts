@@ -87,6 +87,43 @@ test("PR body: Python markdown parity without private samples", (t) => {
   assert.doesNotMatch(body.toString(), /SYNTHETIC_PRIVATE_/u);
 });
 
+test("scorecard: unambiguous prefixes and repeated options use the last value", (t) => {
+  const { results, run } = setup(t);
+  const output = results("v2", "scorecard.md");
+  const result = run(
+    "scorecard",
+    "--tag=missing",
+    "--ta",
+    "v2",
+    "--baseline",
+    "missing",
+    "--basel=sparse",
+    "--base-tag",
+    "missing",
+    "--base-t",
+    "v1",
+    "--bars=invalid",
+    "--bar=text:4,email:none,blog:3.0"
+  );
+  assert.equal(result.status, 0, result.stderr.toString());
+  assert.deepEqual(
+    readFileSync(output),
+    readFileSync(fixture("scorecard-shared-base.txt"))
+  );
+});
+
+test("PR body: paths that look like options remain positional", (t) => {
+  const { local, run } = setup(t);
+  copyFileSync(fixture("v2.json"), path.join(local, "--ta"));
+  const result = run("render-pr-body", "--ta", "--ta.md", "ignored");
+  assert.equal(result.status, 0, result.stderr.toString());
+  assert.deepEqual(result.stdout, Buffer.from("wrote --ta.md\n"));
+  assert.deepEqual(
+    readFileSync(path.join(local, "--ta.md")),
+    readFileSync(fixture("pr-body.txt"))
+  );
+});
+
 test("scorecard: missing required data, invalid usage and malformed optional data fail without a report", (t) => {
   const { results, run } = setup(t);
   const generations = results("v2", "generations.json");
@@ -99,6 +136,11 @@ test("scorecard: missing required data, invalid usage and malformed optional dat
     ],
     [["--bars", "bad"], 1, /Invalid --bars/u],
     [["--tag"], 2, /tag/u],
+    [
+      ["--base=sparse"],
+      2,
+      /Ambiguous option: --base could match --base-tag, --baseline/u,
+    ],
     [[], 1, /Invalid JSON in .*generations.json/u],
   ] as const) {
     const result = run("scorecard", ...args);

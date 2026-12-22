@@ -196,6 +196,39 @@ const renderScorecard = (
   return lines;
 };
 
+const LONG_OPTIONS = ["--bars", "--base-tag", "--baseline", "--help", "--tag"];
+
+const expandLongOptions = Effect.fnUntraced(function* expandLongOptions(
+  args: readonly string[]
+) {
+  const expanded: string[] = [];
+  for (const [index, arg] of args.entries()) {
+    if (arg === "--") {
+      expanded.push(...args.slice(index));
+      break;
+    }
+    const equal = arg.indexOf("=");
+    const name = equal === -1 ? arg : arg.slice(0, equal);
+    if (!name.startsWith("--") || LONG_OPTIONS.includes(name)) {
+      expanded.push(arg);
+      continue;
+    }
+    const matches = LONG_OPTIONS.filter((option) => option.startsWith(name));
+    if (matches.length > 1) {
+      return yield* new ReportError({
+        message: `Ambiguous option: ${name} could match ${matches.join(", ")}`,
+        status: 2,
+      });
+    }
+    const [match] = matches;
+    expanded.push(match ? match + (equal === -1 ? "" : arg.slice(equal)) : arg);
+  }
+  return expanded;
+});
+
+const lastValue = (fallback: string) => (values: readonly string[]) =>
+  values.at(-1) ?? fallback;
+
 const command = Command.make(
   "scorecard",
   {
@@ -203,16 +236,21 @@ const command = Command.make(
       Flag.withDescription(
         "Judge overrides as ch:bar[,ch:bar ...]; ch:none is info-only"
       ),
-      Flag.withDefault("")
+      Flag.atLeast(0),
+      Flag.map(lastValue(""))
     ),
     baseTag: Flag.String("base-tag").pipe(
       Flag.withDescription(
         "Results tag holding the base-model pass (default: --tag)"
       ),
-      Flag.withDefault("")
+      Flag.atLeast(0),
+      Flag.map(lastValue(""))
     ),
-    baseline: Flag.String("baseline").pipe(Flag.withDefault("v1")),
-    tag: Flag.String("tag").pipe(Flag.withDefault("v2")),
+    baseline: Flag.String("baseline").pipe(
+      Flag.atLeast(0),
+      Flag.map(lastValue("v1"))
+    ),
+    tag: Flag.String("tag").pipe(Flag.atLeast(0), Flag.map(lastValue("v2"))),
   },
   Effect.fnUntraced(function* scorecard({ tag, baseline, baseTag, bars }) {
     const local =
@@ -256,8 +294,13 @@ const command = Command.make(
   })
 );
 
+const run = expandLongOptions(process.argv.slice(2)).pipe(
+  Effect.tapError((failure) => Console.error(failure.message)),
+  Effect.flatMap(Command.runWith(command, { version: "0.1.0" }))
+);
+
 NodeRuntime.runMain(
-  Command.run(command, { version: "0.1.0" }).pipe(
+  run.pipe(
     Effect.provideService(CliOutput.Presenter, {
       present: (event) => {
         if (event._tag === "InvalidInvocation") {
