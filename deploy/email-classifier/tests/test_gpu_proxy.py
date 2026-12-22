@@ -6,6 +6,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from fastapi.testclient import TestClient
+
 path = Path(__file__).resolve().parents[1] / 'base/api/main.py'
 spec = importlib.util.spec_from_file_location('classifier_api', path)
 assert spec and spec.loader
@@ -33,6 +35,18 @@ class Connection:
     def getresponse(self):
         response = Response(self.body); response.status = self.status; return response
     def close(self): pass
+
+class ReadinessTests(unittest.TestCase):
+    def test_readiness_tracks_loaded_classifier(self):
+        client = TestClient(api.app)
+        with patch.dict(api.STATE, {}, clear=True):
+            response = client.get('/readyz')
+            self.assertEqual((response.status_code, response.json()), (503, {'ok': False}))
+            self.assertEqual(client.get('/healthz').status_code, 200)
+
+            api.STATE['clf'] = object()
+            response = client.get('/readyz')
+            self.assertEqual((response.status_code, response.json()), (200, {'ok': True}))
 
 class GPUProxyTests(unittest.TestCase):
     def setUp(self):
