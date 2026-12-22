@@ -121,6 +121,11 @@ import sqlite3, sys
 with sqlite3.connect(sys.argv[1]) as db:
     assert db.execute("SELECT count(*) FROM t").fetchone()[0] == 5001
 __PY__
+# An unchanged live WAL database must not be rewritten on every periodic tick.
+wal_inode=$(python3 -c 'import os,sys; print(os.stat(sys.argv[1]).st_ino)' "$saved")
+agent_state_save "$HOME_DIR" "$STATE" || die "unchanged live-WAL save failed"
+[ "$(python3 -c 'import os,sys; print(os.stat(sys.argv[1]).st_ino)' "$saved")" = "$wal_inode" ] \
+  || die "unchanged live-WAL database was rewritten"
 
 # --- restore the database, then delete it ---------------------------------
 kill "$WRITER"
@@ -258,5 +263,16 @@ AGENT_STATE_SQLITE_CACHE=$cache_dir
 printf 'not sqlite' >"$OC/other.db"
 agent_state_save "$HOME_DIR" "$STATE" || die "non-SQLite fallback save failed"
 [ "$(cat "$STATE/opencode/share/other.db")" = 'not sqlite' ] || die "non-SQLite fallback content differs"
+
+# An unreadable source directory must fail the save without deleting PVC backups.
+if [ "$(id -u)" -ne 0 ]; then
+  chmod 000 "$OC"
+  if agent_state_save "$HOME_DIR" "$STATE" 2>/dev/null; then
+    chmod 700 "$OC"
+    die "unreadable source directory unexpectedly succeeded"
+  fi
+  chmod 700 "$OC"
+  [ -f "$saved" ] || die "unreadable source directory deleted existing PVC backup"
+fi
 
 echo "PASS: agent-state restore/save"

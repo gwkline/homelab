@@ -25,8 +25,8 @@ AGENT_STATE_DIRS='
 # SQLite files are handled by _agent_state_sqlite, never by rsync.
 _AGENT_STATE_SQLITE='*.db *.db-wal *.db-shm *.db-journal *.sqlite *.sqlite-wal *.sqlite-shm *.sqlite-journal'
 
-# _agent_state_copy <from> <to> <delete: 1|0> [excluded...]
-_agent_state_copy() {
+# _agent_state_rsync <from> <to> <delete: 1|0> [excluded...]
+_agent_state_rsync() {
   _from=$1 _to=$2 _delete=$3
   shift 3
   [ -d "$_from" ] || return 0
@@ -44,22 +44,24 @@ _agent_state_copy() {
   set +f
   if [ "$_delete" = 1 ]; then
     # Excluded names are protected from --delete; drop copies older syncs left.
-    for _x in "$@"; do rm -rf "${_to:?}/$_x"; done
+    for _x in "$@"; do
+      [ ! -e "${_to:?}/$_x" ] || rm -rf "${_to:?}/$_x"
+    done
   fi
-  _agent_state_sqlite "$_from" "$_to" "$_delete" "$@"
 }
 
-# _agent_state_sqlite <from> <to> <delete: 1|0> [excluded...]: copy every
-# database under <from> to <to> with the backup API (written to a temporary
-# name, then renamed), drop stale -wal/-shm/-journal files next to the copy,
-# and with delete=1 remove databases that no longer exist in <from>. A
-# quiescent database with an unchanged backup can skip repeated saves; it is
-# eligible for a full refresh after 30 minutes. Restore always takes a copy.
-_agent_state_sqlite() {
-  python3 - "$@" <<'__PY__'
+# _agent_state_sqlite_all <home> <state-dir> <delete: 1|0> <dirs-list>: in a
+# single Python process, copy every SQLite database across <dirs-list> with the
+# backup API (written to a temporary name, fsynced once, then renamed), drop
+# stale -wal/-shm/-journal files next to the copy, and with delete=1 remove
+# databases that no longer exist in the source. A database whose main file and
+# WAL (if present) are unchanged since the last backup skips repeated saves; it
+# is eligible for a full refresh after 30 minutes. Restore always takes a copy.
+_agent_state_sqlite_all() {
+  AGENT_STATE_DIRS="$4" python3 - "$1" "$2" "$3" <<'__PY__'
 import hashlib, json, os, shutil, sqlite3, stat, sys, tempfile, time
 
-src, dst, delete, excluded = sys.argv[1], sys.argv[2], sys.argv[3] == "1", set(sys.argv[4:])
+home_root, state_root, delete = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
 SUFFIXES = (".db", ".sqlite")
 SIDECARS = ("-wal", "-shm", "-journal")
 CACHE = os.environ.get("AGENT_STATE_SQLITE_CACHE", "/tmp/t3-agent-state-sqlite-cache")
@@ -67,7 +69,8 @@ MAX_IDLE_NS = 30 * 60 * 1_000_000_000
 
 # Cache is an optimization, never an authority: a lost, invalid or unwritable
 # cache must cause another backup. No cache is used for restore. Fingerprint
-# both ends so a replaced, edited or missing backup can never be skipped.
+# both ends (and any active WAL) so a replaced, edited, WAL-committed or
+# missing backup can never be skipped.
 def file_token(path):
     try:
         st = os.stat(path)
@@ -77,32 +80,52 @@ def file_token(path):
     except OSError:
         return None
 
-def quiescent_token(path):
+def wal_token(path):
+    wal = path + "-wal"
+    try:
+        st = os.stat(wal)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return False
+    if not stat.S_ISREG(st.st_mode):
+        return False
+    if st.st_size == 0:
+        return None
+    if st.st_size > 16 * 1024 * 1024:
+        return False
+    h = hashlib.sha256()
+    try:
+        # Hash the active WAL so reused frames within the same mtime tick
+        # (e.g. after a PASSIVE/RESTART checkpoint) cannot alias a cached token.
+        with open(wal, "rb") as f:
+            for chunk in iter(lambda: f.read(65536), b""):
+                h.update(chunk)
+    except OSError:
+        return False
+    return [st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns, h.hexdigest()]
+
+def source_token(path):
     token = file_token(path)
     if token is None:
         return None
     try:
-        # An open WAL may contain commits not reflected by the database's
-        # inode/mtime; never skip it. SQLite itself may briefly create an empty
-        # WAL when it opens an idle database, which contains no commits.
-        try:
-            if os.stat(path + "-wal").st_size:
-                return None
-        except FileNotFoundError:
-            pass
         # A rollback journal, even an empty one, indicates an in-flight writer.
         if os.path.lexists(path + "-journal"):
             return None
     except OSError:
         return None
-    return token
+    wal = wal_token(path)
+    if wal is False:
+        return None
+    return [token, wal]
 
 def cache_path(s, d):
     key = hashlib.sha256(os.fsencode(s) + b"\0" + os.fsencode(d)).hexdigest()
     return os.path.join(CACHE, key + ".json")
 
-def can_skip(s, d, source_token):
-    if not delete or source_token is None or any(os.path.lexists(d + side) for side in SIDECARS):
+def can_skip(s, d, tok):
+    if not delete or tok is None or any(os.path.lexists(d + side) for side in SIDECARS):
         return False
     dest_token = file_token(d)
     if dest_token is None:
@@ -111,16 +134,16 @@ def can_skip(s, d, source_token):
         with open(cache_path(s, d), encoding="utf-8") as f:
             cached = json.load(f)
         age = time.time_ns() - cached["recorded_ns"]
-        return (cached["source"] == source_token and cached["dest"] == dest_token
+        return (cached["source"] == tok and cached["dest"] == dest_token
                 and 0 <= age < MAX_IDLE_NS)
     except (OSError, ValueError, TypeError, KeyError):
         return False
 
 def remember(s, d, before):
     # A write during the backup can mean its snapshot predates the current
-    # source. Record only a source that stayed quiescent and unchanged across
+    # source. Record only a source (db + WAL) that stayed unchanged across
     # the copy, so the next pass otherwise performs a full backup again.
-    after = quiescent_token(s)
+    after = source_token(s)
     dest_token = file_token(d)
     if not delete or before is None or before != after or dest_token is None:
         return
@@ -151,52 +174,82 @@ def backup(s, tmp):
     try:
         b = sqlite3.connect(tmp)
         try:
+            # tmp is disposable and atomically replaced over d after a single
+            # fsync; skip rollback-journal and per-step sync overhead on tmp.
+            b.execute("PRAGMA journal_mode=OFF")
+            b.execute("PRAGMA synchronous=OFF")
             a.backup(b)
         finally:
             b.close()
     finally:
         a.close()
+    fd = os.open(tmp, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
-def databases(root):
+def databases(root, excluded):
     found = set()
-    for here, dirs, files in os.walk(root):
+    walk_err = False
+    if not os.path.isdir(root):
+        return found, walk_err
+    def on_error(err):
+        nonlocal walk_err
+        walk_err = True
+        print("[agent-state] cannot scan %s: %s" % (root, err), file=sys.stderr)
+    for here, dirs, files in os.walk(root, onerror=on_error):
         if here == root:
             dirs[:] = [d for d in dirs if d not in excluded]
         for name in files:
             if name.endswith(SUFFIXES) and not (here == root and name in excluded):
                 found.add(os.path.relpath(os.path.join(here, name), root))
-    return found
+    return found, walk_err
 
 failed = False
-wanted = databases(src)
-for rel in sorted(wanted):
-    s, d = os.path.join(src, rel), os.path.join(dst, rel)
-    os.makedirs(os.path.dirname(d), exist_ok=True)
-    before = quiescent_token(s) if delete else None
-    if can_skip(s, d, before):
+for line in os.environ.get("AGENT_STATE_DIRS", "").splitlines():
+    parts = line.split()
+    if len(parts) < 2:
         continue
-    tmp = "%s.tmp-%d" % (d, os.getpid())
-    try:
-        try:
-            backup(s, tmp)
-        except sqlite3.DatabaseError as e:
-            if "not a database" not in str(e):
-                raise
-            # Named like a database but isn't one: an atomic plain copy.
-            remove(tmp)
-            shutil.copy2(s, tmp)
-        for side in SIDECARS:
-            if os.path.exists(d + side):
-                os.remove(d + side)
-        os.replace(tmp, d)
-        remember(s, d, before)
-    except (OSError, sqlite3.Error) as e:
+    home_rel, state_rel, excluded = parts[0], parts[1], set(parts[2:])
+    if delete:
+        src, dst = os.path.join(home_root, home_rel), os.path.join(state_root, state_rel)
+    else:
+        src, dst = os.path.join(state_root, state_rel), os.path.join(home_root, home_rel)
+    if not os.path.isdir(src):
+        continue
+    wanted, src_err = databases(src, excluded)
+    if src_err:
         failed = True
-        print("[agent-state] cannot copy %s: %s" % (s, e), file=sys.stderr)
-    remove(tmp)
-if delete:
-    for rel in databases(dst) - wanted:
-        remove(os.path.join(dst, rel))
+    for rel in sorted(wanted):
+        s, d = os.path.join(src, rel), os.path.join(dst, rel)
+        os.makedirs(os.path.dirname(d), exist_ok=True)
+        before = source_token(s) if delete else None
+        if can_skip(s, d, before):
+            continue
+        tmp = "%s.tmp-%d" % (d, os.getpid())
+        try:
+            try:
+                backup(s, tmp)
+            except sqlite3.DatabaseError as e:
+                if "not a database" not in str(e):
+                    raise
+                # Named like a database but isn't one: an atomic plain copy.
+                remove(tmp)
+                shutil.copy2(s, tmp)
+            for side in SIDECARS:
+                if os.path.exists(d + side):
+                    os.remove(d + side)
+            os.replace(tmp, d)
+            remember(s, d, before)
+        except (OSError, sqlite3.Error) as e:
+            failed = True
+            print("[agent-state] cannot copy %s: %s" % (s, e), file=sys.stderr)
+        remove(tmp)
+    if delete and not src_err:
+        existing, _ = databases(dst, excluded)
+        for rel in existing - wanted:
+            remove(os.path.join(dst, rel))
 sys.exit(1 if failed else 0)
 __PY__
 }
@@ -205,13 +258,20 @@ __PY__
 # the image ships but the PVC lacks are left alone.
 agent_state_restore() {
   _rc=0
+  _ok_dirs=''
   while read -r _home_rel _state_rel _excl; do
     [ -n "$_home_rel" ] || continue
     # shellcheck disable=SC2086 # _excl is a word list
-    _agent_state_copy "$2/$_state_rel" "$1/$_home_rel" 0 $_excl || _rc=1
+    if _agent_state_rsync "$2/$_state_rel" "$1/$_home_rel" 0 $_excl; then
+      _ok_dirs="${_ok_dirs}${_home_rel} ${_state_rel} ${_excl}
+"
+    else
+      _rc=1
+    fi
   done <<EOF
 $AGENT_STATE_DIRS
 EOF
+  [ -z "$_ok_dirs" ] || _agent_state_sqlite_all "$1" "$2" 0 "$_ok_dirs" || _rc=1
   return "$_rc"
 }
 
@@ -227,13 +287,20 @@ agent_state_save() {
     sleep 0.1
   done
   _rc=0
+  _ok_dirs=''
   while read -r _home_rel _state_rel _excl; do
     [ -n "$_home_rel" ] || continue
     # shellcheck disable=SC2086 # _excl is a word list
-    _agent_state_copy "$1/$_home_rel" "$2/$_state_rel" 1 $_excl || _rc=1
+    if _agent_state_rsync "$1/$_home_rel" "$2/$_state_rel" 1 $_excl; then
+      _ok_dirs="${_ok_dirs}${_home_rel} ${_state_rel} ${_excl}
+"
+    else
+      _rc=1
+    fi
   done <<EOF
 $AGENT_STATE_DIRS
 EOF
+  [ -z "$_ok_dirs" ] || _agent_state_sqlite_all "$1" "$2" 1 "$_ok_dirs" || _rc=1
   rmdir "$_lock"
   return "$_rc"
 }
