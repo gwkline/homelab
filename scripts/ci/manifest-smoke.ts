@@ -436,10 +436,6 @@ const runCanary = Effect.fnUntraced(function* runCanary(
   waitDeploy: string
 ) {
   yield* Console.log(
-    "  applying the sandbox canary Job (purpose-built smoke fixture)"
-  );
-  yield* kube.read(["apply", "-f", "-"], { stdin: canaryYaml });
-  yield* Console.log(
     "  canary permission probes (the fixture binding must grant and deny exactly)"
   );
   if (!(yield* checkPermissions(kube, canaryProbes))) {
@@ -689,6 +685,11 @@ export const runManifestSmoke = (
             "RBAC integrity check failed (see BROKEN/MISSING lines above)"
           );
         }
+
+        yield* Console.log(
+          "  applying the sandbox canary Job (purpose-built smoke fixture)"
+        );
+        yield* kube.read(["apply", "-f", "-"], { stdin: canaryYaml });
 
         yield* Console.log(
           "==> [6/7] ServiceAccount permission probes (kubectl auth can-i)"

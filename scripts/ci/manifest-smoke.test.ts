@@ -30,10 +30,12 @@ const yaml = [
 const kindOk = { exitCode: 0, stdout: "" };
 
 const fixture = ({
+  canaryAccountExists = false,
   kind = () => Effect.succeed(kindOk),
   probeCode = 0,
   endpointCode = 0,
 }: {
+  canaryAccountExists?: boolean;
   kind?: SmokeToolService["kind"];
   probeCode?: number;
   endpointCode?: number;
@@ -77,7 +79,9 @@ const fixture = ({
           } else if (target === "roles") {
             stdout = "ROLE\tsandbox\treader\n";
           } else if (target === "serviceaccounts") {
-            stdout = "SA\tunmanaged\tcanary\n";
+            stdout = canaryAccountExists
+              ? "SA\tsandbox\tcanary\n"
+              : "SA\tunmanaged\tcanary\n";
           } else if (target === "rolebindings") {
             stdout = [
               "BIND\tunmanaged\tRole\tmissing\tignored",
@@ -140,6 +144,29 @@ test("managed bindings default their subject namespace; unrelated bindings are i
       ]);
       assert.ok(kubeCalls.every(({ env }) => env?.KUBECONFIG === undefined));
       assert.ok(!kubeCalls.some(({ args }) => args[0] === "auth"));
+    })
+  ));
+
+test("submits the canary after the RBAC census and before the permission probes", () =>
+  Effect.runPromise(
+    Effect.gen(function* checkCanaryOrder() {
+      const { kubeCalls, layers } = fixture({ canaryAccountExists: true });
+      const result = yield* runManifestSmoke({ SMOKE_REUSE: "1" }).pipe(
+        Effect.provide(layers),
+        Effect.result
+      );
+      assert.equal(result._tag, "Failure");
+      assert.match(String(result.failure), /permission probes failed/u);
+
+      const census = kubeCalls.findIndex(
+        ({ args }) => args[1] === "clusterrolebindings"
+      );
+      const apply = kubeCalls.findIndex(
+        ({ args, stdin }) =>
+          args[0] === "apply" && stdin?.includes("name: manifest-smoke-canary")
+      );
+      const probe = kubeCalls.findIndex(({ args }) => args[0] === "auth");
+      assert.ok(census !== -1 && census < apply && apply < probe);
     })
   ));
 

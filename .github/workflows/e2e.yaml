@@ -1,0 +1,192 @@
+name: e2e
+
+on:
+  # Main always reports a gate. A missing run is not proof that nothing changed.
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - deploy/**
+      - clusters/**
+      - "scripts/ci/manifest-smoke*.ts"
+      - apps/console/**
+      - packages/api/**
+      - packages/design/**
+      - packages/domain/**
+      - packages/fixtures/**
+      - packages/k8s/**
+      - packages/process/**
+      - packages/telemetry/**
+      - packages/victoriametrics/**
+      - scripts/console-e2e-smoke.sh
+      - scripts/lib/can-i.sh
+      - package.json
+      - package-lock.json
+      - tsconfig.base.json
+      - oxfmt.config.ts
+      - .dockerignore
+      - .github/workflows/e2e.yaml
+  workflow_dispatch:
+
+concurrency:
+  group: e2e-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}
+
+env:
+  ONNXRUNTIME_NODE_INSTALL: skip
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      manifest_smoke: ${{ steps.diff.outputs.manifest_smoke }}
+      console_e2e: ${{ steps.diff.outputs.console_e2e }}
+      console_runtime_e2e: ${{ steps.diff.outputs.console_runtime_e2e }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          BASE="$PR_BASE"
+          all=false
+          case "$GITHUB_EVENT_NAME" in
+            workflow_dispatch) all=true ;;
+            push)
+              # Retry E2E inputs that changed in an earlier push but never passed.
+              BASE="$(gh run list --workflow e2e.yaml --branch main --event push --status success --limit 1 --json headSha --jq '.[0].headSha // ""')"
+              ;;
+          esac
+          git merge-base --is-ancestor "$BASE" HEAD 2>/dev/null || all=true
+
+          changed() {
+            if $all || ! git diff --quiet "$BASE" HEAD -- .github/workflows/e2e.yaml "$@"; then
+              echo "$flag=true" >> "$GITHUB_OUTPUT"
+            fi
+          }
+
+          flag=manifest_smoke
+          changed deploy clusters 'scripts/ci/manifest-smoke*.ts' packages/process package.json package-lock.json
+
+          console_paths=(apps/console packages/fixtures packages/k8s packages/design package.json package-lock.json tsconfig.base.json)
+          flag=console_e2e
+          changed "${console_paths[@]}" oxfmt.config.ts
+          flag=console_runtime_e2e
+          changed "${console_paths[@]}" deploy/console/base/rbac.yaml packages/api packages/domain packages/telemetry packages/victoriametrics \
+            scripts/console-e2e-smoke.sh scripts/lib/can-i.sh .dockerignore
+
+  # Console production identity, read-only RBAC, live Kubernetes watches,
+  # health, restart/reconnect, and browser behavior in disposable Kind.
+  console-runtime-e2e:
+    needs: [changes]
+    if: needs.changes.outputs.console_runtime_e2e == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npx playwright install chromium
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          cluster_name: console-runtime-e2e
+      - name: Console runtime smoke against the real Kubernetes API
+        env:
+          CONSOLE_E2E_DISPOSABLE: "1"
+          CONSOLE_E2E_KIND_OWNS_CLEANUP: "1"
+        run: ./scripts/console-e2e-smoke.sh
+
+  # The console's fixture world against a real API server (SP-17):
+  # the seed manifests are generated from the same catalog the fake
+  # HTTP servers serve, the drift guard regenerates them before each
+  # run, and the walk asserts every K8S-side failure scenario is
+  # observable the way the console will read it.
+  console-e2e:
+    needs: [changes]
+    if: needs.changes.outputs.console_e2e == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      # The walk regenerates the seed and formats it with the repo's
+      # own oxfmt — the tooling needs node_modules like every other job.
+      - run: npm ci --no-audit --no-fund
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          cluster_name: console-e2e
+          # The node-down scenario needs a worker to stop: the default
+          # single-node cluster has none. The kind-action's config
+          # input takes a file path.
+          config: packages/fixtures/kind/cluster.yaml
+          # Pinned to the production Kubernetes version (k3s v1.36.4+k3s1).
+          version: v0.33.0
+          node_image: kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed
+          kubectl_version: v1.36.6
+      - name: Seed the fixture world and walk the failure scenarios
+        run: ./packages/fixtures/kind/scenarios.sh
+
+  # Rendered manifests against a real API server (issue #16): RoleBinding
+  # roleRef resolution, referenced ServiceAccounts, permission probes, and a
+  # running sandbox Job. Node image pinned to the production Kubernetes
+  # version (k3s v1.36.4+k3s1, docs/rebuild-runbook.md).
+  manifest-smoke:
+    needs: [changes]
+    if: needs.changes.outputs.manifest_smoke == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          cluster_name: manifest-smoke
+          # Pinned to the production Kubernetes version (k3s v1.36.4+k3s1).
+          version: v0.33.0
+          node_image: kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed
+          kubectl_version: v1.36.6
+      - name: Smoke the rendered manifests against the API server
+        run: node scripts/ci/manifest-smoke.ts
+
+  e2e:
+    if: always()
+    needs: [changes, manifest-smoke, console-e2e, console-runtime-e2e]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require triggered E2E checks
+        run: |
+          test "${{ needs.changes.result }}" = success
+          test "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = false
+          test "${{ needs.changes.outputs.manifest_smoke != 'true' || needs.manifest-smoke.result == 'success' }}" = true
+          test "${{ needs.changes.outputs.console_e2e != 'true' || needs.console-e2e.result == 'success' }}" = true
+          test "${{ needs.changes.outputs.console_runtime_e2e != 'true' || needs.console-runtime-e2e.result == 'success' }}" = true
