@@ -1,0 +1,14 @@
+{
+  "name": "@homelab/t3code-tools",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run tests/docker-port-client.test.ts",
+    "typecheck": "effect-tsgo tsc -p . --noEmit"
+  },
+  "dependencies": {
+    "@effect/platform-node": "4.2.1",
+    "effect": "4.2.1"
+  }
+}

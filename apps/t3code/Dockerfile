@@ -95,7 +95,11 @@ COPY apps/shared/work_resource_guard.py /usr/local/lib/work_resource_guard.py
 COPY apps/shared/install_work_build_shims.py /usr/local/lib/install_work_build_shims.py
 COPY apps/shared/work-build-shim.py /usr/local/lib/work-build-shim.py
 COPY apps/shared/work-resource-guard-profile.sh /etc/profile.d/work-resource-guard.sh
-COPY apps/t3code/docker-port-client.py /usr/local/lib/docker-port-client.py
+COPY package.json package-lock.json /opt/t3code-effect/
+COPY tools/t3code/package.json /opt/t3code-effect/tools/t3code/
+RUN npm ci --prefix /opt/t3code-effect --workspace tools/t3code --omit=dev --ignore-scripts --no-audit --no-fund \
+  && npm cache clean --force
+COPY tools/t3code/docker-port-client.mjs tools/t3code/docker-port-client.ts /opt/t3code-effect/tools/t3code/
 COPY apps/t3code/systemd-inhibit-stub.sh /usr/local/bin/systemd-inhibit
 RUN chmod 0755 /usr/local/bin/systemd-inhibit \
   && /usr/local/bin/systemd-inhibit --what=sleep /bin/echo inhibit-smoke-ok
