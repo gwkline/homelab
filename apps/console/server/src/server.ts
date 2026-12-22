@@ -20,6 +20,8 @@ import { RpcSerialization, RpcServer } from "effect/rpc";
 import type { RpcSerialization as SerializationService } from "effect/rpc/RpcSerialization";
 
 import { actionProxy } from "./action-proxy.ts";
+import { askRpc } from "./ask/ask.ts";
+import { AskModelLive } from "./ask/model.ts";
 import { contentTypeOf } from "./assets.ts";
 import { tailnetHandshakeAuth } from "./auth/tailnet-handshake.ts";
 import { timelineRpc } from "./feeds/events/timeline-rpc.ts";
@@ -191,7 +193,8 @@ const consoleLayer = (
     HttpRouter.HttpRouter
   >,
   knowledgeSearch: Layer.Layer<KnowledgeSearchService, Config.ConfigError>,
-  logSearch: Layer.Layer<LogSearchService, Config.ConfigError>
+  logSearch: Layer.Layer<LogSearchService, Config.ConfigError>,
+  askModel: typeof AskModelLive
 ) =>
   Layer.mergeAll(
     healthRoutes(fold),
@@ -215,7 +218,8 @@ const consoleLayer = (
       protocol: "websocket",
     }).pipe(Layer.provide(PodLogsRpcHandlers), Layer.provide(dependencies)),
     knowledgeSearchRpcLayer(knowledgeSearch),
-    logSearchRpcLayer(logSearch)
+    logSearchRpcLayer(logSearch),
+    askRpc(Layer.mergeAll(fold, knowledgeSearch, logSearch, askModel))
   );
 
 // The whole server. SIGTERM interrupts the launch fiber (NodeRuntime
@@ -237,7 +241,8 @@ export const consoleServer = (
     KnowledgeSearchService,
     Config.ConfigError
   > = KnowledgeSearchLive,
-  logSearch: Layer.Layer<LogSearchService, Config.ConfigError> = LogSearchLive
+  logSearch: Layer.Layer<LogSearchService, Config.ConfigError> = LogSearchLive,
+  askModel = AskModelLive
 ) =>
   Layer.unwrap(
     Effect.map(port, (listenPort) => {
@@ -256,7 +261,8 @@ export const consoleServer = (
               namespacesRpc(kubernetes)
             ),
             knowledgeSearch,
-            logSearch
+            logSearch,
+            askModel
           )
         ),
         NodeHttpServer.layerServer(createServer, {
