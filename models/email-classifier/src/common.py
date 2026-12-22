@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Iterable
 from pathlib import Path
 
 LABELS = ("respond", "archive", "mark-read")
@@ -40,22 +41,29 @@ def train_path() -> Path:
     return Path(env) if env else labeled_path()
 
 
-def console_feedback_rows() -> list[dict]:
+def console_feedback_rows(excluded: Iterable[dict]) -> list[dict]:
     path = Path(os.environ.get("EMAIL_CLASSIFIER_FEEDBACK", data_dir() / "console-feedback.jsonl"))
     if not path.exists():
         return []
+    excluded_text = {_feedback_text(row) for row in excluded}
     rows = {}
     with path.open(encoding="utf-8") as data:
         for line_number, line in enumerate(data, 1):
             try:
                 row = json.loads(line)
-                key = tuple(row[field] for field in ("from", "subject", "snippet"))
-                if not all(isinstance(value, str) for value in key) or row["label"] not in LABELS:
+                if row["label"] not in LABELS:
                     raise ValueError()
-            except (ValueError, KeyError, TypeError):
+                key = _feedback_text(row)
+            except (AttributeError, ValueError, KeyError, TypeError):
                 raise ValueError(f"Malformed Console feedback at line {line_number}") from None
-            rows[key] = row
+            if key not in excluded_text:
+                rows[key] = row
     return list(rows.values())
+
+
+def _feedback_text(row: dict) -> tuple[str, ...]:
+    return tuple(row[field].replace("\r\n", "\n").strip()
+                 for field in ("from", "subject", "snippet"))
 
 
 def is_train(row: dict) -> bool:

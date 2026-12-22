@@ -97,8 +97,10 @@ def val_rows() -> list:
 
 
 def prep() -> int:
-    ids = set(json.load(open(home() / "mine" / "val_ids_v4.json"))["ids"])
-    rows = [json.loads(line) for line in open(train_path(), encoding="utf-8")]
+    with (home() / "mine" / "val_ids_v4.json").open(encoding="utf-8") as carve:
+        ids = set(json.load(carve)["ids"])
+    with train_path().open(encoding="utf-8") as pool:
+        rows = [json.loads(line) for line in pool]
     fit = [r for r in rows if is_train(r) and r["id"] not in ids]
     # Stratified random valid (seeded, 15% per class): a date split parks the
     # whole validation slice in the 2026 archive monoculture — zero respond
@@ -118,7 +120,16 @@ def prep() -> int:
         valid.extend(sub[i] for i in take)
         fit_train.extend(sub[i] for i in range(len(sub)) if i not in take)
 
-    fit_train.extend(console_feedback_rows())
+    def eval_rows():
+        yield from valid
+        yield from (r for r in rows if is_train(r) and r["id"] in ids)
+        with labeled_path().open(encoding="utf-8") as labeled:
+            for line in labeled:
+                row = json.loads(line)
+                if is_test(row):
+                    yield row
+
+    fit_train.extend(console_feedback_rows(eval_rows()))
     out = data_dir()
     out.mkdir(parents=True, exist_ok=True)
     with open(out / "train.jsonl", "w", encoding="utf-8") as fh:
