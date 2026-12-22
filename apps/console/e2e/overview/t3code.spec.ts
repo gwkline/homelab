@@ -53,6 +53,11 @@ test("a prompt opens a draft on the selected T3 Code runtime", async ({
     "This prompt is too long"
   );
   await expect(launch).toHaveCount(0);
+  const overlongDraft = "x".repeat(8001);
+  await prompt.fill(overlongDraft);
+  await expect(prompt).toHaveValue(overlongDraft);
+  await expect(prompt).toHaveAttribute("aria-invalid", "true");
+  await expect(launch).toHaveCount(0);
   await prompt.fill(draft);
   await expect(prompt).not.toHaveAttribute("aria-invalid");
   await expect(

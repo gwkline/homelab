@@ -13,8 +13,7 @@ interface Launch {
   readonly url: string;
 }
 
-export const maxT3CodePromptLength = 8000;
-
+const maxT3CodePromptLength = 8000;
 const maxT3CodePromptPathLength = 8192;
 
 export const t3CodePromptLink = (draft: string) => {

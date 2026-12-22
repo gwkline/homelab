@@ -20,11 +20,7 @@ import {
   WorkloadsClientLive,
 } from "../workloads/workloads-queries.ts";
 import type { T3CodeRuntime } from "./t3code-model.ts";
-import {
-  maxT3CodePromptLength,
-  t3CodePromptLink,
-  t3CodeRuntimes,
-} from "./t3code-model.ts";
+import { t3CodePromptLink, t3CodeRuntimes } from "./t3code-model.ts";
 import { T3CodeNav } from "./t3code-route.ts";
 
 import "./t3code.css";
@@ -184,6 +180,49 @@ const RuntimeList = <M>(
     })
   );
 
+const PromptField = (
+  h: Html.H<typeof messages.Type>,
+  prompt: string,
+  tooLong: boolean
+) =>
+  h.div
+    .class("field", "t3code-compose")
+    .attrs({ "data-invalid": tooLong ? "" : undefined })
+    .children(
+      h.label
+        .attrs({ for: "t3code-prompt" })
+        .class("field-label")
+        .children("New thread prompt"),
+      // ui-field: Prompt drafts support line breaks; TextField is single-line.
+      h.textarea
+        .attrs({
+          "aria-describedby": tooLong
+            ? "t3code-prompt-help t3code-prompt-error"
+            : "t3code-prompt-help",
+          "aria-invalid": tooLong ? "true" : undefined,
+          autoComplete: "off",
+          id: "t3code-prompt",
+          rows: "3",
+        })
+        .class("field-control", "t3code-prompt")
+        .value(prompt)
+        .on("input", ({ value }) => messages.PromptChanged({ value })),
+      h.p
+        .attrs({ id: "t3code-prompt-help" })
+        .class("muted")
+        .children(
+          "Type a prompt, then choose Open draft on a paired runtime to review and send it in T3 Code. The prompt is part of the link, so leave out secrets."
+        ),
+      tooLong
+        ? h.p
+            .attrs({ id: "t3code-prompt-error", role: "alert" })
+            .class("field-error")
+            .children(
+              "This prompt is too long for a T3 Code link. Shorten it to open a draft."
+            )
+        : null
+    );
+
 const T3CodePage = Page.make({
   init: () => ({ prompt: "" }),
   update: {
@@ -203,7 +242,6 @@ const T3CodePage = Page.make({
       pods.state === "live"
     );
     const promptLink = t3CodePromptLink(model.prompt);
-    const promptTooLong = promptLink.kind === "too-long";
     const inventoryAvailable =
       workloads.state !== "down" &&
       workloadsStatus === "live" &&
@@ -236,44 +274,7 @@ const T3CodePage = Page.make({
       ),
       title: T3CodeNav.label,
       toolbar: rows.some((row) => row.launches.length > 0)
-        ? h.div
-            .class("field", "t3code-compose")
-            .attrs({ "data-invalid": promptTooLong ? "" : undefined })
-            .children(
-              h.label
-                .attrs({ for: "t3code-prompt" })
-                .class("field-label")
-                .children("New thread prompt"),
-              // ui-field: Prompt drafts support line breaks; TextField is single-line.
-              h.textarea
-                .attrs({
-                  "aria-describedby": promptTooLong
-                    ? "t3code-prompt-help t3code-prompt-error"
-                    : "t3code-prompt-help",
-                  "aria-invalid": promptTooLong ? "true" : undefined,
-                  autoComplete: "off",
-                  id: "t3code-prompt",
-                  maxlength: String(maxT3CodePromptLength),
-                  rows: "3",
-                })
-                .class("field-control", "t3code-prompt")
-                .value(model.prompt)
-                .on("input", ({ value }) => messages.PromptChanged({ value })),
-              h.p
-                .attrs({ id: "t3code-prompt-help" })
-                .class("muted")
-                .children(
-                  "Type a prompt, then choose Open draft on a paired runtime to review and send it in T3 Code. The prompt is part of the link, so leave out secrets."
-                ),
-              promptTooLong
-                ? h.p
-                    .attrs({ id: "t3code-prompt-error", role: "alert" })
-                    .class("field-error")
-                    .children(
-                      "This prompt is too long for a T3 Code link. Shorten it to open a draft."
-                    )
-                : null
-            )
+        ? PromptField(h, model.prompt, promptLink.kind === "too-long")
         : null,
     });
   },
