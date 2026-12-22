@@ -127,6 +127,7 @@ it.effect("a full CronJob decodes every domain field and encodes back", () =>
     });
     const expected = {
       ...sample,
+      manualRunAllowed: false,
       metadata: { ...sample.metadata, uid: "uid-ignored" },
     };
     assert.deepEqual<unknown>(decoded, expected);

@@ -111,6 +111,7 @@ const deploymentInventoryOf = (
   generation: deployment.generation,
   name: deployment.name,
   namespace: deployment.namespace,
+  ...(deployment.paused === undefined ? {} : { paused: deployment.paused }),
   ...(deployment.observedGeneration === undefined
     ? {}
     : { observedGeneration: deployment.observedGeneration }),
@@ -195,6 +196,7 @@ export class WorkloadsState extends Context.Service<
                   namespace: row.namespace,
                   readyReplicas: row.readyReplicas,
                   ...(row.uid === undefined ? {} : { uid: row.uid }),
+                  updateStrategy: row.updateStrategy,
                 })),
               }
             : {}),

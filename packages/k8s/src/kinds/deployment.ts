@@ -27,6 +27,7 @@ const DeploymentJson = Schema.Struct({
     uid: Schema.optional(Schema.String),
   }),
   spec: Schema.Struct({
+    paused: Schema.optionalKey(Schema.Boolean),
     replicas: Schema.optional(Schema.Natural),
     // The API defaults strategy.type to RollingUpdate when it is omitted.
     selector: Schema.optional(
@@ -85,6 +86,7 @@ const deploymentFromJson = (json: typeof DeploymentJson.Type): Deployment => {
     ),
     name: json.metadata.name,
     namespace: json.metadata.namespace,
+    ...(json.spec.paused === undefined ? {} : { paused: json.spec.paused }),
     ...(json.metadata.uid === undefined ? {} : { uid: json.metadata.uid }),
     ...(status.observedGeneration === undefined
       ? {}

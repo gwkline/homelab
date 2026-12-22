@@ -13,6 +13,9 @@ export const isConfirmed = (action: ConsoleAction) =>
     ? action.confirmation === action.target.name
     : action.confirmation === true;
 
+export const canRestart = (paused: unknown, strategy?: unknown) =>
+  paused !== true && strategy !== "OnDelete";
+
 export const isEligible = (action: ConsoleAction) => {
   const { name, namespace } = action.target;
   if (name === "console" || name.startsWith("console-") || factoryName(name)) {

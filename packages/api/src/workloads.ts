@@ -5,6 +5,7 @@ import {
 } from "@homelab/domain/deployment";
 import { PodSummary } from "@homelab/domain/pod";
 import { LabelSelector, ReplicaSetCondition } from "@homelab/domain/replicaset";
+import { StatefulSetUpdateStrategy } from "@homelab/domain/statefulset";
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 
@@ -27,6 +28,7 @@ export const DeploymentInventory = Schema.Struct({
   name: Schema.String,
   namespace: Schema.String,
   observedGeneration: Schema.optionalKey(Schema.Natural),
+  paused: Schema.optionalKey(Schema.Boolean),
   readyReplicas: Schema.optionalKey(Schema.Natural),
   selector: Schema.optionalKey(LabelSelector),
   strategy: DeploymentStrategyType,
@@ -60,6 +62,7 @@ export const StatefulSetInventory = Schema.Struct({
   namespace: Schema.String,
   readyReplicas: Schema.Natural,
   uid: Schema.optionalKey(Schema.String),
+  updateStrategy: Schema.optionalKey(StatefulSetUpdateStrategy),
 });
 export type StatefulSetInventory = typeof StatefulSetInventory.Type;
 

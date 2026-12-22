@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 
+import { canRestart } from "@homelab/api/action-policy";
 import { ActionError } from "@homelab/api/actions";
 import type { ActionTarget, ConsoleAction } from "@homelab/api/actions";
+import { allowsManualRun } from "@homelab/domain/cronjob";
 import { connect, resolveEndpoint } from "@homelab/k8s/endpoint";
 import { Effect, FileSystem, Schema } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
@@ -140,6 +142,9 @@ const jobBody = Effect.fnUntraced(function* (
     return yield* actionFailure("not-eligible");
   }
   const fromSchedule = action._tag === "RunSchedule";
+  if (fromSchedule && !allowsManualRun(spec.jobTemplate)) {
+    return yield* actionFailure("not-eligible");
+  }
   const template = yield* Schema.decodeUnknownEffect(JobTemplate)(
     fromSchedule ? spec.jobTemplate : { spec }
   ).pipe(Effect.mapError(() => actionFailure("not-eligible")));
@@ -223,15 +228,15 @@ export const mutate = Effect.fnUntraced(function* (
         replicas: action.replicas,
       });
     }
-    if (current.spec?.updateStrategy !== undefined) {
-      const strategy = Schema.decodeUnknownOption(
-        Schema.Struct({ type: Schema.optionalKey(Schema.String) })
-      )(current.spec.updateStrategy);
-      if (strategy._tag === "Some" && strategy.value.type === "OnDelete") {
-        return yield* actionFailure("not-eligible");
-      }
-    }
-    if (current.spec?.paused === true) {
+    const strategy = Schema.decodeUnknownOption(
+      Schema.Struct({ type: Schema.optionalKey(Schema.String) })
+    )(current.spec?.updateStrategy);
+    if (
+      !canRestart(
+        current.spec?.paused,
+        strategy._tag === "Some" ? strategy.value.type : undefined
+      )
+    ) {
       return yield* actionFailure("not-eligible");
     }
     return yield* patchObject(send, path, current, {

@@ -1,4 +1,4 @@
-import { isEligible } from "@homelab/api/action-policy";
+import { canRestart, isEligible } from "@homelab/api/action-policy";
 import type { ActionTarget, ConsoleAction } from "@homelab/api/actions";
 import type { CronJobInventory, JobInventory } from "@homelab/api/jobs";
 
@@ -38,13 +38,26 @@ export const podActions = (row: Observation): readonly ConsoleAction[] => {
 
 export const workloadActions = (
   kind: "Deployment" | "StatefulSet",
-  row: Observation & { readonly desiredReplicas: number }
+  row: Observation & {
+    readonly desiredReplicas: number;
+    readonly paused?: boolean;
+    readonly updateStrategy?: string;
+  }
 ): readonly ConsoleAction[] => {
   const target = targetOf(row);
   return target
     ? (
         [
-          { _tag: "Restart", confirmation: true, kind, target },
+          ...(canRestart(row.paused, row.updateStrategy)
+            ? [
+                {
+                  _tag: "Restart" as const,
+                  confirmation: true as const,
+                  kind,
+                  target,
+                },
+              ]
+            : []),
           {
             _tag: "Scale",
             confirmation: true,
@@ -72,7 +85,15 @@ export const batchActions = (
   if (cron) {
     return (
       [
-        { _tag: "RunSchedule", confirmation: true, target },
+        ...(cron.manualRunAllowed === true
+          ? [
+              {
+                _tag: "RunSchedule" as const,
+                confirmation: true as const,
+                target,
+              },
+            ]
+          : []),
         {
           _tag: cron.suspend ? "ResumeSchedule" : "SuspendSchedule",
           confirmation: true,
