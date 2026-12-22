@@ -93,7 +93,8 @@ deployer_objects() {
     {apiVersion: "v1", kind: "List", items: [
       .[] | (if .kind == "List" then .items[] else . end) |
       if .kind == "Deployment" or .kind == "StatefulSet" then
-        .metadata.annotations["deployer.homelab/revision"] = $revision
+        (del(.spec.template, .status, .metadata.creationTimestamp) | tojson) as $intent |
+        .metadata.annotations += {"deployer.homelab/revision": $revision, "deployer.homelab/intent": $intent}
       else . end
     ]}
   '
@@ -120,9 +121,14 @@ good_rollout_patch() {
   '
 }
 
-rollback_patch() {
+rollback_manifest() {
   jq -ec --argjson request "$1" '
     '"$template_jq"'
+    def keep_live($desired):
+      if type == "object" and ($desired | type) == "object" then
+        with_entries(select(.key as $key | $desired | has($key)) |
+          .key as $key | .value |= keep_live($desired[$key]))
+      else . end;
     .metadata as $meta |
     select($meta.uid == $request.app.uid and $meta.annotations["deployer.homelab/revision"] != null and
       .spec.paused != true and .spec.updateStrategy.type != "OnDelete") |
@@ -130,13 +136,15 @@ rollback_patch() {
     (if template == $history.good.template then $history.previous else $history.good end) as $prior |
     select($prior.revision == $request.previous.revision and $prior.at == $request.previous.at and
       ($prior.template.spec | type) == "object") |
-    [
-      {op: "test", path: "/metadata/uid", value: $meta.uid},
-      {op: "test", path: "/metadata/resourceVersion", value: $meta.resourceVersion},
-      {op: "replace", path: "/spec/template", value: $prior.template},
-      {op: "replace", path: "/metadata/annotations/deployer.homelab~1revision", value: $prior.revision},
-      {op: "add", path: "/metadata/annotations/deployer.homelab~1rollback-id", value: $request.id}
-    ]
+    $meta.annotations["deployer.homelab/intent"] as $intent |
+    ($intent | fromjson) as $desired |
+    select($desired.apiVersion == .apiVersion and $desired.kind == .kind and
+      $desired.metadata.name == $meta.name and ($desired.metadata.namespace // "default") == $meta.namespace) |
+    keep_live($desired) |
+    .spec.template = $prior.template |
+    .metadata += {uid: $meta.uid, resourceVersion: $meta.resourceVersion} |
+    .metadata.annotations += {"deployer.homelab/revision": $prior.revision,
+      "deployer.homelab/rollback-id": $request.id, "deployer.homelab/intent": $intent}
   '
 }
 

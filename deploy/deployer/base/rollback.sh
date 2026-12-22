@@ -42,28 +42,28 @@ fi
 if ! current=$(kubectl -n "$namespace" get "$workload" -o json --request-timeout=10s); then
   finish failed "The workload could not be read."
 fi
+expected_uid=$(printf '%s' "$request" | jq -er '.app.uid')
+if ! printf '%s' "$current" | jq -e --arg uid "$expected_uid" '.metadata.uid == $uid' >/dev/null; then
+  finish failed "The workload was replaced."
+fi
 if ! printf '%s' "$current" | jq -e --arg id "$id" '.metadata.annotations["deployer.homelab/rollback-id"] == $id' >/dev/null; then
-  if ! patch=$(printf '%s' "$current" | rollback_patch "$request"); then
+  if ! manifest=$(printf '%s' "$current" | rollback_manifest "$request"); then
     finish failed "The workload or its previous good revision changed."
   fi
-  if ! current=$(kubectl -n "$namespace" patch "$workload" --type=json -p "$patch" -o json --request-timeout=10s); then
-    finish failed "Kubernetes did not confirm the rollback patch."
+  if ! current=$(printf '%s' "$manifest" | kubectl -n "$namespace" apply --server-side --field-manager=deployer --force-conflicts -f - -o json --request-timeout=10s); then
+    finish failed "Kubernetes did not confirm the rollback apply."
   fi
 fi
 recover_stateful_rollback() {
   kubectl -n "$namespace" wait "$workload" --for="jsonpath={.status.observedGeneration}=$generation" --timeout=30s || return 1
   observed=$(kubectl -n "$namespace" get "$workload" -o json --request-timeout=10s) || return 1
-  identity=$(printf '%s' "$observed" | jq -er --arg generation "$generation" --arg id "$id" '
+  revision=$(printf '%s' "$observed" | jq -er --arg generation "$generation" --arg id "$id" --arg uid "$expected_uid" '
     select((.metadata.generation | tostring) == $generation and .status.observedGeneration == .metadata.generation and
-      .metadata.annotations["deployer.homelab/rollback-id"] == $id) |
-    [.metadata.uid, (.status.updateRevision | select(type == "string" and length > 0))] |
-    select(length == 2) | join(" ")
+      .metadata.uid == $uid and .metadata.annotations["deployer.homelab/rollback-id"] == $id) |
+    .status.updateRevision | select(type == "string" and length > 0)
   ') || return 1
-  read -r owner revision <<EOF
-$identity
-EOF
   pods=$(kubectl -n "$namespace" get pods -l 'controller-revision-hash' -o json --request-timeout=10s) || return 1
-  victims=$(printf '%s' "$pods" | stateful_rollback_pods "$owner" "$revision") || return 1
+  victims=$(printf '%s' "$pods" | stateful_rollback_pods "$expected_uid" "$revision") || return 1
   [ -n "$victims" ] || return 0
   while read -r pod uid version; do
     options=$(jq -nc --arg uid "$uid" --arg version "$version" '

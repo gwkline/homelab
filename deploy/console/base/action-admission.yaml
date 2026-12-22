@@ -25,7 +25,7 @@ spec:
           : object.spec.jobTemplate == oldObject.spec.jobTemplate
       message: Console actions cannot change workload templates.
     - expression: >-
-        request.resource.group != 'apps' || ['revision', 'history', 'synced-at', 'rollback-id'].all(key,
+        request.resource.group != 'apps' || ['revision', 'history', 'synced-at', 'rollback-id', 'intent'].all(key,
           object.metadata.?annotations.orValue({})[?'deployer.homelab/' + key] ==
           oldObject.metadata.?annotations.orValue({})[?'deployer.homelab/' + key])
       message: Console actions cannot rewrite deployer history.
