@@ -7,7 +7,7 @@ import path from "node:path";
 // has configured, never an arbitrary host or port.
 //
 // The wire contract (mTLS on 2377, big-endian port selector) is fixed by
-// the guest-side peer at deploy/work-docker-vm/runtime.py, not by this file.
+// the host-side peer at deploy/work-docker-vm/transport.ts, not by this file.
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import { runMain } from "@effect/platform-node/NodeRuntime";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
