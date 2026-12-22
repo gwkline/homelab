@@ -75,7 +75,11 @@ export const modelsFixture = (offline: boolean) =>
         () => Promise.resolve()
       )
     ),
-    Layer.succeed(ModelFeedbackOperator, (headers) =>
-      Effect.succeed(headers["tailscale-user-login"] === "fixture@example.test")
-    )
+    Layer.succeed(ModelFeedbackOperator, {
+      audit: (_, entry) => Effect.succeed(entry.modelVersion === "fixture-v4"),
+      isOperator: (headers) =>
+        Effect.succeed(
+          headers["tailscale-user-login"] === "fixture@example.test"
+        ),
+    })
   );

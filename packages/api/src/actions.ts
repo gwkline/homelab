@@ -2,6 +2,7 @@ import { Context, Schema } from "effect";
 import { Rpc, RpcGroup, RpcMiddleware } from "effect/rpc";
 
 import { ActionError } from "./action-error.ts";
+import { EmailLabel } from "./models.ts";
 
 export { ActionError } from "./action-error.ts";
 
@@ -133,7 +134,7 @@ export class ActionCaller extends RpcMiddleware.Service<
   { provides: typeof ActionActor.Identifier }
 >()("console/ActionCaller", { error: ActionError }) {}
 
-export const AuditEntry = Schema.Struct({
+const ResourceAuditEntry = Schema.Struct({
   action: Schema.Literals([
     "CleanupPvc",
     "DeletePod",
@@ -159,13 +160,43 @@ export const AuditEntry = Schema.Struct({
   storageGi: Schema.optionalKey(StorageGi),
   target: ActionTarget,
 });
+const FeedbackAuditFields = {
+  correctLabel: EmailLabel,
+  id: Schema.String.check(
+    Schema.isPattern(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u)
+  ),
+  modelVersion: Schema.String.check(Schema.isMaxLength(200)),
+  phase: Schema.Literals(["requested", "succeeded", "failed"]),
+};
+
+const FeedbackAuditRecord = Schema.Struct(FeedbackAuditFields);
+export type FeedbackAuditRecord = typeof FeedbackAuditRecord.Type;
+
+const FeedbackAuditEntry = Schema.Struct({
+  ...FeedbackAuditFields,
+  action: Schema.Literal("FlagEmailFeedback"),
+  actor: Schema.String,
+  at: Schema.String,
+});
+export const AuditEntry = Schema.Union([
+  ResourceAuditEntry,
+  FeedbackAuditEntry,
+]);
 export type AuditEntry = typeof AuditEntry.Type;
+
+export const FeedbackAuditRpcs = RpcGroup.make(
+  Rpc.make("RecordEmailFeedback", {
+    error: ActionError,
+    payload: FeedbackAuditRecord,
+    success: Schema.Void,
+  }).middleware(ActionCaller)
+);
 
 export const ActionRpcs = RpcGroup.make(
   Rpc.make("ExecuteAction", {
     error: ActionError,
     payload: ConsoleAction,
-    success: AuditEntry,
+    success: ResourceAuditEntry,
   }).middleware(ActionCaller),
   Rpc.make("ListActionAudit", {
     error: ActionError,

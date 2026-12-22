@@ -76,7 +76,9 @@ export const VoiceResult = Schema.Array(
 );
 
 export const FeedbackResult = Schema.Literals([
+  "audit-unavailable",
   "saved",
+  "saved-unaudited",
   "unconfigured",
   "unreachable",
   "invalid",

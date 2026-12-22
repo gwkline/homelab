@@ -7,7 +7,12 @@ import {
   isEligible,
   isStorageAction,
 } from "@homelab/api/action-policy";
-import { ActionActor, ActionCaller, ActionRpcs } from "@homelab/api/actions";
+import {
+  ActionActor,
+  ActionCaller,
+  ActionRpcs,
+  FeedbackAuditRpcs,
+} from "@homelab/api/actions";
 import type { AuditEntry } from "@homelab/api/actions";
 import { Clock, Config, Effect, Layer, Semaphore } from "effect";
 import { FetchHttpClient, HttpRouter, HttpServerResponse } from "effect/http";
@@ -37,15 +42,19 @@ const callerLayer = Layer.effect(
 
 export const actionSerialization = withoutFrameHeaders(RpcSerialization.json);
 
+const operatorActors = Config.String("CONSOLE_ACTION_ACTORS").pipe(
+  Config.withDefault(""),
+  Config.map(
+    (configured) => new Set(configured.split(/[\s,]+/u).filter(Boolean))
+  )
+);
+
 const handlers = ActionRpcs.toLayer(
   Effect.gen(function* () {
     const send = yield* kubeTransport;
     const deployerActions = yield* Semaphore.make(1);
     const storageActions = yield* Semaphore.make(1);
-    const configured = yield* Config.String("CONSOLE_ACTION_ACTORS").pipe(
-      Config.withDefault("")
-    );
-    const actors = new Set(configured.split(/[\s,]+/u).filter(Boolean));
+    const actors = yield* operatorActors;
 
     return {
       CanExecuteActions: Effect.fnUntraced(function* () {
@@ -123,12 +132,36 @@ const handlers = ActionRpcs.toLayer(
   Layer.provide(NodeFileSystem.layer)
 );
 
+const feedbackAudit = FeedbackAuditRpcs.toLayer(
+  Effect.gen(function* () {
+    const send = yield* kubeTransport;
+    const actors = yield* operatorActors;
+    return {
+      RecordEmailFeedback: Effect.fnUntraced(function* (entry) {
+        const actor = yield* ActionActor;
+        if (!actors.has(actor)) {
+          return yield* actionFailure("forbidden");
+        }
+        return yield* appendActionAudit(send, {
+          ...entry,
+          action: "FlagEmailFeedback",
+          actor,
+          at: new Date(yield* Clock.currentTimeMillis).toISOString(),
+        });
+      }),
+    };
+  })
+).pipe(
+  Layer.provide(FetchHttpClient.layer),
+  Layer.provide(NodeFileSystem.layer)
+);
+
 const health = HttpRouter.use((router) =>
   router.add("GET", "/healthz", HttpServerResponse.text("ok"))
 );
 
 export const actionExecutor = HttpRouter.serve(
-  Layer.merge(
+  Layer.mergeAll(
     health,
     RpcServer.layerHttp({
       group: ActionRpcs,
@@ -136,6 +169,18 @@ export const actionExecutor = HttpRouter.serve(
       protocol: "http",
     }).pipe(
       Layer.provide(handlers),
+      Layer.provide(callerLayer),
+      Layer.provide(
+        Layer.succeed(RpcSerialization.RpcSerialization, actionSerialization)
+      )
+    ),
+    RpcServer.layerHttp({
+      disableTracing: true,
+      group: FeedbackAuditRpcs,
+      path: "/rpc/actions/feedback-audit",
+      protocol: "http",
+    }).pipe(
+      Layer.provide(feedbackAudit),
       Layer.provide(callerLayer),
       Layer.provide(
         Layer.succeed(RpcSerialization.RpcSerialization, actionSerialization)

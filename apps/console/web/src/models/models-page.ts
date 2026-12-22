@@ -80,7 +80,8 @@ const Page = ModelsPageDef.make({
         correctLabel === null ||
         correctLabel === emailResult.prediction.label ||
         feedbackBusy ||
-        feedbackStatus === "saved"
+        feedbackStatus === "saved" ||
+        feedbackStatus === "saved-unaudited"
       ) {
         return $.model;
       }

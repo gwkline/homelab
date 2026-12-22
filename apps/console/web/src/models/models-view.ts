@@ -174,6 +174,13 @@ const Feedback = (
       .attrs({ role: "status" })
       .children("Example saved for the next training run.");
   }
+  if (model.feedbackStatus === "saved-unaudited") {
+    return h.p
+      .attrs({ role: "alert" })
+      .children(
+        "Example saved, but Console could not confirm the audit outcome."
+      );
+  }
   return h.div.class("model-feedback").children(
     h.h3.children("Was this wrong?"),
     h.p
@@ -212,7 +219,11 @@ const Feedback = (
       ? null
       : h.p
           .attrs({ role: "alert" })
-          .children("Could not save this example. Check the label and retry.")
+          .children(
+            model.feedbackStatus === "audit-unavailable"
+              ? "Example not saved because the audit log was unavailable."
+              : "Could not save this example. Classify the email again and retry."
+          )
   );
 };
 

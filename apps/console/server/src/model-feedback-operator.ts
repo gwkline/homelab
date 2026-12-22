@@ -1,5 +1,7 @@
-import { ActionRpcs } from "@homelab/api/actions";
+import { ActionRpcs, FeedbackAuditRpcs } from "@homelab/api/actions";
+import type { FeedbackAuditRecord } from "@homelab/api/actions";
 import { Config, Context, Effect, Layer } from "effect";
+import type { Scope } from "effect";
 import type { Headers } from "effect/http";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { RpcClient, RpcSerialization } from "effect/rpc";
@@ -8,7 +10,13 @@ import { callerAuth, tailnetCallerFrom } from "./auth/caller.ts";
 
 export class ModelFeedbackOperator extends Context.Service<
   ModelFeedbackOperator,
-  (headers: Headers.Headers) => Effect.Effect<boolean>
+  {
+    readonly isOperator: (headers: Headers.Headers) => Effect.Effect<boolean>;
+    readonly audit: (
+      headers: Headers.Headers,
+      entry: FeedbackAuditRecord
+    ) => Effect.Effect<boolean>;
+  }
 >()("console/ModelFeedbackOperator") {}
 
 export const ModelFeedbackOperatorLive = Layer.effect(
@@ -18,19 +26,18 @@ export const ModelFeedbackOperatorLive = Layer.effect(
     const endpoint = yield* Config.option(
       Config.String("CONSOLE_ACTION_EXECUTOR")
     );
-    return Effect.fnUntraced(
-      function* (headers) {
+    const call = Effect.fnUntraced(
+      function* <A, E>(
+        headers: Headers.Headers,
+        suffix: string,
+        request: Effect.Effect<A, E, RpcClient.Protocol | Scope.Scope>
+      ) {
         const login = headers["tailscale-user-login"];
         if (endpoint._tag === "None" || !login) {
-          return false;
+          return null;
         }
         yield* tailnetCallerFrom(auth, headers);
-        return yield* Effect.gen(function* () {
-          const client = yield* RpcClient.make(ActionRpcs, {
-            disableTracing: true,
-          });
-          return yield* client.CanExecuteActions();
-        }).pipe(
+        return yield* request.pipe(
           Effect.scoped,
           Effect.provide(
             RpcClient.layerProtocolHttp({
@@ -40,7 +47,7 @@ export const ModelFeedbackOperatorLive = Layer.effect(
                   "tailscale-user-login": login,
                 })
               ),
-              url: endpoint.value,
+              url: endpoint.value.replace(/\/$/u, "") + suffix,
             })
           ),
           Effect.provide(RpcSerialization.layerJson),
@@ -48,10 +55,36 @@ export const ModelFeedbackOperatorLive = Layer.effect(
           Effect.provideService(FetchHttpClient.RequestInit, {
             redirect: "error",
           }),
-          Effect.timeout("3 seconds")
+          Effect.timeout("3 seconds"),
+          Effect.interruptible
         );
       },
-      Effect.orElseSucceed(() => false)
+      Effect.orElseSucceed(() => null)
     );
+    return {
+      audit: (headers, entry) =>
+        call(
+          headers,
+          "/feedback-audit",
+          Effect.gen(function* () {
+            const client = yield* RpcClient.make(FeedbackAuditRpcs, {
+              disableTracing: true,
+            });
+            yield* client.RecordEmailFeedback(entry);
+            return true;
+          })
+        ).pipe(Effect.map((recorded) => recorded === true)),
+      isOperator: (headers) =>
+        call(
+          headers,
+          "",
+          Effect.gen(function* () {
+            const client = yield* RpcClient.make(ActionRpcs, {
+              disableTracing: true,
+            });
+            return yield* client.CanExecuteActions();
+          })
+        ).pipe(Effect.map((allowed) => allowed === true)),
+    };
   })
 );
