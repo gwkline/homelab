@@ -66,6 +66,8 @@ jobs:
           fi
       - name: Unit tests (including Console)
         run: npm test
+      - name: GHCR retention fixtures
+        run: npm --prefix tools/ghcr-retention test
       - name: Knowledge retrieval eval (deterministic subset)
         run: npm run eval -w apps/knowledge -- --json --subset
       # The fps budget drives Chromium, so its browser must exist on
