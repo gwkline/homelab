@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { realpathSync } from "node:fs";
 
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import { Console, Data, Effect, FileSystem, Schema } from "effect";
@@ -228,7 +229,18 @@ export const auditCorpus = Effect.fnUntraced(function* auditCorpus(
   return pass ? 0 : 1;
 });
 
-if (import.meta.main) {
+const isEntrypoint = (entry: string | undefined) => {
+  if (!entry) {
+    return false;
+  }
+  try {
+    return realpathSync(entry) === import.meta.filename;
+  } catch {
+    return false;
+  }
+};
+
+if (isEntrypoint(process.argv[1])) {
   const command = Command.make("leak-check", {}, () =>
     Effect.gen(function* leakCheck() {
       const root = yield* corpusRoot;

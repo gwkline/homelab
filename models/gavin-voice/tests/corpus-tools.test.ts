@@ -4,6 +4,7 @@ import {
   mkdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -25,19 +26,18 @@ afterEach(() => {
   rmSync(root, { force: true, recursive: true });
 });
 
+const scriptPath = (script: string) =>
+  fileURLToPath(new URL(`../scripts/${script}.ts`, import.meta.url));
+
 const run = (script: string) =>
-  spawnSync(
-    process.execPath,
-    [fileURLToPath(new URL(`../scripts/${script}.ts`, import.meta.url))],
-    {
-      encoding: "utf-8",
-      env: {
-        ...process.env,
-        GAVIN_VOICE_LOCAL: root,
-        PERSONAL_SITE: join(root, "site"),
-      },
-    }
-  );
+  spawnSync(process.execPath, [script], {
+    encoding: "utf-8",
+    env: {
+      ...process.env,
+      GAVIN_VOICE_LOCAL: root,
+      PERSONAL_SITE: join(root, "site"),
+    },
+  });
 
 test("extracts posts then projects, sorting md before mdx and preserving JSONL bytes", () => {
   const site = join(root, "site");
@@ -55,7 +55,7 @@ test("extracts posts then projects, sorting md before mdx and preserving JSONL b
   writeFileSync(join(site, "posts/.draft.md"), body);
   writeFileSync(join(site, "projects/0.md"), body);
 
-  const result = run("extract-blog");
+  const result = run(scriptPath("extract-blog"));
   const output = join(root, "corpus/blog_raw.jsonl");
   expect(result.status, result.stderr).toBe(0);
   expect(result.stdout).toBe(`wrote 4 docs to ${output}\n`);
@@ -136,7 +136,7 @@ test("returns exit 1 and counts all overlaps without printing corpus text", () =
       ),
     ].join("\n")
   );
-  const result = run("leak-check");
+  const result = run(scriptPath("leak-check"));
   const report: unknown = JSON.parse(readFileSync(reportPath(), "utf-8"));
   expect(result.status, result.stderr).toBe(1);
   expect(result.stderr).toBe("");
@@ -159,7 +159,9 @@ test("returns exit 1 and counts all overlaps without printing corpus text", () =
 test("reports a missing secondary holdout and fails closed", () => {
   writeAuditInputs();
   rmSync(join(root, "evals/holdout-secondary-v4.jsonl"));
-  expect(run("leak-check").status).toBe(1);
+  const entry = join(root, "leak-check.ts");
+  symlinkSync(scriptPath("leak-check"), entry);
+  expect(run(entry).status).toBe(1);
   expect(readFileSync(reportPath(), "utf-8")).toContain(
     '"error": "secondary holdout missing"'
   );
