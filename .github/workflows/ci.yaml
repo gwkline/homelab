@@ -201,11 +201,7 @@ jobs:
       - name: Secret scan (git history, first-parent mainline)
         run: gitleaks git --log-opts=--first-parent --config .gitleaks.toml --redact
       - name: Shell fixture tests
-        run: |
-          for t in apps/*/tests/*.test.sh apps/factory/*/tests/*.test.sh deploy/*/tests/*.test.sh; do
-            echo "==> $t"
-            sh "$t"
-          done
+        run: ./scripts/run-shell-fixtures.sh
 
       - name: Exercise Photos sharing in disposable containers
         if: github.event_name == 'pull_request'
