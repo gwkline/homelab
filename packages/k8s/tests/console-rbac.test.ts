@@ -22,3 +22,40 @@ describe("Console pod log RBAC", () => {
     );
   });
 });
+
+describe("Console External Secrets RBAC", () => {
+  it("separates status observations from scoped resync writes without core Secret access", () => {
+    const writeManifest = readFileSync(
+      path.resolve(
+        import.meta.dirname,
+        "../../../deploy/console/base/action-rbac.yaml"
+      ),
+      "utf-8"
+    );
+    assert.include(
+      manifest,
+      'resources: ["externalsecrets"]\n    verbs: ["list", "watch"]'
+    );
+    assert.include(
+      manifest,
+      'resources: ["clustersecretstores"]\n    verbs: ["list"]'
+    );
+    assert.include(
+      writeManifest,
+      "resources: [externalsecrets]\n    verbs: [get, patch]"
+    );
+    const namespaces = [
+      ...writeManifest.matchAll(
+        /kind: RoleBinding\nmetadata:\n {2}name: console-actions-external-secrets\n {2}namespace: (?<namespace>\w+)/gu
+      ),
+    ];
+    assert.deepEqual(
+      namespaces.map((match) => match.groups?.namespace),
+      ["agents", "database", "sandbox", "tailscale", "work"]
+    );
+    assert.notMatch(
+      `${manifest}\n${writeManifest}`,
+      /resources: \[[^\]]*(?:^|[,[" ])secrets(?:[" ,\]])/mu
+    );
+  });
+});

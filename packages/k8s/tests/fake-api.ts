@@ -1,7 +1,10 @@
 // The in-process fake API server and the wire fixtures the live-layer
 // tests drive: real HTTP, real sockets, scripted list and watch answers.
+import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import type { Server } from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
 
 import { NodeFileSystem } from "@effect/platform-node";
 import type { NodeEvent } from "@homelab/k8s/errors";
@@ -163,6 +166,12 @@ export const nameEvent = (event: NodeEvent): NameEvent => {
 };
 
 export const TOKEN_FILE = "/tmp/k8s-live-test-token";
+
+export const isolatedTokenFile = () =>
+  Effect.acquireRelease(
+    Effect.sync(() => mkdtempSync(path.join(tmpdir(), "k8s-test-token-"))),
+    (dir) => Effect.sync(() => rmSync(dir, { force: true, recursive: true }))
+  ).pipe(Effect.map((dir) => path.join(dir, "token")));
 
 // Wire payloads built at module scope: they are data, and building them
 // inside Effect code would read as a parse in the error channel.

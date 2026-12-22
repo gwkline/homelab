@@ -4,7 +4,7 @@
 // (SP-11) so a new kind is one KindSpec — path plus decoder — and
 // nothing else: every kind shares this one story.
 import type { FileSystem } from "effect";
-import { Cause, Effect, Stream } from "effect";
+import { Cause, Effect, Schedule, Stream } from "effect";
 import type { HttpClient } from "effect/http";
 import { HttpClientResponse } from "effect/http";
 
@@ -83,36 +83,63 @@ const listOnce = (
 // One watch attempt, scoped to its connection: the fresh snapshot first,
 // then the live lines. The stream ENDS (typed failure) when the server
 // closes the watch, so the reconnect loop sees a drop.
+const snapshot = <A>(
+  client: HttpClient.HttpClient,
+  endpoint: Endpoint,
+  spec: KindSpec<A>
+) =>
+  Effect.gen(function* () {
+    const connected = yield* connect(endpoint);
+    const listed = yield* listOnce(client, connected, spec.path);
+    // One undecodable item in the snapshot is skipped with a warning,
+    // exactly like the watch path: a malformed object must never fail
+    // the attempt, because a transient list failure would re-list
+    // forever against the same object.
+    const decoded: A[] = [];
+    for (const item of listed.items) {
+      const outcome = yield* Effect.exit(spec.decode(item));
+      if (outcome._tag === "Success") {
+        decoded.push(outcome.value);
+      } else {
+        const failure = outcome.cause;
+        const message = Cause.squash(failure);
+        yield* Effect.logWarning(
+          `skipping an undecodable object in the ${spec.path} snapshot: ${message}`
+        );
+      }
+    }
+    return { connected, decoded, resourceVersion: listed.resourceVersion };
+  });
+
 const openAttempt = <A>(
   client: HttpClient.HttpClient,
   endpoint: Endpoint,
   spec: KindSpec<A>
-): Stream.Stream<ResourceEvent<A>, KubernetesError, FileSystem.FileSystem> =>
-  Stream.unwrap(
+): Stream.Stream<ResourceEvent<A>, KubernetesError, FileSystem.FileSystem> => {
+  const poll = spec.pollInterval;
+  if (poll !== undefined) {
+    return Stream.fromEffectSchedule(
+      Effect.map(
+        snapshot(client, endpoint, spec),
+        ({ decoded }): ResourceEvent<A> => ({
+          type: "SYNC",
+          values: decoded,
+        })
+      ),
+      Schedule.spaced(poll)
+    );
+  }
+  return Stream.unwrap(
     Effect.gen(function* () {
-      const connected = yield* connect(endpoint);
-      const listed = yield* listOnce(client, connected, spec.path);
-      // One undecodable item in the snapshot is skipped with a warning,
-      // exactly like the watch path: a malformed object must never fail
-      // the attempt, because a transient list failure would re-list
-      // forever against the same object.
-      const decoded: A[] = [];
-      for (const item of listed.items) {
-        const outcome = yield* Effect.exit(spec.decode(item));
-        if (outcome._tag === "Success") {
-          decoded.push(outcome.value);
-        } else {
-          const failure = outcome.cause;
-          const message = Cause.squash(failure);
-          yield* Effect.logWarning(
-            `skipping an undecodable object in the ${spec.path} snapshot: ${message}`
-          );
-        }
-      }
+      const { connected, decoded, resourceVersion } = yield* snapshot(
+        client,
+        endpoint,
+        spec
+      );
       const live = HttpClientResponse.stream(
         apiRequest(
           connected,
-          `${spec.path}?watch=true&resourceVersion=${listed.resourceVersion}`
+          `${spec.path}?watch=true&resourceVersion=${resourceVersion}`
         ).pipe(
           client.execute,
           Effect.mapError(() =>
@@ -146,6 +173,7 @@ const openAttempt = <A>(
       );
     })
   );
+};
 
 // The one watch every kind answers. The stream never ends on transient
 // failures; each attempt begins after the measured backoff, and a

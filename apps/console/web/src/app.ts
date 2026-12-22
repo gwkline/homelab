@@ -7,13 +7,13 @@ import { Command, Component, Router } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { AppMessage } from "./app-message.ts";
+import { LazyActionControls } from "./lazy-action-controls.ts";
 import { MachineSavedFilter } from "./machines/saved-filter-decode.ts";
 import { childrenOf, navEntries } from "./registry/index.ts";
 import { AppRoute } from "./registry/routes.ts";
 import { CommandPaletteLazy } from "./shell/command-palette-lazy.ts";
 import { lazyFallback } from "./shell/lazy-fallback.ts";
 import { MissingPage } from "./shell/missing-page.ts";
-import { PaletteActionControls } from "./shell/palette-action-controls.ts";
 import {
   afterScheduledFocus,
   focusPaletteInput,
@@ -39,7 +39,7 @@ const AppDef = Html.component({
     ...childrenOf($.model.route, $.props.initialSavedFilters),
     action:
       $.model.action !== null &&
-      Component.child(PaletteActionControls, {
+      Component.child(LazyActionControls, {
         key: JSON.stringify($.model.action),
         onEmit: () => AppMessage.ActionDismissed(),
         props: { actions: [], initial: $.model.action },
