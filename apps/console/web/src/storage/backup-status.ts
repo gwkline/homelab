@@ -1,9 +1,11 @@
+import { backupStorage } from "@homelab/api/action-policy";
 import type { BackupStatus } from "@homelab/api/actions";
 import { Status } from "@homelab/design/Status";
 
 import { readQuery } from "../data/reading.ts";
 import { localTimestamp } from "../data/time.ts";
 import { StoragePageDef } from "./storage-page-def.ts";
+import { volumeLink } from "./volume-link.ts";
 
 const freshnessText = {
   fresh: "Backup is recent",
@@ -80,6 +82,18 @@ export const BackupStatusPanel = StoragePageDef.fragment((h) => {
         : null,
       active ? h.p.attr("role", "status").children(active) : null,
       h.children.backupActions(),
+      h.p.children(
+        h.a
+          .attr(
+            "href",
+            volumeLink(
+              h.props.route,
+              { claim: backupStorage.name, namespace: backupStorage.namespace },
+              undefined
+            )
+          )
+          .children("View backup volume")
+      ),
       data
         ? h.details.children(
             h.summary.children("Backup details"),

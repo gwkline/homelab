@@ -238,7 +238,11 @@ export const VolumeHistory = Page.fragment(
                 .attrs({ id: "storage-detail-title", tabindex: "-1" })
                 .onMount(focusVolume({}))
                 .children(`${namespace}/${claim}`),
-              VolumeSource(h, machine, sample)
+              volume
+                ? VolumeSource(h, machine, sample)
+                : h.p.children(
+                    "No current filesystem readings for this volume."
+                  )
             ),
             h.button
               .class("button", "button-secondary", "button-sm")

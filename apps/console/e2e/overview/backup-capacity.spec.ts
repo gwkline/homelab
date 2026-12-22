@@ -184,3 +184,43 @@ test("Storage shows backup evidence, capacity estimates and audited operator con
     )
   ).toBeVisible();
 });
+
+test("Backup volume controls remain reachable without current filesystem readings", async ({
+  console,
+  page,
+}, info) => {
+  const actions = await installActionFixture(page);
+  await page.goto(`${console.url}/storage`);
+  const table = page.getByRole("table", { name: "Application volumes" });
+  await expect(
+    table.getByRole("link", { name: "database/pg-primary" })
+  ).toBeVisible();
+  await expect(
+    table.getByRole("link", { name: "database/pg-backup" })
+  ).toHaveCount(0);
+  const panel = page.getByRole("region", { name: "Backup & restore drill" });
+  const link = panel.getByRole("link", { name: "View backup volume" });
+  await link.click();
+  const detail = page.getByRole("region", { name: "database/pg-backup" });
+  await expect(
+    detail.getByText("No current filesystem readings for this volume.")
+  ).toBeVisible();
+  await expect(detail.getByText("Requested size: 5Gi.")).toBeVisible();
+  await expect(
+    detail.getByRole("button", { name: "Expand volume" })
+  ).toBeVisible();
+  await page.screenshot({
+    animations: "disabled",
+    path: info.outputPath("backup-volume-without-metrics.png"),
+  });
+  await detail.getByRole("button", { name: "Clean up old backups" }).click();
+  const cleanup = page.getByRole("dialog", { name: "Clean up old backups" });
+  await cleanup.getByRole("textbox").fill(claim.name);
+  await cleanup.getByRole("button", { name: "Clean up old backups" }).click();
+  await expect(panel.getByText("Backup cleanup in progress.")).toBeVisible();
+  expect(actions).toEqual([
+    { _tag: "CleanupPvc", confirmation: claim.name, target: claim },
+  ]);
+  await detail.getByRole("button", { name: "Close detail" }).click();
+  await expect(link).toBeFocused();
+});
