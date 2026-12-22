@@ -38,9 +38,12 @@ head=$(sed -n 1p "$work/commits")
 # One anonymous GitHub API call per pass (the limit is 60 an hour). A commit is
 # green when any of its CI runs succeeded, the rule CI's `changes` job uses to
 # decide which images to rebuild.
-if ! curl -fsS "https://api.github.com/repos/${repo}/actions/workflows/ci.yaml/runs?branch=main&per_page=100" |
-  ci_runs >"$work/runs"; then
+if ! curl -fsS -o "$work/ci-runs.json" "https://api.github.com/repos/${repo}/actions/workflows/ci.yaml/runs?branch=main&per_page=100"; then
   echo "cannot read CI runs from the GitHub API; applying nothing" >&2
+  exit 1
+fi
+if ! ci_runs <"$work/ci-runs.json" >"$work/runs"; then
+  echo "cannot parse CI runs from the GitHub API; applying nothing" >&2
   exit 1
 fi
 awk '$3 == "success" { print $1 }' "$work/runs" >"$work/green"
@@ -50,7 +53,7 @@ if ! sha=$(newest_green "$work/commits" "$work/green"); then
   exit 1
 fi
 echo "deploying $(short "$sha"): the newest commit with a successful ci run"
-git -c advice.detachedHead=false checkout -q "$sha"
+checkout_targets "$sha" "$targets"
 
 # Rendering keeps each base's labels and namespace. kustomize writes to a file
 # first so a failed render stops the run instead of yielding a short stream.
