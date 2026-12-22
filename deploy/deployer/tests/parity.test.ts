@@ -17,6 +17,10 @@ const deployCases = [
   ["no-changes", 0, "3333333: no changes"],
   ["patch-retry", 0, "fixture: patched deployment/app"],
   ["api-denied", 1, "cannot read CI runs"],
+  ["e2e-denied", 1, "cannot read E2E runs"],
+  ["e2e-invalid", 1, "cannot parse E2E runs"],
+  ["e2e-missing", 1, "has green ci and e2e"],
+  ["e2e-newest-failed", 1, "has green ci and e2e"],
   ["no-green", 1, "no commit in the last 100"],
   ["registry-denied", 1, "cannot list the tags"],
   ["no-image", 1, "no green build"],
@@ -130,6 +134,7 @@ for (const [kind, cases] of [
       assert.ok((ts.stdout + ts.stderr + ts.trace).includes(expected));
       if (scenario === "deploy") {
         assert.match(ts.stdout, /main @ 5555555: newest ci run in_progress/u);
+        assert.match(ts.stdout, /main @ 5555555: newest e2e run in_progress/u);
         assert.match(ts.stdout, /deploying 3333333/u);
         assert.match(ts.stdout, /factory\/worker:sha-1111111 -> sha256:/u);
         assert.match(ts.stdout, /\/worker:sha-3333333 -> sha256:/u);
@@ -142,6 +147,10 @@ for (const [kind, cases] of [
       if (
         [
           "api-denied",
+          "e2e-denied",
+          "e2e-invalid",
+          "e2e-missing",
+          "e2e-newest-failed",
           "no-green",
           "registry-denied",
           "no-image",

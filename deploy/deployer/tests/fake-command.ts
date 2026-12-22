@@ -34,6 +34,59 @@ const record = (argv: string[], input?: string) =>
 const sha = "3".repeat(40);
 const old = "1".repeat(40);
 const commits = ["5".repeat(40), "4".repeat(40), sha, "2".repeat(40), old];
+const e2eRuns = () => {
+  if (scenario === "e2e-denied") {
+    error(22, "fixture: E2E workflow runs forbidden\n");
+  }
+  if (scenario === "e2e-invalid") {
+    return { workflow_runs: null };
+  }
+  if (scenario === "e2e-missing") {
+    return { workflow_runs: [] };
+  }
+  const dispatchConclusion =
+    scenario === "e2e-newest-failed" ? "failure" : "success";
+  return {
+    workflow_runs: [
+      {
+        conclusion: "success",
+        event: "pull_request",
+        head_sha: commits[0],
+        status: "completed",
+      },
+      {
+        conclusion: null,
+        event: "push",
+        head_sha: commits[0],
+        status: "in_progress",
+      },
+      {
+        conclusion: "success",
+        event: "push",
+        head_sha: commits[0],
+        status: "completed",
+      },
+      {
+        conclusion: "success",
+        event: "push",
+        head_sha: commits[1],
+        status: "completed",
+      },
+      {
+        conclusion: dispatchConclusion,
+        event: "workflow_dispatch",
+        head_sha: sha,
+        status: "completed",
+      },
+      {
+        conclusion: "success",
+        event: "push",
+        head_sha: sha,
+        status: "completed",
+      },
+    ],
+  };
+};
 const image = "ghcr.io/gwkline/homelab/";
 const id = "aaaa0000-1111-2222-3333-444444444444";
 const stateful = scenario.startsWith("stateful");
@@ -126,12 +179,15 @@ if (tool === "git") {
   if (args.includes("@-")) {
     readFileSync(0, "utf-8");
   }
-  if (url.startsWith("https://api.github.com/")) {
+  if (url.includes("/actions/workflows/e2e.yaml/")) {
+    writeFileSync(flag("-o"), JSON.stringify(e2eRuns()));
+  } else if (url.startsWith("https://api.github.com/")) {
     if (scenario === "api-denied") {
       error(22, "fixture: workflow runs forbidden\n");
     }
     const workflowRuns = [
       [commits[0], "in_progress", null],
+      [commits[0], "completed", "success"],
       [commits[1], "completed", "failure"],
       [sha, "completed", "failure"],
       [sha, "completed", "success"],

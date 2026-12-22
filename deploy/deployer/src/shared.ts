@@ -126,16 +126,20 @@ const template = `def template:
   .spec.template | del(.metadata.annotations["kubectl.kubernetes.io/restartedAt"]) |
   if .metadata.annotations == {} then del(.metadata.annotations) else . end;`;
 
-export const ciRuns = (input: string) =>
+export const workflowRuns = (workflow: "ci" | "e2e", input: string) =>
   jq(
     [
       "-esj",
+      "--arg",
+      "workflow",
+      workflow,
       `
     if length != 1 or (.[0].workflow_runs | type) != "array" then
       error("expected one workflow runs response")
     else
       .[0].workflow_runs
-      | map("\\(.head_sha) \\(.status) \\(.conclusion // "none")\\n")
+      | map(select($workflow != "e2e" or .event == "push" or .event == "workflow_dispatch")
+          | "\\(.head_sha) \\(.status) \\(.conclusion // "none")\\n")
       | join("")
     end
   `,

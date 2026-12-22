@@ -5,7 +5,6 @@ import { FileSystem } from "effect/FileSystem";
 
 import {
   check,
-  ciRuns,
   command,
   deployerObjects,
   err,
@@ -18,6 +17,7 @@ import {
   runMain,
   spawn,
   stripNewlines,
+  workflowRuns,
 } from "./shared.ts";
 
 const repo = "gwkline/homelab";
@@ -45,6 +45,56 @@ const short = (sha: string) => sha.slice(0, 7);
 const lines = (text: string) =>
   text === "" ? [] : text.replace(/\n$/u, "").split("\n");
 const secondWord = (line: string) => line.trim().split(/\s+/u)[1] ?? "";
+
+const readRuns = Effect.fnUntraced(function* readRuns(
+  workflow: "ci" | "e2e",
+  work: string,
+  cwd: string
+) {
+  const fs = yield* FileSystem;
+  const runsFile = path.join(work, `${workflow}-runs.json`);
+  const label = workflow.toUpperCase();
+  const fetched = yield* report(
+    yield* spawn(
+      "curl",
+      [
+        "-fsS",
+        "-o",
+        runsFile,
+        `https://api.github.com/repos/${repo}/actions/workflows/${workflow}.yaml/runs?branch=main&per_page=100`,
+      ],
+      { cwd }
+    )
+  );
+  if (fetched.exitCode !== 0) {
+    return yield* fail(
+      `cannot read ${label} runs from the GitHub API; applying nothing`
+    );
+  }
+  const runs = yield* report(
+    yield* workflowRuns(workflow, yield* fs.readFileString(runsFile))
+  );
+  if (runs.exitCode !== 0) {
+    return yield* fail(
+      `cannot parse ${label} runs from the GitHub API; applying nothing`
+    );
+  }
+  return lines(runs.stdout).map((line) => {
+    const [sha = "", status = "", conclusion = ""] = line.trim().split(/\s+/u);
+    return { conclusion, sha, status };
+  });
+});
+
+const workflowState = (
+  head: string,
+  records: readonly { sha: string; status: string; conclusion: string }[]
+) => {
+  const latest = records.find(({ sha }) => sha === head);
+  if (!latest) {
+    return "not started";
+  }
+  return latest.status === "completed" ? latest.conclusion : latest.status;
+};
 
 const documents = (text: string) => {
   const docs: { kind: string; lines: string[] }[] = [];
@@ -284,58 +334,40 @@ export const deployProgram = (work = "/tmp/deployer") =>
         )
       )
     );
-    const runsFile = path.join(work, "ci-runs.json");
-    const fetched = yield* report(
-      yield* spawn(
-        "curl",
-        [
-          "-fsS",
-          "-o",
-          runsFile,
-          `https://api.github.com/repos/${
-            repo
-          }/actions/workflows/ci.yaml/runs?branch=main&per_page=100`,
-        ],
-        { cwd }
-      )
-    );
-    if (fetched.exitCode !== 0) {
-      return yield* fail(
-        "cannot read CI runs from the GitHub API; applying nothing"
-      );
-    }
-    const runs = yield* report(
-      yield* ciRuns(yield* fs.readFileString(runsFile))
-    );
-    if (runs.exitCode !== 0) {
-      return yield* fail(
-        "cannot parse CI runs from the GitHub API; applying nothing"
-      );
-    }
-    const records = lines(runs.stdout).map((line) => line.trim().split(/\s+/u));
+    const ci = yield* readRuns("ci", work, cwd);
+    const e2e = yield* readRuns("e2e", work, cwd);
     const green = new Set(
-      records.flatMap(([id, , conclusion]) =>
-        id !== undefined && conclusion === "success" ? [id] : []
-      )
+      ci
+        .filter(({ conclusion }) => conclusion === "success")
+        .map(({ sha }) => sha)
     );
+    const newestE2ePassed = new Map<string, boolean>();
+    for (const run of e2e) {
+      if (!newestE2ePassed.has(run.sha)) {
+        newestE2ePassed.set(
+          run.sha,
+          run.status === "completed" && run.conclusion === "success"
+        );
+      }
+    }
     const head = commits[0] ?? "";
-    const latest = records.find(([id]) => id === head);
     yield* out(
-      `main @ ${short(head)}: newest ci run ${
-        latest
-          ? (latest[latest[1] === "completed" ? 2 : 1] ?? "")
-          : "not started"
-      }\n`
+      `main @ ${short(head)}: newest ci run ${workflowState(head, ci)}\n`
     );
-    const index = commits.findIndex((sha) => green.has(sha));
+    yield* out(
+      `main @ ${short(head)}: newest e2e run ${workflowState(head, e2e)}\n`
+    );
+    const index = commits.findIndex(
+      (sha) => green.has(sha) && newestE2ePassed.get(sha)
+    );
     const sha = commits[index];
     if (sha === undefined) {
       return yield* fail(
-        `no commit in the last ${depth} on main has green ci; applying nothing`
+        `no commit in the last ${depth} on main has green ci and e2e; applying nothing`
       );
     }
     yield* out(
-      `deploying ${short(sha)}: the newest commit with a successful ci run\n`
+      `deploying ${short(sha)}: the newest commit with successful ci and e2e runs\n`
     );
     const sparse = `${[
       ...targets.map(([dir]) => `/${dir}/`),
