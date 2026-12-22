@@ -4,6 +4,7 @@ export const isPodRoute = (route: AppRoute): boolean =>
   route._tag === "Pods" || route._tag === "Pod";
 
 export const isReferenceRoute = (route: AppRoute) =>
+  route._tag === "Ask" ||
   route._tag === "Events" ||
   route._tag === "Knowledge" ||
   route._tag === "Logs";
