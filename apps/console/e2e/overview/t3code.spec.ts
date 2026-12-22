@@ -47,7 +47,14 @@ test("a prompt opens a draft on the selected T3 Code runtime", async ({
   await expect(launch).toHaveCount(0);
   await prompt.fill(" \n ");
   await expect(launch).toHaveCount(0);
+  await prompt.fill("&".repeat(3000));
+  await expect(prompt).toHaveAttribute("aria-invalid", "true");
+  await expect(page.getByRole("alert")).toContainText(
+    "This prompt is too long"
+  );
+  await expect(launch).toHaveCount(0);
   await prompt.fill(draft);
+  await expect(prompt).not.toHaveAttribute("aria-invalid");
   await expect(
     page.getByRole("link", { name: `Open ${host} (new tab)` })
   ).toHaveAttribute("href", `https://${host}`);

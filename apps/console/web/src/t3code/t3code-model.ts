@@ -15,14 +15,20 @@ interface Launch {
 
 export const maxT3CodePromptLength = 8000;
 
-export const t3CodePromptUrl = (launch: Launch, draft: string) => {
+const maxT3CodePromptPathLength = 8192;
+
+export const t3CodePromptLink = (draft: string) => {
   const prompt = draft.trim();
-  if (prompt.length === 0 || prompt.length > maxT3CodePromptLength) {
-    return null;
+  if (prompt.length === 0) {
+    return { kind: "empty" } as const;
   }
-  const url = new URL("/new", launch.url);
-  url.searchParams.set("prompt", prompt);
-  return url.href;
+  if (prompt.length > maxT3CodePromptLength) {
+    return { kind: "too-long" } as const;
+  }
+  const path = `/new?${new URLSearchParams({ prompt })}`;
+  return path.length > maxT3CodePromptPathLength
+    ? ({ kind: "too-long" } as const)
+    : ({ kind: "ready", path } as const);
 };
 
 export interface T3CodeRuntime {
