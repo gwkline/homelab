@@ -153,6 +153,8 @@ jobs:
       # fixtures below use the same lockfile-pinned YAML parser.
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: ./scripts/verify.sh
+      - name: Node render fixture tests
+        run: node --test deploy/eso/tests/render.test.mjs deploy/work-t3code-desktop/tests/render.test.mjs
       - name: Secret scan (git history, first-parent mainline)
         run: gitleaks git --log-opts=--first-parent --config .gitleaks.toml --redact
       - name: Shell fixture tests
@@ -231,7 +233,7 @@ jobs:
           node_image: kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed
           kubectl_version: v1.36.6
       - name: Seed the fixture world and walk the failure scenarios
-        run: ./packages/fixtures/kind/scenarios.sh
+        run: node --experimental-strip-types packages/fixtures/kind/scenarios.ts
 
   # Rendered manifests against a real API server (issue #16): RoleBinding
   # roleRef resolution, referenced ServiceAccounts, permission probes, and a
