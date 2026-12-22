@@ -74,6 +74,26 @@ if newest_green "$tmp/commits" "$tmp/no-green" >/dev/null; then
   fail 'newest_green succeeded with no green commit'
 fi
 
+git init -q "$tmp/source"
+mkdir -p "$tmp/source/deploy/demo/base" "$tmp/source/deploy/components/labels" "$tmp/source/models"
+printf '%s\n' selected >"$tmp/source/deploy/demo/base/config"
+printf '%s\n' labels >"$tmp/source/deploy/components/labels/config"
+printf '%s\n' model >"$tmp/source/models/large"
+git -C "$tmp/source" add -- deploy models
+git -C "$tmp/source" -c user.name=fixture -c user.email=fixture@example.invalid commit -qm selected
+selected=$(git -C "$tmp/source" rev-parse HEAD)
+printf '%s\n' newest >"$tmp/source/deploy/demo/base/config"
+git -C "$tmp/source" -c user.name=fixture -c user.email=fixture@example.invalid commit -qam newest
+git clone -q --no-checkout "$tmp/source" "$tmp/checkout"
+(
+  cd "$tmp/checkout"
+  checkout_targets "$selected" 'deploy/demo/base Deployment'
+  expect "$selected" "$(git rev-parse HEAD)" 'checkout_targets selects the green commit'
+  expect selected "$(cat deploy/demo/base/config)" 'checkout_targets includes the target base'
+  expect labels "$(cat deploy/components/labels/config)" 'checkout_targets includes shared components'
+  [ ! -e models/large ] || fail 'checkout_targets materialized an unrelated file'
+)
+
 # build_tag at c3, per image.
 # Rebuilt by c3 itself: its own build.
 printf '%s\n' sha-5555555 sha-3333333 sha-1111111 >"$tmp/tags"

@@ -39,6 +39,13 @@ newest_green() {
   ' "$2" "$1"
 }
 
+# Include each base's local inputs and the shared Kustomize components.
+checkout_targets() {
+  printf '%s\n' "$2" | awk 'NF { print "/" $1 "/" } END { print "/deploy/components/" }' |
+    git sparse-checkout set --no-cone --stdin || return 1
+  git -c advice.detachedHead=false checkout -q "$1"
+}
+
 # build_tag SHA COMMITS GREEN TAGS: the image tag to deploy at SHA. That is
 # sha-<short> of the newest commit at or before SHA in COMMITS (newest first)
 # that GREEN lists and TAGS has a tag for. CI rebuilds an image only when its

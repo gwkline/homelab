@@ -53,7 +53,7 @@ if ! sha=$(newest_green "$work/commits" "$work/green"); then
   exit 1
 fi
 echo "deploying $(short "$sha"): the newest commit with a successful ci run"
-git -c advice.detachedHead=false checkout -q "$sha"
+checkout_targets "$sha" "$targets"
 
 # Rendering keeps each base's labels and namespace. kustomize writes to a file
 # first so a failed render stops the run instead of yielding a short stream.
