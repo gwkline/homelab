@@ -8,7 +8,6 @@ const required = new Map([
   ["Lint (including Console)", "npm run lint"],
   ["Format check", "oxfmt --check ."],
   ["Typecheck (including Console)", "npm run typecheck"],
-  ["Unit tests (including Console)", "npm test"],
   [
     "Console production build, budgets, and production smoke",
     "vite build && npm run perf",
@@ -142,13 +141,17 @@ const galleryGateProblems = (steps) => {
   return [];
 };
 
+const kindJobs = ["console-runtime-e2e", "console-e2e", "manifest-smoke"];
+
 const runtimeGateProblems = (workflow) => {
   const problems = [];
-  if (!(workflow.jobs?.ci?.needs ?? []).includes("console-runtime-e2e")) {
-    problems.push("the required ci check must depend on Console runtime e2e");
+  for (const job of ["changes", ...kindJobs]) {
+    if (!(workflow.jobs?.e2e?.needs ?? []).includes(job)) {
+      problems.push(`the main e2e check must depend on ${job}`);
+    }
   }
   if (workflow.jobs?.["console-runtime-e2e"]) {
-    const smoke = workflow.jobs["console-runtime-e2e"].steps.find(
+    const smoke = workflow.jobs["console-runtime-e2e"].steps?.find(
       (step) => step.run === "./scripts/console-e2e-smoke.sh"
     );
     if (smoke?.env?.CONSOLE_E2E_DISPOSABLE !== "1") {
@@ -158,6 +161,36 @@ const runtimeGateProblems = (workflow) => {
     }
   } else {
     problems.push("missing Console runtime e2e job");
+  }
+  return problems;
+};
+
+const kindSeparationProblems = ({ jobs = {} }) =>
+  kindJobs
+    .filter((job) => jobs[job] || jobs.ci?.needs?.includes(job))
+    .map((job) => `${job} must stay outside the required ci workflow`);
+
+const unitGateProblems = (workflow, aggregate) => {
+  const problems = [];
+  const unitStep = workflow.jobs?.["unit-tests"]?.steps?.find(
+    (step) => step.name === "Unit tests (including Console)"
+  );
+  if (!String(unitStep?.run).includes("npm test")) {
+    problems.push("missing required step: Unit tests (including Console)");
+  }
+  for (const job of ["ci", "build", "publish"]) {
+    if (!(workflow.jobs?.[job]?.needs ?? []).includes("unit-tests")) {
+      problems.push(`${job} must depend on unit-tests`);
+    }
+  }
+  if (
+    !/^test "\$\{\{ needs\.unit-tests\.result \}\}" = success$/mu.test(
+      aggregate
+    )
+  ) {
+    problems.push(
+      "the required ci check does not require unit-tests to succeed"
+    );
   }
   return problems;
 };
@@ -178,18 +211,29 @@ const problemsFor = (workflow) => {
   const aggregate = (workflow.jobs?.ci?.steps ?? [])
     .map((step) => String(step.run))
     .join("\n");
-  problems.push(...runtimeGateProblems(workflow));
   if (!/needs\.check\.result.*success/su.test(aggregate)) {
     problems.push("the required ci check does not require check to succeed");
   }
-  problems.push(...validateProblems(workflow.jobs?.validate?.steps ?? []));
+  problems.push(
+    ...unitGateProblems(workflow, aggregate),
+    ...validateProblems(workflow.jobs?.validate?.steps ?? [])
+  );
   return problems;
 };
 
 const missingUnitFixture = (workflow) => {
   const copy = structuredClone(workflow);
-  copy.jobs.check.steps = copy.jobs.check.steps.filter(
+  const job = copy.jobs["unit-tests"];
+  job.steps = job.steps.filter(
     (step) => step.name !== "Unit tests (including Console)"
+  );
+  return copy;
+};
+
+const missingUnitDependencyFixture = (workflow) => {
+  const copy = structuredClone(workflow);
+  copy.jobs.publish.needs = copy.jobs.publish.needs.filter(
+    (job) => job !== "unit-tests"
   );
   return copy;
 };
@@ -259,10 +303,12 @@ const missingConsoleDisposableOptInFixture = (workflow) => {
 };
 
 const workflow = YAML.parse(readFileSync(".github/workflows/ci.yaml", "utf-8"));
+const e2e = YAML.parse(readFileSync(".github/workflows/e2e.yaml", "utf-8"));
 const [nodeFixture] = nodeFixtureFiles;
 const [fixtureSuite] = vitestFixtureSuites;
 const fixtures = [
   [missingUnitFixture(workflow), "Unit tests (including Console)"],
+  [missingUnitDependencyFixture(workflow), "publish must depend on unit-tests"],
   [lateInstallFixture(workflow), "install dependencies before verify.sh"],
   [missingNodeFixture(workflow), "set up pinned Node 24"],
   [
@@ -295,10 +341,6 @@ const fixtures = [
     `TypeScript fixtures must include ${fixtureSuite}`,
   ],
   [missingGalleryAxeFixture(workflow), "Console Gallery keyboard and axe"],
-  [
-    missingConsoleDisposableOptInFixture(workflow),
-    "Console runtime smoke must opt in to its disposable Kind cluster",
-  ],
 ];
 for (const [fixture, expected] of fixtures) {
   if (!problemsFor(fixture).some((problem) => problem.includes(expected))) {
@@ -314,7 +356,32 @@ if (problemsFor(reorderedNodeFixtures).length) {
   console.error("ci gates: reordered Node fixtures were rejected");
   process.exit(1);
 }
-const problems = problemsFor(workflow);
+const missingRuntimeDependency = structuredClone(e2e);
+missingRuntimeDependency.jobs.e2e.needs =
+  missingRuntimeDependency.jobs.e2e.needs.filter(
+    (job) => job !== "console-runtime-e2e"
+  );
+for (const [fixture, expected] of [
+  [
+    missingConsoleDisposableOptInFixture(e2e),
+    "Console runtime smoke must opt in to its disposable Kind cluster",
+  ],
+  [missingRuntimeDependency, "e2e check must depend on console-runtime-e2e"],
+]) {
+  if (
+    !runtimeGateProblems(fixture).some((problem) => problem.includes(expected))
+  ) {
+    console.error(
+      "ci gates: missing-e2e-gate regression fixture was not caught"
+    );
+    process.exit(1);
+  }
+}
+const problems = [
+  ...problemsFor(workflow),
+  ...kindSeparationProblems(workflow),
+  ...runtimeGateProblems(e2e),
+];
 if (problems.length) {
   console.error(`ci gates: ${problems.length} problem(s)`);
   for (const problem of problems) {
