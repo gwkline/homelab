@@ -24,6 +24,11 @@ spec:
             object.spec.template.metadata.labels == oldObject.spec.template.metadata.labels
           : object.spec.jobTemplate == oldObject.spec.jobTemplate
       message: Console actions cannot change workload templates.
+    - expression: >-
+        request.resource.group != 'apps' || ['revision', 'history', 'synced-at', 'rollback-id'].all(key,
+          object.metadata.?annotations.orValue({})[?'deployer.homelab/' + key] ==
+          oldObject.metadata.?annotations.orValue({})[?'deployer.homelab/' + key])
+      message: Console actions cannot rewrite deployer history.
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -31,6 +36,35 @@ metadata:
   name: console-actions-templates
 spec:
   policyName: console-actions-templates
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: console-actions-rollback-request
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [UPDATE]
+        resources: [configmaps]
+  matchConditions:
+    - name: rollback-queue
+      expression: >-
+        request.userInfo.username == 'system:serviceaccount:agents:console-actions' && request.namespace == 'agents' && request.name == 'deployer-rollback'
+  validations:
+    - expression: >-
+        object.metadata.?labels == oldObject.metadata.?labels && object.metadata.?annotations == oldObject.metadata.?annotations && object.metadata.?finalizers == oldObject.metadata.?finalizers && object.metadata.?ownerReferences == oldObject.metadata.?ownerReferences && object.?immutable == oldObject.?immutable && object.?binaryData == oldObject.?binaryData && object.data.all(k, k in ['request', 'outcome']) && object.data.?outcome == oldObject.?data.orValue({}).?outcome && 'request' in object.data
+      message: Console actions may only submit a rollback request.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: console-actions-rollback-request
+spec:
+  policyName: console-actions-rollback-request
   validationActions: [Deny]
 ---
 apiVersion: admissionregistration.k8s.io/v1

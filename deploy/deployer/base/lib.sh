@@ -88,6 +88,73 @@ workloads() {
   '
 }
 
+deployer_objects() {
+  jq -s --arg revision "$1" '
+    {apiVersion: "v1", kind: "List", items: [
+      .[] | (if .kind == "List" then .items[] else . end) |
+      if .kind == "Deployment" or .kind == "StatefulSet" then
+        .metadata.annotations["deployer.homelab/revision"] = $revision
+      else . end
+    ]}
+  '
+}
+
+template_jq='def template:
+  .spec.template | del(.metadata.annotations["kubectl.kubernetes.io/restartedAt"]) |
+  if .metadata.annotations == {} then del(.metadata.annotations) else . end;'
+
+good_rollout_patch() {
+  jq -ec --arg revision "$1" --arg at "$2" '
+    '"$template_jq"'
+    .metadata as $meta |
+    select($meta.annotations["deployer.homelab/revision"] == $revision) |
+    ($meta.annotations["deployer.homelab/history"] // "{}" | fromjson) as $history |
+    template as $template |
+    (if $history.good.template == $template then $history
+     else {good: {revision: $revision, at: $at, template: $template}, previous: $history.good}
+     end) as $next |
+    {metadata: {resourceVersion: $meta.resourceVersion, annotations: {
+      "deployer.homelab/history": ($next | tojson),
+      "deployer.homelab/synced-at": $at
+    }}}
+  '
+}
+
+rollback_patch() {
+  jq -ec --argjson request "$1" '
+    '"$template_jq"'
+    .metadata as $meta |
+    select($meta.uid == $request.app.uid and $meta.annotations["deployer.homelab/revision"] != null and
+      .spec.paused != true and .spec.updateStrategy.type != "OnDelete") |
+    ($meta.annotations["deployer.homelab/history"] | fromjson) as $history |
+    (if template == $history.good.template then $history.previous else $history.good end) as $prior |
+    select($prior.revision == $request.previous.revision and $prior.at == $request.previous.at and
+      ($prior.template.spec | type) == "object") |
+    [
+      {op: "test", path: "/metadata/uid", value: $meta.uid},
+      {op: "test", path: "/metadata/resourceVersion", value: $meta.resourceVersion},
+      {op: "replace", path: "/spec/template", value: $prior.template},
+      {op: "replace", path: "/metadata/annotations/deployer.homelab~1revision", value: $prior.revision},
+      {op: "replace", path: "/metadata/annotations/deployer.homelab~1history",
+        value: ({good: $prior, previous: null} | tojson)},
+      {op: "add", path: "/metadata/annotations/deployer.homelab~1rollback-id", value: $request.id}
+    ]
+  '
+}
+
+sync_workload() {
+  sync_ns=$1 sync_name=$2 sync_revision=$3
+  snapshot=$(kubectl -n "$sync_ns" get "$sync_name" -o json) || return 1
+  kubectl -n "$sync_ns" rollout status "$sync_name" --timeout=150s || return 1
+  current=$(kubectl -n "$sync_ns" get "$sync_name" -o json) || return 1
+  # A different spec can reach rollout status while we're waiting on this one.
+  # Only bless the generation and object we observed before the wait.
+  identity_filter='[.metadata.uid, .metadata.generation]'
+  [ "$(printf '%s' "$snapshot" | jq -ec "$identity_filter")" = "$(printf '%s' "$current" | jq -ec "$identity_filter")" ] || return 1
+  patch=$(printf '%s' "$current" | good_rollout_patch "$sync_revision" "$(date -u +%Y-%m-%dT%H:%M:%SZ)") || return 1
+  kubectl -n "$sync_ns" patch "$sync_name" --type=merge -p "$patch"
+}
+
 # pin_image REF DIGEST FILE: rewrites every REF (an image:tag) in FILE to the
 # image at DIGEST.
 pin_image() {

@@ -1,0 +1,56 @@
+#!/bin/sh
+set -eu
+
+# shellcheck source=deploy/deployer/base/lib.sh
+. "$(dirname "$0")/lib.sh"
+
+queue=$(kubectl -n agents get configmap deployer-rollback -o json)
+request=$(printf '%s' "$queue" | jq -c '.data.request // "null" | fromjson')
+[ "$request" != null ] || exit 0
+id=$(printf '%s' "$request" | jq -er '.id | select(test("^[a-f0-9-]{36}$"))')
+outcome_id=$(printf '%s' "$queue" | jq -r '.data.outcome // "{}" | fromjson | .id')
+[ "$id" != "$outcome_id" ] || exit 0
+
+finish() {
+  patch=$(printf '%s' "$queue" | jq -c --arg id "$id" --arg state "$1" --arg message "$2" '{
+    metadata: {resourceVersion: .metadata.resourceVersion},
+    data: {outcome: ({id: $id, state: $state, message: $message} | tojson)}
+  }')
+  kubectl -n agents patch configmap deployer-rollback --type=merge -p "$patch"
+  [ "$1" = applied ] || exit 1
+}
+
+if ! target=$(printf '%s' "$request" | jq -er '
+  .app | select(
+    (.namespace == "agents" or .namespace == "work") and
+    (.kind == "Deployment" or .kind == "StatefulSet") and
+    (.name | test("^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$") and
+      . != "console" and (startswith("console-") or startswith("factory-") | not))
+  ) | [.namespace, ((.kind | ascii_downcase) + "/" + .name)] | join(" ")
+'); then
+  finish failed "The workload is not eligible for rollback."
+fi
+read -r namespace workload <<EOF
+$target
+EOF
+if ! schedule=$(kubectl -n agents get cronjob deployer -o json --request-timeout=10s); then
+  finish failed "Could not verify the deployer is paused."
+fi
+if ! printf '%s' "$schedule" | jq -e '.spec.suspend == true and ((.status.active // []) | length == 0)' >/dev/null; then
+  finish failed "The deployer must be paused and idle."
+fi
+if ! current=$(kubectl -n "$namespace" get "$workload" -o json --request-timeout=10s); then
+  finish failed "The workload could not be read."
+fi
+if ! printf '%s' "$current" | jq -e --arg id "$id" '.metadata.annotations["deployer.homelab/rollback-id"] == $id' >/dev/null; then
+  if ! patch=$(printf '%s' "$current" | rollback_patch "$request"); then
+    finish failed "The workload or its previous good revision changed."
+  fi
+  if ! kubectl -n "$namespace" patch "$workload" --type=json -p "$patch" --request-timeout=10s; then
+    finish failed "Kubernetes did not confirm the rollback patch."
+  fi
+fi
+if ! kubectl -n "$namespace" rollout status "$workload" --timeout=150s; then
+  finish failed "The restored revision did not finish rolling out."
+fi
+finish applied "The restored revision finished rolling out."

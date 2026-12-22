@@ -11,6 +11,8 @@ Continuous delivery for this repo's workloads. A CronJob in `agents` runs [deplo
 5. **Apply.** `kubectl apply --server-side --field-manager=deployer --force-conflicts`. Fields the manifests set follow git. Fields they leave out keep their live values. That is why no manifest sets `suspend`: an operator's suspend survives.
 6. **Health.** `kubectl rollout status --timeout=150s` runs on every Deployment and StatefulSet in the targets. One that isn't rolled out and ready fails the Job.
 
+The Console's Apps detail shows each workload's applied Git revision and its last successful sync. The deployer records the two most recent distinct healthy pod templates on the workload itself; a failed rollout does not replace the last known-good template. History starts after an updated deployer runs, and a workload recreated with a new identity starts with no history.
+
 ## Alerts
 
 A failed pass fails its Job. Failed passes page through the generic Grafana rule `CronJob has not succeeded in two intervals` (`deploy/grafana/base/provisioning/alerting/rules.yaml`), about 20 minutes after the last success, and not while the deployer is suspended. A single failure doesn't page, because the next pass retries 5 minutes later and many failures are transient: an API hiccup, a rollout still going past 150s. The Job log says which step failed.
@@ -48,3 +50,7 @@ Undo with `"suspend":false`. Resume the deployer first, so a fix merged during t
 ## Rollback
 
 Revert the commit on `main`. The deployer rolls back once the revert's CI is green. `kubectl rollout undo` lasts only until the next pass, unless the deployer is suspended.
+
+Console action operators can pause new runs from **Apps**, wait for any running sync to finish, then choose **Roll back app** on an eligible app's detail. This queues one request at a time in `agents/deployer-rollback`. A separate deployer CronJob checks the queue every minute, including while regular syncs are paused. It verifies the paused schedule, workload identity and previous good revision, then restores the recorded pod template and checks the rollout. It does not restore related objects or replica counts. Apps detail shows the latest request's pending, applied or failed outcome, and **Activity** records the audited request and revision. The Console and its executor are protected from Console actions. Resuming reapplies the latest green revision from `main`.
+
+To enable the controls after deployment, manually apply `deploy/deployer/base`, then the Console's `action-admission.yaml` and `action-rbac.yaml` with `kubectl apply -f` before enabling the controls. Apply admission before RBAC so the queue grant cannot be used to change outcomes.

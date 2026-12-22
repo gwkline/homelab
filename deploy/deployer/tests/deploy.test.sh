@@ -14,6 +14,37 @@ fail() {
   exit 1
 }
 
+cat >"$tmp/workload.json" <<'EOF'
+{"kind":"Deployment","metadata":{"resourceVersion":"1","uid":"test-app"},"spec":{"template":{"metadata":{},"spec":{"containers":[{"name":"app","image":"app:v1"}]}}}}
+{"kind":"CronJob","metadata":{"name":"untracked"}}
+EOF
+deployer_objects first <"$tmp/workload.json" >"$tmp/pinned.json"
+jq -e '.items[0].metadata.annotations["deployer.homelab/revision"] == "first" and .items[1].metadata.annotations == null' "$tmp/pinned.json" >/dev/null
+jq '.items[0]' "$tmp/pinned.json" >"$tmp/current.json"
+good_rollout_patch first 2026-01-01T00:00:00Z <"$tmp/current.json" >"$tmp/good.json"
+jq -s '.[0] * .[1] | .metadata.annotations["deployer.homelab/revision"] = "second" |
+  .spec.template.spec.containers[0].image = "app:v2"' "$tmp/current.json" "$tmp/good.json" >"$tmp/new.json"
+good_rollout_patch second 2026-01-02T00:00:00Z <"$tmp/new.json" >"$tmp/promoted.json"
+jq -e '.metadata.annotations["deployer.homelab/history"] | fromjson |
+  .good.revision == "second" and .previous.template.spec.containers[0].image == "app:v1"' "$tmp/promoted.json" >/dev/null
+jq -s '.[0] * .[1] | .metadata.annotations["deployer.homelab/revision"] = "third" |
+  .spec.template.metadata.annotations["kubectl.kubernetes.io/restartedAt"] = "now"' "$tmp/new.json" "$tmp/promoted.json" >"$tmp/unchanged.json"
+good_rollout_patch third 2026-01-03T00:00:00Z <"$tmp/unchanged.json" |
+  jq -e '.metadata.annotations | .["deployer.homelab/synced-at"] == "2026-01-03T00:00:00Z" and
+    (.["deployer.homelab/history"] | fromjson | .good.revision == "second" and .previous.revision == "first")' >/dev/null
+if good_rollout_patch stale 2026-01-04T00:00:00Z <"$tmp/unchanged.json"; then
+  fail 'recorded a rollout for a stale revision'
+fi
+request='{"id":"request","app":{"uid":"test-app"},"previous":{"revision":"first","at":"2026-01-01T00:00:00Z"}}'
+rollback_patch "$request" <"$tmp/unchanged.json" |
+  jq -e '.[2].value.spec.containers[0].image == "app:v1" and .[3].value == "first" and .[-1].value == "request"' >/dev/null
+if rollback_patch "$(printf '%s' "$request" | jq '.app.uid = "replacement"')" <"$tmp/unchanged.json"; then
+  fail 'allowed rollback of a replacement workload'
+fi
+if rollback_patch "$(printf '%s' "$request" | jq '.previous.at = "stale"')" <"$tmp/unchanged.json"; then
+  fail 'allowed rollback to stale history'
+fi
+
 # expect WANT GOT WHAT
 expect() {
   [ "$1" = "$2" ] || fail "$3: want '$1', got '$2'"
