@@ -13,6 +13,7 @@ import { KnowledgeNav } from "../knowledge/knowledge-route.ts";
 import { LogsNav } from "../logs/logs-route.ts";
 import { MachinesNav } from "../machines/machines-route.ts";
 import type { MachineSavedFilter } from "../machines/saved-filter-decode.ts";
+import { ModelsNav } from "../models/models-route.ts";
 import { NamespacesNav } from "../namespaces/namespaces-route.ts";
 import { OverviewPageLive } from "../overview/overview-page.ts";
 import { OverviewNav } from "../overview/overview-route.ts";
@@ -55,6 +56,10 @@ const KnowledgePage = Component.lazy("Knowledge", () =>
 const LogsPage = Component.lazy("Logs", () =>
   // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
   import("../logs/logs-page.ts").then((module) => module.LogsPageLive)
+);
+const ModelsPage = Component.lazy("Models", () =>
+  // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
+  import("../models/models-page.ts").then((module) => module.ModelsPageLive)
 );
 const EventsPage = Component.lazy("Events", () =>
   // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
@@ -111,6 +116,9 @@ const t3CodeChild = (route: AppRoute) =>
 const logsChild = (route: AppRoute) =>
   route._tag === "Logs" && Component.child(LogsPage, {});
 
+const modelsChild = (route: AppRoute) =>
+  route._tag === "Models" && Component.child(ModelsPage, {});
+
 // The shell's children are mounted only when their routes are shown.
 export const childrenOf = (
   route: AppRoute,
@@ -130,6 +138,7 @@ export const childrenOf = (
   knowledge: route._tag === "Knowledge" && Component.child(KnowledgePage, {}),
   list: machineList(route, savedFilters),
   logs: logsChild(route),
+  models: modelsChild(route),
   ns:
     route._tag.startsWith("Namespace") &&
     Component.child(NamespacesPage, { props: { route } }),
@@ -186,6 +195,7 @@ export const navEntries: readonly NavEntry[] = [
   { ...IssuesNav, href: () => AppRoute.Issues.href() },
   { ...LogsNav, href: () => AppRoute.Logs.href() },
   { ...KnowledgeNav, href: () => AppRoute.Knowledge.href() },
+  { ...ModelsNav, href: () => AppRoute.Models.href() },
   {
     ...MachinesNav,
     href: () => AppRoute.Machines.href(),

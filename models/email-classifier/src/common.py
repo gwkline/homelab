@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -37,6 +38,24 @@ def train_path() -> Path:
     the instrument."""
     env = os.environ.get("EMAIL_CLASSIFIER_TRAIN")
     return Path(env) if env else labeled_path()
+
+
+def console_feedback_rows() -> list[dict]:
+    path = Path(os.environ.get("EMAIL_CLASSIFIER_FEEDBACK", data_dir() / "console-feedback.jsonl"))
+    if not path.exists():
+        return []
+    rows = {}
+    with path.open(encoding="utf-8") as data:
+        for line_number, line in enumerate(data, 1):
+            try:
+                row = json.loads(line)
+                key = tuple(row[field] for field in ("from", "subject", "snippet"))
+                if not all(isinstance(value, str) for value in key) or row["label"] not in LABELS:
+                    raise ValueError()
+            except (ValueError, KeyError, TypeError):
+                raise ValueError(f"Malformed Console feedback at line {line_number}") from None
+            rows[key] = row
+    return list(rows.values())
 
 
 def is_train(row: dict) -> bool:

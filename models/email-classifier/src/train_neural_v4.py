@@ -40,7 +40,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from common import home, is_test, is_train, labeled_path, train_path
+from common import console_feedback_rows, home, is_test, is_train, labeled_path, train_path
 
 PROMPT = (
     "Predict the one action Gavin takes on this email: respond, archive, or "
@@ -118,6 +118,7 @@ def prep() -> int:
         valid.extend(sub[i] for i in take)
         fit_train.extend(sub[i] for i in range(len(sub)) if i not in take)
 
+    fit_train.extend(console_feedback_rows())
     out = data_dir()
     out.mkdir(parents=True, exist_ok=True)
     with open(out / "train.jsonl", "w", encoding="utf-8") as fh:

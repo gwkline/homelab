@@ -37,6 +37,9 @@ import { LogSearchLive } from "./logs/log-search.ts";
 import type { LogSearchService } from "./logs/log-search.ts";
 import { MachinesRpcHandlers } from "./machines-rpc.ts";
 import { MachinesState } from "./machines-state.ts";
+import { ModelInferenceLive } from "./model-inference.ts";
+import type { ModelInference } from "./model-inference.ts";
+import { modelsRpcLayer } from "./models-rpc.ts";
 import { namespacesRpc } from "./namespaces-rpc.ts";
 import { photosCapacityRoute } from "./photos-capacity.ts";
 import { PodLogsRpcHandlers } from "./pod-logs-rpc.ts";
@@ -191,7 +194,8 @@ const consoleLayer = (
     HttpRouter.HttpRouter
   >,
   knowledgeSearch: Layer.Layer<KnowledgeSearchService, Config.ConfigError>,
-  logSearch: Layer.Layer<LogSearchService, Config.ConfigError>
+  logSearch: Layer.Layer<LogSearchService, Config.ConfigError>,
+  inference: Layer.Layer<ModelInference, Config.ConfigError>
 ) =>
   Layer.mergeAll(
     healthRoutes(fold),
@@ -215,7 +219,8 @@ const consoleLayer = (
       protocol: "websocket",
     }).pipe(Layer.provide(PodLogsRpcHandlers), Layer.provide(dependencies)),
     knowledgeSearchRpcLayer(knowledgeSearch),
-    logSearchRpcLayer(logSearch)
+    logSearchRpcLayer(logSearch),
+    modelsRpcLayer(inference)
   );
 
 // The whole server. SIGTERM interrupts the launch fiber (NodeRuntime
@@ -237,7 +242,11 @@ export const consoleServer = (
     KnowledgeSearchService,
     Config.ConfigError
   > = KnowledgeSearchLive,
-  logSearch: Layer.Layer<LogSearchService, Config.ConfigError> = LogSearchLive
+  logSearch: Layer.Layer<LogSearchService, Config.ConfigError> = LogSearchLive,
+  inference: Layer.Layer<
+    ModelInference,
+    Config.ConfigError
+  > = ModelInferenceLive
 ) =>
   Layer.unwrap(
     Effect.map(port, (listenPort) => {
@@ -256,7 +265,8 @@ export const consoleServer = (
               namespacesRpc(kubernetes)
             ),
             knowledgeSearch,
-            logSearch
+            logSearch,
+            inference
           )
         ),
         NodeHttpServer.layerServer(createServer, {

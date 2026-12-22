@@ -11,6 +11,7 @@ resources:
   - deployment.yaml
   - service.yaml
   - networkpolicy.yaml
+  - model-feedback-pvc.yaml
   - externalsecret.yaml
   - actions.yaml
   - action-rbac.yaml

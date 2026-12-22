@@ -19,7 +19,9 @@ import {
   focusPaletteInput,
   isPodRoute,
   isReferenceRoute,
+  referencePages,
 } from "./shell/route-helpers.ts";
+import type { ReferenceRoute } from "./shell/route-helpers.ts";
 import { SearchTrigger } from "./shell/search-trigger.ts";
 import {
   focusMobileMenuClose,
@@ -142,14 +144,10 @@ const ShellHeader = AppDef.fragment(
     )
 );
 
-const ReferencePage = AppDef.fragment(
-  (h, route: Extract<AppRoute, { _tag: "Events" | "Knowledge" | "Logs" }>) => {
-    const { events, knowledge, logs } = h.children;
-    const render = { Events: events, Knowledge: knowledge, Logs: logs }[
-      route._tag
-    ];
-    return render({ fallback: (state) => lazyFallback(h, state) });
-  }
+const ReferencePage = AppDef.fragment((h, route: ReferenceRoute) =>
+  h.children[referencePages[route._tag]]({
+    fallback: (state) => lazyFallback(h, state),
+  })
 );
 
 const AppNoDeps = AppDef.make({
