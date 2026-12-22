@@ -1,9 +1,9 @@
 import type { JobInventory } from "@homelab/api/jobs";
 import type { DeploymentInventory } from "@homelab/api/workloads";
 import type { Machine } from "@homelab/domain/machine";
+import { machineState } from "@homelab/domain/machine";
 
 import { jobOutcome, runFailureReason } from "../jobs/job-runs.ts";
-import { machineState } from "../machines/readiness.ts";
 import { AppRoute } from "../registry/routes.ts";
 import { readinessOf } from "../workloads/readiness.ts";
 import { linkTo } from "../workloads/workloads-model.ts";

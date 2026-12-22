@@ -4,6 +4,7 @@ export const isPodRoute = (route: AppRoute): boolean =>
   route._tag === "Pods" || route._tag === "Pod";
 
 export const isStandaloneRoute = (route: AppRoute) =>
+  route._tag === "Ask" ||
   route._tag === "Events" ||
   route._tag === "Hermes" ||
   route._tag === "Knowledge" ||
@@ -12,7 +13,7 @@ export const isStandaloneRoute = (route: AppRoute) =>
 
 export type StandaloneRoute = Extract<
   AppRoute,
-  { _tag: "Events" | "Hermes" | "Knowledge" | "Logs" | "T3Code" }
+  { _tag: "Ask" | "Events" | "Hermes" | "Knowledge" | "Logs" | "T3Code" }
 >;
 
 export const focusPaletteInput = () =>

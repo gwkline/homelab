@@ -19,6 +19,7 @@ metadata:
   namespace: agents
   annotations:
     tailscale.com/tags: tag:k8s-operator
+    tailscale.com/proxy-class: homelab-console
 spec:
   ingressClassName: tailscale
   defaultBackend:

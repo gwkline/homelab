@@ -6,6 +6,7 @@
 // shell from what these modules export and never changes again.
 import { Component } from "effect/ui";
 
+import { AskNav } from "../ask/ask-route.ts";
 import { EventsNav } from "../events/events-route.ts";
 import { HermesNav } from "../hermes/hermes-route.ts";
 import { IssuesNav } from "../issues/issues-route.ts";
@@ -25,6 +26,10 @@ import { WorkloadsNav } from "../workloads/workloads-route.ts";
 import type { NavEntry } from "./page.ts";
 import { AppRoute } from "./routes.ts";
 
+const AskPage = Component.lazy("Ask", () =>
+  // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
+  import("../ask/ask-page.ts").then((module) => module.AskPageLive)
+);
 const Gallery = Component.lazy("Gallery", () =>
   // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
   import("../gallery/route.ts").then((module) => module.GalleryLive)
@@ -119,11 +124,15 @@ const hermesChild = (route: AppRoute) =>
 const logsChild = (route: AppRoute) =>
   route._tag === "Logs" && Component.child(LogsPage, {});
 
+const askChild = (route: AppRoute) =>
+  route._tag === "Ask" && Component.child(AskPage, {});
+
 // The shell's children are mounted only when their routes are shown.
 export const childrenOf = (
   route: AppRoute,
   savedFilters: readonly MachineSavedFilter[]
 ) => ({
+  ask: askChild(route),
   detail: machineDetail(route),
   events:
     route._tag === "Events" &&
@@ -179,6 +188,7 @@ export const childrenOf = (
 // union member, which is where the router prints paths.
 export const navEntries: readonly NavEntry[] = [
   { ...OverviewNav, href: () => AppRoute.Overview.href() },
+  { ...AskNav, href: () => AppRoute.Ask.href() },
   {
     ...WorkloadsNav,
     href: () => AppRoute.Workloads.href({ params: { "*": "" } }),

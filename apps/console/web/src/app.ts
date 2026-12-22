@@ -144,8 +144,9 @@ const ShellHeader = AppDef.fragment(
 );
 
 const StandalonePage = AppDef.fragment((h, route: StandaloneRoute) => {
-  const { events, hermes, knowledge, logs, t3code } = h.children;
+  const { ask, events, hermes, knowledge, logs, t3code } = h.children;
   const render = {
+    Ask: ask,
     Events: events,
     Hermes: hermes,
     Knowledge: knowledge,

@@ -34,3 +34,16 @@ export const Machine = Schema.Struct({
   roles: Schema.Array(Schema.String),
 });
 export type Machine = typeof Machine.Type;
+
+export const machineState = (
+  machine: Pick<Machine, "ready" | "conditions">
+) => {
+  if (machine.ready) {
+    return "Ready";
+  }
+  return machine.conditions?.some(
+    (c) => c.type === "Ready" && c.status === "Unknown"
+  )
+    ? "Readiness unknown"
+    : "Not ready";
+};

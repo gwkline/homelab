@@ -14,6 +14,7 @@ let previousNamespaces: NamespaceIndex;
 let previousCommands: readonly PaletteCommand[] | undefined;
 
 const collectionRouteOfCommand: Record<string, () => AppRoute> = {
+  "route:ask": () => AppRoute.Ask({}),
   "route:events": () => AppRoute.Events({}),
   "route:gallery": () => AppRoute.Gallery({}),
   "route:hermes": () => AppRoute.Hermes({}),
@@ -67,6 +68,12 @@ export const commandListOf = (
   }
   const commands: readonly PaletteCommand[] = [
     { id: "route:overview", section: "Navigate", title: "Overview" },
+    {
+      id: "route:ask",
+      keywords: ["chat", "assistant"],
+      section: "Navigate",
+      title: "Ask the homelab",
+    },
     { id: "route:machines", section: "Navigate", title: "Machines" },
     { id: "route:gallery", section: "Navigate", title: "Design Gallery" },
     {
