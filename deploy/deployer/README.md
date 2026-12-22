@@ -1,21 +1,23 @@
 # deployer
 
-Continuous delivery for this repo's workloads. A CronJob in `agents` runs [deploy.sh](base/deploy.sh) every 5 minutes on the `ops` image ([images/ops](../../images/ops/Dockerfile)). The script is mounted from the `deployer-script` ConfigMap, which kustomize generates from `base/`.
+Continuous delivery for this repo's workloads. A CronJob in `agents` runs [deploy.sh](base/deploy.sh) every 3 minutes on the `ops` image ([images/ops](../../images/ops/Dockerfile)). The script is mounted from the `deployer-script` ConfigMap, which kustomize generates from `base/`.
 
 ## Each pass
 
-1. **Pick a commit.** Clone `main`. One anonymous GitHub API call (the limit is 60 an hour per source IP) lists the last 100 CI runs on `main`. The deployer deploys the newest of the last 100 first-parent commits that has a successful `ci` run. The log shows the state of HEAD's newest CI run and the commit it deploys. If none of the 100 is green, or the API is unreachable, it applies nothing and the Job fails.
+1. **Pick a commit.** Clone `main`. One anonymous GitHub API call lists the last 100 CI runs on `main`: 20 scheduled calls per hour, leaving 40 of the 60-per-hour source IP limit for other traffic. The deployer deploys the newest of the last 100 first-parent commits that has a successful `ci` run. The log shows the state of HEAD's newest CI run and the commit it deploys. If none of the 100 is green, or the API is unreachable, it applies nothing and the Job fails.
 2. **Render.** Sparsely check out the target bases and their shared components at that commit, then run `kubectl kustomize` on each target and keep only the kinds the deployer owns (the `targets` list in `deploy.sh`).
 3. **Pin images.** Every `ghcr.io/gwkline/homelab/<image>:latest` becomes a digest. The digest comes from the `sha-<short>` tag of the newest green commit, at or before the deployed one, that rebuilt the image. CI rebuilds an image only when its inputs changed since the last green run, so that build has the deployed commit's inputs. `:latest` is never read, because a red run or a re-run can move it.
 4. **Dry run.** `kubectl diff --server-side` is the apply run as a server-side dry run, so admission checks every object first. In particular, policy-controller rejects an unsigned digest. Any error stops the pass before anything changes. If nothing differs, nothing is applied.
 5. **Apply.** `kubectl apply --server-side --field-manager=deployer --force-conflicts`. Fields the manifests set follow git. Fields they leave out keep their live values. That is why no manifest sets `suspend`: an operator's suspend survives.
-6. **Health.** `kubectl rollout status --timeout=150s` runs on every Deployment and StatefulSet in the targets. One that isn't rolled out and ready fails the Job.
+6. **Health.** `kubectl rollout status --timeout=150s` runs in parallel on the target Deployments and StatefulSets. One that isn't rolled out and ready fails the Job.
+
+Normal passes take 30–50s. The 210s Job deadline leaves room for a slow rollout without shortening its 150s wait. `Forbid` prevents overlap: if a pass is still running at the next tick, the controller can start that tick up to 20s late once the pass finishes; after that it skips the tick.
 
 The Console's Apps detail shows each workload's applied Git revision and its last successful sync. The deployer records the two most recent distinct healthy pod templates on the workload itself; a failed rollout does not replace the last known-good template. History starts after an updated deployer runs, and a workload recreated with a new identity starts with no history.
 
 ## Alerts
 
-A failed pass fails its Job. Failed passes page through the generic Grafana rule `CronJob has not succeeded in two intervals` (`deploy/grafana/base/provisioning/alerting/rules.yaml`), about 20 minutes after the last success, and not while the deployer is suspended. A single failure doesn't page, because the next pass retries 5 minutes later and many failures are transient: an API hiccup, a rollout still going past 150s. The Job log says which step failed.
+A failed pass fails its Job. The Grafana rule `CronJob has not succeeded in two intervals` (`deploy/grafana/base/provisioning/alerting/rules.yaml`) warns about 16 minutes after the deployer's last success: two 3-minute intervals plus 10 minutes pending. Missed ticks do not extend the threshold, and suspension suppresses the warning. The Job log says which step failed.
 
 CI pushes each image by digest and tags it `sha-<short>` only after signing it, so a run that fails midway leaves no tag on an unsigned image.
 
@@ -24,6 +26,7 @@ CI pushes each image by digest and tags it `sha-<short>` only after signing it, 
 The deployer writes no RBAC. Writing Roles needs `escalate`/`bind`, which would make it admin of `sandbox`. After merging a change to any of these, a cluster admin applies it:
 
 - **The deployer itself** (the CronJob, the script, its own RBAC): `kubectl apply -k deploy/deployer/base`.
+- **Grafana alert provisioning**: `kubectl apply -k deploy/grafana/base`.
 - **Roles and RoleBindings in a target base**, such as the factory's:
 
   ```sh

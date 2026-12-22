@@ -93,7 +93,7 @@ kubectl -n cnpg-system rollout status deploy/cnpg-controller-manager
 kubectl apply -k clusters/home
 ```
 
-Namespaces, policies, the ClusterImagePolicy, the ClusterSecretStore and every ExternalSecret, postgres, the metrics and logging stack (VictoriaMetrics, Loki, Grafana), and every core workload, in dependency order ([clusters/home/README.md](../clusters/home/README.md)). Preview with `kubectl kustomize clusters/home`. From here `deploy/deployer` keeps homelab images current every 5 minutes.
+Namespaces, policies, the ClusterImagePolicy, the ClusterSecretStore and every ExternalSecret, postgres, the metrics and logging stack (VictoriaMetrics, Loki, Grafana), and every core workload, in dependency order ([clusters/home/README.md](../clusters/home/README.md)). Preview with `kubectl kustomize clusters/home`. From here `deploy/deployer` checks for updates to homelab images every 3 minutes.
 
 ### 3.7 Tailscale operator
 
@@ -130,7 +130,7 @@ It fails on any of these:
 - policy-controller unavailable;
 - a secret store or ExternalSecret not Ready;
 - pg-primary unhealthy;
-- no deployer success in 15 minutes;
+- no deployer success in 9 minutes;
 - a tailnet UI not answering HTTPS.
 
 It also lists live objects the repo doesn't define, as a report rather than a failure. After 3.10, `./scripts/rebuild-check.sh` (all phases) adds the checks that need the manual steps.
