@@ -76,10 +76,7 @@ export const ActionControlsView = Html.component({
             onSuccess: () =>
               messages.Finished({
                 accepted: true,
-                text:
-                  next._tag === "RollbackApp"
-                    ? "Rollback requested. The deployer will process it."
-                    : "Action accepted by Kubernetes.",
+                text: successText(next),
               }),
           })
         )
@@ -208,7 +205,20 @@ const withAmount = (
     ? { ...action, storageGi: value }
     : null;
 };
+const successText = (action: ConsoleAction) => {
+  if (action._tag === "RollbackApp") {
+    return "Rollback requested. The deployer will process it.";
+  }
+  if (action._tag === "ResyncExternalSecret") {
+    return "Resync requested. Check the last successful sync for the result.";
+  }
+  return "Action accepted by Kubernetes.";
+};
+
 const explanation = (action: ConsoleAction) => {
+  if (action._tag === "ResyncExternalSecret") {
+    return "Ask External Secrets Operator to sync again. This requests a sync; it does not confirm that the provider updated the secret.";
+  }
   if (action._tag === "CleanupPvc") {
     return "Permanently removes up to 50 completed dumps older than 14 days, keeping at least the newest 14.";
   }

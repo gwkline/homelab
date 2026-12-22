@@ -1,4 +1,4 @@
-import type { Effect } from "effect";
+import type { Duration, Effect } from "effect";
 
 import type { KubernetesError } from "./errors.ts";
 
@@ -10,6 +10,7 @@ export interface KindSpec<A> {
   readonly decode: (json: unknown) => Effect.Effect<A, KubernetesError>;
   readonly name: string;
   readonly path: string;
+  readonly pollInterval?: Duration.Input;
 }
 
 // KindSpec is covariant in its decoded type (an Effect<A> widens to an
