@@ -16,7 +16,7 @@
     "format": "oxfmt .",
     "format:check": "oxfmt --check .",
     "typecheck": "npm run typecheck --workspaces && npm --prefix apps/console run typecheck",
-    "test": "npm test --workspaces && npm --prefix apps/console test"
+    "test": "npm test --workspaces && npm --prefix apps/console test && npm --prefix tools/egress-smoke test"
   },
   "dependencies": {
     "@effect/opentelemetry": "4.2.1"
