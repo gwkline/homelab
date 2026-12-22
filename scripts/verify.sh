@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Repo static checks; CI's `validate` job runs this. It does not cover the
-# `check` job (ultracite, oxfmt, typecheck, npm test), shell fixture tests,
+# `check` job (ultracite, oxfmt, typecheck), unit tests, shell fixture tests,
 # or the Console runtime e2e. The TypeScript gates parse the code through the workspace
 # devDependencies, which the validate job installs only after this script, so
 # the anti-slop gate skips there and the check job's `npm run lint` runs it.
