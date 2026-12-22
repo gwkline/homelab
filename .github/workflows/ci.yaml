@@ -161,6 +161,8 @@ jobs:
             echo "==> $t"
             sh "$t"
           done
+      - name: Console policy and Tailnet fixtures
+        run: ./node_modules/.bin/vitest run deploy/policies/tests deploy/tailscale/tests
 
       - name: Exercise Photos sharing in disposable containers
         if: github.event_name == 'pull_request'
