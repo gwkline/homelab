@@ -66,7 +66,7 @@ const deployer = {
     failedJobsHistoryLimit: 3,
     jobTemplate: {
       spec: {
-        activeDeadlineSeconds: 280,
+        activeDeadlineSeconds: 210,
         backoffLimit: 0,
         template: {
           metadata: { labels: { app: "deployer" } },
@@ -85,8 +85,8 @@ const deployer = {
         ttlSecondsAfterFinished: 3600,
       },
     },
-    schedule: "*/5 * * * *",
-    startingDeadlineSeconds: 60,
+    schedule: "*/3 * * * *",
+    startingDeadlineSeconds: 20,
     successfulJobsHistoryLimit: 1,
     suspend: true,
   },
