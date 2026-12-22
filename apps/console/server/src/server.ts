@@ -29,6 +29,7 @@ import { externalSecretsRpc } from "./feeds/external-secrets.ts";
 import { jobsRpc } from "./feeds/jobs/jobs-rpc.ts";
 import { servicesRpc } from "./feeds/services/services-rpc.ts";
 import { workloadsRpc } from "./feeds/workloads/workloads-rpc.ts";
+import { KnowledgeCorpus } from "./knowledge/knowledge-corpus.ts";
 import { knowledgeSearchRpcLayer } from "./knowledge/knowledge-search-server.ts";
 import { KnowledgeSearchLive } from "./knowledge/knowledge-search.ts";
 import type { KnowledgeSearchService } from "./knowledge/knowledge-search.ts";
@@ -196,6 +197,7 @@ const consoleLayer = (
   knowledgeSearch: Layer.Layer<KnowledgeSearchService, Config.ConfigError>,
   logSearch: Layer.Layer<LogSearchService, Config.ConfigError>,
   askModel: typeof AskModelLive,
+  corpus: Layer.Layer<KnowledgeCorpus, Config.ConfigError>,
   actionRoutes: Layer.Layer<never, Config.ConfigError, HttpRouter.HttpRouter>
 ) =>
   Layer.mergeAll(
@@ -219,7 +221,7 @@ const consoleLayer = (
       path: "/rpc/pod-logs",
       protocol: "websocket",
     }).pipe(Layer.provide(PodLogsRpcHandlers), Layer.provide(dependencies)),
-    knowledgeSearchRpcLayer(knowledgeSearch),
+    knowledgeSearchRpcLayer(knowledgeSearch, corpus),
     logSearchRpcLayer(logSearch),
     askRpc(Layer.mergeAll(fold, knowledgeSearch, logSearch, askModel))
   );
@@ -245,6 +247,10 @@ export const consoleServer = (
   > = KnowledgeSearchLive,
   logSearch: Layer.Layer<LogSearchService, Config.ConfigError> = LogSearchLive,
   askModel = AskModelLive,
+  corpus: Layer.Layer<
+    KnowledgeCorpus,
+    Config.ConfigError
+  > = KnowledgeCorpus.layer,
   actionRoutes: Layer.Layer<
     never,
     Config.ConfigError,
@@ -271,6 +277,7 @@ export const consoleServer = (
             knowledgeSearch,
             logSearch,
             askModel,
+            corpus,
             actionRoutes
           )
         ),

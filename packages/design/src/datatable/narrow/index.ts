@@ -29,6 +29,7 @@ export interface DataTableNarrowOptions<M, A, K extends string> {
   readonly caption: string;
   // Cards can supplement the plain table value with an accessible meter.
   readonly cardValue?: (row: A, key: K) => Input<M> | undefined;
+  readonly tableValue?: (row: A, key: K) => Input<M> | undefined;
   readonly columns: readonly DataTableNarrowColumn<K, A>[];
   readonly empty: string;
   readonly mode: DataTableNarrowMode;
@@ -181,7 +182,9 @@ const tableRow = <M, A, K extends string>(
       }
       return column.align === "end"
         ? Num(h, column.cell(row))
-        : h.td.children(column.cell(row));
+        : h.td.children(
+            options.tableValue?.(row, column.key) ?? column.cell(row)
+          );
     })
   );
 };

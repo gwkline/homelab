@@ -2,6 +2,7 @@
 // boundaries, so the UI, its screenshots, and its tests run without a
 // cluster. Pretty logs, because a person is reading them.
 import { NodeRuntime } from "@effect/platform-node";
+import type { AuditEntry } from "@homelab/api/actions";
 import {
   KubernetesFake,
   KubernetesPodsDenied,
@@ -20,9 +21,10 @@ import {
 } from "@homelab/victoriametrics/fake";
 import { Clock, Layer } from "effect";
 
+import { actionFixtureRoute } from "./action-fixture.ts";
 import { AskModelFixture } from "./ask/model.ts";
 import { pinnedClock } from "./dev-clock.ts";
-import { hermesFixtureRoute } from "./hermes-fixture.ts";
+import { KnowledgeCorpusFixture } from "./knowledge/knowledge-corpus-fixture.ts";
 import { KnowledgeSearchFixture } from "./knowledge/knowledge-search-fixture.ts";
 import { LocalDiskFixtureSource } from "./local-disk-fixture.ts";
 import { LogSearchFixture } from "./logs/log-search-fixture.ts";
@@ -119,6 +121,7 @@ const localDiskFixture =
     ? LocalDiskFixtureSource
     : undefined;
 
+const audit: AuditEntry[] = [];
 const server = consoleServer(
   kubernetes,
   metrics,
@@ -126,7 +129,8 @@ const server = consoleServer(
   KnowledgeSearchFixture(knowledgeFixtureState),
   LogSearchFixture,
   AskModelFixture,
-  hermesFixtureRoute
+  KnowledgeCorpusFixture(knowledgeFixtureState, audit),
+  actionFixtureRoute(audit)
 ).pipe(
   clockLayer === undefined
     ? (self) => self

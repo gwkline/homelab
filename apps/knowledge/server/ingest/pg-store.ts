@@ -439,7 +439,10 @@ export class PgIngestStore implements IngestStore {
     });
   }
 
-  async enqueueSourceSync(sourceId: string): Promise<EnqueueResult> {
+  async enqueueSourceSync(
+    sourceId: string,
+    namespace?: string
+  ): Promise<EnqueueResult> {
     const decodedId = decode(NonEmptyString, sourceId, "input", "source id");
     if (Result.isFailure(decodedId)) {
       throw decodedId.failure;
@@ -460,7 +463,16 @@ export class PgIngestStore implements IngestStore {
       throw decodedSource.failure;
     }
     const source = decodedSource.success;
-    const active = await runQuery(this.client, ACTIVE_SYNC_JOB_SQL, [id]);
+    if (
+      namespace !== undefined &&
+      (source.namespace !== namespace || source.kind !== "github")
+    ) {
+      throw new SourceNotFoundError(`unknown source: ${id}`);
+    }
+    const active = await runQuery(this.client, ACTIVE_SYNC_JOB_SQL, [
+      id,
+      source.namespace,
+    ]);
     const [activeRow] = active.rows;
     if (activeRow !== undefined) {
       const record = recordFromRow(activeRow, "active sync job");
@@ -608,8 +620,10 @@ export class PgIngestStore implements IngestStore {
     };
   }
 
-  async listSources(): Promise<SourceStatus[]> {
-    const { rows } = await runQuery(this.client, SOURCE_LIST_SQL, []);
+  async listSources(namespace?: string): Promise<SourceStatus[]> {
+    const { rows } = await runQuery(this.client, SOURCE_LIST_SQL, [
+      namespace ?? null,
+    ]);
     const sources: SourceStatus[] = [];
     for (const [index, row] of rows.entries()) {
       const source = sourceStatusFromRow(row, index);

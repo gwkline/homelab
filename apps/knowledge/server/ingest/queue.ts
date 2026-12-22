@@ -285,7 +285,7 @@ WHERE id = $1`;
 
 export const ACTIVE_SYNC_JOB_SQL = `SELECT ${JOB_SELECT_COLUMNS}
 FROM ${INGEST_TABLE}
-WHERE kind = 'source_sync' AND source_id = $1
+WHERE kind = 'source_sync' AND source_id = $1 AND namespace = $2
   AND status IN ('pending', 'running', 'retryable')
 ORDER BY enqueued_at DESC, id ASC
 LIMIT 1`;
@@ -294,31 +294,32 @@ LIMIT 1`;
 export const SOURCE_LIST_SQL = `SELECT s.source_id, s.kind, s.namespace, s.repo, s.ref, s.url, s.path,
   COALESCE((
     SELECT SUM(d.chunk_count) FROM ${DOCUMENT_TABLE} d
-    WHERE d.source_id = s.source_id
+    WHERE d.source_id = s.source_id AND d.namespace = s.namespace
   ), 0) AS chunk_count,
   (
     SELECT COUNT(*) FROM ${DOCUMENT_TABLE} d
-    WHERE d.source_id = s.source_id
+    WHERE d.source_id = s.source_id AND d.namespace = s.namespace
   ) AS document_count,
   (
     SELECT MAX(j.finished_at) FROM ${INGEST_TABLE} j
-    WHERE j.source_id = s.source_id AND j.status = 'succeeded'
+    WHERE j.source_id = s.source_id AND j.namespace = s.namespace AND j.status = 'succeeded'
   ) AS last_sync_at,
   (
     SELECT json_build_object('at', j.finished_at, 'message', j.error)
     FROM ${INGEST_TABLE} j
-    WHERE j.source_id = s.source_id AND j.status = 'dead' AND j.error IS NOT NULL
+    WHERE j.source_id = s.source_id AND j.namespace = s.namespace AND j.status = 'dead' AND j.error IS NOT NULL
     ORDER BY j.enqueued_at DESC, j.id ASC
     LIMIT 1
   ) AS last_error,
   (
     SELECT json_build_object('jobId', j.id, 'status', j.status, 'startedAt', j.started_at)
     FROM ${INGEST_TABLE} j
-    WHERE j.source_id = s.source_id AND j.status IN ('pending', 'running', 'retryable')
+    WHERE j.source_id = s.source_id AND j.namespace = s.namespace AND j.status IN ('pending', 'running', 'retryable')
     ORDER BY j.enqueued_at DESC, j.id ASC
     LIMIT 1
   ) AS current_job
 FROM ${SOURCE_TABLE} s
+WHERE ($1::text IS NULL OR s.namespace = $1)
 ORDER BY s.source_id ASC`;
 
 /** Publish is a no-op when the version identity already exists. */

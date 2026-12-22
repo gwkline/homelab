@@ -67,17 +67,10 @@ const noopLogger = {
   warn: (): void => {},
 };
 
-const harness = (
-  overrides: { ingestBaseUrl?: string | null } = {}
-): Harness => {
+const harness = (overrides: Parameters<typeof baseConfig>[1] = {}): Harness => {
   const store = new MemoryStore({ documents: documents() });
   const app = createApp({
-    config: baseConfig(
-      TOKEN,
-      overrides.ingestBaseUrl === undefined
-        ? {}
-        : { ingestBaseUrl: overrides.ingestBaseUrl }
-    ),
+    config: baseConfig(TOKEN, overrides),
     logger: noopLogger,
     store,
   });
@@ -268,6 +261,30 @@ test("sources and sync-jobs passthrough proxies the ingest API verbatim", async 
       sources: [{ sourceId: "homelab-docs" }],
     });
 
+    const scopedToken = "retrieval-search-token-0987654321";
+    const scoped = harness({
+      ingestBaseUrl: `http://127.0.0.1:${port}`,
+      searchNamespace: "personal",
+      searchToken: scopedToken,
+    });
+    await scoped.app.request("/v1/sources?namespace=work", {
+      headers: bearerFor(scopedToken),
+    });
+    assert.equal(seen.pop()?.path, "/v1/corpora/personal/sources");
+    await scoped.app.request("/v1/sources/work-docs/sync", {
+      headers: bearerFor(scopedToken),
+      method: "POST",
+    });
+    assert.equal(
+      seen.pop()?.path,
+      "/v1/corpora/personal/sources/work-docs/sync"
+    );
+    await scoped.app.request("/v1/sync-jobs/job_1", {
+      headers: bearerFor(scopedToken),
+    });
+    assert.equal(seen.pop()?.path, "/v1/corpora/personal/sync-jobs/job_1");
+    await scoped.app.dispose();
+
     const sync = await h.app.request("/v1/sources/homelab-docs/sync", {
       headers: bearer(),
       method: "POST",
@@ -416,7 +433,7 @@ test("readyz follows the store's database check; healthz never does", async () =
   assert.equal((await app.request("/healthz")).status, 200);
 });
 
-test("the search token searches, but every ingest route answers 403", async () => {
+test("the scoped token searches and reaches exactly the source management routes", async () => {
   const searchToken = "retrieval-search-token-0987654321";
   const app = createApp({
     config: baseConfig(TOKEN, { searchNamespace: "default", searchToken }),
@@ -429,10 +446,25 @@ test("the search token searches, but every ingest route answers 403", async () =
     method: "POST",
   });
   assert.equal(searched.status, 200);
-  const ingestRoutes: [string, string][] = [
+  const managementRoutes: [string, string][] = [
     ["GET", "/v1/sources"],
     ["POST", "/v1/sources/homelab-docs/sync"],
     ["GET", "/v1/sync-jobs/job-1"],
+  ];
+  for (const [method, path] of managementRoutes) {
+    const res = await app.request(path, {
+      headers: bearerFor(searchToken),
+      method,
+    });
+    assert.equal(
+      res.status,
+      503,
+      `${method} ${path}: ingest is not configured`
+    );
+  }
+  const ingestRoutes: [string, string][] = [
+    ["POST", "/v1/ingest/version"],
+    ["POST", "/v1/ingest"],
     ["GET", "/v1/anything-added-later"],
   ];
   for (const [method, path] of ingestRoutes) {

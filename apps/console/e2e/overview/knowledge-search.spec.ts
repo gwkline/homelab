@@ -45,6 +45,7 @@ test("Knowledge search shows denied and unconfigured responses without result co
   page,
 }) => {
   await page.goto(`${knowledgeDeniedConsole.url}/knowledge`);
+  await expect(page.getByText("Corpus access was denied.")).toBeVisible();
   await page
     .getByRole("searchbox", { name: "Search indexed knowledge" })
     .fill("synthetic denied query");
@@ -53,12 +54,53 @@ test("Knowledge search shows denied and unconfigured responses without result co
   await expect(page.locator(".knowledge-result")).toHaveCount(0);
 
   await page.goto(`${knowledgeUnconfiguredConsole.url}/knowledge`);
+  await expect(
+    page.getByText("Corpus management is not configured.")
+  ).toBeVisible();
   await page
     .getByRole("searchbox", { name: "Search indexed knowledge" })
     .fill("synthetic unconfigured query");
   await page.getByRole("button", { exact: true, name: "Search" }).click();
   await expect(page.getByRole("status")).toContainText("not configured");
   await expect(page.locator(".knowledge-result")).toHaveCount(0);
+});
+
+test("Knowledge lists sources, confirms a sync, and tracks it until it finishes", async ({
+  console,
+  page,
+}) => {
+  await page.goto(`${console.url}/knowledge`);
+  const table = page.getByRole("table", { name: "Knowledge sources" });
+  const repository = table.getByRole("row", { name: /gwkline\/homelab/u });
+  await expect(repository).toContainText("18");
+  await expect(table.getByText("The import did not finish.")).toBeVisible();
+  const missingUrl = table.getByRole("row", {
+    exact: false,
+    name: "example/missing-url",
+  });
+  await expect(missingUrl).toContainText("Repository URL not configured");
+  await expect(missingUrl.getByRole("button", { name: "Sync" })).toHaveCount(0);
+  await repository.getByRole("button", { name: "Sync" }).click();
+  const dialog = page.getByRole("dialog", { name: "Sync source?" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText("Any new indexing jobs run separately.");
+  await page.keyboard.press("Escape");
+  await expect(dialog).not.toBeVisible();
+  await expect(repository.getByRole("button", { name: "Sync" })).toBeFocused();
+  await repository.getByRole("button", { name: "Sync" }).click();
+  await dialog.getByRole("button", { name: "Start sync" }).click();
+  await expect(repository.getByText("Running", { exact: true })).toBeVisible();
+  await expect(repository.getByRole("button", { name: "Sync" })).toBeDisabled();
+  await expect(page.locator(".knowledge-job")).toContainText(
+    "Source scan finished. Any new indexing jobs run separately."
+  );
+  await expect(repository).toContainText("19");
+  await expect(repository.getByRole("button", { name: "Sync" })).toBeEnabled();
+  await page.getByRole("link", { name: "Activity" }).click();
+  const entries = page.getByText(
+    /Sync Knowledge source · personal\/personal-homelab/u
+  );
+  await expect(entries).toHaveText([/succeeded/u, /requested/u]);
 });
 
 test("Knowledge search has no overflow and passes axe across themes and widths", async ({
@@ -77,11 +119,34 @@ test("Knowledge search has no overflow and passes axe across themes and widths",
       await expect(
         page.getByRole("heading", { name: "Knowledge" })
       ).toBeVisible();
+      await expect(
+        page.getByText("gwkline/homelab · docs").filter({ visible: true })
+      ).toBeVisible();
+      await expect(
+        page
+          .getByText("GitHub", { exact: true })
+          .filter({ visible: true })
+          .first()
+      ).toBeVisible();
       const size = await page.evaluate(() => ({
         body: document.body.scrollWidth,
         viewport: innerWidth,
       }));
       expect(size.body).toBeLessThanOrEqual(size.viewport);
+      if (width === 1280) {
+        const table = await page
+          .locator(".knowledge-source-wide .table-viewport")
+          .evaluate((element) => ({
+            content: element.scrollWidth,
+            visible: element.clientWidth,
+          }));
+        expect(table.content).toBeLessThanOrEqual(table.visible);
+        for (const name of ["Documents", "Chunks"]) {
+          const header = page.getByRole("columnheader", { name });
+          await expect(header).toHaveCSS("text-align", "end");
+          await expect(header).not.toHaveCSS("padding-inline-end", "0px");
+        }
+      }
       const screenshot = testInfo.outputPath(`knowledge-${theme}-${width}.png`);
       mkdirSync(path.dirname(screenshot), { mode: 0o700, recursive: true });
       await page.screenshot({ fullPage: true, path: screenshot });
