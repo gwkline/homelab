@@ -105,6 +105,65 @@ expect() {
   [ "$1" = "$2" ] || fail "$3: want '$1', got '$2'"
 }
 
+(
+  kubectl() {
+    [ "$1 $2" = '-n agents' ] || fail 'unexpected kubectl namespace'
+    case "$3" in
+      get)
+        version=$(cat "$tmp/version")
+        jq --arg version "$version" --arg scenario "$scenario" '
+          .metadata.resourceVersion = $version | .metadata.generation = 1 |
+          if $version != "3" then .
+          elif $scenario == "generation" then .metadata.generation += 1
+          elif $scenario == "uid" then .metadata.uid = "replacement"
+          elif $scenario == "revision" then .metadata.annotations["deployer.homelab/revision"] = "other"
+          else . end
+        ' "$tmp/current.json"
+        ;;
+      rollout)
+        expect 1 "$(cat "$tmp/version")" 'rollout is watched once'
+        printf '2\n' >"$tmp/version"
+        ;;
+      patch)
+        version=$(cat "$tmp/version")
+        printf '%s\n' "$7" | jq -e --arg version "$version" '
+          .metadata.resourceVersion == $version and
+          (.metadata.annotations["deployer.homelab/history"] | fromjson | .good.revision == "first")
+        ' >/dev/null || fail 'blessing patch did not use the current resourceVersion and revision'
+        printf '%s\n' "$((version + 1))" >"$tmp/version"
+        if [ "$scenario" = forbidden ]; then
+          printf 'Error from server (Forbidden): fixture\n' >&2
+          return 1
+        fi
+        if [ "$scenario" = success ] && [ "$version" = 3 ]; then
+          printf 'deployment.apps/app patched\n'
+          return 0
+        fi
+        printf 'Error from server (Conflict): fixture\n' >&2
+        return 1
+        ;;
+      *) fail "unexpected kubectl command: $3" ;;
+    esac
+  }
+
+  for scenario in success generation uid revision forbidden exhausted; do
+    printf '1\n' >"$tmp/version"
+    if sync_workload agents deployment/app first >"$tmp/sync.out" 2>"$tmp/sync.err"; then
+      expect success "$scenario" 'only status churn allows a retry to bless'
+    else
+      [ "$scenario" != success ] || fail 'did not bless after a transient conflict'
+    fi
+    case "$scenario" in
+      success) expect 4 "$(cat "$tmp/version")" 'blessing retries with the new version' ;;
+      exhausted)
+        expect 5 "$(cat "$tmp/version")" 'blessing stops after three conflicting patches'
+        expect 'Error from server (Conflict): fixture' "$(cat "$tmp/sync.err")" 'blessing reports the last conflict'
+        ;;
+      *) expect 3 "$(cat "$tmp/version")" "blessing must not retry a patch after $scenario" ;;
+    esac
+  done
+)
+
 # Main, newest first. c5 is HEAD with CI still running, c4 failed, c3 passed,
 # c2's run was cancelled before building, c1 passed. Full SHAs are 40 hex
 # characters; the first 7 name the image tags.

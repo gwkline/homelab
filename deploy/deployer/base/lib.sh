@@ -221,14 +221,26 @@ retry_stateful_recovery() {
 sync_workload() {
   sync_ns=$1 sync_name=$2 sync_revision=$3
   snapshot=$(kubectl -n "$sync_ns" get "$sync_name" -o json) || return 1
+  identity_filter='[.metadata.uid, .metadata.generation]'
+  identity=$(printf '%s' "$snapshot" | jq -ec "$identity_filter") || return 1
   kubectl -n "$sync_ns" rollout status "$sync_name" --timeout=150s || return 1
-  current=$(kubectl -n "$sync_ns" get "$sync_name" -o json) || return 1
   # A different spec can reach rollout status while we're waiting on this one.
   # Only bless the generation and object we observed before the wait.
-  identity_filter='[.metadata.uid, .metadata.generation]'
-  [ "$(printf '%s' "$snapshot" | jq -ec "$identity_filter")" = "$(printf '%s' "$current" | jq -ec "$identity_filter")" ] || return 1
-  patch=$(printf '%s' "$current" | good_rollout_patch "$sync_revision" "$(date -u +%Y-%m-%dT%H:%M:%SZ)") || return 1
-  kubectl -n "$sync_ns" patch "$sync_name" --type=merge -p "$patch"
+  for _attempt in 1 2 3; do
+    current=$(kubectl -n "$sync_ns" get "$sync_name" -o json) || return 1
+    [ "$identity" = "$(printf '%s' "$current" | jq -ec "$identity_filter")" ] || return 1
+    patch=$(printf '%s' "$current" | good_rollout_patch "$sync_revision" "$(date -u +%Y-%m-%dT%H:%M:%SZ)") || return 1
+    if output=$(kubectl -n "$sync_ns" patch "$sync_name" --type=merge -p "$patch" 2>&1); then
+      printf '%s\n' "$output"
+      return 0
+    fi
+    case "$output" in
+      'Error from server (Conflict):'*) ;;
+      *) break ;;
+    esac
+  done
+  printf '%s\n' "$output" >&2
+  return 1
 }
 
 # pin_image REF DIGEST FILE: rewrites every REF (an image:tag) in FILE to the
