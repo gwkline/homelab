@@ -74,6 +74,12 @@ test("Knowledge lists sources, confirms a sync, and tracks it until it finishes"
   const repository = table.getByRole("row", { name: /gwkline\/homelab/u });
   await expect(repository).toContainText("18");
   await expect(table.getByText("The import did not finish.")).toBeVisible();
+  const missingUrl = table.getByRole("row", {
+    name: "example/missing-url",
+    exact: false,
+  });
+  await expect(missingUrl).toContainText("Repository URL not configured");
+  await expect(missingUrl.getByRole("button", { name: "Sync" })).toHaveCount(0);
   await repository.getByRole("button", { name: "Sync" }).click();
   const dialog = page.getByRole("dialog", { name: "Sync source?" });
   await expect(dialog).toBeVisible();
@@ -108,7 +114,10 @@ test("Knowledge search has no overflow and passes axe across themes and widths",
         page.getByText("gwkline/homelab · docs").filter({ visible: true })
       ).toBeVisible();
       await expect(
-        page.getByText("GitHub", { exact: true }).filter({ visible: true })
+        page
+          .getByText("GitHub", { exact: true })
+          .filter({ visible: true })
+          .first()
       ).toBeVisible();
       const size = await page.evaluate(() => ({
         body: document.body.scrollWidth,

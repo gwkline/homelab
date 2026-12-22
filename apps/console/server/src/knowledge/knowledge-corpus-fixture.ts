@@ -88,6 +88,16 @@ export const KnowledgeCorpusFixture = (state: KnowledgeFixtureState) =>
                 sourceId: "imported-notes",
                 url: null,
               },
+              {
+                ...source,
+                chunkCount: 0,
+                documentCount: 0,
+                lastSyncAt: null,
+                path: null,
+                repo: "example/missing-url",
+                sourceId: "missing-url",
+                url: null,
+              },
             ],
           } as const;
         }),

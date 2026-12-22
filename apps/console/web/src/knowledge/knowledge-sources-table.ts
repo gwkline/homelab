@@ -34,6 +34,9 @@ const time = new Intl.DateTimeFormat(undefined, {
   timeStyle: "short",
 });
 
+const hasRepositoryUrl = (source: KnowledgeSource) =>
+  (source.url?.trim() ?? "") !== "";
+
 export const SourcesTable = <M>(
   h: Html.H<M>,
   rows: readonly KnowledgeSource[],
@@ -45,7 +48,7 @@ export const SourcesTable = <M>(
       if (key === "job" && row.currentJob) {
         return JobStatus(h, row.currentJob.status);
       }
-      if (key === "sync" && row.kind === "github") {
+      if (key === "sync" && row.kind === "github" && hasRepositoryUrl(row)) {
         const message = makeSync(row);
         return Button(h, {
           disabled: message === undefined,
@@ -103,8 +106,12 @@ export const SourcesTable = <M>(
         priority: 8,
       },
       {
-        cell: (row: KnowledgeSource) =>
-          row.kind === "github" ? "—" : "Imported separately",
+        cell: (row: KnowledgeSource) => {
+          if (row.kind !== "github") {
+            return "Imported separately";
+          }
+          return hasRepositoryUrl(row) ? "—" : "Repository URL not configured";
+        },
         key: "sync",
         label: "Action",
         priority: 3,
