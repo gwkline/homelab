@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Keep the single required CI check tied to the Console gates it promises.
+// Keep the single required CI check tied to the Console and fixture gates it promises.
 import { readFileSync } from "node:fs";
 
 import YAML from "yaml";
@@ -35,6 +35,9 @@ const validateProblems = (validate) => {
   const fixturesIndex = validate.findIndex(
     (step) => step.name === "Shell fixture tests"
   );
+  const tsFixturesIndex = validate.findIndex(
+    (step) => step.name === "TypeScript fixture tests"
+  );
   if (nodeIndex === -1 || validate[nodeIndex]?.with?.["node-version"] !== 24) {
     problems.push("validate must set up pinned Node 24");
   }
@@ -54,6 +57,11 @@ const validateProblems = (validate) => {
   ) {
     problems.push(
       "validate shell fixtures must use the installed dependencies"
+    );
+  }
+  if (tsFixturesIndex <= Math.max(nodeIndex, installIndex)) {
+    problems.push(
+      "validate TypeScript fixtures must run after Node setup and dependency installation"
     );
   }
   if (
@@ -172,6 +180,14 @@ const missingNodeFixture = (workflow) => {
   return copy;
 };
 
+const missingTypeScriptFixtures = (workflow) => {
+  const copy = structuredClone(workflow);
+  copy.jobs.validate.steps = copy.jobs.validate.steps.filter(
+    (step) => step.name !== "TypeScript fixture tests"
+  );
+  return copy;
+};
+
 const missingGalleryAxeFixture = (workflow) => {
   const copy = structuredClone(workflow);
   copy.jobs.check.steps = copy.jobs.check.steps.filter(
@@ -194,6 +210,10 @@ const fixtures = [
   [missingUnitFixture(workflow), "Unit tests (including Console)"],
   [lateInstallFixture(workflow), "install dependencies before verify.sh"],
   [missingNodeFixture(workflow), "set up pinned Node 24"],
+  [
+    missingTypeScriptFixtures(workflow),
+    "validate TypeScript fixtures must run",
+  ],
   [missingGalleryAxeFixture(workflow), "Console Gallery keyboard and axe"],
   [
     missingConsoleDisposableOptInFixture(workflow),
@@ -214,4 +234,6 @@ if (problems.length) {
   }
   process.exit(1);
 }
-console.log("ci gates: all required Console gates present and enforced");
+console.log(
+  "ci gates: required Console and fixture gates present and enforced"
+);
