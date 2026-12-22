@@ -42,10 +42,16 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
           cache: npm
+      - name: Select affected workspaces
+        id: scope
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/ci-workspaces.mjs scope
       - run: npm ci --no-audit --no-fund
       - name: Verify required Console gates
         run: node scripts/ci-gates.mjs
@@ -54,8 +60,24 @@ jobs:
         run: npm run lint
       - name: Format check
         run: npx oxfmt --check .
+      - name: Restore TypeScript build info
+        id: tsbuildinfo
+        if: steps.scope.outputs.workspaces != '[]'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            apps/**/tsconfig.tsbuildinfo
+            packages/*/tsconfig.tsbuildinfo
+          key: tsbuildinfo-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}-${{ github.sha }}
+          restore-keys: tsbuildinfo-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}-
       - name: Typecheck (including Console)
-        run: npm run typecheck
+        if: steps.scope.outputs.workspaces != '[]'
+        env:
+          CI_WORKSPACES: ${{ steps.scope.outputs.workspaces }}
+        run: |
+          # Restored outputs may be newer than this checkout; still compare input contents.
+          find apps packages -name node_modules -prune -o -name tsconfig.tsbuildinfo -exec touch -t 200001010000 {} +
+          node scripts/ci-workspaces.mjs typecheck
       - name: ESM only
         run: |
           if grep -rn --include='*.ts' --include='*.tsx' --include='*.mjs' --include='*.js' \
@@ -70,15 +92,26 @@ jobs:
       # the runner; everything else the perf checks need is already
       # installed by npm ci at the root.
       - run: npx playwright install chromium
+        if: steps.scope.outputs.console != 'false'
       - name: Console Gallery keyboard and axe
+        if: steps.scope.outputs.console != 'false'
         run: npx playwright test --config apps/console/e2e/overview/playwright.config.ts apps/console/e2e/overview/data-primitives.spec.ts apps/console/e2e/overview/primitives-a11y.spec.ts
       # apps/console is deliberately not an npm workspace (the
       # symlinked-link resolution broke on these runners), so the perf
       # command runs from the app directory, resolving the hoisted
       # vite and the root node_modules like every other console script.
       - name: Console production build, budgets, and production smoke
+        if: steps.scope.outputs.console != 'false'
         working-directory: apps/console
         run: npx vite build && npm run perf
+      - name: Save TypeScript build info
+        if: github.ref == 'refs/heads/main' && steps.tsbuildinfo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            apps/**/tsconfig.tsbuildinfo
+            packages/*/tsconfig.tsbuildinfo
+          key: ${{ steps.tsbuildinfo.outputs.cache-primary-key }}
 
   unit-tests:
     runs-on: ubuntu-latest
@@ -88,13 +121,23 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
           cache: npm
+      - name: Select affected workspaces
+        id: scope
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/ci-workspaces.mjs scope
       - run: npm ci --no-audit --no-fund
+        if: steps.scope.outputs.workspaces != '[]'
       - name: Unit tests (including Console)
-        run: npm test
+        if: steps.scope.outputs.workspaces != '[]'
+        env:
+          CI_WORKSPACES: ${{ steps.scope.outputs.workspaces }}
+        run: node scripts/ci-workspaces.mjs test
 
   # The knowledge suites gated on DATABASE_URL (schema, channels, queue,
   # service lifecycle), against the cluster's Postgres extensions.
