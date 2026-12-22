@@ -190,6 +190,15 @@ ci_runs <"$tmp/runs.json" >"$tmp/runs"
 expect "$c5 in_progress none" "$(sed -n 1p "$tmp/runs")" 'ci_runs line for a running build'
 expect 6 "$(wc -l <"$tmp/runs" | tr -d ' ')" 'ci_runs line count'
 
+jq '.workflow_runs = [
+  (.workflow_runs[0] + {event: "pull_request", status: "completed", conclusion: "failure"}),
+  (.workflow_runs[0] + {event: "workflow_dispatch", status: "completed", conclusion: "success"}),
+  .workflow_runs[3]
+]' "$tmp/runs.json" >"$tmp/mixed-e2e.json"
+ci_runs e2e <"$tmp/mixed-e2e.json" >"$tmp/mixed-e2e"
+expect "$(printf '%s\n' "$c5 completed success" "$c3 completed success")" \
+  "$(cat "$tmp/mixed-e2e")" 'E2E accepts manual and push runs, but not PR runs'
+
 jq -c '.workflow_runs as $runs | .workflow_runs = [
   range(100) as $i | $runs[$i % ($runs | length)] + {display_title: ("x" * 12000)}
 ]' "$tmp/runs.json" >"$tmp/full-page.json"

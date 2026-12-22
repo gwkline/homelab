@@ -46,11 +46,11 @@ if ! ci_runs <"$work/ci-runs.json" >"$work/runs"; then
   exit 1
 fi
 awk '$3 == "success" { print $1 }' "$work/runs" >"$work/green"
-if ! curl -fsS -o "$work/e2e-runs.json" "https://api.github.com/repos/${repo}/actions/workflows/e2e.yaml/runs?branch=main&event=push&per_page=100"; then
+if ! curl -fsS -o "$work/e2e-runs.json" "https://api.github.com/repos/${repo}/actions/workflows/e2e.yaml/runs?branch=main&per_page=100"; then
   echo "cannot read E2E runs from the GitHub API; applying nothing" >&2
   exit 1
 fi
-if ! ci_runs <"$work/e2e-runs.json" >"$work/e2e-runs"; then
+if ! ci_runs e2e <"$work/e2e-runs.json" >"$work/e2e-runs"; then
   echo "cannot parse E2E runs from the GitHub API; applying nothing" >&2
   exit 1
 fi

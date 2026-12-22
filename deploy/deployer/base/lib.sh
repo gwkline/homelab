@@ -8,13 +8,15 @@ short() {
 
 # ci_runs: reads the GitHub workflow-runs JSON on stdin and prints one line
 # per run, newest first: "<head sha> <status> <conclusion>".
+# For E2E, exclude PR runs from source branches that are also named main.
 ci_runs() {
-  jq -esj '
+  jq -esj --arg workflow "${1:-ci}" '
     if length != 1 or (.[0].workflow_runs | type) != "array" then
       error("expected one workflow runs response")
     else
       .[0].workflow_runs
-      | map("\(.head_sha) \(.status) \(.conclusion // "none")\n")
+      | map(select($workflow != "e2e" or .event == "push" or .event == "workflow_dispatch")
+          | "\(.head_sha) \(.status) \(.conclusion // "none")\n")
       | join("")
     end
   '
