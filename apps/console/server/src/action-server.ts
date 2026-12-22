@@ -5,13 +5,15 @@ import { NodeFileSystem, NodeHttpServer } from "@effect/platform-node";
 import { isConfirmed, isEligible } from "@homelab/api/action-policy";
 import { ActionActor, ActionCaller, ActionRpcs } from "@homelab/api/actions";
 import type { AuditEntry } from "@homelab/api/actions";
-import { Clock, Config, Effect, Layer, Predicate } from "effect";
+import { Clock, Config, Effect, Layer, Predicate, Semaphore } from "effect";
 import { FetchHttpClient, HttpRouter, HttpServerResponse } from "effect/http";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 
 import { appendActionAudit, listActionAudit } from "./action-audit.ts";
-import { actionFailure, kubeTransport, mutate } from "./action-kube.ts";
+import { actionFailure, kubeTransport } from "./action-kube-transport.ts";
+import { mutate } from "./action-kube.ts";
 import { callerAuth, tailnetCallerFrom } from "./auth/caller.ts";
+import { getDeployerStatus } from "./deployer-action-kube.ts";
 
 const callerLayer = Layer.effect(
   ActionCaller,
@@ -52,6 +54,7 @@ export const actionSerialization = {
 const handlers = ActionRpcs.toLayer(
   Effect.gen(function* () {
     const send = yield* kubeTransport;
+    const deployerActions = yield* Semaphore.make(1);
     const configured = yield* Config.String("CONSOLE_ACTION_ACTORS").pipe(
       Config.withDefault("")
     );
@@ -82,10 +85,20 @@ const handlers = ActionRpcs.toLayer(
           id: randomUUID(),
           phase: "requested",
           ...(action._tag === "Scale" ? { replicas: action.replicas } : {}),
+          ...(action._tag === "RollbackApp"
+            ? { revision: action.previous.revision }
+            : {}),
           target: action.target,
         };
         yield* appendActionAudit(send, entry);
-        const result = yield* Effect.result(mutate(send, action, timestamp));
+        const mutation = mutate(send, action, timestamp, entry.id);
+        const result = yield* Effect.result(
+          action._tag === "PauseDeployer" ||
+            action._tag === "ResumeDeployer" ||
+            action._tag === "RollbackApp"
+            ? deployerActions.withPermit(mutation)
+            : mutation
+        );
         const failurePhase =
           result._tag === "Failure" && result.failure.code === "unknown-outcome"
             ? "unknown"
@@ -103,6 +116,7 @@ const handlers = ActionRpcs.toLayer(
         }
         return outcome;
       }, Effect.uninterruptible),
+      GetDeployerStatus: ({ app }) => getDeployerStatus(send, app),
       ListActionAudit: () => listActionAudit(send),
     };
   })

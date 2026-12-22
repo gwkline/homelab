@@ -100,6 +100,137 @@ workloads() {
   '
 }
 
+deployer_objects() {
+  jq -s --arg revision "$1" '
+    {apiVersion: "v1", kind: "List", items: [
+      .[] | (if .kind == "List" then .items[] else . end) |
+      if .kind == "Deployment" or .kind == "StatefulSet" then
+        (del(.spec.template, .status, .metadata.creationTimestamp) | tojson) as $intent |
+        .metadata.annotations += {"deployer.homelab/revision": $revision, "deployer.homelab/intent": $intent}
+      else . end
+    ]}
+  '
+}
+
+template_jq='def template:
+  .spec.template | del(.metadata.annotations["kubectl.kubernetes.io/restartedAt"]) |
+  if .metadata.annotations == {} then del(.metadata.annotations) else . end;'
+
+good_rollout_patch() {
+  jq -ec --arg revision "$1" --arg at "$2" '
+    '"$template_jq"'
+    .metadata as $meta |
+    select($meta.annotations["deployer.homelab/revision"] == $revision) |
+    ($meta.annotations["deployer.homelab/history"] // "{}" | fromjson) as $history |
+    template as $template |
+    (if $history.good.template == $template then $history
+     else {good: {revision: $revision, at: $at, template: $template}, previous: $history.good}
+     end) as $next |
+    {metadata: {resourceVersion: $meta.resourceVersion, annotations: {
+      "deployer.homelab/history": ($next | tojson),
+      "deployer.homelab/synced-at": $at
+    }}}
+  '
+}
+
+rollback_manifest() {
+  jq -ec --argjson request "$1" '
+    '"$template_jq"'
+    def keep_live($desired):
+      if type == "object" and ($desired | type) == "object" then
+        with_entries(select(.key as $key | $desired | has($key)) |
+          .key as $key | .value |= keep_live($desired[$key]))
+      else . end;
+    .metadata as $meta |
+    select($meta.uid == $request.app.uid and $meta.annotations["deployer.homelab/revision"] != null and
+      .spec.paused != true and .spec.updateStrategy.type != "OnDelete") |
+    ($meta.annotations["deployer.homelab/history"] | fromjson) as $history |
+    (if template == $history.good.template then $history.previous else $history.good end) as $prior |
+    select($prior.revision == $request.previous.revision and $prior.at == $request.previous.at and
+      ($prior.template.spec | type) == "object") |
+    $meta.annotations["deployer.homelab/intent"] as $intent |
+    ($intent | fromjson) as $desired |
+    select($desired.apiVersion == .apiVersion and $desired.kind == .kind and
+      $desired.metadata.name == $meta.name and ($desired.metadata.namespace // "default") == $meta.namespace) |
+    keep_live($desired) |
+    .spec.template = $prior.template |
+    .metadata += {uid: $meta.uid, resourceVersion: $meta.resourceVersion} |
+    .metadata.annotations += {"deployer.homelab/revision": $prior.revision,
+      "deployer.homelab/rollback-id": $request.id, "deployer.homelab/intent": $intent}
+  '
+}
+
+confirmed_rollback_patch() {
+  jq -ec --argjson request "$1" --argjson generation "$2" '
+    '"$template_jq"'
+    .metadata as $meta |
+    select($meta.uid == $request.app.uid and $meta.generation == $generation and
+      $meta.annotations["deployer.homelab/rollback-id"] == $request.id and
+      $meta.annotations["deployer.homelab/revision"] == $request.previous.revision) |
+    ($meta.annotations["deployer.homelab/history"] | fromjson) as $history |
+    template as $template |
+    (if $history.good.template == $template then $history
+     elif $history.previous.template == $template then {good: $history.previous, previous: $history.good}
+     else empty end) as $next |
+    select($next.good.revision == $request.previous.revision and $next.good.at == $request.previous.at) |
+    {metadata: {resourceVersion: $meta.resourceVersion, annotations: {
+      "deployer.homelab/history": ($next | tojson)
+    }}}
+  '
+}
+
+stateful_rollback_pods() {
+  jq -er --arg uid "$1" --arg revision "$2" '
+    [.items[] |
+    select(.metadata.labels["controller-revision-hash"] != null and
+      .metadata.labels["controller-revision-hash"] != $revision and
+      any(.metadata.ownerReferences[]?; .controller == true and .kind == "StatefulSet" and .uid == $uid) and
+      .metadata.deletionTimestamp == null and
+      (any(.status.conditions[]?; .type == "Ready" and .status == "True") | not)) |
+    .metadata | [.name, .uid, .resourceVersion] | @tsv] | join("\n")
+  '
+}
+
+delete_stateful_rollback_pod() {
+  options=$(jq -nc --arg uid "$3" --arg version "$4" '
+    {apiVersion: "v1", kind: "DeleteOptions", preconditions: {uid: $uid, resourceVersion: $version}}
+  ') || return 1
+  if error=$(printf '%s' "$options" |
+    kubectl delete --raw "/api/v1/namespaces/$1/pods/$2" -f - --request-timeout=10s 2>&1 >/dev/null); then
+    return 0
+  fi
+  case "$error" in
+    'Error from server (NotFound):'*) return 0 ;;
+    'Error from server (Conflict):'*) return 2 ;;
+    *) printf '%s\n' "$error" >&2; return 1 ;;
+  esac
+}
+
+retry_stateful_recovery() {
+  for _attempt in 1 2 3; do
+    if "$@"; then
+      return 0
+    else
+      result=$?
+      [ "$result" = 2 ] || return "$result"
+    fi
+  done
+  return 2
+}
+
+sync_workload() {
+  sync_ns=$1 sync_name=$2 sync_revision=$3
+  snapshot=$(kubectl -n "$sync_ns" get "$sync_name" -o json) || return 1
+  kubectl -n "$sync_ns" rollout status "$sync_name" --timeout=150s || return 1
+  current=$(kubectl -n "$sync_ns" get "$sync_name" -o json) || return 1
+  # A different spec can reach rollout status while we're waiting on this one.
+  # Only bless the generation and object we observed before the wait.
+  identity_filter='[.metadata.uid, .metadata.generation]'
+  [ "$(printf '%s' "$snapshot" | jq -ec "$identity_filter")" = "$(printf '%s' "$current" | jq -ec "$identity_filter")" ] || return 1
+  patch=$(printf '%s' "$current" | good_rollout_patch "$sync_revision" "$(date -u +%Y-%m-%dT%H:%M:%SZ)") || return 1
+  kubectl -n "$sync_ns" patch "$sync_name" --type=merge -p "$patch"
+}
+
 # pin_image REF DIGEST FILE: rewrites every REF (an image:tag) in FILE to the
 # image at DIGEST.
 pin_image() {

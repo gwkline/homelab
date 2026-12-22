@@ -9,6 +9,7 @@ labels:
 resources:
   - rbac.yaml
   - cronjob.yaml
+  - rollback.yaml
 
 # A fixed name: each Job mounts whatever script is current when it starts.
 configMapGenerator:
@@ -17,6 +18,7 @@ configMapGenerator:
     files:
       - deploy.sh
       - lib.sh
+      - rollback.sh
     options:
       disableNameSuffixHash: true
 
