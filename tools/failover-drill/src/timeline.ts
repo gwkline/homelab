@@ -78,25 +78,38 @@ export class HttpProbe extends Context.Service<
 >()("homelab/failover-drill/HttpProbe") {
   static readonly layer = Layer.succeed(HttpProbe, {
     check: Effect.fnUntraced(function* check(url: string) {
+      const signal = AbortSignal.any([
+        yield* Effect.abortSignal,
+        AbortSignal.timeout(900),
+      ]);
       const response = yield* Effect.tryPromise({
         catch: () => false,
-        try: (signal) =>
+        try: () =>
           fetch(url, {
             redirect: "manual",
-            signal: AbortSignal.any([signal, AbortSignal.timeout(900)]),
+            signal,
           }),
       }).pipe(Effect.orElseSucceed(() => null));
       if (!response) {
         return false;
       }
-      const { body } = response;
-      if (body) {
-        yield* Effect.ignore(
-          Effect.tryPromise({ catch: () => false, try: () => body.cancel() })
+      if (response.status >= 200 && response.status < 300) {
+        return yield* Effect.tryPromise({
+          catch: () => false,
+          try: () => response.arrayBuffer(),
+        }).pipe(
+          Effect.as(true),
+          Effect.orElseSucceed(() => false)
         );
       }
-      return response.status >= 200 && response.status < 300;
-    }),
+      yield* Effect.ignore(
+        Effect.tryPromise({
+          catch: () => false,
+          try: () => response.body?.cancel() ?? Promise.resolve(),
+        })
+      );
+      return false;
+    }, Effect.scoped),
   });
 }
 

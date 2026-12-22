@@ -6,6 +6,7 @@ import { Process } from "@homelab/process";
 import type { CommandSpec } from "@homelab/process/command";
 import { Effect, Fiber, Ref, Schema } from "effect";
 import { TestClock } from "effect/testing";
+import { vi } from "vitest";
 
 import { census, kubectl } from "../src/census.ts";
 import {
@@ -24,6 +25,25 @@ const runCli = (kubeconfig: string, ...args: string[]) =>
     encoding: "utf-8",
     env: { ...process.env, KUBECONFIG: kubeconfig },
   });
+
+it.effect("does not count a 200 response with a failed body", () =>
+  Effect.gen(function* failedHttpBody() {
+    const response = new Response(
+      new ReadableStream({
+        start: (controller) =>
+          controller.error(new Error("response interrupted")),
+      })
+    );
+    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(response);
+    try {
+      const http = yield* HttpProbe;
+      expect(response.status).toBe(200);
+      expect(yield* http.check("http://localhost")).toBe(false);
+    } finally {
+      fetch.mockRestore();
+    }
+  }).pipe(Effect.provide(HttpProbe.layer))
+);
 
 it.each([
   "",
