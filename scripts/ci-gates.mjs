@@ -19,6 +19,51 @@ const required = new Map([
   ],
 ]);
 
+const tsFixturesName = "TypeScript fixture tests";
+const nodeFixtureCommand =
+  "node --test apps/factory/orchestrator/tests/worker-job.test.ts";
+const vitestFixtureSuites = [
+  "deploy/image-policy",
+  "deploy/work-t3code",
+  "tools/new-job",
+  "tools/personal-skills",
+  "tools/t3code",
+  "tools/workspace",
+];
+
+const tsFixtureProblems = (step) => {
+  if (!step) {
+    return [];
+  }
+  const problems = [];
+  for (const key of ["if", "continue-on-error"]) {
+    if (Object.hasOwn(step, key)) {
+      problems.push(`validate TypeScript fixtures must not set ${key}`);
+    }
+  }
+  const run = String(step.run);
+  if (
+    !run.split("\n").some((line) => {
+      const command = line.trim();
+      return (
+        command === nodeFixtureCommand ||
+        command.startsWith(`${nodeFixtureCommand} `)
+      );
+    })
+  ) {
+    problems.push(
+      `validate TypeScript fixtures must run ${nodeFixtureCommand}`
+    );
+  }
+  const words = new Set(run.split(/[\s;]+/u));
+  for (const suite of vitestFixtureSuites) {
+    if (!words.has(suite)) {
+      problems.push(`validate TypeScript fixtures must include ${suite}`);
+    }
+  }
+  return problems;
+};
+
 const validateProblems = (validate) => {
   const problems = [];
   const verifyIndex = validate.findIndex((step) =>
@@ -36,7 +81,7 @@ const validateProblems = (validate) => {
     (step) => step.name === "Shell fixture tests"
   );
   const tsFixturesIndex = validate.findIndex(
-    (step) => step.name === "TypeScript fixture tests"
+    (step) => step.name === tsFixturesName
   );
   if (nodeIndex === -1 || validate[nodeIndex]?.with?.["node-version"] !== 24) {
     problems.push("validate must set up pinned Node 24");
@@ -64,6 +109,7 @@ const validateProblems = (validate) => {
       "validate TypeScript fixtures must run after Node setup and dependency installation"
     );
   }
+  problems.push(...tsFixtureProblems(validate[tsFixturesIndex]));
   if (
     validate.filter((step) => String(step.run).includes("npm ci")).length !== 1
   ) {
@@ -183,7 +229,15 @@ const missingNodeFixture = (workflow) => {
 const missingTypeScriptFixtures = (workflow) => {
   const copy = structuredClone(workflow);
   copy.jobs.validate.steps = copy.jobs.validate.steps.filter(
-    (step) => step.name !== "TypeScript fixture tests"
+    (step) => step.name !== tsFixturesName
+  );
+  return copy;
+};
+
+const changedTypeScriptFixtures = (workflow, change) => {
+  const copy = structuredClone(workflow);
+  copy.jobs.validate.steps = copy.jobs.validate.steps.map((step) =>
+    step.name === tsFixturesName ? change(step) : step
   );
   return copy;
 };
@@ -206,6 +260,7 @@ const missingConsoleDisposableOptInFixture = (workflow) => {
 };
 
 const workflow = YAML.parse(readFileSync(".github/workflows/ci.yaml", "utf-8"));
+const [fixtureSuite] = vitestFixtureSuites;
 const fixtures = [
   [missingUnitFixture(workflow), "Unit tests (including Console)"],
   [lateInstallFixture(workflow), "install dependencies before verify.sh"],
@@ -213,6 +268,31 @@ const fixtures = [
   [
     missingTypeScriptFixtures(workflow),
     "validate TypeScript fixtures must run",
+  ],
+  [
+    changedTypeScriptFixtures(workflow, (step) => ({ ...step, if: false })),
+    "TypeScript fixtures must not set if",
+  ],
+  [
+    changedTypeScriptFixtures(workflow, (step) => ({
+      ...step,
+      "continue-on-error": true,
+    })),
+    "TypeScript fixtures must not set continue-on-error",
+  ],
+  [
+    changedTypeScriptFixtures(workflow, (step) => ({
+      ...step,
+      run: step.run.replace(nodeFixtureCommand, ""),
+    })),
+    `TypeScript fixtures must run ${nodeFixtureCommand}`,
+  ],
+  [
+    changedTypeScriptFixtures(workflow, (step) => ({
+      ...step,
+      run: step.run.replace(fixtureSuite, ""),
+    })),
+    `TypeScript fixtures must include ${fixtureSuite}`,
   ],
   [missingGalleryAxeFixture(workflow), "Console Gallery keyboard and axe"],
   [

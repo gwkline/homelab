@@ -10,7 +10,7 @@ npm run lint && npm run format:check && npm run typecheck && npm test
 
 CI runs the same checks, plus the knowledge suites against a real Postgres, the retrieval eval, every `apps/**/tests/*.test.sh` and `deploy/*/tests/*.test.sh` fixture test, and the Console runtime e2e and a rendered-manifest smoke test on kind clusters.
 
-For TypeScript fixtures outside the suites run by `npm test`, use the `TypeScript fixture tests` step in `.github/workflows/ci.yaml`. Add standalone `node:test` files to the explicit `node --test` command. Vitest discovers tests under each registered suite root using its Vitest config if it has one; add the root when introducing a new suite. Run the same commands locally from the repo root after `npm ci` with Node 24. Keep any shell predecessor running in CI until its replacement is covered there.
+For TypeScript fixtures outside the suites run by `npm test`, use the `TypeScript fixture tests` step in `.github/workflows/ci.yaml`. Add standalone `node:test` files to the explicit `node --test` command. Vitest discovers tests under each registered suite root using its Vitest config if it has one; add new suite roots to the workflow and to `vitestFixtureSuites` in `scripts/ci-gates.mjs`. Run the same commands locally from the repo root after `npm ci` with Node 24. Keep any shell predecessor running in CI until its replacement is covered there.
 
 The parked suites in `tools/egress-smoke`, `tools/ghcr-retention`, and `tools/skills` are not registered yet: their existing failures must be resolved in their respective migration PRs before adding them to required CI.
 
