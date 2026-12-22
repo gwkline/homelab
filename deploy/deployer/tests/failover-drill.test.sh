@@ -77,7 +77,10 @@ class DrillTests(unittest.TestCase):
     def test_recovery_signal_cannot_complete_with_withdrawn_endpoint(self):
         self.run_mode("pod", withdraw=True)
 
-    def run_mode(self, mode, withdraw=False):
+    def test_poll_crossing_timeout_cannot_complete(self):
+        self.run_mode("pod", late_poll=True)
+
+    def run_mode(self, mode, withdraw=False, late_poll=False):
         args = argparse.Namespace(mode=mode, node="worker", namespace="test", selector="app=canary",
                                   url="http://localhost", timeout=10)
         pods = chain([[pod("old", "worker")]], repeat([pod("old", "worker", terminating=True), pod("new", "other")]))
@@ -88,6 +91,7 @@ class DrillTests(unittest.TestCase):
                     "status": {"conditions": [{"type": "Ready", "status": "Unknown"}]}}),
         )
         sampled = threading.Event()
+        now = 0
 
         class RecoverySignal(threading.Event):
             def clear(self):
@@ -96,6 +100,7 @@ class DrillTests(unittest.TestCase):
                     self.set()
 
         def kubectl(verb, resource, *argv, data=None):
+            nonlocal now
             if verb == "delete":
                 self.assertEqual(mode, "pod")
                 self.assertEqual(resource, "--raw")
@@ -104,6 +109,11 @@ class DrillTests(unittest.TestCase):
                 return {}
             if resource == "node":
                 return next(nodes)
+            if late_poll and resource == "endpointslices":
+                item = next(slices)
+                if item[0]["endpoints"][0]["targetRef"]["uid"] == "new":
+                    now = args.timeout + 1
+                return {"items": item}
             return {"items": next(pods if resource == "pods" else slices)}
 
         def probe(url, timeline, stop, endpoint_seen, recovered):
@@ -117,13 +127,19 @@ class DrillTests(unittest.TestCase):
         events = iter((event(), event(), RecoverySignal()))
         with patch.object(drill, "kubectl", side_effect=kubectl) as api, patch.object(drill, "emit") as emit, \
              patch.object(drill, "http_ok", return_value=True), patch.object(drill, "probe", side_effect=probe), \
-             patch.object(drill.time, "sleep", side_effect=lambda _: self.assertTrue(sampled.wait(2))) as sleep, \
+             patch.object(drill.time, "sleep", side_effect=lambda _: self.assertTrue(sampled.wait(2))) as sleeper, \
+             patch.object(drill.time, "monotonic", side_effect=lambda: now), \
              patch.object(drill.threading, "Event", side_effect=lambda: next(events, None) or event()):
             if withdraw:
-                sleep.side_effect = DrillIterationEnded
+                sleeper.side_effect = DrillIterationEnded
                 with self.assertRaises(DrillIterationEnded):
                     drill.drill(args)
                 self.assertNotIn("complete", [c.args[0]["event"] for c in emit.call_args_list])
+                return
+            if late_poll:
+                with self.assertRaisesRegex(drill.DrillError, "timed out"):
+                    drill.drill(args)
+                self.assertEqual(emit.call_args.args[0]["event"], "timeout")
                 return
             drill.drill(args)
         reports = [c.args[0] for c in emit.call_args_list]

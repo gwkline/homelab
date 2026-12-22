@@ -308,11 +308,11 @@ def drill(args):
                     endpoint_seen.clear()
                     recovered.clear()
             deletion_observed = previous is None or previous["metadata"].get("deletionTimestamp")
-            if (endpoint_ready and recovered.is_set() and deletion_observed
+            if (time.monotonic() < deadline and endpoint_ready and recovered.is_set() and deletion_observed
                 and {"new_pod_scheduled", "new_pod_started", "new_pod_ready"} <= timeline.events):
                 timeline.record("complete", oldPodGone=previous is None)
                 return
-            time.sleep(1)
+            time.sleep(max(0, min(1, deadline - time.monotonic())))
         timeline.record("timeout")
         raise DrillError("drill timed out; inspect the recorded milestones")
     finally:
