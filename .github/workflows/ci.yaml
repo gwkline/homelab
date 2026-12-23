@@ -259,6 +259,8 @@ jobs:
       # verify.sh includes TypeScript-backed boundary fixtures.
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: ./scripts/verify.sh
+      - name: Node render fixture tests
+        run: node --test deploy/eso/tests/render.test.mjs deploy/work-t3code-desktop/tests/render.test.mjs
       - name: GHCR retention fixtures
         run: npm --prefix tools/ghcr-retention test
       - name: Postgres ops fixture tests
