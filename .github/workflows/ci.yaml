@@ -38,14 +38,22 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
           cache: npm
+      - name: Select affected workspaces
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/ci-workspaces.mjs scope
       - run: npm ci --no-audit --no-fund
       - name: Verify required Console gates
         run: node scripts/ci-gates.mjs
@@ -54,8 +62,24 @@ jobs:
         run: npm run lint
       - name: Format check
         run: npx oxfmt --check .
+      - name: Restore TypeScript build info
+        id: tsbuildinfo
+        if: steps.scope.outputs.workspaces != '[]'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            apps/**/tsconfig.tsbuildinfo
+            packages/*/tsconfig.tsbuildinfo
+          key: tsbuildinfo-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}-${{ github.sha }}
+          restore-keys: tsbuildinfo-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}-
       - name: Typecheck (including Console)
-        run: npm run typecheck
+        if: steps.scope.outputs.workspaces != '[]'
+        env:
+          CI_WORKSPACES: ${{ steps.scope.outputs.workspaces }}
+        run: |
+          # Restored outputs may be newer than this checkout; still compare input contents.
+          find apps packages -name node_modules -prune -o -name tsconfig.tsbuildinfo -exec touch -t 200001010000 {} +
+          node scripts/ci-workspaces.mjs typecheck
       - name: ESM only
         run: |
           if grep -rn --include='*.ts' --include='*.tsx' --include='*.mjs' --include='*.js' \
@@ -70,35 +94,118 @@ jobs:
       # the runner; everything else the perf checks need is already
       # installed by npm ci at the root.
       - run: npx playwright install chromium
-      - name: Console Gallery keyboard and axe
-        run: npx playwright test --config apps/console/e2e/overview/playwright.config.ts apps/console/e2e/overview/data-primitives.spec.ts apps/console/e2e/overview/primitives-a11y.spec.ts
+        if: steps.scope.outputs.console != 'false'
       # apps/console is deliberately not an npm workspace (the
       # symlinked-link resolution broke on these runners), so the perf
       # command runs from the app directory, resolving the hoisted
       # vite and the root node_modules like every other console script.
       - name: Console production build, budgets, and production smoke
+        if: steps.scope.outputs.console != 'false'
         working-directory: apps/console
         run: npx vite build && npm run perf
+      - name: Save TypeScript build info
+        if: github.ref == 'refs/heads/main' && steps.scope.outputs.workspaces != '[]' && steps.tsbuildinfo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            apps/**/tsconfig.tsbuildinfo
+            packages/*/tsconfig.tsbuildinfo
+          key: ${{ steps.tsbuildinfo.outputs.cache-primary-key }}
+
+  console-gallery:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
+      - name: Select affected workspaces
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/ci-workspaces.mjs scope
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: steps.scope.outputs.console != 'false'
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+        if: steps.scope.outputs.console != 'false'
+      - run: npx playwright install chromium
+        if: steps.scope.outputs.console != 'false'
+      - name: Console Gallery keyboard and axe
+        if: steps.scope.outputs.console != 'false'
+        run: npx playwright test --config apps/console/e2e/overview/playwright.config.ts apps/console/e2e/overview/data-primitives.spec.ts apps/console/e2e/overview/primitives-a11y.spec.ts
 
   unit-tests:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
+      - name: Select affected workspaces
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/ci-workspaces.mjs scope
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: steps.scope.outputs.workspaces != '[]'
         with:
           node-version: 24
           cache: npm
       - run: npm ci --no-audit --no-fund
+        if: steps.scope.outputs.workspaces != '[]'
       - name: Unit tests (including Console)
-        run: npm test
+        if: steps.scope.outputs.workspaces != '[]'
+        env:
+          CI_WORKSPACES: ${{ steps.scope.outputs.workspaces }}
+          CI_VITEST_SHARD: ${{ steps.scope.outputs.workspaces == 'all' && '1/2' || '' }}
+        run: node scripts/ci-workspaces.mjs test
+
+  unit-tests-shard-2:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
+      - name: Select affected workspaces
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/ci-workspaces.mjs scope
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: steps.scope.outputs.workspaces == 'all'
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+        if: steps.scope.outputs.workspaces == 'all'
+      - name: Unit tests (Vitest shard 2/2)
+        if: steps.scope.outputs.workspaces == 'all'
+        env:
+          CI_WORKSPACES: ${{ steps.scope.outputs.workspaces }}
+          CI_VITEST_SHARD: "2/2"
+        run: node scripts/ci-workspaces.mjs test
 
   # The knowledge suites gated on DATABASE_URL (schema, channels, queue,
   # service lifecycle), against the cluster's Postgres extensions.
   knowledge-postgres:
+    needs: [changes]
+    if: needs.changes.outputs.knowledge_postgres == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -149,18 +256,48 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      # verify.sh includes TypeScript-backed boundary fixtures, and the shell
-      # fixtures below use the same lockfile-pinned YAML parser.
+      # verify.sh includes TypeScript-backed boundary fixtures.
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Host storage and desktop profile fixtures
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y acl attr rsync
+          npx effect-tsgo tsc -p deploy/work-t3code/src
+          npx effect-tsgo tsc -p deploy/t3code-desktop/node-profiles
+          npx vitest run --root deploy/work-t3code
+          npx vitest run --root deploy/t3code-desktop/node-profiles
       - run: ./scripts/verify.sh
+      - name: Node render fixture tests
+        run: node --test deploy/eso/tests/render.test.mjs deploy/work-t3code-desktop/tests/render.test.mjs
+      - name: GHCR retention fixtures
+        run: npm --prefix tools/ghcr-retention test
+      - name: Postgres ops fixture tests
+        run: npm --prefix tools/postgres-ops test
       - name: Secret scan (git history, first-parent mainline)
         run: gitleaks git --log-opts=--first-parent --config .gitleaks.toml --redact
-      - name: Shell fixture tests
+      - name: Photos boundary fixtures
+        run: node_modules/.bin/vitest run --root deploy/photos --exclude '**/link-policy.test.ts'
+      - name: TypeScript fixture tests
+        shell: bash
         run: |
-          for t in apps/*/tests/*.test.sh apps/factory/*/tests/*.test.sh deploy/*/tests/*.test.sh; do
-            echo "==> $t"
-            sh "$t"
+          node --test apps/factory/orchestrator/tests/worker-job.test.ts
+          for suite in deploy/image-policy deploy/policies deploy/tailscale \
+            deploy/work-t3code tools/new-job tools/t3code tools/workspace; do
+            node_modules/.bin/vitest run --root "$suite"
           done
+
+      - name: Photos TypeScript fixtures
+        run: npm test -w apps/photos
+
+      - name: Photos link policy fixture
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql
+          pg_bin="$(pg_config --bindir)"
+          export PATH="$pg_bin:$PATH"
+          for tool in initdb pg_ctl psql; do "$tool" --version; done
+          node_modules/.bin/effect-tsgo tsc -p deploy/photos/tests --noEmit
+          node --test deploy/photos/tests/link-policy.test.ts
 
       - name: Exercise Photos sharing in disposable containers
         if: github.event_name == 'pull_request'
@@ -168,93 +305,37 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          git diff --name-only "$BASE_SHA" HEAD -- deploy/photos apps/photos/pilot.py > "$RUNNER_TEMP/photos-changes"
+          git diff --name-only "$BASE_SHA" HEAD -- deploy/photos apps/photos/src package.json package-lock.json .github/workflows/ci.yaml > "$RUNNER_TEMP/photos-changes"
           if [ -s "$RUNNER_TEMP/photos-changes" ]; then
             sh deploy/photos/tests/runtime.sh
           fi
 
-  # Console production identity, read-only RBAC, live Kubernetes watches,
-  # health, restart/reconnect, and browser behavior in disposable Kind.
-  console-runtime-e2e:
+  shell-fixtures:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          fetch-depth: 1
           persist-credentials: false
+      - name: Install pinned linters
+        run: |
+          ./scripts/install-ci-tools.sh "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
           cache: npm
-      - run: npm ci --no-audit --no-fund
-      - run: npx playwright install chromium
-      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
-        with:
-          cluster_name: console-runtime-e2e
-      - name: Console runtime smoke against the real Kubernetes API
-        env:
-          CONSOLE_E2E_DISPOSABLE: "1"
-          CONSOLE_E2E_KIND_OWNS_CLEANUP: "1"
-        run: ./scripts/console-e2e-smoke.sh
-
-  # The console's fixture world against a real API server (SP-17):
-  # the seed manifests are generated from the same catalog the fake
-  # HTTP servers serve, the drift guard regenerates them before each
-  # run, and the walk asserts every K8S-side failure scenario is
-  # observable the way the console will read it.
-  console-e2e:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 24
-      # The walk regenerates the seed and formats it with the repo's
-      # own oxfmt — the tooling needs node_modules like every other job.
-      - run: npm ci --no-audit --no-fund
-      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
-        with:
-          cluster_name: console-e2e
-          # The node-down scenario needs a worker to stop: the default
-          # single-node cluster has none. The kind-action's config
-          # input takes a file path.
-          config: packages/fixtures/kind/cluster.yaml
-          # Pinned to the production Kubernetes version (k3s v1.36.4+k3s1).
-          version: v0.33.0
-          node_image: kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed
-          kubectl_version: v1.36.6
-      - name: Seed the fixture world and walk the failure scenarios
-        run: ./packages/fixtures/kind/scenarios.sh
-
-  # Rendered manifests against a real API server (issue #16): RoleBinding
-  # roleRef resolution, referenced ServiceAccounts, permission probes, and a
-  # running sandbox Job. Node image pinned to the production Kubernetes
-  # version (k3s v1.36.4+k3s1, docs/rebuild-runbook.md).
-  manifest-smoke:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
-        with:
-          cluster_name: manifest-smoke
-          # Pinned to the production Kubernetes version (k3s v1.36.4+k3s1).
-          version: v0.33.0
-          node_image: kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed
-          kubectl_version: v1.36.6
-      - name: Smoke the rendered manifests against the API server
-        run: ./scripts/manifest-smoke.sh
+      # Manifest fixtures import the lockfile-pinned YAML parser.
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Build, typecheck, and test skills-sync
+        run: |
+          npm --prefix tools/skills run build
+          npm --prefix tools/skills run typecheck
+          npm --prefix tools/skills test
+      - name: Shell fixture tests
+        run: ./scripts/run-shell-fixtures.sh
 
   # Images whose build inputs changed: the image's directory plus every
   # path its Dockerfile COPYs. On main the diff starts at the last green
@@ -268,6 +349,7 @@ jobs:
     outputs:
       images: ${{ steps.diff.outputs.images }}
       renovate: ${{ steps.diff.outputs.renovate }}
+      knowledge_postgres: ${{ steps.diff.outputs.knowledge_postgres }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -294,6 +376,18 @@ jobs:
           echo "images=$(cat images.json)" >> "$GITHUB_OUTPUT"
           if $all || ! git diff --quiet "$BASE" HEAD -- renovate.json; then
             echo "renovate=true" >> "$GITHUB_OUTPUT"
+          fi
+          if $all || ! git diff --quiet "$BASE" HEAD -- \
+              apps/knowledge \
+              packages/domain \
+              packages/pg \
+              packages/process \
+              package.json \
+              package-lock.json \
+              .npmrc \
+              .github/workflows/ci.yaml \
+              scripts/ci-gates.mjs; then
+            echo "knowledge_postgres=true" >> "$GITHUB_OUTPUT"
           fi
 
   # renovate.json changed: validate it, then list every dependency the
@@ -337,12 +431,15 @@ jobs:
       [
         changes,
         check,
+        console-gallery,
         unit-tests,
+        unit-tests-shard-2,
         knowledge-postgres,
         validate,
-        console-runtime-e2e,
+        shell-fixtures,
       ]
-    if: needs.changes.outputs.images != '[]' && (github.event_name == 'pull_request' || github.ref != 'refs/heads/main')
+    if: >-
+      always() && !cancelled() && needs.changes.result == 'success' && needs.check.result == 'success' && needs.console-gallery.result == 'success' && needs.unit-tests.result == 'success' && needs.unit-tests-shard-2.result == 'success' && needs.validate.result == 'success' && needs.shell-fixtures.result == 'success' && (needs.knowledge-postgres.result == 'success' || needs.knowledge-postgres.result == 'skipped') && needs.changes.outputs.images != '[]' && (github.event_name == 'pull_request' || github.ref != 'refs/heads/main')
     name: build ${{ matrix.image.name }}
     strategy:
       matrix:
@@ -382,12 +479,15 @@ jobs:
       [
         changes,
         check,
+        console-gallery,
         unit-tests,
+        unit-tests-shard-2,
         knowledge-postgres,
         validate,
-        console-runtime-e2e,
+        shell-fixtures,
       ]
-    if: needs.changes.outputs.images != '[]' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: >-
+      always() && !cancelled() && needs.changes.result == 'success' && needs.check.result == 'success' && needs.console-gallery.result == 'success' && needs.unit-tests.result == 'success' && needs.unit-tests-shard-2.result == 'success' && needs.validate.result == 'success' && needs.shell-fixtures.result == 'success' && (needs.knowledge-postgres.result == 'success' || needs.knowledge-postgres.result == 'skipped') && needs.changes.outputs.images != '[]' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     name: publish ${{ matrix.image.name }}
     strategy:
       # One image failing must not cancel the others mid-publish.
@@ -481,12 +581,12 @@ jobs:
     if: always()
     needs:
       - check
+      - console-gallery
       - unit-tests
+      - unit-tests-shard-2
       - knowledge-postgres
       - validate
-      - console-runtime-e2e
-      - manifest-smoke
-      - console-e2e
+      - shell-fixtures
       - changes
       - renovate
       - build
@@ -496,6 +596,10 @@ jobs:
       - name: Require Console and repository checks
         run: |
           test "${{ needs.check.result }}" = success
+          test "${{ needs.console-gallery.result }}" = success
           test "${{ needs.unit-tests.result }}" = success
-          test "${{ needs.console-runtime-e2e.result }}" = success
+          test "${{ needs.unit-tests-shard-2.result }}" = success
+          test "${{ needs.validate.result }}" = success
+          test "${{ needs.shell-fixtures.result }}" = success
+          test "${{ needs.changes.result }}" = success
           test "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = false

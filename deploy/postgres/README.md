@@ -21,20 +21,36 @@ After merging an operand/extension upgrade:
 
 1. Wait for successful main CI publication of `ghcr.io/gwkline/homelab/pg-textsearch`.
 2. Resolve that main build's immutable digest, update `spec.postgresql.extensions[name=pg-textsearch].image.reference` in `base/cluster.yaml` through a separately verified PR, and wait for its required CI. Keep the catalog unapplied until this pin is merged.
-3. Take and verify a database backup before the single-instance restart: run `scripts/pg-backup-verify.sh` (below) and require its PASS. A dump is the data rollback plan for an operand or extension change the old image cannot safely re-read; do not treat re-pinning the old image as one.
+3. Take and verify a database backup before the single-instance restart: run the backup verifier below and require its PASS. A dump is the data rollback plan for an operand or extension change the old image cannot safely re-read; do not treat re-pinning the old image as one.
 4. Apply only fresh merged manifests in the maintenance window. Check PostgreSQL and extension versions, preload, BM25/vector query results and stored indexes. Extension binaries and SQL definitions can differ: review upstream upgrade scripts before any `ALTER EXTENSION UPDATE`; do not run it blindly.
 
 There is one database instance, so operand changes interrupt the knowledge services. An extension major or PostgreSQL major needs a separate migration, not a tag edit.
 
 ## Verify
 
-`scripts/pg-smoke.sh seed` checks the extensions, builds HNSW and BM25 indexes, and checks query results. `restart` deletes the primary pod gracefully. `verify` checks that data and indexes survived.
+From the repo root with Node 24 and the repo dependencies installed (`npm ci`), run:
+
+```sh
+./tools/postgres-ops/src/smoke.ts seed
+./tools/postgres-ops/src/smoke.ts restart
+./tools/postgres-ops/src/smoke.ts verify
+```
+
+`seed` checks the extensions, builds HNSW and BM25 indexes, and checks query results. `restart` deletes the primary pod gracefully. `verify` checks that data and indexes survived.
 
 ## Backups
 
 `base/backup.yaml`: `CronJob/pg-backup` (02:30 UTC daily) dumps the `knowledge` database in custom format to the dedicated `pg-backup` PVC (5Gi budget). The job prunes dumps older than 14 days while keeping at least the newest 14, and prints `backup ok <file> sha256:<digest> <size>` on success. Credentials are the owner-role Secret; TLS is `verify-full` against `pg-primary-ca`. The dump image is the operand pin from `cluster-image-catalog.yaml` — bump the two together.
 
-Proof, not hope: `KUBECONFIG=~/kubeconfig-homelab ./scripts/pg-backup-verify.sh` runs one backup now, restores the newest dump into a scratch database, compares every table's row count (plus the smoke indexes, when seeded), then drops the scratch database. Run it after first deploy, after each operand bump, and whenever the backup path is touched. For deterministic row-count parity, quiet the ingest writer first — `kubectl -n agents scale deploy knowledge-ingest --replicas=0`, restore it after: a live ingest that lands rows between the dump and the count can produce a churn false-fail (seen live once; the paused run passed clean twice).
+From the repo root with Node 24, `kubectl`, `diff`, and dependencies installed (`npm ci`), run:
+
+```sh
+KUBECONFIG=~/kubeconfig-homelab node tools/postgres-ops/src/backup-verify.ts
+```
+
+This runs one backup now, restores the newest dump into a new scratch database, compares every table's row count (plus the smoke indexes, when seeded), then drops the scratch database. The optional environment overrides are `PG_NS` (default `database`), `PG_CLUSTER` (`pg-primary`), `PG_DATABASE` (`knowledge`, the comparison source), and `RESTORE_DB` (`knowledge_restore_test`). The verifier refuses to overwrite an existing database. If a previous run left one behind, check that it is an abandoned scratch database before removing it, or choose a different `RESTORE_DB`.
+
+Run it after first deploy, after each operand bump, and whenever the backup path is touched. For deterministic row-count parity, quiet the ingest writer first with `KUBECONFIG=~/kubeconfig-homelab kubectl -n agents scale deploy knowledge-ingest --replicas=0`. Restore it afterward with `KUBECONFIG=~/kubeconfig-homelab kubectl -n agents scale deploy knowledge-ingest --replicas=1`. A live ingest that lands rows between the dump and the count can produce a churn false-fail (seen live once; the paused run passed clean twice).
 
 This is v1: same-disk copies only. Off-node/offsite base backups and WAL archiving (PITR) are open on #53; the remaining PVCs are open on #358. Until #53 lands, the dump protects against logical disasters (bad migration, dropped objects, operator error), not against the disk or the node.
 

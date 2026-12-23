@@ -1,7 +1,9 @@
 #!/bin/sh
 set -eu
 
-PREPARE="$(cd "$(dirname "$0")/.." && pwd)/prepare"
+WORKER_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+PREPARE="${WORKER_DIR}/prepare"
+export SKILLS_SYNC_BIN="${SKILLS_SYNC_BIN:-${WORKER_DIR}/../../../tools/skills/dist/main.mjs}"
 FIX="$(mktemp -d)"
 trap 'rm -rf "$FIX"' EXIT
 

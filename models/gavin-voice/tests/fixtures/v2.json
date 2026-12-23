@@ -1,0 +1,16 @@
+{
+  "adapter": "synthetic-adapter",
+  "timestamp": "2000-01-01T00:00:00",
+  "judge": {
+    "base": { "text": 2.0, "email": null },
+    "ft": { "text": 4.5, "email": 3.0, "blog": 3.5 }
+  },
+  "perplexity": {
+    "base": { "text": -0.0, "blog": 1e-5, "overall": 8.25 },
+    "ft": { "text": 5.0, "email": 8.0, "overall": 5.5 }
+  },
+  "length_format": {
+    "text": { "real": { "avg_chars": 32 }, "ft": { "avg_chars": 33 } }
+  },
+  "samples": ["SYNTHETIC_PRIVATE_SAMPLE"]
+}

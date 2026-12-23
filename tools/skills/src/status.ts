@@ -20,7 +20,7 @@ export const StatusRecord = Schema.Struct({
 export type Status = typeof StatusRecord.Type;
 
 export const statusPath = (
-  settings: SkillsSettings,
+  settings: Pick<SkillsSettings, "statusFile" | "target">,
   makePath: Path.Path
 ): string =>
   settings.statusFile === ""
@@ -42,49 +42,63 @@ export const cleanMessage = (message: string): string =>
     .join("")
     .slice(0, 500);
 
-const encodeStatus = Schema.encodeEffect(Schema.fromJsonString(StatusRecord));
+const StatusJson = Schema.fromJsonString(StatusRecord);
+const encodeStatus = Schema.encodeEffect(StatusJson);
+const decodeStatus = Schema.decodeEffect(StatusJson);
 
-const isMissing = (error: { readonly reason?: unknown }): boolean =>
-  typeof error.reason === "object" &&
-  error.reason !== null &&
-  "_tag" in error.reason &&
-  error.reason._tag === "NotFound";
+export const readStatus = (
+  statusFile: string
+): Effect.Effect<string, SkillsError, FileSystem.FileSystem> =>
+  Effect.gen(function* readStatusFile() {
+    const fs = yield* FileSystem.FileSystem;
+    const json = yield* fs
+      .readFileString(statusFile)
+      .pipe(
+        Effect.mapError(() =>
+          skillsError("status", `cannot read ${statusFile}`)
+        )
+      );
+    yield* decodeStatus(json).pipe(
+      Effect.mapError(() =>
+        skillsError("decode", `invalid status in ${statusFile}`)
+      )
+    );
+    return json.trim();
+  });
 
 const write = (
   statusFile: string,
   status: Status
 ): Effect.Effect<string, SkillsError, FileSystem.FileSystem | Path.Path> =>
-  Effect.gen(function* status1() {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const encoded = yield* encodeStatus(status).pipe(
-      Effect.mapError(() =>
-        skillsError("decode", "the status record did not match its schema")
-      )
-    );
-    yield* fs
-      .makeDirectory(path.dirname(statusFile), { recursive: true })
-      .pipe(
+  Effect.scoped(
+    Effect.gen(function* status1() {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const encoded = yield* encodeStatus(status).pipe(
         Effect.mapError(() =>
-          skillsError("status", `cannot create ${path.dirname(statusFile)}`)
+          skillsError("decode", "the status record did not match its schema")
         )
       );
-    yield* fs
-      .writeFileString(statusFile, `${encoded}\n`)
-      .pipe(
-        Effect.catch((error) =>
-          isMissing(error)
-            ? Effect.fail(
-                skillsError(
-                  "status",
-                  `cannot write ${statusFile}: missing path`
-                )
-              )
-            : Effect.fail(skillsError("status", `cannot write ${statusFile}`))
+      const directory = path.dirname(statusFile);
+      yield* fs
+        .makeDirectory(directory, { recursive: true })
+        .pipe(
+          Effect.mapError(() =>
+            skillsError("status", `cannot create ${directory}`)
+          )
+        );
+      yield* Effect.gen(function* replaceStatus() {
+        const temporary = yield* fs.makeTempFileScoped({ directory });
+        yield* fs.writeFileString(temporary, `${encoded}\n`);
+        yield* fs.rename(temporary, statusFile);
+      }).pipe(
+        Effect.mapError(() =>
+          skillsError("status", `cannot write ${statusFile}`)
         )
       );
-    return encoded;
-  });
+      return encoded;
+    })
+  );
 
 export const writeSuccess = (
   settings: SkillsSettings,

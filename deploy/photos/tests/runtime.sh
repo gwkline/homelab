@@ -111,7 +111,7 @@ exercise control
 docker stop "$server" >/dev/null
 policy disable-links
 # Copy only synthetic cards. docker cp assigns root ownership in the container.
-python3 ../../apps/photos/pilot.py create "$work/cards"
+node ../../apps/photos/src/pilot.ts create "$work/cards"
 chmod -R a+rX "$work/cards"
 docker cp "$work/cards" "$server:/tmp/"
 exercise restricted
