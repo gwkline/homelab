@@ -429,15 +429,28 @@ jobs:
       # Manifest fixtures import the lockfile-pinned YAML parser.
       - run: npm ci --ignore-scripts --no-audit --no-fund
         if: steps.scope.outputs.shell_fixtures != 'false'
-      - name: Build, typecheck, and test skills-sync
+      - name: Build skills-sync
+        if: steps.scope.outputs.shell_fixtures != 'false'
+        run: npm --prefix tools/skills run build
+      - name: Skills-sync checks and shell fixture tests
         if: steps.scope.outputs.shell_fixtures != 'false'
         run: |
-          npm --prefix tools/skills run build
-          npm --prefix tools/skills run typecheck
-          npm --prefix tools/skills test
-      - name: Shell fixture tests
-        if: steps.scope.outputs.shell_fixtures != 'false'
-        run: ./scripts/run-shell-fixtures.sh
+          (
+            npm --prefix tools/skills run typecheck
+            npm --prefix tools/skills test
+          ) > "$RUNNER_TEMP/skills-sync.log" 2>&1 &
+          skills_pid=$!
+          (
+            ./scripts/run-shell-fixtures.sh
+          ) &
+          fixtures_pid=$!
+
+          skills_status=0
+          fixtures_status=0
+          wait "$skills_pid" || skills_status=$?
+          wait "$fixtures_pid" || fixtures_status=$?
+          cat "$RUNNER_TEMP/skills-sync.log"
+          test "$skills_status" -eq 0 && test "$fixtures_status" -eq 0
 
   # Images whose build inputs changed: the image's directory, its Dockerfile
   # COPY sources and the shared context rules. On main the diff starts at the
