@@ -34,7 +34,7 @@ skills:
 
 `SKILL.md` with frontmatter is read natively by Claude Code and OpenCode; other harnesses get thin adapters.
 
-### D3. Adapters (`scripts/install-personal-skills.sh`)
+### D3. Adapters (`tools/personal-skills/src/main.ts`)
 
 | Adapter | Target (override: `SKILLS_DIR_<ADAPTER>`) | Notes |
 | --- | --- | --- |
@@ -45,6 +45,18 @@ skills:
 | `codex` | `$HOME/.codex/AGENTS.md` | marker-guarded block `<!-- agent-skills:<name>:begin/end -->` |
 
 T3 Code and factory workers use the claude/codex/opencode adapters with the pod's `HOME`.
+
+To try the generic installer from the repository root with Node 24, use the public fixture and a temporary state and home directory:
+
+```sh
+npm ci
+node tools/personal-skills/src/main.ts manifest examples/personal-skills-fixture
+demo="$(mktemp -d)"
+HOME="$demo/home" HERMES_HOME="$demo/hermes" SKILLS_STATE_DIR="$demo/state" \
+  SKILLS_SOURCE=examples/personal-skills-fixture SKILLS_ALLOWLIST=tailnet-etiquette \
+  SKILLS_ADAPTERS="claude hermes codex" SKILLS_STRICT=1 \
+  node tools/personal-skills/src/main.ts
+```
 
 ### D4. Pinning
 
@@ -84,7 +96,7 @@ The installer executes nothing from the skills repo.
 
 ### D10. Failure contract, CI, and wiring
 
-In pods the installer degrades but never fails (errors → `status.json`, exit 0); `SKILLS_STRICT=1` makes errors fatal. `scripts/check-personal-skills.sh` (run by `scripts/verify.sh`, so in CI) validates the fixture: manifest consistency, install into claude/hermes/codex sandboxes, idempotent re-run, default-deny, no overwrite of user content, unreviewed-file rejection.
+In pods the installer degrades but never fails (errors → `status.json`, exit 0); `SKILLS_STRICT=1` makes errors fatal. `npm --prefix tools/personal-skills test` (run by `scripts/verify.sh`, so in CI) validates the fixture: manifest consistency, install into claude/hermes/codex sandboxes, idempotent re-run, allowlist/default-deny, no overwrite of user content, unreviewed-file rejection, and redacted degradation reports.
 
 Remaining work to make this functional — wire a consumer (e.g. t3code or hermes) with:
 
