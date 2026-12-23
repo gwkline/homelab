@@ -13,6 +13,23 @@ interface Launch {
   readonly url: string;
 }
 
+const maxT3CodePromptLength = 8000;
+const maxT3CodePromptPathLength = 8192;
+
+export const t3CodePromptLink = (draft: string) => {
+  const prompt = draft.trim();
+  if (prompt.length === 0) {
+    return { kind: "empty" } as const;
+  }
+  if (prompt.length > maxT3CodePromptLength) {
+    return { kind: "too-long" } as const;
+  }
+  const path = `/new?${new URLSearchParams({ prompt })}`;
+  return path.length > maxT3CodePromptPathLength
+    ? ({ kind: "too-long" } as const)
+    : ({ kind: "ready", path } as const);
+};
+
 export interface T3CodeRuntime {
   readonly launches: readonly Launch[];
   readonly name: string;

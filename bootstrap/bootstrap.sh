@@ -98,7 +98,7 @@ sudo install -D -m 0600 -o root -g root "$REPO_DIR/bootstrap/k3s-config.yaml" /e
 sudo install -D -m 0600 -o root -g root "$REPO_DIR/bootstrap/kubelet-config.yaml" /etc/rancher/k3s/kubelet-config.yaml
 
 if [[ "$ROLE" == "server" ]]; then
-  # k3s-config.yaml turns on secrets-encryption. Restarting an existing
+  # k3s-server-config.yaml turns on secrets-encryption. Restarting an existing
   # server with it before `k3s secrets-encrypt enable` skips the supported
   # migration, so stop here until that step is done.
   if sudo test -d /var/lib/rancher/k3s/server/db &&
@@ -107,6 +107,7 @@ if [[ "$ROLE" == "server" ]]; then
     exit 1
   fi
 
+  sudo install -D -m 0600 -o root -g root "$REPO_DIR/bootstrap/k3s-server-config.yaml" /etc/rancher/k3s/config.yaml.d/05-server.yaml
   sudo install -D -m 0600 -o root -g root "$REPO_DIR/bootstrap/audit-policy.yaml" /etc/rancher/k3s/audit-policy.yaml
   sudo install -d -m 0700 -o root -g root /var/lib/rancher/k3s/server/logs
 

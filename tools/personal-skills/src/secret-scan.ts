@@ -6,8 +6,7 @@ import { personalSkillsError } from "./errors.ts";
 import { walkFiles } from "./fs-utils.ts";
 
 // Fetched skills are scanned at install time, where gitleaks may not be
-// installed. The set is the one the shell installer and tools/skills/src/secret-scan.ts
-// already use, so a payload cannot slip between the paths.
+// installed. Keep the pattern aligned with tools/skills/src/secret-scan.ts.
 const SECRET_PATTERN =
   "(github_pat_[A-Za-z0-9_]{20,}|gh[oprsu]_[A-Za-z0-9]{20,}|xox[bp]-|AKIA[0-9A-Z]{16}|BEGIN [A-Z ]*PRIVATE KEY|tskey-[a-z]+-[A-Za-z0-9_-]{10,}|ops_eyJ[A-Za-z0-9+/]{100,}|sk-or-v1-[0-9a-f]{64}|sk-ant-[a-z]+[0-9]{2}-[A-Za-z0-9_-]{80,})";
 

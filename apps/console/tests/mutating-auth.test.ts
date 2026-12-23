@@ -93,7 +93,9 @@ describe("the mutating-RPC auth guard", () => {
   });
 
   it("holds over the console's server source as it stands", () => {
-    const sources = walkSources("server/src");
+    const sources = walkSources(
+      path.join(import.meta.dirname, "../server/src")
+    );
     const violations = sources.flatMap(unguardedMutations);
     assert.deepEqual(
       violations,

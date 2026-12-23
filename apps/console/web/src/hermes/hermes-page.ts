@@ -1,17 +1,14 @@
 import { HermesTask, maxHermesPrompt } from "@homelab/api/actions";
-import type { HermesRun } from "@homelab/api/actions";
+import type { ActionError } from "@homelab/api/actions";
 import { Button } from "@homelab/design/Button";
-import { DataTableNarrow } from "@homelab/design/DataTable/Narrow";
 import { ConfirmDialog } from "@homelab/design/Dialog";
-import { EmptyState } from "@homelab/design/EmptyState";
 import { PageLayout } from "@homelab/design/PageLayout";
-import { Status } from "@homelab/design/Status";
 import { Schema } from "effect";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
-import { readQuery } from "../data/reading.ts";
-import { localTimestamp } from "../data/time.ts";
+import { HermesHistory } from "./hermes-history-view.ts";
+import { readHermesHistory } from "./hermes-history.ts";
 import { HermesNav } from "./hermes-route.ts";
 import { ListHermesRuns } from "./hermes-rpc.ts";
 import { HermesServices, SubmitHermesTask } from "./submit-hermes-task.ts";
@@ -25,8 +22,6 @@ const messages = UiSchema.TaggedEnum({
   Finished: { accepted: Schema.Boolean, text: Schema.String },
   Review: { task: HermesTask },
 });
-type Message = typeof messages.Type;
-
 const Page = Html.component({
   message: messages,
   model: Schema.Struct({
@@ -39,47 +34,24 @@ const Page = Html.component({
   queries: { runs: { args: () => ({}), query: ListHermesRuns } },
 });
 
-const statuses: ReadonlyMap<string, string> = new Map([
-  ["cancelled", "Cancelled"],
-  ["completed", "Completed"],
-  ["ended", "Session ended"],
-  ["failed", "Failed"],
-  ["interrupted", "Interrupted"],
-  ["open", "Session open"],
-  ["queued", "Queued"],
-  ["running", "Running"],
-  ["started", "Starting"],
-  ["stopping", "Stopping"],
-  ["waiting_for_approval", "Waiting for approval"],
-]);
-const statusLabel = (status: string) =>
-  statuses.get(status) ?? "Outcome unknown";
-const statusKind = (status: string) => {
-  if (status === "failed") {
-    return "danger";
-  }
-  if (status === "interrupted" || status === "waiting_for_approval") {
-    return "warn";
-  }
-  return status === "completed" ? "ok" : "neutral";
-};
-const sourceLabel = (source: string) => {
-  if (source === "api_server") {
-    return "Hermes API";
-  }
-  if (source === "cron") {
-    return "Schedule";
-  }
-  return source;
-};
-
-const submissionFailure = (code: string | null) => {
+const submissionFailure = (
+  code: ActionError["code"] | null,
+  task: HermesTask
+) => {
   switch (code) {
     case "conflict": {
-      return "That run or its original prompt changed. Wait for the list to update before trying again.";
+      return task._tag === "Rerun"
+        ? "That run or its original prompt changed. Wait for the list to update before trying again."
+        : "Hermes rejected the request to start a new task.";
     }
     case "forbidden": {
       return "You do not have permission to start Hermes tasks.";
+    }
+    case "unavailable": {
+      return "Hermes is unavailable. Try again when it’s back.";
+    }
+    case "audit-unavailable": {
+      return "The task could not start because Console could not record it.";
     }
     case null:
     case "unknown-outcome": {
@@ -90,76 +62,6 @@ const submissionFailure = (code: string | null) => {
     }
   }
 };
-
-const RunList = (
-  h: Html.H<Message>,
-  rows: readonly HermesRun[],
-  disabled: boolean
-) =>
-  h.div.class("hermes-runs").children(
-    DataTableNarrow(h, {
-      caption: "Recent Hermes runs",
-      cardValue: (row: HermesRun, key) => {
-        if (key === "status") {
-          return Status(h, statusKind(row.status), statusLabel(row.status));
-        }
-        if (key === "follow-up" && row.prompt !== null) {
-          return Button(h, {
-            disabled,
-            label: "Re-run task",
-            onClick: messages.Review({
-              task: { _tag: "Rerun", id: row.id, prompt: row.prompt },
-            }),
-            size: "sm",
-          });
-        }
-      },
-      columns: [
-        { cell: (row) => row.task, key: "task", label: "Task", priority: 1 },
-        {
-          cell: (row) => statusLabel(row.status),
-          key: "status",
-          label: "Status",
-          priority: 2,
-        },
-        {
-          cell: (row) => sourceLabel(row.source),
-          key: "source",
-          label: "Source",
-          priority: 3,
-        },
-        {
-          cell: (row) => localTimestamp(row.startedAt),
-          key: "start",
-          label: "Started",
-          priority: 4,
-        },
-        {
-          cell: (row) =>
-            row.endedAt === null ? "Not reported" : localTimestamp(row.endedAt),
-          key: "end",
-          label: "Ended",
-          priority: 5,
-        },
-        {
-          cell: (row) => row.summary ?? "No reply reported",
-          key: "summary",
-          label: "Latest reply",
-          priority: 6,
-        },
-        {
-          cell: () => "Original text prompt unavailable",
-          key: "follow-up",
-          label: "Action",
-          priority: 7,
-        },
-      ],
-      empty: "No recent Hermes runs.",
-      mode: "cards",
-      rowKey: (row) => row.id,
-      rows,
-    })
-  );
 
 const HermesPage = Page.make({
   init: () => ({ busy: false, draft: "", feedback: null, pending: null }),
@@ -177,13 +79,14 @@ const HermesPage = Page.make({
               messages.Finished({
                 accepted: false,
                 text: submissionFailure(
-                  error._tag === "ActionError" ? error.code : null
+                  error._tag === "ActionError" ? error.code : null,
+                  pending
                 ),
               }),
             onSuccess: () =>
               messages.Finished({
                 accepted: pending._tag === "New",
-                text: "Hermes accepted the task. It will appear in recent runs once recorded.",
+                text: "Hermes accepted the task. Look for it in Recent runs.",
               }),
           })
         )
@@ -200,12 +103,12 @@ const HermesPage = Page.make({
     Review: ($, { task }) => $.evolve({ pending: task }),
   },
   view: (h, model) => {
-    const reading = readQuery(h.queries.runs);
-    const rows = reading.data ?? [];
-    const ready = reading.state === "live";
+    const history = readHermesHistory(h.queries.runs);
+    const { state } = history;
     const prompt = model.draft.trim();
     const { pending, busy } = model;
-    const disabled = !ready || busy;
+    const startDisabled = state === "denied" || busy;
+    const rerunDisabled = state !== "live" || busy;
     const label = pending?._tag === "Rerun" ? "Re-run task" : "Start task";
     return PageLayout(h, {
       body: h.div.class("hermes-control").children(
@@ -222,19 +125,25 @@ const HermesPage = Page.make({
               // ui-field: Task prompts support line breaks; TextField is single-line.
               h.textarea
                 .attrs({
-                  disabled: disabled ? "" : undefined,
+                  "aria-describedby": "hermes-prompt-help",
                   id: "hermes-prompt",
                   maxlength: String(maxHermesPrompt),
-                  placeholder: "What should Hermes do?",
-                  rows: "3",
+                  readonly: busy ? "" : undefined,
+                  rows: "4",
                 })
                 .class("field-control", "hermes-prompt")
                 .value(model.draft)
-                .on("input", ({ value }) => messages.DraftChanged({ value }))
+                .on("input", ({ value }) => messages.DraftChanged({ value })),
+              h.p
+                .attr("id", "hermes-prompt-help")
+                .class("muted")
+                .children(
+                  "Each task runs in a new session. Replies appear in Recent runs."
+                )
             ),
             h.div.class("hermes-compose-actions").children(
               Button(h, {
-                disabled: disabled || prompt === "",
+                disabled: startDisabled || prompt === "",
                 label: "Review task",
                 onClick: messages.Review({ task: { _tag: "New", prompt } }),
                 variant: "primary",
@@ -242,38 +151,26 @@ const HermesPage = Page.make({
               h.p
                 .attrs({ role: "status" })
                 .class("muted")
+                .children(busy ? "Sending task to Hermes…" : model.feedback)
+            ),
+            state === "denied" &&
+              h.p
+                .class("stale-banner")
+                .attrs({ role: "status" })
                 .children(
-                  model.busy ? "Sending task to Hermes…" : model.feedback
+                  "Only Console operators can start tasks or see recent runs."
                 )
-            )
           ),
-        h.section.attrs({ "aria-labelledby": "hermes-recent-runs" }).children(
-          h.h2.attrs({ id: "hermes-recent-runs" }).children("Recent runs"),
-          reading.state === "connecting" &&
-            h.p.attrs({ role: "status" }).children("Loading Hermes runs…"),
-          reading.state === "down" &&
-            h.p
-              .class("stale-banner")
-              .attrs({ role: "status" })
-              .children(
-                rows.length
-                  ? "Hermes updates paused. Showing the last known runs."
-                  : "Hermes runs are unavailable. Check your action access or the Hermes connection."
-              ),
-          rows.length > 0 && RunList(h, rows, disabled),
-          ready &&
-            rows.length === 0 &&
-            EmptyState(h, {
-              icon: HermesNav.icon,
-              reason: "No recent Hermes runs.",
-            })
+        HermesHistory(h, history, rerunDisabled, (task) =>
+          messages.Review({ task })
         ),
         pending &&
           ConfirmDialog(h, {
             children: h.p
               .class("hermes-confirm-prompt")
               .children(pending.prompt),
-            confirmDisabled: disabled,
+            confirmDisabled:
+              pending._tag === "Rerun" ? rerunDisabled : startDisabled,
             confirmLabel: label,
             description:
               pending._tag === "Rerun"
