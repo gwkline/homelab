@@ -17,6 +17,7 @@ export default defineConfig({
       "packages/victoriametrics",
       "models/gavin-voice",
       "apps/console/vitest.config.ts",
+      "tools/failover-drill",
     ],
   },
 });
