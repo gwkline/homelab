@@ -6,6 +6,7 @@
     { "path": "apps/factory/github-app" },
     { "path": "apps/knowledge" },
     { "path": "apps/knowledge-embedder" },
+    { "path": "deploy/image-policy" },
     { "path": "models/gavin-voice" },
     { "path": "packages/api" },
     { "path": "packages/config" },
