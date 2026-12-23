@@ -1,35 +1,22 @@
-FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS guard-build
-WORKDIR /src
-RUN apt-get update \
-  && apt-get install -y --no-install-recommends gcc libc6-dev \
-  && rm -rf /var/lib/apt/lists/*
-COPY package.json package-lock.json ./
-RUN npm ci --workspaces=false --ignore-scripts --no-audit --no-fund
-COPY tools/resource-guard/ tools/resource-guard/
-COPY tools/build-shims/ tools/build-shims/
-RUN sh tools/resource-guard/build.sh /guard
-
-FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS skills-build
+FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS build
 WORKDIR /src
 COPY package.json package-lock.json ./
 COPY packages/process/package.json packages/process/
-RUN npm ci -w packages/process --include-workspace-root --no-audit --no-fund
+COPY tools/t3code/package.json tools/t3code/
+RUN --mount=type=cache,target=/root/.npm npm ci -w packages/process -w tools/t3code --include-workspace-root --no-audit --no-fund
+
+FROM build AS skills-build
 COPY packages/process/ packages/process/
 COPY tools/skills/package.json tools/skills/
 COPY tools/skills/src/ tools/skills/src/
 RUN npm --prefix tools/skills run build
 
-FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS t3code-tools
-WORKDIR /src
-COPY package.json package-lock.json ./
-COPY tools/t3code/package.json tools/t3code/
-RUN npm ci -w tools/t3code --include-workspace-root --no-audit --no-fund
+FROM build AS t3code-tools
 COPY tools/t3code/agent-state.ts tools/t3code/agent-state-cli.ts tools/t3code/docker-port-client.mjs tools/t3code/docker-port-client.ts tools/t3code/
 RUN ./node_modules/.bin/esbuild tools/t3code/agent-state-cli.ts --bundle --platform=node --target=node24 --format=esm --outfile=/agent-state.mjs \
   && ./node_modules/.bin/esbuild tools/t3code/docker-port-client.mjs --bundle --platform=node --target=node24 --format=esm --outfile=/docker-port-client.mjs
 
-FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54
-SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS runtime-apt
 
 # python3/make/g++ build node-pty (a native dep of t3) when no prebuild
 # matches the platform; g++ also links cargo builds.
@@ -37,6 +24,16 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends \
       git ca-certificates openssh-client python3 make g++ curl unzip util-linux \
   && rm -rf /var/lib/apt/lists/*
+
+FROM runtime-apt AS guard-build
+WORKDIR /src
+COPY tools/resource-guard/ tools/resource-guard/
+COPY tools/build-shims/ tools/build-shims/
+RUN --mount=type=bind,from=build,source=/src/node_modules,target=/src/node_modules \
+  sh tools/resource-guard/build.sh /guard
+
+FROM runtime-apt
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 # Playwright/Chromium system libraries: the work agent runs headless
 # browser probes (Playwright + chrome-headless-shell), and slim node
@@ -98,17 +95,18 @@ RUN ARCH="$(uname -m)" \
   && rm -rf /tmp/uv* /tmp/depot*
 
 COPY apps/shared/install-agent-clis.sh /usr/local/lib/install-agent-clis.sh
-RUN sh /usr/local/lib/install-agent-clis.sh
+RUN --mount=type=cache,target=/root/.npm sh /usr/local/lib/install-agent-clis.sh
 
-# t3 ships its binary as an optional npm dep that can lag a nightly publish;
-# `t3 --version` fails the build instead of crash-looping the pod.
+# The launcher fetches the release on first use. Check it at build time
+# without baking root's runtime cache into the image used by node.
 # 0.1.14 stable: Cursor provider via the official Cursor SDK (Settings ->
 # Providers sign-in or CURSOR_API_KEY; no CLI needed) and orchestrator V2.
 # renovate: datasource=npm depName=t3
 ARG T3_VERSION=0.1.14
 # renovate: datasource=npm depName=opencode-ai
 ARG OPENCODE_BETA_VERSION=0.0.0-beta-202608110357
-RUN npm install -g "t3@${T3_VERSION}" \
+RUN --mount=type=cache,target=/root/.npm --mount=type=tmpfs,target=/root/.t3 \
+  npm install -g "t3@${T3_VERSION}" \
   && npm install -g --prefix /opt/opencode-v2 "opencode-ai@${OPENCODE_BETA_VERSION}" \
   && ln -sf /opt/opencode-v2/bin/opencode /usr/local/bin/opencode-beta \
   && opencode-beta --version \
