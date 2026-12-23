@@ -22,12 +22,12 @@ models/gavin-voice/
 │   ├── setup_env.sh              ← venv (uv, python 3.12) + base model download
 │   ├── extract_texts.py          ← chat.db texts (streamtyped blobs)
 │   ├── docs/extract-gmail-sent.ts.md ← Gmail Sent sandbox snippet (Executor MCP)
-│   ├── extract_blog.py           ← gwkline/personal-site content
+│   ├── extract-blog.ts           ← gwkline/personal-site content
 │   ├── build_corpus.py           ← clean/dedupe → channels → train/valid/holdout (v5: era-conditioned prompts)
 │   ├── build_corpus_v8.py        ← v8: all-time era-tagged email × recent text + register-naming prompt families
 │   ├── build_corpus_v9.py        ← v9b: email-register rebalance (v8 rebuilt byte-identical + untagged recent email oversampled to ~1:1, train-side only)
 │   ├── gmail_drain_v4.py         ← full-history Gmail Sent drain (executor MCP, resumable)
-│   ├── leak_check.py             ← pre-train twin-leak gate (both holdouts)
+│   ├── leak-check.ts             ← pre-train twin-leak gate (both holdouts)
 │   ├── derive_secondary_v5.py    ← era-tagged prompts for the old-era secondary diagnostic holdout
 │   ├── mix_instructions.py       ← alpaca-cleaned instruction mix (#511)
 │   ├── train.sh                  ← render config → mlx_lm.lora
@@ -100,7 +100,22 @@ Or serve the merged model as a local OpenAI-compatible API — see [SERVING.md](
 
 With `--commit`, an aggregate-only baseline (`evals/results/baseline-<tag>.json`) is written into the repo — scores and counts only, never sample text — so each re-train is diffable against v1/v2.
 
+### Regenerate aggregate reports
+
+From the repository root, use Node 24 and the root `npm ci` install. Set `GAVIN_VOICE_LOCAL` to the existing local eval directory (the scorecard defaults to `/Users/gkline/git-dev/gavin-voice-local`).
+
+```sh
+node models/gavin-voice/scripts/scorecard.ts --tag v2 --baseline v1
+node models/gavin-voice/scripts/render-pr-body.ts \
+  "$GAVIN_VOICE_LOCAL/evals/results-v2/results.json" \
+  "$GAVIN_VOICE_LOCAL/evals/results-v2/pr-body.md"
+```
+
+The scorecard compares two `results.json` files and writes `scorecard.md` next to the newer run. For a shared base pass, use `--base-tag`; to reproduce the v3 gate, use `--bars text:2.75,email:2.5,blog:none`. If `generations.json` is present, the scorecard includes hygiene counts only. Both reporters omit prompts, generations and judge notes; the private side-by-side `report.md` is still written only by the Python eval harness.
+
 ## Rebuild / re-train from scratch
+
+Install the corpus tooling with Node.js 24 and `npm ci` at the repository root before running the commands below from `models/gavin-voice`.
 
 ```sh
 make setup                       # venv + base model
@@ -109,9 +124,9 @@ make instructions                # alpaca-cleaned download + instruction mix (#5
 #   scripts/gmail_drain_v4.py list && scripts/gmail_drain_v4.py fetch
 #     (complete in:sent drain via the executor MCP endpoint, resumable,
 #      quota-backoff; see docs/extract-gmail-sent.ts.md)
-#   scripts/extract_texts.py && scripts/extract_blog.py
-#   scripts/leak_check.py            # twin-leak gate — must PASS pre-train
+#   scripts/extract_texts.py && make extract-blog
 #   scripts/build_corpus.py
+make leak-check                  # twin-leak gate — must PASS pre-train
 make train                       # ~25 min on the M3 Pro (200 iters)
 make eval TAG=v2                 # judge + perplexity + report
 make merge                       # fused fp16 model for serving

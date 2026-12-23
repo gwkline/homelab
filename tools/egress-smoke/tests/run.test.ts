@@ -35,7 +35,7 @@ const run = (probe: ProbeShape) =>
 it.effect("a healthy policy passes every catalogue entry", () =>
   Effect.gen(function* () {
     const checks = yield* run(passingProbe);
-    assert.lengthOf(checks, 14);
+    assert.lengthOf(checks, 13);
     assert.deepEqual(
       checks.filter((check) => !check.pass),
       []

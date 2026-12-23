@@ -1,0 +1,33 @@
+# gavin-voice scorecard — v2 vs v1
+
+adapter (new): `synthetic-adapter`
+timestamp: 2000-01-01T00:00:00
+
+## Judge (1-5, glm-5.3, higher = more like Gavin)
+
+| channel | base | v1 ft | v2 ft | bar | verdict |
+|---|---|---|---|---|---|
+| text | 2.0 | 4 | 4.5 | 4.5 | PASS |
+| email | - | 3.75 | 3.0 | 3.5 | MISS |
+| blog | - | - | 3.5 | 3.5 | PASS |
+
+## Perplexity on held-out real text (lower = closer)
+
+| channel | base | v1 ft | v2 ft | v2 vs v1 |
+|---|---|---|---|---|
+| text | -0.0 | 5.0 | 5.0 | equal |
+| email | None | 7.0 | 8.0 | worse |
+| blog | 1e-05 | None | None | - |
+| overall | 8.25 | 6.0 | 5.5 | better |
+
+## Length/format (avg chars vs real)
+
+| channel | real | base | v1 ft | v2 ft |
+|---|---|---|---|---|
+| text | 32 | None | 31 | 33 |
+| email | None | None | None | None |
+| blog | None | None | None | None |
+
+**Acceptance bar:** NOT MET (4/6 criteria passed; bar = text judge >= 4.5, email judge >= 3.5, blog judge >= 3.5; per-channel ppl no worse than v1).
+
+**Generation hygiene (ft):** 6 generations — 1 start with a '+' artifact prefix, 2 degenerate '+1000…' loops. FAIL (#521).
