@@ -269,6 +269,9 @@ const pageFor = AppDef.fragment((h, model: { route: AppRoute }) => {
       fallback: (state) => lazyFallback(h, state),
     });
   }
+  if (model.route._tag === "Uptime") {
+    return h.children.uptime({ fallback: (state) => lazyFallback(h, state) });
+  }
   if (model.route._tag === "Workloads") {
     return h.children.workloads({
       fallback: () => h.p.attr("role", "status").children("Opening apps…"),

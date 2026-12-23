@@ -9,6 +9,7 @@ import {
   storageSeriesLabeled,
   storageStateLayer,
 } from "./fake-storage.ts";
+import { uptimeSeries } from "./fake-uptime.ts";
 import { VictoriaMetrics } from "./victoriametrics.ts";
 
 // Deterministic plausible metrics for tests and the fixture console.
@@ -282,7 +283,9 @@ const fakeMetrics = VictoriaMetrics.of({
   },
   querySeriesLabeled: ({ promql, startSeconds, endSeconds, stepSeconds }) =>
     Effect.succeed(
-      storageSeriesLabeled(promql, startSeconds, endSeconds, stepSeconds) ?? []
+      uptimeSeries({ endSeconds, promql, startSeconds, stepSeconds }) ??
+        storageSeriesLabeled(promql, startSeconds, endSeconds, stepSeconds) ??
+        []
     ),
 });
 
