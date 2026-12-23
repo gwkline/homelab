@@ -31,6 +31,10 @@ export const currentStatuses = [
 
 const serviceKey = (service: UptimeService) => `${service.kind}/${service.id}`;
 
+const hasAppLink = ({ kind, currentStatus }: UptimeService) =>
+  kind !== "DaemonSet" ||
+  (currentStatus !== "outage" && currentStatus !== "unknown");
+
 export const dayRef = (service: string, date: string) =>
   Html.ref(`${service}/${date}`, "button");
 
@@ -161,16 +165,18 @@ export const ServiceHistory = (
                   : `${percent(selected.uptimePercent)} uptime · ${selected.downtimeMinutes} min est. downtime · ${selected.sampleCount} hourly samples`
               )
           : null,
-        h.a
-          .attrs({
-            "aria-label": `View ${service.name} in Apps`,
-            href: AppRoute.Workloads.href({
-              params: {
-                "*": `${service.namespace}/${service.kind}/${service.name}`,
-              },
-            }),
-          })
-          .children("View app")
+        hasAppLink(service)
+          ? h.a
+              .attrs({
+                "aria-label": `View ${service.name} in Apps`,
+                href: AppRoute.Workloads.href({
+                  params: {
+                    "*": `${service.namespace}/${service.kind}/${service.name}`,
+                  },
+                }),
+              })
+              .children("View app")
+          : null
       )
     );
 };
