@@ -73,7 +73,7 @@ ADR-001 D5/D6/D7 and ADR-003 are behaviour contracts; the port must keep exit co
 | `shared/workspace-lib.sh` (68) | git auth plumbing | port |
 | `shared/work_resource_guard.py` (431) + shims + profile | disk backpressure, build serialization | port (careful: process-group supervision; kept if the port cannot prove identical teardown semantics) |
 | `shared/install-*.sh` | pinned CLI installers at image build | leave (image build steps, no runtime logic; rennovate pins stay) |
-| `t3code/init-workspace.sh` (212), `agent-state.sh` (155) | pod entrypoint logic | port entry logic where SQLite/rsync semantics are provable; else leave as shell (see PR notes) |
+| `t3code/init-workspace.sh`, `agent-state.sh` | pod entrypoint logic | agent state runs through `tools/t3code/agent-state.ts`; the shell entrypoint still coordinates periodic and shutdown saves |
 | `t3code/docker-port-client.py` (62), `systemd-inhibit-stub.sh` | small runtime helpers | port (62-line TCP relay; stub ported trivially) |
 | `hermes/run-hermes.sh` (107), `check-skills-sync.sh` | entrypoint + warning | port |
 
@@ -82,7 +82,7 @@ ADR-001 D5/D6/D7 and ADR-003 are behaviour contracts; the port must keep exit co
 | File | Role | Disposition |
 | --- | --- | --- |
 | `verify.sh` (372) | repo static checks (shellcheck, gitleaks, manifest refs) | leave — it checks shell/yaml/docker, languages that remain; add TS gates beside it |
-| `manifest-smoke.sh` (407) | kind-cluster manifest smoke | leave (k8s/kubectl orchestration; no benefit porting) |
+| `scripts/ci/manifest-smoke.ts` | kind-cluster manifest smoke | Effect v4 |
 | `panel-e2e-smoke.sh` (314) | kind panel e2e driver | leave (same), but its assertions move to the new e2e suite |
 | `install-personal-skills.sh` (568) | ADR-007 generic installer | port (behaviour covered by check-personal-skills.sh fixture test) |
 | `tools/egress-smoke` | netpol proof from pods | Effect probe and Job launcher |
