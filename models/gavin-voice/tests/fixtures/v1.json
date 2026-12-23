@@ -1,0 +1,13 @@
+{
+  "judge": {
+    "base": { "text": 2.0, "blog": 1.5 },
+    "ft": { "text": 4, "email": 3.75 }
+  },
+  "perplexity": {
+    "base": { "text": 5.0, "overall": 6.0 },
+    "ft": { "text": 5.0, "email": 7.0, "overall": 6.0 }
+  },
+  "length_format": {
+    "text": { "base": { "avg_chars": 30 }, "ft": { "avg_chars": 31 } }
+  }
+}
