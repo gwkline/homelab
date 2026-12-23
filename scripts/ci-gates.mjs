@@ -698,6 +698,7 @@ const scopeFixtures = [
         "packages/fixtures",
         "packages/process",
         "scripts/ci",
+        "tools/egress-smoke",
         "tools/failover-drill",
         "tools/host-ops",
         "tools/new-job",
