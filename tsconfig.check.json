@@ -1,0 +1,26 @@
+{
+  "files": [],
+  "references": [
+    { "path": "apps/console" },
+    { "path": "apps/factory/collector" },
+    { "path": "apps/factory/github-app" },
+    { "path": "apps/knowledge" },
+    { "path": "apps/knowledge-embedder" },
+    { "path": "deploy/image-policy" },
+    { "path": "models/gavin-voice" },
+    { "path": "packages/api" },
+    { "path": "packages/config" },
+    { "path": "packages/design" },
+    { "path": "packages/domain" },
+    { "path": "packages/fixtures" },
+    { "path": "packages/k8s" },
+    { "path": "packages/knowledge-client" },
+    { "path": "packages/pg" },
+    { "path": "packages/process" },
+    { "path": "packages/telemetry" },
+    { "path": "packages/victoriametrics" },
+    { "path": "scripts/ci" },
+    { "path": "tools/failover-drill" },
+    { "path": "tools/new-job" }
+  ]
+}

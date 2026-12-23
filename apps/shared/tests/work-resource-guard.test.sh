@@ -10,4 +10,4 @@ ln -s launch "$runtime/install-work-build-shims"
 node_modules/.bin/tsc -p tools/resource-guard/tsconfig.json
 node_modules/.bin/esbuild --bundle --platform=node --format=esm --target=node24 \
   "--outfile=$runtime/probe.mjs" tools/resource-guard/tests/probe-fixture.ts
-WORK_GUARD_TEST_RUNTIME="$runtime" node_modules/.bin/vitest run tools/resource-guard tools/build-shims
+WORK_GUARD_TEST_RUNTIME="$runtime" node_modules/.bin/vitest run --root tools resource-guard build-shims
