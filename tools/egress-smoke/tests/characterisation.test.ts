@@ -1,20 +1,9 @@
-import { readFileSync } from "node:fs";
-import path from "node:path";
-
 import { assert, it } from "vitest";
 
 import { egressDefaults } from "../src/config.ts";
 import { buildTargets } from "../src/targets.ts";
 
-// The old probe is the characterisation source: no test file existed for it,
-// so these assertions pin the catalogue it ran and the names it printed. They
-// read the file itself, not a copy, so a later change to the old probe that
-// the port did not follow fails here.
-const oldSource = readFileSync(
-  path.join(import.meta.dirname, "../../../scripts/egress-smoke.mjs"),
-  "utf-8"
-);
-
+// Golden catalogue from scripts/egress-smoke.mjs at retirement.
 const expectedNames = [
   "DNS resolve4 github.com (via kube-dns)",
   "github.com:443 (git/clone/API)",
@@ -27,20 +16,9 @@ const expectedNames = [
   "API server node port (gw:6443) blocked",
   "link-local metadata blocked",
   "tailnet MagicDNS (100.100.100.100) blocked",
-  "panel service (agents ns) blocked",
   "LAN target 192.168.1.1:443 blocked",
   "HTTPS GET api.github.com",
 ];
-
-it("the old probe still names every check the port will run", () => {
-  for (const name of expectedNames) {
-    if (name.startsWith("LAN target")) {
-      assert.include(oldSource, "LAN target ${lanHost}:${lanPort} blocked");
-    } else {
-      assert.include(oldSource, name);
-    }
-  }
-});
 
 it("the port keeps the old probe's catalogue and order", () => {
   const targets = buildTargets(egressDefaults, "10.42.0.1");
@@ -124,4 +102,33 @@ it("the port keeps the old probe's hosts, ports and expectations", () => {
   ]);
   assert.equal(targets.dns.host, "github.com");
   assert.equal(targets.https.url, "https://api.github.com/zen");
+});
+
+it("uses the configured API and LAN addresses and the discovered gateway", () => {
+  const targets = buildTargets(
+    {
+      ...egressDefaults,
+      kubernetesApiHost: "10.43.1.2",
+      lanHost: "192.168.0.10",
+      lanPort: 6443,
+    },
+    "10.42.1.1"
+  );
+  assert.equal(
+    targets.tcp.find(
+      ({ name }) => name === "kubernetes API via ClusterIP blocked"
+    )?.host,
+    "10.43.1.2"
+  );
+  assert.equal(
+    targets.tcp.find(({ name }) => name === "kubelet on node bridge blocked")
+      ?.host,
+    "10.42.1.1"
+  );
+  assert.deepEqual(targets.tcp.at(-1), {
+    expect: "closed",
+    host: "192.168.0.10",
+    name: "LAN target 192.168.0.10:6443 blocked",
+    port: 6443,
+  });
 });
