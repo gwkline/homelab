@@ -2,7 +2,7 @@ FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b
 WORKDIR /src
 COPY package.json package-lock.json ./
 COPY packages/process/package.json packages/process/
-RUN npm ci -w packages/process --include-workspace-root --no-audit --no-fund
+RUN --mount=type=cache,target=/root/.npm npm ci -w packages/process --include-workspace-root --no-audit --no-fund
 COPY packages/process/ packages/process/
 COPY tools/skills/package.json tools/skills/
 COPY tools/skills/src/ tools/skills/src/
