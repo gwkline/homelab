@@ -8,6 +8,7 @@
     "apps/factory/collector",
     "apps/factory/github-app",
     "deploy/work-docker-vm",
+    "models/gavin-voice",
     "packages/*"
   ],
   "type": "module",

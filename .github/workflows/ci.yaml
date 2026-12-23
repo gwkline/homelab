@@ -38,11 +38,12 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
@@ -50,6 +51,7 @@ jobs:
       - name: Select affected workspaces
         id: scope
         env:
+          GH_TOKEN: ${{ github.token }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: node scripts/ci-workspaces.mjs scope
       - run: npm ci --no-audit --no-fund
@@ -105,7 +107,7 @@ jobs:
         working-directory: apps/console
         run: npx vite build && npm run perf
       - name: Save TypeScript build info
-        if: github.ref == 'refs/heads/main' && steps.tsbuildinfo.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && steps.scope.outputs.workspaces != '[]' && steps.tsbuildinfo.outputs.cache-hit != 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
@@ -117,20 +119,23 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-          fetch-depth: 2
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 24
-          cache: npm
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
       - name: Select affected workspaces
         id: scope
         env:
+          GH_TOKEN: ${{ github.token }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: node scripts/ci-workspaces.mjs scope
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: steps.scope.outputs.workspaces != '[]'
+        with:
+          node-version: 24
+          cache: npm
       - run: npm ci --no-audit --no-fund
         if: steps.scope.outputs.workspaces != '[]'
       - name: Unit tests (including Console)
@@ -198,6 +203,8 @@ jobs:
       # fixtures below use the same lockfile-pinned YAML parser.
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: ./scripts/verify.sh
+      - name: GHCR retention fixtures
+        run: npm --prefix tools/ghcr-retention test
       - name: Secret scan (git history, first-parent mainline)
         run: gitleaks git --log-opts=--first-parent --config .gitleaks.toml --redact
       - name: Shell fixture tests
