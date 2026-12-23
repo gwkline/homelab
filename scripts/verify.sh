@@ -299,6 +299,10 @@ jq -e -L scripts '
 }
 
 check_deployer() {
+  if [[ "${VERIFY_DEPLOYER:-true}" == "false" ]]; then
+    echo '  SKIP: deployer tests (no relevant changes)'
+    return 0
+  fi
   echo '==> deployer tests'
   node --test deploy/deployer/tests/*.test.ts
 }

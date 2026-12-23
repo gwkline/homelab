@@ -242,12 +242,19 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           # Full history for the gitleaks mainline scan below.
           fetch-depth: 0
           persist-credentials: false
+      - name: Select affected checks
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/ci-workspaces.mjs scope
       - name: Install pinned linters
         run: |
           ./scripts/install-ci-tools.sh "$RUNNER_TEMP/bin"
@@ -259,6 +266,8 @@ jobs:
       # verify.sh includes TypeScript-backed boundary fixtures.
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: ./scripts/verify.sh
+        env:
+          VERIFY_DEPLOYER: ${{ steps.scope.outputs.deployer }}
       - name: Secret scan (git history, first-parent mainline)
         run: gitleaks git --log-opts=--first-parent --config .gitleaks.toml --redact
 
@@ -266,20 +275,32 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
           persist-credentials: false
+      - name: Select affected checks
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/ci-workspaces.mjs scope
       - name: Install pinned tools for render fixtures
+        if: steps.scope.outputs.typescript_fixtures != 'false'
         run: |
           ./scripts/install-ci-tools.sh "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: steps.scope.outputs.typescript_fixtures != 'false'
         with:
           node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts --no-audit --no-fund
+        if: steps.scope.outputs.typescript_fixtures != 'false'
       - name: Host storage and desktop profile fixtures
+        if: steps.scope.outputs.typescript_fixtures != 'false'
         run: |
           sudo apt-get update
           sudo apt-get install -y acl attr rsync
@@ -288,6 +309,7 @@ jobs:
           npx vitest run --root deploy/work-t3code
           npx vitest run --root deploy/t3code-desktop/node-profiles
       - name: TypeScript fixture tests
+        if: steps.scope.outputs.typescript_fixtures != 'false'
         shell: bash
         run: |
           node --test apps/factory/orchestrator/tests/worker-job.test.ts
@@ -296,33 +318,49 @@ jobs:
             node_modules/.bin/vitest run --root "$suite"
           done
       - name: Node render fixture tests
+        if: steps.scope.outputs.typescript_fixtures != 'false'
         run: node --test deploy/eso/tests/render.test.mjs deploy/work-t3code-desktop/tests/render.test.mjs
       - name: GHCR retention fixtures
+        if: steps.scope.outputs.typescript_fixtures != 'false'
         run: npm --prefix tools/ghcr-retention test
       - name: Postgres ops fixture tests
+        if: steps.scope.outputs.typescript_fixtures != 'false'
         run: npm --prefix tools/postgres-ops test
 
   photos-fixtures:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
           persist-credentials: false
+      - name: Select affected checks
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/ci-workspaces.mjs scope
       - name: Install pinned tools for render fixtures
+        if: steps.scope.outputs.photos != 'false'
         run: |
           ./scripts/install-ci-tools.sh "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: steps.scope.outputs.photos != 'false'
         with:
           node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts --no-audit --no-fund
+        if: steps.scope.outputs.photos != 'false'
       - name: Photos TypeScript fixtures
+        if: steps.scope.outputs.photos != 'false'
         run: npm test -w apps/photos
 
       - name: Photos link policy fixture
+        if: steps.scope.outputs.photos != 'false'
         run: |
           sudo apt-get update
           sudo apt-get install -y postgresql
@@ -332,58 +370,74 @@ jobs:
           node_modules/.bin/effect-tsgo tsc -p deploy/photos/tests --noEmit
           node --test deploy/photos/tests/link-policy.test.ts
       - name: Photos boundary fixtures
+        if: steps.scope.outputs.photos != 'false'
         run: node_modules/.bin/vitest run --root deploy/photos --exclude '**/link-policy.test.ts'
 
   photos-runtime-smoke:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          fetch-depth: 0
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
           persist-credentials: false
+      - name: Select affected checks
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/ci-workspaces.mjs scope
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: steps.scope.outputs.photos != 'false'
         with:
           node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts --no-audit --no-fund
+        if: steps.scope.outputs.photos != 'false'
       - name: Exercise Photos sharing in disposable containers
-        if: github.event_name == 'pull_request'
+        if: steps.scope.outputs.photos != 'false'
         timeout-minutes: 12
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          git diff --name-only "$BASE_SHA" HEAD -- deploy/photos apps/photos/src package.json package-lock.json .github/workflows/ci.yaml > "$RUNNER_TEMP/photos-changes"
-          if [ -s "$RUNNER_TEMP/photos-changes" ]; then
-            sh deploy/photos/tests/runtime.sh
-          fi
+        run: sh deploy/photos/tests/runtime.sh
 
   shell-fixtures:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          fetch-depth: 1
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
           persist-credentials: false
+      - name: Select affected checks
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/ci-workspaces.mjs scope
       - name: Install pinned linters
+        if: steps.scope.outputs.shell_fixtures != 'false'
         run: |
           ./scripts/install-ci-tools.sh "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: steps.scope.outputs.shell_fixtures != 'false'
         with:
           node-version: 24
           cache: npm
       # Manifest fixtures import the lockfile-pinned YAML parser.
       - run: npm ci --ignore-scripts --no-audit --no-fund
+        if: steps.scope.outputs.shell_fixtures != 'false'
       - name: Build, typecheck, and test skills-sync
+        if: steps.scope.outputs.shell_fixtures != 'false'
         run: |
           npm --prefix tools/skills run build
           npm --prefix tools/skills run typecheck
           npm --prefix tools/skills test
       - name: Shell fixture tests
+        if: steps.scope.outputs.shell_fixtures != 'false'
         run: ./scripts/run-shell-fixtures.sh
 
   # Images whose build inputs changed: the image's directory plus every
