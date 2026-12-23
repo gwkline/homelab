@@ -1,12 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import {
-  copyFileSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -21,15 +15,25 @@ const deployCases = [
   ["e2e-invalid", 1, "cannot parse E2E runs"],
   ["e2e-missing", 1, "has green ci and e2e"],
   ["e2e-newest-failed", 1, "has green ci and e2e"],
+  ["e2e-head-green", 0, "deploying 5555555"],
+  ["e2e-head-cancelled", 0, "deploying 3333333"],
+  ["e2e-head-missing", 0, "deploying 3333333"],
+  ["e2e-full-page", 0, "deploying 3333333"],
+  ["e2e-truncated", 1, "cannot parse E2E runs"],
   ["no-green", 1, "no commit in the last 100"],
   ["registry-denied", 1, "cannot list the tags"],
   ["no-image", 1, "no green build"],
+  ["empty-tags", 1, "no green build"],
   ["no-digest", 1, "cannot resolve"],
   ["render-failed", 5, "fixture: render refused"],
   ["diff-denied", 1, "server-side dry run failed"],
   ["apply-denied", 13, "fixture: apply forbidden"],
   ["rollout-failed", 1, "fixture: rollout failed"],
   ["stale-generation", 1, "fixture: rolled out"],
+  ["stale-uid", 1, "fixture: rolled out"],
+  ["stale-revision", 1, "fixture: rolled out"],
+  ["patch-denied", 1, "Error from server (Forbidden): fixture"],
+  ["patch-exhausted", 1, "Error from server (Conflict): fixture"],
 ] as const;
 
 const rollbackCases = [
@@ -52,23 +56,13 @@ const rollbackCases = [
   ],
 ] as const;
 
-const scripts = path.join(import.meta.dirname, "../base");
 const src = path.join(import.meta.dirname, "../src");
 const fixtures = path.join(import.meta.dirname, "fake-command.ts");
 
 const setup = () => {
   const tmp = mkdtempSync(path.join(tmpdir(), "deployer-parity-"));
   const work = path.join(tmp, "work");
-  const shellDeploy = path.join(tmp, "deploy.sh");
   const fixtureDeploy = path.join(tmp, "deploy.mjs");
-  const sh = readFileSync(path.join(scripts, "deploy.sh"), "utf-8");
-  // Only relocate the scratch directory; the fixture must not remove /tmp/deployer.
-  assert.match(sh, /^work=\/tmp\/deployer$/mu);
-  writeFileSync(
-    shellDeploy,
-    sh.replace(/^work=\/tmp\/deployer$/mu, () => 'work="$FIXTURE_WORK"')
-  );
-  copyFileSync(path.join(scripts, "lib.sh"), path.join(tmp, "lib.sh"));
   writeFileSync(
     fixtureDeploy,
     `
@@ -84,10 +78,10 @@ const setup = () => {
       { mode: 0o755 }
     );
   }
-  const run = (scenario: string, binary: string, entry: string) => {
+  const run = (scenario: string, entry: string) => {
     const traceFile = path.join(tmp, "trace");
     writeFileSync(traceFile, "");
-    const result = spawnSync(binary, [entry, "--unused"], {
+    const result = spawnSync(process.execPath, [entry, "--unused"], {
       encoding: "utf-8",
       env: {
         ...process.env,
@@ -108,11 +102,11 @@ const setup = () => {
       status: result.status,
       stdout: result.stdout,
       stderr: result.stderr,
-      trace: readFileSync(traceFile, "utf-8"),
+      trace: readFileSync(traceFile, "utf-8").replaceAll(tmp, "<tmp>"),
     };
   };
 
-  return { tmp, shellDeploy, fixtureDeploy, run };
+  return { tmp, fixtureDeploy, run };
 };
 
 for (const [kind, cases] of [
@@ -120,16 +114,20 @@ for (const [kind, cases] of [
   ["rollback", rollbackCases],
 ] as const) {
   for (const [scenario, status, expected] of cases) {
-    test(`shell / Effect parity: ${scenario}`, (t) => {
-      const { tmp, shellDeploy, fixtureDeploy, run } = setup();
+    test(`Effect deployer: ${scenario}`, (t) => {
+      const { tmp, fixtureDeploy, run } = setup();
       t.after(() => rmSync(tmp, { recursive: true, force: true }));
-      const shellPath =
-        kind === "deploy" ? shellDeploy : path.join(scripts, "rollback.sh");
       const tsPath =
         kind === "deploy" ? fixtureDeploy : path.join(src, "rollback.ts");
-      const shell = run(scenario, "sh", shellPath);
-      const ts = run(scenario, process.execPath, tsPath);
-      assert.deepEqual(ts, shell);
+      // Captured from the shell entrypoints before cutover, with temp paths and trace timestamps normalized.
+      const golden = JSON.parse(
+        readFileSync(
+          path.join(import.meta.dirname, "golden", `${scenario}.json`),
+          "utf-8"
+        )
+      );
+      const ts = run(scenario, tsPath);
+      assert.deepEqual(ts, golden);
       assert.equal(ts.status, status, ts.stderr);
       assert.ok((ts.stdout + ts.stderr + ts.trace).includes(expected));
       if (scenario === "deploy") {

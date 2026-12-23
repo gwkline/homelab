@@ -1,3 +1,14 @@
+FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS guard-build
+WORKDIR /src
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends gcc libc6-dev \
+  && rm -rf /var/lib/apt/lists/*
+COPY package.json package-lock.json ./
+RUN npm ci --workspaces=false --ignore-scripts --no-audit --no-fund
+COPY tools/resource-guard/ tools/resource-guard/
+COPY tools/build-shims/ tools/build-shims/
+RUN sh tools/resource-guard/build.sh /guard
+
 FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS skills-build
 WORKDIR /src
 COPY package.json package-lock.json ./
@@ -24,7 +35,7 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # matches the platform; g++ also links cargo builds.
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
-      git ca-certificates openssh-client python3 make g++ curl unzip \
+      git ca-certificates openssh-client python3 make g++ curl unzip util-linux \
   && rm -rf /var/lib/apt/lists/*
 
 # Playwright/Chromium system libraries: the work agent runs headless
@@ -110,9 +121,7 @@ RUN sh /usr/local/lib/install-docker-client.sh
 COPY apps/shared/workspace-lib.sh /usr/local/lib/workspace-lib.sh
 COPY apps/shared/skills-lib.sh /usr/local/lib/skills-lib.sh
 COPY --from=skills-build --chown=0:0 --chmod=0555 /src/tools/skills/dist/main.mjs /usr/local/lib/skills-sync/main.mjs
-COPY apps/shared/work_resource_guard.py /usr/local/lib/work_resource_guard.py
-COPY apps/shared/install_work_build_shims.py /usr/local/lib/install_work_build_shims.py
-COPY apps/shared/work-build-shim.py /usr/local/lib/work-build-shim.py
+COPY --from=guard-build /guard/ /usr/local/lib/work-resource-guard/
 COPY apps/shared/work-resource-guard-profile.sh /etc/profile.d/work-resource-guard.sh
 COPY apps/t3code/systemd-inhibit-stub.sh /usr/local/bin/systemd-inhibit
 RUN chmod 0755 /usr/local/bin/systemd-inhibit \
@@ -121,7 +130,9 @@ COPY apps/t3code/agent-state.sh /usr/local/lib/agent-state.sh
 COPY --from=t3code-tools /agent-state.mjs /docker-port-client.mjs /usr/local/lib/
 COPY apps/t3code/opencode-auth.sh /usr/local/lib/opencode-auth.sh
 COPY apps/t3code/init-workspace.sh /usr/local/bin/init-workspace
-RUN chmod +x /usr/local/bin/init-workspace /usr/local/lib/work-build-shim.py
+RUN chmod +x /usr/local/bin/init-workspace \
+  && ln -s /usr/local/lib/work-resource-guard/launch /usr/local/bin/work-resource-guard \
+  && ln -s /usr/local/lib/work-resource-guard/launch /usr/local/bin/install-work-build-shims
 
 ENV DATA_DIR=/data
 USER node

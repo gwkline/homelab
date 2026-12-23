@@ -95,9 +95,9 @@ Deliberate, never automatic. Version and installer sha256 always change together
    curl -fsSL https://raw.githubusercontent.com/tailscale/tailscale/v<new>/scripts/installer.sh | sha256sum
    ```
 
-2. Update `K3S_VERSION` + `K3S_INSTALLER_SHA256` and/or `TAILSCALE_VERSION` + `TAILSCALE_INSTALLER_SHA256` in `bootstrap/bootstrap.sh` (env overrides allow upgrading a node before the repo change lands).
+2. Update `K3S_VERSION` + `K3S_INSTALLER_SHA256` and/or `TAILSCALE_VERSION` + `TAILSCALE_INSTALLER_SHA256` in `tools/host-ops/src/versions.ts` (env overrides allow upgrading a node before the repo change lands).
 3. Re-run `./bootstrap/bootstrap.sh server` (upgrade-aware), then each agent; check `k3s --version` and `tailscale version`.
-4. Run `./scripts/rebuild-check.sh`.
+4. Run `node tools/host-ops/src/rebuild-check-main.ts`.
 
 ## Secrets encryption and the audit log
 
@@ -126,7 +126,7 @@ PVC data on the dead node is gone (local-path). Repos re-clone; unpushed agent w
 
 ### Measure failover on an existing cluster
 
-Use the failover drill with `kubectl` and Node.js 24 from a machine **outside** the failure domain. Run `npm ci` from the repository root first. This is not `scripts/recovery-drill.sh`, which times a rebuild on a new cluster.
+Use the failover drill with `kubectl` and Node.js 24 from a machine **outside** the failure domain. Run `npm ci` from the repository root first. This is not `tools/host-ops/src/recovery-drill-main.ts`, which times a rebuild on a new cluster.
 
 ```sh
 CANARY_URL=https://canary.example/health  # replace with the approved canary URL
