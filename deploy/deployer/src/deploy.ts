@@ -22,6 +22,7 @@ import {
 
 const repo = "gwkline/homelab";
 const depth = 100;
+const desktopBase = "deploy/t3code-desktop/base";
 const targets = [
   [
     "deploy/factory/base",
@@ -41,6 +42,16 @@ const targets = [
 ] as const;
 
 const ssa = ["--server-side", "--field-manager=deployer", "--force-conflicts"];
+const eastern = DateTime.zoneMakeNamedUnsafe("America/New_York");
+const desktopWindowOpen = DateTime.now.pipe(
+  Effect.map((now) => {
+    const hour = DateTime.getPart(DateTime.setZone(now, eastern), "hour");
+    return hour >= 3 && hour < 6;
+  })
+);
+const deferDesktop = out(
+  "deferring agents/statefulset/t3code-desktop until 03:00–06:00 America/New_York\n"
+);
 const short = (sha: string) => sha.slice(0, 7);
 const lines = (text: string) =>
   text === "" ? [] : text.replace(/\n$/u, "").split("\n");
@@ -115,7 +126,8 @@ const documents = (text: string) => {
 };
 
 const render = Effect.fnUntraced(function* render(cwd: string) {
-  let rendered = "";
+  let regular = "";
+  let desktop = "";
   for (const [directory, ...kinds] of targets) {
     const yaml = yield* check(
       yield* command("kubectl", ["kustomize", directory], { cwd })
@@ -123,11 +135,16 @@ const render = Effect.fnUntraced(function* render(cwd: string) {
     const selected = new Set<string>(kinds);
     for (const doc of documents(yaml)) {
       if (selected.has(doc.kind)) {
-        rendered += `---\n${doc.lines.join("\n")}\n`;
+        const document = `---\n${doc.lines.join("\n")}\n`;
+        if (directory === desktopBase) {
+          desktop += document;
+        } else {
+          regular += document;
+        }
       }
     }
   }
-  return rendered;
+  return { desktop, regular };
 });
 
 const workloads = (text: string) =>
@@ -308,6 +325,72 @@ const syncWorkload = Effect.fnUntraced(function* syncWorkload(
   return false;
 });
 
+const applyBatch = Effect.fnUntraced(function* applyBatch(
+  yaml: string,
+  candidates: readonly string[],
+  sha: string,
+  work: string,
+  cwd: string,
+  window?: Effect.Effect<boolean>
+) {
+  const fs = yield* FileSystem;
+  let rendered = yaml;
+  const refs = [
+    ...new Set(
+      rendered.match(/ghcr\.io\/gwkline\/homelab\/[a-z0-9/-]+:latest/gu)
+    ),
+  ].toSorted();
+  for (const ref of refs) {
+    const image = ref.slice("ghcr.io/".length, -":latest".length);
+    const tag = yield* imageTag(image, cwd, candidates);
+    const digest = yield* ghcrDigest(image, tag, cwd);
+    yield* out(`ghcr.io/${image}:${tag} -> ${digest}\n`);
+    rendered = rendered.replaceAll(ref, `ghcr.io/${image}@${digest}`);
+  }
+
+  const renderedFile = path.join(work, "rendered.yaml");
+  const pinned = path.join(work, "pinned.json");
+  yield* fs.writeFileString(renderedFile, rendered);
+  const objects = yield* check(
+    yield* command(
+      "kubectl",
+      [
+        "create",
+        "--dry-run=client",
+        "--validate=false",
+        "-f",
+        renderedFile,
+        "-o",
+        "json",
+      ],
+      { cwd }
+    )
+  );
+  yield* fs.writeFileString(
+    pinned,
+    yield* check(yield* deployerObjects(sha, objects))
+  );
+  const diff = yield* report(
+    yield* command("kubectl", ["diff", ...ssa, "-f", pinned], { cwd }),
+    true
+  );
+  if (diff.exitCode === 0) {
+    yield* out(`${short(sha)}: no changes\n`);
+  } else if (diff.exitCode === 1) {
+    if (window && !(yield* window)) {
+      yield* deferDesktop;
+      return [];
+    }
+    yield* check(
+      yield* command("kubectl", ["apply", ...ssa, "-f", pinned], { cwd }),
+      true
+    );
+  } else {
+    return yield* fail("server-side dry run failed; applying nothing");
+  }
+  return workloads(rendered);
+});
+
 export const deployProgram = (work = "/tmp/deployer") =>
   Effect.gen(function* deploy() {
     const fs = yield* FileSystem;
@@ -393,63 +476,40 @@ export const deployProgram = (work = "/tmp/deployer") =>
       true
     );
 
-    let rendered = yield* render(cwd);
+    const { regular, desktop } = yield* render(cwd);
     const candidates = commits
       .slice(index)
       .filter((commit) => green.has(commit))
       .map((commit) => `sha-${short(commit)}`);
-    const refs = [
-      ...new Set(
-        rendered.match(/ghcr\.io\/gwkline\/homelab\/[a-z0-9/-]+:latest/gu)
-      ),
-    ].toSorted();
-    for (const ref of refs) {
-      const image = ref.slice("ghcr.io/".length, -":latest".length);
-      const tag = yield* imageTag(image, cwd, candidates);
-      const digest = yield* ghcrDigest(image, tag, cwd);
-      yield* out(`ghcr.io/${image}:${tag} -> ${digest}\n`);
-      rendered = rendered.replaceAll(ref, `ghcr.io/${image}@${digest}`);
-    }
-
-    const renderedFile = path.join(work, "rendered.yaml");
-    const pinned = path.join(work, "pinned.json");
-    yield* fs.writeFileString(renderedFile, rendered);
-    const objects = yield* check(
-      yield* command(
-        "kubectl",
-        [
-          "create",
-          "--dry-run=client",
-          "--validate=false",
-          "-f",
-          renderedFile,
-          "-o",
-          "json",
-        ],
-        { cwd }
-      )
+    const pending =
+      regular === ""
+        ? []
+        : yield* applyBatch(regular, candidates, sha, work, cwd);
+    const desktopResult = yield* Effect.result(
+      Effect.gen(function* deployDesktop() {
+        if (desktop === "") {
+          return [];
+        }
+        if (!(yield* desktopWindowOpen)) {
+          yield* deferDesktop;
+          return [];
+        }
+        return yield* applyBatch(
+          desktop,
+          candidates,
+          sha,
+          work,
+          cwd,
+          desktopWindowOpen
+        );
+      })
     );
-    yield* fs.writeFileString(
-      pinned,
-      yield* check(yield* deployerObjects(sha, objects))
-    );
-    const diff = yield* report(
-      yield* command("kubectl", ["diff", ...ssa, "-f", pinned], { cwd }),
-      true
-    );
-    if (diff.exitCode === 0) {
-      yield* out(`${short(sha)}: no changes\n`);
-    } else if (diff.exitCode === 1) {
-      yield* check(
-        yield* command("kubectl", ["apply", ...ssa, "-f", pinned], { cwd }),
-        true
-      );
-    } else {
-      return yield* fail("server-side dry run failed; applying nothing");
+    if (desktopResult._tag === "Success") {
+      pending.push(...desktopResult.success);
     }
 
     const results = yield* Effect.forEach(
-      workloads(rendered),
+      pending,
       ({ name, ns }) =>
         syncWorkload(ns, name, sha, cwd).pipe(
           Effect.catch((error) =>
@@ -460,6 +520,9 @@ export const deployProgram = (work = "/tmp/deployer") =>
         ),
       { concurrency: "unbounded" }
     );
+    if (desktopResult._tag === "Failure") {
+      return yield* Effect.fail(desktopResult.failure);
+    }
     if (results.includes(false)) {
       return yield* Effect.fail(new ExitCode(1));
     }
