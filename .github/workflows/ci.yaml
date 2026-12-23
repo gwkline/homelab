@@ -203,6 +203,8 @@ jobs:
       # fixtures below use the same lockfile-pinned YAML parser.
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: ./scripts/verify.sh
+      - name: GHCR retention fixtures
+        run: npm --prefix tools/ghcr-retention test
       - name: Secret scan (git history, first-parent mainline)
         run: gitleaks git --log-opts=--first-parent --config .gitleaks.toml --redact
       - name: Shell fixture tests
