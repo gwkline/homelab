@@ -18,18 +18,21 @@
     "format": "oxfmt .",
     "format:check": "oxfmt --check .",
     "typecheck": "effect-tsgo tsc -b --incremental tsconfig.check.json",
-    "test": "npm test -w apps/knowledge -w apps/knowledge-embedder -w apps/factory/collector -w apps/factory/github-app && vitest run"
+    "test": "npm run test:manifest-smoke && npm test -w apps/knowledge -w apps/knowledge-embedder -w apps/factory/collector -w apps/factory/github-app && vitest run",
+    "test:manifest-smoke": "node --test scripts/ci/manifest-smoke.test.ts"
   },
   "dependencies": {
     "@effect/opentelemetry": "4.2.1"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
+    "@effect/platform-node": "4.2.1",
     "@effect/tsgo": "0.74.2",
     "@effect/vitest": "4.2.1",
     "@fontsource-variable/inter": "5.2.8",
     "@fontsource/jetbrains-mono": "5.2.8",
     "@types/node": "26.6.6",
+    "effect": "4.2.1",
     "esbuild": "0.28.2",
     "knip": "6.40.0",
     "oxfmt": "0.72.0",
