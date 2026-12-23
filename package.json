@@ -7,6 +7,7 @@
     "apps/knowledge-embedder",
     "apps/factory/collector",
     "apps/factory/github-app",
+    "apps/photos",
     "deploy/image-policy",
     "models/gavin-voice",
     "packages/*",
@@ -19,7 +20,7 @@
     "format": "oxfmt .",
     "format:check": "oxfmt --check .",
     "typecheck": "effect-tsgo tsc -b --incremental tsconfig.check.json",
-    "test": "npm run test:manifest-smoke && npm test -w apps/knowledge -w apps/knowledge-embedder -w apps/factory/collector -w apps/factory/github-app -w tools/t3code && vitest run",
+    "test": "npm run test:manifest-smoke && npm test -w apps/knowledge -w apps/knowledge-embedder -w apps/factory/collector -w apps/factory/github-app -w apps/photos -w tools/t3code && vitest run",
     "test:manifest-smoke": "node --test scripts/ci/manifest-smoke.test.ts"
   },
   "dependencies": {

@@ -69,7 +69,7 @@ ADR-001 D5/D6/D7 and ADR-003 are behaviour contracts; the port must keep exit co
 
 | File | Role | Disposition |
 | --- | --- | --- |
-| `shared/skills-lib.sh` (362) | pinned private-skills sync (ADR-007) | port (skills-sync service; git via ChildProcess; token never in argv/env) |
+| `shared/skills-lib.sh` | pinned private-skills sync (ADR-007) | thin adapter to `tools/skills`; Git via ChildProcess, token never in argv/env |
 | `shared/workspace-lib.sh` (68) | git auth plumbing | port |
 | Work resource guard and shims, `shared/work-resource-guard-profile.sh` | disk backpressure, build serialization | Linux guard and shims in `tools/resource-guard/` and `tools/build-shims/`; keep the sourced profile in shell |
 | `shared/install-*.sh` | pinned CLI installers at image build | leave (image build steps, no runtime logic; rennovate pins stay) |
