@@ -46,6 +46,12 @@ const e2eRuns = () => {
   }
   const dispatchConclusion =
     scenario === "e2e-newest-failed" ? "failure" : "success";
+  let headConclusion = null;
+  if (scenario === "e2e-head-green") {
+    headConclusion = "success";
+  } else if (scenario === "e2e-head-cancelled") {
+    headConclusion = "cancelled";
+  }
   return {
     workflow_runs: [
       {
@@ -55,10 +61,10 @@ const e2eRuns = () => {
         status: "completed",
       },
       {
-        conclusion: null,
+        conclusion: headConclusion,
         event: "push",
         head_sha: commits[0],
-        status: "in_progress",
+        status: scenario.startsWith("e2e-head-") ? "completed" : "in_progress",
       },
       {
         conclusion: "success",
@@ -84,7 +90,9 @@ const e2eRuns = () => {
         head_sha: sha,
         status: "completed",
       },
-    ],
+    ].filter(
+      (run) => scenario !== "e2e-head-missing" || run.head_sha !== commits[0]
+    ),
   };
 };
 const image = "ghcr.io/gwkline/homelab/";
@@ -118,7 +126,7 @@ const live = {
     generation: 11,
     resourceVersion: "99",
     annotations: {
-      [revision]: sha,
+      [revision]: scenario === "e2e-head-green" ? commits[0] : sha,
       [intent]: JSON.stringify(shape),
       [history]: JSON.stringify({
         good: { revision: sha, at: "now", template: template("current") },
@@ -180,7 +188,23 @@ if (tool === "git") {
     readFileSync(0, "utf-8");
   }
   if (url.includes("/actions/workflows/e2e.yaml/")) {
-    writeFileSync(flag("-o"), JSON.stringify(e2eRuns()));
+    const e2e = e2eRuns();
+    if (scenario === "e2e-truncated") {
+      writeFileSync(flag("-o"), '{"workflow_runs":[');
+    } else if (scenario === "e2e-full-page") {
+      const runs = e2e.workflow_runs ?? [];
+      writeFileSync(
+        flag("-o"),
+        JSON.stringify({
+          workflow_runs: Array.from({ length: 100 }, (_, index) => ({
+            ...runs[index % runs.length],
+            display_title: "x".repeat(12_000),
+          })),
+        })
+      );
+    } else {
+      writeFileSync(flag("-o"), JSON.stringify(e2e));
+    }
   } else if (url.startsWith("https://api.github.com/")) {
     if (scenario === "api-denied") {
       error(22, "fixture: workflow runs forbidden\n");
@@ -211,10 +235,12 @@ if (tool === "git") {
       !url.includes("last=") &&
       url.includes("/worker/") &&
       !url.includes("/factory/");
-    const tags =
-      page || scenario === "no-image"
-        ? newer
-        : [...newer, rebuilt ? "sha-3333333" : "sha-1111111"];
+    let tags = newer;
+    if (scenario === "empty-tags") {
+      tags = [];
+    } else if (!page && scenario !== "no-image") {
+      tags = [...newer, rebuilt ? "sha-3333333" : "sha-1111111"];
+    }
     writeFileSync(flag("-o"), JSON.stringify({ tags }));
     writeFileSync(
       flag("-D"),
@@ -362,7 +388,18 @@ if (tool === "git") {
         });
       } else if (scenario === "stale-generation" && foundGet > 0) {
         json({ ...live, metadata: { ...live.metadata, generation: 50 } });
-      } else if (scenario === "rollback-replaced") {
+      } else if (scenario === "stale-revision" && foundGet > 0) {
+        json({
+          ...live,
+          metadata: {
+            ...live.metadata,
+            annotations: { ...live.metadata.annotations, [revision]: "other" },
+          },
+        });
+      } else if (
+        scenario === "rollback-replaced" ||
+        (scenario === "stale-uid" && foundGet > 0)
+      ) {
         json({ ...live, metadata: { ...live.metadata, uid: "replacement" } });
       } else {
         json(
@@ -390,7 +427,14 @@ if (tool === "git") {
       break;
     }
     case "patch": {
-      if (scenario === "patch-retry" && foundPatch === 0) {
+      if (scenario === "patch-denied") {
+        error(1, "Error from server (Forbidden): fixture\n");
+      }
+      if (
+        scenario === "patch-exhausted" ||
+        (["patch-retry", "stale-uid", "stale-revision"].includes(scenario) &&
+          foundPatch === 0)
+      ) {
         error(1, "Error from server (Conflict): fixture\n");
       }
       stdout(`fixture: patched ${resource}\n`);
