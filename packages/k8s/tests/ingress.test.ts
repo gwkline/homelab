@@ -12,8 +12,8 @@ import { assert } from "vitest";
 
 import { decodeIngress, ingressSpec } from "../src/kinds/ingress.ts";
 import { kindFor, registeredKinds } from "../src/registry.ts";
-import { watchKind } from "../src/watch-kind.ts";
 import { startFakeApi } from "./fake-api.ts";
+import { watchWireKind } from "./wire-reconnect.ts";
 
 // An Ingress as the API sends it: the tailscale operator's class and tag
 // annotation, one default backend, one TLS host, and the hostname the
@@ -211,7 +211,7 @@ it.live(
         Stream.runCollect(
           Stream.take(
             Stream.provideService(
-              watchKind(client, endpoint, ingressSpec),
+              watchWireKind(client, endpoint, ingressSpec),
               FileSystem.FileSystem,
               fs
             ),
