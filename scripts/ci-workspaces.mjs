@@ -237,6 +237,10 @@ const runScoped = (operation) => {
   const projects = [];
   const native = [];
   for (const workspace of selected) {
+    if (workspace === "deploy/deployer") {
+      // Its Node tests already run in validate via scripts/verify.sh.
+      continue;
+    }
     if (workspace === "scripts/ci") {
       npm("run", "test:manifest-smoke");
       continue;
