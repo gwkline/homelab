@@ -192,6 +192,7 @@ const runFullTests = () => {
     throw new Error("Invalid CI_VITEST_SHARD");
   }
   if (shard === "1/2") {
+    npm("run", "test:manifest-smoke");
     npm(
       "test",
       "-w",
