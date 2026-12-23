@@ -273,8 +273,8 @@ jobs:
         shell: bash
         run: |
           node --test apps/factory/orchestrator/tests/worker-job.test.ts
-          for suite in deploy/image-policy deploy/work-t3code tools/new-job \
-            tools/t3code tools/workspace; do
+          for suite in deploy/image-policy deploy/policies deploy/tailscale \
+            deploy/work-t3code tools/new-job tools/t3code tools/workspace; do
             node_modules/.bin/vitest run --root "$suite"
           done
 
