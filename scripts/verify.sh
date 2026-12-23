@@ -280,7 +280,7 @@ console_api_cidr="$(KUBECONFIG=/dev/null kubectl label --local -f "$work/render/
 [[ -n "$node_ip" && "$console_api_cidr" == "$node_ip/32" ]] || fail 'Console trial API egress does not match the home node IP'
 
 echo '==> Console Knowledge access contract'
-sh deploy/policies/tests/console-knowledge.test.sh
+./node_modules/.bin/vitest run --root deploy/policies tests/console-knowledge.test.ts
 
 echo '==> deployer tests'
 sh deploy/deployer/tests/deploy.test.sh
@@ -297,7 +297,7 @@ jq -e -L scripts '
   [.[] | select(tailnet_valid | not) | "\(.kind)/\(.metadata.namespace)/\(.metadata.name)"]
   | unique | if length == 0 then true else error(join(", ")) end
 ' "$work/rendered.json" >/dev/null || fail 'unexpected tailnet exposure'
-sh deploy/tailscale/tests/exposure.test.sh
+./node_modules/.bin/vitest run --root deploy/tailscale tests/exposure.test.ts
 }
 
 # Two factory CronJobs whose schedules expand to the same minute/hour pattern

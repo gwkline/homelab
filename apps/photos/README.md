@@ -52,24 +52,24 @@ node apps/photos/src/recovery.ts verify "$RESTORED" "$PRIVATE_REFERENCE"
 
 ### Record backup attempts and restore drills
 
-Keep a private log on an independent Linux recovery host. Use a directory accessible only to the operator. Initialize once with a path outside Git and outside the snapshots. Keep a separate copy of the log. Never mount the database in Console.
+Keep a private log on an independent Linux recovery host. Use Node 24 (24.22 or newer) and install dependencies from the repository root with `npm ci` before running these commands. Use a directory accessible only to the operator. Initialize once with a path outside Git and outside the snapshots. Existing SQLite ledgers work without conversion; do not reinitialize them. Keep a separate copy of the log. Never mount the database in Console.
 
 ```sh
-python3 apps/photos/history.py "$HISTORY" init
+node apps/photos/src/history.ts "$HISTORY" init
 ```
 
 Record **each destination separately**. Use Unix seconds throughout. The recovery point is the time of the consistent source snapshot. A slow copy does not make old data newer. Record a pass only after checking completion on the independent local target or encrypted offsite target. Record failures even when no snapshot was produced.
 
 ```sh
-python3 apps/photos/history.py "$HISTORY" backup local --point "$POINT" --finished "$FINISHED" --passed
-python3 apps/photos/history.py "$HISTORY" backup offsite --finished "$FAILED_AT" --failed
+node apps/photos/src/history.ts "$HISTORY" backup local --point "$POINT" --finished "$FINISHED" --passed
+node apps/photos/src/history.ts "$HISTORY" backup offsite --finished "$FAILED_AT" --failed
 ```
 
 For a drill, record the start before retrieving data. Record the finish after the last check or at failure. The four flags attest to a successful file comparison, an isolated restore without the primary host or phone, a working library with correct metadata and albums, and the two-account privacy and revocation checks above. Use `--failed` without the confirmation flags if any step fails.
 
 ```sh
-python3 apps/photos/history.py "$HISTORY" drill local --point "$POINT" --started "$STARTED" --finished "$FINISHED" --passed --files --isolated --library --privacy
-python3 apps/photos/history.py "$HISTORY" summary
+node apps/photos/src/history.ts "$HISTORY" drill local --point "$POINT" --started "$STARTED" --finished "$FINISHED" --passed --files --isolated --library --privacy
+node apps/photos/src/history.ts "$HISTORY" summary
 ```
 
 The summary contains seven recent attempts per operation and destination, newest first, plus the last reported success. A newer failure stays visible alongside an older success. Empty history means no recorded attempts. An unavailable log exits 1. Never substitute empty history for a read error. The summary timestamp records when the log was read. Judge the 24-hour recovery target against the snapshot point and the one-day sample restore target against the drill duration. Repeat drills quarterly and after moves.
@@ -108,7 +108,7 @@ The response reports available and total bytes for a current media reading. Belo
 
 ### Recovery history in Overview
 
-The same owner check protects recovery data. The recovery publisher should refresh `/run/photos-evidence/recovery/recovery.json` every five minutes from a successful `history.py "$HISTORY" summary` run. Replace the file atomically, keep its original observation time and never copy the SQLite database. The reader accepts at most 8 KiB. No transfer is provisioned here.
+The same owner check protects recovery data. The recovery publisher should refresh `/run/photos-evidence/recovery/recovery.json` every five minutes with the same validated summary as `node apps/photos/src/history.ts "$HISTORY" summary`. Replace the file atomically, keep its original observation time and never copy the SQLite database. The reader accepts at most 8 KiB. No transfer is provisioned here.
 
 Overview treats reports over 15 minutes old as stale. It flags recovery points older than 24 hours and recommends another drill after 90 days. A failed attempt remains visible alongside the previous successful point. A missing or inconsistent summary leaves recovery unknown even when the disk is healthy.
 
@@ -120,14 +120,14 @@ Keep `CONSOLE_PHOTOS_LINK` unset until the dedicated Photos proxy has passed the
 
 ### Publish reports from separate hosts
 
-The [publisher](publish.py) and [Console trial](../../deploy/console/trial/photos/kustomization.yaml) are inactive. No storage backend, network share, credentials or schedule is created. The trial uses separate report directories so a disk publisher needs no recovery account and a recovery publisher needs no access to originals.
+The [publisher](src/publish.ts) and [Console trial](../../deploy/console/trial/photos/kustomization.yaml) are inactive. No storage backend, network share, credentials or schedule is created. The trial uses separate report directories so a disk publisher needs no recovery account and a recovery publisher needs no access to originals.
 
 1. Provision a small dedicated export on each host, separate from the source directory. Use a filesystem that supports atomic replacement and Unix permissions. Use absolute paths. Each empty directory must be owned by its publisher, with a dedicated reader group, mode `2750` and no extra ACLs. Give Console read and traverse access through the storage backend. Keep the export private from other workloads. The publisher refuses unrelated files. After a crash inspect any abandoned temporary file privately before removing it.
-2. Install `publish.py` and `history.py` together on each host. Run the disk command as the monitor account on the storage host and the recovery command as the history owner on the independent host. Use a separate five-minute job per host. Require the intended filesystem before each job and monitor nonzero exits. Keep these jobs separate from alert delivery.
+2. Install the repository and its lockfile dependencies with Node 24 (24.22 or newer) on each host. Run the disk command as the monitor account on the storage host and the recovery command as the history owner on the independent host. Use a separate five-minute job per host. Require the intended filesystem before each job and monitor nonzero exits. Keep these jobs separate from alert delivery.
 
 ```sh
-python3 -B apps/photos/publish.py disk /var/lib/photos-monitor/disk.json "$DISK_EXPORT"
-python3 -B apps/photos/publish.py recovery "$HISTORY" "$RECOVERY_EXPORT"
+node apps/photos/src/publish.ts disk /var/lib/photos-monitor/disk.json "$DISK_EXPORT"
+node apps/photos/src/publish.ts recovery "$HISTORY" "$RECOVERY_EXPORT"
 ```
 
 3. Present only these directories as separate read-only claims in `agents` named `photos-disk-report` and `photos-recovery-report`. Verify Console can read files with mode `0640` and cannot write or traverse into source data. The trial mounts directories so new files appear after atomic replacement. Never expose the original database, state directory, credentials or media. Verify the backend stays responsive during a host outage before considering it for Console.
