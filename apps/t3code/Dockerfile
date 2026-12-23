@@ -1,12 +1,20 @@
+FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS t3code-tools
+WORKDIR /src
+COPY package.json package-lock.json ./
+COPY tools/t3code/package.json tools/t3code/
+RUN npm ci -w tools/t3code --include-workspace-root --no-audit --no-fund
+COPY tools/t3code/agent-state.ts tools/t3code/agent-state-cli.ts tools/t3code/docker-port-client.mjs tools/t3code/docker-port-client.ts tools/t3code/
+RUN ./node_modules/.bin/esbuild tools/t3code/agent-state-cli.ts --bundle --platform=node --target=node24 --format=esm --outfile=/agent-state.mjs \
+  && ./node_modules/.bin/esbuild tools/t3code/docker-port-client.mjs --bundle --platform=node --target=node24 --format=esm --outfile=/docker-port-client.mjs
+
 FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 # python3/make/g++ build node-pty (a native dep of t3) when no prebuild
-# matches the platform; g++ also links cargo builds. rsync and python3's
-# sqlite3 save agent state to the PVC (agent-state.sh).
+# matches the platform; g++ also links cargo builds.
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
-      git ca-certificates openssh-client python3 make g++ curl unzip rsync \
+      git ca-certificates openssh-client python3 make g++ curl unzip \
   && rm -rf /var/lib/apt/lists/*
 
 # Playwright/Chromium system libraries: the work agent runs headless
@@ -95,11 +103,11 @@ COPY apps/shared/work_resource_guard.py /usr/local/lib/work_resource_guard.py
 COPY apps/shared/install_work_build_shims.py /usr/local/lib/install_work_build_shims.py
 COPY apps/shared/work-build-shim.py /usr/local/lib/work-build-shim.py
 COPY apps/shared/work-resource-guard-profile.sh /etc/profile.d/work-resource-guard.sh
-COPY apps/t3code/docker-port-client.py /usr/local/lib/docker-port-client.py
 COPY apps/t3code/systemd-inhibit-stub.sh /usr/local/bin/systemd-inhibit
 RUN chmod 0755 /usr/local/bin/systemd-inhibit \
   && /usr/local/bin/systemd-inhibit --what=sleep /bin/echo inhibit-smoke-ok
 COPY apps/t3code/agent-state.sh /usr/local/lib/agent-state.sh
+COPY --from=t3code-tools /agent-state.mjs /docker-port-client.mjs /usr/local/lib/
 COPY apps/t3code/opencode-auth.sh /usr/local/lib/opencode-auth.sh
 COPY apps/t3code/init-workspace.sh /usr/local/bin/init-workspace
 RUN chmod +x /usr/local/bin/init-workspace /usr/local/lib/work-build-shim.py

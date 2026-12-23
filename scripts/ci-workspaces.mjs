@@ -195,6 +195,7 @@ const runFullTests = () => {
     throw new Error("Invalid CI_VITEST_SHARD");
   }
   if (shard === "1/2") {
+    npm("run", "test:manifest-smoke");
     npm(
       "test",
       "-w",
@@ -239,6 +240,10 @@ const runScoped = (operation) => {
   const projects = [];
   const native = [];
   for (const workspace of selected) {
+    if (workspace === "scripts/ci") {
+      npm("run", "test:manifest-smoke");
+      continue;
+    }
     const manifest = readJson(`${workspace}/package.json`);
     if (manifest.scripts.test === "vitest run") {
       projects.push("--project", manifest.name);

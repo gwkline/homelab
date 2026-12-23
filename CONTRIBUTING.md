@@ -8,7 +8,13 @@ npm run lint && npm run format:check && npm run typecheck && npm test
 ./scripts/verify.sh    # shell/Dockerfile/workflow lint, manifest builds and references, gitleaks
 ```
 
-CI runs the same checks, plus the knowledge suites against a real Postgres, the retrieval eval, every `apps/**/tests/*.test.sh` and `deploy/*/tests/*.test.sh` fixture test, and the Console runtime e2e and a rendered-manifest smoke test on kind clusters.
+CI runs the same checks, plus the knowledge suites against a real Postgres, the retrieval eval, every `apps/**/tests/*.test.sh` and `deploy/*/tests/*.test.sh` fixture test, and the ESO and work-t3code-desktop Node render tests. The path-scoped E2E workflow runs the Console runtime and rendered-manifest smoke tests on kind clusters.
+
+With Node 24, Docker, kind and kubectl installed, run the manifest smoke locally with `node scripts/ci/manifest-smoke.ts` after `npm ci`. Set `SMOKE_KEEP=1` to keep a cluster the script creates for inspection. Use `SMOKE_REUSE=1` only with an explicitly selected disposable kubeconfig: the smoke submits manifests and runs a Job in that context.
+
+For TypeScript fixtures not already covered by `npm test` or another required CI step, use the `TypeScript fixture tests` step in `.github/workflows/ci.yaml`. Add standalone `node:test` files to the explicit `node --test` command and to `nodeFixtureFiles` in `scripts/ci-gates.mjs`. Vitest discovers tests under each registered suite root using its Vitest config if it has one; add new suite roots to the workflow and to `vitestFixtureSuites` in `scripts/ci-gates.mjs`. Run the same commands locally from the repo root after `npm ci` with Node 24. Keep any shell predecessor running in CI until its replacement is covered there.
+
+The parked suites in `tools/egress-smoke` and `tools/skills` are not registered yet: their existing failures must be resolved in their respective migration PRs before adding them to required CI.
 
 ## Conventions
 

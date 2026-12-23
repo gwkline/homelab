@@ -9,6 +9,7 @@ import type { Receipt } from "./decode.ts";
 import { migrationError } from "./errors.ts";
 import type { MigrationError } from "./errors.ts";
 import { mounted } from "./mounted.ts";
+import { pathWithoutDotSegments } from "./paths.ts";
 import { runRsync } from "./tools.ts";
 import { validate } from "./validate.ts";
 import type { ValidateOptions } from "./validate.ts";
@@ -69,9 +70,10 @@ export const run = (
     for (const [index, volume] of config.volumes.entries()) {
       // Re-check before each potentially long transfer.
       yield* mountedStep(config, options);
+      const destination = pathWithoutDotSegments(volume.destination);
       if (mode !== "verify") {
         yield* fs
-          .makeDirectory(volume.destination, { recursive: true })
+          .makeDirectory(destination, { recursive: true })
           .pipe(
             Effect.mapError(() =>
               migrationError("io", "cannot create the destination")
@@ -94,7 +96,7 @@ export const run = (
       }
       args.push(
         `${volume.source.replace(/\/+$/u, "")}/`,
-        `${volume.destination}/`
+        destination.endsWith("/") ? destination : `${destination}/`
       );
 
       const log = path.join(audit, `${mode}-${index}.log`);

@@ -17,25 +17,33 @@ die() {
   echo "FAIL: $1" >&2
   exit 1
 }
-for c in rsync python3; do
-  command -v "$c" >/dev/null 2>&1 || {
-    echo "SKIP: $c not available"
-    exit 0
-  }
-done
-
 FIX="$(mktemp -d "${TMPDIR:-/tmp}/agent-state-test.XXXXXXXX")"
 WRITER=''
 cleanup() {
+  if [ -s "$FIX/server-ready" ]; then
+    kill "$(cat "$FIX/server-ready")" 2>/dev/null || true
+  fi
   [ -z "$WRITER" ] || kill "$WRITER" 2>/dev/null || true
   rm -rf "$FIX"
 }
 trap cleanup EXIT
+REPO="$(cd "$SCRIPT_DIR/../../.." && pwd)"
+AGENT_STATE_ENTRYPOINT="$FIX/agent-state.mjs"
+"$REPO/node_modules/.bin/esbuild" "$REPO/tools/t3code/agent-state-cli.ts" \
+  --bundle --platform=node --target=node24 --format=esm --outfile="$AGENT_STATE_ENTRYPOINT"
+
 HOME_DIR="$FIX/home"
 STATE="$FIX/state"
 AGENT_STATE_LOCK="$FIX/lock"
 AGENT_STATE_SQLITE_CACHE="$FIX/sqlite-cache"
 export AGENT_STATE_SQLITE_CACHE
+
+# --- first boot -----------------------------------------------------------
+mkdir "$HOME_DIR"
+agent_state_restore "$HOME_DIR" "$STATE" || die "restore on empty work volume failed"
+agent_state_save "$HOME_DIR" "$STATE" || die "save with no agent state failed"
+[ ! -e "$STATE" ] || die "empty save unexpectedly populated the PVC"
+[ ! -e "$AGENT_STATE_LOCK" ] || die "empty save left its lock"
 
 # --- restore ---------------------------------------------------------------
 mkdir -p "$STATE/.claude/projects/p" "$STATE/.claude/shell-snapshots" "$STATE/opencode/share/log" "$HOME_DIR/.claude"
@@ -71,6 +79,18 @@ agent_state_save "$HOME_DIR" "$STATE" || die "save failed"
 [ ! -e "$STATE/.codex/log" ] || die "codex log reached the PVC"
 [ ! -e "$STATE/opencode/share/log" ] || die "stale opencode log copy was kept"
 [ ! -e "$AGENT_STATE_LOCK" ] || die "lock left behind"
+
+# A separate saver must not enter a copy while a previous save holds the lock.
+mkdir "$AGENT_STATE_LOCK"
+echo queued >"$HOME_DIR/.claude/queued"
+agent_state_save "$HOME_DIR" "$STATE" &
+queued=$!
+sleep 0.5
+[ ! -e "$STATE/.claude/queued" ] || die "save copied while the lock was held"
+rmdir "$AGENT_STATE_LOCK"
+wait "$queued" || die "queued save did not recover"
+[ -f "$STATE/.claude/queued" ] || die "queued save did not copy after release"
+[ ! -e "$AGENT_STATE_LOCK" ] || die "queued save left its lock"
 
 # --- SQLite under a live writer ----------------------------------------------
 OC="$HOME_DIR/.local/share/opencode"
@@ -217,6 +237,32 @@ rm "$saved"
 agent_state_save "$HOME_DIR" "$STATE" || die "missing destination recovery failed"
 [ -f "$saved" ] || die "missing destination was not restored"
 
+# A rollback-mode writer holds an exclusive lock across several backup retries.
+python3 - "$OC/opencode.db" "$FIX/locked" <<'__PY__' &
+import pathlib, sqlite3, sys, time
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute("BEGIN EXCLUSIVE")
+    db.execute("UPDATE marker SET v='locked writer'")
+    pathlib.Path(sys.argv[2]).touch()
+    time.sleep(1)
+__PY__
+WRITER=$!
+i=0
+until [ -e "$FIX/locked" ]; do
+  i=$((i + 1))
+  [ "$i" -lt 100 ] || die "exclusive SQLite writer never started"
+  sleep 0.02
+done
+agent_state_save "$HOME_DIR" "$STATE" || die "copy did not recover after SQLite unlocked"
+wait "$WRITER"
+WRITER=''
+python3 - "$saved" <<'__PY__' || die "locked writer commit was lost"
+import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    assert db.execute("SELECT v FROM marker").fetchone()[0] == "locked writer"
+__PY__
+
 # Any stale target journal must force cleanup, even when source is unchanged.
 echo stale >"$saved-wal"
 agent_state_save "$HOME_DIR" "$STATE" || die "destination sidecar recovery failed"
@@ -224,29 +270,27 @@ agent_state_save "$HOME_DIR" "$STATE" || die "destination sidecar recovery faile
 
 # Simulate a commit after a backup snapshot but before cache metadata is made.
 # The next save must copy the commit rather than trusting the stale snapshot.
-mkdir -p "$FIX/inject"
-cat >"$FIX/inject/sitecustomize.py" <<'__PY__'
-import os, sqlite3
-source = os.environ.get("RACE_SOURCE", "")
-original_connect = sqlite3.connect
-class CommitAfterBackup(sqlite3.Connection):
-    def backup(self, destination, *args, **kwargs):
-        super().backup(destination, *args, **kwargs)
-        with original_connect(source) as writer:
-            writer.execute("UPDATE marker SET v='during backup'")
-def connect(path, *args, **kwargs):
-    if path == source:
-        kwargs['factory'] = CommitAfterBackup
-    return original_connect(path, *args, **kwargs)
-if source:
-    sqlite3.connect = connect
-__PY__
+cat >"$FIX/commit-after-backup.mjs" <<'__JS__'
+import sqlite from "node:sqlite";
+const originalBackup = sqlite.backup;
+sqlite.backup = async (...args) => {
+  const result = await originalBackup(...args);
+  const writer = new sqlite.DatabaseSync(process.env.RACE_SOURCE);
+  try {
+    writer.exec("UPDATE marker SET v='during backup'");
+  } finally {
+    writer.close();
+  }
+  return result;
+};
+__JS__
 python3 - "$OC/opencode.db" <<'__PY__'
 import sqlite3, sys
 with sqlite3.connect(sys.argv[1]) as db:
     db.execute("UPDATE marker SET v='before backup'")
 __PY__
-RACE_SOURCE="$OC/opencode.db" PYTHONPATH="$FIX/inject" agent_state_save "$HOME_DIR" "$STATE" || die "race-injected save failed"
+RACE_SOURCE="$OC/opencode.db" NODE_OPTIONS="--import=$FIX/commit-after-backup.mjs" \
+  agent_state_save "$HOME_DIR" "$STATE" || die "race-injected save failed"
 python3 - "$saved" <<'__PY__' || die "race fixture did not take the older snapshot"
 import sqlite3, sys
 with sqlite3.connect(sys.argv[1]) as db:
@@ -286,5 +330,48 @@ if [ "$(id -u)" -ne 0 ]; then
   chmod 700 "$OC"
   [ -f "$saved" ] || die "unreadable source directory deleted existing PVC backup"
 fi
+
+# Exercise the entrypoint's real shutdown trap and save function against a
+# disposable home; no git auth, repo sync, agent installation, or PVC needed.
+export SAVER_STOP="$FIX/stop"
+sed -n '/^save_state() {/,/^trap on_term TERM INT$/p' "$SCRIPT_DIR/../init-workspace.sh" \
+  | sed 's|^SAVER_STOP=.*|: "${SAVER_STOP:?}"|' >"$FIX/shutdown.sh"
+(
+  node --input-type=module - "$HOME_DIR/.claude/shutdown" "$STATE/.claude/shutdown" "$FIX/server-ready" <<'__JS__' &
+import fs from "node:fs";
+const [home, state, ready] = process.argv.slice(2);
+process.on("SIGTERM", () => {
+  const previous = fs.readFileSync(state, "utf8");
+  fs.writeFileSync(home, previous + " after TERM");
+  process.exit(0);
+});
+fs.writeFileSync(home, "before TERM");
+fs.writeFileSync(ready, String(process.pid));
+setInterval(() => {}, 1000);
+__JS__
+  T3_PID=$!
+  export DOCKER_PROXY_PID=''
+  export STATE_SAVES=1
+  export STATE_DIR="$STATE"
+  export AGENT_STATE_SAVE_INTERVAL=120
+  # shellcheck disable=SC1091 # generated from init-workspace.sh above
+  . "$FIX/shutdown.sh"
+  touch "$FIX/trap-ready"
+  wait "$T3_PID"
+) &
+entrypoint=$!
+i=0
+until [ -e "$FIX/trap-ready" ] && [ -e "$FIX/server-ready" ]; do
+  i=$((i + 1))
+  [ "$i" -lt 100 ] || die "shutdown fixture did not start"
+  sleep 0.02
+done
+kill -TERM "$entrypoint"
+shutdown_rc=0
+wait "$entrypoint" || shutdown_rc=$?
+[ "$shutdown_rc" = 143 ] || die "shutdown did not return the signal exit status"
+[ "$(cat "$STATE/.claude/shutdown")" = "before TERM after TERM" ] || die "shutdown saves were out of order"
+[ ! -e "$AGENT_STATE_LOCK" ] || die "shutdown left its lock"
+rm "$FIX/server-ready"
 
 echo "PASS: agent-state restore/save"

@@ -3,5 +3,11 @@
     "types": ["node"]
   },
   "extends": "../../tsconfig.base.json",
-  "include": ["server/src", "web/src", "tests"]
+  "include": [
+    "server/src",
+    "web/src",
+    "tests",
+    "e2e/runtime/main.ts",
+    "e2e/runtime/context.test.ts"
+  ]
 }

@@ -2,7 +2,7 @@
 // list-and-watch wire format over a loopback socket, so every kind's decoder
 // and the shared watch machinery run unmodified. It binds 127.0.0.1 only:
 // the suite names the endpoint it talks to and never reads an ambient
-// kubeconfig, the same guard scenarios.sh applies to the kind cluster it
+// kubeconfig, the same guard scenarios.ts applies to the kind cluster it
 // walks.
 import { createServer } from "node:http";
 import type { Server, ServerResponse } from "node:http";
