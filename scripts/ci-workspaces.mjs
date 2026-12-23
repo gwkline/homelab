@@ -183,10 +183,35 @@ const npm = (...args) => {
   }
 };
 
+const runFullTests = () => {
+  const shard = process.env.CI_VITEST_SHARD;
+  if (!shard) {
+    return npm("test");
+  }
+  if (shard !== "1/2" && shard !== "2/2") {
+    throw new Error("Invalid CI_VITEST_SHARD");
+  }
+  if (shard === "1/2") {
+    npm("run", "test:manifest-smoke");
+    npm(
+      "test",
+      "-w",
+      "apps/knowledge",
+      "-w",
+      "apps/knowledge-embedder",
+      "-w",
+      "apps/factory/collector",
+      "-w",
+      "apps/factory/github-app"
+    );
+  }
+  return npm("exec", "--", "vitest", "run", `--shard=${shard}`);
+};
+
 const runScoped = (operation) => {
   const raw = process.env.CI_WORKSPACES || "all";
   if (raw === "all") {
-    return operation === "test" ? npm("test") : npm("run", "typecheck");
+    return operation === "test" ? runFullTests() : npm("run", "typecheck");
   }
   const selected = JSON.parse(raw);
   if (
@@ -212,6 +237,10 @@ const runScoped = (operation) => {
   const projects = [];
   const native = [];
   for (const workspace of selected) {
+    if (workspace === "scripts/ci") {
+      npm("run", "test:manifest-smoke");
+      continue;
+    }
     const manifest = readJson(`${workspace}/package.json`);
     if (manifest.scripts.test === "vitest run") {
       projects.push("--project", manifest.name);
