@@ -175,14 +175,13 @@ const watchStatus = (watch?: Pick<PodsWatch, "lastUpdatedAt" | "status">) =>
     ? `${watch.status}, last observed ${watch.lastUpdatedAt}`
     : "no snapshot";
 
-const handlers = AskRpcs.toLayerHandler(
-  "AskHomelab",
+const handlers = AskRpcs.toLayer(
   Effect.gen(function* () {
     const model = yield* AskModel;
     const state = yield* MachinesState;
     const knowledgeSearch = yield* KnowledgeSearchService;
     const logSearch = yield* LogSearchService;
-    return ({ history, question }: AskInput): Effect.Effect<AskResult> =>
+    const ask = ({ history, question }: AskInput): Effect.Effect<AskResult> =>
       Effect.gen(function* () {
         if (!model) {
           return { _tag: "unconfigured" };
@@ -250,6 +249,13 @@ const handlers = AskRpcs.toLayerHandler(
             proposals.find(({ id }) => id === reply.proposal)?.action ?? null,
         };
       });
+    return {
+      AskHomelab: ask,
+      AskModelStatus: () =>
+        Effect.succeed(
+          model ? ("configured" as const) : ("unconfigured" as const)
+        ),
+    };
   })
 );
 

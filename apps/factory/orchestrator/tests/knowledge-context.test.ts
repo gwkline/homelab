@@ -1,3 +1,5 @@
+// @effect-diagnostics asyncFunction:off
+// The integration harness drives Node's HTTP server, test hooks, and subprocesses.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
