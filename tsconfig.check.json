@@ -23,6 +23,7 @@
     { "path": "packages/telemetry" },
     { "path": "packages/victoriametrics" },
     { "path": "scripts/ci" },
+    { "path": "tools/egress-smoke" },
     { "path": "tools/failover-drill" },
     { "path": "tools/host-ops" },
     { "path": "tools/new-job" },
