@@ -183,10 +183,34 @@ const npm = (...args) => {
   }
 };
 
+const runFullTests = () => {
+  const shard = process.env.CI_VITEST_SHARD;
+  if (!shard) {
+    return npm("test");
+  }
+  if (shard !== "1/2" && shard !== "2/2") {
+    throw new Error("Invalid CI_VITEST_SHARD");
+  }
+  if (shard === "1/2") {
+    npm(
+      "test",
+      "-w",
+      "apps/knowledge",
+      "-w",
+      "apps/knowledge-embedder",
+      "-w",
+      "apps/factory/collector",
+      "-w",
+      "apps/factory/github-app"
+    );
+  }
+  return npm("exec", "--", "vitest", "run", `--shard=${shard}`);
+};
+
 const runScoped = (operation) => {
   const raw = process.env.CI_WORKSPACES || "all";
   if (raw === "all") {
-    return operation === "test" ? npm("test") : npm("run", "typecheck");
+    return operation === "test" ? runFullTests() : npm("run", "typecheck");
   }
   const selected = JSON.parse(raw);
   if (
