@@ -1,9 +1,11 @@
 import { spawn, spawnSync } from "node:child_process";
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import nodePath from "node:path";
 
-const readJson = (path) =>
-  JSON.parse(readFileSync(new URL(`../${path}`, import.meta.url), "utf-8"));
+const repoUrl = (path) => new URL(`../${path}`, import.meta.url);
+const readJson = (path) => JSON.parse(readFileSync(repoUrl(path), "utf-8"));
+const readOptionalJson = (path) =>
+  existsSync(repoUrl(path)) ? readJson(path) : null;
 
 const workspaces = readJson("tsconfig.check.json").references.map(
   ({ path }) => path
@@ -18,37 +20,141 @@ const shared = [
   "scripts/ci-workspaces.mjs",
   "tsconfig.base.json",
 ];
+// Workspaces that import a package without listing it in a package.json
+// (no manifest or test-only import).
+const extraWorkspaceDeps = [
+  [consoleWorkspace, ["packages/fixtures"]],
+  ["deploy/deployer", ["packages/process"]],
+  ["scripts/ci", ["packages/process"]],
+  ["tools/t3code", ["packages/process"]],
+];
+
+const addEdge = (graph, from, to) => {
+  let targets = graph.get(from);
+  if (!targets) {
+    targets = new Set();
+    graph.set(from, targets);
+  }
+  targets.add(to);
+};
+
+const collectTransitive = (seeds, graph) => {
+  const visited = new Set(seeds);
+  for (const current of visited) {
+    for (const next of graph.get(current) ?? []) {
+      visited.add(next);
+    }
+  }
+  return visited;
+};
+
+const buildDependencyGraphs = () => {
+  const workspaceByPackage = new Map();
+  const manifests = new Map();
+  for (const workspace of workspaces) {
+    const manifest = readOptionalJson(`${workspace}/package.json`);
+    if (!manifest) {
+      continue;
+    }
+    manifests.set(workspace, manifest);
+    if (manifest.name) {
+      workspaceByPackage.set(manifest.name, workspace);
+    }
+  }
+
+  const resolvePackage = (name) => {
+    if (workspaceByPackage.has(name)) {
+      return workspaceByPackage.get(name);
+    }
+    if (name.startsWith("@homelab/")) {
+      const candidate = `packages/${name.slice("@homelab/".length)}`;
+      if (existsSync(repoUrl(candidate))) {
+        return candidate;
+      }
+    }
+    return null;
+  };
+
+  const manifestDependencies = new Map();
+  const reverseDependents = new Map();
+  const packageNodes = new Set(
+    workspaces.filter((workspace) => workspace.startsWith("packages/"))
+  );
+
+  for (const [workspace, manifest] of manifests) {
+    const depNames = [
+      ...Object.keys(manifest.dependencies ?? {}),
+      ...Object.keys(manifest.devDependencies ?? {}),
+      ...Object.keys(manifest.peerDependencies ?? {}),
+      ...Object.keys(manifest.optionalDependencies ?? {}),
+    ];
+    for (const depName of depNames) {
+      const target = resolvePackage(depName);
+      if (!target || target === workspace) {
+        continue;
+      }
+      addEdge(manifestDependencies, workspace, target);
+      addEdge(reverseDependents, target, workspace);
+      if (target.startsWith("packages/")) {
+        packageNodes.add(target);
+      }
+    }
+  }
+
+  for (const [workspace, deps] of extraWorkspaceDeps) {
+    for (const dep of deps) {
+      addEdge(reverseDependents, dep, workspace);
+      if (dep.startsWith("packages/")) {
+        packageNodes.add(dep);
+      }
+    }
+  }
+
+  return {
+    knownPackages: [...packageNodes],
+    manifestDependencies,
+    reverseDependents,
+  };
+};
+
+const { knownPackages, manifestDependencies, reverseDependents } =
+  buildDependencyGraphs();
+
+const withPackageDeps = (roots) => [
+  ...new Set([
+    ...roots,
+    ...collectTransitive(
+      roots.filter((root) => knownPackages.includes(root)),
+      manifestDependencies
+    ),
+  ]),
+];
+
 const consoleInputs = [
-  consoleWorkspace,
+  ...collectTransitive([consoleWorkspace], manifestDependencies),
   "deploy/console",
-  "packages/api",
-  "packages/design",
-  "packages/domain",
   "packages/fixtures",
   "packages/github",
-  "packages/k8s",
-  "packages/telemetry",
-  "packages/victoriametrics",
 ];
-const fullWorkspaceInputs = [
-  "packages",
-  "tsconfig.check.json",
-  "vitest.config.ts",
-];
+const fullWorkspaceInputs = ["tsconfig.check.json", "vitest.config.ts"];
 const fixtureTools = ["scripts/install-ci-tools.sh"];
 const renderInputs = ["clusters/home", "deploy/components", "deploy/console"];
 const homeRenderBasePath = /^deploy\/[^/]+\/base(?:\/|$)/u;
 const fixtureInputs = {
-  deployer: ["deploy/deployer", "packages/process", "scripts/verify.sh"],
-  photos: [
+  deployer: withPackageDeps([
+    "deploy/deployer",
+    "packages/process",
+    "scripts/verify.sh",
+  ]),
+  photos: withPackageDeps([
     ...fixtureTools,
     ...renderInputs,
     "apps/photos",
     "deploy/photos",
-    "packages",
+    "packages/process",
     "vitest.config.ts",
-  ],
-  shellFixtures: [
+  ]),
+  shellFixtures: withPackageDeps([
     ...fixtureTools,
     "apps/factory/lib",
     "apps/factory/medic",
@@ -65,8 +171,8 @@ const fixtureInputs = {
     "tools/resource-guard",
     "tools/skills",
     "tools/t3code",
-  ],
-  typescriptFixtures: [
+  ]),
+  typescriptFixtures: withPackageDeps([
     ...fixtureTools,
     ...renderInputs,
     "apps/factory/lib",
@@ -84,7 +190,9 @@ const fixtureInputs = {
     "deploy/work-docker-vm",
     "deploy/work-t3code",
     "deploy/work-t3code-desktop",
-    "packages",
+    "packages/domain",
+    "packages/github",
+    "packages/process",
     "scripts/tailnet.jq",
     "tools/ghcr-retention",
     "tools/new-job",
@@ -92,7 +200,7 @@ const fixtureInputs = {
     "tools/t3code",
     "tools/workspace",
     "vitest.config.ts",
-  ],
+  ]),
 };
 const shellFixturePath =
   /^(?:apps\/(?:factory\/)?|deploy\/)[^/]+\/tests\/[^/]+\.test\.sh$/u;
@@ -109,29 +217,16 @@ const within = (path, prefix) =>
 const touches = (paths, roots) =>
   paths.some((path) => roots.some((root) => within(path, root)));
 
-export const scopeForPaths = (paths) => {
-  const all = paths === null || touches(paths, shared);
-  const homeRenderBase =
-    all || paths.some((path) => homeRenderBasePath.test(path));
-  const scope = {
-    console: all || touches(paths, consoleInputs),
-    deployer: all || touches(paths, fixtureInputs.deployer),
-    photos: homeRenderBase || touches(paths, fixtureInputs.photos),
-    shellFixtures:
-      all ||
-      touches(paths, fixtureInputs.shellFixtures) ||
-      paths.some((path) => shellFixturePath.test(path)),
-    typescriptFixtures:
-      homeRenderBase || touches(paths, fixtureInputs.typescriptFixtures),
-  };
-  if (all || touches(paths, fullWorkspaceInputs)) {
-    return { ...scope, workspaces: "all" };
-  }
+const isUnknownPackagePath = (path) =>
+  within(path, "packages") && !knownPackages.some((pkg) => within(path, pkg));
+
+const selectWorkspaces = (paths) => {
+  const directlyChanged = new Set();
   const selected = new Set();
   for (const path of paths) {
-    for (const workspace of workspaces) {
-      if (within(path, workspace)) {
-        selected.add(workspace);
+    for (const node of [...workspaces, ...knownPackages]) {
+      if (within(path, node)) {
+        directlyChanged.add(node);
       }
     }
     for (const [input, dependents] of consumers) {
@@ -142,9 +237,40 @@ export const scopeForPaths = (paths) => {
       }
     }
   }
+  for (const workspace of collectTransitive(
+    directlyChanged,
+    reverseDependents
+  )) {
+    selected.add(workspace);
+  }
+  return workspaces.filter((workspace) => selected.has(workspace));
+};
+
+export const scopeForPaths = (paths) => {
+  const all = paths === null || touches(paths, shared);
+  const unknownPackage = !all && paths.some(isUnknownPackagePath);
+  const homeRenderBase =
+    all || paths.some((path) => homeRenderBasePath.test(path));
+  const scope = {
+    console: all || touches(paths, consoleInputs),
+    deployer: all || touches(paths, fixtureInputs.deployer),
+    photos:
+      homeRenderBase || unknownPackage || touches(paths, fixtureInputs.photos),
+    shellFixtures:
+      all ||
+      touches(paths, fixtureInputs.shellFixtures) ||
+      paths.some((path) => shellFixturePath.test(path)),
+    typescriptFixtures:
+      homeRenderBase ||
+      unknownPackage ||
+      touches(paths, fixtureInputs.typescriptFixtures),
+  };
+  if (all || unknownPackage || touches(paths, fullWorkspaceInputs)) {
+    return { ...scope, workspaces: "all" };
+  }
   return {
     ...scope,
-    workspaces: workspaces.filter((workspace) => selected.has(workspace)),
+    workspaces: selectWorkspaces(paths),
   };
 };
 
