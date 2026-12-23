@@ -450,7 +450,7 @@ jobs:
     strategy:
       matrix:
         image: ${{ fromJSON(needs.changes.outputs.images) }}
-    runs-on: ${{ (github.repository != 'gwkline/homelab' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) || matrix.image.name == 't3code') && 'ubuntu-latest' || 'coreload-fast-2core-4thread-8gb' }}
+    runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
@@ -500,7 +500,7 @@ jobs:
       fail-fast: false
       matrix:
         image: ${{ fromJSON(needs.changes.outputs.images) }}
-    runs-on: ${{ (github.repository != 'gwkline/homelab' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) || matrix.image.name == 't3code') && 'ubuntu-latest' || 'coreload-fast-2core-4thread-8gb' }}
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
