@@ -3,9 +3,14 @@
 **/dist
 **/tmp
 .DS_Store
-# Every build's context is the repo root; keep stray credentials out of it.
+# Published images use the repo root; keep stray credentials out of it.
 **/kubeconfig*
 **/*.kubeconfig
 **/.env*
 **/*.pem
 **/*.key
+**/tests
+**/e2e
+**/*.test.*
+**/*.spec.*
+**/README.md
