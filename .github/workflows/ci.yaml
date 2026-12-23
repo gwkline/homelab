@@ -268,13 +268,18 @@ jobs:
       - name: Photos boundary fixtures
         run: node_modules/.bin/vitest run --root deploy/photos
 
+      - name: Photos TypeScript fixtures
+        run: |
+          npm exec -- effect-tsgo tsc -p apps/photos
+          node --test apps/photos/tests/*.test.ts
+
       - name: Exercise Photos sharing in disposable containers
         if: github.event_name == 'pull_request'
         timeout-minutes: 12
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          git diff --name-only "$BASE_SHA" HEAD -- deploy/photos apps/photos/pilot.py > "$RUNNER_TEMP/photos-changes"
+          git diff --name-only "$BASE_SHA" HEAD -- deploy/photos apps/photos/src package.json package-lock.json .github/workflows/ci.yaml > "$RUNNER_TEMP/photos-changes"
           if [ -s "$RUNNER_TEMP/photos-changes" ]; then
             sh deploy/photos/tests/runtime.sh
           fi
