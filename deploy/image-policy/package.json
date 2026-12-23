@@ -5,8 +5,8 @@
   "type": "module",
   "scripts": {
     "build": "esbuild src/harden-main.ts src/post-renderer-main.ts --bundle --platform=node --target=node24 --format=esm --outdir=dist --out-extension:.js=.mjs --banner:js='import { createRequire } from \"node:module\"; const require = createRequire(import.meta.url);'",
-    "test": "vitest run src",
-    "typecheck": "effect-tsgo tsc -p src --noEmit"
+    "test": "vitest run",
+    "typecheck": "effect-tsgo tsc -p . --noEmit"
   },
   "dependencies": {
     "@effect/platform-node": "4.2.1",
