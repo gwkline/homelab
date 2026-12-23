@@ -243,6 +243,7 @@ test("Gallery data primitives stay axe-clean in both themes and viewport sizes",
   console,
   page,
 }, testInfo) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto(`${console.url}/gallery`);
   // oxlint-disable no-await-in-loop -- themes and viewports are checked serially.
   // oxlint-disable-next-line no-await-in-loop -- viewport and theme screenshots are sequential.
