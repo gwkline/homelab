@@ -1,8 +1,15 @@
+import { Buffer } from "node:buffer";
+
 import { Effect, FileSystem, Path } from "effect";
 
 import { frontmatterField, stripFrontmatter } from "./frontmatter.ts";
 import { copyTree, entryExists } from "./fs-utils.ts";
-import { receiptMatches, receiptPath, writeReceipt } from "./receipt.ts";
+import {
+  hasLegacyDirectoryReceipt,
+  receiptMatches,
+  receiptPath,
+  writeReceipt,
+} from "./receipt.ts";
 import type { Adapter, Settings } from "./settings.ts";
 
 export type AdapterResult =
@@ -82,6 +89,13 @@ const copyAdapter = (
     const receiptExists = yield* entryExists(receipt);
     if (targetExists && !receiptExists) {
       return unowned(input.adapter, input.name, target);
+    }
+    if (targetExists && (yield* hasLegacyDirectoryReceipt(receipt))) {
+      return {
+        _tag: "skipped",
+        label: `${input.adapter}/${input.name} (legacy receipt)`,
+        warning: `adapter ${input.adapter}: ${target} has a legacy receipt without a checksum — leaving existing content untouched`,
+      } satisfies AdapterResult;
     }
     if (
       receiptExists &&
@@ -190,7 +204,10 @@ const codexAdapter = (
     const begin = `agent-skills:${input.name}:begin`;
     const end = `agent-skills:${input.name}:end`;
     const targetExists = yield* entryExists(target);
-    const current = targetExists ? yield* fs.readFileString(target) : "";
+    // Search ASCII markers through a lossless byte-to-string mapping.
+    const current = targetExists
+      ? Buffer.from(yield* fs.readFile(target)).toString("latin1")
+      : "";
     const present = current.includes(begin);
     if (
       present &&
@@ -203,7 +220,10 @@ const codexAdapter = (
     const block = `\n<!-- ${begin} -->\n## Skill: ${input.name}\n\n${stripFrontmatter(text)}\n<!-- ${end} -->\n`;
     const base = present ? removeBlock(current, begin, end) : current;
     yield* fs.makeDirectory(dir, { recursive: true });
-    yield* fs.writeFileString(target, `${base}${block}`);
+    yield* fs.writeFile(
+      target,
+      Buffer.concat([Buffer.from(base, "latin1"), Buffer.from(block, "utf-8")])
+    );
     yield* writeReceipt(settings.stateDir, {
       adapter: "codex",
       commit: input.commit,

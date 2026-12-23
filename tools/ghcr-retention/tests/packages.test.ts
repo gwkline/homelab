@@ -12,8 +12,8 @@ it("finds the images the three Dockerfile globs found, in their order", () => {
     "README.md",
   ]);
   assert.deepEqual(packages, [
+    "homelab/console",
     "homelab/db",
-    "homelab/panel",
     "homelab/factory/collector",
     "homelab/factory/worker",
     "homelab/ops",
