@@ -623,7 +623,7 @@ const fullScope = {
   typescriptFixtures: true,
   workspaces: "all",
 };
-const packageScope = {
+const unknownPackageScope = {
   photos: true,
   typescriptFixtures: true,
   workspaces: "all",
@@ -631,8 +631,42 @@ const packageScope = {
 const scopeFixtures = [
   [null, fullScope],
   [[], {}],
-  [["packages/design/src/panel.ts"], { ...packageScope, console: true }],
-  [["packages/pg/src/live.ts"], packageScope],
+  [
+    ["packages/design/src/panel.ts"],
+    { console: true, workspaces: ["apps/console", "packages/design"] },
+  ],
+  [
+    ["packages/pg/src/live.ts"],
+    { workspaces: ["apps/knowledge", "packages/pg"] },
+  ],
+  [["packages/config/src/index.ts"], { workspaces: ["packages/config"] }],
+  [
+    ["packages/domain/src/pod.ts"],
+    {
+      console: true,
+      typescriptFixtures: true,
+      workspaces: [
+        "apps/console",
+        "apps/knowledge",
+        "packages/api",
+        "packages/domain",
+        "packages/fixtures",
+        "packages/k8s",
+        "packages/knowledge-client",
+        "packages/victoriametrics",
+      ],
+    },
+  ],
+  [
+    ["packages/github/src/packages.ts"],
+    {
+      console: true,
+      typescriptFixtures: true,
+      workspaces: ["apps/console", "packages/fixtures"],
+    },
+  ],
+  [["packages/unknown/src/index.ts"], unknownPackageScope],
+  [["tsconfig.check.json"], { workspaces: "all" }],
   [["package-lock.json"], fullScope],
   [[".github/workflows/ci.yaml"], fullScope],
   [["scripts/ci-gates.mjs"], fullScope],
@@ -651,7 +685,25 @@ const scopeFixtures = [
   [["scripts/verify.sh"], { deployer: true }],
   [
     ["packages/process/src/live.ts"],
-    { ...packageScope, deployer: true, shellFixtures: true },
+    {
+      deployer: true,
+      photos: true,
+      shellFixtures: true,
+      typescriptFixtures: true,
+      workspaces: [
+        "apps/console",
+        "apps/knowledge",
+        "deploy/deployer",
+        "deploy/image-policy",
+        "packages/fixtures",
+        "packages/process",
+        "scripts/ci",
+        "tools/failover-drill",
+        "tools/host-ops",
+        "tools/new-job",
+        "tools/t3code",
+      ],
+    },
   ],
   [
     ["scripts/install-ci-tools.sh"],
