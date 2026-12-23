@@ -460,7 +460,7 @@ jobs:
         with:
           context: .
           file: ${{ matrix.image.dir }}/Dockerfile
-          cache-from: type=gha,scope=${{ matrix.image.name }}
+          cache-from: type=registry,ref=ghcr.io/${{ github.repository }}/${{ matrix.image.name }}:buildcache
 
       # Every advertised coding CLI answers, non-root holds, pinned skills
       # match their sha. The rebuild is a cache hit.
@@ -532,8 +532,8 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           sbom: generator=${{ env.SBOM_GENERATOR }}
           provenance: mode=max
-          cache-from: type=gha,scope=${{ matrix.image.name }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.image.name }}
+          cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache
+          cache-to: type=registry,ref=${{ env.IMAGE }}:buildcache,mode=max,image-manifest=true,oci-mediatypes=true
 
       - name: Smoke test factory/worker image
         if: matrix.image.name == 'factory/worker'
