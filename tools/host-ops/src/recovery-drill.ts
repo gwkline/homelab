@@ -172,8 +172,11 @@ export const runRecoveryDrill = (
     const hasHardenBundle = yield* fs
       .exists(hardenBundle)
       .pipe(Effect.orElseSucceed(() => false));
-    if (!hasHardenBundle && !(yield* hostExec.hasBinary("python3"))) {
-      return yield* hostOpsError("preflight", "FAIL: python3 not found");
+    if (!hasHardenBundle) {
+      return yield* hostOpsError(
+        "preflight",
+        "FAIL: Build image-policy launchers before the drill: npm ci && npm run build -w @homelab/image-policy"
+      );
     }
 
     const kubeconfig = yield* Config.String("KUBECONFIG").pipe(
@@ -321,21 +324,12 @@ export const runRecoveryDrill = (
               expectHostSuccess(r, "helm upgrade policy-controller")
             )
           );
-        const hardenCmd = hasHardenBundle
-          ? {
-              args: [hardenBundle, "--kubeconfig", kubeconfig],
-              command: "node",
-            }
-          : {
-              args: [
-                "deploy/image-policy/harden.py",
-                "--kubeconfig",
-                kubeconfig,
-              ],
-              command: "python3",
-            };
         yield* hostExec
-          .run({ ...hardenCmd, cwd: repoRoot })
+          .run({
+            args: [hardenBundle, "--kubeconfig", kubeconfig],
+            command: "node",
+            cwd: repoRoot,
+          })
           .pipe(
             Effect.flatMap((r) => expectHostSuccess(r, "image-policy harden"))
           );

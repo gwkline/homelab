@@ -1,3 +1,7 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
 import { NodeFileSystem } from "@effect/platform-node";
 import { describe, expect, it } from "@effect/vitest";
 import type { CommandResult, CommandSpec } from "@homelab/process/command";
@@ -28,51 +32,59 @@ describe("recovery-drill", () => {
 
   it.effect("fails preflight when KUBECONFIG is unset", () =>
     Effect.gen(function* () {
-      const err = yield* runRecoveryDrill({}, "/tmp").pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            NodeFileSystem.layer,
-            Layer.succeed(Process)(
-              Process.of({
-                run: () =>
-                  Effect.succeed({
-                    command: "kubectl",
-                    exitCode: 0,
-                    stderr: "",
-                    stdout: "",
-                  }),
-              })
-            ),
-            Layer.succeed(HostExec)(
-              HostExec.of({
-                hasBinary: () => Effect.succeed(true),
-                run: (spec) =>
-                  Effect.succeed({
-                    command: spec.command,
-                    exitCode: 0,
-                    stderr: "",
-                    stdout: "",
-                  }),
-              })
-            ),
-            Layer.succeed(HttpProbe)(
-              HttpProbe.of({
-                fetchText: () => Effect.succeed(""),
-                probeStatus: () => Effect.succeed({ ok: true, status: 200 }),
-              })
-            ),
-            Layer.succeed(SecretPrompt)(
-              SecretPrompt.of({ readSecret: () => Effect.succeed("") })
-            ),
-            Layer.succeed(ConfigProvider.ConfigProvider)(
-              ConfigProvider.fromEnv({ env: {} })
+      const repoRoot = mkdtempSync(path.join(os.tmpdir(), "recovery-drill-"));
+      try {
+        const hardenDir = path.join(repoRoot, "deploy/image-policy/dist");
+        mkdirSync(hardenDir, { recursive: true });
+        writeFileSync(path.join(hardenDir, "harden-main.mjs"), "");
+        const err = yield* runRecoveryDrill({}, repoRoot).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              NodeFileSystem.layer,
+              Layer.succeed(Process)(
+                Process.of({
+                  run: () =>
+                    Effect.succeed({
+                      command: "kubectl",
+                      exitCode: 0,
+                      stderr: "",
+                      stdout: "",
+                    }),
+                })
+              ),
+              Layer.succeed(HostExec)(
+                HostExec.of({
+                  hasBinary: () => Effect.succeed(true),
+                  run: (spec) =>
+                    Effect.succeed({
+                      command: spec.command,
+                      exitCode: 0,
+                      stderr: "",
+                      stdout: "",
+                    }),
+                })
+              ),
+              Layer.succeed(HttpProbe)(
+                HttpProbe.of({
+                  fetchText: () => Effect.succeed(""),
+                  probeStatus: () => Effect.succeed({ ok: true, status: 200 }),
+                })
+              ),
+              Layer.succeed(SecretPrompt)(
+                SecretPrompt.of({ readSecret: () => Effect.succeed("") })
+              ),
+              Layer.succeed(ConfigProvider.ConfigProvider)(
+                ConfigProvider.fromEnv({ env: {} })
+              )
             )
-          )
-        ),
-        Effect.flip
-      );
-      expect(err.kind).toBe("preflight");
-      expect(err.message).toContain("KUBECONFIG");
+          ),
+          Effect.flip
+        );
+        expect(err.kind).toBe("preflight");
+        expect(err.message).toContain("KUBECONFIG");
+      } finally {
+        rmSync(repoRoot, { force: true, recursive: true });
+      }
     })
   );
 
@@ -220,49 +232,68 @@ describe("recovery-drill", () => {
           })
         );
 
-        const outcome = yield* runRecoveryDrill(
-          { fromEpochSecs: Math.floor(Date.now() / 1000) - 60 },
-          "/tmp"
-        ).pipe(
-          Effect.provide(
-            Layer.mergeAll(
-              NodeFileSystem.layer,
-              kubectlFake,
-              hostFake,
-              Layer.succeed(HttpProbe)(
-                HttpProbe.of({
-                  fetchText: () => Effect.succeed(""),
-                  probeStatus: () => Effect.succeed({ ok: true, status: 200 }),
-                })
-              ),
-              Layer.succeed(SecretPrompt)(
-                SecretPrompt.of({ readSecret: () => Effect.succeed("") })
-              ),
-              Layer.succeed(ConfigProvider.ConfigProvider)(
-                ConfigProvider.fromEnv({
-                  env: {
-                    KUBECONFIG: "/tmp/kubeconfig",
-                    OP_SERVICE_ACCOUNT_TOKEN: "ops_test_token",
-                  },
-                })
+        const repoRoot = mkdtempSync(path.join(os.tmpdir(), "recovery-drill-"));
+        try {
+          const hardenDir = path.join(repoRoot, "deploy/image-policy/dist");
+          mkdirSync(hardenDir, { recursive: true });
+          writeFileSync(path.join(hardenDir, "harden-main.mjs"), "");
+
+          const outcome = yield* runRecoveryDrill(
+            { fromEpochSecs: Math.floor(Date.now() / 1000) - 60 },
+            repoRoot
+          ).pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                NodeFileSystem.layer,
+                kubectlFake,
+                hostFake,
+                Layer.succeed(HttpProbe)(
+                  HttpProbe.of({
+                    fetchText: () => Effect.succeed(""),
+                    probeStatus: () =>
+                      Effect.succeed({ ok: true, status: 200 }),
+                  })
+                ),
+                Layer.succeed(SecretPrompt)(
+                  SecretPrompt.of({ readSecret: () => Effect.succeed("") })
+                ),
+                Layer.succeed(ConfigProvider.ConfigProvider)(
+                  ConfigProvider.fromEnv({
+                    env: {
+                      KUBECONFIG: "/tmp/kubeconfig",
+                      OP_SERVICE_ACCOUNT_TOKEN: "ops_test_token",
+                    },
+                  })
+                )
               )
             )
-          )
-        );
+          );
 
-        expect(outcome.exitCode).toBe(0);
-        const policyUpgrade = hostCalls.find(
-          (c) => c.command === "helm" && c.args.includes("policy-controller")
-        );
-        expect(policyUpgrade?.args).toContain("--server-side=false");
-        expect(
-          outcome.stdout.some((line) => line.startsWith("RTO (cluster phase):"))
-        ).toBe(true);
-        expect(
-          outcome.stdout.some((line) =>
-            line.startsWith("RTO (from drill start):")
-          )
-        ).toBe(true);
+          expect(outcome.exitCode).toBe(0);
+          const policyUpgrade = hostCalls.find(
+            (c) => c.command === "helm" && c.args.includes("policy-controller")
+          );
+          expect(policyUpgrade?.args).toContain("--server-side=false");
+          expect(
+            hostCalls.some(
+              (c) =>
+                c.command === "node" &&
+                c.args[0] === path.join(hardenDir, "harden-main.mjs")
+            )
+          ).toBe(true);
+          expect(
+            outcome.stdout.some((line) =>
+              line.startsWith("RTO (cluster phase):")
+            )
+          ).toBe(true);
+          expect(
+            outcome.stdout.some((line) =>
+              line.startsWith("RTO (from drill start):")
+            )
+          ).toBe(true);
+        } finally {
+          rmSync(repoRoot, { force: true, recursive: true });
+        }
       })
   );
 });

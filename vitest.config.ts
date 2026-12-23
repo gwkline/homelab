@@ -4,6 +4,7 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   test: {
     projects: [
+      "deploy/image-policy",
       "packages/api",
       "packages/config",
       "packages/design",

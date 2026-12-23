@@ -39,7 +39,7 @@ HOME_DIR=/home/node
 OC_SHARE="${HOME_DIR}/.local/share/opencode"
 # Older images symlinked the whole opencode share dir onto the PVC.
 if [ -L "${OC_SHARE}" ]; then rm -f "${OC_SHARE}"; fi
-rmdir /tmp/agent-state.lock 2>/dev/null || true
+rmdir "${AGENT_STATE_LOCK:-/tmp/agent-state.lock}" 2>/dev/null || true
 # A failed restore must not be followed by saves, which would mirror the
 # partial copy over the good one on the PVC.
 STATE_SAVES=1

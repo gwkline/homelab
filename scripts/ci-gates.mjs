@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Keep the single required CI check tied to the Console gates it promises.
+// Keep the single required CI check tied to the Console and fixture gates it promises.
 import { deepStrictEqual } from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
@@ -12,6 +12,49 @@ const required = new Map([
   ["Format check", "oxfmt --check ."],
   ["Typecheck (including Console)", "node scripts/ci-workspaces.mjs typecheck"],
 ]);
+
+const tsFixturesName = "TypeScript fixture tests";
+const nodeFixtureFiles = ["apps/factory/orchestrator/tests/worker-job.test.ts"];
+const vitestFixtureSuites = [
+  "deploy/image-policy",
+  "deploy/work-t3code",
+  "tools/new-job",
+  "tools/t3code",
+  "tools/workspace",
+];
+
+const tsFixtureProblems = (step) => {
+  if (!step) {
+    return [];
+  }
+  const problems = [];
+  for (const key of ["if", "continue-on-error"]) {
+    if (Object.hasOwn(step, key)) {
+      problems.push(`validate TypeScript fixtures must not set ${key}`);
+    }
+  }
+  const run = String(step.run);
+  const nodeArgs = new Set(
+    run.split("\n").flatMap((line) => {
+      const [command, flag, ...args] = line.trim().split(/\s+/u);
+      return command === "node" && flag === "--test" ? args : [];
+    })
+  );
+  for (const fixture of nodeFixtureFiles) {
+    if (!nodeArgs.has(fixture)) {
+      problems.push(
+        `validate TypeScript fixtures must run node --test ${fixture}`
+      );
+    }
+  }
+  const words = new Set(run.split(/[\s;]+/u));
+  for (const suite of vitestFixtureSuites) {
+    if (!words.has(suite)) {
+      problems.push(`validate TypeScript fixtures must include ${suite}`);
+    }
+  }
+  return problems;
+};
 
 const consoleScope = "steps.scope.outputs.console != 'false'";
 const fullSuiteScope = "steps.scope.outputs.workspaces == 'all'";
@@ -49,7 +92,7 @@ const verifyDependencies = (job, steps, script) => {
   ) {
     problems.push(`${job} must use one npm install for its checks`);
   }
-  return { checkIndex, problems };
+  return { checkIndex, installIndex, problems };
 };
 
 const validateProblems = (workflow) => {
@@ -74,9 +117,19 @@ const validateProblems = (workflow) => {
       "Shell fixture tests must run with pinned tools outside validate"
     );
   }
+  const validation = verifyDependencies("validate", validate, "verify.sh");
+  const tsFixturesIndex = validate.findIndex(
+    (step) => step.name === tsFixturesName
+  );
+  if (tsFixturesIndex <= validation.installIndex) {
+    validation.problems.push(
+      "validate TypeScript fixtures must run after Node setup and dependency installation"
+    );
+  }
   return [
-    ...verifyDependencies("validate", validate, "verify.sh").problems,
+    ...validation.problems,
     ...problems,
+    ...tsFixtureProblems(validate[tsFixturesIndex]),
   ];
 };
 
@@ -140,7 +193,7 @@ const runtimeGateProblems = (workflow) => {
   }
   if (workflow.jobs?.["console-runtime-e2e"]) {
     const smoke = workflow.jobs["console-runtime-e2e"].steps?.find(
-      (step) => step.run === "./scripts/console-e2e-smoke.sh"
+      (step) => step.run === "node apps/console/e2e/runtime/main.ts"
     );
     if (smoke?.env?.CONSOLE_E2E_DISPOSABLE !== "1") {
       problems.push(
@@ -385,6 +438,22 @@ const missingNodeFixture = (workflow) => {
   return copy;
 };
 
+const missingTypeScriptFixtures = (workflow) => {
+  const copy = structuredClone(workflow);
+  copy.jobs.validate.steps = copy.jobs.validate.steps.filter(
+    (step) => step.name !== tsFixturesName
+  );
+  return copy;
+};
+
+const changedTypeScriptFixtures = (workflow, change) => {
+  const copy = structuredClone(workflow);
+  copy.jobs.validate.steps = copy.jobs.validate.steps.map((step) =>
+    step.name === tsFixturesName ? change(step) : step
+  );
+  return copy;
+};
+
 const missingKnowledgeSkippedHandlingFixture = (workflow) => {
   const copy = structuredClone(workflow);
   copy.jobs.publish.if =
@@ -404,7 +473,7 @@ const missingGalleryAxeFixture = (workflow) => {
 const missingConsoleDisposableOptInFixture = (workflow) => {
   const copy = structuredClone(workflow);
   const smoke = copy.jobs["console-runtime-e2e"].steps.find(
-    (step) => step.run === "./scripts/console-e2e-smoke.sh"
+    (step) => step.run === "node apps/console/e2e/runtime/main.ts"
   );
   delete smoke.env?.CONSOLE_E2E_DISPOSABLE;
   return copy;
@@ -416,6 +485,10 @@ const scopeFixtures = [
   [["packages/design/src/panel.ts"], fullScope],
   [["packages/pg/src/live.ts"], { console: false, workspaces: "all" }],
   [["package-lock.json"], fullScope],
+  [
+    ["scripts/ci/manifest-smoke.ts"],
+    { console: false, workspaces: ["scripts/ci"] },
+  ],
   [
     ["docs/console/architecture.md", "apps/console-other/source.ts"],
     { console: false, workspaces: [] },
@@ -557,11 +630,42 @@ for (const [label, env, responses, expected] of baseFixtures) {
 
 const workflow = YAML.parse(readFileSync(".github/workflows/ci.yaml", "utf-8"));
 const e2e = YAML.parse(readFileSync(".github/workflows/e2e.yaml", "utf-8"));
+const [nodeFixture] = nodeFixtureFiles;
+const [fixtureSuite] = vitestFixtureSuites;
 const fixtures = [
   [missingUnitFixture(workflow), "Unit tests (including Console)"],
   [missingUnitDependencyFixture(workflow), "publish must depend on unit-tests"],
   [lateInstallFixture(workflow), "install dependencies before verify.sh"],
   [missingNodeFixture(workflow), "set up pinned Node 24"],
+  [
+    missingTypeScriptFixtures(workflow),
+    "validate TypeScript fixtures must run",
+  ],
+  [
+    changedTypeScriptFixtures(workflow, (step) => ({ ...step, if: false })),
+    "TypeScript fixtures must not set if",
+  ],
+  [
+    changedTypeScriptFixtures(workflow, (step) => ({
+      ...step,
+      "continue-on-error": true,
+    })),
+    "TypeScript fixtures must not set continue-on-error",
+  ],
+  [
+    changedTypeScriptFixtures(workflow, (step) => ({
+      ...step,
+      run: step.run.replace(nodeFixture, ""),
+    })),
+    `TypeScript fixtures must run node --test ${nodeFixture}`,
+  ],
+  [
+    changedTypeScriptFixtures(workflow, (step) => ({
+      ...step,
+      run: step.run.replace(fixtureSuite, ""),
+    })),
+    `TypeScript fixtures must include ${fixtureSuite}`,
+  ],
   [
     missingKnowledgeSkippedHandlingFixture(workflow),
     "publish must depend on knowledge-postgres and allow it to be skipped",
@@ -581,6 +685,14 @@ for (const [fixture, expected] of fixtures) {
     console.error("ci gates: missing-gate regression fixture was not caught");
     process.exit(1);
   }
+}
+const reorderedNodeFixtures = changedTypeScriptFixtures(workflow, (step) => ({
+  ...step,
+  run: step.run.replace("node --test ", "node --test new.test.ts "),
+}));
+if (problemsFor(reorderedNodeFixtures).length) {
+  console.error("ci gates: reordered Node fixtures were rejected");
+  process.exit(1);
 }
 const missingRuntimeDependency = structuredClone(e2e);
 missingRuntimeDependency.jobs.e2e.needs =
@@ -615,4 +727,6 @@ if (problems.length) {
   }
   process.exit(1);
 }
-console.log("ci gates: all required Console gates present and enforced");
+console.log(
+  "ci gates: required Console and fixture gates present and enforced"
+);

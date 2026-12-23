@@ -12,6 +12,7 @@ Only documented sources; anything else you need is a drill finding (section 6).
 | --- | --- |
 | Clean Ubuntu 24.04 host (or a VM running the same scripts) | [runbook-server-cluster.md](runbook-server-cluster.md) steps 1–4 |
 | `kubectl` and `helm` on the driver | same, step 4 |
+| Audited Node.js 24 and prebuilt, lockfile-backed image-policy launchers on the driver laptop only | [Image admission setup](../deploy/image-policy/README.md#apply); prepare before the post-bootstrap drill |
 | `OP_SERVICE_ACCOUNT_TOKEN` | 1Password; read-only on vault `homelab`. Entered via env or stdin only |
 | Everything else (GitHub tokens and App, Tailscale OAuth, model key, Postgres role passwords, Grafana, Console, CloudBeaver and knowledge credentials) | synced from vault `homelab` by ESO. Every item in [secrets-inventory.md](secrets-inventory.md) must exist before 3.6, or its ExternalSecret stays not Ready and 3.8 fails |
 
@@ -75,7 +76,7 @@ helm repo add sigstore https://sigstore.github.io/helm-charts
 helm upgrade --install policy-controller sigstore/policy-controller \
   --version 0.10.8 -n cosign-system --create-namespace \
   --values deploy/image-policy/values.yaml
-python3 deploy/image-policy/harden.py --kubeconfig "$KUBECONFIG"
+node deploy/image-policy/dist/harden-main.mjs --kubeconfig "$KUBECONFIG"
 kubectl -n cosign-system rollout status deploy/policy-controller-webhook
 ```
 
