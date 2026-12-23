@@ -41,34 +41,50 @@ fetch() {
   echo "$2  $tmp/$3" | sha256sum -c --strict --quiet -
 }
 
-fetch "https://dl.k8s.io/release/v${KUBECTL_VERSION}/bin/linux/amd64/kubectl" \
-  "$KUBECTL_SHA256" kubectl
-install -m 0755 "$tmp/kubectl" "$bindir/kubectl"
-
 gh_dl=https://github.com
 
+fetch "https://dl.k8s.io/release/v${KUBECTL_VERSION}/bin/linux/amd64/kubectl" \
+  "$KUBECTL_SHA256" kubectl &
+p_kubectl=$!
+
 fetch "$gh_dl/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.gz" \
-  "$SHELLCHECK_SHA256" shellcheck.tar.gz
+  "$SHELLCHECK_SHA256" shellcheck.tar.gz &
+p_shellcheck=$!
+
+fetch "$gh_dl/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+  "$GITLEAKS_SHA256" gitleaks.tar.gz &
+p_gitleaks=$!
+
+fetch "$gh_dl/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" \
+  "$ACTIONLINT_SHA256" actionlint.tar.gz &
+p_actionlint=$!
+
+fetch "$gh_dl/zizmorcore/zizmor/releases/download/v${ZIZMOR_VERSION}/zizmor-x86_64-unknown-linux-gnu.tar.gz" \
+  "$ZIZMOR_SHA256" zizmor.tar.gz &
+p_zizmor=$!
+
+fetch "$gh_dl/hadolint/hadolint/releases/download/v${HADOLINT_VERSION}/hadolint-linux-x86_64" \
+  "$HADOLINT_SHA256" hadolint &
+p_hadolint=$!
+
+for pid in "$p_kubectl" "$p_shellcheck" "$p_gitleaks" "$p_actionlint" "$p_zizmor" "$p_hadolint"; do
+  wait "$pid"
+done
+
+install -m 0755 "$tmp/kubectl" "$bindir/kubectl"
+
 tar -xzf "$tmp/shellcheck.tar.gz" -C "$tmp" "shellcheck-v${SHELLCHECK_VERSION}/shellcheck"
 install -m 0755 "$tmp/shellcheck-v${SHELLCHECK_VERSION}/shellcheck" "$bindir/shellcheck"
 
-fetch "$gh_dl/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
-  "$GITLEAKS_SHA256" gitleaks.tar.gz
 tar -xzf "$tmp/gitleaks.tar.gz" -C "$tmp" gitleaks
 install -m 0755 "$tmp/gitleaks" "$bindir/gitleaks"
 
-fetch "$gh_dl/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" \
-  "$ACTIONLINT_SHA256" actionlint.tar.gz
 tar -xzf "$tmp/actionlint.tar.gz" -C "$tmp" actionlint
 install -m 0755 "$tmp/actionlint" "$bindir/actionlint"
 
-fetch "$gh_dl/zizmorcore/zizmor/releases/download/v${ZIZMOR_VERSION}/zizmor-x86_64-unknown-linux-gnu.tar.gz" \
-  "$ZIZMOR_SHA256" zizmor.tar.gz
 tar -xzf "$tmp/zizmor.tar.gz" -C "$tmp" zizmor
 install -m 0755 "$tmp/zizmor" "$bindir/zizmor"
 
-fetch "$gh_dl/hadolint/hadolint/releases/download/v${HADOLINT_VERSION}/hadolint-linux-x86_64" \
-  "$HADOLINT_SHA256" hadolint
 install -m 0755 "$tmp/hadolint" "$bindir/hadolint"
 
 "$bindir/kubectl" version --client

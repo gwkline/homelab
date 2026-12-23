@@ -11,15 +11,16 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { test } from "node:test";
-import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
+
+import { test } from "vitest";
+import type { TestContext } from "vitest";
 
 const fixture = (name: string) => new URL(`fixtures/${name}`, import.meta.url);
 
 const setup = (t: TestContext) => {
   const local = mkdtempSync(path.join(tmpdir(), "gavin-voice-reporters-"));
-  t.after(() => rmSync(local, { recursive: true, force: true }));
+  t.onTestFinished(() => rmSync(local, { recursive: true, force: true }));
   const results = (tag: string, name: string) =>
     path.join(local, "evals", `results-${tag}`, name);
   for (const tag of ["v1", "v2", "sparse"]) {

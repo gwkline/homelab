@@ -1,13 +1,16 @@
 #!/usr/bin/env node
 // Keep the single required CI check tied to the Console gates it promises.
+import { deepStrictEqual } from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import YAML from "yaml";
 
+import { resolveBaseCommit, scopeForPaths } from "./ci-workspaces.mjs";
+
 const required = new Map([
   ["Lint (including Console)", "npm run lint"],
   ["Format check", "oxfmt --check ."],
-  ["Typecheck (including Console)", "npm run typecheck"],
+  ["Typecheck (including Console)", "node scripts/ci-workspaces.mjs typecheck"],
   [
     "Console production build, budgets, and production smoke",
     "vite build && npm run perf",
@@ -17,6 +20,10 @@ const required = new Map([
     "npx playwright test --config apps/console/e2e/overview/playwright.config.ts apps/console/e2e/overview/data-primitives.spec.ts apps/console/e2e/overview/primitives-a11y.spec.ts",
   ],
 ]);
+
+const hasWorkspaceScope = (step) =>
+  step?.if === "steps.scope.outputs.workspaces != '[]'" &&
+  step.env?.CI_WORKSPACES === `\${{ steps.scope.outputs.workspaces }}`;
 
 const validateProblems = (validate) => {
   const problems = [];
@@ -85,6 +92,15 @@ const galleryGateProblems = (steps) => {
       "Console Gallery keyboard and axe must run after Chromium installation and before the production performance gate",
     ];
   }
+  if (
+    [browserIndex, galleryIndex, productionIndex].some(
+      (index) => steps[index].if !== "steps.scope.outputs.console != 'false'"
+    )
+  ) {
+    return [
+      "Console browser and production gates must share the Console path scope",
+    ];
+  }
   return [];
 };
 
@@ -122,7 +138,10 @@ const unitGateProblems = (workflow, aggregate) => {
   const unitStep = workflow.jobs?.["unit-tests"]?.steps?.find(
     (step) => step.name === "Unit tests (including Console)"
   );
-  if (!String(unitStep?.run).includes("npm test")) {
+  if (
+    !String(unitStep?.run).includes("node scripts/ci-workspaces.mjs test") ||
+    !hasWorkspaceScope(unitStep)
+  ) {
     problems.push("missing required step: Unit tests (including Console)");
   }
   for (const job of ["ci", "build", "publish"]) {
@@ -142,6 +161,56 @@ const unitGateProblems = (workflow, aggregate) => {
   return problems;
 };
 
+const knowledgePostgresGateProblems = (workflow) => {
+  const problems = [];
+  const job = workflow.jobs?.["knowledge-postgres"];
+  if (
+    !(job?.needs ?? []).includes("changes") ||
+    job?.if !== "needs.changes.outputs.knowledge_postgres == 'true'"
+  ) {
+    problems.push(
+      "knowledge-postgres must depend on changes and gate on knowledge_postgres"
+    );
+  }
+  for (const downstream of ["build", "publish"]) {
+    const target = workflow.jobs?.[downstream];
+    const condition = String(target?.if ?? "");
+    if (
+      !(target?.needs ?? []).includes("knowledge-postgres") ||
+      !condition.includes("always()") ||
+      !condition.includes("needs.knowledge-postgres.result == 'skipped'")
+    ) {
+      problems.push(
+        `${downstream} must depend on knowledge-postgres and allow it to be skipped`
+      );
+    }
+  }
+  return problems;
+};
+
+const scopedJobProblems = (workflow) => {
+  const problems = [];
+  for (const jobName of ["check", "unit-tests"]) {
+    const job = workflow.jobs?.[jobName];
+    if (job?.permissions?.actions !== "read") {
+      problems.push(`${jobName} must request actions: read for main scoping`);
+    }
+    const scopeStep = job?.steps?.find((step) => step.id === "scope");
+    if (scopeStep?.env?.GH_TOKEN !== `\${{ github.token }}`) {
+      problems.push(`${jobName} scope step must pass GH_TOKEN`);
+    }
+  }
+  const saveTs = workflow.jobs?.check?.steps?.find(
+    (step) => step.name === "Save TypeScript build info"
+  );
+  if (!String(saveTs?.if).includes("steps.scope.outputs.workspaces != '[]'")) {
+    problems.push(
+      "Save TypeScript build info must skip when no workspaces are scoped"
+    );
+  }
+  return problems;
+};
+
 const problemsFor = (workflow) => {
   const problems = [];
   const steps = workflow.jobs?.check?.steps ?? [];
@@ -151,6 +220,11 @@ const problemsFor = (workflow) => {
       problems.push(`missing required step: ${name}`);
     } else if (!String(step.run).includes(command)) {
       problems.push(`${name} does not run ${command}`);
+    } else if (
+      name === "Typecheck (including Console)" &&
+      !hasWorkspaceScope(step)
+    ) {
+      problems.push(`${name} must use the selected workspaces`);
     }
   }
   const checkSteps = workflow.jobs?.check?.steps ?? [];
@@ -162,7 +236,9 @@ const problemsFor = (workflow) => {
     problems.push("the required ci check does not require check to succeed");
   }
   problems.push(
+    ...scopedJobProblems(workflow),
     ...unitGateProblems(workflow, aggregate),
+    ...knowledgePostgresGateProblems(workflow),
     ...validateProblems(workflow.jobs?.validate?.steps ?? [])
   );
   return problems;
@@ -216,6 +292,13 @@ const missingNodeFixture = (workflow) => {
   return copy;
 };
 
+const missingKnowledgeSkippedHandlingFixture = (workflow) => {
+  const copy = structuredClone(workflow);
+  copy.jobs.publish.if =
+    "needs.changes.outputs.images != '[]' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'";
+  return copy;
+};
+
 const missingGalleryAxeFixture = (workflow) => {
   const copy = structuredClone(workflow);
   copy.jobs.check.steps = copy.jobs.check.steps.filter(
@@ -233,6 +316,151 @@ const missingConsoleDisposableOptInFixture = (workflow) => {
   return copy;
 };
 
+const fullScope = { console: true, workspaces: "all" };
+const scopeFixtures = [
+  [null, fullScope],
+  [["packages/design/src/panel.ts"], fullScope],
+  [["packages/pg/src/live.ts"], { console: false, workspaces: "all" }],
+  [["package-lock.json"], fullScope],
+  [
+    ["docs/console/architecture.md", "apps/console-other/source.ts"],
+    { console: false, workspaces: [] },
+  ],
+  [
+    ["apps/knowledge-embedder/src/app.ts"],
+    { console: false, workspaces: ["apps/knowledge-embedder"] },
+  ],
+  [
+    ["apps/factory/github-app/token-service.ts"],
+    {
+      console: false,
+      workspaces: ["apps/factory/collector", "apps/factory/github-app"],
+    },
+  ],
+  [
+    ["apps/factory/lib/labels.json"],
+    {
+      console: false,
+      workspaces: ["apps/factory/collector", "packages/domain"],
+    },
+  ],
+  [
+    ["apps/console/web/src/shell.ts"],
+    { console: true, workspaces: ["apps/console"] },
+  ],
+  [
+    ["deploy/console/base/rbac.yaml"],
+    { console: true, workspaces: ["apps/console", "packages/k8s"] },
+  ],
+];
+for (const [paths, expected] of scopeFixtures) {
+  deepStrictEqual(scopeForPaths(paths), expected, JSON.stringify(paths));
+}
+
+const shaA = "a".repeat(40);
+const shaB = "b".repeat(40);
+const stubExec = (responses) => (command, args) => {
+  const key = `${command} ${args[0] ?? ""}`.trim();
+  if (!(key in responses)) {
+    throw new Error(`Unexpected command: ${command} ${args.join(" ")}`);
+  }
+  return responses[key];
+};
+const baseFixtures = [
+  [
+    "pr valid base",
+    { GITHUB_EVENT_NAME: "pull_request", PR_BASE: shaA },
+    {},
+    shaA,
+  ],
+  ["pr missing base", { GITHUB_EVENT_NAME: "pull_request" }, {}, null],
+  [
+    "main push uses last green push sha and skips pull_request runs",
+    { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/main" },
+    {
+      "gh run": {
+        status: 0,
+        stdout: JSON.stringify([
+          { event: "pull_request", headSha: shaB },
+          { event: "push", headSha: shaA },
+        ]),
+      },
+      "git merge-base": { status: 0, stdout: "" },
+      "git rev-parse": { status: 0, stdout: `${shaB}\n` },
+    },
+    shaA,
+  ],
+  [
+    "main push with no prior green run falls back to full",
+    { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/main" },
+    { "gh run": { status: 0, stdout: "[]" } },
+    null,
+  ],
+  [
+    "main push with only pull_request runs falls back to full",
+    { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/main" },
+    {
+      "gh run": {
+        status: 0,
+        stdout: JSON.stringify([{ event: "pull_request", headSha: shaA }]),
+      },
+    },
+    null,
+  ],
+  [
+    "main push with gh failure falls back to full",
+    { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/main" },
+    { "gh run": { status: 1, stdout: "" } },
+    null,
+  ],
+  [
+    "main push where HEAD matches last green falls back to full",
+    { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/main" },
+    {
+      "gh run": {
+        status: 0,
+        stdout: JSON.stringify([{ event: "push", headSha: shaA }]),
+      },
+      "git rev-parse": { status: 0, stdout: `${shaA}\n` },
+    },
+    null,
+  ],
+  [
+    "main push where base commit is not an ancestor falls back to full",
+    { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/main" },
+    {
+      "gh run": {
+        status: 0,
+        stdout: JSON.stringify([{ event: "push", headSha: shaA }]),
+      },
+      "git merge-base": { status: 1, stdout: "" },
+      "git rev-parse": { status: 0, stdout: `${shaB}\n` },
+    },
+    null,
+  ],
+  [
+    "non-main push falls back to full",
+    { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/other" },
+    {},
+    null,
+  ],
+  [
+    "schedule falls back to full without calling gh",
+    { GITHUB_EVENT_NAME: "schedule", GITHUB_REF: "refs/heads/main" },
+    {},
+    null,
+  ],
+  [
+    "workflow_dispatch falls back to full without calling gh",
+    { GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_REF: "refs/heads/main" },
+    {},
+    null,
+  ],
+];
+for (const [label, env, responses, expected] of baseFixtures) {
+  deepStrictEqual(resolveBaseCommit(env, stubExec(responses)), expected, label);
+}
+
 const workflow = YAML.parse(readFileSync(".github/workflows/ci.yaml", "utf-8"));
 const e2e = YAML.parse(readFileSync(".github/workflows/e2e.yaml", "utf-8"));
 const fixtures = [
@@ -240,6 +468,10 @@ const fixtures = [
   [missingUnitDependencyFixture(workflow), "publish must depend on unit-tests"],
   [lateInstallFixture(workflow), "install dependencies before verify.sh"],
   [missingNodeFixture(workflow), "set up pinned Node 24"],
+  [
+    missingKnowledgeSkippedHandlingFixture(workflow),
+    "publish must depend on knowledge-postgres and allow it to be skipped",
+  ],
   [missingGalleryAxeFixture(workflow), "Console Gallery keyboard and axe"],
 ];
 for (const [fixture, expected] of fixtures) {
