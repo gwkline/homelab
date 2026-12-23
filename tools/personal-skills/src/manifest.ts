@@ -70,9 +70,7 @@ export const manifestEntries = (
     }));
   });
 
-// One line per entry, `<name> <allow|deny> [files...]`, the shape the shell
-// tool's `manifest <dir>` subcommand printed and scripts/check-personal-skills.sh
-// parses.
+// One line per entry in the CLI's `<name> <allow|deny> [files...]` format.
 export const renderManifest = (entries: readonly ManifestEntry[]): string =>
   entries
     .map((entry) => `${entry.name} ${entry.allow} ${entry.files.join(" ")}`)

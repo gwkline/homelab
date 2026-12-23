@@ -29,7 +29,7 @@ build_corpus.py machinery (imported, never copied where importable):
      register selection generalizes. Option [0] of every family is
      byte-identical to v3/v5 — the frozen primary holdout's prompt form
      stays the in-distribution default. Subject-carrying email forms keep
-     the 'email thread: "…"' carrier so leak_check.py's subject regex still
+     the 'email thread: "…"' carrier so leak-check.ts's subject regex still
      audits every one of them.
   5. INSTRUCTION MIX — general instruction data stays 25%, but rows whose
      request names a writing channel (email/text/tweet/blog/post/letter/
@@ -44,7 +44,7 @@ Reproducibility bars for this build (checked after it runs):
     2024: 3235, 2025: 6888, 2026: 6811), 5,996 text examples.
   - era-tagged rows: email ~1,064 (v5's count, same pool), text 0.
   - Frozen primary holdout untouched (sha 14013551…); secondary v4 rows
-    excluded from training with the same twin-leak discipline; leak_check
+    excluded from training with the same twin-leak discipline; leak-check.ts
     13/13 PASS required before training.
 
 New modalities (X/Twitter, Slack): NOT in this build. No X/Twitter toolset
