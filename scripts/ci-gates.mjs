@@ -193,7 +193,7 @@ const runtimeGateProblems = (workflow) => {
   }
   if (workflow.jobs?.["console-runtime-e2e"]) {
     const smoke = workflow.jobs["console-runtime-e2e"].steps?.find(
-      (step) => step.run === "./scripts/console-e2e-smoke.sh"
+      (step) => step.run === "node apps/console/e2e/runtime/main.ts"
     );
     if (smoke?.env?.CONSOLE_E2E_DISPOSABLE !== "1") {
       problems.push(
@@ -473,7 +473,7 @@ const missingGalleryAxeFixture = (workflow) => {
 const missingConsoleDisposableOptInFixture = (workflow) => {
   const copy = structuredClone(workflow);
   const smoke = copy.jobs["console-runtime-e2e"].steps.find(
-    (step) => step.run === "./scripts/console-e2e-smoke.sh"
+    (step) => step.run === "node apps/console/e2e/runtime/main.ts"
   );
   delete smoke.env?.CONSOLE_E2E_DISPOSABLE;
   return copy;

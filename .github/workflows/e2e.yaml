@@ -18,8 +18,6 @@ on:
       - packages/process/**
       - packages/telemetry/**
       - packages/victoriametrics/**
-      - scripts/console-e2e-smoke.sh
-      - scripts/lib/can-i.sh
       - package.json
       - package-lock.json
       - tsconfig.base.json
@@ -81,8 +79,7 @@ jobs:
           flag=console_e2e
           changed "${console_paths[@]}" oxfmt.config.ts
           flag=console_runtime_e2e
-          changed "${console_paths[@]}" deploy/console/base/rbac.yaml packages/api packages/domain packages/telemetry packages/victoriametrics \
-            scripts/console-e2e-smoke.sh scripts/lib/can-i.sh .dockerignore
+          changed "${console_paths[@]}" deploy/console/base/rbac.yaml packages/api packages/domain packages/telemetry packages/victoriametrics .dockerignore
 
   # Console production identity, read-only RBAC, live Kubernetes watches,
   # health, restart/reconnect, and browser behavior in disposable Kind.
@@ -110,7 +107,7 @@ jobs:
         env:
           CONSOLE_E2E_DISPOSABLE: "1"
           CONSOLE_E2E_KIND_OWNS_CLEANUP: "1"
-        run: ./scripts/console-e2e-smoke.sh
+        run: node apps/console/e2e/runtime/main.ts
 
   # The console's fixture world against a real API server (SP-17):
   # the seed manifests are generated from the same catalog the fake
