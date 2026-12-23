@@ -341,8 +341,16 @@ const scopeFixtures = [
     ["apps/factory/lib/labels.json"],
     {
       console: false,
-      workspaces: ["apps/factory/collector", "packages/domain"],
+      workspaces: [
+        "apps/factory/collector",
+        "apps/factory/orchestrator",
+        "packages/domain",
+      ],
     },
+  ],
+  [
+    ["deploy/factory/base/profile-code-pr.yaml"],
+    { console: false, workspaces: ["apps/factory/orchestrator"] },
   ],
   [
     ["apps/console/web/src/shell.ts"],
