@@ -1,30 +1,16 @@
-# k3s configuration, installed by bootstrap.sh as /etc/rancher/k3s/config.yaml
-# on every node. Agents ignore the server-only keys (k3s logs "Unknown flag ...
-# skipping"). Edit here and re-run bootstrap.sh; never hand-edit the node copy.
-# Host-specific values (tls-san) go in config.yaml.d/, also written by
-# bootstrap.sh.
-
-# Every LoadBalancer uses the Tailscale class, so servicelb only adds svclb
-# DaemonSet pods.
-disable:
-  - traefik
-  - servicelb
-
-# AES-CBC encryption of Secrets in the datastore. An existing cluster needs
-# the `k3s secrets-encrypt` steps in docs/runbook-server-cluster.md as well.
-secrets-encryption: true
-
-kube-apiserver-arg:
-  - audit-policy-file=/etc/rancher/k3s/audit-policy.yaml
-  - audit-log-path=/var/lib/rancher/k3s/server/logs/audit.log
-  - audit-log-maxage=30
-  - audit-log-maxbackup=10
-  - audit-log-maxsize=100
+# Shared k3s configuration, installed by bootstrap.sh as
+# /etc/rancher/k3s/config.yaml on every node (servers and agents).
+# Keep only keys accepted by both `k3s server` and `k3s agent` here:
+# k3s agent (v1.36.6+k3s1) fatally rejects server-only keys (`disable:`,
+# `secrets-encryption:`, `kube-apiserver-arg:`, etc.), which live in
+# bootstrap/k3s-server-config.yaml (installed under config.yaml.d/05-server.yaml
+# on servers only). KubeletConfiguration-only fields without CLI flags live in
+# bootstrap/kubelet-config.yaml.
 
 kubelet-arg:
   # Drop-in KubeletConfiguration for fields without CLI flags (such as
-  # imageMaximumGCAge). k3s merges this into its kubelet config-dir on top of
-  # 00-k3s-defaults.conf.
+  # imageMaximumGCAge and shutdownGracePeriod*). k3s merges this into its
+  # kubelet config-dir on top of 00-k3s-defaults.conf.
   - config=/etc/rancher/k3s/kubelet-config.yaml
   # The default image GC thresholds (85/80) sit at the eviction line, so pulls
   # raced eviction on a full disk. Start GC at 70% used, stop at 50%.
@@ -41,12 +27,3 @@ kubelet-arg:
   - pod-max-pids=4096
   # RuntimeDefault for every container that doesn't name a profile.
   - seccomp-default=true
-  # Graceful node shutdown: regular pods (Postgres) get 60s to stop, then
-  # critical pods get 30s.
-  - shutdown-grace-period=90s
-  - shutdown-grace-period-critical-pods=30s
-
-kube-controller-manager-arg:
-  # Finished pods are garbage-collected once more than 200 exist, which covers
-  # Jobs without ttlSecondsAfterFinished and Evicted pods.
-  - terminated-pod-gc-threshold=200

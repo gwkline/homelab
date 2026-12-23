@@ -4,6 +4,7 @@ import { RpcClientError } from "effect/rpc";
 import { UiRpc } from "effect/ui";
 
 import { AskClient, AskClientLive } from "./ask-client.ts";
+import { AskModelStatus } from "./ask-model-status.ts";
 
 export class AskHomelab extends UiRpc.CommandService<AskHomelab>()(
   "ask/AskHomelab",
@@ -17,4 +18,7 @@ export class AskHomelab extends UiRpc.CommandService<AskHomelab>()(
   }
 ) {}
 
-export const AskCommands = AskHomelab.layer.pipe(Layer.provide(AskClientLive));
+export const AskServices = Layer.merge(
+  AskHomelab.layer,
+  AskModelStatus.layer
+).pipe(Layer.provide(AskClientLive));
