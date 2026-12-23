@@ -18,14 +18,9 @@
   padding: 0 var(--s3);
   border: var(--hairline) solid var(--border);
   border-radius: var(--r-sm);
-  background: var(--surface);
+  background: var(--field);
   color: var(--fg);
   font: inherit;
-}
-
-.saved-filter-select select:focus-visible {
-  outline: calc(var(--hairline) + var(--hairline)) solid var(--accent);
-  outline-offset: var(--s1);
 }
 
 .saved-filter-actions {
