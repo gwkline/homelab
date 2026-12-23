@@ -5,7 +5,6 @@ import type { InstantSample, RangeQuery } from "./victoriametrics.ts";
 
 const HOUR = 3600;
 const fixtures = [
-  { desired: 1, label: "deployment", name: "console", profile: "steady" },
   {
     desired: 1,
     label: "deployment",
@@ -31,7 +30,7 @@ const fixtures = [
     name: "knowledge-ingest",
     profile: "steady",
   },
-  { desired: 3, label: "daemonset", name: "node-exporter", profile: "steady" },
+  { desired: 3, label: "daemonset", name: "node-exporter", profile: "outage" },
 ] as const;
 
 const families = [
@@ -78,9 +77,10 @@ export const uptimeSeries = ({
         let value: number = fixture.desired;
         if (!desiredQuery) {
           if (
-            fixture.profile === "incident" &&
-            hoursAgo >= 96 &&
-            hoursAgo < 100
+            (fixture.profile === "incident" &&
+              hoursAgo >= 96 &&
+              hoursAgo < 100) ||
+            (fixture.profile === "outage" && hoursAgo < 2)
           ) {
             value = 0;
           } else if (fixture.profile === "degraded" && hoursAgo < 16) {
