@@ -259,6 +259,77 @@ awk -F'\t' -v managed="$MANAGED_NS" '
   }
 ' "$graph" || fail "RBAC integrity check failed (see BROKEN/MISSING lines above)"
 
+echo "  applying the sandbox canary Job (purpose-built smoke fixture)"
+kubectl apply -f - >/dev/null <<'EOF'
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: manifest-smoke-canary
+  namespace: sandbox
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: manifest-smoke-canary
+  namespace: sandbox
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: manifest-smoke-canary
+  namespace: sandbox
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: manifest-smoke-canary
+subjects:
+  - kind: ServiceAccount
+    name: manifest-smoke-canary
+    namespace: sandbox
+---
+# Minimal admitted Job: proves the ServiceAccount resolves, the token is
+# projected, and a container actually runs and exits 0 in sandbox (PSA
+# restricted, default-deny ingress netpol).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  labels:
+    app: manifest-smoke-canary
+  name: manifest-smoke-canary
+  namespace: sandbox
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        app: manifest-smoke-canary
+    spec:
+      serviceAccountName: manifest-smoke-canary
+      automountServiceAccountToken: true
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: canary
+          image: busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+          command:
+            - sh
+            - -c
+            - "test -s /var/run/secrets/kubernetes.io/serviceaccount/namespace && echo smoke-canary-token-mounted"
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }
+            readOnlyRootFilesystem: true
+EOF
+
 echo "==> [6/7] ServiceAccount permission probes (kubectl auth can-i)"
 # can <sa> <verb> <resource> <namespace> <expect> [subresource]
 # A subresource goes in $6: `can-i get nodes/proxy` would ask about a node
@@ -334,76 +405,6 @@ can "agents:t3code-readonly" list configmaps "" no
 [ "$CAN_FAIL" -eq 0 ] || fail "permission probes failed (see output above)"
 
 echo "==> [7/7] runtime fixtures"
-echo "  applying the sandbox canary Job (purpose-built smoke fixture)"
-kubectl apply -f - >/dev/null <<'EOF'
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: manifest-smoke-canary
-  namespace: sandbox
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: manifest-smoke-canary
-  namespace: sandbox
-rules:
-  - apiGroups: [""]
-    resources: ["pods"]
-    verbs: ["get", "list"]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: manifest-smoke-canary
-  namespace: sandbox
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: manifest-smoke-canary
-subjects:
-  - kind: ServiceAccount
-    name: manifest-smoke-canary
-    namespace: sandbox
----
-# Minimal admitted Job: proves the ServiceAccount resolves, the token is
-# projected, and a container actually runs and exits 0 in sandbox (PSA
-# restricted, default-deny ingress netpol).
-apiVersion: batch/v1
-kind: Job
-metadata:
-  labels:
-    app: manifest-smoke-canary
-  name: manifest-smoke-canary
-  namespace: sandbox
-spec:
-  backoffLimit: 0
-  template:
-    metadata:
-      labels:
-        app: manifest-smoke-canary
-    spec:
-      serviceAccountName: manifest-smoke-canary
-      automountServiceAccountToken: true
-      restartPolicy: Never
-      securityContext:
-        runAsNonRoot: true
-        runAsUser: 65534
-        seccompProfile: { type: RuntimeDefault }
-      containers:
-        - name: canary
-          image: busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
-          command:
-            - sh
-            - -c
-            - "test -s /var/run/secrets/kubernetes.io/serviceaccount/namespace && echo smoke-canary-token-mounted"
-          resources:
-            requests: { cpu: 10m, memory: 16Mi }
-          securityContext:
-            allowPrivilegeEscalation: false
-            capabilities: { drop: ["ALL"] }
-            readOnlyRootFilesystem: true
-EOF
 echo "  canary permission probes (the fixture binding must grant and deny exactly)"
 can "sandbox:manifest-smoke-canary" get pods sandbox yes
 can "sandbox:manifest-smoke-canary" list pods sandbox yes

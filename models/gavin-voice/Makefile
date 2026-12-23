@@ -12,7 +12,7 @@ TAG ?= v2
 PORT ?= 8931
 ARCHIVE_PORT ?= 8932
 
-.PHONY: setup bootstrap-key instructions train merge eval serve serve-archive
+.PHONY: setup bootstrap-key instructions extract-blog leak-check train merge eval serve serve-archive
 
 ## Create the (gitignored, outside-repo) venv and download the base model.
 setup:
@@ -27,6 +27,14 @@ instructions:
 	$(HF) download yahma/alpaca-cleaned --repo-type dataset \
 	    --local-dir $(GAVIN_VOICE_LOCAL)/data/external/alpaca-cleaned
 	$(PY) $(MAKEFILE_DIR)scripts/mix_instructions.py
+
+## Extract local personal-site Markdown into the corpus.
+extract-blog:
+	GAVIN_VOICE_LOCAL="$(GAVIN_VOICE_LOCAL)" node "$(MAKEFILE_DIR)scripts/extract-blog.ts"
+
+## Audit the built train/valid corpus against both frozen holdouts.
+leak-check:
+	GAVIN_VOICE_LOCAL="$(GAVIN_VOICE_LOCAL)" node "$(MAKEFILE_DIR)scripts/leak-check.ts"
 
 ## Train the LoRA adapter (renders configs/lora_config.template.yaml).
 train:
