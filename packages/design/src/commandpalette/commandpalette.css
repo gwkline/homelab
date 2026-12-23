@@ -9,7 +9,7 @@
   justify-content: center;
   align-items: flex-start;
   padding-top: var(--s12);
-  background: color-mix(in srgb, var(--fg) 12%, transparent);
+  background: var(--scrim);
 }
 
 .palette-viewport {
@@ -24,18 +24,23 @@
   width: min(100%, calc(var(--s12) * 20));
   padding: var(--s3);
   border: var(--hairline) solid var(--border);
-  border-radius: var(--r-lg);
-  background: var(--surface);
-  box-shadow: var(--shadow-overlay);
+  border-radius: var(--r-2xl);
+  background: var(--raised);
+  box-shadow: var(--shadow-dialog);
 }
 
 .palette-input {
   padding: var(--s2) var(--s3);
   border: var(--hairline) solid var(--border);
   border-radius: var(--r-md);
-  background: var(--surface);
+  background: var(--field);
   color: var(--fg);
   font: inherit;
+}
+
+.palette-input::placeholder {
+  color: var(--fg-subtle);
+  opacity: 1;
 }
 
 .palette-hint {
