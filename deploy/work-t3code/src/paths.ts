@@ -19,23 +19,31 @@ const lstatOption = (
     Effect.mapError(() => migrationError("io", `cannot inspect ${target}`))
   );
 
+export const pathWithoutDotSegments = (input: string): string => {
+  const parts = input
+    .split(path.sep)
+    .filter((part) => part !== "" && part !== ".");
+  return path.isAbsolute(input)
+    ? `${path.sep}${parts.join(path.sep)}`
+    : parts.join(path.sep) || ".";
+};
+
 // Python's Path.resolve() with its default strict=False follows symlinks in
 // the part of the path that exists and leaves the rest to be appended. Node's
 // realpath requires the whole path to exist, so walk components and follow
-// each link explicitly. The visited set turns a link cycle into a refusal
-// instead of an unbounded walk.
+// each link explicitly, applying ".." only after following a link. Bound the
+// number of links as the kernel does when it opens the original path.
 export const resolveNonStrict = (
   fs: FileSystem.FileSystem,
   input: string
-): Effect.Effect<string, MigrationError> => {
-  const absolute = path.resolve(input);
-  const { root } = path.parse(absolute);
-  const parts = absolute.split(path.sep).filter((part) => part.length > 0);
-  const visited = new Set<string>();
-  let resolved = root;
-  const queue = [...parts];
-
-  return Effect.gen(function* resolveComponents() {
+): Effect.Effect<string, MigrationError> =>
+  Effect.gen(function* resolveComponents() {
+    const absolute = path.isAbsolute(input)
+      ? input
+      : `${process.cwd()}${path.sep}${input}`;
+    let resolved = path.parse(absolute).root;
+    const queue = absolute.split(path.sep).filter((part) => part.length > 0);
+    let links = 0;
     while (queue.length > 0) {
       const part = queue.shift();
       if (part === undefined) {
@@ -51,14 +59,15 @@ export const resolveNonStrict = (
       const next = path.join(resolved, part);
       const info = yield* lstatOption(fs, next);
       if (Option.isNone(info)) {
-        return path.resolve(next, ...queue);
+        resolved = next;
+        continue;
       }
       const { value } = info;
       if (value.type === "SymbolicLink") {
-        if (visited.has(next)) {
+        links += 1;
+        if (links > 40) {
           return yield* migrationError("path", `symlink loop at ${next}`);
         }
-        visited.add(next);
         const target = yield* fs
           .readLink(next)
           .pipe(
@@ -79,7 +88,6 @@ export const resolveNonStrict = (
     }
     return resolved;
   });
-};
 
 // Python's is_relative_to is a lexical containment test on already-resolved
 // paths, which is exactly what path.relative answers without following links

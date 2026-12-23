@@ -22,6 +22,7 @@
     { "path": "packages/victoriametrics" },
     { "path": "scripts/ci" },
     { "path": "tools/failover-drill" },
-    { "path": "tools/new-job" }
+    { "path": "tools/new-job" },
+    { "path": "tools/t3code" }
   ]
 }
