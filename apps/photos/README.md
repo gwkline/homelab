@@ -21,11 +21,15 @@ A nonzero `shared_files` count means files in the second folder refer to the sam
 
 ## Check storage on the Linux media host
 
-Before staging a batch, use the dedicated filesystem's absolute mount point and the UUID recorded independently when provisioning it. The check needs util-linux findmnt and a filesystem with a standard UUID, such as ext4. Pass the batch in decimal GB rounded up. Use zero for a current headroom check.
+Before staging a batch, use the dedicated filesystem's absolute mount point and the UUID recorded independently when provisioning it. The check needs Node.js 24, util-linux `findmnt`, GNU `stat` and a filesystem with a standard UUID, such as ext4. Pass the batch in decimal GB rounded up. Use zero for a current headroom check.
 
 ```sh
-python3 apps/photos/storage.py "$MEDIA_MOUNT" "$EXPECTED_UUID" --incoming-gb 500
+npm ci
+npm run build -w apps/photos
+node apps/photos/dist/storage.mjs "$MEDIA_MOUNT" "$EXPECTED_UUID" --incoming-gb 500
 ```
+
+Build from the repository root or use the installed `/opt/photos-monitor/storage.mjs`. The bundles don't require npm or a checkout on the storage host.
 
 Only exit 0 passes. The check rejects root, missing or unexpected filesystems, read-only mounts and less than 25% available space after allowing 20% overhead on the batch. It never creates a directory. This point-in-time check cannot guarantee future mount availability, distinct physical hardware or user write permissions. Require a dedicated local volume with a mount dependency and test a missing mount before enabling ingestion. Monitor the physical filesystem separately.
 
@@ -93,10 +97,16 @@ This file stays on the host. No endpoint or Console mount is enabled. Export onl
 ### Activation checklist
 
 1. Keep the units inactive until the host, mount UUID and protected credential delivery are available. Use a dedicated unprivileged account and group named `photos-monitor`. Allow it to traverse the mount point and read its filesystem identity without granting permission to read originals. Verify that findmnt returns the expected UUID under that account.
-2. Install `monitor.py` and `storage.py` from this directory under `/opt/photos-monitor`, owned by root and read-only to the service account. Place both units in `/etc/systemd/system`. Set `MEDIA_MOUNT` and `MEDIA_UUID` in a root-owned `/etc/photos-monitor/volume.conf` using the dedicated mount and its independently recorded UUID.
+2. Install Node.js 24 at `/usr/bin/node`, util-linux `findmnt` and GNU `stat`. Build from the chosen revision with the commands above. Install `dist/monitor.mjs` and `dist/storage.mjs` under `/opt/photos-monitor`, owned by root and read-only to the service account. Place both units in `/etc/systemd/system`. Set `MEDIA_MOUNT` and `MEDIA_UUID` in a root-owned `/etc/photos-monitor/volume.conf` using the dedicated mount and its independently recorded UUID.
 3. The [inventory](../../docs/secrets-inventory.md) identifies the existing topic. A protected bridge from External Secrets to the host is not provisioned here. Use a root-only credential file at `/etc/photos-monitor/notify-url` with [systemd LoadCredential](https://man7.org/linux/man-pages/man5/systemd.exec.5.html). Never put the URL in unit arguments, environment variables, logs or Git. Only HTTPS on ntfy.sh with a single 22–64 character topic is supported.
 4. Validate the units with `systemd-analyze verify` on the target. After daemon reload, start the service once and confirm receipt on a subscribed phone over cellular. On a disposable host, exercise a missing mount and recovery while Console is unavailable. Confirm the system disk reading agrees with available blocks on the host. Enable the timer only after the checks pass. Record receipt times privately.
 5. Exit 0 means the checks passed. Exit 1 means a disk needs attention. Exit 2 means reporting failed. A successful HTTP response does not prove the phone received an alert. If the disk is low, pause new imports and investigate growth without deleting originals.
+
+### Upgrade and rollback
+
+Before replacing an existing installation, stop `photos-disk.timer` and let any active check finish. Save the installed units and any executable files you will overwrite in a root-owned rollback directory outside systemd's unit search path. Keep the previous runtime: for the Python installation, leave `/opt/photos-monitor/monitor.py`, `/opt/photos-monitor/storage.py` and `/usr/bin/python3` in place. Keep the same service account, mount configuration, credential and state directory; the new monitor reads the existing `last.json` and writes the same `disk.json` format.
+
+To roll back, stop the timer, let any active check finish, restore the saved units and their matching executable files, then run `systemctl daemon-reload`. Verify one check with `systemctl start photos-disk.service` before restarting `photos-disk.timer`. Do not delete the state directory or copy the credential into the rollback directory.
 
 ### Console capacity reader
 
