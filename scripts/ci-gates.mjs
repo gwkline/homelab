@@ -210,10 +210,9 @@ const validateProblems = (workflow) => {
   return [...problems, ...fixtureDependencyProblems(workflow, steps)];
 };
 
-const browserGatePresent = (steps, name, command) => {
+const browserGatePresent = (steps, install, name, command) => {
   const browserIndex = steps.findIndex(
-    (step) =>
-      step.run === "npx playwright install chromium" && step.if === consoleScope
+    (step) => step.run === install && step.if === consoleScope
   );
   return (
     browserIndex !== -1 &&
@@ -236,6 +235,7 @@ const galleryGateProblems = (workflow) => {
   if (
     !browserGatePresent(
       gallery,
+      "npx playwright install chromium",
       galleryName,
       "npx playwright test --config apps/console/e2e/overview/playwright.config.ts apps/console/e2e/overview/data-primitives.spec.ts apps/console/e2e/overview/primitives-a11y.spec.ts"
     ) ||
@@ -248,6 +248,7 @@ const galleryGateProblems = (workflow) => {
   if (
     !browserGatePresent(
       check,
+      "npx playwright install --only-shell chromium",
       "Console production build, budgets, and production smoke",
       "vite build && npm run perf"
     )
@@ -854,6 +855,14 @@ const fixtures = [
   ],
   [missingGalleryAxeFixture(workflow), "Console Gallery keyboard and axe"],
 ];
+const missingHeadlessShell = structuredClone(workflow);
+missingHeadlessShell.jobs.check.steps.find(
+  (step) => step.run === "npx playwright install --only-shell chromium"
+).run = "npx playwright install --no-shell chromium";
+fixtures.push([
+  missingHeadlessShell,
+  "Console production gate must run after scoped Chromium installation in check",
+]);
 const missingDeployerScope = structuredClone(workflow);
 delete missingDeployerScope.jobs.validate.steps.find(
   (step) => step.run === "./scripts/verify.sh"
