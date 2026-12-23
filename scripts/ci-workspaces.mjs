@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
+import nodePath from "node:path";
 
 const readJson = (path) =>
   JSON.parse(readFileSync(new URL(`../${path}`, import.meta.url), "utf-8"));
@@ -78,24 +79,98 @@ export const scopeForPaths = (paths) => {
   };
 };
 
+const commitShaPattern = /^[a-f0-9]{40}$/u;
+
+const runCommand = (command, args) =>
+  spawnSync(command, args, { encoding: "utf-8" });
+
+const mainRunEvents = new Set(["push", "schedule", "workflow_dispatch"]);
+
+export const resolveBaseCommit = (env = process.env, exec = runCommand) => {
+  const event = env.GITHUB_EVENT_NAME;
+  if (event === "pull_request") {
+    const base = env.PR_BASE ?? "";
+    return commitShaPattern.test(base) ? base : null;
+  }
+  if (event !== "push" || env.GITHUB_REF !== "refs/heads/main") {
+    return null;
+  }
+  const runs = exec("gh", [
+    "run",
+    "list",
+    "--workflow",
+    "ci.yaml",
+    "--branch",
+    "main",
+    "--status",
+    "success",
+    "--limit",
+    "10",
+    "--json",
+    "headSha,event",
+  ]);
+  if (runs.status !== 0) {
+    console.warn(
+      "Last green main CI run lookup failed; running full workspace checks"
+    );
+    return null;
+  }
+  let base = "";
+  try {
+    const list = JSON.parse(runs.stdout || "[]");
+    base = list.find((run) => mainRunEvents.has(run?.event))?.headSha ?? "";
+  } catch {
+    console.warn(
+      "Last green main CI run output was invalid; running full workspace checks"
+    );
+    return null;
+  }
+  if (!commitShaPattern.test(base)) {
+    console.warn(
+      "No prior green main CI run found; running full workspace checks"
+    );
+    return null;
+  }
+  const head = exec("git", ["rev-parse", "HEAD"]);
+  if (head.status !== 0 || head.stdout.trim() === base) {
+    console.warn(
+      "HEAD matches last green main CI run; running full workspace checks"
+    );
+    return null;
+  }
+  const ancestor = exec("git", ["merge-base", "--is-ancestor", base, "HEAD"]);
+  if (ancestor.status !== 0) {
+    console.warn(
+      "Last green main commit is not an ancestor of HEAD; running full workspace checks"
+    );
+    return null;
+  }
+  return base;
+};
+
 const changedPaths = () => {
-  const base = process.env.PR_BASE ?? "";
-  if (
-    process.env.GITHUB_EVENT_NAME !== "pull_request" ||
-    !/^[a-f0-9]{40}$/u.test(base)
-  ) {
+  const base = resolveBaseCommit();
+  if (!base) {
     return null;
   }
-  const diff = spawnSync(
-    "git",
-    ["diff", "--no-renames", "--name-only", "-z", base, "HEAD", "--"],
-    { encoding: "utf-8" }
-  );
+  const diff = runCommand("git", [
+    "diff",
+    "--no-renames",
+    "--name-only",
+    "-z",
+    base,
+    "HEAD",
+    "--",
+  ]);
   if (diff.status !== 0) {
-    console.warn("PR base diff unavailable; running full workspace checks");
+    console.warn("Base diff unavailable; running full workspace checks");
     return null;
   }
-  return diff.stdout.split("\0").filter(Boolean);
+  const paths = diff.stdout.split("\0").filter(Boolean);
+  console.log(
+    `Scoped against ${base.slice(0, 12)} (${paths.length} changed file(s))`
+  );
+  return paths;
 };
 
 const npm = (...args) => {
@@ -152,7 +227,11 @@ const runScoped = (operation) => {
   }
 };
 
-if (import.meta.main) {
+const isMain =
+  Boolean(process.argv[1]) &&
+  import.meta.filename === nodePath.resolve(process.argv[1]);
+
+if (isMain) {
   const [operation] = process.argv.slice(2);
   if (operation === "scope") {
     const scope = scopeForPaths(changedPaths());
