@@ -35,7 +35,7 @@ env:
 
 jobs:
   check:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || 'coreload-fast-2core-4thread-8gb' }}
     permissions:
       contents: read
       actions: read
@@ -113,7 +113,7 @@ jobs:
           key: ${{ steps.tsbuildinfo.outputs.cache-primary-key }}
 
   console-gallery:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || 'coreload-fast-2core-4thread-8gb' }}
     permissions:
       contents: read
       actions: read
@@ -142,7 +142,7 @@ jobs:
         run: npx playwright test --config apps/console/e2e/overview/playwright.config.ts apps/console/e2e/overview/data-primitives.spec.ts apps/console/e2e/overview/primitives-a11y.spec.ts
 
   unit-tests:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || 'coreload-fast-2core-4thread-8gb' }}
     permissions:
       contents: read
       actions: read
@@ -172,7 +172,7 @@ jobs:
         run: node scripts/ci-workspaces.mjs test
 
   unit-tests-shard-2:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || 'coreload-fast-2core-4thread-8gb' }}
     permissions:
       contents: read
       actions: read
@@ -206,7 +206,7 @@ jobs:
   knowledge-postgres:
     needs: [changes]
     if: needs.changes.outputs.knowledge_postgres == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || 'coreload-fast-2core-4thread-8gb' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -239,7 +239,7 @@ jobs:
         run: npm test -w apps/knowledge
 
   validate:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || 'coreload-fast-2core-4thread-8gb' }}
     permissions:
       contents: read
     steps:
@@ -311,7 +311,7 @@ jobs:
           fi
 
   shell-fixtures:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || 'coreload-fast-2core-4thread-8gb' }}
     permissions:
       contents: read
     steps:
@@ -342,7 +342,7 @@ jobs:
   # run, so a failed build is retried by the next push. Scheduled and manual
   # runs rebuild everything.
   changes:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || 'coreload-fast-2core-4thread-8gb' }}
     permissions:
       contents: read
       actions: read
@@ -395,7 +395,7 @@ jobs:
   renovate:
     needs: [changes]
     if: needs.changes.outputs.renovate == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || 'coreload-fast-2core-4thread-8gb' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -444,7 +444,7 @@ jobs:
     strategy:
       matrix:
         image: ${{ fromJSON(needs.changes.outputs.images) }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || 'coreload-fast-2core-4thread-8gb' }}
     permissions:
       contents: read
     steps:
@@ -494,7 +494,7 @@ jobs:
       fail-fast: false
       matrix:
         image: ${{ fromJSON(needs.changes.outputs.images) }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || 'coreload-fast-2core-4thread-8gb' }}
     permissions:
       contents: read
       packages: write
@@ -591,7 +591,7 @@ jobs:
       - renovate
       - build
       - publish
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || 'coreload-fast-2core-4thread-8gb' }}
     steps:
       - name: Require Console and repository checks
         run: |
