@@ -6,8 +6,6 @@ import {
   writeFileSync,
 } from "node:fs";
 
-import { parseAllDocuments } from "yaml";
-
 const [tool, ...args] = process.argv.slice(2);
 const { FIXTURE_CASE: scenario, FIXTURE_TRACE: trace } = process.env;
 if (!scenario || !trace) {
@@ -290,6 +288,7 @@ if (tool === "git") {
       break;
     }
     case "create": {
+      const { parseAllDocuments } = await import("yaml");
       json({
         kind: "List",
         items: parseAllDocuments(input ?? "").map((doc) => doc.toJSON()),
