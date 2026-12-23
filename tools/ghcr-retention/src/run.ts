@@ -125,6 +125,7 @@ export const runRetention = (
     // failure leaves GHCR untouched rather than half-pruned.
     for (const packageName of packages) {
       const listed = yield* listContainerVersions({
+        maxPages: Number.POSITIVE_INFINITY,
         owner,
         ownerKind,
         packageName,
