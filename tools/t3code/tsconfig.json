@@ -1,0 +1,7 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "include": ["agent-state-cli.ts", "docker-port-client.ts", "tests/**/*.ts"]
+}

@@ -1,0 +1,15 @@
+{
+  "name": "photos",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild storage=src/storage-cli.ts monitor=src/monitor-cli.ts --bundle --platform=node --target=node24 --format=esm --out-extension:.js=.mjs --outdir=dist",
+    "test": "npm run build && node --test tests/*.test.ts",
+    "typecheck": "effect-tsgo tsc -p ."
+  },
+  "dependencies": {
+    "@effect/platform-node": "4.2.1",
+    "effect": "4.2.1"
+  }
+}
