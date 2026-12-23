@@ -4,8 +4,9 @@
 #
 # Usage: ./scripts/recovery-drill.sh [--from <unix-epoch>]
 #   --from  drill start time, so the total includes node bootstrap
-# Needs kubectl + helm, KUBECONFIG for the new cluster, and the 1Password
-# service-account token (OP_SERVICE_ACCOUNT_TOKEN, or pasted at the prompt).
+# Needs kubectl + helm, Node 24 and the prebuilt image-policy launchers,
+# KUBECONFIG for the new cluster, and the 1Password service-account token
+# (OP_SERVICE_ACCOUNT_TOKEN, or pasted at the prompt).
 set -eu
 
 # renovate: datasource=helm depName=tailscale-operator registryUrl=https://pkgs.tailscale.com/helmcharts
@@ -45,10 +46,15 @@ done
 
 command -v kubectl >/dev/null 2>&1 || fail "kubectl not found"
 command -v helm >/dev/null 2>&1 || fail "helm not found"
-command -v python3 >/dev/null 2>&1 || fail "python3 not found"
+command -v node >/dev/null 2>&1 || fail "Node 24 is required on the drill driver"
+[ "$(node -p 'process.versions.node.split(".")[0]')" = 24 ] ||
+  fail "Node 24 is required on the drill driver"
 [ -n "${KUBECONFIG:-}" ] || fail "Set KUBECONFIG to the intended cluster before a recovery drill"
 
 cd "$(dirname "$0")/.." || exit 1
+
+[ -r deploy/image-policy/dist/harden-main.mjs ] ||
+  fail "Build image-policy launchers before the drill: npm ci && npm run build -w @homelab/image-policy"
 
 kubectl get nodes >/dev/null 2>&1 ||
   fail "cluster unreachable — run bootstrap/bootstrap.sh server first, then export KUBECONFIG"
@@ -102,7 +108,7 @@ helm upgrade --install policy-controller sigstore/policy-controller $POLICY_HELM
   --namespace cosign-system --create-namespace \
   --version "$POLICY_CHART_VERSION" \
   --values deploy/image-policy/values.yaml
-python3 deploy/image-policy/harden.py --kubeconfig "$KUBECONFIG"
+node deploy/image-policy/dist/harden-main.mjs --kubeconfig "$KUBECONFIG"
 kubectl -n cosign-system rollout status deploy/policy-controller-webhook --timeout="$PROXY_TIMEOUT"
 end_stage
 

@@ -1,18 +1,40 @@
-import { pathToFileURL } from "node:url";
+#!/usr/bin/env node
 
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import { ProcessLive } from "@homelab/process/live";
-import { Effect, Layer } from "effect";
+import { Console, Effect, Exit, Layer, Runtime } from "effect";
+import { CliError, CliOutput } from "effect/cli";
 
+import { reportFailure } from "./errors.ts";
 import { hardenProgram } from "./harden.ts";
 
-const invokedDirectly =
-  process.argv[1] !== undefined &&
-  import.meta.url === pathToFileURL(process.argv[1]).href;
+const Live = Layer.provideMerge(ProcessLive, NodeServices.layer);
+const formatter = CliOutput.defaultFormatter({ colors: false });
+const output = CliOutput.layerPresenter({
+  present: (event) =>
+    event._tag === "InvalidInvocation"
+      ? Console.error(formatter.formatErrors(event.errors))
+      : CliOutput.defaultPresenter.present(event),
+});
 
-// The README runs this helper after every Helm upgrade. ProcessLive supplies
-// the kubectl boundary; NodeServices supplies signal handling and stdio.
-if (invokedDirectly) {
-  const Live = Layer.provideMerge(ProcessLive, NodeServices.layer);
-  NodeRuntime.runMain(hardenProgram.pipe(Effect.provide(Live)));
-}
+NodeRuntime.runMain(
+  hardenProgram.pipe(
+    Effect.provide(Layer.merge(Live, output)),
+    Effect.tapCause(reportFailure)
+  ),
+  {
+    disableErrorReporting: true,
+    teardown: (exit, onExit) => {
+      const result = Exit.findError(exit);
+      if (
+        result._tag === "Success" &&
+        result.success instanceof CliError.ShowHelp &&
+        result.success.errors.length > 0
+      ) {
+        onExit(2);
+      } else {
+        Runtime.defaultTeardown(exit, onExit);
+      }
+    },
+  }
+);
