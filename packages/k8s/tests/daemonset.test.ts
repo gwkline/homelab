@@ -11,13 +11,13 @@ import type { DaemonSet } from "@homelab/domain/daemonset";
 import type { Endpoint } from "@homelab/k8s/endpoint";
 import type { ResourceEvent } from "@homelab/k8s/errors";
 import { kindFor, registeredKinds } from "@homelab/k8s/registry";
-import { watchKind } from "@homelab/k8s/watch-kind";
 import { Effect, FileSystem, Layer, Logger, Stream } from "effect";
 import type { Scope } from "effect";
 import { FetchHttpClient, HttpClient } from "effect/http";
 import { assert } from "vitest";
 
 import { daemonSetSpec, decodeDaemonSet } from "../src/kinds/daemonset.ts";
+import { watchWireKind } from "./wire-reconnect.ts";
 
 // One list body and the watch lines that follow it, indexed by the attempt
 // that requested them: the server answers the way a real one does, closing
@@ -144,7 +144,7 @@ const watchOf = (
   client: HttpClient.HttpClient,
   fs: FileSystem.FileSystem
 ) =>
-  watchKind(client, endpointFor(api), daemonSetSpec).pipe(
+  watchWireKind(client, endpointFor(api), daemonSetSpec).pipe(
     Stream.provideService(FileSystem.FileSystem, fs)
   );
 

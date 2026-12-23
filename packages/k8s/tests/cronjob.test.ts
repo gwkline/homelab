@@ -16,8 +16,8 @@ import { assert } from "vitest";
 
 import { cronJobSpec, decodeCronJob } from "../src/kinds/cronjob.ts";
 import { kindFor, registeredKinds } from "../src/registry.ts";
-import { watchKind } from "../src/watch-kind.ts";
 import { startFakeApi } from "./fake-api.ts";
+import { watchWireKind } from "./wire-reconnect.ts";
 
 const fullCronJob = (name: string) => ({
   metadata: {
@@ -260,7 +260,7 @@ it.live(
         Stream.runCollect(
           Stream.take(
             Stream.provideService(
-              watchKind(client, endpoint, cronJobSpec),
+              watchWireKind(client, endpoint, cronJobSpec),
               FileSystem.FileSystem,
               fs
             ),
