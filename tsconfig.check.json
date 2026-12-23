@@ -19,6 +19,7 @@
     { "path": "packages/telemetry" },
     { "path": "packages/victoriametrics" },
     { "path": "tools/failover-drill" },
+    { "path": "tools/new-job" },
     { "path": "tools/t3code" }
   ]
 }
