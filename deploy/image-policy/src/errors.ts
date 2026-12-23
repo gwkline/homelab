@@ -1,4 +1,4 @@
-import { Data, Schema } from "effect";
+import { Cause, Console, Data, Effect, Runtime, Schema } from "effect";
 
 // Every way the image-policy tools can refuse to continue. The kinds stay
 // distinct because the operator acts on them differently: a fail-open policy
@@ -13,7 +13,6 @@ export const ImagePolicyErrorKinds = Schema.Literals([
   "webhook-count",
   "kubectl",
   "verify",
-  "usage",
 ]);
 export type ImagePolicyErrorKind = typeof ImagePolicyErrorKinds.Type;
 
@@ -29,3 +28,19 @@ export const imagePolicyError = (
   kind: ImagePolicyErrorKind,
   message: string
 ): ImagePolicyError => new ImagePolicyError({ kind, message });
+
+export const reportFailure = <E>(
+  cause: Cause.Cause<E>
+): Effect.Effect<void> => {
+  if (Cause.hasInterruptsOnly(cause)) {
+    return Effect.void;
+  }
+  const error = Cause.squash(cause);
+  return Runtime.getErrorReported(error)
+    ? Console.error(
+        error instanceof ImagePolicyError
+          ? error.message
+          : "Unexpected image-policy failure"
+      )
+    : Effect.void;
+};

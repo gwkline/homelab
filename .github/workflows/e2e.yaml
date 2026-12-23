@@ -8,17 +8,16 @@ on:
     paths:
       - deploy/**
       - clusters/**
-      - scripts/manifest-smoke.sh
+      - "scripts/ci/manifest-smoke*.ts"
       - apps/console/**
       - packages/api/**
       - packages/design/**
       - packages/domain/**
       - packages/fixtures/**
       - packages/k8s/**
+      - packages/process/**
       - packages/telemetry/**
       - packages/victoriametrics/**
-      - scripts/console-e2e-smoke.sh
-      - scripts/lib/can-i.sh
       - package.json
       - package-lock.json
       - tsconfig.base.json
@@ -74,14 +73,13 @@ jobs:
           }
 
           flag=manifest_smoke
-          changed deploy clusters scripts/manifest-smoke.sh
+          changed deploy clusters 'scripts/ci/manifest-smoke*.ts' packages/process package.json package-lock.json
 
           console_paths=(apps/console packages/fixtures packages/k8s packages/design package.json package-lock.json tsconfig.base.json)
           flag=console_e2e
           changed "${console_paths[@]}" oxfmt.config.ts
           flag=console_runtime_e2e
-          changed "${console_paths[@]}" deploy/console/base/rbac.yaml packages/api packages/domain packages/telemetry packages/victoriametrics \
-            scripts/console-e2e-smoke.sh scripts/lib/can-i.sh .dockerignore
+          changed "${console_paths[@]}" deploy/console/base/rbac.yaml packages/api packages/domain packages/telemetry packages/victoriametrics .dockerignore
 
   # Console production identity, read-only RBAC, live Kubernetes watches,
   # health, restart/reconnect, and browser behavior in disposable Kind.
@@ -109,7 +107,7 @@ jobs:
         env:
           CONSOLE_E2E_DISPOSABLE: "1"
           CONSOLE_E2E_KIND_OWNS_CLEANUP: "1"
-        run: ./scripts/console-e2e-smoke.sh
+        run: node apps/console/e2e/runtime/main.ts
 
   # The console's fixture world against a real API server (SP-17):
   # the seed manifests are generated from the same catalog the fake
@@ -162,6 +160,11 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           cluster_name: manifest-smoke
@@ -170,7 +173,7 @@ jobs:
           node_image: kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed
           kubectl_version: v1.36.6
       - name: Smoke the rendered manifests against the API server
-        run: ./scripts/manifest-smoke.sh
+        run: node scripts/ci/manifest-smoke.ts
 
   e2e:
     if: always()
