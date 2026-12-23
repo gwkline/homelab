@@ -1,5 +1,5 @@
 #!/bin/sh
-# Deploys the newest commit on main whose CI succeeded: renders the targets at
+# Deploys the newest commit on main whose CI and E2E succeeded: renders the targets at
 # that commit, pins each homelab image to the signed build of its inputs, dry
 # runs the result through admission, applies it server-side, and waits for the
 # workloads to roll out. The deployer CronJob runs this every 3 minutes;
@@ -35,9 +35,8 @@ cd "$work/repo"
 git rev-list --first-parent --max-count="$depth" HEAD >"$work/commits"
 head=$(sed -n 1p "$work/commits")
 
-# One anonymous GitHub API call per pass (the limit is 60 an hour). A commit is
-# green when any of its CI runs succeeded, the rule CI's `changes` job uses to
-# decide which images to rebuild.
+# CI success remains the source of image build history, even if E2E blocked
+# deploying the commit that built an image.
 if ! curl -fsS -o "$work/ci-runs.json" "https://api.github.com/repos/${repo}/actions/workflows/ci.yaml/runs?branch=main&per_page=100"; then
   echo "cannot read CI runs from the GitHub API; applying nothing" >&2
   exit 1
@@ -47,12 +46,22 @@ if ! ci_runs <"$work/ci-runs.json" >"$work/runs"; then
   exit 1
 fi
 awk '$3 == "success" { print $1 }' "$work/runs" >"$work/green"
-echo "main @ $(short "$head"): newest ci run $(ci_state "$head" "$work/runs")"
-if ! sha=$(newest_green "$work/commits" "$work/green"); then
-  echo "no commit in the last $depth on main has green ci; applying nothing" >&2
+if ! curl -fsS -o "$work/e2e-runs.json" "https://api.github.com/repos/${repo}/actions/workflows/e2e.yaml/runs?branch=main&per_page=100"; then
+  echo "cannot read E2E runs from the GitHub API; applying nothing" >&2
   exit 1
 fi
-echo "deploying $(short "$sha"): the newest commit with a successful ci run"
+if ! ci_runs e2e <"$work/e2e-runs.json" >"$work/e2e-runs"; then
+  echo "cannot parse E2E runs from the GitHub API; applying nothing" >&2
+  exit 1
+fi
+green_with_e2e "$work/green" "$work/e2e-runs" >"$work/deployable"
+echo "main @ $(short "$head"): newest ci run $(ci_state "$head" "$work/runs")"
+echo "main @ $(short "$head"): newest e2e run $(ci_state "$head" "$work/e2e-runs")"
+if ! sha=$(newest_green "$work/commits" "$work/deployable"); then
+  echo "no commit in the last $depth on main has green ci and e2e; applying nothing" >&2
+  exit 1
+fi
+echo "deploying $(short "$sha"): the newest commit with successful ci and e2e runs"
 checkout_targets "$sha" "$targets"
 
 # Rendering keeps each base's labels and namespace. kustomize writes to a file

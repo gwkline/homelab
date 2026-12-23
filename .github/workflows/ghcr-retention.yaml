@@ -1,6 +1,6 @@
 name: ghcr-retention
 
-# Prunes old image versions from GHCR (scripts/ghcr-retention.sh). Scheduled
+# Prunes old image versions from GHCR (tools/ghcr-retention/src/main.ts). Scheduled
 # runs only list what they would delete until the repository variable
 # GHCR_RETENTION_DELETE is "true"; a manual run deletes when asked to.
 on:
@@ -28,13 +28,18 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Prune
         env:
           GH_TOKEN: ${{ github.token }}
           DELETE: ${{ (github.event_name == 'workflow_dispatch' && inputs.delete) || (github.event_name == 'schedule' && vars.GHCR_RETENTION_DELETE == 'true') }}
         run: |
           if [ "${DELETE}" = true ]; then
-            ./scripts/ghcr-retention.sh --delete
+            node tools/ghcr-retention/src/main.ts --delete
           else
-            ./scripts/ghcr-retention.sh
+            node tools/ghcr-retention/src/main.ts
           fi
