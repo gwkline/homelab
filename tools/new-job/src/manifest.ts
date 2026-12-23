@@ -4,11 +4,10 @@ import type { NewJobRequest } from "./args.ts";
 import { newJobError } from "./errors.ts";
 import type { NewJobError } from "./errors.ts";
 
-// The manifest scripts/new-job.sh wrote by hand, now one typed contract. The
-// job runs the ops image inside a clone, so its shape is fixed: the operator
-// only chooses the name, the repo and the command. Every enumerated field is a
-// literal set so a rendering mistake fails to decode instead of reaching the
-// cluster as free text.
+// Typed contract for one-off sandbox Jobs. The job runs the ops image inside a
+// clone, so its shape is fixed: the operator only chooses the name, the repo
+// and the command. Every enumerated field is a literal set so a rendering
+// mistake fails to decode instead of reaching the cluster as free text.
 const OPS_IMAGE = "ghcr.io/gwkline/homelab/ops:latest";
 
 // The clone the entrypoint changes into comes from the repo's last path
