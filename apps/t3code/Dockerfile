@@ -9,14 +9,14 @@ COPY tools/resource-guard/ tools/resource-guard/
 COPY tools/build-shims/ tools/build-shims/
 RUN sh tools/resource-guard/build.sh /guard
 
-FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS agent-state
+FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS t3code-tools
 WORKDIR /src
 COPY package.json package-lock.json ./
-# The process workspace provides the lockfile-pinned Effect Node adapter.
-COPY packages/process/package.json packages/process/
-RUN npm ci -w packages/process --include-workspace-root --no-audit --no-fund
-COPY tools/t3code/agent-state.ts tools/t3code/agent-state-cli.ts tools/t3code/
-RUN ./node_modules/.bin/esbuild tools/t3code/agent-state-cli.ts --bundle --platform=node --target=node24 --format=esm --outfile=/agent-state.mjs
+COPY tools/t3code/package.json tools/t3code/
+RUN npm ci -w tools/t3code --include-workspace-root --no-audit --no-fund
+COPY tools/t3code/agent-state.ts tools/t3code/agent-state-cli.ts tools/t3code/docker-port-client.mjs tools/t3code/docker-port-client.ts tools/t3code/
+RUN ./node_modules/.bin/esbuild tools/t3code/agent-state-cli.ts --bundle --platform=node --target=node24 --format=esm --outfile=/agent-state.mjs \
+  && ./node_modules/.bin/esbuild tools/t3code/docker-port-client.mjs --bundle --platform=node --target=node24 --format=esm --outfile=/docker-port-client.mjs
 
 FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
@@ -112,12 +112,11 @@ COPY apps/shared/workspace-lib.sh /usr/local/lib/workspace-lib.sh
 COPY apps/shared/skills-lib.sh /usr/local/lib/skills-lib.sh
 COPY --from=guard-build /guard/ /usr/local/lib/work-resource-guard/
 COPY apps/shared/work-resource-guard-profile.sh /etc/profile.d/work-resource-guard.sh
-COPY apps/t3code/docker-port-client.py /usr/local/lib/docker-port-client.py
 COPY apps/t3code/systemd-inhibit-stub.sh /usr/local/bin/systemd-inhibit
 RUN chmod 0755 /usr/local/bin/systemd-inhibit \
   && /usr/local/bin/systemd-inhibit --what=sleep /bin/echo inhibit-smoke-ok
 COPY apps/t3code/agent-state.sh /usr/local/lib/agent-state.sh
-COPY --from=agent-state /agent-state.mjs /usr/local/lib/agent-state.mjs
+COPY --from=t3code-tools /agent-state.mjs /docker-port-client.mjs /usr/local/lib/
 COPY apps/t3code/opencode-auth.sh /usr/local/lib/opencode-auth.sh
 COPY apps/t3code/init-workspace.sh /usr/local/bin/init-workspace
 RUN chmod +x /usr/local/bin/init-workspace \
