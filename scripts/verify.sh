@@ -120,7 +120,7 @@ check_static() {
   # Egress is public-internet-minus-private-ranges (docs/egress-policy.md): a
   # SaaS CIDR goes stale without notice. Only 0.0.0.0/0 and private/special
   # ranges may appear as an ipBlock cidr.
-  if grep -rnE 'cidr:' deploy/ | awk '
+  if grep -rnE --include='*.yaml' --include='*.yml' 'cidr:' deploy/ | awk '
       {
         v = $0
         sub(/.*cidr:[[:space:]]*/, "", v)
@@ -283,8 +283,7 @@ echo '==> Console Knowledge access contract'
 ./node_modules/.bin/vitest run --root deploy/policies tests/console-knowledge.test.ts
 
 echo '==> deployer tests'
-sh deploy/deployer/tests/deploy.test.sh
-node --test deploy/deployer/tests/parity.test.ts
+node --test deploy/deployer/tests/*.test.ts
 jq -e '
   [.[] | select(.kind == "CronJob" and .metadata.namespace == "agents" and .metadata.name == "deployer") | .spec]
   | length > 0 and all(.[];

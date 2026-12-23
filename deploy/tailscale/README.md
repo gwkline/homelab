@@ -36,7 +36,7 @@ kubectl apply -f deploy/tailscale/proxyclass.yaml
 
 Tailnet policy: `tagOwners` must own `tag:k8s-operator`, ACLs must let tailnet users reach devices with that tag, and MagicDNS + HTTPS certificates must be enabled.
 
-Rotating the credential: create a new OAuth client with the same tag and scopes, update the 1Password fields, then `kubectl -n tailscale annotate externalsecret operator-oauth external-secrets.io/force-sync="$(date +%s)" --overwrite` and `kubectl -n tailscale rollout restart deploy/operator`. Existing proxies are keyed by hostname and keep working; delete the old client once `scripts/rebuild-check.sh` passes.
+Rotating the credential: create a new OAuth client with the same tag and scopes, update the 1Password fields, then `kubectl -n tailscale annotate externalsecret operator-oauth external-secrets.io/force-sync="$(date +%s)" --overwrite` and `kubectl -n tailscale rollout restart deploy/operator`. Existing proxies are keyed by hostname and keep working; delete the old client once `node tools/host-ops/src/rebuild-check-main.ts` passes.
 
 ## How exposure works
 
@@ -62,7 +62,7 @@ spec:
 
 Don't use `type: LoadBalancer` with `loadBalancerClass: tailscale`. Its proxy needs privileged containers (a `sysctler` init container plus a privileged `tailscale` container), which the namespace's baseline Pod Security rejects, and the Service allocates NodePorts. The executor Service is the one left; move it to an Ingress before deploying it.
 
-`scripts/verify.sh` fails if a tailscale Ingress lacks the tags annotation or a TLS host, or a tailscale LoadBalancer Service lacks the hostname or tags annotation. `scripts/rebuild-check.sh` checks the same on the live cluster and curls each Ingress over HTTPS.
+`scripts/verify.sh` fails if a tailscale Ingress lacks the tags annotation or a TLS host, or a tailscale LoadBalancer Service lacks the hostname or tags annotation. `node tools/host-ops/src/rebuild-check-main.ts` checks the same on the live cluster and curls each Ingress over HTTPS.
 
 Moving an existing hostname from a LoadBalancer Service to an Ingress: switch the Service to ClusterIP first and wait for its `ts-<name>-*` proxy to disappear (the operator deletes the old device), then create the Ingress. Otherwise the new device registers as `<name>-1`.
 
