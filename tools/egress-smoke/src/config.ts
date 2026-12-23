@@ -3,9 +3,6 @@ import { Effect, Schema } from "effect";
 import type { EgressConfigError } from "./errors.ts";
 import { egressConfigError } from "./errors.ts";
 
-// The probe's settings. Defaults are the ones scripts/egress-smoke.mjs
-// documents: a four-second probe deadline, the k3s API service VIP, and a
-// LAN address that only resolves if the policy is broken.
 export interface EgressSettings {
   readonly kubernetesApiHost: string;
   readonly lanHost: string;
@@ -37,9 +34,6 @@ const Env = Schema.Struct({
   KUBERNETES_SERVICE_HOST: Schema.String,
 });
 
-// The shell wrapper passes empty variables when it has nothing to say. The
-// old probe treated that as "use the default", so the port keeps that
-// meaning rather than becoming a zero or NaN deadline.
 const valueOr = (value: string | undefined, fallback: string): string =>
   value === undefined || value === "" ? fallback : value;
 
