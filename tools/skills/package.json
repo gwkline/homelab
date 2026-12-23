@@ -12,6 +12,7 @@
     "./store": "./src/store.ts"
   },
   "scripts": {
+    "build": "esbuild src/main.ts --bundle --platform=node --target=node24 --format=esm --outfile=dist/main.mjs",
     "test": "vitest run",
     "typecheck": "effect-tsgo tsc -p . --noEmit"
   },

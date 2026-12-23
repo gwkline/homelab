@@ -5,6 +5,7 @@ export default defineConfig({
   test: {
     projects: [
       "deploy/image-policy",
+      "deploy/work-docker-vm",
       "packages/api",
       "packages/config",
       "packages/design",
