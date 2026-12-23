@@ -1,0 +1,22 @@
+{
+  "dryRun": {
+    "lines": [
+      "homelab/console: 10 versions, keep 8, delete 2",
+      "homelab/factory/test: no latest tag; leaving it alone",
+      "homelab/test: no latest tag; leaving it alone"
+    ],
+    "deletes": []
+  },
+  "deleteRun": {
+    "lines": [
+      "homelab/console: 10 versions, keep 8, delete 2",
+      "homelab/factory/test: no latest tag; leaving it alone",
+      "homelab/test: no latest tag; leaving it alone",
+      "homelab/console: deleted 2"
+    ],
+    "deletes": [
+      "/orgs/gwkline/packages/container/homelab%2Fconsole/versions/4",
+      "/orgs/gwkline/packages/container/homelab%2Fconsole/versions/10"
+    ]
+  }
+}

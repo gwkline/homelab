@@ -21,6 +21,21 @@ const readReceipt = (
     return yield* fs.readFileString(file).pipe(Effect.option);
   });
 
+// The shell directory adapter recorded the source SKILL.md path, not a
+// checksum. Such a receipt cannot establish which bytes it installed.
+export const hasLegacyDirectoryReceipt = (
+  file: string
+): Effect.Effect<boolean, never, FileSystem.FileSystem> =>
+  Effect.gen(function* legacyReceipt() {
+    const content = yield* readReceipt(file);
+    return (
+      content._tag === "Some" &&
+      content.value
+        .split("\n")
+        .some((line) => line.startsWith("sum=") && line.endsWith("/SKILL.md"))
+    );
+  });
+
 // The receipt is the installer's claim of ownership. A matching commit and
 // content sum means the installed bytes are already what this pin asks for,
 // so the adapter can no-op without touching the target.
