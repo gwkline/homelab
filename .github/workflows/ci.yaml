@@ -207,6 +207,8 @@ jobs:
         run: npm --prefix tools/ghcr-retention test
       - name: Secret scan (git history, first-parent mainline)
         run: gitleaks git --log-opts=--first-parent --config .gitleaks.toml --redact
+      - name: Photos boundary fixtures
+        run: node_modules/.bin/vitest run --root deploy/photos
       - name: Shell fixture tests
         run: ./scripts/run-shell-fixtures.sh
 
