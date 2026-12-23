@@ -410,6 +410,12 @@ jobs:
         with:
           node-version: 24
       - run: npx --yes --package "renovate@${RENOVATE_VERSION}" -- renovate-config-validator --strict
+      - name: Ensure column is installed
+        run: |
+          if ! command -v column >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y bsdextrautils
+          fi
       - name: Dry run
         env:
           # Read-only token for GitHub release and tag lookups.
