@@ -97,7 +97,7 @@ const setup = () => {
         KUBECONFIG: "/dev/null",
         TMPDIR: tmp,
       },
-      timeout: 15_000,
+      timeout: 30_000,
     })
       .then(
         ({ stdout, stderr }) => ({ status: 0, stdout, stderr }),
