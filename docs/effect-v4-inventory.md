@@ -97,7 +97,7 @@ ADR-001 D5/D6/D7 and ADR-003 are behaviour contracts; the port must keep exit co
 | File | Role | Disposition |
 | --- | --- | --- |
 | `images/ops/run-job.sh` (17) | entrypoint wrapper | leave (container entrypoint, few lines, execs the program) |
-| `deploy/deployer/base/deploy.sh` (122) + `lib.sh` (127) | green-commit pinning, admission dry-run, rollout wait | port with the most care (deploy.test.sh first); kubectl/git/gh through services |
+| `deploy/deployer/src/{deploy,rollback,shared}.ts` | green-commit pinning, admission dry-run, rollout wait and app rollback | Effect entrypoints bundled in the pinned ops image; covered by offline command fixtures |
 | `deploy/image-policy/post-renderer.py` (56), `harden.py` (60) | policy webhook exclusion | port (small, pure, tested) |
 | `deploy/work-docker-vm/{install,runtime,desktop-storage}.ts` | host admin: QEMU/mTLS/mount gates | Effect v4; standalone Node bundles, offline safety and mTLS fixtures |
 | `deploy/work-t3code/src/main.ts` | PVC migration | Effect v4 host CLI |

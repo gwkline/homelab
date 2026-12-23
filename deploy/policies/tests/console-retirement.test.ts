@@ -324,17 +324,16 @@ const consoleRetirementViolations = (
   ...checkPanelStorage(docs),
 ];
 
-const RETIRED_PANEL_PATTERN =
-  /deploy\/panel\/base(?: (?:CronJob|Deployment))?/u;
+const RETIRED_PANEL_PATTERN = /deploy\/panel\/base/u;
 
 const registrationViolations = (
   deployScript: string,
   homeKustomization: string
 ): readonly string[] => {
   const violations: string[] = [];
-  if (!deployScript.includes("deploy/console/base Deployment")) {
+  if (!deployScript.includes('["deploy/console/base", "Deployment"]')) {
     violations.push(
-      "deploy.sh does not register deploy/console/base Deployment"
+      "deploy.ts does not register deploy/console/base Deployment"
     );
   }
   if (!homeKustomization.includes("deploy/panel-storage/base")) {
@@ -360,7 +359,7 @@ it.live(
       assert.deepEqual(consoleRetirementViolations(docs), []);
 
       const deployScript = yield* fs.readFileString(
-        `${REPO_ROOT}/deploy/deployer/base/deploy.sh`
+        `${REPO_ROOT}/deploy/deployer/src/deploy.ts`
       );
       const homeKustomization = yield* fs.readFileString(
         `${REPO_ROOT}/clusters/home/base/kustomization.yaml`
@@ -406,7 +405,7 @@ it.live(
 
       assert.include(
         registrationViolations(
-          "deploy/console/base Deployment\ndeploy/panel/base Deployment\n",
+          '[["deploy/console/base", "Deployment"], ["deploy/panel/base", "Deployment"]]',
           "deploy/panel-storage/base\n"
         ),
         "retired Panel workload remains registered"

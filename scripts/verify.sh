@@ -283,8 +283,7 @@ echo '==> Console Knowledge access contract'
 ./node_modules/.bin/vitest run --root deploy/policies tests/console-knowledge.test.ts
 
 echo '==> deployer tests'
-sh deploy/deployer/tests/deploy.test.sh
-node --test deploy/deployer/tests/parity.test.ts
+node --test deploy/deployer/tests/*.test.ts
 jq -e '
   [.[] | select(.kind == "CronJob" and .metadata.namespace == "agents" and .metadata.name == "deployer") | .spec]
   | length > 0 and all(.[];

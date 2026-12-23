@@ -1,0 +1,6 @@
+{
+  "status": 0,
+  "stdout": "",
+  "stderr": "",
+  "trace": "{\"tool\":\"kubectl\",\"argv\":[\"-n\",\"agents\",\"get\",\"configmap\",\"deployer-rollback\",\"-o\",\"json\"]}\n"
+}
