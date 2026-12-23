@@ -391,6 +391,7 @@ const removeSidecars = (
   );
 
 const fileMetadata = (where: string) =>
+  // @effect-diagnostics-next-line unknownInEffectCatch:off
   Effect.tryPromise({
     catch: (cause) => cause,
     try: () => stat(where, { bigint: true }),
@@ -554,6 +555,7 @@ const tryBackup = (
 ): Effect.Effect<boolean, AgentStateError> =>
   Effect.tryPromise({
     catch: sqliteCode,
+    // @effect-diagnostics-next-line asyncFunction:off
     try: async () => {
       const database = new DatabaseSync(from, { readOnly: true });
       try {
