@@ -88,7 +88,7 @@ ADR-001 D5/D6/D7 and ADR-003 are behaviour contracts; the port must keep exit co
 | `egress-smoke.mjs` (187) + `.sh` | netpol proof from pods | port mjs (pure node, testable); leave .sh Job wrapper |
 | `rebuild-check.sh` (322), `recovery-drill.sh`, `pg-*` | live-cluster ops runbooks | leave (operator-run kubectl flows; porting adds risk, no payoff) |
 | `new-job.sh` (129) | one-off Job manifest | port (Schema manifest builder + kubectl) |
-| `ghcr-retention.sh` (115) | GHCR pruning | port (GitHub API service) |
+| [`tools/ghcr-retention/src/main.ts`](../tools/ghcr-retention/src/main.ts) | GHCR pruning | Effect GitHub API service; after root `npm ci`, run `node tools/ghcr-retention/src/main.ts` from the checkout root (Node 24). Uses `GH_TOKEN`; dry run unless `--delete` is passed. |
 | `check-personal-skills.sh`, `create-onepassword-*`, `install-ci-tools.sh` | fixture checks, one-time ops, pinned tool install | leave |
 
 ## images/ops, deploy Python (scope 2)
