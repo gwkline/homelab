@@ -28,7 +28,15 @@ There is one database instance, so operand changes interrupt the knowledge servi
 
 ## Verify
 
-`scripts/pg-smoke.sh seed` checks the extensions, builds HNSW and BM25 indexes, and checks query results. `restart` deletes the primary pod gracefully. `verify` checks that data and indexes survived.
+From the repo root with Node 24 and the repo dependencies installed (`npm ci`), run:
+
+```sh
+./tools/postgres-ops/src/smoke.ts seed
+./tools/postgres-ops/src/smoke.ts restart
+./tools/postgres-ops/src/smoke.ts verify
+```
+
+`seed` checks the extensions, builds HNSW and BM25 indexes, and checks query results. `restart` deletes the primary pod gracefully. `verify` checks that data and indexes survived.
 
 ## Backups
 

@@ -2,6 +2,9 @@
   "name": "@homelab/postgres-ops",
   "version": "0.1.0",
   "private": true,
+  "bin": {
+    "pg-smoke": "./src/smoke.ts"
+  },
   "type": "module",
   "scripts": {
     "test": "vitest run",
