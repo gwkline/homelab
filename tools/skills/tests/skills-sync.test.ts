@@ -117,12 +117,24 @@ const envFor = (fixture: Fixture, overrides: Env = {}): Env => ({
   ...overrides,
 });
 
+const bundle = fileURLToPath(new URL("../dist/main.mjs", import.meta.url));
+const source = fileURLToPath(new URL("../src/main.ts", import.meta.url));
+
+const runCli = (
+  entrypoint: string,
+  args: readonly string[],
+  env: Env,
+  cwd?: string
+) =>
+  spawnSync(process.execPath, [entrypoint, ...args], {
+    cwd,
+    encoding: "utf-8",
+    env: { ...process.env, ...env },
+    timeout: 5000,
+  });
+
 const cli = (args: readonly string[], env: Env, cwd?: string) =>
-  spawnSync(
-    process.execPath,
-    [fileURLToPath(new URL("../src/main.ts", import.meta.url)), ...args],
-    { cwd, encoding: "utf-8", env: { ...process.env, ...env }, timeout: 5000 }
-  );
+  runCli(bundle, args, env, cwd);
 
 const CLI_TEST_TIMEOUT = 20_000;
 
@@ -132,9 +144,7 @@ const adapter = (args: readonly string[], env: Env) =>
     env: {
       ...process.env,
       ...env,
-      SKILLS_SYNC_BIN: fileURLToPath(
-        new URL("../dist/main.mjs", import.meta.url)
-      ),
+      SKILLS_SYNC_BIN: bundle,
       SKILLS_SYNC_NODE: process.execPath,
     },
     timeout: 5000,
@@ -651,7 +661,8 @@ it(
 
 it("rejects embedded HTTP credentials without printing them", () => {
   const fixture = makeFixture();
-  const result = cli(
+  const result = runCli(
+    source,
     ["sync"],
     envFor(fixture, {
       SKILLS_REPO_URL: "https://user:fixture-dummy-token@example.invalid/repo",

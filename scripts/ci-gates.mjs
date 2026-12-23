@@ -138,7 +138,11 @@ const fixtureDependencyProblems = (workflow, validate) => {
   const { checkIndex, problems } = verifyDependencies(
     "shell-fixtures",
     fixtures,
-    script
+    script,
+    (step) =>
+      String(step.run)
+        .split("\n")
+        .some((line) => line.trim() === `./scripts/${script}`)
   );
   if (
     !fixtures
