@@ -1,4 +1,4 @@
-<!-- Column labels are scorecard.py's legacy names: 'base' = base model, 'v1 ft' = the --baseline tag (v2wide = adapter_v2 on the widened n=8 judge), 'v2 ft' = the --tag run (v3 = adapter_v3-valbest, iter-200). -->
+<!-- Column labels are scorecard.ts's legacy names: 'base' = base model, 'v1 ft' = the --baseline tag (v2wide = adapter_v2 on the widened n=8 judge), 'v2 ft' = the --tag run (v3 = adapter_v3-valbest, iter-200). -->
 
 # gavin-voice scorecard — v3 vs v2wide
 
