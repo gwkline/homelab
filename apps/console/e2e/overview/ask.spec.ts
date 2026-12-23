@@ -1,3 +1,4 @@
+import { Option, Schema } from "effect";
 import { expect } from "playwright/test";
 
 import { test } from "../parity/harness.ts";
@@ -87,4 +88,75 @@ test("Ask preserves unknown machine readiness in answers and citations", async (
   const citation = answer.getByRole("listitem").filter({ has: link });
   await expect(citation).toContainText("4 of 5 machines report ready.");
   await expect(citation).toContainText("agent-3: Readiness unknown");
+});
+
+test("Ask shows direct sources before accepting a question when no model is configured", async ({
+  console,
+  page,
+}) => {
+  await page.routeWebSocket("**/rpc/ask", (socket) => {
+    const server = socket.connectToServer();
+    server.onMessage((frame) =>
+      socket.send(
+        typeof frame === "string"
+          ? frame.replaceAll('"value":"configured"', '"value":"unconfigured"')
+          : frame
+      )
+    );
+  });
+  await page.goto(`${console.url}/ask`);
+  await expect(
+    page.getByText("Ask is off because no chat model is configured.")
+  ).toBeVisible();
+  await expect(
+    page.getByRole("textbox", { name: "Your question" })
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("link", { exact: true, name: "Knowledge search" })
+  ).toHaveAttribute("href", "/knowledge");
+});
+
+test("Ask retries an unanswered question without duplicating it or losing the next draft", async ({
+  console,
+  page,
+}) => {
+  let failOnce = true;
+  await page.routeWebSocket("**/rpc/ask", (socket) => {
+    const server = socket.connectToServer();
+    server.onMessage((frame) => {
+      if (
+        failOnce &&
+        typeof frame === "string" &&
+        frame.includes('"answered"')
+      ) {
+        failOnce = false;
+        const response = Option.getOrThrow(
+          Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))(
+            frame
+          )
+        );
+        socket.send(
+          `${JSON.stringify(response, (_key, value) =>
+            value?._tag === "answered" ? { _tag: "unavailable" } : value
+          )}\n`
+        );
+      } else {
+        socket.send(frame);
+      }
+    });
+  });
+  await page.goto(`${console.url}/ask`);
+  const input = page.getByRole("textbox", { name: "Your question" });
+  const question = "Which machines need attention?";
+  await input.fill(question);
+  await input.press("Enter");
+  const conversation = page.getByRole("log");
+  await expect(conversation).toContainText("No answer came back.");
+  await input.fill("What about the pods?");
+  await page.getByRole("button", { name: "Retry last question" }).click();
+  await expect(conversation).toContainText("4 of 5 machines report ready.");
+  await expect(conversation.getByText(question, { exact: true })).toHaveCount(
+    1
+  );
+  await expect(input).toHaveValue("What about the pods?");
 });

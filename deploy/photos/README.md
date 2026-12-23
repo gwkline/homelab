@@ -2,11 +2,11 @@
 
 This base is an offline staging target for [the family pilot](../../docs/family-cloud-plan.md). It stays out of the home cluster and deployer targets. Rendering the base creates no accounts, traffic, storage or credentials. The three Deployments have zero replicas. No public or tailnet entry points exist.
 
-Run the policy contract from the repository root with kubectl, jq, Node.js 24 and Python 3.9+.
+Run the base, home, Console report trial and Tailnet boundary fixtures from the repository root with kubectl and Node.js 24.
 
 ```sh
-deploy/photos/tests/boundary.test.sh
-sh deploy/photos/tests/tailnet.test.sh
+npm ci
+node_modules/.bin/vitest run --root deploy/photos
 ```
 
 ## Intended traffic
