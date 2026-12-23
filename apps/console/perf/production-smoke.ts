@@ -6,7 +6,6 @@ import type { Server } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import type { Readable } from "node:stream";
-import { setTimeout as delay } from "node:timers/promises";
 
 import { NodeRuntime } from "@effect/platform-node";
 import { Effect } from "effect";
@@ -15,6 +14,7 @@ import { chromium } from "playwright";
 import { captureAssets, reportAssets } from "./browser-assets.ts";
 import { decodeBundleManifestSync } from "./decode.ts";
 import { tryPerfPromise } from "./errors.ts";
+import { raceDeadline } from "./production-lifecycle.ts";
 import { listen, makeUpstream } from "./production-upstream.ts";
 
 const SERVER_ENTRY = path.resolve(
@@ -79,12 +79,11 @@ const runBody = async (
   });
   getChild(child);
   const startupStartedAt = performance.now();
-  const portResult = await Promise.race([
-    waitForPort(child),
-    delay(20_000).then(() => ({ error: "production server never listened" })),
-  ]);
-  if (portResult.port === undefined) {
-    process.stderr.write(`${portResult.error ?? "production server failed"}\n`);
+  const portResult = await raceDeadline(waitForPort(child), 20_000);
+  if (portResult?.port === undefined) {
+    process.stderr.write(
+      `${portResult?.error ?? "production server never listened"}\n`
+    );
     process.exitCode = 1;
     return;
   }
@@ -182,22 +181,21 @@ const runBody = async (
   await browser.close();
   getBrowser(null);
 
-  const exit = new Promise<number | null>((resolve) => {
-    child.once("exit", (code) => resolve(code));
+  const exit = new Promise<{ code: number | null }>((resolve) => {
+    child.once("exit", (code) => resolve({ code }));
   });
   child.kill("SIGTERM");
-  const code = await Promise.race([
-    exit,
-    delay(12_000).then(() => {
-      child.kill("SIGKILL");
-      return null;
-    }),
-  ]);
-  if (code === null) {
+  const stopped = await raceDeadline(exit, 12_000);
+  if (stopped === null) {
+    child.kill("SIGKILL");
+  }
+  if (stopped === null || stopped.code === null) {
     process.stderr.write("production server did not exit after SIGTERM\n");
     process.exitCode = 1;
   } else {
-    process.stdout.write(`production smoke: SIGTERM exit code ${code}\n`);
+    process.stdout.write(
+      `production smoke: SIGTERM exit code ${stopped.code}\n`
+    );
   }
 };
 
@@ -222,14 +220,15 @@ const run = Effect.acquireUseRelease(
           }
           if (child !== null && child.exitCode === null) {
             child.kill("SIGTERM");
-            await Promise.race([
+            const stopped = await raceDeadline(
               new Promise<void>((resolve) => {
                 child?.once("exit", () => resolve());
               }),
-              delay(12_000).then(() => {
-                child?.kill("SIGKILL");
-              }),
-            ]);
+              12_000
+            );
+            if (stopped === null) {
+              child.kill("SIGKILL");
+            }
           }
           upstream.closeAllConnections();
           await new Promise<void>((resolve) => {
