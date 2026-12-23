@@ -1,0 +1,22 @@
+# gavin-voice scorecard — sparse vs v1
+
+adapter (new): `None`
+timestamp: None
+
+## Judge (1-5, glm-5.3, higher = more like Gavin)
+
+| channel | base | v1 ft | v2 ft | bar | verdict |
+|---|---|---|---|---|---|
+
+## Perplexity on held-out real text (lower = closer)
+
+| channel | base | v1 ft | v2 ft | v2 vs v1 |
+|---|---|---|---|---|
+| overall | None | 6.0 | None | - |
+
+## Length/format (avg chars vs real)
+
+| channel | real | base | v1 ft | v2 ft |
+|---|---|---|---|---|
+
+**Acceptance bar:** MET (0/0 criteria passed; bar = text judge >= 4.5, email judge >= 3.5, blog judge >= 3.5; per-channel ppl no worse than v1).
