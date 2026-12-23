@@ -486,6 +486,10 @@ const scopeFixtures = [
   [["packages/pg/src/live.ts"], { console: false, workspaces: "all" }],
   [["package-lock.json"], fullScope],
   [
+    ["scripts/ci/manifest-smoke.ts"],
+    { console: false, workspaces: ["scripts/ci"] },
+  ],
+  [
     ["docs/console/architecture.md", "apps/console-other/source.ts"],
     { console: false, workspaces: [] },
   ],
