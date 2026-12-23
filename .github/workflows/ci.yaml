@@ -258,6 +258,14 @@ jobs:
           cache: npm
       # verify.sh includes TypeScript-backed boundary fixtures.
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Host storage and desktop profile fixtures
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y acl attr rsync
+          npx effect-tsgo tsc -p deploy/work-t3code/src
+          npx effect-tsgo tsc -p deploy/t3code-desktop/node-profiles
+          npx vitest run --root deploy/work-t3code
+          npx vitest run --root deploy/t3code-desktop/node-profiles
       - run: ./scripts/verify.sh
       - name: Node render fixture tests
         run: node --test deploy/eso/tests/render.test.mjs deploy/work-t3code-desktop/tests/render.test.mjs
@@ -273,8 +281,8 @@ jobs:
         shell: bash
         run: |
           node --test apps/factory/orchestrator/tests/worker-job.test.ts
-          for suite in deploy/image-policy deploy/work-t3code tools/new-job \
-            tools/t3code tools/workspace; do
+          for suite in deploy/image-policy deploy/policies deploy/tailscale \
+            deploy/work-t3code tools/new-job tools/t3code tools/workspace; do
             node_modules/.bin/vitest run --root "$suite"
           done
 

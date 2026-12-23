@@ -5,7 +5,7 @@ import type { MigrationConfig, MountConfig } from "./config.ts";
 import { migrationError } from "./errors.ts";
 import type { MigrationError } from "./errors.ts";
 import { mounted } from "./mounted.ts";
-import { isWithin, resolveNonStrict } from "./paths.ts";
+import { isWithin, pathWithoutDotSegments, resolveNonStrict } from "./paths.ts";
 import type { ToolOptions } from "./tools.ts";
 
 export interface ValidateOptions extends ToolOptions {
@@ -63,7 +63,8 @@ export const validate = (
 
     const destinations: string[] = [];
     for (const volume of config.volumes) {
-      const { source, destination } = volume;
+      const source = pathWithoutDotSegments(volume.source);
+      const destination = pathWithoutDotSegments(volume.destination);
 
       const sourceInfo = yield* lstatOption(fs, source);
       if (Option.isNone(sourceInfo)) {
