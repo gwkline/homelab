@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 import { NodeServices } from "@effect/platform-node";
@@ -13,6 +14,14 @@ import { run } from "./run.ts";
 import { validate } from "./validate.ts";
 
 const USAGE = "usage: migrate-storage.ts {precopy,final,verify} CONFIG AUDIT";
+const HELP = `${USAGE}
+
+Copy only work PVCs to an existing verified filesystem. Never edit the source.
+A final copy requires the runner to be gracefully stopped. This script neither
+formats disks nor changes Kubernetes resources.
+
+options:
+  -h, --help  show this help message and exit`;
 
 const usage = (): Effect.Effect<number> => Effect.as(Console.error(USAGE), 2);
 
@@ -25,10 +34,20 @@ const program = (
   argv: readonly string[]
 ): Effect.Effect<number, never, FileSystem.FileSystem | ChildProcessSpawner> =>
   Effect.gen(function* mainProgram() {
-    if (argv.length !== 3) {
+    const endOptions = argv.indexOf("--");
+    const options = endOptions === -1 ? argv : argv.slice(0, endOptions);
+    if (options.includes("-h") || options.includes("--help")) {
+      return yield* Effect.as(Console.log(HELP), 0);
+    }
+    const args =
+      endOptions === -1 ? argv : [...options, ...argv.slice(endOptions + 1)];
+    if (
+      args.length !== 3 ||
+      options.some((arg) => arg.startsWith("-") && arg !== "-")
+    ) {
       return yield* usage();
     }
-    const [modeText, configPath, auditPath] = argv;
+    const [modeText, configPath, auditPath] = args;
     if (
       modeText === undefined ||
       configPath === undefined ||
@@ -72,12 +91,15 @@ const program = (
     }
 
     process.umask(0o077);
-    yield* run(config, mode, auditPath);
+    yield* run(config, mode, audit);
     return 0;
   }).pipe(Effect.catchIf(isMigrationError, reportError));
 
 const [, entry] = process.argv;
-if (entry !== undefined && import.meta.url === pathToFileURL(entry).href) {
+if (
+  entry !== undefined &&
+  import.meta.url === pathToFileURL(realpathSync(entry)).href
+) {
   process.exitCode = await Effect.runPromise(
     program(process.argv.slice(2)).pipe(Effect.provide(NodeServices.layer))
   );
