@@ -143,7 +143,13 @@ Outside the core set; once applied, the deployer keeps its Deployments and Netwo
 kubectl apply -k deploy/knowledge/base    # needs 1Password knowledge-db / knowledge-api-token
 ```
 
-Then prove postgres: `scripts/pg-smoke.sh seed && scripts/pg-smoke.sh restart && scripts/pg-smoke.sh verify`.
+Then prove Postgres from the repo root with Node 24 and the repo dependencies installed (`npm ci`):
+
+```sh
+./tools/postgres-ops/src/smoke.ts seed &&
+  ./tools/postgres-ops/src/smoke.ts restart &&
+  ./tools/postgres-ops/src/smoke.ts verify
+```
 
 `deploy/executor` is not deployed: its tailnet Service is still a LoadBalancer, whose privileged proxy the `tailscale` namespace rejects ([deploy/tailscale/README.md](../deploy/tailscale/README.md#how-exposure-works)).
 

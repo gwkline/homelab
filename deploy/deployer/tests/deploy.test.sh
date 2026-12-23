@@ -190,6 +190,15 @@ ci_runs <"$tmp/runs.json" >"$tmp/runs"
 expect "$c5 in_progress none" "$(sed -n 1p "$tmp/runs")" 'ci_runs line for a running build'
 expect 6 "$(wc -l <"$tmp/runs" | tr -d ' ')" 'ci_runs line count'
 
+jq '.workflow_runs = [
+  (.workflow_runs[0] + {event: "pull_request", status: "completed", conclusion: "failure"}),
+  (.workflow_runs[0] + {event: "workflow_dispatch", status: "completed", conclusion: "success"}),
+  .workflow_runs[3]
+]' "$tmp/runs.json" >"$tmp/mixed-e2e.json"
+ci_runs e2e <"$tmp/mixed-e2e.json" >"$tmp/mixed-e2e"
+expect "$(printf '%s\n' "$c5 completed success" "$c3 completed success")" \
+  "$(cat "$tmp/mixed-e2e")" 'E2E accepts manual and push runs, but not PR runs'
+
 jq -c '.workflow_runs as $runs | .workflow_runs = [
   range(100) as $i | $runs[$i % ($runs | length)] + {display_title: ("x" * 12000)}
 ]' "$tmp/runs.json" >"$tmp/full-page.json"
@@ -218,6 +227,20 @@ expect "$c5" "$(newest_green "$tmp/commits" "$tmp/green-head")" 'newest_green ta
 if newest_green "$tmp/commits" "$tmp/no-green" >/dev/null; then
   fail 'newest_green succeeded with no green commit'
 fi
+
+printf '%s\n' "$c5" "$c3" "$c1" >"$tmp/ci-green"
+printf '%s\n' "$c3 completed success" >"$tmp/older-e2e"
+green_with_e2e "$tmp/ci-green" "$tmp/older-e2e" >"$tmp/deployable"
+expect "$c3" "$(newest_green "$tmp/commits" "$tmp/deployable")" 'missing E2E run blocks a green HEAD'
+for state in 'in_progress none' 'completed failure' 'completed cancelled'; do
+  printf '%s\n' "$c5 $state" "$c5 completed success" "$c3 completed success" >"$tmp/e2e-runs"
+  green_with_e2e "$tmp/ci-green" "$tmp/e2e-runs" >"$tmp/deployable"
+  expect "$c3" "$(newest_green "$tmp/commits" "$tmp/deployable")" "newest E2E run blocks HEAD: $state"
+done
+printf '%s\n' "$c5 completed success" "$c4 completed success" >"$tmp/e2e-runs"
+expect "$c5" "$(green_with_e2e "$tmp/ci-green" "$tmp/e2e-runs")" 'both CI and E2E must pass'
+: >"$tmp/e2e-runs"
+expect '' "$(green_with_e2e "$tmp/ci-green" "$tmp/e2e-runs")" 'an empty E2E page permits no deployments'
 
 git init -q "$tmp/source"
 mkdir -p "$tmp/source/deploy/demo/base" "$tmp/source/deploy/components/labels" "$tmp/source/models"

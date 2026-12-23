@@ -17,7 +17,7 @@ Drops by reason (email): auto_or_short 711, calendar_or_auto 4, dup 38 — no da
 
 Gmail drain: complete — `labels.get SENT.messagesTotal` = 2,215 and 2,215/2,215 ids fetched (902 from v1-v3 + the 1,313-id 2013-2020 tail), id-keyed dedupe, resumable, quota-backoff (`scripts/gmail_drain_v4.py`).
 
-## Leak checks: PASS (all 13, `scripts/leak_check.py`)
+## Leak checks: PASS (all 13, now run with `make leak-check`)
 
 Primary holdout byte-identical (sha `14013551…`), 0 assistant/incoming/text/subject-topic twins, 0 '+'-prefixed artifacts in training data and both holdouts. The expansion surfaced **two new twin-leak classes**, both fixed in the builder before training (36 of 21,072 examples dropped):
 

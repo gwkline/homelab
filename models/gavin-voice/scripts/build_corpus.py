@@ -4,7 +4,7 @@
 Inputs (all under $GAVIN_VOICE_LOCAL, all personal data — never committed):
   corpus/email_batches/*.txt   raw Gmail sent batches (extract_gmail_sent.ts)
   corpus/texts_raw.jsonl       raw iMessage history (extract_texts.py)
-  corpus/blog_raw.jsonl        personal-site writing (extract_blog.py)
+  corpus/blog_raw.jsonl        personal-site writing (extract-blog.ts)
   data/instructions.jsonl      general instruction mix (mix_instructions.py)
 
 Outputs:
@@ -642,7 +642,7 @@ def main():
     excl = fixed[1] if fixed else None
 
     def topic_hits(text, topics):
-        """v4 twin-leak hardening (found by leak_check.py on the full-history
+        """v4 twin-leak hardening (checked by leak-check.ts on the full-history
         expansion): a same-thread sibling email can carry a DIFFERENT subject
         string while its quoted incoming still embeds the held-out thread's
         topic phrase — exact subject/topic equality misses it. Substring rule
