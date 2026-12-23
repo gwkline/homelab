@@ -74,7 +74,7 @@ ADR-001 D5/D6/D7 and ADR-003 are behaviour contracts; the port must keep exit co
 | `shared/work_resource_guard.py` (431) + shims + profile | disk backpressure, build serialization | port (careful: process-group supervision; kept if the port cannot prove identical teardown semantics) |
 | `shared/install-*.sh` | pinned CLI installers at image build | leave (image build steps, no runtime logic; rennovate pins stay) |
 | `t3code/init-workspace.sh`, `agent-state.sh` | pod entrypoint logic | agent state runs through `tools/t3code/agent-state.ts`; the shell entrypoint still coordinates periodic and shutdown saves |
-| `tools/t3code/docker-port-client.ts` | work-only TCP relay | runs in the T3 Code image via a local Node wrapper; the isolated guest peer stays Python |
+| `tools/t3code/docker-port-client.ts` | work-only TCP relay | runs in the T3 Code image via a local Node wrapper; the host peer runs `deploy/work-docker-vm/transport.ts` |
 | `t3code/systemd-inhibit-stub.sh` | small runtime helper | port |
 | `hermes/run-hermes.sh` (107), `check-skills-sync.sh` | entrypoint + warning | port |
 
@@ -99,7 +99,7 @@ ADR-001 D5/D6/D7 and ADR-003 are behaviour contracts; the port must keep exit co
 | `images/ops/run-job.sh` (17) | entrypoint wrapper | leave (container entrypoint, few lines, execs the program) |
 | `deploy/deployer/base/deploy.sh` (122) + `lib.sh` (127) | green-commit pinning, admission dry-run, rollout wait | port with the most care (deploy.test.sh first); kubectl/git/gh through services |
 | `deploy/image-policy/post-renderer.py` (56), `harden.py` (60) | policy webhook exclusion | port (small, pure, tested) |
-| `deploy/work-docker-vm/install.py` (342), `runtime.py` (207) | host admin: QEMU/mTLS/mount gates | port only with identical behaviour on all paths; runtime touches procfs/ssl — if parity is unprovable, leave with reason |
+| `deploy/work-docker-vm/{install,runtime,desktop-storage}.ts` | host admin: QEMU/mTLS/mount gates | Effect v4; standalone Node bundles, offline safety and mTLS fixtures |
 | `deploy/work-t3code/src/main.ts` | PVC migration | Effect v4 host CLI |
 | `deploy/email-classifier/base/api/main.py` (277) | classifier API | out of the brief's list; leave, noted in PR description |
 

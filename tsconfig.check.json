@@ -9,6 +9,7 @@
     { "path": "apps/photos" },
     { "path": "deploy/deployer" },
     { "path": "deploy/image-policy" },
+    { "path": "deploy/work-docker-vm" },
     { "path": "models/gavin-voice" },
     { "path": "packages/api" },
     { "path": "packages/config" },

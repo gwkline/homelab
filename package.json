@@ -9,6 +9,7 @@
     "apps/factory/github-app",
     "apps/photos",
     "deploy/image-policy",
+    "deploy/work-docker-vm",
     "models/gavin-voice",
     "packages/*",
     "tools/t3code"
