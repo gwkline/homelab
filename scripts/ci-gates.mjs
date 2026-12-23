@@ -13,6 +13,7 @@ const required = new Map([
   ["Typecheck (including Console)", "node scripts/ci-workspaces.mjs typecheck"],
 ]);
 
+const tsFixturesJob = "typescript-fixtures";
 const tsFixturesName = "TypeScript fixture tests";
 const nodeFixtureFiles = ["apps/factory/orchestrator/tests/worker-job.test.ts"];
 const vitestFixtureSuites = [
@@ -30,7 +31,9 @@ const tsFixtureProblems = (step) => {
   const problems = [];
   for (const key of ["if", "continue-on-error"]) {
     if (Object.hasOwn(step, key)) {
-      problems.push(`validate TypeScript fixtures must not set ${key}`);
+      problems.push(
+        `${tsFixturesJob}: TypeScript fixtures must not set ${key}`
+      );
     }
   }
   const run = String(step.run);
@@ -43,14 +46,16 @@ const tsFixtureProblems = (step) => {
   for (const fixture of nodeFixtureFiles) {
     if (!nodeArgs.has(fixture)) {
       problems.push(
-        `validate TypeScript fixtures must run node --test ${fixture}`
+        `${tsFixturesJob}: TypeScript fixtures must run node --test ${fixture}`
       );
     }
   }
   const words = new Set(run.split(/[\s;]+/u));
   for (const suite of vitestFixtureSuites) {
     if (!words.has(suite)) {
-      problems.push(`validate TypeScript fixtures must include ${suite}`);
+      problems.push(
+        `${tsFixturesJob}: TypeScript fixtures must include ${suite}`
+      );
     }
   }
   return problems;
@@ -67,11 +72,14 @@ const hasWorkspaceScope = (step) =>
   step?.if === "steps.scope.outputs.workspaces != '[]'" &&
   step.env?.CI_WORKSPACES === workspaceOutput;
 
-const verifyDependencies = (job, steps, script) => {
+const verifyDependencies = (
+  job,
+  steps,
+  check,
+  matchesCheck = (step) => step.run === `./scripts/${check}` && !step.if
+) => {
   const problems = [];
-  const checkIndex = steps.findIndex(
-    (step) => step.run === `./scripts/${script}` && !step.if
-  );
+  const checkIndex = steps.findIndex(matchesCheck);
   const installIndex = steps.findIndex(
     (step) => step.run === fixtureInstall && !step.if
   );
@@ -82,7 +90,7 @@ const verifyDependencies = (job, steps, script) => {
     problems.push(`${job} must set up pinned Node 24`);
   }
   if (installIndex === -1 || checkIndex <= installIndex) {
-    problems.push(`${job} must install dependencies before ${script}`);
+    problems.push(`${job} must install dependencies before ${check}`);
   }
   if (nodeIndex === -1 || nodeIndex >= installIndex) {
     problems.push(`${job} must set up Node before installing dependencies`);
@@ -92,7 +100,7 @@ const verifyDependencies = (job, steps, script) => {
   ) {
     problems.push(`${job} must use one npm install for its checks`);
   }
-  return { checkIndex, installIndex, problems };
+  return { checkIndex, problems };
 };
 
 const validateProblems = (workflow) => {
@@ -118,18 +126,18 @@ const validateProblems = (workflow) => {
     );
   }
   const validation = verifyDependencies("validate", validate, "verify.sh");
-  const tsFixturesIndex = validate.findIndex(
+  const tsFixtures = workflow.jobs?.[tsFixturesJob]?.steps ?? [];
+  const tsValidation = verifyDependencies(
+    tsFixturesJob,
+    tsFixtures,
+    tsFixturesName,
     (step) => step.name === tsFixturesName
   );
-  if (tsFixturesIndex <= validation.installIndex) {
-    validation.problems.push(
-      "validate TypeScript fixtures must run after Node setup and dependency installation"
-    );
-  }
   return [
     ...validation.problems,
     ...problems,
-    ...tsFixtureProblems(validate[tsFixturesIndex]),
+    ...tsValidation.problems,
+    ...tsFixtureProblems(tsFixtures[tsValidation.checkIndex]),
   ];
 };
 
@@ -244,6 +252,9 @@ const parallelJobs = [
   "console-gallery",
   "unit-tests-shard-2",
   "shell-fixtures",
+  tsFixturesJob,
+  "photos-fixtures",
+  "photos-runtime-smoke",
 ];
 const parallelGateProblems = ({ jobs = {} }, aggregate) => {
   const problems = [];
@@ -440,7 +451,7 @@ const missingNodeFixture = (workflow) => {
 
 const missingTypeScriptFixtures = (workflow) => {
   const copy = structuredClone(workflow);
-  copy.jobs.validate.steps = copy.jobs.validate.steps.filter(
+  copy.jobs[tsFixturesJob].steps = copy.jobs[tsFixturesJob].steps.filter(
     (step) => step.name !== tsFixturesName
   );
   return copy;
@@ -448,7 +459,7 @@ const missingTypeScriptFixtures = (workflow) => {
 
 const changedTypeScriptFixtures = (workflow, change) => {
   const copy = structuredClone(workflow);
-  copy.jobs.validate.steps = copy.jobs.validate.steps.map((step) =>
+  copy.jobs[tsFixturesJob].steps = copy.jobs[tsFixturesJob].steps.map((step) =>
     step.name === tsFixturesName ? change(step) : step
   );
   return copy;
@@ -639,7 +650,7 @@ const fixtures = [
   [missingNodeFixture(workflow), "set up pinned Node 24"],
   [
     missingTypeScriptFixtures(workflow),
-    "validate TypeScript fixtures must run",
+    `${tsFixturesJob} must install dependencies before ${tsFixturesName}`,
   ],
   [
     changedTypeScriptFixtures(workflow, (step) => ({ ...step, if: false })),

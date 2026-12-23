@@ -282,8 +282,6 @@ console_api_cidr="$(KUBECONFIG=/dev/null kubectl label --local -f "$work/render/
 echo '==> Console Knowledge access contract'
 ./node_modules/.bin/vitest run --root deploy/policies tests/console-knowledge.test.ts
 
-echo '==> deployer tests'
-node --test deploy/deployer/tests/*.test.ts
 jq -e '
   [.[] | select(.kind == "CronJob" and .metadata.namespace == "agents" and .metadata.name == "deployer") | .spec]
   | length > 0 and all(.[];
@@ -298,6 +296,11 @@ jq -e -L scripts '
   | unique | if length == 0 then true else error(join(", ")) end
 ' "$work/rendered.json" >/dev/null || fail 'unexpected tailnet exposure'
 ./node_modules/.bin/vitest run --root deploy/tailscale tests/exposure.test.ts
+}
+
+check_deployer() {
+  echo '==> deployer tests'
+  node --test deploy/deployer/tests/*.test.ts
 }
 
 # Two factory CronJobs whose schedules expand to the same minute/hour pattern
@@ -455,11 +458,13 @@ check_static >"$work/out-static.log" 2>&1 &
 p_st=$!
 check_kustomize >"$work/out-kustomize.log" 2>&1 &
 p_ku=$!
+check_deployer >"$work/out-deployer.log" 2>&1 &
+p_de=$!
 check_gitleaks >"$work/out-gitleaks.log" 2>&1 &
 p_gl=$!
 
 failed=0
-for entry in "shellcheck:$p_sc" "static:$p_st" "kustomize:$p_ku" "gitleaks:$p_gl"; do
+for entry in "shellcheck:$p_sc" "static:$p_st" "kustomize:$p_ku" "deployer:$p_de" "gitleaks:$p_gl"; do
   name="${entry%%:*}"
   pid="${entry#*:}"
   rc=0

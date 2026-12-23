@@ -258,6 +258,27 @@ jobs:
           cache: npm
       # verify.sh includes TypeScript-backed boundary fixtures.
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: ./scripts/verify.sh
+      - name: Secret scan (git history, first-parent mainline)
+        run: gitleaks git --log-opts=--first-parent --config .gitleaks.toml --redact
+
+  typescript-fixtures:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install pinned tools for render fixtures
+        run: |
+          ./scripts/install-ci-tools.sh "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Host storage and desktop profile fixtures
         run: |
           sudo apt-get update
@@ -266,17 +287,6 @@ jobs:
           npx effect-tsgo tsc -p deploy/t3code-desktop/node-profiles
           npx vitest run --root deploy/work-t3code
           npx vitest run --root deploy/t3code-desktop/node-profiles
-      - run: ./scripts/verify.sh
-      - name: Node render fixture tests
-        run: node --test deploy/eso/tests/render.test.mjs deploy/work-t3code-desktop/tests/render.test.mjs
-      - name: GHCR retention fixtures
-        run: npm --prefix tools/ghcr-retention test
-      - name: Postgres ops fixture tests
-        run: npm --prefix tools/postgres-ops test
-      - name: Secret scan (git history, first-parent mainline)
-        run: gitleaks git --log-opts=--first-parent --config .gitleaks.toml --redact
-      - name: Photos boundary fixtures
-        run: node_modules/.bin/vitest run --root deploy/photos --exclude '**/link-policy.test.ts'
       - name: TypeScript fixture tests
         shell: bash
         run: |
@@ -285,7 +295,26 @@ jobs:
             deploy/work-t3code tools/new-job tools/t3code tools/workspace; do
             node_modules/.bin/vitest run --root "$suite"
           done
+      - name: Node render fixture tests
+        run: node --test deploy/eso/tests/render.test.mjs deploy/work-t3code-desktop/tests/render.test.mjs
+      - name: GHCR retention fixtures
+        run: npm --prefix tools/ghcr-retention test
+      - name: Postgres ops fixture tests
+        run: npm --prefix tools/postgres-ops test
 
+  photos-fixtures:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Photos TypeScript fixtures
         run: npm test -w apps/photos
 
@@ -298,7 +327,23 @@ jobs:
           for tool in initdb pg_ctl psql; do "$tool" --version; done
           node_modules/.bin/effect-tsgo tsc -p deploy/photos/tests --noEmit
           node --test deploy/photos/tests/link-policy.test.ts
+      - name: Photos boundary fixtures
+        run: node_modules/.bin/vitest run --root deploy/photos --exclude '**/link-policy.test.ts'
 
+  photos-runtime-smoke:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Exercise Photos sharing in disposable containers
         if: github.event_name == 'pull_request'
         timeout-minutes: 12
@@ -437,9 +482,12 @@ jobs:
         knowledge-postgres,
         validate,
         shell-fixtures,
+        typescript-fixtures,
+        photos-fixtures,
+        photos-runtime-smoke,
       ]
     if: >-
-      always() && !cancelled() && needs.changes.result == 'success' && needs.check.result == 'success' && needs.console-gallery.result == 'success' && needs.unit-tests.result == 'success' && needs.unit-tests-shard-2.result == 'success' && needs.validate.result == 'success' && needs.shell-fixtures.result == 'success' && (needs.knowledge-postgres.result == 'success' || needs.knowledge-postgres.result == 'skipped') && needs.changes.outputs.images != '[]' && (github.event_name == 'pull_request' || github.ref != 'refs/heads/main')
+      always() && !cancelled() && needs.changes.result == 'success' && needs.check.result == 'success' && needs.console-gallery.result == 'success' && needs.unit-tests.result == 'success' && needs.unit-tests-shard-2.result == 'success' && needs.validate.result == 'success' && needs.shell-fixtures.result == 'success' && needs.typescript-fixtures.result == 'success' && needs.photos-fixtures.result == 'success' && needs.photos-runtime-smoke.result == 'success' && (needs.knowledge-postgres.result == 'success' || needs.knowledge-postgres.result == 'skipped') && needs.changes.outputs.images != '[]' && (github.event_name == 'pull_request' || github.ref != 'refs/heads/main')
     name: build ${{ matrix.image.name }}
     strategy:
       matrix:
@@ -485,9 +533,12 @@ jobs:
         knowledge-postgres,
         validate,
         shell-fixtures,
+        typescript-fixtures,
+        photos-fixtures,
+        photos-runtime-smoke,
       ]
     if: >-
-      always() && !cancelled() && needs.changes.result == 'success' && needs.check.result == 'success' && needs.console-gallery.result == 'success' && needs.unit-tests.result == 'success' && needs.unit-tests-shard-2.result == 'success' && needs.validate.result == 'success' && needs.shell-fixtures.result == 'success' && (needs.knowledge-postgres.result == 'success' || needs.knowledge-postgres.result == 'skipped') && needs.changes.outputs.images != '[]' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+      always() && !cancelled() && needs.changes.result == 'success' && needs.check.result == 'success' && needs.console-gallery.result == 'success' && needs.unit-tests.result == 'success' && needs.unit-tests-shard-2.result == 'success' && needs.validate.result == 'success' && needs.shell-fixtures.result == 'success' && needs.typescript-fixtures.result == 'success' && needs.photos-fixtures.result == 'success' && needs.photos-runtime-smoke.result == 'success' && (needs.knowledge-postgres.result == 'success' || needs.knowledge-postgres.result == 'skipped') && needs.changes.outputs.images != '[]' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     name: publish ${{ matrix.image.name }}
     strategy:
       # One image failing must not cancel the others mid-publish.
@@ -587,6 +638,9 @@ jobs:
       - knowledge-postgres
       - validate
       - shell-fixtures
+      - typescript-fixtures
+      - photos-fixtures
+      - photos-runtime-smoke
       - changes
       - renovate
       - build
@@ -601,5 +655,8 @@ jobs:
           test "${{ needs.unit-tests-shard-2.result }}" = success
           test "${{ needs.validate.result }}" = success
           test "${{ needs.shell-fixtures.result }}" = success
+          test "${{ needs.typescript-fixtures.result }}" = success
+          test "${{ needs.photos-fixtures.result }}" = success
+          test "${{ needs.photos-runtime-smoke.result }}" = success
           test "${{ needs.changes.result }}" = success
           test "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = false
