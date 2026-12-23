@@ -6,12 +6,14 @@ Ask can suggest reviewing a delete for a failing, controller-owned pod seen in t
 
 ## Model setup
 
-The repo's OpenAI-compatible Knowledge endpoint serves embeddings only, and the writing model's chat endpoint binds to loopback on the training Mac. The cluster has no chat endpoint configured for Console. Ask is unconfigured by default in production. Set these environment variables on the Console server to enable it:
+The deployment does not configure a chat model for Ask. The page links directly to Issues, Logs, and Knowledge search while Ask is off. The Knowledge endpoint serves embeddings only, and the email classifier does not generate chat responses. The writing model serves chat on loopback on the training Mac; the Models playground can be configured separately with private origins, but that does not configure Ask. Set these environment variables on the Console server to enable it:
 
 - `CONSOLE_ASK_MODEL_URL`: full OpenAI-compatible chat completions URL, such as `http://chat-model.agents.svc.cluster.local:8080/v1/chat/completions`.
 - `CONSOLE_ASK_MODEL`: the model ID exposed by that endpoint.
 - `CONSOLE_ASK_MODEL_API_KEY`: optional bearer token. If deploying this with a Kubernetes Secret, supply it through External Secrets and document the new Secret reference in `docs/secrets-inventory.md` before applying it.
 
 Use only a trusted endpoint authorized to receive private prompts, excerpts from Knowledge, cluster observations and, when requested, best-effort redacted logs. Console doesn't send these to a provider by default. When enabling the feature in-cluster, add and manually apply the narrowly scoped NetworkPolicies that let Console reach the chosen endpoint; the existing deny-by-default policy does not grant model access. No manifest or secret changes are needed to ship the inactive page.
+
+The private Hermes API also exposes an OpenAI-compatible chat route, but it runs the Hermes agent with its configured tools. It is reserved for the Console action executor, not a read-only inference backend for Ask.
 
 `npm --prefix apps/console run dev:server` uses the deterministic fixture responder with the same context assembly, no model service or credentials.
