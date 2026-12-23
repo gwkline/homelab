@@ -7,6 +7,7 @@
     { "path": "apps/knowledge" },
     { "path": "apps/knowledge-embedder" },
     { "path": "apps/photos" },
+    { "path": "models/gavin-voice" },
     { "path": "packages/api" },
     { "path": "packages/config" },
     { "path": "packages/design" },
@@ -17,6 +18,7 @@
     { "path": "packages/pg" },
     { "path": "packages/process" },
     { "path": "packages/telemetry" },
-    { "path": "packages/victoriametrics" }
+    { "path": "packages/victoriametrics" },
+    { "path": "tools/failover-drill" }
   ]
 }

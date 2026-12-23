@@ -1,0 +1,12 @@
+{
+  "base": [{ "gen": "+1000 SYNTHETIC_PRIVATE_BASE_SAMPLE" }],
+  "ft": [
+    { "gen": "  + SYNTHETIC_PRIVATE_SAMPLE  " },
+    { "gen": "SYNTHETIC_PRIVATE_SAMPLE +1000" },
+    { "gen": "SYNTHETIC_PRIVATE_SAMPLE +1111111111" },
+    { "gen": "" },
+    { "gen": null },
+    {}
+  ],
+  "judge_notes": { "text|ft": { "why": "SYNTHETIC_PRIVATE_JUDGE_NOTE" } }
+}
