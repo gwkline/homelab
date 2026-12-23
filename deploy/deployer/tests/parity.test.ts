@@ -8,6 +8,23 @@ import { describe, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
+import { NodeFileSystem, NodeServices } from "@effect/platform-node";
+import { ProcessLive } from "@homelab/process/live";
+import { Effect, Layer, Sink, Stream } from "effect";
+import { ChildProcess } from "effect/process";
+import {
+  ChildProcessSpawner,
+  ExitCode,
+  make,
+  makeHandle,
+  ProcessId,
+} from "effect/process/ChildProcessSpawner";
+
+import { deployProgram } from "../src/deploy.ts";
+import { rollbackProgram } from "../src/rollback.ts";
+import { DeployerOutput, deployerExitCode } from "../src/shared.ts";
+import { fakeCommand } from "./fake-command.ts";
+
 const deployCases = [
   ["deploy", 0, "fixture: patched deployment/app"],
   ["no-changes", 0, "3333333: no changes"],
@@ -62,8 +79,7 @@ const src = path.join(import.meta.dirname, "../src");
 const fixtures = path.join(import.meta.dirname, "fake-command.ts");
 const execFileAsync = promisify(execFile);
 
-const setup = () => {
-  const tmp = mkdtempSync(path.join(tmpdir(), "deployer-parity-"));
+const setupCli = (tmp: string) => {
   const work = path.join(tmp, "work");
   const fixtureDeploy = path.join(tmp, "deploy.mjs");
   writeFileSync(
@@ -119,7 +135,109 @@ const setup = () => {
       }));
   };
 
-  return { tmp, fixtureDeploy, run };
+  return { fixtureDeploy, run };
+};
+
+const outputStream = (text: string) =>
+  text === "" ? Stream.empty : Stream.encodeText(Stream.make(text));
+
+const fixtureSpawner = (scenario: string, trace: string) =>
+  Layer.effect(
+    ChildProcessSpawner,
+    ChildProcessSpawner.pipe(
+      Effect.map((live) =>
+        make(
+          Effect.fnUntraced(function* spawnFixture(command) {
+            assert.ok(ChildProcess.isStandardCommand(command));
+            if (command.command === "jq") {
+              return yield* live.spawn(command);
+            }
+            const args = command.args.map((arg) => {
+              assert.ok(typeof arg === "string");
+              return arg;
+            });
+            const input = command.options.stdin;
+            const stdin = Stream.isStream(input)
+              ? yield* Stream.mkString(Stream.decodeText(input))
+              : "";
+            const result = yield* Effect.promise(() =>
+              Promise.resolve(
+                fakeCommand(command.command, args, scenario, trace, () => stdin)
+              )
+            );
+            const code = ExitCode(result.exitCode);
+            return makeHandle({
+              all: outputStream(result.stdout + result.stderr),
+              exitCode: Effect.succeed(code),
+              exitStatus: Effect.succeed({ _tag: "Exited", code }),
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+              isRunning: Effect.succeed(false),
+              kill: () => Effect.void,
+              pid: ProcessId(0),
+              stderr: outputStream(result.stderr),
+              stdin: Sink.drain,
+              stdout: outputStream(result.stdout),
+              unref: Effect.succeed(Effect.void),
+            });
+          })
+        )
+      )
+    )
+  ).pipe(Layer.provide(NodeServices.layer));
+
+const runInProcess = (
+  tmp: string,
+  scenario: string,
+  kind: "deploy" | "rollback",
+  signal: AbortSignal
+) => {
+  const trace = path.join(tmp, "trace");
+  writeFileSync(trace, "");
+  const runtime = ProcessLive.pipe(
+    Layer.provideMerge(fixtureSpawner(scenario, trace)),
+    Layer.merge(NodeFileSystem.layer)
+  );
+  const program =
+    kind === "deploy" ? deployProgram(path.join(tmp, "work")) : rollbackProgram;
+  let stdout = "";
+  let stderr = "";
+  return Effect.runPromise(
+    deployerExitCode(program).pipe(
+      Effect.provide(runtime),
+      Effect.provideService(DeployerOutput, {
+        stderr: (text) => {
+          stderr += text;
+        },
+        stdout: (text) => {
+          stdout += text;
+        },
+      }),
+      Effect.map((status) => ({
+        status,
+        stderr,
+        stdout,
+        trace: readFileSync(trace, "utf-8").replaceAll(tmp, "<tmp>"),
+      }))
+    ),
+    { signal }
+  );
+};
+
+const runScenario = (
+  tmp: string,
+  scenario: string,
+  kind: "deploy" | "rollback",
+  signal: AbortSignal
+) => {
+  if (scenario === "deploy" || scenario === "rollback-denied") {
+    const { fixtureDeploy, run } = setupCli(tmp);
+    return run(
+      scenario,
+      kind === "deploy" ? fixtureDeploy : path.join(src, "rollback.ts")
+    );
+  }
+  return runInProcess(tmp, scenario, kind, signal);
 };
 
 const registerScenarios = () => {
@@ -128,11 +246,9 @@ const registerScenarios = () => {
     ["rollback", rollbackCases],
   ] as const) {
     for (const [scenario, status, expected] of cases) {
-      test(`Effect deployer: ${scenario}`, (t) => {
-        const { tmp, fixtureDeploy, run } = setup();
+      test(`Effect deployer: ${scenario}`, { timeout: 30_000 }, (t) => {
+        const tmp = mkdtempSync(path.join(tmpdir(), "deployer-parity-"));
         t.after(() => rmSync(tmp, { recursive: true, force: true }));
-        const tsPath =
-          kind === "deploy" ? fixtureDeploy : path.join(src, "rollback.ts");
         // Captured from the shell entrypoints before cutover, with temp paths and trace timestamps normalized.
         const golden = JSON.parse(
           readFileSync(
@@ -140,7 +256,7 @@ const registerScenarios = () => {
             "utf-8"
           )
         );
-        return run(scenario, tsPath).then((ts) => {
+        return runScenario(tmp, scenario, kind, t.signal).then((ts) => {
           assert.deepEqual(ts, golden);
           assert.equal(ts.status, status, ts.stderr);
           assert.ok((ts.stdout + ts.stderr + ts.trace).includes(expected));

@@ -54,10 +54,15 @@ const renderKustomize = Effect.fn("renderKustomize")(function* renderKustomize(
       maxOutputBytes: 16 * 1024 * 1024,
     })
     .pipe(Effect.flatMap(expectSuccess));
-  return YAML.parseAllDocuments(result.stdout)
+  const docs: readonly K8sObject[] = YAML.parseAllDocuments(result.stdout)
     .map((doc) => doc.toJS() as unknown)
     .filter(isK8sObject);
+  return docs;
 });
+
+const renderHome = Effect.runSync(
+  Effect.cached(renderKustomize("clusters/home"))
+);
 
 const CONSOLE_SUBJECT = [
   { kind: "ServiceAccount", name: "console", namespace: "agents" },
@@ -355,7 +360,7 @@ it.live(
   () =>
     Effect.gen(function* verifyConsoleRetirementContract() {
       const fs = yield* FileSystem.FileSystem;
-      const docs = yield* renderKustomize("clusters/home");
+      const docs = yield* renderHome;
       assert.deepEqual(consoleRetirementViolations(docs), []);
 
       const deployScript = yield* fs.readFileString(
@@ -375,7 +380,7 @@ it.live(
   "rejects retired Panel workloads, extra Console bindings, and stale registrations",
   () =>
     Effect.gen(function* verifyConsoleRetirementRejections() {
-      const docs = yield* renderKustomize("clusters/home");
+      const docs = structuredClone(yield* renderHome);
 
       const withRetiredPanel: readonly K8sObject[] = [
         ...docs,
