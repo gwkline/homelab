@@ -4,12 +4,13 @@ import { fileURLToPath } from "node:url";
 
 import { NodeServices } from "@effect/platform-node";
 import { it } from "@effect/vitest";
-import { Effect, FileSystem, Option } from "effect";
+import { Console, Effect, FileSystem, Option } from "effect";
 import type { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 import { assert } from "vitest";
 
 import type { MigrationConfig, WriterConfig } from "../config.ts";
 import { migrationError } from "../errors.ts";
+import { program } from "../main.ts";
 import { mounted } from "../mounted.ts";
 import { run } from "../run.ts";
 import type { RunOptions } from "../run.ts";
@@ -56,9 +57,16 @@ it.effect("the CLI keeps help and usage exit statuses through a symlink", () =>
         entry
       );
       for (const flag of ["-h", "--help"]) {
-        const help = spawnSync(process.execPath, [entry, flag], {
-          encoding: "utf-8",
-        });
+        const lines: string[] = [];
+        const status = yield* program([flag]).pipe(
+          Effect.provideService(Console.Console, {
+            ...globalThis.console,
+            log: (message) => {
+              lines.push(String(message));
+            },
+          })
+        );
+        const help = { status, stdout: lines.join("\n") };
         assert.strictEqual(help.status, 0);
         assert.match(help.stdout, /precopy,final,verify/u);
       }

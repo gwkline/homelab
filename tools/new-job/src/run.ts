@@ -2,6 +2,7 @@ import { Process } from "@homelab/process/process";
 import { Effect } from "effect";
 
 import type { NewJobRequest } from "./args.ts";
+import { decodeArgs } from "./args.ts";
 import { newJobError } from "./errors.ts";
 import type { NewJobError } from "./errors.ts";
 import { buildNewJobManifest } from "./manifest.ts";
@@ -53,3 +54,20 @@ export const runNewJob = (
       ],
     };
   });
+
+// A usage mistake keeps the old script's exit 2 and prints only the usage
+// line; everything else is a failed run and exits 1 with the tool's prefix.
+export const runNewJobCli = (args: readonly string[]) =>
+  decodeArgs(args).pipe(
+    Effect.flatMap(runNewJob),
+    Effect.match({
+      onFailure: (error: NewJobError): NewJobOutcome => ({
+        exitCode: error.kind === "usage" ? 2 : 1,
+        stderr: [
+          error.kind === "usage" ? error.message : `[new-job] ${error.message}`,
+        ],
+        stdout: [],
+      }),
+      onSuccess: (outcome) => outcome,
+    })
+  );
