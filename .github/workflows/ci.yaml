@@ -393,8 +393,7 @@ jobs:
         if: steps.scope.outputs.photos != 'false'
         with:
           node-version: 24
-          cache: npm
-      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm ci --workspace apps/photos --omit=dev --ignore-scripts --no-audit --no-fund
         if: steps.scope.outputs.photos != 'false'
       - name: Exercise Photos sharing in disposable containers
         if: steps.scope.outputs.photos != 'false'
