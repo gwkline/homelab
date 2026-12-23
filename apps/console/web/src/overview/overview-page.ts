@@ -16,8 +16,6 @@ import {
   WorkloadsClientLive,
 } from "../workloads/workloads-queries.ts";
 import { meanUsage } from "./capacity.ts";
-import { ExternalSecretsPanel } from "./external-secrets-panel.ts";
-import { WatchExternalSecrets } from "./external-secrets-query.ts";
 import { attentionPanel } from "./overview-attention.ts";
 import { healthOf } from "./overview-health.ts";
 import { historyPanel } from "./overview-history-panel.ts";
@@ -195,7 +193,6 @@ const Overview = OverviewDef.make({
           attentionPanel(h, health),
           urgent ? null : photosPanel(h, photos, service),
           failed ? null : recoveryPanel(h, recovery),
-          ExternalSecretsPanel(h),
           watch
             ? h.div
                 .class("overview-grid")
@@ -225,7 +222,6 @@ export const OverviewPageLive = Overview.pipe(
     Layer.mergeAll(
       MachineQueries,
       PhotosCapacity.layer,
-      WatchExternalSecrets.live,
       WatchBatch.layer.pipe(Layer.provide(JobsClientLive)),
       WatchWorkloads.layer.pipe(Layer.provide(WorkloadsClientLive))
     )
