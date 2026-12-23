@@ -39,7 +39,7 @@ HOME_DIR=/home/node
 OC_SHARE="${HOME_DIR}/.local/share/opencode"
 # Older images symlinked the whole opencode share dir onto the PVC.
 if [ -L "${OC_SHARE}" ]; then rm -f "${OC_SHARE}"; fi
-rmdir /tmp/agent-state.lock 2>/dev/null || true
+rmdir "${AGENT_STATE_LOCK:-/tmp/agent-state.lock}" 2>/dev/null || true
 # A failed restore must not be followed by saves, which would mirror the
 # partial copy over the good one on the PVC.
 STATE_SAVES=1
@@ -148,7 +148,7 @@ install_opencode_auth "${OPENCODE_API_KEY:-}"
 echo "[t3code] starting server on 0.0.0.0:3773"
 DOCKER_PROXY_PID=''
 if [ "${WORK_RESOURCE_SCOPE:-}" = work ] && [ -n "${DOCKER_VM_HOST:-}" ]; then
-  python3 /usr/local/lib/docker-port-client.py &
+  node /usr/local/lib/docker-port-client.mjs &
   DOCKER_PROXY_PID=$!
 fi
 t3 serve --host 0.0.0.0 --port 3773 &
@@ -190,6 +190,21 @@ stop_saver() {
   fi
 }
 
+stop_docker_proxy() {
+  if [ -n "${DOCKER_PROXY_PID}" ]; then
+    kill -TERM "${DOCKER_PROXY_PID}" 2>/dev/null || true
+    proxy_wait=0
+    while [ "${proxy_wait}" -lt 20 ] && kill -0 "${DOCKER_PROXY_PID}" 2>/dev/null; do
+      sleep 0.1
+      proxy_wait=$((proxy_wait + 1))
+    done
+    if kill -0 "${DOCKER_PROXY_PID}" 2>/dev/null; then
+      kill -KILL "${DOCKER_PROXY_PID}" 2>/dev/null || true
+    fi
+    wait "${DOCKER_PROXY_PID}" 2>/dev/null || true
+  fi
+}
+
 # Kubernetes signals only this process. On TERM: save first, so nothing
 # written before the signal is lost even if t3 is slow to stop, then stop t3
 # and save again for what it wrote while exiting.
@@ -201,7 +216,7 @@ on_term() {
   kill -TERM "${T3_PID}" 2>/dev/null || true
   wait "${T3_PID}" 2>/dev/null || true
   save_state
-  if [ -n "${DOCKER_PROXY_PID}" ]; then kill -TERM "${DOCKER_PROXY_PID}" 2>/dev/null || true; fi
+  stop_docker_proxy
   exit 143
 }
 trap on_term TERM INT
@@ -210,5 +225,5 @@ wait "${T3_PID}"
 rc=$?
 stop_saver
 save_state
-if [ -n "${DOCKER_PROXY_PID}" ]; then kill -TERM "${DOCKER_PROXY_PID}" 2>/dev/null || true; fi
+stop_docker_proxy
 exit "${rc}"

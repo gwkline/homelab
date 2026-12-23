@@ -1,0 +1,324 @@
+import { realpathSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+
+import { NodeRuntime, NodeServices } from "@effect/platform-node";
+import { Process } from "@homelab/process";
+import type { Command, CommandSpec } from "@homelab/process/command";
+import { ProcessLive } from "@homelab/process/live";
+import { Effect, Layer, Stream } from "effect";
+import type { FileSystem } from "effect/FileSystem";
+import { ChildProcess } from "effect/process";
+import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
+
+interface Result {
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly exitCode: number;
+}
+
+type Options = Pick<CommandSpec, "cwd" | "stdin">;
+
+export class ExitCode {
+  readonly code: number;
+
+  constructor(code: number) {
+    this.code = code;
+  }
+}
+
+export const out = (text: string) =>
+  Effect.sync(() => process.stdout.write(text));
+export const err = (text: string) =>
+  Effect.sync(() => process.stderr.write(text));
+export const stripNewlines = (text: string) => text.replace(/\n+$/u, "");
+
+export const fail = Effect.fnUntraced(function* fail(message: string) {
+  yield* err(`${message}\n`);
+  return yield* Effect.fail(new ExitCode(1));
+});
+
+export const command = Effect.fnUntraced(function* command(
+  name: Command,
+  args: readonly string[],
+  options: Options = {}
+) {
+  const runner = yield* Process;
+  return yield* runner.run({
+    args,
+    command: name,
+    maxOutputBytes: 64 * 1024 * 1024,
+    timeoutMs: 210_000,
+    ...options,
+  });
+});
+
+const capture = <E>(stream: Stream.Stream<Uint8Array, E>) =>
+  Stream.runFold(
+    Stream.decodeText(stream),
+    () => "",
+    (all, chunk) => all + chunk
+  );
+
+export const spawn = Effect.fnUntraced(function* spawn(
+  name: "jq" | "curl" | "kubectl",
+  args: readonly string[],
+  options: Options = {},
+  mode?: "combined" | "stderr"
+) {
+  const spawner = yield* ChildProcessSpawner;
+  return yield* Effect.scoped(
+    Effect.gen(function* captureProcess() {
+      const child = yield* spawner.spawn(
+        ChildProcess.make(name, args, {
+          ...options,
+          extendEnv: true,
+          stdin:
+            options.stdin === undefined
+              ? "ignore"
+              : Stream.encodeText(Stream.make(options.stdin)),
+          stdout: mode === "stderr" ? "ignore" : "pipe",
+        })
+      );
+      return yield* Effect.all(
+        {
+          exitCode: child.exitCode,
+          stderr:
+            mode === "combined" ? Effect.succeed("") : capture(child.stderr),
+          stdout:
+            mode === "stderr"
+              ? Effect.succeed("")
+              : capture(mode === "combined" ? child.all : child.stdout),
+        },
+        { concurrency: "unbounded" }
+      );
+    })
+  );
+});
+
+export const report = Effect.fnUntraced(function* report(
+  result: Result,
+  print = false
+) {
+  if (result.stderr) {
+    yield* err(result.stderr);
+  }
+  if (print && result.stdout) {
+    yield* out(result.stdout);
+  }
+  return result;
+});
+
+export const check = Effect.fnUntraced(function* check(
+  result: Result,
+  print = false
+) {
+  yield* report(result, print);
+  if (result.exitCode !== 0) {
+    return yield* Effect.fail(new ExitCode(result.exitCode));
+  }
+  return result.stdout;
+});
+
+export const jq = (args: readonly string[], stdin?: string) =>
+  spawn("jq", args, stdin === undefined ? {} : { stdin });
+
+const template = `def template:
+  .spec.template | del(.metadata.annotations["kubectl.kubernetes.io/restartedAt"]) |
+  if .metadata.annotations == {} then del(.metadata.annotations) else . end;`;
+
+export const workflowRuns = (workflow: "ci" | "e2e", input: string) =>
+  jq(
+    [
+      "-esj",
+      "--arg",
+      "workflow",
+      workflow,
+      `
+    if length != 1 or (.[0].workflow_runs | type) != "array" then
+      error("expected one workflow runs response")
+    else
+      .[0].workflow_runs
+      | map(select($workflow != "e2e" or .event == "push" or .event == "workflow_dispatch")
+          | "\\(.head_sha) \\(.status) \\(.conclusion // "none")\\n")
+      | join("")
+    end
+  `,
+    ],
+    input
+  );
+
+export const deployerObjects = (revision: string, input: string) =>
+  jq(
+    [
+      "-s",
+      "--arg",
+      "revision",
+      revision,
+      `
+    {apiVersion: "v1", kind: "List", items: [
+      .[] | (if .kind == "List" then .items[] else . end) |
+      if .kind == "Deployment" or .kind == "StatefulSet" then
+        (del(.spec.template, .status, .metadata.creationTimestamp) | tojson) as $intent |
+        .metadata.annotations += {"deployer.homelab/revision": $revision, "deployer.homelab/intent": $intent}
+      else . end
+    ]}
+  `,
+    ],
+    input
+  );
+
+export const goodRolloutPatch = (revision: string, at: string, input: string) =>
+  jq(
+    [
+      "-ec",
+      "--arg",
+      "revision",
+      revision,
+      "--arg",
+      "at",
+      at,
+      `
+    ${template}
+    .metadata as $meta |
+    select($meta.annotations["deployer.homelab/revision"] == $revision) |
+    ($meta.annotations["deployer.homelab/history"] // "{}" | fromjson) as $history |
+    template as $template |
+    (if $history.good.template == $template then $history
+     else {good: {revision: $revision, at: $at, template: $template}, previous: $history.good}
+     end) as $next |
+    {metadata: {resourceVersion: $meta.resourceVersion, annotations: {
+      "deployer.homelab/history": ($next | tojson),
+      "deployer.homelab/synced-at": $at
+    }}}
+  `,
+    ],
+    input
+  );
+
+export const rollbackManifest = (request: string, input: string) =>
+  jq(
+    [
+      "-ec",
+      "--argjson",
+      "request",
+      request,
+      `
+    ${template}
+    def keep_live($desired):
+      if type == "object" and ($desired | type) == "object" then
+        with_entries(select(.key as $key | $desired | has($key)) |
+          .key as $key | .value |= keep_live($desired[$key]))
+      else . end;
+    .metadata as $meta |
+    select($meta.uid == $request.app.uid and $meta.annotations["deployer.homelab/revision"] != null and
+      .spec.paused != true and .spec.updateStrategy.type != "OnDelete") |
+    ($meta.annotations["deployer.homelab/history"] | fromjson) as $history |
+    (if template == $history.good.template then $history.previous else $history.good end) as $prior |
+    select($prior.revision == $request.previous.revision and $prior.at == $request.previous.at and
+      ($prior.template.spec | type) == "object") |
+    $meta.annotations["deployer.homelab/intent"] as $intent |
+    ($intent | fromjson) as $desired |
+    select($desired.apiVersion == .apiVersion and $desired.kind == .kind and
+      $desired.metadata.name == $meta.name and ($desired.metadata.namespace // "default") == $meta.namespace) |
+    keep_live($desired) |
+    .spec.template = $prior.template |
+    .metadata += {uid: $meta.uid, resourceVersion: $meta.resourceVersion} |
+    .metadata.annotations += {"deployer.homelab/revision": $prior.revision,
+      "deployer.homelab/rollback-id": $request.id, "deployer.homelab/intent": $intent}
+  `,
+    ],
+    input
+  );
+
+export const confirmedRollbackPatch = (
+  request: string,
+  generation: string,
+  input: string
+) =>
+  jq(
+    [
+      "-ec",
+      "--argjson",
+      "request",
+      request,
+      "--argjson",
+      "generation",
+      generation,
+      `
+    ${template}
+    .metadata as $meta |
+    select($meta.uid == $request.app.uid and $meta.generation == $generation and
+      $meta.annotations["deployer.homelab/rollback-id"] == $request.id and
+      $meta.annotations["deployer.homelab/revision"] == $request.previous.revision) |
+    ($meta.annotations["deployer.homelab/history"] | fromjson) as $history |
+    template as $template |
+    (if $history.good.template == $template then $history
+     elif $history.previous.template == $template then {good: $history.previous, previous: $history.good}
+     else empty end) as $next |
+    select($next.good.revision == $request.previous.revision and $next.good.at == $request.previous.at) |
+    {metadata: {resourceVersion: $meta.resourceVersion, annotations: {
+      "deployer.homelab/history": ($next | tojson)
+    }}}
+  `,
+    ],
+    input
+  );
+
+export const statefulRollbackPods = (
+  uid: string,
+  revision: string,
+  input: string
+) =>
+  jq(
+    [
+      "-er",
+      "--arg",
+      "uid",
+      uid,
+      "--arg",
+      "revision",
+      revision,
+      `
+    [.items[] |
+    select(.metadata.labels["controller-revision-hash"] != null and
+      .metadata.labels["controller-revision-hash"] != $revision and
+      any(.metadata.ownerReferences[]?; .controller == true and .kind == "StatefulSet" and .uid == $uid) and
+      .metadata.deletionTimestamp == null and
+      (any(.status.conditions[]?; .type == "Ready" and .status == "True") | not)) |
+    .metadata | [.name, .uid, .resourceVersion] | @tsv] | join("\\n")
+  `,
+    ],
+    input
+  );
+
+const runtime = Layer.provideMerge(ProcessLive, NodeServices.layer);
+
+export const runMain = <E>(
+  url: string,
+  program: Effect.Effect<unknown, E, Process | ChildProcessSpawner | FileSystem>
+) => {
+  if (
+    process.argv[1] === undefined ||
+    url !== pathToFileURL(realpathSync(process.argv[1])).href
+  ) {
+    return;
+  }
+  NodeRuntime.runMain(
+    program.pipe(
+      Effect.provide(runtime),
+      Effect.matchEffect({
+        onFailure: (error) => {
+          if (error instanceof ExitCode) {
+            process.exitCode = error.code;
+            return Effect.void;
+          }
+          process.exitCode = 1;
+          return err(
+            `${error instanceof Error ? error.message : String(error)}\n`
+          );
+        },
+        onSuccess: () => Effect.void,
+      })
+    )
+  );
+};

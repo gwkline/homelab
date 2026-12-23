@@ -1,0 +1,495 @@
+import { Effect } from "effect";
+
+import {
+  check,
+  command,
+  confirmedRollbackPatch,
+  err,
+  ExitCode,
+  fail,
+  jq,
+  report,
+  rollbackManifest,
+  runMain,
+  spawn,
+  statefulRollbackPods,
+  stripNewlines,
+} from "./shared.ts";
+
+const queueArgs = ["-n", "agents"];
+const configMap = "deployer-rollback";
+const timeout = "--request-timeout=10s";
+const getJson = (namespace: string, resource: string) =>
+  command("kubectl", ["-n", namespace, "get", resource, "-o", "json", timeout]);
+const jqValue = (args: readonly string[], input: string) =>
+  jq(args, input).pipe(
+    Effect.flatMap((result) => check(result)),
+    Effect.map(stripNewlines)
+  );
+
+const finish = Effect.fnUntraced(function* finish(
+  queue: string,
+  id: string,
+  state: "applied" | "failed",
+  message: string
+) {
+  const patch = yield* jqValue(
+    [
+      "-c",
+      "--arg",
+      "id",
+      id,
+      "--arg",
+      "state",
+      state,
+      "--arg",
+      "message",
+      message,
+      `{
+    metadata: {resourceVersion: .metadata.resourceVersion},
+    data: {outcome: ({id: $id, state: $state, message: $message} | tojson)}
+  }`,
+    ],
+    queue
+  );
+  yield* check(
+    yield* command("kubectl", [
+      ...queueArgs,
+      "patch",
+      "configmap",
+      configMap,
+      "--type=merge",
+      "-p",
+      patch,
+    ]),
+    true
+  );
+  if (state === "failed") {
+    return yield* Effect.fail(new ExitCode(1));
+  }
+});
+
+const applyRollback = (namespace: string, stdin: string, dryRun = false) =>
+  command(
+    "kubectl",
+    [
+      "-n",
+      namespace,
+      "apply",
+      "--server-side",
+      "--field-manager=deployer",
+      "--force-conflicts",
+      "-f",
+      "-",
+      "-o",
+      "json",
+      timeout,
+      ...(dryRun ? ["--dry-run=server"] : []),
+    ],
+    { stdin }
+  );
+
+const recoverStateful = Effect.fnUntraced(function* recoverStateful(
+  namespace: string,
+  workload: string,
+  generation: string,
+  id: string,
+  expectedUid: string
+) {
+  const waited = yield* report(
+    yield* command("kubectl", [
+      "-n",
+      namespace,
+      "wait",
+      workload,
+      `--for=jsonpath={.status.observedGeneration}=${generation}`,
+      "--timeout=30s",
+    ]),
+    true
+  );
+  if (waited.exitCode !== 0) {
+    return 1;
+  }
+  const observed = yield* report(yield* getJson(namespace, workload));
+  if (observed.exitCode !== 0) {
+    return 1;
+  }
+  const revision = yield* report(
+    yield* jq(
+      [
+        "-er",
+        "--arg",
+        "generation",
+        generation,
+        "--arg",
+        "id",
+        id,
+        "--arg",
+        "uid",
+        expectedUid,
+        `
+    select((.metadata.generation | tostring) == $generation and .status.observedGeneration == .metadata.generation and
+      .metadata.uid == $uid and .metadata.annotations["deployer.homelab/rollback-id"] == $id) |
+    .status.updateRevision | select(type == "string" and length > 0)
+  `,
+      ],
+      observed.stdout
+    )
+  );
+  if (revision.exitCode !== 0) {
+    return 1;
+  }
+  const pods = yield* report(
+    yield* command("kubectl", [
+      "-n",
+      namespace,
+      "get",
+      "pods",
+      "-l",
+      "controller-revision-hash",
+      "-o",
+      "json",
+      timeout,
+    ])
+  );
+  if (pods.exitCode !== 0) {
+    return 1;
+  }
+  const victims = yield* report(
+    yield* statefulRollbackPods(
+      expectedUid,
+      stripNewlines(revision.stdout),
+      pods.stdout
+    )
+  );
+  if (victims.exitCode !== 0) {
+    return 1;
+  }
+  for (const victim of stripNewlines(victims.stdout)
+    .split("\n")
+    .filter(Boolean)) {
+    const [name = "", uid = "", version = ""] = victim.trim().split(/\s+/u);
+    const options = yield* jqValue(
+      [
+        "-nc",
+        "--arg",
+        "uid",
+        uid,
+        "--arg",
+        "version",
+        version,
+        `
+      {apiVersion: "v1", kind: "DeleteOptions", preconditions: {uid: $uid, resourceVersion: $version}}
+    `,
+      ],
+      ""
+    );
+    const deleted = yield* spawn(
+      "kubectl",
+      [
+        "delete",
+        "--raw",
+        `/api/v1/namespaces/${namespace}/pods/${name}`,
+        "-f",
+        "-",
+        timeout,
+      ],
+      { stdin: options },
+      "stderr"
+    );
+    if (
+      deleted.exitCode !== 0 &&
+      !deleted.stderr.startsWith("Error from server (NotFound):")
+    ) {
+      if (deleted.stderr.startsWith("Error from server (Conflict):")) {
+        return 2;
+      }
+      yield* err(`${stripNewlines(deleted.stderr)}\n`);
+      return 1;
+    }
+  }
+  return 0;
+});
+
+const confirmRestored = Effect.fnUntraced(function* confirmRestored(
+  queue: string,
+  request: string,
+  id: string,
+  namespace: string,
+  workload: string,
+  expectedUid: string,
+  current: string
+) {
+  const generation = yield* jqValue(["-er", ".metadata.generation"], current);
+  if (workload.startsWith("statefulset/")) {
+    let status = 2;
+    for (let attempt = 0; attempt < 3 && status === 2; attempt += 1) {
+      status = yield* recoverStateful(
+        namespace,
+        workload,
+        generation,
+        id,
+        expectedUid
+      );
+    }
+    if (status === 2) {
+      return yield* fail(
+        "Pod changed during rollback recovery; the next run will retry the pending request."
+      );
+    }
+    if (status !== 0) {
+      return yield* finish(
+        queue,
+        id,
+        "failed",
+        "The deployer could not recover pods from the old StatefulSet revision."
+      );
+    }
+  }
+  const rolled = yield* report(
+    yield* command("kubectl", [
+      "-n",
+      namespace,
+      "rollout",
+      "status",
+      workload,
+      "--timeout=150s",
+    ]),
+    true
+  );
+  if (rolled.exitCode !== 0) {
+    return yield* finish(
+      queue,
+      id,
+      "failed",
+      "The restored revision did not finish rolling out."
+    );
+  }
+  const restored = yield* report(yield* getJson(namespace, workload));
+  if (restored.exitCode !== 0) {
+    return yield* finish(
+      queue,
+      id,
+      "failed",
+      "The workload changed before the deployer could confirm the restored revision."
+    );
+  }
+  const patch = yield* report(
+    yield* confirmedRollbackPatch(request, generation, restored.stdout)
+  );
+  if (patch.exitCode !== 0) {
+    return yield* finish(
+      queue,
+      id,
+      "failed",
+      "The workload changed before the deployer could confirm the restored revision."
+    );
+  }
+  yield* check(
+    yield* command("kubectl", [
+      "-n",
+      namespace,
+      "patch",
+      workload,
+      "--type=merge",
+      "-p",
+      stripNewlines(patch.stdout),
+      timeout,
+    ]),
+    true
+  );
+  yield* finish(
+    queue,
+    id,
+    "applied",
+    "The restored revision finished rolling out."
+  );
+});
+
+export const rollbackProgram = Effect.gen(function* rollbackProgram() {
+  const queue = yield* check(
+    yield* command("kubectl", [
+      ...queueArgs,
+      "get",
+      "configmap",
+      configMap,
+      "-o",
+      "json",
+    ])
+  );
+  const request = yield* jqValue(
+    ["-c", '.data.request // "null" | fromjson'],
+    queue
+  );
+  if (request === "null") {
+    return;
+  }
+  const id = yield* jqValue(
+    ["-er", '.id | select(test("^[a-f0-9-]{36}$"))'],
+    request
+  );
+  const outcome = yield* jqValue(
+    ["-r", '.data.outcome // "{}" | fromjson | .id'],
+    queue
+  );
+  if (id === outcome) {
+    return;
+  }
+  const target = yield* report(
+    yield* jq(
+      [
+        "-er",
+        `
+  .app | select(
+    (.namespace == "agents" or .namespace == "work") and
+    (.kind == "Deployment" or .kind == "StatefulSet") and
+    (.name | test("^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$") and
+      . != "console" and (startswith("console-") or startswith("factory-") | not))
+  ) | [.namespace, ((.kind | ascii_downcase) + "/" + .name)] | join(" ")
+  `,
+      ],
+      request
+    )
+  );
+  if (target.exitCode !== 0) {
+    return yield* finish(
+      queue,
+      id,
+      "failed",
+      "The workload is not eligible for rollback."
+    );
+  }
+  const [namespace = "", workload = ""] = target.stdout.trim().split(/\s+/u);
+  const schedule = yield* report(
+    yield* command("kubectl", [
+      ...queueArgs,
+      "get",
+      "cronjob",
+      "deployer",
+      "-o",
+      "json",
+      timeout,
+    ])
+  );
+  if (schedule.exitCode !== 0) {
+    return yield* finish(
+      queue,
+      id,
+      "failed",
+      "Could not verify the deployer is paused."
+    );
+  }
+  const paused = yield* report(
+    yield* jq(
+      [
+        "-e",
+        ".spec.suspend == true and ((.status.active // []) | length == 0)",
+      ],
+      schedule.stdout
+    )
+  );
+  if (paused.exitCode !== 0) {
+    return yield* finish(
+      queue,
+      id,
+      "failed",
+      "The deployer must be paused and idle."
+    );
+  }
+  const live = yield* report(yield* getJson(namespace, workload));
+  if (live.exitCode !== 0) {
+    return yield* finish(
+      queue,
+      id,
+      "failed",
+      "The workload could not be read."
+    );
+  }
+  let current = live.stdout;
+  const expectedUid = yield* jqValue(["-er", ".app.uid"], request);
+  const same = yield* report(
+    yield* jq(
+      ["-e", "--arg", "uid", expectedUid, ".metadata.uid == $uid"],
+      current
+    )
+  );
+  if (same.exitCode !== 0) {
+    return yield* finish(queue, id, "failed", "The workload was replaced.");
+  }
+  const alreadyApplied = yield* report(
+    yield* jq(
+      [
+        "-e",
+        "--arg",
+        "id",
+        id,
+        '.metadata.annotations["deployer.homelab/rollback-id"] == $id',
+      ],
+      current
+    )
+  );
+  if (alreadyApplied.exitCode !== 0) {
+    const desired = yield* report(yield* rollbackManifest(request, current));
+    if (desired.exitCode !== 0) {
+      return yield* finish(
+        queue,
+        id,
+        "failed",
+        "The workload or its previous good revision changed."
+      );
+    }
+    const manifest = stripNewlines(desired.stdout);
+    const projected = yield* report(
+      yield* applyRollback(namespace, manifest, true)
+    );
+    if (projected.exitCode !== 0) {
+      return yield* finish(
+        queue,
+        id,
+        "failed",
+        "Kubernetes rejected the rollback dry run."
+      );
+    }
+    const projectedGeneration = yield* jqValue(
+      ["-er", ".metadata.generation"],
+      projected.stdout
+    );
+    const confirmation = yield* report(
+      yield* confirmedRollbackPatch(
+        request,
+        projectedGeneration,
+        projected.stdout
+      )
+    );
+    if (confirmation.exitCode !== 0) {
+      return yield* finish(
+        queue,
+        id,
+        "failed",
+        "Kubernetes would keep pod settings outside the recorded revision. The workload was not changed."
+      );
+    }
+    const applied = yield* report(yield* applyRollback(namespace, manifest));
+    if (applied.exitCode !== 0) {
+      return yield* finish(
+        queue,
+        id,
+        "failed",
+        "Kubernetes did not confirm the rollback apply."
+      );
+    }
+    current = applied.stdout;
+  }
+
+  return yield* confirmRestored(
+    queue,
+    request,
+    id,
+    namespace,
+    workload,
+    expectedUid,
+    current
+  );
+});
+
+runMain(import.meta.url, rollbackProgram);
