@@ -23,12 +23,18 @@
   font: inherit;
   cursor: pointer;
   transition:
+    background-color var(--dur-fast) var(--ease),
     color var(--dur-fast) var(--ease),
     border-color var(--dur-fast) var(--ease);
 }
 
 .tab:hover:not([data-disabled]) {
+  background: var(--fill-1);
   color: var(--fg);
+}
+
+.tab:active:not([data-disabled]) {
+  background: var(--fill-2);
 }
 
 .tab[data-active] {

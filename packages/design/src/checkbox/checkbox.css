@@ -89,7 +89,7 @@
 
 /* The native focus ring lands on the hidden input, so paint it on the
  * track the user can actually see. */
-.switch:focus-within .switch-track {
-  outline: var(--hairline) solid var(--accent);
-  outline-offset: var(--hairline);
+.switch:has(.switch-input:focus-visible) .switch-track {
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
 }
