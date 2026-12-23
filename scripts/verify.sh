@@ -1,15 +1,13 @@
 #!/usr/bin/env bash
 # Repo static checks; CI's `validate` job runs this. It does not cover the
-# `check` job (ultracite, oxfmt, typecheck), unit tests, shell fixture tests,
-# or the Console runtime e2e. The TypeScript gates parse the code through the workspace
-# devDependencies, which the validate job installs only after this script, so
-# the anti-slop gate skips there and the check job's `npm run lint` runs it.
+# `check` job (ultracite, oxfmt, typecheck), the general unit or shell fixture
+# suites, or the Console runtime e2e.
 #
 # Usage: ./scripts/verify.sh
-# Needs bash, git, shellcheck, kubectl, jq, openssl and gitleaks, plus
-# `npm ci` for the TypeScript gates. actionlint,
-# zizmor and hadolint are skipped when absent, except in CI, which installs
-# every tool at a pinned version with scripts/install-ci-tools.sh.
+# Needs bash, git, shellcheck, kubectl, jq, openssl and gitleaks, plus Node 24
+# and `npm ci` for the TypeScript gates and personal-skills fixtures.
+# actionlint, zizmor and hadolint are skipped when absent, except in CI,
+# which installs every tool at a pinned version with scripts/install-ci-tools.sh.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -27,78 +25,162 @@ optional_tool() {
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-
-echo "==> shellcheck ($(git ls-files '*.sh' | wc -l | tr -d ' ') scripts)"
-# Every tracked script. Sourced libraries without a shebang declare
-# `# shellcheck shell=sh`.
-git ls-files -z '*.sh' | xargs -0 shellcheck -S warning || fail 'shell script lint'
-
-echo '==> TypeScript gates (self-tested)'
-# The allowed dependency directions from docs/console/architecture.md and the
-# anti-slop rules, each proven against deliberate fixture violations on every
-# run. The anti-slop gate parses through `typescript-api`, so it can only run
-# where the workspace dependencies are installed; CI's validate job runs this
-# script before `npm ci`, and its check job runs the same gate in `npm run
-# lint`, so a skip here loses no coverage in CI.
-node scripts/boundaries.mjs || fail 'package boundary gate'
-# A workspace whose package.json gained a dependency after the last
-# npm install passes npm ci locally through hoisting and fails only in
-# a clean CI install — twice now. This compares every workspace's
-# declared dependency sets against its lockfile entry.
-node scripts/lock-sync.mjs || fail 'lockfile completeness gate'
-if [[ -d node_modules/typescript-api ]]; then
-  node scripts/ts-slop.mjs || fail 'anti-slop gate'
-else
-  echo '  SKIP: anti-slop gate (run npm ci; the check job runs it too)'
-fi
-
-echo '==> hadolint (Dockerfiles)'
-if optional_tool hadolint; then
-  git ls-files -z '*Dockerfile' | xargs -0 hadolint --config .hadolint.yaml || fail 'Dockerfile lint'
-fi
-
-echo '==> actionlint (workflows)'
-if optional_tool actionlint; then
-  actionlint || fail 'workflow lint'
-fi
-
-echo '==> zizmor (workflow security)'
-if optional_tool zizmor; then
-  zizmor --offline --quiet .github/workflows || fail 'workflow security lint'
-fi
-
-echo '==> kustomize layout'
-# One base per component at deploy/<component>/base (CONTRIBUTING.md), plus
-# shared Components in deploy/components. Every base takes the common labels
-# from deploy/components/labels.
-while IFS= read -r k; do
-  [[ "$k" =~ ^deploy/components/[^/]+/kustomization\.yaml$ ]] && continue
-  if [[ "$k" =~ ^deploy/[^/]+/base/kustomization\.yaml$ ]]; then
-    grep -qx '  - ../../components/labels' "$k" || fail "$k does not include deploy/components/labels"
-    continue
-  fi
-  # Explicit opt-in trials are separate entry points, not canonical component
-  # bases. Keep their two-level shape narrow and render each one below.
-  [[ "$k" =~ ^deploy/console/trial(/(egress-opt-in|photos))?/kustomization\.yaml$ ]] ||
-    fail "kustomization outside deploy/<component>/base or Console trial: $k"
-done < <(git ls-files -- 'deploy/*kustomization.yaml')
-
-echo '==> kustomize builds'
-# Every base and the root (proves the core set renders with no duplicate
-# resource IDs). Renders are kept for the reference checks below.
-mkdir -p "$work/render"
-for d in deploy/*/base clusters/home deploy/*/trial deploy/*/trial/*; do
-  [[ -f "$d/kustomization.yaml" ]] || continue
-  kubectl kustomize "$d" >"$work/render/${d//\//_}.yaml" || fail "kustomize build: $d"
-done
-
-echo '==> rendered references'
-# All renders as one JSON array. `kubectl label --local` is an offline
-# YAML-to-JSON converter here; the label it adds is never inspected.
-for f in "$work/render"/*.yaml; do
-  KUBECONFIG=/dev/null kubectl label --local -f "$f" verify=render -o json
-done | jq -s . >"$work/rendered.json"
+jobs="${VERIFY_JOBS:-$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}"
 owner="$(git remote get-url origin | sed -E 's#.*[:/]([^/]+)/[^/]+(\.git)?$#\1#')"
+
+check_shellcheck() {
+  echo "==> shellcheck ($(git ls-files '*.sh' | wc -l | tr -d ' ') scripts)"
+  # Every tracked script. Sourced libraries without a shebang declare
+  # `# shellcheck shell=sh`.
+  git ls-files -z '*.sh' | xargs -0 -P "$jobs" -n 16 shellcheck -S warning || fail 'shell script lint'
+}
+
+check_static() {
+  echo '==> TypeScript gates (self-tested)'
+  # The allowed dependency directions from docs/console/architecture.md and the
+  # anti-slop rules, each proven against deliberate fixture violations on every
+  # run. The anti-slop gate parses through `typescript-api`; CI's validate job
+  # installs the workspace dependencies before this script, and its check job
+  # runs the same gate in `npm run lint`.
+  node scripts/boundaries.mjs >"$work/ts-boundaries.log" 2>&1 &
+  local p_boundaries=$!
+  # A workspace whose package.json gained a dependency after the last
+  # npm install passes npm ci locally through hoisting and fails only in
+  # a clean CI install — twice now. This compares every workspace's
+  # declared dependency sets against its lockfile entry.
+  node scripts/lock-sync.mjs >"$work/ts-lock-sync.log" 2>&1 &
+  local p_lock=$!
+  local p_slop=""
+  if [[ -d node_modules/typescript-api ]]; then
+    node scripts/ts-slop.mjs >"$work/ts-slop.log" 2>&1 &
+    p_slop=$!
+  fi
+  local rc=0
+  wait "$p_boundaries" || rc=$?
+  cat "$work/ts-boundaries.log"
+  ((rc == 0)) || fail 'package boundary gate'
+  rc=0
+  wait "$p_lock" || rc=$?
+  cat "$work/ts-lock-sync.log"
+  ((rc == 0)) || fail 'lockfile completeness gate'
+  if [[ -n "$p_slop" ]]; then
+    rc=0
+    wait "$p_slop" || rc=$?
+    cat "$work/ts-slop.log"
+    ((rc == 0)) || fail 'anti-slop gate'
+  else
+    echo '  SKIP: anti-slop gate (run npm ci; the check job runs it too)'
+  fi
+
+  echo '==> hadolint (Dockerfiles)'
+  if optional_tool hadolint; then
+    git ls-files -z '*Dockerfile' | xargs -0 hadolint --config .hadolint.yaml || fail 'Dockerfile lint'
+  fi
+
+  echo '==> actionlint (workflows)'
+  if optional_tool actionlint; then
+    actionlint || fail 'workflow lint'
+  fi
+
+  echo '==> zizmor (workflow security)'
+  if optional_tool zizmor; then
+    zizmor --offline --quiet .github/workflows || fail 'workflow security lint'
+  fi
+
+  echo '==> kustomize layout'
+  # One base per component at deploy/<component>/base (CONTRIBUTING.md), plus
+  # shared Components in deploy/components. Every base takes the common labels
+  # from deploy/components/labels.
+  while IFS= read -r k; do
+    [[ "$k" =~ ^deploy/components/[^/]+/kustomization\.yaml$ ]] && continue
+    if [[ "$k" =~ ^deploy/[^/]+/base/kustomization\.yaml$ ]]; then
+      grep -qx '  - ../../components/labels' "$k" || fail "$k does not include deploy/components/labels"
+      continue
+    fi
+    # Explicit opt-in trials are separate entry points, not canonical component
+    # bases. Keep their two-level shape narrow and render each one below.
+    [[ "$k" =~ ^deploy/console/trial(/(egress-opt-in|photos))?/kustomization\.yaml$ ]] ||
+      fail "kustomization outside deploy/<component>/base or Console trial: $k"
+  done < <(git ls-files -- 'deploy/*kustomization.yaml')
+
+  echo '==> factory CronJob schedule collision lint'
+  if ! check_cronjob_schedule_collisions deploy/factory/base; then
+    fail 'factory CronJob schedule collision (deploy/factory/base)'
+  fi
+
+  echo '==> no hard-coded personal tailnet DNS suffix'
+  # The tailnet suffix is runtime config (deploy/tailscale/README.md), never
+  # committed. `<tailnet>` placeholders and "e.g." examples are allowed.
+  if grep -rnE '[a-z0-9][a-z0-9-]*\.ts\.net' scripts/ deploy/ apps/ bootstrap/ examples/ docs/ README.md \
+      | grep -v '<tailnet>' | grep -viE 'e\.g\.|for example|never hard-coded' | grep .; then
+    fail 'hard-coded tailnet DNS suffix committed'
+  fi
+
+  echo '==> no vendor IP ranges in NetworkPolicies'
+  # Egress is public-internet-minus-private-ranges (docs/egress-policy.md): a
+  # SaaS CIDR goes stale without notice. Only 0.0.0.0/0 and private/special
+  # ranges may appear as an ipBlock cidr.
+  if grep -rnE 'cidr:' deploy/ | awk '
+      {
+        v = $0
+        sub(/.*cidr:[[:space:]]*/, "", v)
+        sub(/[[:space:],}#].*/, "", v)
+        split(v, o, ".")
+        ok = v == "0.0.0.0/0" || o[1] == 10 || o[1] == 127 \
+          || (o[1] == 172 && o[2] >= 16 && o[2] <= 31) \
+          || (o[1] == 192 && o[2] == 168) || (o[1] == 169 && o[2] == 254) \
+          || (o[1] == 100 && o[2] >= 64 && o[2] <= 127)
+        if (!ok) { print "  " $0; bad = 1 }
+      }
+      END { exit !bad }'; then
+    fail 'vendor IP range in deploy/ (use public-minus-private egress)'
+  fi
+
+  echo '==> personal-skills fixture contract'
+  npm --prefix tools/personal-skills test || fail 'personal-skills contract (run npm --prefix tools/personal-skills test)'
+
+  echo '==> homelab image references match the published namespace'
+  while IFS=: read -r file line; do
+    [[ "$line" == *"ghcr.io/${owner}/homelab/"* ]] || fail "foreign image ref in ${file}: ${line}"
+  done < <(grep -rnE 'image: ghcr\.io/[^/]+/homelab/' deploy/ apps/ examples/ scripts/ || true)
+}
+
+check_kustomize() {
+  echo '==> kustomize builds'
+  # Every base and the root (proves the core set renders with no duplicate
+  # resource IDs). Renders are kept for the reference checks below.
+  mkdir -p "$work/render" "$work/json"
+  local -a k_dirs=() k_pids=()
+  for d in deploy/*/base clusters/home deploy/*/trial deploy/*/trial/*; do
+    [[ -f "$d/kustomization.yaml" ]] || continue
+    k_dirs+=("$d")
+  done
+  for d in "${k_dirs[@]}"; do
+    while (($(jobs -rp | wc -l) >= jobs)); do
+      wait -n || true
+    done
+    kubectl kustomize "$d" >"$work/render/${d//\//_}.yaml" &
+    k_pids+=("$!")
+  done
+  for i in "${!k_pids[@]}"; do
+    wait "${k_pids[$i]}" || fail "kustomize build: ${k_dirs[$i]}"
+  done
+
+  echo '==> rendered references'
+  # All renders as one JSON array. `kubectl label --local` is an offline
+  # YAML-to-JSON converter here; the label it adds is never inspected.
+  local -a j_pids=()
+  for f in "$work/render"/*.yaml; do
+    while (($(jobs -rp | wc -l) >= jobs)); do
+      wait -n || true
+    done
+    KUBECONFIG=/dev/null kubectl label --local -f "$f" verify=render -o json >"$work/json/$(basename "$f").json" &
+    j_pids+=("$!")
+  done
+  for pid in "${j_pids[@]}"; do
+    wait "$pid" || fail 'render YAML to JSON'
+  done
+  jq -s . "$work/json"/*.json >"$work/rendered.json"
 # rendered_check <jq filter>: prints one line per problem the filter emits.
 rendered_check() {
   jq -r --arg homelab "ghcr.io/${owner}/homelab/" '
@@ -209,7 +291,15 @@ jq -e '
       .startingDeadlineSeconds == 20 and .jobTemplate.spec.activeDeadlineSeconds == 210)
 ' "$work/rendered.json" >/dev/null || fail 'deployer cadence and Job deadlines'
 
-echo '==> factory CronJob schedule collision lint'
+echo '==> tailscale exposure declares hostname + required tags'
+jq -e -L scripts '
+  include "tailnet";
+  [.[] | select(tailnet_valid | not) | "\(.kind)/\(.metadata.namespace)/\(.metadata.name)"]
+  | unique | if length == 0 then true else error(join(", ")) end
+' "$work/rendered.json" >/dev/null || fail 'unexpected tailnet exposure'
+sh deploy/tailscale/tests/exposure.test.sh
+}
+
 # Two factory CronJobs whose schedules expand to the same minute/hour pattern
 # hit the GitHub API at the same instant; fail on any such pair.
 trim() {
@@ -322,81 +412,63 @@ check_cronjob_schedule_collisions() {
   done
   return 0
 }
-if ! check_cronjob_schedule_collisions deploy/factory/base; then
-  fail 'factory CronJob schedule collision (deploy/factory/base)'
-fi
 
-echo '==> tailscale exposure declares hostname + required tags'
-jq -e -L scripts '
-  include "tailnet";
-  [.[] | select(tailnet_valid | not) | "\(.kind)/\(.metadata.namespace)/\(.metadata.name)"]
-  | unique | if length == 0 then true else error(join(", ")) end
-' "$work/rendered.json" >/dev/null || fail 'unexpected tailnet exposure'
-sh deploy/tailscale/tests/exposure.test.sh
+check_gitleaks() {
+  echo '==> gitleaks rules catch the credential formats this repo handles'
+  # One synthetic token per rule, named by rule ID and built at run time so no
+  # tracked file carries one.
+  rand() { openssl rand -base64 600 | tr -dc 'A-Za-z0-9' | cut -c "1-$1"; }
+  mkdir -p "$work/canary"
+  printf 'ops_eyJ%s\n' "$(rand 300)" >"$work/canary/1password-service-account-token"
+  printf 'ghs_%s\n' "$(rand 36)" >"$work/canary/github-app-token"
+  printf 'sk-or-v1-%s\n' "$(openssl rand -hex 32)" >"$work/canary/openrouter-api-key"
+  printf 'sk-ant-oat01-%sAA\n' "$(rand 93)" >"$work/canary/anthropic-oauth-token"
+  printf 'tskey-client-k%sCNTRL-%s\n' "$(rand 12)" "$(rand 33)" >"$work/canary/tailscale-key"
+  local -a c_rules=() c_pids=()
+  for f in "$work/canary"/*; do
+    c_rules+=("$(basename "$f")")
+    gitleaks dir --config .gitleaks.toml --enable-rule "$(basename "$f")" --no-banner --log-level error \
+      --exit-code 42 "$f" >/dev/null &
+    c_pids+=("$!")
+  done
+  for i in "${!c_pids[@]}"; do
+    local rc=0
+    wait "${c_pids[$i]}" || rc=$?
+    [[ "$rc" == 42 ]] || fail "gitleaks rule ${c_rules[$i]} does not flag its format (exit $rc)"
+  done
 
-echo '==> no hard-coded personal tailnet DNS suffix'
-# The tailnet suffix is runtime config (deploy/tailscale/README.md), never
-# committed. `<tailnet>` placeholders and "e.g." examples are allowed.
-if grep -rnE '[a-z0-9][a-z0-9-]*\.ts\.net' scripts/ deploy/ apps/ bootstrap/ examples/ docs/ README.md \
-    | grep -v '<tailnet>' | grep -viE 'e\.g\.|for example|never hard-coded' | grep .; then
-  fail 'hard-coded tailnet DNS suffix committed'
-fi
+  echo '==> secret scan (gitleaks, working tree)'
+  # Tracked and untracked-but-not-ignored files, copied out so node_modules and
+  # other ignored output stay out of the scan. CI also scans mainline history.
+  local repo="$PWD"
+  mkdir -p "$work/tree"
+  git ls-files -z --cached --others --exclude-standard \
+    | while IFS= read -r -d '' f; do if [[ -f "$f" ]]; then printf '%s\0' "$f"; fi; done \
+    | tar --null -T - -cf - | tar -xf - -C "$work/tree"
+  (cd "$work/tree" && gitleaks dir --config "$repo/.gitleaks.toml" --no-banner --no-color --redact -v --log-level warn .) \
+    || fail 'secret-looking string in working tree'
+}
 
-echo '==> no vendor IP ranges in NetworkPolicies'
-# Egress is public-internet-minus-private-ranges (docs/egress-policy.md): a
-# SaaS CIDR goes stale without notice. Only 0.0.0.0/0 and private/special
-# ranges may appear as an ipBlock cidr.
-if grep -rnE 'cidr:' deploy/ | awk '
-    {
-      v = $0
-      sub(/.*cidr:[[:space:]]*/, "", v)
-      sub(/[[:space:],}#].*/, "", v)
-      split(v, o, ".")
-      ok = v == "0.0.0.0/0" || o[1] == 10 || o[1] == 127 \
-        || (o[1] == 172 && o[2] >= 16 && o[2] <= 31) \
-        || (o[1] == 192 && o[2] == 168) || (o[1] == 169 && o[2] == 254) \
-        || (o[1] == 100 && o[2] >= 64 && o[2] <= 127)
-      if (!ok) { print "  " $0; bad = 1 }
-    }
-    END { exit !bad }'; then
-  fail 'vendor IP range in deploy/ (use public-minus-private egress)'
-fi
+check_shellcheck >"$work/out-shellcheck.log" 2>&1 &
+p_sc=$!
+check_static >"$work/out-static.log" 2>&1 &
+p_st=$!
+check_kustomize >"$work/out-kustomize.log" 2>&1 &
+p_ku=$!
+check_gitleaks >"$work/out-gitleaks.log" 2>&1 &
+p_gl=$!
 
-echo '==> gitleaks rules catch the credential formats this repo handles'
-# One synthetic token per rule, named by rule ID and built at run time so no
-# tracked file carries one.
-rand() { openssl rand -base64 600 | tr -dc 'A-Za-z0-9' | cut -c "1-$1"; }
-mkdir -p "$work/canary"
-printf 'ops_eyJ%s\n' "$(rand 300)" >"$work/canary/1password-service-account-token"
-printf 'ghs_%s\n' "$(rand 36)" >"$work/canary/github-app-token"
-printf 'sk-or-v1-%s\n' "$(openssl rand -hex 32)" >"$work/canary/openrouter-api-key"
-printf 'sk-ant-oat01-%sAA\n' "$(rand 93)" >"$work/canary/anthropic-oauth-token"
-printf 'tskey-client-k%sCNTRL-%s\n' "$(rand 12)" "$(rand 33)" >"$work/canary/tailscale-key"
-for f in "$work/canary"/*; do
-  rule="$(basename "$f")"
+failed=0
+for entry in "shellcheck:$p_sc" "static:$p_st" "kustomize:$p_ku" "gitleaks:$p_gl"; do
+  name="${entry%%:*}"
+  pid="${entry#*:}"
   rc=0
-  gitleaks dir --config .gitleaks.toml --enable-rule "$rule" --no-banner --log-level error \
-    --exit-code 42 "$f" >/dev/null || rc=$?
-  [[ "$rc" == 42 ]] || fail "gitleaks rule $rule does not flag its format (exit $rc)"
+  wait "$pid" || rc=$?
+  cat "$work/out-${name}.log"
+  if ((rc != 0)); then
+    failed=1
+  fi
 done
-
-echo '==> secret scan (gitleaks, working tree)'
-# Tracked and untracked-but-not-ignored files, copied out so node_modules and
-# other ignored output stay out of the scan. CI also scans mainline history.
-repo="$PWD"
-mkdir -p "$work/tree"
-git ls-files -z --cached --others --exclude-standard \
-  | while IFS= read -r -d '' f; do if [[ -f "$f" ]]; then printf '%s\0' "$f"; fi; done \
-  | tar --null -T - -cf - | tar -xf - -C "$work/tree"
-(cd "$work/tree" && gitleaks dir --config "$repo/.gitleaks.toml" --no-banner --no-color --redact -v --log-level warn .) \
-  || fail 'secret-looking string in working tree'
-
-echo '==> personal-skills fixture contract'
-sh scripts/check-personal-skills.sh >/dev/null || fail 'personal-skills contract (run scripts/check-personal-skills.sh)'
-
-echo '==> homelab image references match the published namespace'
-while IFS=: read -r file line; do
-  [[ "$line" == *"ghcr.io/${owner}/homelab/"* ]] || fail "foreign image ref in ${file}: ${line}"
-done < <(grep -rnE 'image: ghcr\.io/[^/]+/homelab/' deploy/ apps/ examples/ scripts/ || true)
+((failed == 0)) || exit 1
 
 echo 'ALL CHECKS PASSED'

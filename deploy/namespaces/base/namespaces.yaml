@@ -11,7 +11,7 @@ metadata:
     policy.sigstore.dev/include: "true"
 ---
 # Throwaway Jobs: factory loops and workers, factory runs, ad-hoc
-# scripts/new-job.sh Jobs. Egress is public-internet only.
+# tools/new-job Jobs. Egress is public-internet only.
 apiVersion: v1
 kind: Namespace
 metadata:

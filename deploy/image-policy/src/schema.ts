@@ -37,7 +37,9 @@ export type MatchCondition = typeof MatchConditionSchema.Type;
 export const MutatingWebhookSchema = Schema.StructWithRest(
   Schema.Struct({
     failurePolicy: Schema.optionalKey(FailurePolicies),
-    matchConditions: Schema.optionalKey(Schema.Array(MatchConditionSchema)),
+    matchConditions: Schema.optionalKey(
+      Schema.NullOr(Schema.Array(MatchConditionSchema))
+    ),
     name: Schema.String,
   }),
   [Schema.Record(Schema.String, Schema.Unknown)]
