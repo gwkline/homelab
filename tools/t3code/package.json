@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "vitest run tests/docker-port-client.test.ts",
+    "test": "vitest run tests",
     "typecheck": "effect-tsgo tsc -p . --noEmit"
   },
   "dependencies": {

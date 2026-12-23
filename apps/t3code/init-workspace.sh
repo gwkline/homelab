@@ -39,7 +39,7 @@ HOME_DIR=/home/node
 OC_SHARE="${HOME_DIR}/.local/share/opencode"
 # Older images symlinked the whole opencode share dir onto the PVC.
 if [ -L "${OC_SHARE}" ]; then rm -f "${OC_SHARE}"; fi
-rmdir /tmp/agent-state.lock 2>/dev/null || true
+rmdir "${AGENT_STATE_LOCK:-/tmp/agent-state.lock}" 2>/dev/null || true
 # A failed restore must not be followed by saves, which would mirror the
 # partial copy over the good one on the PVC.
 STATE_SAVES=1
@@ -148,7 +148,7 @@ install_opencode_auth "${OPENCODE_API_KEY:-}"
 echo "[t3code] starting server on 0.0.0.0:3773"
 DOCKER_PROXY_PID=''
 if [ "${WORK_RESOURCE_SCOPE:-}" = work ] && [ -n "${DOCKER_VM_HOST:-}" ]; then
-  node /opt/t3code-effect/tools/t3code/docker-port-client.mjs &
+  node /usr/local/lib/docker-port-client.mjs &
   DOCKER_PROXY_PID=$!
 fi
 t3 serve --host 0.0.0.0 --port 3773 &

@@ -3,5 +3,5 @@
   "compilerOptions": {
     "types": ["node"]
   },
-  "include": ["docker-port-client.ts", "tests/docker-port-client.test.ts"]
+  "include": ["agent-state-cli.ts", "docker-port-client.ts", "tests/**/*.ts"]
 }

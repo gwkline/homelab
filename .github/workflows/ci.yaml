@@ -259,6 +259,8 @@ jobs:
       # verify.sh includes TypeScript-backed boundary fixtures.
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: ./scripts/verify.sh
+      - name: Node render fixture tests
+        run: node --test deploy/eso/tests/render.test.mjs deploy/work-t3code-desktop/tests/render.test.mjs
       - name: GHCR retention fixtures
         run: npm --prefix tools/ghcr-retention test
       - name: Postgres ops fixture tests
@@ -266,7 +268,7 @@ jobs:
       - name: Secret scan (git history, first-parent mainline)
         run: gitleaks git --log-opts=--first-parent --config .gitleaks.toml --redact
       - name: Photos boundary fixtures
-        run: node_modules/.bin/vitest run --root deploy/photos
+        run: node_modules/.bin/vitest run --root deploy/photos --exclude '**/link-policy.test.ts'
       - name: TypeScript fixture tests
         shell: bash
         run: |
@@ -280,6 +282,16 @@ jobs:
         run: |
           npm exec -- effect-tsgo tsc -p apps/photos
           node --test apps/photos/tests/*.test.ts
+
+      - name: Photos link policy fixture
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql
+          pg_bin="$(pg_config --bindir)"
+          export PATH="$pg_bin:$PATH"
+          for tool in initdb pg_ctl psql; do "$tool" --version; done
+          node_modules/.bin/effect-tsgo tsc -p deploy/photos/tests --noEmit
+          node --test deploy/photos/tests/link-policy.test.ts
 
       - name: Exercise Photos sharing in disposable containers
         if: github.event_name == 'pull_request'
