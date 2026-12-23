@@ -26,13 +26,15 @@ const series = (
 });
 
 const provideMetrics = (
-  querySeriesLabeled: VictoriaMetrics["Service"]["querySeriesLabeled"]
+  querySeriesLabeled: VictoriaMetrics["Service"]["querySeriesLabeled"],
+  queryInstantLabeled: VictoriaMetrics["Service"]["queryInstantLabeled"] = () =>
+    Effect.succeed([])
 ) =>
   Effect.provideService(
     VictoriaMetrics,
     VictoriaMetrics.of({
       queryInstant: () => Effect.succeed(null),
-      queryInstantLabeled: () => Effect.succeed([]),
+      queryInstantLabeled,
       querySeries: () => Effect.succeed([]),
       querySeriesLabeled,
     })
@@ -146,6 +148,40 @@ it.effect(
       assert.equal(db?.errorBudgetRemainingPercent, 100);
       assert.equal(idle?.uptimePercent, null);
     })
+);
+
+it.effect("detects a mid-hour outage without changing hourly history", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(midnight + 2.5 * hour);
+    const instantQueries: string[] = [];
+    const answer = yield* getUptimeStatus(7).pipe(
+      provideMetrics(
+        ({ promql }) => Effect.succeed(responseFor(promql)),
+        ({ promql }) => {
+          instantQueries.push(promql);
+          if (!promql.includes("kube_deployment_")) {
+            return Effect.succeed([]);
+          }
+          const desired = promql.includes("kube_deployment_spec_replicas");
+          return Effect.succeed(
+            ["api", "new-app"].map((name) => ({
+              labels: { deployment: name, namespace: "agents" },
+              value: desired ? 2 : 0,
+            }))
+          );
+        }
+      )
+    );
+    assert.equal(instantQueries.length, 6);
+    assert.equal(answer.overallStatus, "outage");
+    const api = answer.services.find(({ name }) => name === "api");
+    assert.equal(api?.currentStatus, "outage");
+    assert.equal(api?.days.at(-1)?.status, "degraded");
+    assert.equal(api?.days.at(-1)?.downtimeMinutes, 0);
+    const newApp = answer.services.find(({ name }) => name === "new-app");
+    assert.equal(newApp?.currentStatus, "outage");
+    assert.equal(newApp?.uptimePercent, null);
+  })
 );
 
 it.effect("returns unknown uptime on a successful empty 30-day query", () =>

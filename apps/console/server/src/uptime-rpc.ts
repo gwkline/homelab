@@ -7,6 +7,7 @@ import type {
 } from "@homelab/api/uptime";
 import type { MetricSeries } from "@homelab/domain/metrics";
 import { VictoriaMetrics } from "@homelab/victoriametrics/victoriametrics";
+import type { InstantSample } from "@homelab/victoriametrics/victoriametrics";
 import { DateTime, Effect } from "effect";
 
 const HOUR_SECONDS = 3600;
@@ -45,25 +46,28 @@ interface Counters {
 
 const counters = (): Counters => ({ count: 0, degraded: 0, outage: 0 });
 
-const index = (series: readonly MetricSeries[], label: string) => {
+const index = <T extends Pick<MetricSeries, "labels">>(
+  series: readonly T[],
+  label: string
+) => {
   const indexed = new Map<
     string,
-    { name: string; namespace: string; values: Map<number, number> }
+    { name: string; namespace: string; item: T }
   >();
-  for (const { labels, samples } of series) {
+  for (const item of series) {
+    const { labels } = item;
     const { namespace } = labels;
     const name = labels[label];
     if (!namespace || !name) {
       continue;
     }
-    indexed.set(`${namespace}/${name}`, {
-      name,
-      namespace,
-      values: new Map(samples.map(({ at, value }) => [at, value])),
-    });
+    indexed.set(`${namespace}/${name}`, { item, name, namespace });
   }
   return indexed;
 };
+
+const historySamples = (series?: MetricSeries) =>
+  new Map(series?.samples.map(({ at, value }) => [at, value]));
 
 const statusOf = (desired?: number, ready?: number): SampleStatus => {
   if (
@@ -141,39 +145,50 @@ const historyOf = (
   return { days, total };
 };
 
+interface WorkloadSamples {
+  readonly workload: Workload;
+  readonly desired: readonly MetricSeries[];
+  readonly ready: readonly MetricSeries[];
+  readonly desiredNow: readonly InstantSample[];
+  readonly readyNow: readonly InstantSample[];
+}
+
 const servicesOf = (
-  workload: Workload,
-  desiredSeries: readonly MetricSeries[],
-  readySeries: readonly MetricSeries[],
+  { workload, desired, ready, desiredNow, readyNow }: WorkloadSamples,
   start: number,
   end: number,
   overall: Counters
 ): UptimeService[] => {
-  const ready = index(readySeries, workload.label);
-  return [...index(desiredSeries, workload.label)].map(([id, entry]) => {
-    const observed = ready.get(id)?.values;
-    const { days, total } = historyOf(
-      entry.values,
-      observed,
-      start,
-      end,
-      overall
-    );
-    const budget = total.count * ((100 - SLO) / 100);
-    return {
-      currentStatus: statusOf(entry.values.get(end), observed?.get(end)),
-      days,
-      downtimeMinutes: downtimeOf(total),
-      errorBudgetRemainingPercent:
-        budget === 0 ? null : Math.max(0, (1 - total.outage / budget) * 100),
-      id,
-      kind: workload.kind,
-      name: entry.name,
-      namespace: entry.namespace,
-      sloTargetPercent: SLO,
-      uptimePercent: uptimeOf(total),
-    };
-  });
+  const observed = index(ready, workload.label);
+  const currentDesired = index(desiredNow, workload.label);
+  const currentReady = index(readyNow, workload.label);
+  const historicalDesired = index(desired, workload.label);
+  return [...new Map([...historicalDesired, ...currentDesired])].map(
+    ([id, entry]) => {
+      const wanted = historySamples(historicalDesired.get(id)?.item);
+      const available = historySamples(observed.get(id)?.item);
+      const { days, total } = historyOf(wanted, available, start, end, overall);
+      const latestDesired = currentDesired.get(id)?.item.value;
+      const latestReady = currentReady.get(id)?.item.value;
+      const budget = total.count * ((100 - SLO) / 100);
+      return {
+        currentStatus:
+          latestDesired === undefined && latestReady === undefined
+            ? statusOf(wanted.get(end), available.get(end))
+            : statusOf(latestDesired, latestReady),
+        days,
+        downtimeMinutes: downtimeOf(total),
+        errorBudgetRemainingPercent:
+          budget === 0 ? null : Math.max(0, (1 - total.outage / budget) * 100),
+        id,
+        kind: workload.kind,
+        name: entry.name,
+        namespace: entry.namespace,
+        sloTargetPercent: SLO,
+        uptimePercent: uptimeOf(total),
+      };
+    }
+  );
 };
 
 const priority = (service: UptimeService) => {
@@ -204,10 +219,12 @@ const loadServices = (
   end: number
 ) => {
   // A narrow lookback prevents an old observation from filling a scrape gap.
+  const promql = (metric: string, label: string) =>
+    `max by (namespace, ${label}) (last_over_time(${metric}{job="kube-state-metrics"}[2m]))`;
   const query = (metric: string, label: string) =>
     metrics.querySeriesLabeled({
       endSeconds: end / 1000,
-      promql: `max by (namespace, ${label}) (last_over_time(${metric}{job="kube-state-metrics"}[2m]))`,
+      promql: promql(metric, label),
       startSeconds: start / 1000,
       stepSeconds: HOUR_SECONDS,
     });
@@ -217,7 +234,13 @@ const loadServices = (
       Effect.all(
         {
           desired: query(workload.desired, workload.label),
+          desiredNow: metrics.queryInstantLabeled({
+            promql: promql(workload.desired, workload.label),
+          }),
           ready: query(workload.ready, workload.label),
+          readyNow: metrics.queryInstantLabeled({
+            promql: promql(workload.ready, workload.label),
+          }),
           workload: Effect.succeed(workload),
         },
         { concurrency: 2 }
@@ -240,9 +263,7 @@ export const getUptimeStatus = Effect.fnUntraced(function* (
   const services =
     result._tag === "Some"
       ? result.value
-          .flatMap(({ workload, desired, ready }) =>
-            servicesOf(workload, desired, ready, start, end, overall)
-          )
+          .flatMap((samples) => servicesOf(samples, start, end, overall))
           .toSorted(
             (a, b) =>
               priority(a) - priority(b) ||

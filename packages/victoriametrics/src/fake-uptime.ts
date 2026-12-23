@@ -1,7 +1,7 @@
 import type { MetricSeries } from "@homelab/domain/metrics";
 
 import { nowSeconds } from "./fake-clock.ts";
-import type { RangeQuery } from "./victoriametrics.ts";
+import type { InstantSample, RangeQuery } from "./victoriametrics.ts";
 
 const HOUR = 3600;
 const fixtures = [
@@ -97,4 +97,20 @@ export const uptimeSeries = ({
         samples,
       };
     });
+};
+
+export const uptimeInstant = (
+  promql: string
+): readonly InstantSample[] | null => {
+  const at = nowSeconds();
+  return (
+    uptimeSeries({
+      endSeconds: at,
+      promql,
+      startSeconds: at,
+      stepSeconds: HOUR,
+    })?.flatMap(({ labels, samples }) =>
+      samples.map(({ value }) => ({ labels, value }))
+    ) ?? null
+  );
 };
