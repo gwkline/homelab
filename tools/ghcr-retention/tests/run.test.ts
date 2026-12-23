@@ -96,7 +96,7 @@ it.effect("a dry run prints the plan and sends no delete", () =>
     const { effect, requests } = run(false);
     const outcome = yield* effect;
     assert.deepEqual(outcome.lines, [
-      "homelab/panel: 3 versions, keep 2, delete 1",
+      "homelab/console: 3 versions, keep 2, delete 1",
     ]);
     assert.deepEqual(
       requests.filter((request) => request.method === "DELETE"),
@@ -111,13 +111,13 @@ it.effect("--delete removes exactly the planned version", () =>
     const { effect, requests } = run(true);
     const outcome = yield* effect;
     assert.deepEqual(outcome.lines, [
-      "homelab/panel: 3 versions, keep 2, delete 1",
-      "homelab/panel: deleted 1",
+      "homelab/console: 3 versions, keep 2, delete 1",
+      "homelab/console: deleted 1",
     ]);
     const deletes = requests.filter((request) => request.method === "DELETE");
     assert.deepEqual(
       deletes.map((request) => request.path),
-      ["/orgs/gwkline/packages/container/homelab%2Fpanel/versions/3"]
+      ["/orgs/gwkline/packages/container/homelab%2Fconsole/versions/3"]
     );
   })
 );
@@ -142,7 +142,7 @@ it.effect("a package with no latest tag is not pruned", () =>
       )
     );
     assert.deepEqual(outcome.lines, [
-      "homelab/panel: no latest tag; leaving it alone",
+      "homelab/console: no latest tag; leaving it alone",
     ]);
   })
 );

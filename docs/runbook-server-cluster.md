@@ -38,7 +38,7 @@ sudo grep -c nomodeset /boot/grub/grub.cfg   # must be >= 1
 
 `bootstrap/bootstrap.sh` installs pinned, sha256-verified Tailscale (with Tailscale SSH) and k3s. It requires Ubuntu 24.04 on amd64/arm64 and a non-root sudo user.
 
-Every k3s setting (disabled add-ons, kubelet reservations, eviction thresholds, image GC, PID limit, graceful shutdown) is in `bootstrap/k3s-config.yaml`, which the script installs as `/etc/rancher/k3s/config.yaml`; it also raises the inotify limits. To change a setting on a running node, edit the file in git and re-run the script with the same role: it is idempotent and restarts k3s.
+Shared k3s/kubelet settings live in `bootstrap/k3s-config.yaml` (`/etc/rancher/k3s/config.yaml`) and `bootstrap/kubelet-config.yaml` (`/etc/rancher/k3s/kubelet-config.yaml`), while server-only settings (disabled add-ons, secrets encryption, audit log, controller-manager GC) live in `bootstrap/k3s-server-config.yaml` (`/etc/rancher/k3s/config.yaml.d/05-server.yaml`, installed on servers only because `k3s agent` rejects server-only keys); the script also raises the inotify limits. To change a setting on a running node, edit the file in git and re-run the script with the same role (or reload with `k3s-killall.sh` + `systemctl start` per `docs/node-storage-policy.md`).
 
 Server (first machine only):
 
@@ -126,15 +126,15 @@ PVC data on the dead node is gone (local-path). Repos re-clone; unpushed agent w
 
 ### Measure failover on an existing cluster
 
-Use `scripts/failover-drill.sh` with `kubectl`, Python 3 and curl from a machine **outside** the failure domain. This is not `scripts/recovery-drill.sh`, which times a rebuild on a new cluster.
+Use the failover drill with `kubectl` and Node.js 24 from a machine **outside** the failure domain. Run `npm ci` from the repository root first. This is not `scripts/recovery-drill.sh`, which times a rebuild on a new cluster.
 
 ```sh
 CANARY_URL=https://canary.example/health  # replace with the approved canary URL
 WORKER=agent-1                            # replace with the approved worker name
-KUBECONFIG=~/kubeconfig-homelab ./scripts/failover-drill.sh census > census.json
-KUBECONFIG=~/kubeconfig-homelab ./scripts/failover-drill.sh \
+KUBECONFIG=~/kubeconfig-homelab node tools/failover-drill/src/main.ts census > census.json
+KUBECONFIG=~/kubeconfig-homelab node tools/failover-drill/src/main.ts \
   pod sandbox app=failover-canary "$CANARY_URL" --confirm-delete > pod.jsonl
-KUBECONFIG=~/kubeconfig-homelab ./scripts/failover-drill.sh \
+KUBECONFIG=~/kubeconfig-homelab node tools/failover-drill/src/main.ts \
   node "$WORKER" sandbox app=failover-canary "$CANARY_URL" > node.jsonl
 ```
 

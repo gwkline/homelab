@@ -30,7 +30,7 @@ DESIGN (single variable vs corpus v8 — everything else byte-identical):
      exclusion guards) and VERIFY byte-identity against the parked
      train-v8/valid-v8 files — the reproducibility proof that the base is
      unchanged. The frozen primary holdout is never read for training and
-     its sha (14013551…) is verified by leak_check.py, which must be
+     its sha (14013551…) is verified by leak-check.ts, which must be
      re-run on this build before training.
   2. OVERSAMPLE AFTER the train/valid split, TRAIN-SIDE ONLY: the valid
      split stays byte-identical to v8's, so the val-loss instrument is
@@ -65,7 +65,7 @@ Reproducibility bars for this build (checked after it runs):
     data/valid-v8-20261121.jsonl.
   - Oversample rows all carry era=None (untagged register) forms from the
     v8 family; option [0] of the family is untouched.
-  - leak_check.py 13/13 PASS on the installed build; primary holdout sha
+  - make leak-check 13/13 PASS on the installed build; primary holdout sha
     byte-identical (file untouched).
 """
 import datetime

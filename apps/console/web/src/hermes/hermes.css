@@ -1,5 +1,6 @@
 .hermes-control,
-.hermes-compose {
+.hermes-compose,
+.hermes-history {
   display: grid;
   gap: var(--s4);
 }
@@ -10,6 +11,11 @@
 
 .hermes-compose {
   max-width: 48rem;
+}
+
+.hermes-control h2,
+.hermes-control p {
+  margin: 0;
 }
 
 .hermes-compose-actions {
@@ -31,13 +37,40 @@
 
 .hermes-confirm-prompt,
 .hermes-runs .data-table-card-title,
-.hermes-runs .data-table-card-fields dd {
+.hermes-runs .data-table-card-field:last-child dd {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
 
+.hermes-runs .data-table-card-field:last-child {
+  grid-column: 1 / -1;
+}
+
+.hermes-runs .data-table-card-disclosure {
+  margin-top: var(--s3);
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+
+.hermes-runs .data-table-card-disclosure summary {
+  cursor: pointer;
+}
+
+.hermes-runs .data-table-card-disclosure dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s2);
+  margin: var(--s2) 0 0;
+}
+
+.hermes-runs .data-table-card-disclosure dd {
+  margin: 0;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+
 @media (min-width: 64rem) {
   .hermes-runs .data-table-card-fields {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }

@@ -1,0 +1,33 @@
+# gavin-voice scorecard — v2 vs sparse
+
+adapter (new): `synthetic-adapter`
+timestamp: 2000-01-01T00:00:00
+
+## Judge (1-5, glm-5.3, higher = more like Gavin)
+
+| channel | base | v1 ft | v2 ft | bar | verdict |
+|---|---|---|---|---|---|
+| text | 2.0 | - | 4.5 | 4.0 | PASS |
+| email | - | - | 3.0 | none | n/a |
+| blog | 1.5 | - | 3.5 | 3.0 | PASS |
+
+## Perplexity on held-out real text (lower = closer)
+
+| channel | base | v1 ft | v2 ft | v2 vs v1 |
+|---|---|---|---|---|
+| text | 5.0 | None | 5.0 | - |
+| email | None | None | 8.0 | - |
+| blog | None | None | None | - |
+| overall | 6.0 | None | 5.5 | - |
+
+## Length/format (avg chars vs real)
+
+| channel | real | base | v1 ft | v2 ft |
+|---|---|---|---|---|
+| text | 32 | 30 | None | 33 |
+| email | None | None | None | None |
+| blog | None | None | None | None |
+
+**Acceptance bar:** MET (3/3 criteria passed; bar = text judge >= 4.0, blog judge >= 3.0; per-channel ppl no worse than sparse).
+
+**Generation hygiene (ft):** 6 generations — 1 start with a '+' artifact prefix, 2 degenerate '+1000…' loops. FAIL (#521).
