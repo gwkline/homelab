@@ -85,7 +85,7 @@ ADR-001 D5/D6/D7 and ADR-003 are behaviour contracts; the port must keep exit co
 | `manifest-smoke.sh` (407) | kind-cluster manifest smoke | leave (k8s/kubectl orchestration; no benefit porting) |
 | `panel-e2e-smoke.sh` (314) | kind panel e2e driver | leave (same), but its assertions move to the new e2e suite |
 | `install-personal-skills.sh` (568) | ADR-007 generic installer | port (behaviour covered by check-personal-skills.sh fixture test) |
-| `egress-smoke.mjs` (187) + `.sh` | netpol proof from pods | port mjs (pure node, testable); leave .sh Job wrapper |
+| `tools/egress-smoke` | netpol proof from pods | Effect probe and Job launcher |
 | `rebuild-check.sh` (322), `recovery-drill.sh`, `pg-*` | live-cluster ops runbooks | leave (operator-run kubectl flows; porting adds risk, no payoff) |
 | `new-job.sh` (129) | one-off Job manifest | port (Schema manifest builder + kubectl) |
 | [`tools/ghcr-retention/src/main.ts`](../tools/ghcr-retention/src/main.ts) | GHCR pruning | Effect GitHub API service; after root `npm ci`, run `node tools/ghcr-retention/src/main.ts` from the checkout root (Node 24). Uses `GH_TOKEN`; dry run unless `--delete` is passed. |

@@ -6,10 +6,10 @@ Use disposable accounts and synthetic media until every preflight check passes. 
 
 - Complete the [deployment checks](../deploy/photos/README.md#before-activation), including missing storage, log exclusions and private administrator setup. Confirm phone alerts with Console unavailable. Verify access to recovery credentials from a second device without depending on the original phone or Apple login.
 - Use two separate non-admin accounts, A and B, in separate browser profiles. Complete the [family access matrix](family-cloud-plan.md#3-establish-the-family-boundary) on home Wi-Fi and again over cellular. Prove a successful Photos connection before counting any denials. Check that unauthenticated visitors cannot register or view media. Stop if the public sharing controls or access boundaries fail.
-- Generate a fresh set in an unused local folder outside any library or sync service. Keep the same checkout and Python environment for the comparison. No network credentials are needed for either command.
+- Generate a fresh set in an unused local folder outside any library or sync service. Use Node.js 24 and run `npm ci` from the repository root first. Keep the same checkout for the comparison. No network credentials are needed for either command.
 
 ```sh
-python3 apps/photos/pilot.py create "$NEW_FIXTURES"
+node apps/photos/src/pilot.ts create "$NEW_FIXTURES"
 ```
 
 | Account | Keep private | Add to Family |
@@ -24,7 +24,7 @@ python3 apps/photos/pilot.py create "$NEW_FIXTURES"
 3. Download the two album originals independently as A and as B into different empty local folders. Use only the original PNGs, without previews, archives or sidecars. Keep both files if the browser prompts about a name collision. Renames are fine.
 
 ```sh
-python3 apps/photos/pilot.py check-album "$A_DOWNLOAD" "$B_DOWNLOAD"
+node apps/photos/src/pilot.ts check-album "$A_DOWNLOAD" "$B_DOWNLOAD"
 ```
 
 Only `album_matched` passes the byte comparison. `private_fixture_found` means a private card appeared in the supplied files. Stop sharing and investigate. For `review`, check for missing, extra, linked or transformed files. Never delete a source to make the test pass. Matching downloads cannot prove access control. The tool cannot tell which account produced a folder.

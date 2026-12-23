@@ -18,7 +18,9 @@ export default defineConfig({
       "models/gavin-voice",
       "apps/console/vitest.config.ts",
       "apps/factory/reviewer",
+      "tools/egress-smoke",
       "tools/failover-drill",
+      "tools/new-job/vitest.config.ts",
     ],
   },
 });

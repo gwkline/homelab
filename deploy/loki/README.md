@@ -27,7 +27,7 @@ Before storage, Alloy's `loki.process "redact"` stage rewrites Authorization/API
 ## Verify
 
 ```sh
-scripts/new-job.sh loki-smoke 'echo hello-from-run-$RANDOM'
+node tools/new-job/src/main.ts loki-smoke 'echo hello-from-run-$RANDOM'
 kubectl -n sandbox wait --for=condition=complete job/loki-smoke --timeout=180s
 kubectl -n sandbox delete job loki-smoke
 kubectl -n agents port-forward svc/loki 3100:3100 &
