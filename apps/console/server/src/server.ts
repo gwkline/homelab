@@ -23,7 +23,7 @@ import { askRpc } from "./ask/ask.ts";
 import { AskModelLive } from "./ask/model.ts";
 import { contentTypeOf } from "./assets.ts";
 import { tailnetHandshakeAuth } from "./auth/tailnet-handshake.ts";
-import { consoleRpc } from "./console-rpc.ts";
+import { consoleRpc, uptimeRpc } from "./console-rpc.ts";
 import { timelineRpc } from "./feeds/events/timeline-rpc.ts";
 import { externalSecretsRpc } from "./feeds/external-secrets.ts";
 import { jobsRpc } from "./feeds/jobs/jobs-rpc.ts";
@@ -207,7 +207,7 @@ const consoleLayer = (
     staticRoutes,
     tailnetHandshakeAuth,
     services,
-    consoleRpc.pipe(Layer.provide(dependencies)),
+    Layer.mergeAll(consoleRpc, uptimeRpc).pipe(Layer.provide(dependencies)),
     localDiskRpcRoute(localDiskSource, dependencies),
     RpcServer.layerHttp({
       group: PodLogsRpcs,

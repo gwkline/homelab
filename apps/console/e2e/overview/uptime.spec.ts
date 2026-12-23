@@ -37,17 +37,16 @@ test("uptime links only to observed fixture apps and keeps keyboard focus in his
   await days.first().press("End");
   await expect(days.last()).toBeFocused();
 
-  for (const name of [
-    "knowledge-retrieval",
-    "knowledge-embedder",
-    "knowledge-ingest",
-    "hermes",
-    "victoriametrics",
-  ]) {
+  const checkApp = async (name: string) => {
     await page.getByRole("link", { name: `View ${name} in Apps` }).click();
     await expect(
       page.getByRole("heading", { exact: true, name })
     ).toBeVisible();
     await page.goBack();
-  }
+  };
+  await checkApp("knowledge-retrieval");
+  await checkApp("knowledge-embedder");
+  await checkApp("knowledge-ingest");
+  await checkApp("hermes");
+  await checkApp("victoriametrics");
 });

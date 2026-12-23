@@ -163,32 +163,34 @@ const servicesOf = (
   const currentDesired = index(desiredNow, workload.label);
   const currentReady = index(readyNow, workload.label);
   const historicalDesired = index(desired, workload.label);
-  return [...new Map([...historicalDesired, ...currentDesired])].map(
-    ([id, entry]) => {
-      const wanted = historySamples(historicalDesired.get(id)?.item);
-      const available = historySamples(observed.get(id)?.item);
-      const { days, total } = historyOf(wanted, available, start, end, overall);
-      const latestDesired = currentDesired.get(id)?.item.value;
-      const latestReady = currentReady.get(id)?.item.value;
-      const budget = total.count * ((100 - SLO) / 100);
-      return {
-        currentStatus:
-          latestDesired === undefined && latestReady === undefined
-            ? statusOf(wanted.get(end), available.get(end))
-            : statusOf(latestDesired, latestReady),
-        days,
-        downtimeMinutes: downtimeOf(total),
-        errorBudgetRemainingPercent:
-          budget === 0 ? null : Math.max(0, (1 - total.outage / budget) * 100),
-        id,
-        kind: workload.kind,
-        name: entry.name,
-        namespace: entry.namespace,
-        sloTargetPercent: SLO,
-        uptimePercent: uptimeOf(total),
-      };
-    }
+  const known = index<MetricSeries | InstantSample>(
+    [...desired, ...desiredNow],
+    workload.label
   );
+  return [...known].map(([id, entry]) => {
+    const wanted = historySamples(historicalDesired.get(id)?.item);
+    const available = historySamples(observed.get(id)?.item);
+    const { days, total } = historyOf(wanted, available, start, end, overall);
+    const latestDesired = currentDesired.get(id)?.item.value;
+    const latestReady = currentReady.get(id)?.item.value;
+    const budget = total.count * ((100 - SLO) / 100);
+    return {
+      currentStatus:
+        latestDesired === undefined && latestReady === undefined
+          ? statusOf(wanted.get(end), available.get(end))
+          : statusOf(latestDesired, latestReady),
+      days,
+      downtimeMinutes: downtimeOf(total),
+      errorBudgetRemainingPercent:
+        budget === 0 ? null : Math.max(0, (1 - total.outage / budget) * 100),
+      id,
+      kind: workload.kind,
+      name: entry.name,
+      namespace: entry.namespace,
+      sloTargetPercent: SLO,
+      uptimePercent: uptimeOf(total),
+    };
+  });
 };
 
 const priority = (service: UptimeService) => {
@@ -213,14 +215,15 @@ const overallStatusOf = (services: readonly UptimeService[]) => {
   return !has("unknown") && has("operational") ? "operational" : "unknown";
 };
 
+// A narrow lookback prevents an old observation from filling a scrape gap.
+const promql = (metric: string, label: string) =>
+  `max by (namespace, ${label}) (last_over_time(${metric}{job="kube-state-metrics"}[2m]))`;
+
 const loadServices = (
   metrics: VictoriaMetrics["Service"],
   start: number,
   end: number
 ) => {
-  // A narrow lookback prevents an old observation from filling a scrape gap.
-  const promql = (metric: string, label: string) =>
-    `max by (namespace, ${label}) (last_over_time(${metric}{job="kube-state-metrics"}[2m]))`;
   const query = (metric: string, label: string) =>
     metrics.querySeriesLabeled({
       endSeconds: end / 1000,

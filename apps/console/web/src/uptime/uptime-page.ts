@@ -1,4 +1,4 @@
-import { ConsoleRpcs } from "@homelab/api/console";
+import { UptimeRpcs } from "@homelab/api/uptime";
 import type { UptimeSnapshot } from "@homelab/api/uptime";
 import { CollectionToolbar } from "@homelab/design/CollectionToolbar";
 import { EmptyState } from "@homelab/design/EmptyState";
@@ -8,11 +8,10 @@ import { Panel } from "@homelab/design/Panel";
 import { SkeletonRows } from "@homelab/design/Skeleton";
 import { SummaryStrip } from "@homelab/design/StatTile";
 import { StatusBadge, StatusDot } from "@homelab/design/Status";
-import { Schema } from "effect";
+import { Layer, Schema } from "effect";
 import { Command, Component, Router, UiRpc } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 
-import { MachinesClient } from "../client.ts";
 import { readQuery } from "../data/reading.ts";
 import { AppRoute } from "../registry/routes.ts";
 import {
@@ -23,6 +22,7 @@ import {
   ServiceHistory,
   statuses,
 } from "./service-history.ts";
+import { UptimeClient, UptimeClientLive } from "./uptime-client.ts";
 import { Message } from "./uptime-message.ts";
 
 import "./uptime.css";
@@ -30,8 +30,8 @@ import "./uptime.css";
 class GetUptimeStatus extends UiRpc.QueryService<GetUptimeStatus>()(
   "uptime/GetUptimeStatus",
   {
-    client: MachinesClient,
-    group: ConsoleRpcs,
+    client: UptimeClient,
+    group: UptimeRpcs,
     refetchInterval: "5 minutes",
     staleTime: "5 minutes",
     tag: "GetUptimeStatus",
@@ -263,4 +263,6 @@ export const UptimePageLive = UptimePage.make({
       title: "Uptime",
     });
   },
-}).pipe(Component.provide(GetUptimeStatus.layer));
+}).pipe(
+  Component.provide(GetUptimeStatus.layer.pipe(Layer.provide(UptimeClientLive)))
+);
