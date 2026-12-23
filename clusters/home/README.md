@@ -7,7 +7,7 @@ kubectl kustomize clusters/home   # render
 kubectl apply -k clusters/home    # apply
 ```
 
-Before the first apply on a fresh cluster: the server-side/helm operators whose CRDs the core set uses — ESO ([deploy/eso](../../deploy/eso/README.md)) followed by its 1Password token Secret (`scripts/create-onepassword-service-account.sh`), CNPG ([deploy/cnpg](../../deploy/cnpg/README.md)), and policy-controller. Install tailscale-operator ([deploy/tailscale](../../deploy/tailscale/README.md)) after. [docs/rebuild-runbook.md](../../docs/rebuild-runbook.md) has the full sequence.
+Before the first apply on a fresh cluster: the server-side/helm operators whose CRDs the core set uses — ESO ([deploy/eso](../../deploy/eso/README.md)) followed by its 1Password token Secret (`node tools/host-ops/src/onepassword-sa-main.ts`), CNPG ([deploy/cnpg](../../deploy/cnpg/README.md)), and policy-controller. Install tailscale-operator ([deploy/tailscale](../../deploy/tailscale/README.md)) after. [docs/rebuild-runbook.md](../../docs/rebuild-runbook.md) has the full sequence.
 
 Outside the core set: knowledge (`deploy/knowledge/base`) and the operator namespaces' NetworkPolicies (`deploy/operator-policies/base`), applied individually. `deploy/executor` is not deployed.
 

@@ -84,7 +84,11 @@ export default {
       // is mutually recursive by construction, and Schema.TaggedError
       // builds error classes through a call expression whose unsafe
       // autofix would corrupt them.
-      files: ["packages/**/*.ts", "apps/console/**/*.ts"],
+      files: [
+        "packages/**/*.ts",
+        "apps/console/**/*.ts",
+        "tools/host-ops/**/*.ts",
+      ],
       rules: {
         "func-names": "off",
         "no-redeclare": "off",

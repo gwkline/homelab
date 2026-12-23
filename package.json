@@ -12,6 +12,7 @@
     "deploy/work-docker-vm",
     "models/gavin-voice",
     "packages/*",
+    "tools/host-ops",
     "tools/t3code"
   ],
   "type": "module",
