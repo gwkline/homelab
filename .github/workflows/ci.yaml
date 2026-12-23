@@ -90,10 +90,8 @@ jobs:
           fi
       - name: Knowledge retrieval eval (deterministic subset)
         run: npm run eval -w apps/knowledge -- --json --subset
-      # The fps budget drives Chromium, so its browser must exist on
-      # the runner; everything else the perf checks need is already
-      # installed by npm ci at the root.
-      - run: npx playwright install chromium
+      # The perf checks launch Playwright's default headless Chromium.
+      - run: npx playwright install --only-shell chromium
         if: steps.scope.outputs.console != 'false'
       # apps/console is deliberately not an npm workspace (the
       # symlinked-link resolution broke on these runners), so the perf

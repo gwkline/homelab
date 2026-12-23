@@ -15,8 +15,8 @@ import {
   networkPolicySpec,
 } from "../src/kinds/networkpolicy.ts";
 import { kindFor, registeredKinds } from "../src/registry.ts";
-import { watchKind } from "../src/watch-kind.ts";
 import { startFakeApi } from "./fake-api.ts";
+import { watchWireKind } from "./wire-reconnect.ts";
 
 // A NetworkPolicy as the API sends it: Console's Tailscale-only ingress front door.
 const consolePolicy = (name: string, namespace: string) => ({
@@ -247,7 +247,7 @@ it.live(
         Stream.runCollect(
           Stream.take(
             Stream.provideService(
-              watchKind(client, endpoint, networkPolicySpec),
+              watchWireKind(client, endpoint, networkPolicySpec),
               FileSystem.FileSystem,
               fs
             ),

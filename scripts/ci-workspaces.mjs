@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import nodePath from "node:path";
 
@@ -252,7 +252,55 @@ const npm = (...args) => {
   }
 };
 
-const runFullTests = () => {
+const runNativePrelude = async () => {
+  const commands = [
+    ["run", "test:manifest-smoke"],
+    ["test", "-w", "apps/knowledge"],
+    ["test", "-w", "apps/knowledge-embedder"],
+    ["test", "-w", "apps/factory/collector"],
+    ["test", "-w", "apps/factory/github-app"],
+  ];
+  const results = await Promise.all(
+    commands.map((args) => {
+      const { promise, resolve } = Promise.withResolvers();
+      const child = spawn("npm", args, {
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      const output = [];
+      let error;
+      child.stdout.setEncoding("utf-8").on("data", (chunk) => {
+        output.push(chunk);
+      });
+      child.stderr.setEncoding("utf-8").on("data", (chunk) => {
+        output.push(chunk);
+      });
+      child.once("error", (cause) => {
+        error = cause;
+      });
+      child.once("close", (code, signal) => {
+        resolve({ code, error, output: output.join(""), signal });
+      });
+      return promise;
+    })
+  );
+
+  let status = 0;
+  const log = [];
+  for (const [index, args] of commands.entries()) {
+    const { code, error, output, signal } = results[index];
+    log.push(`\n> npm ${args.join(" ")}\n`, output);
+    if (error || signal) {
+      log.push(`${error ?? `npm terminated by ${signal}`}\n`);
+    }
+    status ||= error || signal ? 1 : (code ?? 1);
+  }
+  const flushed = Promise.withResolvers();
+  process.stdout.write(log.join(""), flushed.resolve);
+  await flushed.promise;
+  return status;
+};
+
+const runFullTests = async () => {
   const shard = process.env.CI_VITEST_SHARD;
   if (!shard) {
     return npm("test");
@@ -261,18 +309,11 @@ const runFullTests = () => {
     throw new Error("Invalid CI_VITEST_SHARD");
   }
   if (shard === "1/2") {
-    npm("run", "test:manifest-smoke");
-    npm(
-      "test",
-      "-w",
-      "apps/knowledge",
-      "-w",
-      "apps/knowledge-embedder",
-      "-w",
-      "apps/factory/collector",
-      "-w",
-      "apps/factory/github-app"
-    );
+    const status = await runNativePrelude();
+    if (status !== 0) {
+      process.exitCode = status;
+      return;
+    }
   }
   return npm("exec", "--", "vitest", "run", `--shard=${shard}`);
 };
@@ -355,7 +396,7 @@ if (isMain) {
     console.log(output);
     appendFileSync(process.env.GITHUB_OUTPUT, `${output}\n`);
   } else if (operation === "test" || operation === "typecheck") {
-    runScoped(operation);
+    await runScoped(operation);
   } else {
     throw new Error("Expected scope, test or typecheck");
   }
