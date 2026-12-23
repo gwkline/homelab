@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-import { NodeServices } from "@effect/platform-node";
+import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import { ProcessLive } from "@homelab/process/live";
-import { Config, ConfigProvider, Effect, Layer } from "effect";
+import { Config, ConfigProvider, Console, Effect, Layer } from "effect";
 import { FetchHttpClient } from "effect/http";
 
 import { githubError } from "../../../packages/github/src/client/errors.ts";
@@ -11,15 +11,6 @@ import { decodeSettings } from "./config.ts";
 import { RegistryLive } from "./registry.ts";
 import { runRetention } from "./run.ts";
 
-interface Report {
-  readonly exitCode: number;
-  readonly stderr: readonly string[];
-  readonly stdout: readonly string[];
-}
-
-// The workflow injects GH_TOKEN; the console client's own source reads
-// GITHUB_TOKEN. Accept either so the retention keeps running under the
-// workflow until the token name is unified.
 const tokenLayer = Layer.effect(
   GitHubToken,
   Effect.gen(function* tokenLayerProgram() {
@@ -61,32 +52,19 @@ const runtime = Layer.mergeAll(
   provider
 );
 
-const program = Effect.gen(function* programProgram() {
+const program = Effect.gen(function* retentionMain() {
   const settings = yield* decodeSettings(process.env, process.argv.slice(2));
-  return yield* runRetention(settings);
+  const outcome = yield* runRetention(settings);
+  for (const line of outcome.lines) {
+    yield* Console.log(line);
+  }
 }).pipe(Effect.provide(runtime));
 
-const report = await Effect.runPromise(
+NodeRuntime.runMain(
   program.pipe(
-    Effect.match({
-      onFailure: (error): Report => ({
-        exitCode: 1,
-        stderr: [`[ghcr-retention] ${error.message}`],
-        stdout: [],
-      }),
-      onSuccess: (outcome): Report => ({
-        exitCode: 0,
-        stderr: [],
-        stdout: [...outcome.lines],
-      }),
-    })
-  )
+    Effect.tapError((failure) =>
+      Console.error(`[ghcr-retention] ${failure.message}`)
+    )
+  ),
+  { disableErrorReporting: true }
 );
-
-for (const line of report.stdout) {
-  console.log(line);
-}
-for (const line of report.stderr) {
-  console.error(line);
-}
-process.exitCode = report.exitCode;

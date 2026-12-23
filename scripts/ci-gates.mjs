@@ -5,103 +5,128 @@ import { readFileSync } from "node:fs";
 
 import YAML from "yaml";
 
-import { scopeForPaths } from "./ci-workspaces.mjs";
+import { resolveBaseCommit, scopeForPaths } from "./ci-workspaces.mjs";
 
 const required = new Map([
   ["Lint (including Console)", "npm run lint"],
   ["Format check", "oxfmt --check ."],
   ["Typecheck (including Console)", "node scripts/ci-workspaces.mjs typecheck"],
-  [
-    "Console production build, budgets, and production smoke",
-    "vite build && npm run perf",
-  ],
-  [
-    "Console Gallery keyboard and axe",
-    "npx playwright test --config apps/console/e2e/overview/playwright.config.ts apps/console/e2e/overview/data-primitives.spec.ts apps/console/e2e/overview/primitives-a11y.spec.ts",
-  ],
 ]);
+
+const consoleScope = "steps.scope.outputs.console != 'false'";
+const fullSuiteScope = "steps.scope.outputs.workspaces == 'all'";
+const workspaceOutput = `\${{ steps.scope.outputs.workspaces }}`;
+const setupNode = "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020";
+const npmInstall = "npm ci --no-audit --no-fund";
+const fixtureInstall = "npm ci --ignore-scripts --no-audit --no-fund";
 
 const hasWorkspaceScope = (step) =>
   step?.if === "steps.scope.outputs.workspaces != '[]'" &&
-  step.env?.CI_WORKSPACES === `\${{ steps.scope.outputs.workspaces }}`;
+  step.env?.CI_WORKSPACES === workspaceOutput;
 
-const validateProblems = (validate) => {
+const verifyDependencies = (job, steps, script) => {
   const problems = [];
-  const verifyIndex = validate.findIndex((step) =>
-    String(step.run).includes("./scripts/verify.sh")
+  const checkIndex = steps.findIndex(
+    (step) => step.run === `./scripts/${script}` && !step.if
   );
-  const installIndex = validate.findIndex((step) =>
-    String(step.run).includes("npm ci --ignore-scripts --no-audit --no-fund")
+  const installIndex = steps.findIndex(
+    (step) => step.run === fixtureInstall && !step.if
   );
-  const nodeIndex = validate.findIndex(
-    (step) =>
-      step.uses ===
-      "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020"
+  const nodeIndex = steps.findIndex(
+    (step) => step.uses === setupNode && !step.if
   );
-  const fixturesIndex = validate.findIndex(
-    (step) => step.name === "Shell fixture tests"
-  );
-  if (nodeIndex === -1 || validate[nodeIndex]?.with?.["node-version"] !== 24) {
-    problems.push("validate must set up pinned Node 24");
+  if (nodeIndex === -1 || steps[nodeIndex]?.with?.["node-version"] !== 24) {
+    problems.push(`${job} must set up pinned Node 24`);
   }
-  if (installIndex === -1) {
-    problems.push("validate must install lockfile dependencies");
+  if (installIndex === -1 || checkIndex <= installIndex) {
+    problems.push(`${job} must install dependencies before ${script}`);
   }
-  if (verifyIndex === -1 || installIndex === -1 || installIndex > verifyIndex) {
-    problems.push("validate must install dependencies before verify.sh");
-  }
-  if (verifyIndex === -1 || nodeIndex === -1 || nodeIndex > verifyIndex) {
-    problems.push("validate must set up Node before verify.sh");
+  if (nodeIndex === -1 || nodeIndex >= installIndex) {
+    problems.push(`${job} must set up Node before installing dependencies`);
   }
   if (
-    fixturesIndex === -1 ||
-    installIndex === -1 ||
-    installIndex > fixturesIndex
+    steps.filter((step) => String(step.run).includes("npm ci")).length !== 1
+  ) {
+    problems.push(`${job} must use one npm install for its checks`);
+  }
+  return { checkIndex, problems };
+};
+
+const validateProblems = (workflow) => {
+  const validate = workflow.jobs?.validate?.steps ?? [];
+  const fixtures = workflow.jobs?.["shell-fixtures"]?.steps ?? [];
+  const script = "run-shell-fixtures.sh";
+  const { checkIndex, problems } = verifyDependencies(
+    "shell-fixtures",
+    fixtures,
+    script
+  );
+  if (
+    !fixtures
+      .slice(0, Math.max(0, checkIndex))
+      .some(
+        (step) =>
+          !step.if && String(step.run).includes("./scripts/install-ci-tools.sh")
+      ) ||
+    validate.some((step) => String(step.run).includes(`./scripts/${script}`))
   ) {
     problems.push(
-      "validate shell fixtures must use the installed dependencies"
+      "Shell fixture tests must run with pinned tools outside validate"
+    );
+  }
+  return [
+    ...verifyDependencies("validate", validate, "verify.sh").problems,
+    ...problems,
+  ];
+};
+
+const browserGatePresent = (steps, name, command) => {
+  const browserIndex = steps.findIndex(
+    (step) =>
+      step.run === "npx playwright install chromium" && step.if === consoleScope
+  );
+  return (
+    browserIndex !== -1 &&
+    steps
+      .slice(browserIndex + 1)
+      .some(
+        (step) =>
+          step.name === name &&
+          step.if === consoleScope &&
+          String(step.run).includes(command)
+      )
+  );
+};
+
+const galleryGateProblems = (workflow) => {
+  const problems = [];
+  const galleryName = "Console Gallery keyboard and axe";
+  const gallery = workflow.jobs?.["console-gallery"]?.steps ?? [];
+  const check = workflow.jobs?.check?.steps ?? [];
+  if (
+    !browserGatePresent(
+      gallery,
+      galleryName,
+      "npx playwright test --config apps/console/e2e/overview/playwright.config.ts apps/console/e2e/overview/data-primitives.spec.ts apps/console/e2e/overview/primitives-a11y.spec.ts"
+    ) ||
+    check.some((step) => step.name === galleryName)
+  ) {
+    problems.push(
+      `${galleryName} must run after scoped Chromium installation in console-gallery, not check`
     );
   }
   if (
-    validate.filter((step) => String(step.run).includes("npm ci")).length !== 1
-  ) {
-    problems.push("validate must reuse one npm install for its checks");
-  }
-  return problems;
-};
-
-const galleryGateProblems = (steps) => {
-  const browserIndex = steps.findIndex((step) =>
-    String(step.run).includes("npx playwright install chromium")
-  );
-  const galleryIndex = steps.findIndex(
-    (step) => step.name === "Console Gallery keyboard and axe"
-  );
-  const productionIndex = steps.findIndex(
-    (step) =>
-      step.name === "Console production build, budgets, and production smoke"
-  );
-  if (
-    browserIndex === -1 ||
-    galleryIndex === -1 ||
-    productionIndex === -1 ||
-    galleryIndex <= browserIndex ||
-    galleryIndex >= productionIndex
-  ) {
-    return [
-      "Console Gallery keyboard and axe must run after Chromium installation and before the production performance gate",
-    ];
-  }
-  if (
-    [browserIndex, galleryIndex, productionIndex].some(
-      (index) => steps[index].if !== "steps.scope.outputs.console != 'false'"
+    !browserGatePresent(
+      check,
+      "Console production build, budgets, and production smoke",
+      "vite build && npm run perf"
     )
   ) {
-    return [
-      "Console browser and production gates must share the Console path scope",
-    ];
+    problems.push(
+      "Console production gate must run after scoped Chromium installation in check"
+    );
   }
-  return [];
+  return problems;
 };
 
 const kindJobs = ["console-runtime-e2e", "console-e2e", "manifest-smoke"];
@@ -133,30 +158,62 @@ const kindSeparationProblems = ({ jobs = {} }) =>
     .filter((job) => jobs[job] || jobs.ci?.needs?.includes(job))
     .map((job) => `${job} must stay outside the required ci workflow`);
 
-const unitGateProblems = (workflow, aggregate) => {
+const unitGateProblems = (workflow) => {
   const problems = [];
+  const testCommand = "node scripts/ci-workspaces.mjs test";
   const unitStep = workflow.jobs?.["unit-tests"]?.steps?.find(
     (step) => step.name === "Unit tests (including Console)"
   );
   if (
-    !String(unitStep?.run).includes("node scripts/ci-workspaces.mjs test") ||
-    !hasWorkspaceScope(unitStep)
+    unitStep?.run !== testCommand ||
+    !hasWorkspaceScope(unitStep) ||
+    unitStep.env?.CI_VITEST_SHARD !== `\${{ ${fullSuiteScope} && '1/2' || '' }}`
   ) {
     problems.push("missing required step: Unit tests (including Console)");
   }
-  for (const job of ["ci", "build", "publish"]) {
-    if (!(workflow.jobs?.[job]?.needs ?? []).includes("unit-tests")) {
-      problems.push(`${job} must depend on unit-tests`);
-    }
-  }
+  const shardStep = workflow.jobs?.["unit-tests-shard-2"]?.steps?.find(
+    (step) => step.name === "Unit tests (Vitest shard 2/2)"
+  );
   if (
-    !/^test "\$\{\{ needs\.unit-tests\.result \}\}" = success$/mu.test(
-      aggregate
-    )
+    shardStep?.run !== testCommand ||
+    shardStep.if !== fullSuiteScope ||
+    shardStep.env?.CI_WORKSPACES !== workspaceOutput ||
+    shardStep.env?.CI_VITEST_SHARD !== "2/2"
   ) {
     problems.push(
-      "the required ci check does not require unit-tests to succeed"
+      "missing required full-suite step: Unit tests (Vitest shard 2/2)"
     );
+  }
+  return problems;
+};
+
+const parallelJobs = [
+  "console-gallery",
+  "unit-tests-shard-2",
+  "shell-fixtures",
+];
+const parallelGateProblems = ({ jobs = {} }, aggregate) => {
+  const problems = [];
+  for (const name of ["unit-tests", ...parallelJobs]) {
+    const job = jobs[name];
+    if (!job || job.needs?.length || job.if) {
+      problems.push(`${name} must start independently; skip only steps`);
+    }
+    for (const downstream of ["ci", "build", "publish"]) {
+      const gate = jobs[downstream];
+      if (!gate?.needs?.includes(name)) {
+        problems.push(`${downstream} must depend on ${name}`);
+      }
+      const requiresSuccess =
+        downstream === "ci"
+          ? aggregate
+              .split("\n")
+              .includes(`test "\${{ needs.${name}.result }}" = success`)
+          : String(gate?.if).includes(`needs.${name}.result == 'success'`);
+      if (!requiresSuccess) {
+        problems.push(`${downstream} must require ${name} to succeed`);
+      }
+    }
   }
   return problems;
 };
@@ -188,6 +245,65 @@ const knowledgePostgresGateProblems = (workflow) => {
   return problems;
 };
 
+const scopeSelectionProblems = (workflow) => {
+  const problems = [];
+  for (const jobName of [
+    "check",
+    "unit-tests",
+    "console-gallery",
+    "unit-tests-shard-2",
+  ]) {
+    const job = workflow.jobs?.[jobName];
+    if (job?.permissions?.actions !== "read") {
+      problems.push(`${jobName} must request actions: read for main scoping`);
+    }
+    const scopeStep = job?.steps?.find((step) => step.id === "scope");
+    if (
+      scopeStep?.run !== "node scripts/ci-workspaces.mjs scope" ||
+      scopeStep.if ||
+      scopeStep.env?.GH_TOKEN !== `\${{ github.token }}` ||
+      scopeStep.env?.PR_BASE !== `\${{ github.event.pull_request.base.sha }}`
+    ) {
+      problems.push(
+        `${jobName} must run workspace selection with GH_TOKEN and PR_BASE`
+      );
+    }
+  }
+  return problems;
+};
+
+const scopedJobProblems = (workflow) => {
+  const problems = scopeSelectionProblems(workflow);
+  for (const [jobName, condition] of [
+    ["console-gallery", consoleScope],
+    ["unit-tests-shard-2", fullSuiteScope],
+  ]) {
+    const steps = workflow.jobs?.[jobName]?.steps ?? [];
+    if (
+      !steps.some(
+        (step) =>
+          step.uses === setupNode &&
+          step.with?.["node-version"] === 24 &&
+          step.if === condition
+      ) ||
+      !steps.some((step) => step.run === npmInstall && step.if === condition)
+    ) {
+      problems.push(
+        `${jobName} must scope Node 24 and dependency installation to its checks`
+      );
+    }
+  }
+  const saveTs = workflow.jobs?.check?.steps?.find(
+    (step) => step.name === "Save TypeScript build info"
+  );
+  if (!String(saveTs?.if).includes("steps.scope.outputs.workspaces != '[]'")) {
+    problems.push(
+      "Save TypeScript build info must skip when no workspaces are scoped"
+    );
+  }
+  return problems;
+};
+
 const problemsFor = (workflow) => {
   const problems = [];
   const steps = workflow.jobs?.check?.steps ?? [];
@@ -204,8 +320,6 @@ const problemsFor = (workflow) => {
       problems.push(`${name} must use the selected workspaces`);
     }
   }
-  const checkSteps = workflow.jobs?.check?.steps ?? [];
-  problems.push(...galleryGateProblems(checkSteps));
   const aggregate = (workflow.jobs?.ci?.steps ?? [])
     .map((step) => String(step.run))
     .join("\n");
@@ -213,9 +327,12 @@ const problemsFor = (workflow) => {
     problems.push("the required ci check does not require check to succeed");
   }
   problems.push(
-    ...unitGateProblems(workflow, aggregate),
+    ...scopedJobProblems(workflow),
+    ...unitGateProblems(workflow),
+    ...parallelGateProblems(workflow, aggregate),
+    ...galleryGateProblems(workflow),
     ...knowledgePostgresGateProblems(workflow),
-    ...validateProblems(workflow.jobs?.validate?.steps ?? [])
+    ...validateProblems(workflow)
   );
   return problems;
 };
@@ -277,7 +394,8 @@ const missingKnowledgeSkippedHandlingFixture = (workflow) => {
 
 const missingGalleryAxeFixture = (workflow) => {
   const copy = structuredClone(workflow);
-  copy.jobs.check.steps = copy.jobs.check.steps.filter(
+  const gallery = copy.jobs["console-gallery"];
+  gallery.steps = gallery.steps.filter(
     (step) => step.name !== "Console Gallery keyboard and axe"
   );
   return copy;
@@ -333,6 +451,110 @@ for (const [paths, expected] of scopeFixtures) {
   deepStrictEqual(scopeForPaths(paths), expected, JSON.stringify(paths));
 }
 
+const shaA = "a".repeat(40);
+const shaB = "b".repeat(40);
+const stubExec = (responses) => (command, args) => {
+  const key = `${command} ${args[0] ?? ""}`.trim();
+  if (!(key in responses)) {
+    throw new Error(`Unexpected command: ${command} ${args.join(" ")}`);
+  }
+  return responses[key];
+};
+const baseFixtures = [
+  [
+    "pr valid base",
+    { GITHUB_EVENT_NAME: "pull_request", PR_BASE: shaA },
+    {},
+    shaA,
+  ],
+  ["pr missing base", { GITHUB_EVENT_NAME: "pull_request" }, {}, null],
+  [
+    "main push uses last green push sha and skips pull_request runs",
+    { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/main" },
+    {
+      "gh run": {
+        status: 0,
+        stdout: JSON.stringify([
+          { event: "pull_request", headSha: shaB },
+          { event: "push", headSha: shaA },
+        ]),
+      },
+      "git merge-base": { status: 0, stdout: "" },
+      "git rev-parse": { status: 0, stdout: `${shaB}\n` },
+    },
+    shaA,
+  ],
+  [
+    "main push with no prior green run falls back to full",
+    { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/main" },
+    { "gh run": { status: 0, stdout: "[]" } },
+    null,
+  ],
+  [
+    "main push with only pull_request runs falls back to full",
+    { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/main" },
+    {
+      "gh run": {
+        status: 0,
+        stdout: JSON.stringify([{ event: "pull_request", headSha: shaA }]),
+      },
+    },
+    null,
+  ],
+  [
+    "main push with gh failure falls back to full",
+    { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/main" },
+    { "gh run": { status: 1, stdout: "" } },
+    null,
+  ],
+  [
+    "main push where HEAD matches last green falls back to full",
+    { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/main" },
+    {
+      "gh run": {
+        status: 0,
+        stdout: JSON.stringify([{ event: "push", headSha: shaA }]),
+      },
+      "git rev-parse": { status: 0, stdout: `${shaA}\n` },
+    },
+    null,
+  ],
+  [
+    "main push where base commit is not an ancestor falls back to full",
+    { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/main" },
+    {
+      "gh run": {
+        status: 0,
+        stdout: JSON.stringify([{ event: "push", headSha: shaA }]),
+      },
+      "git merge-base": { status: 1, stdout: "" },
+      "git rev-parse": { status: 0, stdout: `${shaB}\n` },
+    },
+    null,
+  ],
+  [
+    "non-main push falls back to full",
+    { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/other" },
+    {},
+    null,
+  ],
+  [
+    "schedule falls back to full without calling gh",
+    { GITHUB_EVENT_NAME: "schedule", GITHUB_REF: "refs/heads/main" },
+    {},
+    null,
+  ],
+  [
+    "workflow_dispatch falls back to full without calling gh",
+    { GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_REF: "refs/heads/main" },
+    {},
+    null,
+  ],
+];
+for (const [label, env, responses, expected] of baseFixtures) {
+  deepStrictEqual(resolveBaseCommit(env, stubExec(responses)), expected, label);
+}
+
 const workflow = YAML.parse(readFileSync(".github/workflows/ci.yaml", "utf-8"));
 const e2e = YAML.parse(readFileSync(".github/workflows/e2e.yaml", "utf-8"));
 const fixtures = [
@@ -346,6 +568,14 @@ const fixtures = [
   ],
   [missingGalleryAxeFixture(workflow), "Console Gallery keyboard and axe"],
 ];
+for (const name of parallelJobs) {
+  const missing = structuredClone(workflow);
+  missing.jobs.ci.needs = missing.jobs.ci.needs.filter((job) => job !== name);
+  fixtures.push([missing, `ci must depend on ${name}`]);
+  const serialized = structuredClone(workflow);
+  serialized.jobs[name].needs = ["check"];
+  fixtures.push([serialized, `${name} must start independently`]);
+}
 for (const [fixture, expected] of fixtures) {
   if (!problemsFor(fixture).some((problem) => problem.includes(expected))) {
     console.error("ci gates: missing-gate regression fixture was not caught");

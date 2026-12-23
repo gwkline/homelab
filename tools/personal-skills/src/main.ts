@@ -1,100 +1,112 @@
 #!/usr/bin/env node
+import { constants } from "node:os";
+
 import { NodeServices } from "@effect/platform-node";
 import { ProcessLive } from "@homelab/process/live";
-import { Effect, Layer } from "effect";
+import { Console, Effect, Layer, Path } from "effect";
+import { Argument, Command } from "effect/cli";
 
+import { isFile } from "./fs-utils.ts";
 import { runFromEnv } from "./install.ts";
 import { manifestEntries, renderManifest } from "./manifest.ts";
 
-const Runtime = Layer.merge(
-  ProcessLive.pipe(Layer.provide(NodeServices.layer)),
-  NodeServices.layer
-);
+const runtime = ProcessLive.pipe(Layer.provideMerge(NodeServices.layer));
 
-const renderManifestCommand = (dir: string) => {
-  const program = manifestEntries(dir).pipe(Effect.provide(NodeServices.layer));
-  return Effect.runPromise(
-    program.pipe(
-      Effect.match({
-        onFailure: (error) => ({
-          exitCode: 1,
-          text: `[skills] ${error.message}`,
-        }),
-        onSuccess: (entries) => ({
-          exitCode: 0,
-          text: renderManifest(entries),
-        }),
-      })
-    )
-  );
-};
-
-const installCommand = (env: Readonly<Record<string, string | undefined>>) => {
-  const program = runFromEnv(env).pipe(Effect.provide(Runtime));
-  return Effect.runPromise(
-    program.pipe(
-      Effect.match({
-        onFailure: (error) => ({
-          exitCode: 1,
-          stderr: [`[skills] FAILED: ${error.message}`],
-          stdout: [],
-        }),
-        onSuccess: (outcome) => {
-          const stderr = [
-            ...outcome.errors.map((error) => `[skills] WARNING: ${error}`),
-            ...outcome.warnings.map(
-              (warning) => `[skills] WARNING: ${warning}`
-            ),
-          ];
-          const stdout = outcome.notes.map((note) => `[skills] ${note}`);
-          if (outcome.statusWritten) {
-            stdout.push(`[skills] status written to ${outcome.statusFile}`);
-          }
-          let exitCode = 0;
-          if (outcome.ok === false) {
-            if (outcome.strict) {
-              exitCode = 1;
-              stderr.push(
-                `[skills] STRICT: failing with ${outcome.errors.length} error(s)`
-              );
-            } else {
-              stderr.push(
-                `[skills] WARNING: degraded: ${outcome.errors.length} error(s); continuing under the pod degradation contract (last: ${outcome.errors.at(-1)})`
-              );
-            }
-          }
-          return { exitCode, stderr, stdout };
-        },
-      })
-    )
-  );
-};
+const fail = (message: string) =>
+  Console.error(message).pipe(Effect.andThen(Effect.fail(1)));
 
 const [first, second] = process.argv.slice(2);
+const usage = fail(
+  `usage: ${process.argv[1]} ${first === "manifest" ? "manifest <skills-repo-dir>" : "[manifest <dir>]"}`
+);
 
-if (first === "manifest") {
-  if (second === undefined) {
-    console.error(`usage: ${process.argv[1]} manifest <skills-repo-dir>`);
-    process.exitCode = 1;
-  } else {
-    const report = await renderManifestCommand(second);
-    if (report.exitCode === 0) {
-      console.log(report.text);
-    } else {
-      console.error(report.text);
+const manifest = Command.make(
+  "manifest",
+  { dir: Argument.String("skills-repo-dir") },
+  ({ dir }) =>
+    Effect.gen(function* printManifest() {
+      const path = yield* Path.Path;
+      const exists = yield* isFile(path.join(dir, "skills.yaml")).pipe(
+        Effect.orElseSucceed(() => false)
+      );
+      if (!exists) {
+        return yield* usage;
+      }
+      const entries = yield* manifestEntries(dir).pipe(
+        Effect.catch((error) => fail(`[skills] ${error.message}`))
+      );
+      if (entries.length > 0) {
+        yield* Console.log(renderManifest(entries));
+      }
+    })
+);
+
+const install = Command.make("install-personal-skills", {}, () =>
+  Effect.gen(function* installSkills() {
+    const outcome = yield* runFromEnv(process.env).pipe(
+      Effect.catch((error) => fail(`[skills] FAILED: ${error.message}`))
+    );
+    for (const note of outcome.notes) {
+      yield* Console.log(`[skills] ${note}`);
     }
-    process.exitCode = report.exitCode;
+    if (outcome.statusWritten) {
+      yield* Console.log(`[skills] status written to ${outcome.statusFile}`);
+    }
+    for (const warning of [...outcome.errors, ...outcome.warnings]) {
+      yield* Console.error(`[skills] WARNING: ${warning}`);
+    }
+    if (!outcome.ok) {
+      if (outcome.strict) {
+        return yield* fail(
+          `[skills] STRICT: failing with ${outcome.errors.length} error(s)`
+        );
+      }
+      yield* Console.error(
+        `[skills] WARNING: degraded: ${outcome.errors.length} error(s); continuing under the pod degradation contract (last: ${outcome.errors.at(-1)})`
+      );
+    }
+  })
+).pipe(Command.withSubcommands([manifest]));
+
+const run = Command.runWith(install, { version: "0.1.0" });
+
+const program = Effect.gen(function* dispatch() {
+  if (first === undefined || first === "") {
+    return yield* run([]);
   }
-} else if (typeof first === "string") {
-  console.error(`usage: ${process.argv[1]} [manifest <dir>]`);
-  process.exitCode = 1;
-} else {
-  const report = await installCommand(process.env);
-  for (const line of report.stdout) {
-    console.log(line);
+  if (first === "manifest" && second !== undefined && second !== "") {
+    // The manifest path is literal; later operands are ignored.
+    return yield* run([first, "--", second]);
   }
-  for (const line of report.stderr) {
-    console.error(line);
+  return yield* usage;
+});
+
+const abort = new AbortController();
+const interrupt = (signal: NodeJS.Signals) => {
+  if (!abort.signal.aborted) {
+    process.exitCode = 128 + constants.signals[signal];
+    abort.abort();
   }
-  process.exitCode = report.exitCode;
+};
+
+process.on("SIGINT", interrupt);
+process.on("SIGTERM", interrupt);
+try {
+  const exitCode = await Effect.runPromise(
+    program.pipe(
+      Effect.provide(runtime),
+      Effect.match({ onFailure: () => 1, onSuccess: () => 0 })
+    ),
+    { signal: abort.signal }
+  );
+  if (!abort.signal.aborted) {
+    process.exitCode = exitCode;
+  }
+} catch (error) {
+  if (!abort.signal.aborted) {
+    throw error;
+  }
+} finally {
+  process.off("SIGINT", interrupt);
+  process.off("SIGTERM", interrupt);
 }
