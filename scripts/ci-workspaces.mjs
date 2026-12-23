@@ -14,11 +14,11 @@ const shared = [
   ".npmrc",
   "package.json",
   "package-lock.json",
+  "scripts/ci-gates.mjs",
   "scripts/ci-workspaces.mjs",
   "tsconfig.base.json",
 ];
 const consoleInputs = [
-  ...shared,
   consoleWorkspace,
   "deploy/console",
   "packages/api",
@@ -31,11 +31,71 @@ const consoleInputs = [
   "packages/victoriametrics",
 ];
 const fullWorkspaceInputs = [
-  ...shared,
   "packages",
   "tsconfig.check.json",
   "vitest.config.ts",
 ];
+const fixtureTools = ["scripts/install-ci-tools.sh"];
+const renderInputs = ["clusters/home", "deploy/components", "deploy/console"];
+const homeRenderBasePath = /^deploy\/[^/]+\/base(?:\/|$)/u;
+const fixtureInputs = {
+  deployer: ["deploy/deployer", "packages/process", "scripts/verify.sh"],
+  photos: [
+    ...fixtureTools,
+    ...renderInputs,
+    "apps/photos",
+    "deploy/photos",
+    "packages",
+    "vitest.config.ts",
+  ],
+  shellFixtures: [
+    ...fixtureTools,
+    "apps/factory/lib",
+    "apps/factory/medic",
+    "apps/factory/orchestrator",
+    "apps/factory/reviewer",
+    "apps/factory/worker",
+    "apps/photos",
+    "apps/shared",
+    "apps/t3code",
+    "deploy/factory",
+    "packages/process",
+    "scripts/run-shell-fixtures.sh",
+    "tools/build-shims",
+    "tools/resource-guard",
+    "tools/skills",
+    "tools/t3code",
+  ],
+  typescriptFixtures: [
+    ...fixtureTools,
+    ...renderInputs,
+    "apps/factory/lib",
+    "apps/factory/orchestrator",
+    "apps/shared",
+    "deploy/deployer",
+    "deploy/eso",
+    "deploy/github-tokens",
+    "deploy/image-policy",
+    "deploy/knowledge",
+    "deploy/panel-storage",
+    "deploy/policies",
+    "deploy/t3code-desktop",
+    "deploy/tailscale",
+    "deploy/work-docker-vm",
+    "deploy/work-t3code",
+    "deploy/work-t3code-desktop",
+    "packages",
+    "scripts/tailnet.jq",
+    "tools/ghcr-retention",
+    "tools/new-job",
+    "tools/postgres-ops",
+    "tools/t3code",
+    "tools/workspace",
+    "vitest.config.ts",
+  ],
+};
+const shellFixturePath =
+  /^(?:apps\/(?:factory\/)?|deploy\/)[^/]+\/tests\/[^/]+\.test\.sh$/u;
 const consumers = [
   ["apps/factory/github-app/token-service.ts", ["apps/factory/collector"]],
   [
@@ -49,17 +109,26 @@ const consumers = [
 const within = (path, prefix) =>
   path === prefix || path.startsWith(`${prefix}/`);
 
+const touches = (paths, roots) =>
+  paths.some((path) => roots.some((root) => within(path, root)));
+
 export const scopeForPaths = (paths) => {
-  if (!paths) {
-    return { console: true, workspaces: "all" };
-  }
-  const console = paths.some((path) =>
-    consoleInputs.some((root) => within(path, root))
-  );
-  if (
-    paths.some((path) => fullWorkspaceInputs.some((root) => within(path, root)))
-  ) {
-    return { console, workspaces: "all" };
+  const all = paths === null || touches(paths, shared);
+  const homeRenderBase =
+    all || paths.some((path) => homeRenderBasePath.test(path));
+  const scope = {
+    console: all || touches(paths, consoleInputs),
+    deployer: all || touches(paths, fixtureInputs.deployer),
+    photos: homeRenderBase || touches(paths, fixtureInputs.photos),
+    shellFixtures:
+      all ||
+      touches(paths, fixtureInputs.shellFixtures) ||
+      paths.some((path) => shellFixturePath.test(path)),
+    typescriptFixtures:
+      homeRenderBase || touches(paths, fixtureInputs.typescriptFixtures),
+  };
+  if (all || touches(paths, fullWorkspaceInputs)) {
+    return { ...scope, workspaces: "all" };
   }
   const selected = new Set();
   for (const path of paths) {
@@ -77,7 +146,7 @@ export const scopeForPaths = (paths) => {
     }
   }
   return {
-    console,
+    ...scope,
     workspaces: workspaces.filter((workspace) => selected.has(workspace)),
   };
 };
@@ -240,6 +309,10 @@ const runScoped = (operation) => {
   const projects = [];
   const native = [];
   for (const workspace of selected) {
+    if (workspace === "deploy/deployer") {
+      // Its Node tests already run in validate via scripts/verify.sh.
+      continue;
+    }
     if (workspace === "scripts/ci") {
       npm("run", "test:manifest-smoke");
       continue;
@@ -274,10 +347,16 @@ if (isMain) {
     console.log(
       `Workspace checks: ${selection}; Console browser and build: ${scope.console}`
     );
-    appendFileSync(
-      process.env.GITHUB_OUTPUT,
-      `workspaces=${selection}\nconsole=${scope.console}\n`
-    );
+    const output = [
+      `workspaces=${selection}`,
+      `console=${scope.console}`,
+      `photos=${scope.photos}`,
+      `typescript_fixtures=${scope.typescriptFixtures}`,
+      `shell_fixtures=${scope.shellFixtures}`,
+      `deployer=${scope.deployer}`,
+    ].join("\n");
+    console.log(output);
+    appendFileSync(process.env.GITHUB_OUTPUT, `${output}\n`);
   } else if (operation === "test" || operation === "typecheck") {
     runScoped(operation);
   } else {
