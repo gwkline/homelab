@@ -7,8 +7,8 @@ COPY deploy/deployer/src/ deploy/deployer/src/
 RUN ./node_modules/.bin/esbuild deploy/deployer/src/deploy.ts deploy/deployer/src/rollback.ts \
     --bundle --platform=node --target=node24 --format=esm --out-extension:.js=.mjs --outdir=/out
 
-# Utility image: the deployer CronJob and one-off Jobs (scripts/new-job.sh,
-# scripts/egress-smoke.sh). Shell tools, kubectl, and node/npm for the probe
+# Utility image: the deployer CronJob and one-off Jobs (tools/new-job/src/main.ts,
+# tools/egress-smoke). Shell tools, kubectl, and node/npm for the probe
 # and repo commands those Jobs run; no compilers, browsers or agent CLIs.
 FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 
