@@ -452,10 +452,10 @@ jobs:
           cat "$RUNNER_TEMP/skills-sync.log"
           test "$skills_status" -eq 0 && test "$fixtures_status" -eq 0
 
-  # Images whose build inputs changed: the image's directory plus every
-  # path its Dockerfile COPYs. On main the diff starts at the last green
-  # run, so a failed build is retried by the next push. Scheduled and manual
-  # runs rebuild everything.
+  # Images whose build inputs changed: the image's directory, its Dockerfile
+  # COPY sources and the shared context rules. On main the diff starts at the
+  # last green run, so a failed build is retried by the next push. Scheduled
+  # and manual runs rebuild everything.
   changes:
     runs-on: ubuntu-latest
     permissions:
@@ -482,8 +482,12 @@ jobs:
           for df in apps/*/Dockerfile apps/factory/*/Dockerfile images/*/Dockerfile; do
             dir="${df%/Dockerfile}"
             srcs="$(awk '/^COPY/ && !/--from/ { for (i = 2; i < NF; i++) if ($i !~ /^--/) print $i }' "$df")"
+            # Keep these exclusions in sync with the root .dockerignore.
             # shellcheck disable=SC2086 # srcs is a word list of pathspecs
-            if $all || ! git diff --quiet "$BASE" HEAD -- "$dir" $srcs; then
+            if $all || ! git diff --quiet "$BASE" HEAD -- .dockerignore "$dir" $srcs \
+                ':(exclude,glob)**/tests/**' ':(exclude,glob)**/e2e/**' \
+                ':(exclude,glob)**/*.test.*' ':(exclude,glob)**/*.spec.*' \
+                ':(exclude,glob)**/README.md'; then
               echo "$dir"
             fi
           done | jq -Rnc '[inputs | {dir: ., name: sub("^(apps|images)/"; "")}]' > images.json
@@ -678,13 +682,14 @@ jobs:
           DIGEST: ${{ steps.push.outputs.digest }}
           SHA_TAG: ${{ steps.meta.outputs.tags }}
         run: |
-          docker buildx imagetools create --tag "${SHA_TAG}" "${IMAGE}@${DIGEST}"
+          set -- --tag "${SHA_TAG}"
           head="$(git ls-remote origin refs/heads/main | cut -f1)"
           if [ "${head}" = "${GITHUB_SHA}" ]; then
-            docker buildx imagetools create --tag "${IMAGE}:latest" "${IMAGE}@${DIGEST}"
+            set -- "$@" --tag "${IMAGE}:latest"
           else
             echo "::notice::main is at ${head}, not ${GITHUB_SHA}; latest stays put"
           fi
+          docker buildx imagetools create "$@" "${IMAGE}@${DIGEST}"
 
       # The SBOM and provenance also ride in the signed index as BuildKit
       # attestations. This adds a signed, Rekor-logged provenance
