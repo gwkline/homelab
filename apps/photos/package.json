@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "build": "esbuild storage=src/storage-cli.ts monitor=src/monitor-cli.ts --bundle --platform=node --target=node24 --format=esm --out-extension:.js=.mjs --outdir=dist",
-    "test": "npm run build && node --test tests/*.test.ts",
+    "build:fixtures": "esbuild inventory=tests/inventory-cli.ts recovery=src/recovery.ts pilot=src/pilot.ts history=tests/history-cli.ts publish=src/publish.ts --bundle --splitting --platform=node --target=node24 --format=esm --out-extension:.js=.mjs --outdir=dist/fixtures",
+    "test": "npm run build && npm run build:fixtures && node --test tests/*.test.ts",
     "typecheck": "effect-tsgo tsc -p ."
   },
   "dependencies": {
