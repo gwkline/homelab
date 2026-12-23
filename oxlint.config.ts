@@ -32,7 +32,6 @@ export default {
         "apps/knowledge/src/ingest.ts",
         "apps/knowledge/src/schema.ts",
         "apps/knowledge/server/ingest/worker.ts",
-        "scripts/egress-smoke.mjs",
       ],
       rules: {
         "no-await-in-loop": "off",
