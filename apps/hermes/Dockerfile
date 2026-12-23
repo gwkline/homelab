@@ -1,3 +1,13 @@
+FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS skills-build
+WORKDIR /src
+COPY package.json package-lock.json ./
+COPY packages/process/package.json packages/process/
+RUN npm ci -w packages/process --include-workspace-root --no-audit --no-fund
+COPY packages/process/ packages/process/
+COPY tools/skills/package.json tools/skills/
+COPY tools/skills/src/ tools/skills/src/
+RUN npm --prefix tools/skills run build
+
 # Upstream distributes hermes-agent as an image (its setup.py refuses pip
 # builds), so we build on their pinned release.
 FROM nousresearch/hermes-agent:v0.23.1@sha256:276d44685c65c0cb2a25f190b63c65c8906f9dc76486fb1c05ae71b5826bda08
@@ -15,6 +25,8 @@ RUN sh /usr/local/lib/install-gh.sh
 
 COPY apps/shared/workspace-lib.sh /usr/local/lib/workspace-lib.sh
 COPY apps/shared/skills-lib.sh /usr/local/lib/skills-lib.sh
+COPY --from=skills-build --chown=0:0 --chmod=0555 /src/tools/skills/dist/main.mjs /usr/local/lib/skills-sync/main.mjs
+COPY --from=skills-build --chown=0:0 --chmod=0555 /usr/local/bin/node /usr/local/lib/skills-sync/node
 COPY apps/hermes/run-hermes.sh /usr/local/bin/run-hermes
 COPY apps/hermes/check-skills-sync.sh /usr/local/bin/check-skills-sync
 RUN chmod +x /usr/local/bin/run-hermes /usr/local/bin/check-skills-sync

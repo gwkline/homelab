@@ -78,7 +78,11 @@ export const skillsMain = (
     const warnings = [...staged.warnings];
     const removed: string[] = [];
     for (const linkDir of settings.linkDirs) {
-      const linked = yield* linkGenerated(settings.target, linkDir);
+      const linked = yield* linkGenerated(settings.target, linkDir).pipe(
+        Effect.catch((error) =>
+          Effect.succeed({ removed: [], warnings: [error.message] })
+        )
+      );
       warnings.push(...linked.warnings);
       removed.push(...linked.removed);
     }

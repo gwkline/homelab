@@ -1,0 +1,257 @@
+import { NodeFileSystem } from "@effect/platform-node";
+import { describe, expect, it } from "@effect/vitest";
+import type { CommandResult, CommandSpec } from "@homelab/process/command";
+import { Process } from "@homelab/process/process";
+import { Effect, Layer } from "effect";
+
+import { HttpProbe } from "../src/http-probe.ts";
+import {
+  extractHeadlampNodeIp,
+  extractManifestDrift,
+  extractRenderedKeys,
+  filterOrphanKinds,
+  parseRebuildArgs,
+  parseUnownedLiveKeys,
+} from "../src/rebuild-check-parse.ts";
+import { runRebuildCheck } from "../src/rebuild-check.ts";
+import { K3S_VERSION } from "../src/versions.ts";
+
+describe("rebuild-check parsers", () => {
+  it.effect("parses --phase flag", () =>
+    Effect.gen(function* () {
+      expect(yield* parseRebuildArgs([])).toBe("all");
+      expect(yield* parseRebuildArgs(["--phase", "cluster"])).toBe("cluster");
+      expect(yield* parseRebuildArgs(["--phase", "manual"])).toBe("manual");
+      const bad = yield* Effect.exit(parseRebuildArgs(["--phase", "bogus"]));
+      expect(bad._tag).toBe("Failure");
+    })
+  );
+
+  it("extracts headlamp node IP CIDR", () => {
+    const yaml = [
+      "metadata:",
+      "  name: headlamp-kube-api",
+      "spec:",
+      "  egress:",
+      "    - to:",
+      "        - ipBlock:",
+      "            cidr: 10.43.0.1/32",
+      "        - ipBlock:",
+      "            cidr: 192.168.1.42/32",
+    ].join("\n");
+    expect(extractHeadlampNodeIp(yaml)).toBe("192.168.1.42");
+  });
+
+  it("filters image and generation lines from kubectl diff output", () => {
+    const diff = [
+      "--- a",
+      "+++ b",
+      "-   image: ghcr.io/gwkline/homelab/console:latest",
+      "+   image: ghcr.io/gwkline/homelab/console@sha256:abc",
+      "-   generation: 1",
+      "+   generation: 2",
+      "-   replicas: 1",
+      "+   replicas: 2",
+    ].join("\n");
+    expect(extractManifestDrift(diff)).toEqual([
+      "-   replicas: 1",
+      "+   replicas: 2",
+    ]);
+  });
+
+  it("extracts rendered keys and filters orphan kinds", () => {
+    const yaml = [
+      "kind: Deployment",
+      "metadata:",
+      "  name: console",
+      "  namespace: agents",
+      "---",
+      "kind: Namespace",
+      "metadata:",
+      "  name: agents",
+    ].join("\n");
+    expect([...extractRenderedKeys(yaml)].toSorted()).toEqual([
+      "Deployment/agents/console",
+      "Namespace//agents",
+    ]);
+    expect(
+      filterOrphanKinds("pods\ndeployments.apps\nevents\nconfigmaps\n")
+    ).toBe("deployments.apps,configmaps");
+    expect(
+      parseUnownedLiveKeys(
+        "Deployment/agents/console \nPod/agents/p1 ReplicaSet\n"
+      )
+    ).toEqual(["Deployment/agents/console"]);
+  });
+});
+
+describe("runRebuildCheck", () => {
+  it.effect("passes on a healthy cluster in cluster+manual phases", () =>
+    Effect.gen(function* () {
+      const nowIso = new Date().toISOString();
+      const kubectlFake = Layer.succeed(Process)(
+        Process.of({
+          run: (spec: CommandSpec): Effect.Effect<CommandResult> => {
+            const joined = spec.args.join(" ");
+            if (joined.includes("--raw=/readyz")) {
+              return Effect.succeed({
+                command: "kubectl",
+                exitCode: 0,
+                stderr: "",
+                stdout: "ok",
+              });
+            }
+            if (joined.startsWith("get nodes")) {
+              return Effect.succeed({
+                command: "kubectl",
+                exitCode: 0,
+                stderr: "",
+                stdout: `node1 ${K3S_VERSION} ,Ready=True,MemoryPressure=False,\n`,
+              });
+            }
+            if (joined === "kustomize deploy/policies/base") {
+              return Effect.succeed({
+                command: "kubectl",
+                exitCode: 0,
+                stderr: "",
+                stdout:
+                  "name: headlamp-kube-api\ncidr: 10.43.0.1/32\ncidr: 192.168.1.42/32\n",
+              });
+            }
+            if (joined.includes("get endpointslices")) {
+              return Effect.succeed({
+                command: "kubectl",
+                exitCode: 0,
+                stderr: "",
+                stdout: "192.168.1.42",
+              });
+            }
+            if (joined.startsWith("diff -k")) {
+              return Effect.succeed({
+                command: "kubectl",
+                exitCode: 0,
+                stderr: "",
+                stdout: "",
+              });
+            }
+            if (joined.startsWith("kustomize")) {
+              return Effect.succeed({
+                command: "kubectl",
+                exitCode: 0,
+                stderr: "",
+                stdout: "",
+              });
+            }
+            if (joined.startsWith("api-resources")) {
+              return Effect.succeed({
+                command: "kubectl",
+                exitCode: 0,
+                stderr: "",
+                stdout: "deployments.apps\n",
+              });
+            }
+            if (joined.startsWith("get deployments,statefulsets -A")) {
+              return Effect.succeed({
+                command: "kubectl",
+                exitCode: 0,
+                stderr: "",
+                stdout: "Deployment/agents/console 1 1\n",
+              });
+            }
+            if (joined.includes("policy-controller-webhook")) {
+              return Effect.succeed({
+                command: "kubectl",
+                exitCode: 0,
+                stderr: "",
+                stdout: "True",
+              });
+            }
+            if (joined.includes("clustersecretstores")) {
+              return Effect.succeed({
+                command: "kubectl",
+                exitCode: 0,
+                stderr: "",
+                stdout: "ClusterSecretStore//onepassword True\n",
+              });
+            }
+            if (joined.includes("externalsecrets")) {
+              return Effect.succeed({
+                command: "kubectl",
+                exitCode: 0,
+                stderr: "",
+                stdout: "ExternalSecret/agents/github-token True\n",
+              });
+            }
+            if (joined.includes("pg-primary")) {
+              return Effect.succeed({
+                command: "kubectl",
+                exitCode: 0,
+                stderr: "",
+                stdout: "Cluster in healthy state|1|1",
+              });
+            }
+            if (joined.includes("cronjob deployer")) {
+              return Effect.succeed({
+                command: "kubectl",
+                exitCode: 0,
+                stderr: "",
+                stdout: nowIso,
+              });
+            }
+            if (
+              joined.startsWith("get ingress ") &&
+              joined.includes("hostname")
+            ) {
+              return Effect.succeed({
+                command: "kubectl",
+                exitCode: 0,
+                stderr: "",
+                stdout: "app.example.ts.net",
+              });
+            }
+            if (joined.includes("PROXY_TAGS")) {
+              return Effect.succeed({
+                command: "kubectl",
+                exitCode: 0,
+                stderr: "",
+                stdout: "tag:k8s-operator",
+              });
+            }
+            if (joined.includes("hermes-0")) {
+              return Effect.succeed({
+                command: "kubectl",
+                exitCode: 0,
+                stderr: "",
+                stdout: "1\n",
+              });
+            }
+            return Effect.succeed({
+              command: "kubectl",
+              exitCode: 0,
+              stderr: "",
+              stdout: "",
+            });
+          },
+        })
+      );
+
+      const outcome = yield* runRebuildCheck("all", "/tmp").pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            NodeFileSystem.layer,
+            kubectlFake,
+            Layer.succeed(HttpProbe)(
+              HttpProbe.of({
+                fetchText: () => Effect.succeed(""),
+                probeStatus: () => Effect.succeed({ ok: true, status: 200 }),
+              })
+            )
+          )
+        )
+      );
+
+      expect(outcome.exitCode).toBe(0);
+      expect(outcome.stdout.at(-1)).toBe("ALL CHECKS PASS (all)");
+    })
+  );
+});

@@ -329,6 +329,11 @@ jobs:
           cache: npm
       # Manifest fixtures import the lockfile-pinned YAML parser.
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Build, typecheck, and test skills-sync
+        run: |
+          npm --prefix tools/skills run build
+          npm --prefix tools/skills run typecheck
+          npm --prefix tools/skills test
       - name: Shell fixture tests
         run: ./scripts/run-shell-fixtures.sh
 
