@@ -261,20 +261,43 @@ const run = (input: Fixture, overrides: NodeJS.ProcessEnv = {}) => {
   child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
   child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
   const closed = once(child, "close");
+  const isRunning = () => child.exitCode === null && child.signalCode === null;
+  const stop = (signal: "SIGTERM" | "SIGINT") => {
+    if (image) {
+      execFileSync("docker", ["kill", "--signal", signal, container]);
+    } else {
+      child.kill(signal);
+    }
+  };
+  const readResult = async () => {
+    const [code, signal] = await closed;
+    const output = Buffer.concat(stdout).toString("utf-8");
+    const log = output + Buffer.concat(stderr).toString("utf-8");
+    return { code, log, output, signal };
+  };
   return {
-    stop(signal: "SIGTERM" | "SIGINT") {
-      if (image) {
-        execFileSync("docker", ["kill", "--signal", signal, container]);
-      } else {
-        child.kill(signal);
-      }
-    },
+    stop,
     async result(expected: number) {
-      const [code, signal] = await closed;
-      const output = Buffer.concat(stdout).toString("utf-8");
-      const log = output + Buffer.concat(stderr).toString("utf-8");
+      const { code, log, output, signal } = await readResult();
       assert.equal(code, expected, `signal=${signal}\n${log}`);
       return { output, log };
+    },
+    async waitForAgent(ready: string) {
+      for (
+        let attempt = 0;
+        attempt < 200 && isRunning() && !existsSync(ready);
+        attempt += 1
+      ) {
+        await delay(50);
+      }
+      if (existsSync(ready)) {
+        return;
+      }
+      if (isRunning()) {
+        stop("SIGTERM");
+      }
+      const { log } = await readResult();
+      assert.fail(`worker never reached the agent\n${log}`);
     },
   };
 };
@@ -361,10 +384,7 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
       OPENCODE_AUTH_B64: auth,
       WORKER_CMD: "slow-cli",
     });
-    for (let attempt = 0; attempt < 100 && !existsSync(ready); attempt += 1) {
-      await delay(100);
-    }
-    assert.ok(existsSync(ready), "worker never reached the agent");
+    await worker.waitForAgent(ready);
     assert.ok(existsSync(input.authPath));
     worker.stop(signal);
     const { output } = await worker.result(143);

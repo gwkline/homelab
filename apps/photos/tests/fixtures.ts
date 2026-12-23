@@ -12,22 +12,34 @@ export const scratch = (t: TestContext) => {
   return path;
 };
 
-export const cli = (
-  command: "inventory" | "recovery" | "pilot",
-  code: number,
-  ...args: string[]
-) => {
-  const script = fileURLToPath(
-    new URL(`../src/${command}.ts`, import.meta.url)
-  );
-  const { status, stdout, stderr, error } = spawnSync(
+type FixtureCommand =
+  | "inventory"
+  | "recovery"
+  | "pilot"
+  | "history"
+  | "publish";
+
+export const invokeFixtureCli = (command: FixtureCommand, ...args: string[]) =>
+  spawnSync(
     process.execPath,
-    [script, ...args],
+    [
+      fileURLToPath(
+        new URL(`../dist/fixtures/${command}.mjs`, import.meta.url)
+      ),
+      ...args,
+    ],
     {
       encoding: "utf-8",
       timeout: 15_000,
     }
   );
+
+export const cli = (
+  command: "inventory" | "recovery" | "pilot",
+  code: number,
+  ...args: string[]
+) => {
+  const { status, stdout, stderr, error } = invokeFixtureCli(command, ...args);
   assert.ifError(error);
   assert.equal(status, code, stderr);
   assert.doesNotMatch(

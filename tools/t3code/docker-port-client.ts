@@ -9,7 +9,7 @@ import { createSecureContext } from "node:tls";
 // has configured, never an arbitrary host or port.
 //
 // The wire contract (mTLS on 2377, big-endian port selector) is fixed by
-// the guest-side peer at deploy/work-docker-vm/runtime.py, not by this file.
+// the host-side peer at deploy/work-docker-vm/transport.ts, not by this file.
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer";
 import { Config, Data, Duration, Effect, FileSystem, Schema } from "effect";

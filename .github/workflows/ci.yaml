@@ -242,12 +242,19 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           # Full history for the gitleaks mainline scan below.
           fetch-depth: 0
           persist-credentials: false
+      - name: Select affected checks
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/ci-workspaces.mjs scope
       - name: Install pinned linters
         run: |
           ./scripts/install-ci-tools.sh "$RUNNER_TEMP/bin"
@@ -258,7 +265,42 @@ jobs:
           cache: npm
       # verify.sh includes TypeScript-backed boundary fixtures.
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: ./scripts/verify.sh
+        env:
+          VERIFY_DEPLOYER: ${{ steps.scope.outputs.deployer }}
+      - name: Secret scan (git history, first-parent mainline)
+        run: gitleaks git --log-opts=--first-parent --config .gitleaks.toml --redact
+
+  typescript-fixtures:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
+          persist-credentials: false
+      - name: Select affected checks
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/ci-workspaces.mjs scope
+      - name: Install pinned tools for render fixtures
+        if: steps.scope.outputs.typescript_fixtures != 'false'
+        run: |
+          ./scripts/install-ci-tools.sh "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: steps.scope.outputs.typescript_fixtures != 'false'
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        if: steps.scope.outputs.typescript_fixtures != 'false'
       - name: Host storage and desktop profile fixtures
+        if: steps.scope.outputs.typescript_fixtures != 'false'
         run: |
           sudo apt-get update
           sudo apt-get install -y acl attr rsync
@@ -266,18 +308,8 @@ jobs:
           npx effect-tsgo tsc -p deploy/t3code-desktop/node-profiles
           npx vitest run --root deploy/work-t3code
           npx vitest run --root deploy/t3code-desktop/node-profiles
-      - run: ./scripts/verify.sh
-      - name: Node render fixture tests
-        run: node --test deploy/eso/tests/render.test.mjs deploy/work-t3code-desktop/tests/render.test.mjs
-      - name: GHCR retention fixtures
-        run: npm --prefix tools/ghcr-retention test
-      - name: Postgres ops fixture tests
-        run: npm --prefix tools/postgres-ops test
-      - name: Secret scan (git history, first-parent mainline)
-        run: gitleaks git --log-opts=--first-parent --config .gitleaks.toml --redact
-      - name: Photos boundary fixtures
-        run: node_modules/.bin/vitest run --root deploy/photos --exclude '**/link-policy.test.ts'
       - name: TypeScript fixture tests
+        if: steps.scope.outputs.typescript_fixtures != 'false'
         shell: bash
         run: |
           node --test apps/factory/orchestrator/tests/worker-job.test.ts
@@ -287,11 +319,50 @@ jobs:
             deploy/work-t3code tools/new-job tools/t3code tools/workspace; do
             node_modules/.bin/vitest run --root "$suite"
           done
+      - name: Node render fixture tests
+        if: steps.scope.outputs.typescript_fixtures != 'false'
+        run: node --test deploy/eso/tests/render.test.mjs deploy/work-t3code-desktop/tests/render.test.mjs
+      - name: GHCR retention fixtures
+        if: steps.scope.outputs.typescript_fixtures != 'false'
+        run: npm --prefix tools/ghcr-retention test
+      - name: Postgres ops fixture tests
+        if: steps.scope.outputs.typescript_fixtures != 'false'
+        run: npm --prefix tools/postgres-ops test
 
+  photos-fixtures:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
+          persist-credentials: false
+      - name: Select affected checks
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/ci-workspaces.mjs scope
+      - name: Install pinned tools for render fixtures
+        if: steps.scope.outputs.photos != 'false'
+        run: |
+          ./scripts/install-ci-tools.sh "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: steps.scope.outputs.photos != 'false'
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        if: steps.scope.outputs.photos != 'false'
       - name: Photos TypeScript fixtures
+        if: steps.scope.outputs.photos != 'false'
         run: npm test -w apps/photos
 
       - name: Photos link policy fixture
+        if: steps.scope.outputs.photos != 'false'
         run: |
           sudo apt-get update
           sudo apt-get install -y postgresql
@@ -300,49 +371,93 @@ jobs:
           for tool in initdb pg_ctl psql; do "$tool" --version; done
           node_modules/.bin/effect-tsgo tsc -p deploy/photos/tests --noEmit
           node --test deploy/photos/tests/link-policy.test.ts
+      - name: Photos boundary fixtures
+        if: steps.scope.outputs.photos != 'false'
+        run: node_modules/.bin/vitest run --root deploy/photos --exclude '**/link-policy.test.ts'
 
-      - name: Exercise Photos sharing in disposable containers
-        if: github.event_name == 'pull_request'
-        timeout-minutes: 12
+  photos-runtime-smoke:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
+          persist-credentials: false
+      - name: Select affected checks
+        id: scope
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          git diff --name-only "$BASE_SHA" HEAD -- deploy/photos apps/photos/src package.json package-lock.json .github/workflows/ci.yaml > "$RUNNER_TEMP/photos-changes"
-          if [ -s "$RUNNER_TEMP/photos-changes" ]; then
-            sh deploy/photos/tests/runtime.sh
-          fi
+          GH_TOKEN: ${{ github.token }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/ci-workspaces.mjs scope
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: steps.scope.outputs.photos != 'false'
+        with:
+          node-version: 24
+      - run: npm ci --workspace apps/photos --omit=dev --ignore-scripts --no-audit --no-fund
+        if: steps.scope.outputs.photos != 'false'
+      - name: Exercise Photos sharing in disposable containers
+        if: steps.scope.outputs.photos != 'false'
+        timeout-minutes: 12
+        run: sh deploy/photos/tests/runtime.sh
 
   shell-fixtures:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          fetch-depth: 1
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
           persist-credentials: false
+      - name: Select affected checks
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/ci-workspaces.mjs scope
       - name: Install pinned linters
+        if: steps.scope.outputs.shell_fixtures != 'false'
         run: |
           ./scripts/install-ci-tools.sh "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: steps.scope.outputs.shell_fixtures != 'false'
         with:
           node-version: 24
           cache: npm
       # Manifest fixtures import the lockfile-pinned YAML parser.
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Build, typecheck, and test skills-sync
+        if: steps.scope.outputs.shell_fixtures != 'false'
+      - name: Build skills-sync
+        if: steps.scope.outputs.shell_fixtures != 'false'
+        run: npm --prefix tools/skills run build
+      - name: Skills-sync checks and shell fixture tests
+        if: steps.scope.outputs.shell_fixtures != 'false'
         run: |
-          npm --prefix tools/skills run build
-          npm --prefix tools/skills run typecheck
-          npm --prefix tools/skills test
-      - name: Shell fixture tests
-        run: ./scripts/run-shell-fixtures.sh
+          (
+            npm --prefix tools/skills run typecheck
+            npm --prefix tools/skills test
+          ) > "$RUNNER_TEMP/skills-sync.log" 2>&1 &
+          skills_pid=$!
+          (
+            ./scripts/run-shell-fixtures.sh
+          ) &
+          fixtures_pid=$!
 
-  # Images whose build inputs changed: the image's directory plus every
-  # path its Dockerfile COPYs. On main the diff starts at the last green
-  # run, so a failed build is retried by the next push. Scheduled and manual
-  # runs rebuild everything.
+          skills_status=0
+          fixtures_status=0
+          wait "$skills_pid" || skills_status=$?
+          wait "$fixtures_pid" || fixtures_status=$?
+          cat "$RUNNER_TEMP/skills-sync.log"
+          test "$skills_status" -eq 0 && test "$fixtures_status" -eq 0
+
+  # Images whose build inputs changed: the image's directory, its Dockerfile
+  # COPY sources and the shared context rules. On main the diff starts at the
+  # last green run, so a failed build is retried by the next push. Scheduled
+  # and manual runs rebuild everything.
   changes:
     runs-on: ubuntu-latest
     permissions:
@@ -369,8 +484,12 @@ jobs:
           for df in apps/*/Dockerfile apps/factory/*/Dockerfile images/*/Dockerfile; do
             dir="${df%/Dockerfile}"
             srcs="$(awk '/^COPY/ && !/--from/ { for (i = 2; i < NF; i++) if ($i !~ /^--/) print $i }' "$df")"
+            # Keep these exclusions in sync with the root .dockerignore.
             # shellcheck disable=SC2086 # srcs is a word list of pathspecs
-            if $all || ! git diff --quiet "$BASE" HEAD -- "$dir" $srcs; then
+            if $all || ! git diff --quiet "$BASE" HEAD -- .dockerignore "$dir" $srcs \
+                ':(exclude,glob)**/tests/**' ':(exclude,glob)**/e2e/**' \
+                ':(exclude,glob)**/*.test.*' ':(exclude,glob)**/*.spec.*' \
+                ':(exclude,glob)**/README.md'; then
               echo "$dir"
             fi
           done | jq -Rnc '[inputs | {dir: ., name: sub("^(apps|images)/"; "")}]' > images.json
@@ -439,9 +558,12 @@ jobs:
         knowledge-postgres,
         validate,
         shell-fixtures,
+        typescript-fixtures,
+        photos-fixtures,
+        photos-runtime-smoke,
       ]
     if: >-
-      always() && !cancelled() && needs.changes.result == 'success' && needs.check.result == 'success' && needs.console-gallery.result == 'success' && needs.unit-tests.result == 'success' && needs.unit-tests-shard-2.result == 'success' && needs.validate.result == 'success' && needs.shell-fixtures.result == 'success' && (needs.knowledge-postgres.result == 'success' || needs.knowledge-postgres.result == 'skipped') && needs.changes.outputs.images != '[]' && (github.event_name == 'pull_request' || github.ref != 'refs/heads/main')
+      always() && !cancelled() && needs.changes.result == 'success' && needs.check.result == 'success' && needs.console-gallery.result == 'success' && needs.unit-tests.result == 'success' && needs.unit-tests-shard-2.result == 'success' && needs.validate.result == 'success' && needs.shell-fixtures.result == 'success' && needs.typescript-fixtures.result == 'success' && needs.photos-fixtures.result == 'success' && needs.photos-runtime-smoke.result == 'success' && (needs.knowledge-postgres.result == 'success' || needs.knowledge-postgres.result == 'skipped') && needs.changes.outputs.images != '[]' && (github.event_name == 'pull_request' || github.ref != 'refs/heads/main')
     name: build ${{ matrix.image.name }}
     strategy:
       matrix:
@@ -462,7 +584,7 @@ jobs:
         with:
           context: .
           file: ${{ matrix.image.dir }}/Dockerfile
-          cache-from: type=gha,scope=${{ matrix.image.name }}
+          cache-from: type=registry,ref=ghcr.io/${{ github.repository }}/${{ matrix.image.name }}:buildcache
 
       # Every advertised coding CLI answers, non-root holds, pinned skills
       # match their sha. The rebuild is a cache hit.
@@ -487,9 +609,12 @@ jobs:
         knowledge-postgres,
         validate,
         shell-fixtures,
+        typescript-fixtures,
+        photos-fixtures,
+        photos-runtime-smoke,
       ]
     if: >-
-      always() && !cancelled() && needs.changes.result == 'success' && needs.check.result == 'success' && needs.console-gallery.result == 'success' && needs.unit-tests.result == 'success' && needs.unit-tests-shard-2.result == 'success' && needs.validate.result == 'success' && needs.shell-fixtures.result == 'success' && (needs.knowledge-postgres.result == 'success' || needs.knowledge-postgres.result == 'skipped') && needs.changes.outputs.images != '[]' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+      always() && !cancelled() && needs.changes.result == 'success' && needs.check.result == 'success' && needs.console-gallery.result == 'success' && needs.unit-tests.result == 'success' && needs.unit-tests-shard-2.result == 'success' && needs.validate.result == 'success' && needs.shell-fixtures.result == 'success' && needs.typescript-fixtures.result == 'success' && needs.photos-fixtures.result == 'success' && needs.photos-runtime-smoke.result == 'success' && (needs.knowledge-postgres.result == 'success' || needs.knowledge-postgres.result == 'skipped') && needs.changes.outputs.images != '[]' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     name: publish ${{ matrix.image.name }}
     strategy:
       # One image failing must not cancel the others mid-publish.
@@ -534,8 +659,8 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           sbom: generator=${{ env.SBOM_GENERATOR }}
           provenance: mode=max
-          cache-from: type=gha,scope=${{ matrix.image.name }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.image.name }}
+          cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache
+          cache-to: type=registry,ref=${{ env.IMAGE }}:buildcache,mode=max,image-manifest=true,oci-mediatypes=true
 
       - name: Smoke test factory/worker image
         if: matrix.image.name == 'factory/worker'
@@ -559,13 +684,14 @@ jobs:
           DIGEST: ${{ steps.push.outputs.digest }}
           SHA_TAG: ${{ steps.meta.outputs.tags }}
         run: |
-          docker buildx imagetools create --tag "${SHA_TAG}" "${IMAGE}@${DIGEST}"
+          set -- --tag "${SHA_TAG}"
           head="$(git ls-remote origin refs/heads/main | cut -f1)"
           if [ "${head}" = "${GITHUB_SHA}" ]; then
-            docker buildx imagetools create --tag "${IMAGE}:latest" "${IMAGE}@${DIGEST}"
+            set -- "$@" --tag "${IMAGE}:latest"
           else
             echo "::notice::main is at ${head}, not ${GITHUB_SHA}; latest stays put"
           fi
+          docker buildx imagetools create "$@" "${IMAGE}@${DIGEST}"
 
       # The SBOM and provenance also ride in the signed index as BuildKit
       # attestations. This adds a signed, Rekor-logged provenance
@@ -589,6 +715,9 @@ jobs:
       - knowledge-postgres
       - validate
       - shell-fixtures
+      - typescript-fixtures
+      - photos-fixtures
+      - photos-runtime-smoke
       - changes
       - renovate
       - build
@@ -603,5 +732,8 @@ jobs:
           test "${{ needs.unit-tests-shard-2.result }}" = success
           test "${{ needs.validate.result }}" = success
           test "${{ needs.shell-fixtures.result }}" = success
+          test "${{ needs.typescript-fixtures.result }}" = success
+          test "${{ needs.photos-fixtures.result }}" = success
+          test "${{ needs.photos-runtime-smoke.result }}" = success
           test "${{ needs.changes.result }}" = success
           test "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = false

@@ -5,7 +5,7 @@ import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import { Process } from "@homelab/process";
 import type { Command, CommandSpec } from "@homelab/process/command";
 import { ProcessLive } from "@homelab/process/live";
-import { Effect, Layer, Stream } from "effect";
+import { Context, Effect, Layer, Stream } from "effect";
 import type { FileSystem } from "effect/FileSystem";
 import { ChildProcess } from "effect/process";
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
@@ -26,10 +26,24 @@ export class ExitCode {
   }
 }
 
+export const DeployerOutput = Context.Reference<{
+  readonly stdout: (text: string) => void;
+  readonly stderr: (text: string) => void;
+}>("homelab/deployer/Output", {
+  defaultValue: () => ({
+    stderr: (text) => process.stderr.write(text),
+    stdout: (text) => process.stdout.write(text),
+  }),
+});
+
 export const out = (text: string) =>
-  Effect.sync(() => process.stdout.write(text));
+  DeployerOutput.pipe(
+    Effect.flatMap(({ stdout }) => Effect.sync(() => stdout(text)))
+  );
 export const err = (text: string) =>
-  Effect.sync(() => process.stderr.write(text));
+  DeployerOutput.pipe(
+    Effect.flatMap(({ stderr }) => Effect.sync(() => stderr(text)))
+  );
 export const stripNewlines = (text: string) => text.replace(/\n+$/u, "");
 
 export const fail = Effect.fnUntraced(function* fail(message: string) {
@@ -293,6 +307,19 @@ export const statefulRollbackPods = (
 
 const runtime = Layer.provideMerge(ProcessLive, NodeServices.layer);
 
+export const deployerExitCode = <A, E, R>(program: Effect.Effect<A, E, R>) =>
+  program.pipe(
+    Effect.matchEffect({
+      onFailure: (error) =>
+        error instanceof ExitCode
+          ? Effect.succeed(error.code)
+          : err(
+              `${error instanceof Error ? error.message : String(error)}\n`
+            ).pipe(Effect.as(1)),
+      onSuccess: () => Effect.succeed(0),
+    })
+  );
+
 export const runMain = <E>(
   url: string,
   program: Effect.Effect<unknown, E, Process | ChildProcessSpawner | FileSystem>
@@ -304,21 +331,15 @@ export const runMain = <E>(
     return;
   }
   NodeRuntime.runMain(
-    program.pipe(
+    deployerExitCode(program).pipe(
       Effect.provide(runtime),
-      Effect.matchEffect({
-        onFailure: (error) => {
-          if (error instanceof ExitCode) {
-            process.exitCode = error.code;
-            return Effect.void;
+      Effect.tap((code) =>
+        Effect.sync(() => {
+          if (code !== 0) {
+            process.exitCode = code;
           }
-          process.exitCode = 1;
-          return err(
-            `${error instanceof Error ? error.message : String(error)}\n`
-          );
-        },
-        onSuccess: () => Effect.void,
-      })
+        })
+      )
     )
   );
 };

@@ -6,7 +6,7 @@ This base holds the operator, plus `base/metrics.yaml`: a Service and NetworkPol
 
 ## Prerequisites
 
-Secret `onepassword-service-account` (key `token`) in namespace `external-secrets`, and nowhere else. Create a 1Password service account restricted to the `homelab` vault, then run `scripts/create-onepassword-service-account.sh` after the operator is installed (token from env, stdin, or a hidden prompt; idempotent; server-side apply, so the token never lands in a `last-applied-configuration` annotation). Do not move this authority into workload namespaces or widen the allowed namespaces as part of an upgrade.
+Secret `onepassword-service-account` (key `token`) in namespace `external-secrets`, and nowhere else. Create a 1Password service account restricted to the `homelab` vault, then run `node tools/host-ops/src/onepassword-sa-main.ts` after the operator is installed (token from env, stdin, or a hidden prompt; idempotent; server-side apply, so the token never lands in a `last-applied-configuration` annotation). Do not move this authority into workload namespaces or widen the allowed namespaces as part of an upgrade.
 
 ## Apply
 

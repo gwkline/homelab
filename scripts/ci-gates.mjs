@@ -13,6 +13,7 @@ const required = new Map([
   ["Typecheck (including Console)", "node scripts/ci-workspaces.mjs typecheck"],
 ]);
 
+const tsFixturesJob = "typescript-fixtures";
 const tsFixturesName = "TypeScript fixture tests";
 const nodeFixtureFiles = [
   "apps/factory/orchestrator/tests/worker-job.test.ts",
@@ -21,6 +22,8 @@ const nodeFixtureFiles = [
 ];
 const vitestFixtureSuites = [
   "deploy/image-policy",
+  "deploy/policies",
+  "deploy/tailscale",
   "deploy/work-t3code",
   "tools/new-job",
   "tools/t3code",
@@ -32,10 +35,10 @@ const tsFixtureProblems = (step) => {
     return [];
   }
   const problems = [];
-  for (const key of ["if", "continue-on-error"]) {
-    if (Object.hasOwn(step, key)) {
-      problems.push(`validate TypeScript fixtures must not set ${key}`);
-    }
+  if (Object.hasOwn(step, "continue-on-error")) {
+    problems.push(
+      `${tsFixturesJob}: TypeScript fixtures must not set continue-on-error`
+    );
   }
   const run = String(step.run);
   const nodeArgs = new Set(
@@ -47,14 +50,16 @@ const tsFixtureProblems = (step) => {
   for (const fixture of nodeFixtureFiles) {
     if (!nodeArgs.has(fixture)) {
       problems.push(
-        `validate TypeScript fixtures must run node --test ${fixture}`
+        `${tsFixturesJob}: TypeScript fixtures must run node --test ${fixture}`
       );
     }
   }
   const words = new Set(run.split(/[\s;]+/u));
   for (const suite of vitestFixtureSuites) {
     if (!words.has(suite)) {
-      problems.push(`validate TypeScript fixtures must include ${suite}`);
+      problems.push(
+        `${tsFixturesJob}: TypeScript fixtures must include ${suite}`
+      );
     }
   }
   return problems;
@@ -66,27 +71,63 @@ const workspaceOutput = `\${{ steps.scope.outputs.workspaces }}`;
 const setupNode = "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020";
 const npmInstall = "npm ci --no-audit --no-fund";
 const fixtureInstall = "npm ci --ignore-scripts --no-audit --no-fund";
+const fixtureInstallFor = (job) =>
+  job === "photos-runtime-smoke"
+    ? "npm ci --workspace apps/photos --omit=dev --ignore-scripts --no-audit --no-fund"
+    : fixtureInstall;
+const fixtureScopes = {
+  "photos-fixtures": "steps.scope.outputs.photos != 'false'",
+  "photos-runtime-smoke": "steps.scope.outputs.photos != 'false'",
+  "shell-fixtures": "steps.scope.outputs.shell_fixtures != 'false'",
+  [tsFixturesJob]: "steps.scope.outputs.typescript_fixtures != 'false'",
+};
+const fixtureCommands = {
+  "photos-fixtures": [
+    "./scripts/install-ci-tools.sh",
+    "node --test deploy/photos/tests/link-policy.test.ts",
+    "node_modules/.bin/vitest run --root deploy/photos --exclude '**/link-policy.test.ts'",
+  ],
+  "shell-fixtures": [
+    "npm --prefix tools/skills run build",
+    "npm --prefix tools/skills run typecheck",
+    "npm --prefix tools/skills test",
+  ],
+  [tsFixturesJob]: [
+    "./scripts/install-ci-tools.sh",
+    "npx effect-tsgo tsc -p deploy/work-t3code/src",
+    "npx effect-tsgo tsc -p deploy/t3code-desktop/node-profiles",
+    "npx vitest run --root deploy/work-t3code",
+    "npx vitest run --root deploy/t3code-desktop/node-profiles",
+    "node --test deploy/eso/tests/render.test.mjs deploy/work-t3code-desktop/tests/render.test.mjs",
+    "npm --prefix tools/ghcr-retention test",
+    "npm --prefix tools/postgres-ops test",
+  ],
+};
 
 const hasWorkspaceScope = (step) =>
   step?.if === "steps.scope.outputs.workspaces != '[]'" &&
   step.env?.CI_WORKSPACES === workspaceOutput;
 
-const verifyDependencies = (job, steps, script) => {
+const verifyDependencies = (
+  job,
+  steps,
+  check,
+  matchesCheck = (step) => step.run === `./scripts/${check}`
+) => {
+  const condition = fixtureScopes[job];
   const problems = [];
-  const checkIndex = steps.findIndex(
-    (step) => step.run === `./scripts/${script}` && !step.if
-  );
+  const checkIndex = steps.findIndex(matchesCheck);
   const installIndex = steps.findIndex(
-    (step) => step.run === fixtureInstall && !step.if
+    (step) => step.run === fixtureInstallFor(job) && step.if === condition
   );
   const nodeIndex = steps.findIndex(
-    (step) => step.uses === setupNode && !step.if
+    (step) => step.uses === setupNode && step.if === condition
   );
   if (nodeIndex === -1 || steps[nodeIndex]?.with?.["node-version"] !== 24) {
     problems.push(`${job} must set up pinned Node 24`);
   }
   if (installIndex === -1 || checkIndex <= installIndex) {
-    problems.push(`${job} must install dependencies before ${script}`);
+    problems.push(`${job} must install dependencies before ${check}`);
   }
   if (nodeIndex === -1 || nodeIndex >= installIndex) {
     problems.push(`${job} must set up Node before installing dependencies`);
@@ -96,24 +137,28 @@ const verifyDependencies = (job, steps, script) => {
   ) {
     problems.push(`${job} must use one npm install for its checks`);
   }
-  return { checkIndex, installIndex, problems };
+  return { checkIndex, problems };
 };
 
-const validateProblems = (workflow) => {
-  const validate = workflow.jobs?.validate?.steps ?? [];
+const fixtureDependencyProblems = (workflow, validate) => {
   const fixtures = workflow.jobs?.["shell-fixtures"]?.steps ?? [];
   const script = "run-shell-fixtures.sh";
   const { checkIndex, problems } = verifyDependencies(
     "shell-fixtures",
     fixtures,
-    script
+    script,
+    (step) =>
+      String(step.run)
+        .split("\n")
+        .some((line) => line.trim() === `./scripts/${script}`)
   );
   if (
     !fixtures
       .slice(0, Math.max(0, checkIndex))
       .some(
         (step) =>
-          !step.if && String(step.run).includes("./scripts/install-ci-tools.sh")
+          step.if === fixtureScopes["shell-fixtures"] &&
+          String(step.run).includes("./scripts/install-ci-tools.sh")
       ) ||
     validate.some((step) => String(step.run).includes(`./scripts/${script}`))
   ) {
@@ -121,20 +166,52 @@ const validateProblems = (workflow) => {
       "Shell fixture tests must run with pinned tools outside validate"
     );
   }
-  const validation = verifyDependencies("validate", validate, "verify.sh");
-  const tsFixturesIndex = validate.findIndex(
+  const tsFixtures = workflow.jobs?.[tsFixturesJob]?.steps ?? [];
+  const tsValidation = verifyDependencies(
+    tsFixturesJob,
+    tsFixtures,
+    tsFixturesName,
     (step) => step.name === tsFixturesName
   );
-  if (tsFixturesIndex <= validation.installIndex) {
-    validation.problems.push(
-      "validate TypeScript fixtures must run after Node setup and dependency installation"
+  for (const [name, command] of [
+    ["photos-fixtures", "npm test -w apps/photos"],
+    ["photos-runtime-smoke", "sh deploy/photos/tests/runtime.sh"],
+  ]) {
+    problems.push(
+      ...verifyDependencies(
+        name,
+        workflow.jobs?.[name]?.steps ?? [],
+        command,
+        (step) => step.run === command
+      ).problems
     );
   }
   return [
-    ...validation.problems,
     ...problems,
-    ...tsFixtureProblems(validate[tsFixturesIndex]),
+    ...tsValidation.problems,
+    ...tsFixtureProblems(tsFixtures[tsValidation.checkIndex]),
   ];
+};
+
+const validateProblems = (workflow) => {
+  const job = workflow.jobs?.validate;
+  const steps = job?.steps ?? [];
+  const { checkIndex, problems } = verifyDependencies(
+    "validate",
+    steps,
+    "verify.sh"
+  );
+  const verify = steps[checkIndex];
+  if (verify?.env?.VERIFY_DEPLOYER !== `\${{ steps.scope.outputs.deployer }}`) {
+    problems.push("validate must pass the deployer scope to verify.sh");
+  }
+  if (
+    job?.["continue-on-error"] ||
+    steps.some((step) => Object.hasOwn(step, "if") || step["continue-on-error"])
+  ) {
+    problems.push("validate must run all of its steps without conditions");
+  }
+  return [...problems, ...fixtureDependencyProblems(workflow, steps)];
 };
 
 const browserGatePresent = (steps, name, command) => {
@@ -248,12 +325,16 @@ const parallelJobs = [
   "console-gallery",
   "unit-tests-shard-2",
   "shell-fixtures",
+  tsFixturesJob,
+  "photos-fixtures",
+  "photos-runtime-smoke",
+  "validate",
 ];
 const parallelGateProblems = ({ jobs = {} }, aggregate) => {
   const problems = [];
   for (const name of ["unit-tests", ...parallelJobs]) {
     const job = jobs[name];
-    if (!job || job.needs?.length || job.if) {
+    if (!job || job.needs?.length || Object.hasOwn(job, "if")) {
       problems.push(`${name} must start independently; skip only steps`);
     }
     for (const downstream of ["ci", "build", "publish"]) {
@@ -309,6 +390,8 @@ const scopeSelectionProblems = (workflow) => {
     "unit-tests",
     "console-gallery",
     "unit-tests-shard-2",
+    "validate",
+    ...Object.keys(fixtureScopes),
   ]) {
     const job = workflow.jobs?.[jobName];
     if (job?.permissions?.actions !== "read") {
@@ -317,7 +400,8 @@ const scopeSelectionProblems = (workflow) => {
     const scopeStep = job?.steps?.find((step) => step.id === "scope");
     if (
       scopeStep?.run !== "node scripts/ci-workspaces.mjs scope" ||
-      scopeStep.if ||
+      Object.hasOwn(scopeStep, "if") ||
+      scopeStep["continue-on-error"] ||
       scopeStep.env?.GH_TOKEN !== `\${{ github.token }}` ||
       scopeStep.env?.PR_BASE !== `\${{ github.event.pull_request.base.sha }}`
     ) {
@@ -329,8 +413,51 @@ const scopeSelectionProblems = (workflow) => {
   return problems;
 };
 
+const scopedFixtureProblems = (workflow) => {
+  const problems = [];
+  for (const [jobName, condition] of Object.entries(fixtureScopes)) {
+    const job = workflow.jobs?.[jobName];
+    const steps = job?.steps ?? [];
+    for (const step of steps) {
+      if (
+        step.id !== "scope" &&
+        (step.run || step.uses === setupNode) &&
+        step.if !== condition
+      ) {
+        problems.push(
+          `${jobName}: ${step.name ?? step.run ?? step.uses} must use ${condition}`
+        );
+      }
+      if (Object.hasOwn(step, "continue-on-error")) {
+        problems.push(`${jobName} steps must not set continue-on-error`);
+      }
+    }
+    if (job && Object.hasOwn(job, "continue-on-error")) {
+      problems.push(`${jobName} must not set continue-on-error`);
+    }
+    for (const command of fixtureCommands[jobName] ?? []) {
+      if (
+        !steps.some((step) =>
+          String(step.run)
+            .split("\n")
+            .some(
+              (line) =>
+                line.trim() === command || line.trim().startsWith(`${command} `)
+            )
+        )
+      ) {
+        problems.push(`${jobName} must run ${command}`);
+      }
+    }
+  }
+  return problems;
+};
+
 const scopedJobProblems = (workflow) => {
-  const problems = scopeSelectionProblems(workflow);
+  const problems = [
+    ...scopeSelectionProblems(workflow),
+    ...scopedFixtureProblems(workflow),
+  ];
   for (const [jobName, condition] of [
     ["console-gallery", consoleScope],
     ["unit-tests-shard-2", fullSuiteScope],
@@ -444,7 +571,7 @@ const missingNodeFixture = (workflow) => {
 
 const missingTypeScriptFixtures = (workflow) => {
   const copy = structuredClone(workflow);
-  copy.jobs.validate.steps = copy.jobs.validate.steps.filter(
+  copy.jobs[tsFixturesJob].steps = copy.jobs[tsFixturesJob].steps.filter(
     (step) => step.name !== tsFixturesName
   );
   return copy;
@@ -452,7 +579,7 @@ const missingTypeScriptFixtures = (workflow) => {
 
 const changedTypeScriptFixtures = (workflow, change) => {
   const copy = structuredClone(workflow);
-  copy.jobs.validate.steps = copy.jobs.validate.steps.map((step) =>
+  copy.jobs[tsFixturesJob].steps = copy.jobs[tsFixturesJob].steps.map((step) =>
     step.name === tsFixturesName ? change(step) : step
   );
   return copy;
@@ -483,12 +610,56 @@ const missingConsoleDisposableOptInFixture = (workflow) => {
   return copy;
 };
 
-const fullScope = { console: true, workspaces: "all" };
+const emptyScope = {
+  console: false,
+  deployer: false,
+  photos: false,
+  shellFixtures: false,
+  typescriptFixtures: false,
+  workspaces: [],
+};
+const fullScope = {
+  console: true,
+  deployer: true,
+  photos: true,
+  shellFixtures: true,
+  typescriptFixtures: true,
+  workspaces: "all",
+};
+const packageScope = {
+  photos: true,
+  typescriptFixtures: true,
+  workspaces: "all",
+};
 const scopeFixtures = [
   [null, fullScope],
-  [["packages/design/src/panel.ts"], fullScope],
-  [["packages/pg/src/live.ts"], { console: false, workspaces: "all" }],
+  [[], {}],
+  [["packages/design/src/panel.ts"], { ...packageScope, console: true }],
+  [["packages/pg/src/live.ts"], packageScope],
   [["package-lock.json"], fullScope],
+  [[".github/workflows/ci.yaml"], fullScope],
+  [["scripts/ci-gates.mjs"], fullScope],
+  [
+    ["apps/photos/src/pilot.ts"],
+    { photos: true, shellFixtures: true, workspaces: ["apps/photos"] },
+  ],
+  [["deploy/photos/tests/runtime.sh"], { photos: true }],
+  [["deploy/photos-archive/tests/runtime.sh"], {}],
+  [["deploy/loki/base/alloy.yaml"], { photos: true, typescriptFixtures: true }],
+  [["tools/resource-guard/build.sh"], { shellFixtures: true }],
+  [["deploy/example/tests/smoke.test.sh"], { shellFixtures: true }],
+  [["scripts/run-shell-fixtures.sh"], { shellFixtures: true }],
+  [["tools/postgres-ops/tests/fixture.test.ts"], { typescriptFixtures: true }],
+  [["scripts/tailnet.jq"], { typescriptFixtures: true }],
+  [["scripts/verify.sh"], { deployer: true }],
+  [
+    ["packages/process/src/live.ts"],
+    { ...packageScope, deployer: true, shellFixtures: true },
+  ],
+  [
+    ["scripts/install-ci-tools.sh"],
+    { photos: true, shellFixtures: true, typescriptFixtures: true },
+  ],
   [
     ["scripts/ci/manifest-smoke.ts"],
     { console: false, workspaces: ["scripts/ci"] },
@@ -512,6 +683,8 @@ const scopeFixtures = [
     ["apps/factory/lib/labels.json"],
     {
       console: false,
+      shellFixtures: true,
+      typescriptFixtures: true,
       workspaces: ["apps/factory/collector", "packages/domain"],
     },
   ],
@@ -521,11 +694,20 @@ const scopeFixtures = [
   ],
   [
     ["deploy/console/base/rbac.yaml"],
-    { console: true, workspaces: ["apps/console", "packages/k8s"] },
+    {
+      console: true,
+      photos: true,
+      typescriptFixtures: true,
+      workspaces: ["apps/console", "packages/k8s"],
+    },
   ],
 ];
 for (const [paths, expected] of scopeFixtures) {
-  deepStrictEqual(scopeForPaths(paths), expected, JSON.stringify(paths));
+  deepStrictEqual(
+    scopeForPaths(paths),
+    { ...emptyScope, ...expected },
+    JSON.stringify(paths)
+  );
 }
 
 const shaA = "a".repeat(40);
@@ -643,11 +825,11 @@ const fixtures = [
   [missingNodeFixture(workflow), "set up pinned Node 24"],
   [
     missingTypeScriptFixtures(workflow),
-    "validate TypeScript fixtures must run",
+    `${tsFixturesJob} must install dependencies before ${tsFixturesName}`,
   ],
   [
     changedTypeScriptFixtures(workflow, (step) => ({ ...step, if: false })),
-    "TypeScript fixtures must not set if",
+    "TypeScript fixture tests must use",
   ],
   [
     changedTypeScriptFixtures(workflow, (step) => ({
@@ -676,6 +858,25 @@ const fixtures = [
   ],
   [missingGalleryAxeFixture(workflow), "Console Gallery keyboard and axe"],
 ];
+const missingDeployerScope = structuredClone(workflow);
+delete missingDeployerScope.jobs.validate.steps.find(
+  (step) => step.run === "./scripts/verify.sh"
+).env.VERIFY_DEPLOYER;
+fixtures.push([missingDeployerScope, "validate must pass the deployer scope"]);
+for (const [name, condition] of Object.entries(fixtureScopes)) {
+  const unscoped = structuredClone(workflow);
+  const install = fixtureInstallFor(name);
+  delete unscoped.jobs[name].steps.find((step) => step.run === install).if;
+  fixtures.push([unscoped, `${name}: ${install} must use ${condition}`]);
+}
+const fullSmokeInstall = structuredClone(workflow);
+fullSmokeInstall.jobs["photos-runtime-smoke"].steps.find(
+  (step) => step.run === fixtureInstallFor("photos-runtime-smoke")
+).run = fixtureInstall;
+fixtures.push([
+  fullSmokeInstall,
+  "photos-runtime-smoke must install dependencies before sh deploy/photos/tests/runtime.sh",
+]);
 for (const name of parallelJobs) {
   const missing = structuredClone(workflow);
   missing.jobs.ci.needs = missing.jobs.ci.needs.filter((job) => job !== name);

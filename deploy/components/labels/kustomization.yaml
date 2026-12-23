@@ -2,7 +2,7 @@
 # the root setting them: the deployer renders its target bases on their own,
 # and several bases are applied outside clusters/home, so a root-only label
 # would come and go with how an object was last applied.
-# scripts/rebuild-check.sh finds orphans by app.kubernetes.io/part-of.
+# tools/host-ops/src/rebuild-check.ts finds orphans by app.kubernetes.io/part-of.
 apiVersion: kustomize.config.k8s.io/v1alpha1
 kind: Component
 

@@ -1,8 +1,10 @@
 FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS deployer
 WORKDIR /src
 COPY package.json package-lock.json ./
+COPY packages/process/package.json packages/process/
+RUN ONNXRUNTIME_NODE_INSTALL=skip npm ci --include-workspace-root --workspace packages/process --no-audit --no-fund \
+    && npm cache clean --force
 COPY packages/process/ packages/process/
-RUN npm ci --include-workspace-root --workspace packages/process --no-audit --no-fund
 COPY deploy/deployer/src/ deploy/deployer/src/
 RUN ./node_modules/.bin/esbuild deploy/deployer/src/deploy.ts deploy/deployer/src/rollback.ts \
     --bundle --platform=node --target=node24 --format=esm --out-extension:.js=.mjs --outdir=/out
