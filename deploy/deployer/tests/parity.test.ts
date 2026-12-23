@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import type { ExecFileException } from "node:child_process";
+import { execFile } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { describe, test } from "node:test";
 import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 
 const deployCases = [
   ["deploy", 0, "fixture: patched deployment/app"],
@@ -58,6 +60,7 @@ const rollbackCases = [
 
 const src = path.join(import.meta.dirname, "../src");
 const fixtures = path.join(import.meta.dirname, "fake-command.ts");
+const execFileAsync = promisify(execFile);
 
 const setup = () => {
   const tmp = mkdtempSync(path.join(tmpdir(), "deployer-parity-"));
@@ -81,7 +84,7 @@ const setup = () => {
   const run = (scenario: string, entry: string) => {
     const traceFile = path.join(tmp, "trace");
     writeFileSync(traceFile, "");
-    const result = spawnSync(process.execPath, [entry, "--unused"], {
+    return execFileAsync(process.execPath, [entry, "--unused"], {
       encoding: "utf-8",
       env: {
         ...process.env,
@@ -95,80 +98,107 @@ const setup = () => {
         TMPDIR: tmp,
       },
       timeout: 15_000,
-    });
-    assert.ifError(result.error);
-    assert.equal(result.signal, null);
-    return {
-      status: result.status,
-      stdout: result.stdout,
-      stderr: result.stderr,
-      trace: readFileSync(traceFile, "utf-8").replaceAll(tmp, "<tmp>"),
-    };
+    })
+      .then(
+        ({ stdout, stderr }) => ({ status: 0, stdout, stderr }),
+        (error: ExecFileException & { stdout: string; stderr: string }) => {
+          assert.equal(error.signal ?? null, null);
+          if (typeof error.code !== "number") {
+            throw error;
+          }
+          return {
+            status: error.code,
+            stdout: error.stdout,
+            stderr: error.stderr,
+          };
+        }
+      )
+      .then((result) => ({
+        ...result,
+        trace: readFileSync(traceFile, "utf-8").replaceAll(tmp, "<tmp>"),
+      }));
   };
 
   return { tmp, fixtureDeploy, run };
 };
 
-for (const [kind, cases] of [
-  ["deploy", deployCases],
-  ["rollback", rollbackCases],
-] as const) {
-  for (const [scenario, status, expected] of cases) {
-    test(`Effect deployer: ${scenario}`, (t) => {
-      const { tmp, fixtureDeploy, run } = setup();
-      t.after(() => rmSync(tmp, { recursive: true, force: true }));
-      const tsPath =
-        kind === "deploy" ? fixtureDeploy : path.join(src, "rollback.ts");
-      // Captured from the shell entrypoints before cutover, with temp paths and trace timestamps normalized.
-      const golden = JSON.parse(
-        readFileSync(
-          path.join(import.meta.dirname, "golden", `${scenario}.json`),
-          "utf-8"
-        )
-      );
-      const ts = run(scenario, tsPath);
-      assert.deepEqual(ts, golden);
-      assert.equal(ts.status, status, ts.stderr);
-      assert.ok((ts.stdout + ts.stderr + ts.trace).includes(expected));
-      if (scenario === "deploy") {
-        assert.match(ts.stdout, /main @ 5555555: newest ci run in_progress/u);
-        assert.match(ts.stdout, /main @ 5555555: newest e2e run in_progress/u);
-        assert.match(ts.stdout, /deploying 3333333/u);
-        assert.match(ts.stdout, /factory\/worker:sha-1111111 -> sha256:/u);
-        assert.match(ts.stdout, /\/worker:sha-3333333 -> sha256:/u);
-        assert.doesNotMatch(ts.trace, /skip:latest|"gh"/u);
-        assert.match(
-          ts.trace,
-          /"diff"[^\n]+\n[^\n]+"apply"[^\n]+\n[^\n]+"get","deployment\/app"/u
+const registerScenarios = () => {
+  for (const [kind, cases] of [
+    ["deploy", deployCases],
+    ["rollback", rollbackCases],
+  ] as const) {
+    for (const [scenario, status, expected] of cases) {
+      test(`Effect deployer: ${scenario}`, (t) => {
+        const { tmp, fixtureDeploy, run } = setup();
+        t.after(() => rmSync(tmp, { recursive: true, force: true }));
+        const tsPath =
+          kind === "deploy" ? fixtureDeploy : path.join(src, "rollback.ts");
+        // Captured from the shell entrypoints before cutover, with temp paths and trace timestamps normalized.
+        const golden = JSON.parse(
+          readFileSync(
+            path.join(import.meta.dirname, "golden", `${scenario}.json`),
+            "utf-8"
+          )
         );
-      }
-      if (
-        [
-          "api-denied",
-          "e2e-denied",
-          "e2e-invalid",
-          "e2e-missing",
-          "e2e-newest-failed",
-          "no-green",
-          "registry-denied",
-          "no-image",
-          "no-digest",
-          "render-failed",
-          "diff-denied",
-          "stale-anchor",
-          "pause-denied",
-        ].includes(scenario)
-      ) {
-        assert.doesNotMatch(ts.trace, /"apply"/u);
-      }
-      if (["rollback-denied", "rollback-extra-settings"].includes(scenario)) {
-        assert.equal(ts.trace.match(/"apply"/gu)?.length, 1);
-        assert.match(ts.trace, /--dry-run=server/u);
-      }
-      if (scenario === "stateful-conflict-exhausted") {
-        assert.equal(ts.trace.match(/"delete"/gu)?.length, 3);
-        assert.doesNotMatch(ts.trace, /"patch"/u);
-      }
-    });
+        return run(scenario, tsPath).then((ts) => {
+          assert.deepEqual(ts, golden);
+          assert.equal(ts.status, status, ts.stderr);
+          assert.ok((ts.stdout + ts.stderr + ts.trace).includes(expected));
+          if (scenario === "deploy") {
+            assert.match(
+              ts.stdout,
+              /main @ 5555555: newest ci run in_progress/u
+            );
+            assert.match(
+              ts.stdout,
+              /main @ 5555555: newest e2e run in_progress/u
+            );
+            assert.match(ts.stdout, /deploying 3333333/u);
+            assert.match(ts.stdout, /factory\/worker:sha-1111111 -> sha256:/u);
+            assert.match(ts.stdout, /\/worker:sha-3333333 -> sha256:/u);
+            assert.doesNotMatch(ts.trace, /skip:latest|"gh"/u);
+            assert.match(
+              ts.trace,
+              /"diff"[^\n]+\n[^\n]+"apply"[^\n]+\n[^\n]+"get","deployment\/app"/u
+            );
+          }
+          if (
+            [
+              "api-denied",
+              "e2e-denied",
+              "e2e-invalid",
+              "e2e-missing",
+              "e2e-newest-failed",
+              "no-green",
+              "registry-denied",
+              "no-image",
+              "no-digest",
+              "render-failed",
+              "diff-denied",
+              "stale-anchor",
+              "pause-denied",
+            ].includes(scenario)
+          ) {
+            assert.doesNotMatch(ts.trace, /"apply"/u);
+          }
+          if (
+            ["rollback-denied", "rollback-extra-settings"].includes(scenario)
+          ) {
+            assert.equal(ts.trace.match(/"apply"/gu)?.length, 1);
+            assert.match(ts.trace, /--dry-run=server/u);
+          }
+          if (scenario === "stateful-conflict-exhausted") {
+            assert.equal(ts.trace.match(/"delete"/gu)?.length, 3);
+            assert.doesNotMatch(ts.trace, /"patch"/u);
+          }
+        });
+      });
+    }
   }
-}
+};
+
+describe(
+  "Deployer parity",
+  { concurrency: Math.min(4, availableParallelism()) },
+  registerScenarios
+);
