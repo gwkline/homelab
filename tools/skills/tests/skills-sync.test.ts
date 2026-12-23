@@ -1,8 +1,4 @@
-// Port of apps/shared/tests/skills-sync.test.sh. The fixture repository, the
-// assertions and the scenarios are the shell test's; the library under test is
-// the Effect service. A token is supplied by the test so the port also proves
-// it never reaches git argv or env, which the shell test could not observe.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
@@ -19,6 +15,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { NodeServices } from "@effect/platform-node";
 import { it } from "@effect/vitest";
@@ -27,7 +24,7 @@ import type { ProcessError } from "@homelab/process/errors";
 import { ProcessLive } from "@homelab/process/live";
 import { Process } from "@homelab/process/process";
 import { Effect, Layer, Schema } from "effect";
-import { afterEach, assert } from "vitest";
+import { afterEach, assert, vi } from "vitest";
 
 import type { SkillsError } from "../src/errors.ts";
 import { StatusRecord } from "../src/status.ts";
@@ -37,6 +34,7 @@ import { runFromEnv } from "../src/sync.ts";
 
 const roots: string[] = [];
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const root of roots) {
     rmSync(root, { force: true, recursive: true });
   }
@@ -118,6 +116,33 @@ const envFor = (fixture: Fixture, overrides: Env = {}): Env => ({
   SKILLS_WORKDIR: fixture.clone,
   ...overrides,
 });
+
+const cli = (args: readonly string[], env: Env, cwd?: string) =>
+  spawnSync(
+    process.execPath,
+    [fileURLToPath(new URL("../src/main.ts", import.meta.url)), ...args],
+    { cwd, encoding: "utf-8", env: { ...process.env, ...env }, timeout: 5000 }
+  );
+
+const CLI_TEST_TIMEOUT = 20_000;
+
+const adapter = (args: readonly string[], env: Env) =>
+  spawnSync("sh", args, {
+    encoding: "utf-8",
+    env: {
+      ...process.env,
+      ...env,
+      SKILLS_SYNC_BIN: fileURLToPath(
+        new URL("../dist/main.mjs", import.meta.url)
+      ),
+      SKILLS_SYNC_NODE: process.execPath,
+    },
+    timeout: 5000,
+  });
+
+const adapterPath = fileURLToPath(
+  new URL("../../../apps/shared/skills-lib.sh", import.meta.url)
+);
 
 const liveProcess = ProcessLive.pipe(Layer.provide(NodeServices.layer));
 
@@ -476,6 +501,18 @@ effect("a branch ref resolves and records the commit", () =>
 effect("the askpass helper is executable by the git child", () =>
   Effect.gen(function* testBody11() {
     const fixture = makeFixture();
+    const repoUrl = "https://example.invalid/fixture";
+    const env = envFor(fixture, { SKILLS_REPO_URL: repoUrl });
+    const token = "fixture-dummy-token";
+    const tokenKeys = [
+      "GH_ENTERPRISE_TOKEN",
+      "GH_TOKEN",
+      "GITHUB_ENTERPRISE_TOKEN",
+      "GITHUB_TOKEN",
+      "GITHUB_TOKEN_FILE",
+      "SKILLS_AUTH_TOKEN",
+      "SKILLS_TOKEN_SESSION",
+    ];
     const original = process.env.PATH;
     const shim = path.join(fixture.root, "bin");
     mkdirSync(shim);
@@ -488,10 +525,13 @@ effect("the askpass helper is executable by the git child", () =>
       [
         "#!/bin/sh",
         `REAL_GIT=${realGit}`,
+        `[ -z "${tokenKeys.map((key) => `\${${key}:-}`).join("")}" ] || { echo "inherited a credential" >&2; exit 1; }`,
         'case "$*" in',
         "  *fetch*)",
         '    [ -n "$GIT_ASKPASS" ] || { echo "GIT_ASKPASS unset" >&2; exit 1; }',
         '    "$GIT_ASKPASS" "Password for \'https://github.com\': " >/dev/null 2>&1 || { echo "cannot exec GIT_ASKPASS" >&2; exit 128; }',
+        `    [ "$("$GIT_ASKPASS" "Password")" = "${token}" ] || exit 1`,
+        `    exec "$REAL_GIT" -c "url.file://${fixture.repo}.insteadOf=${repoUrl}" "$@"`,
         "    ;;",
         "esac",
         'exec "$REAL_GIT" "$@"',
@@ -500,8 +540,12 @@ effect("the askpass helper is executable by the git child", () =>
       { mode: 0o755 }
     );
     chmodSync(script, 0o755);
+    for (const key of tokenKeys) {
+      vi.stubEnv(key, token);
+    }
     process.env.PATH = `${shim}:${original}`;
-    yield* run(envFor(fixture)).pipe(
+    const calls: CommandSpec[] = [];
+    yield* run(env, calls).pipe(
       Effect.ensuring(
         Effect.sync(() => {
           process.env.PATH = original;
@@ -509,5 +553,169 @@ effect("the askpass helper is executable by the git child", () =>
       )
     );
     assert.equal(readStatus(fixture.status).ok, true);
+    assert.deepEqual(
+      calls.map(({ args }) => (args[0] === "-C" ? args[2] : args[0])),
+      ["init", "remote", "fetch", "checkout", "rev-parse"]
+    );
+    for (const call of calls) {
+      assert.notInclude(call.args.join(" "), token);
+      for (const key of tokenKeys) {
+        assert.equal(call.env?.[key], "");
+      }
+    }
   })
+);
+
+it(
+  "syncs by default or explicitly and keeps a healthy status after a link failure",
+  () => {
+    const fixture = makeFixture();
+    const env = envFor(fixture, { SKILLS_ALLOWLIST: "" });
+    const defaultSync = cli([], env);
+    assert.equal(defaultSync.status, 0, defaultSync.stderr);
+    assert.equal(readStatus(fixture.status).skills, 0);
+
+    const blocked = path.join(fixture.root, "blocked");
+    writeFileSync(blocked, "not a directory");
+    const sync = cli(
+      ["sync"],
+      envFor(fixture, {
+        SKILLS_LINK_DIRS: `${blocked}:${fixture.links}`,
+      })
+    );
+    assert.equal(sync.status, 0, sync.stderr);
+    assert.include(sync.stderr, "skills-sync WARNING: cannot create");
+    assert.include(sync.stdout, "skills-sync OK:");
+    assert.equal(readStatus(fixture.status).ok, true);
+    assert.isTrue(
+      existsSync(
+        path.join(fixture.links, "software-development/poteto-mode/SKILL.md")
+      )
+    );
+  },
+  CLI_TEST_TIMEOUT
+);
+
+it(
+  "attaches positional or named paths without fetching",
+  () => {
+    const root = makeRoot();
+    mkSkill(root, "example", "fixture skill");
+    const env = { SKILLS_REF: undefined, SKILLS_TARGET: undefined };
+    for (const args of [
+      ["skills", "positional"],
+      ["--target", "named", "--store", "skills"],
+    ]) {
+      const result = cli(["attach", ...args], env, root);
+      assert.equal(result.status, 0, result.stderr);
+      const target = args[0] === "--target" ? "named" : "positional";
+      assert.equal(
+        readlinkSync(path.join(root, target, "example")),
+        path.join(root, "skills", "example")
+      );
+    }
+    assert.equal(cli(["attach", "--store", "skills"], env).status, 1);
+    const missing = cli(["attach", "missing", "target"], env, root);
+    assert.equal(missing.status, 1);
+    assert.include(missing.stderr, "link source store");
+  },
+  CLI_TEST_TIMEOUT
+);
+
+it(
+  "prints the explicit, configured, or default status and rejects invalid files",
+  () => {
+    const fixture = makeFixture();
+    const env = envFor(fixture, { SKILLS_STATUS_FILE: "" });
+    const sync = cli(["sync"], env);
+    assert.equal(sync.status, 0, sync.stderr);
+    const file = path.join(fixture.root, "skills-sync/status.json");
+    const expected = readFileSync(file, "utf-8");
+    for (const result of [
+      cli(["status", file], { SKILLS_STATUS_FILE: "ignored" }),
+      cli(["status"], { SKILLS_STATUS_FILE: file, SKILLS_TARGET: undefined }),
+      cli(["status"], env),
+    ]) {
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stdout, expected);
+    }
+    assert.equal(cli(["status", fixture.status], env).status, 1);
+    writeFileSync(fixture.status, "{");
+    const invalid = cli(["status", fixture.status], env);
+    assert.equal(invalid.status, 1);
+    assert.equal(invalid.stdout, "");
+    assert.include(invalid.stderr, "invalid status");
+  },
+  CLI_TEST_TIMEOUT
+);
+
+it("rejects embedded HTTP credentials without printing them", () => {
+  const fixture = makeFixture();
+  const result = cli(
+    ["sync"],
+    envFor(fixture, {
+      SKILLS_REPO_URL: "https://user:fixture-dummy-token@example.invalid/repo",
+    })
+  );
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, "");
+  assert.include(result.stderr, "must not contain HTTP credentials");
+  assert.notInclude(result.stderr, "fixture-dummy-token");
+  assert.isFalse(existsSync(fixture.clone));
+});
+
+it(
+  "runs the shell init driver against the bundle and links configured targets",
+  () => {
+    const fixture = makeFixture();
+    const env = envFor(fixture, { SKILLS_LINK_DIRS: fixture.links });
+    const result = adapter([adapterPath], env);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readStatus(fixture.status).ok, true);
+    assert.isTrue(
+      existsSync(
+        path.join(fixture.links, "software-development/poteto-mode/SKILL.md")
+      )
+    );
+    const failure = adapter([adapterPath], {
+      ...env,
+      SKILLS_REPO_URL: `file://${fixture.root}/missing`,
+    });
+    assert.equal(failure.status, 1);
+    assert.equal(readStatus(fixture.status).ok, false);
+    assert.include(failure.stderr, "fetch");
+    assert.isTrue(
+      existsSync(
+        path.join(fixture.links, "software-development/poteto-mode/SKILL.md")
+      )
+    );
+  },
+  CLI_TEST_TIMEOUT
+);
+
+it(
+  "sources the adapter to sync without linking, then attaches without fetching",
+  () => {
+    const fixture = makeFixture();
+    const env = envFor(fixture, { SKILLS_LINK_DIRS: fixture.links });
+    const result = adapter(
+      [
+        "-eu",
+        "-c",
+        '. "$1"; skills_sync; test ! -e "$SKILLS_LINK_DIRS"; rm -rf "$SKILLS_WORKDIR"; SKILLS_REPO_URL=file:///nonexistent skills_link_generated "$SKILLS_TARGET" "$SKILLS_LINK_DIRS"',
+        "fixture",
+        adapterPath,
+      ],
+      env
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readStatus(fixture.status).ok, true);
+    assert.isFalse(existsSync(fixture.clone));
+    assert.isTrue(
+      existsSync(
+        path.join(fixture.links, "software-development/poteto-mode/SKILL.md")
+      )
+    );
+  },
+  CLI_TEST_TIMEOUT
 );

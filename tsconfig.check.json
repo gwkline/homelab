@@ -6,6 +6,8 @@
     { "path": "apps/factory/github-app" },
     { "path": "apps/knowledge" },
     { "path": "apps/knowledge-embedder" },
+    { "path": "apps/photos" },
+    { "path": "deploy/deployer" },
     { "path": "deploy/image-policy" },
     { "path": "deploy/work-docker-vm" },
     { "path": "models/gavin-voice" },
