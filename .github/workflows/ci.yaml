@@ -267,10 +267,19 @@ jobs:
         run: gitleaks git --log-opts=--first-parent --config .gitleaks.toml --redact
       - name: Photos boundary fixtures
         run: node_modules/.bin/vitest run --root deploy/photos
-      - name: Console policy and Tailnet fixtures
+      - name: TypeScript fixture tests
+        shell: bash
         run: |
-          ./node_modules/.bin/vitest run --root deploy/policies
-          ./node_modules/.bin/vitest run --root deploy/tailscale
+          node --test apps/factory/orchestrator/tests/worker-job.test.ts
+          for suite in deploy/image-policy deploy/policies deploy/tailscale \
+            deploy/work-t3code tools/new-job tools/t3code tools/workspace; do
+            node_modules/.bin/vitest run --root "$suite"
+          done
+
+      - name: Photos TypeScript fixtures
+        run: |
+          npm exec -- effect-tsgo tsc -p apps/photos
+          node --test apps/photos/tests/*.test.ts
 
       - name: Exercise Photos sharing in disposable containers
         if: github.event_name == 'pull_request'
@@ -278,7 +287,7 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          git diff --name-only "$BASE_SHA" HEAD -- deploy/photos apps/photos/pilot.py > "$RUNNER_TEMP/photos-changes"
+          git diff --name-only "$BASE_SHA" HEAD -- deploy/photos apps/photos/src package.json package-lock.json .github/workflows/ci.yaml > "$RUNNER_TEMP/photos-changes"
           if [ -s "$RUNNER_TEMP/photos-changes" ]; then
             sh deploy/photos/tests/runtime.sh
           fi
