@@ -8,6 +8,7 @@
     "apps/factory/collector",
     "apps/factory/github-app",
     "apps/factory/security",
+    "deploy/image-policy",
     "models/gavin-voice",
     "packages/*"
   ],

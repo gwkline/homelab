@@ -5,6 +5,7 @@ export default defineConfig({
   test: {
     projects: [
       "apps/factory/security",
+      "deploy/image-policy",
       "packages/api",
       "packages/config",
       "packages/design",
@@ -16,7 +17,11 @@ export default defineConfig({
       "packages/process",
       "packages/telemetry",
       "packages/victoriametrics",
+      "models/gavin-voice",
       "apps/console/vitest.config.ts",
+      "tools/egress-smoke",
+      "tools/failover-drill",
+      "tools/new-job/vitest.config.ts",
     ],
   },
 });
