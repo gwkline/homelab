@@ -287,9 +287,7 @@ jobs:
           done
 
       - name: Photos TypeScript fixtures
-        run: |
-          npm exec -- effect-tsgo tsc -p apps/photos
-          node --test apps/photos/tests/*.test.ts
+        run: npm test -w apps/photos
 
       - name: Photos link policy fixture
         run: |
