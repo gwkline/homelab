@@ -71,6 +71,7 @@ const fixtureInputs = {
     ...renderInputs,
     "apps/factory/lib",
     "apps/factory/orchestrator",
+    "apps/factory/worker",
     "apps/shared",
     "deploy/deployer",
     "deploy/eso",

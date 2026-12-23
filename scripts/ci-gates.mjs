@@ -689,6 +689,10 @@ const scopeFixtures = [
     },
   ],
   [
+    ["apps/factory/worker/lifecycle.ts"],
+    { shellFixtures: true, typescriptFixtures: true },
+  ],
+  [
     ["apps/console/web/src/shell.ts"],
     { console: true, workspaces: ["apps/console"] },
   ],
