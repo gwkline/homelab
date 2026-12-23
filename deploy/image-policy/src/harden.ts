@@ -1,5 +1,6 @@
 import { Process, expectSuccess } from "@homelab/process";
-import { Equal, Effect, Schema, Stream } from "effect";
+import { Equal, Effect, Option, Schema, Stream } from "effect";
+import { Command, Flag } from "effect/cli";
 import { Stdio as StdioTag } from "effect/Stdio";
 import type { Stdio as StdioService } from "effect/Stdio";
 
@@ -185,37 +186,26 @@ const writeLine = (
     Effect.mapError(() => imagePolicyError("io", "Could not write the result"))
   );
 
-const parseArguments = (
-  arguments_: readonly string[]
-): Effect.Effect<HardenOptions, ImagePolicyError> => {
-  let kubeconfig: string | undefined;
-  let server: string | undefined;
-  for (let index = 0; index < arguments_.length; index += 1) {
-    const argument = arguments_[index];
-    if (argument === "--kubeconfig") {
-      kubeconfig = arguments_[index + 1];
-      index += 1;
-    } else if (argument === "--server") {
-      server = arguments_[index + 1];
-      index += 1;
-    }
-  }
-  if (kubeconfig === undefined) {
-    return Effect.fail(imagePolicyError("usage", "--kubeconfig is required"));
-  }
-  return Effect.succeed(
-    server === undefined ? { kubeconfig } : { kubeconfig, server }
-  );
-};
+const hardenCommand = Command.make(
+  "harden",
+  {
+    kubeconfig: Flag.File("kubeconfig", { mustExist: true }).pipe(
+      Flag.withSchema(Schema.NonEmptyString),
+      Flag.withDescription("Explicit kubeconfig for the intended cluster")
+    ),
+    server: Flag.String("server").pipe(Flag.optional),
+  },
+  Effect.fn(function* hardenCommandEffect({ kubeconfig, server }) {
+    const stdio = yield* StdioTag;
+    const message = yield* hardenLive(
+      Option.isNone(server)
+        ? { kubeconfig }
+        : { kubeconfig, server: server.value }
+    );
+    yield* writeLine(stdio, message);
+  })
+).pipe(
+  Command.withDescription("Apply the image webhook status exclusion after Helm")
+);
 
-export const hardenProgram: Effect.Effect<
-  string,
-  ImagePolicyError,
-  Process | StdioService
-> = Effect.gen(function* hardenProgramEffect() {
-  const stdio = yield* StdioTag;
-  const options = yield* parseArguments(yield* stdio.args);
-  const message = yield* hardenLive(options);
-  yield* writeLine(stdio, message);
-  return message;
-});
+export const hardenProgram = Command.run(hardenCommand, { version: "0.1.0" });

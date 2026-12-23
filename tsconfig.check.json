@@ -6,6 +6,7 @@
     { "path": "apps/factory/github-app" },
     { "path": "apps/knowledge" },
     { "path": "apps/knowledge-embedder" },
+    { "path": "deploy/image-policy" },
     { "path": "models/gavin-voice" },
     { "path": "packages/api" },
     { "path": "packages/config" },
@@ -18,6 +19,7 @@
     { "path": "packages/process" },
     { "path": "packages/telemetry" },
     { "path": "packages/victoriametrics" },
+    { "path": "scripts/ci" },
     { "path": "tools/failover-drill" },
     { "path": "tools/new-job" },
     { "path": "tools/t3code" }
