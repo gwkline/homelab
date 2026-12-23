@@ -19,6 +19,7 @@ export default defineConfig({
       "apps/console/vitest.config.ts",
       "tools/egress-smoke",
       "tools/failover-drill",
+      "tools/new-job/vitest.config.ts",
     ],
   },
 });

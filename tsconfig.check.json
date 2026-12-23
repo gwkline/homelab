@@ -18,6 +18,7 @@
     { "path": "packages/process" },
     { "path": "packages/telemetry" },
     { "path": "packages/victoriametrics" },
-    { "path": "tools/failover-drill" }
+    { "path": "tools/failover-drill" },
+    { "path": "tools/new-job" }
   ]
 }
