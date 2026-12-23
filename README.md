@@ -30,7 +30,7 @@ Platform:
 
 CI builds an image only when its inputs change: the image's directory plus whatever its Dockerfile copies. A weekly run rebuilds everything. Pull requests build without registry credentials. On `main`, CI pushes each image to `ghcr.io/gwkline/homelab/<image>` by digest and signs it with cosign, and only then tags it `sha-<short commit>` and, while that commit is still main's head, `latest`.
 
-Manifests reference `:latest`. Every three minutes `deploy/deployer` checks for the newest `main` commit whose `ci` run succeeded and pins each `:latest` in its targets to the `sha-` build of that commit's inputs. It then dry-runs those workloads through admission, applies them server-side, and waits for them to roll out ([deploy/deployer/README.md](deploy/deployer/README.md)). RBAC, Services and the deployer itself are applied by hand. To roll back, revert the commit. `kubectl rollout undo` holds only while the deployer is suspended.
+Manifests reference `:latest`. Every three minutes `deploy/deployer` checks for the newest `main` commit whose `ci` and `e2e` runs succeeded and pins each `:latest` in its targets to the `sha-` build of that commit's inputs. It then dry-runs those workloads through admission, applies them server-side, and waits for them to roll out ([deploy/deployer/README.md](deploy/deployer/README.md)). RBAC, Services and the deployer itself are applied by hand. To roll back, revert the commit. `kubectl rollout undo` holds only while the deployer is suspended.
 
 Every third-party image this repo deploys, and every Dockerfile base, is pinned by digest, and `scripts/verify.sh` rejects an unpinned image in a manifest. k3s's own add-ons in `kube-system` come with the pinned k3s version. Downloaded tools are pinned to a version and checksum-verified.
 
@@ -63,7 +63,7 @@ Source security model reviewed on 2026-12-13 against `main`. Last read-only live
 ```sh
 kubectl apply -k clusters/home                  # converge the core set
 scripts/rebuild-check.sh                        # drift + health sweep
-scripts/new-job.sh my-task 'npm ci && npm test' # one-off sandbox Job, run in a clone of this repo
+node tools/new-job/src/main.ts my-task 'npm ci && npm test' # one-off sandbox Job, run in a clone of this repo
 ./scripts/verify.sh                             # local checks before a PR
 ```
 

@@ -6,6 +6,20 @@
   display: grid;
   justify-items: start;
   gap: var(--s1);
+  overflow-wrap: anywhere;
+}
+
+.t3code-compose {
+  max-width: 48rem;
+}
+
+.t3code-prompt {
+  box-sizing: border-box;
+  width: 100%;
+  padding: var(--s2) var(--s3);
+  color: inherit;
+  font: inherit;
+  resize: vertical;
 }
 
 @media (min-width: 64rem) {

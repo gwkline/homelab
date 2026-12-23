@@ -62,7 +62,7 @@ helm template external-secrets "$TMPDIR/external-secrets-2.15.0.tgz" \
   --values deploy/eso/values.yaml > deploy/eso/base/eso.yaml
 npx oxfmt --write deploy/eso/base/eso.yaml deploy/eso/values.yaml
 ESO_CHART_ARCHIVE="$TMPDIR/external-secrets-2.15.0.tgz" \
-  sh deploy/eso/tests/render.test.sh
+  node --test deploy/eso/tests/render.test.mjs
 ```
 
 The explicit Kubernetes version makes Helm capability-sensitive rendering independent of the local Helm default; rendering and `kubectl kustomize` do not contact the cluster. For a future version, update all three image tags/digests in `values.yaml` and the documented archive version together. Compare structured old/new resource inventories, all controller pod/container security contexts, effective resources/priority classes, controller arguments and RBAC rules/bindings, not only image strings. Preserve disabled optional subcharts/features, and validate the store cache against the new CRD schema before the manual apply.

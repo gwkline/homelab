@@ -1,14 +1,16 @@
 # Verify exported originals
 
-Run locally with Python 3.9+ on macOS or Linux. Use a quiet, fully downloaded export of unmodified originals, including paired videos and sidecars. Keep edits separately. Never point at a live Photos library, cloud-sync folder or employer data. Do not sign out, erase devices or remove originals during recovery.
+For inventory, recovery and pilot, use Node.js 24 on macOS or Linux and run `npm ci` once from the repository root. The commands themselves run offline. The remaining storage, monitor, history and publish tools still use Python 3.9+.
+
+Use a quiet, fully downloaded export of unmodified originals, including paired videos and sidecars. Keep edits separately. Never point at a live Photos library, cloud-sync folder or employer data. Do not sign out, erase devices or remove originals during recovery.
 
 1. Record the source app's totals and inaccessible or optimized-only items privately. An export cannot report items omitted by the app. A Live Photo can produce multiple files.
 2. Estimate capacity with the first command. Replace 250 with expected annual additions in decimal GB. The estimate checks the first byte of each regular file for read access and reports counts and bytes by extension group. It includes unknown extensions and the [three-year assumptions](../../docs/family-cloud-plan.md).
 3. Make an independent copy on separate storage outside this tool. Run the second command against both static trees. Hashing reads both in full. The tool writes no manifest and prints aggregate counts only.
 
 ```sh
-python3 apps/photos/inventory.py "$EXPORT" --annual-gb 250
-python3 apps/photos/inventory.py "$EXPORT" --annual-gb 250 --copy "$SECOND_COPY"
+node apps/photos/src/inventory.ts "$EXPORT" --annual-gb 250
+node apps/photos/src/inventory.ts "$EXPORT" --annual-gb 250 --copy "$SECOND_COPY"
 ```
 
 If the source app reports originals that could not be exported, add `--unexported N` to either command with the count of missing source items. Do not subtract folder file counts from library totals. A positive count requires review and withholds the capacity projection even if both folders match. An omitted count is reported as null, meaning unknown. Supply zero only after checking the source.
@@ -36,13 +38,13 @@ Use the [Immich backup and restore guide](https://docs.immich.app/administration
 3. Record the reference **before copying**. Use a new filename for each point on a separately protected device. Keep the reference outside the staging tree, out of Git and inaccessible to backup writers. It holds aggregate hashes and sizes and has no signature. A party that can replace both the reference and the backup can defeat this check.
 
 ```sh
-python3 apps/photos/recovery.py record "$SNAPSHOT" "$PRIVATE_REFERENCE"
+node apps/photos/src/recovery.ts record "$SNAPSHOT" "$PRIVATE_REFERENCE"
 ```
 
 4. Back up the set to a separate local host and encrypted offsite storage. With the primary unavailable, restore each destination separately to a fresh, isolated location. Run the following before starting the application or importing the dump. Use the original trusted reference.
 
 ```sh
-python3 apps/photos/recovery.py verify "$RESTORED" "$PRIVATE_REFERENCE"
+node apps/photos/src/recovery.ts verify "$RESTORED" "$PRIVATE_REFERENCE"
 ```
 
 5. Stop on any nonzero exit. A mismatch names only the affected sections. Missing inputs, links, unreadable files and malformed references fail closed. A successful check covers relative names, file contents and directory structure. It cannot prove ownership, valid SQL, correct permissions, inclusion of every original, a consistent snapshot or working privacy controls.

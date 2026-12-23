@@ -3,7 +3,7 @@
 # seed the private repo; personal skills never live in this public one.
 #
 # - Every directory under skills/ has exactly one entry here
-#   (scripts/check-personal-skills.sh enforces both ways).
+#   (npm --prefix tools/personal-skills test enforces both ways).
 # - allow: false (the default) means unreviewed; installers skip it.
 #   Flipping to true is the human review gate.
 # - files: lists every reviewed non-markdown file. Any unlisted file makes

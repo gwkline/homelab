@@ -3,13 +3,13 @@ import { Effect, Schema } from "effect";
 import { newJobError } from "./errors.ts";
 import type { NewJobError } from "./errors.ts";
 
-// The old script's command line, unchanged:
+// Command-line surface:
 //
 //   new-job [--print] [--repo <owner/name>] <name> '<command>'
 //
 // The name and the command are what the operator wants run; the repo chooses
 // the clone the entrypoint changes into. `--print` is a dry render, and the
-// default repo is the one scripts/new-job.sh shipped with.
+// default repo is gwkline/homelab.
 export const USAGE =
   "usage: new-job [--print] [--repo <owner/name>] <name> '<command>'";
 

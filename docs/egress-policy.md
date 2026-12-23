@@ -1,6 +1,6 @@
 # Egress policy
 
-The normative network posture that `deploy/policies/base/networkpolicy.yaml` and `scripts/egress-smoke.mjs` implement.
+The normative network posture enforced by `deploy/policies/base/networkpolicy.yaml` and checked by `tools/egress-smoke`.
 
 ## Posture
 
@@ -33,13 +33,23 @@ k3s's embedded kube-router installs a pod's firewall chain after the CNI has wir
 
 ## Required destinations
 
-A sandbox pod must reach DNS, GitHub (git, codeload, API), a package registry, and a model API. `./scripts/egress-smoke.sh` runs this working tree's `scripts/egress-smoke.mjs` in real pods in `sandbox` and `work` and proves those open and every private target closed, including the API server on the node's LAN address.
+A sandbox pod must reach DNS, GitHub (git, codeload, API), a package registry, and a model API.
+
+From the repository root, use Node.js 24, run `npm ci`, and have `kubectl` on your PATH. Select the cluster explicitly:
+
+```sh
+KUBECONFIG="$HOME/kubeconfig-homelab" npm --prefix tools/egress-smoke run launch
+```
+
+The launcher bundles the working tree's Effect probe and mounts it in real Jobs in `sandbox` and `work`; the pods do not install dependencies. It verifies the repository clone, required destinations and private network denials, including the API server on the node's LAN address. Override the default node InternalIP and port 6443 with `EGRESS_SMOKE_LAN_TARGET` and `EGRESS_SMOKE_LAN_PORT`.
+
+The command prints both Jobs' logs, exits nonzero on failure, and removes the temporary ConfigMaps. Jobs are retained for up to an hour after finishing for diagnosis and replaced on the next run; do not run two smoke tests concurrently in the same cluster.
 
 ## Adding an exception
 
 1. Put the allowance beside the workload's manifests, not in `deploy/policies/base`, so one `kubectl apply -k` brings up everything the workload needs.
 2. Scope it with `podSelector` + `namespaceSelector` + ports. Never `ipBlock: 0.0.0.0/0`.
-3. Run `./scripts/egress-smoke.sh`; add new required-destination classes to `scripts/egress-smoke.mjs`.
+3. Run the egress smoke test above; add new required-destination classes to `tools/egress-smoke/src/targets.ts`.
 
 ## Decisions
 

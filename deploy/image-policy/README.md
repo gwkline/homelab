@@ -6,14 +6,23 @@ The webhook only intercepts namespaces labeled `policy.sigstore.dev/include: "tr
 
 ## Apply
 
-Install the controller before `clusters/home`, which applies the policy. The hardening helper uses Python 3 and kubectl, and works independently of Helm's version-specific post-renderer plugin interface.
+Install the controller before `clusters/home`, which applies the policy. Prepare the image-policy tools on the operator laptop before recovery: use Node.js 24 from a trusted package source (or verify the official release against its signed checksums) and build the standalone launchers from this checkout's committed `package-lock.json`:
+
+```sh
+npm ci
+npm run build -w @homelab/image-policy
+```
+
+Keep both files in `deploy/image-policy/dist/` with the matching checkout. At recovery time the launchers need Node 24 but not npm, `node_modules`, or a network install; nothing needs to be installed on the cluster host.
+
+Run the hardening helper with kubectl after Helm. It works independently of Helm's version-specific post-renderer interface, so Helm does not take ownership of the controller's live webhook fields.
 
 ```sh
 helm repo add sigstore https://sigstore.github.io/helm-charts
 helm --kubeconfig ~/kubeconfig-homelab upgrade --install policy-controller sigstore/policy-controller \
   --version 0.10.8 -n cosign-system --create-namespace \
   --values deploy/image-policy/values.yaml
-python3 deploy/image-policy/harden.py --kubeconfig ~/kubeconfig-homelab
+node deploy/image-policy/dist/harden-main.mjs --kubeconfig ~/kubeconfig-homelab
 kubectl --kubeconfig ~/kubeconfig-homelab -n cosign-system rollout status deploy/policy-controller-webhook
 ```
 
@@ -22,6 +31,14 @@ Keep these values and run the helper on every upgrade. With Helm 4, add `--serve
 The controller has cluster-critical priority and a disk-pressure toleration so image admission can recover while ordinary work is blocked. The helper adds a status-only exclusion to the workload mutating webhook, preserving its image rules, namespace selector, and `failurePolicy: Fail`. Kubernetes status updates cannot change workload image specifications; sending them to an unavailable image webhook strands dead pods behind stale Ready flags. The predicate handles ordinary requests that omit `subResource`, and still routes CREATE, spec UPDATE, and ephemeral-container image changes through the existing image checks. The helper verifies the exact live target after applying.
 
 ## Verify
+
+To preview the hardened manifests without touching a cluster, render the pinned chart and pipe its output through the launcher. With Helm 3 you can also pass `--post-renderer ./deploy/image-policy/dist/post-renderer-main.mjs` to `helm template`; Helm 4's flag expects a plugin rather than an executable path.
+
+```sh
+helm template policy-controller sigstore/policy-controller --version 0.10.8 \
+  --namespace cosign-system --values deploy/image-policy/values.yaml |
+  node deploy/image-policy/dist/post-renderer-main.mjs
+```
 
 A rollout of any homelab workload (e.g. `kubectl -n agents rollout status deploy/console`) proves that signed images are admitted. `kubectl -n sandbox run t --image=ghcr.io/gwkline/homelab/<image>:<unsigned-tag>` must be denied with "no matching signatures".
 
