@@ -22,6 +22,7 @@
     { "path": "scripts/ci" },
     { "path": "tools/failover-drill" },
     { "path": "tools/host-ops" },
-    { "path": "tools/new-job" }
+    { "path": "tools/new-job" },
+    { "path": "tools/t3code" }
   ]
 }
