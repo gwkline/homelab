@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import {
+  accessSync,
+  constants,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -20,6 +22,9 @@ const { join } = path;
 const entrypoint = fileURLToPath(new URL("../main.ts", import.meta.url));
 const prepare = fileURLToPath(new URL("../prepare.sh", import.meta.url));
 const image = process.env.WORKER_FIXTURE_IMAGE;
+const skillsSync = fileURLToPath(
+  new URL("../../../../tools/skills/dist/main.mjs", import.meta.url)
+);
 const token = "fixture-secret-token";
 const brief = {
   run_id: "fixture-1",
@@ -92,6 +97,12 @@ const shim = (name: string, script: string) =>
   });
 
 before(() => {
+  if (!image) {
+    assert.doesNotThrow(
+      () => accessSync(skillsSync, constants.R_OK),
+      "build skills-sync first (npm --prefix tools/skills run build)"
+    );
+  }
   mkdirSync(origin);
   mkdirSync(bin);
   git(origin, "init", "-q", "-b", "main");
@@ -242,7 +253,7 @@ const run = (input: Fixture, overrides: NodeJS.ProcessEnv = {}) => {
         { stdio: ["ignore", "pipe", "pipe"] }
       )
     : spawn(process.execPath, [entrypoint], {
-        env,
+        env: { ...env, SKILLS_SYNC_BIN: skillsSync },
         stdio: ["ignore", "pipe", "pipe"],
       });
   const stdout: Buffer[] = [];
