@@ -15,8 +15,10 @@ export default defineConfig({
       "packages/process",
       "packages/telemetry",
       "packages/victoriametrics",
+      "models/gavin-voice",
       "apps/console/vitest.config.ts",
       "apps/factory/reviewer",
+      "tools/failover-drill",
     ],
   },
 });
