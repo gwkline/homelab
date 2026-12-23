@@ -51,10 +51,10 @@ const shortDate = (date: string) =>
 const moveDay = (days: UptimeService["days"], index: number, key: string) => {
   switch (key) {
     case "ArrowLeft": {
-      return days[index - 1];
+      return days[index - 1] ?? days[index];
     }
     case "ArrowRight": {
-      return days[index + 1];
+      return days[index + 1] ?? days[index];
     }
     case "Home": {
       return days[0];
@@ -134,12 +134,19 @@ export const ServiceHistory = (
               .class("uptime-day")
               .on("click", message)
               .on("focus", message)
-              .on("keydown", ({ key: pressed }) => {
-                const next = moveDay(service.days, index, pressed);
-                return next
-                  ? Message.MovedDay({ date: next.date, service: key })
-                  : undefined;
-              })
+              .on(
+                "keydown",
+                ({ key: pressed }) => {
+                  const next = moveDay(service.days, index, pressed);
+                  if (next?.date === day.date) {
+                    return message;
+                  }
+                  return next
+                    ? Message.MovedDay({ date: next.date, service: key })
+                    : undefined;
+                },
+                { preventDefault: true }
+              )
               .children();
           })
         ),
