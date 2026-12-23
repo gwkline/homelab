@@ -67,6 +67,10 @@ const workspaceOutput = `\${{ steps.scope.outputs.workspaces }}`;
 const setupNode = "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020";
 const npmInstall = "npm ci --no-audit --no-fund";
 const fixtureInstall = "npm ci --ignore-scripts --no-audit --no-fund";
+const fixtureInstallFor = (job) =>
+  job === "photos-runtime-smoke"
+    ? "npm ci --workspace apps/photos --omit=dev --ignore-scripts --no-audit --no-fund"
+    : fixtureInstall;
 const fixtureScopes = {
   "photos-fixtures": "steps.scope.outputs.photos != 'false'",
   "photos-runtime-smoke": "steps.scope.outputs.photos != 'false'",
@@ -110,7 +114,7 @@ const verifyDependencies = (
   const problems = [];
   const checkIndex = steps.findIndex(matchesCheck);
   const installIndex = steps.findIndex(
-    (step) => step.run === fixtureInstall && step.if === condition
+    (step) => step.run === fixtureInstallFor(job) && step.if === condition
   );
   const nodeIndex = steps.findIndex(
     (step) => step.uses === setupNode && step.if === condition
@@ -853,10 +857,18 @@ delete missingDeployerScope.jobs.validate.steps.find(
 fixtures.push([missingDeployerScope, "validate must pass the deployer scope"]);
 for (const [name, condition] of Object.entries(fixtureScopes)) {
   const unscoped = structuredClone(workflow);
-  delete unscoped.jobs[name].steps.find((step) => step.run === fixtureInstall)
-    .if;
-  fixtures.push([unscoped, `${name}: ${fixtureInstall} must use ${condition}`]);
+  const install = fixtureInstallFor(name);
+  delete unscoped.jobs[name].steps.find((step) => step.run === install).if;
+  fixtures.push([unscoped, `${name}: ${install} must use ${condition}`]);
 }
+const fullSmokeInstall = structuredClone(workflow);
+fullSmokeInstall.jobs["photos-runtime-smoke"].steps.find(
+  (step) => step.run === fixtureInstallFor("photos-runtime-smoke")
+).run = fixtureInstall;
+fixtures.push([
+  fullSmokeInstall,
+  "photos-runtime-smoke must install dependencies before sh deploy/photos/tests/runtime.sh",
+]);
 for (const name of parallelJobs) {
   const missing = structuredClone(workflow);
   missing.jobs.ci.needs = missing.jobs.ci.needs.filter((job) => job !== name);
