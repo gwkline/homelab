@@ -6,16 +6,14 @@ import { expect, test } from "playwright/test";
 
 import { expectJobsInventoryState } from "../overview/jobs-inventory-assertions.ts";
 import { settings } from "./main.ts";
+import { watchFixture } from "./manifests.ts";
 
 const { baseUrl, fixtureImage, login, nodeName, postRestart, readyFile } =
   settings;
-const fixture = "console-e2e-watch-fixture";
+const driver = "node apps/console/e2e/runtime/main.ts";
 
 test("an anonymous caller cannot upgrade the RPC websocket", async () => {
-  test.skip(
-    baseUrl === "",
-    "run scripts/console-e2e-smoke.sh to provide Kind Console"
-  );
+  test.skip(baseUrl === "", `run ${driver} to provide Kind Console`);
   const request = httpRequest(`${baseUrl}/rpc`, {
     headers: {
       Connection: "Upgrade",
@@ -43,7 +41,7 @@ test("tailnet-authenticated browser reads projected Machines and Services", asyn
 }) => {
   test.skip(
     baseUrl === "" || login === "",
-    "run scripts/console-e2e-smoke.sh to provide Kind Console auth"
+    `run ${driver} to provide Kind Console auth`
   );
   await page.setExtraHTTPHeaders({ "tailscale-user-login": login });
   await page.goto(`${baseUrl}/machines`);
@@ -94,7 +92,7 @@ test("a fresh authenticated watch receives a pod created after subscription", as
       fixtureImage === "" ||
       nodeName === "" ||
       readyFile === "",
-    "run scripts/console-e2e-smoke.sh to check the restarted Console watch"
+    `run ${driver} to check the restarted Console watch`
   );
   await page.setExtraHTTPHeaders({ "tailscale-user-login": login });
   await page.goto(`${baseUrl}/machines/${encodeURIComponent(nodeName)}`);
@@ -104,7 +102,9 @@ test("a fresh authenticated watch receives a pod created after subscription", as
   const fixtureTable = pods.getByRole("table", {
     name: "Pods in namespace agents",
   });
-  const fixtureRow = fixtureTable.getByRole("row").filter({ hasText: fixture });
+  const fixtureRow = fixtureTable
+    .getByRole("row")
+    .filter({ hasText: watchFixture });
   await expect(fixtureRow).toHaveCount(0);
 
   writeFileSync(readyFile, "ready\n");

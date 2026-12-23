@@ -20,6 +20,7 @@
     { "path": "packages/process" },
     { "path": "packages/telemetry" },
     { "path": "packages/victoriametrics" },
+    { "path": "scripts/ci" },
     { "path": "tools/failover-drill" },
     { "path": "tools/new-job" }
   ]
