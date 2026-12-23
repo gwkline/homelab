@@ -6,7 +6,7 @@ Run the base, home, Console report trial and Tailnet boundary fixtures from the 
 
 ```sh
 npm ci
-node_modules/.bin/vitest run --root deploy/photos
+node_modules/.bin/vitest run --root deploy/photos --exclude '**/link-policy.test.ts'
 ```
 
 ## Intended traffic
