@@ -309,6 +309,13 @@ export const fakeCommand = (
             stdout(
               `kind: Deployment\nmetadata:\n  name: app\n  namespace: agents\nspec:\n  template:\n    spec:\n      containers:\n      - name: app\n        image: ${image}worker:latest\n\n`
             );
+          } else if (
+            resource === "deploy/t3code-desktop/base" &&
+            scenario.startsWith("desktop-")
+          ) {
+            stdout(
+              `kind: StatefulSet\nmetadata:\n  name: t3code-desktop\n  namespace: agents\nspec:\n  template:\n    spec:\n      containers:\n      - name: app\n        image: ${image}worker:latest\n`
+            );
           }
           break;
         }
@@ -324,6 +331,12 @@ export const fakeCommand = (
         case "diff": {
           if (scenario === "diff-denied") {
             stop(2, "fixture: admission refused\n");
+          }
+          if (
+            scenario === "desktop-diff-denied" &&
+            input?.includes('"name": "t3code-desktop"')
+          ) {
+            stop(2, "fixture: desktop admission refused\n");
           }
           const code = scenario === "no-changes" ? 0 : 1;
           if (code === 1) {
@@ -434,6 +447,16 @@ export const fakeCommand = (
               ...live,
               metadata: { ...live.metadata, uid: "replacement" },
             });
+          } else if (scenario.startsWith("desktop-")) {
+            json(
+              resource === "statefulset/t3code-desktop"
+                ? {
+                    ...live,
+                    kind: "StatefulSet",
+                    metadata: { ...live.metadata, name: "t3code-desktop" },
+                  }
+                : live
+            );
           } else {
             json(
               foundApply > 1 || scenario === "already-applied" ? restored : live

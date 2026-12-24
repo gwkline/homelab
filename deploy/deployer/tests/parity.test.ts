@@ -19,6 +19,7 @@ import {
   makeHandle,
   ProcessId,
 } from "effect/process/ChildProcessSpawner";
+import { TestClock } from "effect/testing";
 
 import { deployProgram } from "../src/deploy.ts";
 import { rollbackProgram } from "../src/rollback.ts";
@@ -165,6 +166,17 @@ const fixtureSpawner = (scenario: string, trace: string) =>
                 fakeCommand(command.command, args, scenario, trace, () => stdin)
               )
             );
+            if (
+              scenario === "desktop-window-closes" &&
+              command.command === "kubectl" &&
+              args[0] === "diff" &&
+              result.exitCode === 1 &&
+              readFileSync(args.at(-1) ?? "", "utf-8").includes(
+                '"name": "t3code-desktop"'
+              )
+            ) {
+              yield* TestClock.setTime(Date.parse("2026-07-01T10:00:00Z"));
+            }
             const code = ExitCode(result.exitCode);
             return makeHandle({
               all: outputStream(result.stdout + result.stderr),
@@ -190,7 +202,8 @@ const runInProcess = (
   tmp: string,
   scenario: string,
   kind: "deploy" | "rollback",
-  signal: AbortSignal
+  signal: AbortSignal,
+  now?: number
 ) => {
   const trace = path.join(tmp, "trace");
   writeFileSync(trace, "");
@@ -202,24 +215,30 @@ const runInProcess = (
     kind === "deploy" ? deployProgram(path.join(tmp, "work")) : rollbackProgram;
   let stdout = "";
   let stderr = "";
+  const run = deployerExitCode(program).pipe(
+    Effect.provide(runtime),
+    Effect.provideService(DeployerOutput, {
+      stderr: (text) => {
+        stderr += text;
+      },
+      stdout: (text) => {
+        stdout += text;
+      },
+    }),
+    Effect.map((status) => ({
+      status,
+      stderr,
+      stdout,
+      trace: readFileSync(trace, "utf-8").replaceAll(tmp, "<tmp>"),
+    }))
+  );
   return Effect.runPromise(
-    deployerExitCode(program).pipe(
-      Effect.provide(runtime),
-      Effect.provideService(DeployerOutput, {
-        stderr: (text) => {
-          stderr += text;
-        },
-        stdout: (text) => {
-          stdout += text;
-        },
-      }),
-      Effect.map((status) => ({
-        status,
-        stderr,
-        stdout,
-        trace: readFileSync(trace, "utf-8").replaceAll(tmp, "<tmp>"),
-      }))
-    ),
+    now === undefined
+      ? run
+      : TestClock.setTime(now).pipe(
+          Effect.andThen(run),
+          Effect.provide(TestClock.layer())
+        ),
     { signal }
   );
 };
@@ -318,3 +337,56 @@ describe(
   { concurrency: Math.min(4, availableParallelism()) },
   registerScenarios
 );
+
+for (const [scenario, time, expected] of [
+  ["desktop-window-closed", "2026-01-01T07:59:59Z", "not submitted"],
+  ["desktop-window-open", "2026-01-01T08:00:00Z", "applied"],
+  ["desktop-window-closed", "2026-01-01T11:00:00Z", "not submitted"],
+  ["desktop-window-open", "2026-07-01T07:00:00Z", "applied"],
+  ["desktop-window-open", "2026-07-01T09:59:59Z", "applied"],
+  ["desktop-window-closes", "2026-07-01T09:59:59Z", "diff only"],
+  ["desktop-window-closed", "2026-07-01T10:00:00Z", "not submitted"],
+  ["desktop-diff-denied", "2026-07-01T07:00:00Z", "rejected"],
+] as const) {
+  test(`desktop maintenance window: ${scenario} at ${time}`, (t) => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "deployer-desktop-"));
+    t.after(() => rmSync(tmp, { recursive: true, force: true }));
+    return runInProcess(
+      tmp,
+      scenario,
+      "deploy",
+      t.signal,
+      Date.parse(time)
+    ).then(({ status, stderr, stdout, trace }) => {
+      assert.equal(status, expected === "rejected" ? 1 : 0, stderr);
+      assert.match(trace, /"apply"[^\n]+Deployment/u);
+      assert.match(trace, /"rollout","status","deployment\/app"/u);
+      const desktopDiff = /"diff"[^\n]+t3code-desktop/u;
+      const desktopApply = /"apply"[^\n]+t3code-desktop/u;
+      const desktopRollout =
+        /"rollout","status","statefulset\/t3code-desktop"/u;
+      if (expected === "applied") {
+        assert.match(trace, desktopDiff);
+        assert.match(trace, desktopApply);
+        assert.match(trace, desktopRollout);
+        assert.doesNotMatch(stdout, /deferring/u);
+      } else {
+        assert.doesNotMatch(trace, desktopApply);
+        assert.doesNotMatch(trace, desktopRollout);
+        if (expected === "not submitted") {
+          assert.doesNotMatch(trace, desktopDiff);
+        } else {
+          assert.match(trace, desktopDiff);
+        }
+        if (expected === "rejected") {
+          assert.match(stderr, /desktop admission refused/u);
+        } else {
+          assert.match(
+            stdout,
+            /deferring agents\/statefulset\/t3code-desktop/u
+          );
+        }
+      }
+    });
+  });
+}

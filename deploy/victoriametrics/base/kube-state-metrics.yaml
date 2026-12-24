@@ -13,7 +13,7 @@ rules:
     resources: ["pods", "nodes", "persistentvolumeclaims"]
     verbs: ["get", "list", "watch"]
   - apiGroups: ["apps"]
-    resources: ["deployments", "statefulsets"]
+    resources: ["deployments", "statefulsets", "daemonsets"]
     verbs: ["get", "list", "watch"]
   - apiGroups: ["batch"]
     resources: ["jobs", "cronjobs"]
@@ -57,7 +57,7 @@ spec:
           image: registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.20.0@sha256:42cfe3723a5f058171c627537fb57a3ea0f26e4380fa18555a95cb1a1b4cfc5b
           # Only what dashboards and alerts consume; RBAC matches.
           args:
-            - --resources=nodes,pods,jobs,cronjobs,deployments,statefulsets,persistentvolumeclaims
+            - --resources=nodes,pods,jobs,cronjobs,deployments,statefulsets,daemonsets,persistentvolumeclaims
           securityContext:
             runAsNonRoot: true
             runAsUser: 65534

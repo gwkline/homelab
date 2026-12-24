@@ -22,6 +22,7 @@
     "./services": "./src/services.ts",
     "./storage": "./src/storage.ts",
     "./upstream": "./src/upstream.ts",
+    "./uptime": "./src/uptime.ts",
     "./namespaces": "./src/namespaces.ts",
     "./workloads": "./src/workloads.ts",
     "./jobs": "./src/jobs.ts",

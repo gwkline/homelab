@@ -26,18 +26,26 @@
   padding: var(--s2) var(--s3);
   border: var(--hairline) solid var(--border-strong);
   border-radius: var(--r-md);
-  background: var(--surface);
+  background: var(--control);
   color: var(--fg);
   font: inherit;
   text-align: start;
   cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease),
+    box-shadow var(--dur-fast) var(--ease);
 }
 
 .select-trigger:hover:not(:disabled),
 .menu-trigger:hover:not(:disabled),
 .select-trigger[data-popup-open],
 .menu-trigger[data-popup-open] {
-  border-color: var(--accent);
+  background: var(--control-hover);
+}
+
+.select-trigger:active:not(:disabled),
+.menu-trigger:active:not(:disabled) {
+  box-shadow: var(--inset-shadow-pressed);
 }
 
 .select-trigger:disabled,
@@ -86,9 +94,9 @@
   padding: var(--s1);
   border: var(--hairline) solid var(--border);
   border-radius: var(--r-md);
-  background: var(--surface);
+  background: var(--raised);
   color: var(--fg);
-  box-shadow: var(--shadow-overlay);
+  box-shadow: var(--shadow-popover);
   max-block-size: var(--available-height);
   overflow-y: auto;
 }
@@ -108,7 +116,7 @@
 
 .select-item[data-highlighted],
 .menu-item[data-highlighted] {
-  background: var(--surface-muted);
+  background: var(--fill-1);
 }
 
 .select-item[data-selected] {

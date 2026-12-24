@@ -19,8 +19,12 @@
 }
 
 .icon-button:hover:not(:disabled) {
-  background: var(--surface-muted);
+  background: var(--fill-1);
   color: var(--fg);
+}
+
+.icon-button:active:not(:disabled) {
+  background: var(--fill-2);
 }
 
 .icon-button:disabled {
@@ -47,9 +51,9 @@
   padding: var(--s1) var(--s2);
   border: var(--hairline) solid var(--border);
   border-radius: var(--r-sm);
-  background: var(--surface);
+  background: var(--raised);
   color: var(--fg);
-  box-shadow: var(--shadow-overlay);
+  box-shadow: var(--shadow-popover);
   font-family: var(--font-sans);
   font-size: var(--text-xs);
   line-height: var(--text-xs-line);

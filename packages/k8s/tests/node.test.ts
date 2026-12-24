@@ -8,7 +8,7 @@ import { assert } from "vitest";
 
 import type { Endpoint } from "../src/endpoint.ts";
 import { decodeNode, nodeKind } from "../src/kinds/node.ts";
-import { watchKind } from "../src/watch-kind.ts";
+import { watchWireKind } from "./wire-reconnect.ts";
 
 // The registered node's system information, in the fleet's real versions.
 const NODE_INFO = {
@@ -215,7 +215,9 @@ const watchLine = (type: string, object: unknown): string =>
 
 const collect = (endpoint: Endpoint, take: number) =>
   Effect.flatMap(HttpClient.HttpClient, (client) =>
-    Stream.runCollect(Stream.take(watchKind(client, endpoint, nodeKind), take))
+    Stream.runCollect(
+      Stream.take(watchWireKind(client, endpoint, nodeKind), take)
+    )
   ).pipe(
     Effect.provide(Layer.mergeAll(NodeFileSystem.layer, FetchHttpClient.layer))
   );

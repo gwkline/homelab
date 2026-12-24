@@ -12,7 +12,8 @@ import { resolveEndpoint } from "./endpoint.ts";
 import { decodePod } from "./kinds/pod.ts";
 import { Kubernetes } from "./kubernetes.ts";
 import { podLogs as readPodLogs } from "./logs.ts";
-import type { ReconnectHooks } from "./reconnect.ts";
+import { defaultPolicy } from "./reconnect.ts";
+import type { ReconnectHooks, ReconnectPolicy } from "./reconnect.ts";
 import type { KindSpec } from "./registry.ts";
 import { watchKind } from "./watch-kind.ts";
 
@@ -35,37 +36,40 @@ const podSpec: KindSpec<Pod> = {
 // until SP-29's fold rebuild switches the console onto the registered
 // domain kinds and deletes this file's inline decoders.
 
-export const KubernetesLive = Layer.effect(
-  Kubernetes,
-  Effect.gen(function* () {
-    const client = yield* HttpClient.HttpClient;
-    const endpoint = yield* resolveEndpoint;
-    const fs = yield* FileSystem.FileSystem;
-    return Kubernetes.of({
-      podLogs: (input) =>
-        Stream.provideService(
-          readPodLogs(client, endpoint, input),
-          FileSystem.FileSystem,
-          fs
-        ),
-      watchKind: <A>(spec: KindSpec<A>, hooks?: ReconnectHooks | undefined) =>
-        Stream.provideService(
-          watchKind(client, endpoint, spec, hooks),
-          FileSystem.FileSystem,
-          fs
-        ),
-      watchNodes: (hooks?: ReconnectHooks | undefined) =>
-        Stream.provideService(
-          watchKind(client, endpoint, nodeSpec, hooks),
-          FileSystem.FileSystem,
-          fs
-        ),
-      watchPods: (hooks?: ReconnectHooks | undefined) =>
-        Stream.provideService(
-          watchKind(client, endpoint, podSpec, hooks),
-          FileSystem.FileSystem,
-          fs
-        ),
-    });
-  })
-);
+export const makeKubernetesLive = (reconnectPolicy: ReconnectPolicy) =>
+  Layer.effect(
+    Kubernetes,
+    Effect.gen(function* () {
+      const client = yield* HttpClient.HttpClient;
+      const endpoint = yield* resolveEndpoint;
+      const fs = yield* FileSystem.FileSystem;
+      return Kubernetes.of({
+        podLogs: (input) =>
+          Stream.provideService(
+            readPodLogs(client, endpoint, input),
+            FileSystem.FileSystem,
+            fs
+          ),
+        watchKind: <A>(spec: KindSpec<A>, hooks?: ReconnectHooks | undefined) =>
+          Stream.provideService(
+            watchKind(client, endpoint, spec, hooks, reconnectPolicy),
+            FileSystem.FileSystem,
+            fs
+          ),
+        watchNodes: (hooks?: ReconnectHooks | undefined) =>
+          Stream.provideService(
+            watchKind(client, endpoint, nodeSpec, hooks, reconnectPolicy),
+            FileSystem.FileSystem,
+            fs
+          ),
+        watchPods: (hooks?: ReconnectHooks | undefined) =>
+          Stream.provideService(
+            watchKind(client, endpoint, podSpec, hooks, reconnectPolicy),
+            FileSystem.FileSystem,
+            fs
+          ),
+      });
+    })
+  );
+
+export const KubernetesLive = makeKubernetesLive(defaultPolicy);

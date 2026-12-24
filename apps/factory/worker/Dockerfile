@@ -16,7 +16,7 @@ FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b
 WORKDIR /src
 COPY package.json package-lock.json ./
 COPY packages/process/package.json packages/process/
-RUN npm ci -w packages/process --include-workspace-root --no-audit --no-fund
+RUN --mount=type=cache,target=/root/.npm npm ci -w packages/process --include-workspace-root --no-audit --no-fund
 COPY packages/process/ packages/process/
 COPY tools/skills/package.json tools/skills/
 COPY tools/skills/src/ tools/skills/src/
@@ -38,6 +38,9 @@ RUN sh /usr/local/lib/install-rust.sh
 COPY apps/shared/install-gh.sh /usr/local/lib/install-gh.sh
 RUN sh /usr/local/lib/install-gh.sh
 
+COPY apps/shared/install-agent-clis.sh /usr/local/lib/install-agent-clis.sh
+RUN --mount=type=cache,target=/root/.npm sh /usr/local/lib/install-agent-clis.sh
+
 # P-Stack agent workflows: the official Cursor plugin tree, pinned to an
 # upstream commit.
 ARG PSTACK_REPO=cursor/plugins
@@ -51,9 +54,6 @@ RUN curl -fsSL "https://codeload.github.com/${PSTACK_REPO}/tar.gz/${PSTACK_REF}"
   && grep -q "\"version\": \"${PSTACK_VERSION}\"" /opt/pstack/.cursor-plugin/plugin.json \
   && grep -q "License" /opt/pstack/LICENSE \
   && rm /tmp/pstack.tar.gz
-
-COPY apps/shared/install-agent-clis.sh /usr/local/lib/install-agent-clis.sh
-RUN sh /usr/local/lib/install-agent-clis.sh
 
 # Typed run-input schema and pinned verification skills (manifest.json
 # carries the content sha the smoke test enforces).
