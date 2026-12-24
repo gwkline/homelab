@@ -49,9 +49,7 @@ const prompts = [
 
 const followQuestion = Mount.make(
   "FollowChatQuestion",
-  {
-    args: { count: Schema.Finite },
-  },
+  { args: { count: Schema.Finite } },
   (node: HTMLElement, _args, changes) =>
     changes.pipe(
       Stream.filter(({ count }) => count > 0),
