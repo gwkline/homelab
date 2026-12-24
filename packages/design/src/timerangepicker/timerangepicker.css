@@ -68,13 +68,13 @@
   padding: var(--s2) var(--s3);
   border: var(--hairline) solid var(--border-strong);
   border-radius: var(--r-md);
-  background: var(--surface);
+  background: var(--field);
   color: var(--fg);
   font: inherit;
 }
 
 .time-range-input:focus-visible {
-  border-color: var(--accent);
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  border-color: var(--ring);
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
 }

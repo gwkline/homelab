@@ -30,6 +30,7 @@ const collectionRouteOfCommand: Record<string, () => AppRoute> = {
   "route:services": () => AppRoute.Services({}),
   "route:storage": () => AppRoute.Storage({}),
   "route:t3code": () => AppRoute.T3Code({}),
+  "route:uptime": () => AppRoute.Uptime({}),
   "route:workloads": () => AppRoute.Workloads({ params: { "*": "" } }),
 };
 
@@ -69,6 +70,12 @@ export const commandListOf = (
   }
   const commands: readonly PaletteCommand[] = [
     { id: "route:overview", section: "Navigate", title: "Overview" },
+    {
+      id: "route:uptime",
+      keywords: ["slo", "availability", "status"],
+      section: "Navigate",
+      title: "Uptime",
+    },
     {
       id: "route:ask",
       keywords: ["chat", "assistant"],

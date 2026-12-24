@@ -17,7 +17,11 @@ import {
   serviceFixture,
   serviceSelectorPods,
 } from "./fake-services.ts";
-import { workloadDeployments, workloadReplicaSets } from "./fake-workloads.ts";
+import {
+  workloadDeployments,
+  workloadReplicaSets,
+  workloadStatefulSets,
+} from "./fake-workloads.ts";
 import { Kubernetes } from "./kubernetes.ts";
 import type { ReconnectHooks } from "./reconnect.ts";
 import type { KindSpec } from "./registry.ts";
@@ -115,6 +119,9 @@ const valuesForKind = (name: string): readonly unknown[] => {
   }
   if (name === "replicasets") {
     return workloadReplicaSets;
+  }
+  if (name === "statefulsets") {
+    return workloadStatefulSets;
   }
   if (name === "jobs") {
     return fakeJobs;

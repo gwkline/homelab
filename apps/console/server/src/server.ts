@@ -3,7 +3,6 @@ import { createServer } from "node:http";
 import nodePath from "node:path";
 
 import { NodeFileSystem, NodeHttpServer } from "@effect/platform-node";
-import { ConsoleRpcs } from "@homelab/api/console";
 import { PodLogsRpcs } from "@homelab/api/pod-logs";
 import type { KubernetesError } from "@homelab/k8s/errors";
 import type { Kubernetes } from "@homelab/k8s/kubernetes";
@@ -24,6 +23,7 @@ import { askRpc } from "./ask/ask.ts";
 import { AskModelLive } from "./ask/model.ts";
 import { contentTypeOf } from "./assets.ts";
 import { tailnetHandshakeAuth } from "./auth/tailnet-handshake.ts";
+import { consoleRpc, uptimeRpc } from "./console-rpc.ts";
 import { timelineRpc } from "./feeds/events/timeline-rpc.ts";
 import { externalSecretsRpc } from "./feeds/external-secrets.ts";
 import { jobsRpc } from "./feeds/jobs/jobs-rpc.ts";
@@ -39,13 +39,11 @@ import { LocalDiskCollectorSource } from "./local-disk-source.ts";
 import { logSearchRpcLayer } from "./logs/log-search-rpc.ts";
 import { LogSearchLive } from "./logs/log-search.ts";
 import type { LogSearchService } from "./logs/log-search.ts";
-import { MachinesRpcHandlers } from "./machines-rpc.ts";
 import { MachinesState } from "./machines-state.ts";
 import { modelsLive, modelsRpcLayer } from "./models-rpc.ts";
 import { namespacesRpc } from "./namespaces-rpc.ts";
 import { photosCapacityRoute } from "./photos-capacity.ts";
 import { PodLogsRpcHandlers } from "./pod-logs-rpc.ts";
-import { StorageRpcHandlers } from "./storage-rpc.ts";
 
 const port = Config.Number("CONSOLE_PORT").pipe(Config.withDefault(8788));
 
@@ -209,14 +207,7 @@ const consoleLayer = (
     staticRoutes,
     tailnetHandshakeAuth,
     services,
-    RpcServer.layerHttp({
-      group: ConsoleRpcs,
-      path: "/rpc",
-      protocol: "websocket",
-    }).pipe(
-      Layer.provide(Layer.mergeAll(MachinesRpcHandlers, StorageRpcHandlers)),
-      Layer.provide(dependencies)
-    ),
+    Layer.mergeAll(consoleRpc, uptimeRpc).pipe(Layer.provide(dependencies)),
     localDiskRpcRoute(localDiskSource, dependencies),
     RpcServer.layerHttp({
       group: PodLogsRpcs,

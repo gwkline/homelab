@@ -7,10 +7,13 @@
     "apps/knowledge-embedder",
     "apps/factory/collector",
     "apps/factory/github-app",
+    "apps/factory/reviewer",
     "apps/photos",
     "deploy/image-policy",
+    "deploy/work-docker-vm",
     "models/gavin-voice",
     "packages/*",
+    "tools/host-ops",
     "tools/t3code"
   ],
   "type": "module",

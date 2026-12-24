@@ -2,11 +2,14 @@ FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b
 WORKDIR /src
 COPY package.json package-lock.json ./
 COPY packages/process/package.json packages/process/
-RUN npm ci -w packages/process --include-workspace-root --no-audit --no-fund
+RUN --mount=type=cache,target=/root/.npm npm ci -w packages/process --include-workspace-root --no-audit --no-fund
 COPY packages/process/ packages/process/
 COPY tools/skills/package.json tools/skills/
 COPY tools/skills/src/ tools/skills/src/
 RUN npm --prefix tools/skills run build
+COPY tools/workspace/src/ tools/workspace/src/
+COPY apps/hermes/src/ apps/hermes/src/
+RUN ./node_modules/.bin/esbuild apps/hermes/src/main.ts --bundle --platform=node --target=node24 --format=esm --outfile=/run-hermes.mjs
 
 # Upstream distributes hermes-agent as an image (its setup.py refuses pip
 # builds), so we build on their pinned release.
@@ -23,15 +26,12 @@ RUN sh /usr/local/lib/install-kubectl.sh
 COPY apps/shared/install-gh.sh /usr/local/lib/install-gh.sh
 RUN sh /usr/local/lib/install-gh.sh
 
-COPY apps/shared/workspace-lib.sh /usr/local/lib/workspace-lib.sh
 COPY apps/shared/skills-lib.sh /usr/local/lib/skills-lib.sh
 COPY --from=skills-build --chown=0:0 --chmod=0555 /src/tools/skills/dist/main.mjs /usr/local/lib/skills-sync/main.mjs
 COPY --from=skills-build --chown=0:0 --chmod=0555 /usr/local/bin/node /usr/local/lib/skills-sync/node
-COPY apps/hermes/run-hermes.sh /usr/local/bin/run-hermes
-COPY apps/hermes/check-skills-sync.sh /usr/local/bin/check-skills-sync
-RUN chmod +x /usr/local/bin/run-hermes /usr/local/bin/check-skills-sync
+COPY --from=skills-build --chown=0:0 --chmod=0555 /run-hermes.mjs /usr/local/lib/hermes/run-hermes.mjs
 
-# HERMES_HOME is a PVC, so run-hermes.sh (not this build) copies the Photon
+# HERMES_HOME is a PVC, so the entrypoint (not this build) copies the Photon
 # sidecar sources into $HERMES_HOME/photon/sidecar.
 ENV DATA_DIR=/data \
     HERMES_HOME=/data/hermes
@@ -39,4 +39,4 @@ ENV DATA_DIR=/data \
 # The pod's runAsUser, not upstream's hermes user (10000): the PVC is owned
 # by fsGroup 1000.
 USER 1000:1000
-ENTRYPOINT ["/usr/local/bin/run-hermes"]
+ENTRYPOINT ["/usr/local/lib/skills-sync/node", "--disable-warning=ExperimentalWarning", "/usr/local/lib/hermes/run-hermes.mjs"]

@@ -14,7 +14,7 @@ npm run lint && npm run format:check && npm run typecheck && npm test
 
 ## How a change reaches the cluster
 
-- Merging to `main` deploys. The deployer checks for green `ci` and `e2e` every three minutes and applies the kinds in its target list (`deploy/deployer/base/deploy.sh`) with the new images. Everything else, such as RBAC, Services and the deployer itself, waits for a human to apply it ([deploy/deployer/README.md](deploy/deployer/README.md)). Say in the PR which manual apply it needs.
+- Merging to `main` deploys. The deployer checks for green `ci` and `e2e` every three minutes and applies the kinds in its target list (`deploy/deployer/src/deploy.ts`) with the new images. Everything else, such as RBAC, Services and the deployer itself, waits for a human to apply it ([deploy/deployer/README.md](deploy/deployer/README.md)). Say in the PR which manual apply it needs.
 - Change the cluster through git, not with `kubectl apply`, `edit` or `patch` on live objects: the next deployer pass or `kubectl apply -k clusters/home` overwrites them.
 
 ## Credentials
@@ -26,7 +26,7 @@ npm run lint && npm run format:check && npm run typecheck && npm test
 
 ## Factory PRs
 
-A factory PR must not change what admits or merges it: `.github/`, `apps/factory/collector/`, `apps/factory/reviewer/`, `apps/factory/lib/` and `renovate.json`. The orchestrator refuses to publish such a patch ([ADR-001](docs/adr/adr-001-factory-run-contract.md) D7).
+A factory PR must not change what admits or merges it: `.github/`, `apps/factory/collector/`, `apps/factory/reviewer/`, `apps/factory/lib/`, `packages/domain/`, `packages/process/`, and the root files `package.json`, `package-lock.json`, and `renovate.json`. The orchestrator refuses to publish such a patch ([ADR-001](docs/adr/adr-001-factory-run-contract.md) D7).
 
 ## Writing
 
