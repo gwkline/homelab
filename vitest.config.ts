@@ -17,6 +17,7 @@ export default defineConfig({
       "apps/factory/reviewer",
       "apps/factory/security",
       "apps/hermes/vitest.config.ts",
+      "apps/knowledge/vitest.config.ts",
       "deploy/email-classifier",
       "deploy/image-policy",
       "deploy/work-docker-vm",

@@ -8,7 +8,10 @@ import { ChildProcess } from "effect/process";
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 import { expect } from "vitest";
 
+import { runFixtureCommand } from "../../factory/test-fixture-process.ts";
+
 const repo = fileURLToPath(new URL("../../../", import.meta.url));
+const builder = "tools/resource-guard/build.ts";
 
 it.live(
   "the built resource guard and build shims pass their runtime fixtures",
@@ -37,7 +40,21 @@ it.live(
         expect(code, `${command} ${args.join(" ")}`).toBe(0);
       });
 
-      yield* run("sh", ["tools/resource-guard/build.sh", runtime]);
+      const missing = yield* runFixtureCommand(process.execPath, [builder], {
+        cwd: repo,
+      });
+      expect(missing.code).toBe(2);
+      expect(missing.output).toContain(`usage: node ${builder} OUTPUT_DIR`);
+
+      yield* run(process.execPath, [builder, runtime]);
+
+      const invalid = yield* runFixtureCommand(
+        process.execPath,
+        [builder, path.join(runtime, "launch")],
+        { cwd: repo }
+      );
+      expect(invalid.code).not.toBe(0);
+
       yield* fs.symlink("launch", path.join(runtime, "work-resource-guard"));
       yield* fs.symlink(
         "launch",

@@ -224,9 +224,9 @@ const runQuery = async (
   try {
     return await client.query(text, params);
   } catch (error) {
-    throw new StoreUnavailableError(
-      `ingest store unavailable: ${describe(error)}`
-    );
+    throw new StoreUnavailableError({
+      message: `ingest store unavailable: ${describe(error)}`,
+    });
   }
 };
 
@@ -576,11 +576,11 @@ export class PgIngestStore implements IngestStore {
     ]);
     const [row] = rows;
     if (row === undefined) {
-      throw new StoreUnavailableError(
-        `ingest job insert returned no row for idempotency key ${JSON.stringify(
+      throw new StoreUnavailableError({
+        message: `ingest job insert returned no row for idempotency key ${JSON.stringify(
           input.idempotencyKey
-        )}`
-      );
+        )}`,
+      });
     }
     const record = recordFromRow(row, "enqueue");
     if (Result.isFailure(record)) {

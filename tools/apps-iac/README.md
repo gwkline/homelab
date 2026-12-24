@@ -18,4 +18,6 @@ KUBECONFIG=~/kubeconfig-homelab npm run deploy -w @homelab/apps-iac
 
 The [deployer](../../deploy/deployer) uses this workspace's typed rendering and digest pinning, then reconciles through its own `homelab-deployer` stack after a server-side diff. It keeps separate, ephemeral regular and desktop stage state below `/tmp/deployer/.alchemy/state`, retains objects, and uses the same `fieldManager=alchemy` as the kubectl-based rollback worker. It does not share this workspace's CLI stack state.
 
+`npm run verify -w @homelab/apps-iac` needs Docker, kind, kubectl and Helm. It bootstraps a disposable Kind cluster, deploys this stack with `APPS_INCLUDE_DEPLOYER_TARGETS=true`, checks that every object exists and passes a server-side dry-run, deploys again with fresh state and deletes the cluster. Kind has no GPU, NAS or node host paths, so no rollout is checked. `BOOTSTRAP_KEEP=1` keeps the cluster.
+
 Run the render and deployer-boundary tests with `npm test -w @homelab/apps-iac`. They need kubectl but no Kubernetes cluster.

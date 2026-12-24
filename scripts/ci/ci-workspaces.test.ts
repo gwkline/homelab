@@ -59,6 +59,10 @@ it.live(
         expect(scopeForPaths([input])).toStrictEqual(scopeForPaths(null));
       }
       expect(
+        scopeForPaths(["models/email-classifier/fetch/export-gmail.ts"])
+          .workspaces
+      ).toStrictEqual(["apps/email-triage"]);
+      expect(
         scopeForPaths(["scripts/ci/knowledge-pg.ts"]).knowledgePostgres
       ).toBe(true);
       const unknown = scopeForPaths(["packages/unknown/src/index.ts"]);

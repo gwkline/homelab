@@ -165,9 +165,9 @@ export class PgRetrievalStore implements RetrievalStore {
     }
     const version = await readKnowledgeSchemaVersion(this.pool);
     if (version < KNOWLEDGE_SCHEMA_VERSION) {
-      throw new StoreUnavailableError(
-        `knowledge schema is at version ${version}, this build needs ${KNOWLEDGE_SCHEMA_VERSION}; knowledge-ingest applies migrations`
-      );
+      throw new StoreUnavailableError({
+        message: `knowledge schema is at version ${version}, this build needs ${KNOWLEDGE_SCHEMA_VERSION}; knowledge-ingest applies migrations`,
+      });
     }
     this.schemaReady = true;
   }
@@ -294,12 +294,12 @@ export class PgRetrievalStore implements RetrievalStore {
         );
       return { bm25: bm25Candidates, vector: vectorCandidates };
     } catch (error) {
-      throw new StoreUnavailableError(
-        `retrieval store unavailable: ${
+      throw new StoreUnavailableError({
+        cause: error,
+        message: `retrieval store unavailable: ${
           error instanceof Error ? error.message : String(error)
         }`,
-        { cause: error }
-      );
+      });
     }
   }
 
@@ -314,12 +314,12 @@ export class PgRetrievalStore implements RetrievalStore {
         storedModels: Effect.runSync(parseEmbeddingModelCounts(rows)),
       };
     } catch (error) {
-      throw new StoreUnavailableError(
-        `retrieval store unavailable: ${
+      throw new StoreUnavailableError({
+        cause: error,
+        message: `retrieval store unavailable: ${
           error instanceof Error ? error.message : String(error)
         }`,
-        { cause: error }
-      );
+      });
     }
   }
 

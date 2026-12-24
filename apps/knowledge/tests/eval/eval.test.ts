@@ -1,5 +1,13 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+
+import { it } from "@effect/vitest";
+import {
+  makeProcessFake,
+  makeProcessScript,
+  ProcessDown,
+} from "@homelab/process/fake";
+import { ConfigProvider, Effect } from "effect";
+import { TestClock } from "effect/testing";
 
 import {
   compareChannels,
@@ -9,16 +17,16 @@ import {
   runCorpusEval,
   strategyReport,
   topKFor,
-} from "../eval/compare.ts";
-import type { StrategyName } from "../eval/compare.ts";
+} from "../../eval/compare.ts";
+import type { StrategyName } from "../../eval/compare.ts";
 import {
   CI_SUBSET_QUERY_IDS,
   corpusQueryById,
   DATASET_VERSION,
   EVAL_CHUNKS,
   EVAL_CORPUS_QUERIES,
-} from "../eval/corpus.ts";
-import { EVAL_FIXTURES } from "../eval/fixtures.ts";
+} from "../../eval/corpus.ts";
+import { EVAL_FIXTURES } from "../../eval/fixtures.ts";
 import {
   citationAccuracyAtK,
   meanMetricSet,
@@ -26,17 +34,18 @@ import {
   noAnswerCorrectness,
   precisionAtK,
   recallAtK,
-} from "../eval/metrics.ts";
-import type { MetricSet } from "../eval/metrics.ts";
+} from "../../eval/metrics.ts";
+import type { MetricSet } from "../../eval/metrics.ts";
 import {
   buildBm25Index,
   EMBEDDING_MODEL,
   rankBm25,
   rankVector,
   tokenize,
-} from "../eval/rank.ts";
-import { collectRunMetadata } from "../eval/run-meta.ts";
-import { EVAL_THRESHOLDS, evaluateThresholds } from "../eval/thresholds.ts";
+} from "../../eval/rank.ts";
+import { collectRunMetadata } from "../../eval/run-meta.ts";
+import { EVAL_THRESHOLDS, evaluateThresholds } from "../../eval/thresholds.ts";
+import { KNOWLEDGE_SCHEMA_VERSION } from "../../src/schema.ts";
 
 const approx = (actual: number, expected: number, epsilon = 1e-9): void => {
   assert.ok(
@@ -63,7 +72,7 @@ const metricsForQuery = (
   return metrics;
 };
 
-test("metric functions behave at the edges", () => {
+it("metric functions behave at the edges", () => {
   assert.equal(recallAtK(["a", "b"], ["b", "c"], 5), 0.5);
   assert.equal(mrrAtK(["x", "a"], ["a"], 5), 0.5);
   assert.equal(mrrAtK(["x", "y"], ["a"], 5), 0);
@@ -72,7 +81,7 @@ test("metric functions behave at the edges", () => {
   expectMetrics(meanMetricSet([]), { mrr: 0, precision: 0, recall: 0 });
 });
 
-test("rare exact identifier: bm25-only wins, fused keeps the win", () => {
+it("rare exact identifier: bm25-only wins, fused keeps the win", () => {
   expectMetrics(metricsForQuery("bm25-only", "q1-keyword-exact"), {
     mrr: 1,
     precision: 0.2,
@@ -90,7 +99,7 @@ test("rare exact identifier: bm25-only wins, fused keeps the win", () => {
   });
 });
 
-test("paraphrase: vector-only wins, fused keeps the win", () => {
+it("paraphrase: vector-only wins, fused keeps the win", () => {
   expectMetrics(metricsForQuery("bm25-only", "q2-semantic-paraphrase"), {
     mrr: 0,
     precision: 0,
@@ -108,7 +117,7 @@ test("paraphrase: vector-only wins, fused keeps the win", () => {
   });
 });
 
-test("fusion rescue: relevant chunk outside both single-channel top-5s", () => {
+it("fusion rescue: relevant chunk outside both single-channel top-5s", () => {
   const query = EVAL_FIXTURES.find((q) => q.id === "q3-fusion-rescue");
   assert.ok(query);
   const target = "chunk-tailscale-serve";
@@ -132,7 +141,7 @@ test("fusion rescue: relevant chunk outside both single-channel top-5s", () => {
   });
 });
 
-test("disjoint relevance: fused retrieves what each single channel alone gets", () => {
+it("disjoint relevance: fused retrieves what each single channel alone gets", () => {
   expectMetrics(metricsForQuery("bm25-only", "q4-disjoint"), {
     mrr: 1,
     precision: 0.2,
@@ -150,7 +159,7 @@ test("disjoint relevance: fused retrieves what each single channel alone gets", 
   });
 });
 
-test("no relevant chunk anywhere: zero metrics, never NaN", () => {
+it("no relevant chunk anywhere: zero metrics, never NaN", () => {
   for (const strategy of ["bm25-only", "vector-only", "fused"] as const) {
     expectMetrics(metricsForQuery(strategy, "q5-no-hit"), {
       mrr: 0,
@@ -160,7 +169,7 @@ test("no relevant chunk anywhere: zero metrics, never NaN", () => {
   }
 });
 
-test("aggregate comparison favors fused retrieval on the fixtures", () => {
+it("aggregate comparison favors fused retrieval on the fixtures", () => {
   const bm25 = strategyReport(report, "bm25-only").aggregate;
   const vector = strategyReport(report, "vector-only").aggregate;
   const fused = strategyReport(report, "fused").aggregate;
@@ -186,7 +195,7 @@ const bm25Index = buildBm25Index(EVAL_CHUNKS);
 const docOfTestChunk = (chunkId: string): string | undefined =>
   ({ good: "doc-a", known: "doc-b" })[chunkId];
 
-test("tokenizer lowercases, splits punctuation, and drops stopwords", () => {
+it("tokenizer lowercases, splits punctuation, and drops stopwords", () => {
   assert.deepEqual(tokenize("The Quick-Brown fox, for THE rack!"), [
     "quick",
     "brown",
@@ -195,7 +204,7 @@ test("tokenizer lowercases, splits punctuation, and drops stopwords", () => {
   ]);
 });
 
-test("corpus rankers are deterministic and put a relevant chunk first", () => {
+it("corpus rankers are deterministic and put a relevant chunk first", () => {
   for (const query of answerableQueries) {
     assert.ok(query.relevantChunks[0], `label for ${query.id}`);
     const bm25 = rankBm25(bm25Index, EVAL_CHUNKS, query.query);
@@ -211,7 +220,7 @@ test("corpus rankers are deterministic and put a relevant chunk first", () => {
   }
 });
 
-test("corpus rankers abstain on unanswerable queries", () => {
+it("corpus rankers abstain on unanswerable queries", () => {
   for (const query of noAnswerQueries) {
     assert.deepEqual(
       rankBm25(bm25Index, EVAL_CHUNKS, query.query),
@@ -234,7 +243,7 @@ test("corpus rankers abstain on unanswerable queries", () => {
   }
 });
 
-test("citation accuracy counts only correct-source citations", () => {
+it("citation accuracy counts only correct-source citations", () => {
   assert.equal(
     citationAccuracyAtK(
       ["good", "known", "good"],
@@ -256,13 +265,13 @@ test("citation accuracy counts only correct-source citations", () => {
   );
 });
 
-test("no-answer correctness rewards abstention only", () => {
+it("no-answer correctness rewards abstention only", () => {
   assert.equal(noAnswerCorrectness(0), 1);
   assert.equal(noAnswerCorrectness(5), 0);
   assert.equal(noAnswerCorrectness(1), 0);
 });
 
-test("corpus eval: every strategy clears the regression gate", () => {
+it("corpus eval: every strategy clears the regression gate", () => {
   for (const strategy of ["bm25-only", "vector-only", "fused"] as const) {
     const result = corpusStrategyReport(corpusReport, strategy);
     approx(result.aggregate.recall, 1);
@@ -282,7 +291,7 @@ test("corpus eval: every strategy clears the regression gate", () => {
   assert.equal(evaluateThresholds(corpusReport, fixtureReport).passed, true);
 });
 
-test("corpus eval passes with the cheap deterministic CI subset", () => {
+it("corpus eval passes with the cheap deterministic CI subset", () => {
   const subset = EVAL_CORPUS_QUERIES.filter((query) =>
     CI_SUBSET_QUERY_IDS.includes(query.id)
   );
@@ -292,7 +301,7 @@ test("corpus eval passes with the cheap deterministic CI subset", () => {
   assert.equal(evaluateThresholds(subsetReport, fixtureReport).passed, true);
 });
 
-test("threshold gate fails a regressed fused strategy", () => {
+it("threshold gate fails a regressed fused strategy", () => {
   const regressed = {
     ...corpusReport,
     strategies: corpusReport.strategies.map((strategy) =>
@@ -311,7 +320,7 @@ test("threshold gate fails a regressed fused strategy", () => {
   assert.ok(result.failures.length >= 3, "recall, mrr, and no-answer all drop");
 });
 
-test("thresholds and floors are recorded, not implicit", () => {
+it("thresholds and floors are recorded, not implicit", () => {
   assert.equal(EVAL_THRESHOLDS.corpus.recallAtK, 0.9);
   assert.equal(EVAL_THRESHOLDS.corpus.mrrAtK, 0.8);
   assert.equal(EVAL_THRESHOLDS.corpus.noAnswerCorrectRate, 1);
@@ -319,17 +328,87 @@ test("thresholds and floors are recorded, not implicit", () => {
   assert.equal(EVAL_THRESHOLDS.fixtures.mrrAtK, 0.8);
 });
 
-test("run metadata records provenance for every run", () => {
-  const metadata = collectRunMetadata(DEFAULT_RETRIEVAL_CONFIG, "ci");
-  assert.equal(metadata.datasetVersion, DATASET_VERSION);
-  assert.equal(metadata.embeddingModel, EMBEDDING_MODEL);
-  assert.equal(metadata.chunkerVersion, "hand-chunked-v1");
-  assert.equal(metadata.subset, "ci");
-  assert.equal(metadata.retrievalConfig, DEFAULT_RETRIEVAL_CONFIG);
-  assert.match(metadata.gitSha, /^[0-9a-f]{40}$|^unknown$/u);
-  assert.equal(typeof metadata.gitDirty, "boolean");
-  assert.ok(metadata.schemaVersion.length > 0);
-  assert.ok(metadata.generatedAt.length > 0);
+const sha = "0123456789abcdef0123456789abcdef01234567";
+const gitResult = (stdout: string, exitCode = 0) => ({
+  command: "git" as const,
+  exitCode,
+  stderr: "",
+  stdout,
+});
+
+it.effect("run metadata records provenance for every run", () =>
+  Effect.gen(function* cleanGitMetadata() {
+    const script = makeProcessScript();
+    script.results.push(gitResult(`${sha}\n`), gitResult(""));
+    yield* TestClock.setTime(1234);
+    const metadata = yield* collectRunMetadata(
+      DEFAULT_RETRIEVAL_CONFIG,
+      "ci"
+    ).pipe(
+      Effect.provide(makeProcessFake(script)),
+      Effect.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({})))
+    );
+    assert.equal(metadata.datasetVersion, DATASET_VERSION);
+    assert.equal(metadata.embeddingModel, EMBEDDING_MODEL);
+    assert.equal(metadata.chunkerVersion, "hand-chunked-v1");
+    assert.equal(metadata.subset, "ci");
+    assert.equal(metadata.retrievalConfig, DEFAULT_RETRIEVAL_CONFIG);
+    assert.match(metadata.gitSha, /^[0-9a-f]{40}$|^unknown$/u);
+    assert.equal(typeof metadata.gitDirty, "boolean");
+    assert.ok(metadata.schemaVersion.length > 0);
+    assert.ok(metadata.generatedAt.length > 0);
+    assert.equal(metadata.generatedAt, "1970-01-01T00:00:01.234Z");
+    assert.equal(metadata.schemaVersion, String(KNOWLEDGE_SCHEMA_VERSION));
+    assert.equal(metadata.gitSha, sha);
+    assert.equal(metadata.gitDirty, false);
+    assert.deepEqual(script.calls, [
+      { args: ["rev-parse", "HEAD"], command: "git" },
+      { args: ["status", "--porcelain"], command: "git" },
+    ]);
+  })
+);
+
+it.effect("run metadata records dirty git status and a schema override", () =>
+  Effect.gen(function* dirtyGitMetadata() {
+    const script = makeProcessScript();
+    script.results.push(gitResult(sha), gitResult(" M README.md\n"));
+    const metadata = yield* collectRunMetadata(
+      DEFAULT_RETRIEVAL_CONFIG,
+      "full"
+    ).pipe(
+      Effect.provide(makeProcessFake(script)),
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromUnknown({ KNOWLEDGE_SCHEMA_VERSION: "next" })
+        )
+      )
+    );
+    assert.equal(metadata.gitSha, sha);
+    assert.equal(metadata.gitDirty, true);
+    assert.equal(metadata.schemaVersion, "next");
+  })
+);
+
+it.effect("run metadata tolerates failed git invocations", () =>
+  Effect.gen(function* unavailableGitMetadata() {
+    const script = makeProcessScript();
+    script.results.push(gitResult(sha, 128), gitResult(" M README.md", 128));
+    const metadata = yield* collectRunMetadata(
+      DEFAULT_RETRIEVAL_CONFIG,
+      "full"
+    ).pipe(Effect.provide(makeProcessFake(script)));
+    const unavailable = yield* collectRunMetadata(
+      DEFAULT_RETRIEVAL_CONFIG,
+      "full"
+    ).pipe(Effect.provide(ProcessDown));
+    for (const result of [metadata, unavailable]) {
+      assert.equal(result.gitSha, "unknown");
+      assert.equal(result.gitDirty, false);
+    }
+  })
+);
+
+it("corpus query labels agree with answerability", () => {
   // Every labeled query must be answerable or explicitly unanswerable.
   for (const query of EVAL_CORPUS_QUERIES) {
     const found = corpusQueryById(query.id);

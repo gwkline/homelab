@@ -166,4 +166,4 @@ export interface RetrievalStore {
   ping?: () => Promise<void>;
 }
 
-export { StoreUnavailableError } from "../../src/store-errors.ts";
+export { StoreUnavailableError } from "../../src/shared/store-error.ts";
