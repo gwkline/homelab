@@ -40,7 +40,7 @@ npm ci
 npm run deploy -w @homelab/bootstrap-iac
 ```
 
-Then run 3.3 and 3.6 and continue from 3.8. The by-hand commands below are what the drill times; use one path or the other, because `helm upgrade` cannot take over the stack's objects.
+Then run 3.3 and 3.6 and continue from 3.8. The by-hand commands below are what the drill times; use one path or the other, because `helm upgrade` cannot take over the objects the stack applies itself.
 
 ### 3.1 Node
 

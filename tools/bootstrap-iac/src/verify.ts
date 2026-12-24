@@ -73,6 +73,23 @@ const expect = (args: string[], wanted: string) => {
   }
 };
 
+// A forced server-side apply would take the namespace selector from the webhook
+// controller, which owns it.
+const refuteForcedWebhooks = () => {
+  for (const kind of ["mutating", "validating"]) {
+    const managers = run("kubectl", [
+      "get",
+      `${kind}webhookconfiguration`,
+      "policy.sigstore.dev",
+      "-o",
+      "jsonpath={.metadata.managedFields[*].manager}",
+    ]);
+    if (managers.includes("alchemy")) {
+      throw new Error(`alchemy manages fields of the ${kind} image webhook`);
+    }
+  }
+};
+
 const check = () => {
   run("kubectl", ["get", "priorityclass", "homelab-platform", "homelab-batch"]);
   for (const [namespace, name] of [
@@ -100,6 +117,7 @@ const check = () => {
     ],
     "exclude-status"
   );
+  refuteForcedWebhooks();
   run("kubectl", ["-n", "tailscale", "get", "deploy/operator"]);
   run("kubectl", ["get", "proxyclass", "homelab", "homelab-console"]);
   for (const namespace of [

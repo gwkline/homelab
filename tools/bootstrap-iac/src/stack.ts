@@ -8,7 +8,7 @@ import * as Output from "alchemy/Output";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import { Effect } from "effect";
 
-import { HardenImagePolicy, Kubectl } from "./actions.ts";
+import { HardenImagePolicy, HelmUpgrade, Kubectl } from "./actions.ts";
 import {
   digest,
   foundations,
@@ -121,21 +121,22 @@ export const bootstrap = (cluster: Cluster) =>
       ["external-secrets-webhook", "external-secrets"]
     );
 
-    const policyValues = readValues("deploy/image-policy/values.yaml");
-    const policyController = yield* Kubernetes.HelmChart("policy-controller", {
+    const policyRevision = [
+      POLICY_CHART_VERSION,
+      readValues("deploy/image-policy/values.yaml"),
+    ];
+    const policyController = yield* HelmUpgrade("policy-controller", {
       chart: "policy-controller",
-      cluster: after(cluster, eso.ready),
-      createNamespace: true,
+      connection: after(cluster, eso.ready),
       namespace: "cosign-system",
-      releaseName: "policy-controller",
       repo: "https://sigstore.github.io/helm-charts",
-      values: policyValues,
+      revision: policyRevision,
+      valuesFile: "deploy/image-policy/values.yaml",
       version: POLICY_CHART_VERSION,
     });
-    const policyRevision = [POLICY_CHART_VERSION, policyValues];
     const policyReady = yield* waitFor(
       "policy-controller-ready",
-      after(cluster, policyController.releaseName, policyController.objects),
+      after(cluster, policyController.ready),
       [rollout("cosign-system", "policy-controller-webhook")],
       policyRevision
     );
