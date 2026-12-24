@@ -26,6 +26,8 @@ export const lucideIcons: Readonly<Record<string, string>> = {
   memoryStick:
     '<path d="M12 12v-2" />\n  <path d="M12 18v-2" />\n  <path d="M16 12v-2" />\n  <path d="M16 18v-2" />\n  <path d="M2 11h1.5" />\n  <path d="M20 18v-2" />\n  <path d="M20.5 11H22" />\n  <path d="M4 18v-2" />\n  <path d="M8 12v-2" />\n  <path d="M8 18v-2" />\n  <rect x="2" y="6" width="20" height="10" rx="2" />',
   menu: '<path d="M4 5h16" />\n  <path d="M4 12h16" />\n  <path d="M4 19h16" />',
+  messageSquare:
+    '<path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z" />',
   moon: '<path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401" />',
   network:
     '<rect x="16" y="16" width="6" height="6" rx="1" />\n  <rect x="2" y="16" width="6" height="6" rx="1" />\n  <rect x="9" y="2" width="6" height="6" rx="1" />\n  <path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3" />\n  <path d="M12 12V8" />',

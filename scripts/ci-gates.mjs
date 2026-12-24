@@ -17,7 +17,11 @@ const required = new Map([
 const tsFixturesJob = "typescript-fixtures";
 const knowledgePostgresJob = "knowledge-postgres";
 const tsFixturesName = "TypeScript fixture tests";
-const nodeFixtureFiles = ["apps/factory/orchestrator/tests/worker-job.test.ts"];
+const nodeFixtureFiles = [
+  "apps/factory/orchestrator/tests/worker-job.test.ts",
+  "apps/factory/worker/tests/brief-validation.test.ts",
+  "apps/factory/worker/tests/entrypoint.test.ts",
+];
 const vitestFixtureSuites = [
   "deploy/image-policy",
   "deploy/policies",
@@ -792,6 +796,7 @@ const scopeFixtures = [
       workspaces: [
         "apps/console",
         "apps/factory/medic",
+        "apps/factory/orchestrator",
         "apps/factory/reviewer",
         "apps/knowledge",
         "packages/api",
@@ -863,6 +868,7 @@ const scopeFixtures = [
         "tools/host-ops",
         "tools/new-job",
         "tools/t3code",
+        "tools/workspace",
       ],
     },
   ],
@@ -901,6 +907,10 @@ const scopeFixtures = [
         "packages/domain",
       ],
     },
+  ],
+  [
+    ["apps/factory/worker/lifecycle.ts"],
+    { shellFixtures: true, typescriptFixtures: true },
   ],
   [
     ["apps/console/web/src/shell.ts"],

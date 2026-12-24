@@ -137,6 +137,21 @@ export const main = (
   }
 };
 
+export const clientMain = (
+  url: string,
+  program: Effect.Effect<number, unknown, Layer.Success<typeof hostLayer>>
+) =>
+  main(
+    url,
+    program.pipe(
+      Effect.tap((code) =>
+        Effect.sync(() => {
+          process.exitCode = code;
+        })
+      )
+    )
+  );
+
 export const ancestors = function* ancestors(file: string) {
   let current = path.dirname(file);
   while (current !== path.dirname(current)) {

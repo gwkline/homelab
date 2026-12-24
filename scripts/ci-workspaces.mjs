@@ -188,6 +188,7 @@ const fixtureInputs = {
     ...renderInputs,
     "apps/factory/lib",
     "apps/factory/orchestrator",
+    "apps/factory/worker",
     "apps/shared",
     "deploy/deployer",
     "deploy/eso",
@@ -401,6 +402,7 @@ const runNativePrelude = async () => {
     ["test", "-w", "apps/knowledge-embedder"],
     ["test", "-w", "apps/factory/collector"],
     ["test", "-w", "apps/factory/github-app"],
+    ["test", "-w", "apps/factory/orchestrator"],
   ];
   const results = await Promise.all(
     commands.map((args) => {

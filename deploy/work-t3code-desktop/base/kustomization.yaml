@@ -17,7 +17,7 @@ configMapGenerator:
   - name: work-desktop-vm-cli
     namespace: work
     files:
-      - work-vm=work-vm-client.sh
+      - work-vm=work-vm-client.mjs
     options:
       disableNameSuffixHash: true
 

@@ -5,6 +5,7 @@
     { "path": "apps/factory/collector" },
     { "path": "apps/factory/github-app" },
     { "path": "apps/factory/medic" },
+    { "path": "apps/factory/orchestrator" },
     { "path": "apps/factory/reviewer" },
     { "path": "apps/factory/security" },
     { "path": "apps/hermes" },
@@ -32,6 +33,7 @@
     { "path": "tools/failover-drill" },
     { "path": "tools/host-ops" },
     { "path": "tools/new-job" },
-    { "path": "tools/t3code" }
+    { "path": "tools/t3code" },
+    { "path": "tools/workspace" }
   ]
 }

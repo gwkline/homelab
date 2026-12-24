@@ -31,11 +31,16 @@ const client = Layer.effect(
 export class SearchLogs extends UiRpc.QueryService<SearchLogs>()(
   "logs/SearchLogs",
   {
-    args: { ...LogSearchInput.fields, revision: Schema.Natural },
+    args: {
+      ...LogSearchInput.fields,
+      live: Schema.Boolean,
+      revision: Schema.Natural,
+    },
     client: LogSearchClient,
     group: LogSearchRpcs,
     idleTimeToLive: "0 seconds",
     persist: false,
+    refetchInterval: (_, { live }) => (live ? "10 seconds" : undefined),
     request: ({ namespace, query, service }) => ({
       payload: { namespace, query, service },
     }),

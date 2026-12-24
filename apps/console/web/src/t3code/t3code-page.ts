@@ -21,7 +21,6 @@ import {
 } from "../workloads/workloads-queries.ts";
 import type { T3CodeRuntime } from "./t3code-model.ts";
 import { t3CodePromptLink, t3CodeRuntimes } from "./t3code-model.ts";
-import { T3CodeNav } from "./t3code-route.ts";
 
 import "./t3code.css";
 
@@ -251,7 +250,7 @@ const T3CodePage = Page.make({
       body:
         rows.length === 0
           ? EmptyState(h, {
-              icon: T3CodeNav.icon,
+              icon: "command",
               reason: inventoryAvailable
                 ? "No T3 Code runtimes observed."
                 : "No runtimes can be shown with the data available.",
@@ -272,7 +271,7 @@ const T3CodePage = Page.make({
         FeedNotice(h, "Launch addresses", services, ingressStatus),
         FeedNotice(h, "Pods", pods, podsStatus)
       ),
-      title: T3CodeNav.label,
+      title: "T3 Code",
       toolbar: rows.some((row) => row.launches.length > 0)
         ? PromptField(h, model.prompt, promptLink.kind === "too-long")
         : null,

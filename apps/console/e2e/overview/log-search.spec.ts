@@ -3,14 +3,15 @@ import { expect } from "playwright/test";
 
 import { test } from "../parity/harness.ts";
 
-test("Logs is discoverable and combines fixture filters on submit", async ({
+test("Activity includes live logs and combines fixture filters on submit", async ({
   console,
   page,
 }) => {
   await page.goto(console.url);
-  await page.getByRole("link", { exact: true, name: "Logs" }).click();
+  await page.getByRole("link", { exact: true, name: "Activity" }).click();
+  await page.getByRole("link", { exact: true, name: "Live logs" }).click();
   await expect(page).toHaveURL(`${console.url}/logs`);
-  await expect(page.getByRole("heading", { name: "Logs" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Live logs" })).toBeVisible();
 
   const text = page.getByLabel("Log text");
   const namespace = page.getByRole("combobox", { name: "Namespace" });
@@ -58,7 +59,7 @@ test("Ctrl+K opens Logs; the search remains usable on a phone", async ({
   const commands = page.getByRole("combobox", { name: "Search commands" });
   await commands.fill("loki");
   await expect(
-    page.getByRole("option", { exact: true, name: "Logs" })
+    page.getByRole("option", { exact: true, name: "Activity: Live logs" })
   ).toBeVisible();
   await commands.press("Enter");
   await expect(page).toHaveURL(`${console.url}/logs`);
@@ -77,4 +78,53 @@ test("Ctrl+K opens Logs; the search remains usable on a phone", async ({
   ).toBe(true);
   const accessibility = await new AxeBuilder({ page }).analyze();
   expect(accessibility.violations).toEqual([]);
+});
+
+test("the live log feed refreshes and can be paused", async ({
+  console,
+  page,
+}) => {
+  await page.clock.install();
+  const requests: unknown[] = [];
+  await page.routeWebSocket("**/rpc/logs", (socket) => {
+    const server = socket.connectToServer();
+    socket.onMessage((frame) => {
+      if (typeof frame === "string" && frame.includes("SearchLogs")) {
+        requests.push(frame);
+      }
+      server.send(frame);
+    });
+  });
+  await page.goto(`${console.url}/logs`);
+  await page.getByRole("button", { name: "Start live feed" }).click();
+  const entries = page
+    .getByRole("list", { name: "Log entries" })
+    .getByRole("listitem");
+  await expect(entries).toHaveCount(4);
+  expect(requests).toHaveLength(1);
+  await expect.poll(() => requests.length, { timeout: 12_000 }).toBe(2);
+  await page.getByRole("button", { name: "Pause live feed" }).click();
+  await expect.poll(() => requests.length).toBe(3);
+  await expect(entries).toHaveCount(4);
+  const pausedAt = requests.length;
+  await page.clock.runFor(11_000);
+  expect(requests).toHaveLength(pausedAt);
+});
+
+test("an unavailable log feed leaves Events accessible", async ({
+  console,
+  page,
+}, testInfo) => {
+  await page.routeWebSocket("**/rpc/logs", (socket) => socket.close());
+  await page.goto(`${console.url}/logs`);
+  await page.getByRole("button", { name: "Start live feed" }).click();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Logs are unavailable" })
+  ).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("chat-log-error.png") });
+  await page
+    .getByRole("navigation", { name: "Activity views" })
+    .getByRole("link", { name: "Events" })
+    .click();
+  await expect(page.getByRole("heading", { name: "Activity" })).toBeVisible();
 });
