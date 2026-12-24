@@ -24,7 +24,7 @@ import { TestClock } from "effect/testing";
 import { deployProgram } from "../src/deploy.ts";
 import { rollbackProgram } from "../src/rollback.ts";
 import { DeployerOutput, deployerExitCode } from "../src/shared.ts";
-import { fakeCommand } from "./fake-command.ts";
+import { fakeCommand, fixtureHttp } from "./fake-command.ts";
 
 const deployCases = [
   ["deploy", 0, "fixture: patched deployment/app"],
@@ -80,7 +80,7 @@ const src = path.join(import.meta.dirname, "../src");
 const fixtures = path.join(import.meta.dirname, "fake-command.ts");
 const execFileAsync = promisify(execFile);
 
-const setupCli = (tmp: string) => {
+const setupCli = (tmp: string, kind: "deploy" | "rollback") => {
   const work = path.join(tmp, "work");
   const fixtureDeploy = path.join(tmp, "deploy.mjs");
   writeFileSync(
@@ -88,10 +88,17 @@ const setupCli = (tmp: string) => {
     `
     import { deployProgram } from ${JSON.stringify(pathToFileURL(path.join(src, "deploy.ts")).href)};
     import { runMain } from ${JSON.stringify(pathToFileURL(path.join(src, "shared.ts")).href)};
-    runMain(import.meta.url, deployProgram(process.env.FIXTURE_WORK));
+    import { withFixtureHttp } from ${JSON.stringify(pathToFileURL(fixtures).href)};
+    runMain(import.meta.url, deployProgram(process.env.FIXTURE_WORK).pipe(
+      withFixtureHttp(process.env.FIXTURE_CASE, process.env.FIXTURE_TRACE)
+    ));
   `
   );
-  for (const tool of ["git", "gh", "curl", "kubectl"]) {
+  const commands =
+    kind === "deploy"
+      ? ["git", "gh", "curl", "jq", "kubectl"]
+      : ["git", "gh", "kubectl"];
+  for (const tool of commands) {
     writeFileSync(
       path.join(tmp, tool),
       '#!/bin/sh\nexec "$FIXTURE_NODE" "$FIXTURE_FAKE" "${0##*/}" "$@"\n',
@@ -142,7 +149,11 @@ const setupCli = (tmp: string) => {
 const outputStream = (text: string) =>
   text === "" ? Stream.empty : Stream.encodeText(Stream.make(text));
 
-const fixtureSpawner = (scenario: string, trace: string) =>
+const fixtureSpawner = (
+  scenario: string,
+  trace: string,
+  kind: "deploy" | "rollback"
+) =>
   Layer.effect(
     ChildProcessSpawner,
     ChildProcessSpawner.pipe(
@@ -150,6 +161,10 @@ const fixtureSpawner = (scenario: string, trace: string) =>
         make(
           Effect.fnUntraced(function* spawnFixture(command) {
             assert.ok(ChildProcess.isStandardCommand(command));
+            if (kind === "deploy") {
+              assert.notEqual(command.command, "curl");
+              assert.notEqual(command.command, "jq");
+            }
             if (command.command === "jq") {
               return yield* live.spawn(command);
             }
@@ -208,8 +223,9 @@ const runInProcess = (
   const trace = path.join(tmp, "trace");
   writeFileSync(trace, "");
   const runtime = ProcessLive.pipe(
-    Layer.provideMerge(fixtureSpawner(scenario, trace)),
-    Layer.merge(NodeFileSystem.layer)
+    Layer.provideMerge(fixtureSpawner(scenario, trace, kind)),
+    Layer.merge(NodeFileSystem.layer),
+    Layer.merge(fixtureHttp(scenario, trace))
   );
   const program =
     kind === "deploy" ? deployProgram(path.join(tmp, "work")) : rollbackProgram;
@@ -250,7 +266,7 @@ const runScenario = (
   signal: AbortSignal
 ) => {
   if (scenario === "deploy" || scenario === "rollback-denied") {
-    const { fixtureDeploy, run } = setupCli(tmp);
+    const { fixtureDeploy, run } = setupCli(tmp, kind);
     return run(
       scenario,
       kind === "deploy" ? fixtureDeploy : path.join(src, "rollback.ts")
@@ -258,6 +274,23 @@ const runScenario = (
   }
   return runInProcess(tmp, scenario, kind, signal);
 };
+
+const deployGolden = (golden: { trace: string; stderr: string }) => ({
+  ...golden,
+  trace: golden.trace
+    .replaceAll(
+      '{"tool":"curl","argv":["-fsS",',
+      '{"tool":"http","argv":["GET",'
+    )
+    .replaceAll(
+      '{"tool":"curl","argv":["-fsSI",',
+      '{"tool":"http","argv":["HEAD",'
+    ),
+  stderr: golden.stderr.replace(
+    /^(?:jq: [^\n]*|fixture: (?:E2E )?workflow runs forbidden|fixture: tag listing forbidden)\n/u,
+    ""
+  ),
+});
 
 const registerScenarios = () => {
   for (const [kind, cases] of [
@@ -276,9 +309,15 @@ const registerScenarios = () => {
           )
         );
         return runScenario(tmp, scenario, kind, t.signal).then((ts) => {
-          assert.deepEqual(ts, golden);
+          assert.deepEqual(
+            ts,
+            kind === "deploy" ? deployGolden(golden) : golden
+          );
           assert.equal(ts.status, status, ts.stderr);
           assert.ok((ts.stdout + ts.stderr + ts.trace).includes(expected));
+          if (kind === "deploy") {
+            assert.doesNotMatch(ts.trace, /"tool":"(?:curl|jq)"/u);
+          }
           if (scenario === "deploy") {
             assert.match(
               ts.stdout,
@@ -337,6 +376,27 @@ describe(
   { concurrency: Math.min(4, availableParallelism()) },
   registerScenarios
 );
+
+for (const [scenario, expected] of [
+  ["null-tags", "no green build"],
+  ["missing-tags", "no green build"],
+  ["invalid-tags", "cannot list the tags"],
+  ["invalid-token", "cannot list the tags"],
+  ["invalid-link", "cannot list the tags"],
+  ["digest-denied", "cannot resolve"],
+] as const) {
+  test(`deployer registry response: ${scenario}`, (t) => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "deployer-registry-"));
+    t.after(() => rmSync(tmp, { recursive: true, force: true }));
+    return runInProcess(tmp, scenario, "deploy", t.signal).then(
+      ({ status, stderr, trace }) => {
+        assert.equal(status, 1, stderr);
+        assert.ok(stderr.startsWith(expected), stderr);
+        assert.doesNotMatch(trace, /"apply"/u);
+      }
+    );
+  });
+}
 
 for (const [scenario, time, expected] of [
   ["desktop-window-closed", "2026-01-01T07:59:59Z", "not submitted"],

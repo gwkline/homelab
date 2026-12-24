@@ -1,7 +1,8 @@
 import path from "node:path";
 
-import { DateTime, Effect } from "effect";
+import { DateTime, Effect, Schema } from "effect";
 import { FileSystem } from "effect/FileSystem";
+import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 
 import {
   check,
@@ -11,13 +12,11 @@ import {
   ExitCode,
   fail,
   goodRolloutPatch,
-  jq,
   out,
   report,
   runMain,
   spawn,
   stripNewlines,
-  workflowRuns,
 } from "./shared.ts";
 
 const repo = "gwkline/homelab";
@@ -57,43 +56,64 @@ const lines = (text: string) =>
   text === "" ? [] : text.replace(/\n$/u, "").split("\n");
 const secondWord = (line: string) => line.trim().split(/\s+/u)[1] ?? "";
 
-const readRuns = Effect.fnUntraced(function* readRuns(
-  workflow: "ci" | "e2e",
-  work: string,
-  cwd: string
-) {
-  const fs = yield* FileSystem;
-  const runsFile = path.join(work, `${workflow}-runs.json`);
+const WorkflowRuns = Schema.Struct({
+  workflow_runs: Schema.Array(
+    Schema.Struct({
+      conclusion: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      event: Schema.optionalKey(Schema.String),
+      head_sha: Schema.String,
+      status: Schema.String,
+    })
+  ),
+});
+const RegistryToken = Schema.Struct({ token: Schema.String });
+const RegistryTags = Schema.Struct({
+  tags: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))),
+});
+const workloadIdentity = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      metadata: Schema.Struct({ generation: Schema.Int, uid: Schema.String }),
+    })
+  )
+);
+const registry = "https://ghcr.io";
+const manifestTypes =
+  "application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json";
+const http = HttpClient.HttpClient.pipe(
+  Effect.map(HttpClient.filterStatus((status) => status < 400))
+);
+
+const readRuns = Effect.fnUntraced(function* readRuns(workflow: "ci" | "e2e") {
+  const client = yield* http;
   const label = workflow.toUpperCase();
-  const fetched = yield* report(
-    yield* spawn(
-      "curl",
-      [
-        "-fsS",
-        "-o",
-        runsFile,
-        `https://api.github.com/repos/${repo}/actions/workflows/${workflow}.yaml/runs?branch=main&per_page=100`,
-      ],
-      { cwd }
+  const body = yield* client
+    .get(
+      `https://api.github.com/repos/${repo}/actions/workflows/${workflow}.yaml/runs?branch=main&per_page=100`
+    )
+    .pipe(
+      Effect.flatMap((response) => response.text),
+      Effect.catch(() =>
+        fail(`cannot read ${label} runs from the GitHub API; applying nothing`)
+      )
+    );
+  const runs = yield* Schema.decodeEffect(Schema.fromJsonString(WorkflowRuns))(
+    body
+  ).pipe(
+    Effect.catch(() =>
+      fail(`cannot parse ${label} runs from the GitHub API; applying nothing`)
     )
   );
-  if (fetched.exitCode !== 0) {
-    return yield* fail(
-      `cannot read ${label} runs from the GitHub API; applying nothing`
-    );
-  }
-  const runs = yield* report(
-    yield* workflowRuns(workflow, yield* fs.readFileString(runsFile))
-  );
-  if (runs.exitCode !== 0) {
-    return yield* fail(
-      `cannot parse ${label} runs from the GitHub API; applying nothing`
-    );
-  }
-  return lines(runs.stdout).map((line) => {
-    const [sha = "", status = "", conclusion = ""] = line.trim().split(/\s+/u);
-    return { conclusion, sha, status };
-  });
+  return runs.workflow_runs
+    .filter(
+      ({ event }) =>
+        workflow !== "e2e" || event === "push" || event === "workflow_dispatch"
+    )
+    .map(({ head_sha, status, conclusion }) => ({
+      conclusion: conclusion ?? "none",
+      sha: head_sha,
+      status,
+    }));
 });
 
 const workflowState = (
@@ -169,73 +189,45 @@ const workloads = (text: string) =>
     return [{ name: `${kind.toLowerCase()}/${name}`, ns }];
   });
 
-const ghcrToken = Effect.fnUntraced(function* ghcrToken(
-  image: string,
-  cwd: string
-) {
-  const response = yield* report(
-    yield* spawn(
-      "curl",
-      ["-fsS", `https://ghcr.io/token?scope=repository:${image}:pull`],
-      { cwd }
-    )
-  );
-  return (
-    response.stdout.match(/"token":"(?<token>[^"]*)"/u)?.groups?.token ?? ""
-  );
+const ghcrToken = Effect.fnUntraced(function* ghcrToken(image: string) {
+  const client = yield* http;
+  return yield* client
+    .get(`${registry}/token?scope=repository:${image}:pull`)
+    .pipe(
+      Effect.flatMap(HttpClientResponse.schemaBodyJson(RegistryToken)),
+      Effect.map(({ token }) => token),
+      Effect.orElseSucceed(() => "")
+    );
 });
 
 const imageTag = Effect.fnUntraced(function* imageTag(
   image: string,
-  cwd: string,
   candidates: readonly string[]
 ) {
-  const fs = yield* FileSystem;
-  const token = yield* ghcrToken(image, cwd);
-  const tags = yield* Effect.scoped(
-    Effect.gen(function* tags() {
-      const dir = yield* fs.makeTempDirectoryScoped();
-      const page = path.join(dir, "tags");
-      const headers = path.join(dir, "headers");
-      const found = new Set<string>();
-      let next = `/v2/${image}/tags/list?n=1000`;
-      while (next) {
-        const result = yield* report(
-          yield* spawn(
-            "curl",
-            [
-              "-fsS",
-              "-D",
-              headers,
-              "-o",
-              page,
-              "-H",
-              "@-",
-              `https://ghcr.io${next}`,
-            ],
-            { cwd, stdin: `Authorization: Bearer ${token}\n` }
-          )
-        );
-        if (result.exitCode !== 0) {
-          return yield* fail(
-            `cannot list the tags of ghcr.io/${image}; applying nothing`
-          );
-        }
-        const body = yield* fs.readFileString(page);
-        for (const match of body.matchAll(/"(?<tag>sha-[0-9a-f]+)"/gu)) {
-          if (match.groups?.tag !== undefined) {
-            found.add(match.groups.tag);
-          }
-        }
-        const responseHeaders = yield* fs.readFileString(headers);
-        next =
-          responseHeaders.match(/^link: <(?<next>[^>]*)>/imu)?.groups?.next ??
-          "";
-      }
-      return found;
-    })
-  );
-  const tag = candidates.find((candidate) => tags.has(candidate));
+  const client = yield* http;
+  const token = yield* ghcrToken(image);
+  const headers = { authorization: `Bearer ${token}` };
+  const cannotList = `cannot list the tags of ghcr.io/${image}; applying nothing`;
+  const found = new Set<string>();
+  let next = `/v2/${image}/tags/list?n=1000`;
+  while (next) {
+    const url = URL.parse(next, registry);
+    if (url?.origin !== registry) {
+      return yield* fail(cannotList);
+    }
+    const response = yield* client
+      .get(url, { headers })
+      .pipe(Effect.catch(() => fail(cannotList)));
+    const { tags } = yield* HttpClientResponse.schemaBodyJson(RegistryTags)(
+      response
+    ).pipe(Effect.catch(() => fail(cannotList)));
+    for (const tag of tags ?? []) {
+      found.add(tag);
+    }
+    next =
+      response.headers.link?.match(/^<(?<next>[^>]*)>/u)?.groups?.next ?? "";
+  }
+  const tag = candidates.find((candidate) => found.has(candidate));
   if (tag === undefined) {
     return yield* fail(
       `no green build of ghcr.io/${image} in the last ${
@@ -248,31 +240,19 @@ const imageTag = Effect.fnUntraced(function* imageTag(
 
 const ghcrDigest = Effect.fnUntraced(function* ghcrDigest(
   image: string,
-  tag: string,
-  cwd: string
+  tag: string
 ) {
-  const token = yield* ghcrToken(image, cwd);
-  const response = yield* report(
-    yield* spawn(
-      "curl",
-      [
-        "-fsSI",
-        "-H",
-        "@-",
-        "-H",
-        "Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json",
-        `https://ghcr.io/v2/${image}/manifests/${tag}`,
-      ],
-      { cwd, stdin: `Authorization: Bearer ${token}\n` }
-    )
-  );
-  const digest = response.stdout.match(
-    /^docker-content-digest: (?<digest>[^\r\n]+)/imu
-  )?.groups?.digest;
+  const client = yield* http;
+  const token = yield* ghcrToken(image);
+  const cannotResolve = `cannot resolve ghcr.io/${image}:${tag}; applying nothing`;
+  const response = yield* client
+    .head(`${registry}/v2/${image}/manifests/${tag}`, {
+      headers: { accept: manifestTypes, authorization: `Bearer ${token}` },
+    })
+    .pipe(Effect.catch(() => fail(cannotResolve)));
+  const digest = response.headers["docker-content-digest"];
   if (!digest) {
-    return yield* fail(
-      `cannot resolve ghcr.io/${image}:${tag}; applying nothing`
-    );
+    return yield* fail(cannotResolve);
   }
   return digest;
 });
@@ -285,9 +265,16 @@ const syncWorkload = Effect.fnUntraced(function* syncWorkload(
 ) {
   const args = ["-n", ns];
   const get = ["-n", ns, "get", name, "-o", "json"];
-  const snapshot = yield* check(yield* command("kubectl", get, { cwd }));
-  const identityFilter = ["-ec", "[.metadata.uid, .metadata.generation]"];
-  const identity = yield* check(yield* jq(identityFilter, snapshot));
+  const identity = Effect.fnUntraced(function* identity(input: string) {
+    const decoded = yield* Effect.result(workloadIdentity(input));
+    if (decoded._tag === "Failure") {
+      return yield* fail(`cannot read workload identity for ${ns}/${name}`);
+    }
+    return decoded.success.metadata;
+  });
+  const snapshot = yield* identity(
+    yield* check(yield* command("kubectl", get, { cwd }))
+  );
   yield* check(
     yield* command(
       "kubectl",
@@ -299,7 +286,11 @@ const syncWorkload = Effect.fnUntraced(function* syncWorkload(
   let output = "";
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const current = yield* check(yield* command("kubectl", get, { cwd }));
-    if (identity !== (yield* check(yield* jq(identityFilter, current)))) {
+    const observed = yield* identity(current);
+    if (
+      observed.uid !== snapshot.uid ||
+      observed.generation !== snapshot.generation
+    ) {
       return false;
     }
     const at = DateTime.formatIso(yield* DateTime.now).replace(/\.\d+Z$/u, "Z");
@@ -342,8 +333,8 @@ const applyBatch = Effect.fnUntraced(function* applyBatch(
   ].toSorted();
   for (const ref of refs) {
     const image = ref.slice("ghcr.io/".length, -":latest".length);
-    const tag = yield* imageTag(image, cwd, candidates);
-    const digest = yield* ghcrDigest(image, tag, cwd);
+    const tag = yield* imageTag(image, candidates);
+    const digest = yield* ghcrDigest(image, tag);
     yield* out(`ghcr.io/${image}:${tag} -> ${digest}\n`);
     rendered = rendered.replaceAll(ref, `ghcr.io/${image}@${digest}`);
   }
@@ -417,8 +408,8 @@ export const deployProgram = (work = "/tmp/deployer") =>
         )
       )
     );
-    const ci = yield* readRuns("ci", work, cwd);
-    const e2e = yield* readRuns("e2e", work, cwd);
+    const ci = yield* readRuns("ci");
+    const e2e = yield* readRuns("e2e");
     const green = new Set(
       ci
         .filter(({ conclusion }) => conclusion === "success")
@@ -530,5 +521,8 @@ export const deployProgram = (work = "/tmp/deployer") =>
 
 runMain(
   import.meta.url,
-  Effect.suspend(() => deployProgram())
+  Effect.suspend(() => deployProgram()).pipe(
+    Effect.provide(FetchHttpClient.layer),
+    Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" })
+  )
 );
