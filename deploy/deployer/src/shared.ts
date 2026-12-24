@@ -1,11 +1,12 @@
 import { realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import { Process } from "@homelab/process";
 import type { Command, CommandSpec } from "@homelab/process/command";
 import { ProcessLive } from "@homelab/process/live";
-import { Context, Effect, Layer, Stream } from "effect";
+import { Context, Effect, Layer, Schema, Stream } from "effect";
 import type { FileSystem } from "effect/FileSystem";
 import { ChildProcess } from "effect/process";
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
@@ -74,7 +75,7 @@ const capture = <E>(stream: Stream.Stream<Uint8Array, E>) =>
   );
 
 export const spawn = Effect.fnUntraced(function* spawn(
-  name: "jq" | "curl" | "kubectl",
+  name: "jq" | "kubectl",
   args: readonly string[],
   options: Options = {},
   mode?: "combined" | "stderr"
@@ -140,74 +141,145 @@ const template = `def template:
   .spec.template | del(.metadata.annotations["kubectl.kubernetes.io/restartedAt"]) |
   if .metadata.annotations == {} then del(.metadata.annotations) else . end;`;
 
-export const workflowRuns = (workflow: "ci" | "e2e", input: string) =>
-  jq(
-    [
-      "-esj",
-      "--arg",
-      "workflow",
-      workflow,
-      `
-    if length != 1 or (.[0].workflow_runs | type) != "array" then
-      error("expected one workflow runs response")
-    else
-      .[0].workflow_runs
-      | map(select($workflow != "e2e" or .event == "push" or .event == "workflow_dispatch")
-          | "\\(.head_sha) \\(.status) \\(.conclusion // "none")\\n")
-      | join("")
-    end
-  `,
-    ],
-    input
-  );
+const RevisionAnnotation = "deployer.homelab/revision";
+const HistoryAnnotation = "deployer.homelab/history";
+const IntentAnnotation = "deployer.homelab/intent";
+const decodeObject = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.JsonObject)
+);
+const decodeItems = Schema.decodeUnknownEffect(Schema.Array(Schema.JsonObject));
+const decodeJsonObject = Schema.decodeUnknownEffect(Schema.JsonObject);
+const decodeOptionalObject = Schema.decodeUnknownEffect(
+  Schema.NullOr(Schema.JsonObject)
+);
+const encodeObject = Schema.encodeEffect(
+  Schema.fromJsonString(Schema.JsonObject)
+);
+const encodeManifest = Schema.encodeEffect(
+  Schema.fromJsonString(Schema.JsonObject, { space: 2 })
+);
+const annotations = (metadata: Schema.JsonObject) =>
+  decodeOptionalObject(metadata.annotations ?? null);
 
-export const deployerObjects = (revision: string, input: string) =>
-  jq(
-    [
-      "-s",
-      "--arg",
-      "revision",
-      revision,
-      `
-    {apiVersion: "v1", kind: "List", items: [
-      .[] | (if .kind == "List" then .items[] else . end) |
-      if .kind == "Deployment" or .kind == "StatefulSet" then
-        (del(.spec.template, .status, .metadata.creationTimestamp) | tojson) as $intent |
-        .metadata.annotations += {"deployer.homelab/revision": $revision, "deployer.homelab/intent": $intent}
-      else . end
-    ]}
-  `,
-    ],
-    input
-  );
+const decorateWorkload = Effect.fnUntraced(function* decorateWorkload(
+  revision: string,
+  object: Schema.JsonObject
+) {
+  if (object.kind !== "Deployment" && object.kind !== "StatefulSet") {
+    return object;
+  }
+  const metadata = yield* decodeJsonObject(object.metadata);
+  const spec = yield* decodeJsonObject(object.spec);
+  const existing = yield* annotations(metadata);
+  const { creationTimestamp: _creationTimestamp, ...intentMetadata } = metadata;
+  const { template: _template, ...intentSpec } = spec;
+  const { status: _status, ...rest } = object;
+  const intent = yield* encodeObject({
+    ...rest,
+    metadata: intentMetadata,
+    spec: intentSpec,
+  });
+  return {
+    ...object,
+    metadata: {
+      ...metadata,
+      annotations: {
+        ...existing,
+        [RevisionAnnotation]: revision,
+        [IntentAnnotation]: intent,
+      },
+    },
+  };
+});
 
-export const goodRolloutPatch = (revision: string, at: string, input: string) =>
-  jq(
-    [
-      "-ec",
-      "--arg",
-      "revision",
-      revision,
-      "--arg",
-      "at",
-      at,
-      `
-    ${template}
-    .metadata as $meta |
-    select($meta.annotations["deployer.homelab/revision"] == $revision) |
-    ($meta.annotations["deployer.homelab/history"] // "{}" | fromjson) as $history |
-    template as $template |
-    (if $history.good.template == $template then $history
-     else {good: {revision: $revision, at: $at, template: $template}, previous: $history.good}
-     end) as $next |
-    {metadata: {resourceVersion: $meta.resourceVersion, annotations: {
-      "deployer.homelab/history": ($next | tojson),
-      "deployer.homelab/synced-at": $at
-    }}}
-  `,
-    ],
-    input
-  );
+export const deployerObjects = Effect.fnUntraced(
+  function* deployerObjects(revision: string, input: string) {
+    const items: Schema.JsonObject[] = [];
+    // kubectl's JSON printer starts each top-level object on its own unindented line.
+    const documents =
+      input.trim() === "" ? [] : input.trim().split(/\n(?=\{)/u);
+    for (const document of documents) {
+      const object = yield* decodeObject(document);
+      const objects =
+        object.kind === "List" ? yield* decodeItems(object.items) : [object];
+      for (const item of objects) {
+        items.push(yield* decorateWorkload(revision, item));
+      }
+    }
+    // oxlint-disable-next-line sort-keys -- Keep the pinned manifest's serialization stable.
+    const stdout = yield* encodeManifest({
+      apiVersion: "v1",
+      kind: "List",
+      items,
+    });
+    return {
+      exitCode: 0,
+      stderr: "",
+      stdout: `${stdout}\n`,
+    };
+  },
+  Effect.orElseSucceed(() => ({
+    exitCode: 4,
+    stderr: "cannot parse rendered objects from kubectl\n",
+    stdout: "",
+  }))
+);
+
+const rolloutTemplate = Effect.fnUntraced(function* rolloutTemplate(
+  spec: Schema.JsonObject
+) {
+  const pod = yield* decodeOptionalObject(spec.template ?? null);
+  const metadata = yield* decodeOptionalObject(pod?.metadata ?? null);
+  const existing = metadata && (yield* annotations(metadata));
+  if (!existing) {
+    return pod;
+  }
+  const { "kubectl.kubernetes.io/restartedAt": _restart, ...remaining } =
+    existing;
+  if (Object.keys(remaining).length > 0) {
+    return { ...pod, metadata: { ...metadata, annotations: remaining } };
+  }
+  const { annotations: _annotations, ...rest } = metadata ?? {};
+  return { ...pod, metadata: rest };
+});
+
+export const goodRolloutPatch = Effect.fnUntraced(
+  function* goodRolloutPatch(revision: string, at: string, input: string) {
+    const workload = yield* decodeObject(input);
+    const metadata = yield* decodeJsonObject(workload.metadata);
+    const existing = yield* annotations(metadata);
+    if (existing?.[RevisionAnnotation] !== revision) {
+      return { exitCode: 4, stderr: "", stdout: "" };
+    }
+    const history = yield* decodeObject(existing[HistoryAnnotation] ?? "{}");
+    const good = yield* decodeOptionalObject(history.good ?? null);
+    const pod = yield* rolloutTemplate(yield* decodeJsonObject(workload.spec));
+    const next = isDeepStrictEqual(good?.template ?? null, pod)
+      ? history
+      : {
+          // oxlint-disable-next-line sort-keys -- Keep the stored history annotation's serialization stable.
+          good: { revision, at, template: pod },
+          previous: good,
+        };
+    const encodedHistory = yield* encodeObject(next);
+    const stdout = yield* encodeObject({
+      // oxlint-disable-next-line sort-keys -- Keep the rollout patch's serialization stable.
+      metadata: {
+        resourceVersion: metadata.resourceVersion ?? null,
+        annotations: {
+          [HistoryAnnotation]: encodedHistory,
+          "deployer.homelab/synced-at": at,
+        },
+      },
+    });
+    return { exitCode: 0, stderr: "", stdout };
+  },
+  Effect.orElseSucceed(() => ({
+    exitCode: 5,
+    stderr: "cannot read rollout history from kubectl\n",
+    stdout: "",
+  }))
+);
 
 export const rollbackManifest = (request: string, input: string) =>
   jq(
