@@ -1,4 +1,4 @@
-# Factory orchestrator: Node runtime for knowledge context and the reclaimer.
+# Factory Effect tick, knowledge context and reclaimer.
 FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS reclaimer-build
 WORKDIR /src
 COPY package.json package-lock.json ./
@@ -29,13 +29,15 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 COPY apps/factory/orchestrator/package.json apps/factory/orchestrator/
 COPY packages/domain/package.json packages/domain/
+COPY packages/process/package.json packages/process/
 RUN npm ci -w apps/factory/orchestrator --omit=dev --no-audit --no-fund && npm cache clean --force
 COPY packages/domain/src/ packages/domain/src/
-COPY apps/factory/orchestrator/knowledge-context.ts apps/factory/orchestrator/
-WORKDIR /orch
+COPY packages/process/src/ packages/process/src/
+COPY apps/factory/orchestrator/commands.ts apps/factory/orchestrator/ledger.ts apps/factory/orchestrator/publish.ts apps/factory/orchestrator/tick.ts apps/factory/orchestrator/worker.ts apps/factory/orchestrator/worker-job.ts apps/factory/orchestrator/knowledge-context.sh apps/factory/orchestrator/knowledge-context.ts apps/factory/orchestrator/
 COPY --from=reclaimer-build /reclaimer.mjs /orch/reclaimer.mjs
-COPY apps/factory/orchestrator/run.sh apps/factory/orchestrator/marker.sh apps/factory/orchestrator/knowledge-context.sh apps/factory/orchestrator/run-reclaimer.sh apps/factory/orchestrator/worker-job.jq /orch/
-RUN ln -s /app/apps/factory/orchestrator/knowledge-context.ts /orch/knowledge-context.ts
-RUN chmod +x /orch/run.sh /orch/knowledge-context.sh /orch/run-reclaimer.sh
+COPY --chmod=755 apps/factory/orchestrator/run-reclaimer.sh /orch/
+RUN ln -s /app/apps/factory/orchestrator/knowledge-context.sh /orch/knowledge-context.sh \
+  && ln -s /app/apps/factory/orchestrator/knowledge-context.ts /orch/knowledge-context.ts
+ENV HOME=/home/nonroot
 USER 1000:1000
-ENTRYPOINT ["/orch/run.sh"]
+ENTRYPOINT ["node", "/app/apps/factory/orchestrator/tick.ts"]

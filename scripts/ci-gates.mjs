@@ -17,8 +17,10 @@ const required = new Map([
 const tsFixturesJob = "typescript-fixtures";
 const knowledgePostgresJob = "knowledge-postgres";
 const tsFixturesName = "TypeScript fixture tests";
+const workerJobFixture = "apps/factory/orchestrator/tests/worker-job.test.ts";
+const workerJobRunner =
+  "node_modules/.bin/vitest run --project factory-orchestrator";
 const nodeFixtureFiles = [
-  "apps/factory/orchestrator/tests/worker-job.test.ts",
   "apps/factory/worker/tests/brief-validation.test.ts",
   "apps/factory/worker/tests/entrypoint.test.ts",
 ];
@@ -43,6 +45,19 @@ const tsFixtureProblems = (step) => {
     );
   }
   const run = String(step.run);
+  if (
+    !run.split("\n").some((line) => {
+      const command = line.trim();
+      return (
+        command.startsWith(`${workerJobRunner} `) &&
+        command.split(/\s+/u).includes(workerJobFixture)
+      );
+    })
+  ) {
+    problems.push(
+      `${tsFixturesJob}: TypeScript fixtures must run ${workerJobFixture} with Vitest`
+    );
+  }
   const nodeArgs = new Set(
     run.split("\n").flatMap((line) => {
       const [command, flag, ...args] = line.trim().split(/\s+/u);
@@ -839,9 +854,14 @@ const scopeFixtures = [
   [["tools/resource-guard/build.sh"], { shellFixtures: true }],
   [["deploy/example/tests/smoke.test.sh"], { shellFixtures: true }],
   [["scripts/run-shell-fixtures.sh"], { shellFixtures: true }],
+  [
+    ["scripts/ci/run-shell-fixtures.ts"],
+    { shellFixtures: true, workspaces: ["scripts/ci"] },
+  ],
   [["tools/postgres-ops/tests/fixture.test.ts"], { typescriptFixtures: true }],
   [["scripts/tailnet.jq"], { typescriptFixtures: true }],
   [["scripts/verify.sh"], { deployer: true }],
+  [["scripts/ci/verify.ts"], { deployer: true, workspaces: ["scripts/ci"] }],
   [
     ["packages/process/src/live.ts"],
     {
@@ -853,6 +873,7 @@ const scopeFixtures = [
       workspaces: [
         "apps/console",
         "apps/factory/medic",
+        "apps/factory/orchestrator",
         "apps/factory/reviewer",
         "apps/factory/security",
         "apps/hermes",
@@ -903,9 +924,19 @@ const scopeFixtures = [
       typescriptFixtures: true,
       workspaces: [
         "apps/factory/collector",
+        "apps/factory/orchestrator",
         "apps/factory/reviewer",
         "packages/domain",
       ],
+    },
+  ],
+  [
+    ["deploy/factory/base/profile-code-pr.yaml"],
+    {
+      photos: true,
+      shellFixtures: true,
+      typescriptFixtures: true,
+      workspaces: ["apps/factory/orchestrator"],
     },
   ],
   [
@@ -1040,7 +1071,6 @@ for (const [label, env, responses, expected] of baseFixtures) {
 
 const workflow = YAML.parse(readFileSync(".github/workflows/ci.yaml", "utf-8"));
 const e2e = YAML.parse(readFileSync(".github/workflows/e2e.yaml", "utf-8"));
-const [nodeFixture] = nodeFixtureFiles;
 const [fixtureSuite] = vitestFixtureSuites;
 const fixtures = [
   [missingUnitFixture(workflow), "Unit tests (including Console)"],
@@ -1065,9 +1095,9 @@ const fixtures = [
   [
     changedTypeScriptFixtures(workflow, (step) => ({
       ...step,
-      run: step.run.replace(nodeFixture, ""),
+      run: step.run.replace(workerJobFixture, ""),
     })),
-    `TypeScript fixtures must run node --test ${nodeFixture}`,
+    `TypeScript fixtures must run ${workerJobFixture} with Vitest`,
   ],
   [
     changedTypeScriptFixtures(workflow, (step) => ({
@@ -1214,12 +1244,14 @@ for (const [fixture, expected] of fixtures) {
     process.exit(1);
   }
 }
-const reorderedNodeFixtures = changedTypeScriptFixtures(workflow, (step) => ({
+const workerJobWithOptions = changedTypeScriptFixtures(workflow, (step) => ({
   ...step,
-  run: step.run.replace("node --test ", "node --test new.test.ts "),
+  run: step.run.replace(workerJobFixture, `--reporter=dot ${workerJobFixture}`),
 }));
-if (problemsFor(reorderedNodeFixtures).length) {
-  console.error("ci gates: reordered Node fixtures were rejected");
+if (problemsFor(workerJobWithOptions).length) {
+  console.error(
+    "ci gates: Worker Job fixture with additional options was rejected"
+  );
   process.exit(1);
 }
 const missingRuntimeDependency = structuredClone(e2e);

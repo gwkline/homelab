@@ -317,7 +317,7 @@ jobs:
           ) > "$RUNNER_TEMP/host-storage-fixtures.log" 2>&1 &
           host_pid=$!
           (
-            node --test apps/factory/orchestrator/tests/worker-job.test.ts
+            node_modules/.bin/vitest run --project factory-orchestrator apps/factory/orchestrator/tests/worker-job.test.ts
             npm --prefix tools/skills run build
             node --test apps/factory/worker/tests/brief-validation.test.ts apps/factory/worker/tests/entrypoint.test.ts
             for suite in deploy/image-policy deploy/policies deploy/tailscale \

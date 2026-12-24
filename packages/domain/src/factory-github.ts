@@ -142,7 +142,7 @@ export const FactoryPullRequest = Schema.Struct({
 export type FactoryPullRequest = typeof FactoryPullRequest.Type;
 
 // Statuses the orchestrator writes into the run marker (update_status in
-// apps/factory/orchestrator/run.sh); a run's label and its marker must agree.
+// apps/factory/orchestrator/tick.ts); a run's label and its marker must agree.
 export const FactoryMarkerStatus = Schema.Literals([
   "cannot attempt",
   "failed",

@@ -66,7 +66,7 @@ class ReclaimerError extends Data.TaggedError("ReclaimerError")<{
   readonly code: number;
   readonly message: string;
 }> {
-  readonly [Runtime.errorExitCode] = this.code;
+  override readonly [Runtime.errorExitCode] = this.code;
 }
 
 const fail = (message: string, code = 1) =>
