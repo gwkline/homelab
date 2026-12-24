@@ -59,7 +59,8 @@ Accounting for every in-scope file before the rebuild (see the draft PR descript
 | `reviewer/run-reviewer.sh` | verdict comments, auto-merge | review.test.sh (see tests/reviewer) | port |
 | `reviewer/run-sweeper.sh` (399) | stalled-PR sweeper | sweeper.test.sh (319) | port |
 | `medic/*` | red-PR repair dispatch | medic.test.sh (497) | port |
-| `worker/entrypoint.sh` (616), `prepare.sh` | worker contract, clone isolation, exit codes | entrypoint.test.sh (319), context-eval.sh | port (worker runtime stays shell-thin where the agent CLIs require it; brief.json contract Schema-validated; see PR notes) |
+| `worker/entrypoint.sh` (616) | worker contract, exit codes | entrypoint.test.sh (319), context-eval.sh | port (worker runtime stays shell-thin where the agent CLIs require it; brief.json contract Schema-validated; see PR notes) |
+| `worker/prepare.ts` | isolated clone and optional skills sync | prepare.test.sh, entrypoint.test.sh | ported; `/usr/local/bin/prepare` invokes the Effect CLI in both worker images |
 | `worker/brief.schema.json` | the brief contract | entrypoint tests | port (Schema single source; JSON schema generated) |
 | `security/entrypoint.ts` | deterministic scanners | `entrypoint.test.ts` | ported (shell shim retained for the existing shellcheck invocation) |
 
