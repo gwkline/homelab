@@ -475,7 +475,7 @@ export const runWorker = Effect.fnUntraced(function* runWorker(
     if (!prepared) {
       const prepare = (yield* isFile("/usr/local/bin/prepare"))
         ? "/usr/local/bin/prepare"
-        : join(assetsDir, "prepare.sh");
+        : join(assetsDir, "prepare");
       const code = yield* execute(
         command("sh", [prepare], {
           cwd: work,

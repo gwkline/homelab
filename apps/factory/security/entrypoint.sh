@@ -47,7 +47,7 @@ fi
 
 echo "[security] run=${RUN_ID} repo=${REPO} issue=#${ISSUE_NUM} mode=${MODE}"
 
-# The Job's initContainer normally cloned already (apps/factory/worker/prepare.sh);
+# The Job's initContainer normally cloned already with `prepare`;
 # a Job spec without it hands this container the token, so clone here.
 WORK_DIR="${WORK_DIR:-/work}"
 if [ ! -d "${WORK_DIR}/repo/.git" ]; then

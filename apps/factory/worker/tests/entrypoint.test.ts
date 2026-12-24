@@ -20,7 +20,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const { join } = path;
 
 const entrypoint = fileURLToPath(new URL("../main.ts", import.meta.url));
-const prepare = fileURLToPath(new URL("../prepare.sh", import.meta.url));
+const prepare = fileURLToPath(new URL("../prepare", import.meta.url));
 const image = process.env.WORKER_FIXTURE_IMAGE;
 const skillsSync = fileURLToPath(
   new URL("../../../../tools/skills/dist/main.mjs", import.meta.url)

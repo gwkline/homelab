@@ -14,13 +14,15 @@ RUN ./node_modules/.bin/esbuild apps/factory/worker/main.ts --bundle --platform=
 
 FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS skills-build
 WORKDIR /src
-COPY package.json package-lock.json ./
+COPY package.json package-lock.json tsconfig.base.json ./
 COPY packages/process/package.json packages/process/
 RUN --mount=type=cache,target=/root/.npm npm ci -w packages/process --include-workspace-root --no-audit --no-fund
 COPY packages/process/ packages/process/
 COPY tools/skills/package.json tools/skills/
 COPY tools/skills/src/ tools/skills/src/
 RUN npm --prefix tools/skills run build
+COPY apps/factory/worker/prepare-main.ts apps/factory/worker/prepare.ts apps/factory/worker/
+RUN ./node_modules/.bin/esbuild apps/factory/worker/prepare-main.ts --bundle --platform=node --target=node24 --format=esm --outfile=dist/prepare.mjs
 
 FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54
 
@@ -74,7 +76,8 @@ WORKDIR /work
 COPY --chmod=644 --chown=root:root apps/shared/skills-lib.sh /usr/local/lib/skills-lib.sh
 COPY --from=skills-build --chown=0:0 --chmod=0555 /src/tools/skills/dist/main.mjs /usr/local/lib/skills-sync/main.mjs
 # The Job's initContainer: clone + skills sync, the only step with a GitHub token.
-COPY --chmod=755 --chown=root:root apps/factory/worker/prepare.sh /usr/local/bin/prepare
+COPY --from=skills-build --chown=0:0 --chmod=0555 /src/dist/prepare.mjs /opt/factory-prepare/apps/factory/worker/main.mjs
+COPY --chmod=755 --chown=root:root apps/factory/worker/prepare /usr/local/bin/prepare
 # Private skills the entrypoint syncs before the agent runs. A Job may
 # override SKILLS_REF (full SHA, verified by the sync) or SKILLS_ALLOWLIST.
 ENV SKILLS_REF=445e4255288732efb00c8878151610c2669f5e93 \
