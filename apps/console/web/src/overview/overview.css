@@ -298,36 +298,6 @@
   gap: var(--s2);
 }
 
-.external-secrets h3 {
-  margin: var(--s3) 0 var(--s2);
-  font-size: var(--text-md);
-}
-.external-secrets ul {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.external-secrets li {
-  padding-block: var(--s2);
-  border-block-start: var(--hairline) solid var(--border);
-  font-size: var(--text-sm);
-}
-.external-secrets summary {
-  cursor: pointer;
-}
-.external-secrets dl {
-  display: grid;
-  grid-template-columns: minmax(8rem, max-content) minmax(0, 1fr);
-  gap: var(--s1) var(--s3);
-  margin: var(--s2) 0;
-}
-.external-secrets dt {
-  color: var(--fg-muted);
-}
-.external-secrets dd {
-  margin: 0;
-}
 .photos-storage .overview-panel-heading {
   flex-wrap: wrap;
 }

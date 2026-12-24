@@ -65,8 +65,8 @@
 .collection-toolbar-disclosure summary:focus-visible,
 .collection-filter-chip button:focus-visible,
 .collection-filter-reset:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
 }
 
 .collection-toolbar-count {

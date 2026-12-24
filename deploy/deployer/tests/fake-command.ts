@@ -6,444 +6,526 @@ import {
   writeFileSync,
 } from "node:fs";
 
-const [tool, ...args] = process.argv.slice(2);
-const { FIXTURE_CASE: scenario, FIXTURE_TRACE: trace } = process.env;
-if (!scenario || !trace) {
-  throw new Error("fixture environment is required");
+class FixtureExitError extends Error {
+  readonly code: number;
+
+  constructor(code: number, message: string) {
+    super(message);
+    this.name = "FixtureExitError";
+    this.code = code;
+  }
 }
-const stdout = (value: string) => process.stdout.write(value);
-const json = (value: unknown) => stdout(`${JSON.stringify(value)}\n`);
-const error = (code: number, message = ""): never => {
-  process.stderr.write(message);
-  process.exit(code);
-};
-const flag = (name: string) => args[args.indexOf(name) + 1] ?? "";
+
 const normalize = (text: string) =>
   text.replaceAll(/\b20\d\d-\d\d-\d\dT\d\d:\d\d:\d\dZ\b/gu, "<time>");
-const record = (argv: string[], input?: string) =>
-  appendFileSync(
-    trace,
-    `${JSON.stringify({
-      tool,
-      argv: argv.map(normalize),
-      ...(input === undefined ? {} : { input: normalize(input) }),
-    })}\n`
-  );
-const sha = "3".repeat(40);
-const old = "1".repeat(40);
-const commits = ["5".repeat(40), "4".repeat(40), sha, "2".repeat(40), old];
-const e2eRuns = () => {
-  if (scenario === "e2e-denied") {
-    error(22, "fixture: E2E workflow runs forbidden\n");
-  }
-  if (scenario === "e2e-invalid") {
-    return { workflow_runs: null };
-  }
-  if (scenario === "e2e-missing") {
-    return { workflow_runs: [] };
-  }
-  const dispatchConclusion =
-    scenario === "e2e-newest-failed" ? "failure" : "success";
-  let headConclusion = null;
-  if (scenario === "e2e-head-green") {
-    headConclusion = "success";
-  } else if (scenario === "e2e-head-cancelled") {
-    headConclusion = "cancelled";
-  }
-  return {
-    workflow_runs: [
-      {
-        conclusion: "success",
-        event: "pull_request",
-        head_sha: commits[0],
-        status: "completed",
-      },
-      {
-        conclusion: headConclusion,
-        event: "push",
-        head_sha: commits[0],
-        status: scenario.startsWith("e2e-head-") ? "completed" : "in_progress",
-      },
-      {
-        conclusion: "success",
-        event: "push",
-        head_sha: commits[0],
-        status: "completed",
-      },
-      {
-        conclusion: "success",
-        event: "push",
-        head_sha: commits[1],
-        status: "completed",
-      },
-      {
-        conclusion: dispatchConclusion,
-        event: "workflow_dispatch",
-        head_sha: sha,
-        status: "completed",
-      },
-      {
-        conclusion: "success",
-        event: "push",
-        head_sha: sha,
-        status: "completed",
-      },
-    ].filter(
-      (run) => scenario !== "e2e-head-missing" || run.head_sha !== commits[0]
-    ),
-  };
-};
-const image = "ghcr.io/gwkline/homelab/";
-const id = "aaaa0000-1111-2222-3333-444444444444";
-const stateful = scenario.startsWith("stateful");
-const kind = stateful ? "StatefulSet" : "Deployment";
-const revision = "deployer.homelab/revision";
-const history = "deployer.homelab/history";
-const intent = "deployer.homelab/intent";
-const rollbackId = "deployer.homelab/rollback-id";
-const shape = {
-  apiVersion: "apps/v1",
-  kind,
-  metadata: { namespace: "agents", name: "app" },
-  spec: { replicas: 3 },
-};
-const template = (name: string) => ({
-  metadata: {},
-  spec: { containers: [{ name: "app", image: image + name }] },
-});
-const previous = {
-  revision: old,
-  at: "old-time",
-  template: template("previous"),
-};
-const live = {
-  ...shape,
-  metadata: {
-    ...shape.metadata,
-    uid: "app-uid",
-    generation: 11,
-    resourceVersion: "99",
-    annotations: {
-      [revision]: scenario === "e2e-head-green" ? commits[0] : sha,
-      [intent]: JSON.stringify(shape),
-      [history]: JSON.stringify({
-        good: { revision: sha, at: "now", template: template("current") },
-        previous,
-      }),
-    },
-  },
-  spec: {
-    ...shape.spec,
-    template: template("current"),
-    progressDeadlineSeconds: 600,
-  },
-};
-const restored = {
-  ...live,
-  metadata: {
-    ...live.metadata,
-    generation: 12,
-    annotations: {
-      ...live.metadata.annotations,
-      [revision]: old,
-      [rollbackId]: id,
-    },
-  },
-  spec: { ...live.spec, template: previous.template },
-  status: { observedGeneration: 12, updateRevision: "restored" },
-};
-const count = (fragment: string) =>
-  existsSync(trace)
-    ? readFileSync(trace, "utf-8")
-        .split("\n")
-        .filter((line) => line.includes(fragment)).length
-    : 0;
 
-if (tool === "git") {
-  record(args, args.includes("--stdin") ? readFileSync(0, "utf-8") : undefined);
-  switch (args[0]) {
-    case "clone": {
-      mkdirSync(args.at(-1) ?? "", { recursive: true });
-      break;
-    }
-    case "rev-list": {
-      stdout(`${commits.join("\n")}\n`);
-      break;
-    }
-    case "sparse-checkout":
-    case "-c": {
-      break;
-    }
-    default: {
-      error(99, "unexpected git call\n");
-    }
-  }
-} else if (tool === "curl") {
-  const url = args.at(-1) ?? "";
-  const curlArgs = args.filter((arg) => arg.startsWith("Accept:"));
-  record([args[0] ?? "", ...curlArgs, url]);
-  if (args.includes("@-")) {
-    readFileSync(0, "utf-8");
-  }
-  if (url.includes("/actions/workflows/e2e.yaml/")) {
-    const e2e = e2eRuns();
-    if (scenario === "e2e-truncated") {
-      writeFileSync(flag("-o"), '{"workflow_runs":[');
-    } else if (scenario === "e2e-full-page") {
-      const runs = e2e.workflow_runs ?? [];
-      writeFileSync(
-        flag("-o"),
-        JSON.stringify({
-          workflow_runs: Array.from({ length: 100 }, (_, index) => ({
-            ...runs[index % runs.length],
-            display_title: "x".repeat(12_000),
-          })),
-        })
-      );
-    } else {
-      writeFileSync(flag("-o"), JSON.stringify(e2e));
-    }
-  } else if (url.startsWith("https://api.github.com/")) {
-    if (scenario === "api-denied") {
-      error(22, "fixture: workflow runs forbidden\n");
-    }
-    const workflowRuns = [
-      [commits[0], "in_progress", null],
-      [commits[0], "completed", "success"],
-      [commits[1], "completed", "failure"],
-      [sha, "completed", "failure"],
-      [sha, "completed", "success"],
-      [commits[3], "completed", "cancelled"],
-      [old, "completed", "success"],
-    ].map(([head_sha, status, conclusion]) => ({
-      head_sha,
-      status,
-      conclusion: scenario === "no-green" ? "failure" : conclusion,
-    }));
-    writeFileSync(flag("-o"), JSON.stringify({ workflow_runs: workflowRuns }));
-  } else if (url.startsWith("https://ghcr.io/token?")) {
-    json({ token: "fixture-anonymous-pull" });
-  } else if (url.includes("/tags/list")) {
-    if (scenario === "registry-denied") {
-      error(22, "fixture: tag listing forbidden\n");
-    }
-    const newer = ["sha-5555555", "sha-4444444", "sha-2222222"];
-    const rebuilt = url.includes("/worker/") && url.includes("last=");
-    const page =
-      !url.includes("last=") &&
-      url.includes("/worker/") &&
-      !url.includes("/factory/");
-    let tags = newer;
-    if (scenario === "empty-tags") {
-      tags = [];
-    } else if (!page && scenario !== "no-image") {
-      tags = [...newer, rebuilt ? "sha-3333333" : "sha-1111111"];
-    }
-    writeFileSync(flag("-o"), JSON.stringify({ tags }));
-    writeFileSync(
-      flag("-D"),
-      page
-        ? 'LiNk: </v2/gwkline/homelab/worker/tags/list?last=sha-2222222>; rel="next"\r\n'
-        : ""
+// oxlint-disable-next-line complexity -- The fixture dispatches tool calls for all parity scenarios.
+export const fakeCommand = (
+  tool: string,
+  args: readonly string[],
+  scenario: string,
+  trace: string,
+  stdin: () => string
+) => {
+  let output = "";
+  let stderr = "";
+  let exitCode = 0;
+  const result = () => ({ exitCode, stderr, stdout: output });
+  const stdout = (value: string) => {
+    output += value;
+  };
+  const json = (value: unknown) => stdout(`${JSON.stringify(value)}\n`);
+  const stop = (code: number, message = ""): never => {
+    throw new FixtureExitError(code, message);
+  };
+  const flag = (name: string) => args[args.indexOf(name) + 1] ?? "";
+  const record = (argv: readonly string[], input?: string) =>
+    appendFileSync(
+      trace,
+      `${JSON.stringify({
+        tool,
+        argv: argv.map(normalize),
+        ...(input === undefined ? {} : { input: normalize(input) }),
+      })}\n`
     );
-  } else if (url.includes("/manifests/")) {
-    if (scenario !== "no-digest") {
-      stdout(
-        `Docker-Content-Digest: sha256:${(url.endsWith("3333333")
-          ? "3"
-          : "1"
-        ).repeat(64)}\r\n`
-      );
+  const sha = "3".repeat(40);
+  const old = "1".repeat(40);
+  const commits = ["5".repeat(40), "4".repeat(40), sha, "2".repeat(40), old];
+  const e2eRuns = () => {
+    if (scenario === "e2e-denied") {
+      stop(22, "fixture: E2E workflow runs forbidden\n");
     }
-  } else {
-    error(99, "unexpected curl URL\n");
-  }
-} else if (tool === "kubectl") {
-  const ns = args[0] === "-n" ? args[1] : undefined;
-  const [verb, resource] = ns ? args.slice(2) : args;
-  let input: string | undefined;
-  if (args.includes("-f")) {
-    const file = flag("-f");
-    input = readFileSync(file === "-" ? 0 : file, "utf-8");
-  }
-  const foundApply = count('"apply"');
-  const foundDelete = count('"delete"');
-  const foundGet = count('"get","deployment/app"');
-  const foundPatch = count('"patch","deployment/app"');
-  record(args, input);
-  switch (verb) {
-    case "kustomize": {
-      if (resource === "deploy/factory/base") {
-        stdout(
-          `kind: ConfigMap\nmetadata:\n  name: fixture\n  namespace: agents\ndata:\n  nested: |\n    kind: Role\n    ${image}factory/worker:latest\n---\nkind: Role\nmetadata:\n  name: skipped\n  namespace: agents\n  annotations:\n    image: ${image}skip:latest\n`
-        );
-      } else if (resource === "deploy/knowledge/base") {
-        if (scenario === "render-failed") {
-          error(5, "fixture: render refused\n");
+    if (scenario === "e2e-invalid") {
+      return { workflow_runs: null };
+    }
+    if (scenario === "e2e-missing") {
+      return { workflow_runs: [] };
+    }
+    const dispatchConclusion =
+      scenario === "e2e-newest-failed" ? "failure" : "success";
+    let headConclusion = null;
+    if (scenario === "e2e-head-green") {
+      headConclusion = "success";
+    } else if (scenario === "e2e-head-cancelled") {
+      headConclusion = "cancelled";
+    }
+    return {
+      workflow_runs: [
+        {
+          conclusion: "success",
+          event: "pull_request",
+          head_sha: commits[0],
+          status: "completed",
+        },
+        {
+          conclusion: headConclusion,
+          event: "push",
+          head_sha: commits[0],
+          status: scenario.startsWith("e2e-head-")
+            ? "completed"
+            : "in_progress",
+        },
+        {
+          conclusion: "success",
+          event: "push",
+          head_sha: commits[0],
+          status: "completed",
+        },
+        {
+          conclusion: "success",
+          event: "push",
+          head_sha: commits[1],
+          status: "completed",
+        },
+        {
+          conclusion: dispatchConclusion,
+          event: "workflow_dispatch",
+          head_sha: sha,
+          status: "completed",
+        },
+        {
+          conclusion: "success",
+          event: "push",
+          head_sha: sha,
+          status: "completed",
+        },
+      ].filter(
+        (run) => scenario !== "e2e-head-missing" || run.head_sha !== commits[0]
+      ),
+    };
+  };
+  const image = "ghcr.io/gwkline/homelab/";
+  const id = "aaaa0000-1111-2222-3333-444444444444";
+  const stateful = scenario.startsWith("stateful");
+  const kind = stateful ? "StatefulSet" : "Deployment";
+  const revision = "deployer.homelab/revision";
+  const history = "deployer.homelab/history";
+  const intent = "deployer.homelab/intent";
+  const rollbackId = "deployer.homelab/rollback-id";
+  const shape = {
+    apiVersion: "apps/v1",
+    kind,
+    metadata: { namespace: "agents", name: "app" },
+    spec: { replicas: 3 },
+  };
+  const template = (name: string) => ({
+    metadata: {},
+    spec: { containers: [{ name: "app", image: image + name }] },
+  });
+  const previous = {
+    revision: old,
+    at: "old-time",
+    template: template("previous"),
+  };
+  const live = {
+    ...shape,
+    metadata: {
+      ...shape.metadata,
+      uid: "app-uid",
+      generation: 11,
+      resourceVersion: "99",
+      annotations: {
+        [revision]: scenario === "e2e-head-green" ? commits[0] : sha,
+        [intent]: JSON.stringify(shape),
+        [history]: JSON.stringify({
+          good: { revision: sha, at: "now", template: template("current") },
+          previous,
+        }),
+      },
+    },
+    spec: {
+      ...shape.spec,
+      template: template("current"),
+      progressDeadlineSeconds: 600,
+    },
+  };
+  const restored = {
+    ...live,
+    metadata: {
+      ...live.metadata,
+      generation: 12,
+      annotations: {
+        ...live.metadata.annotations,
+        [revision]: old,
+        [rollbackId]: id,
+      },
+    },
+    spec: { ...live.spec, template: previous.template },
+    status: { observedGeneration: 12, updateRevision: "restored" },
+  };
+  const count = (fragment: string) =>
+    existsSync(trace)
+      ? readFileSync(trace, "utf-8")
+          .split("\n")
+          .filter((line) => line.includes(fragment)).length
+      : 0;
+
+  try {
+    if (tool === "git") {
+      record(args, args.includes("--stdin") ? stdin() : undefined);
+      switch (args[0]) {
+        case "clone": {
+          mkdirSync(args.at(-1) ?? "", { recursive: true });
+          break;
         }
-        stdout(
-          `kind: Deployment\nmetadata:\n  name: app\n  namespace: agents\nspec:\n  template:\n    spec:\n      containers:\n      - name: app\n        image: ${image}worker:latest\n\n`
-        );
-      }
-      break;
-    }
-    case "create": {
-      const { parseAllDocuments } = await import("yaml");
-      json({
-        kind: "List",
-        items: parseAllDocuments(input ?? "").map((doc) => doc.toJSON()),
-      });
-      break;
-    }
-    case "diff": {
-      if (scenario === "diff-denied") {
-        error(2, "fixture: admission refused\n");
-      }
-      const code = scenario === "no-changes" ? 0 : 1;
-      if (code === 1) {
-        stdout("fixture: changes\n");
-      }
-      process.exitCode = code;
-      break;
-    }
-    case "apply": {
-      if (!ns) {
-        if (scenario === "apply-denied") {
-          error(13, "fixture: apply forbidden\n");
+        case "rev-list": {
+          stdout(`${commits.join("\n")}\n`);
+          break;
         }
-        stdout("fixture: applied\n");
-      } else if (
-        args.includes("--dry-run=server") &&
-        scenario === "rollback-denied"
-      ) {
-        error(1, "fixture: rollback admission refused\n");
-      } else if (
-        args.includes("--dry-run=server") &&
-        scenario === "rollback-extra-settings"
-      ) {
-        json({
-          ...restored,
-          spec: {
-            ...restored.spec,
-            template: {
-              ...previous.template,
-              spec: { ...previous.template.spec, hostNetwork: true },
-            },
-          },
-        });
+        case "sparse-checkout":
+        case "-c": {
+          break;
+        }
+        default: {
+          stop(99, "unexpected git call\n");
+        }
+      }
+    } else if (tool === "curl") {
+      const url = args.at(-1) ?? "";
+      const curlArgs = args.filter((arg) => arg.startsWith("Accept:"));
+      record([args[0] ?? "", ...curlArgs, url]);
+      if (args.includes("@-")) {
+        stdin();
+      }
+      if (url.includes("/actions/workflows/e2e.yaml/")) {
+        const e2e = e2eRuns();
+        if (scenario === "e2e-truncated") {
+          writeFileSync(flag("-o"), '{"workflow_runs":[');
+        } else if (scenario === "e2e-full-page") {
+          const runs = e2e.workflow_runs ?? [];
+          writeFileSync(
+            flag("-o"),
+            JSON.stringify({
+              workflow_runs: Array.from({ length: 100 }, (_, index) => ({
+                ...runs[index % runs.length],
+                display_title: "x".repeat(12_000),
+              })),
+            })
+          );
+        } else {
+          writeFileSync(flag("-o"), JSON.stringify(e2e));
+        }
+      } else if (url.startsWith("https://api.github.com/")) {
+        if (scenario === "api-denied") {
+          stop(22, "fixture: workflow runs forbidden\n");
+        }
+        const workflowRuns = [
+          [commits[0], "in_progress", null],
+          [commits[0], "completed", "success"],
+          [commits[1], "completed", "failure"],
+          [sha, "completed", "failure"],
+          [sha, "completed", "success"],
+          [commits[3], "completed", "cancelled"],
+          [old, "completed", "success"],
+        ].map(([head_sha, status, conclusion]) => ({
+          head_sha,
+          status,
+          conclusion: scenario === "no-green" ? "failure" : conclusion,
+        }));
+        writeFileSync(
+          flag("-o"),
+          JSON.stringify({ workflow_runs: workflowRuns })
+        );
+      } else if (url.startsWith("https://ghcr.io/token?")) {
+        json({ token: "fixture-anonymous-pull" });
+      } else if (url.includes("/tags/list")) {
+        if (scenario === "registry-denied") {
+          stop(22, "fixture: tag listing forbidden\n");
+        }
+        const newer = ["sha-5555555", "sha-4444444", "sha-2222222"];
+        const rebuilt = url.includes("/worker/") && url.includes("last=");
+        const page =
+          !url.includes("last=") &&
+          url.includes("/worker/") &&
+          !url.includes("/factory/");
+        let tags = newer;
+        if (scenario === "empty-tags") {
+          tags = [];
+        } else if (!page && scenario !== "no-image") {
+          tags = [...newer, rebuilt ? "sha-3333333" : "sha-1111111"];
+        }
+        writeFileSync(flag("-o"), JSON.stringify({ tags }));
+        writeFileSync(
+          flag("-D"),
+          page
+            ? 'LiNk: </v2/gwkline/homelab/worker/tags/list?last=sha-2222222>; rel="next"\r\n'
+            : ""
+        );
+      } else if (url.includes("/manifests/")) {
+        if (scenario !== "no-digest") {
+          stdout(
+            `Docker-Content-Digest: sha256:${(url.endsWith("3333333")
+              ? "3"
+              : "1"
+            ).repeat(64)}\r\n`
+          );
+        }
       } else {
-        json(restored);
+        stop(99, "unexpected curl URL\n");
       }
-      break;
-    }
-    case "get": {
-      if (resource === "configmap") {
-        const app = {
-          namespace: "agents",
-          name: scenario === "rollback-ineligible" ? "console" : "app",
-          kind,
-          uid: "app-uid",
-        };
-        const request = {
-          id,
-          app,
-          previous: {
-            ...previous,
-            at: scenario === "stale-anchor" ? "stale" : previous.at,
-          },
-        };
-        json({
-          metadata: { resourceVersion: "12" },
-          data: {
-            request:
-              scenario === "no-request" ? "null" : JSON.stringify(request),
-            outcome:
-              scenario === "already-finished" ? JSON.stringify({ id }) : "{}",
-          },
-        });
-      } else if (resource === "cronjob") {
-        if (scenario === "pause-denied") {
-          error(1, "fixture: cannot read schedule\n");
+    } else if (tool === "kubectl") {
+      const ns = args[0] === "-n" ? args[1] : undefined;
+      const [verb, resource] = ns ? args.slice(2) : args;
+      let input: string | undefined;
+      if (args.includes("-f")) {
+        const file = flag("-f");
+        input = file === "-" ? stdin() : readFileSync(file, "utf-8");
+      }
+      const foundApply = count('"apply"');
+      const foundDelete = count('"delete"');
+      const foundGet = count('"get","deployment/app"');
+      const foundPatch = count('"patch","deployment/app"');
+      record(args, input);
+      switch (verb) {
+        case "kustomize": {
+          if (resource === "deploy/factory/base") {
+            stdout(
+              `kind: ConfigMap\nmetadata:\n  name: fixture\n  namespace: agents\ndata:\n  nested: |\n    kind: Role\n    ${image}factory/worker:latest\n---\nkind: Role\nmetadata:\n  name: skipped\n  namespace: agents\n  annotations:\n    image: ${image}skip:latest\n`
+            );
+          } else if (resource === "deploy/knowledge/base") {
+            if (scenario === "render-failed") {
+              stop(5, "fixture: render refused\n");
+            }
+            stdout(
+              `kind: Deployment\nmetadata:\n  name: app\n  namespace: agents\nspec:\n  template:\n    spec:\n      containers:\n      - name: app\n        image: ${image}worker:latest\n\n`
+            );
+          } else if (
+            resource === "deploy/t3code-desktop/base" &&
+            scenario.startsWith("desktop-")
+          ) {
+            stdout(
+              `kind: StatefulSet\nmetadata:\n  name: t3code-desktop\n  namespace: agents\nspec:\n  template:\n    spec:\n      containers:\n      - name: app\n        image: ${image}worker:latest\n`
+            );
+          }
+          break;
         }
-        json({
-          spec: { suspend: scenario !== "unpaused" },
-          status: { active: [] },
-        });
-      } else if (resource === "pods") {
-        json({
-          items: [
-            {
-              metadata: {
-                name: "app-0",
-                uid: "pod-uid",
-                resourceVersion: "9",
-                labels: { "controller-revision-hash": "bad" },
-                ownerReferences: [
-                  { controller: true, kind: "StatefulSet", uid: "app-uid" },
-                ],
+        case "create": {
+          return import("yaml").then(({ parseAllDocuments }) => {
+            json({
+              kind: "List",
+              items: parseAllDocuments(input ?? "").map((doc) => doc.toJSON()),
+            });
+            return result();
+          });
+        }
+        case "diff": {
+          if (scenario === "diff-denied") {
+            stop(2, "fixture: admission refused\n");
+          }
+          if (
+            scenario === "desktop-diff-denied" &&
+            input?.includes('"name": "t3code-desktop"')
+          ) {
+            stop(2, "fixture: desktop admission refused\n");
+          }
+          const code = scenario === "no-changes" ? 0 : 1;
+          if (code === 1) {
+            stdout("fixture: changes\n");
+          }
+          exitCode = code;
+          break;
+        }
+        case "apply": {
+          if (!ns) {
+            if (scenario === "apply-denied") {
+              stop(13, "fixture: apply forbidden\n");
+            }
+            stdout("fixture: applied\n");
+          } else if (
+            args.includes("--dry-run=server") &&
+            scenario === "rollback-denied"
+          ) {
+            stop(1, "fixture: rollback admission refused\n");
+          } else if (
+            args.includes("--dry-run=server") &&
+            scenario === "rollback-extra-settings"
+          ) {
+            json({
+              ...restored,
+              spec: {
+                ...restored.spec,
+                template: {
+                  ...previous.template,
+                  spec: { ...previous.template.spec, hostNetwork: true },
+                },
               },
-            },
-          ],
-        });
-      } else if (scenario === "stale-generation" && foundGet > 0) {
-        json({ ...live, metadata: { ...live.metadata, generation: 50 } });
-      } else if (scenario === "stale-revision" && foundGet > 0) {
-        json({
-          ...live,
-          metadata: {
-            ...live.metadata,
-            annotations: { ...live.metadata.annotations, [revision]: "other" },
-          },
-        });
-      } else if (
-        scenario === "rollback-replaced" ||
-        (scenario === "stale-uid" && foundGet > 0)
-      ) {
-        json({ ...live, metadata: { ...live.metadata, uid: "replacement" } });
-      } else {
-        json(
-          foundApply > 1 || scenario === "already-applied" ? restored : live
-        );
+            });
+          } else {
+            json(restored);
+          }
+          break;
+        }
+        case "get": {
+          if (resource === "configmap") {
+            const app = {
+              namespace: "agents",
+              name: scenario === "rollback-ineligible" ? "console" : "app",
+              kind,
+              uid: "app-uid",
+            };
+            const request = {
+              id,
+              app,
+              previous: {
+                ...previous,
+                at: scenario === "stale-anchor" ? "stale" : previous.at,
+              },
+            };
+            json({
+              metadata: { resourceVersion: "12" },
+              data: {
+                request:
+                  scenario === "no-request" ? "null" : JSON.stringify(request),
+                outcome:
+                  scenario === "already-finished"
+                    ? JSON.stringify({ id })
+                    : "{}",
+              },
+            });
+          } else if (resource === "cronjob") {
+            if (scenario === "pause-denied") {
+              stop(1, "fixture: cannot read schedule\n");
+            }
+            json({
+              spec: { suspend: scenario !== "unpaused" },
+              status: { active: [] },
+            });
+          } else if (resource === "pods") {
+            json({
+              items: [
+                {
+                  metadata: {
+                    name: "app-0",
+                    uid: "pod-uid",
+                    resourceVersion: "9",
+                    labels: { "controller-revision-hash": "bad" },
+                    ownerReferences: [
+                      { controller: true, kind: "StatefulSet", uid: "app-uid" },
+                    ],
+                  },
+                },
+              ],
+            });
+          } else if (scenario === "stale-generation" && foundGet > 0) {
+            json({ ...live, metadata: { ...live.metadata, generation: 50 } });
+          } else if (scenario === "stale-revision" && foundGet > 0) {
+            json({
+              ...live,
+              metadata: {
+                ...live.metadata,
+                annotations: {
+                  ...live.metadata.annotations,
+                  [revision]: "other",
+                },
+              },
+            });
+          } else if (
+            scenario === "rollback-replaced" ||
+            (scenario === "stale-uid" && foundGet > 0)
+          ) {
+            json({
+              ...live,
+              metadata: { ...live.metadata, uid: "replacement" },
+            });
+          } else if (scenario.startsWith("desktop-")) {
+            json(
+              resource === "statefulset/t3code-desktop"
+                ? {
+                    ...live,
+                    kind: "StatefulSet",
+                    metadata: { ...live.metadata, name: "t3code-desktop" },
+                  }
+                : live
+            );
+          } else {
+            json(
+              foundApply > 1 || scenario === "already-applied" ? restored : live
+            );
+          }
+          break;
+        }
+        case "wait": {
+          stdout("fixture: observed\n");
+          break;
+        }
+        case "delete": {
+          if (foundDelete === 0 || scenario === "stateful-conflict-exhausted") {
+            stop(1, "Error from server (Conflict): fixture\n");
+          }
+          stop(1, "Error from server (NotFound): fixture\n");
+          break;
+        }
+        case "rollout": {
+          if (scenario === "rollout-failed") {
+            stop(1, "fixture: rollout failed\n");
+          }
+          stdout("fixture: rolled out\n");
+          break;
+        }
+        case "patch": {
+          if (scenario === "patch-denied") {
+            stop(1, "Error from server (Forbidden): fixture\n");
+          }
+          if (
+            scenario === "patch-exhausted" ||
+            (["patch-retry", "stale-uid", "stale-revision"].includes(
+              scenario
+            ) &&
+              foundPatch === 0)
+          ) {
+            stop(1, "Error from server (Conflict): fixture\n");
+          }
+          stdout(`fixture: patched ${resource}\n`);
+          break;
+        }
+        default: {
+          stop(99, "unexpected kubectl command\n");
+        }
       }
-      break;
+    } else {
+      record(args);
+      stop(99, `unexpected command ${tool}\n`);
     }
-    case "wait": {
-      stdout("fixture: observed\n");
-      break;
+  } catch (error) {
+    if (!(error instanceof FixtureExitError)) {
+      throw error;
     }
-    case "delete": {
-      if (foundDelete === 0 || scenario === "stateful-conflict-exhausted") {
-        error(1, "Error from server (Conflict): fixture\n");
-      }
-      error(1, "Error from server (NotFound): fixture\n");
-      break;
-    }
-    case "rollout": {
-      if (scenario === "rollout-failed") {
-        error(1, "fixture: rollout failed\n");
-      }
-      stdout("fixture: rolled out\n");
-      break;
-    }
-    case "patch": {
-      if (scenario === "patch-denied") {
-        error(1, "Error from server (Forbidden): fixture\n");
-      }
-      if (
-        scenario === "patch-exhausted" ||
-        (["patch-retry", "stale-uid", "stale-revision"].includes(scenario) &&
-          foundPatch === 0)
-      ) {
-        error(1, "Error from server (Conflict): fixture\n");
-      }
-      stdout(`fixture: patched ${resource}\n`);
-      break;
-    }
-    default: {
-      error(99, "unexpected kubectl command\n");
-    }
+    exitCode = error.code;
+    stderr = error.message;
   }
-} else {
-  record(args);
-  error(99, `unexpected command ${tool}\n`);
+  return result();
+};
+
+if (import.meta.main) {
+  const [tool, ...args] = process.argv.slice(2);
+  const { FIXTURE_CASE: scenario, FIXTURE_TRACE: trace } = process.env;
+  if (tool === undefined || !scenario || !trace) {
+    throw new Error("fixture environment is required");
+  }
+  const result = await fakeCommand(tool, args, scenario, trace, () =>
+    readFileSync(0, "utf-8")
+  );
+  process.stdout.write(result.stdout);
+  process.stderr.write(result.stderr);
+  process.exitCode = result.exitCode;
 }

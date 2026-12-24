@@ -67,6 +67,10 @@ const workspaceOutput = `\${{ steps.scope.outputs.workspaces }}`;
 const setupNode = "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020";
 const npmInstall = "npm ci --no-audit --no-fund";
 const fixtureInstall = "npm ci --ignore-scripts --no-audit --no-fund";
+const fixtureInstallFor = (job) =>
+  job === "photos-runtime-smoke"
+    ? "npm ci --workspace apps/photos --omit=dev --ignore-scripts --no-audit --no-fund"
+    : fixtureInstall;
 const fixtureScopes = {
   "photos-fixtures": "steps.scope.outputs.photos != 'false'",
   "photos-runtime-smoke": "steps.scope.outputs.photos != 'false'",
@@ -110,7 +114,7 @@ const verifyDependencies = (
   const problems = [];
   const checkIndex = steps.findIndex(matchesCheck);
   const installIndex = steps.findIndex(
-    (step) => step.run === fixtureInstall && step.if === condition
+    (step) => step.run === fixtureInstallFor(job) && step.if === condition
   );
   const nodeIndex = steps.findIndex(
     (step) => step.uses === setupNode && step.if === condition
@@ -138,7 +142,11 @@ const fixtureDependencyProblems = (workflow, validate) => {
   const { checkIndex, problems } = verifyDependencies(
     "shell-fixtures",
     fixtures,
-    script
+    script,
+    (step) =>
+      String(step.run)
+        .split("\n")
+        .some((line) => line.trim() === `./scripts/${script}`)
   );
   if (
     !fixtures
@@ -202,10 +210,9 @@ const validateProblems = (workflow) => {
   return [...problems, ...fixtureDependencyProblems(workflow, steps)];
 };
 
-const browserGatePresent = (steps, name, command) => {
+const browserGatePresent = (steps, install, name, command) => {
   const browserIndex = steps.findIndex(
-    (step) =>
-      step.run === "npx playwright install chromium" && step.if === consoleScope
+    (step) => step.run === install && step.if === consoleScope
   );
   return (
     browserIndex !== -1 &&
@@ -228,6 +235,7 @@ const galleryGateProblems = (workflow) => {
   if (
     !browserGatePresent(
       gallery,
+      "npx playwright install chromium",
       galleryName,
       "npx playwright test --config apps/console/e2e/overview/playwright.config.ts apps/console/e2e/overview/data-primitives.spec.ts apps/console/e2e/overview/primitives-a11y.spec.ts"
     ) ||
@@ -240,6 +248,7 @@ const galleryGateProblems = (workflow) => {
   if (
     !browserGatePresent(
       check,
+      "npx playwright install --only-shell chromium",
       "Console production build, budgets, and production smoke",
       "vite build && npm run perf"
     )
@@ -367,6 +376,67 @@ const knowledgePostgresGateProblems = (workflow) => {
         `${downstream} must depend on knowledge-postgres and allow it to be skipped`
       );
     }
+  }
+  return problems;
+};
+
+const stageCondition =
+  "needs.changes.outputs.images != '[]' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'";
+const stageSettled =
+  "(needs.stage.result == 'success' || needs.stage.result == 'failure')";
+const releaseCommand = /cosign\s+(?:sign|attest)\b|imagetools\s+create\b/u;
+
+const releaseOutsidePublishProblems = (jobs) => {
+  const problems = [];
+  for (const [name, job] of Object.entries(jobs)) {
+    if (name === "publish") {
+      continue;
+    }
+    if (job.permissions?.["id-token"] === "write") {
+      problems.push(`${name} must not hold a signing identity`);
+    }
+    if (
+      (job.steps ?? []).some((step) => releaseCommand.test(String(step.run)))
+    ) {
+      problems.push(`${name} must not sign, attest or tag images`);
+    }
+  }
+  return problems;
+};
+
+// `stage` pushes while the checks are still running, so it must leave nothing
+// deployable: no tag, and no way to sign or attest.
+const stagedImageProblems = ({ jobs = {} }) => {
+  const problems = [];
+  const stage = jobs.stage ?? {};
+  if (String(stage.needs) !== "changes" || stage.if !== stageCondition) {
+    problems.push("stage must run on main alongside the checks, after changes");
+  }
+  const pushes = (stage.steps ?? []).filter((step) =>
+    String(step.uses).startsWith("docker/build-push-action@")
+  );
+  if (
+    pushes.length === 0 ||
+    pushes.some(
+      (step) =>
+        !String(step.with?.outputs)
+          .split(",")
+          .includes("push-by-digest=true") ||
+        Object.hasOwn(step.with, "tags") ||
+        Object.hasOwn(step.with, "push")
+    )
+  ) {
+    problems.push("stage must push by digest without a tag");
+  }
+  problems.push(...releaseOutsidePublishProblems(jobs));
+  if (
+    !jobs.publish?.needs?.includes("stage") ||
+    !String(jobs.publish?.if).includes(stageSettled)
+  ) {
+    problems.push("publish must wait for stage");
+  }
+  if (!jobs.ci?.needs?.includes("stage")) {
+    problems.push("ci must depend on stage");
   }
   return problems;
 };
@@ -504,6 +574,7 @@ const problemsFor = (workflow) => {
     ...parallelGateProblems(workflow, aggregate),
     ...galleryGateProblems(workflow),
     ...knowledgePostgresGateProblems(workflow),
+    ...stagedImageProblems(workflow),
     ...validateProblems(workflow)
   );
   return problems;
@@ -614,7 +685,7 @@ const fullScope = {
   typescriptFixtures: true,
   workspaces: "all",
 };
-const packageScope = {
+const unknownPackageScope = {
   photos: true,
   typescriptFixtures: true,
   workspaces: "all",
@@ -622,8 +693,42 @@ const packageScope = {
 const scopeFixtures = [
   [null, fullScope],
   [[], {}],
-  [["packages/design/src/panel.ts"], { ...packageScope, console: true }],
-  [["packages/pg/src/live.ts"], packageScope],
+  [
+    ["packages/design/src/panel.ts"],
+    { console: true, workspaces: ["apps/console", "packages/design"] },
+  ],
+  [
+    ["packages/pg/src/live.ts"],
+    { workspaces: ["apps/knowledge", "packages/pg"] },
+  ],
+  [["packages/config/src/index.ts"], { workspaces: ["packages/config"] }],
+  [
+    ["packages/domain/src/pod.ts"],
+    {
+      console: true,
+      typescriptFixtures: true,
+      workspaces: [
+        "apps/console",
+        "apps/knowledge",
+        "packages/api",
+        "packages/domain",
+        "packages/fixtures",
+        "packages/k8s",
+        "packages/knowledge-client",
+        "packages/victoriametrics",
+      ],
+    },
+  ],
+  [
+    ["packages/github/src/packages.ts"],
+    {
+      console: true,
+      typescriptFixtures: true,
+      workspaces: ["apps/console", "packages/fixtures"],
+    },
+  ],
+  [["packages/unknown/src/index.ts"], unknownPackageScope],
+  [["tsconfig.check.json"], { workspaces: "all" }],
   [["package-lock.json"], fullScope],
   [[".github/workflows/ci.yaml"], fullScope],
   [["scripts/ci-gates.mjs"], fullScope],
@@ -642,7 +747,26 @@ const scopeFixtures = [
   [["scripts/verify.sh"], { deployer: true }],
   [
     ["packages/process/src/live.ts"],
-    { ...packageScope, deployer: true, shellFixtures: true },
+    {
+      deployer: true,
+      photos: true,
+      shellFixtures: true,
+      typescriptFixtures: true,
+      workspaces: [
+        "apps/console",
+        "apps/knowledge",
+        "deploy/deployer",
+        "deploy/image-policy",
+        "packages/fixtures",
+        "packages/process",
+        "scripts/ci",
+        "tools/egress-smoke",
+        "tools/failover-drill",
+        "tools/host-ops",
+        "tools/new-job",
+        "tools/t3code",
+      ],
+    },
   ],
   [
     ["scripts/install-ci-tools.sh"],
@@ -850,6 +974,14 @@ const fixtures = [
   ],
   [missingGalleryAxeFixture(workflow), "Console Gallery keyboard and axe"],
 ];
+const missingHeadlessShell = structuredClone(workflow);
+missingHeadlessShell.jobs.check.steps.find(
+  (step) => step.run === "npx playwright install --only-shell chromium"
+).run = "npx playwright install --no-shell chromium";
+fixtures.push([
+  missingHeadlessShell,
+  "Console production gate must run after scoped Chromium installation in check",
+]);
 const missingDeployerScope = structuredClone(workflow);
 delete missingDeployerScope.jobs.validate.steps.find(
   (step) => step.run === "./scripts/verify.sh"
@@ -857,10 +989,18 @@ delete missingDeployerScope.jobs.validate.steps.find(
 fixtures.push([missingDeployerScope, "validate must pass the deployer scope"]);
 for (const [name, condition] of Object.entries(fixtureScopes)) {
   const unscoped = structuredClone(workflow);
-  delete unscoped.jobs[name].steps.find((step) => step.run === fixtureInstall)
-    .if;
-  fixtures.push([unscoped, `${name}: ${fixtureInstall} must use ${condition}`]);
+  const install = fixtureInstallFor(name);
+  delete unscoped.jobs[name].steps.find((step) => step.run === install).if;
+  fixtures.push([unscoped, `${name}: ${install} must use ${condition}`]);
 }
+const fullSmokeInstall = structuredClone(workflow);
+fullSmokeInstall.jobs["photos-runtime-smoke"].steps.find(
+  (step) => step.run === fixtureInstallFor("photos-runtime-smoke")
+).run = fixtureInstall;
+fixtures.push([
+  fullSmokeInstall,
+  "photos-runtime-smoke must install dependencies before sh deploy/photos/tests/runtime.sh",
+]);
 for (const name of parallelJobs) {
   const missing = structuredClone(workflow);
   missing.jobs.ci.needs = missing.jobs.ci.needs.filter((job) => job !== name);
@@ -868,6 +1008,54 @@ for (const name of parallelJobs) {
   const serialized = structuredClone(workflow);
   serialized.jobs[name].needs = ["check"];
   fixtures.push([serialized, `${name} must start independently`]);
+}
+const stagePush = ({ jobs }) =>
+  jobs.stage.steps.find((step) => step.id === "push");
+for (const [change, expected] of [
+  [({ jobs }) => (jobs.stage.needs = ["changes", "check"]), "stage must run"],
+  [({ jobs }) => (jobs.stage.if = "always()"), "stage must run"],
+  [
+    (copy) => (stagePush(copy).with.tags = "ghcr.io/example:latest"),
+    "stage must push by digest",
+  ],
+  [
+    (copy) => (stagePush(copy).with.outputs = "type=registry"),
+    "stage must push by digest",
+  ],
+  [
+    ({ jobs }) => (jobs.stage.permissions["id-token"] = "write"),
+    "stage must not hold a signing identity",
+  ],
+  [
+    ({ jobs }) => jobs.stage.steps.push({ run: "cosign sign --yes image" }),
+    "stage must not sign, attest or tag",
+  ],
+  [
+    ({ jobs }) =>
+      jobs.stage.steps.push({ run: "docker buildx imagetools create image" }),
+    "stage must not sign, attest or tag",
+  ],
+  [
+    ({ jobs }) =>
+      (jobs.publish.needs = jobs.publish.needs.filter(
+        (job) => job !== "stage"
+      )),
+    "publish must wait for stage",
+  ],
+  [
+    ({ jobs }) =>
+      (jobs.publish.if = jobs.publish.if.replace("needs.stage.result", "x")),
+    "publish must wait for stage",
+  ],
+  [
+    ({ jobs }) =>
+      (jobs.ci.needs = jobs.ci.needs.filter((job) => job !== "stage")),
+    "ci must depend on stage",
+  ],
+]) {
+  const copy = structuredClone(workflow);
+  change(copy);
+  fixtures.push([copy, expected]);
 }
 for (const [fixture, expected] of fixtures) {
   if (!problemsFor(fixture).some((problem) => problem.includes(expected))) {

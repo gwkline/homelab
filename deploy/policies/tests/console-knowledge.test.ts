@@ -50,10 +50,18 @@ const renderKustomize = Effect.fn("renderKustomize")(function* renderKustomize(
       maxOutputBytes: 16 * 1024 * 1024,
     })
     .pipe(Effect.flatMap(expectSuccess));
-  return YAML.parseAllDocuments(result.stdout)
+  const docs: readonly K8sObject[] = YAML.parseAllDocuments(result.stdout)
     .map((doc) => doc.toJS() as unknown)
     .filter(isK8sObject);
+  return docs;
 });
+
+const renderHome = Effect.runSync(
+  Effect.cached(renderKustomize("clusters/home"))
+);
+const renderKnowledge = Effect.runSync(
+  Effect.cached(renderKustomize("deploy/knowledge/base"))
+);
 
 const hasEnv = (
   envList: readonly unknown[],
@@ -289,8 +297,8 @@ it.live(
   "rendered home and Knowledge manifests satisfy the Console Knowledge access contract",
   () =>
     Effect.gen(function* verifyConsoleKnowledgeContract() {
-      const home = yield* renderKustomize("clusters/home");
-      const knowledge = yield* renderKustomize("deploy/knowledge/base");
+      const home = yield* renderHome;
+      const knowledge = yield* renderKnowledge;
       const docs = [...home, ...knowledge];
       assert.deepEqual(consoleKnowledgeViolations(docs), []);
     }).pipe(Effect.provide(liveLayer))
@@ -300,8 +308,8 @@ it.live(
   "rejects missing or altered podSelector labels and widened audit verbs",
   () =>
     Effect.gen(function* verifyConsoleKnowledgeRejections() {
-      const home = yield* renderKustomize("clusters/home");
-      const knowledge = yield* renderKustomize("deploy/knowledge/base");
+      const home = yield* renderHome;
+      const knowledge = yield* renderKnowledge;
       const baseline = [...home, ...knowledge];
 
       const brokenPolicy = structuredClone(baseline).map((doc) => {

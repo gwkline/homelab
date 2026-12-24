@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -13,9 +13,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 
-const cli = fileURLToPath(new URL("../src/history.ts", import.meta.url));
+import { invokeFixtureCli } from "./fixtures.ts";
+
 const empty = { recent: [], last_pass: null };
 
 const fixture = (t: TestContext) => {
@@ -23,7 +23,7 @@ const fixture = (t: TestContext) => {
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const db = path.join(directory, "private?#.db");
   const invoke = (...args: string[]) =>
-    spawnSync(process.execPath, [cli, db, ...args], { encoding: "utf-8" });
+    invokeFixtureCli("history", db, ...args);
   const command = (code: number, ...args: (number | string)[]) => {
     const result = invoke(...args.map(String));
     assert.equal(result.status, code, result.stderr);

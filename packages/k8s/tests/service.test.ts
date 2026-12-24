@@ -9,8 +9,8 @@ import { assert } from "vitest";
 
 import { decodeService, serviceSpec } from "../src/kinds/service.ts";
 import { kindFor, registeredKinds } from "../src/registry.ts";
-import { watchKind } from "../src/watch-kind.ts";
 import { startFakeApi } from "./fake-api.ts";
+import { watchWireKind } from "./wire-reconnect.ts";
 
 const serviceJson = (name: string, spec: Record<string, unknown>) => ({
   metadata: {
@@ -265,7 +265,7 @@ it.live(
         Stream.runCollect(
           Stream.take(
             Stream.provideService(
-              watchKind(client, endpoint, serviceSpec),
+              watchWireKind(client, endpoint, serviceSpec),
               FileSystem.FileSystem,
               fs
             ),
