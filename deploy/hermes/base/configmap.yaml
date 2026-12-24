@@ -7,6 +7,6 @@ data:
   # Cloned on start, one URL per line.
   repos: |
     https://github.com/gwkline/homelab.git
-  # Exec'd by run-hermes.sh; set to "sleep infinity" to debug.
+  # Exec'd by the entrypoint; set to "sleep infinity" to debug.
   command: |
     hermes gateway run
