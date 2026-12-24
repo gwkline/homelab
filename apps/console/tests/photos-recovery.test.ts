@@ -1,6 +1,7 @@
 import { assert, it } from "vitest";
 
 import { recoveryFrom } from "../server/src/photos-recovery.ts";
+import { recoveryFindings } from "../web/src/overview/photos-recovery.ts";
 
 const now = 10_000_000;
 const pass = { finished: now - 60, passed: true, point: now - 86_401 };
@@ -64,4 +65,14 @@ it("rejects inconsistent and future reports and expires old observations", () =>
   }
   assert.deepEqual(recoveryFrom(null, now), { state: "unknown" });
   assert.deepEqual(recoveryFrom("{", now), { state: "unknown" });
+});
+
+it("raises a finding for each copy with a failed or overdue backup or drill", () => {
+  const [finding, ...rest] = recoveryFindings(
+    recoveryFrom(JSON.stringify(record), now)
+  );
+  assert.lengthOf(rest, 0);
+  assert.equal(finding?.name, "Local backup");
+  assert.equal(finding?.href, "#recovery-heading");
+  assert.deepEqual(recoveryFindings({ state: "stale" }), []);
 });

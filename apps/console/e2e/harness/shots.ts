@@ -28,7 +28,7 @@ const DEFAULT_OUT_DIR = path.join(
   finalReview ? "review" : standardDir
 );
 const archive = [
-  ["overview", "/", ".capacity-card:visible"],
+  ["overview", "/", ".history-card:visible"],
   ["machines", "/machines", ".machines-results:visible"],
   ["machine", "/machines/server", '[aria-label="Conditions for server"]'],
   ["gallery", "/gallery", '[aria-label="Design gallery"]'],

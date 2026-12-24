@@ -98,3 +98,38 @@ it("keeps missing availability counts unknown and ignores stale failures", () =>
     detail({ ...unavailable, unavailableReplicas: 2, observedGeneration: 0 })
   ).toBe("Waiting for an update");
 });
+it("separates feeds still loading from feeds that failed", () => {
+  const nothing = { apps: null, jobs: null, machines: null };
+  const loading = healthOf(nothing, {
+    waiting: ["apps", "automations", "machines"],
+  });
+  expect(loading.title).toBe("Checking for problems");
+  expect(loading.coverage).toBe(
+    "Waiting for updates from apps, automations, machines"
+  );
+  const failed = healthOf(
+    { ...healthy, apps: null, jobs: null },
+    { waiting: ["apps"] }
+  );
+  expect(failed.title).toBe("Some status is unknown");
+  expect(failed.coverage).toBe(
+    "Waiting for updates from apps · Updates unavailable for automations"
+  );
+});
+
+it("counts findings from outside the watched resources", () => {
+  expect(
+    healthOf(healthy, {
+      extra: [
+        {
+          action: "Free up space",
+          detail: "Pause imports",
+          href: "#photos-heading",
+          kind: "Photos",
+          name: "Media disk",
+          unknown: false,
+        },
+      ],
+    }).title
+  ).toBe("1 item needs attention");
+});

@@ -1,4 +1,5 @@
 export interface WorkloadsSearch {
+  attention?: "only" | undefined;
   dir?: "asc" | "desc" | undefined;
   filter?: string | undefined;
   infra?: "all" | undefined;
@@ -35,6 +36,9 @@ export const decodeWorkloadsSearch = (value?: string): WorkloadsSearch => {
   const sortValue = params.get("sort");
   const sort = sortValues.find((candidate) => candidate === sortValue);
   return {
+    ...(params.get("attention") === "only"
+      ? { attention: "only" as const }
+      : {}),
     ...(dir === "asc" || dir === "desc" ? { dir } : {}),
     ...(params.has("filter") ? { filter: params.get("filter") ?? "" } : {}),
     ...(params.get("infra") === "all" ? { infra: "all" as const } : {}),
@@ -51,6 +55,9 @@ export const encodeWorkloadsSearch = (
   search: WorkloadsSearch
 ): string | undefined => {
   const params = new URLSearchParams();
+  if (search.attention !== undefined) {
+    params.set("attention", search.attention);
+  }
   if (search.dir !== undefined) {
     params.set("dir", search.dir);
   }

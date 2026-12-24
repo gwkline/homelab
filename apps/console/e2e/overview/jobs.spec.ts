@@ -16,7 +16,7 @@ test("Jobs page shows observed Job Pods and Job/CronJob Events with URL filters 
   page,
 }) => {
   await page.goto(console.url);
-  await page.getByRole("link", { name: "Automations" }).focus();
+  await page.getByRole("link", { exact: true, name: "Automations" }).focus();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/jobs$/u);
   await expectJobsInventoryState(page, "live", "live");

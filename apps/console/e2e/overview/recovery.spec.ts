@@ -43,8 +43,10 @@ for (const width of [320, 390, 1280, 1920]) {
         await expect(panel.getByRole("img")).toHaveCount(2);
         if (failed) {
           await expect(
-            page.locator(".overview-section-stack > :first-child")
-          ).toContainText("Backup failed");
+            page
+              .locator(".overview-attention")
+              .getByRole("link", { name: /Offsite backup.*Backup failed/u })
+          ).toHaveAttribute("href", /#recovery-heading$/u);
           await expect(panel).toContainText("Restore untested");
           await expect(
             panel.getByRole("img", { name: /Failed$/u })
@@ -120,9 +122,9 @@ for (const width of [320, 390, 1280, 1920]) {
         );
         const target = panel.getByRole("link", { name: "View app" });
         if (outage) {
-          await expect(
-            page.locator(".overview-section-stack > :first-child")
-          ).toContainText("Photo database is not ready");
+          await expect(page.locator(".overview-attention")).toContainText(
+            "photos/immich-db"
+          );
           await expect(target).toHaveAttribute(
             "href",
             "/workloads/photos/Deployment/immich-db"

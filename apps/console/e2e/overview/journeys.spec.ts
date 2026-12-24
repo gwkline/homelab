@@ -27,7 +27,9 @@ for (const width of [390, 1280]) {
   }) => {
     await page.setViewportSize({ height: 800, width });
     await page.goto(console.url);
-    const run = page.getByRole("link", { name: /sandbox\/reindex-failed/u });
+    const run = page
+      .locator(".overview-attention")
+      .getByRole("link", { name: /sandbox\/reindex-failed/u });
     await follow(page, run);
     await expect(page.getByText("Technical details")).toBeVisible();
     await back(page, run);

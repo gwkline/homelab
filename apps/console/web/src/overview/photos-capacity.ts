@@ -29,6 +29,8 @@ const Reading = Schema.Union([
   }),
 ]);
 
+export type PhotosReading = typeof Reading.Type | null;
+
 export class PhotosCapacity extends Query.Service<PhotosCapacity>()(
   "overview/PhotosCapacity",
   {

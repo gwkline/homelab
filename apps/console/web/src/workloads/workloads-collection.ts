@@ -1,6 +1,7 @@
 import { CollectionToolbar } from "@homelab/design/CollectionToolbar";
 import { PageLayout } from "@homelab/design/PageLayout";
 
+import { appFinding } from "../overview/overview-health.ts";
 import type { AppRoute } from "../registry/routes.ts";
 import { DeployerSchedule } from "./deployer-status.ts";
 import { readinessOf } from "./readiness.ts";
@@ -37,8 +38,12 @@ export const collection = Page.fragment(
       search.infra === "all"
         ? groups
         : groups.filter((group) => workloadService(group).category === "app");
-    const visible = scope.filter((group) =>
-      matches(group, term, search.namespace)
+    const visible = scope.filter(
+      (group) =>
+        matches(group, term, search.namespace) &&
+        (search.attention !== "only" ||
+          (group.deployment !== undefined &&
+            appFinding(group.deployment).length > 0))
     );
     const sort = search.sort ?? "name";
     const sign = search.dir === "desc" ? -1 : 1;
@@ -99,6 +104,9 @@ export const collection = Page.fragment(
       title: "Apps",
       toolbar: CollectionToolbar(h, {
         active: [
+          ...(search.attention === "only"
+            ? [{ id: "attention", label: "Showing", value: "Apps to check" }]
+            : []),
           ...(search.filter
             ? [{ id: "search", label: "Search", value: search.filter }]
             : []),
@@ -201,12 +209,16 @@ export const collection = Page.fragment(
         label: "Search workloads",
         onClear: () => ({
           _tag: "Changed" as const,
+          attention: undefined,
           filter: undefined,
           infra: undefined,
           namespace: undefined,
           revisions: undefined,
         }),
         onRemove: (id) => {
+          if (id === "attention") {
+            return { _tag: "Changed" as const, attention: undefined };
+          }
           if (id === "search") {
             return { _tag: "Changed" as const, filter: undefined };
           }

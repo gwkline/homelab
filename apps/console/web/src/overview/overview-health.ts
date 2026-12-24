@@ -10,7 +10,7 @@ import { linkTo } from "../workloads/workloads-model.ts";
 
 // Match scheduled runs by owner identity so a recreated schedule never
 // inherits the last outcome from another schedule with the same name.
-const latestRuns = (jobs: readonly JobInventory[]) => {
+export const latestRuns = (jobs: readonly JobInventory[]) => {
   const latest = new Map<string, JobInventory>();
   for (const job of jobs) {
     const key =
@@ -33,7 +33,8 @@ interface Coverage {
   jobs: readonly JobInventory[] | null;
   machines: readonly Pick<Machine, "name" | "ready" | "conditions">[] | null;
 }
-interface Finding {
+export interface Finding {
+  action: string;
   kind: string;
   name: string;
   detail: string;
@@ -41,7 +42,7 @@ interface Finding {
   unknown: boolean;
 }
 
-const appFinding = (deployment: DeploymentInventory): Finding[] => {
+export const appFinding = (deployment: DeploymentInventory): Finding[] => {
   const group = {
     deployment,
     kind: "Deployment",
@@ -62,6 +63,7 @@ const appFinding = (deployment: DeploymentInventory): Finding[] => {
   }
   return [
     {
+      action: "Check app",
       detail:
         state.attention &&
         state.note &&
@@ -83,6 +85,7 @@ const jobFinding = (job: JobInventory): Finding[] => {
   }
   return [
     {
+      action: "Review run",
       detail:
         outcome === "Failed"
           ? ["Latest run failed", runFailureReason(job)]
@@ -103,14 +106,47 @@ const jobFinding = (job: JobInventory): Finding[] => {
 const countLabel = (count: number, label: string) =>
   `${count} ${label}${count === 1 ? "" : "s"}`;
 
-export const healthOf = ({ apps, jobs, machines }: Coverage) => {
+const gapsOf = (
+  { apps, jobs, machines }: Coverage,
+  waiting: readonly string[]
+) => {
+  const unavailable = [
+    ...(machines ? [] : ["machines"]),
+    ...(apps ? [] : ["apps"]),
+    ...(jobs ? [] : ["automations"]),
+  ].filter((source) => !waiting.includes(source));
+  return {
+    gaps: [
+      ...(waiting.length
+        ? [`Waiting for updates from ${waiting.join(", ")}`]
+        : []),
+      ...(unavailable.length
+        ? [`Updates unavailable for ${unavailable.join(", ")}`]
+        : []),
+    ],
+    unavailable,
+  };
+};
+
+export const healthOf = (
+  { apps, jobs, machines }: Coverage,
+  {
+    extra = [],
+    waiting = [],
+  }: {
+    readonly extra?: readonly Finding[];
+    readonly waiting?: readonly string[];
+  } = {}
+) => {
   const runs = latestRuns(jobs ?? []);
   const findings: Finding[] = [
+    ...extra,
     ...(machines ?? [])
       .filter((m) => !m.ready)
       .map((m) => {
         const detail = machineState(m);
         return {
+          action: "Check machine",
           detail,
           href: AppRoute.Machine.href({ params: { name: m.name } }),
           kind: "Machine",
@@ -121,11 +157,7 @@ export const healthOf = ({ apps, jobs, machines }: Coverage) => {
     ...(apps ?? []).flatMap(appFinding),
     ...runs.flatMap(jobFinding),
   ];
-  const unavailable = [
-    ...(machines ? [] : ["machines"]),
-    ...(apps ? [] : ["apps"]),
-    ...(jobs ? [] : ["automations"]),
-  ];
+  const { gaps, unavailable } = gapsOf({ apps, jobs, machines }, waiting);
   const observed = [
     countLabel(machines?.length ?? 0, "machine"),
     countLabel(apps?.length ?? 0, "app"),
@@ -133,13 +165,11 @@ export const healthOf = ({ apps, jobs, machines }: Coverage) => {
   ];
   const title = titleOf(
     findings,
-    unavailable.length > 0,
+    { unavailable: unavailable.length > 0, waiting: waiting.length > 0 },
     Boolean(machines?.length || apps?.length || runs.length)
   );
   return {
-    coverage: unavailable.length
-      ? `Updates unavailable for ${unavailable.join(", ")}`
-      : observed.join(" · "),
+    coverage: (gaps.length ? gaps : observed).join(" · "),
     findings: findings.toSorted(
       (a, b) => Number(a.unknown) - Number(b.unknown)
     ),
@@ -147,15 +177,22 @@ export const healthOf = ({ apps, jobs, machines }: Coverage) => {
   };
 };
 
-const titleOf = (findings: Finding[], partial: boolean, observed: boolean) => {
+const titleOf = (
+  findings: Finding[],
+  gaps: { unavailable: boolean; waiting: boolean },
+  observed: boolean
+) => {
   const count = findings.filter((item) => !item.unknown).length;
   if (count) {
     return count === 1
       ? "1 item needs attention"
       : `${count} items need attention`;
   }
-  if (partial || findings.length) {
+  if (gaps.unavailable || findings.length) {
     return "Some status is unknown";
+  }
+  if (gaps.waiting) {
+    return "Checking for problems";
   }
   return observed
     ? "No problems reported in observed resources"

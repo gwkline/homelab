@@ -1,154 +1,151 @@
+import type { JobsWatch } from "@homelab/api/jobs";
 import type { MachinesWatch } from "@homelab/api/machines";
+import type { WorkloadsWatch } from "@homelab/api/workloads";
 import { PageLayout } from "@homelab/design/PageLayout";
-import { machineState } from "@homelab/domain/machine";
 import { Layer } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Component } from "effect/ui";
-import type { Html } from "effect/ui/html";
 
 import { readStream } from "../data/reading.ts";
+import type { Reading, EnvelopeLike } from "../data/reading.ts";
 import { JobsClientLive } from "../jobs/jobs-client.ts";
 import { WatchBatch } from "../jobs/jobs-queries.ts";
 import { MachineQueries } from "../machines/queries.ts";
-import { AppRoute } from "../registry/routes.ts";
 import {
   WatchWorkloads,
   WorkloadsClientLive,
 } from "../workloads/workloads-queries.ts";
-import { meanUsage } from "./capacity.ts";
 import { attentionPanel } from "./overview-attention.ts";
-import { healthOf } from "./overview-health.ts";
+import { healthOf, latestRuns } from "./overview-health.ts";
+import type { Finding } from "./overview-health.ts";
 import { historyPanel } from "./overview-history-panel.ts";
 import { OverviewDef, OverviewMessage } from "./overview-page-def.ts";
+import { listHrefs, summaryPanel } from "./overview-summary.ts";
+import type { Source, SourceState } from "./overview-summary.ts";
 import { PhotosCapacity, photosPanel } from "./photos-capacity.ts";
-import { needsRecovery, recoveryPanel } from "./photos-recovery.ts";
+import type { PhotosReading } from "./photos-capacity.ts";
+import { recoveryFindings, recoveryPanel } from "./photos-recovery.ts";
 import { photosService } from "./photos-service.ts";
 
 import "./overview.css";
 
-const capacityHref = (field: "cpu" | "memory") =>
-  AppRoute.Machines.href({
-    search: { capacity: field, dir: "desc", sort: field },
-  });
-
-const capacitySegments = [
-  { field: "cpuPercent", label: "CPU", sort: "cpu" },
-  { field: "memoryPercent", label: "Memory", sort: "memory" },
-] as const;
-
-const percent = (value: number | null): string =>
-  value === null ? "Unavailable" : `${Math.round(value)}%`;
-
-const machinePanel = <M>(
-  h: Html.H<M>,
-  watch: MachinesWatch,
-  current: boolean
-) => {
-  const { machines } = watch;
-  const readyCount = machines.filter((machine) => machine.ready).length;
-  return h.section
-    .class("overview-panel", "overview-fleet")
-    .attrs({ "aria-labelledby": "fleet-heading" })
-    .children(
-      h.div
-        .class("overview-panel-heading")
-        .children(
-          h.h2.attr("id", "fleet-heading").children("Machines"),
-          h.a.attr("href", AppRoute.Machines.href()).children("View all")
-        ),
-      h.p
-        .class("overview-subtitle")
-        .children(
-          current
-            ? `${readyCount} ready out of ${machines.length}`
-            : "Last observed · updates paused"
-        ),
-      h.div.class("overview-machines").children(
-        ...machines.map((machine) =>
-          h.a
-            .key(machine.name)
-            .attrs({
-              "data-state": machineState(machine),
-              href: AppRoute.Machine.href({ params: { name: machine.name } }),
-            })
-            .children(
-              h.strong.children(machine.name),
-              h.span.children(
-                machineState(machine) === "Readiness unknown"
-                  ? "Unknown"
-                  : machineState(machine)
-              )
-            )
-        )
-      )
-    );
+const sourceState = <A extends EnvelopeLike>(
+  reading: Reading<A>,
+  status: EnvelopeLike["status"] | undefined
+): SourceState => {
+  if (status === "permission-denied") {
+    return "denied";
+  }
+  // A denied or reconnecting sibling watch changes the envelope, not this source.
+  if (status === "live" && reading.state !== "down") {
+    return "live";
+  }
+  if (reading.asOf !== null) {
+    return "paused";
+  }
+  return reading.state === "down" ? "unavailable" : "waiting";
 };
 
-const capacityPanel = <M>(
-  h: Html.H<M>,
-  watch: MachinesWatch,
-  disconnected: boolean
+const diskFindings = (state: string | undefined): Finding[] =>
+  state === "pressure"
+    ? [
+        {
+          action: "Free up space",
+          detail: "Less than 25% free · Pause imports",
+          href: "#photos-heading",
+          kind: "Photos",
+          name: "Media disk",
+          unknown: false,
+        },
+      ]
+    : [];
+
+// Retained data still counts what was last seen; its tile says it is old.
+const sourcesOf = (
+  states: Record<"apps" | "automations" | "machines", SourceState>,
+  watch: MachinesWatch | null,
+  workloads: WorkloadsWatch | null,
+  batch: JobsWatch | null
 ) => {
-  const usage = new Map(watch.usage.map((entry) => [entry.name, entry]));
-  const values = capacitySegments.map(({ field }) =>
-    meanUsage([...usage.values()], field)
+  const known = healthOf({
+    apps: workloads?.deployments ?? null,
+    jobs: batch?.jobs ?? null,
+    machines: watch?.machines ?? null,
+  }).findings;
+  const source = (
+    label: Source["label"],
+    kind: string,
+    state: SourceState,
+    total: number | undefined,
+    listHref: (findings: readonly Finding[]) => string
+  ): Source => {
+    const findings = known.filter((item) => item.kind === kind);
+    return {
+      findings,
+      label,
+      listHref: listHref(findings),
+      state,
+      total: total ?? null,
+    };
+  };
+  return [
+    source(
+      "Machines",
+      "Machine",
+      states.machines,
+      watch?.machines.length,
+      listHrefs.Machines
+    ),
+    source(
+      "Apps",
+      "App",
+      states.apps,
+      workloads?.deployments.filter((app) => app.desiredReplicas > 0).length,
+      listHrefs.Apps
+    ),
+    source(
+      "Automations",
+      "Automation",
+      states.automations,
+      batch ? latestRuns(batch.jobs).length : undefined,
+      listHrefs.Automations
+    ),
+  ];
+};
+
+const observe = (
+  reading: Reading<MachinesWatch>,
+  workloadReading: Reading<WorkloadsWatch>,
+  batchReading: Reading<JobsWatch>,
+  photos: PhotosReading
+) => {
+  const watch = reading.data;
+  const workloads = workloadReading.data;
+  const batch = batchReading.data;
+  const states = {
+    apps: sourceState(workloadReading, workloads?.deploymentStatus),
+    automations: sourceState(batchReading, batch?.jobStatus),
+    machines: sourceState(reading, watch?.status),
+  };
+  const apps = states.apps === "live" ? (workloads?.deployments ?? null) : null;
+  const health = healthOf(
+    {
+      apps,
+      jobs: states.automations === "live" ? (batch?.jobs ?? null) : null,
+      machines: states.machines === "live" ? (watch?.machines ?? null) : null,
+    },
+    {
+      extra: [
+        ...diskFindings(photos?.state),
+        ...recoveryFindings(photos?.recovery),
+      ],
+      waiting: Object.entries(states)
+        .filter(([, state]) => state === "waiting")
+        .map(([name]) => name),
+    }
   );
-  return h.section
-    .class("overview-panel", "capacity-card")
-    .attrs({ "aria-labelledby": "capacity-title" })
-    .children(
-      h.div
-        .class("overview-panel-heading")
-        .children(
-          h.h2.attr("id", "capacity-title").children("Compute utilization")
-        ),
-      h.p
-        .class("overview-subtitle")
-        .children(
-          watch.usageUnavailable || disconnected
-            ? "Last known average across reporting machines."
-            : "Current average across reporting machines."
-        ),
-      h.div
-        .class("capacity-rows")
-        .attrs({
-          "aria-label": "Average machine usage",
-        })
-        .children(
-          capacitySegments.map(({ label, sort }, index) => {
-            const value = values[index] ?? null;
-            const available =
-              value === null
-                ? "remaining unavailable"
-                : `${Math.max(0, Math.round(100 - value))}% available`;
-            const width = value === null ? undefined : `width: ${value}%`;
-            return h.a
-              .key(label)
-              .attr("href", capacityHref(sort))
-              .class("capacity-row")
-              .children(
-                h.span.class("capacity-row-label").children(label),
-                h.div
-                  .attrs({ "aria-hidden": "true", class: "capacity-track" })
-                  .children(
-                    h.span
-                      .class("capacity-fill", `capacity-fill-${sort}`)
-                      .attrs({ style: width })
-                  ),
-                h.strong.children(percent(value)),
-                h.span.class("capacity-row-available").children(available)
-              );
-          })
-        ),
-      h.details
-        .class("overview-technical-note")
-        .children(
-          h.summary.children("About these readings"),
-          h.p.children(
-            "Each reporting machine counts equally here. In the six-hour trends, larger machines contribute more in proportion to their capacity."
-          )
-        )
-    );
+  const sources = sourcesOf(states, watch, workloads, batch);
+  return { apps, health, sources, states, watch };
 };
 
 const Overview = OverviewDef.make({
@@ -165,52 +162,24 @@ const Overview = OverviewDef.make({
     const photos = AsyncResult.isSuccess(h.queries.photos)
       ? h.queries.photos.value
       : null;
-    const apps =
-      workloadReading.state === "live" &&
-      workloadReading.data?.deploymentStatus === "live"
-        ? workloadReading.data.deployments
-        : null;
-    const service = photosService(apps);
-    const urgent = photos?.state === "pressure" || service.urgent;
-    const recovery = photos?.recovery;
-    const failed = needsRecovery(recovery);
-    const watch = reading.data;
-    const current = reading.state === "live" && watch?.status === "live";
-    const health = healthOf({
-      apps,
-      jobs:
-        batchReading.state === "live" && batchReading.data?.jobStatus === "live"
-          ? batchReading.data.jobs
-          : null,
-      machines: current ? watch.machines : null,
-    });
+    const { apps, health, sources, states, watch } = observe(
+      reading,
+      workloadReading,
+      batchReading,
+      photos
+    );
     return PageLayout(h, {
-      body: h.div
-        .class("overview-section-stack")
-        .children(
-          urgent ? photosPanel(h, photos, service) : null,
-          failed ? recoveryPanel(h, recovery) : null,
-          attentionPanel(h, health),
-          urgent ? null : photosPanel(h, photos, service),
-          failed ? null : recoveryPanel(h, recovery),
-          watch
-            ? h.div
-                .class("overview-grid")
-                .children(
-                  machinePanel(h, watch, current),
-                  capacityPanel(h, watch, reading.state === "down")
-                )
-            : null,
-          watch
-            ? historyPanel(
-                h,
-                watch,
-                model.hover,
-                (at, chart) => OverviewMessage.Hovered({ at, chart }),
-                reading.state === "down"
-              )
-            : null
+      // Fixed-size sections come first so live updates only grow the page
+      // below them.
+      body: h.div.class("overview-section-stack").children(
+        summaryPanel(h, sources),
+        historyPanel(h, watch, states.machines, model.hover, (at, chart) =>
+          OverviewMessage.Hovered({ at, chart })
         ),
+        attentionPanel(h, health),
+        photosPanel(h, photos, photosService(apps)),
+        recoveryPanel(h, photos?.recovery)
+      ),
       layout: "dashboard",
       title: h.props.title,
     });
