@@ -51,7 +51,7 @@ test("discoverShellFixtures orders prioritized fixtures first without duplicates
         "apps/alpha/tests/helper.sh",
         "apps/factory/worker/tests/entrypoint.test.sh",
         "apps/factory/worker/tests/brief.test.sh",
-        "apps/t3code/tests/agent-state.test.sh",
+        "apps/shared/tests/work-resource-guard.test.sh",
         "deploy/example/tests/smoke.test.sh",
       ],
       (root) =>
@@ -59,7 +59,7 @@ test("discoverShellFixtures orders prioritized fixtures first without duplicates
           const found = yield* discoverShellFixtures(root);
           assert.deepEqual(found, [
             "apps/factory/worker/tests/entrypoint.test.sh",
-            "apps/t3code/tests/agent-state.test.sh",
+            "apps/shared/tests/work-resource-guard.test.sh",
             "apps/alpha/tests/a.test.sh",
             "apps/alpha/tests/z.test.sh",
             "apps/factory/worker/tests/brief.test.sh",
