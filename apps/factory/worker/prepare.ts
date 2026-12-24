@@ -83,10 +83,10 @@ export const SkillsSyncFailureSchema = Schema.Struct({
 export type SkillsSyncFailure = typeof SkillsSyncFailureSchema.Type;
 
 export interface PrepareDependencies {
-  // The skills sync belongs to its own port; until that service is wired the
-  // caller supplies this hook, and a configured skills ref without one is a
-  // deployment fault rather than a silent skip.
-  readonly syncSkills?: (ref: string) => Effect.Effect<void, SkillsSyncFailure>;
+  // A false result indicates an image built without the skills library.
+  readonly syncSkills?: (
+    ref: string
+  ) => Effect.Effect<boolean, SkillsSyncFailure>;
 }
 
 export interface PrepareResult {
@@ -187,8 +187,6 @@ interface GitAuth {
   readonly secrets: Record<string, string> | undefined;
 }
 
-const NO_AUTH: GitAuth = { env: {}, secrets: undefined };
-
 const withGitAuth = <A, E, R>(
   token: string | null,
   use: (auth: GitAuth) => Effect.Effect<A, E, R>
@@ -196,11 +194,8 @@ const withGitAuth = <A, E, R>(
   A,
   E | PrepareError,
   R | FileSystem.FileSystem | Scope.Scope
-> => {
-  if (token === null) {
-    return use(NO_AUTH);
-  }
-  return Effect.gen(function* prepareAskpass() {
+> =>
+  Effect.gen(function* prepareAskpass() {
     const fs = yield* FileSystem.FileSystem;
     const askpass = yield* fs
       .makeTempFileScoped({ prefix: "factory-prepare-askpass-" })
@@ -224,11 +219,14 @@ const withGitAuth = <A, E, R>(
         )
       );
     return yield* use({
-      env: { GIT_ASKPASS: askpass, GIT_TERMINAL_PROMPT: "0" },
-      secrets: { PREPARE_TOKEN: token },
+      env: {
+        GIT_ASKPASS: askpass,
+        GIT_TERMINAL_PROMPT: "0",
+        PREPARE_TOKEN: "",
+      },
+      secrets: token === null ? undefined : { PREPARE_TOKEN: token },
     });
   });
-};
 
 // File tokens arrive with a trailing newline; the shell stripped every space
 // before using one, and an all-space file leaves the clone anonymous.
@@ -296,15 +294,35 @@ interface CloneContext {
   readonly workDir: string;
 }
 
+const directoryExists = (
+  fs: FileSystem.FileSystem,
+  dir: string
+): Effect.Effect<boolean, PrepareError> =>
+  fs.lstat(dir).pipe(
+    Effect.map((info) => info.type),
+    Effect.catchEager((error) =>
+      error.reason._tag === "NotFound"
+        ? Effect.succeed(null)
+        : Effect.fail(retryable(`could not inspect ${dir}`))
+    ),
+    Effect.flatMap((type) =>
+      type === null || type === "Directory"
+        ? Effect.succeed(type === "Directory")
+        : Effect.fail(cannotAttempt(`${dir} must be a real directory`))
+    )
+  );
+
 const cloneIfNeeded = (
   context: CloneContext
 ): Effect.Effect<boolean, PrepareError, FileSystem.FileSystem | Scope.Scope> =>
   Effect.gen(function* cloneRepo() {
     const { fs, process, repoPath, repository, token, workDir } = context;
-    const exists = yield* fs
-      .exists(path.join(repoPath, ".git"))
-      .pipe(Effect.mapError(() => retryable("could not inspect the clone")));
-    if (exists) {
+    yield* directoryExists(fs, workDir);
+    const repoExists = yield* directoryExists(fs, repoPath);
+    if (
+      repoExists &&
+      (yield* directoryExists(fs, path.join(repoPath, ".git")))
+    ) {
       yield* Console.log(`[prepare] ${repoPath} already cloned`);
       return false;
     }
@@ -329,6 +347,7 @@ const cloneIfNeeded = (
               "-q",
               "--depth",
               CLONE_DEPTH,
+              "--",
               context.cloneUrl,
               repoPath,
             ],
@@ -460,7 +479,6 @@ const syncSkills = (
     );
   }
   return sync(ref).pipe(
-    Effect.map(() => true),
     Effect.catchEager((error: SkillsSyncFailure) =>
       Effect.fail(
         cannotAttempt(
@@ -485,7 +503,7 @@ export const prepare = (
     Effect.gen(function* prepareWorker() {
       const config = yield* readConfig(env);
       const repository = yield* requireRepository(config.repository);
-      const workDir = config.workDir ?? DEFAULT_WORK_DIR;
+      const workDir = path.resolve(config.workDir ?? DEFAULT_WORK_DIR);
       const repoPath = path.join(workDir, "repo");
       const fs = yield* FileSystem.FileSystem;
       const process = yield* Process;
