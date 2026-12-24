@@ -54,6 +54,7 @@ The [inactive Photos credential manifests](../deploy/photos/credentials.yaml) ar
 | --- | --- | --- | --- |
 | `onepassword-service-account` (`token`) | external-secrets | `node tools/host-ops/src/onepassword-sa-main.ts` (env, stdin, or hidden prompt; server-side apply) | The bootstrap secret. Rotation: `deploy/eso/README.md` |
 | `work-docker-client` (`ca.pem`, `cert.pem`, `key.pem`, `ports.json`) | work | Generated work-only Docker service CA; private files to server-side apply | Guest-root Docker/API and authenticated fixed guest-service ports only. Read-only work mount; no personal consumer. CA signing key stays in a root-only host authority directory outside guest/pod. This generated service authority is manually managed, not an ESO placeholder |
+| `executor-auth` (`api-key`, `encryption-key`) | agents | `deploy/executor/create-auth-secret.sh` (one-time, idempotent-guarded; plain `kubectl create`, no last-applied annotation) | Headless key material supplied at boot, never saved by the app: EXECUTOR_ENCRYPTION_KEY encrypts stored OAuth credentials on the /app/data PVC — never rotate in place, a new key makes stored credentials undecryptable. MCP consumer auth is separate (browser OAuth or a dashboard-minted personal access token). If migrated to 1Password, item values must match exactly (ESO's first sync would overwrite the Secret) |
 
 ## Referenced but not provided
 
@@ -62,7 +63,7 @@ Consumers read these optionally; nothing creates them, so the feature is off.
 | Secret (keys) | Namespace | Consumer | To enable |
 | --- | --- | --- | --- |
 | `hermes-telegram` (`TELEGRAM_BOT_TOKEN`), `hermes-discord` (`DISCORD_BOT_TOKEN`) | agents | hermes chat gateways | 1Password item `telegram-bot` / `discord-bot`, then an ExternalSecret in `deploy/hermes/base/credentials.yaml` |
-| `executor-admin` (`email`, `password`), `executor-client` (`token`) | agents | `deploy/executor` (not in the core set), hermes, t3code | Executor is not deployed |
+| `executor-admin` (`email`, `password`), `executor-client` (`token`) | agents | `deploy/executor`, hermes, t3code | Optional v1-era bootstrap/client tokens. v2 auth uses the hand-created `executor-auth` instead; hermes reads `EXECUTOR_CLIENT_TOKEN` optionally, so this stays a dormant feature |
 | `ghcr-pull` (`.dockerconfigjson`) | per namespace | none today | Only if GHCR packages go private |
 
 ## Generated in-cluster

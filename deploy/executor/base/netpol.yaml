@@ -1,5 +1,5 @@
-# Egress: DNS and public HTTPS for independent integrations.
-# No FQDN filtering; that would need an egress proxy.
+# Egress: DNS and public HTTPS for OAuth providers, app installs and
+# telemetry. No FQDN filtering; that would need an egress proxy.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -17,12 +17,12 @@ spec:
               kubernetes.io/metadata.name: tailscale
       ports:
         - protocol: TCP
-          port: 4788
-    - from: # in-cluster MCP clients
+          port: 4400
+    - from: # in-cluster MCP clients (hermes, t3code)
         - podSelector: {}
       ports:
         - protocol: TCP
-          port: 4788
+          port: 4400
   egress:
     - to:
         - namespaceSelector:
