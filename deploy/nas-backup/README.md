@@ -30,6 +30,10 @@ kubectl -n backup create job nas-restore-drill --image=docker.io/restic/restic:0
 
 Prefer the CronJob template: copy the pod spec, mount the secret, run `restic restore latest --include "/nas/files/mac-apple-rescue-2026-12-19/raw-local/Windows-archive/Photos" --target /verify`, then diff sample files against the NAS and delete the job.
 
+## Node reboots
+
+gkline-desktop auto-reboots for Ubuntu unattended-upgrades (glibc/kernel patches land at ~06:00 UTC). A reboot mid-run kills the pod, so the jobs carry `backoffLimit: 2`: the Job retries and restic dedup resumes from the packs already in B2 — a reboot costs a re-hash, never a restart from zero.
+
 ## Second fallback (planned)
 
 A second destination is a new bucket + key item + one more CronJob with a different `RESTIC_REPOSITORY`; nothing else changes. Independent repos, never a restic `copy` job, so a corrupted snapshot in one cannot propagate.
