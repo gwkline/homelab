@@ -14,6 +14,53 @@ const config = {
 };
 
 it.effect(
+  "routes voice chat to the selected register with ordered conversation history",
+  () =>
+    Effect.gen(function* () {
+      const send = vi.fn<typeof fetch>(() =>
+        Promise.resolve(
+          Response.json({
+            choices: [{ message: { content: "  A reply.  " } }],
+          })
+        )
+      );
+      const models = makeModelInference(config, send);
+      expect(models.voiceOptions.map(({ id }) => id)).toEqual([
+        "gavin-voice",
+        "gavin-voice-classic",
+      ]);
+      expect(
+        yield* models.chat({
+          history: [
+            { role: "user", text: "First question" },
+            { role: "assistant", text: "First reply" },
+          ],
+          model: "gavin-voice-classic",
+          question: "Follow-up",
+        })
+      ).toEqual({ _tag: "available", text: "A reply." });
+      expect(send).toHaveBeenCalledExactlyOnceWith(
+        new URL("/v1/chat/completions", config.classic.base),
+        expect.objectContaining({
+          body: json({
+            max_tokens: 500,
+            messages: [
+              { content: "First question", role: "user" },
+              { content: "First reply", role: "assistant" },
+              { content: "Follow-up", role: "user" },
+            ],
+            stream: false,
+          }),
+        })
+      );
+      expect(
+        yield* models.chat({ history: [], model: "other", question: "Hi" })
+      ).toEqual({ _tag: "unconfigured" });
+      expect(send).toHaveBeenCalledTimes(1);
+    })
+);
+
+it.effect(
   "classifies against the configured service without persisting email text",
   () =>
     Effect.gen(function* () {

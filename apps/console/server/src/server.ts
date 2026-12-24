@@ -19,8 +19,8 @@ import { RpcSerialization, RpcServer } from "effect/rpc";
 import type { RpcSerialization as SerializationService } from "effect/rpc/RpcSerialization";
 
 import { actionProxy } from "./action-proxy.ts";
-import { askRpc } from "./ask/ask.ts";
 import { AskModelLive } from "./ask/model.ts";
+import { askRpc } from "./ask/rpc.ts";
 import { contentTypeOf } from "./assets.ts";
 import { tailnetHandshakeAuth } from "./auth/tailnet-handshake.ts";
 import { consoleRpc, uptimeRpc } from "./console-rpc.ts";
@@ -44,6 +44,7 @@ import { modelsLive, modelsRpcLayer } from "./models-rpc.ts";
 import { namespacesRpc } from "./namespaces-rpc.ts";
 import { photosCapacityRoute } from "./photos-capacity.ts";
 import { PodLogsRpcHandlers } from "./pod-logs-rpc.ts";
+import { toolRoutes } from "./tools-route.ts";
 
 const port = Config.Number("CONSOLE_PORT").pipe(Config.withDefault(8788));
 
@@ -216,7 +217,10 @@ const consoleLayer = (
     }).pipe(Layer.provide(PodLogsRpcHandlers), Layer.provide(dependencies)),
     knowledgeSearchRpcLayer(knowledgeSearch, corpus),
     logSearchRpcLayer(logSearch),
-    askRpc(Layer.mergeAll(fold, knowledgeSearch, logSearch, askModel)),
+    askRpc(
+      Layer.mergeAll(fold, knowledgeSearch, logSearch, askModel, inference)
+    ),
+    toolRoutes.pipe(Layer.provide(inference)),
     modelsRpcLayer(inference)
   );
 

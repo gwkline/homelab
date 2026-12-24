@@ -7,12 +7,12 @@ import type { LogSearchResult } from "@homelab/api/log-search";
 import type { MachinesWatch, PodsWatch } from "@homelab/api/machines";
 import { machineState } from "@homelab/domain/machine";
 import type { PodSummary } from "@homelab/domain/pod";
-import { Effect, Layer, Option, Stream } from "effect";
-import { RpcSerialization, RpcServer } from "effect/rpc";
+import { Effect, Option, Stream } from "effect";
 
 import { KnowledgeSearchService } from "../knowledge/knowledge-search.ts";
 import { LogSearchService } from "../logs/log-search.ts";
 import { MachinesState } from "../machines-state.ts";
+import { ModelInference } from "../model-inference.ts";
 import { AskModel } from "./model.ts";
 
 interface Evidence {
@@ -175,21 +175,36 @@ const watchStatus = (watch?: Pick<PodsWatch, "lastUpdatedAt" | "status">) =>
     ? `${watch.status}, last observed ${watch.lastUpdatedAt}`
     : "no snapshot";
 
-const handlers = AskRpcs.toLayer(
+export const askHandlers = AskRpcs.toLayer(
   Effect.gen(function* () {
     const model = yield* AskModel;
+    const inference = yield* ModelInference;
     const state = yield* MachinesState;
     const knowledgeSearch = yield* KnowledgeSearchService;
     const logSearch = yield* LogSearchService;
     const ask = (input: AskInput): Effect.Effect<AskResult> =>
       Effect.gen(function* () {
-        if (!model.configured) {
+        const { history, question, source } = input;
+        if (source !== "voice" && !model.configured) {
           return { _tag: "unconfigured" };
         }
-        const { history, question } = input;
         const query = question.trim();
         if (!query) {
           return { _tag: "unavailable" };
+        }
+        if (source === "voice") {
+          const reply = yield* inference.chat({ ...input, question: query });
+          return reply._tag === "available"
+            ? {
+                _tag: "answered",
+                answer: reply.text,
+                coverage: [],
+                evidence: [],
+                model: input.model,
+                proposal: null,
+                source,
+              }
+            : { _tag: "unavailable" };
         }
         const recentQuestion =
           history.findLast((turn) => turn.role === "user")?.text ?? "";
@@ -238,7 +253,9 @@ const handlers = AskRpcs.toLayer(
             proposals: proposals.map(({ id, target }) => ({ id, target })),
             question: query,
           },
-          input
+          source === undefined
+            ? { model: input.model }
+            : { model: input.model, source }
         );
         if (!answered) {
           return { _tag: "unavailable" };
@@ -260,26 +277,17 @@ const handlers = AskRpcs.toLayer(
       AskHomelab: ask,
       AskModelStatus: () =>
         Effect.succeed(
-          model.configured ? ("configured" as const) : ("unconfigured" as const)
+          model.configured || inference.voiceOptions.length > 0
+            ? ("configured" as const)
+            : ("unconfigured" as const)
         ),
-      AskModels: model.listModels,
+      AskModels: () =>
+        model.listModels().pipe(
+          Effect.map((list) => ({
+            ...list,
+            models: [...list.models, ...inference.voiceOptions],
+          }))
+        ),
     };
   })
 );
-
-export const askRpc = <E>(
-  dependencies: Layer.Layer<
-    MachinesState | KnowledgeSearchService | LogSearchService | AskModel,
-    E
-  >
-) =>
-  RpcServer.layerHttp({
-    disableTracing: true,
-    group: AskRpcs,
-    path: "/rpc/ask",
-    protocol: "websocket",
-  }).pipe(
-    Layer.provide(handlers),
-    Layer.provide(dependencies),
-    Layer.provide(RpcSerialization.layerNdjson)
-  );

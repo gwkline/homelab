@@ -23,7 +23,6 @@ const collectionRouteOfCommand: Record<string, () => AppRoute> = {
   "route:knowledge": () => AppRoute.Knowledge({}),
   "route:logs": () => AppRoute.Logs({}),
   "route:machines": () => AppRoute.Machines({}),
-  "route:models": () => AppRoute.Models({}),
   "route:namespaces": () => AppRoute.Namespaces({}),
   "route:overview": () => AppRoute.Overview({}),
   "route:pods": () => AppRoute.Pods({}),
@@ -78,7 +77,7 @@ export const commandListOf = (
     },
     {
       id: "route:ask",
-      keywords: ["ask the homelab", "assistant"],
+      keywords: ["ask the homelab", "assistant", "models", "gavin voice"],
       section: "Navigate",
       title: "Chat",
     },
@@ -137,12 +136,6 @@ export const commandListOf = (
       keywords: ["reference", "docs", "search"],
       section: "Navigate",
       title: "Knowledge",
-    },
-    {
-      id: "route:models",
-      keywords: ["classifier", "writing", "gavin-voice", "playground"],
-      section: "Navigate",
-      title: "Chat: Models",
     },
     {
       id: "route:storage",

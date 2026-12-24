@@ -1,12 +1,14 @@
 # Ask the homelab
 
-Open **Ask the homelab** in Console or from the command palette. Pick a chat model, then type a question or choose a starter prompt. Each question combines Knowledge search with observed machine and pod state and Console's VictoriaMetrics usage readings. Mention logs to include a sample of the latest redacted Loki lines from the last hour (agents and sandbox only). Check **Sources and coverage** for the evidence behind an answer and whether a feed was missing or stale. Each answer names the backend and model that answered it. The conversation isn't saved or added to the URL.
+Open **Chat** in Console or from the command palette. Pick a chat model, then type a message or choose a starter prompt. Press Enter to send or Shift+Enter for a new line. Homelab and Mac chat models combine Knowledge search with observed machine and pod state and Console's VictoriaMetrics usage readings. Mention logs to include a sample of the latest redacted Loki lines from the last hour (agents and sandbox only). Check **Sources and coverage** for the evidence behind an answer and whether a feed was missing or stale. Gavin Voice receives the message and recent turns without gathering new Console evidence. The conversation isn't saved or added to the URL.
+
+On desktop, choose **Full-page chat** to hide the Console panel and give the conversation more room. Choose **Show Console panel** or pick a destination in the sidebar to restore it. On smaller screens, the header switches between Chat and the panel. Switching views keeps your draft and conversation.
 
 Ask can suggest reviewing a delete for a failing, controller-owned pod seen in the live watch. That suggestion never executes by itself and does not mean deletion will fix the problem. Console's ordinary action permissions, name confirmation, target UID check and audit all still apply.
 
 ## Model setup
 
-The deployment points Ask at Qwen3 8B on the homelab's RTX 3060 Ti ([deploy/chat-model](../../deploy/chat-model/README.md)); questions fail until that base is applied. The page links directly to Issues, Logs, and Knowledge search when no model is configured. The Knowledge endpoint serves embeddings only, and the email classifier does not generate chat responses. The writing model serves chat on loopback on the training Mac; the Models playground can be configured separately with private origins, but that does not configure Ask. The Console server reads these environment variables:
+The deployment points Ask at Qwen3 8B on the homelab's RTX 3060 Ti ([deploy/chat-model](../../deploy/chat-model/README.md)); questions to that model fail until that base is applied. The page links directly to Issues, Logs, and Knowledge search when no model is configured. [Configure the private Gavin Voice origins](../../deploy/console/README.md) to make either register selectable. The Knowledge endpoint serves embeddings only, and the email classifier is an agent tool, not a chat model. For the evidence-backed models the Console server reads these environment variables:
 
 - `CONSOLE_ASK_MODEL_URL`: full OpenAI-compatible chat completions URL, such as `http://chat-model.agents.svc.cluster.local:8080/v1/chat/completions`.
 - `CONSOLE_ASK_MODEL`: the default model ID exposed by that endpoint.

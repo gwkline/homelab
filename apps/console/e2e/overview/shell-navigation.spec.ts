@@ -3,7 +3,7 @@ import { expect } from "playwright/test";
 
 import { test } from "../parity/harness.ts";
 
-test("Chat keeps its draft through panel navigation and the Models view", async ({
+test("Chat keeps its draft through panel navigation", async ({
   console,
   page,
 }, testInfo) => {
@@ -23,11 +23,7 @@ test("Chat keeps its draft through panel navigation and the Models view", async 
   await expect(main.getByRole("heading", { name: "Hermes" })).toBeVisible();
   await apps.getByRole("link", { name: "T3 Code" }).click();
   await expect(main.getByRole("heading", { name: "T3 Code" })).toBeVisible();
-  const views = chat.getByRole("group", { name: "Chat views" });
-  await views.getByRole("button", { name: "Models" }).click();
-  await expect(chat.getByRole("heading", { name: "Models" })).toBeVisible();
-  await expect(main.getByRole("heading", { name: "T3 Code" })).toBeVisible();
-  await views.getByRole("button", { name: "Chat" }).click();
+  await expect(chat.getByRole("group", { name: "Chat views" })).toHaveCount(0);
   await expect(draft).toHaveValue("Which machines need attention?");
   await page.getByRole("button", { name: "Hide chat" }).click();
   await expect(chat).toBeHidden();
@@ -52,7 +48,7 @@ test("Chat keeps its draft through panel navigation and the Models view", async 
   await expect(chat).toBeHidden();
 });
 
-test("Chat tabs keep panel history, scroll, and URL filters", async ({
+test("Chat preserves panel history, scroll, and URL filters", async ({
   console,
   page,
 }) => {
@@ -63,12 +59,11 @@ test("Chat tabs keep panel history, scroll, and URL filters", async ({
   await panel.evaluate((node) => node.scrollTo(0, 200));
   const top = await panel.evaluate((node) => node.scrollTop);
   expect(top).toBeGreaterThan(0);
-  const views = page.getByRole("group", { name: "Chat views" });
-  await views.getByRole("button", { name: "Models" }).click();
+  await page.getByRole("button", { name: "Hide chat" }).click();
+  await page.getByRole("button", { name: "Show chat" }).click();
   await expect(page).toHaveURL(console.url);
   await expect.poll(() => panel.evaluate((node) => node.scrollTop)).toBe(top);
   await page.getByRole("link", { exact: true, name: "Machines" }).click();
-  await views.getByRole("button", { name: "Chat" }).click();
   await panel.getByRole("textbox", { name: "Filter machines" }).fill("agent");
   await expect(page).toHaveURL(/\/machines\?.*filter=agent/u);
   await page.goBack();

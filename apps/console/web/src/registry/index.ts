@@ -58,10 +58,6 @@ const KnowledgePage = Component.lazy("Knowledge", () =>
     (module) => module.KnowledgePageLive
   )
 );
-const ModelsPage = Component.lazy("Models", () =>
-  // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
-  import("../models/models-page.ts").then((module) => module.ModelsPageLive)
-);
 const ActivityPage = Component.lazy("Activity", () =>
   // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
   import("../events/activity-page.ts").then((module) => module.ActivityPageLive)
@@ -126,8 +122,7 @@ const groupedChildren = (route: AppRoute) => ({
 // The conversation stays mounted independently of the panel route.
 export const childrenOf = (
   route: AppRoute,
-  savedFilters: readonly MachineSavedFilter[],
-  showModels: boolean
+  savedFilters: readonly MachineSavedFilter[]
 ) => ({
   ...groupedChildren(route),
   ask: Component.child(AskPage, {}),
@@ -141,7 +136,6 @@ export const childrenOf = (
     Component.child(JobsPage, { props: { route } }),
   knowledge: route._tag === "Knowledge" && Component.child(KnowledgePage, {}),
   list: machineList(route, savedFilters),
-  models: showModels && Component.child(ModelsPage, {}),
   ns:
     route._tag.startsWith("Namespace") &&
     Component.child(NamespacesPage, { props: { route } }),

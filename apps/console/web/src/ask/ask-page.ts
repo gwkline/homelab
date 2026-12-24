@@ -1,34 +1,20 @@
-import type { AskModelOption, AskModelsResult } from "@homelab/api/ask";
-import { AskInput, AskResult } from "@homelab/api/ask";
+import type { AskModelsResult, AskResult } from "@homelab/api/ask";
 import { Button } from "@homelab/design/Button";
-import { PageLayout } from "@homelab/design/PageLayout";
-import { Select } from "@homelab/design/Select";
-import { TextField } from "@homelab/design/TextField";
-import { Schema } from "effect";
-import { Command, Component, UiSchema } from "effect/ui";
+import { PageHeader } from "@homelab/design/PageHeader";
+import { Effect, Schema } from "effect";
+import { Command, Component, Mount } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { ActionControls } from "../action-controls.ts";
 import type { Reading } from "../data/reading.ts";
 import { readQuery } from "../data/reading.ts";
 import { AskHomelab, AskServices } from "./ask-command.ts";
+import { AskComposer, messages, modelKey } from "./ask-composer.ts";
 import { AskModelStatus } from "./ask-model-status.ts";
 import { AskModels } from "./ask-models.ts";
 import { AskThread, exchange } from "./ask-thread.ts";
 
 import "./ask.css";
-
-const messages = UiSchema.TaggedEnum({
-  DraftChanged: { value: Schema.String },
-  Finished: { result: AskResult },
-  ModelPicked: { value: Schema.String },
-  Submit: {
-    model: AskInput.fields.model,
-    prompt: Schema.optional(Schema.String),
-    retry: Schema.Boolean,
-    source: AskInput.fields.source,
-  },
-});
 
 const modelInventory = (
   inventory: Reading<AskModelsResult>,
@@ -37,7 +23,7 @@ const modelInventory = (
   const macOnline =
     inventory.state === "live" && inventory.data?.macOnline === true;
   const models = (inventory.data?.models ?? []).filter(
-    ({ source }) => source === "homelab" || macOnline
+    ({ source }) => source !== "mac" || macOnline
   );
   const selected =
     models.find((option) => modelKey(option) === selection) ?? models[0];
@@ -60,30 +46,24 @@ const prompts = [
   "Summarize pod health",
 ];
 
-const modelKey = ({ id, source }: AskModelOption) =>
-  `${source}:${encodeURIComponent(id)}`;
-
-const picker = (
-  h: Html.H<typeof messages.Type>,
-  models: readonly AskModelOption[],
-  selected: AskModelOption | undefined,
-  mac: string | null
-) => [
-  selected &&
-    Select(h, {
-      key: models.map(modelKey).join("|"),
-      onEmit: { Picked: messages.ModelPicked },
-      props: {
-        defaultValue: modelKey(selected),
-        items: models.map((option) => ({
-          label: option.label,
-          value: modelKey(option),
-        })),
-        label: "Chat model",
-      },
-    }),
-  mac && h.span.attr("role", "status").class("ask-mac-status").children(mac),
-];
+const followQuestion = Mount.make(
+  "FollowChatQuestion",
+  {
+    args: { count: Schema.Finite },
+  },
+  (node: HTMLElement, { count }) =>
+    Effect.sync(() => {
+      if (count > 0) {
+        const latest = node.querySelector(".ask-exchange:last-child");
+        const scroll = node.parentElement;
+        if (latest && scroll) {
+          scroll.scrollTop +=
+            latest.getBoundingClientRect().top -
+            scroll.getBoundingClientRect().top;
+        }
+      }
+    }).pipe(Effect.as(Component.noop))
+);
 
 const configurationStatus = (unconfigured: boolean, down: boolean) => {
   if (unconfigured) {
@@ -93,6 +73,46 @@ const configurationStatus = (unconfigured: boolean, down: boolean) => {
     ? "Ask couldn’t check the chat model configuration."
     : "Checking whether Ask is configured…";
 };
+
+const modelStatus = (inventory: Reading<AskModelsResult>) => {
+  if (inventory.state === "down") {
+    return "Couldn’t load chat models.";
+  }
+  return inventory.data === null
+    ? "Loading chat models…"
+    : "No chat models are available.";
+};
+
+const sendDisabled = (
+  pending: AskResult | null | undefined,
+  available: boolean,
+  draft: string
+) => pending === null || !available || draft.trim() === "";
+
+const unavailableComposer = (
+  h: Html.H<typeof messages.Type>,
+  unconfigured: boolean,
+  down: boolean
+) =>
+  h.div
+    .class("ask-footer")
+    .children(
+      h.p
+        .attr("role", "status")
+        .children(configurationStatus(unconfigured, down)),
+      (unconfigured || down) &&
+        h.p
+          .class("ask-help")
+          .children(
+            "Go directly to ",
+            h.a.attr("href", "/issues").children("Issues"),
+            ", ",
+            h.a.attr("href", "/logs").children("Live logs"),
+            ", or ",
+            h.a.attr("href", "/knowledge").children("Knowledge search"),
+            "."
+          )
+    );
 
 const Page = Html.component({
   children: ({ model }) => {
@@ -110,6 +130,7 @@ const Page = Html.component({
   model: Schema.Struct({
     draft: Schema.String,
     exchanges: Schema.Array(exchange),
+    expanded: Schema.Boolean,
     selection: Schema.NullOr(Schema.String),
   }),
   name: "AskHomelab",
@@ -118,7 +139,7 @@ const Page = Html.component({
     status: { args: () => ({}), query: AskModelStatus },
   },
 }).make({
-  init: () => ({ draft: "", exchanges: [], selection: null }),
+  init: () => ({ draft: "", exchanges: [], expanded: false, selection: null }),
   update: {
     DraftChanged: ($, { value }) => $.evolve({ draft: value.slice(0, 500) }),
     Finished: ($, { result }) => {
@@ -162,6 +183,7 @@ const Page = Html.component({
           ...(retry ? exchanges.slice(0, -1) : exchanges),
           { question, result: null },
         ],
+        expanded: retry || prompt !== undefined ? $.model.expanded : false,
       }).run(
         AskHomelab.make({ history, model, question, source }).pipe(
           Command.match({
@@ -172,18 +194,19 @@ const Page = Html.component({
         )
       );
     },
+    ToggleExpanded: ($) => $.evolve({ expanded: !$.model.expanded }),
   },
   view: (h, model) => {
     const last = model.exchanges.at(-1)?.result;
-    const pending = last === null;
     const status = readQuery(h.queries.status);
     const unconfigured =
       last?._tag === "unconfigured" || status.data === "unconfigured";
     const configured = status.data === "configured" && !unconfigured;
     const inventory = readQuery(h.queries.models);
     const { models, selected } = modelInventory(inventory, model.selection);
-    const mac = macStatus(inventory);
-    const available = inventory.data === null || selected !== undefined;
+    const statusLabel =
+      selected?.source === "voice" ? selected.label : macStatus(inventory);
+    const available = selected !== undefined;
     const submit = (retry: boolean, prompt?: string) =>
       messages.Submit({
         model: selected?.id,
@@ -193,24 +216,43 @@ const Page = Html.component({
       });
     const target =
       last?._tag === "answered" ? last.proposal?.target : undefined;
-    return PageLayout(h, {
-      body: h.div.class("ask-page").children(
+    const starters =
+      selected?.source === "voice"
+        ? [
+            "Write a quick thank-you note.",
+            "Help me reply to a dinner invitation.",
+          ]
+        : prompts;
+    return h.div.class("ask-page").children(
+      PageHeader(h, {
+        status:
+          statusLabel &&
+          h.span
+            .attr("role", "status")
+            .class("ask-mac-status")
+            .children(statusLabel),
+        title: "Chat",
+      }),
+      h.div.class("ask-scroll").children(
         configured &&
           model.exchanges.length === 0 &&
           h.section.class("ask-starters").children(
-            h.h2.children("What would you like to check?"),
+            h.h2.children("What’s on your mind?"),
             h.div.class("ask-prompts").children(
-              prompts.map((prompt) =>
+              starters.map((prompt) =>
                 Button(h, {
                   disabled: !available,
                   label: prompt,
                   onClick: submit(false, prompt),
+                  size: "sm",
                   variant: "secondary",
                 })
               )
             )
           ),
-        AskThread(h, model.exchanges),
+        h.div
+          .onMount(followQuestion({ count: model.exchanges.length }))
+          .children(AskThread(h, model.exchanges)),
         target
           ? h.div
               .class("ask-action")
@@ -220,79 +262,32 @@ const Page = Html.component({
                 ),
                 h.children.action()
               )
-          : null,
-        configured
-          ? h.div.class("ask-composer").children(
-              last?._tag === "unavailable" &&
-                h.div.children(
-                  Button(h, {
-                    disabled: !available,
-                    label: "Retry last question",
-                    onClick: submit(true),
-                    variant: "secondary",
-                  })
-                ),
-              h.form
-                .class("ask-form")
-                .on(
-                  "submit",
-                  () => (pending || !available ? undefined : submit(false)),
-                  {
-                    preventDefault: true,
-                  }
-                )
-                .children(
-                  TextField(h, {
-                    id: "ask-question",
-                    label: "Your question",
-                    onUpdate: (value) => messages.DraftChanged({ value }),
-                    placeholder: "Which machines need attention?",
-                    value: model.draft,
-                  }),
-                  h.div.class("ask-toolbar").children(
-                    picker(h, models, selected, mac),
-                    Button(h, {
-                      disabled:
-                        pending || !available || model.draft.trim() === "",
-                      label: "Ask",
-                      type: "submit",
-                      variant: "primary",
-                    })
-                  )
-                ),
-              h.p
-                .class("ask-help")
-                .children(
-                  "Ask about machines, pods, or runbooks. Mention logs to include recent redacted lines."
-                )
-            )
-          : h.div
-              .class("ask-composer")
-              .children(
-                h.p
-                  .attrs({ role: "status" })
-                  .children(
-                    configurationStatus(unconfigured, status.state === "down")
-                  ),
-                (unconfigured || status.state === "down") &&
-                  h.p
-                    .class("ask-help")
-                    .children(
-                      "Go directly to ",
-                      h.a.attr("href", "/issues").children("Issues"),
-                      ", ",
-                      h.a.attr("href", "/logs").children("Live logs"),
-                      ", or ",
-                      h.a
-                        .attr("href", "/knowledge")
-                        .children("Knowledge search"),
-                      "."
-                    )
-              )
+          : null
       ),
-      layout: "explorer",
-      title: "Chat",
-    });
+      configured
+        ? h.div.class("ask-footer").children(
+            !available &&
+              h.p.attr("role", "status").children(modelStatus(inventory)),
+            last?._tag === "unavailable" &&
+              h.div.children(
+                Button(h, {
+                  disabled: !available,
+                  label: "Retry last question",
+                  onClick: submit(true),
+                  variant: "secondary",
+                })
+              ),
+            AskComposer(h, {
+              disabled: sendDisabled(last, available, model.draft),
+              draft: model.draft,
+              expanded: model.expanded,
+              models,
+              selected,
+              submit: submit(false),
+            })
+          )
+        : unavailableComposer(h, unconfigured, status.state === "down")
+    );
   },
 });
 

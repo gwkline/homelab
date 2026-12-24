@@ -14,7 +14,7 @@ const AskEvidence = Schema.Struct({
   summary: Schema.String,
 });
 
-export const AskModelSource = Schema.Literals(["homelab", "mac"]);
+export const AskModelSource = Schema.Literals(["homelab", "mac", "voice"]);
 export type AskModelSource = typeof AskModelSource.Type;
 
 export const AskModelOption = Schema.Struct({

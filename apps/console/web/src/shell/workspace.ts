@@ -20,14 +20,17 @@ export const closeMobileMenu = afterScheduledFocus(
   focusMobileMenuToggle,
   AppMessage.CloseMobileMenu
 );
+const openPanel = afterScheduledFocus(
+  focusMobileMenuToggle,
+  AppMessage.PanelOpened
+);
 export const sidebarNavigate = (href: string) =>
   href === AppRoute.Ask.href()
     ? afterScheduledFocus(focusMobileMenuToggle, AppMessage.ChatOpened)()
-    : closeMobileMenu();
+    : openPanel();
 
 export const openChatWorkspace = {
   chatOpen: true,
-  chatTab: "chat",
   mobileMenuOpen: false,
   narrowChat: true,
   paletteOpen: false,
@@ -46,10 +49,28 @@ const openMobileMenu = afterScheduledFocus(
   AppMessage.ToggleMobileMenu
 );
 
+const FullChatToggle = (h: Html.H<Message>, fullChat: boolean) =>
+  h.button
+    .class(
+      "button",
+      "button-secondary",
+      "button-sm",
+      "workspace-toggle",
+      "workspace-toggle-wide"
+    )
+    .attrs({
+      "aria-controls": "main",
+      "aria-expanded": fullChat ? "false" : "true",
+      type: "button",
+    })
+    .on("click", () => AppMessage.ToggleFullChat())
+    .children(fullChat ? "Show Console panel" : "Full-page chat");
+
 export const WorkspaceHeader = <R>(
   h: Html.H<Message>,
   model: {
     readonly chatOpen: boolean;
+    readonly fullChat: boolean;
     readonly mobileMenuOpen: boolean;
     readonly narrowChat: boolean;
   },
@@ -78,6 +99,7 @@ export const WorkspaceHeader = <R>(
       })
       .on("click", () => AppMessage.ToggleChat())
       .children(Icon(h, { name: "messageSquare" }), "Chat"),
+    model.chatOpen ? FullChatToggle(h, model.fullChat) : null,
     h.button
       .class(
         "button",
@@ -106,10 +128,12 @@ export const WorkspaceHeader = <R>(
 
 export const workspaceClasses = (model: {
   readonly chatOpen: boolean;
+  readonly fullChat: boolean;
   readonly narrowChat: boolean;
 }) =>
   [
     !model.chatOpen && "workspace-chat-collapsed",
+    model.fullChat && "workspace-full-chat",
     model.narrowChat && "workspace-narrow-chat",
   ] as const;
 
@@ -129,15 +153,7 @@ export const WorkspaceSkipLinks = <M>(
 
 export const ChatWorkspace = (
   h: Html.H<Message>,
-  {
-    chat,
-    models,
-    showModels,
-  }: {
-    readonly chat: Input<Message>;
-    readonly models: Input<Message>;
-    readonly showModels: boolean;
-  }
+  { chat }: { readonly chat: Input<Message> }
 ) =>
   h.section
     .attrs({
@@ -146,26 +162,4 @@ export const ChatWorkspace = (
       tabindex: "0",
     })
     .class("workspace-chat")
-    .children(
-      h.div
-        .attrs({ "aria-label": "Chat views", role: "group" })
-        .class("workspace-links")
-        .children(
-          h.button
-            .attrs({
-              "aria-pressed": showModels ? "false" : "true",
-              type: "button",
-            })
-            .on("click", AppMessage.ChatTabSelected({ tab: "chat" }))
-            .children("Chat"),
-          h.button
-            .attrs({
-              "aria-pressed": showModels ? "true" : "false",
-              type: "button",
-            })
-            .on("click", AppMessage.ChatTabSelected({ tab: "models" }))
-            .children("Models")
-        ),
-      h.div.attrs({ hidden: showModels ? "" : undefined }).children(chat),
-      models
-    );
+    .children(chat);
