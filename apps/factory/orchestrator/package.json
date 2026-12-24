@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "test": "vitest run",
+    "test:knowledge-context": "node --test tests/knowledge-context.test.ts",
     "typecheck": "effect-tsgo tsc -p . --noEmit"
   },
   "dependencies": {

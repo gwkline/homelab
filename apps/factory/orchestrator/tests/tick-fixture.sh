@@ -108,6 +108,7 @@ tick() { # $1 = issue number, rest = env assignments; runs one orchestrator tick
   : > "${FIX}/kubectl.log"
   env FIX="${FIX}" ISSUE="${_issue}" FACTORY_REPO=gwkline/homelab GH_TOKEN=fixture-token \
     GH_BIN="${FIX}/bin/gh" KUBECTL_BIN="${FIX}/bin/kubectl" \
+    KNOWLEDGE_SEARCH_URL= \
     FACTORY_PUBLISH_REMOTE="file://${FIX}/origin.git" PATH="${FIX}/bin:${PATH}" "$@" \
     node "${ROOT}/apps/factory/orchestrator/tick.ts" > "${FIX}/tick-${_issue}.log" 2>&1 \
     || { cat "${FIX}/tick-${_issue}.log" >&2; fail "tick for #${_issue} exited non-zero"; }
@@ -213,8 +214,8 @@ jq -e --arg b "factory/issue-46/code-pr" \
 jq -r '.spec.template.spec.containers[0].env[] | select(.name == "FACTORY_BRIEF_B64") | .value' \
   "${FIX}/worker-job.json" | base64 -d | jq -e --arg sha "${MEDIC_SHA}" \
   '.repair.pr == 507 and .repair.branch == "factory/issue-46/code-pr" and .repair.head_sha == $sha
-    and (.repair.failing_checks | contains("ci / verify"))' > /dev/null \
-  || fail "repair brief lacks the PR, pinned head or failing checks"
+    and (.repair.failing_checks | contains("ci / verify")) and .knowledge.status == "disabled"' > /dev/null \
+  || fail "repair brief lacks the PR, pinned head, failing checks or disabled knowledge record"
 echo "PASS: a medic requeue on a red PR runs a repair worker on the PR branch"
 
 # --- 7. control: a PR without a medic requeue is still skipped as a duplicate ----------

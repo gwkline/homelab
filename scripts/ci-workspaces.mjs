@@ -408,6 +408,7 @@ const runNativePrelude = async () => {
     ["test", "-w", "apps/knowledge-embedder"],
     ["test", "-w", "apps/factory/collector"],
     ["test", "-w", "apps/factory/github-app"],
+    ["run", "test:knowledge-context", "-w", "apps/factory/orchestrator"],
   ];
   const results = await Promise.all(
     commands.map((args) => {
@@ -503,6 +504,9 @@ const runScoped = (operation) => {
     if (workspace === "scripts/ci") {
       npm("run", "test:manifest-smoke");
       continue;
+    }
+    if (workspace === "apps/factory/orchestrator") {
+      npm("run", "test:knowledge-context", "-w", workspace);
     }
     const manifest = readJson(`${workspace}/package.json`);
     if (manifest.scripts.test === "vitest run") {

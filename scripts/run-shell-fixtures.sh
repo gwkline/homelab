@@ -13,8 +13,7 @@ else
   declare -A prioritized=()
   for t in \
     apps/factory/worker/tests/entrypoint.test.sh \
-    apps/shared/tests/work-resource-guard.test.sh \
-    apps/factory/orchestrator/tests/knowledge-context.test.sh; do
+    apps/shared/tests/work-resource-guard.test.sh; do
     [[ -f "$t" ]] || continue
     tests+=("$t")
     prioritized[$t]=1

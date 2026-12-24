@@ -22,6 +22,9 @@
 //   disabled    KNOWLEDGE_SEARCH_URL unset; the feature is off for this run
 //   unavailable unreachable, auth failure, non-2xx, or a broken payload
 //   timeout     a request exceeded KNOWLEDGE_TIMEOUT seconds
+import { realpathSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import {
   KnowledgeAnchor,
@@ -60,9 +63,13 @@ export const KnowledgeStatus = Schema.Literals([
   "timeout",
 ]);
 
-// The failure subset a partial run can end in. `ok`/`empty` are answers, not
-// failures, so they never reach this channel.
-const FailureStatus = Schema.Literals(["disabled", "unavailable", "timeout"]);
+// A run with no usable query ends before contacting the service.
+const FailureStatus = Schema.Literals([
+  "disabled",
+  "empty",
+  "unavailable",
+  "timeout",
+]);
 
 // Which part of the issue a query came from: the title, the body, or the
 // path-like tokens lifted out of the body. Kept literal so the record and the
@@ -149,56 +156,54 @@ const DEFAULT_SETTINGS: typeof KnowledgeSettings.Type = {
 // One citation as the brief's `Knowledge` schema reads it. The field names are
 // snake_case because run.sh embeds this record verbatim in the brief JSON and
 // the worker's brief schema expects that shape.
+/* oxlint-disable sort-keys -- The legacy JSON record has a fixed field order. */
 const CitationSource = Schema.Struct({
   kind: KnowledgeSourceRefKind,
-  path: Schema.NullOr(Schema.String),
   source_id: Schema.NonEmptyString,
+  path: Schema.NullOr(Schema.String),
   url: Schema.NullOr(Schema.String),
 });
 
 const CitationVersion = Schema.Struct({
+  version_id: Schema.NonEmptyString,
   commit: Schema.NullOr(Schema.String),
   created_at: Schema.String,
   status: KnowledgeVersionStatus,
-  version_id: Schema.NonEmptyString,
 });
 
 const Citation = Schema.Struct({
-  anchors: Schema.Array(KnowledgeAnchor),
   chunk_id: Schema.NonEmptyString,
   document_id: Schema.NonEmptyString,
-  id: Schema.String.check(Schema.isPattern(/^K[0-9]+$/u)),
-  retrieved_by: Schema.Array(QueryKind).check(Schema.isMinLength(1)),
-  score: Schema.Finite,
-  source: CitationSource,
-  text: Schema.NonEmptyString,
   title: Schema.String,
+  text: Schema.NonEmptyString,
+  score: Schema.Finite,
+  retrieved_by: Schema.Array(QueryKind).check(Schema.isMinLength(1)),
+  source: CitationSource,
   version: CitationVersion,
+  anchors: Schema.Array(KnowledgeAnchor),
+  id: Schema.String.check(Schema.isPattern(/^K[0-9]+$/u)),
 });
 
 const Retrieval = Schema.Struct({
+  mode: KnowledgeRetrievalMode,
+  top_k: Schema.Int.check(Schema.isGreaterThan(0)),
+  timeout_seconds: Schema.Int.check(Schema.isGreaterThan(0)),
   budget_chars: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   max_chunks: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   max_sources: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   min_score: Schema.Finite,
-  mode: KnowledgeRetrievalMode,
-  timeout_seconds: Schema.Int.check(Schema.isGreaterThan(0)),
-  top_k: Schema.Int.check(Schema.isGreaterThan(0)),
 });
 
 export const KnowledgeRecord = Schema.Struct({
-  citations: Schema.Array(Citation),
+  status: KnowledgeStatus,
   error: Schema.NullOr(Schema.String),
   namespace: Schema.String,
+  service_run_ids: Schema.Array(Schema.String),
   queries: Schema.Array(Query),
   retrieval: Retrieval,
-  service_run_ids: Schema.Array(Schema.String),
-  status: KnowledgeStatus,
+  citations: Schema.Array(Citation),
 });
-
-const KnowledgeRecordJson = Schema.fromJsonString(KnowledgeRecord, {
-  space: 2,
-});
+/* oxlint-enable sort-keys */
 
 // A failed run: the status to record and the operator line to print. One
 // tagged error keeps the fail-open wrapper's catch total instead of guessing
@@ -231,8 +236,8 @@ const stripAnsi = (text: string): string => text.replaceAll(ANSI_ESCAPE, "");
 // Path-like tokens are the only path signal available when the brief is
 // assembled, so the issue body's paths become a query of their own.
 const PATH_PATTERNS: readonly RegExp[] = [
-  /[A-Za-z0-9][\w.-]*\/[\w.-]+/gu,
-  /[\w-]+\.(?:sh|ts|tsx|js|mjs|cjs|json|ya?ml|md|sql|py|go|rs|toml|tf)/gu,
+  /[A-Za-z0-9][\p{L}\p{N}_.-]*\/[\p{L}\p{N}_.-]+/gu,
+  /[\p{L}\p{N}_-]+\.(?:sh|ts|tsx|js|mjs|cjs|json|ya?ml|md|sql|py|go|rs|toml|tf)/gu,
 ];
 
 const pathTokens = (body: string): readonly string[] => {
@@ -248,6 +253,9 @@ const pathTokens = (body: string): readonly string[] => {
 };
 
 const QUERY_LIMIT = 500;
+const takeChars = (text: string, limit: number): string =>
+  [...text].slice(0, limit).join("");
+const charCount = (text: string): number => [...text].length;
 
 // Repo, title, body and body paths each contribute at most one query; the same
 // text twice is one query, so the service is not asked the same thing twice.
@@ -257,7 +265,7 @@ export const deriveQueries = (
 ): readonly (typeof Query.Type)[] => {
   const queries: (typeof Query.Type)[] = [];
   const add = (kind: typeof QueryKind.Type, text: string): void => {
-    const query = flatten(text).slice(0, QUERY_LIMIT);
+    const query = takeChars(flatten(text), QUERY_LIMIT);
     if (query.length > 0) {
       queries.push({ kind, query, results: 0 });
     }
@@ -274,7 +282,7 @@ export const deriveQueries = (
   }
   const flatBody = flatten(body);
   if (flatBody.length > 0) {
-    add("body", flatBody.slice(0, 400));
+    add("body", takeChars(flatBody, 400));
   }
   const tokens = pathTokens(body).slice(0, 5);
   if (tokens.length > 0) {
@@ -328,30 +336,27 @@ const searchOnce = (
     const request = HttpClientRequest.make("POST")(searchUrl).pipe(
       HttpClientRequest.setHeaders(SEARCH_TOKEN_HEADERS(token))
     );
-    const withBody = yield* HttpClientRequest.bodyJson(request, {
-      mode: settings.mode,
-      namespace: settings.namespace,
-      query: query.query,
-      topK: settings.topK,
-    }).pipe(
+    const withBody = yield* HttpClientRequest.bodyJson(request, query).pipe(
       Effect.mapError(() =>
         failure("unavailable", `query ${index} could not be encoded`)
       )
     );
-    const response = yield* http
-      .execute(withBody)
-      .pipe(
-        Effect.mapError(() =>
-          failure(
-            "unavailable",
-            `query ${index} failed: cannot reach the knowledge service`
-          )
+    const response = yield* http.execute(withBody).pipe(
+      Effect.provideService(FetchHttpClient.RequestInit, {
+        redirect: "manual",
+      }),
+      Effect.mapError(() =>
+        failure(
+          "unavailable",
+          `query ${index} failed: cannot reach the knowledge service`
         )
-      );
-    if (response.status < 200 || response.status >= 300) {
+      )
+    );
+    if (response.status !== 200) {
       const body = yield* response.text.pipe(Effect.option);
       const code = Option.isSome(body) ? yield* refusalCode(body.value) : "";
-      const suffix = code.length > 0 ? ` (${code})` : "";
+      const suffix =
+        code.length > 0 ? ` (${code.replaceAll(token, "[redacted]")})` : "";
       return yield* failure(
         "unavailable",
         `query ${index} got HTTP ${response.status}${suffix}`
@@ -395,8 +400,7 @@ interface Candidate {
   readonly anchors: readonly KnowledgeAnchor[];
 }
 
-const roundScore = (score: number): number =>
-  Math.round(score * 1_000_000) / 1_000_000;
+const roundScore = (score: number): number => Number(score.toFixed(6));
 
 // A hit is citable only if it still has visible text after the ANSI and CRLF
 // normalisation the shell applied; one with none would give the agent nothing
@@ -502,14 +506,15 @@ const selectCitations = (
     ) {
       continue;
     }
-    if (used + entry.text.length > settings.budgetChars) {
+    const size = charCount(entry.text);
+    if (used + size > settings.budgetChars) {
       continue;
     }
     if (!seenSources.includes(sourceId)) {
       seenSources.push(sourceId);
     }
     kept.push(entry);
-    used += entry.text.length;
+    used += size;
   }
   return kept.map((entry, index) => ({
     anchors: entry.anchors,
@@ -580,9 +585,7 @@ const decodeSettings = (
     topK: blankToDefault(env.KNOWLEDGE_TOP_K, ""),
   });
 
-// The token is secret-backed: the mounted file wins, the env value is the
-// fallback for a run without the mount. It is only ever used to build the
-// Authorization header and is never logged.
+// Use the mounted token unless the caller supplies an environment override.
 const resolveToken = (
   env: Readonly<Record<string, string | undefined>>,
   fs: FileSystem.FileSystem
@@ -594,12 +597,6 @@ const resolveToken = (
     }
     const tokenFile = env.KNOWLEDGE_TOKEN_FILE;
     if (tokenFile === undefined || tokenFile.length === 0) {
-      return "";
-    }
-    const present = yield* fs
-      .exists(tokenFile)
-      .pipe(Effect.orElseSucceed(() => false));
-    if (!present) {
       return "";
     }
     return yield* fs.readFileString(tokenFile).pipe(
@@ -643,14 +640,13 @@ export const assembleKnowledgeContext = (
     }
     const issue = yield* readIssue(fs, input.issuePath);
     const queries = deriveQueries(input.repository, issue);
+    yield* Console.log(
+      `[knowledge] derived ${queries.length} query/ies (title/body/paths from issue + repo)`
+    );
     if (queries.length === 0) {
-      return recordOf(
-        settings,
+      return yield* failure(
         "empty",
-        "no usable queries could be derived from the issue",
-        [],
-        [],
-        []
+        "no usable queries could be derived from the issue"
       );
     }
     const responses = yield* Effect.forEach(
@@ -663,7 +659,9 @@ export const assembleKnowledgeContext = (
       ...query,
       results: responses[index]?.results.length ?? 0,
     }));
-    const runIds = responses.map((response) => response.runId);
+    const runIds = responses
+      .map((response) => response.runId)
+      .filter((runId) => runId.length > 0);
     const citations = selectCitations(
       mergeCandidates(recounted, responses, settings.minScore),
       settings
@@ -678,11 +676,58 @@ export const assembleKnowledgeContext = (
     );
   });
 
+const legacyFloat = (value: number): string => {
+  const absolute = Math.abs(value);
+  if (absolute !== 0 && (absolute < 0.0001 || absolute >= 1e16)) {
+    return value
+      .toExponential()
+      .replace(/e(?<sign>[+-])(?<digit>\d)$/u, "e$<sign>0$<digit>");
+  }
+  if (Object.is(value, -0)) {
+    return "-0.0";
+  }
+  return Number.isInteger(value) ? `${value}.0` : String(value);
+};
+
+const unicodeEscape = (codeUnit: number): string =>
+  `\\u${codeUnit.toString(16).padStart(4, "0")}`;
+
+const escapeNonAscii = (text: string): string =>
+  text.replaceAll(/[\u007F-\u{10FFFF}]/gu, (char) => {
+    const codePoint = char.codePointAt(0) ?? 0;
+    if (codePoint <= 0xff_ff) {
+      return unicodeEscape(codePoint);
+    }
+    const offset = codePoint - 0x1_00_00;
+    return (
+      unicodeEscape(0xd8_00 + Math.floor(offset / 0x4_00)) +
+      unicodeEscape(0xdc_00 + (offset % 0x4_00))
+    );
+  });
+
+// Keep the JSON layout and ASCII escaping of the record embedded by run.sh.
 const renderRecord = (
   record: typeof KnowledgeRecord.Type
 ): Effect.Effect<string, KnowledgeContextFailure> =>
-  Schema.encodeEffect(KnowledgeRecordJson)(record).pipe(
-    Effect.map((text) => `${text}\n`),
+  Schema.encodeEffect(KnowledgeRecord)(record).pipe(
+    Effect.map((encoded) => {
+      const scores = encoded.citations.map((citation) => citation.score);
+      let citationIndex = 0;
+      const text = JSON.stringify(encoded, null, 2).replaceAll(
+        /^(?<prefix> +"(?<key>score|min_score)": )-?\d[^,\n]*/gmu,
+        (match: string, prefix: string, key: string) => {
+          const value =
+            key === "min_score"
+              ? encoded.retrieval.min_score
+              : scores[citationIndex];
+          if (key === "score") {
+            citationIndex += 1;
+          }
+          return value === undefined ? match : `${prefix}${legacyFloat(value)}`;
+        }
+      );
+      return `${escapeNonAscii(text)}\n`;
+    }),
     Effect.mapError(() =>
       failure("unavailable", "the knowledge record could not be encoded")
     )
@@ -741,7 +786,7 @@ export const run = (
       )
     );
     yield* writeRecord(fs, input.outPath, record);
-    if (record.status !== "ok" && record.status !== "empty") {
+    if (record.error !== null) {
       yield* Console.error(
         `[knowledge] ${record.status}: ${record.error ?? ""} — run proceeds WITHOUT context`
       );
@@ -770,6 +815,19 @@ const main = (
       outPath,
       repository,
     });
+    if (record.error !== null) {
+      return;
+    }
+    const sources = new Set(
+      record.citations.map((citation) => citation.source.source_id)
+    );
+    const used = record.citations.reduce(
+      (total, citation) => total + charCount(citation.text),
+      0
+    );
+    yield* Console.log(
+      `[knowledge] ${record.status}: ${record.citations.length} citation(s), ${sources.size} source(s), ${used}/${record.retrieval.budget_chars} chars, ${record.service_run_ids.length} retrieval request(s), namespace ${record.namespace}`
+    );
     yield* Console.error(
       `[knowledge] record written: ${outPath} (status ${record.status})`
     );
@@ -777,7 +835,10 @@ const main = (
 
 const AppLayer = Layer.mergeAll(NodeServices.layer, FetchHttpClient.layer);
 
-if (import.meta.main) {
+if (
+  process.argv[1] !== undefined &&
+  pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url
+) {
   NodeRuntime.runMain(
     main(process.argv.slice(2)).pipe(Effect.provide(AppLayer))
   );

@@ -100,10 +100,11 @@ test("Ask grounds fixture answers and opens the existing confirmation without ex
   });
   await page.goto(console.url);
   await page
-    .getByRole("link", { exact: true, name: "Ask the homelab" })
+    .getByRole("navigation", { name: "Console" })
+    .getByRole("link", { exact: true, name: "Chat" })
     .click();
   await expect(
-    page.getByRole("heading", { name: "Ask the homelab" })
+    page.getByRole("heading", { exact: true, name: "Chat" })
   ).toBeVisible();
   const input = page.getByRole("textbox", { name: "Your question" });
   const question = "What do the logs say and what can I do about crashy?";

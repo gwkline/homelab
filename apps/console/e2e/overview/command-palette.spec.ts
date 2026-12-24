@@ -207,17 +207,23 @@ test("mobile shell navigation wraps cleanly and keeps its keyboard focus visible
   await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: "Open menu" })).toBeFocused();
   await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Show chat" })).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: /Search/u })).toBeFocused();
 
   await page.getByRole("button", { name: "Open menu" }).click();
   const links = page.locator(".sidebar-link");
-  await expect(links).toHaveCount(15);
+  await expect(links).toHaveCount(13);
   await expect(
-    page.getByRole("link", { exact: true, name: "Ask the homelab" })
+    page
+      .locator("#console-navigation")
+      .getByRole("link", { exact: true, name: "Chat" })
   ).toBeVisible();
   await expect(
-    page.getByRole("link", { exact: true, name: "Hermes" })
-  ).toHaveAttribute("href", "/hermes");
+    page
+      .locator("#console-navigation")
+      .getByRole("link", { exact: true, name: "Hermes" })
+  ).toHaveCount(0);
   await expect(
     page.getByRole("link", { exact: true, name: "Knowledge" })
   ).toBeVisible();

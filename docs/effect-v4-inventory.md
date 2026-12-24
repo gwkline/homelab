@@ -54,7 +54,7 @@ Accounting for every in-scope file before the rebuild (see the draft PR descript
 | `orchestrator/tick.ts` | the tick: reclaim, claim, spawn worker Job, watch, publish | tick.test.ts, runtime.test.ts, worker-job.test.ts | Effect tick; git, kubectl and gh through Process |
 | `orchestrator/marker.sh` | legacy run marker template, retained for shell byte-parity tests | packages/domain/tests/factory-helpers.test.mjs | runtime uses the shared Factory domain helper |
 | `orchestrator/run-reclaimer.sh` | requeue/park failed issues | reclaimer.test.sh | port |
-| `orchestrator/knowledge-context.sh` (324) | brief knowledge context, fail-open | knowledge-context.test.sh | port |
+| `orchestrator/knowledge-context.ts` (shell launcher retained) | brief knowledge context, fail-open | knowledge-context.test.ts | active |
 | `orchestrator/worker-job.ts` | RunProfile → Job manifest | worker-job.test.ts | Effect Schema → manifest builder |
 | `reviewer/run-reviewer.sh` | verdict comments, auto-merge | review.test.sh (see tests/reviewer) | port |
 | `reviewer/sweeper.ts` | stalled-PR sweeper | `reviewer/tests/sweeper.test.ts` | ported; `run-sweeper.sh` remains the CronJob shim |

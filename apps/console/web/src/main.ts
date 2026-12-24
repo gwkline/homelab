@@ -54,8 +54,7 @@ const mount = (
   ).pipe(
     Layer.provide([
       BrowserRouter.layer({ routes: AppRoute }),
-      // Shell and route queries share one client. Collection services start
-      // their streams only while a page or the command palette is mounted.
+      // Shell and route queries share one client and the same watch entries.
       Layer.provideMerge(
         Layer.mergeAll(WatchMachinesLayer, PodsQueries),
         MachinesClient.layer.pipe(Layer.provide(Transport))
