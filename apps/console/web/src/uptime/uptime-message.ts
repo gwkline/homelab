@@ -8,5 +8,6 @@ export const Message = UiSchema.TaggedEnum({
   MovedDay: { date: Schema.String, service: Schema.String },
   SelectedStatus: { status: Schema.String },
   SelectedWindow: { days: UptimeWindow },
+  ToggledInfrastructure: { checked: Schema.Boolean },
   UpdatedSearch: { value: Schema.String },
 });
