@@ -73,7 +73,11 @@ spec:
                 - { name: nas, mountPath: /nas, readOnly: true }
                 - { name: cache, mountPath: /cache }
                 - { name: tmp, mountPath: /tmp }
-                - { name: restic-password, mountPath: /etc/restic, readOnly: true }
+                - {
+                    name: restic-password,
+                    mountPath: /etc/restic,
+                    readOnly: true,
+                  }
           volumes:
             - name: nas
               hostPath:
@@ -158,7 +162,11 @@ spec:
               volumeMounts:
                 - { name: cache, mountPath: /cache }
                 - { name: tmp, mountPath: /tmp }
-                - { name: restic-password, mountPath: /etc/restic, readOnly: true }
+                - {
+                    name: restic-password,
+                    mountPath: /etc/restic,
+                    readOnly: true,
+                  }
           volumes:
             - name: cache
               emptyDir:
