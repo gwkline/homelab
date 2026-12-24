@@ -241,29 +241,35 @@ test("tabs, select, command palette and icon controls expose keyboard state and 
 
 test("Gallery data primitives stay axe-clean in both themes and viewport sizes", async ({
   console,
-  page,
+  context,
 }, testInfo) => {
-  await page.goto(`${console.url}/gallery`);
-  // oxlint-disable no-await-in-loop -- themes and viewports are checked serially.
-  // oxlint-disable-next-line no-await-in-loop -- viewport and theme screenshots are sequential.
-  for (const width of [320, 390, 1280, 1920]) {
-    for (const theme of ["light", "dark"] as const) {
+  await context.setExtraHTTPHeaders({
+    "tailscale-user-login": "fixture@example.test",
+  });
+  await Promise.all(
+    [320, 390, 1280, 1920].map(async (width) => {
+      const page = await context.newPage();
       await page.setViewportSize({ height: 900, width });
-      await page.locator(".shell").evaluate((shell, value) => {
-        shell.dataset.theme = value;
-        document.documentElement.dataset.theme = value;
-      }, theme);
-      const result = await new AxeBuilder({ page })
-        .include('main [aria-label="Design gallery"]')
-        .analyze();
-      expect(
-        result.violations,
-        `Gallery axe including DataTable, SavedFilters, LineChart, and ResultSummary, ${theme} at ${width}px`
-      ).toEqual([]);
-      await page.screenshot({
-        path: testInfo.outputPath(`gallery-${theme}-${width}.png`),
-      });
-    }
-  }
-  // oxlint-enable no-await-in-loop
+      await page.goto(`${console.url}/gallery`);
+      // oxlint-disable no-await-in-loop -- each page checks one theme at a time.
+      for (const theme of ["light", "dark"] as const) {
+        await page.locator(".shell").evaluate((shell, value) => {
+          shell.dataset.theme = value;
+          document.documentElement.dataset.theme = value;
+        }, theme);
+        const result = await new AxeBuilder({ page })
+          .include('main [aria-label="Design gallery"]')
+          .analyze();
+        expect(
+          result.violations,
+          `Gallery axe including DataTable, SavedFilters, LineChart, and ResultSummary, ${theme} at ${width}px`
+        ).toEqual([]);
+        await page.screenshot({
+          path: testInfo.outputPath(`gallery-${theme}-${width}.png`),
+        });
+      }
+      // oxlint-enable no-await-in-loop
+      await page.close();
+    })
+  );
 });

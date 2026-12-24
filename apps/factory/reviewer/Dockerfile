@@ -1,5 +1,5 @@
 # Factory reviewer: GitHub-as-ledger poller, no model API.
-FROM debian:bookworm-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc
+FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
       ca-certificates curl jq git python3 openssh-client \
@@ -10,6 +10,17 @@ RUN sh /usr/local/lib/install-gh.sh
 COPY apps/shared/install-kubectl.sh /usr/local/lib/install-kubectl.sh
 RUN sh /usr/local/lib/install-kubectl.sh
 
+WORKDIR /app
+COPY package.json package-lock.json ./
+COPY apps/factory/reviewer/package.json apps/factory/reviewer/
+COPY packages/domain/package.json packages/domain/
+COPY packages/process/package.json packages/process/
+RUN npm ci -w apps/factory/reviewer --omit=dev --ignore-scripts --no-audit --no-fund \
+  && npm cache clean --force
+COPY apps/factory/reviewer/reviewer.ts apps/factory/reviewer/run-sweeper.ts apps/factory/reviewer/sweeper.ts apps/factory/reviewer/
+COPY packages/domain/src/factory-helpers.ts packages/domain/src/
+COPY packages/process/src/ packages/process/src/
+
 # Shared factory shell library and label list (apps/factory/lib).
 COPY apps/factory/lib/factory.sh apps/factory/lib/labels.json /usr/local/lib/factory/
 WORKDIR /reviewer
@@ -17,7 +28,7 @@ COPY apps/factory/reviewer/run-reviewer.sh /reviewer/run-reviewer.sh
 COPY apps/factory/reviewer/run-sweeper.sh /reviewer/run-sweeper.sh
 COPY apps/factory/medic/medic-lib.sh /reviewer/medic-lib.sh
 COPY apps/factory/medic/run-medic.sh /reviewer/run-medic.sh
-RUN chmod +x /reviewer/run-reviewer.sh /reviewer/run-sweeper.sh /reviewer/run-medic.sh
-# The pods' runAsUser; the slim base has no user to name.
+RUN ln -s /app/apps/factory/reviewer/run-sweeper.ts /reviewer/run-sweeper.ts \
+  && chmod +x /reviewer/run-reviewer.sh /reviewer/run-sweeper.sh /reviewer/run-medic.sh
 USER 1000:1000
-ENTRYPOINT ["/reviewer/run-reviewer.sh"]
+ENTRYPOINT ["node", "/app/apps/factory/reviewer/reviewer.ts"]

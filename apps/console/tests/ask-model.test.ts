@@ -3,7 +3,7 @@ import { Effect, Fiber, Redacted, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { assert, expect, vi } from "vitest";
 
-import { makeAskModel } from "../server/src/ask/model.ts";
+import { makeAskModel, makeAskModelRegistry } from "../server/src/ask/model.ts";
 
 const input = {
   coverage: ["Metrics: no readings"],
@@ -14,6 +14,7 @@ const input = {
 };
 
 const endpoint = "https://chat.test/v1/chat/completions";
+const macEndpoint = "https://mac.test/api/v1/chat/completions";
 const encode = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 it.effect(
@@ -59,6 +60,194 @@ it.effect(
         stream: false,
       });
     })
+);
+
+it.effect(
+  "routes default, configured and discovered models to their own backends",
+  () =>
+    Effect.gen(function* () {
+      const reply = {
+        answer: "See the runbook.",
+        citations: ["doc-1"],
+        proposal: null,
+      };
+      const content = yield* encode(reply);
+      const fetcher = vi.fn<typeof fetch>().mockImplementation((url, init) =>
+        Promise.resolve(
+          init?.method === "POST"
+            ? Response.json({ choices: [{ message: { content } }] })
+            : Response.json({
+                data: (url.toString().includes("mac.test")
+                  ? ["new-mac"]
+                  : ["new-local", "extra-local"]
+                ).map((id) => ({ id })),
+              })
+        )
+      );
+      const registry = makeAskModelRegistry(
+        {
+          apiKey: Redacted.make("local-key"),
+          endpoint,
+          model: "default-local",
+          models: "extra-local, extra-local, ",
+        },
+        {
+          apiKey: Redacted.make("mac-key"),
+          endpoint: macEndpoint,
+          model: "default-mac",
+        },
+        fetcher
+      );
+      expect(yield* registry.listModels()).toEqual({
+        macConfigured: true,
+        macOnline: true,
+        models: [
+          {
+            id: "default-local",
+            label: "default-local · Homelab",
+            source: "homelab",
+          },
+          {
+            id: "extra-local",
+            label: "extra-local · Homelab",
+            source: "homelab",
+          },
+          { id: "new-local", label: "new-local · Homelab", source: "homelab" },
+          { id: "default-mac", label: "default-mac · Mac MLX", source: "mac" },
+          { id: "new-mac", label: "new-mac · Mac MLX", source: "mac" },
+        ],
+      });
+      expect(yield* registry.ask(input)).toEqual({
+        model: "default-local",
+        reply,
+        source: "homelab",
+      });
+      expect(
+        yield* registry.ask(input, { model: "extra-local", source: "homelab" })
+      ).toEqual({
+        model: "extra-local",
+        reply,
+        source: "homelab",
+      });
+      expect(
+        yield* registry.ask(input, { model: "new-mac", source: "mac" })
+      ).toEqual({
+        model: "new-mac",
+        reply,
+        source: "mac",
+      });
+      expect(
+        yield* registry.ask(input, { model: "new-local", source: "mac" })
+      ).toBeNull();
+      const posts = fetcher.mock.calls.filter(
+        ([, options]) => options?.method === "POST"
+      );
+      expect(posts.map(([url]) => url.toString())).toEqual([
+        endpoint,
+        endpoint,
+        macEndpoint,
+      ]);
+      const postedModels = yield* Effect.forEach(posts, ([, options]) =>
+        Schema.decodeUnknownEffect(
+          Schema.fromJsonString(Schema.Struct({ model: Schema.String }))
+        )(options?.body)
+      );
+      expect(postedModels.map(({ model }) => model)).toEqual([
+        "default-local",
+        "extra-local",
+        "new-mac",
+      ]);
+      const probes = fetcher.mock.calls.filter(
+        ([, options]) => options?.method !== "POST"
+      );
+      expect(
+        probes.map(([url, options]) => [
+          url.toString(),
+          new Headers(options?.headers).get("authorization"),
+        ])
+      ).toEqual([
+        ["https://chat.test/v1/models", "Bearer local-key"],
+        ["https://mac.test/api/v1/models", "Bearer mac-key"],
+        ["https://mac.test/api/v1/models", "Bearer mac-key"],
+        ["https://mac.test/api/v1/models", "Bearer mac-key"],
+      ]);
+    })
+);
+
+it.effect(
+  "hides the Mac on timeout, retains Homelab on failure, and falls back on an empty successful list",
+  () =>
+    Effect.gen(function* () {
+      const started = Promise.withResolvers<AbortSignal>();
+      const stalled = Promise.withResolvers<Response>();
+      const fetcher = vi
+        .fn<typeof fetch>()
+        .mockImplementationOnce(() =>
+          Promise.resolve(new Response(null, { status: 404 }))
+        )
+        .mockImplementationOnce((_, options) => {
+          assert(options?.signal);
+          const { signal } = options;
+          signal.addEventListener(
+            "abort",
+            () => stalled.reject(signal.reason),
+            { once: true }
+          );
+          started.resolve(signal);
+          return stalled.promise;
+        })
+        .mockImplementation(() => Promise.resolve(Response.json({ data: [] })));
+      const registry = makeAskModelRegistry(
+        { endpoint, model: "local", models: " other-local, local " },
+        { endpoint: macEndpoint, model: "mac" },
+        fetcher
+      );
+      const listing = yield* Effect.forkChild(registry.listModels());
+      const signal = yield* Effect.promise(() => started.promise);
+      yield* TestClock.adjust("1500 millis");
+      const offline = yield* Fiber.join(listing);
+      expect(signal.aborted).toBe(true);
+      const local = [
+        { id: "local", label: "local · Homelab", source: "homelab" },
+        {
+          id: "other-local",
+          label: "other-local · Homelab",
+          source: "homelab",
+        },
+      ];
+      expect(offline).toEqual({
+        macConfigured: true,
+        macOnline: false,
+        models: local,
+      });
+      expect(yield* registry.listModels()).toEqual({
+        macConfigured: true,
+        macOnline: true,
+        models: [
+          ...local,
+          { id: "mac", label: "mac · Mac MLX", source: "mac" },
+        ],
+      });
+    })
+);
+
+it.effect("has no models or route without configured backends", () =>
+  Effect.gen(function* () {
+    const fetcher = vi.fn<typeof fetch>();
+    const registry = makeAskModelRegistry(
+      { endpoint, model: " " },
+      { endpoint: "file:///tmp/mac", model: "mac" },
+      fetcher
+    );
+    expect(registry.configured).toBe(false);
+    expect(yield* registry.listModels()).toEqual({
+      macConfigured: false,
+      macOnline: false,
+      models: [],
+    });
+    expect(yield* registry.ask(input)).toBeNull();
+    expect(fetcher).not.toHaveBeenCalled();
+  })
 );
 
 it.effect("rejects malformed replies and invalid configuration", () =>
