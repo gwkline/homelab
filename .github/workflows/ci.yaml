@@ -741,8 +741,9 @@ jobs:
         with:
           cosign-release: v2.6.5
 
-      # Pre-initialize the Sigstore TUF root once, check main's head once,
-      # then sign -> tag -> attest every staged image concurrently. One image
+      # Pre-initialize the Sigstore TUF root once into a seed directory, then
+      # give each concurrent image worker its own TUF_ROOT copy so parallel
+      # cosign processes never contend for the TUF cache lock. One image
       # failing (or missing its staged digest) never cancels the others, and
       # the job exits non-zero if any image failed.
       - name: Sign, tag, and attest staged images
@@ -752,7 +753,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          cosign initialize
+          seed_tuf="${RUNNER_TEMP}/tuf-seed"
+          TUF_ROOT="${seed_tuf}" cosign initialize
 
           tag_latest=false
           if ! head="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"; then
@@ -777,6 +779,9 @@ jobs:
             logs+=("${log}")
             (
               set -euo pipefail
+              tuf_root="${RUNNER_TEMP}/tuf-${slug}"
+              cp -R "${seed_tuf}" "${tuf_root}"
+              export TUF_ROOT="${tuf_root}"
               image="ghcr.io/${GITHUB_REPOSITORY}/${name}"
               digest_file="${RUNNER_TEMP}/staged/digest-${slug}/digest"
               if [[ ! -f "${digest_file}" ]]; then
