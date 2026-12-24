@@ -866,6 +866,7 @@ const scopeFixtures = [
         "tools/host-ops",
         "tools/new-job",
         "tools/t3code",
+        "tools/workspace",
       ],
     },
   ],
