@@ -1,11 +1,16 @@
 import { performance } from "node:perf_hooks";
 
+import { Effect } from "effect";
+
 import {
   DEFAULT_RRF_K,
   DEFAULT_WINDOW_SIZE,
   fuseReciprocalRank,
-} from "../src/fusion.ts";
-import { DEFAULT_EF_SEARCH, DEFAULT_VECTOR_LIMIT } from "../src/pgvector.ts";
+} from "../src/search/fusion.ts";
+import {
+  DEFAULT_EF_SEARCH,
+  DEFAULT_VECTOR_LIMIT,
+} from "../src/search/pgvector.ts";
 import type { EvalChunk, EvalCorpusQuery } from "./corpus.ts";
 import { docOfChunk } from "./corpus.ts";
 import type { EvalQuery } from "./fixtures.ts";
@@ -58,10 +63,12 @@ export const topKFor = (
   if (strategy === "vector-only") {
     return query.channels.vector.slice(0, k);
   }
-  return fuseReciprocalRank([
-    { candidates: query.channels.bm25, channel: "bm25" },
-    { candidates: query.channels.vector, channel: "vector" },
-  ])
+  return Effect.runSync(
+    fuseReciprocalRank([
+      { candidates: query.channels.bm25, channel: "bm25" },
+      { candidates: query.channels.vector, channel: "vector" },
+    ])
+  )
     .slice(0, k)
     .map((candidate) => candidate.chunkId);
 };
@@ -137,12 +144,14 @@ export const corpusTopKFor = (
   if (strategy === "vector-only") {
     return vectorIds;
   }
-  return fuseReciprocalRank(
-    [
-      { candidates: bm25Ids, channel: "bm25" },
-      { candidates: vectorIds, channel: "vector" },
-    ],
-    { k: config.rrfK, windowSize: config.windowSize }
+  return Effect.runSync(
+    fuseReciprocalRank(
+      [
+        { candidates: bm25Ids, channel: "bm25" },
+        { candidates: vectorIds, channel: "vector" },
+      ],
+      { k: config.rrfK, windowSize: config.windowSize }
+    )
   )
     .slice(0, config.k)
     .map((candidate) => candidate.chunkId);

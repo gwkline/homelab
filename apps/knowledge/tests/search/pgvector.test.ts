@@ -6,11 +6,13 @@ import type {
   FakeResponder,
   FakeRow,
 } from "@homelab/pg/fake";
+import { layerConfig } from "@homelab/pg/live";
 import { Effect } from "effect";
-import type { SqlClient } from "effect/sql";
+import { SqlClient } from "effect/sql";
 import type { SqlError } from "effect/sql/SqlError";
 import { assert } from "vitest";
 
+import { migrateKnowledgeSchema } from "../../src/schema/index.ts";
 import {
   buildBackfillCountQuery,
   buildEfSearchStatement,
@@ -33,6 +35,7 @@ import {
   validateQueryEmbedding,
 } from "../../src/search/pgvector.ts";
 import type { PgvectorErrorKind } from "../../src/search/pgvector.ts";
+import { insertChunkFixtures } from "../live-fixtures.ts";
 
 const vectorAt = (index: number): number[] => {
   const vector = Array.from({ length: EMBEDDING_DIMENSIONS }, () => 0);
@@ -524,6 +527,15 @@ it.effect("backfill counts reject malformed rows", () =>
       }),
       "invalid-count"
     );
+    yield* failureKind(
+      parseBackfillCounts("default", EMBEDDING_MODEL, {
+        missing_embedding: 0n,
+        model_mismatch: 0n,
+        ready: 0n,
+        total: BigInt(Number.MAX_SAFE_INTEGER) + 1n,
+      }),
+      "invalid-count"
+    );
   })
 );
 
@@ -656,4 +668,93 @@ it.effect(
       );
     });
   }
+);
+
+// Live-DB integration: runs only when DATABASE_URL is set.
+const hasLiveDb = Boolean(process.env["DATABASE_URL"]);
+
+it.live.skipIf(!hasLiveDb)(
+  "integration: migration + HNSW recall vs exact top-k on the fixture",
+  () =>
+    Effect.gen(function* integration() {
+      const sql = yield* SqlClient.SqlClient;
+      yield* migrateKnowledgeSchema;
+      const namespace = "pgvector-test";
+      yield* sql.unsafe("DELETE FROM chunks WHERE namespace = $1", [namespace]);
+
+      yield* insertChunkFixtures([
+        ...FIXTURE.map(({ embedding, id }) => ({
+          chunkId: id,
+          documentId: `doc-${id}`,
+          embedding: toPgvectorLiteral(
+            padToDimensions(embedding, EMBEDDING_DIMENSIONS)
+          ),
+          embeddingModel: EMBEDDING_MODEL,
+          namespace,
+          text: `${id} text`,
+        })),
+        // Another model generation and a missing embedding must never
+        // surface in results (model migration / missing embedding).
+        {
+          chunkId: "fix-other-model",
+          documentId: "doc-other",
+          embedding: toPgvectorLiteral(
+            padToDimensions(FIXTURE_QUERY, EMBEDDING_DIMENSIONS)
+          ),
+          embeddingModel: "other-model-v0",
+          namespace,
+          text: "other model text",
+        },
+        {
+          chunkId: "fix-null",
+          documentId: "doc-null",
+          embeddingModel: EMBEDDING_MODEL,
+          namespace,
+          text: "null text",
+        },
+      ]);
+
+      const paddedQuery = padToDimensions(FIXTURE_QUERY, EMBEDDING_DIMENSIONS);
+      const exact = yield* searchPgvectorExact(paddedQuery, {
+        limit: 3,
+        namespace,
+      });
+      // >= fixture size: HNSW must be exhaustive here.
+      const hnsw = yield* searchPgvector(paddedQuery, {
+        efSearch: 40,
+        limit: 3,
+        namespace,
+      });
+
+      assert.deepEqual(
+        exact.map((hit) => hit.chunkId),
+        EXACT_TOP_3,
+        "exact sequential scan must reproduce brute-force ground truth"
+      );
+      const recall = hnswRecall(
+        hnsw.map((hit) => hit.chunkId),
+        exact.map((hit) => hit.chunkId)
+      );
+      assert.equal(
+        recall,
+        1,
+        `HNSW recall vs exact top-3 on the fixture was ${recall}`
+      );
+      const counts = yield* countChunksNeedingBackfill(
+        namespace,
+        EMBEDDING_MODEL
+      );
+      assert.deepEqual(
+        [
+          counts.total,
+          counts.ready,
+          counts.modelMismatch,
+          counts.missingEmbedding,
+        ],
+        [8, 6, 1, 1]
+      );
+
+      yield* sql.unsafe("DELETE FROM chunks WHERE namespace = $1", [namespace]);
+    }).pipe(Effect.provide(layerConfig())),
+  30_000
 );

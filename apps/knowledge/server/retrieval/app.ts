@@ -16,8 +16,8 @@ import {
   HttpApiSchema,
 } from "effect/http-api";
 
-import { fuseReciprocalRank } from "../../src/fusion.ts";
-import type { ChannelRanking } from "../../src/fusion.ts";
+import { fuseReciprocalRank } from "../../src/search/fusion.ts";
+import type { ChannelRanking } from "../../src/search/fusion.ts";
 import { roleAllowsPath, roleForHeader } from "../../src/shared/auth-token.ts";
 import { Auth } from "../../src/shared/auth.ts";
 import type { Logger } from "../../src/shared/log.ts";
@@ -261,15 +261,12 @@ const buildResponse = (
         (candidate) => [getId(candidate), candidate.chunk] as const
       )
     );
-    const fused = yield* Effect.try({
-      catch: (error) => responseInvalid(reasonOf(error)),
-      try: () =>
-        fuseReciprocalRank(rankings, { k: config.rrfK }).flatMap(
-          (candidate) => {
-            const chunk = chunks.get(candidate.chunkId);
-            return chunk === undefined ? [] : [{ ...candidate, chunk }];
-          }
-        ),
+    const ranking = yield* fuseReciprocalRank(rankings, {
+      k: config.rrfK,
+    }).pipe(Effect.mapError((error) => responseInvalid(error.message)));
+    const fused = ranking.flatMap((candidate) => {
+      const chunk = chunks.get(candidate.chunkId);
+      return chunk === undefined ? [] : [{ ...candidate, chunk }];
     });
     const channelScore = (
       rank: number | undefined
