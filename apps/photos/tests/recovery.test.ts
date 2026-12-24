@@ -13,7 +13,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import Path from "node:path";
-import { test } from "node:test";
+
+import { it as test } from "@effect/vitest";
 
 import { cli, scratch } from "./fixtures.ts";
 
@@ -46,8 +47,8 @@ const legacyReference = {
   },
 };
 
-test("records an interoperable private reference and verifies without the source", (t) => {
-  const dir = scratch(t);
+test("records an interoperable private reference and verifies without the source", () => {
+  const dir = scratch();
   const { root, reference } = fixture(dir);
   assert.deepEqual(cli("recovery", 0, "record", root, reference), {
     status: "recorded",
@@ -80,8 +81,8 @@ test("records an interoperable private reference and verifies without the source
   });
 });
 
-test("includes empty directories and marker files", (t) => {
-  const { root, reference } = fixture(scratch(t));
+test("includes empty directories and marker files", () => {
+  const { root, reference } = fixture(scratch());
   cli("recovery", 0, "record", root, reference);
   const folder = Path.join(root, "media", "empty");
   rmdirSync(folder);
@@ -95,8 +96,8 @@ test("includes empty directories and marker files", (t) => {
   ]);
 });
 
-test("rejects links and incomplete sets", (t) => {
-  const { root, reference } = fixture(scratch(t));
+test("rejects links and incomplete sets", () => {
+  const { root, reference } = fixture(scratch());
   const link = Path.join(root, "media", "link");
   symlinkSync(Path.join(root, "config"), link);
   cli("recovery", 1, "record", root, reference);
@@ -106,8 +107,8 @@ test("rejects links and incomplete sets", (t) => {
   assert.equal(existsSync(reference), false);
 });
 
-test("rejects untracked sections and missing media", (t) => {
-  const { root, reference } = fixture(scratch(t));
+test("rejects untracked sections and missing media", () => {
+  const { root, reference } = fixture(scratch());
   const extra = Path.join(root, "external");
   mkdirSync(extra);
   cli("recovery", 1, "record", root, reference);
@@ -117,8 +118,8 @@ test("rejects untracked sections and missing media", (t) => {
   assert.equal(existsSync(reference), false);
 });
 
-test("the reference must be external, readable and not a symlink", (t) => {
-  const dir = scratch(t);
+test("the reference must be external, readable and not a symlink", () => {
+  const dir = scratch();
   const { root, reference } = fixture(dir);
   cli("recovery", 1, "record", root, Path.join(root, "config", "reference"));
   const alias = Path.join(dir, "alias");
