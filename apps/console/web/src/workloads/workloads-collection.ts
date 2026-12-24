@@ -7,7 +7,12 @@ import { readinessOf } from "./readiness.ts";
 import { RetryDeniedWorkloadFeed } from "./workload-detail.ts";
 import { WorkloadsList } from "./workloads-list.ts";
 import type { Group } from "./workloads-model.ts";
-import { identity, matches, sortValue } from "./workloads-model.ts";
+import {
+  identity,
+  matches,
+  sortValue,
+  workloadService,
+} from "./workloads-model.ts";
 import { WorkloadsPageDef as Page } from "./workloads-page-def.ts";
 import { decodeWorkloadsSearch } from "./workloads-search.ts";
 
@@ -28,7 +33,11 @@ export const collection = Page.fragment(
   ) => {
     const search = decodeWorkloadsSearch(route.search.state);
     const term = (search.filter ?? "").trim().toLocaleLowerCase();
-    const visible = groups.filter((group) =>
+    const scope =
+      search.infra === "all"
+        ? groups
+        : groups.filter((group) => workloadService(group).category === "app");
+    const visible = scope.filter((group) =>
       matches(group, term, search.namespace)
     );
     const sort = search.sort ?? "name";
@@ -83,9 +92,9 @@ export const collection = Page.fragment(
         .class("app-result")
         .attrs({ role: "status" })
         .children(
-          sorted.length === groups.length
-            ? String(groups.length)
-            : `${sorted.length} of ${groups.length}`
+          sorted.length === scope.length
+            ? String(scope.length)
+            : `${sorted.length} of ${scope.length}`
         ),
       title: "Apps",
       toolbar: CollectionToolbar(h, {
@@ -98,6 +107,9 @@ export const collection = Page.fragment(
             : []),
           ...(search.revisions === "all"
             ? [{ id: "revisions", label: "Revisions", value: "All" }]
+            : []),
+          ...(search.infra === "all"
+            ? [{ id: "infra", label: "Infrastructure", value: "Shown" }]
             : []),
         ],
         display: h.label.class("collection-sort").children(
@@ -167,6 +179,20 @@ export const collection = Page.fragment(
                 revisions: checked ? ("all" as const) : undefined,
               })),
             "Show app revisions"
+          ),
+          h.label.class("workloads-revisions-toggle").children(
+            h.input
+              .attrs({
+                "aria-label": "Show infrastructure",
+                checked: search.infra === "all" ? "checked" : undefined,
+                "data-filter": "infra",
+                type: "checkbox",
+              })
+              .on("change", ({ checked }) => ({
+                _tag: "Changed" as const,
+                infra: checked ? ("all" as const) : undefined,
+              })),
+            "Show infrastructure"
           )
         ),
         id: "workload-filter",
@@ -174,6 +200,7 @@ export const collection = Page.fragment(
         onClear: () => ({
           _tag: "Changed" as const,
           filter: undefined,
+          infra: undefined,
           namespace: undefined,
           revisions: undefined,
         }),
@@ -183,6 +210,9 @@ export const collection = Page.fragment(
           }
           if (id === "revisions") {
             return { _tag: "Changed" as const, revisions: undefined };
+          }
+          if (id === "infra") {
+            return { _tag: "Changed" as const, infra: undefined };
           }
           return { _tag: "Changed" as const, namespace: undefined };
         },

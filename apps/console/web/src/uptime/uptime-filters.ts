@@ -1,0 +1,75 @@
+import { CollectionToolbar } from "@homelab/design/CollectionToolbar";
+import type { Html } from "effect/ui/html";
+
+import type { AppRoute } from "../registry/routes.ts";
+import { currentStatuses, statuses } from "./service-history.ts";
+import { Message } from "./uptime-message.ts";
+
+export const UptimeFilters = (
+  h: Html.H<typeof Message.Type>,
+  {
+    infra,
+    q = "",
+    status = "",
+  }: Extract<AppRoute, { _tag: "Uptime" }>["search"]
+) => {
+  const current = currentStatuses.find((value) => value === status);
+  return CollectionToolbar<typeof Message.Type>(h, {
+    active: [
+      ...(q ? [{ id: "search", label: "Search", value: q }] : []),
+      ...(current
+        ? [{ id: "status", label: "Status", value: statuses[current].label }]
+        : []),
+      ...(infra === "all"
+        ? [{ id: "infra", label: "Infrastructure", value: "Shown" }]
+        : []),
+    ],
+    filters: h.div.class("uptime-filter").children(
+      h.label.class("uptime-filter").children(
+        h.span.children("Current status"),
+        h.select
+          .attrs({ "aria-label": "Current status", "data-filter": "status" })
+          .value(current ?? "")
+          .on("change", ({ value }) =>
+            Message.SelectedStatus({ status: value })
+          )
+          .children(
+            h.option.attrs({ value: "" }).children("All statuses"),
+            currentStatuses.map((value) =>
+              h.option
+                .key(value)
+                .attrs({ value })
+                .children(statuses[value].label)
+            )
+          )
+      ),
+      h.label.class("uptime-infra-toggle").children(
+        h.input
+          .attrs({
+            "aria-label": "Show infrastructure",
+            checked: infra === "all" ? "checked" : undefined,
+            "data-filter": "infra",
+            type: "checkbox",
+          })
+          .on("change", ({ checked }) =>
+            Message.ToggledInfrastructure({ checked })
+          ),
+        "Show infrastructure"
+      )
+    ),
+    id: h.id("uptime-search"),
+    label: "Search services",
+    onClear: () => Message.ClearedFilters(),
+    onRemove: (id) => {
+      if (id === "infra") {
+        return Message.ToggledInfrastructure({ checked: false });
+      }
+      return id === "search"
+        ? Message.UpdatedSearch({ value: "" })
+        : Message.SelectedStatus({ status: "" });
+    },
+    onSearch: (value) => Message.UpdatedSearch({ value }),
+    placeholder: "Search by service or namespace",
+    search: q,
+  });
+};

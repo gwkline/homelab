@@ -8,10 +8,12 @@ test("uptime links only to observed fixture apps and keeps keyboard focus in his
 }) => {
   await page.goto(`${console.url}/uptime`);
   const daemon = page.locator(".uptime-service").filter({
-    has: page.getByRole("heading", { name: "node-exporter" }),
+    has: page.getByRole("heading", { name: "Node Exporter" }),
   });
-  await expect(daemon.getByText("Outage", { exact: true })).toBeVisible();
-  await expect(daemon.getByRole("link")).toHaveCount(0);
+  await expect(daemon).toHaveCount(0);
+  await expect(
+    page.getByText(/Based on hourly Kubernetes readiness samples/u)
+  ).toHaveCount(0);
 
   const retrieval = page.getByRole("group", {
     name: "agents/knowledge-retrieval daily history (UTC)",
@@ -44,9 +46,39 @@ test("uptime links only to observed fixture apps and keeps keyboard focus in his
     ).toBeVisible();
     await page.goBack();
   };
-  await checkApp("knowledge-retrieval");
-  await checkApp("knowledge-embedder");
-  await checkApp("knowledge-ingest");
-  await checkApp("hermes");
-  await checkApp("victoriametrics");
+  await checkApp("Knowledge Retrieval");
+  await checkApp("Knowledge Embedder");
+  await checkApp("Knowledge Ingest");
+  await checkApp("Hermes");
+  await page.getByText("Filters", { exact: true }).click();
+  const infrastructure = page.getByRole("checkbox", {
+    name: "Show infrastructure",
+  });
+  await expect(infrastructure).not.toBeChecked();
+  await infrastructure.check();
+  await expect(page).toHaveURL(/infra=all/u);
+  await expect(daemon.getByText("Outage", { exact: true })).toBeVisible();
+  await expect(daemon.getByRole("link")).toHaveCount(0);
+  await checkApp("VictoriaMetrics");
+  await page.reload();
+  await page
+    .getByRole("button", { name: "Edit filter Infrastructure Shown" })
+    .click();
+  await expect(infrastructure).toBeChecked();
+  await expect(infrastructure).toBeFocused();
+  const search = page.getByRole("textbox", { name: "Search services" });
+  await search.fill("metrics from each machine");
+  await expect(daemon).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "VictoriaMetrics" })
+  ).toHaveCount(0);
+  await page
+    .getByRole("button", { name: "Remove filter Infrastructure Shown" })
+    .click();
+  await expect(page.getByText("No matching services.")).toBeVisible();
+  await page
+    .getByRole("button", { exact: true, name: "Clear filters" })
+    .click();
+  await expect(search).toHaveValue("");
+  await expect(daemon).toHaveCount(0);
 });

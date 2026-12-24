@@ -4,6 +4,7 @@ import { DateTime } from "effect";
 import { Html } from "effect/ui/html";
 
 import { AppRoute } from "../registry/routes.ts";
+import { serviceOf } from "../service-catalog.ts";
 import { Message } from "./uptime-message.ts";
 
 export const statuses = {
@@ -74,6 +75,7 @@ export const ServiceHistory = (
   selection: { readonly date: string; readonly service: string } | null
 ) => {
   const key = serviceKey(service);
+  const { displayName, description } = serviceOf(service);
   const last = service.days.at(-1);
   const selected =
     (selection?.service === key &&
@@ -88,8 +90,15 @@ export const ServiceHistory = (
         .class("uptime-service-head")
         .children(
           h.div.children(
-            h.h3.children(service.name),
-            h.span.class("muted").children(service.namespace)
+            h.h3.children(displayName),
+            description ? h.p.class("muted").children(description) : null,
+            h.span
+              .class("muted")
+              .children(
+                displayName === service.name
+                  ? service.namespace
+                  : `${service.namespace} · ${service.name}`
+              )
           ),
           StatusBadge(h, status.kind, status.label),
           h.div
@@ -175,7 +184,7 @@ export const ServiceHistory = (
         hasAppLink(service)
           ? h.a
               .attrs({
-                "aria-label": `View ${service.name} in Apps`,
+                "aria-label": `View ${displayName} in Apps`,
                 href: AppRoute.Workloads.href({
                   params: {
                     "*": `${service.namespace}/${service.kind}/${service.name}`,

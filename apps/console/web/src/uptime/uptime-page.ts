@@ -1,6 +1,5 @@
 import { UptimeRpcs } from "@homelab/api/uptime";
 import type { UptimeSnapshot } from "@homelab/api/uptime";
-import { CollectionToolbar } from "@homelab/design/CollectionToolbar";
 import { EmptyState } from "@homelab/design/EmptyState";
 import { InlineAlert } from "@homelab/design/InlineAlert";
 import { PageLayout } from "@homelab/design/PageLayout";
@@ -14,6 +13,7 @@ import { Html, HtmlCommand } from "effect/ui/html";
 
 import { readQuery } from "../data/reading.ts";
 import { AppRoute } from "../registry/routes.ts";
+import { serviceOf } from "../service-catalog.ts";
 import {
   currentStatuses,
   dayRef,
@@ -23,6 +23,7 @@ import {
   statuses,
 } from "./service-history.ts";
 import { UptimeClient, UptimeClientLive } from "./uptime-client.ts";
+import { UptimeFilters } from "./uptime-filters.ts";
 import { Message } from "./uptime-message.ts";
 
 import "./uptime.css";
@@ -91,35 +92,6 @@ const StatusSummary = UptimePage.fragment((h, snapshot: UptimeSnapshot) => {
   });
 });
 
-const Filters = UptimePage.fragment((h) => {
-  const { q = "", status = "" } = h.props.route.search;
-  const current = currentStatuses.find((value) => value === status);
-  return CollectionToolbar<typeof Message.Type>(h, {
-    active: current
-      ? [{ id: "status", label: "Status", value: statuses[current].label }]
-      : [],
-    filters: h.label.class("uptime-filter").children(
-      h.span.children("Current status"),
-      h.select
-        .attrs({ "aria-label": "Current status", "data-filter": "status" })
-        .value(current ?? "")
-        .on("change", ({ value }) => Message.SelectedStatus({ status: value }))
-        .children(
-          h.option.attrs({ value: "" }).children("All statuses"),
-          currentStatuses.map((value) =>
-            h.option.key(value).attrs({ value }).children(statuses[value].label)
-          )
-        )
-    ),
-    id: h.id("uptime-search"),
-    label: "Search services",
-    onRemove: () => Message.SelectedStatus({ status: "" }),
-    onSearch: (value) => Message.UpdatedSearch({ value }),
-    placeholder: "Search by service or namespace",
-    search: q,
-  });
-});
-
 const Services = UptimePage.fragment(
   (h, snapshot: UptimeSnapshot, selection: typeof Selection.Type | null) => {
     if (snapshot.services.length === 0) {
@@ -128,22 +100,23 @@ const Services = UptimePage.fragment(
         reason: "No workload readiness metrics were found in this window.",
       });
     }
-    const { q, status } = h.props.route.search;
+    const { infra, q, status } = h.props.route.search;
     const search = q?.trim().toLowerCase() ?? "";
-    const services = snapshot.services.filter(
-      (service) =>
+    const services = snapshot.services.filter((service) => {
+      const { category, description, displayName } = serviceOf(service);
+      return (
+        (infra === "all" || category === "app") &&
         (!currentStatuses.some((state) => state === status) ||
           service.currentStatus === status) &&
-        `${service.id} ${service.kind}`.toLowerCase().includes(search)
-    );
+        `${service.id} ${service.kind} ${displayName} ${description ?? ""}`
+          .toLowerCase()
+          .includes(search)
+      );
+    });
     return h.div.class("uptime-services").children(
-      Filters(h),
+      UptimeFilters(h, h.props.route.search),
       services.length === 0
         ? EmptyState(h, {
-            action: {
-              label: "Clear filters",
-              onClick: Message.ClearedFilters(),
-            },
             icon: "search",
             reason: "No matching services.",
           })
@@ -179,6 +152,7 @@ export const UptimePageLive = UptimePage.make({
     ClearedFilters: ($) =>
       $.run(
         Router.patchSearch(AppRoute, $.props.route, {
+          infra: undefined,
           q: undefined,
           status: undefined,
         }).pipe(Command.asNoop)
@@ -201,6 +175,12 @@ export const UptimePageLive = UptimePage.make({
       $.evolve({ selection: null }).run(
         Router.patchSearch(AppRoute, $.props.route, {
           days: days === 7 ? "7" : undefined,
+        }).pipe(Command.asNoop)
+      ),
+    ToggledInfrastructure: ($, { checked }) =>
+      $.run(
+        Router.patchSearch(AppRoute, $.props.route, {
+          infra: checked ? "all" : undefined,
         }).pipe(Command.asNoop)
       ),
     UpdatedSearch: ($, { value }) =>
@@ -242,13 +222,6 @@ export const UptimePageLive = UptimePage.make({
       body: h.div
         .class("uptime-content")
         .children(
-          h.p
-            .class("muted")
-            .children(
-              "Based on hourly Kubernetes readiness samples, not endpoint checks. ",
-              "Degraded means some instances were ready; only samples with none ready count as downtime. ",
-              "Missing and scaled-to-zero hours are excluded. Dates are in UTC."
-            ),
           loading
             ? SkeletonRows(h, { label: "Loading uptime history", rows: 3 })
             : null,
