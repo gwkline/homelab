@@ -89,13 +89,26 @@ const tsFixtureProblems = (step) => {
 const fullSuiteScope = "steps.scope.outputs.workspaces == 'all'";
 const workspaceOutput = `\${{ steps.scope.outputs.workspaces }}`;
 const setupNode = "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020";
+const cacheAction = "actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830";
+const cacheId = "node-modules-cache";
+const cacheMiss = "steps.node-modules-cache.outputs.cache-hit != 'true'";
+const workspaceScope = "steps.scope.outputs.workspaces != '[]'";
 const npmInstall = "npm ci --no-audit --no-fund";
 const fixtureInstall = "npm ci --ignore-scripts --no-audit --no-fund";
 const fixtureInstallFor = (job) => {
   if (job === "photos-runtime-smoke") {
     return "npm ci --workspace apps/photos --omit=dev --ignore-scripts --no-audit --no-fund";
   }
-  return job === knowledgePostgresJob ? npmInstall : fixtureInstall;
+  return [
+    "check",
+    "unit-tests",
+    "unit-tests-shard-2",
+    "console-gallery",
+    "console-perf",
+    knowledgePostgresJob,
+  ].includes(job)
+    ? npmInstall
+    : fixtureInstall;
 };
 const optionalScopes = {
   "console-gallery": "console",
@@ -134,8 +147,59 @@ const fixtureCommands = {
 };
 
 const hasWorkspaceScope = (step) =>
-  step?.if === "steps.scope.outputs.workspaces != '[]'" &&
-  step.env?.CI_WORKSPACES === workspaceOutput;
+  step?.if === workspaceScope && step.env?.CI_WORKSPACES === workspaceOutput;
+
+const cacheMatchesInstall = (cache, scope, profile) => {
+  const key = `node-modules-\${{ runner.os }}-\${{ runner.arch }}-\${{ steps.setup-node.outputs.node-version }}-${profile}-\${{ hashFiles('package-lock.json', 'package.json', 'packages/*/package.json', 'apps/*/package.json') }}`;
+  return (
+    cache?.uses === cacheAction &&
+    cache.if === scope &&
+    !Object.hasOwn(cache, "continue-on-error") &&
+    String(cache.with?.path).trim() ===
+      "node_modules\npackages/*/node_modules\napps/*/node_modules" &&
+    cache.with.key === key &&
+    !Object.hasOwn(cache.with, "restore-keys")
+  );
+};
+
+const isCacheMissInstall = (job, steps, index) => {
+  const install = steps[index];
+  const scope = job === "unit-tests" ? workspaceScope : undefined;
+  const installCondition = scope ? `${scope} && ${cacheMiss}` : cacheMiss;
+  if (
+    job === "photos-runtime-smoke" ||
+    install.run !== fixtureInstallFor(job) ||
+    install.if !== installCondition
+  ) {
+    return false;
+  }
+  const cacheIndex = steps.findIndex((step) => step.id === cacheId);
+  const node = steps[cacheIndex - 1];
+  const profile = install.run === npmInstall ? "full" : "ignore-scripts";
+  return (
+    cacheIndex > 0 &&
+    cacheIndex < index &&
+    node?.uses === setupNode &&
+    node.id === "setup-node" &&
+    node.if === scope &&
+    node.with?.["node-version"] === 24 &&
+    !Object.hasOwn(node.with, "cache") &&
+    !Object.hasOwn(node, "continue-on-error") &&
+    cacheMatchesInstall(steps[cacheIndex], scope, profile)
+  );
+};
+
+const installConditionMatches = (job, steps, index) => {
+  const step = steps[index];
+  return (
+    step.run === fixtureInstallFor(job) &&
+    !Object.hasOwn(step, "continue-on-error") &&
+    ((job === "unit-tests"
+      ? step.if === workspaceScope
+      : !Object.hasOwn(step, "if")) ||
+      isCacheMissInstall(job, steps, index))
+  );
+};
 
 const verifyDependencies = (
   job,
@@ -145,8 +209,8 @@ const verifyDependencies = (
 ) => {
   const problems = [];
   const checkIndex = steps.findIndex(matchesCheck);
-  const installIndex = steps.findIndex(
-    (step) => step.run === fixtureInstallFor(job) && !Object.hasOwn(step, "if")
+  const installIndex = steps.findIndex((_, index) =>
+    installConditionMatches(job, steps, index)
   );
   const nodeIndex = steps.findIndex(
     (step) => step.uses === setupNode && !Object.hasOwn(step, "if")
@@ -235,9 +299,14 @@ const validateProblems = (workflow) => {
   }
   if (
     job?.["continue-on-error"] ||
-    steps.some((step) => Object.hasOwn(step, "if") || step["continue-on-error"])
+    steps.some(
+      (step, index) =>
+        (Object.hasOwn(step, "if") &&
+          !isCacheMissInstall("validate", steps, index)) ||
+        step["continue-on-error"]
+    )
   ) {
-    problems.push("validate must run all of its steps without conditions");
+    problems.push("validate must run all checks without conditions");
   }
   return [...problems, ...fixtureDependencyProblems(workflow, steps)];
 };
@@ -586,8 +655,11 @@ const optionalCheckoutPresent = (job) => {
 };
 const optionalStepProblems = (jobName, steps) => {
   const problems = [];
-  for (const step of steps) {
-    if (Object.hasOwn(step, "if")) {
+  for (const [index, step] of steps.entries()) {
+    if (
+      Object.hasOwn(step, "if") &&
+      !isCacheMissInstall(jobName, steps, index)
+    ) {
       problems.push(
         `${jobName}: ${step.name ?? step.run ?? step.uses} must use job-level scope`
       );
@@ -648,6 +720,8 @@ const scopedJobProblems = (workflow) => {
     ...optionalJobProblems(workflow),
   ];
   for (const jobName of [
+    "check",
+    "unit-tests",
     "console-gallery",
     "console-perf",
     "unit-tests-shard-2",
@@ -658,7 +732,7 @@ const scopedJobProblems = (workflow) => {
       !steps.some(
         (step) => step.uses === setupNode && step.with?.["node-version"] === 24
       ) ||
-      !steps.some((step) => step.run === npmInstall)
+      !steps.some((_, index) => installConditionMatches(jobName, steps, index))
     ) {
       problems.push(`${jobName} must set up Node 24 and install dependencies`);
     }
@@ -1245,6 +1319,30 @@ fixtures.push([
   fullSmokeInstall,
   "photos-runtime-smoke must install dependencies before node deploy/photos/tests/runtime.ts",
 ]);
+for (const change of [
+  (steps) => (steps.find((step) => step.run === fixtureInstall).if = "false"),
+  (steps) =>
+    steps.splice(
+      steps.findIndex((step) => step.id === cacheId),
+      1
+    ),
+  (steps) => {
+    const cache = steps.find((step) => step.id === cacheId);
+    cache.with.key = cache.with.key.replace("-ignore-scripts-", "-full-");
+  },
+]) {
+  const copy = structuredClone(workflow);
+  change(copy.jobs.validate.steps);
+  fixtures.push([copy, "validate must install dependencies before verify.sh"]);
+}
+for (const field of ["if", "continue-on-error"]) {
+  const copy = structuredClone(workflow);
+  const verify = copy.jobs.validate.steps.find(
+    (step) => step.run === "./scripts/verify.sh"
+  );
+  verify[field] = field === "if" ? cacheMiss : true;
+  fixtures.push([copy, "validate must run all checks without conditions"]);
+}
 for (const name of strictlyRequiredJobs) {
   const missing = structuredClone(workflow);
   missing.jobs.ci.needs = missing.jobs.ci.needs.filter((job) => job !== name);
