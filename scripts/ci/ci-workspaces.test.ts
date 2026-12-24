@@ -76,6 +76,16 @@ test("workspace scope selects transitive consumers and treats both gate paths as
           );
         }
       }
+      for (const file of [
+        "base/cluster.yaml",
+        "base/backup.yaml",
+        "manifests.ts",
+      ]) {
+        assert.deepEqual(
+          scopeForPaths([`deploy/postgres/${file}`]).workspaces,
+          ["scripts/ci", "tools/apps-iac"]
+        );
+      }
       assert.equal(unknown.photos, true);
       assert.equal(unknown.console, false);
     }).pipe(Effect.provide(NodeServices.layer))

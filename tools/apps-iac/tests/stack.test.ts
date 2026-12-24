@@ -1,8 +1,13 @@
 import { fileURLToPath } from "node:url";
 
+import { Providers } from "@alchemy.run/kubernetes";
 import { NodeServices } from "@effect/platform-node";
 import { assert, expect, it, layer } from "@effect/vitest";
+import { Process } from "@homelab/process";
 import { ProcessLive } from "@homelab/process/live";
+import { collection } from "alchemy/Provider";
+import * as RemovalPolicy from "alchemy/RemovalPolicy";
+import { Stack } from "alchemy/Stack";
 import { Effect, Layer, Schema } from "effect";
 
 import { deployerTargets, isDeployerTarget } from "../src/deployer-boundary.ts";
@@ -23,7 +28,8 @@ import {
   repoRoot,
 } from "../src/objects.ts";
 import type { KubeObject } from "../src/objects.ts";
-import { applyBatches, renderApps } from "../src/stack.ts";
+import { postgresModule } from "../src/postgres.ts";
+import { applyBatches, apps, renderApps } from "../src/stack.ts";
 
 const Live = Layer.provideMerge(ProcessLive, NodeServices.layer);
 const RENDER_TIMEOUT = 60_000;
@@ -112,12 +118,73 @@ it.effect("propagates typed module errors", () =>
   })
 );
 
+const postgresResourceIds = [
+  "postgresql.cnpg.io:Cluster:database:pg-primary",
+  ":PersistentVolumeClaim:database:pg-backup",
+  "batch:CronJob:database:pg-backup",
+  "batch:CronJob:database:pg-backup-cleanup",
+  "batch:CronJob:database:pg-restore-drill",
+];
+
+it.effect("rejects a Postgres base missing the typed identities", () =>
+  Effect.gen(function* missingPostgres() {
+    const error = yield* Effect.flip(
+      renderModule(postgresModule).pipe(
+        Effect.provideService(Process, {
+          run: () =>
+            Effect.succeed({
+              command: "kubectl",
+              exitCode: 0,
+              stderr: "",
+              stdout: "",
+            }),
+        })
+      )
+    );
+    expect(error._tag).toBe("PostgresManifestError");
+    for (const id of postgresResourceIds) {
+      expect(error.message).toContain(id);
+    }
+  })
+);
+
 layer(Live, { timeout: "60 seconds" })("app stack manifests", (test) => {
+  test.effect(
+    "registers Postgres with stable identities and retain policy, without the operator",
+    () =>
+      Effect.gen(function* retainPostgres() {
+        const stack = Stack.of({
+          actions: {},
+          bindings: {},
+          name: "homelab-apps",
+          resources: {},
+          stage: "test",
+        });
+        yield* apps({ auth: { kind: "kubeconfig" } }).pipe(
+          RemovalPolicy.destroy(),
+          Effect.provideServiceEffect(Providers, collection([])),
+          Effect.provideService(Stack, stack)
+        );
+        for (const id of postgresResourceIds) {
+          expect(stack.resources[id]?.RemovalPolicy).toBe("retain");
+        }
+        expect(Object.keys(stack.resources)).not.toContain(
+          "apps:Deployment:cnpg-system:cnpg-controller-manager"
+        );
+        expect(Object.keys(stack.resources)).not.toContain(
+          "apiextensions.k8s.io:CustomResourceDefinition::clusters.postgresql.cnpg.io"
+        );
+      }),
+    RENDER_TIMEOUT
+  );
+
   test.effect(
     "matches every object in the home base, including its cross-base replacement",
     () =>
       Effect.gen(function* parity() {
-        const rendered = yield* Effect.forEach(coreModules, renderModule);
+        const rendered = yield* Effect.forEach(coreModules, (module) =>
+          renderModule(module)
+        );
         const actual = rendered.flatMap(({ objects }) => objects);
         const expected = yield* kustomize("clusters/home/base");
         expect(actual.length).toBeGreaterThan(0);
@@ -188,16 +255,22 @@ layer(Live, { timeout: "60 seconds" })("app stack manifests", (test) => {
         const targets = Object.entries(expectedDeployerTargets);
         expect(deployerTargets).toEqual(expectedDeployerTargets);
         const modules = [...coreModules, knowledgeModule];
-        const all = yield* Effect.forEach(modules, renderModule);
+        const all = yield* Effect.forEach(modules, (module) =>
+          renderModule(module)
+        );
         expect(
           targets.filter(
-            ([base]) => !modules.some((module) => module.base === base)
+            ([base]) =>
+              !modules.some(
+                (module) => "base" in module && module.base === base
+              )
           )
         ).toEqual([]);
         const expected = all.flatMap(({ module, objects }) =>
           objects.filter(({ kind }) =>
             targets.some(
-              ([base, kinds]) => base === module.base && kinds.includes(kind)
+              ([base, kinds]) =>
+                "base" in module && base === module.base && kinds.includes(kind)
             )
           )
         );

@@ -13,6 +13,7 @@ import { test } from "node:test";
 import { NodeServices } from "@effect/platform-node";
 import { Effect } from "effect";
 
+import { manifests as postgres } from "../../deploy/postgres/manifests.ts";
 import type { ManifestBundle } from "./manifest-schema.ts";
 import { renderBase, renderManifests } from "./render-manifests.ts";
 
@@ -112,6 +113,41 @@ test("an invalid builder is diagnosed without writing its YAML", (t) => {
       assert.match(problems[0] ?? "", /namespce/u);
       const empty = yield* renderBase(root, "fixture", {}, "check");
       assert.deepEqual(empty, []);
+    }).pipe(Effect.provide(NodeServices.layer))
+  );
+});
+
+test("Postgres rendering manages the Cluster and backup files without rewriting passthrough YAML", (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), "postgres-manifests-test-"));
+  t.after(() => rmSync(root, { force: true, recursive: true }));
+  const base = "deploy/postgres/base";
+  const dir = path.join(root, base);
+  mkdirSync(dir, { recursive: true });
+  const passthrough = "# Maintained separately\n";
+  const netpol = path.join(dir, "netpol.yaml");
+  writeFileSync(netpol, passthrough);
+
+  return Effect.runPromise(
+    Effect.gen(function* verifyPostgresDrift() {
+      const render = (mode: "check" | "write") =>
+        renderBase(root, "postgres", postgres, mode, ["netpol.yaml"]);
+      assert.deepEqual(yield* render("check"), [
+        `${base}/backup.yaml: missing YAML file`,
+        `${base}/cluster.yaml: missing YAML file`,
+      ]);
+      assert.deepEqual(yield* render("write"), []);
+      assert.equal(readFileSync(netpol, "utf-8"), passthrough);
+      assert.deepEqual(yield* render("check"), []);
+      writeFileSync(
+        path.join(dir, "backup.yaml"),
+        readFileSync(path.join(dir, "backup.yaml"), "utf-8").replace(
+          "name: pg-backup\n",
+          "name: other-claim\n"
+        )
+      );
+      assert.deepEqual(yield* render("check"), [
+        `${base}/backup.yaml: manifest drift`,
+      ]);
     }).pipe(Effect.provide(NodeServices.layer))
   );
 });

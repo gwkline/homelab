@@ -11,6 +11,7 @@ import { manifests as headlamp } from "../../deploy/headlamp/manifests.ts";
 import { manifests as kured } from "../../deploy/kured/manifests.ts";
 import { manifests as namespaces } from "../../deploy/namespaces/manifests.ts";
 import { manifests as panelStorage } from "../../deploy/panel-storage/manifests.ts";
+import { manifests as postgres } from "../../deploy/postgres/manifests.ts";
 import { manifests as retainedSecrets } from "../../deploy/retained-secrets/manifests.ts";
 import { isMain, setExitCode } from "./gate-cli.ts";
 import { ManifestDocuments } from "./manifest-schema.ts";
@@ -26,12 +27,23 @@ const leafBases = {
   "retained-secrets": retainedSecrets,
 } satisfies Readonly<Record<string, ManifestBundle>>;
 
+const postgresPassthrough = [
+  "cluster-image-catalog.yaml",
+  "databases.yaml",
+  "kustomization.yaml",
+  "netpol.yaml",
+  "owner-secrets.yaml",
+];
+
 const decodeDocuments = Schema.decodeUnknownEffect(ManifestDocuments, {
   onExcessProperty: "error",
 });
 
+// Kubernetes interprets unquoted file modes such as 0400 as octal.
+const yamlOptions = { version: "1.1" } as const;
+
 const parseYaml = (source: string) => {
-  const docs = parseAllDocuments(source);
+  const docs = parseAllDocuments(source, yamlOptions);
   return docs.map((doc): unknown => {
     if (doc.errors.length > 0) {
       throw new Error(doc.errors.map((error) => error.message).join("; "));
@@ -44,7 +56,8 @@ export const renderBase = Effect.fnUntraced(function* renderBase(
   root: string,
   base: string,
   bundle: ManifestBundle,
-  mode: "check" | "write"
+  mode: "check" | "write",
+  passthrough: readonly string[] = []
 ) {
   const fs = yield* FileSystem.FileSystem;
   const relativeDir = path.join("deploy", base, "base");
@@ -92,7 +105,9 @@ export const renderBase = Effect.fnUntraced(function* renderBase(
       yield* fs.writeFileString(
         target,
         expected
-          .map((doc) => stringify(doc, { aliasDuplicateObjects: false }))
+          .map((doc) =>
+            stringify(doc, { ...yamlOptions, aliasDuplicateObjects: false })
+          )
           .join("---\n")
       );
     } else {
@@ -100,7 +115,7 @@ export const renderBase = Effect.fnUntraced(function* renderBase(
     }
   }
   for (const file of [...actual].toSorted()) {
-    if (!Object.hasOwn(bundle, file)) {
+    if (!(Object.hasOwn(bundle, file) || passthrough.includes(file))) {
       problems.push(`${path.join(relativeDir, file)}: unexpected YAML file`);
     }
   }
@@ -115,6 +130,15 @@ export const renderManifests = Effect.fnUntraced(function* renderManifests(
   for (const [base, bundle] of Object.entries(leafBases)) {
     problems.push(...(yield* renderBase(root, base, bundle, mode)));
   }
+  problems.push(
+    ...(yield* renderBase(
+      root,
+      "postgres",
+      postgres,
+      mode,
+      postgresPassthrough
+    ))
+  );
   return problems;
 });
 
@@ -137,7 +161,7 @@ const main = Effect.gen(function* main() {
     return yield* setExitCode(1);
   }
   yield* Console.log(
-    `render-manifests: ${Object.keys(leafBases).length} leaf bases in sync`
+    `render-manifests: ${Object.keys(leafBases).length} leaf bases and typed Postgres manifests in sync`
   );
 });
 
