@@ -321,7 +321,7 @@ export const loadWorkspaceScope = Effect.fnUntraced(
         "packages/domain",
         "packages/github",
         "packages/process",
-        "scripts/tailnet.jq",
+        "scripts/ci/verify-checks.ts",
         "tools/ghcr-retention",
         "tools/new-job",
         "tools/postgres-ops",

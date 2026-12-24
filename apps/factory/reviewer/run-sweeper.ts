@@ -33,16 +33,14 @@ const configuredLib = env.FACTORY_LIB_DIR || "/usr/local/lib/factory";
 const loadLabels = Effect.gen(function* loadLabels() {
   const fs = yield* FileSystem.FileSystem;
   const installed = yield* Effect.orElseSucceed(
-    fs.exists(`${configuredLib}/factory.sh`),
+    fs.exists(`${configuredLib}/labels.json`),
     () => false
   );
   const dir = installed ? configuredLib : checkoutLib;
   return yield* fs.readFileString(`${dir}/labels.json`).pipe(
     Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(Labels))),
     Effect.tapError(() =>
-      Console.error(
-        `factory.sh: cannot read the label list from ${dir}/labels.json`
-      )
+      Console.error(`cannot read the label list from ${dir}/labels.json`)
     ),
     Effect.mapError(() => new StartupError({ code: 78 }))
   );

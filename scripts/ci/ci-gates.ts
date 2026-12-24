@@ -1178,7 +1178,10 @@ const scopeFixtures: readonly [
     { shellFixtures: true, workspaces: ["scripts/ci"] },
   ],
   [["tools/postgres-ops/tests/fixture.test.ts"], { typescriptFixtures: true }],
-  [["scripts/tailnet.jq"], { typescriptFixtures: true }],
+  [
+    ["scripts/ci/verify-checks.ts"],
+    { deployer: true, typescriptFixtures: true, workspaces: ["scripts/ci"] },
+  ],
   [["scripts/verify.sh"], { deployer: true }],
   [["scripts/ci/verify.ts"], { deployer: true, workspaces: ["scripts/ci"] }],
   [
