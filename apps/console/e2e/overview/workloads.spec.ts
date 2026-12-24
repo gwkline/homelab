@@ -29,7 +29,7 @@ test("observed workload groups filter, scope, sort and link to scoped member pod
   await expect(completedJob).not.toContainText("0/1 running");
   await expect(
     page
-      .getByRole("link", { exact: true, name: "knowledge-embedder" })
+      .getByRole("link", { exact: true, name: "Knowledge Embedder" })
       .locator("../..")
   ).toContainText("Waiting for an update");
   await expect(
@@ -47,6 +47,11 @@ test("observed workload groups filter, scope, sort and link to scoped member pod
       .locator(".app-list > li")
       .filter({ hasText: /knowledge-ingest-4b8d6f5c9/u })
   ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Remove filter Revisions All" })
+    .click();
+  await expect(revisions).not.toBeChecked();
+  await revisions.check();
   await expect(
     page.locator(".app-list > li").filter({ hasText: /crashy/u })
   ).toContainText("Keeps restarting");
@@ -168,7 +173,7 @@ test("denied Pod inventory remains visible beside independent workload feeds", a
     page.getByRole("list", { exact: true, name: "Apps" })
   ).toBeVisible();
   await expect(
-    page.getByRole("link", { exact: true, name: "knowledge-ingest" })
+    page.getByRole("link", { exact: true, name: "Knowledge Ingest" })
   ).toBeVisible();
   await expect(page.getByRole("link", { name: "Retry" })).toBeVisible();
 });
@@ -181,7 +186,7 @@ test("Deployment detail links the exact owned ReplicaSets and preserves zero cou
     `${console.url}/workloads/agents/Deployment/knowledge-ingest?state=uid%3Dfake-deployment-knowledge-ingest`
   );
   await expect(
-    page.getByRole("heading", { name: "knowledge-ingest" })
+    page.getByRole("heading", { name: "Knowledge Ingest" })
   ).toBeVisible();
   await expect(page.getByText("Desired replicas")).toBeHidden();
   await page.getByText("Technical details").click();
@@ -191,4 +196,69 @@ test("Deployment detail links the exact owned ReplicaSets and preserves zero cou
   await expect(
     page.getByRole("link", { name: "knowledge-ingest-4b8d6f5c9" })
   ).toHaveAttribute("href", /ReplicaSet/u);
+});
+
+test("Apps hides infrastructure unless opted in and keeps readable and technical names searchable", async ({
+  console,
+  page,
+}) => {
+  await page.goto(`${console.url}/workloads`);
+  const metrics = page.getByRole("link", {
+    exact: true,
+    name: "VictoriaMetrics",
+  });
+  const embedder = page.getByRole("link", {
+    exact: true,
+    name: "Knowledge Embedder",
+  });
+  await expect(embedder).toBeVisible();
+  await expect(metrics).toHaveCount(0);
+  await page.getByText("Filters", { exact: true }).click();
+  const infrastructure = page.getByRole("checkbox", {
+    name: "Show infrastructure",
+  });
+  await expect(infrastructure).not.toBeChecked();
+  await infrastructure.check();
+  await expect(page).toHaveURL(/infra%3Dall/u);
+  await expect(metrics).toBeVisible();
+  await page.reload();
+  await page
+    .getByRole("button", { name: "Edit filter Infrastructure Shown" })
+    .click();
+  await expect(infrastructure).toBeChecked();
+  await expect(infrastructure).toBeFocused();
+  await infrastructure.uncheck();
+  await infrastructure.check();
+  await page
+    .getByRole("button", { name: "Remove filter Infrastructure Shown" })
+    .click();
+  await expect(metrics).toHaveCount(0);
+  await expect(infrastructure).not.toBeChecked();
+  await infrastructure.click();
+  await expect(metrics).toBeVisible();
+  await page
+    .getByRole("button", { exact: true, name: "Clear filters" })
+    .click();
+  await expect(infrastructure).not.toBeChecked();
+  await expect(metrics).toHaveCount(0);
+
+  const search = page.getByRole("textbox", { name: "Search workloads" });
+  await search.fill("prepare documents");
+  await expect(embedder).toBeVisible();
+  await expect(
+    page.getByRole("list", { exact: true, name: "Apps" }).getByRole("listitem")
+  ).toHaveCount(1);
+  await search.fill("knowledge-embedder");
+  await expect(embedder).toBeVisible();
+  await embedder.click();
+  await expect(
+    page.getByRole("heading", { name: "Knowledge Embedder" })
+  ).toBeVisible();
+  await expect(
+    page.getByText("Prepare documents for search by meaning.")
+  ).toBeVisible();
+  await page.getByText("Technical details").click();
+  await expect(
+    page.getByText("knowledge-embedder", { exact: true })
+  ).toBeVisible();
 });
