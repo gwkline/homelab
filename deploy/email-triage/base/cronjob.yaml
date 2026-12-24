@@ -1,0 +1,68 @@
+# The deterministic Gmail triage pipeline (apps/email-triage) as an in-cluster
+# CronJob: unread inbox -> email-classifier -> guarded auto-archive -> readback
+# verify -> stdout log rows. Rides the self-hosted Executor (agents ns) for
+# Gmail access with the org PAT; the classifier is reached cross-namespace.
+# Schedule matches the retired Mac-side cron (hourly at :15). Supersedes the
+# Mac interim once verified on real traffic.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: email-triage
+  namespace: agents
+  labels:
+    app: email-triage
+spec:
+  schedule: "15 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 1200
+      template:
+        metadata:
+          labels:
+            app: email-triage
+        spec:
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          securityContext:
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: triage
+              # CI-built self-hosted image (house pattern: :latest + Always).
+              image: ghcr.io/gwkline/homelab/email-triage:latest
+              imagePullPolicy: Always
+              securityContext:
+                runAsNonRoot: true
+                # Image USER is the non-numeric `node` (uid 1000); an explicit
+                # uid lets kubelet verify non-root under restricted PSA.
+                runAsUser: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: ["ALL"]
+              env:
+                # Gmail via the self-hosted Executor (same org PAT as the Mac
+                # consumers; elicitation pauses on writes are resumed by the
+                # app only after the echoed args match the plan exactly).
+                - name: GMAIL_TRANSPORT
+                  value: executor
+                - name: EXECUTOR_URL
+                  value: http://executor.agents.svc:8080/mcp
+                - name: EXECUTOR_TOKEN
+                  valueFrom:
+                    secretKeyRef:
+                      { name: executor-pat, key: token, optional: false }
+                - name: CLASSIFIER_URL
+                  value: http://email-classifier.email-agent.svc.cluster.local
+                # Cluster mode: JSONL log rows to stdout (kubectl logs), run
+                # artifacts in the pod's tmp (the durable record is the job
+                # log + predictions retraining happens from the Mac side).
+                - name: LOG_SINK
+                  value: stdout
+                - name: RUNS_DIR
+                  value: /tmp/email-triage-runs
+              resources:
+                requests: { cpu: 100m, memory: 128Mi }
+                limits: { cpu: 500m, memory: 512Mi }
