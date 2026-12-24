@@ -150,7 +150,7 @@ const hasWorkspaceScope = (step) =>
   step?.if === workspaceScope && step.env?.CI_WORKSPACES === workspaceOutput;
 
 const cacheMatchesInstall = (cache, scope, profile) => {
-  const key = `node-modules-\${{ runner.os }}-\${{ runner.arch }}-\${{ steps.setup-node.outputs.node-version }}-${profile}-\${{ hashFiles('package-lock.json') }}`;
+  const key = `node-modules-\${{ runner.os }}-\${{ runner.arch }}-\${{ steps.setup-node.outputs.node-version }}-${profile}-\${{ hashFiles('package-lock.json', 'package.json', 'packages/*/package.json', 'apps/*/package.json') }}`;
   return (
     cache?.uses === cacheAction &&
     cache.if === scope &&

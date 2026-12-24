@@ -55,7 +55,7 @@ jobs:
             node_modules
             packages/*/node_modules
             apps/*/node_modules
-          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-full-${{ hashFiles('package-lock.json') }}
+          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-full-${{ hashFiles('package-lock.json', 'package.json', 'packages/*/package.json', 'apps/*/package.json') }}
       - name: Select affected workspaces
         id: scope
         env:
@@ -129,7 +129,7 @@ jobs:
             node_modules
             packages/*/node_modules
             apps/*/node_modules
-          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-full-${{ hashFiles('package-lock.json') }}
+          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-full-${{ hashFiles('package-lock.json', 'package.json', 'packages/*/package.json', 'apps/*/package.json') }}
       - run: npm ci --no-audit --no-fund
         if: steps.node-modules-cache.outputs.cache-hit != 'true'
       - run: npx playwright install --only-shell chromium
@@ -157,7 +157,7 @@ jobs:
             node_modules
             packages/*/node_modules
             apps/*/node_modules
-          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-full-${{ hashFiles('package-lock.json') }}
+          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-full-${{ hashFiles('package-lock.json', 'package.json', 'packages/*/package.json', 'apps/*/package.json') }}
       - run: npm ci --no-audit --no-fund
         if: steps.node-modules-cache.outputs.cache-hit != 'true'
       # The perf checks launch Playwright's default headless Chromium.
@@ -199,7 +199,7 @@ jobs:
             node_modules
             packages/*/node_modules
             apps/*/node_modules
-          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-full-${{ hashFiles('package-lock.json') }}
+          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-full-${{ hashFiles('package-lock.json', 'package.json', 'packages/*/package.json', 'apps/*/package.json') }}
       - run: npm ci --no-audit --no-fund
         if: steps.scope.outputs.workspaces != '[]' && steps.node-modules-cache.outputs.cache-hit != 'true'
       - name: Install classifier proxy test dependencies
@@ -237,7 +237,7 @@ jobs:
             node_modules
             packages/*/node_modules
             apps/*/node_modules
-          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-full-${{ hashFiles('package-lock.json') }}
+          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-full-${{ hashFiles('package-lock.json', 'package.json', 'packages/*/package.json', 'apps/*/package.json') }}
       - run: npm ci --no-audit --no-fund
         if: steps.node-modules-cache.outputs.cache-hit != 'true'
       - name: Install classifier proxy test dependencies
@@ -285,7 +285,7 @@ jobs:
             node_modules
             packages/*/node_modules
             apps/*/node_modules
-          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-full-${{ hashFiles('package-lock.json') }}
+          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-full-${{ hashFiles('package-lock.json', 'package.json', 'packages/*/package.json', 'apps/*/package.json') }}
       - run: npm ci --no-audit --no-fund
         if: steps.node-modules-cache.outputs.cache-hit != 'true'
       - name: Wait for Postgres readiness
@@ -353,7 +353,7 @@ jobs:
             node_modules
             packages/*/node_modules
             apps/*/node_modules
-          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-ignore-scripts-${{ hashFiles('package-lock.json') }}
+          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-ignore-scripts-${{ hashFiles('package-lock.json', 'package.json', 'packages/*/package.json', 'apps/*/package.json') }}
       # verify.sh includes TypeScript-backed boundary fixtures.
       - run: npm ci --ignore-scripts --no-audit --no-fund
         if: steps.node-modules-cache.outputs.cache-hit != 'true'
@@ -388,7 +388,7 @@ jobs:
             node_modules
             packages/*/node_modules
             apps/*/node_modules
-          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-ignore-scripts-${{ hashFiles('package-lock.json') }}
+          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-ignore-scripts-${{ hashFiles('package-lock.json', 'package.json', 'packages/*/package.json', 'apps/*/package.json') }}
       - run: npm ci --ignore-scripts --no-audit --no-fund
         if: steps.node-modules-cache.outputs.cache-hit != 'true'
       - name: TypeScript fixture tests
@@ -466,7 +466,7 @@ jobs:
             node_modules
             packages/*/node_modules
             apps/*/node_modules
-          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-ignore-scripts-${{ hashFiles('package-lock.json') }}
+          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-ignore-scripts-${{ hashFiles('package-lock.json', 'package.json', 'packages/*/package.json', 'apps/*/package.json') }}
       - run: npm ci --ignore-scripts --no-audit --no-fund
         if: steps.node-modules-cache.outputs.cache-hit != 'true'
       - name: Photos TypeScript fixtures
@@ -527,7 +527,7 @@ jobs:
             node_modules
             packages/*/node_modules
             apps/*/node_modules
-          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-ignore-scripts-${{ hashFiles('package-lock.json') }}
+          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-ignore-scripts-${{ hashFiles('package-lock.json', 'package.json', 'packages/*/package.json', 'apps/*/package.json') }}
       # Manifest fixtures import the lockfile-pinned YAML parser.
       - run: npm ci --ignore-scripts --no-audit --no-fund
         if: steps.node-modules-cache.outputs.cache-hit != 'true'
