@@ -27,7 +27,7 @@ const gapCopy: Record<Exclude<SourceState, "live">, string> = {
 };
 
 const unit = {
-  Apps: "ready",
+  Apps: "OK",
   Automations: "OK",
   Machines: "ready",
 } as const;
