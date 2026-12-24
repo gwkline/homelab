@@ -11,6 +11,7 @@ import { workspaceError } from "./errors.ts";
 // whatever copy it had.
 
 export const REPOS_DIRECTORY = "repos";
+const DEFAULT_REPO_TIMEOUT_MS = 600_000;
 
 // Which git command the result came from, so the report can keep the old
 // library's two-line failure output without re-deriving it.
@@ -50,7 +51,7 @@ const isGitDirectory = (
 const succeeded = (
   process: Process["Service"],
   args: readonly string[],
-  timeoutMs?: number
+  timeoutMs: number
 ): Effect.Effect<boolean> =>
   process.run({ args, command: "git", timeoutMs }).pipe(
     Effect.map((result) => result.exitCode === 0),
@@ -59,7 +60,7 @@ const succeeded = (
 
 export const syncRepos = (
   settings: WorkspaceSettings,
-  { timeoutMs }: { readonly timeoutMs?: number } = {}
+  { timeoutMs = DEFAULT_REPO_TIMEOUT_MS }: { readonly timeoutMs?: number } = {}
 ): Effect.Effect<
   RepoReport,
   WorkspaceError,

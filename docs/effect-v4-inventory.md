@@ -70,13 +70,13 @@ ADR-001 D5/D6/D7 and ADR-003 are behaviour contracts; the port must keep exit co
 | File | Role | Disposition |
 | --- | --- | --- |
 | `shared/skills-lib.sh` | pinned private-skills sync (ADR-007) | thin adapter to `tools/skills`; Git via ChildProcess, token never in argv/env |
-| `shared/workspace-lib.sh` | Git auth and repo sync | T3 Code uses `tools/workspace`; Hermes and the ops image still source the shell library |
+| `shared/workspace-lib.sh` | Git auth and repo sync | T3 Code and Hermes use `tools/workspace`; the ops image still sources the shell library |
 | Work resource guard and shims, `shared/work-resource-guard-profile.sh` | disk backpressure, build serialization | Linux guard and shims in `tools/resource-guard/` and `tools/build-shims/`; keep the sourced profile in shell |
 | `shared/install-*.sh` | pinned CLI installers at image build | leave (image build steps, no runtime logic; rennovate pins stay) |
 | `tools/t3code/init-workspace-cli.ts`, `agent-state.ts` | pod entrypoint and agent state | Effect v4 handles startup, periodic saves and graceful shutdown |
 | `tools/t3code/docker-port-client.ts` | work-only TCP relay | runs in the T3 Code image via a local Node wrapper; the host peer runs `deploy/work-docker-vm/transport.ts` |
 | `tools/t3code/inhibit-stub.ts` | container keep-awake helper | Effect v4 |
-| `hermes/run-hermes.sh` (107), `check-skills-sync.sh` | entrypoint + warning | port |
+| `hermes/src/main.ts` | entrypoint + skills warning | ported |
 
 ## scripts/ (scope 2 — port where provable)
 

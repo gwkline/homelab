@@ -27,7 +27,7 @@ env:
   # before), so every job's npm ci skips it, the way the embedder's
   # Dockerfile already does.
   ONNXRUNTIME_NODE_INSTALL: skip
-  # BuildKit runs every build and, in `publish`, holds the push credential.
+  # BuildKit runs every build and, in `stage`, holds the push credential.
   # renovate: datasource=docker depName=moby/buildkit
   BUILDKIT_IMAGE: moby/buildkit:v0.35.0@sha256:aa632b921ef07411d2cb77292cd34213d4f7b384001d6fceef1e1f25bf9752bb
   # renovate: datasource=docker depName=docker/buildkit-syft-scanner
@@ -133,7 +133,7 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
         if: steps.scope.outputs.console != 'false'
-      - run: npx playwright install chromium
+      - run: npx playwright install --only-shell chromium
         if: steps.scope.outputs.console != 'false'
       - name: Console Gallery keyboard and axe
         if: steps.scope.outputs.console != 'false'
@@ -396,7 +396,7 @@ jobs:
       - name: Exercise Photos sharing in disposable containers
         if: steps.scope.outputs.photos != 'false'
         timeout-minutes: 12
-        run: sh deploy/photos/tests/runtime.sh
+        run: node deploy/photos/tests/runtime.ts
 
   shell-fixtures:
     runs-on: ubuntu-latest
@@ -468,15 +468,24 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /apps/*/Dockerfile
+            /apps/factory/*/Dockerfile
+            /images/*/Dockerfile
       - id: diff
         env:
           GH_TOKEN: ${{ github.token }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          BASE="${PR_BASE:-$(gh run list --workflow ci.yaml --branch main --status success --limit 1 --json headSha --jq '.[0].headSha // ""')}"
           all=false
-          case "$GITHUB_EVENT_NAME" in schedule | workflow_dispatch) all=true ;; esac
-          git cat-file -e "${BASE}^{commit}" 2>/dev/null || all=true
+          case "$GITHUB_EVENT_NAME" in
+            schedule | workflow_dispatch) all=true ;;
+            *)
+              BASE="${PR_BASE:-$(gh run list --workflow ci.yaml --branch main --status success --limit 1 --json headSha --jq '.[0].headSha // ""')}"
+              git cat-file -e "${BASE}^{commit}" 2>/dev/null || all=true
+              ;;
+          esac
           for df in apps/*/Dockerfile apps/factory/*/Dockerfile images/*/Dockerfile; do
             dir="${df%/Dockerfile}"
             srcs="$(awk '/^COPY/ && !/--from/ { for (i = 2; i < NF; i++) if ($i !~ /^--/) print $i }' "$df")"
@@ -590,30 +599,15 @@ jobs:
           docker buildx build --load -t factory-worker-smoke -f apps/factory/worker/Dockerfile .
           docker run --rm --entrypoint /usr/local/bin/smoke-test factory-worker-smoke
 
-  # Main only. The image is pushed by digest, smoke-tested and signed before
-  # any tag points at it, so the deployer never resolves a tag to an image
-  # admission would reject. `latest` moves only while this run's commit is
-  # still main's head, so re-running an old run cannot roll it back.
-  publish:
-    needs:
-      [
-        changes,
-        check,
-        console-gallery,
-        unit-tests,
-        unit-tests-shard-2,
-        knowledge-postgres,
-        validate,
-        shell-fixtures,
-        typescript-fixtures,
-        photos-fixtures,
-        photos-runtime-smoke,
-      ]
-    if: >-
-      always() && !cancelled() && needs.changes.result == 'success' && needs.check.result == 'success' && needs.console-gallery.result == 'success' && needs.unit-tests.result == 'success' && needs.unit-tests-shard-2.result == 'success' && needs.validate.result == 'success' && needs.shell-fixtures.result == 'success' && needs.typescript-fixtures.result == 'success' && needs.photos-fixtures.result == 'success' && needs.photos-runtime-smoke.result == 'success' && (needs.knowledge-postgres.result == 'success' || needs.knowledge-postgres.result == 'skipped') && needs.changes.outputs.images != '[]' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    name: publish ${{ matrix.image.name }}
+  # Main only. Builds while the checks run and pushes by digest with no tag,
+  # so nothing resolves to the image until `publish` passes the checks. This
+  # job has no signing identity.
+  stage:
+    needs: [changes]
+    if: needs.changes.outputs.images != '[]' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    name: stage ${{ matrix.image.name }}
     strategy:
-      # One image failing must not cancel the others mid-publish.
+      # One image failing must not cancel the others mid-build.
       fail-fast: false
       matrix:
         image: ${{ fromJSON(needs.changes.outputs.images) }}
@@ -621,7 +615,6 @@ jobs:
     permissions:
       contents: read
       packages: write
-      id-token: write # keyless cosign signing via OIDC
     env:
       IMAGE: ghcr.io/${{ github.repository }}/${{ matrix.image.name }}
     steps:
@@ -639,12 +632,10 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Labels, and the sha-<7 char> tag the deployer resolves.
       - uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
         id: meta
         with:
           images: ${{ env.IMAGE }}
-          tags: type=sha
 
       - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         id: push
@@ -664,25 +655,105 @@ jobs:
           docker buildx build --load -t factory-worker-smoke -f apps/factory/worker/Dockerfile .
           docker run --rm --entrypoint /usr/local/bin/smoke-test factory-worker-smoke
 
+      # Matrix jobs cannot hand outputs to their counterparts, so each digest
+      # travels as an artifact. A failed build or smoke test uploads none.
+      - name: Record digest
+        id: record
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+          NAME: ${{ matrix.image.name }}
+        run: |
+          test -n "${DIGEST}"
+          echo "${DIGEST}" > "${RUNNER_TEMP}/digest"
+          echo "artifact=digest-${NAME//\//-}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ steps.record.outputs.artifact }}
+          path: ${{ runner.temp }}/digest
+          if-no-files-found: error
+          overwrite: true
+
+  # Main only, after every check. The staged digest is signed before any tag
+  # points at it, so the deployer never resolves a tag to an image
+  # admission would reject. `latest` moves only while this run's commit is
+  # still main's head, so re-running an old run cannot roll it back.
+  publish:
+    needs:
+      [
+        changes,
+        stage,
+        check,
+        console-gallery,
+        unit-tests,
+        unit-tests-shard-2,
+        knowledge-postgres,
+        validate,
+        shell-fixtures,
+        typescript-fixtures,
+        photos-fixtures,
+        photos-runtime-smoke,
+      ]
+    if: >-
+      always() && !cancelled() && needs.changes.result == 'success' && needs.check.result == 'success' && needs.console-gallery.result == 'success' && needs.unit-tests.result == 'success' && needs.unit-tests-shard-2.result == 'success' && needs.validate.result == 'success' && needs.shell-fixtures.result == 'success' && needs.typescript-fixtures.result == 'success' && needs.photos-fixtures.result == 'success' && needs.photos-runtime-smoke.result == 'success' && (needs.knowledge-postgres.result == 'success' || needs.knowledge-postgres.result == 'skipped') && needs.changes.outputs.images != '[]' && (needs.stage.result == 'success' || needs.stage.result == 'failure') && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    name: publish ${{ matrix.image.name }}
+    strategy:
+      # One image failing must not cancel the others mid-publish. An image whose
+      # own `stage` leg failed has no digest artifact and fails here.
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.changes.outputs.images) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write # keyless cosign signing via OIDC
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}/${{ matrix.image.name }}
+    steps:
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Name the digest artifact
+        id: record
+        env:
+          NAME: ${{ matrix.image.name }}
+        run: echo "artifact=digest-${NAME//\//-}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ${{ steps.record.outputs.artifact }}
+          path: ${{ runner.temp }}/staged
+
+      - name: Read staged digest
+        id: staged
+        run: |
+          digest="$(cat "${RUNNER_TEMP}/staged/digest")"
+          [[ "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+
       - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
         with:
           cosign-release: v2.6.5
 
       - name: Sign
         env:
-          DIGEST: ${{ steps.push.outputs.digest }}
+          DIGEST: ${{ steps.staged.outputs.digest }}
         run: |
           test -n "${DIGEST}"
           cosign sign --yes "${IMAGE}@${DIGEST}"
 
       - name: Tag
         env:
-          DIGEST: ${{ steps.push.outputs.digest }}
-          SHA_TAG: ${{ steps.meta.outputs.tags }}
+          DIGEST: ${{ steps.staged.outputs.digest }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          set -- --tag "${SHA_TAG}"
-          head="$(git ls-remote origin refs/heads/main | cut -f1)"
-          if [ "${head}" = "${GITHUB_SHA}" ]; then
+          set -- --tag "${IMAGE}:sha-${GITHUB_SHA:0:7}"
+          if ! head="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"; then
+            echo "::notice::could not verify main head; latest stays put"
+          elif [ "${head}" = "${GITHUB_SHA}" ]; then
             set -- "$@" --tag "${IMAGE}:latest"
           else
             echo "::notice::main is at ${head}, not ${GITHUB_SHA}; latest stays put"
@@ -694,7 +765,7 @@ jobs:
       # attestation (`cosign verify-attestation --type slsaprovenance1`).
       - name: Attest provenance
         env:
-          DIGEST: ${{ steps.push.outputs.digest }}
+          DIGEST: ${{ steps.staged.outputs.digest }}
         run: |
           docker buildx imagetools inspect "${IMAGE}@${DIGEST}" --format '{{ json .Provenance.SLSA }}' > "${RUNNER_TEMP}/provenance.json"
           cosign attest --yes --type slsaprovenance1 --predicate "${RUNNER_TEMP}/provenance.json" "${IMAGE}@${DIGEST}"
@@ -717,6 +788,7 @@ jobs:
       - changes
       - renovate
       - build
+      - stage
       - publish
     runs-on: ubuntu-latest
     steps:
