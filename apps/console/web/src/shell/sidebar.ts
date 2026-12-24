@@ -113,7 +113,7 @@ export interface ShellSidebarOptions<M> {
   readonly entries: readonly NavEntry[];
   readonly expanded: boolean;
   readonly onClose: () => M;
-  readonly onNavigate: () => M;
+  readonly onNavigate: (href: string) => M;
   readonly route: { readonly _tag: string };
 }
 
@@ -150,7 +150,7 @@ export const ShellSidebar = <M>(
                         ? "page"
                         : undefined,
                     })
-                    .on("click", options.onNavigate)
+                    .on("click", () => options.onNavigate(entry.href()))
                     .class("sidebar-link")
                     .children(
                       Icon(h, { name: entry.icon, size: "1rem" }),

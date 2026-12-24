@@ -78,9 +78,9 @@ export const commandListOf = (
     },
     {
       id: "route:ask",
-      keywords: ["chat", "assistant"],
+      keywords: ["ask the homelab", "assistant"],
       section: "Navigate",
-      title: "Ask the homelab",
+      title: "Chat",
     },
     { id: "route:machines", section: "Navigate", title: "Machines" },
     { id: "route:gallery", section: "Navigate", title: "Design Gallery" },
@@ -94,13 +94,13 @@ export const commandListOf = (
       id: "route:t3code",
       keywords: ["t3code", "t3-code", "coding", "agent", "runtime"],
       section: "Navigate",
-      title: "T3 Code",
+      title: "Apps: T3 Code",
     },
     {
       id: "route:hermes",
       keywords: ["agent", "task", "run"],
       section: "Navigate",
-      title: "Hermes",
+      title: "Apps: Hermes",
     },
     {
       id: "route:issues",
@@ -130,7 +130,7 @@ export const commandListOf = (
       id: "route:logs",
       keywords: ["loki", "logging", "log search"],
       section: "Navigate",
-      title: "Logs",
+      title: "Activity: Live logs",
     },
     {
       id: "route:knowledge",
@@ -142,7 +142,7 @@ export const commandListOf = (
       id: "route:models",
       keywords: ["classifier", "writing", "gavin-voice", "playground"],
       section: "Navigate",
-      title: "Models",
+      title: "Chat: Models",
     },
     {
       id: "route:storage",

@@ -115,6 +115,7 @@ test("machine pod section exposes the named region and namespace table used by r
   page,
 }, testInfo) => {
   await page.goto(`${console.url}/machines/agent-2`);
+  await page.getByRole("button", { name: "Hide chat" }).click();
   const region = page.getByRole("region", { name: "Pods on this machine" });
   await expect(region).toBeVisible();
   const sandbox = region.getByRole("table", {

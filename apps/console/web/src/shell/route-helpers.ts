@@ -4,13 +4,17 @@ export const isPodRoute = (route: AppRoute): boolean =>
   route._tag === "Pods" || route._tag === "Pod";
 
 export const standalonePages = {
-  Ask: "ask",
-  Events: "events",
-  Hermes: "hermes",
+  Events: "activity",
+  Gallery: "gallery",
+  Hermes: "apps",
+  Issues: "issues",
   Knowledge: "knowledge",
-  Logs: "logs",
-  Models: "models",
-  T3Code: "t3code",
+  Logs: "activity",
+  Machines: "list",
+  Storage: "storage",
+  T3Code: "apps",
+  Uptime: "uptime",
+  Workloads: "apps",
 } as const;
 
 export type StandaloneRoute = Extract<

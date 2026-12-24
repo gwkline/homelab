@@ -25,6 +25,57 @@ const offlineTest = test.extend<{ modelsOfflineConsole: ConsoleServer }>({
   },
 });
 
+test("the sidebar Chat link selects Chat even when already at /ask", async ({
+  console,
+  page,
+}) => {
+  await page.setViewportSize({ height: 844, width: 390 });
+  await page.goto(`${console.url}/ask`);
+  const views = page.getByRole("group", { name: "Chat views" });
+  await views.getByRole("button", { name: "Models" }).click();
+  const skip = page.getByRole("link", { name: "Skip to chat" });
+  await skip.focus();
+  await skip.press("Enter");
+  await expect(views.getByRole("button", { name: "Models" })).toHaveAttribute(
+    "aria-pressed",
+    "true"
+  );
+  await page.getByRole("button", { name: "Open menu" }).click();
+  await page.getByRole("link", { exact: true, name: "Chat" }).click();
+  await expect(page).toHaveURL(`${console.url}/ask`);
+  await expect(views.getByRole("button", { name: "Chat" })).toHaveAttribute(
+    "aria-pressed",
+    "true"
+  );
+  await views.getByRole("button", { name: "Models" }).click();
+  await page.getByRole("button", { name: "Open menu" }).click();
+  await page.getByRole("link", { exact: true, name: "Chat" }).click();
+  await expect(views.getByRole("button", { name: "Chat" })).toHaveAttribute(
+    "aria-pressed",
+    "true"
+  );
+});
+
+test("the palette Chat command selects Chat without leaving /ask", async ({
+  console,
+  page,
+}) => {
+  await page.goto(`${console.url}/ask`);
+  const views = page.getByRole("group", { name: "Chat views" });
+  await views.getByRole("button", { name: "Models" }).click();
+  await page.getByRole("button", { name: /Search/u }).click();
+  await page.getByRole("combobox", { name: "Search commands" }).fill("Chat");
+  await page.getByRole("option", { exact: true, name: "Chat" }).click();
+  await expect(page).toHaveURL(`${console.url}/ask`);
+  await expect(
+    page.getByRole("dialog", { name: "Command palette" })
+  ).toBeHidden();
+  await expect(views.getByRole("button", { name: "Chat" })).toHaveAttribute(
+    "aria-pressed",
+    "true"
+  );
+});
+
 test("lists models and saves email only when an operator flags a corrected prediction", async ({
   console,
   page,
@@ -43,8 +94,8 @@ test("lists models and saves email only when an operator flags a corrected predi
   });
   await page.setViewportSize({ height: 900, width: 1280 });
   await page.goto(console.url);
-  await page.getByRole("link", { exact: true, name: "Models" }).click();
-  await expect(page).toHaveURL(/\/models$/u);
+  await page.getByRole("button", { exact: true, name: "Models" }).click();
+  await expect(page).toHaveURL(console.url);
   const cards = page.getByRole("list", { name: "Model registry" });
   await expect(cards.getByText("Ready", { exact: true })).toHaveCount(2);
   await expect(cards.getByText("v3 keeper / v5 archive")).toBeVisible();
@@ -85,6 +136,7 @@ test("lists models and saves email only when an operator flags a corrected predi
   );
   expect(rpcMethods).toEqual(["ClassifyEmail", "SaveEmailFeedback"]);
   await page.reload();
+  await page.getByRole("button", { exact: true, name: "Models" }).click();
   await expect(email.getByRole("textbox", { name: "Snippet" })).toHaveValue("");
   expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(
     "Would noon work"

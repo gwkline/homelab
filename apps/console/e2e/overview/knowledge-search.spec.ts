@@ -52,7 +52,6 @@ test("Knowledge search shows denied and unconfigured responses without result co
   await page.getByRole("button", { exact: true, name: "Search" }).click();
   await expect(page.getByRole("alert")).toContainText("access was denied");
   await expect(page.locator(".knowledge-result")).toHaveCount(0);
-
   await page.goto(`${knowledgeUnconfiguredConsole.url}/knowledge`);
   await expect(
     page.getByText("Corpus management is not configured.")
@@ -61,15 +60,17 @@ test("Knowledge search shows denied and unconfigured responses without result co
     .getByRole("searchbox", { name: "Search indexed knowledge" })
     .fill("synthetic unconfigured query");
   await page.getByRole("button", { exact: true, name: "Search" }).click();
-  await expect(page.getByRole("status")).toContainText("not configured");
+  await expect(page.locator(".knowledge-status")).toContainText(
+    "not configured"
+  );
   await expect(page.locator(".knowledge-result")).toHaveCount(0);
 });
-
 test("Knowledge lists sources, confirms a sync, and tracks it until it finishes", async ({
   console,
   page,
 }) => {
   await page.goto(`${console.url}/knowledge`);
+  await page.getByRole("button", { name: "Hide chat" }).click();
   const table = page.getByRole("table", { name: "Knowledge sources" });
   const repository = table.getByRole("row", { name: /gwkline\/homelab/u });
   await expect(repository).toContainText("18");
@@ -134,6 +135,7 @@ test("Knowledge search has no overflow and passes axe across themes and widths",
       }));
       expect(size.body).toBeLessThanOrEqual(size.viewport);
       if (width === 1280) {
+        await page.getByRole("button", { name: "Hide chat" }).click();
         const table = await page
           .locator(".knowledge-source-wide .table-viewport")
           .evaluate((element) => ({
