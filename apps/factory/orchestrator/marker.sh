@@ -1,7 +1,7 @@
 # shellcheck shell=sh
 # Factory Run marker comment body (ADR-003 ledger): one comment per Run,
-# created once and edited in place. Sourced by run.sh, which supplies NUM,
-# RUN_TS, PROFILE, WORKFLOW_VERSION, WORKER_IMAGE and timestamp().
+# created once and edited in place. The domain parity test supplies NUM,
+# RUN_TS, PROFILE, WORKFLOW_VERSION and WORKER_IMAGE.
 #
 # FACTORY_TRIGGERED_BY (validated by the run endpoint) records who requested the run;
 # WORKER_MODEL attributes outcomes per model and is empty for non-model

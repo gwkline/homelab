@@ -229,10 +229,7 @@ const sections: readonly Section[] = [
   {
     scanners: [
       {
-        args: [
-          "apps/factory/security/entrypoint.sh",
-          "apps/factory/orchestrator/run.sh",
-        ],
+        args: ["apps/factory/security/entrypoint.sh"],
         command: "shellcheck",
         exitLabel: "shellcheck exit",
         lines: 200,

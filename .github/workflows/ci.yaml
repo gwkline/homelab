@@ -152,6 +152,12 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
         if: steps.scope.outputs.workspaces != '[]'
+      - name: Install classifier proxy test dependencies
+        if: steps.scope.outputs.workspaces == 'all' || contains(steps.scope.outputs.workspaces, '"deploy/email-classifier"')
+        run: |
+          python3 -m venv "$RUNNER_TEMP/classifier-test"
+          "$RUNNER_TEMP/classifier-test/bin/python3" -m pip install -r deploy/email-classifier/requirements-test.txt
+          echo "$RUNNER_TEMP/classifier-test/bin" >> "$GITHUB_PATH"
       - name: Unit tests (including Console)
         if: steps.scope.outputs.workspaces != '[]'
         env:
@@ -174,6 +180,11 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --no-audit --no-fund
+      - name: Install classifier proxy test dependencies
+        run: |
+          python3 -m venv "$RUNNER_TEMP/classifier-test"
+          "$RUNNER_TEMP/classifier-test/bin/python3" -m pip install -r deploy/email-classifier/requirements-test.txt
+          echo "$RUNNER_TEMP/classifier-test/bin" >> "$GITHUB_PATH"
       - name: Unit tests (Vitest shard 2/2)
         env:
           CI_WORKSPACES: all
@@ -306,7 +317,7 @@ jobs:
           ) > "$RUNNER_TEMP/host-storage-fixtures.log" 2>&1 &
           host_pid=$!
           (
-            node --test apps/factory/orchestrator/tests/worker-job.test.ts
+            node_modules/.bin/vitest run --project factory-orchestrator apps/factory/orchestrator/tests/worker-job.test.ts
             npm --prefix tools/skills run build
             node --test apps/factory/worker/tests/brief-validation.test.ts apps/factory/worker/tests/entrypoint.test.ts
             for suite in deploy/image-policy deploy/policies deploy/tailscale \

@@ -100,7 +100,7 @@ const card = <M, A, K extends string>(
           .class("data-table-card-title")
           .children(
             options.rowHref === undefined
-              ? title.cell(row)
+              ? (options.cardValue?.(row, title.key) ?? title.cell(row))
               : h.a.attr("href", options.rowHref(row)).children(title.cell(row))
           ),
     rest.length === 0

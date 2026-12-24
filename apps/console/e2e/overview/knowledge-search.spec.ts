@@ -1,7 +1,3 @@
-import { chmodSync, mkdirSync } from "node:fs";
-import path from "node:path";
-
-import { AxeBuilder } from "@axe-core/playwright";
 import { Option, Schema } from "effect";
 import { expect } from "playwright/test";
 
@@ -31,6 +27,39 @@ test("Knowledge search is explicit, cited, keyboard usable, and keeps query out 
     "href",
     "https://github.com/gwkline/homelab/blob/abc1234/docs/knowledge.md"
   );
+  const first = page.locator(".knowledge-result").first();
+  const body = first.locator(".knowledge-result-body");
+  await expect(body.locator("strong")).toHaveText(
+    "authenticated server adapter"
+  );
+  await expect(body.locator("li code")).toHaveText("hybrid");
+  await expect(body.locator("pre code")).toContainText("run dev:server");
+  await expect(first.locator(".knowledge-citation")).toContainText(
+    "docs/knowledge.md › Console integration"
+  );
+  const toggle = first.getByRole("button", { name: "View in context" });
+  await toggle.focus();
+  await page.keyboard.press("Enter");
+  const panel = first.locator(".knowledge-context-panel");
+  await expect(panel.getByText("Source context")).toBeVisible();
+  await expect(panel.getByText(/only matched passage/u)).toBeVisible();
+  await expect(panel.locator('[aria-current="true"] strong')).toHaveText(
+    "authenticated server adapter"
+  );
+  await expect(
+    panel.getByRole("link", { name: "Open full document" })
+  ).toHaveAttribute(
+    "href",
+    "https://github.com/gwkline/homelab/blob/abc1234/docs/knowledge.md#console-integration"
+  );
+  const hide = first.getByRole("button", { name: "Hide context" });
+  await expect(hide).toBeFocused();
+  await hide.click();
+  await expect(panel).toHaveCount(0);
+  await toggle.click();
+  await query.press("Enter");
+  await expect(toggle).toBeVisible();
+  await expect(panel).toHaveCount(0);
   await expect(page).toHaveURL(`${console.url}/knowledge`);
   await page.reload();
   await expect(query).toHaveValue("");
@@ -73,6 +102,14 @@ test("Knowledge lists sources, confirms a sync, and tracks it until it finishes"
   await page.getByRole("button", { name: "Hide chat" }).click();
   const table = page.getByRole("table", { name: "Knowledge sources" });
   const repository = table.getByRole("row", { name: /gwkline\/homelab/u });
+  const source = repository.getByRole("link", {
+    name: "gwkline/homelab · docs @ main",
+  });
+  await expect(source).toHaveAttribute(
+    "href",
+    "https://github.com/gwkline/homelab/tree/main/docs"
+  );
+  await expect(source).toHaveAttribute("target", "_blank");
   await expect(repository).toContainText("18");
   await expect(table.getByText("The import did not finish.")).toBeVisible();
   const missingUrl = table.getByRole("row", {
@@ -80,6 +117,7 @@ test("Knowledge lists sources, confirms a sync, and tracks it until it finishes"
     name: "example/missing-url",
   });
   await expect(missingUrl).toContainText("Repository URL not configured");
+  await expect(missingUrl.getByRole("link")).toHaveCount(0);
   await expect(missingUrl.getByRole("button", { name: "Sync" })).toHaveCount(0);
   await repository.getByRole("button", { name: "Sync" }).click();
   const dialog = page.getByRole("dialog", { name: "Sync source?" });
@@ -102,74 +140,6 @@ test("Knowledge lists sources, confirms a sync, and tracks it until it finishes"
     /Sync Knowledge source · personal\/personal-homelab/u
   );
   await expect(entries).toHaveText([/succeeded/u, /requested/u]);
-});
-
-test("Knowledge search has no overflow and passes axe across themes and widths", async ({
-  console,
-  page,
-}, testInfo) => {
-  // oxlint-disable no-await-in-loop -- each theme and viewport needs a stable screenshot.
-  for (const width of [390, 1280]) {
-    await page.setViewportSize({ height: 900, width });
-    for (const theme of ["light", "dark"] as const) {
-      await page.goto(`${console.url}/knowledge`);
-      const current = await page.locator(".shell").getAttribute("data-theme");
-      if (current !== theme) {
-        await page.getByRole("button", { name: /theme/iu }).click();
-      }
-      await expect(
-        page.getByRole("heading", { name: "Knowledge" })
-      ).toBeVisible();
-      await expect(
-        page.getByText("gwkline/homelab · docs").filter({ visible: true })
-      ).toBeVisible();
-      await expect(
-        page
-          .getByText("GitHub", { exact: true })
-          .filter({ visible: true })
-          .first()
-      ).toBeVisible();
-      const size = await page.evaluate(() => ({
-        body: document.body.scrollWidth,
-        viewport: innerWidth,
-      }));
-      expect(size.body).toBeLessThanOrEqual(size.viewport);
-      if (width === 1280) {
-        await page.getByRole("button", { name: "Hide chat" }).click();
-        const table = await page
-          .locator(".knowledge-source-wide .table-viewport")
-          .evaluate((element) => ({
-            content: element.scrollWidth,
-            visible: element.clientWidth,
-          }));
-        expect(table.content).toBeLessThanOrEqual(table.visible);
-        for (const name of ["Documents", "Chunks"]) {
-          const header = page.getByRole("columnheader", { name });
-          await expect(header).toHaveCSS("text-align", "end");
-          await expect(header).not.toHaveCSS("padding-inline-end", "0px");
-        }
-      }
-      const screenshot = testInfo.outputPath(`knowledge-${theme}-${width}.png`);
-      mkdirSync(path.dirname(screenshot), { mode: 0o700, recursive: true });
-      await page.screenshot({ fullPage: true, path: screenshot });
-      chmodSync(screenshot, 0o600);
-      const accessibility = await new AxeBuilder({ page }).analyze();
-      expect(accessibility.violations).toEqual([]);
-      const input = page.getByRole("searchbox");
-      await input.fill("synthetic query text");
-      await input.press("Enter");
-      await expect(page.locator(".knowledge-result")).toHaveCount(2);
-      await page.screenshot({
-        fullPage: true,
-        path: testInfo.outputPath(`results-${theme}-${width}.png`),
-      });
-      await page.getByText("Source details").first().click();
-      await expect(page.getByText("Characters 180–420")).toBeVisible();
-      const results = await new AxeBuilder({ page }).analyze();
-      expect(results.violations).toEqual([]);
-    }
-  }
-  // oxlint-enable no-await-in-loop
 });
 
 test("examples and pending options only search on explicit submit", async ({

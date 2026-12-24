@@ -37,10 +37,10 @@ const statusFor = (
     const { hits, mode } = data.response;
     return hits.length === 0
       ? "No matches. Try a shorter phrase or a different search mode."
-      : `${hits.length} passage${hits.length === 1 ? "" : "s"} · ${modes[mode]} search`;
+      : `${hits.length} result${hits.length === 1 ? "" : "s"} · ${modes[mode]}`;
   }
   if (query === "") {
-    return "Search runs on submit. Your query stays out of the URL and browser storage.";
+    return "Search runbooks, docs, and notes.";
   }
   return "Searching documents…";
 };
@@ -65,6 +65,7 @@ const topKOf = (value: string) => {
 
 const Page = KnowledgePageDef.make({
   init: () => ({
+    contextKey: null,
     draft: "",
     mode: "hybrid" as const,
     query: "",
@@ -78,11 +79,14 @@ const Page = KnowledgePageDef.make({
     ModeChanged: ($, { value }) => $.evolve({ mode: value }),
     SearchSubmitted: ($, { mode, query, topK }) =>
       $.evolve({
+        contextKey: null,
         query: query.trim().slice(0, 500),
         revision: $.model.revision + 1,
         submittedLimit: topK,
         submittedMode: mode,
       }),
+    ToggleContext: ($, { key }) =>
+      $.evolve({ contextKey: $.model.contextKey === key ? null : key }),
     TopKChanged: ($, { value }) => $.evolve({ topK: value }),
   },
   view: (h, model) => {
@@ -96,8 +100,6 @@ const Page = KnowledgePageDef.make({
         : `Search options · ${modes[model.mode]} · ${model.topK} results`;
     return PageLayout(h, {
       body: h.div.class("knowledge-page").children(
-        h.children.corpus(),
-        h.h2.class("knowledge-retrieval-heading").children("Test retrieval"),
         h.form
           .attrs({ "aria-label": "Knowledge search" })
           .on(
@@ -198,7 +200,11 @@ const Page = KnowledgePageDef.make({
           .children(status),
         failed || data === null || data._tag !== "available"
           ? null
-          : KnowledgeResults(h, data.response)
+          : KnowledgeResults(h, data.response, model.contextKey, (key) => ({
+              _tag: "ToggleContext",
+              key,
+            })),
+        h.children.corpus()
       ),
       layout: "collection",
       title: "Knowledge",

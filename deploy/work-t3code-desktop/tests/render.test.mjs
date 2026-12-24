@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
+import { buildSync } from "esbuild";
 import YAML from "yaml";
 
 const render = (path) =>
@@ -73,9 +74,29 @@ assert.equal(
   object(work, "ConfigMap", "work-docker-desktop-endpoint").data.host,
   "10.42.1.1"
 );
+const workVmBundle = readFileSync(
+  "deploy/work-t3code-desktop/base/work-vm-client.mjs",
+  "utf-8"
+);
 assert.equal(
   object(work, "ConfigMap", "work-desktop-vm-cli").data["work-vm"],
-  readFileSync("deploy/work-docker-vm/work-vm-client.sh", "utf-8")
+  workVmBundle
+);
+const { outputFiles } = buildSync({
+  banner: { js: "#!/usr/bin/env node" },
+  bundle: true,
+  entryPoints: ["work-vm-client.ts"],
+  absWorkingDir: new URL("../../work-docker-vm/", import.meta.url).pathname,
+  format: "esm",
+  minify: true,
+  platform: "node",
+  target: "node24",
+  write: false,
+});
+assert.ok(Buffer.byteLength(workVmBundle) < 1024 * 1024);
+assert.ok(
+  outputFiles[0].text === workVmBundle,
+  "work-vm bundle is stale; run npm run build:work-vm-configmap -w @homelab/work-docker-vm"
 );
 assert.equal(
   object(work, "PersistentVolumeClaim", "data-work-t3code-desktop").spec

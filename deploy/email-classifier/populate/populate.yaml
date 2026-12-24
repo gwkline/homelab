@@ -1,8 +1,7 @@
 # One-shot operator pod for the email-classifier state bootstrap. Apply by
 # hand after `kubectl apply -k deploy/email-classifier/base`; it is NOT part
 # of the base (nothing here should be swept up by routine applies). The
-# mounted script and requirements come from the base's stable-name
-# email-classifier-populate ConfigMap.
+# mounted requirements come from the base's stable-name ConfigMap.
 apiVersion: v1
 kind: Pod
 metadata:
@@ -20,7 +19,7 @@ spec:
   containers:
     - name: populate
       image: python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b
-      command: ["/bin/sh", "/scripts/populate.sh"]
+      command: ["sleep", "infinity"]
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -30,13 +29,13 @@ spec:
       volumeMounts:
         - name: state
           mountPath: /state
-        - name: populate-script
+        - name: populate-requirements
           mountPath: /scripts
           readOnly: true
   volumes:
     - name: state
       persistentVolumeClaim:
         claimName: email-classifier-state
-    - name: populate-script
+    - name: populate-requirements
       configMap:
         name: email-classifier-populate

@@ -1,7 +1,9 @@
-# Factory orchestrator migration helpers
+# Factory orchestrator
 
-`@homelab/domain/factory-helpers` ports two pure helpers from the shell implementation: `factory_marker_body` in `marker.sh` and `classify_checks` in `apps/factory/lib/factory.sh`. Offline Vitest fixtures compare the typed implementation with the current shell and jq helpers, including marker bytes, optional rows, jq fallback behavior, classification precedence, and malformed input.
+`tick.ts` runs one tick: reclaim stranded GitHub issues, pick one queued issue, render and watch its worker Job, then publish a draft PR or report the outcome. GitHub run markers and labels are the ledger; the tick doesn't need to migrate any local state.
 
-This is a parity port only. The orchestrator and other Factory callers still source the shell helpers; no runtime caller has switched to TypeScript. A future cutover must wire the typed functions into each caller before removing the shell definitions. Factory label values remain defined by `apps/factory/lib/labels.json` and consumed through the existing `FactoryLabel` contract; this port adds no second label list, service, or live GitHub operation.
+Both repository CronJobs inherit the image entrypoint. The Console's general Run Schedule action still excludes Factory CronJobs because their job templates need credentials and a non-default service account. The reclaimer overrides the image entrypoint with its own shell command, and the tick still calls `knowledge-context.sh` for fail-open context assembly. Label names come from `apps/factory/lib/labels.json`.
 
-The same pure module also ports `factory_protected_paths`, `verify_for`, and `factory_medic_marker`. Their tests compare exact output against the sourced shell functions; returned verification commands are strings and are never executed by the port.
+The tick uses the shared Factory marker, check classification, verification text and protected-path helpers. Run `npm test -w apps/factory/orchestrator` for fake-process coverage, worker Job manifest checks, and CLI fixtures that use a local Git origin with shimmed GitHub and Kubernetes.
+
+The knowledge-context launcher delegates to the Effect CLI with `<owner/name> <issue.json> <out.json>` and is also available at `/orch/knowledge-context.sh` in the image. The CLI writes a knowledge record even when retrieval is disabled or unavailable. Run the retrieval fixtures with `npm run test:knowledge-context -w apps/factory/orchestrator`.
