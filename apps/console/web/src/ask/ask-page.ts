@@ -1,35 +1,89 @@
-import { AskResult } from "@homelab/api/ask";
+import type { AskModelOption, AskModelsResult } from "@homelab/api/ask";
+import { AskInput, AskResult } from "@homelab/api/ask";
 import { Button } from "@homelab/design/Button";
 import { PageLayout } from "@homelab/design/PageLayout";
+import { Select } from "@homelab/design/Select";
 import { TextField } from "@homelab/design/TextField";
 import { Schema } from "effect";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { ActionControls } from "../action-controls.ts";
+import type { Reading } from "../data/reading.ts";
 import { readQuery } from "../data/reading.ts";
 import { AskHomelab, AskServices } from "./ask-command.ts";
 import { AskModelStatus } from "./ask-model-status.ts";
+import { AskModels } from "./ask-models.ts";
+import { AskThread, exchange } from "./ask-thread.ts";
 
 import "./ask.css";
 
 const messages = UiSchema.TaggedEnum({
   DraftChanged: { value: Schema.String },
   Finished: { result: AskResult },
-  Submit: { retry: Schema.Boolean },
+  ModelPicked: { value: Schema.String },
+  Submit: {
+    model: AskInput.fields.model,
+    prompt: Schema.optional(Schema.String),
+    retry: Schema.Boolean,
+    source: AskInput.fields.source,
+  },
 });
 
-const exchange = Schema.Struct({
-  question: Schema.String,
-  result: Schema.NullOr(AskResult),
-});
-
-const replyStatus = (result: AskResult | null) => {
-  if (result === null) {
-    return "Gathering evidence and waiting for an answer…";
-  }
-  return result._tag === "unavailable" ? "No answer came back." : null;
+const modelInventory = (
+  inventory: Reading<AskModelsResult>,
+  selection: string | null
+) => {
+  const macOnline =
+    inventory.state === "live" && inventory.data?.macOnline === true;
+  const models = (inventory.data?.models ?? []).filter(
+    ({ source }) => source === "homelab" || macOnline
+  );
+  const selected =
+    models.find((option) => modelKey(option) === selection) ?? models[0];
+  return { models, selected };
 };
+
+const macStatus = ({ data, state }: Reading<AskModelsResult>) => {
+  if (!data?.macConfigured) {
+    return null;
+  }
+  if (state === "down") {
+    return "Mac status unknown";
+  }
+  return data.macOnline ? "Mac online" : "Mac offline";
+};
+
+const prompts = [
+  "Which machines need attention?",
+  "What do the logs say about crashy?",
+  "Summarize pod health",
+];
+
+const modelKey = ({ id, source }: AskModelOption) =>
+  `${source}:${encodeURIComponent(id)}`;
+
+const picker = (
+  h: Html.H<typeof messages.Type>,
+  models: readonly AskModelOption[],
+  selected: AskModelOption | undefined,
+  mac: string | null
+) => [
+  selected &&
+    Select(h, {
+      key: models.map(modelKey).join("|"),
+      onEmit: { Picked: messages.ModelPicked },
+      props: {
+        defaultValue: modelKey(selected),
+        items: models.map((option) => ({
+          label: option.label,
+          value: modelKey(option),
+        })),
+        label: "Chat model",
+      },
+    }),
+  mac && h.span.attr("role", "status").class("ask-mac-status").children(mac),
+];
 
 const configurationStatus = (unconfigured: boolean, down: boolean) => {
   if (unconfigured) {
@@ -56,11 +110,15 @@ const Page = Html.component({
   model: Schema.Struct({
     draft: Schema.String,
     exchanges: Schema.Array(exchange),
+    selection: Schema.NullOr(Schema.String),
   }),
   name: "AskHomelab",
-  queries: { status: { args: () => ({}), query: AskModelStatus } },
+  queries: {
+    models: { args: () => ({}), query: AskModels },
+    status: { args: () => ({}), query: AskModelStatus },
+  },
 }).make({
-  init: () => ({ draft: "", exchanges: [] }),
+  init: () => ({ draft: "", exchanges: [], selection: null }),
   update: {
     DraftChanged: ($, { value }) => $.evolve({ draft: value.slice(0, 500) }),
     Finished: ($, { result }) => {
@@ -71,7 +129,8 @@ const Page = Html.component({
           })
         : $.model;
     },
-    Submit: ($, { retry }) => {
+    ModelPicked: ($, { value }) => $.evolve({ selection: value }),
+    Submit: ($, { model, prompt, retry, source }) => {
       const { draft, exchanges } = $.model;
       const last = exchanges.at(-1);
       if (
@@ -80,7 +139,9 @@ const Page = Html.component({
       ) {
         return $.model;
       }
-      const question = retry ? (last?.question ?? "") : draft.trim();
+      const question = retry
+        ? (last?.question ?? "")
+        : (prompt ?? draft).trim();
       if (question === "") {
         return $.model;
       }
@@ -96,13 +157,13 @@ const Page = Html.component({
             : []
         );
       return $.evolve({
-        draft: retry ? draft : "",
+        draft: retry || prompt !== undefined ? draft : "",
         exchanges: [
           ...(retry ? exchanges.slice(0, -1) : exchanges),
           { question, result: null },
         ],
       }).run(
-        AskHomelab.make({ history, question }).pipe(
+        AskHomelab.make({ history, model, question, source }).pipe(
           Command.match({
             onFailure: () =>
               messages.Finished({ result: { _tag: "unavailable" } }),
@@ -119,59 +180,37 @@ const Page = Html.component({
     const unconfigured =
       last?._tag === "unconfigured" || status.data === "unconfigured";
     const configured = status.data === "configured" && !unconfigured;
+    const inventory = readQuery(h.queries.models);
+    const { models, selected } = modelInventory(inventory, model.selection);
+    const mac = macStatus(inventory);
+    const available = inventory.data === null || selected !== undefined;
+    const submit = (retry: boolean, prompt?: string) =>
+      messages.Submit({
+        model: selected?.id,
+        prompt,
+        retry,
+        source: selected?.source,
+      });
     const target =
       last?._tag === "answered" ? last.proposal?.target : undefined;
     return PageLayout(h, {
       body: h.div.class("ask-page").children(
-        h.div
-          .attrs({ "aria-label": "Conversation", role: "log" })
-          .class("ask-conversation")
-          .children(
-            model.exchanges.map(({ question, result }) =>
-              h.div
-                .class("ask-exchange")
-                .children(
-                  h.div
-                    .class("ask-question")
-                    .children(h.strong.children("You"), h.p.children(question)),
-                  h.div
-                    .class("ask-reply")
-                    .children(
-                      h.strong.children("Homelab"),
-                      result?._tag === "answered"
-                        ? h.div
-                            .class("ask-answer")
-                            .children(
-                              h.p
-                                .class("ask-answer-text")
-                                .children(result.answer),
-                              h.details.children(
-                                h.summary.children(
-                                  result.evidence.length
-                                    ? `Sources (${result.evidence.length}) and coverage`
-                                    : "Source coverage"
-                                ),
-                                h.ul.children(
-                                  result.evidence.map(
-                                    ({ href, label, summary }) =>
-                                      h.li.children(
-                                        h.a.attr("href", href).children(label),
-                                        h.p.children(summary)
-                                      )
-                                  )
-                                ),
-                                h.ul.children(
-                                  result.coverage.map((source) =>
-                                    h.li.children(source)
-                                  )
-                                )
-                              )
-                            )
-                        : h.p.children(replyStatus(result))
-                    )
-                )
+        configured &&
+          model.exchanges.length === 0 &&
+          h.section.class("ask-starters").children(
+            h.h2.children("What would you like to check?"),
+            h.div.class("ask-prompts").children(
+              prompts.map((prompt) =>
+                Button(h, {
+                  disabled: !available,
+                  label: prompt,
+                  onClick: submit(false, prompt),
+                  variant: "secondary",
+                })
+              )
             )
           ),
+        AskThread(h, model.exchanges),
         target
           ? h.div
               .class("ask-action")
@@ -187,16 +226,21 @@ const Page = Html.component({
               last?._tag === "unavailable" &&
                 h.div.children(
                   Button(h, {
+                    disabled: !available,
                     label: "Retry last question",
-                    onClick: messages.Submit({ retry: true }),
+                    onClick: submit(true),
                     variant: "secondary",
                   })
                 ),
               h.form
                 .class("ask-form")
-                .on("submit", () => messages.Submit({ retry: false }), {
-                  preventDefault: true,
-                })
+                .on(
+                  "submit",
+                  () => (pending || !available ? undefined : submit(false)),
+                  {
+                    preventDefault: true,
+                  }
+                )
                 .children(
                   TextField(h, {
                     id: "ask-question",
@@ -205,12 +249,16 @@ const Page = Html.component({
                     placeholder: "Which machines need attention?",
                     value: model.draft,
                   }),
-                  Button(h, {
-                    disabled: pending || model.draft.trim() === "",
-                    label: "Ask",
-                    type: "submit",
-                    variant: "primary",
-                  })
+                  h.div.class("ask-toolbar").children(
+                    picker(h, models, selected, mac),
+                    Button(h, {
+                      disabled:
+                        pending || !available || model.draft.trim() === "",
+                      label: "Ask",
+                      type: "submit",
+                      variant: "primary",
+                    })
+                  )
                 ),
               h.p
                 .class("ask-help")

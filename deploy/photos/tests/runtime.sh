@@ -162,7 +162,9 @@ remove_stack
 # Restore ownership and privileges from the dump. Never reapply the link
 # restriction here, since that would conceal permissions lost in recovery.
 database
-docker exec -i "$db" pg_restore -U postgres --exit-on-error -d immich < "$work/db.dump"
+docker exec -i "$db" sh -c \
+  'umask 077; cat > /tmp/db.dump && pg_restore -U postgres --jobs=2 --exit-on-error -d immich /tmp/db.dump' \
+  < "$work/db.dump"
 policy check-links
 services
 media -xf - < "$work/media.tar"

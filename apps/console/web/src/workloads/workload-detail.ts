@@ -11,6 +11,7 @@ import { AppDeployerStatus } from "./deployer-status.ts";
 import { Instances } from "./workload-instances.ts";
 import { ReadinessLine } from "./workloads-list.ts";
 import type { Group } from "./workloads-model.ts";
+import { workloadService } from "./workloads-model.ts";
 import { WorkloadsPageDef } from "./workloads-page-def.ts";
 import {
   decodeWorkloadsSearch,
@@ -160,6 +161,41 @@ const OwnedReplicaSets = Page.fragment(
     )
 );
 
+const Diagnostics = Page.fragment(
+  (h, selected: Group, displayName: string, search: WorkloadsSearch) =>
+    h.details
+      .class("app-diagnostics")
+      .children(
+        h.summary.children("Technical details"),
+        h.dl.children(
+          displayName === selected.name
+            ? null
+            : h.div.children(
+                h.dt.children("Workload name"),
+                h.dd.children(selected.name)
+              ),
+          h.div.children(h.dt.children("Kind"), h.dd.children(selected.kind)),
+          h.div.children(
+            h.dt.children("Group identity UID"),
+            h.dd.children(selected.uid ?? "Unavailable")
+          ),
+          h.div.children(
+            h.dt.children("Pod-derived health"),
+            h.dd.children(appStatusOf(selected.pods))
+          ),
+          h.div.children(
+            h.dt.children("Observed member pods"),
+            h.dd.children(String(selected.pods.length))
+          )
+        ),
+        selected.deployment ? DeploymentFields(h, selected.deployment) : null,
+        selected.replicaSet ? ReplicaSetFields(h, selected.replicaSet) : null,
+        selected.deployment
+          ? OwnedReplicaSets(h, selected.replicaSets ?? [], search)
+          : null
+      )
+);
+
 export const WorkloadDetail = Page.fragment(
   (
     h,
@@ -183,11 +219,15 @@ export const WorkloadDetail = Page.fragment(
       (search.uid === undefined && candidates.length === 1
         ? candidates[0]
         : undefined);
+    const service = selected ? workloadService(selected) : undefined;
     return PageLayout(h, {
       body: selected
         ? h.div
             .class("app-detail")
             .children(
+              service?.description
+                ? h.p.class("muted").children(service.description)
+                : null,
               ReadinessLine(h, selected),
               AppDeployerStatus(h, selected),
               h.children.actions(),
@@ -199,38 +239,12 @@ export const WorkloadDetail = Page.fragment(
                       : "No instances observed."
                   )
                 : Instances(h, selected),
-              h.details
-                .class("app-diagnostics")
-                .children(
-                  h.summary.children("Technical details"),
-                  h.dl.children(
-                    h.div.children(
-                      h.dt.children("Kind"),
-                      h.dd.children(selected.kind)
-                    ),
-                    h.div.children(
-                      h.dt.children("Group identity UID"),
-                      h.dd.children(selected.uid ?? "Unavailable")
-                    ),
-                    h.div.children(
-                      h.dt.children("Pod-derived health"),
-                      h.dd.children(appStatusOf(selected.pods))
-                    ),
-                    h.div.children(
-                      h.dt.children("Observed member pods"),
-                      h.dd.children(String(selected.pods.length))
-                    )
-                  ),
-                  selected.deployment
-                    ? DeploymentFields(h, selected.deployment)
-                    : null,
-                  selected.replicaSet
-                    ? ReplicaSetFields(h, selected.replicaSet)
-                    : null,
-                  selected.deployment
-                    ? OwnedReplicaSets(h, selected.replicaSets ?? [], search)
-                    : null
-                )
+              Diagnostics(
+                h,
+                selected,
+                service?.displayName ?? selected.name,
+                search
+              )
             )
         : h.p
             .attrs({ role: "status" })
@@ -258,7 +272,7 @@ export const WorkloadDetail = Page.fragment(
             .attrs({ role: "status" })
             .children(options.statusSummary)
         : null,
-      title: name || "App",
+      title: service?.displayName ?? (name || "App"),
     });
   }
 );

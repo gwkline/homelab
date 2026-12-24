@@ -6,11 +6,6 @@
   min-inline-size: 0;
 }
 
-.uptime-content > p {
-  margin: 0;
-  max-inline-size: 72ch;
-}
-
 .uptime-window,
 .uptime-legend > div {
   display: flex;
@@ -130,4 +125,10 @@
 .uptime-filter {
   display: grid;
   gap: var(--s1);
+}
+
+.uptime-infra-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
 }

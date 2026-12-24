@@ -6,6 +6,7 @@ import type {
 import type { PodSummary } from "@homelab/domain/pod";
 
 import { AppRoute } from "../registry/routes.ts";
+import { serviceOf } from "../service-catalog.ts";
 import { readinessOf } from "./readiness.ts";
 import { encodeWorkloadsSearch } from "./workloads-search.ts";
 import type { WorkloadsSearch } from "./workloads-search.ts";
@@ -239,12 +240,22 @@ export const healthOf = (pods: readonly PodSummary[]) => {
   return `${pods.filter((pod) => pod.phase === "Running").length}/${pods.length} running · ${readiness} · ${restartCount}`;
 };
 
-export const matches = (group: Group, filter: string, namespace?: string) =>
-  (namespace === undefined || namespace === group.namespace) &&
-  (!filter ||
-    `${group.name} ${group.namespace} ${group.kind} ${group.uid ?? ""}`
-      .toLocaleLowerCase()
-      .includes(filter));
+export const workloadService = (group: Group) =>
+  serviceOf(
+    group,
+    group.replicaSet?.ownerKind === "Deployment"
+      ? (group.replicaSet.owner ?? undefined)
+      : undefined
+  );
+
+export const matches = (group: Group, filter: string, namespace?: string) => {
+  const { displayName, description } = workloadService(group);
+  const searchable = `${group.name} ${group.namespace} ${group.kind} ${group.uid ?? ""} ${displayName} ${description ?? ""}`;
+  return (
+    (namespace === undefined || namespace === group.namespace) &&
+    searchable.toLocaleLowerCase().includes(filter)
+  );
+};
 
 export const sortValue = (
   group: Group,
@@ -276,7 +287,7 @@ export const sortValue = (
   if (sort === "kind") {
     return group.kind;
   }
-  return group.name;
+  return workloadService(group).displayName;
 };
 
 export const linkTo = (group: Group, search: WorkloadsSearch) =>

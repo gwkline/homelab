@@ -1,0 +1,12 @@
+# Backup workloads get their own namespace: the job mounts the whole NAS volume
+# read-only and holds cloud write credentials, so it must not share a trust
+# boundary with any app namespace (least of all the family-facing photos).
+# hostPath volumes are forbidden under baseline AND restricted PSA, so this is
+# privileged-enforce like kube-system; netpol, non-root and no-token still
+# bound the pod.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: backup
+  labels:
+    pod-security.kubernetes.io/enforce: privileged
