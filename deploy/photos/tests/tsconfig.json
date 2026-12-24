@@ -3,5 +3,5 @@
   "compilerOptions": {
     "types": ["node"]
   },
-  "include": ["./link-policy.test.ts"]
+  "include": ["./link-policy.test.ts", "./runtime.test.ts", "./runtime.ts"]
 }

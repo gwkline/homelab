@@ -92,6 +92,7 @@ export default {
         "packages/**/*.ts",
         "apps/console/**/*.ts",
         "tools/host-ops/**/*.ts",
+        "apps/hermes/**/*.ts",
       ],
       rules: {
         "func-names": "off",

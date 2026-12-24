@@ -52,7 +52,7 @@ const succeeded = (
   process: Process["Service"],
   args: readonly string[]
 ): Effect.Effect<boolean> =>
-  process.run({ args, command: "git" }).pipe(
+  process.run({ args, command: "git", timeoutMs: 600_000 }).pipe(
     Effect.map((result) => result.exitCode === 0),
     Effect.orElseSucceed(() => false)
   );
