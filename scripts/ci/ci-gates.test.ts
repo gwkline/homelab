@@ -1,0 +1,41 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { NodeServices } from "@effect/platform-node";
+import { Effect } from "effect";
+
+import { checkCiGates, parseWorkflow, workflowProblems } from "./ci-gates.ts";
+
+test("the repository workflows satisfy the gate and its regression fixtures", () =>
+  Effect.runPromise(
+    checkCiGates(new URL("../..", import.meta.url).pathname)
+      .pipe(
+        Effect.provide(NodeServices.layer),
+        Effect.tap((problems) =>
+          Effect.sync(() => assert.deepEqual(problems, []))
+        )
+      )
+      .pipe(Effect.asVoid)
+  ));
+
+test("an empty jobs map reports missing required gates", () => {
+  const problems = workflowProblems({}, []);
+  assert.ok(
+    problems.includes("missing required step: Lint (including Console)")
+  );
+  assert.ok(problems.includes("ci must depend on unit-tests"));
+});
+
+test("workflow parsing rejects invalid YAML", () =>
+  assert.rejects(
+    Effect.runPromise(parseWorkflow("ci.yaml", "jobs: [")),
+    /cannot parse ci\.yaml/u
+  ));
+
+test("workflow parsing rejects invalid job shapes", () =>
+  assert.rejects(
+    Effect.runPromise(
+      parseWorkflow("ci.yaml", "jobs: { check: { steps: bad } }")
+    ),
+    /steps/u
+  ));

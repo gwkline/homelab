@@ -84,7 +84,7 @@ Start with the live **Page layouts** section of the design gallery. Try searchin
 | State | `Status` or `StatusBadge` | Keep live announcements in a status region. Use labelled charts for quantitative comparisons. |
 | Style | Tokens in the design package | Use measured percentages for chart geometry. Put new color literals in the token file. |
 
-`npm run lint` and `./scripts/verify.sh` run the same [Console checks](scripts/console-patterns.mjs) and [fixtures](scripts/ts-slop-fixtures). They check the Console's TypeScript HTML builders, literal status classes, color values and pixel units. They cannot judge whether a label is helpful or a layout works on a phone.
+`npm run lint` and `./scripts/verify.sh` run the same [Console checks](scripts/ci/console-patterns.ts) and [fixtures](scripts/ts-slop-fixtures). They check the Console's TypeScript HTML builders, literal status classes, color values and pixel units. They cannot judge whether a label is helpful or a layout works on a phone.
 
 When a shared primitive cannot express a specialized interaction, document the specific reason immediately above that element using its rule name. For example, `// ui-button: The keyboard shortcut and search icon share this command palette trigger.` The comment covers only the matching rule on the next line. Keep other checks active. Extend the shared component for a recurring need.
 

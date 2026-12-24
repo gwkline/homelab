@@ -35,19 +35,19 @@ const SP = [
   ],
   [
     "Close the gate gaps: ban decodeUnknownSync/JSON.parse outside boundary helpers, count complexity in generator bodies, check raw values in CSS, ban numeric clamps on readings; add fixture files that must fail the gate",
-    "scripts/ts-slop.mjs scripts/ts-slop-fixtures/**",
+    "scripts/ci/ts-slop.ts scripts/ts-slop-fixtures/**",
     "SP-01",
     "Each rule has a failing fixture and a passing fixture, run in CI",
   ],
   [
     "Package boundary gate: domain imports only effect; design never imports app code; web never imports server; clients never import each other",
-    "scripts/boundaries.mjs",
+    "scripts/ci/boundaries.ts",
     "SP-01",
     "A deliberate violation in a fixture fails CI",
   ],
   [
     "Task runner for workers: `scripts/task-check <task-id>` runs lint, format, typecheck and tests for the task's owned paths and fails if any file outside them changed",
-    "scripts/task-check.mjs swarm/tasks.json",
+    "scripts/ci/task-check.ts swarm/tasks.json",
     "SP-03 SP-04",
     "Running it on a branch that touches an unowned file exits non-zero",
   ],
