@@ -1,6 +1,6 @@
 # Homelab Effect rebuild: swarm task list
 
-329 tasks for PR #578 (`gwkline/homelab`, branch `effect-v4-rebuild`). The machine-readable copy is `tasks.json` beside this file: one object per task with `id`, `tier`, `wave`, `title`, `owns`, `deps` and `done`. Run `node swarm/gen.ts` from the repo root to regenerate `tasks.json` and the tables below. The generator checks that every dependency exists and that there are no cycles, and reports any paths owned by multiple tasks.
+329 tasks for PR #578 (`gwkline/homelab`, branch `effect-v4-rebuild`). The machine-readable copy is `tasks.json` beside this file: one object per task with `id`, `tier`, `wave`, `title`, `owns`, `deps` and `done`. Run `node scripts/ci/swarm-gen.ts` from the repo root to regenerate `tasks.json` and the tables below. The generator checks that every dependency exists and that there are no cycles, and reports any paths owned by multiple tasks.
 
 ## Who does what
 

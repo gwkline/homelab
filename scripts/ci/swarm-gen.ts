@@ -3,10 +3,6 @@ import { Console, Data, Effect, FileSystem, Path } from "effect";
 import { ChildProcess } from "effect/process";
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 
-// Anchor outputs to this script's own folder so the generator writes
-// swarm/tasks.json and swarm/.generated no matter where it runs from.
-const HERE = import.meta.dirname;
-
 interface Task {
   readonly deps: readonly string[];
   readonly done: string;
@@ -1630,7 +1626,8 @@ const generate = Effect.gen(function* generateTasks() {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner;
-  const tasks = path.join(HERE, "tasks.json");
+  const swarm = path.join(import.meta.dirname, "../../swarm");
+  const tasks = path.join(swarm, "tasks.json");
   yield* fs.writeFileString(tasks, renderTasks());
   // The repo's format gate checks this file, so the generator formats its
   // own output — a regenerated task list can never fail CI on shape.
@@ -1648,7 +1645,7 @@ const generate = Effect.gen(function* generateTasks() {
 
   // Scratch outputs for a human diffing the generated tables; ignored,
   // never committed.
-  const generated = path.join(HERE, ".generated");
+  const generated = path.join(swarm, ".generated");
   yield* fs.makeDirectory(generated, { recursive: true });
   yield* fs.writeFileString(path.join(generated, "tasks-body.md"), md);
   const { early, preGate, spineNeeded, stats } = summarize(dependencies);
