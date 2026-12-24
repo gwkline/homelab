@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "build": "esbuild src/gateway/server.ts --bundle --platform=node --target=node24 --format=esm --outfile=dist/gateway.js --banner:js=\"import { createRequire as bundleCreateRequire } from 'node:module'; const require = bundleCreateRequire(import.meta.url);\"",
     "test": "vitest run",
     "typecheck": "effect-tsgo tsc -p . --noEmit"
   },
@@ -11,5 +12,8 @@
     "@effect/platform-node": "4.2.1",
     "@homelab/process": "0.1.0",
     "effect": "4.2.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
   }
 }
