@@ -22,6 +22,8 @@ Each origin serves `GET /health` and `POST /v1/chat/completions`. The email clas
 
 Configured Gavin Voice registers appear in the Console Chat model picker. Agent clients using an allowlisted Console bearer token can discover the email classifier at `GET /api/tools` and invoke `POST /api/tools/classify-email` with `subject`, `sender`, and `body_preview`. This runs a prediction only; it does not act on mail or save feedback.
 
+To enable agent bearer access, provision `console-tool-auth/tokens` in 1Password and have an operator apply the reviewed `console-tool-auth` ExternalSecret in `agents`. The deployer rolls out the Console Deployment but does not apply its ExternalSecrets. Agents must reach Console through its private Tailscale ingress. Until the optional Secret is synced, bearer calls are denied; allowlisted browser access is unchanged.
+
 ## Corrected examples
 
 The existing `SaveEmailFeedback` RPC appends corrected examples to `/model-feedback/console-feedback.jsonl` on the private Console PVC. To use previously saved feedback on the next v4 neural run, copy the file directly into the private training home (where `EMAIL_CLASSIFIER_HOME` points), not the git checkout:

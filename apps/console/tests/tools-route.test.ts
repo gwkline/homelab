@@ -20,7 +20,6 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const authDir = mkdtempSync(path.join(tmpdir(), "console-tool-auth-"));
-      writeFileSync(path.join(authDir, "tokens"), "agent=test-tool-token\n");
       const env = ConfigProvider.fromEnvRecord({ CONSOLE_AUTH_DIR: authDir });
       const prediction = {
         label: "respond",
@@ -71,8 +70,16 @@ it.effect(
       const post = (body: string) =>
         request(endpoint, { body, headers, method: "POST" });
       expect((yield* request("/api/tools")).status).toBe(403);
+      expect((yield* request("/api/tools", { headers })).status).toBe(403);
+      expect((yield* post(validBody)).status).toBe(403);
       expect(
         (yield* request(endpoint, { body: validBody, method: "POST" })).status
+      ).toBe(403);
+      writeFileSync(path.join(authDir, "tokens"), "agent=test-tool-token\n");
+      expect(
+        (yield* request("/api/tools", {
+          headers: { authorization: "Bearer unknown" },
+        })).status
       ).toBe(403);
       const manifest = yield* request("/api/tools", { headers });
       expect(manifest.status).toBe(200);
