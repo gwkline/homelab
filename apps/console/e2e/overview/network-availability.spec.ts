@@ -77,16 +77,11 @@ test("Network flags unready instances without hiding a port mismatch", async ({
   await page.goto(`${console.url}/services`);
   const routes = page.getByRole("region", { name: "Incoming routes" });
   await expect(
-    routes.getByRole("button", {
-      name: /panel.example.test.*\/api.*No ready instances/u,
-    })
-  ).toBeVisible();
-  await expect(
-    routes.getByRole("button", { name: /bad-port.*Port mismatch/u })
-  ).toBeVisible();
-  await expect(
-    routes.getByRole("list", { name: "Configured route" })
+    routes.getByRole("list", { name: /panel\.example\.test\/api/u })
   ).toContainText("No ready instances");
+  await expect(routes.getByRole("list", { name: /bad-port/u })).toContainText(
+    "Port mismatch"
+  );
   await expect(
     page.getByRole("row", { name: /panel agents ClusterIP/u })
   ).toContainText("No ready instances");

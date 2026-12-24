@@ -173,16 +173,28 @@ export const JobsCollection = Page.fragment(
               ? "No observed activity matches these filters."
               : "No activity observed."
           );
+    const warned = visible.filter((group) =>
+      group.events.some((event) => event.type === "Warning")
+    ).length;
+    const filtering = Boolean(term || search.namespace || search.status);
     return PageLayout(h, {
-      body: h.div
-        .class("automation-list")
-        .children(
-          search.status && !runsOnly
-            ? null
-            : JobsInventoryLists(h, inventory, route, term),
-          runsOnly ? null : h.h2.children("Related activity"),
-          runsOnly ? null : activity
-        ),
+      body: h.div.class("automation-list").children(
+        search.status && !runsOnly
+          ? null
+          : JobsInventoryLists(h, inventory, route, term),
+        runsOnly
+          ? null
+          : h.details
+              .class("jobs-activity")
+              .attrs({ open: filtering ? "" : undefined })
+              .children(
+                h.summary.children(
+                  h.h2.children(`Related activity · ${visible.length}`),
+                  warned ? h.strong.children(`${warned} with warnings`) : null
+                ),
+                activity
+              )
+      ),
       layout: "collection",
       notice: sourceWarnings.length
         ? h.div

@@ -114,6 +114,9 @@
   .services-controls label {
     min-width: 0;
   }
+  .services-table-wrap thead {
+    position: relative;
+  }
   .services-table-wrap thead,
   .services-table-wrap thead tr {
     display: flex;
@@ -182,106 +185,114 @@
 .network-routes > p[role="status"] {
   color: var(--warn);
 }
-.route-entry {
-  border-top: var(--hairline) solid var(--border);
-}
-.route-entry > button {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--s2);
-  padding: var(--s3);
-  width: 100%;
-  border: 0;
-  border-radius: var(--r-md);
-  text-align: start;
-  cursor: pointer;
-  color: var(--fg);
-  background: transparent;
-  font: inherit;
-  overflow-wrap: anywhere;
-}
-.route-entry > button::after {
-  content: "";
-  width: 0.4rem;
-  height: 0.4rem;
-  border-bottom: var(--hairline) solid currentColor;
-  border-right: var(--hairline) solid currentColor;
-  transform: rotate(45deg);
-}
-.route-entry > button[aria-expanded="true"]::after {
-  transform: rotate(225deg);
-}
-.route-entry > button:hover {
-  background: var(--surface-muted);
-}
-.route-entry > button:focus-visible {
-  outline: calc(2 * var(--hairline)) solid var(--accent);
-}
-.route-entry > button[aria-expanded="true"] {
-  background: var(--accent-surface);
-}
-.route-entry [data-warning="true"] {
-  color: var(--warn);
-}
-.network-trace {
-  padding: var(--s4) var(--s3);
-}
-.network-trace ol {
+.route-map,
+.route-map ul,
+.route-map ol {
   list-style: none;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
   padding: 0;
   margin: 0;
-  gap: var(--s6);
 }
-.network-trace ol > li {
+.route-map {
+  display: grid;
+  gap: var(--s4);
+  overflow-wrap: anywhere;
+}
+.route-host-node {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s1) var(--s3);
+  padding: var(--s2) var(--s3);
+  background: var(--surface-muted);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-md);
+}
+.route-host-node span,
+.route-branch span:not(.status, .status-dot) {
+  color: var(--fg-muted);
+}
+.route-branch {
+  position: relative;
+  padding: var(--s2) 0 0 var(--s6);
+}
+.route-branch::before,
+.route-branch::after {
+  content: "";
+  position: absolute;
+  left: var(--s3);
+  border: 0 solid var(--fg-muted);
+}
+.route-branch::before {
+  top: 0;
+  bottom: 0;
+  border-left-width: var(--hairline);
+}
+.route-branch:last-child::before {
+  bottom: auto;
+  height: var(--s6);
+}
+.route-branch::after {
+  top: var(--s6);
+  width: var(--s3);
+  border-top-width: var(--hairline);
+}
+.route-branch > ol {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) minmax(0, 3fr);
+  gap: var(--s4);
+}
+.route-branch > ol > li {
   display: grid;
   align-content: start;
   position: relative;
-  padding: var(--s3);
   gap: var(--s1);
+  padding: var(--s2) var(--s3);
   background: var(--surface);
   border: var(--hairline) solid var(--border);
   border-radius: var(--r-md);
 }
-.network-trace ol > li:not(:last-child)::after {
+.route-branch > ol > li:not(:last-child)::after {
   position: absolute;
   content: "";
-  top: 50%;
+  top: var(--s4);
   left: 100%;
-  width: calc(var(--s6) + var(--hairline));
-  border-top: var(--hairline) dashed var(--fg-muted);
+  width: calc(var(--s4) + var(--hairline));
+  border-top: var(--hairline) solid var(--fg-muted);
 }
-.network-trace span:not(.status, .status-dot),
-.network-trace summary {
-  color: var(--fg-muted);
+.route-branch[data-warning="true"] > ol > li {
+  border-color: var(--warn);
 }
-.network-trace summary {
-  cursor: pointer;
-  margin-top: var(--s3);
+.route-branch[data-warning="true"] > ol > li:not(:last-child)::after {
+  border-top: var(--hairline) dashed var(--warn);
+}
+.route-branch[data-selected="true"] > ol > li {
+  background: var(--accent-surface);
+}
+.route-branch .route-flag {
+  color: var(--warn);
+}
+.route-instances {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s3);
 }
 @container (max-width:42rem) {
-  .route-entry > button {
-    grid-template-columns: minmax(0, 1fr) auto auto;
-  }
-  .route-entry > button strong {
-    grid-column: 1/3;
-  }
-  .route-entry > button::after {
-    grid-column: 3;
-    grid-row: 1/3;
-  }
-  .network-trace ol {
+  .route-branch > ol {
     grid-template-columns: minmax(0, 1fr);
-    gap: var(--s3);
+    gap: var(--s2);
   }
-  .network-trace ol > li:not(:last-child)::after {
+  .route-branch > ol > li:not(:last-child)::after {
     top: 100%;
     left: var(--s4);
     width: 0;
-    height: calc(var(--s3) + var(--hairline));
-    border-left: var(--hairline) dashed var(--fg-muted);
+    height: calc(var(--s2) + var(--hairline));
+    border-top: 0;
+    border-left: var(--hairline) solid var(--fg-muted);
+  }
+  .route-branch[data-warning="true"] > ol > li:not(:last-child)::after {
+    border-top: 0;
+    border-left: var(--hairline) dashed var(--warn);
   }
 }
 

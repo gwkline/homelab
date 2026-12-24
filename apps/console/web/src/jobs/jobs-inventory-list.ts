@@ -10,7 +10,8 @@ import {
 } from "./job-runs.ts";
 import { JobsPageDef } from "./jobs-page-def.ts";
 import { isOutcome, outcomes } from "./jobs-route.ts";
-import { runHref, runStrip } from "./run-strip.ts";
+import { runHref, runLane, runWindow } from "./run-strip.ts";
+import type { RunWindow } from "./run-strip.ts";
 
 type JobsRoute = Extract<AppRoute, { _tag: "Jobs" }>;
 
@@ -66,6 +67,17 @@ const inventoryRows = (
   );
   return { histories, jobs, orphaned, standalone };
 };
+
+const RunAxis = JobsPageDef.fragment((h, window: RunWindow | null) =>
+  window && window.end > window.start
+    ? h.div
+        .class("run-axis")
+        .children(
+          h.span.children(localTimestamp(new Date(window.start).toISOString())),
+          h.span.children(localTimestamp(new Date(window.end).toISOString()))
+        )
+    : null
+);
 const OutcomeFilters = JobsPageDef.fragment(
   (
     h,
@@ -105,7 +117,12 @@ const OutcomeFilters = JobsPageDef.fragment(
       : null
 );
 const RunRows = JobsPageDef.fragment(
-  (h, rows: readonly JobInventory[], selection: boolean) =>
+  (
+    h,
+    rows: readonly JobInventory[],
+    selection: boolean,
+    window: RunWindow | null
+  ) =>
     h.div.class("jobs-list").children(
       ...rows.map((job) =>
         h.article
@@ -134,13 +151,20 @@ const RunRows = JobsPageDef.fragment(
                 ? h.span.children(runFailureReason(job))
                 : null,
               h.span.children(runTime(job))
-            )
+            ),
+            window ? runLane(h, [job], window) : null
           )
       )
     )
 );
 const MatchingRuns = JobsPageDef.fragment(
-  (h, jobs: readonly JobInventory[], selection: string, live: boolean) => {
+  (
+    h,
+    jobs: readonly JobInventory[],
+    selection: string,
+    live: boolean,
+    window: RunWindow | null
+  ) => {
     const matches = jobs
       .filter((job) => jobOutcome(job) === selection)
       .toSorted((a, b) =>
@@ -155,8 +179,9 @@ const MatchingRuns = JobsPageDef.fragment(
           ? "Runs with unknown results"
           : `${selection} runs`
       ),
+      matches.length ? RunAxis(h, window) : null,
       matches.length
-        ? RunRows(h, matches, true)
+        ? RunRows(h, matches, true, window)
         : h.p.attrs({ role: "status" }).children(empty),
     ];
   }
@@ -172,12 +197,15 @@ export const JobsInventoryLists = JobsPageDef.fragment(
     const { status } = route.search;
     const selection = isOutcome(status) ? outcomes[status] : null;
     const controls = OutcomeFilters(h, jobs, status, live);
+    // Spans every observed run so searching never rescales the axis.
+    const window = runWindow(inventory.jobs, inventory.lastUpdatedAt);
     if (selection) {
-      return [controls, ...MatchingRuns(h, jobs, selection, live)];
+      return [controls, ...MatchingRuns(h, jobs, selection, live, window)];
     }
     return [
       controls,
       h.h2.children("Schedules"),
+      histories.some((history) => history.latest) ? RunAxis(h, window) : null,
       histories.length
         ? h.div.class("jobs-list").children(
             ...histories.map((history) => {
@@ -214,15 +242,8 @@ export const JobsInventoryLists = JobsPageDef.fragment(
                       .children(result),
                     latest ? h.span.children(runTime(latest)) : null
                   ),
-                  latest
-                    ? h.div.children(
-                        runStrip(h, [latest, ...previous]),
-                        h.span.children(
-                          previous.length
-                            ? "Recent runs · newest last"
-                            : "One observed run"
-                        )
-                      )
+                  latest && window
+                    ? runLane(h, [latest, ...previous], window)
                     : null
                 );
             })
@@ -233,13 +254,14 @@ export const JobsInventoryLists = JobsPageDef.fragment(
               : "Schedule data unavailable."
           ),
       h.h2.children("Standalone runs"),
+      standalone.length ? RunAxis(h, window) : null,
       standalone.length
-        ? RunRows(h, standalone, false)
+        ? RunRows(h, standalone, false, window)
         : h.p.children(
             live ? "No matching standalone runs." : "Run data unavailable."
           ),
       orphaned.length ? h.h2.children("Runs without a known schedule") : null,
-      orphaned.length ? RunRows(h, orphaned, false) : null,
+      orphaned.length ? RunRows(h, orphaned, false, window) : null,
     ];
   }
 );

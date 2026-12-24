@@ -8,6 +8,7 @@ import type { ServiceRoute } from "./services-routing.ts";
 import {
   emptyIngressRoutesText,
   ingressBackendState,
+  routeAddress,
   routeIdentityOf,
   routeMappingAvailability,
   routePort,
@@ -43,73 +44,100 @@ const traceOf = (watch: ServicesWatch, entry: ServiceRoute) => {
   return { entry, observed, port, readiness, service, warning };
 };
 
-const Trace = Page.fragment(
+const maxInstances = 3;
+
+const Instances = Page.fragment(
   (h, watch: ServicesWatch, trace: ReturnType<typeof traceOf>) => {
-    const {
-      entry: { ingress, route },
-      port,
-      service,
-      warning,
-    } = trace;
-    const { observed, readiness } = trace;
-    const pods = observed?.pods ?? [];
-    const matches =
+    const { observed, readiness, service } = trace;
+    const pods =
       service &&
       watch.servicesStatus === "live" &&
       watch.podsStatus === "live" &&
-      Object.keys(service.selector).length > 0;
-    const instanceLink = ({ name, namespace }: (typeof pods)[number]) =>
-      h.a
-        .attrs({ href: AppRoute.Pod.href({ params: { name, namespace } }) })
-        .children(name);
-    const single = matches && pods.length === 1 ? pods[0] : undefined;
-    const target = `${ingress.namespace}/${route.service}`;
-    return h.div.class("network-trace").children(
-      h.ol.attrs({ "aria-label": "Configured route" }).children(
-        h.li.children(
-          h.span.children("Host and path"),
-          h.strong.children(
-            route.host ?? "Any host",
-            route.path ?? " · Default backend"
-          ),
-          h.span.children(route.pathType ?? "Default rule")
-        ),
-        h.li.children(
-          h.span.children("Service"),
-          service
-            ? h.a
+      Object.keys(service.selector).length > 0
+        ? (observed?.pods ?? [])
+        : [];
+    return h.li.children(
+      service
+        ? Status(h, readiness.kind, readiness.label)
+        : h.span.children("Instances not evaluated"),
+      pods.length
+        ? h.div.class("route-instances").children(
+            ...pods.slice(0, maxInstances).map(({ name, namespace }) =>
+              h.a
+                .key(name)
                 .attrs({
-                  href: AppRoute.Service.href({
-                    params: {
-                      name: service.name,
-                      namespace: service.namespace,
-                    },
-                  }),
+                  href: AppRoute.Pod.href({ params: { name, namespace } }),
                 })
-                .children(target)
-            : h.strong.children(target),
-          h.span.children(port ?? warning)
-        ),
-        h.li.children(
-          h.span.children("Matching instances"),
-          service
-            ? Status(h, readiness.kind, readiness.label)
-            : h.strong.children("Not evaluated"),
-          single ? instanceLink(single) : null
-        )
-      ),
-      h.details.children(
-        h.summary.children("Route details"),
-        h.p.children(`Ingress ${ingress.namespace}/${ingress.name}`),
-        matches && pods.length > 1
-          ? h.ul.children(
-              ...pods.map((pod) =>
-                h.li.key(pod.name).children(instanceLink(pod))
-              )
-            )
-          : null
-      )
+                .children(name)
+            ),
+            service && pods.length > maxInstances
+              ? h.a
+                  .attrs({
+                    href: AppRoute.Service.href({
+                      params: {
+                        name: service.name,
+                        namespace: service.namespace,
+                      },
+                    }),
+                  })
+                  .children(`${pods.length - maxInstances} more`)
+              : null
+          )
+        : null
     );
+  }
+);
+
+const Branch = Page.fragment(
+  (
+    h,
+    watch: ServicesWatch,
+    trace: ReturnType<typeof traceOf>,
+    selected: boolean
+  ) => {
+    const {
+      entry: { ingress, route },
+      port,
+      readiness,
+      service,
+      warning,
+    } = trace;
+    const target = `${ingress.namespace}/${route.service}`;
+    const serviceHref =
+      service &&
+      AppRoute.Service.href({
+        params: { name: service.name, namespace: service.namespace },
+      });
+    return h.li
+      .key(routeIdentityOf(trace.entry))
+      .class("route-branch")
+      .attrs({
+        "data-selected": selected ? "true" : "false",
+        "data-warning": warning ? "true" : "false",
+      })
+      .children(
+        h.ol
+          .attrs({
+            "aria-current": selected ? "true" : "false",
+            "aria-label": `Route ${routeAddress(route)}`,
+          })
+          .children(
+            h.li.children(
+              h.strong.children(route.path ?? "Default backend"),
+              h.span.children(route.pathType ?? "Default rule"),
+              warning && !(service && warning === readiness.label)
+                ? h.strong.class("route-flag").children(warning)
+                : null
+            ),
+            h.li.children(
+              serviceHref
+                ? h.a.attrs({ href: serviceHref }).children(target)
+                : h.strong.children(target),
+              port ? h.span.children(port) : null
+            ),
+            Instances(h, watch, trace)
+          )
+      );
   }
 );
 
@@ -126,7 +154,11 @@ export const ServiceIngressRouteMap = Page.fragment(
     );
     const traces = entries.map((entry) => traceOf(watch, entry));
     const warnings = traces.filter((trace) => trace.warning).length;
-    const active = selected ?? (entries[0] && routeIdentityOf(entries[0]));
+    const hosts = Map.groupBy(
+      traces,
+      ({ entry: { ingress, route } }) =>
+        `${route.host ?? ""}|${ingress.namespace}/${ingress.name}`
+    );
     return h.section
       .class("network-routes")
       .attrs({ "aria-labelledby": "network-routes-title" })
@@ -153,36 +185,33 @@ export const ServiceIngressRouteMap = Page.fragment(
                   ? "No matching routes."
                   : emptyIngressRoutesText(watch.ingressesStatus)
               )
-          : h.div.class("route-list").children(
-              ...traces.map((trace) => {
-                const { entry } = trace;
-                const { route } = entry;
-                const id = routeIdentityOf(entry);
-                const expanded = id === active;
-
-                return h.div
-                  .key(id)
-                  .class("route-entry")
+          : h.ul.class("route-map").children(
+              ...[...hosts].map(([key, group]) => {
+                const [first] = group;
+                return h.li
+                  .key(key)
+                  .class("route-host")
                   .children(
-                    h.button
-                      .attrs({
-                        "aria-expanded": expanded ? "true" : "false",
-                        type: "button",
-                      })
-                      .on("click", {
-                        _tag: "SearchChanged",
-                        selected: expanded ? "closed" : id,
-                      })
+                    h.div
+                      .class("route-host-node")
                       .children(
-                        h.strong.children(route.host ?? "Any host"),
-                        h.span.children(route.path ?? "Default backend"),
-                        h.span
-                          .attrs({
-                            "data-warning": trace.warning ? "true" : "false",
-                          })
-                          .children(trace.warning || route.service)
+                        h.strong.children(
+                          first?.entry.route.host ?? "Any host"
+                        ),
+                        h.span.children(
+                          `Ingress ${first?.entry.ingress.namespace}/${first?.entry.ingress.name}`
+                        )
                       ),
-                    expanded ? Trace(h, watch, trace) : null
+                    h.ul.children(
+                      ...group.map((trace) =>
+                        Branch(
+                          h,
+                          watch,
+                          trace,
+                          routeIdentityOf(trace.entry) === selected
+                        )
+                      )
+                    )
                   );
               })
             )
