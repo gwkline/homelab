@@ -1,5 +1,4 @@
-# Run deploy.sh, mounted from the deployer-script ConfigMap.
-# Changes to this directory, the script included, need a manual apply.
+# Changes to the deployer CronJobs need a manual apply.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -30,8 +29,8 @@ spec:
             seccompProfile: { type: RuntimeDefault }
           containers:
             - name: deployer
-              image: ghcr.io/gwkline/homelab/ops:latest
-              command: ["sh", "/opt/deployer/deploy.sh"]
+              image: ghcr.io/gwkline/homelab/ops@sha256:2c19803de861a709c8647a1f726e32979ce91f7df5ca9ff9dab66545d3d58f8d
+              command: ["node", "/usr/local/lib/deployer/deploy.mjs"]
               resources:
                 requests: { cpu: 50m, memory: 64Mi }
                 limits: { memory: 256Mi }
@@ -41,7 +40,5 @@ spec:
                 readOnlyRootFilesystem: true
               volumeMounts:
                 - { name: tmp, mountPath: /tmp }
-                - { name: script, mountPath: /opt/deployer, readOnly: true }
           volumes:
             - { name: tmp, emptyDir: { sizeLimit: 256Mi } }
-            - { name: script, configMap: { name: deployer-script } }

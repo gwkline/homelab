@@ -3,6 +3,7 @@
 // the Effect service. Extra cases characterise the old installer's adapters
 // and degradation contract that the shell check did not observe.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { Console as NodeConsole } from "node:console";
 import { once } from "node:events";
 import {
   existsSync,
@@ -15,14 +16,16 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { Writable } from "node:stream";
 
 import { NodeServices } from "@effect/platform-node";
 import { it } from "@effect/vitest";
 import { ProcessLive } from "@homelab/process/live";
-import { Effect, Layer, Schema } from "effect";
+import { Console, Effect, Layer, Schema } from "effect";
 import { afterEach, assert, vi } from "vitest";
 
 import { posixChecksum } from "../src/checksum.ts";
+import { runCli } from "../src/cli.ts";
 import type { PersonalSkillsError } from "../src/errors.ts";
 import type { InstallOutcome } from "../src/install.ts";
 import { runFromEnv } from "../src/install.ts";
@@ -86,6 +89,33 @@ const runtime = Layer.merge(
   ProcessLive.pipe(Layer.provide(NodeServices.layer)),
   NodeServices.layer
 );
+
+const captureOutput = () => {
+  let output = "";
+  const stream = new Writable({
+    write(chunk: Buffer, _encoding, done) {
+      output += chunk.toString("utf-8");
+      done();
+    },
+  });
+  return { stream, text: () => output };
+};
+
+const invoke = Effect.fnUntraced(function* invoke(
+  args: readonly string[],
+  env: Env = {}
+) {
+  const stdout = captureOutput();
+  const stderr = captureOutput();
+  const status = yield* runCli(entrypoint, args, env).pipe(
+    Effect.provide(runtime),
+    Effect.provideService(
+      Console.Console,
+      new NodeConsole({ stderr: stderr.stream, stdout: stdout.stream })
+    )
+  );
+  return { status, stderr: stderr.text(), stdout: stdout.text() };
+});
 
 const run = (env: Env): Effect.Effect<InstallOutcome, PersonalSkillsError> =>
   runFromEnv(env).pipe(Effect.provide(runtime));
@@ -174,17 +204,19 @@ it("the CLI prints the fixture manifest", () => {
   assert.equal(manifest.stderr, "");
 });
 
-it.each([
+effect.each([
   { args: () => ["manifest"], invocation: "missing manifest argument" },
   { args: () => ["manifest", makeRoot()], invocation: "missing manifest file" },
   { args: () => ["--help"], invocation: "unsupported help flag" },
-  { args: () => ["--"], invocation: "bare option delimiter" },
-])("the CLI rejects: $invocation", ({ args }) => {
-  const invalid = cli(args());
-  assert.equal(invalid.status, 1);
-  assert.match(invalid.stderr, /^usage: /u);
-  assert.equal(invalid.stdout, "");
-});
+  { args: () => ["--"], invocation: "bare option delimiter", smoke: true },
+])("the CLI rejects: $invocation", ({ args, smoke }) =>
+  Effect.gen(function* rejectInvocation() {
+    const invalid = smoke ? cli(args()) : yield* invoke(args());
+    assert.equal(invalid.status, 1);
+    assert.match(invalid.stderr, /^usage: /u);
+    assert.equal(invalid.stdout, "");
+  })
+);
 
 effect.each([
   { code: 130, signal: "SIGINT" },
@@ -575,7 +607,7 @@ effect("a secret-looking skill is refused", () =>
     );
 
     for (const strict of ["0", "1"]) {
-      const result = cli(
+      const result = yield* invoke(
         [],
         envFor(sandbox, {
           SKILLS_ADAPTERS: "claude",

@@ -42,14 +42,6 @@ const targetOf = ({
 }: Observation): ActionTarget | undefined =>
   uid ? { name, namespace, uid } : undefined;
 
-export const resyncControl = (row: Observation): readonly ConsoleAction[] => {
-  const target = targetOf(row);
-  const action = target
-    ? ({ _tag: "ResyncExternalSecret", confirmation: true, target } as const)
-    : null;
-  return action && isEligible(action) ? [action] : [];
-};
-
 export const deployerControl = (
   status: DeployerStatus | null
 ): readonly ConsoleAction[] =>

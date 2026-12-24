@@ -9,6 +9,11 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../../../.." && pwd)"
 ENTRYPOINT="${REPO_ROOT}/apps/factory/worker/entrypoint.sh"
 PREPARE="${REPO_ROOT}/apps/factory/worker/prepare.sh"
+export SKILLS_SYNC_BIN="${REPO_ROOT}/tools/skills/dist/main.mjs"
+[ -r "${SKILLS_SYNC_BIN}" ] || {
+  echo "FAIL: build skills-sync first (npm --prefix tools/skills run build)" >&2
+  exit 1
+}
 
 FIX="$(mktemp -d)"
 trap 'rm -rf "$FIX"' EXIT
@@ -42,6 +47,7 @@ cat > "${FIX}/bin/slow-cli" << 'EOF'
 #!/bin/sh
 # Agent that ignores the task and blocks until killed (for the shutdown test).
 trap 'exit 143' TERM
+: > "${AGENT_READY:?}"
 while :; do sleep 1; done
 EOF
 chmod +x "${FIX}/bin/slow-cli"
@@ -144,15 +150,24 @@ printf '{"openrouter":{"key":"sk-fixture-key"}}' > "${FIX}/home-term/.local/shar
 GH_TOKEN=fixture-secret-token \
 CLONE_URL="file://${FIX}/origin" \
 WORKER_CMD=slow-cli WORKER_TIMEOUT=60 \
+AGENT_READY="${FIX}/agent-ready" \
 TASK_DIR="${FIX}/task" OUT_DIR="${FIX}/out-term" WORK_DIR="${FIX}/work-term" \
 HOME="${FIX}/home-term" \
 PATH="${FIX}/bin:${PATH}" \
   sh "${ENTRYPOINT}" > "${FIX}/log-term" 2>&1 &
 EPID=$!
-# Wait until the clone is done (repo exists) before signalling.
 i=0
-while [ ! -d "${FIX}/work-term/repo/.git" ] && [ "$i" -lt 50 ]; do i=$((i+1)); sleep 0.2; done
-sleep 1
+while [ ! -e "${FIX}/agent-ready" ]; do
+  if [ "$i" -ge 200 ] || ! kill -0 "$EPID" 2>/dev/null; then
+    kill -TERM "$EPID" 2>/dev/null || true
+    wait "$EPID" || true
+    echo "FAIL: shutdown fixture agent did not start"
+    cat "${FIX}/log-term"
+    exit 1
+  fi
+  i=$((i+1))
+  sleep 0.05
+done
 kill -TERM "$EPID"
 RC=0
 wait "$EPID" || RC=$?

@@ -9,6 +9,7 @@ import {
   storageSeriesLabeled,
   storageStateLayer,
 } from "./fake-storage.ts";
+import { uptimeInstant, uptimeSeries } from "./fake-uptime.ts";
 import { VictoriaMetrics } from "./victoriametrics.ts";
 
 // Deterministic plausible metrics for tests and the fixture console.
@@ -219,7 +220,7 @@ const fakeMetrics = VictoriaMetrics.of({
   // tests and against the cluster. A node with no PVC simply has no
   // disk series, exactly like the real kubelet metrics.
   queryInstantLabeled: ({ promql }) => {
-    const storage = storageInstant(promql);
+    const storage = uptimeInstant(promql) ?? storageInstant(promql);
     if (storage !== null) {
       return Effect.succeed(storage);
     }
@@ -282,7 +283,9 @@ const fakeMetrics = VictoriaMetrics.of({
   },
   querySeriesLabeled: ({ promql, startSeconds, endSeconds, stepSeconds }) =>
     Effect.succeed(
-      storageSeriesLabeled(promql, startSeconds, endSeconds, stepSeconds) ?? []
+      uptimeSeries({ endSeconds, promql, startSeconds, stepSeconds }) ??
+        storageSeriesLabeled(promql, startSeconds, endSeconds, stepSeconds) ??
+        []
     ),
 });
 

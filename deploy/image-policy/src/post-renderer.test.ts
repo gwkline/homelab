@@ -23,7 +23,7 @@ interface FixtureCondition {
 interface FixtureWebhook {
   readonly name: string;
   failurePolicy: string;
-  matchConditions?: FixtureCondition[];
+  matchConditions?: FixtureCondition[] | null;
   readonly [key: string]: unknown;
 }
 
@@ -135,6 +135,20 @@ it.effect("refuses a fail-open policy", () =>
     if (Result.isFailure(result)) {
       assert.equal(result.failure.kind, "fail-open");
     }
+  })
+);
+
+it.effect("treats null match conditions like absent match conditions", () =>
+  Effect.gen(function* nullConditions() {
+    const original = configuration();
+    const [target] = original.webhooks;
+    assert.isDefined(target);
+    if (target !== undefined) {
+      target.matchConditions = null;
+    }
+    const hardened = yield* hardenDocuments([original]);
+    const expected = yield* hardenDocuments([configuration()]);
+    assert.deepEqual(hardened, expected);
   })
 );
 

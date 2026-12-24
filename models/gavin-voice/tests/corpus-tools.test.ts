@@ -9,13 +9,15 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { NodeServices } from "@effect/platform-node";
 import { Effect } from "effect";
 import { afterEach, beforeEach, expect, test } from "vitest";
 
 import { auditCorpus } from "../scripts/leak-check.ts";
+import { bundleScripts, scriptPath } from "./cli-fixture.ts";
+
+const bundledScript = bundleScripts("extract-blog", "leak-check");
 
 const { join } = path;
 let root: string;
@@ -25,9 +27,6 @@ beforeEach(() => {
 afterEach(() => {
   rmSync(root, { force: true, recursive: true });
 });
-
-const scriptPath = (script: string) =>
-  fileURLToPath(new URL(`../scripts/${script}.ts`, import.meta.url));
 
 const run = (script: string) =>
   spawnSync(process.execPath, [script], {
@@ -39,36 +38,42 @@ const run = (script: string) =>
     },
   });
 
-test("extracts posts then projects, sorting md before mdx and preserving JSONL bytes", () => {
-  const site = join(root, "site");
-  mkdirSync(join(site, "posts"), { recursive: true });
-  mkdirSync(join(site, "projects"));
-  const body = "é".repeat(200);
-  const longBody = "🙂".repeat(20_001);
-  writeFileSync(join(site, "posts/z.md"), body);
-  writeFileSync(join(site, "posts/a.mdx"), longBody);
-  writeFileSync(
-    join(site, "posts/b.md"),
-    `---\r\ntitle: "'Café'"\r\npublishDate: 2026-01-01\r\n---\r\n${body}\r\n`
-  );
-  writeFileSync(join(site, "posts/short.md"), "🙂".repeat(199));
-  writeFileSync(join(site, "posts/.draft.md"), body);
-  writeFileSync(join(site, "projects/0.md"), body);
+test.each([
+  { entrypoint: "source", script: scriptPath },
+  { entrypoint: "bundle", script: bundledScript },
+])(
+  "extracts posts then projects, sorting md before mdx and preserving JSONL bytes ($entrypoint)",
+  ({ script }) => {
+    const site = join(root, "site");
+    mkdirSync(join(site, "posts"), { recursive: true });
+    mkdirSync(join(site, "projects"));
+    const body = "é".repeat(200);
+    const longBody = "🙂".repeat(20_001);
+    writeFileSync(join(site, "posts/z.md"), body);
+    writeFileSync(join(site, "posts/a.mdx"), longBody);
+    writeFileSync(
+      join(site, "posts/b.md"),
+      `---\r\ntitle: "'Café'"\r\npublishDate: 2026-01-01\r\n---\r\n${body}\r\n`
+    );
+    writeFileSync(join(site, "posts/short.md"), "🙂".repeat(199));
+    writeFileSync(join(site, "posts/.draft.md"), body);
+    writeFileSync(join(site, "projects/0.md"), body);
 
-  const result = run(scriptPath("extract-blog"));
-  const output = join(root, "corpus/blog_raw.jsonl");
-  expect(result.status, result.stderr).toBe(0);
-  expect(result.stdout).toBe(`wrote 4 docs to ${output}\n`);
-  expect(readFileSync(output, "utf-8")).toBe(
-    [
-      `{"file": "b.md", "kind": "post", "title": "Café", "date": "2026-01-01", "content": "${body}"}`,
-      `{"file": "z.md", "kind": "post", "title": "z.md", "date": "", "content": "${body}"}`,
-      `{"file": "a.mdx", "kind": "post", "title": "a.mdx", "date": "", "content": "${"🙂".repeat(20_000)}"}`,
-      `{"file": "0.md", "kind": "project", "title": "0.md", "date": "", "content": "${body}"}`,
-      "",
-    ].join("\n")
-  );
-});
+    const result = run(script("extract-blog"));
+    const output = join(root, "corpus/blog_raw.jsonl");
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toBe(`wrote 4 docs to ${output}\n`);
+    expect(readFileSync(output, "utf-8")).toBe(
+      [
+        `{"file": "b.md", "kind": "post", "title": "Café", "date": "2026-01-01", "content": "${body}"}`,
+        `{"file": "z.md", "kind": "post", "title": "z.md", "date": "", "content": "${body}"}`,
+        `{"file": "a.mdx", "kind": "post", "title": "a.mdx", "date": "", "content": "${"🙂".repeat(20_000)}"}`,
+        `{"file": "0.md", "kind": "project", "title": "0.md", "date": "", "content": "${body}"}`,
+        "",
+      ].join("\n")
+    );
+  }
+);
 
 const example = (user: string, assistant: string) =>
   JSON.stringify({
@@ -136,7 +141,7 @@ test("returns exit 1 and counts all overlaps without printing corpus text", () =
       ),
     ].join("\n")
   );
-  const result = run(scriptPath("leak-check"));
+  const result = run(bundledScript("leak-check"));
   const report: unknown = JSON.parse(readFileSync(reportPath(), "utf-8"));
   expect(result.status, result.stderr).toBe(1);
   expect(result.stderr).toBe("");

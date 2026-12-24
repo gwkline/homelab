@@ -69,20 +69,21 @@ ADR-001 D5/D6/D7 and ADR-003 are behaviour contracts; the port must keep exit co
 
 | File | Role | Disposition |
 | --- | --- | --- |
-| `shared/skills-lib.sh` (362) | pinned private-skills sync (ADR-007) | port (skills-sync service; git via ChildProcess; token never in argv/env) |
-| `shared/workspace-lib.sh` (68) | git auth plumbing | port |
-| `shared/work_resource_guard.py` (431) + shims + profile | disk backpressure, build serialization | port (careful: process-group supervision; kept if the port cannot prove identical teardown semantics) |
+| `shared/skills-lib.sh` | pinned private-skills sync (ADR-007) | thin adapter to `tools/skills`; Git via ChildProcess, token never in argv/env |
+| `shared/workspace-lib.sh` | Git auth and repo sync | T3 Code and Hermes use `tools/workspace`; the ops image still sources the shell library |
+| Work resource guard and shims, `shared/work-resource-guard-profile.sh` | disk backpressure, build serialization | Linux guard and shims in `tools/resource-guard/` and `tools/build-shims/`; keep the sourced profile in shell |
 | `shared/install-*.sh` | pinned CLI installers at image build | leave (image build steps, no runtime logic; rennovate pins stay) |
-| `t3code/init-workspace.sh` (212), `agent-state.sh` (155) | pod entrypoint logic | port entry logic where SQLite/rsync semantics are provable; else leave as shell (see PR notes) |
-| `t3code/docker-port-client.py` (62), `systemd-inhibit-stub.sh` | small runtime helpers | port (62-line TCP relay; stub ported trivially) |
-| `hermes/run-hermes.sh` (107), `check-skills-sync.sh` | entrypoint + warning | port |
+| `tools/t3code/init-workspace-cli.ts`, `agent-state.ts` | pod entrypoint and agent state | Effect v4 handles startup, periodic saves and graceful shutdown |
+| `tools/t3code/docker-port-client.ts` | work-only TCP relay | runs in the T3 Code image via a local Node wrapper; the host peer runs `deploy/work-docker-vm/transport.ts` |
+| `tools/t3code/inhibit-stub.ts` | container keep-awake helper | Effect v4 |
+| `hermes/src/main.ts` | entrypoint + skills warning | ported |
 
 ## scripts/ (scope 2 — port where provable)
 
 | File | Role | Disposition |
 | --- | --- | --- |
 | `verify.sh` (372) | repo static checks (shellcheck, gitleaks, manifest refs) | leave — it checks shell/yaml/docker, languages that remain; add TS gates beside it |
-| `manifest-smoke.sh` (407) | kind-cluster manifest smoke | leave (k8s/kubectl orchestration; no benefit porting) |
+| `scripts/ci/manifest-smoke.ts` | kind-cluster manifest smoke | Effect v4 |
 | `panel-e2e-smoke.sh` (314) | kind panel e2e driver | leave (same), but its assertions move to the new e2e suite |
 | `install-personal-skills.sh` (568) | ADR-007 generic installer | port (behaviour covered by check-personal-skills.sh fixture test) |
 | `tools/egress-smoke` | netpol proof from pods | Effect probe and Job launcher |
@@ -96,10 +97,10 @@ ADR-001 D5/D6/D7 and ADR-003 are behaviour contracts; the port must keep exit co
 | File | Role | Disposition |
 | --- | --- | --- |
 | `images/ops/run-job.sh` (17) | entrypoint wrapper | leave (container entrypoint, few lines, execs the program) |
-| `deploy/deployer/base/deploy.sh` (122) + `lib.sh` (127) | green-commit pinning, admission dry-run, rollout wait | port with the most care (deploy.test.sh first); kubectl/git/gh through services |
+| `deploy/deployer/src/{deploy,rollback,shared}.ts` | green-commit pinning, admission dry-run, rollout wait and app rollback | Effect entrypoints bundled in the pinned ops image; covered by offline command fixtures |
 | `deploy/image-policy/post-renderer.py` (56), `harden.py` (60) | policy webhook exclusion | port (small, pure, tested) |
-| `deploy/work-docker-vm/install.py` (342), `runtime.py` (207) | host admin: QEMU/mTLS/mount gates | port only with identical behaviour on all paths; runtime touches procfs/ssl — if parity is unprovable, leave with reason |
-| `deploy/work-t3code/migrate-storage.py` (145) | PVC migration | same rule as above |
+| `deploy/work-docker-vm/{install,runtime,desktop-storage}.ts` | host admin: QEMU/mTLS/mount gates | Effect v4; standalone Node bundles, offline safety and mTLS fixtures |
+| `deploy/work-t3code/src/main.ts` | PVC migration | Effect v4 host CLI |
 | `deploy/email-classifier/base/api/main.py` (277) | classifier API | out of the brief's list; leave, noted in PR description |
 
 ## Out of scope (unchanged)
