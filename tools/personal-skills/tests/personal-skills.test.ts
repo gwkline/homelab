@@ -2,7 +2,9 @@
 // scenarios and the assertions are the shell check's; the code under test is
 // the Effect service. Extra cases characterise the old installer's adapters
 // and degradation contract that the shell check did not observe.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { Console as NodeConsole } from "node:console";
+import { once } from "node:events";
 import {
   existsSync,
   mkdirSync,
@@ -14,14 +16,16 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { Writable } from "node:stream";
 
 import { NodeServices } from "@effect/platform-node";
 import { it } from "@effect/vitest";
 import { ProcessLive } from "@homelab/process/live";
-import { Effect, Layer, Schema } from "effect";
-import { afterEach, assert } from "vitest";
+import { Console, Effect, Layer, Schema } from "effect";
+import { afterEach, assert, vi } from "vitest";
 
 import { posixChecksum } from "../src/checksum.ts";
+import { runCli } from "../src/cli.ts";
 import type { PersonalSkillsError } from "../src/errors.ts";
 import type { InstallOutcome } from "../src/install.ts";
 import { runFromEnv } from "../src/install.ts";
@@ -66,6 +70,14 @@ const makeSandbox = (): Sandbox => {
 
 type Env = Readonly<Record<string, string | undefined>>;
 
+const entrypoint = path.join(import.meta.dirname, "../src/main.ts");
+
+const cli = (args: readonly string[], env: Env = {}) =>
+  spawnSync(process.execPath, [entrypoint, ...args], {
+    encoding: "utf-8",
+    env,
+  });
+
 const envFor = (sandbox: Sandbox, overrides: Env = {}): Env => ({
   HERMES_HOME: sandbox.hermes,
   HOME: sandbox.home,
@@ -78,6 +90,33 @@ const runtime = Layer.merge(
   NodeServices.layer
 );
 
+const captureOutput = () => {
+  let output = "";
+  const stream = new Writable({
+    write(chunk: Buffer, _encoding, done) {
+      output += chunk.toString("utf-8");
+      done();
+    },
+  });
+  return { stream, text: () => output };
+};
+
+const invoke = Effect.fnUntraced(function* invoke(
+  args: readonly string[],
+  env: Env = {}
+) {
+  const stdout = captureOutput();
+  const stderr = captureOutput();
+  const status = yield* runCli(entrypoint, args, env).pipe(
+    Effect.provide(runtime),
+    Effect.provideService(
+      Console.Console,
+      new NodeConsole({ stderr: stderr.stream, stdout: stdout.stream })
+    )
+  );
+  return { status, stderr: stderr.text(), stdout: stdout.text() };
+});
+
 const run = (env: Env): Effect.Effect<InstallOutcome, PersonalSkillsError> =>
   runFromEnv(env).pipe(Effect.provide(runtime));
 
@@ -86,15 +125,11 @@ const entries = (
 ): Effect.Effect<readonly ManifestEntry[], PersonalSkillsError> =>
   manifestEntries(dir).pipe(Effect.provide(NodeServices.layer));
 
+const readStatusText = (sandbox: Sandbox) =>
+  readFileSync(path.join(sandbox.home, ".agent-skills/status.json"), "utf-8");
+
 const readStatus = (sandbox: Sandbox) =>
-  Schema.decodeUnknownSync(StatusRecord)(
-    JSON.parse(
-      readFileSync(
-        path.join(sandbox.home, ".agent-skills/status.json"),
-        "utf-8"
-      )
-    )
-  );
+  Schema.decodeUnknownSync(StatusRecord)(JSON.parse(readStatusText(sandbox)));
 
 const walk = (root: string): string[] => {
   const out: string[] = [];
@@ -161,6 +196,69 @@ const makeGitRepo = (): { readonly repo: string; readonly sha: string } => {
 };
 
 const effect = it.live;
+
+it("the CLI prints the fixture manifest", () => {
+  const manifest = cli(["manifest", fixture, "ignored"]);
+  assert.equal(manifest.status, 0, manifest.stderr);
+  assert.equal(manifest.stdout, `${SAMPLE} allow \n`);
+  assert.equal(manifest.stderr, "");
+});
+
+effect.each([
+  { args: () => ["manifest"], invocation: "missing manifest argument" },
+  { args: () => ["manifest", makeRoot()], invocation: "missing manifest file" },
+  { args: () => ["--help"], invocation: "unsupported help flag" },
+  { args: () => ["--"], invocation: "bare option delimiter", smoke: true },
+])("the CLI rejects: $invocation", ({ args, smoke }) =>
+  Effect.gen(function* rejectInvocation() {
+    const invalid = smoke ? cli(args()) : yield* invoke(args());
+    assert.equal(invalid.status, 1);
+    assert.match(invalid.stderr, /^usage: /u);
+    assert.equal(invalid.stdout, "");
+  })
+);
+
+effect.each([
+  { code: 130, signal: "SIGINT" },
+  { code: 143, signal: "SIGTERM" },
+] as const)(
+  "$signal interrupts the installer and removes its work directory",
+  ({ code, signal }) =>
+    Effect.gen(function* testSignalCleanup() {
+      const sandbox = makeSandbox();
+      const work = path.join(sandbox.root, "tmp");
+      const ready = path.join(sandbox.root, "git-ready");
+      mkdirSync(work);
+      writeFileSync(
+        path.join(sandbox.root, "git"),
+        '#!/bin/sh\n: > "$READY"\nexec sleep 5\n',
+        { mode: 0o700 }
+      );
+      const child = spawn(process.execPath, [entrypoint], {
+        env: envFor(sandbox, {
+          PATH: [sandbox.root, process.env.PATH ?? ""].join(path.delimiter),
+          READY: ready,
+          SKILLS_REF: "v1",
+          SKILLS_SOURCE: "file:///unused",
+          TMPDIR: work,
+        }),
+        stdio: "ignore",
+      });
+      const exited = once(child, "exit");
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => child.kill()).pipe(
+          Effect.andThen(Effect.promise(() => exited))
+        )
+      );
+      yield* Effect.promise(() =>
+        vi.waitFor(() => assert.isTrue(existsSync(ready)), { timeout: 3000 })
+      );
+      assert.lengthOf(readdirSync(work), 1);
+      assert.isTrue(child.kill(signal));
+      assert.deepEqual(yield* Effect.promise(() => exited), [code, null]);
+      assert.deepEqual(readdirSync(work), []);
+    })
+);
 
 effect("the fixture manifest matches its directories", () =>
   Effect.gen(function* testManifest1() {
@@ -360,6 +458,40 @@ effect("pre-existing user content is never overwritten", () =>
   })
 );
 
+effect(
+  "a path-valued legacy receipt does not authorize a directory overwrite",
+  () =>
+    Effect.gen(function* testLegacyReceipt() {
+      const sandbox = makeSandbox();
+      const target = path.join(sandbox.home, ".claude/skills", SAMPLE);
+      mkdirSync(target, { recursive: true });
+      writeFileSync(path.join(target, "SKILL.md"), "locally edited skill\n");
+      writeFileSync(path.join(target, "user-note"), "extra user content\n");
+      const before = snapshot(target);
+      const receipt = path.join(
+        sandbox.home,
+        ".agent-skills/receipts/claude",
+        SAMPLE
+      );
+      mkdirSync(path.dirname(receipt), { recursive: true });
+      const legacy = `adapter=claude\nname=${SAMPLE}\nref=local\ncommit=unknown\nsum=${fixture}/skills/${SAMPLE}/SKILL.md\ntime=2026-01-01T00:00:00Z\n`;
+      writeFileSync(receipt, legacy);
+
+      const outcome = yield* run(
+        envFor(sandbox, {
+          SKILLS_ADAPTERS: "claude",
+          SKILLS_ALLOWLIST: SAMPLE,
+          SKILLS_STRICT: "1",
+        })
+      );
+
+      assert.isTrue(outcome.ok);
+      assert.deepEqual(outcome.skipped, [`claude/${SAMPLE} (legacy receipt)`]);
+      assert.deepEqual(snapshot(target), before);
+      assert.equal(readFileSync(receipt, "utf-8"), legacy);
+    })
+);
+
 effect("an unreviewed file blocks the whole skill", () =>
   Effect.gen(function* testInstall6() {
     const sandbox = makeSandbox();
@@ -473,6 +605,26 @@ effect("a secret-looking skill is refused", () =>
     assert.isFalse(
       existsSync(path.join(sandbox.home, `.claude/skills/${SAMPLE}`))
     );
+
+    for (const strict of ["0", "1"]) {
+      const result = yield* invoke(
+        [],
+        envFor(sandbox, {
+          SKILLS_ADAPTERS: "claude",
+          SKILLS_ALLOWLIST: SAMPLE,
+          SKILLS_SOURCE: source,
+          SKILLS_STRICT: strict,
+        })
+      );
+      assert.equal(result.status, strict === "1" ? 1 : 0, result.stderr);
+      assert.include(result.stderr, "secret-pattern scan hit");
+      assert.notInclude(result.stderr, token);
+      assert.notInclude(result.stdout, token);
+      const status = readStatus(sandbox);
+      assert.isFalse(status.ok);
+      assert.include(status.errors.join("\n"), "secret-pattern scan hit");
+      assert.notInclude(readStatusText(sandbox), token);
+    }
   })
 );
 
@@ -599,6 +751,38 @@ effect("the codex block leaves surrounding user content intact", () =>
     );
     assert.include(codex, "my own notes — do not touch");
     assert.equal(occurrences(codex, `agent-skills:${SAMPLE}:begin`), 1);
+  })
+);
+
+effect("refreshing a Codex block preserves surrounding non-UTF-8 bytes", () =>
+  Effect.gen(function* testCodexBytes() {
+    const sandbox = makeSandbox();
+    const file = path.join(sandbox.home, ".codex/AGENTS.md");
+    mkdirSync(path.dirname(file), { recursive: true });
+    const before = Buffer.from([0xe9, 0x0a]);
+    const oldBlock = Buffer.from(
+      `<!-- agent-skills:${SAMPLE}:begin -->\nold managed content\n<!-- agent-skills:${SAMPLE}:end -->\n`
+    );
+    const after = Buffer.from([0xff, 0x0d, 0x0a]);
+    writeFileSync(file, Buffer.concat([before, oldBlock, after]));
+
+    const outcome = yield* run(
+      envFor(sandbox, {
+        SKILLS_ADAPTERS: "codex",
+        SKILLS_ALLOWLIST: SAMPLE,
+        SKILLS_STRICT: "1",
+      })
+    );
+
+    assert.isTrue(outcome.ok);
+    const bytes = readFileSync(file);
+    assert.deepEqual(
+      bytes.subarray(0, before.length + after.length),
+      Buffer.concat([before, after])
+    );
+    const updated = bytes.toString("utf-8");
+    assert.notInclude(updated, "old managed content");
+    assert.equal(occurrences(updated, `agent-skills:${SAMPLE}:begin`), 1);
   })
 );
 

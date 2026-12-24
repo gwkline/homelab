@@ -5,7 +5,7 @@ Single-node VictoriaMetrics plus kube-state-metrics in `agents`: the metrics bac
 Scrape targets (ConfigMap `victoriametrics-scrape`):
 
 - kubelet `/metrics` and `/metrics/cadvisor` for every node, scraped directly at the node's InternalIP on port 10250 and verified against the cluster CA.
-- kube-state-metrics, limited by its `--resources` allowlist to nodes, pods, jobs/cronjobs, deployments/statefulsets, and PVCs.
+- kube-state-metrics, limited by its `--resources` allowlist to nodes, pods, jobs/cronjobs, deployments/statefulsets/daemonsets, and PVCs.
 - The ESO controller, through Service `external-secrets/external-secrets-metrics` (`deploy/eso/base/metrics.yaml`), for ExternalSecret readiness.
 - VictoriaMetrics itself.
 

@@ -130,11 +130,11 @@ assert.equal(
   workRole.rules.some((rule) => rule.resources.includes("secrets")),
   false
 );
-const deployer = readFileSync("deploy/deployer/base/deploy.sh", "utf-8");
-assert.match(deployer, /deploy\/t3code-desktop\/base StatefulSet/u);
+const deployer = readFileSync("deploy/deployer/src/deploy.ts", "utf-8");
+assert.match(deployer, /"deploy\/t3code-desktop\/base", "StatefulSet"/u);
 assert.match(
   deployer,
-  /deploy\/work-t3code-desktop\/base StatefulSet ConfigMap/u
+  /"deploy\/work-t3code-desktop\/base", "StatefulSet", "ConfigMap"/u
 );
 console.log(
   "Desktop work VM, isolation, memory, claims and personal sandbox render correctly"

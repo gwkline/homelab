@@ -2,11 +2,11 @@
 
 This base is an offline staging target for [the family pilot](../../docs/family-cloud-plan.md). It stays out of the home cluster and deployer targets. Rendering the base creates no accounts, traffic, storage or credentials. The three Deployments have zero replicas. No public or tailnet entry points exist.
 
-Run the policy contract from the repository root with kubectl, jq, Node.js 24 and Python 3.9+.
+Run the base, home, Console report trial and Tailnet boundary fixtures from the repository root with kubectl and Node.js 24.
 
 ```sh
-deploy/photos/tests/boundary.test.sh
-sh deploy/photos/tests/tailnet.test.sh
+npm ci
+node_modules/.bin/vitest run --root deploy/photos --exclude '**/link-policy.test.ts'
 ```
 
 ## Intended traffic
@@ -23,7 +23,7 @@ The photos namespace enforces restricted pod security and opts into image verifi
 
 The [Immich sharing guide](https://docs.immich.app/features/sharing/) distinguishes local album invitations from public links. In the pinned v4.0.0 source, [link creation](https://github.com/immich-app/immich/blob/v4.0.0/server/src/repositories/shared-link.repository.ts) inserts into `shared_link`. [Album membership](https://github.com/immich-app/immich/blob/v4.0.0/server/src/schema/tables/album-user.table.ts) uses `album_user`. The [authentication service](https://github.com/immich-app/immich/blob/v4.0.0/server/src/services/auth.service.ts) looks up existing links. Blocking new inserts alone leaves previously issued links in place.
 
-On pull requests that change `deploy/photos` or `apps/photos/pilot.py`, CI runs `sh deploy/photos/tests/runtime.sh` on a disposable Docker host. It uses the pinned images, an internal network, generated accounts and four synthetic cards from the pilot tool. It creates and deletes a control link, stops the server, applies the SQL and retries after restart. Two non-admin accounts contribute same-named originals. CI compares downloaded bytes, checks private card denials in both directions, verifies the removed member loses access to the other member’s shared original and checks that an individual link request also fails. The link table must stay empty.
+On pull requests that change `deploy/photos`, the Photos TypeScript sources or their dependency inputs, CI runs `node deploy/photos/tests/runtime.ts` on a disposable Docker host with Node.js 24 and only the Photos workspace's production dependencies. It uses the pinned images, an internal network, generated accounts and four synthetic cards from the pilot tool. It creates and deletes a control link, stops the server, applies the SQL and retries after restart. Two non-admin accounts contribute same-named originals. CI compares downloaded bytes, checks private card denials in both directions, verifies the removed member loses access to the other member’s shared original and checks that an individual link request also fails. The link table must stay empty.
 
 CI stops the server with the album shared, saves a PostgreSQL archive and the media volume, then removes all three containers and their volumes. A fresh stack uses the same pinned images, configuration and ephemeral credentials, with an empty queue. The test checks the restored link restriction before startup, signs in again, checks the original asset and album IDs, compares downloads and verifies revocation. It checks the restored state before any new upload and never reapplies the SQL. Before and after recovery, both accounts search for the same private filename. Each must find only its own card. The owner must be able to fetch a generated preview before the other account’s denial counts. The test also compares shared previews and checks that the removed member loses preview access.
 
@@ -44,7 +44,7 @@ psql -X -f deploy/photos/sql/check-links.sql
 3. Restart the isolated instance and rerun the read-only check. Confirm attempts to create both album and individual public links fail. Confirm a previously revoked link cannot return a preview or original from a fresh session. Use the [two-account drill](../../docs/photos-pilot.md) to test private assets and invited contributions. Check application and database logging for accidental disclosure using only synthetic inputs. Stop on any discrepancy.
 4. Repeat after every upgrade, restart and restore before allowing traffic. If the schema or behavior changes, keep access closed and reassess the control. To abandon the experiment, discard the disposable database or restore its isolated pre-test snapshot. Do not expose a restored copy until the checks pass.
 
-Run `sh deploy/photos/tests/link-policy.test.sh` as a non-root user with PostgreSQL server tools to exercise the SQL against disposable tables. This tests permission behavior only. It does not run Immich or verify the deployed schema.
+After `npm ci`, run `node --test deploy/photos/tests/link-policy.test.ts` as a non-root user with PostgreSQL server tools to exercise the SQL against disposable tables. The test skips when the tools are unavailable. It tests permission behavior only; it does not run Immich or verify the deployed schema.
 
 ## Private proxy trial
 

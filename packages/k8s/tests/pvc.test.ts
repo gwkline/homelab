@@ -10,8 +10,8 @@ import { assert } from "vitest";
 
 import { decodePvc, pvcSpec } from "../src/kinds/pvc.ts";
 import { kindFor, registeredKinds } from "../src/registry.ts";
-import { watchKind } from "../src/watch-kind.ts";
 import { startFakeApi } from "./fake-api.ts";
+import { watchWireKind } from "./wire-reconnect.ts";
 
 const GIB = 1_073_741_824;
 
@@ -251,7 +251,7 @@ it.live(
         Stream.runCollect(
           Stream.take(
             Stream.provideService(
-              watchKind(client, endpoint, pvcSpec),
+              watchWireKind(client, endpoint, pvcSpec),
               FileSystem.FileSystem,
               fs
             ),

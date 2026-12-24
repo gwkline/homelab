@@ -94,6 +94,12 @@ const toSettings = (
   if (!REF.test(ref)) {
     return { _tag: "error", message: "SKILLS_REF has unsafe characters" };
   }
+  if (/^https?:\/\/[^/?#]*@/iu.test(decoded.SKILLS_REPO_URL)) {
+    return {
+      _tag: "error",
+      message: "SKILLS_REPO_URL must not contain HTTP credentials",
+    };
+  }
   return {
     _tag: "ok",
     settings: {

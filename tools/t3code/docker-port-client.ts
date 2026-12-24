@@ -1,5 +1,7 @@
-#!/usr/bin/env node
+import { isIP } from "node:net";
 import path from "node:path";
+import type { SecureContext } from "node:tls";
+import { createSecureContext } from "node:tls";
 
 // Work-only localhost TCP ports through the authenticated guest-service
 // relay. The guest listens on 2377 behind mTLS; a connection's first two
@@ -7,9 +9,7 @@ import path from "node:path";
 // has configured, never an arbitrary host or port.
 //
 // The wire contract (mTLS on 2377, big-endian port selector) is fixed by
-// the guest-side peer at deploy/work-docker-vm/runtime.py, not by this file.
-import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
-import { runMain } from "@effect/platform-node/NodeRuntime";
+// the host-side peer at deploy/work-docker-vm/transport.ts, not by this file.
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer";
 import { Config, Data, Duration, Effect, FileSystem, Schema } from "effect";
@@ -108,7 +108,9 @@ const parsePortArgs = (
       ports.push(port);
       index += 2;
     }
-    return ports;
+    return yield* Schema.decodeEffect(Ports)(ports).pipe(
+      Effect.mapError(() => fail("config", "--port values must be unique"))
+    );
   });
 
 interface Certs {
@@ -116,16 +118,10 @@ interface Certs {
   readonly host: string;
 }
 
-interface Credentials {
-  readonly ca: string;
-  readonly cert: string;
-  readonly key: string;
-}
-
-const readCredentials = (
+const readSecureContext = (
   fs: FileSystem.FileSystem,
   certs: Certs
-): Effect.Effect<Credentials, DockerPortClientError> =>
+): Effect.Effect<SecureContext, DockerPortClientError> =>
   Effect.gen(function* readCertificateFiles() {
     const read = (name: string) =>
       fs
@@ -139,7 +135,15 @@ const readCredentials = (
       [read("ca.pem"), read("cert.pem"), read("key.pem")],
       { concurrency: "unbounded" }
     );
-    return { ca, cert, key };
+    // An empty CA would otherwise select Node's default trust store.
+    if ([ca, cert, key].some((pem) => pem.trim() === "")) {
+      return yield* fail("config", "empty TLS credentials in DOCKER_CERT_PATH");
+    }
+    return yield* Effect.try({
+      catch: () =>
+        fail("config", "invalid TLS credentials in DOCKER_CERT_PATH"),
+      try: () => createSecureContext({ ca, cert, key, minVersion: "TLSv1.2" }),
+    });
   });
 
 const readPortsFile = (
@@ -182,21 +186,20 @@ const pump = (
   });
 
 const relay =
-  (certs: Certs, credentials: Credentials, port: PortValue) =>
+  (host: string, secureContext: SecureContext, port: PortValue) =>
   (local: Socket.Socket): Effect.Effect<void> =>
     Effect.gen(function* relayConnection() {
       const upstream = yield* NodeSocket.makeTls({
-        ca: credentials.ca,
-        cert: credentials.cert,
-        host: certs.host,
-        key: credentials.key,
-        minVersion: "TLSv1.2",
+        host,
         openTimeout: HANDSHAKE_TIMEOUT,
         port: UPSTREAM_PORT,
-        servername: certs.host,
+        rejectUnauthorized: true,
+        secureContext,
+        ...(isIP(host) === 0 ? { servername: host } : {}),
       });
       yield* Effect.scoped(
         Effect.gen(function* pairSockets() {
+          const localReader = yield* local.reader;
           const upstreamReader = yield* upstream.reader.pipe(
             Effect.timeoutOrElse({
               duration: CONNECT_TIMEOUT,
@@ -206,7 +209,6 @@ const relay =
           );
           const upstreamWriter = yield* upstream.writer;
           yield* upstreamWriter.writeAll([header(port)]);
-          const localReader = yield* local.reader;
           const localWriter = yield* local.writer;
           // Whichever direction ends first tears the pair down; the old
           // asyncio code cancelled the other pump the same way.
@@ -223,8 +225,8 @@ const relay =
     );
 
 const serve = (
-  certs: Certs,
-  credentials: Credentials,
+  host: string,
+  secureContext: SecureContext,
   port: PortValue
 ): Effect.Effect<never, DockerPortClientError> =>
   Effect.scoped(
@@ -233,7 +235,7 @@ const serve = (
         host: LISTEN_HOST,
         port,
       });
-      return yield* server.run(relay(certs, credentials, port));
+      return yield* server.run(relay(host, secureContext, port));
     })
   ).pipe(
     Effect.mapError(() =>
@@ -259,16 +261,12 @@ export const run = (
     const explicit = yield* parsePortArgs(argv);
     const ports =
       explicit.length > 0 ? explicit : yield* readPortsFile(fs, certs);
-    const credentials = yield* readCredentials(fs, certs);
-    yield* Effect.forEach(ports, (port) => serve(certs, credentials, port), {
+    const secureContext = yield* readSecureContext(fs, certs);
+    yield* Effect.forEach(ports, (port) => serve(host, secureContext, port), {
       concurrency: "unbounded",
       discard: true,
     });
   });
-
-if (import.meta.main) {
-  runMain(Effect.provide(run(process.argv.slice(2)), NodeFileSystem.layer));
-}
 
 // Exported for the characterisation tests: the bounded shapes are the whole
 // contract the file's tests can assert without a live guest.

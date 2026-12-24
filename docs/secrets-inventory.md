@@ -26,7 +26,7 @@ The [inactive Photos credential manifests](../deploy/photos/credentials.yaml) ar
 
 | Secret (keys) | Namespace | 1Password item → fields | Consumers | Notes |
 | --- | --- | --- | --- | --- |
-| `github-token` (`token`) | agents, sandbox | `github-readonly` → `token` | hermes, t3code, knowledge-ingest, factory CronJobs, the `clone` step of worker Jobs, `scripts/new-job.sh`, `scripts/egress-smoke.sh` | Fine-grained PAT. Despite the item name, the factory pushes branches, opens and merges PRs and edits issues with it, so it needs Contents, Issues and Pull requests write on the factory repos |
+| `github-token` (`token`) | agents, sandbox | `github-readonly` → `token` | hermes, t3code, knowledge-ingest, factory CronJobs, the `clone` step of worker Jobs, `tools/new-job/src/main.ts`, `tools/egress-smoke` | Fine-grained PAT. Despite the item name, the factory pushes branches, opens and merges PRs and edits issues with it, so it needs Contents, Issues and Pull requests write on the factory repos |
 | `github-app` (`app-id`, `installation-id`, `private-key`) | sandbox | `factory-github-app` → `app-id`, `installation-id`, `private-key` | factory collector (optional mount; falls back to `github-token`) | **ExternalSecret removed until the vault item exists** (#490): the item was never created, the Secret never existed, and the red sync masked the ESO-overwrite trap. Re-add the manifest (git history, `deploy/github-tokens/base/github-app.yaml`) when bootstrapping per [github-app.md](github-app.md) and #327. Short-lived installation tokens; a one-line key with `\n` escapes is expanded |
 | `factory-opencode-auth` (`auth-b64`) | sandbox | `openrouter` → `OPENROUTER_API_KEY` | factory worker Jobs, mounted as a file (`OPENCODE_AUTH_FILE`) | base64 of opencode `auth.json`, built by the ExternalSecret template |
 | `hermes-openrouter` (`OPENROUTER_API_KEY`) | agents | `openrouter` → `OPENROUTER_API_KEY` | hermes | Same item as `factory-opencode-auth`: one edit rotates both |
@@ -50,7 +50,7 @@ The [inactive Photos credential manifests](../deploy/photos/credentials.yaml) ar
 
 | Secret (keys) | Namespace | How | Notes |
 | --- | --- | --- | --- |
-| `onepassword-service-account` (`token`) | external-secrets | `scripts/create-onepassword-service-account.sh` (env, stdin, or hidden prompt; server-side apply) | The bootstrap secret. Rotation: `deploy/eso/README.md` |
+| `onepassword-service-account` (`token`) | external-secrets | `node tools/host-ops/src/onepassword-sa-main.ts` (env, stdin, or hidden prompt; server-side apply) | The bootstrap secret. Rotation: `deploy/eso/README.md` |
 | `work-docker-client` (`ca.pem`, `cert.pem`, `key.pem`, `ports.json`) | work | Generated work-only Docker service CA; private files to server-side apply | Guest-root Docker/API and authenticated fixed guest-service ports only. Read-only work mount; no personal consumer. CA signing key stays in a root-only host authority directory outside guest/pod. This generated service authority is manually managed, not an ESO placeholder |
 
 ## Referenced but not provided

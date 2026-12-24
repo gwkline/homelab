@@ -1,11 +1,21 @@
 import { Process, expectSuccess } from "@homelab/process";
-import { Equal, Effect, Schema, Stream } from "effect";
+import {
+  Console,
+  Equal,
+  Effect,
+  Exit,
+  Option,
+  Runtime,
+  Schema,
+  Stream,
+} from "effect";
+import { CliError, CliOutput, Command, Flag } from "effect/cli";
 import { Stdio as StdioTag } from "effect/Stdio";
 import type { Stdio as StdioService } from "effect/Stdio";
 
 import { decodeConfigurationJson, encodeJson } from "./decode.ts";
 import type { ImagePolicyError } from "./errors.ts";
-import { imagePolicyError } from "./errors.ts";
+import { imagePolicyError, reportFailure } from "./errors.ts";
 import { hardenConfiguration } from "./post-renderer.ts";
 import type { MutatingWebhookConfiguration } from "./schema.ts";
 import {
@@ -185,37 +195,50 @@ const writeLine = (
     Effect.mapError(() => imagePolicyError("io", "Could not write the result"))
   );
 
-const parseArguments = (
-  arguments_: readonly string[]
-): Effect.Effect<HardenOptions, ImagePolicyError> => {
-  let kubeconfig: string | undefined;
-  let server: string | undefined;
-  for (let index = 0; index < arguments_.length; index += 1) {
-    const argument = arguments_[index];
-    if (argument === "--kubeconfig") {
-      kubeconfig = arguments_[index + 1];
-      index += 1;
-    } else if (argument === "--server") {
-      server = arguments_[index + 1];
-      index += 1;
-    }
-  }
-  if (kubeconfig === undefined) {
-    return Effect.fail(imagePolicyError("usage", "--kubeconfig is required"));
-  }
-  return Effect.succeed(
-    server === undefined ? { kubeconfig } : { kubeconfig, server }
-  );
-};
+const hardenCommand = Command.make(
+  "harden",
+  {
+    kubeconfig: Flag.File("kubeconfig", { mustExist: true }).pipe(
+      Flag.withSchema(Schema.NonEmptyString),
+      Flag.withDescription("Explicit kubeconfig for the intended cluster")
+    ),
+    server: Flag.String("server").pipe(Flag.optional),
+  },
+  Effect.fn(function* hardenCommandEffect({ kubeconfig, server }) {
+    const stdio = yield* StdioTag;
+    const message = yield* hardenLive(
+      Option.isNone(server)
+        ? { kubeconfig }
+        : { kubeconfig, server: server.value }
+    );
+    yield* writeLine(stdio, message);
+  })
+).pipe(
+  Command.withDescription("Apply the image webhook status exclusion after Helm")
+);
 
-export const hardenProgram: Effect.Effect<
-  string,
-  ImagePolicyError,
-  Process | StdioService
-> = Effect.gen(function* hardenProgramEffect() {
-  const stdio = yield* StdioTag;
-  const options = yield* parseArguments(yield* stdio.args);
-  const message = yield* hardenLive(options);
-  yield* writeLine(stdio, message);
-  return message;
+const formatter = CliOutput.defaultFormatter({ colors: false });
+const output = CliOutput.layerPresenter({
+  present: (event) =>
+    event._tag === "InvalidInvocation"
+      ? Console.error(formatter.formatErrors(event.errors))
+      : CliOutput.defaultPresenter.present(event),
 });
+
+export const hardenCli = Command.run(hardenCommand, { version: "0.1.0" }).pipe(
+  Effect.provide(output),
+  Effect.tapCause(reportFailure)
+);
+
+export const hardenTeardown: Runtime.Teardown = (exit, onExit) => {
+  const result = Exit.findError(exit);
+  if (
+    result._tag === "Success" &&
+    result.success instanceof CliError.ShowHelp &&
+    result.success.errors.length > 0
+  ) {
+    onExit(2);
+  } else {
+    Runtime.defaultTeardown(exit, onExit);
+  }
+};

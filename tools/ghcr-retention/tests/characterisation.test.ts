@@ -1,26 +1,20 @@
 /* eslint-disable func-names -- Effect test bodies are generator functions; the enclosing it() title names them. */
-// Characterisation of scripts/ghcr-retention.sh before the port. No test
-// file existed for the shell script, so these assertions pin the rules it
-// applied and the plan it printed; then the same catalogue is run through the
-// new planner. The source is read at its old path so a change to the script
-// that the port did not follow fails here.
-import { readFileSync } from "node:fs";
-import path from "node:path";
-
 import { it } from "@effect/vitest";
-import { DateTime, Effect } from "effect";
+import { makeProcessFake, makeProcessScript } from "@homelab/process/fake";
+import { DateTime, Effect, Layer } from "effect";
+import { TestClock } from "effect/testing";
 import { assert } from "vitest";
 
+import { GitHubFake } from "../../../packages/github/src/client/fake.ts";
 import type { ContainerPackageVersion } from "../../../packages/github/src/packages.ts";
 import type { Digest } from "../src/digest.ts";
+import { retentionError } from "../src/errors.ts";
+import { RegistryFake } from "../src/fake.ts";
 import type { ManifestChildren } from "../src/plan.ts";
 import { planPackage } from "../src/plan.ts";
 import { formatPlanLine } from "../src/report.ts";
-
-const oldSource = readFileSync(
-  path.join(import.meta.dirname, "../../../scripts/ghcr-retention.sh"),
-  "utf-8"
-);
+import { runRetention } from "../src/run.ts";
+import golden from "./legacy-plan.golden.json" with { type: "json" };
 
 const NOW = DateTime.toEpochMillis(DateTime.makeUnsafe("2026-12-10T00:00:00Z"));
 
@@ -73,36 +67,69 @@ const versions: readonly ContainerPackageVersion[] = [
 const manifestChildren: ManifestChildren = (input) =>
   Effect.succeed(input === latest ? [child] : []);
 
-it("the old script still states every keep rule the port implements", () => {
-  assert.include(oldSource, 'KEEP="${KEEP:-20}"');
-  assert.include(
-    oldSource,
-    "apps/*/Dockerfile apps/factory/*/Dockerfile images/*/Dockerfile"
-  );
-  assert.include(oldSource, "the version tagged `latest`");
-  assert.include(oldSource, "newest $KEEP `sha-` tagged versions");
-  assert.include(oldSource, "every digest pinned in the repo");
-  assert.include(oldSource, "every version pushed in the last day");
-  assert.include(
-    oldSource,
-    "the cosign signature and attestation tags of each kept digest"
-  );
-  assert.include(oldSource, "every manifest a kept version references");
-  assert.include(oldSource, "no latest tag; leaving it alone");
-  assert.include(
-    oldSource,
-    "https://ghcr.io/token?scope=repository:${owner}/${pkg}:pull"
-  );
-  assert.include(
-    oldSource,
-    "application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json"
-  );
-});
-
-it("the old script plans before it deletes anything", () => {
-  assert.include(oldSource, "$delete || exit 0");
-  assert.include(oldSource, "Every package is planned before the first");
-});
+// The golden captures the legacy command's stdout and fake gh DELETE calls
+// for this catalogue, with mock git, gh, curl and date commands.
+it.effect("dry run and opt-in deletion match the legacy command", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(NOW);
+    for (const del of [false, true]) {
+      const git = makeProcessScript();
+      for (const stdout of [
+        "https://github.com/gwkline/homelab\n",
+        "apps/console/Dockerfile\napps/factory/test/Dockerfile\nimages/test/Dockerfile\n",
+        `ghcr.io/gwkline/homelab/console@${pinned}\n`,
+      ]) {
+        git.results.push({ command: "git", exitCode: 0, stderr: "", stdout });
+      }
+      const deletes: string[] = [];
+      let listings = 0;
+      const outcome = yield* runRetention({ delete: del, keep: 2 }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            makeProcessFake(git),
+            GitHubFake((request) => {
+              if (request.method === "DELETE") {
+                assert.equal(listings, 13);
+                deletes.push(request.path);
+                return Effect.succeed({ status: 204 });
+              }
+              if (request.path === "/users/gwkline") {
+                return Effect.succeed({
+                  body: { type: "Organization" },
+                  status: 200,
+                });
+              }
+              listings += 1;
+              if (request.path.includes("homelab%2Fconsole/")) {
+                // The legacy command read every page, even beyond the
+                // shared GitHub client's default cap of ten.
+                return Effect.succeed({
+                  body: listings === 11 ? versions : [],
+                  nextPageUrl:
+                    listings < 11
+                      ? `${request.path.split("?")[0]}?page=${listings + 1}`
+                      : null,
+                  status: 200,
+                });
+              }
+              return Effect.succeed({
+                body: [],
+                status: 200,
+              });
+            }),
+            RegistryFake((_repository, input) =>
+              input === latest ? [child] : []
+            )
+          )
+        )
+      );
+      assert.deepEqual(
+        { deletes, lines: outcome.lines },
+        del ? golden.deleteRun : golden.dryRun
+      );
+    }
+  })
+);
 
 it.effect(
   "the port keeps latest, the newest sha builds, pinned, recent, signatures and children",
@@ -163,6 +190,65 @@ it.effect("a package without a latest tag is left alone", () =>
       _tag: "NoLatest",
       packageName: "homelab/panel",
     });
+  })
+);
+
+it.effect(
+  "keeps the active build cache but prunes expired cache versions",
+  () =>
+    Effect.gen(function* () {
+      const createdAt = "2026-12-01T00:00:00Z";
+      const outcome = yield* planPackage(
+        "homelab/panel",
+        {
+          keep: 1,
+          nowMillis: NOW,
+          pinned: [],
+          versions: [
+            version(1, latest, createdAt, ["latest"]),
+            version(2, shaNewest, createdAt, ["sha-b"]),
+            version(3, digest(11), createdAt, ["buildcache"]),
+            version(4, digest(12), createdAt, []),
+            version(5, digest(13), createdAt, ["buildcache-old"]),
+          ],
+        },
+        () => Effect.succeed([])
+      );
+      assert.equal(outcome._tag, "Planned");
+      if (outcome._tag === "Planned") {
+        assert.equal(outcome.kept, 3);
+        assert.deepEqual(
+          outcome.remove.map(({ id }) => id),
+          [4, 5]
+        );
+      }
+    })
+);
+
+it.effect("cannot plan deletion if the active build cache cannot be read", () =>
+  Effect.gen(function* () {
+    const buildCache = digest(11);
+    const failure = retentionError(
+      "registry",
+      "cannot read the cache manifest"
+    );
+    const outcome = yield* Effect.flip(
+      planPackage(
+        "homelab/panel",
+        {
+          keep: 1,
+          nowMillis: NOW,
+          pinned: [],
+          versions: [
+            version(1, latest, "2026-12-01T00:00:00Z", ["latest"]),
+            version(2, buildCache, "2026-12-01T00:00:00Z", ["buildcache"]),
+          ],
+        },
+        (input) =>
+          input === buildCache ? Effect.fail(failure) : Effect.succeed([])
+      )
+    );
+    assert.equal(outcome, failure);
   })
 );
 

@@ -1,14 +1,16 @@
 import { spawnSync } from "node:child_process";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { NodeServices } from "@effect/platform-node";
 import { it } from "@effect/vitest";
-import { Effect, FileSystem, Option } from "effect";
+import { Console, Effect, FileSystem, Option } from "effect";
 import type { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 import { assert } from "vitest";
 
 import type { MigrationConfig, WriterConfig } from "../config.ts";
 import { migrationError } from "../errors.ts";
+import { program } from "../main.ts";
 import { mounted } from "../mounted.ts";
 import { run } from "../run.ts";
 import type { RunOptions } from "../run.ts";
@@ -39,24 +41,43 @@ const makeDirectory = (
 ): Effect.Effect<void, never, never> =>
   fs.makeDirectory(target, { recursive: true }).pipe(Effect.orDie);
 
-const hasPython = spawnSync("python3", ["-c", "import os"]).status === 0;
+const hasRsync = spawnSync("rsync", ["--version"]).status === 0;
+const hasXattrs = ["setfattr", "getfattr"].every(
+  (command) => spawnSync(command, ["--version"]).status === 0
+);
 const hasSetfacl = spawnSync("setfacl", ["--version"]).status === 0;
 
-const setXattr = (target: string): boolean =>
-  spawnSync("python3", [
-    "-c",
-    "import os,sys; os.setxattr(sys.argv[1], 'user.fixture', b'preserve')",
-    target,
-  ]).status === 0;
-
-const getXattr = (target: string): string | null => {
-  const result = spawnSync("python3", [
-    "-c",
-    "import os,sys; sys.stdout.write(os.getxattr(sys.argv[1], 'user.fixture').decode())",
-    target,
-  ]);
-  return result.status === 0 ? result.stdout.toString() : null;
-};
+it.effect("the CLI keeps help and usage exit statuses through a symlink", () =>
+  withTemp((root) =>
+    Effect.gen(function* cli() {
+      const fs = yield* FileSystem.FileSystem;
+      const entry = path.join(root, "migrate-storage.ts");
+      yield* fs.symlink(
+        fileURLToPath(new URL("../main.ts", import.meta.url)),
+        entry
+      );
+      for (const flag of ["-h", "--help"]) {
+        const lines: string[] = [];
+        const status = yield* program([flag]).pipe(
+          Effect.provideService(Console.Console, {
+            ...globalThis.console,
+            log: (message) => {
+              lines.push(String(message));
+            },
+          })
+        );
+        const help = { status, stdout: lines.join("\n") };
+        assert.strictEqual(help.status, 0);
+        assert.match(help.stdout, /precopy,final,verify/u);
+      }
+      const invalid = spawnSync(process.execPath, [entry, "verify"], {
+        encoding: "utf-8",
+      });
+      assert.strictEqual(invalid.status, 2);
+      assert.match(invalid.stderr, /^usage:/u);
+    })
+  )
+);
 
 it.effect("missing mount fails closed", () =>
   withTemp(() =>
@@ -118,6 +139,25 @@ it.effect("path escape and symlink fail", () =>
         })
       );
       assert.match(linked.message, /escapes/u);
+
+      yield* makeDirectory(fs, path.join(outside, "child"));
+      yield* fs.symlink(
+        path.join(outside, "child"),
+        path.join(mount, "nested")
+      );
+      const parentAfterLink = yield* Effect.flip(
+        validate(config(`${mount}/nested/../data`), { mount: ok(mount) })
+      );
+      assert.match(parentAfterLink.message, /escapes/u);
+
+      const existing = path.join(mount, "existing");
+      const symlink = path.join(mount, "link");
+      yield* makeDirectory(fs, existing);
+      yield* fs.symlink(existing, symlink);
+      const trailingSlash = yield* Effect.flip(
+        validate(config(`${symlink}/`), { mount: ok(mount) })
+      );
+      assert.match(trailingSlash.message, /unsafe destination/u);
 
       const sourceInside = yield* Effect.flip(
         validate(
@@ -255,7 +295,7 @@ it.effect("overlapping destinations are rejected", () =>
   )
 );
 
-it.effect.skipIf(!hasPython || process.platform !== "linux")(
+it.effect.skipIf(!hasRsync || !hasXattrs || process.platform !== "linux")(
   "the real copy keeps checksums, hardlinks, xattrs and retained delta",
   () =>
     withTemp((root) =>
@@ -276,11 +316,21 @@ it.effect.skipIf(!hasPython || process.platform !== "linux")(
           yield* fs.link(precious, path.join(source, "hardlink"));
           yield* fs.symlink("precious", path.join(source, "symlink"));
           if (hasSetfacl) {
-            spawnSync("setfacl", ["-m", "u:12345:r--", precious]);
+            assert.strictEqual(
+              spawnSync("setfacl", ["-m", "u:12345:r--", precious]).status,
+              0
+            );
           }
-          if (!setXattr(precious)) {
-            assert.fail("the fixture filesystem cannot hold a user xattr");
-          }
+          assert.strictEqual(
+            spawnSync("setfattr", [
+              "-n",
+              "user.fixture",
+              "-v",
+              "preserve",
+              precious,
+            ]).status,
+            0
+          );
           volumes.push({
             source,
             destination: path.join(mount, name),
@@ -326,7 +376,14 @@ it.effect.skipIf(!hasPython || process.platform !== "linux")(
             yield* fs.readLink(path.join(volume.destination, "symlink")),
             "precious"
           );
-          assert.strictEqual(getXattr(after), "preserve");
+          const xattr = spawnSync("getfattr", [
+            "--only-values",
+            "-n",
+            "user.fixture",
+            after,
+          ]);
+          assert.strictEqual(xattr.status, 0);
+          assert.strictEqual(xattr.stdout.toString(), "preserve");
         }
         assert.strictEqual(
           yield* fs.readFileString(
@@ -376,12 +433,17 @@ it.effect("a checksum difference is not success", () =>
             return 0;
           }),
       };
-      const error = yield* Effect.flip(
-        run(config, "verify", path.join(root, "audit"), options)
+      const audit = path.join(root, "audit");
+      const receipt = path.join(audit, "verify.json");
+      yield* makeDirectory(fs, audit);
+      yield* fs.writeFileString(
+        receipt,
+        '{"mode": "verify", "verified_uuid": "expected", "volumes": 2, "ok": true, "final_verification_required": false}\n'
       );
+      const error = yield* Effect.flip(run(config, "verify", audit, options));
       assert.strictEqual(error.kind, "verify");
       assert.match(error.message, /unexplained differences/u);
-      assert.isFalse(yield* fs.exists(path.join(root, "audit", "verify.json")));
+      assert.isFalse(yield* fs.exists(receipt));
     })
   )
 );

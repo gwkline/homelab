@@ -32,7 +32,6 @@ export default {
         "apps/knowledge/src/ingest.ts",
         "apps/knowledge/src/schema.ts",
         "apps/knowledge/server/ingest/worker.ts",
-        "scripts/egress-smoke.mjs",
       ],
       rules: {
         "no-await-in-loop": "off",
@@ -85,7 +84,12 @@ export default {
       // is mutually recursive by construction, and Schema.TaggedError
       // builds error classes through a call expression whose unsafe
       // autofix would corrupt them.
-      files: ["packages/**/*.ts", "apps/console/**/*.ts"],
+      files: [
+        "packages/**/*.ts",
+        "apps/console/**/*.ts",
+        "tools/host-ops/**/*.ts",
+        "apps/hermes/**/*.ts",
+      ],
       rules: {
         "func-names": "off",
         "no-redeclare": "off",
