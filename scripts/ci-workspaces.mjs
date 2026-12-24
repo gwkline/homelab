@@ -217,7 +217,10 @@ const shellFixturePath =
   /^(?:apps\/(?:factory\/)?|deploy\/)[^/]+\/tests\/[^/]+\.test\.sh$/u;
 const consumers = [
   ["apps/factory/github-app/token-service.ts", ["apps/factory/collector"]],
-  ["apps/factory/lib", ["apps/factory/collector", "packages/domain"]],
+  [
+    "apps/factory/lib",
+    ["apps/factory/collector", "apps/factory/reviewer", "packages/domain"],
+  ],
   ["apps/factory/orchestrator", ["packages/domain"]],
   ["deploy/console", [consoleWorkspace, "packages/k8s"]],
   ["tools/workspace", ["apps/hermes"]],
