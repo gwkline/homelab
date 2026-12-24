@@ -109,12 +109,11 @@ const member = async (admin, name, expected) => {
     undefined,
     credentials
   );
-  return {
-    id: user.id,
-    token,
-    personal: await loadCard(token, name, "private", expected?.personal),
-    shared: await loadCard(token, name, "shared", expected?.shared),
-  };
+  const [personal, shared] = await Promise.all([
+    loadCard(token, name, "private", expected?.personal),
+    loadCard(token, name, "shared", expected?.shared),
+  ]);
+  return { id: user.id, token, personal, shared };
 };
 
 const download = async (viewer, card) => {
@@ -182,8 +181,7 @@ const ids = (person) => ({
 });
 
 const exerciseLibraries = async (admin) => {
-  const a = await member(admin, "A");
-  const b = await member(admin, "B");
+  const [a, b] = await Promise.all([member(admin, "A"), member(admin, "B")]);
   await upload(a.token, "private.png", a.personal.bytes, a.personal.id);
   const album = await request("POST", "albums", a.token, {
     albumName: "Cards",

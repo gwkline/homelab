@@ -136,20 +136,22 @@ check_static() {
     fail 'vendor IP range in deploy/ (use public-minus-private egress)'
   fi
 
-  echo '==> personal-skills fixture contract'
-  npm --prefix tools/personal-skills test || fail 'personal-skills contract (run npm --prefix tools/personal-skills test)'
-
   echo '==> homelab image references match the published namespace'
   while IFS=: read -r file line; do
     [[ "$line" == *"ghcr.io/${owner}/homelab/"* ]] || fail "foreign image ref in ${file}: ${line}"
   done < <(grep -rnE 'image: ghcr\.io/[^/]+/homelab/' deploy/ apps/ examples/ scripts/ || true)
 }
 
+check_personal_skills() {
+  echo '==> personal-skills fixture contract'
+  npm --prefix tools/personal-skills test || fail 'personal-skills contract (run npm --prefix tools/personal-skills test)'
+}
+
 check_kustomize() {
   echo '==> kustomize builds'
   # Every base and the root (proves the core set renders with no duplicate
   # resource IDs). Renders are kept for the reference checks below.
-  mkdir -p "$work/render" "$work/json"
+  mkdir -p "$work/render"
   local -a k_dirs=() k_pids=()
   for d in deploy/*/base clusters/home deploy/*/trial deploy/*/trial/*; do
     [[ -f "$d/kustomization.yaml" ]] || continue
@@ -169,18 +171,8 @@ check_kustomize() {
   echo '==> rendered references'
   # All renders as one JSON array. `kubectl label --local` is an offline
   # YAML-to-JSON converter here; the label it adds is never inspected.
-  local -a j_pids=()
-  for f in "$work/render"/*.yaml; do
-    while (($(jobs -rp | wc -l) >= jobs)); do
-      wait -n || true
-    done
-    KUBECONFIG=/dev/null kubectl label --local -f "$f" verify=render -o json >"$work/json/$(basename "$f").json" &
-    j_pids+=("$!")
-  done
-  for pid in "${j_pids[@]}"; do
-    wait "$pid" || fail 'render YAML to JSON'
-  done
-  jq -s . "$work/json"/*.json >"$work/rendered.json"
+  KUBECONFIG=/dev/null kubectl label --local -f "$work/render" verify=render -o json |
+    jq -s . >"$work/rendered.json" || fail 'render YAML to JSON'
 # rendered_check <jq filter>: prints one line per problem the filter emits.
 rendered_check() {
   jq -r --arg homelab "ghcr.io/${owner}/homelab/" '
@@ -279,9 +271,6 @@ node_ip="$(KUBECONFIG=/dev/null kubectl label --local -f clusters/home/node/node
 console_api_cidr="$(KUBECONFIG=/dev/null kubectl label --local -f "$work/render/deploy_console_trial.yaml" verify=render -o json | jq -s -r '.[] | select(.kind == "NetworkPolicy" and .metadata.name == "console-kube-api") | .spec.egress[0].to[1].ipBlock.cidr')"
 [[ -n "$node_ip" && "$console_api_cidr" == "$node_ip/32" ]] || fail 'Console trial API egress does not match the home node IP'
 
-echo '==> Console Knowledge access contract'
-./node_modules/.bin/vitest run --root deploy/policies tests/console-knowledge.test.ts
-
 jq -e '
   [.[] | select(.kind == "CronJob" and .metadata.namespace == "agents" and .metadata.name == "deployer") | .spec]
   | length > 0 and all(.[];
@@ -295,7 +284,15 @@ jq -e -L scripts '
   [.[] | select(tailnet_valid | not) | "\(.kind)/\(.metadata.namespace)/\(.metadata.name)"]
   | unique | if length == 0 then true else error(join(", ")) end
 ' "$work/rendered.json" >/dev/null || fail 'unexpected tailnet exposure'
-./node_modules/.bin/vitest run --root deploy/tailscale tests/exposure.test.ts
+}
+
+check_kustomize_contracts() {
+  echo '==> Console Knowledge access and Tailnet exposure contracts'
+  local knowledge=policies/tests/console-knowledge.test.ts
+  local exposure=tailscale/tests/exposure.test.ts
+  [[ -f "deploy/$knowledge" ]] || fail "missing contract: deploy/$knowledge"
+  [[ -f "deploy/$exposure" ]] || fail "missing contract: deploy/$exposure"
+  ./node_modules/.bin/vitest run --root deploy "$knowledge" "$exposure"
 }
 
 check_deployer() {
@@ -460,15 +457,20 @@ check_shellcheck >"$work/out-shellcheck.log" 2>&1 &
 p_sc=$!
 check_static >"$work/out-static.log" 2>&1 &
 p_st=$!
+check_personal_skills >"$work/out-personal-skills.log" 2>&1 &
+p_ps=$!
 check_kustomize >"$work/out-kustomize.log" 2>&1 &
 p_ku=$!
+check_kustomize_contracts >"$work/out-kustomize-contracts.log" 2>&1 &
+p_kc=$!
 check_deployer >"$work/out-deployer.log" 2>&1 &
 p_de=$!
 check_gitleaks >"$work/out-gitleaks.log" 2>&1 &
 p_gl=$!
 
 failed=0
-for entry in "shellcheck:$p_sc" "static:$p_st" "kustomize:$p_ku" "deployer:$p_de" "gitleaks:$p_gl"; do
+for entry in "shellcheck:$p_sc" "static:$p_st" "personal-skills:$p_ps" "kustomize:$p_ku" \
+    "kustomize-contracts:$p_kc" "deployer:$p_de" "gitleaks:$p_gl"; do
   name="${entry%%:*}"
   pid="${entry#*:}"
   rc=0
