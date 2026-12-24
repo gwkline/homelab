@@ -4,6 +4,10 @@ import core from "ultracite/oxlint/core";
 
 export default {
   ...core,
+  ignorePatterns: [
+    ...(core.ignorePatterns ?? []),
+    "deploy/work-t3code-desktop/base/work-vm-client.mjs",
+  ],
   overrides: [
     ...(core.overrides ?? []),
     {

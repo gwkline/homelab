@@ -4,6 +4,7 @@ import type {
   StorageTrends,
 } from "@homelab/api/storage";
 
+import { analyzeSharedDisks, volumeKey } from "./shared-disk.ts";
 import { formatBytes } from "./storage-number-format.ts";
 import {
   fastestChangeOf,
@@ -75,6 +76,10 @@ export const MachinePressure = Page.fragment(
             h.div.class("storage-pressure-list").children(
               rows.map(([node, row]) => {
                 const observation = observationOf(row.volume, node);
+                const shared = analyzeSharedDisks(
+                  props.snapshot.volumes,
+                  node
+                ).byVolume.get(volumeKey(row.volume));
                 const used = observedNumber(
                   observation?.used ?? { _tag: "missing" }
                 );
@@ -95,11 +100,12 @@ export const MachinePressure = Page.fragment(
                       .class("storage-pressure-label")
                       .children(
                         h.strong.children(node),
-                        h.a
-                          .attrs({ href })
-                          .children(
-                            `${row.volume.namespace}/${row.volume.claim}`
-                          )
+                        h.a.attrs({ href }).children(volumeKey(row.volume)),
+                        shared === undefined
+                          ? null
+                          : h.span
+                              .class("storage-shared-disk")
+                              .children(`+ ${shared.count - 1} sharing disk`)
                       ),
                     h.progress.attrs({
                       "aria-label": `${node}, ${row.volume.namespace}/${row.volume.claim}: ${row.percent.toFixed(1)} percent used`,

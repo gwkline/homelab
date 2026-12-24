@@ -796,6 +796,7 @@ const scopeFixtures = [
       workspaces: [
         "apps/console",
         "apps/factory/medic",
+        "apps/factory/orchestrator",
         "apps/factory/reviewer",
         "apps/knowledge",
         "packages/api",
@@ -857,6 +858,7 @@ const scopeFixtures = [
         "apps/hermes",
         "apps/knowledge",
         "deploy/deployer",
+        "deploy/email-classifier",
         "deploy/image-policy",
         "packages/fixtures",
         "packages/process",
@@ -866,6 +868,7 @@ const scopeFixtures = [
         "tools/host-ops",
         "tools/new-job",
         "tools/t3code",
+        "tools/workspace",
       ],
     },
   ],

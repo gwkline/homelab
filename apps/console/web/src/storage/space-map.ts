@@ -8,6 +8,7 @@ interface Entry {
   label: string;
   shortLabel?: string;
   href: string;
+  id?: string;
 }
 
 interface Box {
@@ -97,7 +98,7 @@ export const spaceMap = <M>(
         ),
       ranked.length
         ? h.div.class("space-map-body").children(
-            ...visible.map(({ bytes, href, label, shortLabel }, index) => {
+            ...visible.map(({ bytes, href, id, label, shortLabel }, index) => {
               const box = boxes[index];
               if (!box) {
                 return null;
@@ -118,7 +119,7 @@ export const spaceMap = <M>(
                 );
               const row = href ? h.a.attr("href", href) : h.summary;
               const key = row
-                .key(href || label)
+                .key(id ?? (href || label))
                 .class("space-key")
                 .attrs({ "data-tone": String(index) })
                 .children(
@@ -137,7 +138,7 @@ export const spaceMap = <M>(
                       h.div.class("space-rest").children(
                         ...rest.map((item) =>
                           h.a
-                            .key(item.href)
+                            .key(item.id ?? item.href)
                             .attr("href", item.href)
                             .children(
                               h.span.class("space-name").children(item.label),
