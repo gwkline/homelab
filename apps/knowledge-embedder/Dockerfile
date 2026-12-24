@@ -33,7 +33,7 @@ WORKDIR /app
 ENV NODE_ENV=production
 # @huggingface/transformers is the one package the bundle cannot inline: its
 # native onnxruntime binding is resolved at runtime. Everything else the
-# server imports (effect, hono) is compiled into dist/server.js by esbuild.
+# server imports (including Effect's Node HTTP server) is bundled by esbuild.
 COPY package.json package-lock.json ./
 COPY apps/knowledge-embedder/package.json apps/knowledge-embedder/
 RUN ONNXRUNTIME_NODE_INSTALL=skip npm ci -w apps/knowledge-embedder --omit=dev --no-audit --no-fund \

@@ -9,7 +9,6 @@
  */
 
 import { Clock, Effect, Layer, Schema } from "effect";
-import { HttpRouter, HttpServer } from "effect/http";
 import type { HttpServerRequest } from "effect/http";
 import {
   HttpApi,
@@ -88,8 +87,7 @@ const EmbedderGroup = HttpApiGroup.make("embedder").add(
   })
 );
 
-export const EmbedderApi =
-  HttpApi.make("knowledge-embedder").add(EmbedderGroup);
+const EmbedderApi = HttpApi.make("knowledge-embedder").add(EmbedderGroup);
 
 type BadRequestCode = typeof BadRequestCodes.Type;
 
@@ -240,25 +238,7 @@ const EmbedderGroupLayer = (deps: EmbedderDeps) =>
       .handle("embeddings", ({ request }) => handleEmbeddings(deps, request))
   );
 
-export interface EmbedderApp {
-  readonly dispose: () => Promise<void>;
-  readonly fetch: (request: globalThis.Request) => Promise<globalThis.Response>;
-  readonly request: (
-    path: string,
-    init?: RequestInit
-  ) => Promise<globalThis.Response>;
-}
-
-export const createApp = (deps: EmbedderDeps): EmbedderApp => {
-  const appLayer = HttpApiBuilder.layer(EmbedderApi).pipe(
-    Layer.provide(EmbedderGroupLayer(deps)),
-    Layer.provide(HttpServer.layerServices)
+export const embedderRoutes = (deps: EmbedderDeps) =>
+  HttpApiBuilder.layer(EmbedderApi).pipe(
+    Layer.provide(EmbedderGroupLayer(deps))
   );
-  const web = HttpRouter.toWebHandler(appLayer, { disableLogger: true });
-  return {
-    dispose: web.dispose,
-    fetch: web.handler,
-    request: (path, init) =>
-      web.handler(new Request(new URL(path, "http://localhost"), init)),
-  };
-};

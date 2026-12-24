@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
 
-import { createApp } from "../src/app.ts";
+import { afterEach, it as test } from "@effect/vitest";
+
 import type { Logger } from "../src/log.ts";
+import { openApp } from "./app-fixture.ts";
 
 const noop = (): void => {};
 
@@ -22,8 +23,14 @@ const fakeEmbed = (inputs: string[]): Promise<number[][]> =>
     })
   );
 
-const buildApp = (overrides: Partial<Parameters<typeof createApp>[0]> = {}) =>
-  createApp({
+const disposals: (() => Promise<void>)[] = [];
+
+afterEach(async () => {
+  await Promise.all(disposals.splice(0).map((dispose) => dispose()));
+});
+
+const buildApp = (overrides: Partial<Parameters<typeof openApp>[0]> = {}) => {
+  const app = openApp({
     embed: fakeEmbed,
     isReady: () => true,
     logger,
@@ -31,9 +38,12 @@ const buildApp = (overrides: Partial<Parameters<typeof createApp>[0]> = {}) =>
     model: "BAAI/bge-small-en-v1.5",
     ...overrides,
   });
+  disposals.push(app.dispose);
+  return app;
+};
 
 const post = async (
-  app: ReturnType<typeof createApp>,
+  app: ReturnType<typeof openApp>,
   body: string
 ): Promise<Response> =>
   app.request("/embeddings", {
