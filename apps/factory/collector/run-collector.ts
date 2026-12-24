@@ -5,21 +5,26 @@
 // labels, author_association, updated_at and the pull_request flag; titles
 // reach stdout only truncated and JSON-encoded. See README.md for the full
 // behavior matrix.
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+
+import { NodeRuntime } from "@effect/platform-node";
+import { Console, Effect } from "effect";
+import { FetchHttpClient } from "effect/http";
 
 import { createTokenService } from "../github-app/token-service.ts";
 import type { PermissionRequest } from "../github-app/token-service.ts";
 import {
   ConfigError,
+  configFromEnv,
   FACTORY_LIFECYCLE_LABELS,
-  loadConfig,
   runIdempotencyKey,
 } from "./config.ts";
 import type { CollectorConfig } from "./config.ts";
-import { GitHubClient } from "./github-client.ts";
-import type { IssueRef } from "./github-client.ts";
-import { GitHubApiError } from "./github-errors.ts";
+import { makeGitHubClient } from "./github-client.ts";
+import type { CollectorClient, IssueRef } from "./github-client.ts";
+import { githubError } from "./github-errors.ts";
+import type { GitHubError } from "./github-errors.ts";
 
 // Reads plus the one ledger write (adding the queued label); see
 // docs/github-app.md.
@@ -28,25 +33,6 @@ const COLLECTOR_PERMISSIONS: PermissionRequest = {
   issues: "write",
   metadata: "read",
 };
-
-// Structural, so tests can stub it without HTTP.
-export interface CollectorClient {
-  addLabels: (
-    repo: string,
-    issueNumber: number,
-    labels: string[]
-  ) => Promise<void>;
-  getIssue: (repo: string, issueNumber: number) => Promise<IssueRef | null>;
-  listOpenIssues: (
-    repo: string,
-    options?: { since?: string | null; etag?: string | null }
-  ) => Promise<{
-    issues: IssueRef[];
-    etag: string | null;
-    notModified: boolean;
-    pages: number;
-  }>;
-}
 
 export interface SkipCounts {
   "already-run": number;
@@ -89,14 +75,15 @@ interface TickState {
   wouldQueue: number;
 }
 
-const errText = (error: unknown): string =>
-  error instanceof GitHubApiError ? error.message : "unexpected error";
-
-const fail = (state: TickState, repo: string, message: string): void => {
-  console.error(`[collector] ${repo}: ${message}`);
+const fail = Effect.fnUntraced(function* fail(
+  state: TickState,
+  repo: string,
+  message: string
+) {
+  yield* Console.error(`[collector] ${repo}: ${message}`);
   state.errors.push(`${repo}: ${message}`);
   state.capOrError = true;
-};
+});
 
 // Truncate, then JSON-encode, so control characters and quotes can never
 // break the log line.
@@ -145,30 +132,29 @@ const classifySkip = (
   return null;
 };
 
-const queueCandidate = async (
+const queueCandidate = Effect.fnUntraced(function* queueCandidate(
   config: CollectorConfig,
   client: CollectorClient,
   repo: string,
   issue: IssueRef,
   state: TickState
-): Promise<void> => {
+) {
   // The listing can be seconds stale: re-read so an issue claimed or closed
   // meanwhile is not queued again.
-  let fresh: IssueRef | null;
-  try {
-    fresh = await client.getIssue(repo, issue.number);
-  } catch (error) {
-    if (error instanceof GitHubApiError && error.status === 404) {
+  const recheck = yield* Effect.result(client.getIssue(repo, issue.number));
+  if (recheck._tag === "Failure") {
+    if (recheck.failure.status === 404) {
       state.skipped["not-found"] += 1;
       return;
     }
-    fail(
+    yield* fail(
       state,
       repo,
-      `recheck failed for #${issue.number} (${errText(error)})`
+      `recheck failed for #${issue.number} (${recheck.failure.message})`
     );
     return;
   }
+  const fresh = recheck.success;
   if (fresh === null) {
     state.skipped["not-found"] += 1;
     return;
@@ -188,27 +174,32 @@ const queueCandidate = async (
   const detail = `title=${logTitle(fresh.title)} profile=${config.defaultProfile} rule=${config.ruleVersion} key=${key}`;
   if (config.dryRun) {
     state.wouldQueue += 1;
-    console.log(
+    yield* Console.log(
       `[collector] ${repo}#${fresh.number}: would create Run (dry run) ${detail}`
     );
     return;
   }
-  try {
-    await client.addLabels(repo, fresh.number, [config.queuedLabel]);
-  } catch (error) {
-    fail(state, repo, `queue failed for #${fresh.number} (${errText(error)})`);
+  const queued = yield* Effect.result(
+    client.addLabels(repo, fresh.number, [config.queuedLabel])
+  );
+  if (queued._tag === "Failure") {
+    yield* fail(
+      state,
+      repo,
+      `queue failed for #${fresh.number} (${queued.failure.message})`
+    );
     return;
   }
   state.queued += 1;
-  console.log(
+  yield* Console.log(
     `[collector] ${repo}#${fresh.number}: Run created (queued) ${detail}`
   );
-};
+});
 
-export const collectTick = async (
+export const collectTick = Effect.fnUntraced(function* collectTick(
   config: CollectorConfig,
   client: CollectorClient
-): Promise<TickResult> => {
+): Effect.fn.Return<TickResult> {
   const state: TickState = {
     capOrError: false,
     errors: [],
@@ -221,21 +212,22 @@ export const collectTick = async (
   let maxSeenUpdatedAt: string | null = null;
 
   for (const repo of config.repos) {
-    let page;
-    try {
-      page = await client.listOpenIssues(repo, { since: config.since });
-    } catch (error) {
-      fail(state, repo, `list failed (${errText(error)})`);
+    const listing = yield* Effect.result(
+      client.listOpenIssues(repo, { since: config.since })
+    );
+    if (listing._tag === "Failure") {
+      yield* fail(state, repo, `list failed (${listing.failure.message})`);
       continue;
     }
+    const page = listing.success;
 
     if (page.notModified) {
-      console.log(`[collector] ${repo}: not modified since cursor`);
+      yield* Console.log(`[collector] ${repo}: not modified since cursor`);
       reposOk += 1;
       continue;
     }
     if (page.pages >= config.maxPages && page.issues.length > 0) {
-      console.log(
+      yield* Console.log(
         `[collector] ${repo}: pagination cap (${page.pages} pages) — cursor will not advance this tick`
       );
       state.capOrError = true;
@@ -255,7 +247,7 @@ export const collectTick = async (
         state.skipped[preSkip] += 1;
         continue;
       }
-      await queueCandidate(config, client, repo, issue, state);
+      yield* queueCandidate(config, client, repo, issue, state);
     }
     reposOk += 1;
   }
@@ -279,7 +271,7 @@ export const collectTick = async (
     tick: "complete",
     wouldQueue: state.wouldQueue,
   };
-  console.log(`[collector] summary ${JSON.stringify(summary)}`);
+  yield* Console.log(`[collector] summary ${JSON.stringify(summary)}`);
   return {
     errors: state.errors,
     nextSince,
@@ -289,86 +281,110 @@ export const collectTick = async (
     skipped: state.skipped,
     wouldQueue: state.wouldQueue,
   };
-};
+});
 
 // Prefers a short-lived App installation token; falls back to GH_TOKEN.
-export const createTokenProvider = (
-  env: NodeJS.ProcessEnv
-): { mode: "app" | "pat"; token: () => Promise<string> } => {
-  const appId = (env.GITHUB_APP_ID ?? "").trim();
-  const installationId = (env.GITHUB_APP_INSTALLATION_ID ?? "").trim();
-  const keyFile = (env.GITHUB_APP_PRIVATE_KEY_FILE ?? "").trim();
-  const inlineKey = (env.GITHUB_APP_PRIVATE_KEY ?? "").trim();
-  if (appId.length > 0 && installationId.length > 0) {
-    if (keyFile.length === 0 && inlineKey.length === 0) {
-      throw new ConfigError(
-        "GITHUB_APP_ID/GITHUB_APP_INSTALLATION_ID set but no private key (set GITHUB_APP_PRIVATE_KEY_FILE)"
+export const createTokenProvider = Effect.fnUntraced(
+  function* createTokenProvider(
+    env: NodeJS.ProcessEnv
+  ): Effect.fn.Return<
+    { mode: "app" | "pat"; token: Effect.Effect<string, GitHubError> },
+    ConfigError
+  > {
+    const appId = (env.GITHUB_APP_ID ?? "").trim();
+    const installationId = (env.GITHUB_APP_INSTALLATION_ID ?? "").trim();
+    const keyFile = (env.GITHUB_APP_PRIVATE_KEY_FILE ?? "").trim();
+    const inlineKey = (env.GITHUB_APP_PRIVATE_KEY ?? "").trim();
+    if (appId.length > 0 && installationId.length > 0) {
+      if (keyFile.length === 0 && inlineKey.length === 0) {
+        return yield* new ConfigError({
+          message:
+            "GITHUB_APP_ID/GITHUB_APP_INSTALLATION_ID set but no private key (set GITHUB_APP_PRIVATE_KEY_FILE)",
+        });
+      }
+      const privateKey =
+        keyFile.length > 0
+          ? yield* Effect.try({
+              catch: () =>
+                new ConfigError({
+                  message: "cannot read GITHUB_APP_PRIVATE_KEY_FILE",
+                }),
+              try: () => readFileSync(keyFile, "utf-8").trim(),
+            })
+          : inlineKey;
+      const options: Parameters<typeof createTokenService>[1] = {};
+      const apiBase = (env.GITHUB_API_BASE ?? "").trim();
+      if (apiBase.length > 0) {
+        options.apiBase = apiBase;
+      }
+      const service = yield* Effect.try({
+        catch: () =>
+          new ConfigError({ message: "invalid GitHub App credentials" }),
+        try: () =>
+          createTokenService({ appId, installationId, privateKey }, options),
+      });
+      yield* Console.log(
+        "[collector] github access: App installation token (short-lived, scoped)"
       );
+      return {
+        mode: "app",
+        token: Effect.tryPromise({
+          catch: () =>
+            githubError(
+              "auth",
+              "cannot obtain a GitHub App installation token"
+            ),
+          try: () => service.getToken(COLLECTOR_PERMISSIONS),
+        }).pipe(Effect.map((minted) => minted.token)),
+      };
     }
-    const privateKey =
-      keyFile.length > 0 ? readFileSync(keyFile, "utf-8").trim() : inlineKey;
-    const options: Parameters<typeof createTokenService>[1] = {};
-    const apiBase = (env.GITHUB_API_BASE ?? "").trim();
-    if (apiBase.length > 0) {
-      options.apiBase = apiBase;
+    const pat = (env.GH_TOKEN ?? env.GITHUB_TOKEN ?? "").trim();
+    if (pat.length === 0) {
+      return yield* new ConfigError({
+        message:
+          "no GitHub access configured: set GITHUB_APP_ID + GITHUB_APP_INSTALLATION_ID + GITHUB_APP_PRIVATE_KEY_FILE (preferred) or GH_TOKEN (transitional fallback)",
+      });
     }
-    const service = createTokenService(
-      { appId, installationId, privateKey },
-      options
+    yield* Console.log(
+      "[collector] github access: static GH_TOKEN fallback (transitional; migrate to the GitHub App per docs/github-app.md)"
     );
-    console.log(
-      "[collector] github access: App installation token (short-lived, read-scoped)"
-    );
-    return {
-      mode: "app",
-      token: async () => {
-        const minted = await service.getToken(COLLECTOR_PERMISSIONS);
-        return minted.token;
-      },
-    };
+    return { mode: "pat", token: Effect.succeed(pat) };
   }
-  const pat = (env.GH_TOKEN ?? env.GITHUB_TOKEN ?? "").trim();
-  if (pat.length === 0) {
-    throw new ConfigError(
-      "no GitHub access configured: set GITHUB_APP_ID + GITHUB_APP_INSTALLATION_ID + GITHUB_APP_PRIVATE_KEY_FILE (preferred) or GH_TOKEN (transitional fallback)"
-    );
-  }
-  console.log(
-    "[collector] github access: static GH_TOKEN fallback (transitional; migrate to the GitHub App per docs/github-app.md)"
+);
+
+const reportConfigError = (error: ConfigError) =>
+  Console.error(`[collector] config: ${error.message}`).pipe(
+    Effect.as(error.exitCode)
   );
-  return { mode: "pat", token: (): Promise<string> => Promise.resolve(pat) };
-};
 
-const main = async (): Promise<void> => {
-  let config: CollectorConfig;
-  try {
-    config = loadConfig(process.env);
-  } catch (error) {
-    if (error instanceof ConfigError) {
-      console.error(`[collector] config: ${error.message}`);
-      process.exitCode = error.exitCode;
-      return;
-    }
-    throw error;
-  }
-  const { token } = createTokenProvider(process.env);
-  const client = new GitHubClient({
-    apiBase: config.apiBase,
-    maxPages: config.maxPages,
-    maxRetries: config.maxRetries,
-    tokenProvider: token,
-  });
-  const result = await collectTick(config, client);
-  // Healthy repos were still processed; the non-zero exit keeps the failure
-  // visible in CronJob history.
-  if (result.errors.length > 0) {
-    process.exitCode = 1;
-  }
-};
+export const runCollector = Effect.fnUntraced(
+  function* runCollector(env: NodeJS.ProcessEnv) {
+    const config = yield* configFromEnv(env);
+    const { token } = yield* createTokenProvider(env);
+    const client = yield* makeGitHubClient({
+      apiBase: config.apiBase,
+      maxPages: config.maxPages,
+      maxRetries: config.maxRetries,
+      token,
+    });
+    const result = yield* collectTick(config, client);
+    return result.errors.length > 0 ? 1 : 0;
+  },
+  Effect.catchTag("ConfigError", reportConfigError)
+);
 
-const invokedDirectly =
+if (
   process.argv[1] !== undefined &&
-  import.meta.url === pathToFileURL(process.argv[1]).href;
-if (invokedDirectly) {
-  await main();
+  import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href
+) {
+  NodeRuntime.runMain(
+    runCollector(process.env).pipe(
+      Effect.provide(FetchHttpClient.layer),
+      Effect.tap((code) =>
+        Effect.sync(() => {
+          process.exitCode = code;
+        })
+      )
+    )
+  );
 }

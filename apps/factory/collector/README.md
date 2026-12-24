@@ -3,7 +3,7 @@
 Polls selected GitHub repositories for eligible issues and admits them into the factory by adding `factory/queued`.
 
 - **Ledger**: GitHub labels (ADR-003). The collector talks only to the GitHub REST API; it never touches Kubernetes or reads issue content.
-- **Credentials**: a short-lived, read-scoped GitHub App installation token from `apps/factory/github-app/token-service.ts`, falling back to `GH_TOKEN` (see `docs/github-app.md`).
+- **Credentials**: a short-lived GitHub App installation token scoped to issue admission, falling back to `GH_TOKEN` (see `docs/github-app.md`).
 
 ## Configuration (CronJob env, `deploy/factory/base/collector-cronjob.yaml`)
 
@@ -50,7 +50,7 @@ An issue is eligible when **all** of these hold:
 
 - `FACTORY_SINCE` empty = full scan. The cursor is an optimization, never a correctness mechanism.
 - Each tick ends with a `summary` JSON line including `nextSince`. It advances only when every repo listed completely, so a failed or pagination-capped tick never skips work.
-- The client sends `If-None-Match` and honors `304`. In one-shot CronJob mode the ETag cache lives only within a tick.
+- The client accepts an ETag for the first page of the same listing query and honors `304`. The one-shot CronJob does not persist ETags across ticks.
 
 ## Hostile inputs and failures
 
@@ -64,4 +64,4 @@ An issue is eligible when **all** of these hold:
 npm test -w apps/factory/collector
 ```
 
-GitHub is faked two ways: an in-memory server behind `fetch` (client tests) and a fake client (tick behavior tests). No network, no real tokens.
+Client tests inject fake Fetch into Effect's HTTP layer and control retry time through Effect's clock. Tick tests use a fake collector client. No network, no real tokens.

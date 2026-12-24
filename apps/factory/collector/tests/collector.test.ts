@@ -3,14 +3,27 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
+import { Effect } from "effect";
+import { FetchHttpClient } from "effect/http";
+
 import {
+  configFromEnv,
   FACTORY_LIFECYCLE_LABELS,
-  loadConfig,
   runIdempotencyKey,
 } from "../config.ts";
-import type { IssueRef } from "../github-client.ts";
-import { collectTick, createTokenProvider } from "../run-collector.ts";
-import type { CollectorClient } from "../run-collector.ts";
+import type { CollectorConfig } from "../config.ts";
+import type { CollectorClient, IssueRef } from "../github-client.ts";
+import { githubError } from "../github-errors.ts";
+import {
+  collectTick as tick,
+  createTokenProvider,
+  runCollector,
+} from "../run-collector.ts";
+
+const loadConfig = (env: NodeJS.ProcessEnv) =>
+  Effect.runSync(configFromEnv(env));
+const collectTick = (config: CollectorConfig, client: CollectorClient) =>
+  Effect.runPromise(tick(config, client));
 
 const issueRef = (number: number, extra: Partial<IssueRef> = {}): IssueRef => ({
   authorAssociation: "OWNER",
@@ -38,20 +51,24 @@ const fakeClient = (
 ): { calls: Call[]; client: CollectorClient } => {
   const calls: Call[] = [];
   const client: CollectorClient = {
-    addLabels: async (repo, issueNumber, labels) => {
-      calls.push({ kind: "add", labels, number: issueNumber, repo });
-    },
-    getIssue: async (repo, issueNumber) =>
-      repos.get(repo)?.find((i) => i.number === issueNumber) ?? null,
-    listOpenIssues: async (repo) => {
-      calls.push({ kind: "list", repo });
-      return {
-        etag: '"e1"',
-        issues: [...(repos.get(repo) ?? [])],
-        notModified: false,
-        pages: 1,
-      };
-    },
+    addLabels: (repo, issueNumber, labels) =>
+      Effect.sync(() => {
+        calls.push({ kind: "add", labels, number: issueNumber, repo });
+      }),
+    getIssue: (repo, issueNumber) =>
+      Effect.sync(
+        () => repos.get(repo)?.find((i) => i.number === issueNumber) ?? null
+      ),
+    listOpenIssues: (repo) =>
+      Effect.sync(() => {
+        calls.push({ kind: "list", repo });
+        return {
+          etag: '"e1"',
+          issues: [...(repos.get(repo) ?? [])],
+          notModified: false,
+          pages: 1,
+        };
+      }),
     ...overrides,
   };
   return { calls, client };
@@ -187,7 +204,7 @@ test("a labelled issue whose author is not a collaborator is skipped", async () 
 test("race narrowing: issue closed between list and write is skipped", async () => {
   const repos = new Map([["o/r", [issueRef(1)]]]);
   const { calls, client } = fakeClient(repos, {
-    getIssue: async () => issueRef(1, { state: "closed" }),
+    getIssue: () => Effect.succeed(issueRef(1, { state: "closed" })),
   });
   const result = await collectTick(loadConfig(baseEnv), client);
   assert.equal(result.queued, 0);
@@ -198,7 +215,8 @@ test("race narrowing: issue closed between list and write is skipped", async () 
 test("race narrowing: issue claimed between list and write is skipped", async () => {
   const repos = new Map([["o/r", [issueRef(1)]]]);
   const { calls, client } = fakeClient(repos, {
-    getIssue: async () => issueRef(1, { labels: ["factory/in-progress"] }),
+    getIssue: () =>
+      Effect.succeed(issueRef(1, { labels: ["factory/in-progress"] })),
   });
   const result = await collectTick(loadConfig(baseEnv), client);
   assert.equal(result.queued, 0);
@@ -238,12 +256,13 @@ test("untrusted titles are never executed or interpolated — only logged", asyn
 test("pagination cap keeps the cursor conservative", async () => {
   const repos = new Map([["o/r", [issueRef(1)]]]);
   const { client } = fakeClient(repos, {
-    listOpenIssues: async () => ({
-      etag: '"e1"',
-      issues: [issueRef(1)],
-      notModified: false,
-      pages: 10,
-    }),
+    listOpenIssues: () =>
+      Effect.succeed({
+        etag: '"e1"',
+        issues: [issueRef(1)],
+        notModified: false,
+        pages: 10,
+      }),
   });
   const config = loadConfig(baseEnv);
   const result = await collectTick(config, client);
@@ -265,18 +284,23 @@ test("cursor advances to the newest update when every repo completed", async () 
 test("repo failure isolates other repos and keeps the cursor", async () => {
   const repos = new Map([["o/b", [issueRef(2)]]]);
   const { calls, client } = fakeClient(repos, {
-    listOpenIssues: async (repo) => {
-      if (repo === "o/a") {
-        throw new Error("boom");
-      }
-      calls.push({ kind: "list", repo });
-      return {
-        etag: null,
-        issues: [...(repos.get(repo) ?? [])],
-        notModified: false,
-        pages: 1,
-      };
-    },
+    listOpenIssues: (repo) =>
+      Effect.gen(function* listOpenIssues() {
+        if (repo === "o/a") {
+          return yield* githubError(
+            "server",
+            "GitHub API server error (HTTP 503)",
+            503
+          );
+        }
+        calls.push({ kind: "list", repo });
+        return {
+          etag: null,
+          issues: [...(repos.get(repo) ?? [])],
+          notModified: false,
+          pages: 1,
+        };
+      }),
   });
   const config = loadConfig({ ...baseEnv, FACTORY_REPOS: "o/a,o/b" });
   const result = await collectTick(config, client);
@@ -289,7 +313,7 @@ test("repo failure isolates other repos and keeps the cursor", async () => {
 test("404 on recheck counts as not-found, not an error", async () => {
   const repos = new Map([["o/r", [issueRef(1)]]]);
   const { calls, client } = fakeClient(repos, {
-    getIssue: async () => null,
+    getIssue: () => Effect.fail(githubError("http", "Not Found", 404)),
   });
   const result = await collectTick(loadConfig(baseEnv), client);
   assert.equal(result.queued, 0);
@@ -299,24 +323,88 @@ test("404 on recheck counts as not-found, not an error", async () => {
 });
 
 test("token provider prefers the App and falls back to GH_TOKEN", async () => {
-  const app = createTokenProvider({
-    GITHUB_APP_ID: "123",
-    GITHUB_APP_INSTALLATION_ID: "456",
-    GITHUB_APP_PRIVATE_KEY:
-      "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----",
-    GITHUB_API_BASE: "https://github.example/api/v3",
-  });
+  const app = await Effect.runPromise(
+    createTokenProvider({
+      GITHUB_APP_ID: "123",
+      GITHUB_APP_INSTALLATION_ID: "456",
+      GITHUB_APP_PRIVATE_KEY:
+        "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----",
+      GITHUB_API_BASE: "https://github.example/api/v3",
+    })
+  );
   assert.equal(app.mode, "app");
 
-  const pat = createTokenProvider({ GH_TOKEN: "ghs_test" });
+  const pat = await Effect.runPromise(
+    createTokenProvider({ GH_TOKEN: "ghs_test" })
+  );
   assert.equal(pat.mode, "pat");
-  assert.equal(await pat.token(), "ghs_test");
+  assert.equal(await Effect.runPromise(pat.token), "ghs_test");
 
-  assert.throws(
-    () => createTokenProvider({}),
+  await assert.rejects(
+    Effect.runPromise(createTokenProvider({})),
     (error: unknown) =>
       error instanceof Error &&
       /no GitHub access configured/u.test(error.message)
+  );
+});
+
+test("a 304 keeps the cursor without rechecking or writing", async () => {
+  const { calls, client } = fakeClient(new Map(), {
+    listOpenIssues: () =>
+      Effect.succeed({ etag: '"e1"', issues: [], notModified: true, pages: 0 }),
+  });
+  const since = "2026-09-01T00:00:00.000Z";
+  const result = await collectTick(
+    loadConfig({ ...baseEnv, FACTORY_SINCE: since }),
+    client
+  );
+  assert.equal(result.nextSince, since);
+  assert.equal(result.reposOk, 1);
+  assert.equal(result.seen, 0);
+  assert.deepEqual(calls, []);
+});
+
+test("recheck and write failures do not prevent later issues from queuing", async () => {
+  const { client } = fakeClient(
+    new Map([["o/r", [issueRef(1), issueRef(2), issueRef(3)]]]),
+    {
+      getIssue: (_, number) =>
+        number === 1
+          ? Effect.fail(githubError("server", "cannot recheck", 503))
+          : Effect.succeed(issueRef(number)),
+      addLabels: (_, number) =>
+        number === 2
+          ? Effect.fail(githubError("http", "cannot add label", 403))
+          : Effect.void,
+    }
+  );
+  const result = await collectTick(loadConfig(baseEnv), client);
+  assert.equal(result.queued, 1);
+  assert.equal(result.nextSince, null);
+  assert.deepEqual(result.errors, [
+    "o/r: recheck failed for #1 (cannot recheck)",
+    "o/r: queue failed for #2 (cannot add label)",
+  ]);
+});
+
+const runWithResponse = (env: NodeJS.ProcessEnv, response: Response) =>
+  Effect.runPromise(
+    runCollector(env).pipe(
+      Effect.provide(FetchHttpClient.layer),
+      Effect.provideService(FetchHttpClient.Fetch, () =>
+        Promise.resolve(response)
+      )
+    )
+  );
+
+test("collector returns config, empty success, and failed-tick exit codes", async () => {
+  assert.equal(await runWithResponse({}, new Response("[]")), 78);
+  assert.equal(await runWithResponse(baseEnv, new Response("[]")), 78);
+  const env = { ...baseEnv, GH_TOKEN: "test-token" };
+  assert.equal(await runWithResponse(env, new Response("[]")), 0);
+  assert.equal(
+    await runWithResponse(env, new Response(null, { status: 403 })),
+    1
   );
 });
 

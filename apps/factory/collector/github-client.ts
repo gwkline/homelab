@@ -1,17 +1,14 @@
-// GitHub REST client for the collector: paginated, ETag-aware, and retrying
-// rate limits (honoring Retry-After / x-ratelimit-reset) and 5xx with capped
-// exponential backoff. Exhausted retries throw GitHubApiError so the tick
-// fails visibly.
-import { promisify } from "node:util";
+import { Console, Duration, Effect, Option, Schedule, Schema } from "effect";
+import {
+  Headers,
+  HttpClient,
+  HttpClientRequest,
+  HttpClientResponse,
+} from "effect/http";
 
-import { GitHubApiError } from "./github-errors.ts";
-
-export { GitHubApiError } from "./github-errors.ts";
-
-const defaultSleep = promisify(setTimeout) as (ms: number) => Promise<void>;
+import { GitHubError, githubError, isRetryable } from "./github-errors.ts";
 
 export interface IssueRef {
-  /** The author's relation to the repo (OWNER, MEMBER, COLLABORATOR, NONE…). */
   authorAssociation: string;
   isPullRequest: boolean;
   labels: string[];
@@ -22,348 +19,356 @@ export interface IssueRef {
 }
 
 export interface ListIssuesResult {
-  /** ETag of the final page response — pass back for conditional GETs. */
+  /** The first page's validator, scoped to the original listing query. */
   etag: string | null;
   issues: IssueRef[];
-  /** True when GitHub answered 304 Not Modified (issues is empty then). */
   notModified: boolean;
-  /** Number of pages fetched (1+; 0 when served from a 304). */
+  /** Number of pages fetched, or zero on a first-page 304. */
   pages: number;
+}
+
+export interface CollectorClient {
+  addLabels: (
+    repo: string,
+    issueNumber: number,
+    labels: string[]
+  ) => Effect.Effect<void, GitHubError>;
+  getIssue: (
+    repo: string,
+    issueNumber: number
+  ) => Effect.Effect<IssueRef | null, GitHubError>;
+  listOpenIssues: (
+    repo: string,
+    options?: { since?: string | null; etag?: string | null }
+  ) => Effect.Effect<ListIssuesResult, GitHubError>;
 }
 
 export interface GitHubClientOptions {
   apiBase: string;
-  /** Base delay for exponential backoff in ms (default 1000). */
   backoffMs?: number;
-  fetchImpl?: typeof fetch;
-  /** Pagination safety cap (default 10). */
   maxPages?: number;
-  /** Transient-failure retry cap per request (default 4). */
   maxRetries?: number;
-  /** Ceiling on any single wait in ms (default 60_000). */
   maxWaitMs?: number;
-  /** Injectable sleep for tests. */
-  sleep?: (ms: number) => Promise<void>;
-  tokenProvider: () => Promise<string>;
+  token: Effect.Effect<string, GitHubError>;
 }
 
-interface RawIssue {
-  author_association?: unknown;
-  labels?: unknown;
-  number?: unknown;
-  pull_request?: unknown;
-  state?: unknown;
-  title?: unknown;
-  updated_at?: unknown;
+interface GitHubRequest {
+  body?: unknown;
+  method: "GET" | "POST";
+  path: string;
+  query?: Record<string, string>;
 }
 
-// Labels arrive as plain strings or {name} objects depending on endpoint.
-const labelName = (label: unknown): string | null => {
-  if (typeof label === "string") {
-    return label;
-  }
-  if (
-    typeof label === "object" &&
-    label !== null &&
-    "name" in label &&
-    typeof (label as { name: unknown }).name === "string"
-  ) {
-    return (label as { name: string }).name;
-  }
-  return null;
+const headerValue = (
+  response: HttpClientResponse.HttpClientResponse,
+  name: string
+): string | null => Option.getOrNull(Headers.get(response.headers, name));
+
+const headerSeconds = (
+  response: HttpClientResponse.HttpClientResponse,
+  name: string
+): number | undefined => {
+  const value = headerValue(response, name);
+  return value !== null && /^\d+$/u.test(value) ? Number(value) : undefined;
 };
 
-const asIssueRef = (raw: RawIssue): IssueRef | null => {
-  if (
-    typeof raw.number !== "number" ||
-    (raw.state !== "open" && raw.state !== "closed") ||
-    typeof raw.updated_at !== "string" ||
-    typeof raw.title !== "string"
-  ) {
-    return null;
-  }
-  const labels = Array.isArray(raw.labels)
-    ? raw.labels.map(labelName).filter((name): name is string => name !== null)
-    : [];
-  return {
-    // Missing or malformed reads as an outsider, never as a collaborator.
-    authorAssociation:
-      typeof raw.author_association === "string"
-        ? raw.author_association
-        : "NONE",
-    isPullRequest: raw.pull_request !== undefined && raw.pull_request !== null,
-    labels,
-    number: raw.number,
-    state: raw.state,
-    title: raw.title,
-    updatedAt: raw.updated_at,
+const classifyFailure = (response: HttpClientResponse.HttpClientResponse) => {
+  const { status } = response;
+  const retryAfterSeconds = headerSeconds(response, "retry-after");
+  const primaryLimit =
+    (status === 403 || status === 429) &&
+    headerValue(response, "x-ratelimit-remaining") === "0";
+  const rateLimitResetSeconds = primaryLimit
+    ? headerSeconds(response, "x-ratelimit-reset")
+    : undefined;
+  const hints = {
+    ...(rateLimitResetSeconds === undefined ? {} : { rateLimitResetSeconds }),
+    ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }),
   };
+  if (
+    primaryLimit ||
+    status === 429 ||
+    (status === 403 && retryAfterSeconds !== undefined)
+  ) {
+    return new GitHubError({
+      ...hints,
+      kind: "rate-limit",
+      message: `GitHub rate limit hit (HTTP ${status})`,
+      status,
+    });
+  }
+  if (status >= 500) {
+    return new GitHubError({
+      ...hints,
+      kind: "server",
+      message: `GitHub API server error (HTTP ${status})`,
+      status,
+    });
+  }
+  return githubError(
+    status === 401 ? "auth" : "http",
+    `GitHub API request failed (HTTP ${status})`,
+    status
+  );
 };
 
-/** Extracts `Link: <url>; rel="next"` from a response header value. */
 export const nextPageUrl = (linkHeader: string | null): string | null => {
   if (linkHeader === null) {
     return null;
   }
   for (const part of linkHeader.split(",")) {
     const match = /^\s*<(?<url>[^>]+)>\s*;.*rel="next"/u.exec(part);
-    if (match?.groups?.url) {
+    if (match?.groups?.url !== undefined) {
       return match.groups.url;
     }
   }
   return null;
 };
 
-const classifyFailure = (response: Response): GitHubApiError => {
-  const remaining = response.headers.get("x-ratelimit-remaining");
-  const retryAfter = response.headers.get("retry-after");
-  const primaryRateLimit =
-    (response.status === 403 || response.status === 429) && remaining === "0";
-  const secondaryRateLimit =
-    response.status === 429 || (response.status === 403 && retryAfter !== null);
-  if (primaryRateLimit || secondaryRateLimit) {
-    return new GitHubApiError(
-      "rate-limit",
-      response.status,
-      `GitHub rate limit hit (HTTP ${response.status})`
-    );
+const urlForRequest = (
+  apiBase: string,
+  { path, query }: GitHubRequest
+): string | null => {
+  if (path.startsWith("http://") || path.startsWith("https://")) {
+    return path.startsWith(`${apiBase}/`) ? path : null;
   }
-  if (response.status >= 500) {
-    return new GitHubApiError(
-      "server",
-      response.status,
-      `GitHub API server error (HTTP ${response.status})`
-    );
+  if (!path.startsWith("/")) {
+    return null;
   }
-  return new GitHubApiError(
-    "http",
-    response.status,
-    `GitHub API request failed (HTTP ${response.status})`
-  );
+  const search = new URLSearchParams(query).toString();
+  return `${apiBase}${path}${search === "" ? "" : `?${search}`}`;
 };
 
-export class GitHubClient {
-  private readonly apiBase: string;
-  private readonly backoffMs: number;
-  private readonly fetchImpl: typeof fetch;
-  private readonly maxPages: number;
-  private readonly maxRetries: number;
-  private readonly maxWaitMs: number;
-  private readonly sleep: (ms: number) => Promise<void>;
-  private readonly tokenProvider: () => Promise<string>;
+const Label = Schema.Union([
+  Schema.String,
+  Schema.Struct({ name: Schema.String }),
+]);
+const Issue = Schema.Struct({
+  author_association: Schema.optionalKey(Schema.Unknown),
+  labels: Schema.optionalKey(Schema.Unknown),
+  number: Schema.Number,
+  pull_request: Schema.optionalKey(Schema.Unknown),
+  state: Schema.Literals(["open", "closed"]),
+  title: Schema.String,
+  updated_at: Schema.String,
+});
+const decodeIssue = Schema.decodeUnknownOption(Issue);
+const decodeLabel = Schema.decodeUnknownOption(Label);
+const decodeArray = Schema.decodeUnknownOption(Schema.Array(Schema.Unknown));
 
-  constructor(options: GitHubClientOptions) {
-    this.apiBase = options.apiBase.replace(/\/+$/u, "");
-    this.backoffMs = options.backoffMs ?? 1000;
-    this.fetchImpl = options.fetchImpl ?? fetch;
-    this.maxPages = options.maxPages ?? 10;
-    this.maxRetries = options.maxRetries ?? 4;
-    this.maxWaitMs = options.maxWaitMs ?? 60_000;
-    this.sleep = options.sleep ?? defaultSleep;
-    this.tokenProvider = options.tokenProvider;
-  }
+const asIssueRef = (raw: unknown): IssueRef | null =>
+  Option.match(decodeIssue(raw), {
+    onNone: () => null,
+    onSome: (issue) => ({
+      authorAssociation:
+        typeof issue.author_association === "string"
+          ? issue.author_association
+          : "NONE",
+      isPullRequest:
+        issue.pull_request !== undefined && issue.pull_request !== null,
+      labels: Option.getOrElse(decodeArray(issue.labels), () => []).flatMap(
+        (label) =>
+          Option.match(decodeLabel(label), {
+            onNone: () => [],
+            onSome: (value) => [typeof value === "string" ? value : value.name],
+          })
+      ),
+      number: issue.number,
+      state: issue.state,
+      title: issue.title,
+      updatedAt: issue.updated_at,
+    }),
+  });
 
-  private url(path: string, query: Record<string, string> = {}): string {
-    const search = new URLSearchParams(query).toString();
-    return `${this.apiBase}${path}${search.length > 0 ? `?${search}` : ""}`;
-  }
+const readJson = <S extends Schema.Codec<unknown, unknown, never, never>>(
+  response: HttpClientResponse.HttpClientResponse,
+  schema: S
+): Effect.Effect<S["Type"], GitHubError> =>
+  HttpClientResponse.schemaBodyJson(schema)(response).pipe(
+    Effect.mapError(() =>
+      githubError(
+        "decode",
+        "GitHub API returned a malformed answer",
+        response.status
+      )
+    )
+  );
 
-  // One request with retry/backoff; returns null on 304 Not Modified.
-  private async request(
-    method: "GET" | "POST" | "PATCH",
+export const makeGitHubClient = Effect.fnUntraced(function* makeGitHubClient(
+  options: GitHubClientOptions
+) {
+  const http = yield* HttpClient.HttpClient;
+  const {
+    backoffMs = 1000,
+    maxPages = 10,
+    maxRetries = 4,
+    maxWaitMs = 60_000,
+  } = options;
+  const apiBase = options.apiBase.replace(/\/+$/u, "");
+
+  const send = Effect.fnUntraced(function* send(
+    input: GitHubRequest,
     url: string,
-    body: string | null,
-    etag: string | null,
-    requestLabel: string
-  ): Promise<Response | null> {
-    let attempt = 0;
-    let lastError: GitHubApiError = new GitHubApiError(
-      "http",
-      0,
-      "GitHub API request failed (exhausted)"
-    );
-    for (;;) {
-      const token = await this.tokenProvider();
-      const headers: Record<string, string> = {
+    etag: string | null
+  ) {
+    const token = yield* options.token;
+    let outgoing = HttpClientRequest.make(input.method)(url).pipe(
+      HttpClientRequest.setHeaders({
         accept: "application/vnd.github+json",
         authorization: `Bearer ${token}`,
         "user-agent": "factory-collector",
         "x-github-api-version": "2022-11-28",
-        ...(body === null ? {} : { "content-type": "application/json" }),
+        ...(etag === null ? {} : { "if-none-match": etag }),
+      })
+    );
+    if (input.body !== undefined) {
+      outgoing = yield* HttpClientRequest.bodyJson(outgoing, input.body).pipe(
+        Effect.mapError(() =>
+          githubError("config", "the GitHub request body cannot be encoded")
+        )
+      );
+    }
+    const answer = yield* http.execute(outgoing).pipe(
+      Effect.timeoutOption(Duration.seconds(10)),
+      Effect.mapError(() =>
+        githubError("network", "cannot reach the GitHub API")
+      )
+    );
+    if (answer._tag === "None") {
+      return yield* githubError("network", "the GitHub API request timed out");
+    }
+    const response = answer.value;
+    const { status } = response;
+    if (status === 304 || (status >= 200 && status < 300)) {
+      return { notModified: status === 304, response };
+    }
+    return yield* classifyFailure(response);
+  });
+
+  const request = Effect.fnUntraced(function* request(
+    input: GitHubRequest,
+    etag: string | null,
+    requestLabel: string
+  ) {
+    const url = urlForRequest(apiBase, input);
+    if (url === null) {
+      return yield* githubError(
+        "http",
+        "a GitHub pagination link escaped the API origin"
+      );
+    }
+    const schedule: Schedule.Schedule<number, GitHubError> =
+      Schedule.recurs(maxRetries);
+    return yield* send(input, url, etag).pipe(
+      Effect.retry({
+        schedule: schedule.pipe(
+          Schedule.addDelay(({ attempt, input: error, now }) => {
+            const wait = Math.min(
+              maxWaitMs,
+              Math.max(
+                backoffMs * 2 ** (attempt - 1),
+                (error.retryAfterSeconds ?? 0) * 1000,
+                error.kind === "rate-limit"
+                  ? (error.rateLimitResetSeconds ?? 0) * 1000 - now
+                  : 0
+              )
+            );
+            return Console.log(
+              `[collector] ${requestLabel}: ${error.message} — waiting ${wait}ms before retry`
+            ).pipe(Effect.as(Duration.millis(wait)));
+          })
+        ),
+        while: isRetryable,
+      })
+    );
+  });
+
+  const listOpenIssues: CollectorClient["listOpenIssues"] = Effect.fnUntraced(
+    function* listOpenIssues(repo, listOptions = {}) {
+      const query = {
+        direction: "desc",
+        per_page: "100",
+        sort: "updated",
+        state: "open",
+        ...(listOptions.since ? { since: listOptions.since } : {}),
       };
-      if (etag !== null) {
-        headers["if-none-match"] = etag;
-      }
-      let response: Response;
-      try {
-        response = await this.fetchImpl(url, {
-          headers,
-          method,
-          ...(body === null ? {} : { body }),
-        });
-      } catch {
-        lastError = new GitHubApiError(
-          "network",
-          0,
-          "network error reaching the GitHub API"
-        );
-        if (attempt >= this.maxRetries) {
-          throw lastError;
+      const issues = new Map<number, IssueRef>();
+      let path: string | null = `/repos/${repo}/issues`;
+      let etag = listOptions.etag ?? null;
+      let pages = 0;
+      while (path !== null) {
+        if (pages >= maxPages) {
+          yield* Console.log(
+            `[collector] ${repo}: pagination cap reached (${maxPages} pages) — resuming from the cursor next tick`
+          );
+          break;
         }
-        const wait = this.waitMs(attempt);
-        console.log(
-          `[collector] ${requestLabel}: ${lastError.message} — waiting ${wait}ms before retry`
+        const first = pages === 0;
+        const { response, notModified } = yield* request(
+          { method: "GET", path, ...(first ? { query } : {}) },
+          first ? etag : null,
+          `${repo}: list issues`
         );
-        await this.sleep(wait);
-        attempt += 1;
-        continue;
-      }
-
-      if (response.status === 304) {
-        return null;
-      }
-      if (response.ok) {
-        return response;
-      }
-
-      lastError = classifyFailure(response);
-      if (lastError.kind === "http") {
-        throw lastError;
-      }
-      if (attempt >= this.maxRetries) {
-        throw lastError;
-      }
-      const waits: number[] = [this.waitMs(attempt)];
-      const retryAfterHeader = response.headers.get("retry-after");
-      if (retryAfterHeader !== null && /^\d+$/u.test(retryAfterHeader)) {
-        waits.push(Number(retryAfterHeader) * 1000);
-      }
-      if (
-        lastError.kind === "rate-limit" &&
-        response.headers.get("x-ratelimit-remaining") === "0" &&
-        /^\d+$/u.test(response.headers.get("x-ratelimit-reset") ?? "")
-      ) {
-        const resetMs =
-          Number(response.headers.get("x-ratelimit-reset")) * 1000 - Date.now();
-        if (Number.isFinite(resetMs) && resetMs > 0) {
-          waits.push(resetMs);
+        if (notModified) {
+          if (first) {
+            return { etag, issues: [], notModified: true, pages: 0 };
+          }
+          return yield* githubError(
+            "decode",
+            "GitHub returned 304 for an unconditional page",
+            304
+          );
         }
+        const entries = yield* readJson(response, Schema.Array(Schema.Unknown));
+        for (const entry of entries) {
+          const ref = asIssueRef(entry);
+          if (ref === null) {
+            continue;
+          }
+          const existing = issues.get(ref.number);
+          if (
+            existing === undefined ||
+            Date.parse(ref.updatedAt) >= Date.parse(existing.updatedAt)
+          ) {
+            issues.set(ref.number, ref);
+          }
+        }
+        if (first) {
+          etag = headerValue(response, "etag");
+        }
+        pages += 1;
+        path = nextPageUrl(headerValue(response, "link"));
       }
-      const wait = Math.min(this.maxWaitMs, Math.max(...waits));
-      console.log(
-        `[collector] ${requestLabel}: ${lastError.message} — waiting ${wait}ms before retry`
-      );
-      await this.sleep(wait);
-      attempt += 1;
+      return { etag, issues: [...issues.values()], notModified: false, pages };
     }
-  }
+  );
 
-  private waitMs(transition: number): number {
-    return Math.min(this.maxWaitMs, this.backoffMs * 2 ** transition);
-  }
-
-  /**
-   * Lists open issues for a repo, following pagination and deduping by
-   * number. The endpoint also returns PRs; callers filter on isPullRequest.
-   */
-  async listOpenIssues(
-    repo: string,
-    options: { since?: string | null; etag?: string | null } = {}
-  ): Promise<ListIssuesResult> {
-    const query: Record<string, string> = {
-      direction: "desc",
-      per_page: "100",
-      sort: "updated",
-      state: "open",
-    };
-    if (options.since) {
-      query.since = options.since;
-    }
-    const issues = new Map<number, IssueRef>();
-    let url: string | null = this.url(`/repos/${repo}/issues`, query);
-    let etag = options.etag ?? null;
-    let pages = 0;
-    while (url !== null) {
-      if (pages >= this.maxPages) {
-        console.log(
-          `[collector] ${repo}: pagination cap reached (${this.maxPages} pages) — resuming from the cursor next tick`
-        );
-        break;
-      }
-      const response = await this.request(
-        "GET",
-        url,
+  const getIssue: CollectorClient["getIssue"] = Effect.fnUntraced(
+    function* getIssue(repo, issueNumber) {
+      const { response, notModified } = yield* request(
+        { method: "GET", path: `/repos/${repo}/issues/${issueNumber}` },
         null,
-        pages === 0 ? etag : null,
-        `${repo}: list issues`
+        `${repo}: get issue #${issueNumber}`
       );
-      if (response === null) {
-        if (pages === 0) {
-          return { etag, issues: [], notModified: true, pages: 0 };
-        }
-        break;
-      }
-      const linkHeader = response.headers.get("link");
-      const pageEtag = response.headers.get("etag");
-      const raw = (await response.json()) as RawIssue[];
-      if (!Array.isArray(raw)) {
-        throw new GitHubApiError(
-          "http",
-          response.status,
-          "GitHub API returned an unexpected payload shape"
-        );
-      }
-      for (const entry of raw) {
-        const ref = asIssueRef(entry);
-        if (ref === null) {
-          continue;
-        }
-        const existing = issues.get(ref.number);
-        // Newest copy wins when an issue lands on two pages.
-        if (
-          existing === undefined ||
-          Date.parse(ref.updatedAt) >= Date.parse(existing.updatedAt)
-        ) {
-          issues.set(ref.number, ref);
-        }
-      }
-      pages += 1;
-      if (pages === 1) {
-        etag = pageEtag;
-      }
-      url = nextPageUrl(linkHeader);
+      return notModified
+        ? null
+        : asIssueRef(yield* readJson(response, Schema.Unknown));
     }
-    return { etag, issues: [...issues.values()], notModified: false, pages };
-  }
+  );
 
-  /** Re-reads one issue immediately before a queue write (race narrowing). */
-  async getIssue(repo: string, issueNumber: number): Promise<IssueRef | null> {
-    const response = await this.request(
-      "GET",
-      this.url(`/repos/${repo}/issues/${issueNumber}`),
-      null,
-      null,
-      `${repo}: get issue #${issueNumber}`
-    );
-    if (response === null) {
-      return null;
+  const addLabels: CollectorClient["addLabels"] = Effect.fnUntraced(
+    function* addLabels(repo, issueNumber, labels) {
+      yield* request(
+        {
+          body: { labels },
+          method: "POST",
+          path: `/repos/${repo}/issues/${issueNumber}/labels`,
+        },
+        null,
+        `${repo}: queue issue #${issueNumber}`
+      );
     }
-    const ref = asIssueRef((await response.json()) as RawIssue);
-    return ref;
-  }
+  );
 
-  /** Adds labels to an issue. Idempotent server-side (add-only). */
-  async addLabels(
-    repo: string,
-    issueNumber: number,
-    labels: string[]
-  ): Promise<void> {
-    await this.request(
-      "POST",
-      this.url(`/repos/${repo}/issues/${issueNumber}/labels`),
-      JSON.stringify({ labels }),
-      null,
-      `${repo}: queue issue #${issueNumber}`
-    );
-  }
-}
+  return { addLabels, getIssue, listOpenIssues } satisfies CollectorClient;
+});

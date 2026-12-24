@@ -1,16 +1,30 @@
-// Messages carry fixed strings and status codes only — never tokens, URLs
-// with query strings, or response bodies.
-export class GitHubApiError extends Error {
-  readonly kind: "http" | "network" | "rate-limit" | "server";
+import { Data } from "effect";
+
+type GitHubErrorKind =
+  | "auth"
+  | "config"
+  | "decode"
+  | "http"
+  | "network"
+  | "rate-limit"
+  | "server";
+
+// Messages include only fixed text and status codes, never request or response data.
+export class GitHubError extends Data.TaggedError("GitHubError")<{
+  readonly kind: GitHubErrorKind;
+  readonly message: string;
+  readonly rateLimitResetSeconds?: number;
+  readonly retryAfterSeconds?: number;
   readonly status: number;
-  constructor(
-    kind: "http" | "network" | "rate-limit" | "server",
-    status: number,
-    message: string
-  ) {
-    super(message);
-    this.name = "GitHubApiError";
-    this.kind = kind;
-    this.status = status;
-  }
-}
+}> {}
+
+export const githubError = (
+  kind: GitHubErrorKind,
+  message: string,
+  status = 0
+) => new GitHubError({ kind, message, status });
+
+export const isRetryable = (error: GitHubError): boolean =>
+  error.kind === "network" ||
+  error.kind === "rate-limit" ||
+  error.kind === "server";
