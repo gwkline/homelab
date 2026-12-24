@@ -29,7 +29,7 @@ for (const width of [320, 390, 1280, 1920]) {
       await expect(page.locator(".history-grid svg")).toHaveCount(2);
       await expect(
         page.locator(".overview-section-stack > :first-child")
-      ).toHaveClass("overview-attention");
+      ).toHaveClass("overview-summary");
       const failed = attention.getByRole("link", {
         name: /reindex-failed.*Latest run failed.*Retry limit reached/u,
       });

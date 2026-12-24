@@ -2,6 +2,8 @@ import { Icon } from "@homelab/design/Icon";
 import { Schema } from "effect";
 import type { Html } from "effect/ui/html";
 
+import type { Finding } from "./overview-health.ts";
+
 const Copy = Schema.Struct({
   backupFailed: Schema.Boolean,
   drillFailed: Schema.Boolean,
@@ -87,11 +89,38 @@ const copyRow = <M>(h: Html.H<M>, name: string, copy: typeof Copy.Type) => {
   );
 };
 
-export const needsRecovery = (reading: typeof Recovery.Type | undefined) =>
-  reading?.state === "reported" &&
-  [reading.local, reading.offsite].some(
-    (copy) => copy.backupFailed || copy.drillFailed || copy.overdue
-  );
+export const recoveryFindings = (
+  reading: typeof Recovery.Type | undefined
+): Finding[] => {
+  if (reading?.state !== "reported") {
+    return [];
+  }
+  return (
+    [
+      ["Local backup", reading.local],
+      ["Offsite backup", reading.offsite],
+    ] as const
+  ).flatMap(([name, copy]) => {
+    const detail = [
+      copy.backupFailed || copy.overdue ? backupAction(copy) : null,
+      copy.drillFailed ? drillAction(copy) : null,
+    ]
+      .filter(Boolean)
+      .join(" ");
+    return detail
+      ? [
+          {
+            action: "See backup history",
+            detail,
+            href: "#recovery-heading",
+            kind: "Photos",
+            name,
+            unknown: false,
+          },
+        ]
+      : [];
+  });
+};
 
 export const recoveryPanel = <M>(
   h: Html.H<M>,

@@ -12,7 +12,7 @@ Use these names for new copy. Parentheses identify existing navigation or resour
 
 | Destination | Owner's question | Show first | On inspection | Keep off the main surface |
 | --- | --- | --- | --- | --- |
-| Overview | What needs my attention? | Exceptions, coverage and short usage trends | Affected app, machine or run | Repeated totals and raw conditions |
+| Overview | What needs my attention? | Ready counts, usage trends, exceptions and coverage | Affected app, machine or run | Repeated totals and raw conditions |
 | Apps | Which apps are ready? | Name, ready instances, rollout exceptions | Versions, progress and affected instances | Controller kind, UID and revision hashes |
 | Automations (Jobs) | Did it run successfully? | Schedule name, last outcome and time | Run history, duration and related activity | Cron syntax and ownership references |
 | Activity (Events) | What changed? | Time, object and plain-language event | Repetitions, original message and related resource | Repeated feed explanations and object UIDs |
@@ -57,7 +57,7 @@ Use [shared components](packages/design/src) and [tokens](packages/design/src/to
 
 | Composition | Use when | Layout |
 | --- | --- | --- |
-| Dashboard | Checking several signals | Exceptions first, then aligned comparisons and trends |
+| Dashboard | Checking several signals | Fixed-size summaries and trends first, then exceptions and other lists that grow with live updates |
 | Collection | Comparing like resources | Header, compact toolbar, aligned rows and a result count |
 | List and inspector | Investigating a queue | Keep the selected item visible beside evidence. On phones open one view at a time with a clear return action. |
 | Explorer | Tracing a relationship or searching | Give the search or map the most space. Reveal source details on selection. |

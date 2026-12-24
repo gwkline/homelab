@@ -52,8 +52,10 @@ for (const width of [320, 390, 1280, 1920]) {
         await expect(panel).toContainText("Service status unknown");
         if (data.state === "pressure") {
           await expect(
-            page.locator(".overview-section-stack > :first-child")
-          ).toContainText("Pause imports");
+            page
+              .locator(".overview-attention")
+              .getByRole("link", { name: /Media disk.*Pause imports/u })
+          ).toHaveAttribute("href", /#photos-heading$/u);
         } else if (data.state === "available") {
           await expect(panel).toContainText("512.0 GiB free");
         } else {

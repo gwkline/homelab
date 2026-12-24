@@ -32,7 +32,7 @@ export const attentionPanel = <M>(
             : null,
           h.ul.children(
             ...items.map((item) =>
-              h.li.key(item.href).children(
+              h.li.key(`${item.href} ${item.name}`).children(
                 h.a
                   .attrs({
                     "data-unknown": String(item.unknown),
@@ -49,6 +49,7 @@ export const attentionPanel = <M>(
                         h.strong.children(item.name),
                         h.span.children(item.kind, " · ", item.detail)
                       ),
+                    h.span.class("finding-action").children(item.action),
                     Icon(h, { name: "chevronRight" })
                   )
               )

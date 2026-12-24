@@ -126,7 +126,9 @@ test("Overview shows sample times and lets Tab leave inspected charts", async ({
     })
     .toBeGreaterThan(start?.x ?? 0);
   await page.keyboard.press("Tab");
-  await expect(charts.nth(1)).toBeFocused();
+  await expect(
+    page.locator(".history-card").getByRole("link", { name: "Memory" })
+  ).toBeFocused();
   await expect(guide).toHaveCount(0);
 });
 

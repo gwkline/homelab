@@ -17,7 +17,9 @@ test("root opens the live overview and capacity links preserve machine sort", as
   await expect(
     page.locator('header[aria-label="Machine feed status"]')
   ).toContainText("live");
-  await expect(page.getByText(/\d+ ready/u)).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: /^Machines \d+ of \d+ ready/u })
+  ).toHaveAttribute("href", /readiness=not-ready/u);
   await expect
     .poll(() => websocketUrls)
     .toContain(`${console.url.replace(/^http/u, "ws")}/rpc`);
@@ -25,12 +27,12 @@ test("root opens the live overview and capacity links preserve machine sort", as
     `${console.url.replace(/^http/u, "ws")}/rpc/services`
   );
   await expect(
-    page.getByRole("heading", { name: "Compute utilization" })
+    page.getByRole("heading", { name: "Compute use · 6 hours" })
   ).toBeVisible();
   const verifySegment = async (metric: string): Promise<void> => {
-    const link = page.getByRole("link", {
-      name: new RegExp(metric, "iu"),
-    });
+    const link = page
+      .locator(".history-card")
+      .getByRole("link", { name: new RegExp(`^${metric}$`, "iu") });
     await expect(link).toHaveAttribute(
       "href",
       new RegExp(`machines\\?.*capacity=${metric}.*sort=${metric}`, "u")
@@ -50,22 +52,9 @@ test("root opens the live overview and capacity links preserve machine sort", as
   await verifySegment("cpu");
   await verifySegment("memory");
   await expect(
-    page.getByRole("link", { name: /sandbox\/reindex-failed/u })
-  ).toBeVisible();
-});
-
-test("capacity summary retains unavailable labels instead of zero", async ({
-  console,
-  page,
-}) => {
-  await page.goto(console.url);
-  const capacity = page.locator(".capacity-rows");
-  await expect(capacity).toContainText("CPU");
-  await expect(capacity).toContainText("Memory");
-  await expect(capacity).toContainText(/\d+% available/u);
-  await page.getByText("About these readings").click();
-  await expect(
-    page.getByText(/Each reporting machine counts equally/u)
+    page
+      .locator(".overview-attention")
+      .getByRole("link", { name: /sandbox\/reindex-failed/u })
   ).toBeVisible();
 });
 
@@ -79,15 +68,15 @@ test("Overview fits viewport widths and machine filters compose through route hi
     await page.setViewportSize({ height: 900, width });
     await page.goto(console.url);
     await expect(
-      page.getByRole("heading", { name: "Compute utilization" })
+      page.getByRole("heading", { name: "Compute use · 6 hours" })
     ).toBeVisible();
     await expect(
-      page.getByRole("heading", { name: "Machines" }).first()
+      page.getByRole("link", { name: /^Machines \d+ of/u })
     ).toBeVisible();
     const layout = await page.evaluate(() => {
       const content = document.querySelector(".page-layout");
-      const centerpiece = document.querySelector(".capacity-card");
-      const track = document.querySelector(".capacity-track");
+      const centerpiece = document.querySelector(".history-card");
+      const track = document.querySelector(".history-series svg");
       if (!content || !centerpiece || !track) {
         return null;
       }
@@ -106,7 +95,7 @@ test("Overview fits viewport widths and machine filters compose through route hi
     expect(layout?.bodyWidth).toBeLessThanOrEqual(width);
     expect(
       layout?.trackInsideCenterpiece,
-      `capacity track fits at ${width}px`
+      `trend chart fits at ${width}px`
     ).toBe(true);
   }
   // oxlint-enable no-await-in-loop
