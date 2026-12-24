@@ -16,11 +16,7 @@ import { parsePinned, pinnedPattern } from "./pinned.ts";
 import type { PlanOutcome, PlannedRemoval } from "./plan.ts";
 import { planPackage } from "./plan.ts";
 import { Registry } from "./registry.ts";
-import {
-  formatDeletedLine,
-  formatNoLatestLine,
-  formatPlanLine,
-} from "./report.ts";
+import { formatDeletedLine, formatOutcomeLine } from "./report.ts";
 
 export interface RetentionOutcome {
   readonly lines: readonly string[];
@@ -65,26 +61,13 @@ const registryFailure = (): RetentionError =>
 
 const planLines = (
   outcome: PlanOutcome
-): { readonly line: string; readonly pending: PendingDeletion | null } => {
-  if (outcome._tag === "NoLatest") {
-    return {
-      line: formatNoLatestLine(outcome.packageName),
-      pending: null,
-    };
-  }
-  return {
-    line: formatPlanLine(
-      outcome.packageName,
-      outcome.total,
-      outcome.kept,
-      outcome.remove.length
-    ),
-    pending: {
-      packageName: outcome.packageName,
-      remove: outcome.remove,
-    },
-  };
-};
+): { readonly line: string; readonly pending: PendingDeletion | null } => ({
+  line: formatOutcomeLine(outcome),
+  pending:
+    outcome._tag === "Planned"
+      ? { packageName: outcome.packageName, remove: outcome.remove }
+      : null,
+});
 
 export const runRetention = (
   settings: RetentionSettings

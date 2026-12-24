@@ -28,13 +28,13 @@ Accounting for every in-scope file before the rebuild (see the draft PR descript
 | File | Role | Tests | Disposition |
 | --- | --- | --- | --- |
 | `src/schema.ts` (555) | numbered migrations, corpus statement builders | schema.test.ts (1060) | port (effect/sql migrations; identical SQL) |
-| `src/pg-client.ts`, `src/pg-pool.ts` | pool, withTransaction | pg-client/pg-pool tests | replace with `effect/sql` PgClient (behaviour parity via integration tests) |
+| `src/shared/pg-transaction.ts`, `src/shared/pg-pool.ts` | pool, withTransaction | pg-transaction/pg-pool tests | replace with `effect/sql` PgClient (behaviour parity via integration tests) |
 | `src/git-source.ts` (1625) | incremental git sync → document versions | git-source.test.ts (1202) | port (git via ChildProcess service) |
 | `src/chunk.ts` (458) | deterministic chunking + anchors | chunk.test.ts | port |
 | `src/embedder.ts` (504) | providers + batched retrying engine | embed-smoke | port |
 | `src/ingest.ts` (458) | processDocumentVersion | ingest.test.ts (1063) | port |
 | `src/bm25.ts`, `src/pgvector.ts`, `src/fusion.ts` | channels + RRF | bm25/pgvector/fusion tests | port |
-| `src/http.ts`, `src/log.ts`, `src/store-errors.ts` | shared HTTP/auth/log/503 | retrieval tests | replace (HttpApi, Logger, typed store errors) |
+| `src/shared/` (auth, request id, log, store error) | shared HTTP/auth/log/503 | retrieval tests, shared/*.test.ts | Effect modules |
 | `server/ingest/*` (~2900) | queue, worker, stores, git-sync, contracts | ingest/*.test.ts (13 suites), integration.pg | port |
 | `server/retrieval/*` (~1400) | search API, stores, rank, metrics | retrieval/*.test.ts (6 suites) | port (HttpApi) |
 | `eval/*` | harness, corpus, thresholds | eval.test.ts, eval-production | port (same floors; CI gates) |
@@ -56,7 +56,7 @@ Accounting for every in-scope file before the rebuild (see the draft PR descript
 | `orchestrator/knowledge-context.ts` (shell launcher retained) | brief knowledge context, fail-open | knowledge-context.test.ts | active |
 | `orchestrator/worker-job.ts` | RunProfile → Job manifest | worker-job.test.ts | Effect Schema → manifest builder |
 | `reviewer/run-reviewer.sh` | verdict comments, auto-merge | review.test.sh (see tests/reviewer) | port |
-| `reviewer/sweeper.ts` | stalled-PR sweeper | `reviewer/tests/sweeper.test.ts` | ported; `run-sweeper.sh` remains the CronJob shim |
+| `reviewer/sweeper.ts` | stalled-PR sweeper | `reviewer/tests/sweeper.test.ts` | CronJob launches `run-sweeper.ts` with Node; shell launcher retained |
 | `medic/*` | red-PR repair dispatch | medic.test.sh (497) | port |
 | `worker/main.ts`, `worker/lifecycle.ts` | worker contract, exit codes | entrypoint.test.ts, brief-validation.test.ts, context-eval.test.ts | worker runtime ported; prepare retains its independent contract |
 | `worker/prepare.ts` | isolated clone and optional skills sync | prepare.test.ts, entrypoint.test.ts | ported; `/usr/local/bin/prepare` invokes the Effect CLI in both worker images |

@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { Effect, Logger, References } from "effect";
 
-import { makeJsonLogger } from "./log.ts";
+import { createJsonLogger, makeJsonLogger } from "./log.ts";
 
 test("the json logger writes one structured line per log", async () => {
   const lines: string[] = [];
@@ -44,4 +44,27 @@ test("a line below the minimum level is never written", async () => {
   );
 
   assert.equal(lines.length, 0);
+});
+
+test("the service logger writes the level names and fields collectors read", () => {
+  const lines: string[] = [];
+  const logger = createJsonLogger((line) => {
+    lines.push(line);
+  });
+
+  logger.debug("hidden");
+  logger.info("listening", { port: 3000 });
+  logger.warn("unauthorized", { requestId: null });
+  logger.error("store failure");
+
+  const entries = lines.map((line) => {
+    const { time, ...entry } = JSON.parse(line) as Record<string, unknown>;
+    assert.match(String(time), /^\d{4}-\d{2}-\d{2}T/u);
+    return entry;
+  });
+  assert.deepEqual(entries, [
+    { level: "info", msg: "listening", port: 3000 },
+    { level: "warn", msg: "unauthorized", requestId: null },
+    { level: "error", msg: "store failure" },
+  ]);
 });

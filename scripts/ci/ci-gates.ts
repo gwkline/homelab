@@ -1202,7 +1202,7 @@ const scopeFixtures: readonly [
     { photos: true, typescriptFixtures: true },
   ],
   [
-    ["tools/resource-guard/build.sh"],
+    ["tools/resource-guard/build.ts"],
     { shellFixtures: false, typescriptFixtures: true },
   ],
   [

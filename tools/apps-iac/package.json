@@ -10,7 +10,8 @@
     "deploy": "ALCHEMY_TELEMETRY_DISABLED=1 alchemy deploy --config alchemy.run.ts --stage cluster --force",
     "plan": "ALCHEMY_TELEMETRY_DISABLED=1 alchemy plan --config alchemy.run.ts --stage cluster",
     "test": "vitest run",
-    "typecheck": "effect-tsgo tsc -p . --noEmit"
+    "typecheck": "effect-tsgo tsc -p . --noEmit",
+    "verify": "node src/verify.ts"
   },
   "dependencies": {
     "@alchemy.run/kubernetes": "2.0.0-beta.88",
@@ -23,6 +24,7 @@
   "devDependencies": {
     "@effect/platform-bun": "4.2.1",
     "@effect/vitest": "4.2.1",
+    "@homelab/bootstrap-iac": "0.1.0",
     "@types/node": "26.6.6",
     "react-devtools-core": "6.1.5"
   }

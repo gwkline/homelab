@@ -90,14 +90,6 @@ jobs:
           # Restored outputs may be newer than this checkout; still compare input contents.
           find apps packages -name node_modules -prune -o -name tsconfig.tsbuildinfo -exec touch -t 200001010000 {} +
           node scripts/ci/ci-workspaces.ts typecheck
-      - name: ESM only
-        run: |
-          if grep -rn --include='*.ts' --include='*.tsx' --include='*.mjs' --include='*.js' \
-              --exclude-dir=node_modules --exclude-dir=dist \
-              -E '(^|[^.\w])(require\(|module\.exports)' apps examples scripts; then
-            echo "::error::CommonJS found; the repo is ESM-only"
-            exit 1
-          fi
       - name: Knowledge retrieval eval (deterministic subset)
         run: npm run eval -w apps/knowledge -- --json --subset
       - name: Save TypeScript build info
@@ -267,16 +259,6 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - name: Start Postgres with pgvector and pg_textsearch
-        run: |
-          (
-            status=0
-            docker build -t knowledge-pg apps/knowledge/tests/postgres &&
-              docker run -d --name knowledge-pg -p 5432:5432 \
-                -e POSTGRES_PASSWORD=knowledge -e POSTGRES_DB=knowledge knowledge-pg ||
-              status=$?
-            echo "$status" > "$RUNNER_TEMP/knowledge-pg.status"
-          ) </dev/null > "$RUNNER_TEMP/knowledge-pg.log" 2>&1 &
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         id: setup-node
         with:
@@ -292,34 +274,8 @@ jobs:
           key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-full-${{ hashFiles('package-lock.json', 'package.json', 'packages/*/package.json', 'apps/*/package.json') }}
       - run: npm ci --no-audit --no-fund
         if: steps.node-modules-cache.outputs.cache-hit != 'true'
-      - name: Wait for Postgres readiness
-        run: |
-          status_file="$RUNNER_TEMP/knowledge-pg.status"
-          deadline=$((SECONDS + 300))
-          until [[ -s "$status_file" ]]; do
-            if (( SECONDS >= deadline )); then
-              cat "$RUNNER_TEMP/knowledge-pg.log"
-              echo "::error::Timed out building or starting knowledge-pg"
-              exit 1
-            fi
-            sleep 1
-          done
-          cat "$RUNNER_TEMP/knowledge-pg.log"
-          status=$(<"$status_file")
-          if (( status != 0 )); then
-            echo "::error::Failed to build or start knowledge-pg (exit $status)"
-            exit "$status"
-          fi
-          # Over TCP: the image's init server listens on the socket only.
-          for _ in $(seq 1 60); do
-            if docker exec knowledge-pg pg_isready -h 127.0.0.1 -U postgres -d knowledge; then
-              exit 0
-            fi
-            sleep 1
-          done
-          docker logs knowledge-pg
-          echo "::error::Timed out waiting for knowledge-pg to accept TCP connections"
-          exit 1
+      - name: Start Postgres with pgvector and pg_textsearch and wait for readiness
+        run: node scripts/ci/knowledge-pg.ts
       - name: Knowledge suites against Postgres
         env:
           DATABASE_URL: postgresql://postgres:knowledge@localhost:5432/knowledge

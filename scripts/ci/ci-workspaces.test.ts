@@ -58,6 +58,15 @@ test("workspace scope selects transitive consumers and treats both gate paths as
       ]) {
         assert.deepEqual(scopeForPaths([input]), scopeForPaths(null));
       }
+      assert.deepEqual(
+        scopeForPaths(["models/email-classifier/fetch/export-gmail.ts"])
+          .workspaces,
+        ["apps/email-triage"]
+      );
+      assert.equal(
+        scopeForPaths(["scripts/ci/knowledge-pg.ts"]).knowledgePostgres,
+        true
+      );
       const unknown = scopeForPaths(["packages/unknown/src/index.ts"]);
       assert.equal(unknown.workspaces, "all");
       for (const base of [

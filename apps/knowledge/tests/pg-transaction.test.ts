@@ -3,8 +3,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-import type { PgClient } from "../src/pg-client.ts";
-import { withTransaction } from "../src/pg-client.ts";
+import type { PgClient } from "../src/shared/pg-transaction.ts";
+import { withTransaction } from "../src/shared/pg-transaction.ts";
 import { fakePool } from "./fake-pool.ts";
 
 const okBackend: PgClient = {
@@ -96,7 +96,7 @@ const sourceFiles = (dir: string): string[] =>
 
 test("no transaction opens outside withTransaction", () => {
   const appsDir = path.resolve(import.meta.dirname, "../..");
-  const owner = path.join(appsDir, "knowledge/src/pg-client.ts");
+  const owner = path.join(appsDir, "knowledge/src/shared/pg-transaction.ts");
   const offenders = KNOWLEDGE_SOURCE_DIRS.flatMap((dir) =>
     sourceFiles(path.join(appsDir, dir))
   ).filter(
