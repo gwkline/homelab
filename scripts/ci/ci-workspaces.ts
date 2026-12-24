@@ -204,13 +204,19 @@ export const homeRenderBases = [
 const shellFixturePath =
   /^(?:apps\/(?:factory\/)?|deploy\/)[^/]+\/tests\/[^/]+\.test\.sh$/u;
 const manifestDriftInputs = [
+  "chat-model",
   "cloudbeaver",
+  "deployer",
+  "email-triage",
   "github-tokens",
   "headlamp",
   "kured",
   "namespaces",
+  "operator-policies",
   "panel-storage",
   "retained-secrets",
+  "work-docker-vm",
+  "work-t3code-desktop",
 ].flatMap((base) => [`deploy/${base}/base`, `deploy/${base}/manifests.ts`]);
 const consumers: readonly (readonly [string, readonly string[]])[] = [
   ["apps/factory/github-app/token-service.ts", ["apps/factory/collector"]],

@@ -85,6 +85,29 @@ test("workspace scope selects transitive consumers and treats both gate paths as
     }).pipe(Effect.provide(NodeServices.layer))
   ));
 
+test("each new typed manifest base selects drift tests for builder-only and YAML-only changes", () =>
+  Effect.runPromise(
+    Effect.gen(function* verify() {
+      const { scopeForPaths } = yield* loadWorkspaceScope(repo);
+      for (const base of [
+        "chat-model",
+        "deployer",
+        "email-triage",
+        "operator-policies",
+        "work-docker-vm",
+        "work-t3code-desktop",
+      ]) {
+        for (const file of ["base/kustomization.yaml", "manifests.ts"]) {
+          const input = `deploy/${base}/${file}`;
+          assert.ok(
+            scopeForPaths([input]).workspaces.includes("scripts/ci"),
+            input
+          );
+        }
+      }
+    }).pipe(Effect.provide(NodeServices.layer))
+  ));
+
 test("workspace base uses PR metadata or the last eligible main run and falls back on lookup errors", () =>
   Effect.runPromise(
     Effect.gen(function* verify() {
