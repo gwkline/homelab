@@ -14,6 +14,7 @@ const required = new Map([
 ]);
 
 const tsFixturesJob = "typescript-fixtures";
+const knowledgePostgresJob = "knowledge-postgres";
 const tsFixturesName = "TypeScript fixture tests";
 const nodeFixtureFiles = ["apps/factory/orchestrator/tests/worker-job.test.ts"];
 const vitestFixtureSuites = [
@@ -67,17 +68,21 @@ const workspaceOutput = `\${{ steps.scope.outputs.workspaces }}`;
 const setupNode = "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020";
 const npmInstall = "npm ci --no-audit --no-fund";
 const fixtureInstall = "npm ci --ignore-scripts --no-audit --no-fund";
-const fixtureInstallFor = (job) =>
-  job === "photos-runtime-smoke"
-    ? "npm ci --workspace apps/photos --omit=dev --ignore-scripts --no-audit --no-fund"
-    : fixtureInstall;
+const fixtureInstallFor = (job) => {
+  if (job === "photos-runtime-smoke") {
+    return "npm ci --workspace apps/photos --omit=dev --ignore-scripts --no-audit --no-fund";
+  }
+  return job === knowledgePostgresJob ? npmInstall : fixtureInstall;
+};
 const fixtureScopes = {
+  [knowledgePostgresJob]: "steps.scope.outputs.knowledge_postgres != 'false'",
   "photos-fixtures": "steps.scope.outputs.photos != 'false'",
   "photos-runtime-smoke": "steps.scope.outputs.photos != 'false'",
   "shell-fixtures": "steps.scope.outputs.shell_fixtures != 'false'",
   [tsFixturesJob]: "steps.scope.outputs.typescript_fixtures != 'false'",
 };
 const fixtureCommands = {
+  [knowledgePostgresJob]: ["npm test -w apps/knowledge"],
   "photos-fixtures": [
     "./scripts/install-ci-tools.sh",
     "node --test deploy/photos/tests/link-policy.test.ts",
@@ -321,6 +326,7 @@ const unitGateProblems = (workflow) => {
 const parallelJobs = [
   "console-gallery",
   "unit-tests-shard-2",
+  knowledgePostgresJob,
   "shell-fixtures",
   tsFixturesJob,
   "photos-fixtures",
@@ -348,33 +354,6 @@ const parallelGateProblems = ({ jobs = {} }, aggregate) => {
       if (!requiresSuccess) {
         problems.push(`${downstream} must require ${name} to succeed`);
       }
-    }
-  }
-  return problems;
-};
-
-const knowledgePostgresGateProblems = (workflow) => {
-  const problems = [];
-  const job = workflow.jobs?.["knowledge-postgres"];
-  if (
-    !(job?.needs ?? []).includes("changes") ||
-    job?.if !== "needs.changes.outputs.knowledge_postgres == 'true'"
-  ) {
-    problems.push(
-      "knowledge-postgres must depend on changes and gate on knowledge_postgres"
-    );
-  }
-  for (const downstream of ["build", "publish"]) {
-    const target = workflow.jobs?.[downstream];
-    const condition = String(target?.if ?? "");
-    if (
-      !(target?.needs ?? []).includes("knowledge-postgres") ||
-      !condition.includes("always()") ||
-      !condition.includes("needs.knowledge-postgres.result == 'skipped'")
-    ) {
-      problems.push(
-        `${downstream} must depend on knowledge-postgres and allow it to be skipped`
-      );
     }
   }
   return problems;
@@ -519,6 +498,7 @@ const scopedJobProblems = (workflow) => {
   for (const [jobName, condition] of [
     ["console-gallery", consoleScope],
     ["unit-tests-shard-2", fullSuiteScope],
+    [knowledgePostgresJob, fixtureScopes[knowledgePostgresJob]],
   ]) {
     const steps = workflow.jobs?.[jobName]?.steps ?? [];
     if (
@@ -573,7 +553,6 @@ const problemsFor = (workflow) => {
     ...unitGateProblems(workflow),
     ...parallelGateProblems(workflow, aggregate),
     ...galleryGateProblems(workflow),
-    ...knowledgePostgresGateProblems(workflow),
     ...stagedImageProblems(workflow),
     ...validateProblems(workflow)
   );
@@ -644,7 +623,7 @@ const changedTypeScriptFixtures = (workflow, change) => {
   return copy;
 };
 
-const missingKnowledgeSkippedHandlingFixture = (workflow) => {
+const missingKnowledgeSuccessRequirementFixture = (workflow) => {
   const copy = structuredClone(workflow);
   copy.jobs.publish.if =
     "needs.changes.outputs.images != '[]' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'";
@@ -672,6 +651,7 @@ const missingConsoleDisposableOptInFixture = (workflow) => {
 const emptyScope = {
   console: false,
   deployer: false,
+  knowledgePostgres: false,
   photos: false,
   shellFixtures: false,
   typescriptFixtures: false,
@@ -680,6 +660,7 @@ const emptyScope = {
 const fullScope = {
   console: true,
   deployer: true,
+  knowledgePostgres: true,
   photos: true,
   shellFixtures: true,
   typescriptFixtures: true,
@@ -699,13 +680,14 @@ const scopeFixtures = [
   ],
   [
     ["packages/pg/src/live.ts"],
-    { workspaces: ["apps/knowledge", "packages/pg"] },
+    { knowledgePostgres: true, workspaces: ["apps/knowledge", "packages/pg"] },
   ],
   [["packages/config/src/index.ts"], { workspaces: ["packages/config"] }],
   [
     ["packages/domain/src/pod.ts"],
     {
       console: true,
+      knowledgePostgres: true,
       typescriptFixtures: true,
       workspaces: [
         "apps/console",
@@ -730,8 +712,15 @@ const scopeFixtures = [
   [["packages/unknown/src/index.ts"], unknownPackageScope],
   [["tsconfig.check.json"], { workspaces: "all" }],
   [["package-lock.json"], fullScope],
+  [["package.json"], fullScope],
+  [[".npmrc"], fullScope],
   [[".github/workflows/ci.yaml"], fullScope],
   [["scripts/ci-gates.mjs"], fullScope],
+  [["scripts/ci-workspaces.mjs"], { ...fullScope, knowledgePostgres: false }],
+  [
+    ["apps/knowledge/tests/postgres/Dockerfile"],
+    { knowledgePostgres: true, workspaces: ["apps/knowledge"] },
+  ],
   [
     ["apps/photos/src/pilot.ts"],
     { photos: true, shellFixtures: true, workspaces: ["apps/photos"] },
@@ -749,6 +738,7 @@ const scopeFixtures = [
     ["packages/process/src/live.ts"],
     {
       deployer: true,
+      knowledgePostgres: true,
       photos: true,
       shellFixtures: true,
       typescriptFixtures: true,
@@ -966,8 +956,8 @@ const fixtures = [
     `TypeScript fixtures must include ${fixtureSuite}`,
   ],
   [
-    missingKnowledgeSkippedHandlingFixture(workflow),
-    "publish must depend on knowledge-postgres and allow it to be skipped",
+    missingKnowledgeSuccessRequirementFixture(workflow),
+    "publish must require knowledge-postgres to succeed",
   ],
   [missingGalleryAxeFixture(workflow), "Console Gallery keyboard and axe"],
 ];
