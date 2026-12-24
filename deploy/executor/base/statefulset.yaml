@@ -1,4 +1,11 @@
-# One process over a SQLite file in /data (state and generated encryption keys).
+# Executor v2 self-host (pinned 2.0.0-beta.107): the MCP/tool gateway that
+# holds the Gmail, Google Calendar and Linear OAuth connections for hermes,
+# t3code and Mac-side consumers. One container serves the API, MCP endpoint,
+# app runtime, dashboard and an embedded PGlite database on the /app/data
+# volume. One server per data dir (.server.lock); deleting the PVC loses
+# every integration and makes stored credentials undecryptable.
+# The upstream image runs as root by default; we run it as uid 1000
+# (restricted PSA) with an explicit emptyDir for the telemetry dir.
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -22,7 +29,10 @@ spec:
         fsGroup: 1000
       containers:
         - name: executor
-          image: ghcr.io/usefulsoftwareco/executor-selfhost:1.6.11@sha256:ea8b4d1019cc00c81cb4236d8edc07a12ac75ef465593b89ae652c0800cd33c1
+          # Beta cadence is ~hourly; upgrades are deliberate, never automatic
+          # (also EXECUTOR_NO_UPDATE_CHECK below). Bump tag AND digest
+          # together, after backing up /app/data.
+          image: ghcr.io/usefulsoftwareco/executor-selfhost:2.0.0-beta.107@sha256:9ecc3c9f185794ab6673c09cf04694cf780eafb54acc3fc40703c1d8eb41cae0
           securityContext:
             runAsNonRoot: true
             runAsUser: 1000
@@ -30,56 +40,87 @@ spec:
             capabilities:
               drop: ["ALL"]
           ports:
-            - containerPort: 4788
+            - containerPort: 4400
               name: http
           env:
-            # Browser logins require the exact browser origin.
+            # The tailnet DNS suffix rides the out-of-band tailnet-env
+            # ConfigMap so no ts.net hostname lands in this public repo.
+            # BETTER_AUTH_URL needs the exact browser origin, so a missing
+            # suffix must fail the pod closed rather than serve bad
+            # redirects.
             - name: TAILNET_NAME
               valueFrom:
                 configMapKeyRef:
                   name: tailnet-env
                   key: tailnet-name
-                  optional: true
-            - name: EXECUTOR_WEB_BASE_URL
+            - name: BETTER_AUTH_URL
               value: https://executor.$(TAILNET_NAME)
-            # Optional headless admin; otherwise first-run setup in the browser.
-            - name: EXECUTOR_BOOTSTRAP_ADMIN_EMAIL
+            # The Tailscale Ingress proxy in front of us is the only peer
+            # whose X-Forwarded-For should be honored for rate-limited
+            # auth routes.
+            - name: EXECUTOR_TRUSTED_PROXIES
+              value: 10.42.0.0/16
+            # Never surface or act on the ~hourly beta cadence.
+            - name: EXECUTOR_NO_UPDATE_CHECK
+              value: "1"
+            # Headless key material (upstream release notes: supplied at boot,
+            # never saved by the app): the encryption key encrypts stored
+            # credentials on the volume. MCP consumer auth is separate —
+            # browser OAuth or a dashboard-minted personal access token.
+            # Created once by create-auth-secret.sh; regenerating the
+            # encryption key makes every stored token undecryptable.
+            - name: EXECUTOR_API_KEY
               valueFrom:
                 secretKeyRef:
-                  name: executor-admin
-                  key: email
-                  optional: true
-            - name: EXECUTOR_BOOTSTRAP_ADMIN_PASSWORD
+                  name: executor-auth
+                  key: api-key
+            - name: EXECUTOR_ENCRYPTION_KEY
               valueFrom:
                 secretKeyRef:
-                  name: executor-admin
-                  key: password
-                  optional: true
-            # Upstream defaults, pinned as intent.
-            - name: EXECUTOR_ALLOW_LOCAL_NETWORK
-              value: "false"
-            - name: EXECUTOR_ALLOW_STDIO_MCP
-              value: "false"
+                  name: executor-auth
+                  key: encryption-key
           volumeMounts:
             - name: data
-              mountPath: /data
+              mountPath: /app/data
+            # Bundled telemetry writes here; an explicit emptyDir keeps the
+            # non-root pod from depending on root-owned image dirs.
+            - name: telemetry
+              mountPath: /app/motel-data
           resources:
             requests:
-              cpu: "100m"
-              memory: 256Mi
+              cpu: 250m
+              memory: 512Mi
             limits:
-              memory: 1Gi
+              cpu: "1"
+              memory: 2Gi
+          # Executor's own health contract: /health answers 503 until the
+          # product starts, and product requests + storage commits share one
+          # workerd thread, so probes carry the generous timeouts the
+          # upstream self-host docs specify.
           startupProbe:
             httpGet:
-              path: /api/health
+              path: /health
               port: http
-            failureThreshold: 30
-            periodSeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 10
+            failureThreshold: 18
           readinessProbe:
             httpGet:
-              path: /api/health
+              path: /health
               port: http
             periodSeconds: 30
+            timeoutSeconds: 30
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 30
+            failureThreshold: 3
+      volumes:
+        - name: telemetry
+          emptyDir: {}
   volumeClaimTemplates:
     - metadata:
         name: data

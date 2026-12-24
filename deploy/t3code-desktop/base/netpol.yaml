@@ -46,7 +46,7 @@ spec:
             matchLabels:
               app: executor
       ports:
-        - { protocol: TCP, port: 4788 }
+        - { protocol: TCP, port: 4400 }
     - to:
         - podSelector:
             matchLabels:
