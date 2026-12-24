@@ -18,6 +18,7 @@
     "deploy/work-docker-vm",
     "models/gavin-voice",
     "packages/*",
+    "tools/apps-iac",
     "tools/bootstrap-iac",
     "tools/host-ops",
     "tools/t3code"

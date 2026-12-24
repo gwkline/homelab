@@ -1,0 +1,60 @@
+import * as Kubernetes from "@alchemy.run/kubernetes";
+import { ProcessLive } from "@homelab/process/live";
+import * as Output from "alchemy/Output";
+import * as RemovalPolicy from "alchemy/RemovalPolicy";
+import { Effect } from "effect";
+
+import { isDeployerTarget } from "./deployer-boundary.ts";
+import { coreModules, knowledgeModule, renderModule } from "./modules.ts";
+import { foundations, objectId, pinImages } from "./objects.ts";
+import type { ImageDigests, KubeObject } from "./objects.ts";
+
+export interface AppsOptions {
+  readonly imageDigests?: ImageDigests;
+  readonly includeDeployerTargets?: boolean;
+}
+
+export const renderApps = Effect.fnUntraced(function* renderApps({
+  imageDigests = {},
+  includeDeployerTargets = false,
+}: AppsOptions = {}) {
+  const modules = includeDeployerTargets
+    ? [...coreModules, knowledgeModule]
+    : coreModules;
+  const rendered = yield* Effect.forEach(modules, renderModule);
+  return yield* Effect.forEach(rendered, ({ module, objects }) =>
+    Effect.forEach(
+      objects.filter(
+        (object) => includeDeployerTargets || !isDeployerTarget(module, object)
+      ),
+      (object) => pinImages(object, imageDigests)
+    )
+  );
+});
+
+export const applyBatches = (modules: readonly (readonly KubeObject[])[]) => {
+  const batches = modules.map(foundations);
+  const namespaces = batches.flatMap(({ first }) => first);
+  return [namespaces, ...batches.map(({ rest }) => rest)].filter(
+    (batch) => batch.length > 0
+  );
+};
+
+type Cluster = Kubernetes.Connection | Output.Output<Kubernetes.Connection>;
+
+export const apps = (cluster: Cluster, options?: AppsOptions) =>
+  Effect.gen(function* applyApps() {
+    const batches = applyBatches(yield* renderApps(options));
+    let connection = Output.asOutput(cluster);
+    for (const batch of batches) {
+      const upstream = connection;
+      const resources = yield* Effect.forEach(batch, (manifest) =>
+        Kubernetes.Manifest(objectId(manifest), { cluster: upstream, manifest })
+      );
+      // Alchemy applies independently unless its inputs reference prior outputs.
+      connection = Output.all(
+        connection,
+        ...resources.map(({ uid }) => uid)
+      ).pipe(Output.map(([previous]) => previous as Kubernetes.Connection));
+    }
+  }).pipe(Effect.orDie, RemovalPolicy.retain(), Effect.provide(ProcessLive));

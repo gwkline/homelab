@@ -414,7 +414,7 @@ jobs:
             npm --prefix tools/skills run build
             node --test apps/factory/worker/tests/brief-validation.test.ts apps/factory/worker/tests/entrypoint.test.ts
             for suite in deploy/image-policy deploy/policies deploy/tailscale \
-              tools/new-job tools/t3code tools/workspace; do
+              tools/apps-iac tools/new-job tools/t3code tools/workspace; do
               node_modules/.bin/vitest run --root "$suite"
             done
           ) > "$RUNNER_TEMP/typescript-fixtures.log" 2>&1 &

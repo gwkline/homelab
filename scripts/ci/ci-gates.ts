@@ -134,6 +134,7 @@ const vitestFixtureSuites = [
   "deploy/policies",
   "deploy/tailscale",
   "deploy/work-t3code",
+  "tools/apps-iac",
   "tools/new-job",
   "tools/t3code",
   "tools/workspace",
@@ -1179,6 +1180,10 @@ const scopeFixtures: readonly [
   ],
   [["tools/postgres-ops/tests/fixture.test.ts"], { typescriptFixtures: true }],
   [
+    ["tools/apps-iac/tests/stack.test.ts"],
+    { typescriptFixtures: true, workspaces: ["tools/apps-iac"] },
+  ],
+  [
     ["scripts/ci/verify-checks.ts"],
     { deployer: true, typescriptFixtures: true, workspaces: ["scripts/ci"] },
   ],
@@ -1206,6 +1211,7 @@ const scopeFixtures: readonly [
         "packages/fixtures",
         "packages/process",
         "scripts/ci",
+        "tools/apps-iac",
         "tools/bootstrap-iac",
         "tools/egress-smoke",
         "tools/failover-drill",
