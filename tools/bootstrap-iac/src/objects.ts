@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import nodePath from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { expectSuccess, Process } from "@homelab/process";
@@ -32,6 +33,11 @@ export const parseObjects = (yaml: string) =>
       .map((document): unknown => document.toJS())
       .filter((value) => value !== null)
   );
+
+// npm runs a workspace script from the workspace; INIT_CWD is where the person
+// ran npm, which is what a relative path of theirs means.
+export const fromCaller = (path: string, initCwd: string) =>
+  nodePath.resolve(initCwd, path);
 
 export const readText = (path: string) =>
   readFileSync(`${repoRoot}${path}`, "utf-8");

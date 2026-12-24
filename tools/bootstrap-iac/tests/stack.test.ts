@@ -5,6 +5,7 @@ import { Effect, Layer } from "effect";
 
 import {
   foundations,
+  fromCaller,
   kustomize,
   manifestFile,
   objectId,
@@ -53,6 +54,13 @@ layer(Live, { timeout: "60 seconds" })("bootstrap stack objects", (test) => {
         .map(identity)
         .filter((id) => owned.has(id));
       expect(shared).toEqual([]);
+    })
+  );
+
+  test.effect("resolves a relative path where npm was invoked", () =>
+    Effect.sync(() => {
+      expect(fromCaller("kubeconfig", "/repo")).toBe("/repo/kubeconfig");
+      expect(fromCaller("/home/me/config", "/repo")).toBe("/home/me/config");
     })
   );
 
