@@ -30,6 +30,7 @@
     { "path": "packages/telemetry" },
     { "path": "packages/victoriametrics" },
     { "path": "scripts/ci" },
+    { "path": "tools/apps-iac" },
     { "path": "tools/bootstrap-iac" },
     { "path": "tools/egress-smoke" },
     { "path": "tools/failover-drill" },

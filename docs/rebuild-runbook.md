@@ -105,6 +105,8 @@ kubectl apply -k clusters/home
 
 Namespaces, policies, the ClusterImagePolicy, the ClusterSecretStore and every ExternalSecret, postgres, the metrics and logging stack (VictoriaMetrics, Loki, Grafana), and every core workload, in dependency order ([clusters/home/README.md](../clusters/home/README.md)). Preview with `kubectl kustomize clusters/home`. From here `deploy/deployer` checks for updates to homelab images every 3 minutes.
 
+The [app manifest stack](../tools/apps-iac/README.md) can plan and apply the TypeScript composition of this set. Phase 2 leaves the command above as the normal rebuild path: the Alchemy stack skips deployer-owned objects by default and does not seed them. Its explicit opt-in is for isolated clean rebuilds or a planned ownership handoff, not a live deployer.
+
 ### 3.7 Tailscale operator
 
 After the core set, which syncs Secret `operator-oauth`. OAuth values are never passed to helm:

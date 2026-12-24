@@ -416,7 +416,7 @@ jobs:
             for suite in deploy/image-policy deploy/policies deploy/tailscale \
               tools/new-job tools/t3code tools/workspace; do
               node_modules/.bin/vitest run --root "$suite"
-            done
+            done && node_modules/.bin/vitest run --root tools/apps-iac
           ) > "$RUNNER_TEMP/typescript-fixtures.log" 2>&1 &
           typescript_pid=$!
           (

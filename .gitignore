@@ -48,3 +48,4 @@ __pycache__/
 # Generated tables and stats from scripts/ci/swarm-gen.ts
 swarm/.generated/
 .alchemy/
+tools/apps-iac/.alchemy/
