@@ -10,6 +10,9 @@ test("uptime links only to observed fixture apps and keeps keyboard focus in his
   const daemon = page.locator(".uptime-service").filter({
     has: page.getByRole("heading", { name: "Node Exporter" }),
   });
+  const summary = page.getByRole("region", { name: "Service status" });
+  await expect(summary.getByText("Degraded", { exact: true })).toBeVisible();
+  await expect(summary).toContainText("2 of 3");
   await expect(daemon).toHaveCount(0);
   await expect(
     page.getByText(/Based on hourly Kubernetes readiness samples/u)
@@ -57,6 +60,8 @@ test("uptime links only to observed fixture apps and keeps keyboard focus in his
   await expect(infrastructure).not.toBeChecked();
   await infrastructure.check();
   await expect(page).toHaveURL(/infra=all/u);
+  await expect(summary.getByText("Outage", { exact: true })).toBeVisible();
+  await expect(summary).toContainText("3 of 5");
   await expect(daemon.getByText("Outage", { exact: true })).toBeVisible();
   await expect(daemon.getByRole("link")).toHaveCount(0);
   await checkApp("VictoriaMetrics");

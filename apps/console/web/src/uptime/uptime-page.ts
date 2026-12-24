@@ -1,5 +1,5 @@
 import { UptimeRpcs } from "@homelab/api/uptime";
-import type { UptimeSnapshot } from "@homelab/api/uptime";
+import type { UptimeService } from "@homelab/api/uptime";
 import { EmptyState } from "@homelab/design/EmptyState";
 import { InlineAlert } from "@homelab/design/InlineAlert";
 import { PageLayout } from "@homelab/design/PageLayout";
@@ -25,6 +25,7 @@ import {
 import { UptimeClient, UptimeClientLive } from "./uptime-client.ts";
 import { UptimeFilters } from "./uptime-filters.ts";
 import { Message } from "./uptime-message.ts";
+import { summarizeServices } from "./uptime-summary.ts";
 
 import "./uptime.css";
 
@@ -59,53 +60,52 @@ const UptimePage = Html.component({
   },
 });
 
-const StatusSummary = UptimePage.fragment((h, snapshot: UptimeSnapshot) => {
-  const { overallStatus, overallUptimePercent, services, sloTargetPercent } =
-    snapshot;
-  const measured = services.filter(
-    ({ uptimePercent }) => uptimePercent !== null
-  );
-  const meeting = measured.filter(
-    ({ uptimePercent, sloTargetPercent: target }) =>
-      uptimePercent !== null && uptimePercent >= target
-  );
-  return Panel(h, {
-    children: SummaryStrip(h, {
-      tiles: [
-        { label: "Observed uptime", value: percent(overallUptimePercent) },
-        { label: "SLO target", value: `${sloTargetPercent}%` },
-        {
-          label: "Meeting target",
-          value:
-            measured.length === 0
-              ? "No data"
-              : `${meeting.length} of ${measured.length}`,
-        },
-      ],
-    }),
-    status: StatusBadge(
-      h,
-      statuses[overallStatus].kind,
-      statuses[overallStatus].label
-    ),
-    title: "Service status",
-  });
-});
+const StatusSummary = UptimePage.fragment(
+  (h, services: readonly UptimeService[], sloTargetPercent: number) => {
+    const { measuredCount, meetingCount, overallStatus, overallUptimePercent } =
+      summarizeServices(services);
+    return Panel(h, {
+      children: SummaryStrip(h, {
+        tiles: [
+          { label: "Observed uptime", value: percent(overallUptimePercent) },
+          { label: "SLO target", value: `${sloTargetPercent}%` },
+          {
+            label: "Meeting target",
+            value:
+              measuredCount === 0
+                ? "No data"
+                : `${meetingCount} of ${measuredCount}`,
+          },
+        ],
+      }),
+      status: StatusBadge(
+        h,
+        statuses[overallStatus].kind,
+        statuses[overallStatus].label
+      ),
+      title: "Service status",
+    });
+  }
+);
 
 const Services = UptimePage.fragment(
-  (h, snapshot: UptimeSnapshot, selection: typeof Selection.Type | null) => {
-    if (snapshot.services.length === 0) {
+  (
+    h,
+    scopedServices: readonly UptimeService[],
+    hasServices: boolean,
+    selection: typeof Selection.Type | null
+  ) => {
+    if (!hasServices) {
       return EmptyState(h, {
         icon: "activity",
         reason: "No workload readiness metrics were found in this window.",
       });
     }
-    const { infra, q, status } = h.props.route.search;
+    const { q, status } = h.props.route.search;
     const search = q?.trim().toLowerCase() ?? "";
-    const services = snapshot.services.filter((service) => {
-      const { category, description, displayName } = serviceOf(service);
+    const services = scopedServices.filter((service) => {
+      const { description, displayName } = serviceOf(service);
       return (
-        (infra === "all" || category === "app") &&
         (!currentStatuses.some((state) => state === status) ||
           service.currentStatus === status) &&
         `${service.id} ${service.kind} ${displayName} ${description ?? ""}`
@@ -195,6 +195,11 @@ export const UptimePageLive = UptimePage.make({
     const reading = readQuery(h.queries.uptime);
     const snapshot = reading.data?.windowDays === window ? reading.data : null;
     const canShow = snapshot?.metricsAvailable === true;
+    const services = snapshot?.services ?? [];
+    const scopedServices =
+      h.props.route.search.infra === "all"
+        ? services
+        : services.filter((service) => serviceOf(service).category === "app");
     let issue: string | null = null;
     if (reading.state === "down") {
       issue = "Uptime updates are paused.";
@@ -225,8 +230,12 @@ export const UptimePageLive = UptimePage.make({
           loading
             ? SkeletonRows(h, { label: "Loading uptime history", rows: 3 })
             : null,
-          canShow ? StatusSummary(h, snapshot) : null,
-          canShow ? Services(h, snapshot, selection) : null
+          canShow
+            ? StatusSummary(h, scopedServices, snapshot.sloTargetPercent)
+            : null,
+          canShow
+            ? Services(h, scopedServices, services.length > 0, selection)
+            : null
         ),
       layout: "dashboard",
       notice:
