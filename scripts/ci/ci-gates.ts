@@ -1171,7 +1171,7 @@ const scopeFixtures: readonly [
     ["deploy/components/labels/kustomization.yaml"],
     { photos: true, typescriptFixtures: true },
   ],
-  [["tools/resource-guard/build.sh"], { shellFixtures: true }],
+  [["tools/resource-guard/build.ts"], { shellFixtures: true }],
   [["deploy/example/tests/smoke.test.sh"], { shellFixtures: true }],
   [["scripts/run-shell-fixtures.sh"], { shellFixtures: true }],
   [

@@ -62,6 +62,8 @@ Only wrapped commands are serialized. Direct real-binary calls, different lock i
 
 ## Tests
 
+From the repository root with Node 24, npm dependencies and a C compiler installed, build the launcher and the three Node bundles with `node tools/resource-guard/build.ts OUTPUT_DIR`.
+
 ```sh
 sh apps/shared/tests/work-resource-guard.test.sh
 ```
