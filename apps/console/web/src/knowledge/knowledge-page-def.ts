@@ -13,6 +13,7 @@ const KnowledgePageMessage = UiSchema.TaggedEnum({
     query: Schema.String,
     topK: Schema.Literals([5, 10, 20]),
   },
+  ToggleContext: { key: Schema.String },
   TopKChanged: { value: Schema.Literals([5, 10, 20]) },
 });
 
@@ -20,6 +21,7 @@ export const KnowledgePageDef = Html.component({
   children: () => ({ corpus: Component.child(KnowledgeCorpusPanel, {}) }),
   message: KnowledgePageMessage,
   model: Schema.Struct({
+    contextKey: Schema.NullOr(Schema.String),
     draft: Schema.String,
     mode: Schema.Literals(["bm25", "hybrid", "vector"]),
     query: Schema.String,

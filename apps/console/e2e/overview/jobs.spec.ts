@@ -3,9 +3,13 @@ import path from "node:path";
 
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect } from "playwright/test";
+import type { Page } from "playwright/test";
 
 import { test } from "../parity/harness.ts";
 import { expectJobsInventoryState } from "./jobs-inventory-assertions.ts";
+
+const openActivity = (page: Page) =>
+  page.getByRole("heading", { name: /^Related activity/u }).click();
 
 test("Jobs page shows observed Job Pods and Job/CronJob Events with URL filters and UID links", async ({
   console,
@@ -16,6 +20,7 @@ test("Jobs page shows observed Job Pods and Job/CronJob Events with URL filters 
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/jobs$/u);
   await expectJobsInventoryState(page, "live", "live");
+  await openActivity(page);
   const crashy = page.locator(".jobs-card").filter({ hasText: "crashy" });
   await expect(crashy).toBeVisible();
   await crashy.locator("summary").click();
@@ -36,6 +41,7 @@ test("Jobs page shows observed Job Pods and Job/CronJob Events with URL filters 
   const refreshedCron = page
     .locator(".jobs-card")
     .filter({ hasText: "factory-orchestrator" });
+  await openActivity(page);
   await refreshedCron.locator("summary").click();
   await refreshedCron
     .getByRole("link", { name: "Normal: SawActiveJob" })
@@ -45,6 +51,7 @@ test("Jobs page shows observed Job Pods and Job/CronJob Events with URL filters 
   );
   await expect(page.locator(".events-card")).toHaveCount(1);
   await page.goto(`${console.url}/jobs`);
+  await openActivity(page);
   await crashy.getByRole("link", { exact: true, name: "crashy" }).click();
   await expect(page).toHaveURL(
     /\/jobs\/sandbox\/Job\/crashy\?uid=sandbox-crashy-job/u
@@ -91,6 +98,8 @@ test("batch inventory shows reported outcomes and CronJob history by owner UID",
   page,
 }) => {
   await page.goto(`${console.url}/jobs`);
+  await expect(page.locator(".jobs-activity")).not.toHaveAttribute("open");
+  await expect(page.locator(".run-axis").first()).toBeVisible();
   const failed = page
     .locator(".jobs-card")
     .filter({ hasText: "reindex-failed" });
@@ -230,6 +239,7 @@ test("denied Pod reports remain separate from the live Event source", async ({
   await page.goto(`${deniedConsole.url}/jobs`);
   await expect(page.getByText(/Instance data · access denied/u)).toBeVisible();
   await expect(page.getByText(/Activity data ·/u)).toHaveCount(0);
+  await openActivity(page);
   await page
     .locator(".activity-row")
     .filter({ hasText: "factory-orchestrator" })
@@ -246,6 +256,7 @@ test("denied batch APIs keep observed activity available independently", async (
   await page.goto(`${jobsDeniedConsole.url}/jobs`);
   await expectJobsInventoryState(page, "permission-denied", "live");
   await expect(page.getByText("History unavailable")).toBeVisible();
+  await openActivity(page);
   await page
     .locator(".activity-row")
     .filter({ hasText: "factory-orchestrator" })
@@ -254,6 +265,7 @@ test("denied batch APIs keep observed activity available independently", async (
   await expect(page.getByText("Normal: SawActiveJob")).toBeVisible();
   await page.goto(`${cronJobsDeniedConsole.url}/jobs`);
   await expectJobsInventoryState(page, "live", "permission-denied");
+  await openActivity(page);
   await page
     .locator(".activity-row")
     .filter({ hasText: "crashy" })

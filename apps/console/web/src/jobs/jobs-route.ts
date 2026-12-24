@@ -13,6 +13,7 @@ export const JobStatusFilter = Schema.Literals([
   "succeeded",
   "unknown",
 ]);
+export const ActivityDisclosure = Schema.Literals(["open", "closed"]);
 export const outcomes = {
   failed: "Failed",
   running: "Running",
@@ -26,6 +27,7 @@ export const isOutcome = (
 
 export const JobsRoute = Route.make("/jobs", {
   search: {
+    activity: Schema.optional(ActivityDisclosure),
     filter: Schema.optional(Schema.String),
     namespace: Schema.optional(Schema.String),
     status: Schema.optional(JobStatusFilter),

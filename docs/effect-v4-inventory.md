@@ -51,11 +51,11 @@ Accounting for every in-scope file before the rebuild (see the draft PR descript
 | `collector/*` (TS, ~700) | issue admission, ETag polling, retry/backoff, token narrowing | collector.test.ts (321), github-client.test.ts (336) | port first (already TS; lowest risk) |
 | `github-app/token-service.ts`, `mint.ts` | installation tokens, cache, CLI | token-service.test.ts (376) | port |
 | `lib/factory.sh` (110) | gh wrapper, labels, markers, classify_checks, verify_for, protected paths | factory.test.sh | port (shared TS factory library; marker strings byte-identical) |
-| `orchestrator/run.sh` (611) | the tick: reclaim, claim, spawn worker Job, watch, publish | tick.test.sh (216), marker.test.sh, worker-job.test.sh, runtime-path.test.sh | port (orchestrator service; git + k8s + gh through services) |
-| `orchestrator/marker.sh` | run marker comment body | marker.test.sh | port (exact template) |
+| `orchestrator/tick.ts` | the tick: reclaim, claim, spawn worker Job, watch, publish | tick.test.ts, runtime.test.ts, worker-job.test.ts | Effect tick; git, kubectl and gh through Process |
+| `orchestrator/marker.sh` | legacy run marker template, retained for shell byte-parity tests | packages/domain/tests/factory-helpers.test.mjs | runtime uses the shared Factory domain helper |
 | `orchestrator/run-reclaimer.sh` | requeue/park failed issues | reclaimer.test.sh | port |
-| `orchestrator/knowledge-context.sh` (324) | brief knowledge context, fail-open | knowledge-context.test.sh | port |
-| `orchestrator/worker-job.jq` | RunProfile → Job manifest | worker-job.test.sh | port (Schema → manifest builder) |
+| `orchestrator/knowledge-context.ts` (shell launcher retained) | brief knowledge context, fail-open | knowledge-context.test.ts | active |
+| `orchestrator/worker-job.ts` | RunProfile → Job manifest | worker-job.test.ts | Effect Schema → manifest builder |
 | `reviewer/run-reviewer.sh` | verdict comments, auto-merge | review.test.sh (see tests/reviewer) | port |
 | `reviewer/sweeper.ts` | stalled-PR sweeper | `reviewer/tests/sweeper.test.ts` | ported; `run-sweeper.sh` remains the CronJob shim |
 | `medic/*` | red-PR repair dispatch | medic.test.sh (497) | port |

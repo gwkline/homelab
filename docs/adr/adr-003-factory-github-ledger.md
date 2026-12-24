@@ -29,7 +29,7 @@ The shell components share `apps/factory/lib/factory.sh`, so each of these has o
 
 The label list itself is `apps/factory/lib/labels.json`, which the collector also reads.
 
-Each worker Job is rendered from its RunProfile ConfigMap (`deploy/factory/base/profile-*.yaml`) by `apps/factory/orchestrator/worker-job.jq`. The profile sets:
+Each worker Job is rendered from its RunProfile ConfigMap (`deploy/factory/base/profile-*.yaml`) by `apps/factory/orchestrator/worker-job.ts`. The profile sets:
 
 - image and ServiceAccount;
 - resources, including `ephemeral-storage`;

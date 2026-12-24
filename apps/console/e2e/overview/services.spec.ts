@@ -79,47 +79,40 @@ test("Ingress routes map back to exact namespace Services and declared ports", a
 }, testInfo) => {
   await page.goto(`${console.url}/services`);
   const map = page.getByRole("region", { name: "Incoming routes" });
-  const trace = map.getByRole("list", { name: "Configured route" });
-  const api = map.getByRole("button", { name: /panel.example.test.*\/api/u });
-  await expect(api).toHaveAttribute("aria-expanded", "true");
-  await expect(trace).toContainText("web · 80/TCP → 8080");
-  await expect(trace).toContainText("1 of 1 ready");
+  const routeTo = (address: RegExp) => map.getByRole("list", { name: address });
+  const api = routeTo(/panel\.example\.test\/api/u);
+  const metrics = routeTo(/\/metrics/u);
+  const badPort = routeTo(/bad-port/u);
+  const unmapped = routeTo(/unmapped\.example\.test/u);
+  const sandbox = routeTo(/sandbox\.example\.test/u);
+  await expect(map.getByRole("list", { name: /^Route /u })).toHaveCount(5);
+  await expect(map.getByRole("button")).toHaveCount(0);
+  await expect(api).toContainText("web · 80/TCP → 8080");
+  await expect(api).toContainText("1 of 1 ready");
   await expect(
-    trace.getByRole("link", { exact: true, name: "panel" })
+    api.getByRole("link", { exact: true, name: "panel" })
   ).toHaveAttribute("href", "/pods/agents/panel");
-  await map.getByText("Route details").click();
   await expect(map.getByText("Ingress agents/panel-front-door")).toBeVisible();
-  const metrics = map.getByRole("button", { name: /\/metrics/u });
-  await metrics.press("Enter");
-  await expect(trace).toContainText("metrics · 9090/TCP → 9090");
-  await expect(page).toHaveURL(/selected=/u);
-  await page.reload();
-  await expect(metrics).toHaveAttribute("aria-expanded", "true");
-  await map.getByRole("button", { name: /bad-port.*Port mismatch/u }).click();
-  await expect(trace).toContainText("Service does not declare port 8080");
-  await map
-    .getByRole("button", {
-      name: /unmapped.example.test.*No matching service/u,
-    })
-    .click();
-  await expect(trace).toContainText("agents/missing-backend");
-  await expect(trace).toContainText("Not evaluated");
-  await map.getByRole("button", { name: /sandbox.example.test/u }).click();
-  await expect(trace).toContainText("sandbox/panel");
-  await expect(trace).toContainText("1 of 1 ready");
+  await expect(metrics).toContainText("metrics · 9090/TCP → 9090");
+  await expect(badPort).toContainText("Port mismatch");
+  await expect(badPort).toContainText("Service does not declare port 8080");
+  await expect(unmapped).toContainText("No matching service");
+  await expect(unmapped).toContainText("agents/missing-backend");
+  await expect(unmapped).toContainText("Instances not evaluated");
+  await expect(sandbox).toContainText("sandbox/panel");
+  await expect(sandbox).toContainText("1 of 1 ready");
   const search = page.getByRole("textbox", { name: "Search services" });
   await search.fill("/metrics");
-  await expect(map.getByRole("button")).toHaveCount(1);
-  await expect(trace).toContainText("agents/panel");
+  await expect(map.getByRole("list", { name: /^Route /u })).toHaveCount(1);
+  await expect(metrics).toContainText("agents/panel");
   await expect(
     page.getByRole("table", { name: "Services" }).getByRole("row")
   ).toHaveCount(2);
   await search.fill("panel.example.test");
-  await expect(map.getByRole("button")).toHaveCount(3);
-  await expect(map.getByRole("link", { name: "agents/panel" })).toHaveAttribute(
-    "href",
-    "/services/agents/panel"
-  );
+  await expect(map.getByRole("list", { name: /^Route /u })).toHaveCount(3);
+  await expect(
+    map.getByRole("link", { name: "agents/panel" }).first()
+  ).toHaveAttribute("href", "/services/agents/panel");
 
   await page.goto(`${console.url}/services/agents/panel`);
   const inbound = page.getByRole("region", { name: "Incoming routes" });
@@ -137,12 +130,10 @@ test("Ingress routes map back to exact namespace Services and declared ports", a
     page.getByRole("link", { exact: true, name: "server" })
   ).toHaveAttribute("href", "/machines/server");
   await inbound.getByRole("link", { name: /bad-port/u }).click();
-  await expect(map.getByRole("button", { name: /bad-port/u })).toHaveAttribute(
-    "aria-expanded",
-    "true"
-  );
-  await expect(trace).toContainText("Service does not declare port 8080");
-  await expect(trace).toContainText("agents/panel");
+  await expect(badPort).toHaveAttribute("aria-current", "true");
+  await expect(api).toHaveAttribute("aria-current", "false");
+  await expect(badPort).toContainText("Service does not declare port 8080");
+  await expect(badPort).toContainText("agents/panel");
   await page.goBack();
   await expect(inbound).toContainText("2 of 3 routes");
 
@@ -179,7 +170,7 @@ test("Ingress routes map back to exact namespace Services and declared ports", a
       }
       const routeDetail = page.getByRole("region", { name: "Incoming routes" });
       await expect(
-        routeDetail.getByRole("list", { name: "Configured route" })
+        routeDetail.getByRole("list", { name: /bad-port/u })
       ).toBeVisible();
       await expect(
         routeDetail.getByText("panel.example.test", { exact: true }).first()
@@ -243,13 +234,11 @@ test("service denial stays distinct from empty and reports pod source status", a
   await page.goto(`${servicesDeniedConsole.url}/services`);
   await expect(page.getByRole("heading", { name: "Network" })).toBeVisible();
   await expect(page.getByText(/Service access denied/u)).toBeVisible();
-  const unknownBackends = page
+  const routes = page
     .getByRole("region", { name: "Incoming routes" })
-    .getByRole("button", { name: /Service unknown/u });
-  await expect(unknownBackends).toHaveCount(5);
-  await expect(
-    page.getByRole("list", { name: "Configured route" })
-  ).toContainText("agents/panel");
+    .getByRole("list", { name: /^Route /u });
+  await expect(routes.filter({ hasText: "Service unknown" })).toHaveCount(5);
+  await expect(routes.first()).toContainText("agents/panel");
   await expect(page.getByRole("link", { name: "Retry" })).toBeVisible();
   // oxlint-disable no-await-in-loop -- theme and viewport changes must render sequential screenshots.
   for (const width of [390, 1280]) {
