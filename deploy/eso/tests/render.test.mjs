@@ -104,7 +104,16 @@ test("bounded SDK cache conforms to served CRD without widening authority", () =
   // Mirrors deploy/github-tokens/base/secretstore.yaml. `backup` was a
   // deliberate widening for the NAS offsite backup; see docs/secrets-inventory.md.
   assert.deepEqual(store.spec.conditions, [
-    { namespaces: ["agents", "backup", "database", "sandbox", "tailscale", "work"] },
+    {
+      namespaces: [
+        "agents",
+        "backup",
+        "database",
+        "sandbox",
+        "tailscale",
+        "work",
+      ],
+    },
   ]);
   for (const name of ["clustersecretstores", "secretstores"]) {
     const crd = documents.find(
