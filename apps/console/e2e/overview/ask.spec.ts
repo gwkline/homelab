@@ -3,6 +3,71 @@ import { expect } from "playwright/test";
 
 import { test } from "../parity/harness.ts";
 
+test("Ask lists Homelab and Mac models and uses the selected backend", async ({
+  console,
+  page,
+}) => {
+  await page.goto(`${console.url}/ask`);
+  const picker = page.getByRole("combobox", { name: "Chat model" });
+  await expect(page.getByText("Mac online", { exact: true })).toBeVisible();
+  await expect(picker).toContainText("Qwen 3 8B · Homelab");
+  await picker.click();
+  await expect(
+    page.getByRole("option", { name: "Gemma 4 E4B · Homelab" })
+  ).toBeVisible();
+  await page.getByRole("option", { name: "Qwen 4 35B-A3B · Mac MLX" }).click();
+  await expect(picker).toContainText("Qwen 4 35B-A3B · Mac MLX");
+  const input = page.getByRole("textbox", { name: "Your question" });
+  await input.fill("Which machines need attention?");
+  await input.press("Enter");
+  await expect(
+    page.getByRole("log").getByText("qwen4:35b-a3b · Mac")
+  ).toBeVisible();
+  await picker.click();
+  await page.getByRole("option", { name: "Gemma 4 E4B · Homelab" }).click();
+  await input.fill("Summarize pod health");
+  await input.press("Enter");
+  await expect(
+    page.getByRole("log").getByText("gemma4:e4b · Homelab")
+  ).toBeVisible();
+});
+
+test("Ask hides Mac models when discovery reports the Mac offline", async ({
+  console,
+  page,
+}) => {
+  await page.routeWebSocket("**/rpc/ask", (socket) => {
+    const server = socket.connectToServer();
+    server.onMessage((frame) =>
+      socket.send(
+        typeof frame === "string"
+          ? frame.replaceAll('"macOnline":true', '"macOnline":false')
+          : frame
+      )
+    );
+  });
+  await page.goto(`${console.url}/ask`);
+  await expect(page.getByText("Mac offline", { exact: true })).toBeVisible();
+  await page.getByRole("combobox", { name: "Chat model" }).click();
+  await expect(page.getByRole("option")).toHaveCount(2);
+  await expect(page.getByRole("option", { name: /Mac MLX/u })).toHaveCount(0);
+});
+
+test("Ask submits a starter prompt immediately", async ({ console, page }) => {
+  await page.goto(`${console.url}/ask`);
+  await page
+    .getByRole("button", { name: "Which machines need attention?" })
+    .click();
+  const conversation = page.getByRole("log");
+  await expect(
+    conversation.getByText("Which machines need attention?", { exact: true })
+  ).toBeVisible();
+  await expect(conversation).toContainText("4 of 5 machines report ready.");
+  await expect(
+    page.getByRole("button", { name: "Which machines need attention?" })
+  ).toHaveCount(0);
+});
+
 test("Ask grounds fixture answers and opens the existing confirmation without executing", async ({
   console,
   page,
