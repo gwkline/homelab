@@ -3,8 +3,8 @@ import { pathToFileURL } from "node:url";
 
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import { ProcessLive } from "@homelab/process/live";
-import { Console, Effect, Option } from "effect";
-import { Command, Flag } from "effect/cli";
+import { Cause, Console, Effect, Option, PlatformError } from "effect";
+import { CliError, Command, Flag } from "effect/cli";
 import { FileSystem } from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 
@@ -175,6 +175,9 @@ const printHuman = Effect.fnUntraced(function* printReport(run: EvalRun) {
 });
 
 const thresholdGateFailed = { _tag: "ThresholdGateFailed" } as const;
+const setFailureExitCode = Effect.sync(() => {
+  process.exitCode = 1;
+});
 
 const command = Command.make(
   "retrieval-eval",
@@ -206,13 +209,19 @@ if (
 ) {
   NodeRuntime.runMain(
     Command.run(command, { version: "0.1.0" }).pipe(
-      Effect.catchTag("ThresholdGateFailed", () =>
-        Effect.sync(() => {
-          process.exitCode = 1;
-        })
-      ),
+      Effect.catchTag("ThresholdGateFailed", () => setFailureExitCode),
       Effect.provide(ProcessLive),
-      Effect.provide(NodeServices.layer)
-    )
+      Effect.provide(NodeServices.layer),
+      Effect.catchCause((cause) => {
+        const error = Cause.squash(cause);
+        if (Cause.hasInterruptsOnly(cause) || CliError.isCliError(error)) {
+          return Effect.failCause(cause);
+        }
+        return Console.error(
+          PlatformError.isPlatformError(error) ? error.message : error
+        ).pipe(Effect.andThen(setFailureExitCode));
+      })
+    ),
+    { disableErrorReporting: true }
   );
 }

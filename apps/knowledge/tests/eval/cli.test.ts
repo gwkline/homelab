@@ -100,13 +100,33 @@ it.effect("prints the failed threshold report and exits with code 1", () =>
 );
 
 it.effect(
-  "exits nonzero without printing a report if --out cannot be written",
+  "reports an unwritable --out path on stderr without writing JSON to stdout",
   () =>
     Effect.gen(function* writeFailure() {
       const fs = yield* FileSystem.FileSystem;
       const dir = yield* fs.makeTempDirectoryScoped();
-      const { exitCode, stdout } = yield* runCli(["--json", "--out", dir]);
+      const { exitCode, stderr, stdout } = yield* runCli([
+        "--json",
+        "--out",
+        dir,
+      ]);
       assert.equal(exitCode, 1);
-      assert.equal(stdout.includes('"schema": "retrieval-eval-v1"'), false);
+      assert.equal(stdout, "");
+      assert.match(stderr, /FileSystem\.writeFile/u);
+      assert.ok(stderr.includes(dir));
     }).pipe(Effect.provide(NodeServices.layer))
+);
+
+it.effect("keeps CLI help and validation output", () =>
+  Effect.gen(function* helpAndValidation() {
+    const help = yield* runCli(["--help"]);
+    assert.equal(help.exitCode, 0, help.stderr);
+    assert.match(help.stdout, /retrieval-eval \[flags\]/u);
+    assert.equal(help.stderr, "");
+
+    const invalid = yield* runCli(["--out"]);
+    assert.equal(invalid.exitCode, 1);
+    assert.match(invalid.stdout, /retrieval-eval \[flags\]/u);
+    assert.match(invalid.stderr, /Missing value for flag --out/u);
+  }).pipe(Effect.provide(NodeServices.layer))
 );
