@@ -8,7 +8,7 @@ set -eu
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../../../.." && pwd)"
 ENTRYPOINT="${REPO_ROOT}/apps/factory/worker/entrypoint.sh"
-PREPARE="${REPO_ROOT}/apps/factory/worker/prepare.sh"
+PREPARE="${REPO_ROOT}/apps/factory/worker/prepare"
 export SKILLS_SYNC_BIN="${REPO_ROOT}/tools/skills/dist/main.mjs"
 [ -r "${SKILLS_SYNC_BIN}" ] || {
   echo "FAIL: build skills-sync first (npm --prefix tools/skills run build)" >&2
