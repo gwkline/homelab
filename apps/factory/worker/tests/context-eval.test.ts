@@ -64,7 +64,7 @@ const knowledge = {
 };
 
 const agent = `#!/usr/bin/env node
-const fs = require("node:fs");
+import * as fs from "node:fs";
 const prompt = fs.readFileSync(0, "utf8");
 fs.writeFileSync(process.env.PROMPT_DUMP, prompt);
 console.log("context-used: " + (prompt.includes("[K1]") ? "K1" : "none"));
@@ -116,7 +116,7 @@ it.live(
         "-qm",
         "init",
       ]);
-      yield* fs.writeFileString(path.join(bin, "ctx-cli"), agent, {
+      yield* fs.writeFileString(path.join(bin, "ctx-cli.mjs"), agent, {
         mode: 0o755,
       });
 
@@ -139,7 +139,7 @@ it.live(
           env: {
             GH_TOKEN: "fixture-secret-token",
             CLONE_URL: pathToFileURL(origin).href,
-            WORKER_CMD: "ctx-cli",
+            WORKER_CMD: "ctx-cli.mjs",
             WORKER_TIMEOUT: "60",
             PROMPT_DUMP: prompt,
             TASK_DIR: task,

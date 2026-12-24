@@ -283,6 +283,7 @@ export const loadWorkspaceScope = Effect.fnUntraced(
       photosRuntime: ["apps/photos", "deploy/photos"],
       shellFixtures: withPackageDeps([
         ...fixtureTools,
+        "apps/shared/skills-lib.sh",
         "packages/process",
         "scripts/ci/run-shell-fixtures.ts",
         "scripts/run-shell-fixtures.sh",

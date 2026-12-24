@@ -1208,6 +1208,10 @@ const scopeFixtures: readonly [
     ["apps/shared/tests/work-resource-guard.test.ts"],
     { shellFixtures: false, typescriptFixtures: true },
   ],
+  [
+    ["apps/shared/skills-lib.sh"],
+    { shellFixtures: true, typescriptFixtures: true },
+  ],
   [["deploy/example/tests/smoke.test.sh"], { shellFixtures: true }],
   [["scripts/run-shell-fixtures.sh"], { shellFixtures: true }],
   [

@@ -26,7 +26,7 @@ const decodeJob = Schema.decodeEffect(
 );
 
 const kubectl = `#!/usr/bin/env node
-const fs = require("node:fs");
+import * as fs from "node:fs";
 const env = process.env;
 const args = process.argv.slice(2).join(" ");
 fs.appendFileSync(env.FIX + "/kubectl.log", "kubectl " + args + "\\n");
@@ -51,7 +51,7 @@ if (args.includes("get configmap")) {
 `;
 
 const gh = `#!/usr/bin/env node
-const fs = require("node:fs");
+import * as fs from "node:fs";
 const env = process.env;
 const issue = env.ISSUE;
 const args = process.argv.slice(2).join(" ");
@@ -147,8 +147,10 @@ const fixture = Effect.gen(function* fixture() {
     profile?.getIn(["data", "profile.json"])
   );
   yield* write(path.join(root, "profile.json"), profileJson);
-  yield* fs.writeFileString(path.join(root, "gh"), gh, { mode: 0o755 });
-  yield* fs.writeFileString(path.join(root, "kubectl"), kubectl, {
+  const ghBin = path.join(root, "gh.mjs");
+  const kubectlBin = path.join(root, "kubectl.mjs");
+  yield* fs.writeFileString(ghBin, gh, { mode: 0o755 });
+  yield* fs.writeFileString(kubectlBin, kubectl, {
     mode: 0o755,
   });
 
@@ -180,8 +182,8 @@ const fixture = Effect.gen(function* fixture() {
           ISSUE: String(issue),
           FACTORY_REPO: "gwkline/homelab",
           GH_TOKEN: "fixture-token",
-          GH_BIN: path.join(root, "gh"),
-          KUBECTL_BIN: path.join(root, "kubectl"),
+          GH_BIN: ghBin,
+          KUBECTL_BIN: kubectlBin,
           KNOWLEDGE_SEARCH_URL: "",
           FACTORY_PUBLISH_REMOTE: pathToFileURL(origin).href,
           ...extra,
