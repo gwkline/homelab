@@ -16,24 +16,29 @@ import {
 const parse = (input: string) => JSON.parse(input);
 const stringify = (input: unknown) => JSON.stringify(input);
 
-test("rendered objects flatten kubectl Lists and retain non-rollout intent", () =>
+test("typed rendered objects retain non-rollout intent", () =>
   Effect.runPromise(
     Effect.gen(function* renderedObjects() {
       const workload = {
+        apiVersion: "apps/v1",
         kind: "StatefulSet",
-        metadata: { creationTimestamp: null, annotations: { keep: "yes" } },
+        metadata: {
+          creationTimestamp: null,
+          annotations: { keep: "yes" },
+          name: "app",
+        },
         spec: { replicas: 2, template: {} },
         status: { readyReplicas: 2 },
       };
-      const config = { kind: "ConfigMap", data: { key: "value" } };
-      const result = yield* deployerObjects(
-        "rev",
-        [workload, { kind: "List", items: [config] }]
-          .map((doc) => JSON.stringify(doc, null, 2))
-          .join("\n")
+      const config = {
+        apiVersion: "v1",
+        kind: "ConfigMap",
+        data: { key: "value" },
+        metadata: { name: "config" },
+      };
+      const [tracked, untouched] = parse(
+        stringify(yield* deployerObjects("rev", [workload, config]))
       );
-      assert.equal(result.exitCode, 0);
-      const [tracked, untouched] = parse(result.stdout).items;
       assert.deepEqual(untouched, config);
       assert.equal(tracked.metadata.annotations.keep, "yes");
       assert.equal(
@@ -43,16 +48,19 @@ test("rendered objects flatten kubectl Lists and retain non-rollout intent", () 
       assert.deepEqual(
         parse(tracked.metadata.annotations["deployer.homelab/intent"]),
         {
+          apiVersion: "apps/v1",
           kind: "StatefulSet",
-          metadata: { annotations: { keep: "yes" } },
+          metadata: { annotations: { keep: "yes" }, name: "app" },
           spec: { replicas: 2 },
         }
       );
-      assert.deepEqual(
-        parse((yield* deployerObjects("rev", "")).stdout).items,
-        []
+      assert.deepEqual(yield* deployerObjects("rev", []), []);
+      assert.equal(
+        (yield* Effect.result(
+          deployerObjects("rev", [{ ...workload, spec: null }])
+        ))._tag,
+        "Failure"
       );
-      assert.equal((yield* deployerObjects("rev", "{")).exitCode, 4);
     })
   ));
 
@@ -73,16 +81,14 @@ test("rollout history records distinct templates and only confirms a matching ro
         metadata: { name: "app", namespace: "agents" },
         spec: { replicas: 1, template },
       };
-      const cronJob = { kind: "CronJob", metadata: { name: "untracked" } };
-      const decorated = parse(
-        yield* check(
-          yield* deployerObjects(
-            "first",
-            [workload, cronJob].map((item) => stringify(item)).join("\n")
-          )
-        )
+      const cronJob = {
+        apiVersion: "batch/v1",
+        kind: "CronJob",
+        metadata: { name: "untracked" },
+      };
+      const [current, untouched] = parse(
+        stringify(yield* deployerObjects("first", [workload, cronJob]))
       );
-      const [current, untouched] = decorated.items;
       assert.deepEqual(untouched, cronJob);
       assert.equal(current.metadata.annotations[revision], "first");
       current.metadata.resourceVersion = "1";

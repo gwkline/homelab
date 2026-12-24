@@ -21,10 +21,14 @@ import {
 } from "effect/process/ChildProcessSpawner";
 import { TestClock } from "effect/testing";
 
-import { deployProgram } from "../src/deploy.ts";
+import { deployProgram, DeployerReconciler } from "../src/deploy.ts";
 import { rollbackProgram } from "../src/rollback.ts";
 import { DeployerOutput, deployerExitCode } from "../src/shared.ts";
-import { fakeCommand, fixtureHttp } from "./fake-command.ts";
+import {
+  fakeCommand,
+  fixtureHttp,
+  withFixtureReconciler,
+} from "./fake-command.ts";
 
 const deployCases = [
   ["deploy", 0, "fixture: patched deployment/app"],
@@ -86,11 +90,12 @@ const setupCli = (tmp: string, kind: "deploy" | "rollback") => {
   writeFileSync(
     fixtureDeploy,
     `
-    import { deployProgram } from ${JSON.stringify(pathToFileURL(path.join(src, "deploy.ts")).href)};
+    import { deployProgram, DeployerReconciler } from ${JSON.stringify(pathToFileURL(path.join(src, "deploy.ts")).href)};
     import { runMain } from ${JSON.stringify(pathToFileURL(path.join(src, "shared.ts")).href)};
-    import { withFixtureHttp } from ${JSON.stringify(pathToFileURL(fixtures).href)};
+    import { withFixtureHttp, withFixtureReconciler } from ${JSON.stringify(pathToFileURL(fixtures).href)};
     runMain(import.meta.url, deployProgram(process.env.FIXTURE_WORK).pipe(
-      withFixtureHttp(process.env.FIXTURE_CASE, process.env.FIXTURE_TRACE)
+      withFixtureHttp(process.env.FIXTURE_CASE, process.env.FIXTURE_TRACE),
+      withFixtureReconciler(DeployerReconciler, process.env.FIXTURE_CASE, process.env.FIXTURE_TRACE)
     ));
   `
   );
@@ -233,6 +238,7 @@ const runInProcess = (
   let stderr = "";
   const run = deployerExitCode(program).pipe(
     Effect.provide(runtime),
+    withFixtureReconciler(DeployerReconciler, scenario, trace),
     Effect.provideService(DeployerOutput, {
       stderr: (text) => {
         stderr += text;
@@ -275,23 +281,6 @@ const runScenario = (
   return runInProcess(tmp, scenario, kind, signal);
 };
 
-const deployGolden = (golden: { trace: string; stderr: string }) => ({
-  ...golden,
-  trace: golden.trace
-    .replaceAll(
-      '{"tool":"curl","argv":["-fsS",',
-      '{"tool":"http","argv":["GET",'
-    )
-    .replaceAll(
-      '{"tool":"curl","argv":["-fsSI",',
-      '{"tool":"http","argv":["HEAD",'
-    ),
-  stderr: golden.stderr.replace(
-    /^(?:jq: [^\n]*|fixture: (?:E2E )?workflow runs forbidden|fixture: tag listing forbidden)\n/u,
-    ""
-  ),
-});
-
 const registerScenarios = () => {
   for (const [kind, cases] of [
     ["deploy", deployCases],
@@ -301,20 +290,15 @@ const registerScenarios = () => {
       test(`Effect deployer: ${scenario}`, { timeout: 30_000 }, (t) => {
         const tmp = mkdtempSync(path.join(tmpdir(), "deployer-parity-"));
         t.after(() => rmSync(tmp, { recursive: true, force: true }));
-        // Captured from the shell entrypoints before cutover, with temp paths and trace timestamps normalized.
-        const golden = JSON.parse(
-          readFileSync(
-            path.join(import.meta.dirname, "golden", `${scenario}.json`),
-            "utf-8"
-          )
+        const goldenPath = path.join(
+          import.meta.dirname,
+          "golden",
+          `${scenario}.json`
         );
         return runScenario(tmp, scenario, kind, t.signal).then((ts) => {
-          assert.deepEqual(
-            ts,
-            kind === "deploy" ? deployGolden(golden) : golden
-          );
           assert.equal(ts.status, status, ts.stderr);
           assert.ok((ts.stdout + ts.stderr + ts.trace).includes(expected));
+          assert.deepEqual(ts, JSON.parse(readFileSync(goldenPath, "utf-8")));
           if (kind === "deploy") {
             assert.doesNotMatch(ts.trace, /"tool":"(?:curl|jq)"/u);
           }
@@ -333,7 +317,7 @@ const registerScenarios = () => {
             assert.doesNotMatch(ts.trace, /skip:latest|"gh"/u);
             assert.match(
               ts.trace,
-              /"diff"[^\n]+\n[^\n]+"apply"[^\n]+\n[^\n]+"get","deployment\/app"/u
+              /"diff"[^\n]+"--field-manager=alchemy"[^\n]+\n[^\n]+"reconcile"[^\n]+\n[^\n]+"get","deployment\/app"/u
             );
           }
           if (
@@ -353,7 +337,7 @@ const registerScenarios = () => {
               "pause-denied",
             ].includes(scenario)
           ) {
-            assert.doesNotMatch(ts.trace, /"apply"/u);
+            assert.doesNotMatch(ts.trace, /"(?:apply|reconcile)"/u);
           }
           if (
             ["rollback-denied", "rollback-extra-settings"].includes(scenario)
@@ -387,7 +371,7 @@ test("deployer accepts a workflow run with a null status", (t) => {
       assert.match(stdout, /deploying 3333333/u);
       assert.match(
         trace,
-        /"apply","--server-side","--field-manager=deployer"/u
+        /"diff","--server-side","--field-manager=alchemy"[^\n]+\n[^\n]+"reconcile","regular"/u
       );
     }
   );
@@ -400,6 +384,7 @@ for (const [scenario, expected] of [
   ["invalid-token", "cannot list the tags"],
   ["invalid-link", "cannot list the tags"],
   ["digest-denied", "cannot resolve"],
+  ["invalid-digest", "Expected"],
 ] as const) {
   test(`deployer registry response: ${scenario}`, (t) => {
     const tmp = mkdtempSync(path.join(tmpdir(), "deployer-registry-"));
@@ -408,7 +393,7 @@ for (const [scenario, expected] of [
       ({ status, stderr, trace }) => {
         assert.equal(status, 1, stderr);
         assert.ok(stderr.startsWith(expected), stderr);
-        assert.doesNotMatch(trace, /"apply"/u);
+        assert.doesNotMatch(trace, /"diff"|"reconcile"/u);
       }
     );
   });
@@ -435,10 +420,10 @@ for (const [scenario, time, expected] of [
       Date.parse(time)
     ).then(({ status, stderr, stdout, trace }) => {
       assert.equal(status, expected === "rejected" ? 1 : 0, stderr);
-      assert.match(trace, /"apply"[^\n]+Deployment/u);
+      assert.match(trace, /"reconcile","regular"[^\n]+Deployment/u);
       assert.match(trace, /"rollout","status","deployment\/app"/u);
       const desktopDiff = /"diff"[^\n]+t3code-desktop/u;
-      const desktopApply = /"apply"[^\n]+t3code-desktop/u;
+      const desktopApply = /"reconcile","desktop"[^\n]+t3code-desktop/u;
       const desktopRollout =
         /"rollout","status","statefulset\/t3code-desktop"/u;
       if (expected === "applied") {

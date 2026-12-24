@@ -3,6 +3,7 @@ import { assert, expect, layer } from "@effect/vitest";
 import { ProcessLive } from "@homelab/process/live";
 import { Effect, Layer } from "effect";
 
+import { deployerTargets } from "../../apps-iac/src/deployer-boundary.ts";
 import { helmCommand } from "../src/actions.ts";
 import {
   foundations,
@@ -11,7 +12,6 @@ import {
   manifestFile,
   objectId,
   parseObjects,
-  readText,
 } from "../src/objects.ts";
 import type { KubeObject } from "../src/objects.ts";
 import { sources } from "../src/stack.ts";
@@ -51,13 +51,9 @@ layer(Live, { timeout: "60 seconds" })("bootstrap stack objects", (test) => {
     "manages nothing deploy/deployer also applies",
     () =>
       Effect.gen(function* noOverlap() {
-        const targets = [
-          ...readText("deploy/deployer/src/deploy.ts").matchAll(
-            /"(?<base>deploy\/[a-z0-9-]+\/base)"/gu
-          ),
-        ].map((match) => match.groups?.["base"] ?? "");
+        const targets = Object.keys(deployerTargets);
         expect(targets).toContain("deploy/console/base");
-        const deployed = yield* Effect.forEach(new Set(targets), kustomize);
+        const deployed = yield* Effect.forEach(targets, kustomize);
         const owned = new Set(deployed.flat().map(identity));
         const shared = (yield* stackObjects)
           .map(identity)

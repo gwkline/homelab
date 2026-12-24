@@ -50,7 +50,7 @@ const shared = [
 // (no manifest or test-only import).
 const extraWorkspaceDeps: readonly (readonly [string, readonly string[]])[] = [
   [consoleWorkspace, ["packages/fixtures"]],
-  ["deploy/deployer", ["packages/process"]],
+  ["deploy/deployer", ["packages/process", "tools/apps-iac"]],
   ["scripts/ci", ["packages/process"]],
   ["tools/t3code", ["packages/process"]],
 ];
@@ -266,6 +266,7 @@ export const loadWorkspaceScope = Effect.fnUntraced(
       deployer: withPackageDeps([
         "deploy/deployer",
         "packages/process",
+        "tools/apps-iac",
         "scripts/ci/verify-checks.ts",
         "scripts/ci/verify.ts",
         "scripts/verify.sh",

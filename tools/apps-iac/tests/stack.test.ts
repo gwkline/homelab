@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 import { NodeServices } from "@effect/platform-node";
 import { assert, expect, layer } from "@effect/vitest";
@@ -6,6 +6,7 @@ import { ProcessLive } from "@homelab/process/live";
 import { Effect, Layer, Schema } from "effect";
 
 import { deployerTargets, isDeployerTarget } from "../src/deployer-boundary.ts";
+import { renderDeployerBatches } from "../src/deployer.ts";
 import { coreModules, knowledgeModule, renderModule } from "../src/modules.ts";
 import {
   ImageDigest,
@@ -26,27 +27,21 @@ const byId = (objects: readonly KubeObject[]) =>
     objectId(left).localeCompare(objectId(right))
   );
 
-const expectedDeployerTargets = () => {
-  const source = readFileSync(
-    new URL("deploy/deployer/src/deploy.ts", repoRoot),
-    "utf-8"
-  );
-  const desktopBase = /const desktopBase = "(?<base>[^"]+)"/u.exec(source)
-    ?.groups?.["base"];
-  const targets = /const targets = \[(?<targets>[\s\S]*?)\] as const;/u.exec(
-    source
-  )?.groups?.["targets"];
-  expect(desktopBase).toBeDefined();
-  expect(targets).toBeDefined();
-  return [...(targets ?? "").matchAll(/\[(?<row>[^\]]+)\]/gu)].map(
-    ({ groups }) => {
-      const entries = [
-        ...(groups?.["row"] ?? "").matchAll(/"(?<quoted>[^"]+)"|desktopBase/gu),
-      ].map((entry) => entry.groups?.["quoted"] ?? desktopBase ?? "");
-      const [base = "", ...kinds] = entries;
-      return { base, kinds };
-    }
-  );
+const expectedDeployerTargets = {
+  "deploy/console/base": ["Deployment"],
+  "deploy/factory/base": [
+    "ConfigMap",
+    "CronJob",
+    "ExternalSecret",
+    "NetworkPolicy",
+    "ServiceAccount",
+  ],
+  "deploy/hermes/base": ["StatefulSet"],
+  "deploy/knowledge/base": ["Deployment", "NetworkPolicy"],
+  "deploy/t3code-desktop/base": ["StatefulSet"],
+  "deploy/t3code/base": ["StatefulSet"],
+  "deploy/work-t3code-desktop/base": ["StatefulSet", "ConfigMap"],
+  "deploy/work-t3code/base": ["StatefulSet"],
 };
 
 const appRepo = "ghcr.io/gwkline/homelab/console";
@@ -119,22 +114,19 @@ layer(Live, { timeout: "60 seconds" })("app stack manifests", (test) => {
     "matches the deployer's exact ownership and excludes it by default",
     () =>
       Effect.gen(function* ownership() {
-        const targets = expectedDeployerTargets();
-        expect(targets.length).toBeGreaterThan(0);
-        expect(deployerTargets).toEqual(
-          Object.fromEntries(targets.map(({ base, kinds }) => [base, kinds]))
-        );
+        const targets = Object.entries(expectedDeployerTargets);
+        expect(deployerTargets).toEqual(expectedDeployerTargets);
         const modules = [...coreModules, knowledgeModule];
         const all = yield* Effect.forEach(modules, renderModule);
         expect(
           targets.filter(
-            ({ base }) => !modules.some((module) => module.base === base)
+            ([base]) => !modules.some((module) => module.base === base)
           )
         ).toEqual([]);
         const expected = all.flatMap(({ module, objects }) =>
           objects.filter(({ kind }) =>
             targets.some(
-              ({ base, kinds }) => base === module.base && kinds.includes(kind)
+              ([base, kinds]) => base === module.base && kinds.includes(kind)
             )
           )
         );
@@ -143,6 +135,16 @@ layer(Live, { timeout: "60 seconds" })("app stack manifests", (test) => {
         );
         expect(expected.length).toBeGreaterThan(0);
         expect(byId(classified)).toEqual(byId(expected));
+
+        const { desktop, regular } = yield* renderDeployerBatches(
+          fileURLToPath(repoRoot)
+        );
+        expect(desktop.map(({ metadata }) => metadata.name)).toEqual([
+          "t3code-desktop",
+        ]);
+        expect(byId([...regular, ...desktop]).map(objectId)).toEqual(
+          byId(expected).map(objectId)
+        );
 
         const ownedIds = new Set(expected.map(objectId));
         const normal = (yield* renderApps()).flat();

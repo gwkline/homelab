@@ -1,7 +1,10 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 
+import type { KubeObject } from "@homelab/apps-iac/deployer";
 import { Effect, Layer } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
+
+import type { DeployerReconciler } from "../src/deploy.ts";
 
 class FixtureExitError extends Error {
   readonly code: number;
@@ -199,7 +202,10 @@ const fakeResponse = (
         scenario === "no-digest"
           ? {}
           : {
-              "Docker-Content-Digest": `sha256:${(url.endsWith("3333333") ? "3" : "1").repeat(64)}`,
+              "Docker-Content-Digest":
+                scenario === "invalid-digest"
+                  ? "sha256:broken"
+                  : `sha256:${(url.endsWith("3333333") ? "3" : "1").repeat(64)}`,
             },
     });
   }
@@ -227,6 +233,45 @@ export const fixtureHttp = (scenario: string, trace: string) =>
 
 export const withFixtureHttp = (scenario: string, trace: string) =>
   Effect.provide(fixtureHttp(scenario, trace));
+
+const recordReconciliation = (
+  trace: string,
+  stage: string,
+  manifests: readonly KubeObject[]
+) =>
+  appendFileSync(
+    trace,
+    `${JSON.stringify({ tool: "alchemy", argv: ["reconcile", stage], input: manifests })}\n`
+  );
+
+export const withFixtureReconciler = (
+  reconciler: typeof DeployerReconciler,
+  scenario: string,
+  trace: string
+) =>
+  Effect.provideService(
+    reconciler,
+    (
+      manifests: readonly KubeObject[],
+      _work: string,
+      stage: string,
+      onlyLegacy: boolean
+    ) =>
+      Effect.gen(function* reconcileFixture() {
+        if (onlyLegacy) {
+          return;
+        }
+        const { err, ExitCode, out } = yield* Effect.promise(
+          () => import("../src/shared.ts")
+        );
+        yield* Effect.sync(() => recordReconciliation(trace, stage, manifests));
+        if (scenario === "apply-denied") {
+          yield* err("fixture: apply forbidden\n");
+          return yield* Effect.fail(new ExitCode(13));
+        }
+        yield* out("fixture: applied\n");
+      })
+  );
 
 // oxlint-disable-next-line complexity -- The fixture dispatches tool calls for all parity scenarios.
 export const fakeCommand = (
@@ -360,33 +405,24 @@ export const fakeCommand = (
         case "kustomize": {
           if (resource === "deploy/factory/base") {
             stdout(
-              `kind: ConfigMap\nmetadata:\n  name: fixture\n  namespace: agents\ndata:\n  nested: |\n    kind: Role\n    ${image}factory/worker:latest\n---\nkind: Role\nmetadata:\n  name: skipped\n  namespace: agents\n  annotations:\n    image: ${image}skip:latest\n`
+              `apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: factory-profile-fixture\n  namespace: agents\ndata:\n  profile.json: |\n    {"image":"${image}factory/worker:latest","fixture":true}\n  nested: |\n    kind: Role\n---\napiVersion: rbac.authorization.k8s.io/v1\nkind: Role\nmetadata:\n  name: skipped\n  namespace: agents\n  annotations:\n    image: ${image}skip:latest\n`
             );
           } else if (resource === "deploy/knowledge/base") {
             if (scenario === "render-failed") {
               stop(5, "fixture: render refused\n");
             }
             stdout(
-              `kind: Deployment\nmetadata:\n  name: app\n  namespace: agents\nspec:\n  template:\n    spec:\n      containers:\n      - name: app\n        image: ${image}worker:latest\n\n`
+              `apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: app\n  namespace: agents\nspec:\n  template:\n    spec:\n      containers:\n      - name: app\n        image: ${image}worker:latest\n\n`
             );
           } else if (
             resource === "deploy/t3code-desktop/base" &&
             scenario.startsWith("desktop-")
           ) {
             stdout(
-              `kind: StatefulSet\nmetadata:\n  name: t3code-desktop\n  namespace: agents\nspec:\n  template:\n    spec:\n      containers:\n      - name: app\n        image: ${image}worker:latest\n`
+              `apiVersion: apps/v1\nkind: StatefulSet\nmetadata:\n  name: t3code-desktop\n  namespace: agents\nspec:\n  template:\n    spec:\n      containers:\n      - name: app\n        image: ${image}worker:latest\n`
             );
           }
           break;
-        }
-        case "create": {
-          return import("yaml").then(({ parseAllDocuments }) => {
-            json({
-              kind: "List",
-              items: parseAllDocuments(input ?? "").map((doc) => doc.toJSON()),
-            });
-            return result();
-          });
         }
         case "diff": {
           if (scenario === "diff-denied") {
@@ -407,10 +443,7 @@ export const fakeCommand = (
         }
         case "apply": {
           if (!ns) {
-            if (scenario === "apply-denied") {
-              stop(13, "fixture: apply forbidden\n");
-            }
-            stdout("fixture: applied\n");
+            stop(99, "unexpected kubectl apply in deployer\n");
           } else if (
             args.includes("--dry-run=server") &&
             scenario === "rollback-denied"
