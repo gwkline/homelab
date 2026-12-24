@@ -65,7 +65,7 @@ it("preserves protected path classification, order, duplicates, case, and near m
 it("preserves verify_for substring matching, precedence, missing input, and exact inert command bytes", () => {
   const homelabCommand =
     'for f in $(git diff --name-only HEAD -- \'*.sh\'); do shellcheck -s sh "$f" 2>/dev/null || dash -n "$f" || exit 1; done; echo verify-ok\n';
-  const cases = [
+  const cases: [string | undefined, string][] = [
     ["gwkline/launchpad", "cargo check --workspace --all-targets\n"],
     ["owner/homelab", homelabCommand],
     [

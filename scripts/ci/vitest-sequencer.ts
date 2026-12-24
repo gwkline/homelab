@@ -10,7 +10,7 @@ import type { TestSpecification } from "vitest/node";
 export const slowFiles = [
   { file: "apps/factory/orchestrator/tests/runtime.test.ts", shard: 1 },
   { file: "apps/factory/security/tests/entrypoint.test.ts", shard: 2 },
-  { file: "packages/domain/tests/factory-reclaimer.test.mjs", shard: 2 },
+  { file: "packages/domain/tests/factory-reclaimer.test.ts", shard: 2 },
   { file: "deploy/email-classifier/src/gpu-proxy.test.ts", shard: 2 },
   { file: "tools/workspace/tests/run-job.test.ts", shard: 2 },
   { file: "models/gavin-voice/tests/reporters.test.ts", shard: 2 },

@@ -1,0 +1,10 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "include": [
+    "eso/tests/render.test.ts",
+    "work-t3code-desktop/tests/render.test.ts"
+  ]
+}
