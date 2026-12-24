@@ -45,9 +45,17 @@ jobs:
           persist-credentials: false
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        id: setup-node
         with:
           node-version: 24
-          cache: npm
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: node-modules-cache
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+            apps/*/node_modules
+          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-full-${{ hashFiles('package-lock.json') }}
       - name: Select affected workspaces
         id: scope
         env:
@@ -55,6 +63,7 @@ jobs:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: node scripts/ci-workspaces.mjs scope
       - run: npm ci --no-audit --no-fund
+        if: steps.node-modules-cache.outputs.cache-hit != 'true'
       - name: Verify required Console gates
         run: node scripts/ci-gates.mjs
       # ultracite, then knip on the active application workspaces.
@@ -110,10 +119,19 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        id: setup-node
         with:
           node-version: 24
-          cache: npm
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: node-modules-cache
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+            apps/*/node_modules
+          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-full-${{ hashFiles('package-lock.json') }}
       - run: npm ci --no-audit --no-fund
+        if: steps.node-modules-cache.outputs.cache-hit != 'true'
       - run: npx playwright install --only-shell chromium
       - name: Console Gallery keyboard and axe
         run: npx playwright test --config apps/console/e2e/overview/playwright.config.ts apps/console/e2e/overview/data-primitives.spec.ts apps/console/e2e/overview/primitives-a11y.spec.ts
@@ -129,10 +147,19 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        id: setup-node
         with:
           node-version: 24
-          cache: npm
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: node-modules-cache
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+            apps/*/node_modules
+          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-full-${{ hashFiles('package-lock.json') }}
       - run: npm ci --no-audit --no-fund
+        if: steps.node-modules-cache.outputs.cache-hit != 'true'
       # The perf checks launch Playwright's default headless Chromium.
       - run: npx playwright install --only-shell chromium
       # apps/console is deliberately not an npm workspace (the
@@ -160,12 +187,21 @@ jobs:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: node scripts/ci-workspaces.mjs scope
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        id: setup-node
         if: steps.scope.outputs.workspaces != '[]'
         with:
           node-version: 24
-          cache: npm
-      - run: npm ci --no-audit --no-fund
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: node-modules-cache
         if: steps.scope.outputs.workspaces != '[]'
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+            apps/*/node_modules
+          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-full-${{ hashFiles('package-lock.json') }}
+      - run: npm ci --no-audit --no-fund
+        if: steps.scope.outputs.workspaces != '[]' && steps.node-modules-cache.outputs.cache-hit != 'true'
       - name: Install classifier proxy test dependencies
         # A full run leaves the classifier suite to shard 2.
         if: contains(steps.scope.outputs.workspaces, '"deploy/email-classifier"')
@@ -191,10 +227,19 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        id: setup-node
         with:
           node-version: 24
-          cache: npm
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: node-modules-cache
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+            apps/*/node_modules
+          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-full-${{ hashFiles('package-lock.json') }}
       - run: npm ci --no-audit --no-fund
+        if: steps.node-modules-cache.outputs.cache-hit != 'true'
       - name: Install classifier proxy test dependencies
         run: |
           python3 -m venv "$RUNNER_TEMP/classifier-test"
@@ -230,10 +275,19 @@ jobs:
             echo "$status" > "$RUNNER_TEMP/knowledge-pg.status"
           ) </dev/null > "$RUNNER_TEMP/knowledge-pg.log" 2>&1 &
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        id: setup-node
         with:
           node-version: 24
-          cache: npm
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: node-modules-cache
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+            apps/*/node_modules
+          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-full-${{ hashFiles('package-lock.json') }}
       - run: npm ci --no-audit --no-fund
+        if: steps.node-modules-cache.outputs.cache-hit != 'true'
       - name: Wait for Postgres readiness
         run: |
           status_file="$RUNNER_TEMP/knowledge-pg.status"
@@ -289,11 +343,20 @@ jobs:
           ./scripts/install-ci-tools.sh "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        id: setup-node
         with:
           node-version: 24
-          cache: npm
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: node-modules-cache
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+            apps/*/node_modules
+          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-ignore-scripts-${{ hashFiles('package-lock.json') }}
       # verify.sh includes TypeScript-backed boundary fixtures.
       - run: npm ci --ignore-scripts --no-audit --no-fund
+        if: steps.node-modules-cache.outputs.cache-hit != 'true'
       - run: ./scripts/verify.sh
         env:
           VERIFY_DEPLOYER: ${{ steps.scope.outputs.deployer }}
@@ -315,10 +378,19 @@ jobs:
           ./scripts/install-ci-tools.sh "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        id: setup-node
         with:
           node-version: 24
-          cache: npm
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: node-modules-cache
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+            apps/*/node_modules
+          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-ignore-scripts-${{ hashFiles('package-lock.json') }}
       - run: npm ci --ignore-scripts --no-audit --no-fund
+        if: steps.node-modules-cache.outputs.cache-hit != 'true'
       - name: TypeScript fixture tests
         shell: bash
         run: |
@@ -384,10 +456,19 @@ jobs:
           ./scripts/install-ci-tools.sh "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        id: setup-node
         with:
           node-version: 24
-          cache: npm
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: node-modules-cache
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+            apps/*/node_modules
+          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-ignore-scripts-${{ hashFiles('package-lock.json') }}
       - run: npm ci --ignore-scripts --no-audit --no-fund
+        if: steps.node-modules-cache.outputs.cache-hit != 'true'
       - name: Photos TypeScript fixtures
         run: npm test -w apps/photos
 
@@ -436,11 +517,20 @@ jobs:
           ./scripts/install-ci-tools.sh "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        id: setup-node
         with:
           node-version: 24
-          cache: npm
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: node-modules-cache
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+            apps/*/node_modules
+          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-ignore-scripts-${{ hashFiles('package-lock.json') }}
       # Manifest fixtures import the lockfile-pinned YAML parser.
       - run: npm ci --ignore-scripts --no-audit --no-fund
+        if: steps.node-modules-cache.outputs.cache-hit != 'true'
       - name: Build skills-sync
         run: npm --prefix tools/skills run build
       - name: Skills-sync checks and shell fixture tests
