@@ -1,0 +1,22 @@
+{
+  "ok": true,
+  "gate": "neural",
+  "model_version": "neural-v4",
+  "total": 1,
+  "cap": 50,
+  "write": { "removeLabelIds": ["INBOX"], "keep": ["UNREAD"] },
+  "qualifying": [],
+  "skipped": [
+    {
+      "id": "msg-2002",
+      "from": "security@provider.test",
+      "subject": "Account Login Notification",
+      "predicted": "archive",
+      "p_archive": 0.99,
+      "p_respond": 0.004,
+      "model_version": "neural-v4",
+      "reason": "protected:security"
+    }
+  ],
+  "briefing_note": null
+}

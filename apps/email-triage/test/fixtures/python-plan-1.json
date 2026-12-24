@@ -1,0 +1,21 @@
+{
+  "ok": true,
+  "gate": "neural",
+  "model_version": "neural-v4",
+  "total": 1,
+  "cap": 50,
+  "write": { "removeLabelIds": ["INBOX"], "keep": ["UNREAD"] },
+  "qualifying": [
+    {
+      "id": "msg-1001",
+      "from": "digest@weekly-roundup.test",
+      "subject": "Your weekly roundup",
+      "predicted": "archive",
+      "p_archive": 0.99,
+      "p_respond": 0.004,
+      "model_version": "neural-v4"
+    }
+  ],
+  "skipped": [],
+  "briefing_note": null
+}

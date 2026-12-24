@@ -47,6 +47,7 @@ The [inactive Photos credential manifests](../deploy/photos/credentials.yaml) ar
 | `operator-oauth` (`client_id`, `client_secret`) | tailscale | `tailscale-operator-oauth` → `client_id`, `client_secret` | tailscale-operator | OAuth client created with `tag:k8s-operator`; rotation in `deploy/tailscale/README.md` |
 | `nas-backup-b2` (`keyID`, `appKey`) | backup | `backblaze-b2` → `keyID`, `appKey` | nas-backup CronJobs (restic B2 backend) | Bucket-scoped B2 application key (`gwkline-homelab-nas` only). Account carries a 300 GB/day storage cap with 75%/100% alerts |
 | `nas-backup-restic` (`password`) | backup | `restic-nas-password` → `password` | nas-backup CronJobs (repo encryption key) | Random 32+ chars. Loss makes the offsite copy unrecoverable; it exists only in 1Password |
+| `gmail-oauth` (`client_id`, `client_secret`, `refresh_token`) | email-agent | `gmail-oauth` → `client_id`, `client_secret`, `refresh_token` | email-triage CronJob (planned; apps/email-triage) | Gmail OAuth client for the in-cluster `oauth` transport: refresh-token grant against `oauth2.googleapis.com`, `gmail.modify` only. The Mac-side runs use the executor transport and never read this secret. No manifest references it yet — this row lands first per the inventory contract; the deploy PR adds the ExternalSecret and the CronJob together |
 
 ## Created by hand
 

@@ -2,6 +2,7 @@
   "files": [],
   "references": [
     { "path": "apps/console" },
+    { "path": "apps/email-triage" },
     { "path": "apps/factory/collector" },
     { "path": "apps/factory/github-app" },
     { "path": "apps/factory/medic" },
