@@ -1,8 +1,9 @@
 import { NodeServices } from "@effect/platform-node";
-import { expect, layer } from "@effect/vitest";
+import { assert, expect, layer } from "@effect/vitest";
 import { ProcessLive } from "@homelab/process/live";
 import { Effect, Layer } from "effect";
 
+import { helmCommand } from "../src/actions.ts";
 import {
   foundations,
   fromCaller,
@@ -70,6 +71,18 @@ layer(Live, { timeout: "60 seconds" })("bootstrap stack objects", (test) => {
     Effect.sync(() => {
       expect(fromCaller("kubeconfig", "/repo")).toBe("/repo/kubeconfig");
       expect(fromCaller("/home/me/config", "/repo")).toBe("/home/me/config");
+    })
+  );
+
+  test.effect("keeps the environment from redirecting helm", () =>
+    Effect.sync(() => {
+      const command = helmCommand(["upgrade"]);
+      assert(command._tag === "StandardCommand");
+      expect(command.options.extendEnv).toBe(true);
+      const env = command.options.env ?? {};
+      expect(Object.keys(env)).toContain("HELM_KUBECONTEXT");
+      expect(Object.keys(env)).toContain("HELM_KUBEAPISERVER");
+      expect(Object.values(env).filter(Boolean)).toEqual([]);
     })
   );
 

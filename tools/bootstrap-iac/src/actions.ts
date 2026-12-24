@@ -53,6 +53,30 @@ export const Kubectl = Alchemy.Action(
     }).pipe(Effect.provide(ProcessLive))
 );
 
+// Each of these overrides what --kubeconfig selects, which would send helm to a
+// different cluster or identity than the kubectl steps.
+const HELM_CONNECTION_ENV = [
+  "HELM_KUBEAPISERVER",
+  "HELM_KUBEASGROUPS",
+  "HELM_KUBEASUSER",
+  "HELM_KUBECAFILE",
+  "HELM_KUBECONTEXT",
+  "HELM_KUBEINSECURE_SKIP_TLS_VERIFY",
+  "HELM_KUBETLS_SERVER_NAME",
+  "HELM_KUBETOKEN",
+];
+
+export const helmCommand = (args: readonly string[]) =>
+  ChildProcess.make("helm", args, {
+    cwd: repoRoot,
+    env: Object.fromEntries(
+      HELM_CONNECTION_ENV.map((name) => [name, undefined])
+    ),
+    extendEnv: true,
+    stderr: "inherit",
+    stdout: "inherit",
+  });
+
 interface HelmUpgradeInput {
   readonly connection: Kubernetes.Connection;
   readonly chart: string;
@@ -83,28 +107,24 @@ export const HelmUpgrade = Alchemy.Action(
         ChildProcess.make("helm", ["version", "--short"])
       );
       const exitCode = yield* spawner.exitCode(
-        ChildProcess.make(
-          "helm",
-          [
-            "--kubeconfig",
-            kubeconfig,
-            "upgrade",
-            "--install",
-            chart,
-            chart,
-            "--repo",
-            repo,
-            "--version",
-            version,
-            "--namespace",
-            namespace,
-            "--create-namespace",
-            "--values",
-            valuesFile,
-            ...(helmVersion.startsWith("v4.") ? ["--server-side=false"] : []),
-          ],
-          { cwd: repoRoot, stderr: "inherit", stdout: "inherit" }
-        )
+        helmCommand([
+          "--kubeconfig",
+          kubeconfig,
+          "upgrade",
+          "--install",
+          chart,
+          chart,
+          "--repo",
+          repo,
+          "--version",
+          version,
+          "--namespace",
+          namespace,
+          "--create-namespace",
+          "--values",
+          valuesFile,
+          ...(helmVersion.startsWith("v4.") ? ["--server-side=false"] : []),
+        ])
       );
       if (exitCode !== 0) {
         return yield* new BootstrapError({
