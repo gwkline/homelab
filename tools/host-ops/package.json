@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "bin": {
+    "executor-auth-secret": "./src/executor-auth-secret-main.ts",
     "homelab-bootstrap": "./src/bootstrap-main.ts",
     "onepassword-sa": "./src/onepassword-sa-main.ts",
     "rebuild-check": "./src/rebuild-check-main.ts",

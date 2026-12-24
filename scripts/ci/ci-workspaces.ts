@@ -170,6 +170,7 @@ const knowledgePostgresInputs = [
   ".npmrc",
   ".github/workflows/ci.yaml",
   "scripts/ci/ci-gates.ts",
+  "scripts/ci/knowledge-pg.ts",
 ];
 const fixtureTools = ["scripts/install-ci-tools.sh"];
 const renderInputs = ["clusters/home", "deploy/components", "deploy/console"];
@@ -202,6 +203,15 @@ export const homeRenderBases = [
 ].map((app) => `deploy/${app}/base`);
 const shellFixturePath =
   /^(?:apps\/(?:factory\/)?|deploy\/)[^/]+\/tests\/[^/]+\.test\.sh$/u;
+const manifestDriftInputs = [
+  "cloudbeaver",
+  "github-tokens",
+  "headlamp",
+  "kured",
+  "namespaces",
+  "panel-storage",
+  "retained-secrets",
+].flatMap((base) => [`deploy/${base}/base`, `deploy/${base}/manifests.ts`]);
 const consumers: readonly (readonly [string, readonly string[]])[] = [
   ["apps/factory/github-app/token-service.ts", ["apps/factory/collector"]],
   [
@@ -216,6 +226,7 @@ const consumers: readonly (readonly [string, readonly string[]])[] = [
   ["apps/factory/orchestrator", ["packages/domain"]],
   ["deploy/console", [consoleWorkspace, "packages/k8s"]],
   ["deploy/factory/base", ["apps/factory/orchestrator"]],
+  ...manifestDriftInputs.map((input) => [input, ["scripts/ci"]] as const),
   ["tools/workspace", ["apps/hermes"]],
 ];
 
@@ -283,28 +294,18 @@ export const loadWorkspaceScope = Effect.fnUntraced(
       photosRuntime: ["apps/photos", "deploy/photos"],
       shellFixtures: withPackageDeps([
         ...fixtureTools,
-        "apps/factory/lib",
-        "apps/factory/medic",
-        "apps/factory/orchestrator",
-        "apps/factory/reviewer",
-        "apps/factory/worker",
-        "apps/photos",
-        "apps/shared",
-        "apps/t3code",
-        "deploy/factory",
+        "apps/shared/skills-lib.sh",
         "packages/process",
         "scripts/ci/run-shell-fixtures.ts",
         "scripts/run-shell-fixtures.sh",
-        "tools/build-shims",
-        "tools/resource-guard",
         "tools/skills",
-        "tools/t3code",
       ]),
       typescriptFixtures: withPackageDeps([
         ...fixtureTools,
         ...renderInputs,
         "apps/factory/lib",
         "apps/factory/orchestrator",
+        "apps/factory/test-fixture-process.ts",
         "apps/factory/worker",
         "apps/shared",
         "deploy/deployer",
@@ -324,9 +325,12 @@ export const loadWorkspaceScope = Effect.fnUntraced(
         "packages/process",
         "scripts/ci/verify-checks.ts",
         "tools/apps-iac",
+        "tools/build-shims",
         "tools/ghcr-retention",
         "tools/new-job",
         "tools/postgres-ops",
+        "tools/resource-guard",
+        "tools/skills",
         "tools/t3code",
         "tools/workspace",
         "vitest.config.ts",

@@ -35,6 +35,12 @@ const rawColour =
   /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|oklch|oklab|hwb|lab|lch)\(/iu;
 const ROOT = path.join(import.meta.dirname, "../..");
 const SCOPE_DIRS = ["packages", "apps/console"];
+const ESM_SCOPE_DIRS = ["apps", "examples", "scripts"];
+const ESM_SUFFIX = /\.(?:ts|tsx|mjs|js)$/u;
+const COMMON_JS =
+  /(?:^|[^.\p{Alphabetic}\p{Decimal_Number}_])(?:require\(|module\.exports)/u;
+const ignoredDirectory = (name: string) =>
+  name === "node_modules" || name === "dist";
 const MAX_LINES = 300;
 const MAX_COMPLEXITY = 15;
 // Raw JSON reaching past the edge belongs in a file whose whole job is
@@ -121,7 +127,7 @@ const walk = Effect.fnUntraced(function* walk(
     return;
   }
   for (const entry of yield* fs.readDirectory(dir)) {
-    if (entry === "node_modules" || entry === "dist") {
+    if (ignoredDirectory(entry)) {
       continue;
     }
     const file = path.join(dir, entry);
@@ -133,6 +139,44 @@ const walk = Effect.fnUntraced(function* walk(
       paths.css.push(file);
     }
   }
+});
+
+const walkCommonJs = Effect.fnUntraced(function* walkCommonJs(
+  repo: string,
+  dir: string,
+  problems: string[]
+): Effect.fn.Return<void, PlatformError.PlatformError, FileSystem.FileSystem> {
+  const fs = yield* FileSystem.FileSystem;
+  for (const entry of (yield* fs.readDirectory(dir)).toSorted()) {
+    const file = path.join(dir, entry);
+    const { type } = yield* fs.lstat(file);
+    if (type === "Directory" && !ignoredDirectory(entry)) {
+      yield* walkCommonJs(repo, file, problems);
+    } else if (type === "File" && ESM_SUFFIX.test(entry)) {
+      const lines = (yield* fs.readFileString(file)).split("\n");
+      for (const [line, text] of lines.entries()) {
+        if (COMMON_JS.test(text)) {
+          problems.push(
+            `${path.relative(repo, file)}:${line + 1} CommonJS found; the repo is ESM-only`
+          );
+        }
+      }
+    }
+  }
+});
+
+export const checkEsmOnly = Effect.fnUntraced(function* checkEsmOnly(
+  repo: string
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const problems: string[] = [];
+  for (const entry of ESM_SCOPE_DIRS) {
+    const dir = path.join(repo, entry);
+    if (yield* fs.exists(dir)) {
+      yield* walkCommonJs(repo, dir, problems);
+    }
+  }
+  return problems;
 });
 
 const scanTypescript = (
@@ -687,6 +731,7 @@ export const checkSlop = Effect.fnUntraced(function* checkSlop(repo: string) {
       )
   );
   const violations = yield* scanSlop(repo, files);
+  const commonJs = yield* checkEsmOnly(repo);
   return [
     ...unclassified.map(
       (key) => `Classify design export ${key} in the Console gallery inventory`
@@ -695,6 +740,7 @@ export const checkSlop = Effect.fnUntraced(function* checkSlop(repo: string) {
     ...violations.map(
       (entry) => `${entry.file}:${entry.line} ${entry.rule}: ${entry.detail}`
     ),
+    ...commonJs,
   ];
 });
 

@@ -26,15 +26,20 @@ if (isMainModule(import.meta.url)) {
         runRecoveryDrill(options, repoRootFrom(import.meta.url))
       ),
       Effect.provide(MainLayer),
-      Effect.match({
-        onFailure: (error) => {
-          process.stderr.write(`${error.message}\n`);
-          process.exitCode = exitCodeForError(error);
-        },
-        onSuccess: (outcome) => {
-          writeOutcome(outcome);
-          process.exitCode = outcome.exitCode;
-        },
+      Effect.matchEffect({
+        onFailure: (error) =>
+          Effect.sync(() => {
+            process.stderr.write(`${error.message}\n`);
+            process.exitCode = exitCodeForError(error);
+          }),
+        onSuccess: (outcome) =>
+          writeOutcome(outcome).pipe(
+            Effect.andThen(
+              Effect.sync(() => {
+                process.exitCode = outcome.exitCode;
+              })
+            )
+          ),
       })
     ),
     { disableErrorReporting: true }

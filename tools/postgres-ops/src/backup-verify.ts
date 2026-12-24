@@ -49,7 +49,6 @@ const vectorQuery =
   "SELECT id FROM smoke.docs ORDER BY embedding <=> '[0.9,0.1,0,0]' LIMIT 1;";
 const bm25Query =
   "SELECT id FROM smoke.docs ORDER BY content <@> to_bm25query('bm25 ranked search','smoke.smoke_docs_bm25_idx') LIMIT 1;";
-const encodeJob = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const reportDiff = Effect.fnUntraced(function* reportDiff(
   source: string,
@@ -232,9 +231,13 @@ export const verifyBackup = Effect.fnUntraced(function* verifyBackup(
   if (image === "") {
     return yield* fail("cannot read the pg-backup image");
   }
-  const manifest = yield* encodeJob(
-    restoreJob({ cluster, image, name: restore, namespace, scratch })
-  ).pipe(Effect.mapError(() => fail("cannot encode the restore Job")));
+  const manifest = yield* restoreJob({
+    cluster,
+    image,
+    name: restore,
+    namespace,
+    scratch,
+  }).pipe(Effect.mapError(() => fail("cannot encode the restore Job")));
   const cleanup = Effect.fnUntraced(function* cleanup(
     release: Effect.Effect<unknown, VerifyError>,
     exit: Exit.Exit<unknown, unknown>

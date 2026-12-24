@@ -11,6 +11,10 @@ COPY apps/factory/worker/main.ts apps/factory/worker/lifecycle.ts apps/factory/w
 RUN ./node_modules/.bin/esbuild apps/factory/worker/main.ts --bundle --platform=node --target=node24 \
       --format=esm --outfile=/worker.mjs \
       --banner:js="import { createRequire as bundleCreateRequire } from 'node:module'; const require = bundleCreateRequire(import.meta.url);"
+COPY apps/factory/worker/smoke-test-main.ts apps/factory/worker/smoke-test.ts apps/factory/worker/
+RUN ./node_modules/.bin/esbuild apps/factory/worker/smoke-test-main.ts --bundle --platform=node --target=node24 \
+      --format=esm --outfile=/smoke-test.mjs \
+      --banner:js="import { createRequire as bundleCreateRequire } from 'node:module'; const require = bundleCreateRequire(import.meta.url);"
 
 FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS skills-build
 WORKDIR /src
@@ -84,6 +88,6 @@ ENV SKILLS_REF=445e4255288732efb00c8878151610c2669f5e93 \
     SKILLS_ALLOWLIST="software-development/homelab-k3s-ops software-development/poteto-mode" \
     SKILLS_TARGET=/work/skills-generated \
     SKILLS_STATUS_FILE=/out/skills-sync.json
-COPY --chmod=755 --chown=root:root apps/factory/worker/smoke-test.sh /usr/local/bin/smoke-test
+COPY --from=worker-build --chmod=755 --chown=root:root /smoke-test.mjs /usr/local/bin/smoke-test
 
 ENTRYPOINT ["/usr/local/bin/entrypoint"]
