@@ -3,12 +3,13 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import Path from "node:path";
-import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
-export const scratch = (t: TestContext) => {
+import { onTestFinished } from "@effect/vitest";
+
+export const scratch = () => {
   const path = mkdtempSync(Path.join(tmpdir(), "photos-"));
-  t.after(() => rmSync(path, { recursive: true, force: true }));
+  onTestFinished(() => rmSync(path, { recursive: true, force: true }));
   return path;
 };
 

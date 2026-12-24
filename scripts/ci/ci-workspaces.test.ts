@@ -45,7 +45,11 @@ test("workspace scope selects transitive consumers and treats both gate paths as
         photosRuntime: false,
         shellFixtures: false,
         typescriptFixtures: true,
-        workspaces: ["apps/console", "packages/fixtures"],
+        workspaces: [
+          "apps/console",
+          "apps/factory/github-app",
+          "packages/fixtures",
+        ],
       });
       for (const input of [
         "scripts/ci/ci-gates.ts",
@@ -60,6 +64,22 @@ test("workspace scope selects transitive consumers and treats both gate paths as
       );
       const unknown = scopeForPaths(["packages/unknown/src/index.ts"]);
       assert.equal(unknown.workspaces, "all");
+      for (const base of [
+        "cloudbeaver",
+        "github-tokens",
+        "headlamp",
+        "kured",
+        "namespaces",
+        "panel-storage",
+        "retained-secrets",
+      ]) {
+        for (const file of ["base/kustomization.yaml", "manifests.ts"]) {
+          assert.deepEqual(
+            scopeForPaths([`deploy/${base}/${file}`]).workspaces,
+            ["scripts/ci"]
+          );
+        }
+      }
       assert.equal(unknown.photos, true);
       assert.equal(unknown.console, false);
     }).pipe(Effect.provide(NodeServices.layer))

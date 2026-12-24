@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { Option, Schema } from "effect";
 
 import { Brief, renderBriefSchema } from "../brief.ts";
+import "./smoke-test.test.ts";
 
 const normal = {
   issue: { number: 1, title: "test" },

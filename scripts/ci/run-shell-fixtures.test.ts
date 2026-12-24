@@ -7,7 +7,6 @@ import { Effect, Exit, FileSystem, Layer } from "effect";
 
 import {
   discoverShellFixtures,
-  PRIORITIZED_SHELL_FIXTURES,
   resolveConcurrency,
   runShellFixtures,
   ShellFixtureRunner,
@@ -42,7 +41,7 @@ test("resolveConcurrency parses positive integer overrides and falls back safely
   assert.equal(resolveConcurrency(undefined, 0), 4);
 });
 
-test("discoverShellFixtures orders prioritized fixtures first without duplicates", () =>
+test("discoverShellFixtures finds shell fixtures in order without duplicates", () =>
   Effect.runPromise(
     withTempRepo(
       [
@@ -50,20 +49,18 @@ test("discoverShellFixtures orders prioritized fixtures first without duplicates
         "apps/alpha/tests/a.test.sh",
         "apps/alpha/tests/helper.sh",
         "apps/factory/worker/tests/brief.test.sh",
-        "apps/shared/tests/work-resource-guard.test.sh",
+        "apps/shared/tests/fixture.test.ts",
         "deploy/example/tests/smoke.test.sh",
       ],
       (root) =>
         Effect.gen(function* verifyDiscovery() {
           const found = yield* discoverShellFixtures(root);
           assert.deepEqual(found, [
-            "apps/shared/tests/work-resource-guard.test.sh",
             "apps/alpha/tests/a.test.sh",
             "apps/alpha/tests/z.test.sh",
             "apps/factory/worker/tests/brief.test.sh",
             "deploy/example/tests/smoke.test.sh",
           ]);
-          assert.ok(PRIORITIZED_SHELL_FIXTURES.includes(found[0] ?? ""));
         })
     ).pipe(Effect.provide(NodeServices.layer))
   ));
@@ -102,12 +99,12 @@ test("runShellFixtures runs explicit args in parallel and fails when any test ex
     })
   ));
 
-test("runShellFixtures fails when no tests are discovered", () =>
+test("runShellFixtures is a no-op when no tests are discovered", () =>
   Effect.runPromise(
     withTempRepo([], (root) =>
       Effect.gen(function* verifyEmpty() {
         const fakeRunner = Layer.succeed(ShellFixtureRunner, {
-          runTest: () => Effect.succeed({ exitCode: 0, output: "" }),
+          runTest: () => Effect.die(new Error("unexpected fixture invocation")),
         });
         const exit = yield* Effect.exit(
           runShellFixtures({
@@ -118,7 +115,7 @@ test("runShellFixtures fails when no tests are discovered", () =>
             Effect.provide(Layer.mergeAll(NodeServices.layer, fakeRunner))
           )
         );
-        assert.ok(Exit.isFailure(exit));
+        assert.ok(Exit.isSuccess(exit));
       })
     ).pipe(Effect.provide(NodeServices.layer))
   ));
