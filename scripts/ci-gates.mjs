@@ -692,6 +692,7 @@ const scopeFixtures = [
       workspaces: [
         "apps/console",
         "apps/factory/orchestrator",
+        "apps/factory/reviewer",
         "apps/knowledge",
         "packages/api",
         "packages/domain",
@@ -745,6 +746,7 @@ const scopeFixtures = [
       typescriptFixtures: true,
       workspaces: [
         "apps/console",
+        "apps/factory/reviewer",
         "apps/hermes",
         "apps/knowledge",
         "deploy/deployer",
@@ -789,7 +791,11 @@ const scopeFixtures = [
       console: false,
       shellFixtures: true,
       typescriptFixtures: true,
-      workspaces: ["apps/factory/collector", "packages/domain"],
+      workspaces: [
+        "apps/factory/collector",
+        "apps/factory/reviewer",
+        "packages/domain",
+      ],
     },
   ],
   [
