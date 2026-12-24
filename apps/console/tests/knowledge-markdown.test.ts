@@ -64,6 +64,33 @@ describe("Knowledge Markdown", () => {
   );
 
   it.effect(
+    "keeps nested ordered and unordered lists under their parent item",
+    () =>
+      Effect.gen(function* () {
+        const html = yield* htmlOf(
+          [
+            "- Parent",
+            "  * Child",
+            "    3. Deep",
+            "    4. Next",
+            "  - Sibling",
+            "- Last",
+            "",
+            "1. Ordered",
+            "    - Bullet",
+            "2. Done",
+          ].join("\n")
+        );
+        expect(html).toContain(
+          '<ul><li>Parent<ul><li>Child<ol start="3"><li>Deep</li><li>Next</li></ol></li><li>Sibling</li></ul></li><li>Last</li></ul>'
+        );
+        expect(html).toContain(
+          "<ol><li>Ordered<ul><li>Bullet</li></ul></li><li>Done</li></ol>"
+        );
+      })
+  );
+
+  it.effect(
     "closes a tilde fence only on matching tildes of sufficient length",
     () =>
       Effect.gen(function* () {

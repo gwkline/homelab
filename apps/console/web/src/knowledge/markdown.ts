@@ -36,29 +36,81 @@ const inline = <M>(h: Html.H<M>, text: string): View.Children<M, never> => {
 
 const fence = /^\s{0,3}(?<marker>`{3,}(?!.*`)|~{3,})(?<info>.*)$/u;
 const heading = /^\s{0,3}(?<marker>#{1,6})\s+(?<text>.*)$/u;
-const unordered = /^\s{0,3}[-*]\s+(?<text>.*)$/u;
-const ordered = /^\s{0,3}(?<number>\d{1,9})\.\s+(?<text>.*)$/u;
+const listMarker =
+  /^(?<indent>[ \t]*)(?:[-*]|(?<number>\d{1,9})\.)[ \t]+(?<text>.*)$/u;
 const quote = /^\s{0,3}>\s?(?<text>.*)$/u;
 
-const startsBlock = (line: string) =>
-  [fence, heading, unordered, ordered, quote].some((pattern) =>
-    pattern.test(line)
-  );
+const listItem = (line: string) => {
+  const match = listMarker.exec(line)?.groups;
+  if (match === undefined) {
+    return null;
+  }
+  return {
+    indent: (match.indent ?? "").replaceAll("\t", "    ").length,
+    number: match.number === undefined ? null : Number(match.number),
+    text: match.text ?? "",
+  };
+};
 
-const readBlock = (
-  lines: readonly string[],
-  start: number,
-  pattern: RegExp
-) => {
-  const matches: Record<string, string>[] = [];
-  for (let index = start; index < lines.length; index += 1) {
-    const match = pattern.exec(lines[index] ?? "")?.groups;
-    if (match === undefined) {
+const rootListItem = (line: string) => {
+  const item = listItem(line);
+  return item !== null && item.indent <= 3 ? item : null;
+};
+
+const startsBlock = (line: string) =>
+  rootListItem(line) !== null ||
+  [fence, heading, quote].some((pattern) => pattern.test(line));
+
+const readQuote = (lines: readonly string[], start: number) => {
+  const quotes: string[] = [];
+  let end = start;
+  while (end < lines.length) {
+    const text = quote.exec(lines[end] ?? "")?.groups?.text;
+    if (text === undefined) {
       break;
     }
-    matches.push(match);
+    quotes.push(text);
+    end += 1;
   }
-  return matches;
+  return { end, text: quotes.join(" ") };
+};
+
+const readList = <M>(
+  h: Html.H<M>,
+  lines: readonly string[],
+  start: number,
+  first: NonNullable<ReturnType<typeof listItem>>
+): { end: number; node: View.Content<M> } => {
+  const items: View.Content<M>[] = [];
+  const ordered = first.number !== null;
+  let end = start;
+  let item: ReturnType<typeof listItem> = first;
+  while (
+    item !== null &&
+    item.indent === first.indent &&
+    (item.number !== null) === ordered
+  ) {
+    const label = inline(h, item.text);
+    const nested: View.Content<M>[] = [];
+    end += 1;
+    item = listItem(lines[end] ?? "");
+    while (item !== null && item.indent > first.indent) {
+      const list = readList(h, lines, end, item);
+      nested.push(list.node);
+      end = list.end;
+      item = listItem(lines[end] ?? "");
+    }
+    items.push(h.li.children(label, nested));
+  }
+  const node =
+    first.number === null
+      ? h.ul.children(items)
+      : h.ol
+          .attrs({
+            start: first.number === 1 ? undefined : String(first.number),
+          })
+          .children(items);
+  return { end, node };
 };
 
 const readFence = (
@@ -124,37 +176,17 @@ export const renderMarkdown = <M>(
       index += 1;
       continue;
     }
-    if (unordered.test(line)) {
-      const matches = readBlock(lines, index, unordered);
-      blocks.push(
-        h.ul.children(
-          matches.map((match) => h.li.children(inline(h, match.text ?? "")))
-        )
-      );
-      index += matches.length;
-      continue;
-    }
-    if (ordered.test(line)) {
-      const matches = readBlock(lines, index, ordered);
-      const start = Number(matches[0]?.number);
-      blocks.push(
-        h.ol
-          .attrs({ start: start === 1 ? undefined : String(start) })
-          .children(
-            matches.map((match) => h.li.children(inline(h, match.text ?? "")))
-          )
-      );
-      index += matches.length;
+    const item = rootListItem(line);
+    if (item !== null) {
+      const { end, node } = readList(h, lines, index, item);
+      blocks.push(node);
+      index = end;
       continue;
     }
     if (quote.test(line)) {
-      const matches = readBlock(lines, index, quote);
-      blocks.push(
-        h.blockquote.children(
-          h.p.children(inline(h, matches.map((match) => match.text).join(" ")))
-        )
-      );
-      index += matches.length;
+      const { end, text: quoted } = readQuote(lines, index);
+      blocks.push(h.blockquote.children(h.p.children(inline(h, quoted))));
+      index = end;
       continue;
     }
     const paragraph = readParagraph(lines, index);
