@@ -91,6 +91,31 @@ describe("Knowledge Markdown", () => {
   );
 
   it.effect(
+    "attaches indented child lists after blank lines and stops at a paragraph",
+    () =>
+      Effect.gen(function* () {
+        const html = yield* htmlOf(
+          [
+            "- Parent",
+            "",
+            "  + Child",
+            "  ",
+            "    1. Grandchild",
+            "",
+            "  + Next child",
+            "",
+            "- Next parent",
+            "",
+            "Outside the list.",
+          ].join("\n")
+        );
+        expect(html).toContain(
+          "<ul><li>Parent<ul><li>Child<ol><li>Grandchild</li></ol></li><li>Next child</li></ul></li><li>Next parent</li></ul><p>Outside the list.</p>"
+        );
+      })
+  );
+
+  it.effect(
     "closes a tilde fence only on matching tildes of sufficient length",
     () =>
       Effect.gen(function* () {

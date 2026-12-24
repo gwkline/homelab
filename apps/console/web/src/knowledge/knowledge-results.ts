@@ -37,7 +37,7 @@ const offsetOf = (hit: KnowledgeSearchHit) =>
 const Excerpt = <M>(h: Html.H<M>, hit: KnowledgeSearchHit) => {
   const markdown =
     hit.sourcePath === null ||
-    /\.(md|mdx|markdown|mdown|mkd)$/iu.test(hit.sourcePath);
+    /\.(?:md|mdx|markdown|mdown|mkd)$/iu.test(hit.sourcePath);
   return h.div
     .class("knowledge-result-body")
     .children(

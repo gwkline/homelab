@@ -37,7 +37,7 @@ const inline = <M>(h: Html.H<M>, text: string): View.Children<M, never> => {
 const fence = /^\s{0,3}(?<marker>`{3,}(?!.*`)|~{3,})(?<info>.*)$/u;
 const heading = /^\s{0,3}(?<marker>#{1,6})\s+(?<text>.*)$/u;
 const listMarker =
-  /^(?<indent>[ \t]*)(?:[-*]|(?<number>\d{1,9})\.)[ \t]+(?<text>.*)$/u;
+  /^(?<indent>[ \t]*)(?:[-*+]|(?<number>\d{1,9})\.)[ \t]+(?<text>.*)$/u;
 const quote = /^\s{0,3}>\s?(?<text>.*)$/u;
 
 const listItem = (line: string) => {
@@ -75,6 +75,14 @@ const readQuote = (lines: readonly string[], start: number) => {
   return { end, text: quotes.join(" ") };
 };
 
+const skipBlankLines = (lines: readonly string[], start: number) => {
+  let end = start;
+  while (end < lines.length && (lines[end] ?? "").trim() === "") {
+    end += 1;
+  }
+  return end;
+};
+
 const readList = <M>(
   h: Html.H<M>,
   lines: readonly string[],
@@ -92,7 +100,7 @@ const readList = <M>(
   ) {
     const label = inline(h, item.text);
     const nested: View.Content<M>[] = [];
-    end += 1;
+    end = skipBlankLines(lines, end + 1);
     item = listItem(lines[end] ?? "");
     while (item !== null && item.indent > first.indent) {
       const list = readList(h, lines, end, item);
