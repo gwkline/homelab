@@ -9,7 +9,8 @@ const backupName = "pg-backup";
 const ownerSecret = `${clusterName}-knowledge-owner`;
 
 // Match the operand pin in base/cluster-image-catalog.yaml.
-const backupImage =
+// renovate: datasource=docker depName=ghcr.io/cloudnative-pg/postgresql
+export const backupImage =
   "ghcr.io/cloudnative-pg/postgresql:18.7-202611122305-minimal-trixie@sha256:b98ae0b74a12f20ccff32219be0e33fdd35c7e2e8e73c8bff9173f1128e167d1";
 
 const backupClaim = (readOnly = false) => ({
