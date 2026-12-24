@@ -165,7 +165,12 @@ const invoke = async (
   const [bin, ...args] = command;
   assert.ok(bin);
   const { stderr, stdout } = await spawn(bin, args, {
-    env: { HOME: process.env.HOME, PATH: process.env.PATH, ...env },
+    env: {
+      HOME: process.env.HOME,
+      NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE,
+      PATH: process.env.PATH,
+      ...env,
+    },
     timeout: 10_000,
   });
   const raw = await readFile(path.join(dir, "out.json"), "utf-8");
