@@ -1,0 +1,125 @@
+import { chmodSync, mkdirSync } from "node:fs";
+import path from "node:path";
+
+import { AxeBuilder } from "@axe-core/playwright";
+import { expect } from "playwright/test";
+
+import { test } from "../parity/harness.ts";
+
+test("Knowledge search has no overflow and passes axe across themes and widths", async ({
+  console,
+  page,
+}, testInfo) => {
+  // oxlint-disable no-await-in-loop -- each theme and viewport needs a stable screenshot.
+  for (const width of [320, 390, 1280]) {
+    await page.setViewportSize({ height: 900, width });
+    for (const theme of ["light", "dark"] as const) {
+      await page.goto(`${console.url}/knowledge`);
+      const current = await page.locator(".shell").getAttribute("data-theme");
+      if (current !== theme) {
+        await page.getByRole("button", { name: /theme/iu }).click();
+      }
+      await expect(
+        page.getByRole("heading", { name: "Knowledge" })
+      ).toBeVisible();
+      await expect(
+        page.getByText("gwkline/homelab · docs").filter({ visible: true })
+      ).toBeVisible();
+      await expect(
+        page
+          .getByText("GitHub", { exact: true })
+          .filter({ visible: true })
+          .first()
+      ).toBeVisible();
+      const size = await page.evaluate(() => ({
+        body: document.body.scrollWidth,
+        viewport: innerWidth,
+      }));
+      expect(size.body).toBeLessThanOrEqual(size.viewport);
+      if (width === 1280) {
+        await page.getByRole("button", { name: "Hide chat" }).click();
+        const table = await page
+          .locator(".knowledge-source-wide .table-viewport")
+          .evaluate((element) => ({
+            content: element.scrollWidth,
+            visible: element.clientWidth,
+          }));
+        expect(table.content).toBeLessThanOrEqual(table.visible);
+        for (const name of ["Documents", "Chunks"]) {
+          const header = page.getByRole("columnheader", { name });
+          await expect(header).toHaveCSS("text-align", "end");
+          await expect(header).not.toHaveCSS("padding-inline-end", "0px");
+        }
+      }
+      const screenshot = testInfo.outputPath(`knowledge-${theme}-${width}.png`);
+      mkdirSync(path.dirname(screenshot), { mode: 0o700, recursive: true });
+      await page.screenshot({ fullPage: true, path: screenshot });
+      chmodSync(screenshot, 0o600);
+      const accessibility = await new AxeBuilder({ page }).analyze();
+      expect(accessibility.violations).toEqual([]);
+      const input = page.getByRole("searchbox");
+      await input.fill("synthetic query text");
+      await input.press("Enter");
+      await expect(page.locator(".knowledge-result")).toHaveCount(2);
+      await page
+        .getByRole("button", { name: "View in context" })
+        .first()
+        .click();
+      await expect(page.locator(".knowledge-context-panel")).toBeVisible();
+      if (width < 1280) {
+        await expect(
+          page.getByRole("link", { name: "gwkline/homelab · docs @ main" })
+        ).toHaveAttribute(
+          "href",
+          "https://github.com/gwkline/homelab/tree/main/docs"
+        );
+      }
+      expect(
+        await page.evaluate(() => document.body.scrollWidth)
+      ).toBeLessThanOrEqual(width);
+      await page.screenshot({
+        fullPage: true,
+        path: testInfo.outputPath(`results-${theme}-${width}.png`),
+      });
+      await page.getByText("Source details").first().click();
+      await expect(page.getByText("Characters 180–420")).toBeVisible();
+      const results = await new AxeBuilder({ page }).analyze();
+      expect(results.violations).toEqual([]);
+    }
+  }
+  // oxlint-enable no-await-in-loop
+});
+
+test("context marks the selected passage and shows other matches in source order", async ({
+  console,
+  page,
+}) => {
+  await page.routeWebSocket("**/rpc/knowledge", (socket) => {
+    const server = socket.connectToServer();
+    server.onMessage((frame) =>
+      socket.send(
+        typeof frame === "string"
+          ? frame
+              .replace(
+                '"sourceId":"fixture-notes"',
+                '"sourceId":"gwkline/homelab"'
+              )
+              .replace('"sourcePath":null', '"sourcePath":"docs/knowledge.md"')
+              .replace(
+                '"value":"Retrieval"}]',
+                '"value":"Retrieval"},{"end":179,"start":50,"type":"offset"}]'
+              )
+          : frame
+      )
+    );
+  });
+  await page.goto(`${console.url}/knowledge`);
+  const query = page.getByRole("searchbox");
+  await query.fill("console search");
+  await query.press("Enter");
+  await page.getByRole("button", { name: "View in context" }).first().click();
+  const passages = page.locator(".knowledge-context-passage");
+  await expect(passages).toHaveCount(2);
+  await expect(passages.first()).toContainText("matched passages");
+  await expect(passages.last()).toHaveAttribute("aria-current", "true");
+});

@@ -7,6 +7,8 @@ import type {
 } from "@homelab/domain/knowledge";
 import type { Html } from "effect/ui/html";
 
+import { httpUrl } from "./source-url.ts";
+
 export const sourceName = (source: KnowledgeSource) => {
   if (source.repo === null) {
     return source.sourceId;
@@ -37,6 +39,29 @@ const time = new Intl.DateTimeFormat(undefined, {
 const hasRepositoryUrl = (source: KnowledgeSource) =>
   (source.url?.trim() ?? "") !== "";
 
+const sourceLink = <M>(h: Html.H<M>, row: KnowledgeSource) => {
+  const url = httpUrl(row.url);
+  if (url === null) {
+    return null;
+  }
+  if (
+    row.kind === "github" &&
+    url.hostname === "github.com" &&
+    /^\/[^/]+\/[^/]+\/?$/u.test(url.pathname) &&
+    row.ref &&
+    row.path
+  ) {
+    const path = row.path.split("/").map(encodeURIComponent).join("/");
+    url.pathname = `${url.pathname.replace(/\/$/u, "").replace(/\.git$/u, "")}/tree/${encodeURIComponent(row.ref)}/${path}`;
+  }
+  return h.a
+    .attrs({ href: url.href, rel: "noreferrer", target: "_blank" })
+    .children(
+      h.span.children(sourceName(row)),
+      row.ref ? ` @ ${row.ref}` : null
+    );
+};
+
 export const SourcesTable = <M>(
   h: Html.H<M>,
   rows: readonly KnowledgeSource[],
@@ -45,6 +70,9 @@ export const SourcesTable = <M>(
   const options = {
     caption: "Knowledge sources",
     cardValue: (row: KnowledgeSource, key: string) => {
+      if (key === "source") {
+        return sourceLink(h, row);
+      }
       if (key === "job" && row.currentJob) {
         return JobStatus(h, row.currentJob.status);
       }
