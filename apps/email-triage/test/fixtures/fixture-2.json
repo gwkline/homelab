@@ -1,0 +1,24 @@
+{
+  "ok": true,
+  "degraded": false,
+  "model_version": "neural-v4",
+  "count": 1,
+  "predictions": [
+    {
+      "id": "msg-2002",
+      "from": "security@provider.test",
+      "subject": "Account Login Notification",
+      "snippet": "A new sign-in from a device we don't recognize.",
+      "labelIds": ["INBOX", "UNREAD"],
+      "failed": false,
+      "predicted": "archive",
+      "confidence": 0.99,
+      "probabilities": {
+        "archive": 0.99,
+        "respond": 0.004,
+        "mark-read": 0.006
+      },
+      "model_version": "neural-v4"
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "ok": true,
+  "degraded": false,
+  "model_version": "neural-v4",
+  "count": 1,
+  "predictions": [
+    {
+      "id": "msg-7007",
+      "from": "shop@acme-store.test",
+      "subject": "Order confirmation",
+      "snippet": "Thanks for your purchase.",
+      "labelIds": ["INBOX", "UNREAD"],
+      "failed": true,
+      "predicted": null,
+      "confidence": null,
+      "probabilities": null,
+      "model_version": null
+    }
+  ]
+}

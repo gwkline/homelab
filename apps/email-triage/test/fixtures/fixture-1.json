@@ -1,0 +1,24 @@
+{
+  "ok": true,
+  "degraded": false,
+  "model_version": "neural-v4",
+  "count": 1,
+  "predictions": [
+    {
+      "id": "msg-1001",
+      "from": "digest@weekly-roundup.test",
+      "subject": "Your weekly roundup",
+      "snippet": "Ten links we loved this week. Unsubscribe anytime.",
+      "labelIds": ["INBOX", "UNREAD"],
+      "failed": false,
+      "predicted": "archive",
+      "confidence": 0.99,
+      "probabilities": {
+        "archive": 0.99,
+        "respond": 0.004,
+        "mark-read": 0.006
+      },
+      "model_version": "neural-v4"
+    }
+  ]
+}

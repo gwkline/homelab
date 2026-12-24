@@ -89,6 +89,7 @@ export default {
       // builds error classes through a call expression whose unsafe
       // autofix would corrupt them.
       files: [
+        "apps/email-triage/**/*.ts",
         "packages/**/*.ts",
         "apps/console/**/*.ts",
         "tools/host-ops/**/*.ts",

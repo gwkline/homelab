@@ -6,6 +6,7 @@ import { SlowFirstSequencer } from "./scripts/ci/vitest-sequencer.ts";
 export default defineConfig({
   test: {
     projects: [
+      "apps/email-triage",
       "apps/factory/medic",
       "apps/factory/reviewer",
       "apps/factory/security",

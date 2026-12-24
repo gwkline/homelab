@@ -1,0 +1,20 @@
+{
+  "ok": true,
+  "degraded": false,
+  "model_version": "neural-v4",
+  "count": 1,
+  "predictions": [
+    {
+      "id": "msg-3003",
+      "from": "promo@deals-daily.test",
+      "subject": "Flash deals inside",
+      "snippet": "Today only: savings across the store.",
+      "labelIds": ["INBOX", "UNREAD"],
+      "failed": false,
+      "predicted": "archive",
+      "confidence": 0.93,
+      "probabilities": { "archive": 0.93, "respond": 0.06, "mark-read": 0.01 },
+      "model_version": "neural-v4"
+    }
+  ]
+}
