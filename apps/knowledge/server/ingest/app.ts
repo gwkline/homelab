@@ -16,8 +16,8 @@ import {
   documentIdFor as gitDocumentIdFor,
   GIT_SOURCE_KIND,
 } from "../../src/git-source.ts";
-import type { Logger } from "../../src/log.ts";
 import { bearerTokenMatches } from "../../src/shared/auth-token.ts";
+import type { Logger } from "../../src/shared/log.ts";
 import type { IngestConfig } from "./config.ts";
 import type { ApiErrorCodeSchema } from "./contract.ts";
 import {

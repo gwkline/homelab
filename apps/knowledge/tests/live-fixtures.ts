@@ -1,5 +1,5 @@
-import type { PgClient, PgPool } from "../src/pg-client.ts";
-import { withTransaction } from "../src/pg-client.ts";
+import type { PgClient, PgPool } from "../src/shared/pg-transaction.ts";
+import { withTransaction } from "../src/shared/pg-transaction.ts";
 
 export interface ChunkFixture {
   chunkId: string;

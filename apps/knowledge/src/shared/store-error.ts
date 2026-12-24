@@ -7,6 +7,7 @@ export class StoreUnavailableError extends Data.TaggedError(
   "StoreUnavailableError"
 )<{
   readonly message: string;
+  readonly cause?: unknown;
 }> {}
 
 export const storeUnavailable = (message: string): StoreUnavailableError =>

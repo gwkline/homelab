@@ -20,7 +20,7 @@ import { chunkDocumentVersion } from "../../src/chunk.ts";
 import { ChunkFormatSchema } from "../../src/chunk/schema.ts";
 import type { ChunkFormat } from "../../src/chunk/schema.ts";
 import { classifyContent } from "../../src/git-source.ts";
-import type { Logger } from "../../src/log.ts";
+import type { Logger } from "../../src/shared/log.ts";
 import { readGitHubBlob } from "./git-fetch.ts";
 import { syncGitSourceDocuments } from "./git-sync.ts";
 import type { GitManifestStore } from "./git-sync.ts";
