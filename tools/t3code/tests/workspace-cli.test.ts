@@ -18,7 +18,9 @@ import { fileURLToPath } from "node:url";
 
 import { NodeServices } from "@effect/platform-node";
 import { makeProcessFake, makeProcessScript } from "@homelab/process/fake";
-import { Effect } from "effect";
+import { Process } from "@homelab/process/process";
+import { Deferred, Effect, Fiber } from "effect";
+import { TestClock } from "effect/testing";
 import { build } from "esbuild";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
@@ -55,7 +57,7 @@ beforeAll(async () => {
 
 afterAll(() => rmSync(root, { force: true, recursive: true }));
 
-it("allows Git clone and pull to use the full pod startup window", async () => {
+it("allows Git clone and pull to exceed the default command timeout", async () => {
   const data = path.join(root, "repo-sync-data");
   const home = path.join(root, "repo-sync-home");
   const existing = path.join(data, "repos/existing");
@@ -90,16 +92,74 @@ it("allows Git clone and pull to use the full pod startup window", async () => {
   expect(
     script.calls.map(({ args, timeoutMs }) => ({ args, timeoutMs }))
   ).toEqual([
-    { args: ["-C", existing, "pull", "--ff-only"], timeoutMs: 900_000 },
+    { args: ["-C", existing, "pull", "--ff-only"], timeoutMs: 240_000 },
     {
       args: [
         "clone",
         "https://example.test/fresh.git",
         path.join(data, "repos/fresh"),
       ],
-      timeoutMs: 900_000,
+      timeoutMs: 240_000,
     },
   ]);
+});
+
+it("continues startup when repos exhaust the shared Git sync budget", async () => {
+  const data = path.join(root, "repo-budget-data");
+  const home = path.join(root, "repo-budget-home");
+  const existing = path.join(data, "repos/existing");
+  mkdirSync(home);
+  mkdirSync(path.join(existing, ".git"), { recursive: true });
+
+  await Effect.runPromise(
+    Effect.gen(function* checkSyncBudget() {
+      const pulling = yield* Deferred.make<null>();
+      const cloning = yield* Deferred.make<null>();
+      const calls: string[][] = [];
+      const runner = Process.of({
+        run: (spec) =>
+          Effect.gen(function* runGit() {
+            calls.push([...spec.args]);
+            if (spec.args[0] === "-C") {
+              yield* Deferred.succeed(pulling, null);
+              yield* Effect.sleep("3 minutes");
+              return { command: "git", exitCode: 0, stderr: "", stdout: "" };
+            }
+            yield* Deferred.succeed(cloning, null);
+            return yield* Effect.never;
+          }),
+      });
+      const settings = yield* decodeInitEnvironment({
+        AGENT_STATE_LOCK: path.join(root, "repo-budget-lock"),
+        DATA_DIR: data,
+        HOME: home,
+        WORKSPACE_REPOS:
+          "https://example.test/existing.git https://example.test/fresh.git https://example.test/later.git",
+      });
+      const init = yield* initialiseWorkspace(settings, Effect.void).pipe(
+        Effect.provideService(Process, runner),
+        Effect.forkChild
+      );
+      yield* Deferred.await(pulling);
+      yield* TestClock.adjust("3 minutes");
+      yield* Deferred.await(cloning);
+      yield* TestClock.adjust("1 minute");
+
+      const state = yield* Fiber.join(init);
+      expect(state.repositoryLines).toEqual([
+        "[workspace] WARN: repository sync exceeded the startup budget, continuing with available checkouts",
+      ]);
+      expect(calls).toEqual([
+        ["-C", existing, "pull", "--ff-only"],
+        [
+          "clone",
+          "https://example.test/fresh.git",
+          path.join(data, "repos/fresh"),
+        ],
+      ]);
+      expect(existsSync(path.join(existing, ".git"))).toBe(true);
+    }).pipe(Effect.provide([NodeServices.layer, TestClock.layer()]))
+  );
 });
 
 it("writes private OpenCode auth that round-trips, and leaves logins alone with no key", async () => {

@@ -26,9 +26,8 @@ export const DEFAULT_HOME_DIR = "/home/node";
 export const AGENT_STATE_DIRECTORY = "agent-state";
 export const DEFAULT_AGENT_STATE_LOCK = "/tmp/agent-state.lock";
 
-// Let Git run through the pod's startup-probe window, while still bounding
-// an unattended clone or fetch when running outside Kubernetes.
-const REPO_SYNC_TIMEOUT_MS = 15 * 60 * 1000;
+// Leave a minute of the five-minute startup probe for other startup work.
+const REPO_SYNC_BUDGET_MS = 4 * 60 * 1000;
 
 export const InitErrorKindSchema = Schema.Literals([
   "decode",
@@ -184,11 +183,18 @@ const syncRepositories = (
   InitError,
   FileSystem.FileSystem | Path.Path | Process
 > =>
-  syncRepos(workspace, { timeoutMs: REPO_SYNC_TIMEOUT_MS }).pipe(
+  syncRepos(workspace, { timeoutMs: REPO_SYNC_BUDGET_MS }).pipe(
     Effect.mapError(() =>
       initError("workspace", "cannot synchronise the workspace repositories")
     ),
-    Effect.map((report) => formatSyncReport(report))
+    Effect.map((report) => formatSyncReport(report)),
+    Effect.timeoutOrElse({
+      duration: REPO_SYNC_BUDGET_MS,
+      orElse: () =>
+        Effect.succeed([
+          "[workspace] WARN: repository sync exceeded the startup budget, continuing with available checkouts",
+        ]),
+    })
   );
 
 // The old entrypoint exported GIT_ASKPASS into its own environment because
