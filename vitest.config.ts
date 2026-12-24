@@ -4,6 +4,7 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   test: {
     projects: [
+      "apps/hermes/vitest.config.ts",
       "deploy/email-classifier",
       "deploy/image-policy",
       "deploy/work-docker-vm",
