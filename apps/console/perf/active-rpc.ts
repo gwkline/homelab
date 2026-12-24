@@ -50,10 +50,10 @@ export const shutdownWithRpcOpen = Effect.gen(function* shutdownProgram() {
   yield* tryPerfPromise(() =>
     page.goto(`http://127.0.0.1:${instance.port}/machines`)
   );
+  yield* Fiber.join(handshake);
   yield* tryPerfPromise(() =>
     page.locator(".machines-summary").waitFor({ state: "visible" })
   );
-  yield* Fiber.join(handshake);
   const started = performance.now();
   const status = yield* instance.server.stop("12 seconds");
   const elapsedMs = performance.now() - started;
