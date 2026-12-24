@@ -16,7 +16,7 @@ metadata:
 spec:
   configuration:
     destinationPath: s3://gwkline-homelab-pg/
-    endpointURL: https://s3.us-west-004.backblazeb2.com
+    endpointURL: https://s3.us-east-005.backblazeb2.com
     s3Credentials:
       accessKeyId:
         name: pg-primary-b2
