@@ -111,10 +111,15 @@ test("isAllowedEgressCidr and findVendorIpCidrs reject public vendor CIDRs", () 
 
   const hits = findVendorIpCidrs(
     "deploy/net.yaml",
-    "  cidr: 0.0.0.0/0\n  cidr: 140.82.112.0/20 # github\n"
+    [
+      "  cidr: 0.0.0.0/0",
+      "  cidr: 140.82.112.0/20 # github",
+      "  to: [{ ipBlock: { cidr: 10.0.0.0/8 } }, { ipBlock: { cidr: 140.82.112.0/20 } }]",
+    ].join("\n")
   );
-  assert.equal(hits.length, 1);
+  assert.equal(hits.length, 2);
   assert.match(hits[0] ?? "", /140\.82\.112\.0\/20/u);
+  assert.match(hits[1] ?? "", /140\.82\.112\.0\/20/u);
 });
 
 test("findForeignHomelabImages catches mismatched registry owners", () => {

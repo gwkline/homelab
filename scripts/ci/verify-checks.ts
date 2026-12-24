@@ -269,10 +269,13 @@ export const findVendorIpCidrs = (
   const lines = content.split(/\r?\n/u);
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i] ?? "";
-    const match = /cidr:\s*(?<cidr>[^\s,}#]+)/u.exec(line);
-    const cidr = match?.groups?.cidr;
-    if (cidr !== undefined && !isAllowedEgressCidr(cidr)) {
-      hits.push(`  ${file}:${i + 1}:${line}`);
+    const code = line.replace(/#.*$/u, "");
+    for (const match of code.matchAll(/cidr:\s*(?<cidr>[^\s,}\]]+)/gu)) {
+      const cidr = match.groups?.cidr;
+      if (cidr !== undefined && !isAllowedEgressCidr(cidr)) {
+        hits.push(`  ${file}:${i + 1}:${line}`);
+        break;
+      }
     }
   }
   return hits;
