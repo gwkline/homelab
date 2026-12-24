@@ -3,11 +3,13 @@
  * OpenAI-compatible /embeddings surface on :8080 for the knowledge services.
  */
 
-import { once } from "node:events";
+import { createServer } from "node:http";
 
-import { serve } from "@hono/node-server";
+import { NodeHttpServer, NodeRuntime } from "@effect/platform-node";
+import { Cause, Effect, Exit, Layer, Runtime } from "effect";
+import { HttpRouter } from "effect/http";
 
-import { createApp } from "./src/app.ts";
+import { embedderRoutes } from "./src/app.ts";
 import { createEmbed } from "./src/embed.ts";
 import { createJsonLogger } from "./src/log.ts";
 
@@ -67,7 +69,7 @@ void (async (): Promise<void> => {
   }
 })();
 
-const app = createApp({
+const routes = embedderRoutes({
   embed: (inputs) => {
     if (embed === null) {
       return Promise.reject(new Error("model is still loading"));
@@ -80,33 +82,53 @@ const app = createApp({
   model,
 });
 
-const server = serve({ fetch: app.fetch, port }, (info) => {
-  logger.info("listening", { model, port: info.port });
-});
-
-let stopping = false;
-const shutdown = async (signal: string): Promise<void> => {
-  if (stopping) {
+let deadline: NodeJS.Timeout | undefined;
+const startShutdownDeadline = (signal: NodeJS.Signals): void => {
+  if (deadline !== undefined) {
     return;
   }
-  stopping = true;
   logger.info("shutdown", { signal });
-  setTimeout(() => process.exit(1), SHUTDOWN_DEADLINE_MS).unref();
-  try {
-    server.close();
-    await once(server, "close");
-    await app.dispose();
-    process.exit(0);
-  } catch (error) {
-    logger.error("shutdown failed", {
-      reason: error instanceof Error ? error.message : String(error),
-    });
-    process.exit(1);
-  }
+  deadline = setTimeout(() => process.exit(1), SHUTDOWN_DEADLINE_MS).unref();
 };
-process.on("SIGTERM", () => {
-  void shutdown("SIGTERM");
-});
-process.on("SIGINT", () => {
-  void shutdown("SIGINT");
+// Start the hard deadline before NodeRuntime interrupts the server layer.
+process.on("SIGTERM", startShutdownDeadline);
+process.on("SIGINT", startShutdownDeadline);
+
+const server = HttpRouter.serve(routes, {
+  disableListenLog: true,
+  disableLogger: true,
+}).pipe(
+  Layer.provide(
+    NodeHttpServer.layer(createServer, {
+      gracefulShutdownTimeout: SHUTDOWN_DEADLINE_MS,
+      port,
+    })
+  ),
+  Layer.tap(() => Effect.sync(() => logger.info("listening", { model, port }))),
+  Layer.launch
+);
+
+NodeRuntime.runMain(server, {
+  disableErrorReporting: true,
+  teardown: (exit, onExit) => {
+    process.off("SIGTERM", startShutdownDeadline);
+    process.off("SIGINT", startShutdownDeadline);
+    if (deadline !== undefined) {
+      clearTimeout(deadline);
+    }
+    if (Exit.isFailure(exit)) {
+      if (deadline !== undefined && Cause.hasInterruptsOnly(exit.cause)) {
+        onExit(0);
+        return;
+      }
+      const error = Cause.squash(exit.cause);
+      logger.error(
+        deadline === undefined ? "server failed" : "shutdown failed",
+        {
+          reason: error instanceof Error ? error.message : String(error),
+        }
+      );
+    }
+    Runtime.defaultTeardown(exit, onExit);
+  },
 });

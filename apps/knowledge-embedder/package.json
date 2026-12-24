@@ -4,8 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "esbuild server.ts --bundle --platform=node --format=esm --external:@huggingface/transformers --outdir=dist",
-    "test": "npm run build && node --experimental-strip-types --test tests/*.test.ts",
+    "build": "esbuild server.ts --bundle --platform=node --format=esm --external:@huggingface/transformers --outdir=dist --banner:js=\"import { createRequire as bundleCreateRequire } from 'node:module'; const require = bundleCreateRequire(import.meta.url);\"",
+    "test": "npm run build && vitest run tests",
     "typecheck": "tsc -p . --noEmit"
   },
   "dependencies": {
@@ -13,10 +13,10 @@
     "effect": "4.2.1"
   },
   "devDependencies": {
-    "@hono/node-server": "2.1.8",
+    "@effect/platform-node": "4.2.1",
+    "@effect/vitest": "4.2.1",
     "@types/node": "26.6.6",
     "esbuild": "0.28.2",
-    "hono": "4.13.26",
     "typescript": "7.0.2"
   }
 }

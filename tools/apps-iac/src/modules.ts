@@ -9,6 +9,10 @@ export interface ManifestModule {
   readonly base: `deploy/${string}/base`;
 }
 
+export interface TypedModule<E = never, R = never> {
+  readonly objects: Effect.Effect<readonly KubeObject[], E, R>;
+}
+
 const base = <Name extends string>(name: Name) =>
   ({ base: `deploy/${name}/base` }) as const satisfies ManifestModule;
 
@@ -39,10 +43,22 @@ export const coreModules = [
 ] as const;
 
 export const knowledgeModule = base("knowledge");
-export type AppModule = (typeof coreModules)[number] | typeof knowledgeModule;
 
-export interface RenderedModule {
-  readonly module: AppModule;
+export const extraModules = [
+  base("photos"),
+  base("executor"),
+  base("email-triage"),
+  base("chat-model"),
+  base("kured"),
+  base("nas-backup"),
+] as const;
+
+export type AppModule<E = never, R = never> =
+  | ManifestModule
+  | TypedModule<E, R>;
+
+export interface RenderedModule<E = never, R = never> {
+  readonly module: AppModule<E, R>;
   readonly objects: readonly KubeObject[];
 }
 
@@ -88,8 +104,8 @@ const dockerEndpoint = Effect.fnUntraced(function* dockerEndpoint(
   );
 });
 
-export const renderModule = Effect.fnUntraced(function* renderModule(
-  module: AppModule
+const renderManifestModule = Effect.fnUntraced(function* renderManifestModule(
+  module: ManifestModule
 ) {
   const objects = yield* kustomize(module.base);
   return {
@@ -101,3 +117,22 @@ export const renderModule = Effect.fnUntraced(function* renderModule(
         : objects,
   } satisfies RenderedModule;
 });
+
+export function renderModule<E, R>(
+  module: TypedModule<E, R>
+): Effect.Effect<RenderedModule<E, R>, E, R>;
+export function renderModule<E, R>(
+  module: AppModule<E, R>
+): Effect.Effect<
+  RenderedModule<E, R>,
+  E | Effect.Error<ReturnType<typeof renderManifestModule>>,
+  R | Effect.Services<ReturnType<typeof renderManifestModule>>
+>;
+export function renderModule(
+  module: ManifestModule
+): ReturnType<typeof renderManifestModule>;
+export function renderModule<E, R>(module: AppModule<E, R>) {
+  return "objects" in module
+    ? Effect.map(module.objects, (objects) => ({ module, objects }))
+    : renderManifestModule(module);
+}
