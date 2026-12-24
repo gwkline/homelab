@@ -1,0 +1,19 @@
+# Only Console asks the model. Egress stays the agents baseline, which the
+# first-start weight download needs.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-console-to-chat-model
+  namespace: agents
+spec:
+  podSelector:
+    matchLabels:
+      app: chat-model
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: console
+      ports:
+        - { protocol: TCP, port: 8080 }

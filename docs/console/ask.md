@@ -6,7 +6,7 @@ Ask can suggest reviewing a delete for a failing, controller-owned pod seen in t
 
 ## Model setup
 
-The deployment does not configure a chat model for Ask. The page links directly to Issues, Logs, and Knowledge search while Ask is off. The Knowledge endpoint serves embeddings only, and the email classifier does not generate chat responses. The writing model serves chat on loopback on the training Mac; the Models playground can be configured separately with private origins, but that does not configure Ask. Set these environment variables on the Console server to enable it:
+The deployment points Ask at Qwen3 8B on the homelab's RTX 3060 Ti ([deploy/chat-model](../../deploy/chat-model/README.md)); questions fail until that base is applied. The page links directly to Issues, Logs, and Knowledge search when no model is configured. The Knowledge endpoint serves embeddings only, and the email classifier does not generate chat responses. The writing model serves chat on loopback on the training Mac; the Models playground can be configured separately with private origins, but that does not configure Ask. The Console server reads these environment variables:
 
 - `CONSOLE_ASK_MODEL_URL`: full OpenAI-compatible chat completions URL, such as `http://chat-model.agents.svc.cluster.local:8080/v1/chat/completions`.
 - `CONSOLE_ASK_MODEL`: the default model ID exposed by that endpoint.
@@ -20,7 +20,7 @@ Ask checks `/v1/models` when the page opens and every 15 seconds while it's open
 
 If deploying keys with Kubernetes Secrets, supply them through External Secrets and document new references in `docs/secrets-inventory.md` before applying them. For a Mac endpoint, keep the inference listener private (e.g. Tailscale Serve to loopback, not Funnel) and restrict access to Console's identity. Expose only local chat models; runtimes with cloud forwarding should have it disabled (e.g. [Ollama local-only mode](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features)).
 
-Use only a trusted endpoint authorized to receive private prompts, excerpts from Knowledge, cluster observations and, when requested, best-effort redacted logs. Console doesn't send these to a provider by default. When enabling the feature in-cluster, add and manually apply the narrowly scoped NetworkPolicies that let Console reach the chosen endpoint; the existing deny-by-default policy does not grant model access. No manifest or secret changes are needed to ship the inactive page.
+Use only a trusted endpoint authorized to receive private prompts, excerpts from Knowledge, cluster observations and, when requested, best-effort redacted logs. Console doesn't send these to a provider by default. For another in-cluster endpoint, add and manually apply the narrowly scoped NetworkPolicies that let Console reach it; the existing deny-by-default ingress policy does not grant model access.
 
 The private Hermes API also exposes an OpenAI-compatible chat route, but it runs the Hermes agent with its configured tools. It is reserved for the Console action executor, not a read-only inference backend for Ask.
 
