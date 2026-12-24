@@ -847,6 +847,7 @@ const scopeFixtures = [
       workspaces: [
         "apps/console",
         "apps/factory/reviewer",
+        "apps/factory/security",
         "apps/hermes",
         "apps/knowledge",
         "deploy/deployer",
