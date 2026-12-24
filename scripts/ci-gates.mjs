@@ -1,12 +1,16 @@
 #!/usr/bin/env node
 // Keep the single required CI check tied to the Console and fixture gates it promises.
 import { deepStrictEqual } from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import nodePath from "node:path";
 
 import YAML from "yaml";
 
-import { resolveBaseCommit, scopeForPaths } from "./ci-workspaces.mjs";
+import {
+  homeRenderBases,
+  resolveBaseCommit,
+  scopeForPaths,
+} from "./ci-workspaces.mjs";
 
 const required = new Map([
   ["Lint (including Console)", "npm run lint"],
@@ -98,7 +102,7 @@ const optionalScopes = {
   "console-perf": "console",
   [knowledgePostgresJob]: "knowledge_postgres",
   "photos-fixtures": "photos",
-  "photos-runtime-smoke": "photos",
+  "photos-runtime-smoke": "photos_runtime",
   "shell-fixtures": "shell_fixtures",
   [tsFixturesJob]: "typescript_fixtures",
   "unit-tests-shard-2": "unit_tests_shard_2",
@@ -670,6 +674,32 @@ const scopedJobProblems = (workflow) => {
   return problems;
 };
 
+const kustomizedDirs = (dir) => {
+  const { components = [], resources = [] } = YAML.parse(
+    readFileSync(`${dir}/kustomization.yaml`, "utf-8")
+  );
+  return [...resources, ...components]
+    .map((entry) => nodePath.posix.join(dir, entry))
+    .filter((path) => statSync(path, { throwIfNoEntry: false })?.isDirectory())
+    .flatMap((path) => [path, ...kustomizedDirs(path)]);
+};
+const homeRenderProblems = (bases) => {
+  const rendered = new Set(
+    kustomizedDirs("clusters/home").filter((dir) =>
+      /^deploy\/[^/]+\/base$/u.test(dir)
+    )
+  );
+  const listed = new Set(bases);
+  return [
+    ...[...rendered.difference(listed)].map(
+      (dir) => `homeRenderBases must include ${dir}`
+    ),
+    ...[...listed.difference(rendered)].map(
+      (dir) => `homeRenderBases lists ${dir}, which clusters/home omits`
+    ),
+  ];
+};
+
 const problemsFor = (workflow) => {
   const problems = [];
   const steps = workflow.jobs?.check?.steps ?? [];
@@ -791,6 +821,7 @@ const emptyScope = {
   deployer: false,
   knowledgePostgres: false,
   photos: false,
+  photosRuntime: false,
   shellFixtures: false,
   typescriptFixtures: false,
   workspaces: [],
@@ -800,6 +831,7 @@ const fullScope = {
   deployer: true,
   knowledgePostgres: true,
   photos: true,
+  photosRuntime: true,
   shellFixtures: true,
   typescriptFixtures: true,
   workspaces: "all",
@@ -865,11 +897,39 @@ const scopeFixtures = [
   ],
   [
     ["apps/photos/src/pilot.ts"],
-    { photos: true, shellFixtures: true, workspaces: ["apps/photos"] },
+    {
+      photos: true,
+      photosRuntime: true,
+      shellFixtures: true,
+      workspaces: ["apps/photos"],
+    },
   ],
-  [["deploy/photos/tests/runtime.ts"], { photos: true }],
+  [["deploy/photos/tests/runtime.ts"], { photos: true, photosRuntime: true }],
   [["deploy/photos-archive/tests/runtime.ts"], {}],
   [["deploy/loki/base/alloy.yaml"], { photos: true, typescriptFixtures: true }],
+  // #829 and #826: bases that clusters/home does not render.
+  [
+    [
+      "deploy/kured/README.md",
+      "deploy/kured/base/kustomization.yaml",
+      "deploy/kured/base/upstream.yaml",
+    ],
+    {},
+  ],
+  [["deploy/nas-backup/README.md", "deploy/nas-backup/base/jobs.yaml"], {}],
+  [
+    [
+      "deploy/kured/base/upstream.yaml",
+      "clusters/home/base/kustomization.yaml",
+    ],
+    { photos: true, typescriptFixtures: true },
+  ],
+  [["deploy/knowledge/base/netpol.yaml"], { typescriptFixtures: true }],
+  [["deploy/eso/base/eso.yaml"], { typescriptFixtures: true }],
+  [
+    ["deploy/components/labels/kustomization.yaml"],
+    { photos: true, typescriptFixtures: true },
+  ],
   [["tools/resource-guard/build.sh"], { shellFixtures: true }],
   [["deploy/example/tests/smoke.test.sh"], { shellFixtures: true }],
   [["scripts/run-shell-fixtures.sh"], { shellFixtures: true }],
@@ -1272,6 +1332,17 @@ for (const [fixture, expected] of fixtures) {
     process.exit(1);
   }
 }
+for (const [bases, expected] of [
+  [homeRenderBases.slice(1), `must include ${homeRenderBases[0]}`],
+  [[...homeRenderBases, "deploy/kured/base"], "lists deploy/kured/base"],
+]) {
+  if (
+    !homeRenderProblems(bases).some((problem) => problem.includes(expected))
+  ) {
+    console.error("ci gates: stale home render list was not caught");
+    process.exit(1);
+  }
+}
 const workerJobWithOptions = changedTypeScriptFixtures(workflow, (step) => ({
   ...step,
   run: step.run.replace(workerJobFixture, `--reporter=dot ${workerJobFixture}`),
@@ -1307,6 +1378,7 @@ const problems = [
   ...problemsFor(workflow),
   ...kindSeparationProblems(workflow),
   ...runtimeGateProblems(e2e),
+  ...homeRenderProblems(homeRenderBases),
 ];
 if (problems.length) {
   console.error(`ci gates: ${problems.length} problem(s)`);

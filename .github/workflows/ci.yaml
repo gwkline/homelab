@@ -405,7 +405,7 @@ jobs:
 
   photos-runtime-smoke:
     needs: [changes]
-    if: needs.changes.outputs.photos != 'false'
+    if: needs.changes.outputs.photos_runtime != 'false'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -480,6 +480,7 @@ jobs:
       knowledge_postgres: ${{ steps.scope.outputs.knowledge_postgres }}
       typescript_fixtures: ${{ steps.scope.outputs.typescript_fixtures }}
       photos: ${{ steps.scope.outputs.photos }}
+      photos_runtime: ${{ steps.scope.outputs.photos_runtime }}
       shell_fixtures: ${{ steps.scope.outputs.shell_fixtures }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

@@ -155,7 +155,33 @@ const knowledgePostgresInputs = [
 ];
 const fixtureTools = ["scripts/install-ci-tools.sh"];
 const renderInputs = ["clusters/home", "deploy/components", "deploy/console"];
-const homeRenderBasePath = /^deploy\/[^/]+\/base(?:\/|$)/u;
+// The bases clusters/home renders, which Photos and TypeScript fixtures assert
+// on. ci-gates.mjs keeps this list equal to the kustomization.
+export const homeRenderBases = [
+  "cloudbeaver",
+  "console",
+  "deployer",
+  "email-classifier",
+  "factory",
+  "github-tokens",
+  "grafana",
+  "headlamp",
+  "hermes",
+  "image-policy",
+  "loki",
+  "namespaces",
+  "panel-storage",
+  "policies",
+  "postgres",
+  "retained-secrets",
+  "t3code",
+  "t3code-desktop",
+  "tailscale",
+  "victoriametrics",
+  "work-docker-vm",
+  "work-t3code",
+  "work-t3code-desktop",
+].map((app) => `deploy/${app}/base`);
 const fixtureInputs = {
   deployer: withPackageDeps([
     "deploy/deployer",
@@ -172,6 +198,8 @@ const fixtureInputs = {
     "packages/process",
     "vitest.config.ts",
   ]),
+  // The smoke test runs containers and renders nothing.
+  photosRuntime: ["apps/photos", "deploy/photos"],
   shellFixtures: withPackageDeps([
     ...fixtureTools,
     "apps/factory/lib",
@@ -279,14 +307,14 @@ const selectWorkspaces = (paths) => {
 export const scopeForPaths = (paths) => {
   const all = paths === null || touches(paths, shared);
   const unknownPackage = !all && paths.some(isUnknownPackagePath);
-  const homeRenderBase =
-    all || paths.some((path) => homeRenderBasePath.test(path));
+  const homeRenderBase = all || touches(paths, homeRenderBases);
   const scope = {
     console: all || touches(paths, consoleInputs),
     deployer: all || touches(paths, fixtureInputs.deployer),
     knowledgePostgres: all || touches(paths, knowledgePostgresInputs),
     photos:
       homeRenderBase || unknownPackage || touches(paths, fixtureInputs.photos),
+    photosRuntime: all || touches(paths, fixtureInputs.photosRuntime),
     shellFixtures:
       all ||
       touches(paths, fixtureInputs.shellFixtures) ||
@@ -557,6 +585,7 @@ if (isMain) {
       `console=${scope.console}`,
       `knowledge_postgres=${scope.knowledgePostgres}`,
       `photos=${scope.photos}`,
+      `photos_runtime=${scope.photosRuntime}`,
       `typescript_fixtures=${scope.typescriptFixtures}`,
       `shell_fixtures=${scope.shellFixtures}`,
       `unit_tests_shard_2=${scope.workspaces === "all"}`,
