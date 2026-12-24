@@ -57,7 +57,8 @@
       "managerFilePatterns": ["/^deploy/kured/base/kustomization\\.yaml$/"],
       "datasourceTemplate": "docker",
       "matchStrings": [
-        "name: (?<depName>ghcr\\.io/kubereboot/kured)\\n\\s+newTag: (?<currentValue>\\S+)\\n\\s+digest: (?<currentDigest>sha256:[0-9a-f]{64})"
+        "name: (?<depName>ghcr\\.io/kubereboot/kured)\\n\\s+newTag: (?<currentValue>\\S+)\\n\\s+digest: (?<currentDigest>sha256:[0-9a-f]{64})",
+        "digest: (?<currentDigest>sha256:[0-9a-f]{64})\\n\\s+name: (?<depName>ghcr\\.io/kubereboot/kured)\\n\\s+newTag: (?<currentValue>\\S+)"
       ]
     },
     {
