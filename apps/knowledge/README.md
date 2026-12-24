@@ -33,7 +33,7 @@ DATABASE_URL=postgresql://postgres:knowledge@localhost:5432/knowledge \
 | File | Role |
 | --- | --- |
 | `src/schema.ts` | Every table and index, as numbered migrations that knowledge-ingest applies under an advisory lock; retrieval only checks the applied version. Also the corpus statement builders. |
-| `src/pg-client.ts` | Pool surface and `withTransaction`, which runs each transaction on one checked-out connection. |
+| `src/shared/pg-transaction.ts` | Pool surface and `withTransaction`, which runs each transaction on one checked-out connection. |
 | `src/git-source.ts` | Incremental Git sync into whole-file documents, emitted as `document-version` ingest jobs. |
 | `src/chunk.ts` | Deterministic markdown/code/text chunking with citation anchors. |
 | `src/embedder.ts` | Embedding providers plus a batched, bounded, retrying request engine. |
@@ -41,8 +41,8 @@ DATABASE_URL=postgresql://postgres:knowledge@localhost:5432/knowledge \
 | `src/bm25.ts` | Keyword channel over a partial pg_textsearch index. |
 | `src/pgvector.ts` | Semantic channel over a partial HNSW cosine index. |
 | `src/fusion.ts` | Reciprocal Rank Fusion, used by `/v1/search` and the eval. |
-| `src/pg-pool.ts` | The services' pool: size, connection and statement timeouts, and an idle-error listener. |
-| `src/http.ts`, `src/log.ts`, `src/store-errors.ts` | Bearer check, request-id and request-log middleware, JSON logger, and the 503 store error, shared by both services. |
+| `src/shared/pg-pool.ts` | The services' pool: size, connection and statement timeouts, and an idle-error listener. |
+| `src/shared/` | Bearer check, request id, JSON logger, and the 503 store error, shared by both services. |
 
 ## Key contracts
 
