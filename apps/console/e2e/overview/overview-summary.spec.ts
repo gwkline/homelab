@@ -105,8 +105,7 @@ test("the Apps tile opens only the apps to check", async ({
   await expect(page.locator("#main")).toContainText("knowledge-ingest");
   await expect(page.locator("#main")).toContainText("knowledge-embedder");
   await page
-    .getByRole("button", { name: /Apps to check/u })
-    .first()
+    .getByRole("button", { name: /^Remove filter .*Apps to check/u })
     .click();
   await expect(page).not.toHaveURL(/attention/u);
 });
