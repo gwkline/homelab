@@ -129,14 +129,24 @@ const urlForRequest = (
   apiBase: string,
   { path, query }: GitHubRequest
 ): string | null => {
-  if (path.startsWith("http://") || path.startsWith("https://")) {
-    return path.startsWith(`${apiBase}/`) ? path : null;
+  if (path.startsWith("/")) {
+    const search = new URLSearchParams(query).toString();
+    return `${apiBase}${path}${search === "" ? "" : `?${search}`}`;
   }
-  if (!path.startsWith("/")) {
+  const base = URL.parse(apiBase);
+  const next = URL.parse(path);
+  if (
+    base === null ||
+    next === null ||
+    (next.protocol !== "https:" && next.protocol !== "http:") ||
+    next.origin !== base.origin ||
+    next.username !== "" ||
+    next.password !== "" ||
+    !next.pathname.startsWith(`${base.pathname.replace(/\/+$/u, "")}/`)
+  ) {
     return null;
   }
-  const search = new URLSearchParams(query).toString();
-  return `${apiBase}${path}${search === "" ? "" : `?${search}`}`;
+  return next.href;
 };
 
 const Label = Schema.Union([

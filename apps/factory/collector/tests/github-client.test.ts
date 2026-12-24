@@ -171,6 +171,22 @@ test("pagination follows Link rel=next and aggregates every page", async () => {
   assert.equal(requests.length, 2);
 });
 
+test("pagination accepts a canonical next link when the API base specifies its default port", async () => {
+  const { client: c, requests } = client(
+    (request) =>
+      request.url.includes("page=2")
+        ? listPage([issue(2, "2026-09-02T00:00:00Z")])
+        : listPage([issue(1, "2026-09-01T00:00:00Z")], 2),
+    { apiBase: "https://github.example:443/api/v3" }
+  );
+  const result = await c.listOpenIssues("o/r");
+  assert.deepEqual(
+    result.issues.map((entry) => entry.number),
+    [1, 2]
+  );
+  assert.equal(requests.length, 2);
+});
+
 test("author_association is carried; a missing one reads as an outsider", async () => {
   const { client: c } = client(() =>
     listPage([
@@ -424,6 +440,17 @@ test("pagination rejects a link outside the API before sending another request",
   const { client: c, requests } = client(() => ({
     ...listPage([]),
     headers: { link: '<https://other.example/issues?page=2>; rel="next"' },
+  }));
+  await assert.rejects(c.listOpenIssues("o/r"), /pagination link escaped/u);
+  assert.equal(requests.length, 1);
+});
+
+test("pagination rejects a same-origin link outside the configured API path", async () => {
+  const { client: c, requests } = client(() => ({
+    ...listPage([]),
+    headers: {
+      link: '<https://github.example/api/v3/../other?page=2>; rel="next"',
+    },
   }));
   await assert.rejects(c.listOpenIssues("o/r"), /pagination link escaped/u);
   assert.equal(requests.length, 1);
