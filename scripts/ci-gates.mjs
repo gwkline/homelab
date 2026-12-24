@@ -82,7 +82,6 @@ const tsFixtureProblems = (step) => {
   return problems;
 };
 
-const consoleScope = "steps.scope.outputs.console != 'false'";
 const fullSuiteScope = "steps.scope.outputs.workspaces == 'all'";
 const workspaceOutput = `\${{ steps.scope.outputs.workspaces }}`;
 const setupNode = "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020";
@@ -96,6 +95,7 @@ const fixtureInstallFor = (job) => {
 };
 const optionalScopes = {
   "console-gallery": "console",
+  "console-perf": "console",
   [knowledgePostgresJob]: "knowledge_postgres",
   "photos-fixtures": "photos",
   "photos-runtime-smoke": "photos",
@@ -258,7 +258,9 @@ const browserGatePresent = (steps, install, name, command, condition) => {
 const galleryGateProblems = (workflow) => {
   const problems = [];
   const galleryName = "Console Gallery keyboard and axe";
+  const perfName = "Console production build, budgets, and production smoke";
   const gallery = workflow.jobs?.["console-gallery"]?.steps ?? [];
+  const perf = workflow.jobs?.["console-perf"]?.steps ?? [];
   const check = workflow.jobs?.check?.steps ?? [];
   if (
     !browserGatePresent(
@@ -275,15 +277,15 @@ const galleryGateProblems = (workflow) => {
   }
   if (
     !browserGatePresent(
-      check,
+      perf,
       "npx playwright install --only-shell chromium",
-      "Console production build, budgets, and production smoke",
-      "vite build && npm run perf",
-      consoleScope
-    )
+      perfName,
+      "vite build && npm run perf"
+    ) ||
+    check.some((step) => step.name === perfName)
   ) {
     problems.push(
-      "Console production gate must run after scoped Chromium installation in check"
+      "Console production gate must run after scoped Chromium installation in console-perf, not check"
     );
   }
   return problems;
@@ -459,6 +461,21 @@ const releaseOutsidePublishProblems = (jobs) => {
   return problems;
 };
 
+const publishReleaseProblems = (publish) => {
+  const script = (publish?.steps ?? [])
+    .map((step) => String(step.run ?? ""))
+    .join("\n");
+  const signAt = script.indexOf("cosign sign --yes");
+  const tagAt = script.indexOf("docker buildx imagetools create");
+  const attestAt = script.indexOf("cosign attest --yes --type slsaprovenance1");
+  if (signAt === -1 || tagAt === -1 || signAt >= tagAt || attestAt === -1) {
+    return [
+      "publish must sign staged digests before tagging and attest provenance",
+    ];
+  }
+  return [];
+};
+
 // `stage` pushes while the checks are still running, so it must leave nothing
 // deployable: no tag, and no way to sign or attest.
 const stagedImageProblems = ({ jobs = {} }) => {
@@ -490,6 +507,7 @@ const stagedImageProblems = ({ jobs = {} }) => {
   ) {
     problems.push("publish must wait for stage");
   }
+  problems.push(...publishReleaseProblems(jobs.publish));
   if (!jobs.ci?.needs?.includes("stage")) {
     problems.push("ci must depend on stage");
   }
@@ -627,6 +645,7 @@ const scopedJobProblems = (workflow) => {
   ];
   for (const jobName of [
     "console-gallery",
+    "console-perf",
     "unit-tests-shard-2",
     knowledgePostgresJob,
   ]) {
@@ -1113,12 +1132,12 @@ const fixtures = [
   [missingGalleryAxeFixture(workflow), "Console Gallery keyboard and axe"],
 ];
 const missingHeadlessShell = structuredClone(workflow);
-missingHeadlessShell.jobs.check.steps.find(
+missingHeadlessShell.jobs["console-perf"].steps.find(
   (step) => step.run === "npx playwright install --only-shell chromium"
 ).run = "npx playwright install --no-shell chromium";
 fixtures.push([
   missingHeadlessShell,
-  "Console production gate must run after scoped Chromium installation in check",
+  "Console production gate must run after scoped Chromium installation in console-perf, not check",
 ]);
 const missingDeployerScope = structuredClone(workflow);
 delete missingDeployerScope.jobs.validate.steps.find(
@@ -1227,6 +1246,15 @@ for (const [change, expected] of [
     ({ jobs }) =>
       (jobs.publish.if = jobs.publish.if.replace("needs.stage.result", "x")),
     "publish must wait for stage",
+  ],
+  [
+    ({ jobs }) => {
+      const release = jobs.publish.steps.find((step) =>
+        String(step.run).includes("cosign sign --yes")
+      );
+      release.run = release.run.replace("cosign sign --yes", "# skipped sign");
+    },
+    "publish must sign staged digests before tagging and attest provenance",
   ],
   [
     ({ jobs }) =>
