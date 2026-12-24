@@ -56,9 +56,8 @@ EOF
 
 [ -s /usr/local/share/worker/brief.schema.json ] || fail "brief.schema.json missing"
 
-# The OpenCode config the entrypoint generates (under `set -u`, from a model
-# key) must be valid JSON: an unescaped `$schema` once killed every run before
-# the agent started. With no brief the entrypoint stops right after writing it.
+# The OpenCode config generated from a model key must be valid JSON.
+# With no brief the entrypoint stops right after writing it.
 SMOKE_HOME="$(mktemp -d)"
 HOME="${SMOKE_HOME}" TASK_DIR="${SMOKE_HOME}/task" OUT_DIR="${SMOKE_HOME}/out" WORK_DIR="${SMOKE_HOME}/work" \
   OPENCODE_AUTH_B64="$(printf '{"openrouter":{"key":"sk-smoke"}}' | base64 -w0)" \

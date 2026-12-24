@@ -9,7 +9,7 @@
 set -eu
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../../../.." && pwd)"
-ENTRYPOINT="${REPO_ROOT}/apps/factory/worker/entrypoint.sh"
+ENTRYPOINT="${REPO_ROOT}/apps/factory/worker/main.ts"
 
 FIX="$(mktemp -d)"
 trap 'rm -rf "$FIX"' EXIT
@@ -40,15 +40,20 @@ EOF
 chmod +x "${FIX}/bin/ctx-cli"
 
 run_fixture() { # $1=run-id  $2=brief-file  $3=out-dir  $4=work-dir  $5=prompt-dump
-  mkdir -p "${3}" "${4}"
+  task="${FIX}/task-${1}"
+  mkdir -p "${task}" "${3}" "${4}"
+  cp "${2}" "${task}/brief.json"
   GH_TOKEN=fixture-secret-token \
     CLONE_URL="file://${FIX}/origin" \
     WORKER_CMD=ctx-cli WORKER_TIMEOUT=60 \
     PROMPT_DUMP="${5}" \
-    TASK_DIR="$(dirname "${2}")" OUT_DIR="${3}" WORK_DIR="${4}" \
+    TASK_DIR="${task}" OUT_DIR="${3}" WORK_DIR="${4}" \
     HOME="${FIX}/home-${1}" \
     PATH="${FIX}/bin:${PATH}" \
-    sh "${ENTRYPOINT}" > "${FIX}/log-${1}" 2>&1
+    node "${ENTRYPOINT}" > "${FIX}/log-${1}" 2>&1 || {
+      cat "${FIX}/log-${1}" >&2
+      return 1
+    }
 }
 
 # --- brief: identical task, with vs without the knowledge section --------------
