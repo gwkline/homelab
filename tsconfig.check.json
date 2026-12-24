@@ -13,6 +13,7 @@
     { "path": "apps/knowledge-embedder" },
     { "path": "apps/photos" },
     { "path": "deploy/deployer" },
+    { "path": "deploy/email-classifier" },
     { "path": "deploy/image-policy" },
     { "path": "deploy/work-docker-vm" },
     { "path": "models/gavin-voice" },

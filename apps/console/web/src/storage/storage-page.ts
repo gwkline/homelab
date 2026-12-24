@@ -248,7 +248,7 @@ const StoragePage = StoragePageDef.make({
           fallback: () =>
             h.p.attr("role", "status").children("Loading host storage status…"),
         }),
-        h.h2.children("Application volumes"),
+        h.h2.attrs({ id: "storage-volumes" }).children("Application volumes"),
         StorageFilters(h, route, snapshot),
         snapshot === null
           ? null
