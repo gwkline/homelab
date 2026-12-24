@@ -133,7 +133,7 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
         if: steps.scope.outputs.console != 'false'
-      - run: npx playwright install chromium
+      - run: npx playwright install --only-shell chromium
         if: steps.scope.outputs.console != 'false'
       - name: Console Gallery keyboard and axe
         if: steps.scope.outputs.console != 'false'
@@ -468,15 +468,24 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /apps/*/Dockerfile
+            /apps/factory/*/Dockerfile
+            /images/*/Dockerfile
       - id: diff
         env:
           GH_TOKEN: ${{ github.token }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          BASE="${PR_BASE:-$(gh run list --workflow ci.yaml --branch main --status success --limit 1 --json headSha --jq '.[0].headSha // ""')}"
           all=false
-          case "$GITHUB_EVENT_NAME" in schedule | workflow_dispatch) all=true ;; esac
-          git cat-file -e "${BASE}^{commit}" 2>/dev/null || all=true
+          case "$GITHUB_EVENT_NAME" in
+            schedule | workflow_dispatch) all=true ;;
+            *)
+              BASE="${PR_BASE:-$(gh run list --workflow ci.yaml --branch main --status success --limit 1 --json headSha --jq '.[0].headSha // ""')}"
+              git cat-file -e "${BASE}^{commit}" 2>/dev/null || all=true
+              ;;
+          esac
           for df in apps/*/Dockerfile apps/factory/*/Dockerfile images/*/Dockerfile; do
             dir="${df%/Dockerfile}"
             srcs="$(awk '/^COPY/ && !/--from/ { for (i = 2; i < NF; i++) if ($i !~ /^--/) print $i }' "$df")"
@@ -701,22 +710,11 @@ jobs:
     env:
       IMAGE: ghcr.io/${{ github.repository }}/${{ matrix.image.name }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      # Labels, and the sha-<7 char> tag the deployer resolves.
-      - uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
-        id: meta
-        with:
-          images: ${{ env.IMAGE }}
-          tags: type=sha
 
       - name: Name the digest artifact
         id: record
@@ -750,11 +748,12 @@ jobs:
       - name: Tag
         env:
           DIGEST: ${{ steps.staged.outputs.digest }}
-          SHA_TAG: ${{ steps.meta.outputs.tags }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          set -- --tag "${SHA_TAG}"
-          head="$(git ls-remote origin refs/heads/main | cut -f1)"
-          if [ "${head}" = "${GITHUB_SHA}" ]; then
+          set -- --tag "${IMAGE}:sha-${GITHUB_SHA:0:7}"
+          if ! head="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"; then
+            echo "::notice::could not verify main head; latest stays put"
+          elif [ "${head}" = "${GITHUB_SHA}" ]; then
             set -- "$@" --tag "${IMAGE}:latest"
           else
             echo "::notice::main is at ${head}, not ${GITHUB_SHA}; latest stays put"
