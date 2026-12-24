@@ -502,7 +502,7 @@ it.live(
     })
 );
 
-it("keeps the existing CronJob command without mounting a Kubernetes token", () => {
+it("runs the medic CronJob directly with Node without mounting a Kubernetes token", () => {
   const yaml = readFileSync(
     new URL(
       "../../../../deploy/factory/base/medic-cronjob.yaml",
@@ -520,7 +520,7 @@ it("keeps the existing CronJob command without mounting a Kubernetes token", () 
               automountServiceAccountToken: false,
               containers: [
                 {
-                  command: ["/reviewer/run-medic.sh"],
+                  command: ["node", "/app/apps/factory/medic/main.ts"],
                   image: "ghcr.io/gwkline/homelab/factory/reviewer:latest",
                 },
               ],
