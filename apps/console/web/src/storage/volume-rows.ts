@@ -5,6 +5,8 @@ import type {
 } from "@homelab/api/storage";
 
 import { AppRoute } from "../registry/routes.ts";
+import type { SharedDisk } from "./shared-disk.ts";
+import { volumeKey } from "./shared-disk.ts";
 import { observedAtOf, utilizationLabel, valueOf } from "./storage-format.ts";
 import {
   fastestChangeOf,
@@ -25,6 +27,7 @@ export const VolumeRows = Page.fragment(
       readonly selectedClaim: string | undefined;
       readonly selectedNamespace: string | undefined;
       readonly selectedNode: string | undefined;
+      readonly sharedDisks: ReadonlyMap<string, SharedDisk>;
       readonly trends: readonly StorageTrendSeries[];
       readonly volumes: readonly StorageVolume[];
     }
@@ -55,10 +58,28 @@ export const VolumeRows = Page.fragment(
         props.selectedClaim === volume.claim &&
         (props.selectedNode === undefined ||
           nodes.includes(props.selectedNode));
-      return { href, machine, nodes: displayNodes, observation, selected };
+      const shared = props.sharedDisks.get(volumeKey(volume));
+      const sharedLabel = () =>
+        h.span.class("storage-shared-disk").children("Shared disk");
+      return {
+        capacity: [
+          valueOf(observation?.capacity ?? { _tag: "missing" }, "capacity"),
+          shared === undefined ? null : sharedLabel(),
+        ],
+        href,
+        machine,
+        nodes: displayNodes,
+        observation,
+        selected,
+        used: [
+          valueOf(observation?.used ?? { _tag: "missing" }, "used"),
+          shared?.duplicateUsage ? sharedLabel() : null,
+        ],
+      };
     };
     const desktop = props.volumes.map((volume) => {
-      const { href, machine, nodes, observation, selected } = cellsFor(volume);
+      const { capacity, href, machine, nodes, observation, selected, used } =
+        cellsFor(volume);
       const percent =
         observation === undefined ? undefined : utilizationOf(observation);
       return h.tr
@@ -77,11 +98,7 @@ export const VolumeRows = Page.fragment(
               .children("Namespace")
           ),
           h.td.children(NodeLabel(h, { machine, nodes })),
-          h.td
-            .class("storage-number")
-            .children(
-              valueOf(observation?.used ?? { _tag: "missing" }, "used")
-            ),
+          h.td.class("storage-number").children(used),
           h.td
             .class("storage-number")
             .children(
@@ -90,11 +107,7 @@ export const VolumeRows = Page.fragment(
                 "available"
               )
             ),
-          h.td
-            .class("storage-number")
-            .children(
-              valueOf(observation?.capacity ?? { _tag: "missing" }, "capacity")
-            ),
+          h.td.class("storage-number").children(capacity),
           h.td.children(
             h.div.class("storage-utilization").children(
               percent === undefined
@@ -124,7 +137,8 @@ export const VolumeRows = Page.fragment(
         );
     });
     const mobile = props.volumes.map((volume) => {
-      const { href, machine, nodes, observation, selected } = cellsFor(volume);
+      const { capacity, href, machine, nodes, observation, selected, used } =
+        cellsFor(volume);
       const percent =
         observation === undefined ? undefined : utilizationOf(observation);
       return h.article
@@ -159,9 +173,7 @@ export const VolumeRows = Page.fragment(
           ),
           h.dl.children(
             h.dt.children("Used"),
-            h.dd.children(
-              valueOf(observation?.used ?? { _tag: "missing" }, "used")
-            ),
+            h.dd.children(used),
             h.dt.children("Available"),
             h.dd.children(
               valueOf(
@@ -170,9 +182,7 @@ export const VolumeRows = Page.fragment(
               )
             ),
             h.dt.children("Capacity"),
-            h.dd.children(
-              valueOf(observation?.capacity ?? { _tag: "missing" }, "capacity")
-            ),
+            h.dd.children(capacity),
             h.dt.children(`Change · ${props.range}`),
             h.dd.children(
               Growth(h, {

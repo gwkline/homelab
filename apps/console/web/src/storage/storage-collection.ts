@@ -2,6 +2,7 @@ import type { StorageSnapshot, StorageTrends } from "@homelab/api/storage";
 
 import { localTimestamp } from "../data/time.ts";
 import type { AppRoute } from "../registry/routes.ts";
+import { analyzeSharedDisks, volumeKey } from "./shared-disk.ts";
 import { trendMessageOf } from "./storage-format.ts";
 import {
   filterVolumes,
@@ -112,6 +113,13 @@ export const StorageCollection = Page.fragment(
     const pageCount = pageCountOf(ordered.length, size);
     const page = Math.min(pageNumberOf(route.search.page), pageCount);
     const visible = ordered.slice((page - 1) * size, page * size);
+    const { byVolume: sharedDisks } = analyzeSharedDisks(
+      snapshot.volumes,
+      route.search.node
+    );
+    const sharedCount = visible.filter((volume) =>
+      sharedDisks.has(volumeKey(volume))
+    ).length;
     const columns = [
       ["utilization", "Closest to full"],
       ["growth", `${route.search.range ?? "24h"} growth`],
@@ -155,6 +163,13 @@ export const StorageCollection = Page.fragment(
           .on("click", StorageMessage.PickedSort({ column: sort }))
           .children(dir === "asc" ? "Ascending ↑" : "Descending ↓")
       ),
+      sharedCount === 0
+        ? null
+        : h.p
+            .class("storage-freshness")
+            .children(
+              `${sharedCount} ${sharedCount === 1 ? "volume reports" : "volumes report"} shared disk capacity. These readings aren't additive.`
+            ),
       filtered.length === 0
         ? h.p
             .attrs({ role: "status" })
@@ -165,6 +180,7 @@ export const StorageCollection = Page.fragment(
             selectedClaim: route.search.claim,
             selectedNamespace: route.search.namespace,
             selectedNode: route.search.node,
+            sharedDisks,
             trends: trends?.series ?? [],
             volumes: visible,
           }),
