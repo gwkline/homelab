@@ -135,6 +135,7 @@ const workloadTemplate = Effect.fnUntraced(function* workloadTemplate(
   switch (object.kind) {
     case "Deployment":
     case "StatefulSet":
+    case "DaemonSet":
     case "Job": {
       const spec = yield* Schema.decodeUnknownEffect(WorkloadSpec)(
         object["spec"]
