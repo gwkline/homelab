@@ -23,6 +23,7 @@ import { PodsNav } from "../pods/pods-route.ts";
 import { ServicesNav } from "../services/services-route.ts";
 import { StorageNav } from "../storage/storage-route.ts";
 import { T3CodeNav } from "../t3code/t3code-route.ts";
+import { UptimeNav } from "../uptime/uptime-route.ts";
 import { WorkloadsNav } from "../workloads/workloads-route.ts";
 import type { NavEntry } from "./page.ts";
 import { AppRoute } from "./routes.ts";
@@ -101,6 +102,10 @@ const T3Code = Component.lazy("T3CodePage", () =>
   // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
   import("../t3code/t3code-page.ts").then((module) => module.T3CodePageLive)
 );
+const Uptime = Component.lazy("UptimePage", () =>
+  // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
+  import("../uptime/uptime-page.ts").then((module) => module.UptimePageLive)
+);
 const Hermes = Component.lazy("HermesPage", () =>
   // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
   import("../hermes/hermes-page.ts").then((module) => module.HermesPageLive)
@@ -134,6 +139,9 @@ const modelsChild = (route: AppRoute) =>
 
 const askChild = (route: AppRoute) =>
   route._tag === "Ask" && Component.child(AskPage, {});
+
+const uptimeChild = (route: AppRoute) =>
+  route._tag === "Uptime" && Component.child(Uptime, { props: { route } });
 
 // The shell's children are mounted only when their routes are shown.
 export const childrenOf = (
@@ -184,6 +192,7 @@ export const childrenOf = (
   storage:
     route._tag === "Storage" && Component.child(Storage, { props: { route } }),
   t3code: t3CodeChild(route),
+  uptime: uptimeChild(route),
   workloads:
     route._tag === "Workloads" &&
     Component.child(Workloads, {
@@ -197,6 +206,7 @@ export const childrenOf = (
 // union member, which is where the router prints paths.
 export const navEntries: readonly NavEntry[] = [
   { ...OverviewNav, href: () => AppRoute.Overview.href() },
+  { ...UptimeNav, href: () => AppRoute.Uptime.href() },
   { ...AskNav, href: () => AppRoute.Ask.href() },
   {
     ...WorkloadsNav,

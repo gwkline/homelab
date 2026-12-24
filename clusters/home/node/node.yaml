@@ -1,6 +1,6 @@
 # The server node's addresses. `ip` is the Kubernetes API endpoint that
 # NetworkPolicies must allow, since kube-router matches after DNAT. It is a
-# DHCP reservation (docs/rebuild-runbook.md); scripts/rebuild-check.sh fails
+# DHCP reservation (docs/rebuild-runbook.md); rebuild-check fails
 # when the live API endpoint disagrees. `cni-ip` is the node's stable
 # pod-CIDR address on cni0: the work Docker VM's authenticated 2376/2377
 # endpoints bind it, so LAN/DHCP identity flux cannot break the only

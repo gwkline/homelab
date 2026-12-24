@@ -11,8 +11,8 @@ import { assert } from "vitest";
 
 import { decodeReplicaSet, replicaSetSpec } from "../src/kinds/replicaset.ts";
 import { kindFor, registeredKinds } from "../src/registry.ts";
-import { watchKind } from "../src/watch-kind.ts";
 import { startFakeApi } from "./fake-api.ts";
+import { watchWireKind } from "./wire-reconnect.ts";
 
 // A ReplicaSet as the API sends it: a controlling Deployment owner, the
 // generated selector, the pod template's image, and the healthy counters.
@@ -257,7 +257,7 @@ it.live(
         Stream.runCollect(
           Stream.take(
             Stream.provideService(
-              watchKind(client, endpoint, replicaSetSpec),
+              watchWireKind(client, endpoint, replicaSetSpec),
               FileSystem.FileSystem,
               fs
             ),

@@ -1,5 +1,6 @@
 import type { Deployment } from "@homelab/domain/deployment";
 import type { ReplicaSet } from "@homelab/domain/replicaset";
+import type { StatefulSet } from "@homelab/domain/statefulset";
 
 const workloadDeployments: readonly Deployment[] = [
   {
@@ -56,6 +57,21 @@ const workloadDeployments: readonly Deployment[] = [
     unavailableReplicas: 1,
     updatedReplicas: 1,
   },
+  {
+    availableReplicas: 1,
+    conditions: [{ status: "True", type: "Available" }],
+    created: "2026-11-05T09:00:00Z",
+    desiredReplicas: 1,
+    generation: 1,
+    images: ["fixture/image:latest"],
+    name: "knowledge-retrieval",
+    namespace: "agents",
+    observedGeneration: 1,
+    readyReplicas: 1,
+    strategy: "RollingUpdate",
+    uid: "fake-deployment-knowledge-retrieval",
+    updatedReplicas: 1,
+  },
 ];
 
 const workloadReplicaSets: readonly ReplicaSet[] = [
@@ -93,4 +109,39 @@ const workloadReplicaSets: readonly ReplicaSet[] = [
   },
 ];
 
-export { workloadDeployments, workloadReplicaSets };
+const workloadStatefulSets: readonly StatefulSet[] = [
+  {
+    availableReplicas: 1,
+    containers: [{ image: "fixture/image:latest", name: "main" }],
+    created: "2026-12-05T09:00:00Z",
+    currentReplicas: 1,
+    currentRevision: null,
+    name: "hermes",
+    namespace: "agents",
+    podManagementPolicy: "OrderedReady",
+    readyReplicas: 1,
+    replicas: 1,
+    serviceName: "hermes",
+    updateRevision: null,
+    updateStrategy: "RollingUpdate",
+    updatedReplicas: 1,
+  },
+  {
+    availableReplicas: 1,
+    containers: [{ image: "fixture/image:latest", name: "main" }],
+    created: "2026-11-05T09:00:00Z",
+    currentReplicas: 1,
+    currentRevision: null,
+    name: "victoriametrics",
+    namespace: "agents",
+    podManagementPolicy: "OrderedReady",
+    readyReplicas: 1,
+    replicas: 1,
+    serviceName: "victoriametrics",
+    updateRevision: null,
+    updateStrategy: "RollingUpdate",
+    updatedReplicas: 1,
+  },
+];
+
+export { workloadDeployments, workloadReplicaSets, workloadStatefulSets };

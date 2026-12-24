@@ -1,4 +1,7 @@
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { expect, it } from "@effect/vitest";
@@ -6,7 +9,8 @@ import { Process } from "@homelab/process";
 import type { CommandSpec } from "@homelab/process/command";
 import { Effect, Fiber, Ref, Schema } from "effect";
 import { TestClock } from "effect/testing";
-import { vi } from "vitest";
+import { build } from "esbuild";
+import { afterAll, beforeAll, vi } from "vitest";
 
 import { census, kubectl } from "../src/census.ts";
 import {
@@ -19,9 +23,29 @@ import {
 } from "../src/timeline.ts";
 
 const cli = fileURLToPath(new URL("../src/main.ts", import.meta.url));
+let bundleDir: string | undefined;
+let bundle: string;
+beforeAll(() => {
+  bundleDir = mkdtempSync(path.join(tmpdir(), "failover-drill-cli-"));
+  bundle = path.join(bundleDir, "main.mjs");
+  return build({
+    bundle: true,
+    entryPoints: [cli],
+    format: "esm",
+    outfile: bundle,
+    platform: "node",
+    target: "node24",
+  });
+});
+afterAll(() => {
+  if (bundleDir !== undefined) {
+    rmSync(bundleDir, { force: true, recursive: true });
+  }
+});
+
 const readableFile = fileURLToPath(new URL("../package.json", import.meta.url));
-const runCli = (kubeconfig: string, ...args: string[]) =>
-  spawnSync(process.execPath, [cli, ...args], {
+const runCli = (entry: string, kubeconfig: string, ...args: string[]) =>
+  spawnSync(process.execPath, [entry, ...args], {
     encoding: "utf-8",
     env: { ...process.env, KUBECONFIG: kubeconfig },
   });
@@ -50,7 +74,7 @@ it.each([
   `${readableFile}/missing`,
   fileURLToPath(new URL("..", import.meta.url)),
 ])("refuses a kubeconfig that is not a readable file (%s)", (file) => {
-  const result = runCli(file, "census");
+  const result = runCli(bundle, file, "census");
   expect(result.status).toBe(2);
   expect(result.stdout).toBe("");
   expect(result.stderr).toBe(
@@ -60,6 +84,7 @@ it.each([
 
 it("refuses pod mode without explicit deletion confirmation", () => {
   const result = runCli(
+    cli,
     readableFile,
     "pod",
     "test",
@@ -77,7 +102,7 @@ it.each([
   [["pod", "--help"], "--confirm-delete"],
   [["node", "-h"], "<node> <namespace>"],
 ] as const)("prints usage without a kubeconfig for %j", (args, usage) => {
-  const result = runCli("", ...args);
+  const result = runCli(bundle, "", ...args);
   expect(result.status).toBe(0);
   expect(result.stderr).toBe("");
   expect(result.stdout).toMatch(/^usage: failover-drill/u);
@@ -113,7 +138,7 @@ it.each([
     "invalid node name",
   ],
 ] as const)("refuses invalid drill arguments %j", (args, message) => {
-  const result = runCli(readableFile, ...args);
+  const result = runCli(bundle, readableFile, ...args);
   expect(result.status).toBe(1);
   expect(result.stderr).toContain(`FAIL: ${message}`);
 });

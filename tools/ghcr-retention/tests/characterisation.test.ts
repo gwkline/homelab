@@ -8,6 +8,7 @@ import { assert } from "vitest";
 import { GitHubFake } from "../../../packages/github/src/client/fake.ts";
 import type { ContainerPackageVersion } from "../../../packages/github/src/packages.ts";
 import type { Digest } from "../src/digest.ts";
+import { retentionError } from "../src/errors.ts";
 import { RegistryFake } from "../src/fake.ts";
 import type { ManifestChildren } from "../src/plan.ts";
 import { planPackage } from "../src/plan.ts";
@@ -189,6 +190,65 @@ it.effect("a package without a latest tag is left alone", () =>
       _tag: "NoLatest",
       packageName: "homelab/panel",
     });
+  })
+);
+
+it.effect(
+  "keeps the active build cache but prunes expired cache versions",
+  () =>
+    Effect.gen(function* () {
+      const createdAt = "2026-12-01T00:00:00Z";
+      const outcome = yield* planPackage(
+        "homelab/panel",
+        {
+          keep: 1,
+          nowMillis: NOW,
+          pinned: [],
+          versions: [
+            version(1, latest, createdAt, ["latest"]),
+            version(2, shaNewest, createdAt, ["sha-b"]),
+            version(3, digest(11), createdAt, ["buildcache"]),
+            version(4, digest(12), createdAt, []),
+            version(5, digest(13), createdAt, ["buildcache-old"]),
+          ],
+        },
+        () => Effect.succeed([])
+      );
+      assert.equal(outcome._tag, "Planned");
+      if (outcome._tag === "Planned") {
+        assert.equal(outcome.kept, 3);
+        assert.deepEqual(
+          outcome.remove.map(({ id }) => id),
+          [4, 5]
+        );
+      }
+    })
+);
+
+it.effect("cannot plan deletion if the active build cache cannot be read", () =>
+  Effect.gen(function* () {
+    const buildCache = digest(11);
+    const failure = retentionError(
+      "registry",
+      "cannot read the cache manifest"
+    );
+    const outcome = yield* Effect.flip(
+      planPackage(
+        "homelab/panel",
+        {
+          keep: 1,
+          nowMillis: NOW,
+          pinned: [],
+          versions: [
+            version(1, latest, "2026-12-01T00:00:00Z", ["latest"]),
+            version(2, buildCache, "2026-12-01T00:00:00Z", ["buildcache"]),
+          ],
+        },
+        (input) =>
+          input === buildCache ? Effect.fail(failure) : Effect.succeed([])
+      )
+    );
+    assert.equal(outcome, failure);
   })
 );
 

@@ -1,0 +1,6 @@
+{
+  "status": 1,
+  "stdout": "fixture: patched configmap\n",
+  "stderr": "",
+  "trace": "{\"tool\":\"kubectl\",\"argv\":[\"-n\",\"agents\",\"get\",\"configmap\",\"deployer-rollback\",\"-o\",\"json\"]}\n{\"tool\":\"kubectl\",\"argv\":[\"-n\",\"agents\",\"patch\",\"configmap\",\"deployer-rollback\",\"--type=merge\",\"-p\",\"{\\\"metadata\\\":{\\\"resourceVersion\\\":\\\"12\\\"},\\\"data\\\":{\\\"outcome\\\":\\\"{\\\\\\\"id\\\\\\\":\\\\\\\"aaaa0000-1111-2222-3333-444444444444\\\\\\\",\\\\\\\"state\\\\\\\":\\\\\\\"failed\\\\\\\",\\\\\\\"message\\\\\\\":\\\\\\\"The workload is not eligible for rollback.\\\\\\\"}\\\"}}\"]}\n"
+}
