@@ -8,8 +8,8 @@ import { Schema } from "effect";
 // entrypoint and prompt read is checked here rather than parsed ad hoc.
 //
 // brief.schema.json beside this file is generated from this Schema (see
-// renderBriefSchema). Keeping one source means the JSON Schema handed to the
-// shell validator and the decoder the TypeScript code uses cannot drift.
+// renderBriefSchema). Keeping one source means the published JSON Schema
+// and the runtime decoder cannot drift.
 export const BRIEF_SCHEMA_ID =
   "https://raw.githubusercontent.com/gwkline/homelab/main/apps/factory/worker/brief.schema.json";
 
@@ -133,8 +133,8 @@ export const Brief = Schema.Struct({
   title: "Factory worker run input (ADR-001 D5)",
 });
 
-// The deployed shell validator understands nullable type arrays, but not
-// anyOf. Collapse only the generated object/string unions for which the other
+// Keep nullable type arrays in the published schema. Collapse only the
+// generated object/string unions for which the other
 // keywords are inapplicable to null, preserving their constraints and meaning.
 const nullableTypes = (value: unknown): unknown => {
   if (Array.isArray(value)) {
@@ -151,10 +151,12 @@ const nullableTypes = (value: unknown): unknown => {
   if (entries.length === 1 && Array.isArray(schema.anyOf)) {
     const branches = schema.anyOf;
     const nonNull = branches.find(
-      (branch) => branch?.type === "object" || branch?.type === "string"
+      (branch: { type?: string } | undefined) =>
+        branch?.type === "object" || branch?.type === "string"
     );
     const nullBranch = branches.find(
-      (branch) => branch?.type === "null" && Object.keys(branch).length === 1
+      (branch: { type?: string } | undefined) =>
+        branch?.type === "null" && Object.keys(branch).length === 1
     );
     const allowed = new Set([
       "type",

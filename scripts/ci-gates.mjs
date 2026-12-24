@@ -20,6 +20,10 @@ const tsFixturesName = "TypeScript fixture tests";
 const workerJobFixture = "apps/factory/orchestrator/tests/worker-job.test.ts";
 const workerJobRunner =
   "node_modules/.bin/vitest run --project factory-orchestrator";
+const nodeFixtureFiles = [
+  "apps/factory/worker/tests/brief-validation.test.ts",
+  "apps/factory/worker/tests/entrypoint.test.ts",
+];
 const vitestFixtureSuites = [
   "deploy/image-policy",
   "deploy/policies",
@@ -53,6 +57,19 @@ const tsFixtureProblems = (step) => {
     problems.push(
       `${tsFixturesJob}: TypeScript fixtures must run ${workerJobFixture} with Vitest`
     );
+  }
+  const nodeArgs = new Set(
+    run.split("\n").flatMap((line) => {
+      const [command, flag, ...args] = line.trim().split(/\s+/u);
+      return command === "node" && flag === "--test" ? args : [];
+    })
+  );
+  for (const fixture of nodeFixtureFiles) {
+    if (!nodeArgs.has(fixture)) {
+      problems.push(
+        `${tsFixturesJob}: TypeScript fixtures must run node --test ${fixture}`
+      );
+    }
   }
   const words = new Set(run.split(/[\s;]+/u));
   for (const suite of vitestFixtureSuites) {
@@ -914,6 +931,10 @@ const scopeFixtures = [
       typescriptFixtures: true,
       workspaces: ["apps/factory/orchestrator"],
     },
+  ],
+  [
+    ["apps/factory/worker/lifecycle.ts"],
+    { shellFixtures: true, typescriptFixtures: true },
   ],
   [
     ["apps/console/web/src/shell.ts"],
