@@ -137,6 +137,17 @@ const consoleInputs = [
   "packages/github",
 ];
 const fullWorkspaceInputs = ["tsconfig.check.json", "vitest.config.ts"];
+const knowledgePostgresInputs = [
+  "apps/knowledge",
+  "packages/domain",
+  "packages/pg",
+  "packages/process",
+  "package.json",
+  "package-lock.json",
+  ".npmrc",
+  ".github/workflows/ci.yaml",
+  "scripts/ci-gates.mjs",
+];
 const fixtureTools = ["scripts/install-ci-tools.sh"];
 const renderInputs = ["clusters/home", "deploy/components", "deploy/console"];
 const homeRenderBasePath = /^deploy\/[^/]+\/base(?:\/|$)/u;
@@ -255,6 +266,8 @@ export const scopeForPaths = (paths) => {
   const scope = {
     console: all || touches(paths, consoleInputs),
     deployer: all || touches(paths, fixtureInputs.deployer),
+    knowledgePostgres:
+      paths === null || touches(paths, knowledgePostgresInputs),
     photos:
       homeRenderBase || unknownPackage || touches(paths, fixtureInputs.photos),
     shellFixtures:
@@ -515,6 +528,7 @@ if (isMain) {
     const output = [
       `workspaces=${selection}`,
       `console=${scope.console}`,
+      `knowledge_postgres=${scope.knowledgePostgres}`,
       `photos=${scope.photos}`,
       `typescript_fixtures=${scope.typescriptFixtures}`,
       `shell_fixtures=${scope.shellFixtures}`,
