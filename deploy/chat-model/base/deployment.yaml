@@ -42,10 +42,11 @@ spec:
             - -euc
             - |
               file=/models/Qwen3-8B-Q4_K_M.gguf
-              if [ -f "$file" ]; then exit 0; fi
+              sha=d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785
+              if [ -f "$file" ] && echo "$sha  $file" | sha256sum -c -; then exit 0; fi
               curl -fL --retry 5 --retry-all-errors -C - -o "$file.part" \
                 https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/7c41481f57cb95916b40956ab2f0b139b296d974/Qwen3-8B-Q4_K_M.gguf
-              if ! echo "d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785  $file.part" | sha256sum -c -; then
+              if ! echo "$sha  $file.part" | sha256sum -c -; then
                 rm "$file.part"
                 exit 1
               fi
