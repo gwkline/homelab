@@ -27,6 +27,7 @@
     { "path": "tools/failover-drill" },
     { "path": "tools/host-ops" },
     { "path": "tools/new-job" },
-    { "path": "tools/t3code" }
+    { "path": "tools/t3code" },
+    { "path": "tools/workspace" }
   ]
 }

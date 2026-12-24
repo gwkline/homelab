@@ -23,6 +23,7 @@ export default defineConfig({
       "tools/failover-drill",
       "tools/host-ops",
       "tools/new-job/vitest.config.ts",
+      "tools/workspace",
     ],
   },
 });

@@ -96,10 +96,11 @@ ADR-001 D5/D6/D7 and ADR-003 are behaviour contracts; the port must keep exit co
 
 | File | Role | Disposition |
 | --- | --- | --- |
-| `images/ops/run-job.sh` (17) | entrypoint wrapper | leave (container entrypoint, few lines, execs the program) |
+| `tools/workspace/src/run-job.ts` | ops Job entrypoint | Effect v4; shares Git auth and repo sync, then runs the job command with inherited stdio |
 | `deploy/deployer/src/{deploy,rollback,shared}.ts` | green-commit pinning, admission dry-run, rollout wait and app rollback | Effect entrypoints bundled in the pinned ops image; covered by offline command fixtures |
 | `deploy/image-policy/post-renderer.py` (56), `harden.py` (60) | policy webhook exclusion | port (small, pure, tested) |
 | `deploy/work-docker-vm/{install,runtime,desktop-storage}.ts` | host admin: QEMU/mTLS/mount gates | Effect v4; standalone Node bundles, offline safety and mTLS fixtures |
+| `deploy/work-docker-vm/{docker-desktop-client,work-vm-client}.ts` | isolated work VM clients | Effect v4; standalone Node bundles, including the ConfigMap-mounted SSH client |
 | `deploy/work-t3code/src/main.ts` | PVC migration | Effect v4 host CLI |
 | `deploy/email-classifier/base/api/main.py` (277) | classifier API | out of the brief's list; leave, noted in PR description |
 

@@ -1,3 +1,11 @@
 // Repo-wide oxfmt config: Ultracite's canonical oxfmt preset (printWidth 80,
 // double quotes, semicolons, sorted imports).
-export { default } from "ultracite/oxfmt";
+import preset from "ultracite/oxfmt";
+
+export default {
+  ...preset,
+  ignorePatterns: [
+    ...(preset.ignorePatterns ?? []),
+    "deploy/work-t3code-desktop/base/work-vm-client.mjs",
+  ],
+};
