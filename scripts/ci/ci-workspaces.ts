@@ -523,6 +523,11 @@ class WorkspaceGateFailure extends Data.TaggedError("WorkspaceGateFailure")<{
   readonly message: string;
 }> {}
 
+const sharedE2eInputs = [
+  ".github/workflows/e2e.yaml",
+  "scripts/ci/ci-workspaces.ts",
+  "scripts/ci/gate-cli.ts",
+];
 const consoleE2eInputs = [
   "apps/console",
   "packages/fixtures",
@@ -627,7 +632,7 @@ export const selectE2eChecks = Effect.fnUntraced(function* selectE2eChecks<
         base,
         "HEAD",
         "--",
-        ".github/workflows/e2e.yaml",
+        ...sharedE2eInputs,
         ...paths,
       ])
     );

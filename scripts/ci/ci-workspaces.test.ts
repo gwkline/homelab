@@ -179,7 +179,7 @@ test("E2E scope retries changes since the last successful main push", () =>
         "HEAD",
       ]);
       assert.equal(calls.slice(2).length, allE2e.length);
-      assert.deepEqual(calls[4]?.slice(7), [
+      assert.deepEqual(calls[4]?.slice(-3), [
         "tools/apps-iac",
         "deploy/*/base/**",
         "clusters/home",
@@ -194,6 +194,26 @@ test("E2E scope retries changes since the last successful main push", () =>
           "--",
           ".github/workflows/e2e.yaml",
         ]);
+      }
+    })
+  ));
+
+test("changes to the E2E scope selector or its CLI helper select every suite", () =>
+  Effect.runPromise(
+    Effect.gen(function* verify() {
+      const env = {
+        GITHUB_EVENT_NAME: "pull_request",
+        PR_BASE: "a".repeat(40),
+      };
+      for (const changed of [
+        "scripts/ci/ci-workspaces.ts",
+        "scripts/ci/gate-cli.ts",
+      ]) {
+        const diff = (_command: string, args: string[]) =>
+          args[0] === "diff" && args.includes(changed)
+            ? Effect.fail("changed")
+            : Effect.succeed("");
+        assert.deepEqual(yield* selectE2eChecks(env, diff), allE2e, changed);
       }
     })
   ));

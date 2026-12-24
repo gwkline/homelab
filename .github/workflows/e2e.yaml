@@ -9,6 +9,8 @@ on:
       - deploy/**
       - clusters/**
       - "scripts/ci/manifest-smoke*.ts"
+      - scripts/ci/ci-workspaces.ts
+      - scripts/ci/gate-cli.ts
       - tools/bootstrap-iac/**
       - tools/apps-iac/**
       - tools/host-ops/src/versions.ts
