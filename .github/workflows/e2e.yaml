@@ -10,6 +10,7 @@ on:
       - clusters/**
       - "scripts/ci/manifest-smoke*.ts"
       - tools/bootstrap-iac/**
+      - tools/apps-iac/**
       - tools/host-ops/src/versions.ts
       - apps/console/**
       - packages/api/**
@@ -48,6 +49,7 @@ jobs:
       console_e2e: ${{ steps.diff.outputs.console_e2e }}
       console_runtime_e2e: ${{ steps.diff.outputs.console_runtime_e2e }}
       bootstrap_iac: ${{ steps.diff.outputs.bootstrap_iac }}
+      apps_iac: ${{ steps.diff.outputs.apps_iac }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -184,10 +186,42 @@ jobs:
       - name: Build a cluster's operators from the Alchemy stack
         run: npm run verify -w @homelab/bootstrap-iac
 
+  # The app stack (tools/apps-iac), deployer targets included, on top of the
+  # operator bootstrap in an empty Kind cluster. Checks that the API server
+  # takes every object; nothing here waits for a rollout.
+  apps-iac:
+    needs: [changes]
+    if: needs.changes.outputs.apps_iac == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+          version: v0.33.0
+          kubectl_version: v1.36.6
+      - name: Apply the app stack from the Alchemy stacks
+        run: npm run verify -w @homelab/apps-iac
+
   e2e:
     if: always()
     needs:
-      [changes, manifest-smoke, console-e2e, console-runtime-e2e, bootstrap-iac]
+      - changes
+      - manifest-smoke
+      - console-e2e
+      - console-runtime-e2e
+      - bootstrap-iac
+      - apps-iac
     runs-on: ubuntu-latest
     steps:
       - name: Require triggered E2E checks
@@ -198,3 +232,4 @@ jobs:
           test "${{ needs.changes.outputs.console_e2e != 'true' || needs.console-e2e.result == 'success' }}" = true
           test "${{ needs.changes.outputs.console_runtime_e2e != 'true' || needs.console-runtime-e2e.result == 'success' }}" = true
           test "${{ needs.changes.outputs.bootstrap_iac != 'true' || needs.bootstrap-iac.result == 'success' }}" = true
+          test "${{ needs.changes.outputs.apps_iac != 'true' || needs.apps-iac.result == 'success' }}" = true

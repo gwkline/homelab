@@ -9,8 +9,8 @@ import {
   withBm25ClientFromEnv,
 } from "../src/bm25.ts";
 import type { Bm25SearchQuery } from "../src/bm25.ts";
-import type { PgClient } from "../src/pg-client.ts";
 import { migrateKnowledgeSchema } from "../src/schema.ts";
+import type { PgClient } from "../src/shared/pg-transaction.ts";
 import { fixtureVersionId, insertChunkFixtures } from "./live-fixtures.ts";
 import type { ChunkFixture } from "./live-fixtures.ts";
 

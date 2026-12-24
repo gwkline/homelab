@@ -18,8 +18,8 @@
  * serve until it reaches `KNOWLEDGE_SCHEMA_VERSION`.
  */
 
-import type { PgClient, PgPool } from "./pg-client.ts";
-import { withTransaction } from "./pg-client.ts";
+import type { PgClient, PgPool } from "./shared/pg-transaction.ts";
+import { withTransaction } from "./shared/pg-transaction.ts";
 
 export const KNOWLEDGE_NAMESPACE_PATTERN = /^[A-Za-z0-9_.-]{1,128}$/u;
 

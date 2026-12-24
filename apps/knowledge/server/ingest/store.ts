@@ -235,7 +235,7 @@ export type JobOutcome = typeof JobOutcomeSchema.Type;
 // The backing database failed or is unreachable; the services answer 503.
 // The memory store never raises it, but it shares the class with Postgres so
 // a caller's `instanceof` covers both backends.
-export { StoreUnavailableError } from "../../src/store-errors.ts";
+export { StoreUnavailableError } from "../../src/shared/store-error.ts";
 
 /**
  * A resync named a source that is not registered. It is a tagged error so a

@@ -129,6 +129,7 @@ test("workspace base uses PR metadata or the last eligible main run and falls ba
 const allE2e = [
   "manifest_smoke",
   "bootstrap_iac",
+  "apps_iac",
   "console_e2e",
   "console_runtime_e2e",
 ];
@@ -177,7 +178,12 @@ test("E2E scope retries changes since the last successful main push", () =>
         base,
         "HEAD",
       ]);
-      assert.equal(calls.slice(2).length, 4);
+      assert.equal(calls.slice(2).length, allE2e.length);
+      assert.deepEqual(calls[4]?.slice(7), [
+        "tools/apps-iac",
+        "deploy/*/base/**",
+        "clusters/home",
+      ]);
       for (const diff of calls.slice(2)) {
         assert.deepEqual(diff.slice(0, 7), [
           "git",
@@ -225,7 +231,7 @@ test("E2E scope uses the PR ancestor, selects nothing on a clean diff and runs a
     })
   ));
 
-test("E2E dispatch exports all four outputs without loading workspace manifests", (t) => {
+test("E2E dispatch exports all scope outputs without loading workspace manifests", (t) => {
   const cwd = mkdtempSync(path.join(tmpdir(), "ci-e2e-scope-test-"));
   t.after(() => rmSync(cwd, { force: true, recursive: true }));
   const output = path.join(cwd, "github-output");

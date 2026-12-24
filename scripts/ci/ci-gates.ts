@@ -523,6 +523,7 @@ const kindJobs = [
   "console-e2e",
   "manifest-smoke",
   "bootstrap-iac",
+  "apps-iac",
 ];
 
 const dependencyList = (needs: Job["needs"]): readonly string[] =>

@@ -4,8 +4,8 @@
  * are never mixed into results; `countChunksNeedingBackfill` reports them.
  */
 
-import type { PgClient, PgPool } from "./pg-client.ts";
-import { withTransaction } from "./pg-client.ts";
+import type { PgClient, PgPool } from "./shared/pg-transaction.ts";
+import { withTransaction } from "./shared/pg-transaction.ts";
 
 export const PGVECTOR_TABLE = "chunks";
 export const EMBEDDING_MODEL = "BAAI/bge-small-en-v1.5";
