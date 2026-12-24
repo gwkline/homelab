@@ -35,3 +35,24 @@ test("Related activity keeps its disclosure through Back and clearing a search",
   await expect(page).toHaveURL(/filter=crashy/u);
   await expect(activity).not.toHaveAttribute("open");
 });
+
+test("a saved evidence filter does not keep Related activity closed", async ({
+  console,
+  page,
+}) => {
+  await page.goto(`${console.url}/jobs?activity=closed&status=warning`);
+  const activity = page.locator(".jobs-activity");
+  await expect(activity).not.toHaveAttribute("open");
+  await page.getByText("Saved views", { exact: true }).click();
+  await page
+    .getByRole("textbox", { name: "Saved filter name" })
+    .fill("Warnings");
+  await page.getByRole("button", { name: "Save filter" }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "View saved" })
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Open filter" }).click();
+  await expect(page).not.toHaveURL(/activity=/u);
+  await expect(page).toHaveURL(/status=warning/u);
+  await expect(activity).toHaveAttribute("open");
+});
