@@ -1,4 +1,5 @@
 import { it } from "@effect/vitest";
+import { AskInput } from "@homelab/api/ask";
 import { Effect, Schema } from "effect";
 import { expect, vi } from "vitest";
 
@@ -12,6 +13,15 @@ const config = {
   email: { base: "http://classifier.example.test" },
   feedbackPath: "/private/feedback.jsonl",
 };
+
+it("validates the full voice prompt as both a question and a history turn", () => {
+  const isAsk = Schema.is(AskInput);
+  const question = "x".repeat(4000);
+  expect(isAsk({ history: [{ role: "user", text: question }], question })).toBe(
+    true
+  );
+  expect(isAsk({ history: [], question: `${question}x` })).toBe(false);
+});
 
 it.effect(
   "routes voice chat to the selected register with ordered conversation history",

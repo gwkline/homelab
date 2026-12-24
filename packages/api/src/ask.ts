@@ -3,9 +3,11 @@ import { Rpc, RpcGroup } from "effect/rpc";
 
 import { ConsoleAction } from "./console-action.ts";
 
+export const maxAskText = 4000;
+
 export const AskTurn = Schema.Struct({
   role: Schema.Literals(["user", "assistant"]),
-  text: Schema.String.check(Schema.isMaxLength(4000)),
+  text: Schema.String.check(Schema.isMaxLength(maxAskText)),
 });
 
 const AskEvidence = Schema.Struct({
@@ -34,7 +36,7 @@ export type AskModelsResult = typeof AskModelsResult.Type;
 export const AskInput = Schema.Struct({
   history: Schema.Array(AskTurn).check(Schema.isMaxLength(6)),
   model: Schema.optional(Schema.String),
-  question: Schema.String.check(Schema.isMaxLength(500)),
+  question: Schema.String.check(Schema.isMaxLength(maxAskText)),
   source: Schema.optional(AskModelSource),
 });
 export type AskInput = typeof AskInput.Type;

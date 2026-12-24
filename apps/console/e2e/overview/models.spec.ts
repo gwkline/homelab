@@ -94,6 +94,25 @@ test("new questions scroll into view in an overflowing chat", async ({
   ).toBeInViewport();
 });
 
+test("voice chat submits a 4,000-character prompt without truncation", async ({
+  console,
+  page,
+}) => {
+  await page.goto(`${console.url}/ask`);
+  const picker = page.getByRole("combobox", { name: "Chat model" });
+  await picker.click();
+  await page.getByRole("option", { name: "Gavin Voice · Current" }).click();
+  const draft = page.getByRole("textbox", { name: "Your question" });
+  const prompt = "Can you make it to dinner? ".repeat(160).slice(0, 4000);
+  await expect(draft).toHaveAttribute("maxlength", "4000");
+  await draft.fill(prompt);
+  await expect(draft).toHaveValue(prompt);
+  await draft.press("Enter");
+  const conversation = page.getByRole("log");
+  await expect(conversation).toContainText(prompt.trim());
+  await expect(conversation).toContainText("Sounds great, I’ll see you there!");
+});
+
 test("the legacy Models URL opens Chat and both voice registers answer in the thread", async ({
   console,
   page,

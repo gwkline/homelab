@@ -216,7 +216,11 @@ export const askHandlers = AskRpcs.toLayer(
           [
             state.machines,
             Stream.runHead(state.allPodChanges),
-            knowledgeSearch({ mode: "hybrid", query, topK: 5 }),
+            knowledgeSearch({
+              mode: "hybrid",
+              query: query.slice(0, 500),
+              topK: 5,
+            }),
             searchLogs
               ? logSearch({ namespace: "", query: "", service: "" })
               : Effect.succeed(null),

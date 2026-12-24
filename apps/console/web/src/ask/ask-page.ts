@@ -1,4 +1,5 @@
 import type { AskModelsResult, AskResult } from "@homelab/api/ask";
+import { maxAskText } from "@homelab/api/ask";
 import { Button } from "@homelab/design/Button";
 import { PageHeader } from "@homelab/design/PageHeader";
 import { Effect, Schema, Stream } from "effect";
@@ -145,7 +146,8 @@ const Page = Html.component({
 }).make({
   init: () => ({ draft: "", exchanges: [], expanded: false, selection: null }),
   update: {
-    DraftChanged: ($, { value }) => $.evolve({ draft: value.slice(0, 500) }),
+    DraftChanged: ($, { value }) =>
+      $.evolve({ draft: value.slice(0, maxAskText) }),
     Finished: ($, { result }) => {
       const last = $.model.exchanges.at(-1);
       return last?.result === null

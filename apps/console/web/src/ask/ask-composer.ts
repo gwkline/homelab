@@ -1,5 +1,5 @@
 import type { AskModelOption } from "@homelab/api/ask";
-import { AskInput, AskResult } from "@homelab/api/ask";
+import { AskInput, AskResult, maxAskText } from "@homelab/api/ask";
 import { Icon } from "@homelab/design/Icon";
 import { Select } from "@homelab/design/Select";
 import { Effect, Schema } from "effect";
@@ -91,7 +91,7 @@ export const AskComposer = (
         .class("ask-draft")
         .attrs({
           "aria-label": "Your question",
-          maxlength: "500",
+          maxlength: String(maxAskText),
           placeholder: "Message…",
           rows: "1",
         })
