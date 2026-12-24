@@ -1,6 +1,6 @@
 # hermes
 
-The hermes agent gateway: a single-replica StatefulSet in `agents` whose entrypoint is `apps/hermes/run-hermes.sh`. `HOME=/data/home` lives on the PVC, so the Claude and Codex CLI logins survive rollouts. Hermes only reads from Kubernetes (`base/rbac.yaml`). Its factory tools would come from the Executor MCP gateway, which is not deployed (`deploy/executor`), so it has none; `base/cluster-guide.yaml` describes them to the agent.
+The hermes agent gateway: a single-replica StatefulSet in `agents` whose entrypoint is `apps/hermes/src/main.ts`. `HOME=/data/home` lives on the PVC, so the Claude and Codex CLI logins survive rollouts. Hermes only reads from Kubernetes (`base/rbac.yaml`). Its factory tools would come from the Executor MCP gateway, which is not deployed (`deploy/executor`), so it has none; `base/cluster-guide.yaml` describes them to the agent.
 
 On a fresh PVC the pod idles until `hermes setup --portal` has run ([docs/rebuild-runbook.md](../../docs/rebuild-runbook.md) 3.10).
 
@@ -16,11 +16,11 @@ On a fresh PVC the pod idles until `hermes setup --portal` has run ([docs/rebuil
 
 ## Environment contract
 
-What the pod gives the agent. `run-hermes.sh` also writes these rules into `$HERMES_HOME/SOUL.md`, which hermes injects into every session.
+What the pod gives the agent. The entrypoint also writes these rules into `$HERMES_HOME/SOUL.md`, which hermes injects into every session.
 
 - `GH_TOKEN` and `GITHUB_TOKEN` are set from Secret `github-token`, and `/secrets/token` is a read-only mount of the same token for code that needs a file. `gh` and `git` are installed, so `git push` and `gh api` work with no setup.
 - Never write a token export into a command, a script's command line, `.bashrc` or `.profile`. Hermes' pre-exec scanner flags it and forces a human approval on every session, and the token is already in the environment.
-- At every boot `run-hermes.sh` deletes each line of `$HOME/.bashrc` and `$HOME/.profile` that mentions `GH_TOKEN`, `GITHUB_TOKEN`, `GIT_ASKPASS`, `PASSWORD` or `SECRET`. Non-interactive shells don't read `.bashrc` anyway, so environment set there never reaches the agent's commands.
+- At every boot the entrypoint deletes each line of `$HOME/.bashrc` and `$HOME/.profile` that mentions `GH_TOKEN`, `GITHUB_TOKEN`, `GIT_ASKPASS`, `PASSWORD` or `SECRET`. Non-interactive shells don't read `.bashrc` anyway, so environment set there never reaches the agent's commands.
 - If GitHub auth fails, check it with `gh api user -q .login` and report it. Rotating the token is an operator step (below).
 
 ## Apply
