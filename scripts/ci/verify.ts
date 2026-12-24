@@ -444,7 +444,6 @@ const checkStaticScans = Effect.fnUntraced(function* checkStaticScans(
   log: string[]
 ) {
   const fs = yield* FileSystem.FileSystem;
-  const tools = yield* VerifyTools;
 
   log.push("==> no hard-coded personal tailnet DNS suffix");
   const tailnetFiles = yield* gitLsFiles(ctx.root, [
@@ -500,19 +499,6 @@ const checkStaticScans = Effect.fnUntraced(function* checkStaticScans(
     );
   }
 
-  log.push("==> personal-skills fixture contract");
-  const skillsRes = yield* tools.exec(
-    "npm",
-    ["--prefix", "tools/personal-skills", "test"],
-    { cwd: ctx.root }
-  );
-  pushOutput(log, skillsRes.output);
-  if (skillsRes.exitCode !== 0) {
-    return yield* fail(
-      "personal-skills contract (run npm --prefix tools/personal-skills test)"
-    );
-  }
-
   log.push("==> homelab image references match the published namespace");
   const imageFiles = yield* gitLsFiles(ctx.root, [
     "--cached",
@@ -552,6 +538,24 @@ const checkStatic = Effect.fn("verify.static")(function* checkStatic(
   yield* checkStaticPolicies(ctx, log);
   yield* checkStaticScans(ctx, log);
 });
+
+const checkPersonalSkills = Effect.fn("verify.personalSkills")(
+  function* checkPersonalSkills(ctx: VerifyContext, log: string[]) {
+    const tools = yield* VerifyTools;
+    log.push("==> personal-skills fixture contract");
+    const skillsRes = yield* tools.exec(
+      "npm",
+      ["--prefix", "tools/personal-skills", "test"],
+      { cwd: ctx.root }
+    );
+    pushOutput(log, skillsRes.output);
+    if (skillsRes.exitCode !== 0) {
+      return yield* fail(
+        "personal-skills contract (run npm --prefix tools/personal-skills test)"
+      );
+    }
+  }
+);
 
 const discoverKustomizeDirs = Effect.fnUntraced(function* discoverKustomizeDirs(
   root: string
@@ -1011,6 +1015,7 @@ export const runVerify = Effect.fn("runVerify")(function* runVerify(
     [
       runGroup("shellcheck", (log) => checkShellcheck(ctx, log)),
       runGroup("static", (log) => checkStatic(ctx, log)),
+      runGroup("personal-skills", (log) => checkPersonalSkills(ctx, log)),
       runGroup("kustomize", (log) => checkKustomize(ctx, log)),
       runGroup("deployer", (log) => checkDeployer(ctx, log)),
       runGroup("gitleaks", (log) => checkGitleaks(ctx, log)),
