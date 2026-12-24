@@ -19,12 +19,7 @@ case "$args" in
   *"issues/2/comments"*) cat "$GH_FIXTURE_DIR/comments-2.json" ;;
   *"issues/3/comments"*) cat "$GH_FIXTURE_DIR/comments-3.json" ;;
   *"issues/4/comments"*) cat "$GH_FIXTURE_DIR/comments-4.json" ;;
-  *"issues?"*)
-    python3 - "$GH_FIXTURE_DIR/issues.json" <<'PY'
-import json, sys
-print(json.dumps([json.load(open(sys.argv[1]))]))
-PY
-    ;;
+  *"issues?"*) cat "$GH_FIXTURE_DIR/issues.json" ;;
   *"pr list"*)
     case "$args" in
       *"factory/issue-4/code-pr"*) printf '1\n' ;;
@@ -42,12 +37,12 @@ EOF
 chmod +x "${SHIM}/gh"
 
 cat > "${FIX}/issues.json" <<'EOF'
-[
+[[
   {"number":1,"title":"old failure","labels":[{"name":"factory/failed"}]},
   {"number":2,"title":"cooling failure","labels":[{"name":"factory/failed"}]},
   {"number":3,"title":"exhausted failure","labels":[{"name":"factory/failed"}]},
   {"number":4,"title":"has open PR","labels":[{"name":"factory/failed"}]}
-]
+]]
 EOF
 cat > "${FIX}/comments-1.json" <<'EOF'
 [{"body":"<!-- factory:run:1:2026-09-03T05:00:00Z -->"}]
@@ -67,12 +62,14 @@ cat > "${FIX}/comments-4.json" <<'EOF'
 []
 EOF
 : > "${FIX}/writes.log"
+printf '%s\n' 'Date.now = () => 1788566400000;' > "${FIX}/clock.mjs"
 
 # Issue 1 is oldest and past its cooldown, so it gets the single requeue;
 # the others must wait for a later tick.
 GH_AUTH_SKIP=1 GH_TOKEN=test GH_BIN="${SHIM}/gh" GH_FIXTURE_DIR="${FIX}" \
 FACTORY_REPOS=gwkline/launchpad FACTORY_RECLAIM_DRY_RUN=false \
 RECLAIMER_MAX_ATTEMPTS=4 RECLAIMER_COOLDOWN_H=24 PATH="${SHIM}:${PATH}" \
+NODE_OPTIONS="--import=${FIX}/clock.mjs" \
   sh "${ROOT}/apps/factory/orchestrator/run-reclaimer.sh"
 
 writes=$(grep -c '^issue ' "${FIX}/writes.log" || true)
