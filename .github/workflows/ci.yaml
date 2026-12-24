@@ -410,7 +410,8 @@ jobs:
           ) > "$RUNNER_TEMP/host-storage-fixtures.log" 2>&1 &
           host_pid=$!
           (
-            node_modules/.bin/vitest run --project factory-orchestrator apps/factory/orchestrator/tests/worker-job.test.ts
+            node_modules/.bin/vitest run --project factory-orchestrator apps/factory/orchestrator/tests/worker-job.test.ts apps/factory/orchestrator/tests/tick-cli.test.ts
+            node_modules/.bin/vitest run --project factory-worker --project shared apps/factory/worker/tests/context-eval.test.ts apps/factory/worker/tests/prepare.test.ts apps/shared/tests/work-resource-guard.test.ts
             npm --prefix tools/skills run build
             node --test apps/factory/worker/tests/brief-validation.test.ts apps/factory/worker/tests/entrypoint.test.ts
             for suite in deploy/image-policy deploy/policies deploy/tailscale \
