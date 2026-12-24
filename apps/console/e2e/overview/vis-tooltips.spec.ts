@@ -125,9 +125,17 @@ test("Overview shows sample times and lets Tab leave inspected charts", async ({
       return box?.x;
     })
     .toBeGreaterThan(start?.x ?? 0);
+  const tip = await page.locator(".sparkline-tooltip").first().boundingBox();
+  const busiest = await page.locator(".history-busiest").first().boundingBox();
+  expect((tip?.y ?? 0) + (tip?.height ?? 0)).toBeLessThanOrEqual(
+    busiest?.y ?? 0
+  );
   await page.keyboard.press("Tab");
   await expect(
-    page.locator(".history-card").getByRole("link", { name: "Memory" })
+    page
+      .locator(".history-card")
+      .getByRole("link", { name: /^Busiest now/u })
+      .first()
   ).toBeFocused();
   await expect(guide).toHaveCount(0);
 });

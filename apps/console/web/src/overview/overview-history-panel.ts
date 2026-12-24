@@ -97,6 +97,17 @@ export const historyPanel = <M>(
                 ),
                 h.span.children(state === "waiting" ? "—" : percent(latest))
               ),
+              Sparkline(h, {
+                announceReadout: hover?.chart === key,
+                format: percent,
+                hoverAt: hover?.at ?? null,
+                label: `${label} utilization over the last six hours${stale && latest !== null ? ", last successful samples shown" : ""}`,
+                maxGapMs,
+                onHover: (at: number | null) => onHover(at, key),
+                points: trend[key],
+                scale,
+                state: history.state,
+              }),
               h.p
                 .class("history-busiest")
                 .children(
@@ -111,17 +122,6 @@ export const historyPanel = <M>(
                         )
                     : "Busiest machine unknown"
                 ),
-              Sparkline(h, {
-                announceReadout: hover?.chart === key,
-                format: percent,
-                hoverAt: hover?.at ?? null,
-                label: `${label} utilization over the last six hours${stale && latest !== null ? ", last successful samples shown" : ""}`,
-                maxGapMs,
-                onHover: (at: number | null) => onHover(at, key),
-                points: trend[key],
-                scale,
-                state: history.state,
-              }),
               h.p.class("history-peak").children(peak),
               h.p
                 .class("history-caption")
