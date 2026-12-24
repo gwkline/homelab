@@ -201,7 +201,7 @@ it("offers T3 Code in the command palette and dispatches its route", () => {
     id: "route:t3code",
     keywords: ["t3code", "t3-code", "coding", "agent", "runtime"],
     section: "Navigate",
-    title: "T3 Code",
+    title: "Apps: T3 Code",
   });
   expect(routeOfCommand("route:t3code")?._tag).toBe("T3Code");
 });

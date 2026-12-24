@@ -120,7 +120,7 @@ const waitForText = async (
 
 const checkLayout = (expectedTheme: string) => {
   const issues: string[] = [];
-  const main = document.querySelector("main");
+  const main = document.querySelector("#main");
   if (!main || main.querySelectorAll("h1").length !== 1) {
     issues.push("expected one page title");
   }

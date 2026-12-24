@@ -281,7 +281,7 @@ const Page = Html.component({
                       "Go directly to ",
                       h.a.attr("href", "/issues").children("Issues"),
                       ", ",
-                      h.a.attr("href", "/logs").children("Logs"),
+                      h.a.attr("href", "/logs").children("Live logs"),
                       ", or ",
                       h.a
                         .attr("href", "/knowledge")
@@ -291,7 +291,7 @@ const Page = Html.component({
               )
       ),
       layout: "explorer",
-      title: "Ask the homelab",
+      title: "Chat",
     });
   },
 });

@@ -12,6 +12,7 @@
 }
 
 .knowledge-source-table {
+  container-type: inline-size;
   overflow-x: auto;
 }
 
@@ -28,7 +29,7 @@
   display: none;
 }
 
-@media (max-width: 52rem) {
+@container (max-width: 52rem) {
   .knowledge-source-wide {
     display: none;
   }
