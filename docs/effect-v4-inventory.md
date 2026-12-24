@@ -51,15 +51,15 @@ Accounting for every in-scope file before the rebuild (see the draft PR descript
 | `collector/*` (TS, ~700) | issue admission, ETag polling, retry/backoff, token narrowing | collector.test.ts (321), github-client.test.ts (336) | port first (already TS; lowest risk) |
 | `github-app/token-service.ts`, `mint.ts` | installation tokens, cache, CLI | token-service.test.ts (376) | port |
 | `packages/domain/src/factory-helpers.ts` | markers, check classification, verify command, protected paths | factory-helpers.test.mjs, factory-policy.test.mjs | shared Effect library; marker strings byte-identical |
-| `orchestrator/tick.ts` | the tick: reclaim, claim, spawn worker Job, watch, publish | tick.test.ts, runtime.test.ts, worker-job.test.ts | Effect tick; git, kubectl and gh through Process |
+| `orchestrator/tick.ts` | the tick: reclaim, claim, spawn worker Job, watch, publish | tick.test.ts, tick-cli.test.ts, runtime.test.ts, worker-job.test.ts | Effect tick; git, kubectl and gh through Process |
 | `orchestrator/reclaimer.ts` | requeue/park failed issues | factory-reclaimer.test.mjs | Effect runtime; shell launcher retained |
 | `orchestrator/knowledge-context.ts` (shell launcher retained) | brief knowledge context, fail-open | knowledge-context.test.ts | active |
 | `orchestrator/worker-job.ts` | RunProfile → Job manifest | worker-job.test.ts | Effect Schema → manifest builder |
 | `reviewer/run-reviewer.sh` | verdict comments, auto-merge | review.test.sh (see tests/reviewer) | port |
 | `reviewer/sweeper.ts` | stalled-PR sweeper | `reviewer/tests/sweeper.test.ts` | ported; `run-sweeper.sh` remains the CronJob shim |
 | `medic/*` | red-PR repair dispatch | medic.test.sh (497) | port |
-| `worker/main.ts`, `worker/lifecycle.ts` | worker contract, exit codes | entrypoint.test.ts, brief-validation.test.ts, context-eval.sh | worker runtime ported; prepare retains its independent contract |
-| `worker/prepare.ts` | isolated clone and optional skills sync | prepare.test.sh, entrypoint.test.ts | ported; `/usr/local/bin/prepare` invokes the Effect CLI in both worker images |
+| `worker/main.ts`, `worker/lifecycle.ts` | worker contract, exit codes | entrypoint.test.ts, brief-validation.test.ts, context-eval.test.ts | worker runtime ported; prepare retains its independent contract |
+| `worker/prepare.ts` | isolated clone and optional skills sync | prepare.test.ts, entrypoint.test.ts | ported; `/usr/local/bin/prepare` invokes the Effect CLI in both worker images |
 | `worker/brief.schema.json` | the brief contract | entrypoint tests | port (Schema single source; JSON schema generated) |
 | `security/entrypoint.ts` | deterministic scanners | `entrypoint.test.ts` | ported (shell shim retained for the existing shellcheck invocation) |
 
