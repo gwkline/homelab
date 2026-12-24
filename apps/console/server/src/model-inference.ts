@@ -140,6 +140,9 @@ const voiceModels = [
   },
 ] as const;
 
+const classicPrompt = (text: string) =>
+  /^It['’]s \d{4}\./iu.test(text.trimStart()) ? text : `It's 2014. ${text}`;
+
 export const makeModelInference = (
   config: ModelConfig,
   send = fetch,
@@ -174,12 +177,19 @@ export const makeModelInference = (
   return {
     chat: ({ history, model, question }: AskInput) => {
       const option = voiceModels.find(({ id }) => id === model);
+      const messages = [...history, { role: "user", text: question }] as const;
       return option === undefined
         ? Effect.succeed(unconfigured)
-        : completeVoice(option.register, [
-            ...history.map(({ role, text }) => ({ content: text, role })),
-            { content: question, role: "user" },
-          ]);
+        : completeVoice(
+            option.register,
+            messages.map(({ role, text }) => ({
+              content:
+                option.register === "classic" && role === "user"
+                  ? classicPrompt(text)
+                  : text,
+              role,
+            }))
+          );
     },
     classify: (email: EmailInput) =>
       upstream(config.email.base, "/predict", send, email, 20_000).pipe(

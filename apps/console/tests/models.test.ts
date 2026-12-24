@@ -34,6 +34,7 @@ it.effect(
           history: [
             { role: "user", text: "First question" },
             { role: "assistant", text: "First reply" },
+            { role: "user", text: "It's 2017. Dated question" },
           ],
           model: "gavin-voice-classic",
           question: "Follow-up",
@@ -45,9 +46,10 @@ it.effect(
           body: json({
             max_tokens: 500,
             messages: [
-              { content: "First question", role: "user" },
+              { content: "It's 2014. First question", role: "user" },
               { content: "First reply", role: "assistant" },
-              { content: "Follow-up", role: "user" },
+              { content: "It's 2017. Dated question", role: "user" },
+              { content: "It's 2014. Follow-up", role: "user" },
             ],
             stream: false,
           }),
