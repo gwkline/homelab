@@ -1,6 +1,4 @@
-import assert from "node:assert/strict";
-import { test } from "node:test";
-
+import { expect, it } from "@effect/vitest";
 import type { Node } from "typescript-api/ast";
 import { API } from "typescript-api/sync";
 
@@ -23,28 +21,32 @@ const rules = (source: string): string[] => {
   return found;
 };
 
-test("Console patterns accept complete native control chains and unrelated nodes", () => {
-  assert.deepEqual(
+it("Console patterns accept complete native control chains and unrelated nodes", () => {
+  expect(
     rules(`
       html.input.attrs({type: "search", "aria-label": "Search", value: query}).on("input", update);
       html.button.attrs({type: "button", "aria-expanded": expanded}).on("click", toggle);
       html.button.attr("type", "button").class("button", "button-primary", "button-md");
       other.table;
-    `),
-    []
-  );
-  assert.deepEqual(rules(""), []);
+    `)
+  ).toStrictEqual([]);
+  expect(rules("")).toStrictEqual([]);
 });
 
-test("Console patterns flag raw controls and states without borrowing child attributes", () => {
-  assert.deepEqual(
+it("Console patterns flag raw controls and states without borrowing child attributes", () => {
+  expect(
     rules(`
       html.h1;
       html.table;
       html.button.children(html.span.attrs({type: "button", "aria-expanded": true}).on("click", toggle));
       html.select.attrs({"aria-label": "Options"});
       html.span.class("health-status-pill");
-    `),
-    ["ui-heading", "ui-table", "ui-button", "ui-field", "ui-status"]
-  );
+    `)
+  ).toStrictEqual([
+    "ui-heading",
+    "ui-table",
+    "ui-button",
+    "ui-field",
+    "ui-status",
+  ]);
 });

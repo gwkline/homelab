@@ -1,9 +1,8 @@
-import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { test } from "node:test";
 
 import { NodeServices } from "@effect/platform-node";
+import { expect, it } from "@effect/vitest";
 import type { CommandSpec } from "@homelab/process/command";
 import { Process } from "@homelab/process/process";
 import { Console, Deferred, Effect, Fiber, FileSystem, Layer } from "effect";
@@ -18,7 +17,7 @@ const productionNode = /^ {2}ip: *(?<ip>.*)$/mu.exec(
     "utf-8"
   )
 )?.groups?.ip;
-assert.ok(productionNode);
+expect(productionNode).toBeTruthy();
 const yaml = [
   "kind: NetworkPolicy",
   "spec:",
@@ -98,65 +97,74 @@ const fixture = ({
   return { kindCalls, kubeCalls, layers };
 };
 
-test("reuse fails at the kube-system namespace probe and never creates or deletes Kind", () =>
-  Effect.runPromise(
+it.live(
+  "reuse fails at the kube-system namespace probe and never creates or deletes Kind",
+  () =>
     Effect.gen(function* checkReuse() {
       const { kindCalls, kubeCalls, layers } = fixture({ probeCode: 7 });
-      const result = yield* runManifestSmoke({ SMOKE_REUSE: "1" }).pipe(
+      const failure = yield* runManifestSmoke({ SMOKE_REUSE: "1" }).pipe(
         Effect.provide(layers),
-        Effect.result
+        Effect.flip
       );
-      assert.equal(result._tag, "Failure");
-      assert.match(String(result.failure), /cannot reach a cluster/u);
-      assert.deepEqual(kubeCalls[0]?.args, ["get", "namespace", "kube-system"]);
-      assert.ok(kubeCalls.every(({ env }) => env?.KUBECONFIG === undefined));
-      assert.ok(kubeCalls.some(({ args }) => args[1] === "events"));
-      assert.ok(!kubeCalls.some(({ args }) => args[0] === "kustomize"));
-      assert.deepEqual(kindCalls, []);
+      expect(String(failure)).toMatch(/cannot reach a cluster/u);
+      expect(kubeCalls[0]?.args).toStrictEqual([
+        "get",
+        "namespace",
+        "kube-system",
+      ]);
+      expect(
+        kubeCalls.every(({ env }) => env?.KUBECONFIG === undefined)
+      ).toBeTruthy();
+      expect(kubeCalls.some(({ args }) => args[1] === "events")).toBeTruthy();
+      expect(
+        !kubeCalls.some(({ args }) => args[0] === "kustomize")
+      ).toBeTruthy();
+      expect(kindCalls).toStrictEqual([]);
     })
-  ));
+);
 
-test("managed bindings default their subject namespace; unrelated bindings are ignored", () =>
-  Effect.runPromise(
+it.live(
+  "managed bindings default their subject namespace; unrelated bindings are ignored",
+  () =>
     Effect.gen(function* checkBindingNamespace() {
       const lines: unknown[] = [];
       const { kindCalls, kubeCalls, layers } = fixture({
         kind: () => Effect.succeed({ exitCode: 0, stdout: "manifest-smoke\n" }),
       });
-      const result = yield* runManifestSmoke({}).pipe(
+      const failure = yield* runManifestSmoke({}).pipe(
         Effect.provide(layers),
         Effect.provideService(Console.Console, {
           ...console,
           log: (line) => lines.push(line),
         }),
-        Effect.result
+        Effect.flip
       );
-      assert.equal(result._tag, "Failure");
-      assert.match(String(result.failure), /RBAC integrity check failed/u);
-      assert.deepEqual(
-        lines.map(String).filter((line) => /BROKEN|MISSING/u.test(line)),
-        [
-          "  MISSING SA: binding sandbox/checked binds ServiceAccount sandbox/canary which does not exist",
-        ]
-      );
-      assert.deepEqual(kindCalls, [
+      expect(String(failure)).toMatch(/RBAC integrity check failed/u);
+      expect(
+        lines.map(String).filter((line) => /BROKEN|MISSING/u.test(line))
+      ).toStrictEqual([
+        "  MISSING SA: binding sandbox/checked binds ServiceAccount sandbox/canary which does not exist",
+      ]);
+      expect(kindCalls).toStrictEqual([
         { args: ["get", "clusters"], kubeconfig: undefined },
       ]);
-      assert.ok(kubeCalls.every(({ env }) => env?.KUBECONFIG === undefined));
-      assert.ok(!kubeCalls.some(({ args }) => args[0] === "auth"));
+      expect(
+        kubeCalls.every(({ env }) => env?.KUBECONFIG === undefined)
+      ).toBeTruthy();
+      expect(!kubeCalls.some(({ args }) => args[0] === "auth")).toBeTruthy();
     })
-  ));
+);
 
-test("submits the canary after the RBAC census and before the permission probes", () =>
-  Effect.runPromise(
+it.live(
+  "submits the canary after the RBAC census and before the permission probes",
+  () =>
     Effect.gen(function* checkCanaryOrder() {
       const { kubeCalls, layers } = fixture({ canaryAccountExists: true });
-      const result = yield* runManifestSmoke({ SMOKE_REUSE: "1" }).pipe(
+      const failure = yield* runManifestSmoke({ SMOKE_REUSE: "1" }).pipe(
         Effect.provide(layers),
-        Effect.result
+        Effect.flip
       );
-      assert.equal(result._tag, "Failure");
-      assert.match(String(result.failure), /permission probes failed/u);
+      expect(String(failure)).toMatch(/permission probes failed/u);
 
       const census = kubeCalls.findIndex(
         ({ args }) => args[1] === "clusterrolebindings"
@@ -166,12 +174,13 @@ test("submits the canary after the RBAC census and before the permission probes"
           args[0] === "apply" && stdin?.includes("name: manifest-smoke-canary")
       );
       const probe = kubeCalls.findIndex(({ args }) => args[0] === "auth");
-      assert.ok(census !== -1 && census < apply && apply < probe);
+      expect(census !== -1 && census < apply && apply < probe).toBeTruthy();
     })
-  ));
+);
 
-test("a stuck Kind delete does not mask the smoke exit code or leak the temporary directory", () =>
-  Effect.runPromise(
+it.effect(
+  "a stuck Kind delete does not mask the smoke exit code or leak the temporary directory",
+  () =>
     Effect.gen(function* checkCleanup() {
       const deleting = yield* Deferred.make<boolean>();
       let deletes = 0;
@@ -197,23 +206,23 @@ test("a stuck Kind delete does not mask the smoke exit code or leak the temporar
       yield* Deferred.await(deleting);
       yield* TestClock.adjust("30 seconds");
       const result = yield* Fiber.join(fiber);
-      assert.equal(result._tag, "Failure");
-      assert.ok("code" in result.failure);
-      assert.equal(result.failure.code, 7);
-      assert.deepEqual(
-        kindCalls.map(({ args }) => args[0]),
-        ["get", "delete", "create", "delete"]
-      );
+      expect(result).toMatchObject({ _tag: "Failure", failure: { code: 7 } });
+      expect(kindCalls.map(({ args }) => args[0])).toStrictEqual([
+        "get",
+        "delete",
+        "create",
+        "delete",
+      ]);
 
       const kubeconfig = kindCalls.at(-1)?.kubeconfig;
-      assert.ok(kubeconfig);
-      assert.ok(
+      expect(kubeconfig).toBeTruthy();
+      expect(
         kubeCalls.some(
           ({ args, env }) =>
             args[1] === "events" && env?.KUBECONFIG === kubeconfig
         )
-      );
+      ).toBeTruthy();
       const fs = yield* FileSystem.FileSystem;
-      assert.equal(yield* fs.exists(path.dirname(kubeconfig)), false);
-    }).pipe(Effect.provide(Layer.merge(NodeServices.layer, TestClock.layer())))
-  ));
+      expect(yield* fs.exists(path.dirname(kubeconfig ?? ""))).toBe(false);
+    }).pipe(Effect.provide(NodeServices.layer))
+);
