@@ -81,8 +81,12 @@ spec:
             limits:
               # v4 neural mode: ~3.1 GiB fp32 LM weights + torch runtime
               # on top of the classical bundle; the classical-only path
-              # stays far below this.
-              memory: 7Gi
+              # stays far below this. 10Gi since 2026-12-24: with the GPU
+              # peer down, CPU-fp32 serving OOMKilled the pod (exit 137)
+              # around request ~20 of a sequential batch; the headroom
+              # absorbs per-inference activation spikes. Live-patched to
+              # match on 2026-12-24.
+              memory: 10Gi
           # 10 minutes of startup budget: first boot waits for populate.
           startupProbe:
             httpGet:
