@@ -58,8 +58,6 @@ it("matches protected path classification, order, duplicates, case, and near mis
     "packages/process/src/process.ts",
     "package.json",
     "package-lock.json",
-    "apps/hermes/package.json",
-    "apps/hermes/package.json.md",
     "packages/api/package.json",
     "packages/domain-extra/src/index.ts",
     "packages/process-extra/src/index.ts",
@@ -85,7 +83,6 @@ it("matches protected path classification, order, duplicates, case, and near mis
     "packages/process/src/process.ts",
     "package.json",
     "package-lock.json",
-    "apps/hermes/package.json",
     "",
   ].join("\n");
 

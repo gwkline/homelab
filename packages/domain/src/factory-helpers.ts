@@ -134,8 +134,7 @@ const PROTECTED_PATH_PREFIXES = [
   "packages/process/",
 ] as const;
 
-const PROTECTED_FILES = new Set([
-  "apps/hermes/package.json",
+const PROTECTED_ROOT_FILES = new Set([
   "package.json",
   "package-lock.json",
   "renovate.json",
@@ -147,7 +146,7 @@ export const factoryProtectedPaths = (input?: string): string => {
     .split("\n")
     .filter(
       (path) =>
-        PROTECTED_FILES.has(path) ||
+        PROTECTED_ROOT_FILES.has(path) ||
         PROTECTED_PATH_PREFIXES.some((prefix) => path.startsWith(prefix))
     );
   return matches.length === 0 ? "" : `${matches.join("\n")}\n`;

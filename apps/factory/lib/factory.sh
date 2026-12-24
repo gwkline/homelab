@@ -80,7 +80,7 @@ factory_medic_marker() { # $1 = head sha, $2 = queued|failed
 # orchestrator refuses to publish them and the reviewer refuses to merge them;
 # a human makes those changes.
 factory_protected_paths() { # changed paths on stdin → the protected ones on stdout
-  grep -E '^(\.github/|apps/factory/(reviewer|collector|lib)/|packages/(domain|process)/|(apps/hermes/package|package(-lock)?|renovate)\.json$)' || true
+  grep -E '^(\.github/|apps/factory/(reviewer|collector|lib)/|packages/(domain|process)/|(package(-lock)?|renovate)\.json$)' || true
 }
 
 # ---- checks and verification ---------------------------------------------------

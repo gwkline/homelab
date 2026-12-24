@@ -473,7 +473,6 @@ it.live(
           "packages/domain/package.json",
           "packages/process/package.json",
           "package-lock.json",
-          "apps/hermes/package.json",
           "renovate.json",
         ]) {
           writeFileSync(
