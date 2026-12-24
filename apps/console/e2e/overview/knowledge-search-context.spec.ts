@@ -159,3 +159,40 @@ test("code excerpts preserve line breaks and indentation in results and context"
   await expect(context).toBeVisible();
   expect(await context.textContent()).toBe(code);
 });
+
+test("only Markdown paths and notes render as Markdown", async ({
+  console,
+  page,
+}) => {
+  const text = "RUN prepare && \\\n  **literal**";
+  await page.routeWebSocket("**/rpc/knowledge", (socket) => {
+    const server = socket.connectToServer();
+    server.onMessage((frame) =>
+      socket.send(
+        typeof frame === "string"
+          ? frame
+              .replace(
+                '"sourcePath":"docs/knowledge.md"',
+                '"sourcePath":"docs/knowledge.MDOWN"'
+              )
+              .replace('"sourcePath":null', '"sourcePath":"Dockerfile"')
+              .replace(
+                /"text":"Search returns [^"]+"/u,
+                `"text":${JSON.stringify(text)}`
+              )
+          : frame
+      )
+    );
+  });
+  await page.goto(`${console.url}/knowledge`);
+  const query = page.getByRole("searchbox");
+  await query.fill("build instructions");
+  await query.press("Enter");
+  const hits = page.locator(".knowledge-result");
+  await expect(
+    hits.first().locator(".knowledge-result-body strong")
+  ).toHaveText("authenticated server adapter");
+  const code = hits.last().locator("pre.knowledge-code-excerpt code");
+  await expect(code).toBeVisible();
+  expect(await code.textContent()).toBe(text);
+});

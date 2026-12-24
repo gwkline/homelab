@@ -35,15 +35,13 @@ const offsetOf = (hit: KnowledgeSearchHit) =>
   Number.MAX_SAFE_INTEGER;
 
 const Excerpt = <M>(h: Html.H<M>, hit: KnowledgeSearchHit) => {
-  const filename = hit.sourcePath?.split("/").at(-1) ?? "";
-  const extension = /\.[^.]+$/u.exec(filename)?.[0]?.toLowerCase();
-  const prose =
-    extension === undefined ||
-    [".md", ".mdx", ".markdown", ".txt"].includes(extension);
+  const markdown =
+    hit.sourcePath === null ||
+    /\.(md|mdx|markdown|mdown|mkd)$/iu.test(hit.sourcePath);
   return h.div
     .class("knowledge-result-body")
     .children(
-      prose
+      markdown
         ? renderMarkdown(h, hit.text)
         : h.pre
             .class("knowledge-code-excerpt")
