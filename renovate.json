@@ -30,9 +30,9 @@
       "description": "Versions recorded under a `# renovate: datasource=… depName=…` comment: shell and Dockerfile assignments (`NAME=v`, `ARG NAME=v`, `NAME=\"${NAME:-v}\"`), workflow env values, and image refs with a digest",
       "managerFilePatterns": [
         "/(^|/)Dockerfile$/",
-        "/^apps/shared/install-[^/]+\\.sh$/",
         "/^bootstrap/[^/]+\\.sh$/",
         "/^scripts/[^/]+\\.sh$/",
+        "/^tools/fetch-pinned/src/pins\\.ts$/",
         "/^tools/host-ops/src/versions\\.ts$/",
         "/^\\.github/workflows/[^/]+\\.ya?ml$/"
       ],

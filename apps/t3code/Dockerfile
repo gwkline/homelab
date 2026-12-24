@@ -18,6 +18,8 @@ COPY tools/t3code/ tools/t3code/
 RUN ./node_modules/.bin/esbuild tools/t3code/init-workspace-cli.ts --bundle --platform=node --target=node24 --format=esm --outfile=/init-workspace.mjs \
   && ./node_modules/.bin/esbuild tools/t3code/inhibit-stub.ts --bundle --platform=node --target=node24 --format=esm --outfile=/systemd-inhibit.mjs \
   && ./node_modules/.bin/esbuild tools/t3code/docker-port-client.mjs --bundle --platform=node --target=node24 --format=esm --outfile=/docker-port-client.mjs
+COPY tools/fetch-pinned/src/ tools/fetch-pinned/src/
+RUN ./node_modules/.bin/esbuild tools/fetch-pinned/src/main.ts --bundle --platform=node --target=node24 --format=esm --outfile=/fetch-pinned.mjs
 
 FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS runtime-apt
 
@@ -55,15 +57,9 @@ RUN apt-get update \
 ENV RUSTUP_HOME=/usr/local/rustup \
     CARGO_HOME=/usr/local/cargo \
     PATH=/usr/local/cargo/bin:${PATH}
-COPY apps/shared/install-rust.sh /usr/local/lib/install-rust.sh
-RUN sh /usr/local/lib/install-rust.sh
-
-COPY apps/shared/install-gh.sh /usr/local/lib/install-gh.sh
-RUN sh /usr/local/lib/install-gh.sh
-
 # Read-only cluster inspection; the pod's ServiceAccount only gets get/list.
-COPY apps/shared/install-kubectl.sh /usr/local/lib/install-kubectl.sh
-RUN sh /usr/local/lib/install-kubectl.sh
+RUN --mount=type=bind,from=t3code-tools,source=/fetch-pinned.mjs,target=/tmp/fetch-pinned.mjs \
+  node --use-env-proxy --use-system-ca /tmp/fetch-pinned.mjs install rust gh kubectl
 
 # uv: work-repo installs run `uv sync`. depot: reproduce work CI's
 # `depot bake` builds (inert without DEPOT_TOKEN).
@@ -97,8 +93,8 @@ RUN ARCH="$(uname -m)" \
   && depot --version \
   && rm -rf /tmp/uv* /tmp/depot*
 
-COPY apps/shared/install-agent-clis.sh /usr/local/lib/install-agent-clis.sh
-RUN --mount=type=cache,target=/root/.npm sh /usr/local/lib/install-agent-clis.sh
+RUN --mount=type=bind,from=t3code-tools,source=/fetch-pinned.mjs,target=/tmp/fetch-pinned.mjs --mount=type=cache,target=/root/.npm \
+  node --use-env-proxy --use-system-ca /tmp/fetch-pinned.mjs install agent-clis
 
 # The launcher fetches the release on first use. Check it at build time
 # without baking root's runtime cache into the image used by node.
@@ -116,8 +112,8 @@ RUN --mount=type=cache,target=/root/.npm --mount=type=tmpfs,target=/root/.t3 \
   && t3 --version
 
 # Keep client-only installation after the existing expensive tool layers.
-COPY apps/t3code/install-docker-client.sh /usr/local/lib/install-docker-client.sh
-RUN sh /usr/local/lib/install-docker-client.sh
+RUN --mount=type=bind,from=t3code-tools,source=/fetch-pinned.mjs,target=/tmp/fetch-pinned.mjs \
+  node --use-env-proxy --use-system-ca /tmp/fetch-pinned.mjs install docker-client
 
 COPY apps/shared/skills-lib.sh /usr/local/lib/skills-lib.sh
 COPY --from=skills-build --chown=0:0 --chmod=0555 /src/tools/skills/dist/main.mjs /usr/local/lib/skills-sync/main.mjs
