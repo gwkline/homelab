@@ -206,6 +206,46 @@ it.effect(
 );
 
 it.effect(
+  "blocks auto-merge for each reviewer dependency but permits unrelated workspace manifests",
+  Effect.fnUntraced(function* reviewerDependencies() {
+    const protectedPaths = [
+      "packages/domain/src/factory-helpers.ts",
+      "packages/process/src/process.ts",
+      "package-lock.json",
+      "package.json",
+    ];
+    const result = yield* run(
+      [
+        answer([[pr(70), pr(71), pr(72), pr(73), pr(74)]]),
+        ...protectedPaths.flatMap((filename) => [
+          ...inspectPR(),
+          answer([[{ filename }]]),
+          answer({}),
+          answer([]),
+          answer({}),
+        ]),
+        ...inspectPR(),
+        answer([[{ filename: "packages/api/package.json" }]]),
+        answer({}),
+        answer({}),
+        answer([]),
+        answer({}),
+      ],
+      auto
+    );
+    expect(result.code).toBe(0);
+    expect(writes(result.calls).filter((args) => args[0] === "pr")).toEqual([
+      ["pr", "merge", "74", "-R", repo, "--squash", "--delete-branch"],
+    ]);
+    for (const [index, path] of protectedPaths.entries()) {
+      expect(result.log).toContain(
+        `PR #${70 + index}: changes merge-gate paths (${path}) — not merging`
+      );
+    }
+  })
+);
+
+it.effect(
   "only green drafts flip ready; red, unknown, and unreadable checks cannot trigger a merge or label",
   Effect.fnUntraced(function* checkGate() {
     const pending = { check_runs: [{ conclusion: null, status: "queued" }] };
