@@ -9,13 +9,17 @@ export const withFreshDatabase = async (
   const { default: pg } = await import("pg");
   const admin = new pg.Pool({ connectionString: process.env["DATABASE_URL"] });
   const name = `knowledge_test_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
-  await admin.query(`CREATE DATABASE ${name}`);
   try {
-    const url = new URL(process.env["DATABASE_URL"] ?? "");
-    url.pathname = `/${name}`;
-    await fn(url.toString());
+    await admin.query(`CREATE DATABASE ${name}`);
+    try {
+      const url = new URL(process.env["DATABASE_URL"] ?? "");
+      url.pathname = `/${name}`;
+      await fn(url.toString());
+    } finally {
+      // Let Postgres wait for closing pool connections rather than kill them.
+      await admin.query(`DROP DATABASE ${name}`);
+    }
   } finally {
-    await admin.query(`DROP DATABASE ${name} WITH (FORCE)`);
     await admin.end();
   }
 };
