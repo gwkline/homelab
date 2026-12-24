@@ -25,7 +25,7 @@ spec:
             - name: medic
               image: ghcr.io/gwkline/homelab/factory/reviewer:latest
               # Override the image's reviewer entrypoint.
-              command: ["/reviewer/run-medic.sh"]
+              command: ["node", "/app/apps/factory/medic/main.ts"]
               env:
                 - name: FACTORY_REPO
                   value: gwkline/homelab
