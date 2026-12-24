@@ -65,7 +65,7 @@ it.live(
       assert.match(output, /Fresh Photos stack verified/u);
       assert.deepStrictEqual(
         calls
-          .filter((call) => call.includes("--input-type=module"))
+          .filter((call) => call.includes("/tmp/smoke/sharing.ts"))
           .map((call) => call.split(" ").at(-1)),
         ["control", "restricted", "restored"]
       );
@@ -104,7 +104,7 @@ for (const [name, failOn] of [
         assert.strictEqual(code, 1, output);
         assert.match(output, /docker exec exited with code 1/u);
         assert.strictEqual(
-          count(calls, /^exec .* --input-type=module - restored$/u),
+          count(calls, /^exec .* \/tmp\/smoke\/sharing\.ts restored$/u),
           0
         );
         assert.strictEqual(count(calls, /^rm -fv /u), 4);
