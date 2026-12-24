@@ -226,6 +226,7 @@ const consumers: readonly (readonly [string, readonly string[]])[] = [
   ["apps/factory/orchestrator", ["packages/domain"]],
   ["deploy/console", [consoleWorkspace, "packages/k8s"]],
   ["deploy/factory/base", ["apps/factory/orchestrator"]],
+  ["models/email-classifier/fetch", ["apps/email-triage"]],
   ...manifestDriftInputs.map((input) => [input, ["scripts/ci"]] as const),
   ["tools/workspace", ["apps/hermes"]],
 ];
