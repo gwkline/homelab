@@ -1,11 +1,15 @@
 import { kustomization } from "../../scripts/ci/manifest-schema.ts";
 import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
 
+// renovate: datasource=docker depName=ghcr.io/kubereboot/kured
+export const KURED_IMAGE =
+  "ghcr.io/kubereboot/kured:1.23.0@sha256:8dfd3c2e889337595731d801afc5c031b545876a29427897b3f711d2983f30c4";
+
 const name = "kured";
 const namespace = "kube-system";
 const metadata = { name, namespace };
-const image = "ghcr.io/kubereboot/kured";
-const version = "1.23.0";
+const digestStart = KURED_IMAGE.indexOf("@");
+const tagStart = KURED_IMAGE.lastIndexOf(":", digestStart);
 const rbacApi = "rbac.authorization.k8s.io";
 const rbacVersion = `${rbacApi}/v1`;
 const subjects = [{ kind: "ServiceAccount", ...metadata }];
@@ -15,10 +19,9 @@ export const manifests = {
     kustomization({
       images: [
         {
-          digest:
-            "sha256:8dfd3c2e889337595731d801afc5c031b545876a29427897b3f711d2983f30c4",
-          name: image,
-          newTag: version,
+          digest: KURED_IMAGE.slice(digestStart + 1),
+          name: KURED_IMAGE.slice(0, tagStart),
+          newTag: KURED_IMAGE.slice(tagStart + 1, digestStart),
         },
       ],
       labels: [
@@ -110,7 +113,7 @@ export const manifests = {
                     valueFrom: { fieldRef: { fieldPath: "spec.nodeName" } },
                   },
                 ],
-                image: `${image}:${version}`,
+                image: "ghcr.io/kubereboot/kured:1.23.0",
                 imagePullPolicy: "IfNotPresent",
                 name,
                 ports: [{ containerPort: 8080, name: "metrics" }],

@@ -4,6 +4,10 @@ import {
 } from "../../scripts/ci/manifest-schema.ts";
 import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
 
+// renovate: datasource=docker depName=ghcr.io/headlamp-k8s/headlamp
+export const HEADLAMP_IMAGE =
+  "ghcr.io/headlamp-k8s/headlamp:v0.46.0@sha256:8a0ef97527544baa2b35825940ddf4db6e2d09c30cd5aa31fd269ff604cc8b75";
+
 const name = "headlamp";
 const namespace = "agents";
 const app = { app: name };
@@ -30,8 +34,7 @@ export const manifests = {
             containers: [
               {
                 args: ["-in-cluster", "-unsafe-use-service-account-token"],
-                image:
-                  "ghcr.io/headlamp-k8s/headlamp:v0.46.0@sha256:8a0ef97527544baa2b35825940ddf4db6e2d09c30cd5aa31fd269ff604cc8b75",
+                image: HEADLAMP_IMAGE,
                 name,
                 ports: [{ containerPort: port, name: "http" }],
                 readinessProbe: { httpGet, periodSeconds: 30 },

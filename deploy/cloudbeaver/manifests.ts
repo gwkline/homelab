@@ -5,6 +5,10 @@ import {
 } from "../../scripts/ci/manifest-schema.ts";
 import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
 
+// renovate: datasource=docker depName=dbeaver/cloudbeaver
+export const CLOUDBEAVER_IMAGE =
+  "dbeaver/cloudbeaver:26.2.4@sha256:1b9e645bbbf44d5f8aefa4fca740311e438bc9255ecec2c8be2244744d5f603c";
+
 const name = "cloudbeaver";
 const namespace = "agents";
 const app = { app: name };
@@ -186,8 +190,7 @@ export const manifests = {
                     },
                   },
                 ],
-                image:
-                  "dbeaver/cloudbeaver:26.2.4@sha256:1b9e645bbbf44d5f8aefa4fca740311e438bc9255ecec2c8be2244744d5f603c",
+                image: CLOUDBEAVER_IMAGE,
                 name,
                 ports: [{ containerPort: port, name: "http" }],
                 readinessProbe: { httpGet, periodSeconds: 30 },
