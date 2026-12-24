@@ -15,6 +15,9 @@ const program = Effect.gen(function* homelabApps() {
   const includeDeployerTargets = yield* Config.Boolean(
     "APPS_INCLUDE_DEPLOYER_TARGETS"
   ).pipe(Config.withDefault(false));
+  const includeExtras = yield* Config.Boolean("APPS_INCLUDE_EXTRAS").pipe(
+    Config.withDefault(false)
+  );
   const imageDigests = yield* Config.schema(
     Schema.fromJsonString(ImageDigests),
     "APPS_IMAGE_DIGESTS"
@@ -22,6 +25,7 @@ const program = Effect.gen(function* homelabApps() {
   yield* apps(Kubernetes.KubeConfig({ path: kubeconfig }), {
     imageDigests,
     includeDeployerTargets,
+    includeExtras,
   });
   return { target: kubeconfig };
 });

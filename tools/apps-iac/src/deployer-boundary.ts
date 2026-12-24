@@ -1,11 +1,12 @@
-import type { AppModule } from "./modules.ts";
+import type { AppModule, ManifestModule } from "./modules.ts";
 import type { KubeObject } from "./objects.ts";
 
-type Base = AppModule["base"];
+type Base = ManifestModule["base"];
+type TargetKinds = Partial<Record<Base, readonly string[]>>;
 
 // Preserve the order used by the deployer's diff and rollout reporting.
 // oxlint-disable-next-line sort-keys
-export const deployerTargets: Partial<Record<Base, readonly string[]>> = {
+export const deployerTargets = {
   "deploy/factory/base": [
     "ConfigMap",
     "CronJob",
@@ -20,7 +21,12 @@ export const deployerTargets: Partial<Record<Base, readonly string[]>> = {
   "deploy/t3code-desktop/base": ["StatefulSet"],
   "deploy/work-t3code/base": ["StatefulSet"],
   "deploy/work-t3code-desktop/base": ["StatefulSet", "ConfigMap"],
-};
+} satisfies TargetKinds;
 
-export const isDeployerTarget = ({ base }: AppModule, { kind }: KubeObject) =>
-  deployerTargets[base]?.includes(kind) ?? false;
+export const isDeployerTarget = (
+  module: AppModule<unknown, unknown>,
+  { kind }: KubeObject
+) => {
+  const targets: TargetKinds = deployerTargets;
+  return "base" in module && (targets[module.base]?.includes(kind) ?? false);
+};
