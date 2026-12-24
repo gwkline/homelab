@@ -1,7 +1,7 @@
 import { Effect, Stream } from "effect";
 import { Router } from "effect/ui";
 
-const pathOf = (url: string) => url.split(/[?#]/u, 1)[0];
+import { panelLocationOf } from "./workspace-state.ts";
 
 // Keep only the link identity. A return visit mounts fresh DOM and may
 // render a different link for the same destination at the new width.
@@ -62,14 +62,15 @@ export const restoreShellScroll = (container: Element) =>
     let cancelFocus: (() => void) | undefined;
     yield* Effect.addFinalizer(() => Effect.sync(() => cancelFocus?.()));
     let active: Router.Location | undefined = router.location();
+    let panel = panelLocationOf(active);
+    let panelChanged = false;
 
     yield* Stream.runForEach(router.changes, (next) =>
       Effect.sync(() => {
-        if (
-          active !== undefined &&
-          (active.index !== next.index ||
-            pathOf(active.url) !== pathOf(next.url))
-        ) {
+        const nextPanel = panelLocationOf(next, panel);
+        panelChanged ||= nextPanel !== panel;
+        panel = nextPanel;
+        if (active !== undefined && panelChanged) {
           cancelFocus?.();
           positions.delete(active.index);
           positions.set(active.index, {
@@ -91,7 +92,9 @@ export const restoreShellScroll = (container: Element) =>
     yield* Stream.runForEach(router.settled, ({ location, scroll }) =>
       Effect.sync(() => {
         active = location;
-        if (!scroll) {
+        const changed = panelChanged;
+        panelChanged = false;
+        if (!(scroll && changed)) {
           return;
         }
         const saved =

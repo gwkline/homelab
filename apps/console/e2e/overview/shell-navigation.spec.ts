@@ -23,11 +23,11 @@ test("Chat keeps its draft through panel navigation and the Models view", async 
   await expect(main.getByRole("heading", { name: "Hermes" })).toBeVisible();
   await apps.getByRole("link", { name: "T3 Code" }).click();
   await expect(main.getByRole("heading", { name: "T3 Code" })).toBeVisible();
-  const views = chat.getByRole("navigation", { name: "Chat views" });
-  await views.getByRole("link", { name: "Models" }).click();
+  const views = chat.getByRole("group", { name: "Chat views" });
+  await views.getByRole("button", { name: "Models" }).click();
   await expect(chat.getByRole("heading", { name: "Models" })).toBeVisible();
   await expect(main.getByRole("heading", { name: "T3 Code" })).toBeVisible();
-  await views.getByRole("link", { name: "Chat" }).click();
+  await views.getByRole("button", { name: "Chat" }).click();
   await expect(draft).toHaveValue("Which machines need attention?");
   await page.getByRole("button", { name: "Hide chat" }).click();
   await expect(chat).toBeHidden();
@@ -38,6 +38,7 @@ test("Chat keeps its draft through panel navigation and the Models view", async 
   });
 
   await page.setViewportSize({ height: 844, width: 390 });
+  await page.getByRole("button", { name: "Show chat" }).click();
   await expect(main).toBeHidden();
   await expect(chat).toBeVisible();
   expect(
@@ -51,6 +52,41 @@ test("Chat keeps its draft through panel navigation and the Models view", async 
   await expect(chat).toBeHidden();
 });
 
+test("Chat tabs keep panel history, scroll, and URL filters", async ({
+  console,
+  page,
+}) => {
+  await page.setViewportSize({ height: 480, width: 1280 });
+  await page.goto(console.url);
+  const panel = page.locator("#main");
+  await panel.evaluate((node) => node.scrollTo(0, 200));
+  const top = await panel.evaluate((node) => node.scrollTop);
+  expect(top).toBeGreaterThan(0);
+  const views = page.getByRole("group", { name: "Chat views" });
+  await views.getByRole("button", { name: "Models" }).click();
+  await expect(page).toHaveURL(console.url);
+  await expect.poll(() => panel.evaluate((node) => node.scrollTop)).toBe(top);
+  await page.getByRole("link", { exact: true, name: "Machines" }).click();
+  await views.getByRole("button", { name: "Chat" }).click();
+  await panel.getByRole("textbox", { name: "Filter machines" }).fill("agent");
+  await expect(page).toHaveURL(/\/machines\?.*filter=agent/u);
+  await page.goBack();
+  await expect(panel.getByRole("heading", { name: "Overview" })).toBeVisible();
+});
+
+test("the mobile skip link focuses Chat without hiding it", async ({
+  console,
+  page,
+}) => {
+  await page.setViewportSize({ height: 844, width: 390 });
+  await page.goto(console.url);
+  await page.getByRole("button", { name: "Show chat" }).click();
+  await page.getByRole("link", { name: "Skip to chat" }).focus();
+  await page.keyboard.press("Enter");
+  const chat = page.getByRole("region", { name: "Chat workspace" });
+  await expect(chat).toBeFocused();
+  await expect(page.locator("#main")).toBeHidden();
+});
 test("mobile hamburger opens a left drawer without pushing the page", async ({
   console,
   page,

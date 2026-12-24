@@ -141,20 +141,31 @@
   margin-block-end: var(--s4);
 }
 
-.workspace-links a:any-link {
+.workspace-links a:any-link,
+.workspace-links button {
   color: var(--fg-muted);
   padding: var(--s2) var(--s3);
   border-radius: var(--r-sm);
   text-decoration: none;
 }
 
+.workspace-links button {
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+}
+
 .workspace-links a:any-link:hover,
-.workspace-links a:any-link[aria-current] {
+.workspace-links a:any-link[aria-current],
+.workspace-links button:hover,
+.workspace-links button[aria-pressed="true"] {
   background: var(--surface-muted);
   color: var(--fg);
 }
 
-.workspace-links a[aria-current] {
+.workspace-links a[aria-current],
+.workspace-links button[aria-pressed="true"] {
   font-weight: var(--weight-semibold);
 }
 

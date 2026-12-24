@@ -26,8 +26,11 @@ import type { StandaloneRoute } from "./shell/route-helpers.ts";
 import { MobileMenuBackdrop, ShellSidebar } from "./shell/sidebar.ts";
 import { ShellStatusbar } from "./shell/statusbar.ts";
 import {
+  ChatTab,
+  chatTabOf,
   isChatRoute,
   panelRouteOf,
+  sameRoute,
   showIssuesInNav,
 } from "./shell/workspace-state.ts";
 import {
@@ -46,7 +49,7 @@ const AppDef = Html.component({
     ...childrenOf(
       $.model.panelRoute,
       $.props.initialSavedFilters,
-      $.model.route._tag === "Models"
+      $.model.chatTab === "models"
     ),
     action:
       $.model.action !== null &&
@@ -102,6 +105,7 @@ const AppDef = Html.component({
   model: Schema.Struct({
     action: Schema.NullOr(ConsoleAction),
     chatOpen: Schema.Boolean,
+    chatTab: ChatTab,
     mobileMenuOpen: Schema.Boolean,
     narrowChat: Schema.Boolean,
     paletteHighlight: Schema.Finite,
@@ -151,6 +155,7 @@ const AppNoDeps = AppDef.make({
   init: ($) => ({
     action: null,
     chatOpen: true,
+    chatTab: chatTabOf($.props.route),
     mobileMenuOpen: false,
     narrowChat: isChatRoute($.props.route),
     paletteHighlight: 0,
@@ -173,14 +178,18 @@ const AppNoDeps = AppDef.make({
     ActionDismissed: ($) => $.evolve({ action: null }),
     ActionPicked: ($, { action }) => $.evolve({ action, paletteOpen: false }),
     ChangedRoute: ($, { route }) =>
-      $.evolve({
-        chatOpen: isChatRoute(route) || $.model.chatOpen,
-        mobileMenuOpen: false,
-        narrowChat: isChatRoute(route),
-        paletteOpen: false,
-        panelRoute: panelRouteOf(route, $.model.panelRoute),
-        route,
-      }),
+      sameRoute(route, $.model.route)
+        ? $.model
+        : $.evolve({
+            chatOpen: isChatRoute(route) || $.model.chatOpen,
+            chatTab: chatTabOf(route, $.model.chatTab),
+            mobileMenuOpen: false,
+            narrowChat: isChatRoute(route),
+            paletteOpen: false,
+            panelRoute: panelRouteOf(route, $.model.panelRoute),
+            route,
+          }),
+    ChatTabSelected: ($, { tab }) => $.evolve({ chatTab: tab }),
     CloseMobileMenu: ($) => $.evolve({ mobileMenuOpen: false }),
     ClosePalette: ($) => $.evolve({ paletteOpen: false }),
     OpenPalette: ($, { recovery }) =>
@@ -225,13 +234,10 @@ const AppNoDeps = AppDef.make({
               chat: h.children.ask({
                 fallback: (state) => lazyFallback(h, state),
               }),
-              models:
-                model.route._tag === "Models"
-                  ? h.children.models({
-                      fallback: (state) => lazyFallback(h, state),
-                    })
-                  : null,
-              showModels: model.route._tag === "Models",
+              models: h.children.models({
+                fallback: (state) => lazyFallback(h, state),
+              }),
+              showModels: model.chatTab === "models",
             }),
             h.div
               .attrs({ id: "main", tabindex: "0" })

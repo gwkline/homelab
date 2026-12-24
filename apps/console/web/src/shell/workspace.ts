@@ -4,8 +4,6 @@ import type { Html } from "effect/ui/html";
 import type { Input } from "effect/ui/View";
 
 import { AppMessage } from "../app-message.ts";
-import { AppRoute } from "../registry/routes.ts";
-import { PanelLinks } from "./panel-links.ts";
 import { afterScheduledFocus } from "./route-helpers.ts";
 import { SearchTrigger } from "./search-trigger.ts";
 import {
@@ -99,19 +97,22 @@ export const WorkspaceSkipLinks = <M>(
   h.div
     .class("workspace-skip", ...workspaceClasses(model))
     .children(
-      SkipLink(h, { label: "Skip to chat", target: "#workspace-chat" }),
-      SkipLink(h)
+      SkipLink(h, { label: "Skip to chat", target: "#workspace-chat" }).attr(
+        "rel",
+        "external"
+      ),
+      SkipLink(h).attr("rel", "external")
     );
 
-export const ChatWorkspace = <M>(
-  h: Html.H<M>,
+export const ChatWorkspace = (
+  h: Html.H<Message>,
   {
     chat,
     models,
     showModels,
   }: {
-    readonly chat: Input<M>;
-    readonly models: Input<M>;
+    readonly chat: Input<Message>;
+    readonly models: Input<Message>;
     readonly showModels: boolean;
   }
 ) =>
@@ -123,10 +124,25 @@ export const ChatWorkspace = <M>(
     })
     .class("workspace-chat")
     .children(
-      PanelLinks(h, "Chat views", [
-        { href: AppRoute.Ask.href(), label: "Chat", selected: !showModels },
-        { href: AppRoute.Models.href(), label: "Models", selected: showModels },
-      ]),
+      h.div
+        .attrs({ "aria-label": "Chat views", role: "group" })
+        .class("workspace-links")
+        .children(
+          h.button
+            .attrs({
+              "aria-pressed": showModels ? "false" : "true",
+              type: "button",
+            })
+            .on("click", AppMessage.ChatTabSelected({ tab: "chat" }))
+            .children("Chat"),
+          h.button
+            .attrs({
+              "aria-pressed": showModels ? "true" : "false",
+              type: "button",
+            })
+            .on("click", AppMessage.ChatTabSelected({ tab: "models" }))
+            .children("Models")
+        ),
       h.div.attrs({ hidden: showModels ? "" : undefined }).children(chat),
       models
     );

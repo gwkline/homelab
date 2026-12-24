@@ -5,7 +5,33 @@ import {
   commandListOf,
   routeOfCommand,
 } from "../web/src/shell/command-index.ts";
-import { panelRouteOf } from "../web/src/shell/workspace-state.ts";
+import {
+  chatTabOf,
+  panelLocationOf,
+  panelRouteOf,
+  sameRoute,
+} from "../web/src/shell/workspace-state.ts";
+
+it("selects the requested Chat deep link and keeps local tabs on panel routes", () => {
+  const overview = AppRoute.Overview({});
+  expect(chatTabOf(overview)).toBe("chat");
+  expect(chatTabOf(AppRoute.Models({}))).toBe("models");
+  expect(chatTabOf(overview, "models")).toBe("models");
+  expect(chatTabOf(AppRoute.Ask({}), "models")).toBe("chat");
+});
+
+it("compares decoded routes and leaves the panel location unchanged for fragments and Chat links", () => {
+  const overview = AppRoute.Overview({});
+  const storage = AppRoute.Storage({ search: { namespace: "sandbox" } });
+  const url = AppRoute.print(storage);
+  expect(sameRoute(overview, AppRoute.Overview({}))).toBe(true);
+  expect(sameRoute(storage, AppRoute.Storage({}))).toBe(false);
+  expect(panelLocationOf({ route: storage, url: `${url}#main` })).toBe(url);
+  expect(
+    panelLocationOf({ route: AppRoute.Models({}), url: "/models" }, url)
+  ).toBe(url);
+  expect(panelLocationOf({ route: overview, url: "/" }, url)).toBe("/");
+});
 
 it("keeps the current Console panel when switching Chat views", () => {
   const storage = AppRoute.Storage({ search: { namespace: "sandbox" } });

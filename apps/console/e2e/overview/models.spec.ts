@@ -43,8 +43,8 @@ test("lists models and saves email only when an operator flags a corrected predi
   });
   await page.setViewportSize({ height: 900, width: 1280 });
   await page.goto(console.url);
-  await page.getByRole("link", { exact: true, name: "Models" }).click();
-  await expect(page).toHaveURL(/\/models$/u);
+  await page.getByRole("button", { exact: true, name: "Models" }).click();
+  await expect(page).toHaveURL(console.url);
   const cards = page.getByRole("list", { name: "Model registry" });
   await expect(cards.getByText("Ready", { exact: true })).toHaveCount(2);
   await expect(cards.getByText("v3 keeper / v5 archive")).toBeVisible();
@@ -85,6 +85,7 @@ test("lists models and saves email only when an operator flags a corrected predi
   );
   expect(rpcMethods).toEqual(["ClassifyEmail", "SaveEmailFeedback"]);
   await page.reload();
+  await page.getByRole("button", { exact: true, name: "Models" }).click();
   await expect(email.getByRole("textbox", { name: "Snippet" })).toHaveValue("");
   expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(
     "Would noon work"
