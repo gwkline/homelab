@@ -67,7 +67,7 @@ spec:
             # never saved by the app): the encryption key encrypts stored
             # credentials on the volume. MCP consumer auth is separate —
             # browser OAuth or a dashboard-minted personal access token.
-            # Created once by create-auth-secret.sh; regenerating the
+            # Created once by executor-auth-secret; regenerating the
             # encryption key makes every stored token undecryptable.
             - name: EXECUTOR_API_KEY
               valueFrom:
