@@ -1,0 +1,41 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# KUbernetes REboot Daemon: unattended-upgrades installs patches as they
+# land (Automatic-Reboot disabled on every node); kured then reboots nodes
+# once per week in a fixed window with proper cordon/drain/uncordon, one
+# node at a time via the cluster lock. Sunday 04:00 America/New_York sits
+# clear of the Monday 03:30 NAS backup and the nightly 02:17 UTC pg backup.
+
+resources:
+  - upstream.yaml
+
+images:
+  - name: ghcr.io/kubereboot/kured
+    newTag: 1.23.0
+    digest: sha256:8dfd3c2e889337595731d801afc5c031b545876a29427897b3f711d2983f30c4
+
+labels:
+  - pairs:
+      app.kubernetes.io/name: kured
+    includeSelectors: false
+
+components:
+  - ../../components/labels
+
+patches:
+  - target:
+      kind: DaemonSet
+      name: kured
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/args
+        value:
+          - --concurrency=1
+          - --reboot-delay=1m
+          - --drain-timeout=10m
+          - --annotate-nodes=true
+          - --time-zone=America/New_York
+          - --start-time=4:00
+          - --end-time=6:00
+          - --reboot-days=Sun
