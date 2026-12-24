@@ -130,7 +130,10 @@ const fakeResponse = (
       [old, "completed", "success"],
     ].map(([head_sha, status, conclusion]) => ({
       head_sha,
-      status,
+      status:
+        scenario === "ci-null-status" && status === "in_progress"
+          ? null
+          : status,
       conclusion: scenario === "no-green" ? "failure" : conclusion,
     }));
     return Response.json({ workflow_runs: workflowRuns });

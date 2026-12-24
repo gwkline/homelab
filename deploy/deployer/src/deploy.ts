@@ -62,7 +62,7 @@ const WorkflowRuns = Schema.Struct({
       conclusion: Schema.optionalKey(Schema.NullOr(Schema.String)),
       event: Schema.optionalKey(Schema.String),
       head_sha: Schema.String,
-      status: Schema.String,
+      status: Schema.optionalKey(Schema.NullOr(Schema.String)),
     })
   ),
 });
@@ -112,7 +112,7 @@ const readRuns = Effect.fnUntraced(function* readRuns(workflow: "ci" | "e2e") {
     .map(({ head_sha, status, conclusion }) => ({
       conclusion: conclusion ?? "none",
       sha: head_sha,
-      status,
+      status: status ?? "none",
     }));
 });
 

@@ -377,6 +377,22 @@ describe(
   registerScenarios
 );
 
+test("deployer accepts a workflow run with a null status", (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), "deployer-null-status-"));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  return runInProcess(tmp, "ci-null-status", "deploy", t.signal).then(
+    ({ status, stderr, stdout, trace }) => {
+      assert.equal(status, 0, stderr);
+      assert.match(stdout, /main @ 5555555: newest ci run none/u);
+      assert.match(stdout, /deploying 3333333/u);
+      assert.match(
+        trace,
+        /"apply","--server-side","--field-manager=deployer"/u
+      );
+    }
+  );
+});
+
 for (const [scenario, expected] of [
   ["null-tags", "no green build"],
   ["missing-tags", "no green build"],
