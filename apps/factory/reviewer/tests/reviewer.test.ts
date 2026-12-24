@@ -213,10 +213,11 @@ it.effect(
       "packages/process/src/process.ts",
       "package-lock.json",
       "package.json",
+      "apps/hermes/package.json",
     ];
     const result = yield* run(
       [
-        answer([[pr(70), pr(71), pr(72), pr(73), pr(74)]]),
+        answer([[...protectedPaths.map((_, index) => pr(70 + index)), pr(75)]]),
         ...protectedPaths.flatMap((filename) => [
           ...inspectPR(),
           answer([[{ filename }]]),
@@ -235,7 +236,7 @@ it.effect(
     );
     expect(result.code).toBe(0);
     expect(writes(result.calls).filter((args) => args[0] === "pr")).toEqual([
-      ["pr", "merge", "74", "-R", repo, "--squash", "--delete-branch"],
+      ["pr", "merge", "75", "-R", repo, "--squash", "--delete-branch"],
     ]);
     for (const [index, path] of protectedPaths.entries()) {
       expect(result.log).toContain(

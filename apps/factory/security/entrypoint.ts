@@ -1,809 +1,593 @@
 #!/usr/bin/env node
-// Factory security worker: deterministic scanners only, no model. It keeps the
-// old /task -> /out contract (brief in, patch and report out) so the
-// orchestrator's publish path is shared with the code-pr worker.
-//
-// git and kubectl go through the process service; the scanners are not in that
-// service's admitted command set, so they run through the same child-process
-// spawner directly. This module owns the sweep's report shapes, its line caps
-// and the credential scrub, which are policy rather than readings from a
-// boundary.
 import { Buffer } from "node:buffer";
+import { realpathSync } from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import { ProcessLive } from "@homelab/process/live";
-import { Process, expectSuccess } from "@homelab/process/process";
+import { Process } from "@homelab/process/process";
+import type { PlatformError } from "effect";
 import {
-  Cause,
   Clock,
   Data,
   DateTime,
   Effect,
-  Exit,
   FileSystem,
   Layer,
-  Option,
-  PlatformError,
   Schema,
   Stream,
 } from "effect";
 import { ChildProcess } from "effect/process";
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 
-// ---------- the sweep's own contracts ----------
-
-export const SweepErrorKinds = Schema.Literals([
-  "config",
-  "decode",
-  "missing-brief",
-  "process",
-  "output",
-  "answer",
-]);
-export type SweepErrorKind = typeof SweepErrorKinds.Type;
-
-// Messages name a file, command or scanner, never brief contents or captured
-// output: the brief carries the issue text and scanner output can carry a
-// secret it found.
-export class SweepError extends Data.TaggedError("SweepError")<{
-  readonly kind: SweepErrorKind;
+class SweepError extends Data.TaggedError("SweepError")<{
+  readonly exitCode: number;
   readonly message: string;
 }> {}
 
-const sweepError = (kind: SweepErrorKind, message: string): SweepError =>
-  new SweepError({ kind, message });
+const failure = (message: string, exitCode = 1) =>
+  new SweepError({ exitCode, message });
 
-const fromProcessError = (error: { readonly message: string }): SweepError =>
-  sweepError("process", error.message);
-
-// The two kinds of run the CronJob and authenticated run dispatch.
-export const SweepModes = Schema.Literals(["per-issue", "nightly"]);
-export type SweepMode = typeof SweepModes.Type;
-
-// owner/name, the shape the run marker and the panel allowlist use.
-const Repository = Schema.String.check(
-  Schema.isPattern(/^[^/\s]+\/[^/\s]+$/u)
-).annotate({ description: "owner/name" });
-
-// A nightly sweep synthesizes issue number 0; a per-issue run always has a
-// positive number. Both are whole non-negative numbers, never a clamped read.
-const Issue = Schema.Struct({
-  body: Schema.optionalKey(Schema.String),
-  number: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-  title: Schema.optionalKey(Schema.String),
+const Brief = Schema.Struct({
+  issue: Schema.Struct({
+    body: Schema.optionalKey(Schema.Unknown),
+    number: Schema.Union([Schema.Int, Schema.String]),
+    title: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  }),
+  repository: Schema.String,
+  run_id: Schema.String,
 });
+const BriefJson = Schema.fromJsonString(Brief);
+const Json = Schema.fromJsonString(Schema.Unknown);
 
-// The run brief the sweep reads. It is a narrower contract than the code-pr
-// brief: the sweep only needs the run id, the repository, and the issue.
-export const BriefSchema = Schema.Struct({
-  issue: Issue,
-  repository: Repository,
-  run_id: Schema.NonEmptyString,
-}).annotate({
-  description: "Typed run input mounted at /task/brief.json.",
-  title: "Factory security run input (ADR-001 D5)",
-});
-export type Brief = typeof BriefSchema.Type;
+const ReportJson = Schema.fromJsonString(
+  // oxlint-disable-next-line sort-keys -- preserve the report artifact's field order.
+  Schema.Struct({
+    success: Schema.Literal(true),
+    summary: Schema.String,
+    tests: Schema.Literal("report-only"),
+    base_sha: Schema.String,
+    mode: Schema.Literal("security"),
+  }),
+  { space: 2 }
+);
 
-const BriefFromJson = Schema.fromJsonString(BriefSchema);
-
-// Git commit ids are 40 hex characters for SHA-1 and 64 for SHA-256; anything
-// else is not a commit id and cannot become a report's base.
-const CommitId = Schema.String.check(Schema.isPattern(/^[0-9a-f]{40,64}$/u));
-
-export const SweepEnvSchema = Schema.Struct({
-  FACTORY_BRIEF_B64: Schema.optionalKey(Schema.String),
-  FACTORY_REPO: Schema.optionalKey(Repository),
-  FACTORY_SECURITY_MODE: Schema.optionalKey(Schema.String),
-  WORK_DIR: Schema.optionalKey(Schema.String),
-});
-export type SweepEnv = typeof SweepEnvSchema.Type;
-
-// A blank security mode is the CronJob's "unset", which the old shell took as
-// per-issue. A present, unknown value is an issue rather than a silent default.
-export const requestedMode = (
-  env: SweepEnv
-): Effect.Effect<SweepMode, SweepError> => {
-  const raw = env.FACTORY_SECURITY_MODE?.trim() ?? "";
-  if (raw.length === 0) {
-    return Effect.succeed("per-issue");
-  }
-  return Schema.decodeUnknownEffect(SweepModes)(raw).pipe(
-    Effect.mapError(() =>
-      sweepError("config", "FACTORY_SECURITY_MODE is not a known sweep mode")
-    )
-  );
-};
-
-export interface SweepPaths {
+interface SweepPaths {
   readonly brief: string;
   readonly out: string;
   readonly prepare: string;
   readonly work: string;
 }
 
-// The Job mounts /task, /out and /work; only the work dir is configurable,
-// because a Job spec without the initContainer may choose another clone root.
-export const defaultPaths = (env: SweepEnv): SweepPaths => {
-  const work = env.WORK_DIR?.trim();
-  return {
-    brief: "/task/brief.json",
-    out: "/out",
-    prepare: "/usr/local/bin/prepare",
-    work: work === undefined || work.length === 0 ? "/work" : work,
-  };
-};
+const platformFailure =
+  (message: string) => (_error: PlatformError.PlatformError) =>
+    failure(message);
 
-// ---------- boundaries ----------
-
-const io = <A>(
-  effect: Effect.Effect<A, PlatformError.PlatformError>,
-  message: string
-): Effect.Effect<A, SweepError> =>
-  effect.pipe(Effect.mapError(() => sweepError("config", message)));
-
-const fileExists = (
-  fs: FileSystem.FileSystem,
-  filePath: string
-): Effect.Effect<boolean, SweepError> =>
-  io(fs.exists(filePath), `cannot inspect ${filePath}`);
-
-const readOptional = (
-  fs: FileSystem.FileSystem,
-  filePath: string
-): Effect.Effect<Option.Option<string>, SweepError> =>
-  Effect.gen(function* readOptionalFile() {
-    const present = yield* fileExists(fs, filePath);
-    if (!present) {
-      return Option.none();
-    }
-    const text = yield* io(
-      fs.readFileString(filePath),
-      `cannot read ${filePath}`
-    );
-    return Option.some(text);
+const stdout = (line: string) =>
+  Effect.sync(() => {
+    process.stdout.write(`${line}\n`);
   });
 
-const decodeBrief = (text: string): Effect.Effect<Brief, SweepError> =>
-  Schema.decodeEffect(BriefFromJson)(text).pipe(
-    Effect.mapError(() => sweepError("decode", "the run brief is invalid"))
-  );
+const stderr = (text: string) =>
+  Effect.sync(() => {
+    process.stderr.write(text);
+  });
 
-const writeBrief = (
-  fs: FileSystem.FileSystem,
-  filePath: string,
-  text: string
-): Effect.Effect<void, SweepError> =>
-  io(
-    fs
-      .makeDirectory(path.dirname(filePath), { recursive: true })
-      .pipe(Effect.andThen(fs.writeFileString(filePath, text))),
-    `cannot write ${filePath}`
+const isRegularFile = Effect.fnUntraced(function* isRegularFile(file: string) {
+  const fs = yield* FileSystem.FileSystem;
+  return yield* fs.stat(file).pipe(
+    Effect.map((info) => info.type === "File"),
+    Effect.catch((error) =>
+      error.reason._tag === "NotFound"
+        ? Effect.succeed(false)
+        : Effect.fail(failure(`cannot inspect ${file}`))
+    )
   );
+});
 
-// A brief arrives mounted, or base64 in the Job env. The env copy is used only
-// when it parses as the brief; otherwise the raw value is written so the
-// failure is visible in the file the next reader opens.
-const fromBase64 = (
-  fs: FileSystem.FileSystem,
-  paths: SweepPaths,
+const decodeEnvBrief = Effect.fnUntraced(function* decodeEnvBrief(
   encoded: string
-): Effect.Effect<string, SweepError> =>
-  Effect.gen(function* materializeBrief() {
-    const decoded = Buffer.from(encoded, "base64").toString("utf-8");
-    const valid = yield* Effect.isSuccess(decodeBrief(decoded));
-    const text = valid ? decoded : encoded;
-    yield* writeBrief(fs, paths.brief, text);
-    return text;
-  });
+) {
+  const compact = encoded.replaceAll("\n", "");
+  if (
+    !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u.test(
+      compact
+    )
+  ) {
+    return encoded;
+  }
+  const decoded = Buffer.from(compact, "base64").toString("utf-8");
+  return (yield* Effect.isSuccess(Schema.decodeEffect(Json)(decoded)))
+    ? decoded
+    : encoded;
+});
 
-// The nightly CronJob passes FACTORY_REPO but no brief. The run id is derived
-// from the clock service rather than the host, so a test can control it.
-const synthesizeNightly = (
-  fs: FileSystem.FileSystem,
+const loadBrief = Effect.fnUntraced(function* loadBrief(
+  env: NodeJS.ProcessEnv,
+  briefPath: string
+) {
+  const fs = yield* FileSystem.FileSystem;
+  let synthesized = false;
+
+  if (!(yield* isRegularFile(briefPath))) {
+    const encoded = env.FACTORY_BRIEF_B64;
+    const repository = env.FACTORY_REPO;
+    let text: string;
+    if (encoded) {
+      text = yield* decodeEnvBrief(encoded);
+    } else if (env.FACTORY_SECURITY_MODE === "nightly" && repository) {
+      const millis = yield* Clock.currentTimeMillis;
+      text = yield* Schema.encodeEffect(BriefJson)({
+        issue: { body: "", number: 0, title: "nightly sweep" },
+        repository,
+        run_id: `nightly-${Math.trunc(millis / 1000)}`,
+      }).pipe(
+        Effect.mapError(() => failure("cannot encode the nightly brief"))
+      );
+      synthesized = true;
+    } else {
+      return yield* failure(`no ${briefPath}`, 78);
+    }
+
+    yield* fs
+      .makeDirectory(path.dirname(briefPath), { recursive: true })
+      .pipe(
+        Effect.andThen(fs.writeFileString(briefPath, text)),
+        Effect.mapError(platformFailure(`cannot write ${briefPath}`))
+      );
+    if (synthesized) {
+      yield* stdout(`[security] synthesized nightly brief: repo=${repository}`);
+    }
+  }
+
+  const text = yield* fs
+    .readFileString(briefPath)
+    .pipe(Effect.mapError(platformFailure(`cannot read ${briefPath}`)));
+  const brief = yield* Schema.decodeEffect(BriefJson)(text).pipe(
+    Effect.mapError(() => failure("the run brief is invalid"))
+  );
+  return { brief, text };
+});
+
+const ensureClone = Effect.fnUntraced(function* ensureClone(
   paths: SweepPaths,
+  repoDir: string,
   repository: string
-): Effect.Effect<string, SweepError> =>
-  Effect.gen(function* synthesizeNightlyBrief() {
-    const millis = yield* Clock.currentTimeMillis;
-    const brief: Brief = {
-      issue: { number: 0, title: "nightly sweep" },
-      repository,
-      run_id: `nightly-${Math.trunc(millis / 1000)}`,
-    };
-    const text = yield* Schema.encodeEffect(BriefFromJson)(brief).pipe(
-      Effect.mapError(() =>
-        sweepError("decode", "the nightly brief could not be encoded")
-      )
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const spawner = yield* ChildProcessSpawner;
+  const present = yield* fs.stat(path.join(repoDir, ".git")).pipe(
+    Effect.map((info) => info.type === "Directory"),
+    Effect.catch((error) =>
+      error.reason._tag === "NotFound"
+        ? Effect.succeed(false)
+        : Effect.fail(failure("cannot inspect the cloned repository"))
+    )
+  );
+  if (present) {
+    return;
+  }
+
+  const prepare = ChildProcess.make("sh", [paths.prepare], {
+    env: { FACTORY_REPO: repository, WORK_DIR: paths.work },
+    extendEnv: true,
+    stderr: "inherit",
+    stdin: "inherit",
+    stdout: "inherit",
+  });
+  const exitCode = yield* spawner
+    .exitCode(prepare)
+    .pipe(Effect.mapError(platformFailure(`cannot run ${paths.prepare}`)));
+  if (exitCode !== 0) {
+    return yield* failure(
+      `${paths.prepare} exited with code ${exitCode}`,
+      exitCode
     );
-    yield* writeBrief(fs, paths.brief, text);
-    return text;
-  });
+  }
+});
 
-interface LoadedBrief {
-  readonly brief: Brief;
-  readonly text: string;
-}
+const gitHead = Effect.fnUntraced(function* gitHead(cwd: string) {
+  const runner = yield* Process;
+  const result = yield* runner
+    .run({ args: ["rev-parse", "HEAD"], command: "git", cwd })
+    .pipe(Effect.mapError(() => failure("cannot run git rev-parse HEAD")));
+  if (result.exitCode !== 0) {
+    yield* stderr(result.stderr);
+    return yield* failure("git rev-parse HEAD failed", result.exitCode);
+  }
+  return result.stdout.trimEnd();
+});
 
-const loadBrief = (
-  fs: FileSystem.FileSystem,
-  env: SweepEnv,
-  paths: SweepPaths,
-  requested: SweepMode
-): Effect.Effect<LoadedBrief, SweepError> =>
-  Effect.gen(function* loadRunBrief() {
-    const mounted = yield* readOptional(fs, paths.brief);
-    let text = Option.getOrUndefined(mounted);
-    if (
-      text === undefined &&
-      env.FACTORY_BRIEF_B64 !== undefined &&
-      env.FACTORY_BRIEF_B64.length > 0
-    ) {
-      text = yield* fromBase64(fs, paths, env.FACTORY_BRIEF_B64);
-    }
-    if (
-      text === undefined &&
-      requested === "nightly" &&
-      env.FACTORY_REPO !== undefined
-    ) {
-      text = yield* synthesizeNightly(fs, paths, env.FACTORY_REPO);
-    }
-    if (text === undefined) {
-      return yield* sweepError("missing-brief", `no ${paths.brief}`);
-    }
-    const brief = yield* decodeBrief(text);
-    return { brief, text };
-  });
-
-// ---------- external tools ----------
-
-interface ToolSpec {
+interface Scanner {
   readonly command: string;
   readonly args: readonly string[];
-  readonly cwd?: string;
-  readonly env?: Record<string, string | undefined>;
-  // The clone step is the one child allowed to see the GitHub credentials.
-  readonly keepCredentials?: boolean;
+  readonly lines: number;
+  readonly exitLabel?: string;
+  readonly prelude?: string;
 }
 
-interface ToolResult {
-  readonly exitCode: number;
-  readonly output: string;
-}
-
-// Scanner output is captured whole then capped by lines, like the old
-// `| head -n`. The byte cap is a safety bound: a runaway scanner fails the
-// invocation rather than filling memory or being silently shortened.
-const CAPTURE_LIMIT_BYTES = 8 * 1024 * 1024;
-
-interface Captured {
-  readonly bytes: number;
-  readonly chunks: readonly Uint8Array[];
-}
-
-const captureCombined = (
-  stream: Stream.Stream<Uint8Array, PlatformError.PlatformError>
-): Effect.Effect<string, SweepError> =>
-  Stream.runFoldEffect(
-    stream,
-    (): Captured => ({ bytes: 0, chunks: [] }),
-    (state, chunk) => {
-      const bytes = state.bytes + chunk.length;
-      return bytes > CAPTURE_LIMIT_BYTES
-        ? Effect.fail(
-            sweepError(
-              "output",
-              "the scanner output exceeded the capture limit"
-            )
-          )
-        : Effect.succeed({ bytes, chunks: [...state.chunks, chunk] });
-    }
-  ).pipe(
-    Effect.mapError((cause) =>
-      PlatformError.isPlatformError(cause)
-        ? sweepError("process", "cannot read the scanner output")
-        : cause
-    ),
-    Effect.map((captured) =>
-      Buffer.concat(captured.chunks, captured.bytes).toString("utf-8")
-    )
-  );
-
-const isNotFound = (error: unknown): boolean =>
-  PlatformError.isPlatformError(error) && error.reason._tag === "NotFound";
-
-// A missing binary is an ordinary answer here: the old shell let the scanner
-// line report "not found" and kept going, so the sweep treats it as an
-// optional tool rather than a transport failure.
-const runTool = (
-  spawner: ChildProcessSpawner["Service"],
-  spec: ToolSpec
-): Effect.Effect<Option.Option<ToolResult>, SweepError> =>
-  Effect.gen(function* runExternalTool() {
-    const attempt = yield* Effect.exit(
-      Effect.scoped(
-        Effect.gen(function* spawnScanner() {
-          const scrub =
-            spec.keepCredentials === true
-              ? {}
-              : { GH_TOKEN: undefined, GITHUB_TOKEN: undefined };
-          const command = ChildProcess.make(spec.command, spec.args, {
-            cwd: spec.cwd,
-            env: { ...scrub, ...spec.env },
-            extendEnv: true,
-            stdin: "ignore",
-          });
-          const handle = yield* spawner.spawn(command);
-          const outcome = yield* Effect.all(
-            {
-              exitCode: handle.exitCode,
-              output: captureCombined(handle.all),
-            },
-            { concurrency: "unbounded" }
-          );
-          return outcome;
-        })
-      )
-    );
-    if (Exit.isSuccess(attempt)) {
-      return Option.some(attempt.value);
-    }
-    const failure = Cause.findErrorOption(attempt.cause);
-    if (Option.isSome(failure) && isNotFound(failure.value)) {
-      return Option.none();
-    }
-    return yield* sweepError("process", `cannot run ${spec.command}`);
-  });
-
-const requiredTool = (
-  spawner: ChildProcessSpawner["Service"],
-  command: string,
-  spec: ToolSpec
-): Effect.Effect<ToolResult, SweepError> =>
-  runTool(spawner, spec).pipe(
-    Effect.map(
-      Option.getOrElse((): ToolResult => ({
-        exitCode: 127,
-        output: `${command}: command not found`,
-      }))
-    )
-  );
-
-// ---------- the report ----------
-
-interface SweepSection {
-  readonly body: string;
-  readonly exitLine?: string;
+interface Section {
   readonly title: string;
+  readonly scanners: readonly Scanner[];
+  readonly optional?: true;
+  readonly missing?: readonly string[];
 }
 
-const firstLines = (text: string, limit: number): string =>
-  text.split("\n").slice(0, limit).join("\n").replace(/\n+$/u, "");
-
-const sectionOf = (
-  title: string,
-  result: ToolResult,
-  limit: number,
-  exitLabel?: string
-): SweepSection => ({
-  body: firstLines(result.output, limit),
-  ...(exitLabel === undefined
-    ? {}
-    : { exitLine: `${exitLabel} ${result.exitCode}` }),
-  title,
-});
-
-const renderReport = (
-  meta: {
-    readonly baseSha: string;
-    readonly harness: string | undefined;
-    readonly issueNumber: number;
-    readonly issueTitle: string;
-    readonly mode: SweepMode;
-    readonly repository: string;
-    readonly runId: string;
-    readonly timestamp: string;
+const sections: readonly Section[] = [
+  {
+    scanners: [
+      {
+        args: ["detect", "--no-git", "--source", ".", "--verbose", "--redact"],
+        command: "gitleaks",
+        exitLabel: "gitleaks exit",
+        lines: 300,
+      },
+    ],
+    title: "gitleaks (secrets)",
   },
-  sections: readonly SweepSection[]
-): string => {
-  const lines: string[] = [
-    `# Factory Security Report — ${meta.repository} #${meta.issueNumber}: ${meta.issueTitle}`,
-    "",
-    `- Run: \`${meta.runId}\` · base \`${meta.baseSha}\` · mode \`${meta.mode}\``,
-    `- Profile: \`security\` · ${meta.timestamp}`,
-  ];
-  if (meta.mode !== "nightly") {
-    lines.push(`- Issue: #${meta.issueNumber} — ${meta.issueTitle}`);
-  }
-  lines.push("");
-  if (meta.harness !== undefined) {
-    lines.push(
-      `_Harness tag (for triage): \`${meta.harness}\` — not enforced._`,
-      ""
-    );
-  }
-  lines.push(
-    "## Scope",
-    `- Repo: \`${meta.repository}\` @ \`${meta.baseSha}\``,
-    "- Scanners: gitleaks, shellcheck, hadolint, semgrep, trivy, kustomize verify",
-    ""
-  );
-  for (const section of sections) {
-    lines.push(`### ${section.title}`, "```");
-    if (section.body.length > 0) {
-      lines.push(section.body);
-    }
-    if (section.exitLine !== undefined) {
-      lines.push(section.exitLine);
-    }
-    lines.push("```", "");
-  }
-  return lines.join("\n");
-};
+  {
+    scanners: [
+      {
+        args: [
+          "apps/factory/security/entrypoint.sh",
+          "apps/factory/orchestrator/run.sh",
+        ],
+        command: "shellcheck",
+        exitLabel: "shellcheck exit",
+        lines: 200,
+      },
+    ],
+    title: "shellcheck (factory shell)",
+  },
+  {
+    scanners: [
+      {
+        args: ["apps/factory/security/Dockerfile"],
+        command: "hadolint",
+        lines: 200,
+      },
+      {
+        args: ["apps/factory/worker/Dockerfile"],
+        command: "hadolint",
+        lines: 100,
+        prelude: "hadolint worker:",
+      },
+      {
+        args: ["apps/factory/orchestrator/Dockerfile"],
+        command: "hadolint",
+        lines: 100,
+        prelude: "hadolint orchestrator:",
+      },
+    ],
+    title: "hadolint (Dockerfiles)",
+  },
+  {
+    scanners: [
+      {
+        args: ["kustomize", "deploy/factory/base"],
+        command: "kubectl",
+        exitLabel: "kustomize exit",
+        lines: 50,
+      },
+    ],
+    title: "kustomize verify (deploy/factory)",
+  },
+  {
+    missing: [
+      "### semgrep (SAST, p/ci) — skipped (not installed)",
+      "```",
+      "semgrep not found",
+      "```",
+    ],
+    optional: true,
+    scanners: [
+      {
+        args: ["--config", "p/ci", "--error", "--timeout", "120"],
+        command: "semgrep",
+        exitLabel: "semgrep exit",
+        lines: 400,
+      },
+    ],
+    title: "semgrep (SAST, p/ci)",
+  },
+  {
+    optional: true,
+    scanners: [
+      {
+        args: [
+          "fs",
+          "--severity",
+          "HIGH,CRITICAL",
+          "--ignore-unfixed",
+          "--format",
+          "table",
+          ".",
+        ],
+        command: "trivy",
+        exitLabel: "trivy exit",
+        lines: 300,
+      },
+    ],
+    title: "trivy fs (HIGH,CRITICAL)",
+  },
+];
 
-// The publish path reads these fields; the shape is pinned so a later change
-// to the report cannot silently break the orchestrator's decode.
-export const ReportJson = Schema.Struct({
-  base_sha: CommitId,
-  mode: Schema.Literals(["security"]),
-  success: Schema.Boolean,
-  summary: Schema.String,
-  tests: Schema.Literals(["report-only"]),
+const hasTool = Effect.fnUntraced(function* hasTool(
+  command: string,
+  cwd: string
+) {
+  const spawner = yield* ChildProcessSpawner;
+  const lookup = ChildProcess.make(
+    "sh",
+    ["-c", 'command -v "$1" >/dev/null 2>&1', "sh", command],
+    { cwd }
+  );
+  return yield* spawner.exitCode(lookup).pipe(
+    Effect.map((code) => code === 0),
+    Effect.mapError(platformFailure(`cannot check for ${command}`))
+  );
 });
 
-const renderReportJson = (
-  reportMarkdown: string,
-  baseSha: string
-): Effect.Effect<string, SweepError> => {
-  const summary = reportMarkdown.slice(0, 500).replaceAll("\n", " ");
-  return Schema.encodeEffect(Schema.fromJsonString(ReportJson, { space: 2 }))({
-    base_sha: baseSha,
-    mode: "security",
-    success: true,
-    summary,
-    tests: "report-only",
-  }).pipe(
-    Effect.mapError(() =>
-      sweepError("decode", "the report could not be encoded")
-    ),
-    Effect.map((text) => `${text}\n`)
+const runScanner = Effect.fnUntraced(function* runScanner(
+  scanner: Scanner,
+  cwd: string,
+  reportPath: string
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const spawner = yield* ChildProcessSpawner;
+
+  // Merge at the file-descriptor boundary before head, preserving both output
+  // order and the legacy pipeline status (head, not the scanner).
+  const pipeline = ChildProcess.make(
+    "sh",
+    [
+      "-c",
+      'limit=$1; shift; "$@" 2>&1 | head -n "$limit"',
+      "sh",
+      String(scanner.lines),
+      scanner.command,
+      ...scanner.args,
+    ],
+    { cwd, stderr: "inherit", stdin: "inherit" }
   );
-};
+  return yield* Effect.scoped(
+    Effect.gen(function* appendScannerOutput() {
+      const handle = yield* spawner.spawn(pipeline);
+      yield* Stream.run(handle.stdout, fs.sink(reportPath, { flag: "a" }));
+      return yield* handle.exitCode;
+    })
+  ).pipe(
+    Effect.mapError(
+      platformFailure(`cannot write scanner output for ${scanner.command}`)
+    )
+  );
+});
 
-// ---------- the sweep ----------
+const fence = "```";
 
-const gitHead = (
-  runner: Process["Service"],
-  cwd: string
-): Effect.Effect<string, SweepError> =>
-  Effect.gen(function* readHead() {
-    const result = yield* runner
-      .run({ args: ["rev-parse", "HEAD"], command: "git", cwd })
-      .pipe(Effect.mapError(fromProcessError));
-    const ok = yield* expectSuccess(result).pipe(
-      Effect.mapError(fromProcessError)
-    );
-    const sha = ok.stdout.trim();
-    return yield* Schema.decodeEffect(CommitId)(sha).pipe(
-      Effect.mapError(() =>
-        sweepError("answer", "git rev-parse HEAD did not return a commit id")
-      )
-    );
+const runSections = Effect.fnUntraced(function* runSections(
+  cwd: string,
+  reportPath: string
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const append = (...lines: readonly string[]) =>
+    fs
+      .writeFileString(reportPath, `${lines.join("\n")}\n`, { flag: "a" })
+      .pipe(Effect.mapError(platformFailure(`cannot append to ${reportPath}`)));
+
+  for (const section of sections) {
+    const [first] = section.scanners;
+    if (section.optional && first && !(yield* hasTool(first.command, cwd))) {
+      if (section.missing) {
+        yield* append(...section.missing);
+      }
+      continue;
+    }
+    yield* stdout(`[security] ${section.title}`);
+    yield* append(`### ${section.title}`, fence);
+    let exitCode = 0;
+    for (const scanner of section.scanners) {
+      if (scanner.prelude !== undefined) {
+        yield* append(scanner.prelude);
+      }
+      exitCode = yield* runScanner(scanner, cwd, reportPath);
+      if (scanner.exitLabel !== undefined) {
+        yield* append(`${scanner.exitLabel} ${exitCode}`);
+        exitCode = 0;
+      }
+    }
+    if (exitCode !== 0) {
+      yield* append(`(exit ${exitCode})`);
+    }
+    yield* append(fence, "");
+  }
+});
+
+const gitPatch = Effect.fnUntraced(function* gitPatch(
+  cwd: string,
+  patchPath: string
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const spawner = yield* ChildProcessSpawner;
+  const quiet = ChildProcess.make("git", ["diff", "--quiet"], {
+    cwd,
+    stderr: "inherit",
+    stdout: "inherit",
   });
+  const unchanged = yield* spawner.exitCode(quiet).pipe(
+    Effect.map((code) => code === 0),
+    Effect.orElseSucceed(() => false)
+  );
 
-const DIFF_LIMIT_BYTES = 64 * 1024 * 1024;
-
-// Scanners do not modify the tree, so the patch is normally empty. A non-zero
-// `git diff --quiet` is git's "there is a difference" answer, not a failure.
-const gitPatch = (
-  runner: Process["Service"],
-  cwd: string
-): Effect.Effect<string, SweepError> =>
-  Effect.gen(function* readPatch() {
-    const quiet = yield* runner.run({
-      args: ["diff", "--quiet"],
-      command: "git",
+  if (!unchanged) {
+    const diff = ChildProcess.make("git", ["diff", "--binary"], {
       cwd,
+      stderr: "ignore",
     });
-    if (quiet.exitCode === 0) {
-      return "";
-    }
-    const diff = yield* runner.run({
-      args: ["diff", "--binary"],
-      command: "git",
-      cwd,
-      maxOutputBytes: DIFF_LIMIT_BYTES,
-    });
-    return diff.stdout;
-  }).pipe(Effect.mapError(fromProcessError));
+    yield* Effect.scoped(
+      Effect.gen(function* collectGitPatch() {
+        yield* fs.writeFile(patchPath, new Uint8Array());
+        const handle = yield* spawner.spawn(diff);
+        yield* Stream.run(handle.stdout, fs.sink(patchPath, { flag: "a" }));
+        yield* handle.exitCode;
+      })
+    ).pipe(Effect.ignore);
+  }
 
-const ensureClone = (
-  fs: FileSystem.FileSystem,
-  spawner: ChildProcessSpawner["Service"],
-  env: SweepEnv,
-  paths: SweepPaths,
-  repoDir: string
-): Effect.Effect<void, SweepError> =>
-  Effect.gen(function* prepareClone() {
-    const present = yield* fileExists(fs, path.join(repoDir, ".git"));
-    if (present) {
-      return;
-    }
-    const result = yield* requiredTool(spawner, paths.prepare, {
-      args: [],
-      command: paths.prepare,
-      ...(env.FACTORY_REPO === undefined
-        ? {}
-        : { env: { FACTORY_REPO: env.FACTORY_REPO } }),
-      keepCredentials: true,
-    });
-    if (result.exitCode !== 0) {
-      return yield* sweepError(
-        "process",
-        `${paths.prepare} exited with code ${result.exitCode}`
-      );
-    }
-  });
+  if (!(yield* isRegularFile(patchPath))) {
+    yield* fs
+      .writeFile(patchPath, new Uint8Array())
+      .pipe(Effect.mapError(platformFailure(`cannot create ${patchPath}`)));
+  }
+});
 
-// The old entrypoint unsets the GitHub credentials before it runs git and the
-// scanners, so a token can reach the clone step and nothing after it.
-const clearCredentials = (): Effect.Effect<void> =>
-  Effect.sync(() => {
+const emitArtifact = Effect.fnUntraced(function* emitArtifact(
+  name: string,
+  contents: Uint8Array
+) {
+  yield* stdout(`---${name}_B64_BEGIN---`);
+  yield* stdout(Buffer.from(contents).toString("base64"));
+  yield* stdout(`---${name}_B64_END---`);
+});
+
+const defaultPaths = (): SweepPaths => ({
+  brief: "/task/brief.json",
+  out: "/out",
+  prepare: "/usr/local/bin/prepare",
+  work: process.env.WORK_DIR || "/work",
+});
+
+const escapeUnit = (unit: number) => `\\u${unit.toString(16).padStart(4, "0")}`;
+
+const sweep = Effect.fnUntraced(function* sweep(paths: SweepPaths) {
+  const fs = yield* FileSystem.FileSystem;
+  const { brief, text } = yield* loadBrief(process.env, paths.brief);
+  const issue = String(brief.issue.number);
+  const mode =
+    issue === "0" || issue === ""
+      ? "nightly"
+      : process.env.FACTORY_SECURITY_MODE || "per-issue";
+  const title = brief.issue.title === null ? "None" : (brief.issue.title ?? "");
+  const run = brief.run_id;
+  const repo = brief.repository;
+
+  yield* stdout(
+    `[security] run=${run} repo=${repo} issue=#${issue} mode=${mode}`
+  );
+  const cwd = path.resolve(paths.work, "repo");
+  yield* ensureClone(paths, cwd, repo);
+  yield* Effect.sync(() => {
     delete process.env.GH_TOKEN;
     delete process.env.GITHUB_TOKEN;
   });
 
-const runSections = (
-  runner: Process["Service"],
-  spawner: ChildProcessSpawner["Service"],
-  cwd: string
-): Effect.Effect<readonly SweepSection[], SweepError> =>
-  Effect.gen(function* runScannerSections() {
-    const sections: SweepSection[] = [];
-
-    const secrets = yield* requiredTool(spawner, "gitleaks", {
-      args: ["detect", "--no-git", "--source", ".", "--verbose"],
-      command: "gitleaks",
-      cwd,
-    });
-    sections.push(
-      sectionOf("gitleaks (secrets)", secrets, 300, "gitleaks exit")
-    );
-
-    const shell = yield* requiredTool(spawner, "shellcheck", {
-      args: [
-        "apps/factory/security/entrypoint.sh",
-        "apps/factory/orchestrator/run.sh",
-      ],
-      command: "shellcheck",
-      cwd,
-    });
-    sections.push(
-      sectionOf("shellcheck (factory shell)", shell, 200, "shellcheck exit")
-    );
-
-    const securityImage = yield* requiredTool(spawner, "hadolint", {
-      args: ["apps/factory/security/Dockerfile"],
-      command: "hadolint",
-      cwd,
-    });
-    const workerImage = yield* requiredTool(spawner, "hadolint", {
-      args: ["apps/factory/worker/Dockerfile"],
-      command: "hadolint",
-      cwd,
-    });
-    const orchestratorImage = yield* requiredTool(spawner, "hadolint", {
-      args: ["apps/factory/orchestrator/Dockerfile"],
-      command: "hadolint",
-      cwd,
-    });
-    sections.push({
-      body: [
-        firstLines(securityImage.output, 200),
-        "hadolint worker:",
-        firstLines(workerImage.output, 100),
-        "hadolint orchestrator:",
-        firstLines(orchestratorImage.output, 100),
-      ].join("\n"),
-      title: "hadolint (Dockerfiles)",
-    });
-
-    const kustomize = yield* runner
-      .run({
-        args: ["kustomize", "deploy/factory/base"],
-        command: "kubectl",
-        cwd,
-      })
-      .pipe(Effect.mapError(fromProcessError));
-    sections.push(
-      sectionOf(
-        "kustomize verify (deploy/factory)",
-        {
-          exitCode: kustomize.exitCode,
-          output: `${kustomize.stdout}${kustomize.stderr}`,
-        },
-        50,
-        "kustomize exit"
-      )
-    );
-
-    const semgrep = yield* runTool(spawner, {
-      args: ["--config", "p/ci", "--error", "--timeout", "120"],
-      command: "semgrep",
-      cwd,
-    });
-    if (Option.isSome(semgrep)) {
-      sections.push(
-        sectionOf("semgrep (SAST, p/ci)", semgrep.value, 400, "semgrep exit")
-      );
-    } else {
-      sections.push({
-        body: "semgrep not found",
-        title: "semgrep (SAST, p/ci) — skipped (not installed)",
-      });
-    }
-
-    const trivy = yield* runTool(spawner, {
-      args: [
-        "fs",
-        "--severity",
-        "HIGH,CRITICAL",
-        "--ignore-unfixed",
-        "--format",
-        "table",
-        ".",
-      ],
-      command: "trivy",
-      cwd,
-    });
-    if (Option.isSome(trivy)) {
-      sections.push(
-        sectionOf("trivy fs (HIGH,CRITICAL)", trivy.value, 300, "trivy exit")
-      );
-    }
-
-    return sections;
-  });
-
-const base64 = (text: string): string =>
-  Buffer.from(text, "utf-8").toString("base64");
-
-export interface SweepOutcome {
-  readonly exitCode: number;
-  readonly stderr: readonly string[];
-  readonly stdout: readonly string[];
-}
-
-const writeOutputs = (
-  fs: FileSystem.FileSystem,
-  out: string,
-  values: {
-    readonly patch: string;
-    readonly report: string;
-    readonly reportMarkdown: string;
-  }
-): Effect.Effect<void, SweepError> =>
-  io(
-    fs
-      .makeDirectory(out, { recursive: true })
-      .pipe(
-        Effect.andThen(
-          fs.writeFileString(path.join(out, "report.md"), values.reportMarkdown)
-        ),
-        Effect.andThen(
-          fs.writeFileString(path.join(out, "patch.diff"), values.patch)
-        ),
-        Effect.andThen(
-          fs.writeFileString(path.join(out, "report.json"), values.report)
-        )
-      ),
-    `cannot write the sweep output to ${out}`
+  const sha = yield* gitHead(cwd);
+  const reportPath = path.join(paths.out, "report.md");
+  const patchPath = path.join(paths.out, "patch.diff");
+  const jsonPath = path.join(paths.out, "report.json");
+  yield* fs
+    .makeDirectory(paths.out, { recursive: true })
+    .pipe(Effect.mapError(platformFailure(`cannot create ${paths.out}`)));
+  const timestamp = DateTime.formatIso(yield* DateTime.now).replace(
+    /\.\d+Z$/u,
+    "Z"
   );
+  const header = [
+    `# Factory Security Report — ${repo} #${issue}: ${title}`,
+    "",
+    `- Run: \`${run}\` · base \`${sha}\` · mode \`${mode}\``,
+    `- Profile: \`security\` · ${timestamp}`,
+    ...(mode === "nightly" ? [] : [`- Issue: #${issue} — ${title}`]),
+    "",
+    ...(text.includes("opencode")
+      ? ["_Harness tag (for triage): `opencode` — not enforced._", ""]
+      : []),
+    "## Scope",
+    `- Repo: \`${repo}\` @ \`${sha}\``,
+    "- Scanners: gitleaks, shellcheck, hadolint, semgrep, trivy, kustomize verify",
+    "",
+    "",
+  ].join("\n");
+  yield* fs
+    .writeFileString(reportPath, header)
+    .pipe(Effect.mapError(platformFailure(`cannot write ${reportPath}`)));
+  yield* runSections(cwd, reportPath);
+  yield* gitPatch(cwd, patchPath);
 
-export const runSweep = (
-  env: SweepEnv,
-  paths: SweepPaths
-): Effect.Effect<
-  SweepOutcome,
-  SweepError,
-  FileSystem.FileSystem | Process | ChildProcessSpawner
-> =>
-  Effect.gen(function* runSecuritySweep() {
-    const fs = yield* FileSystem.FileSystem;
-    const runner = yield* Process;
-    const spawner = yield* ChildProcessSpawner;
-
-    const requested = yield* requestedMode(env);
-    const loaded = yield* loadBrief(fs, env, paths, requested);
-    const { brief } = loaded;
-    const repoDir = path.join(paths.work, "repo");
-    yield* ensureClone(fs, spawner, env, paths, repoDir);
-    yield* clearCredentials();
-    const baseSha = yield* gitHead(runner, repoDir);
-    // The report shows whole seconds, matching the old date format.
-    const timestamp = DateTime.formatIso(yield* DateTime.now).replace(
-      /\.\d+Z$/u,
-      "Z"
-    );
-    const mode = brief.issue.number === 0 ? "nightly" : requested;
-    const issueTitle = brief.issue.title ?? "";
-    const harness = loaded.text.includes("opencode") ? "opencode" : undefined;
-
-    const sections = yield* runSections(runner, spawner, repoDir);
-    const reportMarkdown = renderReport(
-      {
-        baseSha,
-        harness,
-        issueNumber: brief.issue.number,
-        issueTitle,
-        mode,
-        repository: brief.repository,
-        runId: brief.run_id,
-        timestamp,
-      },
-      sections
-    );
-    const patch = yield* gitPatch(runner, repoDir);
-    const report = yield* renderReportJson(reportMarkdown, baseSha);
-    yield* writeOutputs(fs, paths.out, { patch, report, reportMarkdown });
-
-    return {
-      exitCode: 0,
-      stderr: [],
-      stdout: [
-        `[security] run=${brief.run_id} repo=${brief.repository} issue=#${brief.issue.number} mode=${mode}`,
-        ...sections.map((section) => `[security] ${section.title}`),
-        report.trimEnd(),
-        "---PATCH_B64_BEGIN---",
-        base64(patch),
-        "---PATCH_B64_END---",
-        "---REPORT_B64_BEGIN---",
-        base64(report),
-        "---REPORT_B64_END---",
-        "---REPORT_MD_B64_BEGIN---",
-        base64(reportMarkdown),
-        "---REPORT_MD_B64_END---",
-      ],
-    };
+  yield* fs
+    .writeFileString(jsonPath, "")
+    .pipe(Effect.mapError(platformFailure(`cannot write ${jsonPath}`)));
+  const read = (file: string) =>
+    fs
+      .readFile(file)
+      .pipe(Effect.mapError(platformFailure(`cannot read ${file}`)));
+  const markdown = yield* read(reportPath);
+  const report = yield* Effect.try({
+    catch: () => failure("the scanner report is not valid UTF-8"),
+    try: () =>
+      new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+        markdown
+      ),
   });
+  const summary = [...report.replaceAll(/\r\n?/gu, "\n")]
+    .slice(0, 500)
+    .join("")
+    .replaceAll("\n", " ");
+  const json = yield* Schema.encodeEffect(ReportJson)({
+    base_sha: sha,
+    mode: "security",
+    success: true,
+    summary,
+    tests: "report-only",
+  }).pipe(Effect.mapError(() => failure("cannot encode the scanner report")));
+  const asciiJson = json.replaceAll(/[^\u0020-\u007E\n]/gu, (character) => {
+    const code = character.codePointAt(0) ?? 0;
+    if (code <= 0xff_ff) {
+      return escapeUnit(code);
+    }
+    const pair = code - 0x1_00_00;
+    return `${escapeUnit(0xd8_00 + Math.trunc(pair / 1024))}${escapeUnit(0xdc_00 + (pair % 1024))}`;
+  });
+  const jsonBytes = Buffer.from(`${asciiJson}\n`);
+  yield* fs
+    .writeFile(jsonPath, jsonBytes)
+    .pipe(Effect.mapError(platformFailure(`cannot write ${jsonPath}`)));
 
-const failureOutcome = (error: SweepError): SweepOutcome => ({
-  exitCode: error.kind === "missing-brief" ? 78 : 1,
-  stderr: [`[security] FATAL: ${error.message}`],
-  stdout: [],
+  yield* stdout(asciiJson);
+  const patch = yield* read(patchPath).pipe(
+    Effect.orElseSucceed(() => new Uint8Array())
+  );
+  yield* emitArtifact("PATCH", patch);
+  yield* emitArtifact("REPORT", jsonBytes);
+  yield* emitArtifact("REPORT_MD", markdown);
 });
 
-// One layer for the whole program: Node owns the filesystem and the child
-// spawner, and the process service is built on top of the same spawner.
 const AppLayer = Layer.mergeAll(
   NodeServices.layer,
   ProcessLive.pipe(Layer.provide(NodeServices.layer))
 );
 
-const program = Effect.gen(function* sweepFromEnvironment() {
-  const env = yield* Schema.decodeEffect(SweepEnvSchema)(process.env).pipe(
-    Effect.mapError(() =>
-      sweepError("config", "the sweep environment is invalid")
-    )
+export const securityEntrypoint = (paths = defaultPaths()) =>
+  sweep(paths).pipe(
+    Effect.matchEffect({
+      onFailure: (error) =>
+        stderr(`[security] FATAL: ${error.message}\n`).pipe(
+          Effect.as(error.exitCode)
+        ),
+      onSuccess: () => Effect.succeed(0),
+    }),
+    Effect.tap((code) =>
+      Effect.sync(() => {
+        process.exitCode = code;
+      })
+    ),
+    Effect.provide(AppLayer)
   );
-  const outcome = yield* runSweep(env, defaultPaths(env)).pipe(
-    Effect.match({
-      onFailure: failureOutcome,
-      onSuccess: (value) => value,
-    })
-  );
-  yield* Effect.sync(() => {
-    for (const line of outcome.stdout) {
-      process.stdout.write(`${line}\n`);
-    }
-    for (const line of outcome.stderr) {
-      process.stderr.write(`${line}\n`);
-    }
-    process.exitCode = outcome.exitCode;
-  });
-}).pipe(Effect.provide(AppLayer));
 
-if (import.meta.main) {
-  NodeRuntime.runMain(program);
+if (
+  process.argv[1] &&
+  pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url
+) {
+  NodeRuntime.runMain(securityEntrypoint());
 }
