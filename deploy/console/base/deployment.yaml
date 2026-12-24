@@ -116,9 +116,17 @@ spec:
           persistentVolumeClaim:
             claimName: console-model-feedback
         - name: console-auth
-          secret:
-            secretName: console-auth
-            optional: true
-            items:
-              - key: users
-                path: users
+          projected:
+            sources:
+              - secret:
+                  name: console-auth
+                  optional: true
+                  items:
+                    - key: users
+                      path: users
+              - secret:
+                  name: console-tool-auth
+                  optional: true
+                  items:
+                    - key: tokens
+                      path: tokens

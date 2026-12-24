@@ -3,6 +3,43 @@ import { expect } from "playwright/test";
 
 import { test } from "../parity/harness.ts";
 
+test("the composer wraps, expands manually and supports keyboard sending", async ({
+  console,
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ height: 844, width: 390 });
+  await page.goto(`${console.url}/ask`);
+  const input = page.getByRole("textbox", { name: "Your question" });
+  const send = page.getByRole("button", { name: "Send message" });
+  const composer = page.locator(".ask-composer");
+  await expect(send).toBeDisabled();
+  await expect(composer).not.toHaveAttribute("data-wrapped", "");
+  await input.fill(
+    "A longer message that should wrap even without an explicit newline."
+  );
+  await expect(composer).toHaveAttribute("data-wrapped", "");
+  await input.fill("Hello");
+  await expect(composer).not.toHaveAttribute("data-wrapped", "");
+  await page.getByRole("button", { name: "Expand composer" }).click();
+  await expect(composer).toHaveAttribute("data-expanded", "");
+  await page
+    .getByRole("button", { name: "Use automatic composer size" })
+    .click();
+  await expect(composer).not.toHaveAttribute("data-expanded", "");
+  await input.fill("Hi");
+  await input.press("End");
+  await input.press("Shift+Enter");
+  await expect(input).toHaveValue("Hi\n");
+  await expect(composer).toHaveAttribute("data-wrapped", "");
+  await page.screenshot({
+    path: testInfo.outputPath("composer-multiline.png"),
+  });
+  await input.press("Enter");
+  await expect(page.getByRole("log")).toContainText("Hi");
+  await expect(input).toHaveValue("");
+  await expect(send).toBeDisabled();
+});
+
 test("Ask lists Homelab and Mac models and uses the selected backend", async ({
   console,
   page,
@@ -49,7 +86,7 @@ test("Ask hides Mac models when discovery reports the Mac offline", async ({
   await page.goto(`${console.url}/ask`);
   await expect(page.getByText("Mac offline", { exact: true })).toBeVisible();
   await page.getByRole("combobox", { name: "Chat model" }).click();
-  await expect(page.getByRole("option")).toHaveCount(2);
+  await expect(page.getByRole("option")).toHaveCount(4);
   await expect(page.getByRole("option", { name: /Mac MLX/u })).toHaveCount(0);
 });
 

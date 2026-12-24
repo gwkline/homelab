@@ -1,4 +1,5 @@
 import { it } from "@effect/vitest";
+import { AskInput } from "@homelab/api/ask";
 import { Effect, Schema } from "effect";
 import { expect, vi } from "vitest";
 
@@ -12,6 +13,64 @@ const config = {
   email: { base: "http://classifier.example.test" },
   feedbackPath: "/private/feedback.jsonl",
 };
+
+it("validates the full voice prompt as both a question and a history turn", () => {
+  const isAsk = Schema.is(AskInput);
+  const question = "x".repeat(4000);
+  expect(isAsk({ history: [{ role: "user", text: question }], question })).toBe(
+    true
+  );
+  expect(isAsk({ history: [], question: `${question}x` })).toBe(false);
+});
+
+it.effect(
+  "routes voice chat to the selected register with ordered conversation history",
+  () =>
+    Effect.gen(function* () {
+      const send = vi.fn<typeof fetch>(() =>
+        Promise.resolve(
+          Response.json({
+            choices: [{ message: { content: "  A reply.  " } }],
+          })
+        )
+      );
+      const models = makeModelInference(config, send);
+      expect(models.voiceOptions.map(({ id }) => id)).toEqual([
+        "gavin-voice",
+        "gavin-voice-classic",
+      ]);
+      expect(
+        yield* models.chat({
+          history: [
+            { role: "user", text: "First question" },
+            { role: "assistant", text: "First reply" },
+            { role: "user", text: "It's 2017. Dated question" },
+          ],
+          model: "gavin-voice-classic",
+          question: "Follow-up",
+        })
+      ).toEqual({ _tag: "available", text: "A reply." });
+      expect(send).toHaveBeenCalledExactlyOnceWith(
+        new URL("/v1/chat/completions", config.classic.base),
+        expect.objectContaining({
+          body: json({
+            max_tokens: 500,
+            messages: [
+              { content: "It's 2014. First question", role: "user" },
+              { content: "First reply", role: "assistant" },
+              { content: "It's 2017. Dated question", role: "user" },
+              { content: "It's 2014. Follow-up", role: "user" },
+            ],
+            stream: false,
+          }),
+        })
+      );
+      expect(
+        yield* models.chat({ history: [], model: "other", question: "Hi" })
+      ).toEqual({ _tag: "unconfigured" });
+      expect(send).toHaveBeenCalledTimes(1);
+    })
+);
 
 it.effect(
   "classifies against the configured service without persisting email text",

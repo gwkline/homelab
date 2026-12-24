@@ -1,5 +1,6 @@
 import { appendFile } from "node:fs/promises";
 
+import type { AskInput } from "@homelab/api/ask";
 import type {
   EmailFeedback,
   EmailInput,
@@ -8,40 +9,11 @@ import type {
   VoiceInput,
 } from "@homelab/api/models";
 import { EmailPrediction } from "@homelab/api/models";
-import { Config, Context, Effect, Layer, Schema, Semaphore } from "effect";
+import { Context, Effect, Layer, Schema, Semaphore } from "effect";
 
+import type { Endpoint, ModelConfig } from "./model-config.ts";
+import { modelConfig } from "./model-config.ts";
 import { readModelResponse } from "./model-response.ts";
-
-interface Endpoint {
-  readonly base: string;
-  readonly device?: string;
-  readonly version?: string;
-}
-
-interface ModelConfig {
-  readonly classic: Endpoint;
-  readonly current: Endpoint;
-  readonly email: Endpoint;
-  readonly feedbackPath: string;
-}
-
-const setting = (name: string) =>
-  Config.String(name).pipe(Config.withDefault(""));
-
-const modelConfig = Effect.all({
-  classic: Effect.all({
-    base: setting("CONSOLE_MODELS_VOICE_CLASSIC_URL"),
-    device: setting("CONSOLE_MODELS_VOICE_DEVICE"),
-    version: setting("CONSOLE_MODELS_VOICE_CLASSIC_VERSION"),
-  }),
-  current: Effect.all({
-    base: setting("CONSOLE_MODELS_VOICE_CURRENT_URL"),
-    device: setting("CONSOLE_MODELS_VOICE_DEVICE"),
-    version: setting("CONSOLE_MODELS_VOICE_CURRENT_VERSION"),
-  }),
-  email: Effect.all({ base: setting("CONSOLE_MODELS_EMAIL_URL") }),
-  feedbackPath: setting("CONSOLE_MODELS_FEEDBACK_PATH"),
-});
 
 const metadata = Schema.Struct({
   inference_device: Schema.optional(Schema.String),
@@ -159,13 +131,66 @@ const cardFor = (
     })
   );
 
+const voiceModels = [
+  { id: "gavin-voice", label: "Gavin Voice · Current", register: "current" },
+  {
+    id: "gavin-voice-classic",
+    label: "Gavin Voice · Classic",
+    register: "classic",
+  },
+] as const;
+
+const classicPrompt = (text: string) =>
+  /^It['’]s \d{4}\./iu.test(text.trimStart()) ? text : `It's 2014. ${text}`;
+
 export const makeModelInference = (
   config: ModelConfig,
   send = fetch,
   append = appendFile
 ) => {
   const feedbackLock = Semaphore.makeUnsafe(1);
+  const completeVoice = (
+    register: "current" | "classic",
+    messages: readonly { readonly content: string; readonly role: string }[]
+  ) =>
+    upstream(
+      config[register].base,
+      "/v1/chat/completions",
+      send,
+      { max_tokens: 500, messages, stream: false },
+      60_000
+    ).pipe(
+      Effect.map((result) => {
+        if (result._tag !== "available") {
+          return result;
+        }
+        const draft = decodeCompletion(result.data);
+        const text =
+          draft._tag === "Some"
+            ? draft.value.choices[0]?.message.content.trim()
+            : undefined;
+        return text
+          ? ({ _tag: "available", text: text.slice(0, 4000) } as const)
+          : unreachable;
+      })
+    );
   return {
+    chat: ({ history, model, question }: AskInput) => {
+      const option = voiceModels.find(({ id }) => id === model);
+      const messages = [...history, { role: "user", text: question }] as const;
+      return option === undefined
+        ? Effect.succeed(unconfigured)
+        : completeVoice(
+            option.register,
+            messages.map(({ role, text }) => ({
+              content:
+                option.register === "classic" && role === "user"
+                  ? classicPrompt(text)
+                  : text,
+              role,
+            }))
+          );
+    },
     classify: (email: EmailInput) =>
       upstream(config.email.base, "/predict", send, email, 20_000).pipe(
         Effect.map((result) => {
@@ -186,42 +211,15 @@ export const makeModelInference = (
       return Effect.forEach(
         registers,
         (register) =>
-          upstream(
-            config[register].base,
-            "/v1/chat/completions",
-            send,
+          completeVoice(register, [
             {
-              max_tokens: 500,
-              messages: [
-                {
-                  content:
-                    register === "classic"
-                      ? `It's ${input.year}. ${input.prompt}`
-                      : input.prompt,
-                  role: "user",
-                },
-              ],
-              stream: false,
+              content:
+                register === "classic"
+                  ? `It's ${input.year}. ${input.prompt}`
+                  : input.prompt,
+              role: "user",
             },
-            60_000
-          ).pipe(
-            Effect.map((result) => {
-              if (result._tag !== "available") {
-                return { register, result };
-              }
-              const draft = decodeCompletion(result.data);
-              const text =
-                draft._tag === "Some"
-                  ? draft.value.choices[0]?.message.content.trim()
-                  : undefined;
-              return {
-                register,
-                result: text
-                  ? ({ _tag: "available", text } as const)
-                  : unreachable,
-              };
-            })
-          ),
+          ]).pipe(Effect.map((result) => ({ register, result }))),
         { concurrency: 2 }
       );
     },
@@ -273,6 +271,11 @@ export const makeModelInference = (
         Effect.orElseSucceed(() => "unreachable" as const)
       );
     },
+    voiceOptions: voiceModels.flatMap(({ id, label, register }) =>
+      target(config[register].base, "/v1/chat/completions") === null
+        ? []
+        : [{ id, label, source: "voice" as const }]
+    ),
   };
 };
 

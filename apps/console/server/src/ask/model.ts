@@ -48,7 +48,9 @@ interface ModelInput {
 
 type Model = (input: ModelInput) => Effect.Effect<ModelReply | null>;
 
-type Selection = Pick<AskInput, "model" | "source">;
+type Selection = Pick<AskInput, "model"> & {
+  readonly source?: "homelab" | "mac";
+};
 
 interface Answer {
   readonly model: string;

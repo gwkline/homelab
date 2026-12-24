@@ -8,9 +8,11 @@
 export const lucideIcons: Readonly<Record<string, string>> = {
   activity:
     '<path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2" />',
+  arrowUp: '<path d="M12 19V5m-7 7 7-7 7 7" />',
   check: '<path d="M20 6 9 17l-5-5" />',
   chevronDown: '<path d="m6 9 6 6 6-6" />',
   chevronRight: '<path d="m9 18 6-6-6-6" />',
+  chevronUp: '<path d="m18 15-6-6-6 6" />',
   clock:
     '<circle cx="12" cy="12" r="10" />\n  <polyline points="12 6 12 12 16 14" />',
   command:

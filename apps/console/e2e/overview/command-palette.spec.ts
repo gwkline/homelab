@@ -133,6 +133,7 @@ test("the palette keeps common technical route names searchable", async ({
     ["events", "Activity"],
     ["activity", "Activity"],
     ["knowledge", "Knowledge"],
+    ["models", "Chat"],
   ]) {
     await input.fill(query);
     await expect(

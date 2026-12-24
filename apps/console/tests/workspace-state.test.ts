@@ -6,18 +6,31 @@ import {
   routeOfCommand,
 } from "../web/src/shell/command-index.ts";
 import {
-  chatTabOf,
+  isChatRoute,
   panelLocationOf,
   panelRouteOf,
   sameRoute,
+  toggleFullChat,
 } from "../web/src/shell/workspace-state.ts";
 
-it("selects the requested Chat deep link and keeps local tabs on panel routes", () => {
-  const overview = AppRoute.Overview({});
-  expect(chatTabOf(overview)).toBe("chat");
-  expect(chatTabOf(AppRoute.Models({}))).toBe("models");
-  expect(chatTabOf(overview, "models")).toBe("models");
-  expect(chatTabOf(AppRoute.Ask({}), "models")).toBe("chat");
+it("opens Chat from both the current and legacy deep links", () => {
+  expect(isChatRoute(AppRoute.Overview({}))).toBe(false);
+  expect(isChatRoute(AppRoute.Models({}))).toBe(true);
+  expect(isChatRoute(AppRoute.Ask({}))).toBe(true);
+});
+
+it("opens Chat across viewport sizes and restores the Console panel on exit", () => {
+  const expanded = toggleFullChat(false);
+  expect(expanded).toEqual({
+    chatOpen: true,
+    fullChat: true,
+    narrowChat: true,
+  });
+  expect(toggleFullChat(expanded.fullChat)).toEqual({
+    chatOpen: true,
+    fullChat: false,
+    narrowChat: false,
+  });
 });
 
 it("compares decoded routes and leaves the panel location unchanged for fragments and Chat links", () => {
@@ -50,13 +63,11 @@ it("preserves the routes of consolidated views in Console search", () => {
   expect(commands).toEqual(
     expect.arrayContaining([
       expect.objectContaining({ title: "Chat" }),
-      expect.objectContaining({ title: "Chat: Models" }),
       expect.objectContaining({ title: "Activity: Live logs" }),
       expect.objectContaining({ title: "Apps: T3 Code" }),
       expect.objectContaining({ title: "Apps: Hermes" }),
     ])
   );
-  expect(routeOfCommand("route:models")?._tag).toBe("Models");
   expect(routeOfCommand("route:logs")?._tag).toBe("Logs");
   expect(routeOfCommand("route:hermes")?._tag).toBe("Hermes");
   expect(routeOfCommand("route:missing")).toBeUndefined();

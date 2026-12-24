@@ -1,5 +1,4 @@
 import type { PodsWatch } from "@homelab/api/machines";
-import { Schema } from "effect";
 
 import type { Reading } from "../data/reading.ts";
 import { issueKindsOf } from "../issues/issues-data.ts";
@@ -8,17 +7,11 @@ import { AppRoute } from "../registry/routes.ts";
 export const isChatRoute = (route: { readonly _tag: string }) =>
   route._tag === "Ask" || route._tag === "Models";
 
-export const ChatTab = Schema.Literals(["chat", "models"]);
-
-export const chatTabOf = (
-  route: AppRoute,
-  previous: typeof ChatTab.Type = "chat"
-) => {
-  if (route._tag === "Models") {
-    return "models";
-  }
-  return route._tag === "Ask" ? "chat" : previous;
-};
+export const toggleFullChat = (fullChat: boolean) => ({
+  chatOpen: true,
+  fullChat: !fullChat,
+  narrowChat: !fullChat,
+});
 
 export const sameRoute = (left: AppRoute, right: AppRoute) =>
   left._tag === right._tag && AppRoute.print(left) === AppRoute.print(right);

@@ -1,4 +1,4 @@
-# Console model playgrounds
+# Console model inference
 
 Console proxies inference server-side. Browser requests use the Console's existing same-origin, allowlisted tailnet login. The browser never receives model endpoint addresses. Console does not log or store inference inputs or outputs.
 
@@ -20,9 +20,13 @@ Supply these values in the optional `console-voice-endpoints` ConfigMap in `agen
 
 Each origin serves `GET /health` and `POST /v1/chat/completions`. The email classifier's base is configured via `CONSOLE_MODELS_EMAIL_URL` and its `/readyz` and `/predict` endpoints report its status and inference metadata.
 
+Configured Gavin Voice registers appear in the Console Chat model picker. Agent clients using an allowlisted Console bearer token can discover the email classifier at `GET /api/tools` and invoke `POST /api/tools/classify-email` with `subject`, `sender`, and `body_preview`. This runs a prediction only; it does not act on mail or save feedback.
+
+To enable agent bearer access, provision `console-tool-auth/tokens` in 1Password and have an operator apply the reviewed `console-tool-auth` ExternalSecret in `agents`. The deployer rolls out the Console Deployment but does not apply its ExternalSecrets. Agents must reach Console through its private Tailscale ingress. Until the optional Secret is synced, bearer calls are denied; allowlisted browser access is unchanged.
+
 ## Corrected examples
 
-Only **Flag misclassification** writes email text: it appends a corrected example to `/model-feedback/console-feedback.jsonl` on the private Console PVC. To use flags on the next v4 neural run, copy the file directly into the private training home (where `EMAIL_CLASSIFIER_HOME` points), not the git checkout:
+The existing `SaveEmailFeedback` RPC appends corrected examples to `/model-feedback/console-feedback.jsonl` on the private Console PVC. To use previously saved feedback on the next v4 neural run, copy the file directly into the private training home (where `EMAIL_CLASSIFIER_HOME` points), not the git checkout:
 
 ```sh
 umask 077

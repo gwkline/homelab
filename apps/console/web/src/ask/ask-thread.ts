@@ -1,4 +1,5 @@
 import { AskResult } from "@homelab/api/ask";
+import type { AskModelSource } from "@homelab/api/ask";
 import { StatusBadge } from "@homelab/design/Status";
 import { Schema } from "effect";
 import type { Html } from "effect/ui/html";
@@ -8,8 +9,12 @@ export const exchange = Schema.Struct({
   result: Schema.NullOr(AskResult),
 });
 
-const badgeLabel = (model: string, source?: "homelab" | "mac") =>
-  source ? `${model} · ${source === "mac" ? "Mac" : "Homelab"}` : model;
+const badgeLabel = (model: string, source?: AskModelSource) => {
+  if (source === "voice") {
+    return model === "gavin-voice-classic" ? "Classic" : "Current";
+  }
+  return source ? `${model} · ${source === "mac" ? "Mac" : "Homelab"}` : model;
+};
 
 const answer = <M>(
   h: Html.H<M>,
@@ -19,18 +24,21 @@ const answer = <M>(
     .class("ask-answer")
     .children(
       h.p.class("ask-answer-text").children(result.answer),
-      h.details.children(
-        h.summary.children(`Sources (${result.evidence.length}) and coverage`),
-        h.ul.children(
-          result.evidence.map(({ href, label, summary }) =>
-            h.li.children(
-              h.a.attr("href", href).children(label),
-              h.p.children(summary)
+      (result.evidence.length > 0 || result.coverage.length > 0) &&
+        h.details.children(
+          h.summary.children(
+            `Sources (${result.evidence.length}) and coverage`
+          ),
+          h.ul.children(
+            result.evidence.map(({ href, label, summary }) =>
+              h.li.children(
+                h.a.attr("href", href).children(label),
+                h.p.children(summary)
+              )
             )
-          )
-        ),
-        h.ul.children(result.coverage.map((source) => h.li.children(source)))
-      )
+          ),
+          h.ul.children(result.coverage.map((source) => h.li.children(source)))
+        )
     );
 
 const reply = <M>(h: Html.H<M>, result: AskResult | null) => {
@@ -39,7 +47,7 @@ const reply = <M>(h: Html.H<M>, result: AskResult | null) => {
       .class("ask-thinking")
       .children(
         h.span.attr("aria-hidden", "true").class("ask-thinking-dot"),
-        "Gathering evidence and waiting for an answer…"
+        "Waiting for an answer…"
       );
   }
   if (result._tag === "unavailable") {
@@ -69,7 +77,11 @@ export const AskThread = <M>(
                 h.div
                   .class("ask-reply-heading")
                   .children(
-                    h.strong.children("Homelab"),
+                    h.strong.children(
+                      result?._tag === "answered" && result.source === "voice"
+                        ? "Gavin Voice"
+                        : "Assistant"
+                    ),
                     result?._tag === "answered" &&
                       result.model &&
                       StatusBadge(
