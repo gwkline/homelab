@@ -37,7 +37,7 @@
       "entry": [
         "src/*.ts",
         "tests/*.test.ts",
-        "kind/gen-seed.mjs",
+        "kind/gen-seed.ts",
         "src/kinds/*.ts"
       ],
       "ignoreDependencies": ["lucide-static"]
