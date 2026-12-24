@@ -64,6 +64,27 @@ describe("Knowledge Markdown", () => {
   );
 
   it.effect(
+    "closes a tilde fence only on matching tildes of sufficient length",
+    () =>
+      Effect.gen(function* () {
+        const html = yield* htmlOf(
+          [
+            "Before",
+            "~~~~sh",
+            "  echo *literal*",
+            "~~~",
+            "````",
+            "~~~~~",
+            "After",
+          ].join("\n")
+        );
+        expect(html).toContain(
+          "<p>Before</p><pre><code>  echo *literal*\n~~~\n````</code></pre><p>After</p>"
+        );
+      })
+  );
+
+  it.effect(
     "leaves raw HTML and invalid links as text and keeps clipped fences literal",
     () =>
       Effect.gen(function* () {

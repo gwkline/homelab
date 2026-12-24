@@ -34,7 +34,7 @@ const inline = <M>(h: Html.H<M>, text: string): View.Children<M, never> => {
   return children;
 };
 
-const fence = /^\s{0,3}(?<marker>`{3,})(?<info>[^`]*)$/u;
+const fence = /^\s{0,3}(?<marker>`{3,}(?!.*`)|~{3,})(?<info>.*)$/u;
 const heading = /^\s{0,3}(?<marker>#{1,6})\s+(?<text>.*)$/u;
 const unordered = /^\s{0,3}[-*]\s+(?<text>.*)$/u;
 const ordered = /^\s{0,3}(?<number>\d{1,9})\.\s+(?<text>.*)$/u;
@@ -61,7 +61,11 @@ const readBlock = (
   return matches;
 };
 
-const readFence = (lines: readonly string[], start: number, length: number) => {
+const readFence = (
+  lines: readonly string[],
+  start: number,
+  opening: string
+) => {
   const code: string[] = [];
   let end = start + 1;
   while (end < lines.length) {
@@ -69,7 +73,7 @@ const readFence = (lines: readonly string[], start: number, length: number) => {
     end += 1;
     const closing = fence.exec(content)?.groups;
     if (
-      (closing?.marker?.length ?? 0) >= length &&
+      (closing?.marker ?? "").startsWith(opening) &&
       closing?.info?.trim() === ""
     ) {
       break;
@@ -108,7 +112,7 @@ export const renderMarkdown = <M>(
     }
     const opening = fence.exec(line)?.groups?.marker;
     if (opening !== undefined) {
-      const { code, end } = readFence(lines, index, opening.length);
+      const { code, end } = readFence(lines, index, opening);
       blocks.push(h.pre.children(h.code.children(code)));
       index = end;
       continue;
