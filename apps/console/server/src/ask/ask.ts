@@ -16,7 +16,7 @@ const acknowledgment =
 const casualCorrection =
   /^(?:(?:nah|nope|bruh) )?i (?:mean|said) (?<phrase>.+)$/u;
 
-const isCasualTurn = (query: string) => {
+const casualKind = (query: string) => {
   const message = query
     .toLowerCase()
     .replaceAll("’", "'")
@@ -25,11 +25,26 @@ const isCasualTurn = (query: string) => {
     .trim();
   const correction = casualCorrection.exec(message)?.groups?.phrase;
   const phrase = correction ?? message;
-  return (
+  if (
     greeting.test(phrase) ||
-    acknowledgment.test(phrase) ||
-    (correction !== undefined && /^(?:just saying hi|bitch?)$/u.test(phrase))
+    (correction !== undefined &&
+      (acknowledgment.test(phrase) ||
+        /^(?:just saying hi|bitch?)$/u.test(phrase)))
+  ) {
+    return "casual";
+  }
+  return acknowledgment.test(phrase) ? "acknowledgment" : "other";
+};
+
+const isCasualTurn = (query: string, history: AskInput["history"]) => {
+  const kind = casualKind(query);
+  if (kind !== "acknowledgment") {
+    return kind === "casual";
+  }
+  const previous = history.findLast(
+    ({ role, text }) => role === "user" && casualKind(text) !== "acknowledgment"
   );
+  return previous === undefined || casualKind(previous.text) === "casual";
 };
 
 export const askHandlers = AskRpcs.toLayer(
@@ -63,7 +78,7 @@ export const askHandlers = AskRpcs.toLayer(
               }
             : { _tag: "unavailable" };
         }
-        const { coverage, evidence, proposals } = isCasualTurn(query)
+        const { coverage, evidence, proposals } = isCasualTurn(query, history)
           ? { coverage: [], evidence: [], proposals: [] }
           : yield* gatherEvidence(query, history, {
               knowledgeSearch,

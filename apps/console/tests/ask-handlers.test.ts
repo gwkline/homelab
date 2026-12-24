@@ -176,6 +176,53 @@ it.effect("answers casual follow-ups without fetching homelab evidence", () => {
   }).pipe(Effect.provide(handlers), Effect.scoped);
 });
 
+it.effect("grounds acknowledgments that follow a homelab question", () => {
+  const { ask, handlers, knowledge, machines, pods, source } = setup();
+  return Effect.gen(function* () {
+    const client = yield* RpcTest.makeClient(AskRpcs);
+    const question = "Yes";
+    const history = [
+      { role: "user", text: "Which pods are unhealthy?" },
+      {
+        role: "assistant",
+        text: "Would you like me to check live pod health?",
+      },
+    ] as const;
+    const grounded = yield* client.AskHomelab({ history, question });
+    expect(grounded).toMatchObject({ _tag: "answered", evidence: [source] });
+    expect(ask).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        evidence: expect.arrayContaining([
+          expect.objectContaining({ id: "pods" }),
+        ]),
+        history,
+        question,
+      }),
+      { model: undefined }
+    );
+    expect(knowledge).toHaveBeenCalledExactlyOnceWith({
+      mode: "hybrid",
+      query: question,
+      topK: 5,
+    });
+    expect(machines).toHaveBeenCalledTimes(1);
+    expect(pods).toHaveBeenCalledTimes(1);
+
+    const casual = yield* client.AskHomelab({
+      history: [...history, { role: "user", text: "Hello" }],
+      question,
+    });
+    expect(casual).toMatchObject({
+      _tag: "answered",
+      coverage: [],
+      evidence: [],
+    });
+    expect(knowledge).toHaveBeenCalledTimes(1);
+    expect(machines).toHaveBeenCalledTimes(1);
+    expect(pods).toHaveBeenCalledTimes(1);
+  }).pipe(Effect.provide(handlers), Effect.scoped);
+});
+
 it.effect(
   "returns unavailable for a blank turn or a failed casual reply",
   () => {
