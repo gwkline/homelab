@@ -79,7 +79,7 @@ jobs:
           changed deploy clusters 'scripts/ci/manifest-smoke*.ts' packages/process package.json package-lock.json
 
           flag=bootstrap_iac
-          changed tools/bootstrap-iac tools/host-ops/src/versions.ts deploy/eso deploy/cnpg deploy/image-policy deploy/operator-policies deploy/policies deploy/tailscale packages/process package.json package-lock.json tsconfig.base.json
+          changed tools/bootstrap-iac tools/host-ops/src/versions.ts deploy/components/labels deploy/eso deploy/cnpg deploy/image-policy deploy/operator-policies deploy/policies deploy/tailscale packages/process package.json package-lock.json tsconfig.base.json
 
           console_paths=(apps/console packages/fixtures packages/k8s packages/design package.json package-lock.json tsconfig.base.json)
           flag=console_e2e
