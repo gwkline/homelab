@@ -23,6 +23,7 @@ const EXTRA_BASES = [
   "deploy/cnpg/base",
   "deploy/operator-policies/base",
   "deploy/knowledge/base",
+  "deploy/chat-model/base",
   "deploy/executor/base",
 ] as const;
 const DEPLOYER_MAX_AGE_SECS = 540;

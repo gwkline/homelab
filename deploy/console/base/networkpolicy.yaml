@@ -115,6 +115,24 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
+  name: console-to-chat-model
+  namespace: agents
+spec:
+  podSelector:
+    matchLabels:
+      app: console
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: chat-model
+      ports:
+        - { protocol: TCP, port: 8080 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
   name: console-to-email-classifier
   namespace: agents
 spec:

@@ -1,0 +1,131 @@
+# llama.cpp serving Ask's chat model on gkline-desktop's RTX 3060 Ti.
+# Host prerequisite and apply order: ../README.md.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chat-model
+  namespace: agents
+spec:
+  replicas: 1
+  # One GPU and one RWO volume: never run two copies side by side.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: chat-model
+  template:
+    metadata:
+      labels:
+        app: chat-model
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: gkline-desktop
+      # k3s creates this RuntimeClass; the node needs nvidia-container-toolkit.
+      # There is no device plugin, so the image's NVIDIA_VISIBLE_DEVICES=all
+      # is what hands it the GPU.
+      runtimeClassName: nvidia
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: fetch-model
+          image: ghcr.io/ggml-org/llama.cpp:server-cuda-b13681@sha256:c6ad467a2ce52c369a72e9f81140c0ebfd725b176f1351dfdb247d8d96d79f47
+          command:
+            - /bin/bash
+            - -euc
+            - |
+              file=/models/Qwen3-8B-Q4_K_M.gguf
+              sha=d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785
+              if [ -f "$file" ] && echo "$sha  $file" | sha256sum -c -; then exit 0; fi
+              curl -fL --retry 5 --retry-all-errors -C - -o "$file.part" \
+                https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/7c41481f57cb95916b40956ab2f0b139b296d974/Qwen3-8B-Q4_K_M.gguf
+              if ! echo "$sha  $file.part" | sha256sum -c -; then
+                rm "$file.part"
+                exit 1
+              fi
+              mv "$file.part" "$file"
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 1Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - name: models
+              mountPath: /models
+      containers:
+        - name: llama-server
+          image: ghcr.io/ggml-org/llama.cpp:server-cuda-b13681@sha256:c6ad467a2ce52c369a72e9f81140c0ebfd725b176f1351dfdb247d8d96d79f47
+          # GPU layers are left unset: llama.cpp fits as many as the free VRAM
+          # holds (the email classifier shares the card) and runs the rest on
+          # CPU instead of failing to start.
+          args:
+            - --model
+            - /models/Qwen3-8B-Q4_K_M.gguf
+            - --alias
+            - qwen3:8b
+            - --ctx-size
+            - "12288"
+            - --parallel
+            - "1"
+            - --cache-type-k
+            - q8_0
+            - --cache-type-v
+            - q8_0
+            # Thinking would spend Ask's output budget before any answer.
+            - --reasoning
+            - "off"
+            - --no-ui
+          ports:
+            - name: http
+              containerPort: 8080
+          resources:
+            requests:
+              cpu: 500m
+              memory: 2Gi
+            limits:
+              memory: 12Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+            readOnlyRootFilesystem: true
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            failureThreshold: 60
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            failureThreshold: 6
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+          volumeMounts:
+            - name: models
+              mountPath: /models
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: models
+          persistentVolumeClaim:
+            claimName: chat-model-weights
+        - name: tmp
+          emptyDir: {}

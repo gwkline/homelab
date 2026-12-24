@@ -55,6 +55,13 @@ spec:
               value: http://knowledge-retrieval-http.agents.svc.cluster.local:3000
             - name: CONSOLE_KNOWLEDGE_NAMESPACE
               value: personal
+            - name: CONSOLE_ASK_MODEL_URL
+              value: http://chat-model.agents.svc.cluster.local:8080/v1/chat/completions
+            - name: CONSOLE_ASK_MODEL
+              value: qwen3:8b
+            # Layers that don't fit on the GPU run on CPU, which is slow.
+            - name: CONSOLE_ASK_TIMEOUT_SECONDS
+              value: "90"
             - name: CONSOLE_MODELS_EMAIL_URL
               value: http://email-classifier.email-agent.svc.cluster.local
             - name: CONSOLE_MODELS_FEEDBACK_PATH

@@ -152,6 +152,12 @@ Then prove Postgres from the repo root with Node 24 and the repo dependencies in
   ./tools/postgres-ops/src/smoke.ts verify
 ```
 
+Ask's chat model is also outside the core set. Set up the GPU on `gkline-desktop` first ([deploy/chat-model/README.md](../deploy/chat-model/README.md)), then:
+
+```sh
+kubectl apply -k deploy/chat-model/base
+```
+
 `deploy/executor` is not deployed: its tailnet Service is still a LoadBalancer, whose privileged proxy the `tailscale` namespace rejects ([deploy/tailscale/README.md](../deploy/tailscale/README.md#how-exposure-works)).
 
 ### 3.10 Recreated state
