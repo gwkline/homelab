@@ -125,6 +125,15 @@ const tsFixturesName = "TypeScript fixture tests";
 const workerJobFixture = "apps/factory/orchestrator/tests/worker-job.test.ts";
 const workerJobRunner =
   "node_modules/.bin/vitest run --project factory-orchestrator";
+const migratedVitestFixtures = [
+  [workerJobRunner, "apps/factory/orchestrator/tests/tick-cli.test.ts"],
+  [
+    "node_modules/.bin/vitest run --project factory-worker --project shared",
+    "apps/factory/worker/tests/context-eval.test.ts",
+    "apps/factory/worker/tests/prepare.test.ts",
+    "apps/shared/tests/work-resource-guard.test.ts",
+  ],
+] as const;
 const nodeFixtureFiles = [
   "apps/factory/worker/tests/brief-validation.test.ts",
   "apps/factory/worker/tests/entrypoint.test.ts",
@@ -163,6 +172,23 @@ const tsFixtureProblems = (step: Step | undefined) => {
     problems.push(
       `${tsFixturesJob}: TypeScript fixtures must run ${workerJobFixture} with Vitest`
     );
+  }
+  for (const [runner, ...fixtures] of migratedVitestFixtures) {
+    const args = new Set(
+      run.split("\n").flatMap((line) => {
+        const command = line.trim();
+        return command.startsWith(`${runner} `)
+          ? command.slice(runner.length).trim().split(/\s+/u)
+          : [];
+      })
+    );
+    for (const fixture of fixtures) {
+      if (!args.has(fixture)) {
+        problems.push(
+          `${tsFixturesJob}: TypeScript fixtures must run ${fixture} with Vitest`
+        );
+      }
+    }
   }
   const nodeArgs = new Set(
     run.split("\n").flatMap((line) => {
@@ -1145,7 +1171,6 @@ const scopeFixtures: readonly [
     {
       photos: true,
       photosRuntime: true,
-      shellFixtures: true,
       workspaces: ["apps/photos"],
     },
   ],
@@ -1159,7 +1184,7 @@ const scopeFixtures: readonly [
       "deploy/kured/base/kustomization.yaml",
       "deploy/kured/base/upstream.yaml",
     ],
-    {},
+    { workspaces: ["scripts/ci"] },
   ],
   [["deploy/nas-backup/README.md", "deploy/nas-backup/base/jobs.yaml"], {}],
   [
@@ -1167,7 +1192,7 @@ const scopeFixtures: readonly [
       "deploy/kured/base/upstream.yaml",
       "clusters/home/base/kustomization.yaml",
     ],
-    { photos: true, typescriptFixtures: true },
+    { photos: true, typescriptFixtures: true, workspaces: ["scripts/ci"] },
   ],
   [["deploy/knowledge/base/netpol.yaml"], { typescriptFixtures: true }],
   [["deploy/eso/base/eso.yaml"], { typescriptFixtures: true }],
@@ -1175,7 +1200,22 @@ const scopeFixtures: readonly [
     ["deploy/components/labels/kustomization.yaml"],
     { photos: true, typescriptFixtures: true },
   ],
-  [["tools/resource-guard/build.sh"], { shellFixtures: true }],
+  [
+    ["tools/resource-guard/build.sh"],
+    { shellFixtures: false, typescriptFixtures: true },
+  ],
+  [
+    ["tools/build-shims/install-main.ts"],
+    { shellFixtures: false, typescriptFixtures: true },
+  ],
+  [
+    ["apps/shared/tests/work-resource-guard.test.ts"],
+    { shellFixtures: false, typescriptFixtures: true },
+  ],
+  [
+    ["apps/shared/skills-lib.sh"],
+    { shellFixtures: true, typescriptFixtures: true },
+  ],
   [["deploy/example/tests/smoke.test.sh"], { shellFixtures: true }],
   [["scripts/run-shell-fixtures.sh"], { shellFixtures: true }],
   [
@@ -1257,7 +1297,7 @@ const scopeFixtures: readonly [
     ["apps/factory/lib/labels.json"],
     {
       console: false,
-      shellFixtures: true,
+      shellFixtures: false,
       typescriptFixtures: true,
       workspaces: [
         "apps/factory/collector",
@@ -1271,14 +1311,14 @@ const scopeFixtures: readonly [
     ["deploy/factory/base/profile-code-pr.yaml"],
     {
       photos: true,
-      shellFixtures: true,
+      shellFixtures: false,
       typescriptFixtures: true,
       workspaces: ["apps/factory/orchestrator"],
     },
   ],
   [
     ["apps/factory/worker/lifecycle.ts"],
-    { shellFixtures: true, typescriptFixtures: true },
+    { shellFixtures: false, typescriptFixtures: true },
   ],
   [
     ["apps/console/web/src/shell.ts"],
@@ -1416,7 +1456,18 @@ const checkWorkflowFixtures = (
   directories: readonly string[]
 ) => {
   const fixtureSuite = needed(vitestFixtureSuites[0], "Vitest fixture suite");
+  const missingMigratedFixtures = migratedVitestFixtures.flatMap(
+    ([, ...paths]) =>
+      paths.map((fixture): [Workflow, string] => [
+        changedTypeScriptFixtures(workflow, (step) => ({
+          ...step,
+          run: String(step.run).replace(fixture, ""),
+        })),
+        `TypeScript fixtures must run ${fixture} with Vitest`,
+      ])
+  );
   const fixtures: [Workflow, string][] = [
+    ...missingMigratedFixtures,
     [missingUnitFixture(workflow), "Unit tests (including Console)"],
     [
       missingUnitDependencyFixture(workflow),
