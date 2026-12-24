@@ -304,6 +304,44 @@ test("429 with Retry-After waits the requested seconds then succeeds", async () 
   assert.deepEqual(sleeps, [2000]);
 });
 
+test("403 with HTTP-date Retry-After retries using the clock and cap", async () => {
+  const cases = [
+    { header: "Thu, 01 Jan 1970 00:00:04 GMT", maxWaitMs: 5000, wait: 2500 },
+    { header: "Thu, 01 Jan 1970 00:00:04 GMT", maxWaitMs: 1000, wait: 1000 },
+    { header: "Thu, 01 Jan 1970 00:00:01 GMT", maxWaitMs: 5000, wait: 1 },
+  ];
+  for (const { header, maxWaitMs, wait } of cases) {
+    let calls = 0;
+    const { client: c, sleeps } = client(
+      () => {
+        calls += 1;
+        return calls === 1
+          ? { headers: { "retry-after": header }, status: 403 }
+          : listPage([]);
+      },
+      { maxWaitMs }
+    );
+    const result = await c.listOpenIssues("o/r");
+    assert.equal(result.pages, 1);
+    assert.equal(calls, 2);
+    assert.deepEqual(sleeps, [wait]);
+  }
+});
+
+test("403 with invalid Retry-After remains a permanent error", async () => {
+  const {
+    client: c,
+    requests,
+    sleeps,
+  } = client(() => ({
+    headers: { "retry-after": "invalid" },
+    status: 403,
+  }));
+  await assert.rejects(c.listOpenIssues("o/r"), /HTTP 403/u);
+  assert.equal(requests.length, 1);
+  assert.deepEqual(sleeps, []);
+});
+
 test("5xx errors retry with capped exponential backoff then succeed", async () => {
   let calls = 0;
   const { client: c, sleeps } = client(() => {

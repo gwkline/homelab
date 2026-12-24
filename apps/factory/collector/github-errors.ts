@@ -14,6 +14,7 @@ export class GitHubError extends Data.TaggedError("GitHubError")<{
   readonly kind: GitHubErrorKind;
   readonly message: string;
   readonly rateLimitResetSeconds?: number;
+  readonly retryAfterAtMillis?: number;
   readonly retryAfterSeconds?: number;
   readonly status: number;
 }> {}

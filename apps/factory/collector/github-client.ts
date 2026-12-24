@@ -75,6 +75,11 @@ const headerSeconds = (
 const classifyFailure = (response: HttpClientResponse.HttpClientResponse) => {
   const { status } = response;
   const retryAfterSeconds = headerSeconds(response, "retry-after");
+  const retryAfter = headerValue(response, "retry-after");
+  const retryAfterAtMillis =
+    retryAfterSeconds === undefined && retryAfter !== null
+      ? Date.parse(retryAfter)
+      : Number.NaN;
   const primaryLimit =
     (status === 403 || status === 429) &&
     headerValue(response, "x-ratelimit-remaining") === "0";
@@ -83,12 +88,14 @@ const classifyFailure = (response: HttpClientResponse.HttpClientResponse) => {
     : undefined;
   const hints = {
     ...(rateLimitResetSeconds === undefined ? {} : { rateLimitResetSeconds }),
+    ...(Number.isFinite(retryAfterAtMillis) ? { retryAfterAtMillis } : {}),
     ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }),
   };
   if (
     primaryLimit ||
     status === 429 ||
-    (status === 403 && retryAfterSeconds !== undefined)
+    (status === 403 &&
+      (retryAfterSeconds !== undefined || Number.isFinite(retryAfterAtMillis)))
   ) {
     return new GitHubError({
       ...hints,
@@ -278,6 +285,9 @@ export const makeGitHubClient = Effect.fnUntraced(function* makeGitHubClient(
               Math.max(
                 backoffMs * 2 ** (attempt - 1),
                 (error.retryAfterSeconds ?? 0) * 1000,
+                error.retryAfterAtMillis === undefined
+                  ? 0
+                  : error.retryAfterAtMillis - now,
                 error.kind === "rate-limit"
                   ? (error.rateLimitResetSeconds ?? 0) * 1000 - now
                   : 0
