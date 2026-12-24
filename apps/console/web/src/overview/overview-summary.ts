@@ -84,10 +84,18 @@ export const summaryPanel = <M>(h: Html.H<M>, sources: readonly Source[]) =>
 
 export const listHrefs = {
   Apps: () => AppRoute.Workloads.href({ params: { "*": "" } }),
-  Automations: (attention: boolean) =>
-    AppRoute.Jobs.href(attention ? { search: { status: "failed" } } : {}),
-  Machines: (attention: boolean) =>
+  // One outcome filter cannot hold both kinds, so a mix opens every run.
+  Automations: (findings: readonly Finding[]) => {
+    const unknown = findings.filter((item) => item.unknown).length;
+    if (!findings.length || (unknown && unknown < findings.length)) {
+      return AppRoute.Jobs.href({});
+    }
+    return AppRoute.Jobs.href({
+      search: { status: unknown ? "unknown" : "failed" },
+    });
+  },
+  Machines: (findings: readonly Finding[]) =>
     AppRoute.Machines.href(
-      attention ? { search: { readiness: "not-ready" } } : {}
+      findings.length ? { search: { readiness: "not-ready" } } : {}
     ),
 };

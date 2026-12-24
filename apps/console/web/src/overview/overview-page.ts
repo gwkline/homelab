@@ -77,13 +77,13 @@ const sourcesOf = (
     kind: string,
     state: SourceState,
     total: number | undefined,
-    listHref: (attention: boolean) => string
+    listHref: (findings: readonly Finding[]) => string
   ): Source => {
     const findings = known.filter((item) => item.kind === kind);
     return {
       findings,
       label,
-      listHref: listHref(findings.length > 0),
+      listHref: listHref(findings),
       state,
       total: total ?? null,
     };
