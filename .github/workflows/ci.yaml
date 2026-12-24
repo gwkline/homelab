@@ -167,7 +167,8 @@ jobs:
       - run: npm ci --no-audit --no-fund
         if: steps.scope.outputs.workspaces != '[]'
       - name: Install classifier proxy test dependencies
-        if: steps.scope.outputs.workspaces == 'all' || contains(steps.scope.outputs.workspaces, '"deploy/email-classifier"')
+        # A full run leaves the classifier suite to shard 2.
+        if: contains(steps.scope.outputs.workspaces, '"deploy/email-classifier"')
         run: |
           python3 -m venv "$RUNNER_TEMP/classifier-test"
           "$RUNNER_TEMP/classifier-test/bin/python3" -m pip install -r deploy/email-classifier/requirements-test.txt

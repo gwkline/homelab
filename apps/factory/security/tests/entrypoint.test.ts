@@ -72,6 +72,7 @@ const run = (overrides: NodeJS.ProcessEnv = {}) =>
       FIXTURE_CALLS: path.join(root, "calls"),
       GH_TOKEN: "fixture-only",
       GITHUB_TOKEN: "fixture-only",
+      NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE,
       ...overrides,
     },
     timeout: 10_000,

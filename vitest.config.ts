@@ -1,5 +1,7 @@
 import { defineConfig } from "vitest/config";
 
+import { SlowFirstSequencer } from "./scripts/ci/vitest-sequencer.ts";
+
 // slop: vitest entry configs are loaded as the default export
 export default defineConfig({
   test: {
@@ -31,5 +33,6 @@ export default defineConfig({
       "tools/new-job/vitest.config.ts",
       "tools/workspace",
     ],
+    sequence: { sequencer: SlowFirstSequencer },
   },
 });
