@@ -1,16 +1,14 @@
-import { writeFileSync } from "node:fs";
-
 // Isolated performance fixture entry. It serves a deterministic 10k-machine
 // watch through the same server and RPC stream as production without wiring a
 // fixture switch into the production entry.
-import { NodeRuntime } from "@effect/platform-node";
+import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import type { NodeEvent, PodEvent, ResourceEvent } from "@homelab/k8s/errors";
 import { machineFixture } from "@homelab/k8s/fake";
 import { Kubernetes } from "@homelab/k8s/kubernetes";
 import type { ReconnectHooks } from "@homelab/k8s/reconnect";
 import type { KindSpec } from "@homelab/k8s/registry";
 import { VictoriaMetricsFake } from "@homelab/victoriametrics/fake";
-import { Config, Effect, Layer, Schedule, Stream } from "effect";
+import { Config, Effect, FileSystem, Layer, Schedule, Stream } from "effect";
 
 import { consoleServer } from "../server/src/server.ts";
 
@@ -73,13 +71,13 @@ NodeRuntime.runMain(
               Schedule.spaced("10 millis")
             )
           );
-          // slop: process exit hook captures the in-process V8 peak for this isolated server fixture
-          process.once("exit", () => {
-            writeFileSync(heapReport, `${heapPeak}\n`);
-          });
+          const fs = yield* FileSystem.FileSystem;
+          yield* Effect.addFinalizer(() =>
+            Effect.orDie(fs.writeFileString(heapReport, `${heapPeak}\n`))
+          );
         }
-        yield* fixtureServer(values);
+        return yield* fixtureServer(values);
       })
     );
-  })
+  }).pipe(Effect.provide(NodeServices.layer))
 );

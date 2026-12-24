@@ -4,6 +4,7 @@ import { execPath } from "node:process";
 import { it } from "@effect/vitest";
 import { Effect, FileSystem, Schema, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { buildSync } from "esbuild";
 import { assert, beforeAll } from "vitest";
 
 import type { Resource } from "./fixtures.ts";
@@ -430,6 +431,32 @@ it("rejects a Photos namespace in home and an extra base network grant", () => {
   assert.throws(
     () => assertOnlyDependencyGrants([...input.base, extra]),
     "unexpected Photos network grants"
+  );
+});
+
+it("commits the mount guard bundled from its current source", () => {
+  const root = new URL("../../../", import.meta.url);
+  const { outputFiles } = buildSync({
+    absWorkingDir: new URL("apps/photos/", root).pathname,
+    bundle: true,
+    entryPoints: ["../../deploy/photos/check-media.ts"],
+    format: "esm",
+    minify: true,
+    outfile: "../../deploy/photos/base/check-media.mjs",
+    platform: "node",
+    target: "node24",
+    write: false,
+  });
+  assert.strictEqual(
+    dataOf(settingsOf(input.base).data)["check-media.mjs"],
+    outputFiles[0]?.text,
+    "check-media bundle is stale; run npm run build:check-media -w apps/photos"
+  );
+  // Client-side `kubectl apply` copies the ConfigMap into an annotation,
+  // which the API caps at 256 KiB.
+  assert.isBelow(
+    Buffer.byteLength(JSON.stringify(settingsOf(input.base))),
+    256 * 1024
   );
 });
 

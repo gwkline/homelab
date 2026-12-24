@@ -1,3 +1,4 @@
+import { Console } from "effect";
 import type { Page } from "playwright";
 
 export const captureAssets = (page: Page) =>
@@ -77,13 +78,13 @@ export const captureAssets = (page: Page) =>
 export const reportAssets = (
   label: string,
   snapshot: Awaited<ReturnType<typeof captureAssets>>
-) => {
-  process.stdout.write(
-    `production assets ${label}: ${snapshot.requests} requests; ${snapshot.compressedBodyBytes} compressed body bytes; ${snapshot.transferredBytes} transferred bytes including headers; ${snapshot.javascriptRequests} JavaScript requests\n`
+) =>
+  Console.log(
+    [
+      `production assets ${label}: ${snapshot.requests} requests; ${snapshot.compressedBodyBytes} compressed body bytes; ${snapshot.transferredBytes} transferred bytes including headers; ${snapshot.javascriptRequests} JavaScript requests`,
+      ...snapshot.assets.map(
+        (asset) =>
+          `  ${asset.category} ${asset.compressedBodyBytes} compressed bytes, ${asset.transferredBytes} transferred: ${asset.path}`
+      ),
+    ].join("\n")
   );
-  for (const asset of snapshot.assets) {
-    process.stdout.write(
-      `  ${asset.category} ${asset.compressedBodyBytes} compressed bytes, ${asset.transferredBytes} transferred: ${asset.path}\n`
-    );
-  }
-};
