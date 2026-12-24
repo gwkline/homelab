@@ -54,6 +54,11 @@ test("workspace scope selects transitive consumers and treats both gate paths as
       ]) {
         assert.deepEqual(scopeForPaths([input]), scopeForPaths(null));
       }
+      assert.deepEqual(
+        scopeForPaths(["models/email-classifier/fetch/export-gmail.ts"])
+          .workspaces,
+        ["apps/email-triage"]
+      );
       const unknown = scopeForPaths(["packages/unknown/src/index.ts"]);
       assert.equal(unknown.workspaces, "all");
       assert.equal(unknown.photos, true);
