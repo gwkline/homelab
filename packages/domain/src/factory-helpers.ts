@@ -130,7 +130,16 @@ const PROTECTED_PATH_PREFIXES = [
   "apps/factory/reviewer/",
   "apps/factory/collector/",
   "apps/factory/lib/",
+  "packages/domain/",
+  "packages/process/",
 ] as const;
+
+const PROTECTED_FILES = new Set([
+  "apps/hermes/package.json",
+  "package.json",
+  "package-lock.json",
+  "renovate.json",
+]);
 
 /** Returns grep's protected input lines in order, retaining duplicates and LF endings. */
 export const factoryProtectedPaths = (input?: string): string => {
@@ -138,7 +147,7 @@ export const factoryProtectedPaths = (input?: string): string => {
     .split("\n")
     .filter(
       (path) =>
-        path === "renovate.json" ||
+        PROTECTED_FILES.has(path) ||
         PROTECTED_PATH_PREFIXES.some((prefix) => path.startsWith(prefix))
     );
   return matches.length === 0 ? "" : `${matches.join("\n")}\n`;

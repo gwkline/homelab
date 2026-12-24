@@ -5,7 +5,7 @@ Every runtime credential, where it comes from, and who consumes it. No secret va
 ## Contract
 
 - One 1Password vault, **`homelab`**. The ESO service account can read only that vault; its token is the one hand-entered secret.
-- One store: `ClusterSecretStore` `onepassword` (1Password SDK provider, `deploy/github-tokens/base/secretstore.yaml`). It authenticates with Secret `external-secrets/onepassword-service-account` (key `token`); no other namespace holds that token. Its `spec.conditions` admits ExternalSecrets only from `agents`, `database`, `sandbox`, `tailscale` and `work`.
+- One store: `ClusterSecretStore` `onepassword` (1Password SDK provider, `deploy/github-tokens/base/secretstore.yaml`). It authenticates with Secret `external-secrets/onepassword-service-account` (key `token`); no other namespace holds that token. Its `spec.conditions` admits ExternalSecrets only from `agents`, `backup`, `database`, `sandbox`, `tailscale` and `work`.
 - 1Password item/field names equal the ExternalSecret `remoteRef.key` verbatim; Secret names are referenced literally by manifests. Never rename one side alone.
 - ExternalSecrets refresh hourly. File-mounted consumers pick up rotations automatically; env consumers need `kubectl rollout restart`.
 - Secrets are created by ESO or by server-side apply, so none carries a `kubectl.kubernetes.io/last-applied-configuration` annotation (which would hold a copy of the data).
@@ -45,6 +45,8 @@ The [inactive Photos credential manifests](../deploy/photos/credentials.yaml) ar
 | `grafana-ntfy` (`url`) | agents | `grafana-ntfy` → `url` | Grafana (`NTFY_URL`, the alert contact point) | `https://ntfy.sh/<topic>`; the topic name is the credential. Restart Grafana after rotating |
 | `grafana-ntfy` (`url`) | agents → media host (planned) | Existing ESO target `grafana-ntfy` → `url` via approved host credential delivery | Optional Photos disk monitor, systemd credential `notify-url` | Inactive until a protected delivery path exists. No API permissions for the monitor. Refresh host credential on rotation. |
 | `operator-oauth` (`client_id`, `client_secret`) | tailscale | `tailscale-operator-oauth` → `client_id`, `client_secret` | tailscale-operator | OAuth client created with `tag:k8s-operator`; rotation in `deploy/tailscale/README.md` |
+| `nas-backup-b2` (`keyID`, `appKey`) | backup | `backblaze-b2` → `keyID`, `appKey` | nas-backup CronJobs (restic B2 backend) | Bucket-scoped B2 application key (`gwkline-homelab-nas` only). Account carries a 300 GB/day storage cap with 75%/100% alerts |
+| `nas-backup-restic` (`password`) | backup | `restic-nas-password` → `password` | nas-backup CronJobs (repo encryption key) | Random 32+ chars. Loss makes the offsite copy unrecoverable; it exists only in 1Password |
 
 ## Created by hand
 

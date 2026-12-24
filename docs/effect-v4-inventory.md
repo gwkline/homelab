@@ -57,11 +57,12 @@ Accounting for every in-scope file before the rebuild (see the draft PR descript
 | `orchestrator/knowledge-context.sh` (324) | brief knowledge context, fail-open | knowledge-context.test.sh | port |
 | `orchestrator/worker-job.jq` | RunProfile → Job manifest | worker-job.test.sh | port (Schema → manifest builder) |
 | `reviewer/run-reviewer.sh` | verdict comments, auto-merge | review.test.sh (see tests/reviewer) | port |
-| `reviewer/run-sweeper.sh` (399) | stalled-PR sweeper | sweeper.test.sh (319) | port |
+| `reviewer/sweeper.ts` | stalled-PR sweeper | `reviewer/tests/sweeper.test.ts` | ported; `run-sweeper.sh` remains the CronJob shim |
 | `medic/*` | red-PR repair dispatch | medic.test.sh (497) | port |
-| `worker/entrypoint.sh` (616), `prepare.sh` | worker contract, clone isolation, exit codes | entrypoint.test.sh (319), context-eval.sh | port (worker runtime stays shell-thin where the agent CLIs require it; brief.json contract Schema-validated; see PR notes) |
+| `worker/main.ts`, `worker/lifecycle.ts` | worker contract, exit codes | entrypoint.test.ts, brief-validation.test.ts, context-eval.sh | worker runtime ported; prepare retains its independent contract |
+| `worker/prepare.ts` | isolated clone and optional skills sync | prepare.test.sh, entrypoint.test.ts | ported; `/usr/local/bin/prepare` invokes the Effect CLI in both worker images |
 | `worker/brief.schema.json` | the brief contract | entrypoint tests | port (Schema single source; JSON schema generated) |
-| `security/entrypoint.sh` | deterministic scanners | — | port |
+| `security/entrypoint.ts` | deterministic scanners | `entrypoint.test.ts` | ported (shell shim retained for the existing shellcheck invocation) |
 
 ADR-001 D5/D6/D7 and ADR-003 are behaviour contracts; the port must keep exit codes (0/65/78/97), marker strings, label names, protected paths and credential boundaries byte-identical.
 

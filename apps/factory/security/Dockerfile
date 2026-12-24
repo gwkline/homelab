@@ -3,6 +3,15 @@
 # publish path. Every scanner is pinned, downloads are verified against
 # sha256 digests recorded here, and each must install or the build fails.
 # Bump a version and its digest together.
+FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS prepare-build
+WORKDIR /src
+COPY package.json package-lock.json tsconfig.base.json ./
+COPY packages/process/package.json packages/process/
+RUN npm ci -w packages/process --include-workspace-root --no-audit --no-fund
+COPY packages/process/ packages/process/
+COPY apps/factory/worker/prepare-main.ts apps/factory/worker/prepare.ts apps/factory/worker/
+RUN ./node_modules/.bin/esbuild apps/factory/worker/prepare-main.ts --bundle --platform=node --target=node24 --format=esm --outfile=dist/prepare.mjs
+
 FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
@@ -61,12 +70,19 @@ RUN curl -fsSLo "/tmp/trivy_${TRIVY_VERSION}_Linux-64bit.deb" \
   && rm -f "/tmp/trivy_${TRIVY_VERSION}_Linux-64bit.deb" \
   && trivy --version
 
+WORKDIR /app
+COPY package.json package-lock.json ./
+COPY apps/factory/security/package.json apps/factory/security/
+COPY packages/process/package.json packages/process/
+RUN npm ci -w apps/factory/security --omit=dev --no-audit --no-fund && npm cache clean --force
+COPY apps/factory/security/entrypoint.ts apps/factory/security/
+COPY packages/process/src/ packages/process/src/
+
+# Shared with the code-pr worker: the Job's initContainer clone step.
+COPY --from=prepare-build --chown=0:0 --chmod=0555 /src/dist/prepare.mjs /opt/factory-prepare/apps/factory/worker/main.mjs
+COPY --chmod=755 --chown=root:root apps/factory/worker/prepare /usr/local/bin/prepare
+
 RUN mkdir -p /task /out /work && chown -R node:node /task /out /work
 USER node
 WORKDIR /work
-
-COPY --chmod=755 --chown=root:root apps/factory/security/entrypoint.sh /usr/local/bin/entrypoint
-# Shared with the code-pr worker: the Job's initContainer clone step.
-COPY --chmod=755 --chown=root:root apps/factory/worker/prepare.sh /usr/local/bin/prepare
-
-ENTRYPOINT ["/usr/local/bin/entrypoint"]
+ENTRYPOINT ["node", "/app/apps/factory/security/entrypoint.ts"]
