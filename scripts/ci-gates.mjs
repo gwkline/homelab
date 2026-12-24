@@ -171,7 +171,7 @@ const fixtureDependencyProblems = (workflow, validate) => {
   );
   for (const [name, command] of [
     ["photos-fixtures", "npm test -w apps/photos"],
-    ["photos-runtime-smoke", "sh deploy/photos/tests/runtime.sh"],
+    ["photos-runtime-smoke", "node deploy/photos/tests/runtime.ts"],
   ]) {
     problems.push(
       ...verifyDependencies(
@@ -235,7 +235,7 @@ const galleryGateProblems = (workflow) => {
   if (
     !browserGatePresent(
       gallery,
-      "npx playwright install chromium",
+      "npx playwright install --only-shell chromium",
       galleryName,
       "npx playwright test --config apps/console/e2e/overview/playwright.config.ts apps/console/e2e/overview/data-primitives.spec.ts apps/console/e2e/overview/primitives-a11y.spec.ts"
     ) ||
@@ -380,6 +380,67 @@ const knowledgePostgresGateProblems = (workflow) => {
   return problems;
 };
 
+const stageCondition =
+  "needs.changes.outputs.images != '[]' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'";
+const stageSettled =
+  "(needs.stage.result == 'success' || needs.stage.result == 'failure')";
+const releaseCommand = /cosign\s+(?:sign|attest)\b|imagetools\s+create\b/u;
+
+const releaseOutsidePublishProblems = (jobs) => {
+  const problems = [];
+  for (const [name, job] of Object.entries(jobs)) {
+    if (name === "publish") {
+      continue;
+    }
+    if (job.permissions?.["id-token"] === "write") {
+      problems.push(`${name} must not hold a signing identity`);
+    }
+    if (
+      (job.steps ?? []).some((step) => releaseCommand.test(String(step.run)))
+    ) {
+      problems.push(`${name} must not sign, attest or tag images`);
+    }
+  }
+  return problems;
+};
+
+// `stage` pushes while the checks are still running, so it must leave nothing
+// deployable: no tag, and no way to sign or attest.
+const stagedImageProblems = ({ jobs = {} }) => {
+  const problems = [];
+  const stage = jobs.stage ?? {};
+  if (String(stage.needs) !== "changes" || stage.if !== stageCondition) {
+    problems.push("stage must run on main alongside the checks, after changes");
+  }
+  const pushes = (stage.steps ?? []).filter((step) =>
+    String(step.uses).startsWith("docker/build-push-action@")
+  );
+  if (
+    pushes.length === 0 ||
+    pushes.some(
+      (step) =>
+        !String(step.with?.outputs)
+          .split(",")
+          .includes("push-by-digest=true") ||
+        Object.hasOwn(step.with, "tags") ||
+        Object.hasOwn(step.with, "push")
+    )
+  ) {
+    problems.push("stage must push by digest without a tag");
+  }
+  problems.push(...releaseOutsidePublishProblems(jobs));
+  if (
+    !jobs.publish?.needs?.includes("stage") ||
+    !String(jobs.publish?.if).includes(stageSettled)
+  ) {
+    problems.push("publish must wait for stage");
+  }
+  if (!jobs.ci?.needs?.includes("stage")) {
+    problems.push("ci must depend on stage");
+  }
+  return problems;
+};
+
 const scopeSelectionProblems = (workflow) => {
   const problems = [];
   for (const jobName of [
@@ -513,6 +574,7 @@ const problemsFor = (workflow) => {
     ...parallelGateProblems(workflow, aggregate),
     ...galleryGateProblems(workflow),
     ...knowledgePostgresGateProblems(workflow),
+    ...stagedImageProblems(workflow),
     ...validateProblems(workflow)
   );
   return problems;
@@ -674,8 +736,8 @@ const scopeFixtures = [
     ["apps/photos/src/pilot.ts"],
     { photos: true, shellFixtures: true, workspaces: ["apps/photos"] },
   ],
-  [["deploy/photos/tests/runtime.sh"], { photos: true }],
-  [["deploy/photos-archive/tests/runtime.sh"], {}],
+  [["deploy/photos/tests/runtime.ts"], { photos: true }],
+  [["deploy/photos-archive/tests/runtime.ts"], {}],
   [["deploy/loki/base/alloy.yaml"], { photos: true, typescriptFixtures: true }],
   [["tools/resource-guard/build.sh"], { shellFixtures: true }],
   [["deploy/example/tests/smoke.test.sh"], { shellFixtures: true }],
@@ -692,6 +754,7 @@ const scopeFixtures = [
       typescriptFixtures: true,
       workspaces: [
         "apps/console",
+        "apps/hermes",
         "apps/knowledge",
         "deploy/deployer",
         "deploy/image-policy",
@@ -933,7 +996,7 @@ fullSmokeInstall.jobs["photos-runtime-smoke"].steps.find(
 ).run = fixtureInstall;
 fixtures.push([
   fullSmokeInstall,
-  "photos-runtime-smoke must install dependencies before sh deploy/photos/tests/runtime.sh",
+  "photos-runtime-smoke must install dependencies before node deploy/photos/tests/runtime.ts",
 ]);
 for (const name of parallelJobs) {
   const missing = structuredClone(workflow);
@@ -942,6 +1005,54 @@ for (const name of parallelJobs) {
   const serialized = structuredClone(workflow);
   serialized.jobs[name].needs = ["check"];
   fixtures.push([serialized, `${name} must start independently`]);
+}
+const stagePush = ({ jobs }) =>
+  jobs.stage.steps.find((step) => step.id === "push");
+for (const [change, expected] of [
+  [({ jobs }) => (jobs.stage.needs = ["changes", "check"]), "stage must run"],
+  [({ jobs }) => (jobs.stage.if = "always()"), "stage must run"],
+  [
+    (copy) => (stagePush(copy).with.tags = "ghcr.io/example:latest"),
+    "stage must push by digest",
+  ],
+  [
+    (copy) => (stagePush(copy).with.outputs = "type=registry"),
+    "stage must push by digest",
+  ],
+  [
+    ({ jobs }) => (jobs.stage.permissions["id-token"] = "write"),
+    "stage must not hold a signing identity",
+  ],
+  [
+    ({ jobs }) => jobs.stage.steps.push({ run: "cosign sign --yes image" }),
+    "stage must not sign, attest or tag",
+  ],
+  [
+    ({ jobs }) =>
+      jobs.stage.steps.push({ run: "docker buildx imagetools create image" }),
+    "stage must not sign, attest or tag",
+  ],
+  [
+    ({ jobs }) =>
+      (jobs.publish.needs = jobs.publish.needs.filter(
+        (job) => job !== "stage"
+      )),
+    "publish must wait for stage",
+  ],
+  [
+    ({ jobs }) =>
+      (jobs.publish.if = jobs.publish.if.replace("needs.stage.result", "x")),
+    "publish must wait for stage",
+  ],
+  [
+    ({ jobs }) =>
+      (jobs.ci.needs = jobs.ci.needs.filter((job) => job !== "stage")),
+    "ci must depend on stage",
+  ],
+]) {
+  const copy = structuredClone(workflow);
+  change(copy);
+  fixtures.push([copy, expected]);
 }
 for (const [fixture, expected] of fixtures) {
   if (!problemsFor(fixture).some((problem) => problem.includes(expected))) {
