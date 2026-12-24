@@ -133,6 +133,16 @@ it.live(
                   command: ["/bin/sh", "-eu", "-c"],
                   env: expect.arrayContaining([
                     { name: "PGHOST", value: "test-pg-rw.test-db.svc" },
+                    {
+                      name: "PGUSER",
+                      valueFrom: {
+                        secretKeyRef: {
+                          key: "username",
+                          name: "test-pg-knowledge-owner",
+                        },
+                      },
+                    },
+                    { name: "PGSSLMODE", value: "verify-full" },
                     { name: "TARGET_DB", value: "scratch" },
                   ]),
                   image: "pg-image:18",

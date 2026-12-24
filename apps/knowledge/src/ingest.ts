@@ -12,8 +12,6 @@ import { chunkDocumentVersion, CHUNKER_VERSION, sha256Hex } from "./chunk.ts";
 import type { NormalizedDocumentVersion } from "./chunk.ts";
 import { embedChunkTexts } from "./embedder.ts";
 import type { EmbeddingWorkerConfig } from "./embedder.ts";
-import type { PgPool } from "./pg-client.ts";
-import { withTransaction } from "./pg-client.ts";
 import type { CitationAnchor } from "./pgvector.ts";
 import { toPgvectorLiteral } from "./pgvector.ts";
 import {
@@ -24,6 +22,8 @@ import {
   buildNamespaceRegistration,
 } from "./schema.ts";
 import type { SchemaQuery } from "./schema.ts";
+import type { PgPool } from "./shared/pg-transaction.ts";
+import { withTransaction } from "./shared/pg-transaction.ts";
 
 export interface IngestDocumentVersion extends NormalizedDocumentVersion {
   /** Stable within `(namespace, source)`. */

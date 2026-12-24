@@ -36,3 +36,16 @@ it("the same name under apps and images stays twice, as the shell visited it", (
   ]);
   assert.deepEqual(packages, ["homelab/ops", "homelab/ops"]);
 });
+
+it("sorts names lexically within each group, not across groups", () => {
+  assert.deepEqual(
+    discoverPackages([
+      "images/A/Dockerfile",
+      "apps/factory/A/Dockerfile",
+      "apps/a/Dockerfile",
+      "apps/z/Dockerfile",
+      "apps/Z/Dockerfile",
+    ]),
+    ["homelab/Z", "homelab/a", "homelab/z", "homelab/factory/A", "homelab/A"]
+  );
+});

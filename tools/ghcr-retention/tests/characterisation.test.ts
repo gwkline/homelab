@@ -12,7 +12,7 @@ import { retentionError } from "../src/errors.ts";
 import { RegistryFake } from "../src/fake.ts";
 import type { ManifestChildren } from "../src/plan.ts";
 import { planPackage } from "../src/plan.ts";
-import { formatPlanLine } from "../src/report.ts";
+import { formatOutcomeLine } from "../src/report.ts";
 import { runRetention } from "../src/run.ts";
 import golden from "./legacy-plan.golden.json" with { type: "json" };
 
@@ -163,12 +163,7 @@ it.effect(
         [4, 10]
       );
       assert.equal(
-        formatPlanLine(
-          outcome.packageName,
-          outcome.total,
-          outcome.kept,
-          outcome.remove.length
-        ),
+        formatOutcomeLine(outcome),
         "homelab/panel: 10 versions, keep 8, delete 2"
       );
     })
