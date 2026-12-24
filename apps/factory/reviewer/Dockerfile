@@ -15,11 +15,11 @@ COPY package.json package-lock.json ./
 COPY apps/factory/reviewer/package.json apps/factory/reviewer/
 COPY packages/domain/package.json packages/domain/
 COPY packages/process/package.json packages/process/
-RUN npm ci -w apps/factory/reviewer --omit=dev --no-audit --no-fund \
+RUN npm ci -w apps/factory/reviewer --omit=dev --ignore-scripts --no-audit --no-fund \
   && npm cache clean --force
-COPY packages/domain/src/ packages/domain/src/
+COPY apps/factory/reviewer/reviewer.ts apps/factory/reviewer/run-sweeper.ts apps/factory/reviewer/sweeper.ts apps/factory/reviewer/
+COPY packages/domain/src/factory-helpers.ts packages/domain/src/
 COPY packages/process/src/ packages/process/src/
-COPY apps/factory/reviewer/run-sweeper.ts apps/factory/reviewer/sweeper.ts apps/factory/reviewer/
 
 # Shared factory shell library and label list (apps/factory/lib).
 COPY apps/factory/lib/factory.sh apps/factory/lib/labels.json /usr/local/lib/factory/
@@ -31,4 +31,4 @@ COPY apps/factory/medic/run-medic.sh /reviewer/run-medic.sh
 RUN ln -s /app/apps/factory/reviewer/run-sweeper.ts /reviewer/run-sweeper.ts \
   && chmod +x /reviewer/run-reviewer.sh /reviewer/run-sweeper.sh /reviewer/run-medic.sh
 USER 1000:1000
-ENTRYPOINT ["/reviewer/run-reviewer.sh"]
+ENTRYPOINT ["node", "/app/apps/factory/reviewer/reviewer.ts"]

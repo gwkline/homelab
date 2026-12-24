@@ -4,6 +4,7 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   test: {
     projects: [
+      "apps/factory/reviewer",
       "apps/hermes/vitest.config.ts",
       "deploy/image-policy",
       "deploy/work-docker-vm",
@@ -20,7 +21,6 @@ export default defineConfig({
       "packages/victoriametrics",
       "models/gavin-voice",
       "apps/console/vitest.config.ts",
-      "apps/factory/reviewer",
       "tools/egress-smoke",
       "tools/failover-drill",
       "tools/host-ops",
