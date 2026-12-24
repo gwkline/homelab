@@ -9,7 +9,6 @@ import { Html } from "effect/ui/html";
 
 import { HermesHistory } from "./hermes-history-view.ts";
 import { readHermesHistory } from "./hermes-history.ts";
-import { HermesNav } from "./hermes-route.ts";
 import { ListHermesRuns } from "./hermes-rpc.ts";
 import { HermesServices, SubmitHermesTask } from "./submit-hermes-task.ts";
 
@@ -185,7 +184,7 @@ const HermesPage = Page.make({
           })
       ),
       layout: "collection",
-      title: HermesNav.label,
+      title: "Hermes",
     });
   },
 });

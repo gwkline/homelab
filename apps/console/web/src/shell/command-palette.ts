@@ -25,6 +25,7 @@ import {
   WorkloadsClientLive,
 } from "../workloads/workloads-queries.ts";
 import { commandListOf, routeOfCommand } from "./command-index.ts";
+import { showIssuesInNav } from "./workspace-state.ts";
 
 const availableWorkloadActions = (
   workloads: ReturnType<typeof readStream<WorkloadsWatch, unknown>>
@@ -66,6 +67,7 @@ const Palette = Html.component({
   props: Schema.Struct({
     highlighted: Schema.Finite,
     query: Schema.String,
+    route: AppRoute,
   }),
   queries: {
     actionAccess: { args: () => ({}), query: CanExecuteActions },
@@ -106,15 +108,15 @@ const Palette = Html.component({
     Queried: ($, { value }) => $.emit(PaletteEvents.Queried({ value })),
   },
   view: (h) => {
+    const pods = readStream(h.queries.pods);
     const pages = commandListOf(
       readStream(h.queries.machines).data?.machines,
-      readStream(h.queries.pods).data?.pods,
+      pods.data?.pods,
       readStream(h.queries.namespaces).data?.namespaces
     );
     const access = readQuery(h.queries.actionAccess);
     const workloads = readStream(h.queries.workloads);
     const batch = readStream(h.queries.batch);
-    const pods = readStream(h.queries.pods);
     const actions =
       access.state === "live" && access.data
         ? [
@@ -133,7 +135,9 @@ const Palette = Html.component({
           ]
         : [];
     const commands = [
-      ...pages,
+      ...(showIssuesInNav(h.props.route, pods)
+        ? pages
+        : pages.filter((page) => page.id !== "route:issues")),
       ...actions.map((action) => ({
         id: `action:${JSON.stringify(action)}`,
         section: "Actions",

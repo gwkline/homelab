@@ -9,7 +9,10 @@ export const WorkloadsRoute = Route.make("/workloads/*", {
 });
 
 export const WorkloadsNav: Omit<NavEntry, "href"> = {
-  active: (route) => route._tag === "Workloads",
+  active: (route) =>
+    route._tag === "Workloads" ||
+    route._tag === "T3Code" ||
+    route._tag === "Hermes",
   group: "Home",
   icon: "memoryStick",
   label: "Apps",
