@@ -234,6 +234,11 @@ test("Storage groups duplicate usage without hiding distinct volume usage", asyn
     fullPage: true,
     path: testInfo.outputPath("shared-disk-mobile.png"),
   });
+  await sharedTile.press("Enter");
+  await expect(page).toHaveURL(/#storage-volumes$/u);
+  await expect(
+    page.getByRole("heading", { name: "Application volumes" })
+  ).toBeInViewport();
   await page
     .getByRole("textbox", { name: "Filter volumes" })
     .fill("not-a-claim");

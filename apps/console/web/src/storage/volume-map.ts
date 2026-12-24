@@ -80,9 +80,12 @@ const usedEntriesOf = (
       collapsedCount += members.length;
       return {
         bytes,
-        href: AppRoute.Storage.href({
-          search: { ...route.search, node: group.node },
-        }),
+        href:
+          node === group.node
+            ? "#storage-volumes"
+            : AppRoute.Storage.href({
+                search: { ...route.search, node: group.node },
+              }),
         id: group.id,
         label: `${group.node} · shared disk (${members.length} volumes)`,
         shortLabel: `${group.node} shared (${members.length})`,
