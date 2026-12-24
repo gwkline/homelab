@@ -65,7 +65,20 @@ const decodeRequest = Schema.decodeUnknownSync(
   )
 );
 
-const run = (args: readonly string[], tools: unknown) => {
+// Executor v2's execute answer: one JSON envelope as the text content.
+const completed = (logs: readonly string[]) => ({
+  execution: { logs, ok: true, toolCalls: [], value: null },
+  status: "completed",
+  unavailableApps: [],
+});
+
+const toJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+
+const run = (
+  args: readonly string[],
+  tools: unknown,
+  respond: (logs: readonly string[]) => unknown = completed
+) => {
   const executions: string[] = [];
   const client = HttpClient.make((request) =>
     Effect.promise(async () => {
@@ -88,7 +101,9 @@ const run = (args: readonly string[], tools: unknown) => {
         Response.json({
           id: 1,
           jsonrpc: "2.0",
-          result: { content: [{ text: logged.join("\n"), type: "text" }] },
+          result: {
+            content: [{ text: toJson(respond(logged)), type: "text" }],
+          },
         })
       );
     })
@@ -253,5 +268,30 @@ it.live("several linked accounts require GMAIL_ACCOUNT_ID", () =>
     expect(String(error)).toContain("set GMAIL_ACCOUNT_ID");
     expect(String(error)).toContain("acc_1, acc_2");
     expect(calls).toHaveLength(0);
+  })
+);
+
+it.live("an execution that did not complete fails the command", () =>
+  Effect.gen(function* incomplete() {
+    const { tools } = fakeTools({
+      gmailUsersMessagesGet: (call) => message(call.input.path.id ?? ""),
+    });
+    const fetch = ["fetch-archive", "a"];
+    const busy = yield* Effect.flip(
+      run(fetch, tools, () => ({ requestId: "r1", status: "busy" }))
+    );
+    expect(String(busy)).toContain("executor: execution busy");
+    const failed = yield* Effect.flip(
+      run(fetch, tools, () => ({
+        execution: {
+          error: { kind: "TimeoutExceeded", message: "timed out" },
+          ok: false,
+          toolCalls: [],
+        },
+        status: "completed",
+        unavailableApps: [],
+      }))
+    );
+    expect(String(failed)).toContain("execution failed: timed out");
   })
 );

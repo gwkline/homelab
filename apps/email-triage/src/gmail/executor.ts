@@ -319,8 +319,18 @@ const describeHttpError = (error: unknown): string => {
   return "request failed";
 };
 
-// The [log] lines of a tools/call result: content[0].text holds the
-// console.log lines prefixed with "[log] ".
+const parseObject = (text: string): JsonObject | null => {
+  try {
+    const obj: unknown = JSON.parse(text);
+    return isRecord(obj) ? obj : null;
+  } catch {
+    return null;
+  }
+};
+
+// The logged objects of a tools/call result. v2's execute answers one JSON
+// envelope in content[0].text, {status, execution: {ok, logs, error}}, with
+// one logs entry per console.log call; other text is the console output.
 const logsFromResult = (
   result: JsonObject,
   code: string
@@ -337,7 +347,26 @@ const logsFromResult = (
         `executor: empty result for call: ${code.slice(0, 80)}`
       );
     }
-    const logs = extractLogs(text);
+    const outcome = parseObject(text);
+    let logs: readonly JsonObject[];
+    if (typeof outcome?.status === "string") {
+      const { execution } = outcome;
+      if (!isRecord(execution)) {
+        return yield* failure(`executor: execution ${outcome.status}`);
+      }
+      if (execution.ok !== true) {
+        const error = isRecord(execution.error) ? execution.error : {};
+        return yield* failure(
+          `executor: execution failed: ${String(error.message).slice(0, 160)}`
+        );
+      }
+      const entries = Array.isArray(execution.logs) ? execution.logs : [];
+      logs = entries
+        .map((entry) => parseObject(String(entry)))
+        .filter(isRecord);
+    } else {
+      logs = extractLogs(text);
+    }
     if (logs.length === 0) {
       return yield* failure(`executor: no [log] output: ${text.slice(-300)}`);
     }
