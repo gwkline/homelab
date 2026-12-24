@@ -4,26 +4,33 @@
  * chunks, labels, or queries change so run records stay comparable.
  */
 
+import * as Schema from "effect/Schema";
+
 export const DATASET_VERSION = "knowledge-eval-corpus-v1";
 
-export interface EvalDoc {
-  id: string;
-  title: string;
-}
+export const EvalDocSchema = Schema.Struct({
+  id: Schema.mutableKey(Schema.String),
+  title: Schema.mutableKey(Schema.String),
+});
+export type EvalDoc = typeof EvalDocSchema.Type;
 
-export interface EvalChunk {
-  id: string;
-  docId: string;
-  text: string;
-}
+export const EvalChunkSchema = Schema.Struct({
+  docId: Schema.mutableKey(Schema.String),
+  id: Schema.mutableKey(Schema.String),
+  text: Schema.mutableKey(Schema.String),
+});
+export type EvalChunk = typeof EvalChunkSchema.Type;
 
-export interface EvalCorpusQuery {
-  id: string;
-  query: string;
-  relevantChunks: string[];
-  relevantDocs: string[];
-  answerable: boolean;
-}
+export const EvalCorpusQuerySchema = Schema.Struct({
+  answerable: Schema.mutableKey(Schema.Boolean),
+  id: Schema.mutableKey(Schema.String),
+  query: Schema.mutableKey(Schema.String),
+  relevantChunks: Schema.mutableKey(
+    Schema.mutable(Schema.Array(Schema.String))
+  ),
+  relevantDocs: Schema.mutableKey(Schema.mutable(Schema.Array(Schema.String))),
+});
+export type EvalCorpusQuery = typeof EvalCorpusQuerySchema.Type;
 
 export const EVAL_DOCS: EvalDoc[] = [
   { id: "doc-tailscale", title: "Tailscale access" },
