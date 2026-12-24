@@ -24,6 +24,7 @@ export default defineConfig({
       "packages/victoriametrics",
       "models/gavin-voice",
       "apps/console/vitest.config.ts",
+      "apps/factory/orchestrator",
       "tools/egress-smoke",
       "tools/failover-drill",
       "tools/host-ops",

@@ -109,21 +109,21 @@ fi
 echo "PASS: factory_gh_auth retries with backoff and gives up after FACTORY_RETRY_ATTEMPTS"
 
 # --- every component retries a first auth failure ----------------------------------
-component() { # $1 = name, $2 = script, rest = env assignments
-  _name="$1" _script="$2"
-  shift 2
+component() { # $1 = name, $2 = interpreter, $3 = script, rest = env assignments
+  _name="$1" _interpreter="$2" _script="$3"
+  shift 3
   reset_auth "${_name}"
   _rc=0
   env GH_STATE="${FIX}/state-${_name}" GH_BIN="${FIX}/bin/gh" PATH="${FIX}/bin:${PATH}" \
     GH_TOKEN=test FACTORY_RETRY_DELAY=0 AUTH_FAILS=1 "$@" \
-    sh "${ROOT}/${_script}" > "${FIX}/${_name}.log" 2>&1 || _rc=$?
+    "${_interpreter}" "${ROOT}/${_script}" > "${FIX}/${_name}.log" 2>&1 || _rc=$?
   [ "${_rc}" -eq 0 ] || { cat "${FIX}/${_name}.log"; fail "${_name} exited ${_rc} after one auth failure"; }
   [ "$(cat "${FIX}/state-${_name}/auth")" = 2 ] || fail "${_name} did not retry gh auth"
 }
-component orchestrator apps/factory/orchestrator/run.sh FACTORY_REPO=gwkline/homelab
+component orchestrator node apps/factory/orchestrator/tick.ts FACTORY_REPO=gwkline/homelab
 grep -q "nothing queued" "${FIX}/orchestrator.log" || fail "orchestrator did not reach its queue poll"
-component reclaimer apps/factory/orchestrator/run-reclaimer.sh FACTORY_REPOS=gwkline/homelab
-component reviewer apps/factory/reviewer/run-reviewer.sh FACTORY_REPO=gwkline/homelab
-component sweeper apps/factory/reviewer/run-sweeper.sh FACTORY_REPOS=gwkline/homelab
-component medic apps/factory/medic/run-medic.sh FACTORY_REPO=gwkline/homelab
+component reclaimer sh apps/factory/orchestrator/run-reclaimer.sh FACTORY_REPOS=gwkline/homelab
+component reviewer sh apps/factory/reviewer/run-reviewer.sh FACTORY_REPO=gwkline/homelab
+component sweeper sh apps/factory/reviewer/run-sweeper.sh FACTORY_REPOS=gwkline/homelab
+component medic sh apps/factory/medic/run-medic.sh FACTORY_REPO=gwkline/homelab
 echo "PASS: orchestrator, reclaimer, reviewer, sweeper and medic each survive a first gh auth failure"
