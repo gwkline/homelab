@@ -1,6 +1,8 @@
 # email-classifier deployment
 
-Inference API for `models/email-classifier/` in the `email-agent` namespace. FastAPI on a state PVC: the API code arrives as a ConfigMap (so merged PRs roll it out through git alone), while the venv, trained model, and embedding-model snapshot are operator-delivered onto the PVC — they are Gmail-derived and must never travel through this public repo or GHCR.
+Inference API for `models/email-classifier/` in the `email-agent` namespace. The Service and Tailnet Ingress reach the Effect HttpApi gateway on port 8080. The FastAPI inference worker binds to `127.0.0.1:8081` inside the same pod. Its code arrives as a ConfigMap; the venv, trained model, and embedding-model snapshot are operator-delivered onto the state PVC. The model artifacts are Gmail-derived and must never travel through this public repo or GHCR.
+
+The gateway's `/healthz` stays up while the worker waits for the model; `/readyz` and predictions need a ready worker. When the worker serves a neural bundle, the gateway can send predictions to the configured tailnet GPU first. It connects to the pinned tailnet IP, checks TLS against the configured DNS name, and only accepts a well-formed reply for the worker's model version. If the peer is unconfigured or fails any check, the local worker predicts on CPU.
 
 No secrets: no secret references anywhere in this base, so there is no row to add to `docs/secrets-inventory.md`.
 
@@ -33,7 +35,7 @@ The CLI waits for the pod, builds the CPU-only venv on the PVC, streams the arch
 
 ## Tests
 
-Run `npx vitest run deploy/email-classifier` with a Python venv on `PATH` and `pip install -r deploy/email-classifier/requirements-test.txt` applied to that venv. The GPU proxy tests exercise the real FastAPI app without loading a model or contacting a GPU.
+Run `npx vitest run deploy/email-classifier` with a Python venv on `PATH` and `pip install -r deploy/email-classifier/requirements-test.txt` applied to that venv. The gateway tests stub the worker and GPU peer; the worker contract test exercises FastAPI with fake models.
 
 ## Tailnet front door (Mac-side briefing)
 
@@ -45,9 +47,9 @@ The prediction log (the feedback loop that will feed a v3) lives on the Mac at `
 
 ## Neural serving mode (v4, 2026-11-19)
 
-The v4 winner is the fused Qwen2.5-1.5B LoRA classifier (gate respond F1 0.566 vs the classical incumbent's 0.528 — see `models/email-classifier/evals/scorecard.md`). It serves through this same FastAPI app: `api/main.py` loads the LM from `NEURAL_MODEL_DIR` (default `/neural-state/neural-model-v4`, the `email-classifier-neural` PVC) and scores labels exactly like the training eval (`src/train_neural_v4.py`) — label-token log-probs, softmax, and the tuned respond threshold shipped beside the model in `threshold.json`. Serve/eval parity was verified locally before shipping (5/5 gate rows identical through the transformers path).
+The v4 winner is the fused Qwen2.5-1.5B LoRA classifier (gate respond F1 0.566 vs the classical incumbent's 0.528 — see `models/email-classifier/evals/scorecard.md`). The FastAPI worker (`base/api/main.py`) loads the LM from `NEURAL_MODEL_DIR` (set to `/neural-state/neural-model-v4`, the `email-classifier-neural` PVC) and scores labels exactly like the training eval (`src/train_neural_v4.py`) — label-token log-probs, softmax, and the tuned respond threshold shipped beside the model in `threshold.json`. Serve/eval parity was verified locally before shipping (5/5 gate rows identical through the transformers path).
 
-The classical bundle stays the fallback: if the neural dir is absent, renamed away, or fails to load for any reason, `/predict` answers from the bundle — the service never hard-depends on the LM. The deployment requests ~1 Gi and allows 7 Gi (the fp32 LM is ~3.1 GiB in memory; agent-1 has plenty).
+The classical bundle stays the fallback: if the neural dir is absent, renamed away, or fails to load for any reason, `/predict` answers from the bundle — the service never hard-depends on the LM. The worker requests 1 Gi and allows 10 Gi for the fp32 LM and inference activations.
 
 Ship the neural model out-of-band (never through this repo):
 
@@ -101,7 +103,7 @@ PY
 
 ## Updating
 
-- **API code**: merge a PR; the ConfigMap hash changes and a routine `kubectl apply -k deploy/email-classifier/base` (or `clusters/home`) rolls the deployment. This base is NOT in the deployer's target list yet — see the filed follow-up about adding it. `uvicorn` loads code once at boot, so finish every code rollout with `kubectl --kubeconfig "$KC" rollout restart deployment/email-classifier -n email-agent`.
+- **Gateway or worker code**: merge a PR and wait for CI to publish the signed gateway image when its inputs change. This base is not in the deployer's target list: manually apply `deploy/email-classifier/base` (or `clusters/home`). For gateway-only updates, restart the deployment to pull the new image; worker code changes roll the deployment via the generated ConfigMap hash.
 - **Model (versioned, rollback-safe)**: re-run the training pipeline on the laptop, then ship the new bundle WITHOUT the one-shot populate pod (the venv already exists on the PVC):
 
   ```sh

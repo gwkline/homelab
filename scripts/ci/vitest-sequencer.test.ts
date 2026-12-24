@@ -9,7 +9,10 @@ import type { TestSpecification, Vitest } from "vitest/node";
 import { SlowFirstSequencer, slowFiles } from "./vitest-sequencer.ts";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
-const classifierTest = "deploy/email-classifier/src/gpu-proxy.test.ts";
+const classifierTests = [
+  "deploy/email-classifier/src/gpu-proxy.test.ts",
+  "deploy/email-classifier/src/worker.test.ts",
+];
 const others = Array.from(
   { length: 9 },
   (_, index) => `other-${index}.test.ts`
@@ -38,12 +41,14 @@ test("every pinned slow file exists", () => {
   }
 });
 
-test("the two shards partition the files, with the classifier test in shard 2", async () => {
+test("the two shards partition the files, with the classifier tests in shard 2", async () => {
   const first = ids(await sequencer(1).shard(specs));
   const second = ids(await sequencer(2).shard(specs));
   assert.deepEqual([...first, ...second].toSorted(), ids(specs).toSorted());
-  assert.ok(!first.includes(classifierTest));
-  assert.ok(second.includes(classifierTest));
+  for (const file of classifierTests) {
+    assert.ok(!first.includes(file));
+    assert.ok(second.includes(file));
+  }
 });
 
 test("slow files start first, longest first", async () => {

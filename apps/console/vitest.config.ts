@@ -10,6 +10,7 @@ export default defineConfig({
       "tests/**/*.test.ts",
       "server/src/feeds/**/*.test.ts",
       "e2e/runtime/context.test.ts",
+      "perf/**/*.test.ts",
     ],
   },
 });
