@@ -144,6 +144,8 @@ const fixtureInputs = {
   deployer: withPackageDeps([
     "deploy/deployer",
     "packages/process",
+    "scripts/ci/verify-checks.ts",
+    "scripts/ci/verify.ts",
     "scripts/verify.sh",
   ]),
   photos: withPackageDeps([
@@ -166,6 +168,7 @@ const fixtureInputs = {
     "apps/t3code",
     "deploy/factory",
     "packages/process",
+    "scripts/ci/run-shell-fixtures.ts",
     "scripts/run-shell-fixtures.sh",
     "tools/build-shims",
     "tools/resource-guard",
@@ -380,7 +383,7 @@ const npm = (...args) => {
 
 const runNativePrelude = async () => {
   const commands = [
-    ["run", "test:manifest-smoke"],
+    ["run", "test:ci-scripts"],
     ["test", "-w", "apps/knowledge"],
     ["test", "-w", "apps/knowledge-embedder"],
     ["test", "-w", "apps/factory/collector"],
@@ -478,7 +481,7 @@ const runScoped = (operation) => {
       continue;
     }
     if (workspace === "scripts/ci") {
-      npm("run", "test:manifest-smoke");
+      npm("run", "test:ci-scripts");
       continue;
     }
     const manifest = readJson(`${workspace}/package.json`);
