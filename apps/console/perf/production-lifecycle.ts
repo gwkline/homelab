@@ -1,255 +1,188 @@
-// Process-level reliability checks against the bundled production entry.
-import { spawn } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { connect } from "node:net";
-import type { Socket } from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
+// Process-level reliability checks against the bundled production entry.
+import { inspect } from "node:util";
+
+import { Config, Console, Effect, FileSystem } from "effect";
+import { HttpClient } from "effect/http";
 
 import { BUDGETS } from "./budgets.ts";
-import { listen, makeUpstream } from "./production-upstream.ts";
+import { spawnServer } from "./child-process.ts";
+import { failPerf } from "./errors.ts";
+import type { PerfError } from "./errors.ts";
+import { socketsClosed, upstream } from "./production-upstream.ts";
+import { record } from "./report.ts";
 
-const ENTRY = path.resolve(import.meta.dirname, "../server/dist/main.mjs");
+export const ENTRY = path.resolve(
+  import.meta.dirname,
+  "../server/dist/main.mjs"
+);
 const WEB = path.resolve(import.meta.dirname, "../web/dist");
 const LOGIN = "perf@local";
 const samples = 5;
 
-// slop: one helper owns production process startup and isolated local fixtures
-const boot = async ({ allowlist = true }: { allowlist?: boolean } = {}) => {
-  const authDir = await mkdtemp(path.join(os.tmpdir(), "console-life-auth-"));
-  const upstream = makeUpstream();
-  const upstreamSockets = new Set<Socket>();
-  upstream.on("connection", (socket: Socket) => {
-    upstreamSockets.add(socket);
-    socket.once("close", () => upstreamSockets.delete(socket));
-  });
-  const upstreamPort = await listen(upstream);
-  if (upstreamPort === null) {
-    // slop: fail when the local fixture cannot bind
-    throw new Error("fixture upstream failed to listen");
-  }
-  if (allowlist) {
-    await writeFile(path.join(authDir, "users"), `perf=${LOGIN}\n`);
-  }
-  const child = spawn(process.execPath, [ENTRY], {
-    env: {
-      CONSOLE_AUTH_DIR: authDir,
-      CONSOLE_K8S_BASE: `http://127.0.0.1:${upstreamPort}`,
-      CONSOLE_PORT: "0",
-      CONSOLE_TRUST_TAILNET_LOGIN: "true",
+/** Only PATH is inherited from the harness. */
+export const productionEnv = (env: Record<string, string>) =>
+  Config.String("PATH").pipe(
+    Config.withDefault("/usr/bin:/bin"),
+    Config.map((inherited) => ({
       CONSOLE_WEB_DIST: WEB,
       HOME: os.tmpdir(),
       NODE_ENV: "production",
-      // slop: child receives only PATH from the inherited environment
-      PATH: process.env.PATH ?? "/usr/bin:/bin",
-      VICTORIA_METRICS_BASE: `http://127.0.0.1:${upstreamPort}`,
-    },
-    stdio: ["ignore", "pipe", "pipe"],
+      PATH: inherited,
+      ...env,
+    }))
+  );
+
+export const readyz = (port: number) =>
+  Effect.gen(function* readyzProgram() {
+    const response = yield* HttpClient.get(`http://127.0.0.1:${port}/readyz`);
+    const body = yield* response.text;
+    return {
+      body,
+      ok: response.status === 200 && body.startsWith("ok machines="),
+      status: response.status,
+    };
   });
-  let output = "";
-  child.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
-  child.stderr.on("data", (chunk: Buffer) => (output += chunk.toString()));
-  const exitPromise = new Promise<{
-    code: number | null;
-    signal: NodeJS.Signals | null;
-  }>((resolve) => {
-    child.once("exit", (code, signal) => resolve({ code, signal }));
+
+/** A ready production server with its synthetic upstream, owned by the scope. */
+export const boot = Effect.fnUntraced(function* boot({
+  allowlist = true,
+}: { readonly allowlist?: boolean } = {}) {
+  const fs = yield* FileSystem.FileSystem;
+  const authDir = yield* fs.makeTempDirectoryScoped({
+    prefix: "console-life-auth-",
   });
-  const close = async () => {
-    let forced = false;
-    if (child.exitCode === null && child.signalCode === null) {
-      child.kill("SIGTERM");
-      await raceDeadline(exitPromise, 5000);
-      if (child.exitCode === null && child.signalCode === null) {
-        forced = true;
-        child.kill("SIGKILL");
-      }
-      await exitPromise;
-    }
-    if (upstreamSockets.size > 0) {
-      await new Promise<void>((resolve, reject) => {
-        // slop: bound how long actual socket close events may take
-        const timer = setTimeout(
-          () =>
-            reject(
-              new Error(
-                `${upstreamSockets.size} synthetic upstream sockets did not close within 5,000 ms`
-              )
-            ),
-          5000
+  const fake = yield* upstream;
+  if (allowlist) {
+    yield* fs.writeFileString(path.join(authDir, "users"), `perf=${LOGIN}\n`);
+  }
+  const env = yield* productionEnv({
+    CONSOLE_AUTH_DIR: authDir,
+    CONSOLE_K8S_BASE: `http://127.0.0.1:${fake.port}`,
+    CONSOLE_PORT: "0",
+    CONSOLE_TRUST_TAILNET_LOGIN: "true",
+    VICTORIA_METRICS_BASE: `http://127.0.0.1:${fake.port}`,
+  });
+  const started = performance.now();
+  const server = yield* spawnServer([ENTRY], env);
+  const port = yield* Effect.gen(function* waitUntilReady() {
+    const listening = yield* server.listening;
+    // The listener can precede route readiness.
+    while (
+      !(yield* readyz(listening).pipe(
+        Effect.map((response) => response.ok),
+        Effect.orElseSucceed(() => false)
+      ))
+    ) {
+      if (!(yield* server.isRunning)) {
+        return yield* failPerf(
+          `server exited before readiness: ${yield* server.output}`
         );
-        const check = () => {
-          if (upstreamSockets.size === 0) {
-            clearTimeout(timer);
-            resolve();
-          }
-        };
-        for (const socket of upstreamSockets) {
-          socket.once("close", check);
-        }
-      });
+      }
+      yield* Effect.sleep("20 millis");
     }
-    const upstreamConnections = upstreamSockets.size;
-    upstream.closeAllConnections();
-    await new Promise<void>((resolve) => {
-      upstream.close(() => {
-        resolve();
-      });
-    });
-    await rm(authDir, { force: true, recursive: true });
-    return { forced, upstreamConnections };
-  };
-  // slop: release the child and local upstream when boot/readiness fails
-  try {
-    const started = performance.now();
-    let port: number | undefined;
-    while (performance.now() - started < 20_000) {
-      const match = /istening on http:\/\/\[::\]:(?<port>\d+)/u.exec(output);
-      if (match?.groups?.port) {
-        port = Number(match.groups.port);
-      }
-      if (port !== undefined) {
-        // slop: production startup probe is limited to this local fixture
-        try {
-          // slop: exercise actual bundled-server readiness over loopback
-          const response = await fetch(`http://127.0.0.1:${port}/readyz`);
-          const body = await response.text();
-          if (response.status === 200 && body.startsWith("ok machines=")) {
-            return {
-              child,
-              close,
-              elapsedMs: performance.now() - started,
-              output,
-              port,
-            };
-          }
-          // slop: listener startup may race the first loopback probe
-        } catch {
-          // The listener can precede route readiness; poll until ready or deadline.
-        }
-      }
-      if (child.exitCode !== null || child.signalCode !== null) {
-        // slop: report the captured child output when readiness fails
-        throw new Error(`server exited before readiness: ${output}`);
-      }
-      await delay(20);
-    }
-    // slop: fail when actual readiness misses the liveness deadline
-    throw new Error(`server did not reach /readyz within 20s: ${output}`);
-    // slop: cleanup temporary credentials and upstream sockets on failure
-  } catch (error) {
-    await close();
-    // slop: preserve the original failure after resource cleanup
-    throw error;
-  }
-};
+    return listening;
+  }).pipe(
+    Effect.timeoutOrElse({
+      duration: "20 seconds",
+      orElse: () =>
+        Effect.flatMap(server.output, (output) =>
+          failPerf(`server did not reach /readyz within 20s: ${output}`)
+        ),
+    })
+  );
+  const elapsedMs = performance.now() - started;
+  const close = Effect.gen(function* closeProgram() {
+    const status = yield* server.stop("5 seconds");
+    yield* socketsClosed(fake.sockets);
+    return {
+      forced: status._tag === "Signaled" && status.signal === "SIGKILL",
+      status,
+      upstreamConnections: fake.sockets.size,
+    };
+  });
+  return { close, elapsedMs, port, server };
+});
 
-const record = async (markdown: string) => {
-  process.stdout.write(`${markdown}\n`);
-  // slop: Actions supplies this path for the test's CI summary artifact
-  const summaryPath = process.env.GITHUB_STEP_SUMMARY;
-  if (summaryPath) {
-    const { appendFile } = await import("node:fs/promises");
-    await appendFile(summaryPath, `${markdown}\n`);
-  }
-};
-
-const coldBoots = async () => {
+export const coldBoots = Effect.gen(function* coldBootsProgram() {
   const values: number[] = [];
   for (let index = 0; index < samples; index += 1) {
-    const instance = await boot();
-    values.push(instance.elapsedMs);
-    await instance.close();
+    values.push(
+      yield* Effect.scoped(
+        Effect.gen(function* coldBoot() {
+          const instance = yield* boot();
+          yield* instance.close;
+          return instance.elapsedMs;
+        })
+      )
+    );
   }
   const max = Math.max(...values);
-  await record(
+  yield* record(
     `### Console cold production readiness\n\nSamples: ${values.map((n) => `${n.toFixed(1)} ms`).join(", ")}\n\nMaximum: ${max.toFixed(1)} ms; latency bound: ${BUDGETS.productionReadyMs} ms; separate 20,000 ms harness liveness deadline.\n`
   );
   if (max > BUDGETS.productionReadyMs) {
-    // slop: enforce the measured production startup regression bound
-    throw new Error(
+    return yield* failPerf(
       `cold production readiness exceeded ${BUDGETS.productionReadyMs} ms: ${max.toFixed(1)} ms`
     );
   }
-  return { max, samples: values };
-};
-
-export { boot, coldBoots };
+});
 
 export const assertPortClosed = (port: number) =>
-  new Promise<void>((resolve, reject) => {
-    const socket = connect({ host: "127.0.0.1", port });
-    socket.once("connect", () => {
+  Effect.callback<boolean, PerfError>((resume) => {
+    const fail = (message: string) => {
       socket.destroy();
-      // slop: failure means the production port is still leaked
-      reject(new Error(`listener remains on 127.0.0.1:${port}`));
-    });
+      resume(failPerf(message));
+    };
+    const socket = connect({ host: "127.0.0.1", port });
+    socket.once("connect", () => fail(`listener remains on 127.0.0.1:${port}`));
     socket.once("error", (error: NodeJS.ErrnoException) => {
       if (error.code === "ECONNREFUSED") {
-        resolve();
+        resume(Effect.succeed(true));
       } else {
-        reject(error);
+        fail(error.message);
       }
     });
-    socket.setTimeout(1000, () => {
-      socket.destroy();
-      // slop: fail if a loopback port neither refuses nor completes
-      reject(new Error(`port ${port} did not refuse a connection`));
-    });
+    socket.setTimeout(1000, () =>
+      fail(`port ${port} did not refuse a connection`)
+    );
+    return Effect.sync(() => socket.destroy());
   });
 
-export const raceDeadline = async <A>(
-  task: Promise<A>,
-  milliseconds: number
-) => {
-  const controller = new AbortController();
-  // slop: always cancel the losing timer after the race completes
-  try {
-    return await Promise.race([
-      task,
-      delay(milliseconds, undefined, { signal: controller.signal }).then(
-        () => null
-      ),
-    ]);
-  } finally {
-    controller.abort();
+const lifecycle = Effect.fnUntraced(function* lifecycle(number: number) {
+  const instance = yield* boot();
+  const response = yield* readyz(instance.port);
+  if (!response.ok) {
+    return yield* failPerf(
+      `lifecycle ${number}: readyz failed (${response.status} ${response.body})`
+    );
   }
-};
+  const stopped = yield* instance.close;
+  if (stopped.forced) {
+    return yield* failPerf(`lifecycle ${number}: required SIGKILL fallback`);
+  }
+  if (stopped.upstreamConnections !== 0) {
+    return yield* failPerf(
+      `lifecycle ${number}: ${stopped.upstreamConnections} synthetic upstream connections remained open`
+    );
+  }
+  if (stopped.status._tag !== "Exited" || stopped.status.code !== 130) {
+    return yield* failPerf(
+      `lifecycle ${number}: unexpected child termination ${inspect(stopped.status)}`
+    );
+  }
+  yield* assertPortClosed(instance.port);
+}, Effect.scoped);
 
-export const repeatedLifecycles = async (count = 8) => {
-  for (let index = 0; index < count; index += 1) {
-    const instance = await boot();
-    // slop: consume a real loopback request in every production lifecycle
-    const response = await fetch(`http://127.0.0.1:${instance.port}/readyz`);
-    const body = await response.text();
-    if (response.status !== 200 || !body.startsWith("ok machines=")) {
-      await instance.close();
-      // slop: fail on any lifecycle request not consumed successfully
-      throw new Error(
-        `lifecycle ${index + 1}: readyz failed (${response.status} ${body})`
-      );
+export const repeatedLifecycles = Effect.fnUntraced(
+  function* repeatedLifecycles(count = 8) {
+    for (let index = 0; index < count; index += 1) {
+      yield* lifecycle(index + 1);
     }
-    const stopped = await instance.close();
-    if (stopped.forced) {
-      // slop: a forced kill is a lifecycle regression
-      throw new Error(`lifecycle ${index + 1}: required SIGKILL fallback`);
-    }
-    if (stopped.upstreamConnections !== 0) {
-      // slop: detect synthetic upstream connection leaks
-      throw new Error(
-        `lifecycle ${index + 1}: ${stopped.upstreamConnections} synthetic upstream connections remained open`
-      );
-    }
-    if (instance.child.exitCode !== 130 || instance.child.signalCode !== null) {
-      // slop: verify natural SIGTERM exit code and signal
-      throw new Error(
-        `lifecycle ${index + 1}: unexpected child termination (${instance.child.exitCode}, ${instance.child.signalCode})`
-      );
-    }
-    await assertPortClosed(instance.port);
+    yield* Console.log(
+      `production lifecycle: ${count} boots, ready requests, graceful SIGTERM exits; ports refused and upstream sockets closed after every cycle`
+    );
   }
-  process.stdout.write(
-    `production lifecycle: ${count} boots, ready requests, graceful SIGTERM exits; ports refused and upstream sockets closed after every cycle\n`
-  );
-};
+);

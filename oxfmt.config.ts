@@ -6,6 +6,7 @@ export default {
   ...preset,
   ignorePatterns: [
     ...(preset.ignorePatterns ?? []),
+    "deploy/photos/base/check-media.mjs",
     "deploy/work-t3code-desktop/base/work-vm-client.mjs",
   ],
 };

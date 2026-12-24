@@ -195,6 +195,24 @@ const program = Effect.gen(function* verifyRuntime() {
   env.member_a = yield* secret(24);
   env.member_b = yield* secret(24);
 
+  // The server image has Node but no dependencies, so the sharing check
+  // travels with the `effect` package it imports.
+  const smoke = path.join(work, "smoke");
+  const effectPackage = new URL(".", import.meta.resolve("effect/package.json"))
+    .pathname;
+  yield* fs.makeDirectory(path.join(smoke, "node_modules"), {
+    recursive: true,
+  });
+  yield* fs.writeFileString(
+    path.join(smoke, "package.json"),
+    '{"type":"module"}'
+  );
+  yield* fs.copyFile(
+    path.join(photos, "tests/sharing.ts"),
+    path.join(smoke, "sharing.ts")
+  );
+  yield* run(["-R", "a+rX", smoke], { command: "chmod" });
+
   const database = Effect.gen(function* databaseProgram() {
     const db = yield* create([
       "--network-alias",
@@ -292,6 +310,12 @@ const program = Effect.gen(function* verifyRuntime() {
       path.join(photos, "base/config.json"),
       `${server}:/tmp/config.json`,
     ]);
+    yield* run(["cp", smoke, `${server}:/tmp/`]);
+    yield* run([
+      "cp",
+      effectPackage,
+      `${server}:/tmp/smoke/node_modules/effect`,
+    ]);
     // Keep the anonymous media volume through the restart, as with a bound claim.
     yield* run([
       "run",
@@ -321,24 +345,19 @@ const program = Effect.gen(function* verifyRuntime() {
     Effect.gen(function* exerciseProgram() {
       yield* quiet(["start", server]);
       yield* ready(server, "Immich", PING);
-      yield* run(
-        [
-          "exec",
-          "-i",
-          "-e",
-          "account",
-          "-e",
-          "member_a",
-          "-e",
-          "member_b",
-          server,
-          "node",
-          "--input-type=module",
-          "-",
-          phase,
-        ],
-        { stdin: fs.stream(path.join(photos, "tests/sharing.mjs")) }
-      );
+      yield* run([
+        "exec",
+        "-e",
+        "account",
+        "-e",
+        "member_a",
+        "-e",
+        "member_b",
+        server,
+        "node",
+        "/tmp/smoke/sharing.ts",
+        phase,
+      ]);
     });
   // Only the synthetic server volume is mounted, with no access to the host.
   const media = (

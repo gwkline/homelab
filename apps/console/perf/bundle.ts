@@ -1,12 +1,11 @@
 // Measure the initial static-import closure and every emitted JavaScript
 // file. Lazy routes stay out of the startup gzip number, but still count
 // toward the all-routes raw ceiling.
-import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
 
-import { NodeRuntime } from "@effect/platform-node";
-import { Effect, Schema } from "effect";
+import { NodeRuntime, NodeServices } from "@effect/platform-node";
+import { Effect, FileSystem, Schema } from "effect";
 
 import { BUDGETS } from "./budgets.ts";
 import { decodeBundleManifest } from "./decode.ts";
@@ -92,34 +91,33 @@ export const measureBundle = (
     };
   });
 
-const readJavascriptFiles = (directory: string): [string, Buffer][] =>
-  readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
-    const filePath = path.join(directory, entry.name);
-    if (entry.isDirectory()) {
-      return readJavascriptFiles(filePath);
-    }
-    if (!entry.isFile() || !entry.name.endsWith(".js")) {
-      return [];
-    }
-    return [
-      [
-        path
-          .relative(path.resolve(import.meta.dirname, "../web/dist"), filePath)
-          .split(path.sep)
-          .join("/"),
-        readFileSync(filePath),
-      ],
-    ];
-  });
-
-const run = Effect.gen(function* () {
+const run = Effect.gen(function* bundle() {
+  const fs = yield* FileSystem.FileSystem;
   const dist = path.resolve(import.meta.dirname, "../web/dist");
-  const manifestText = readFileSync(
-    path.join(dist, ".vite/manifest.json"),
-    "utf-8"
+  const manifest = yield* decodeBundleManifest(
+    yield* fs.readFileString(path.join(dist, ".vite/manifest.json"))
   );
-  const manifest = yield* decodeBundleManifest(manifestText);
-  const emittedFiles = new Map(readJavascriptFiles(path.join(dist, "assets")));
+  const assets = yield* fs.readDirectory(path.join(dist, "assets"), {
+    recursive: true,
+  });
+  const emittedFiles = new Map(
+    yield* Effect.forEach(
+      assets.filter((file) => file.endsWith(".js")),
+      (file) =>
+        fs
+          .readFile(path.join(dist, "assets", file))
+          .pipe(
+            Effect.map(
+              (bytes) =>
+                [
+                  path.posix.join("assets", ...file.split(path.sep)),
+                  bytes,
+                ] as const
+            )
+          ),
+      { concurrency: 8 }
+    )
+  );
   const measurement = yield* measureBundle(manifest, emittedFiles);
 
   yield* Effect.logInfo(
@@ -139,5 +137,5 @@ const run = Effect.gen(function* () {
 });
 
 if (process.argv[1] === import.meta.filename) {
-  NodeRuntime.runMain(run);
+  run.pipe(Effect.provide(NodeServices.layer), NodeRuntime.runMain);
 }

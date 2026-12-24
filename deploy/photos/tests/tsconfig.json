@@ -3,5 +3,11 @@
   "compilerOptions": {
     "types": ["node"]
   },
-  "include": ["./link-policy.test.ts", "./runtime.test.ts", "./runtime.ts"]
+  "include": [
+    "./link-policy.test.ts",
+    "./runtime.test.ts",
+    "./runtime.ts",
+    "./sharing.ts",
+    "../check-media.ts"
+  ]
 }

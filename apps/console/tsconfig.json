@@ -8,6 +8,7 @@
     "web/src",
     "tests",
     "e2e/runtime/main.ts",
-    "e2e/runtime/context.test.ts"
+    "e2e/runtime/context.test.ts",
+    "perf"
   ]
 }

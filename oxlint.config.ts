@@ -6,6 +6,7 @@ export default {
   ...core,
   ignorePatterns: [
     ...(core.ignorePatterns ?? []),
+    "deploy/photos/base/check-media.mjs",
     "deploy/work-t3code-desktop/base/work-vm-client.mjs",
   ],
   overrides: [
