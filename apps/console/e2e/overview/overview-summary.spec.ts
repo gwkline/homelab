@@ -81,3 +81,13 @@ test("a denied source reports no access instead of a count", async ({
   await expect(tile).toContainText("No access");
   await expect(tile).toHaveAttribute("data-attention", "false");
 });
+
+test("a denied sibling watch leaves live sources current", async ({
+  deniedConsole,
+  page,
+}) => {
+  await page.goto(deniedConsole.url);
+  const tile = page.getByRole("link", { name: /^Apps —/u });
+  await expect(tile).toContainText("1 of 3");
+  await expect(tile).not.toContainText("Updates paused");
+});

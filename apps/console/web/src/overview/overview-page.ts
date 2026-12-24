@@ -36,7 +36,8 @@ const sourceState = <A extends EnvelopeLike>(
   if (status === "permission-denied") {
     return "denied";
   }
-  if (reading.state === "live" && status === "live") {
+  // A denied or reconnecting sibling watch changes the envelope, not this source.
+  if (status === "live" && reading.state !== "down") {
     return "live";
   }
   if (reading.asOf !== null) {
