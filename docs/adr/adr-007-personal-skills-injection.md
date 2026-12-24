@@ -1,12 +1,12 @@
 # ADR-007: Personal-skills repository and injection contract
 
-**Status:** Accepted — the private skills repo is `gwkline/.dotfiles`, consumed by hermes, t3code, and factory workers via `apps/shared/skills-lib.sh` (pinned ref + path allowlist + secret scan, deployed and verified in production). The generic multi-harness installer below remains implemented and fixture-tested for harnesses that need adapter formats (cursor, codex), but is not yet wired to a live consumer. **Deciders:** Gavin Kline
+**Status:** Accepted — the private skills repo is `gwkline/.dotfiles`, consumed by hermes and t3code through the `tools/skills` bundle and by factory workers via its shell adapter `apps/shared/skills-lib.sh` (pinned ref + path allowlist + secret scan, deployed and verified in production). The generic multi-harness installer below remains implemented and fixture-tested for harnesses that need adapter formats (cursor, codex), but is not yet wired to a live consumer. **Deciders:** Gavin Kline
 
 ## Context
 
 Agents run under several harnesses here — T3 Code, Hermes, Cursor, Claude Code, Codex, OpenCode, and the factory workers (which ship the T3 Code CLIs). Personal skills (communication preferences, house conventions, private project context) are re-taught to each by hand, drift, and cannot live in this public repo.
 
-Prior art: hermes' `skills-sync` init container (`apps/shared/skills-lib.sh`, pinned by `deploy/hermes/base/skills-sync.yaml`) clones a private repo into `$HERMES_HOME` with an allowlist, secret scan, pinned ref, and a degrade-never-fail `status.json`. This ADR generalizes that to every harness.
+Prior art: hermes' `skills-sync` init container (`tools/skills`, pinned by `deploy/hermes/base/skills-sync.yaml`) clones a private repo into `$HERMES_HOME` with an allowlist, secret scan, pinned ref, and a degrade-never-fail `status.json`. This ADR generalizes that to every harness.
 
 Constraints: personal content stays private; one skill reaches every harness without re-authoring; fetched content cannot steer agents into running unreviewed code; the same pin always installs the same bytes.
 
@@ -14,7 +14,7 @@ Constraints: personal content stays private; one skill reaches every harness wit
 
 ### D1. Repository
 
-One private repository: `https://github.com/gwkline/.dotfiles` (the personal-skills repo this ADR originally sketched as `.agent-skills` was never created; `.dotfiles` is the source of truth). Its layout is `skills/<category>/<skill>/SKILL.md` with no `skills.yaml` registry — the deployed consumers (`apps/shared/skills-lib.sh`, wired in `deploy/hermes/base/skills-sync.yaml` and `deploy/t3code/base/skills-sync.yaml`) pin a ref and gate by `SKILLS_ALLOWLIST` path list. `examples/personal-skills-fixture/` in this repo is the seed and the CI fixture for the generic installer path.
+One private repository: `https://github.com/gwkline/.dotfiles` (the personal-skills repo this ADR originally sketched as `.agent-skills` was never created; `.dotfiles` is the source of truth). Its layout is `skills/<category>/<skill>/SKILL.md` with no `skills.yaml` registry — the deployed consumers (`tools/skills`, wired in `deploy/hermes/base/skills-sync.yaml` and `deploy/t3code/base/skills-sync.yaml`) pin a ref and gate by `SKILLS_ALLOWLIST` path list. `examples/personal-skills-fixture/` in this repo is the seed and the CI fixture for the generic installer path.
 
 ### D2. Format
 
