@@ -54,7 +54,7 @@ Accounting for every in-scope file before the rebuild (see the draft PR descript
 | `orchestrator/run.sh` (611) | the tick: reclaim, claim, spawn worker Job, watch, publish | tick.test.sh (216), marker.test.sh, worker-job.test.sh, runtime-path.test.sh | port (orchestrator service; git + k8s + gh through services) |
 | `orchestrator/marker.sh` | run marker comment body | marker.test.sh | port (exact template) |
 | `orchestrator/run-reclaimer.sh` | requeue/park failed issues | reclaimer.test.sh | port |
-| `orchestrator/knowledge-context.sh` (324) | brief knowledge context, fail-open | knowledge-context.test.sh | port |
+| `orchestrator/knowledge-context.ts` (shell launcher retained) | brief knowledge context, fail-open | knowledge-context.test.ts | active |
 | `orchestrator/worker-job.jq` | RunProfile → Job manifest | worker-job.test.sh | port (Schema → manifest builder) |
 | `reviewer/run-reviewer.sh` | verdict comments, auto-merge | review.test.sh (see tests/reviewer) | port |
 | `reviewer/sweeper.ts` | stalled-PR sweeper | `reviewer/tests/sweeper.test.ts` | ported; `run-sweeper.sh` remains the CronJob shim |
@@ -71,7 +71,7 @@ ADR-001 D5/D6/D7 and ADR-003 are behaviour contracts; the port must keep exit co
 | File | Role | Disposition |
 | --- | --- | --- |
 | `shared/skills-lib.sh` | pinned private-skills sync (ADR-007) | thin adapter to `tools/skills`; Git via ChildProcess, token never in argv/env |
-| `shared/workspace-lib.sh` | Git auth and repo sync | T3 Code and Hermes use `tools/workspace`; the ops image still sources the shell library |
+| `shared/workspace-lib.sh` | Git auth and repo sync | T3 Code, Hermes and ops use `tools/workspace`; the shell library remains for characterisation tests |
 | Work resource guard and shims, `shared/work-resource-guard-profile.sh` | disk backpressure, build serialization | Linux guard and shims in `tools/resource-guard/` and `tools/build-shims/`; keep the sourced profile in shell |
 | `shared/install-*.sh` | pinned CLI installers at image build | leave (image build steps, no runtime logic; rennovate pins stay) |
 | `tools/t3code/init-workspace-cli.ts`, `agent-state.ts` | pod entrypoint and agent state | Effect v4 handles startup, periodic saves and graceful shutdown |
@@ -97,10 +97,11 @@ ADR-001 D5/D6/D7 and ADR-003 are behaviour contracts; the port must keep exit co
 
 | File | Role | Disposition |
 | --- | --- | --- |
-| `images/ops/run-job.sh` (17) | entrypoint wrapper | leave (container entrypoint, few lines, execs the program) |
+| `tools/workspace/src/run-job.ts` | ops Job entrypoint | Effect v4; shares Git auth and repo sync, then runs the job command with inherited stdio |
 | `deploy/deployer/src/{deploy,rollback,shared}.ts` | green-commit pinning, admission dry-run, rollout wait and app rollback | Effect entrypoints bundled in the pinned ops image; covered by offline command fixtures |
 | `deploy/image-policy/post-renderer.py` (56), `harden.py` (60) | policy webhook exclusion | port (small, pure, tested) |
 | `deploy/work-docker-vm/{install,runtime,desktop-storage}.ts` | host admin: QEMU/mTLS/mount gates | Effect v4; standalone Node bundles, offline safety and mTLS fixtures |
+| `deploy/work-docker-vm/{docker-desktop-client,work-vm-client}.ts` | isolated work VM clients | Effect v4; standalone Node bundles, including the ConfigMap-mounted SSH client |
 | `deploy/work-t3code/src/main.ts` | PVC migration | Effect v4 host CLI |
 | `deploy/email-classifier/base/api/main.py` (277) | classifier API | out of the brief's list; leave, noted in PR description |
 

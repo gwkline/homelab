@@ -8,6 +8,7 @@ export default defineConfig({
       "apps/factory/reviewer",
       "apps/factory/security",
       "apps/hermes/vitest.config.ts",
+      "deploy/email-classifier",
       "deploy/image-policy",
       "deploy/work-docker-vm",
       "packages/api",
@@ -27,6 +28,7 @@ export default defineConfig({
       "tools/failover-drill",
       "tools/host-ops",
       "tools/new-job/vitest.config.ts",
+      "tools/workspace",
     ],
   },
 });
