@@ -795,6 +795,7 @@ const scopeFixtures = [
       typescriptFixtures: true,
       workspaces: [
         "apps/console",
+        "apps/factory/medic",
         "apps/factory/reviewer",
         "apps/knowledge",
         "packages/api",
@@ -850,6 +851,7 @@ const scopeFixtures = [
       typescriptFixtures: true,
       workspaces: [
         "apps/console",
+        "apps/factory/medic",
         "apps/factory/reviewer",
         "apps/factory/security",
         "apps/hermes",
