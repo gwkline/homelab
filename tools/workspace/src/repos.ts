@@ -49,15 +49,17 @@ const isGitDirectory = (
 // the existing tree. A spawn failure is treated the same way here.
 const succeeded = (
   process: Process["Service"],
-  args: readonly string[]
+  args: readonly string[],
+  timeoutMs?: number
 ): Effect.Effect<boolean> =>
-  process.run({ args, command: "git" }).pipe(
+  process.run({ args, command: "git", timeoutMs }).pipe(
     Effect.map((result) => result.exitCode === 0),
     Effect.orElseSucceed(() => false)
   );
 
 export const syncRepos = (
-  settings: WorkspaceSettings
+  settings: WorkspaceSettings,
+  { timeoutMs }: { readonly timeoutMs?: number } = {}
 ): Effect.Effect<
   RepoReport,
   WorkspaceError,
@@ -80,12 +82,11 @@ export const syncRepos = (
       const name = path.basename(url, ".git");
       const destination = path.join(directory, name);
       if (yield* isGitDirectory(fs, destination, path)) {
-        const ok = yield* succeeded(process, [
-          "-C",
-          destination,
-          "pull",
-          "--ff-only",
-        ]);
+        const ok = yield* succeeded(
+          process,
+          ["-C", destination, "pull", "--ff-only"],
+          timeoutMs
+        );
         results.push({
           action: "pull",
           name,
@@ -93,7 +94,11 @@ export const syncRepos = (
           url,
         });
       } else {
-        const ok = yield* succeeded(process, ["clone", url, destination]);
+        const ok = yield* succeeded(
+          process,
+          ["clone", url, destination],
+          timeoutMs
+        );
         results.push({
           action: "clone",
           name,

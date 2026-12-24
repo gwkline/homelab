@@ -26,6 +26,10 @@ export const DEFAULT_HOME_DIR = "/home/node";
 export const AGENT_STATE_DIRECTORY = "agent-state";
 export const DEFAULT_AGENT_STATE_LOCK = "/tmp/agent-state.lock";
 
+// Let Git run through the pod's startup-probe window, while still bounding
+// an unattended clone or fetch when running outside Kubernetes.
+const REPO_SYNC_TIMEOUT_MS = 15 * 60 * 1000;
+
 export const InitErrorKindSchema = Schema.Literals([
   "decode",
   "io",
@@ -180,7 +184,7 @@ const syncRepositories = (
   InitError,
   FileSystem.FileSystem | Path.Path | Process
 > =>
-  syncRepos(workspace).pipe(
+  syncRepos(workspace, { timeoutMs: REPO_SYNC_TIMEOUT_MS }).pipe(
     Effect.mapError(() =>
       initError("workspace", "cannot synchronise the workspace repositories")
     ),

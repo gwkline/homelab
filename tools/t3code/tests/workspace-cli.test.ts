@@ -17,10 +17,15 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { NodeServices } from "@effect/platform-node";
+import { makeProcessFake, makeProcessScript } from "@homelab/process/fake";
 import { Effect } from "effect";
 import { build } from "esbuild";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
+import {
+  decodeInitEnvironment,
+  initialiseWorkspace,
+} from "../init-workspace.ts";
 import { installOpencodeAuth } from "../opencode-auth.ts";
 
 const root = mkdtempSync(path.join(tmpdir(), "t3-workspace-cli-"));
@@ -49,6 +54,53 @@ beforeAll(async () => {
 });
 
 afterAll(() => rmSync(root, { force: true, recursive: true }));
+
+it("allows Git clone and pull to use the full pod startup window", async () => {
+  const data = path.join(root, "repo-sync-data");
+  const home = path.join(root, "repo-sync-home");
+  const existing = path.join(data, "repos/existing");
+  mkdirSync(home);
+  mkdirSync(path.join(existing, ".git"), { recursive: true });
+  const script = makeProcessScript();
+  const success = {
+    command: "git",
+    exitCode: 0,
+    stderr: "",
+    stdout: "",
+  } as const;
+  script.results.push(success, success);
+
+  const state = await Effect.runPromise(
+    decodeInitEnvironment({
+      AGENT_STATE_LOCK: path.join(root, "repo-sync-lock"),
+      DATA_DIR: data,
+      HOME: home,
+      WORKSPACE_REPOS:
+        "https://example.test/existing.git https://example.test/fresh.git",
+    }).pipe(
+      Effect.flatMap((settings) => initialiseWorkspace(settings, Effect.void)),
+      Effect.provide([NodeServices.layer, makeProcessFake(script)])
+    )
+  );
+
+  expect(state.repositoryLines).toEqual([
+    "[workspace] updating existing",
+    "[workspace] cloning https://example.test/fresh.git",
+  ]);
+  expect(
+    script.calls.map(({ args, timeoutMs }) => ({ args, timeoutMs }))
+  ).toEqual([
+    { args: ["-C", existing, "pull", "--ff-only"], timeoutMs: 900_000 },
+    {
+      args: [
+        "clone",
+        "https://example.test/fresh.git",
+        path.join(data, "repos/fresh"),
+      ],
+      timeoutMs: 900_000,
+    },
+  ]);
+});
 
 it("writes private OpenCode auth that round-trips, and leaves logins alone with no key", async () => {
   const home = path.join(root, "auth-home");
