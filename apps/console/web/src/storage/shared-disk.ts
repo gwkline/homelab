@@ -113,7 +113,7 @@ export const analyzeSharedDisks = (
   const byVolume = new Map<string, SharedDisk>();
   const duplicateUsageByVolume = new Map<string, DuplicateUsage>();
   for (const readings of byDiskSize.values()) {
-    const first = readings[0];
+    const [first] = readings;
     if (first === undefined) {
       continue;
     }
