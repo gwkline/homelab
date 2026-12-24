@@ -346,7 +346,7 @@ jobs:
           ) > "$RUNNER_TEMP/host-storage-fixtures.log" 2>&1 &
           host_pid=$!
           (
-            node --test apps/factory/orchestrator/tests/worker-job.test.ts
+            node_modules/.bin/vitest run --project factory-orchestrator apps/factory/orchestrator/tests/worker-job.test.ts
             for suite in deploy/image-policy deploy/policies deploy/tailscale \
               tools/new-job tools/t3code tools/workspace; do
               node_modules/.bin/vitest run --root "$suite"
