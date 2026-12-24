@@ -1155,7 +1155,7 @@ const scopeFixtures: readonly [
       "deploy/kured/base/kustomization.yaml",
       "deploy/kured/base/upstream.yaml",
     ],
-    {},
+    { workspaces: ["scripts/ci"] },
   ],
   [["deploy/nas-backup/README.md", "deploy/nas-backup/base/jobs.yaml"], {}],
   [
@@ -1163,7 +1163,7 @@ const scopeFixtures: readonly [
       "deploy/kured/base/upstream.yaml",
       "clusters/home/base/kustomization.yaml",
     ],
-    { photos: true, typescriptFixtures: true },
+    { photos: true, typescriptFixtures: true, workspaces: ["scripts/ci"] },
   ],
   [["deploy/knowledge/base/netpol.yaml"], { typescriptFixtures: true }],
   [["deploy/eso/base/eso.yaml"], { typescriptFixtures: true }],
