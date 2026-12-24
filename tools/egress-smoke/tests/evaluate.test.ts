@@ -89,3 +89,21 @@ it("the report keeps the old probe's lines and exit codes", () => {
     ],
   });
 });
+
+it("counts every failure without changing the check order", () => {
+  const report = formatReport("10.42.0.1", [
+    { name: "first", pass: false, result: "open" },
+    { name: "second", pass: true, result: "closed" },
+    { name: "third", pass: false, result: "timeout" },
+  ]);
+  assert.deepEqual(report, {
+    exitCode: 1,
+    stderr: ["[egress-smoke] 2 check(s) did not match expectations"],
+    stdout: [
+      "[egress-smoke] gateway=10.42.0.1",
+      "  FAIL  first  ->  open",
+      "  PASS  second  ->  closed",
+      "  FAIL  third  ->  timeout",
+    ],
+  });
+});

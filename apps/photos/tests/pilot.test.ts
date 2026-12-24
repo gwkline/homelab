@@ -11,8 +11,9 @@ import {
   writeFileSync,
 } from "node:fs";
 import Path from "node:path";
-import { test } from "node:test";
 import { crc32, inflateSync } from "node:zlib";
+
+import { it as test } from "@effect/vitest";
 
 import { cli, scratch } from "./fixtures.ts";
 
@@ -55,8 +56,8 @@ const hashes = {
     "f7b6696fd28c35b62ae08554f4b85c64c18de79c4ea2cc23b8fad32b209c6d7a",
 };
 
-test("generates four distinct legacy PNGs without overwriting the folder", (t) => {
-  const { source, a, b } = fixture(scratch(t));
+test("generates four distinct legacy PNGs without overwriting the folder", () => {
+  const { source, a, b } = fixture(scratch());
   assert.equal(statSync(source).mode % 0o1000, 0o700);
   for (const [name, expected] of Object.entries(hashes)) {
     const image = readFileSync(Path.join(source, name));
@@ -77,8 +78,8 @@ test("generates four distinct legacy PNGs without overwriting the folder", (t) =
   command("album_matched", "check-album", a, b);
 });
 
-test("reports private cards even among incorrect album contents", (t) => {
-  const { source, a, b } = fixture(scratch(t));
+test("reports private cards even among incorrect album contents", () => {
+  const { source, a, b } = fixture(scratch());
   const unexpected = Path.join(b, "renamed.png");
   copyFileSync(Path.join(source, "A", "private.png"), unexpected);
   command("private_fixture_found", "check-album", a, b);
@@ -117,8 +118,8 @@ const newerPythonCard = (image: Buffer, expected: string) => {
   return png;
 };
 
-test("recognizes legacy Python cards from zlib 1.2.13 and 1.3.1 by original bytes", (t) => {
-  const { source, a, b } = fixture(scratch(t));
+test("recognizes legacy Python cards from zlib 1.2.13 and 1.3.1 by original bytes", () => {
+  const { source, a, b } = fixture(scratch());
   const shared = {
     A: "1c302bffffe0db2146ce0feada9781e698dd091e8b487ce546b4f81bbab0f38e",
     B: "9999c2a6a75fbfc8a6b12acd110acb4cb48fed80c6b9ac88c8969619649a1e96",
@@ -141,8 +142,8 @@ test("recognizes legacy Python cards from zlib 1.2.13 and 1.3.1 by original byte
   command("private_fixture_found", "check-album", a, b);
 });
 
-test("rejects overlap, missing shared cards and linked files", (t) => {
-  const dir = scratch(t);
+test("rejects overlap, missing shared cards and linked files", () => {
+  const dir = scratch();
   const { a, b } = fixture(dir);
   command("review", "check-album", a, a);
   command("review", "check-album", a, dir);

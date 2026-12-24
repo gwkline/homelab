@@ -56,7 +56,7 @@ Accounting for every in-scope file before the rebuild (see the draft PR descript
 | `orchestrator/knowledge-context.ts` (shell launcher retained) | brief knowledge context, fail-open | knowledge-context.test.ts | active |
 | `orchestrator/worker-job.ts` | RunProfile → Job manifest | worker-job.test.ts | Effect Schema → manifest builder |
 | `reviewer/run-reviewer.sh` | verdict comments, auto-merge | review.test.sh (see tests/reviewer) | port |
-| `reviewer/sweeper.ts` | stalled-PR sweeper | `reviewer/tests/sweeper.test.ts` | ported; `run-sweeper.sh` remains the CronJob shim |
+| `reviewer/sweeper.ts` | stalled-PR sweeper | `reviewer/tests/sweeper.test.ts` | CronJob launches `run-sweeper.ts` with Node; shell launcher retained |
 | `medic/*` | red-PR repair dispatch | medic.test.sh (497) | port |
 | `worker/main.ts`, `worker/lifecycle.ts` | worker contract, exit codes | entrypoint.test.ts, brief-validation.test.ts, context-eval.test.ts | worker runtime ported; prepare retains its independent contract |
 | `worker/prepare.ts` | isolated clone and optional skills sync | prepare.test.ts, entrypoint.test.ts | ported; `/usr/local/bin/prepare` invokes the Effect CLI in both worker images |

@@ -1,3 +1,5 @@
+import { Array as Arr, pipe } from "effect";
+
 // The images this repo publishes, named the way GHCR stores them. The shell
 // script found them with three directory globs, so the depth is exact: a
 // Dockerfile nested deeper is a different (or not yet published) package and
@@ -17,10 +19,12 @@ const collect = (
   files: readonly string[],
   pattern: RegExp
 ): readonly string[] =>
-  files
-    .filter((file) => pattern.test(file))
-    .map((file) => nameOf(file))
-    .toSorted();
+  pipe(
+    files,
+    Arr.filter((file) => pattern.test(file)),
+    Arr.map(nameOf),
+    (names) => names.toSorted()
+  );
 
 // The order is the script's: every apps/* image, then every
 // apps/factory/* image, then every images/* image. A package that matches
