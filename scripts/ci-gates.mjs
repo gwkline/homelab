@@ -854,9 +854,14 @@ const scopeFixtures = [
   [["tools/resource-guard/build.sh"], { shellFixtures: true }],
   [["deploy/example/tests/smoke.test.sh"], { shellFixtures: true }],
   [["scripts/run-shell-fixtures.sh"], { shellFixtures: true }],
+  [
+    ["scripts/ci/run-shell-fixtures.ts"],
+    { shellFixtures: true, workspaces: ["scripts/ci"] },
+  ],
   [["tools/postgres-ops/tests/fixture.test.ts"], { typescriptFixtures: true }],
   [["scripts/tailnet.jq"], { typescriptFixtures: true }],
   [["scripts/verify.sh"], { deployer: true }],
+  [["scripts/ci/verify.ts"], { deployer: true, workspaces: ["scripts/ci"] }],
   [
     ["packages/process/src/live.ts"],
     {
