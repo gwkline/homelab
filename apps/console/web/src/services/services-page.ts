@@ -27,9 +27,7 @@ const ServicesPage = Page.make({
         Router.patchSearch(
           AppRoute,
           route,
-          "selected" in change || "sort" in change
-            ? change
-            : { ...change, selected: undefined }
+          "sort" in change ? change : { ...change, selected: undefined }
         ).pipe(Command.asNoop)
       );
     },

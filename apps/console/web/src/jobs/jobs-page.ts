@@ -21,6 +21,17 @@ const Page = JobsPageDef;
 const JobsPage = Page.make({
   init: () => ({}),
   update: {
+    // Kept in the history entry so Back returns to the same disclosure.
+    ActivityToggled: ($, { activity }) => {
+      const { route } = $.props;
+      return route._tag === "Jobs"
+        ? $.run(
+            Router.patchSearch(AppRoute, route, { activity }).pipe(
+              Command.asNoop
+            )
+          )
+        : $.model;
+    },
     SearchChanged: ($, next) => {
       const { route } = $.props;
       if (route._tag !== "Jobs") {

@@ -64,7 +64,7 @@ test("outcome filters include scheduled and standalone runs and survive reload",
   ).toBeVisible();
   await controls.getByRole("button", { name: /Running/u }).click();
   await expect(
-    page.getByRole("link", { name: "nightly-run-43" })
+    page.getByRole("link", { exact: true, name: "nightly-run-43" })
   ).toHaveAttribute("href", /uid=fixture-job-43/u);
   await page
     .getByRole("textbox", { name: "Search observed batch activity" })
@@ -74,7 +74,7 @@ test("outcome filters include scheduled and standalone runs and survive reload",
   ).toBeVisible();
   await controls.getByRole("button", { name: /Failed/u }).click();
   await expect(
-    page.getByRole("link", { name: "reindex-failed" })
+    page.getByRole("link", { exact: true, name: "reindex-failed" })
   ).toBeVisible();
   await controls.getByRole("button", { name: /Failed/u }).click();
   await expect(page.getByRole("heading", { name: "Schedules" })).toBeVisible();

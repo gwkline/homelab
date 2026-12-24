@@ -58,7 +58,8 @@ for (const width of [390, 1280]) {
     await page.goto(`${console.url}/services`);
     const service = page
       .getByRole("region", { name: "Incoming routes" })
-      .getByRole("link", { exact: true, name: "agents/panel" });
+      .getByRole("link", { exact: true, name: "agents/panel" })
+      .first();
     await follow(page, service);
     await expect(
       page.getByText("Matching instances", { exact: true })
