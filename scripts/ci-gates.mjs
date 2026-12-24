@@ -171,7 +171,7 @@ const fixtureDependencyProblems = (workflow, validate) => {
   );
   for (const [name, command] of [
     ["photos-fixtures", "npm test -w apps/photos"],
-    ["photos-runtime-smoke", "sh deploy/photos/tests/runtime.sh"],
+    ["photos-runtime-smoke", "node deploy/photos/tests/runtime.ts"],
   ]) {
     problems.push(
       ...verifyDependencies(
@@ -736,8 +736,8 @@ const scopeFixtures = [
     ["apps/photos/src/pilot.ts"],
     { photos: true, shellFixtures: true, workspaces: ["apps/photos"] },
   ],
-  [["deploy/photos/tests/runtime.sh"], { photos: true }],
-  [["deploy/photos-archive/tests/runtime.sh"], {}],
+  [["deploy/photos/tests/runtime.ts"], { photos: true }],
+  [["deploy/photos-archive/tests/runtime.ts"], {}],
   [["deploy/loki/base/alloy.yaml"], { photos: true, typescriptFixtures: true }],
   [["tools/resource-guard/build.sh"], { shellFixtures: true }],
   [["deploy/example/tests/smoke.test.sh"], { shellFixtures: true }],
@@ -754,6 +754,7 @@ const scopeFixtures = [
       typescriptFixtures: true,
       workspaces: [
         "apps/console",
+        "apps/hermes",
         "apps/knowledge",
         "deploy/deployer",
         "deploy/image-policy",
@@ -995,7 +996,7 @@ fullSmokeInstall.jobs["photos-runtime-smoke"].steps.find(
 ).run = fixtureInstall;
 fixtures.push([
   fullSmokeInstall,
-  "photos-runtime-smoke must install dependencies before sh deploy/photos/tests/runtime.sh",
+  "photos-runtime-smoke must install dependencies before node deploy/photos/tests/runtime.ts",
 ]);
 for (const name of parallelJobs) {
   const missing = structuredClone(workflow);
