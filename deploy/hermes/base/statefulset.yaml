@@ -31,7 +31,7 @@ spec:
             - sh
             - -c
             - |
-              if sh /usr/local/lib/skills-lib.sh; then
+              if node /usr/local/lib/skills-sync/main.mjs sync; then
                 echo "[skills-sync] OK"
               else
                 echo "[skills-sync] FAILED (degraded) — see ${HERMES_HOME}/skills-sync/status.json; pod continues on stale skills" >&2
