@@ -1,0 +1,53 @@
+# Everything in backup is egress-denied and ingress-denied by default.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-egress
+  namespace: backup
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: backup
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+# The backup jobs reach only cluster DNS and public HTTPS (Backblaze B2):
+# no LAN, no tailnet, no pod, service or API networks.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: nas-backup-egress-public
+  namespace: backup
+spec:
+  podSelector:
+    matchLabels:
+      app: nas-backup
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8 # LAN + k3s pod/service CIDRs, incl. the API
+              - 172.16.0.0/12
+              - 192.168.0.0/16 # node/LAN
+              - 169.254.0.0/16 # link-local metadata
+              - 100.64.0.0/10 # tailnet
+      ports:
+        - { protocol: TCP, port: 443 }

@@ -12,7 +12,12 @@ case "$*" in *"$FAIL_ON"*) exit 1 ;; esac
 case "$1" in
   create) wc -l < "$DOCKER_LOG" | sed 's/^ */id/' ;;
   inspect) echo true ;;
-  exec) case "$*" in *pg_dump*) echo dump ;; *-i*) cat >/dev/null ;; esac ;;
+  exec)
+    case "$*" in
+      *pg_dump*) if [ "$FAIL_ON" != empty-dump ]; then echo dump; fi ;;
+      *pg_restore*) test "$(cat)" = dump ;;
+      *-i*) cat >/dev/null ;;
+    esac ;;
   cp) case "$2" in *:/tmp/expected.json) echo '{}' > "$3" ;; esac ;;
   run) case "$*" in *-cf*) echo tar ;; *-xf*) cat >/dev/null ;; esac ;;
 esac
@@ -64,6 +69,10 @@ it.live(
           .map((call) => call.split(" ").at(-1)),
         ["control", "restricted", "restored"]
       );
+      assert.match(
+        calls.find((call) => call.includes("pg_restore")) ?? "",
+        /^exec -i \S+ sh -c umask 077; cat > \/tmp\/db\.dump && pg_restore -U postgres --jobs=2 --exit-on-error -d immich \/tmp\/db\.dump$/u
+      );
       assert.strictEqual(count(calls, /^create /u), 6);
       assert.strictEqual(count(calls, /^rm -fv /u), 6);
       assert.match(calls.at(-1) ?? "", /^network rm photos-[0-9a-f]{16}$/u);
@@ -82,3 +91,25 @@ it.live(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   30_000
 );
+
+for (const [name, failOn] of [
+  ["the restore command fails", "--jobs=2"],
+  ["the database archive is empty", "empty-dump"],
+] as const) {
+  it.live(
+    `aborts recovery and cleans up when ${name}`,
+    () =>
+      Effect.gen(function* restoreFails() {
+        const { calls, code, output } = yield* verify(failOn);
+        assert.strictEqual(code, 1, output);
+        assert.match(output, /docker exec exited with code 1/u);
+        assert.strictEqual(
+          count(calls, /^exec .* --input-type=module - restored$/u),
+          0
+        );
+        assert.strictEqual(count(calls, /^rm -fv /u), 4);
+        assert.match(calls.at(-1) ?? "", /^network rm /u);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    30_000
+  );
+}

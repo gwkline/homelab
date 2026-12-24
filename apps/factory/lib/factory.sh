@@ -76,11 +76,11 @@ factory_medic_marker() { # $1 = head sha, $2 = queued|failed
 # Paths a factory PR may not change, because they decide what is admitted and
 # merged: CI definitions (pull_request CI runs them from the PR head), the
 # reviewer, the collector, this library, the reviewer's shared packages and
-# root npm manifest and lockfile, and Renovate's config. The
+# npm manifests and root lockfile, and Renovate's config. The
 # orchestrator refuses to publish them and the reviewer refuses to merge them;
 # a human makes those changes.
 factory_protected_paths() { # changed paths on stdin → the protected ones on stdout
-  grep -E '^(\.github/|apps/factory/(reviewer|collector|lib)/|packages/(domain|process)/|(package(-lock)?|renovate)\.json$)' || true
+  grep -E '^(\.github/|apps/factory/(reviewer|collector|lib)/|packages/(domain|process)/|((apps/hermes/)?package|package-lock|renovate)\.json$)' || true
 }
 
 # ---- checks and verification ---------------------------------------------------

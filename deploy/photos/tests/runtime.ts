@@ -407,12 +407,9 @@ const program = Effect.gen(function* verifyRuntime() {
       "exec",
       "-i",
       restoredDb,
-      "pg_restore",
-      "-U",
-      "postgres",
-      "--exit-on-error",
-      "-d",
-      "immich",
+      "sh",
+      "-c",
+      "umask 077; cat > /tmp/db.dump && pg_restore -U postgres --jobs=2 --exit-on-error -d immich /tmp/db.dump",
     ],
     { stdin: fs.stream(dump) }
   );
