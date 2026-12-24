@@ -38,15 +38,18 @@ test("workflow parsing preserves both dependency forms without matching partial 
       "ci.yaml",
       "jobs: { stage: { needs: changes }, ci: { needs: unit-tests-shard-2 }, build: { needs: [changes, stage] } }"
     ).pipe(
-      Effect.map((workflow) => {
-        assert.equal(workflow.jobs?.stage?.needs, "changes");
-        assert.deepEqual(workflow.jobs?.build?.needs, ["changes", "stage"]);
-        assert.ok(
-          workflowProblems(workflow, []).includes(
-            "ci must depend on unit-tests"
-          )
-        );
-      })
+      Effect.tap((workflow) =>
+        Effect.sync(() => {
+          assert.equal(workflow.jobs?.stage?.needs, "changes");
+          assert.deepEqual(workflow.jobs?.build?.needs, ["changes", "stage"]);
+          assert.ok(
+            workflowProblems(workflow, []).includes(
+              "ci must depend on unit-tests"
+            )
+          );
+        })
+      ),
+      Effect.asVoid
     )
   ));
 

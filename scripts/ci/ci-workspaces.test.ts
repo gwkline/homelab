@@ -50,6 +50,7 @@ test("workspace scope selects transitive consumers and treats both gate paths as
       for (const input of [
         "scripts/ci/ci-gates.ts",
         "scripts/ci/ci-workspaces.ts",
+        "scripts/ci/gate-cli.ts",
       ]) {
         assert.deepEqual(scopeForPaths([input]), scopeForPaths(null));
       }

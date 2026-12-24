@@ -43,6 +43,7 @@ const shared = [
   "package-lock.json",
   "scripts/ci/ci-gates.ts",
   "scripts/ci/ci-workspaces.ts",
+  "scripts/ci/gate-cli.ts",
   "tsconfig.base.json",
 ];
 // Workspaces that import a package without listing it in a package.json

@@ -1124,6 +1124,7 @@ const scopeFixtures: readonly [
   [[".github/workflows/ci.yaml"], fullScope],
   [["scripts/ci/ci-gates.ts"], fullScope],
   [["scripts/ci/ci-workspaces.ts"], fullScope],
+  [["scripts/ci/gate-cli.ts"], fullScope],
   [["tsconfig.base.json"], fullScope],
   [
     ["apps/knowledge/tests/postgres/Dockerfile"],
