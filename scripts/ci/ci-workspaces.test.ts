@@ -56,6 +56,22 @@ test("workspace scope selects transitive consumers and treats both gate paths as
       }
       const unknown = scopeForPaths(["packages/unknown/src/index.ts"]);
       assert.equal(unknown.workspaces, "all");
+      for (const base of [
+        "cloudbeaver",
+        "github-tokens",
+        "headlamp",
+        "kured",
+        "namespaces",
+        "panel-storage",
+        "retained-secrets",
+      ]) {
+        for (const file of ["base/kustomization.yaml", "manifests.ts"]) {
+          assert.deepEqual(
+            scopeForPaths([`deploy/${base}/${file}`]).workspaces,
+            ["scripts/ci"]
+          );
+        }
+      }
       assert.equal(unknown.photos, true);
       assert.equal(unknown.console, false);
     }).pipe(Effect.provide(NodeServices.layer))
