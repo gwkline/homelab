@@ -136,10 +136,14 @@ test("Overview fits viewport widths and machine filters compose through route hi
   await page.goto(
     `${console.url}/machines?filter=no-such-machine&unhealthy=true`
   );
-  await expect(page.getByRole("status")).toContainText("No machines match");
+  await expect(page.locator("#main").getByRole("status")).toContainText(
+    "No machines match"
+  );
   await page.reload();
   await expect(page).toHaveURL(/filter=no-such-machine/u);
-  await expect(page.getByRole("status")).toContainText("No machines match");
+  await expect(page.locator("#main").getByRole("status")).toContainText(
+    "No machines match"
+  );
   await page.getByRole("button", { name: "Clear search" }).click();
   await expect(page).toHaveURL(/unhealthy=true/u);
   await expect(table.getByRole("row")).toHaveCount(2);

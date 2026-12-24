@@ -19,9 +19,7 @@ import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 
 export const PRIORITIZED_SHELL_FIXTURES: readonly string[] = [
-  "apps/factory/worker/tests/entrypoint.test.sh",
   "apps/shared/tests/work-resource-guard.test.sh",
-  "apps/factory/orchestrator/tests/knowledge-context.test.sh",
 ];
 
 const DISCOVERY_PARENT_DIRS = ["apps", "apps/factory", "deploy"] as const;

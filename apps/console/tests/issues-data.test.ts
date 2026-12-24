@@ -9,6 +9,8 @@ import {
   matchesPodIssue,
   podIssuesOf,
 } from "../web/src/issues/issues-data.ts";
+import { AppRoute } from "../web/src/registry/routes.ts";
+import { showIssuesInNav } from "../web/src/shell/workspace-state.ts";
 
 const pod = (patch: Partial<PodSummary> = {}): PodSummary => ({
   created: "2026-01-01T00:00:00Z",
@@ -24,6 +26,35 @@ const pod = (patch: Partial<PodSummary> = {}): PodSummary => ({
 });
 
 describe("Pod issue projection", () => {
+  it("shows the Issues destination when a current symptom is observed", () => {
+    const at = "2026-01-01T00:00:00Z";
+    const route = AppRoute.Overview({});
+    const observed = { asOf: at, state: "live" as const };
+    const snapshot = {
+      lastUpdatedAt: at,
+      since: null,
+      status: "live" as const,
+    };
+    expect(
+      showIssuesInNav(route, { ...observed, data: { ...snapshot, pods: [] } })
+    ).toBe(false);
+    expect(
+      showIssuesInNav(route, {
+        ...observed,
+        data: { ...snapshot, pods: [pod({ restarts: 5 })] },
+      })
+    ).toBe(false);
+    expect(
+      showIssuesInNav(route, {
+        ...observed,
+        data: { ...snapshot, pods: [pod({ phase: "Failed" })] },
+      })
+    ).toBe(true);
+    const denied = { asOf: null, data: null, state: "denied" as const };
+    expect(showIssuesInNav(route, denied)).toBe(false);
+    expect(showIssuesInNav(AppRoute.Issues({}), denied)).toBe(true);
+  });
+
   it("keeps active failure, unscheduled, and unready signals distinct", () => {
     expect(
       issueKindsOf(

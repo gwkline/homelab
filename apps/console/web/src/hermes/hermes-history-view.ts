@@ -7,7 +7,6 @@ import type { Html } from "effect/ui/html";
 
 import { localTimestamp } from "../data/time.ts";
 import type { readHermesHistory } from "./hermes-history.ts";
-import { HermesNav } from "./hermes-route.ts";
 
 const statuses: ReadonlyMap<string, string> = new Map([
   ["cancelled", "Cancelled"],
@@ -133,7 +132,7 @@ export const HermesHistory = <M>(
       state === "live" &&
         rows.length === 0 &&
         EmptyState(h, {
-          icon: HermesNav.icon,
+          icon: "activity",
           reason: "No recent Hermes runs.",
         })
     );

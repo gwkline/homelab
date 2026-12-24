@@ -49,7 +49,6 @@ test("discoverShellFixtures orders prioritized fixtures first without duplicates
         "apps/alpha/tests/z.test.sh",
         "apps/alpha/tests/a.test.sh",
         "apps/alpha/tests/helper.sh",
-        "apps/factory/worker/tests/entrypoint.test.sh",
         "apps/factory/worker/tests/brief.test.sh",
         "apps/shared/tests/work-resource-guard.test.sh",
         "deploy/example/tests/smoke.test.sh",
@@ -58,7 +57,6 @@ test("discoverShellFixtures orders prioritized fixtures first without duplicates
         Effect.gen(function* verifyDiscovery() {
           const found = yield* discoverShellFixtures(root);
           assert.deepEqual(found, [
-            "apps/factory/worker/tests/entrypoint.test.sh",
             "apps/shared/tests/work-resource-guard.test.sh",
             "apps/alpha/tests/a.test.sh",
             "apps/alpha/tests/z.test.sh",

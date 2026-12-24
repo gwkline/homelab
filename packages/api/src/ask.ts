@@ -14,9 +14,28 @@ const AskEvidence = Schema.Struct({
   summary: Schema.String,
 });
 
+export const AskModelSource = Schema.Literals(["homelab", "mac"]);
+export type AskModelSource = typeof AskModelSource.Type;
+
+export const AskModelOption = Schema.Struct({
+  id: Schema.String,
+  label: Schema.String,
+  source: AskModelSource,
+});
+export type AskModelOption = typeof AskModelOption.Type;
+
+export const AskModelsResult = Schema.Struct({
+  macConfigured: Schema.Boolean,
+  macOnline: Schema.Boolean,
+  models: Schema.Array(AskModelOption),
+});
+export type AskModelsResult = typeof AskModelsResult.Type;
+
 export const AskInput = Schema.Struct({
   history: Schema.Array(AskTurn).check(Schema.isMaxLength(6)),
+  model: Schema.optional(Schema.String),
   question: Schema.String.check(Schema.isMaxLength(500)),
+  source: Schema.optional(AskModelSource),
 });
 export type AskInput = typeof AskInput.Type;
 
@@ -25,7 +44,9 @@ export const AskResult = Schema.Union([
     answer: Schema.String,
     coverage: Schema.Array(Schema.String),
     evidence: Schema.Array(AskEvidence),
+    model: Schema.optional(Schema.String),
     proposal: Schema.NullOr(ConsoleAction),
+    source: Schema.optional(AskModelSource),
   }),
   Schema.TaggedStruct("unconfigured", {}),
   Schema.TaggedStruct("unavailable", {}),
@@ -33,6 +54,9 @@ export const AskResult = Schema.Union([
 export type AskResult = typeof AskResult.Type;
 
 export const AskRpcs = RpcGroup.make(
+  Rpc.make("AskModels", {
+    success: AskModelsResult,
+  }).annotate(Rpc.TracingEnabled, "none"),
   Rpc.make("AskModelStatus", {
     success: Schema.Literals(["configured", "unconfigured"]),
   }).annotate(Rpc.TracingEnabled, "none"),

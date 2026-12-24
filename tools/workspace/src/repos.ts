@@ -28,6 +28,7 @@ export const RepoResultSchema = Schema.Struct({
   url: Schema.String,
 });
 export type RepoResult = typeof RepoResultSchema.Type;
+export type RepoOperation = Omit<RepoResult, "outcome">;
 
 export const RepoReportSchema = Schema.Struct({
   directory: Schema.String,
@@ -60,7 +61,15 @@ const succeeded = (
 
 export const syncRepos = (
   settings: WorkspaceSettings,
-  { timeoutMs = DEFAULT_REPO_TIMEOUT_MS }: { readonly timeoutMs?: number } = {}
+  {
+    timeoutMs = DEFAULT_REPO_TIMEOUT_MS,
+    onStart = () => Effect.void,
+    onResult = () => Effect.void,
+  }: {
+    readonly timeoutMs?: number;
+    readonly onStart?: (operation: RepoOperation) => Effect.Effect<void>;
+    readonly onResult?: (result: RepoResult) => Effect.Effect<void>;
+  } = {}
 ): Effect.Effect<
   RepoReport,
   WorkspaceError,
@@ -82,31 +91,26 @@ export const syncRepos = (
     for (const url of settings.repos) {
       const name = path.basename(url, ".git");
       const destination = path.join(directory, name);
-      if (yield* isGitDirectory(fs, destination, path)) {
-        const ok = yield* succeeded(
-          process,
-          ["-C", destination, "pull", "--ff-only"],
-          timeoutMs
-        );
-        results.push({
-          action: "pull",
-          name,
-          outcome: ok ? "succeeded" : "failed",
-          url,
-        });
-      } else {
-        const ok = yield* succeeded(
-          process,
-          ["clone", url, destination],
-          timeoutMs
-        );
-        results.push({
-          action: "clone",
-          name,
-          outcome: ok ? "succeeded" : "failed",
-          url,
-        });
-      }
+      const existing = yield* isGitDirectory(fs, destination, path);
+      const operation: RepoOperation = {
+        action: existing ? "pull" : "clone",
+        name,
+        url,
+      };
+      yield* onStart(operation);
+      const ok = yield* succeeded(
+        process,
+        existing
+          ? ["-C", destination, "pull", "--ff-only"]
+          : ["clone", url, destination],
+        timeoutMs
+      );
+      const result: RepoResult = {
+        ...operation,
+        outcome: ok ? "succeeded" : "failed",
+      };
+      results.push(result);
+      yield* onResult(result);
     }
     return { directory, results };
   });

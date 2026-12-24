@@ -1,6 +1,5 @@
 import { UptimeRpcs } from "@homelab/api/uptime";
-import type { UptimeSnapshot } from "@homelab/api/uptime";
-import { CollectionToolbar } from "@homelab/design/CollectionToolbar";
+import type { UptimeService } from "@homelab/api/uptime";
 import { EmptyState } from "@homelab/design/EmptyState";
 import { InlineAlert } from "@homelab/design/InlineAlert";
 import { PageLayout } from "@homelab/design/PageLayout";
@@ -14,6 +13,7 @@ import { Html, HtmlCommand } from "effect/ui/html";
 
 import { readQuery } from "../data/reading.ts";
 import { AppRoute } from "../registry/routes.ts";
+import { serviceOf } from "../service-catalog.ts";
 import {
   currentStatuses,
   dayRef,
@@ -23,7 +23,9 @@ import {
   statuses,
 } from "./service-history.ts";
 import { UptimeClient, UptimeClientLive } from "./uptime-client.ts";
+import { UptimeFilters } from "./uptime-filters.ts";
 import { Message } from "./uptime-message.ts";
+import { summarizeServices } from "./uptime-summary.ts";
 
 import "./uptime.css";
 
@@ -58,71 +60,42 @@ const UptimePage = Html.component({
   },
 });
 
-const StatusSummary = UptimePage.fragment((h, snapshot: UptimeSnapshot) => {
-  const { overallStatus, overallUptimePercent, services, sloTargetPercent } =
-    snapshot;
-  const measured = services.filter(
-    ({ uptimePercent }) => uptimePercent !== null
-  );
-  const meeting = measured.filter(
-    ({ uptimePercent, sloTargetPercent: target }) =>
-      uptimePercent !== null && uptimePercent >= target
-  );
-  return Panel(h, {
-    children: SummaryStrip(h, {
-      tiles: [
-        { label: "Observed uptime", value: percent(overallUptimePercent) },
-        { label: "SLO target", value: `${sloTargetPercent}%` },
-        {
-          label: "Meeting target",
-          value:
-            measured.length === 0
-              ? "No data"
-              : `${meeting.length} of ${measured.length}`,
-        },
-      ],
-    }),
-    status: StatusBadge(
-      h,
-      statuses[overallStatus].kind,
-      statuses[overallStatus].label
-    ),
-    title: "Service status",
-  });
-});
-
-const Filters = UptimePage.fragment((h) => {
-  const { q = "", status = "" } = h.props.route.search;
-  const current = currentStatuses.find((value) => value === status);
-  return CollectionToolbar<typeof Message.Type>(h, {
-    active: current
-      ? [{ id: "status", label: "Status", value: statuses[current].label }]
-      : [],
-    filters: h.label.class("uptime-filter").children(
-      h.span.children("Current status"),
-      h.select
-        .attrs({ "aria-label": "Current status", "data-filter": "status" })
-        .value(current ?? "")
-        .on("change", ({ value }) => Message.SelectedStatus({ status: value }))
-        .children(
-          h.option.attrs({ value: "" }).children("All statuses"),
-          currentStatuses.map((value) =>
-            h.option.key(value).attrs({ value }).children(statuses[value].label)
-          )
-        )
-    ),
-    id: h.id("uptime-search"),
-    label: "Search services",
-    onRemove: () => Message.SelectedStatus({ status: "" }),
-    onSearch: (value) => Message.UpdatedSearch({ value }),
-    placeholder: "Search by service or namespace",
-    search: q,
-  });
-});
+const StatusSummary = UptimePage.fragment(
+  (h, services: readonly UptimeService[], sloTargetPercent: number) => {
+    const { measuredCount, meetingCount, overallStatus, overallUptimePercent } =
+      summarizeServices(services);
+    return Panel(h, {
+      children: SummaryStrip(h, {
+        tiles: [
+          { label: "Observed uptime", value: percent(overallUptimePercent) },
+          { label: "SLO target", value: `${sloTargetPercent}%` },
+          {
+            label: "Meeting target",
+            value:
+              measuredCount === 0
+                ? "No data"
+                : `${meetingCount} of ${measuredCount}`,
+          },
+        ],
+      }),
+      status: StatusBadge(
+        h,
+        statuses[overallStatus].kind,
+        statuses[overallStatus].label
+      ),
+      title: "Service status",
+    });
+  }
+);
 
 const Services = UptimePage.fragment(
-  (h, snapshot: UptimeSnapshot, selection: typeof Selection.Type | null) => {
-    if (snapshot.services.length === 0) {
+  (
+    h,
+    scopedServices: readonly UptimeService[],
+    hasServices: boolean,
+    selection: typeof Selection.Type | null
+  ) => {
+    if (!hasServices) {
       return EmptyState(h, {
         icon: "activity",
         reason: "No workload readiness metrics were found in this window.",
@@ -130,20 +103,20 @@ const Services = UptimePage.fragment(
     }
     const { q, status } = h.props.route.search;
     const search = q?.trim().toLowerCase() ?? "";
-    const services = snapshot.services.filter(
-      (service) =>
+    const services = scopedServices.filter((service) => {
+      const { description, displayName } = serviceOf(service);
+      return (
         (!currentStatuses.some((state) => state === status) ||
           service.currentStatus === status) &&
-        `${service.id} ${service.kind}`.toLowerCase().includes(search)
-    );
+        `${service.id} ${service.kind} ${displayName} ${description ?? ""}`
+          .toLowerCase()
+          .includes(search)
+      );
+    });
     return h.div.class("uptime-services").children(
-      Filters(h),
+      UptimeFilters(h, h.props.route.search),
       services.length === 0
         ? EmptyState(h, {
-            action: {
-              label: "Clear filters",
-              onClick: Message.ClearedFilters(),
-            },
             icon: "search",
             reason: "No matching services.",
           })
@@ -179,6 +152,7 @@ export const UptimePageLive = UptimePage.make({
     ClearedFilters: ($) =>
       $.run(
         Router.patchSearch(AppRoute, $.props.route, {
+          infra: undefined,
           q: undefined,
           status: undefined,
         }).pipe(Command.asNoop)
@@ -203,6 +177,12 @@ export const UptimePageLive = UptimePage.make({
           days: days === 7 ? "7" : undefined,
         }).pipe(Command.asNoop)
       ),
+    ToggledInfrastructure: ($, { checked }) =>
+      $.run(
+        Router.patchSearch(AppRoute, $.props.route, {
+          infra: checked ? "all" : undefined,
+        }).pipe(Command.asNoop)
+      ),
     UpdatedSearch: ($, { value }) =>
       $.run(
         Router.patchSearch(AppRoute, $.props.route, {
@@ -215,6 +195,11 @@ export const UptimePageLive = UptimePage.make({
     const reading = readQuery(h.queries.uptime);
     const snapshot = reading.data?.windowDays === window ? reading.data : null;
     const canShow = snapshot?.metricsAvailable === true;
+    const services = snapshot?.services ?? [];
+    const scopedServices =
+      h.props.route.search.infra === "all"
+        ? services
+        : services.filter((service) => serviceOf(service).category === "app");
     let issue: string | null = null;
     if (reading.state === "down") {
       issue = "Uptime updates are paused.";
@@ -242,18 +227,15 @@ export const UptimePageLive = UptimePage.make({
       body: h.div
         .class("uptime-content")
         .children(
-          h.p
-            .class("muted")
-            .children(
-              "Based on hourly Kubernetes readiness samples, not endpoint checks. ",
-              "Degraded means some instances were ready; only samples with none ready count as downtime. ",
-              "Missing and scaled-to-zero hours are excluded. Dates are in UTC."
-            ),
           loading
             ? SkeletonRows(h, { label: "Loading uptime history", rows: 3 })
             : null,
-          canShow ? StatusSummary(h, snapshot) : null,
-          canShow ? Services(h, snapshot, selection) : null
+          canShow
+            ? StatusSummary(h, scopedServices, snapshot.sloTargetPercent)
+            : null,
+          canShow
+            ? Services(h, scopedServices, services.length > 0, selection)
+            : null
         ),
       layout: "dashboard",
       notice:
