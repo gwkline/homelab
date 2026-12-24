@@ -1,15 +1,28 @@
+import type {
+  AskInput,
+  AskModelOption,
+  AskModelsResult,
+} from "@homelab/api/ask";
+import type { Redacted } from "effect";
 import {
   Config,
   Context,
+  Duration,
   Effect,
   Layer,
   Option,
-  Redacted,
   Schema,
 } from "effect";
 
 import type { ModelReply } from "./decode.ts";
 import { decodeModelReply } from "./decode.ts";
+import type { BackendConfig } from "./model-backend.ts";
+import {
+  authHeaders,
+  endpointOf,
+  listBackend,
+  makeBackend,
+} from "./model-backend.ts";
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -35,7 +48,24 @@ interface ModelInput {
 
 type Model = (input: ModelInput) => Effect.Effect<ModelReply | null>;
 
-export class AskModel extends Context.Service<AskModel, Model | null>()(
+type Selection = Pick<AskInput, "model" | "source">;
+
+interface Answer {
+  readonly model: string;
+  readonly reply: ModelReply;
+  readonly source: AskModelOption["source"];
+}
+
+interface Registry {
+  readonly ask: (
+    input: ModelInput,
+    selection?: Selection
+  ) => Effect.Effect<Answer | null>;
+  readonly configured: boolean;
+  readonly listModels: () => Effect.Effect<AskModelsResult>;
+}
+
+export class AskModel extends Context.Service<AskModel, Registry>()(
   "console/AskModel"
 ) {}
 
@@ -50,20 +80,12 @@ const instructions = [
   "A proposal is a suggestion only, and may require the operator to confirm it.",
 ].join(" ");
 
-const endpointOf = (value: string): URL | null => {
-  const url = URL.parse(value);
-  return url &&
-    (url.protocol === "https:" || url.protocol === "http:") &&
-    !(url.username || url.password || url.search || url.hash)
-    ? url
-    : null;
-};
-
 export const makeAskModel = (
   endpoint: string,
   model: string,
   apiKey?: Redacted.Redacted<string>,
-  fetcher: typeof fetch = globalThis.fetch
+  fetcher: typeof fetch = globalThis.fetch,
+  timeout: Duration.Input = "25 seconds"
 ): Model | null => {
   const url = endpointOf(endpoint);
   if (!url || model.trim() === "") {
@@ -76,9 +98,7 @@ export const makeAskModel = (
         Effect.gen(function* () {
           const headers = {
             "content-type": "application/json",
-            ...(apiKey
-              ? { authorization: `Bearer ${Redacted.value(apiKey)}` }
-              : {}),
+            ...authHeaders(apiKey),
           };
           const content = yield* encodeJson(input);
           const body = yield* encodeJson({
@@ -117,34 +137,118 @@ export const makeAskModel = (
       (controller) => Effect.sync(() => controller.abort())
     ).pipe(
       Effect.timeoutOrElse({
-        duration: "25 seconds",
+        duration: timeout,
         orElse: () => Effect.succeed(null),
       }),
       Effect.orElseSucceed(() => null)
     );
 };
 
+export const makeAskModelRegistry = (
+  homelabConfig: BackendConfig,
+  macConfig: BackendConfig,
+  fetcher: typeof fetch = globalThis.fetch,
+  timeout?: Duration.Input
+): Registry => {
+  const homelab = makeBackend(homelabConfig, "homelab", fetcher);
+  const mac = makeBackend(macConfig, "mac", fetcher);
+  const sources = { homelab, mac };
+  return {
+    ask: (input, selection) =>
+      Effect.gen(function* () {
+        const backend = selection?.source
+          ? sources[selection.source]
+          : (homelab ?? mac);
+        if (!backend) {
+          return null;
+        }
+        const model = selection?.model ?? backend.model;
+        if (!backend.ids.includes(model)) {
+          const ids = yield* backend.discover;
+          if (!ids?.includes(model)) {
+            return null;
+          }
+        }
+        const ask = makeAskModel(
+          backend.config.endpoint,
+          model,
+          backend.config.apiKey,
+          fetcher,
+          timeout
+        );
+        const reply = ask === null ? null : yield* ask(input);
+        return reply ? { model, reply, source: backend.source } : null;
+      }),
+    configured: homelab !== null || mac !== null,
+    listModels: () =>
+      Effect.all([listBackend(homelab), listBackend(mac)], {
+        concurrency: 2,
+      }).pipe(
+        Effect.map(([primary, optional]) => ({
+          macConfigured: mac !== null,
+          macOnline: optional.online,
+          models: [...primary.models, ...optional.models],
+        }))
+      ),
+  };
+};
+
+const backendConfig = (url: string, prefix: string, apiKey: string) =>
+  Effect.gen(function* () {
+    const endpoint = yield* Config.String(url).pipe(Config.withDefault(""));
+    const model = yield* Config.String(prefix).pipe(Config.withDefault(""));
+    const models = yield* Config.String(`${prefix}S`).pipe(
+      Config.withDefault("")
+    );
+    const key = yield* Config.Redacted(apiKey).pipe(Config.option);
+    return {
+      ...(Option.isSome(key) ? { apiKey: key.value } : {}),
+      endpoint,
+      model,
+      models,
+    };
+  });
+
 export const AskModelLive = Layer.effect(
   AskModel,
   Effect.gen(function* () {
-    const endpoint = yield* Config.String("CONSOLE_ASK_MODEL_URL").pipe(
-      Config.withDefault("")
+    const homelab = yield* backendConfig(
+      "CONSOLE_ASK_MODEL_URL",
+      "CONSOLE_ASK_MODEL",
+      "CONSOLE_ASK_MODEL_API_KEY"
     );
-    const model = yield* Config.String("CONSOLE_ASK_MODEL").pipe(
-      Config.withDefault("")
+    const mac = yield* backendConfig(
+      "CONSOLE_ASK_MAC_URL",
+      "CONSOLE_ASK_MAC_MODEL",
+      "CONSOLE_ASK_MAC_API_KEY"
     );
-    const key = yield* Config.Redacted("CONSOLE_ASK_MODEL_API_KEY").pipe(
-      Config.option
+    const timeout = yield* Config.schema(
+      Schema.NumberFromString.check(
+        Schema.isInt(),
+        Schema.isGreaterThanOrEqualTo(1)
+      ),
+      "CONSOLE_ASK_TIMEOUT_SECONDS"
+    ).pipe(Config.withDefault(25));
+    return makeAskModelRegistry(
+      homelab,
+      mac,
+      globalThis.fetch,
+      Duration.seconds(timeout)
     );
-    return makeAskModel(endpoint, model, Option.getOrUndefined(key));
   })
 );
 
-export const AskModelFixture = Layer.succeed(AskModel, (input) => {
+const fixtureModels = [
+  { id: "qwen3:8b", label: "Qwen 3 8B · Homelab", source: "homelab" },
+  { id: "gemma4:e4b", label: "Gemma 4 E4B · Homelab", source: "homelab" },
+  { id: "qwen4:35b-a3b", label: "Qwen 4 35B-A3B · Mac MLX", source: "mac" },
+] as const;
+
+const fixtureReply = (input: ModelInput): ModelReply => {
   const featured = new Set(["doc-1", "log-1", "cluster", "metrics", "pod-1"]);
   const evidence = input.evidence.filter(({ id }) => featured.has(id));
   const [proposal] = input.proposals;
-  return Effect.succeed({
+  return {
     answer: [
       "Here’s what Console found in the fixture homelab:",
       ...evidence.map(({ label, summary }) => `${label}: ${summary}`),
@@ -158,5 +262,27 @@ export const AskModelFixture = Layer.succeed(AskModel, (input) => {
       .slice(0, 4000),
     citations: evidence.map(({ id }) => id),
     proposal: proposal?.id ?? null,
-  });
+  };
+};
+
+export const AskModelFixture = Layer.succeed(AskModel, {
+  ask: (input, selection) => {
+    const model = fixtureModels.find(
+      ({ id, source }) =>
+        (selection?.model === undefined || selection.model === id) &&
+        source === (selection?.source ?? "homelab")
+    );
+    return Effect.succeed(
+      model
+        ? { model: model.id, reply: fixtureReply(input), source: model.source }
+        : null
+    );
+  },
+  configured: true,
+  listModels: () =>
+    Effect.succeed({
+      macConfigured: true,
+      macOnline: true,
+      models: fixtureModels,
+    }),
 });

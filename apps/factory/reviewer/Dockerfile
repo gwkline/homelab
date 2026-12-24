@@ -19,7 +19,7 @@ COPY packages/process/package.json packages/process/
 RUN npm ci -w apps/factory/medic -w apps/factory/reviewer --omit=dev --ignore-scripts --no-audit --no-fund \
   && npm cache clean --force
 COPY apps/factory/medic/main.ts apps/factory/medic/repair.ts apps/factory/medic/
-COPY apps/factory/reviewer/reviewer.ts apps/factory/reviewer/
+COPY apps/factory/reviewer/reviewer.ts apps/factory/reviewer/run-sweeper.ts apps/factory/reviewer/sweeper.ts apps/factory/reviewer/
 COPY packages/domain/src/factory-helpers.ts packages/domain/src/
 COPY packages/process/src/ packages/process/src/
 
@@ -29,6 +29,7 @@ WORKDIR /reviewer
 COPY apps/factory/reviewer/run-reviewer.sh /reviewer/run-reviewer.sh
 COPY apps/factory/reviewer/run-sweeper.sh /reviewer/run-sweeper.sh
 COPY apps/factory/medic/run-medic.sh /reviewer/run-medic.sh
-RUN chmod +x /reviewer/run-reviewer.sh /reviewer/run-sweeper.sh /reviewer/run-medic.sh
+RUN ln -s /app/apps/factory/reviewer/run-sweeper.ts /reviewer/run-sweeper.ts \
+  && chmod +x /reviewer/run-reviewer.sh /reviewer/run-sweeper.sh /reviewer/run-medic.sh
 USER 1000:1000
 ENTRYPOINT ["node", "/app/apps/factory/reviewer/reviewer.ts"]

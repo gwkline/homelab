@@ -2,7 +2,7 @@ import type { Html } from "effect/ui/html";
 
 import { readinessOf } from "./readiness.ts";
 import type { Group } from "./workloads-model.ts";
-import { identity, linkTo } from "./workloads-model.ts";
+import { identity, linkTo, workloadService } from "./workloads-model.ts";
 import type { WorkloadsSearch } from "./workloads-search.ts";
 
 export const ReadinessLine = <M>(h: Html.H<M>, group: Group) => {
@@ -51,8 +51,9 @@ export const WorkloadsList = <M>(
         .class("app-list")
         .attrs({ "aria-label": "Apps" })
         .children(
-          ...sorted.map((group) =>
-            h.li
+          ...sorted.map((group) => {
+            const { displayName, description } = workloadService(group);
+            return h.li
               .key(identity(group))
               .children(
                 h.div
@@ -60,10 +61,15 @@ export const WorkloadsList = <M>(
                   .children(
                     h.a
                       .attrs({ href: linkTo(group, search) })
-                      .children(group.name),
-                    h.span.children(group.namespace)
+                      .children(displayName),
+                    description ? h.span.children(description) : null,
+                    h.span.children(
+                      displayName === group.name
+                        ? group.namespace
+                        : `${group.namespace} · ${group.name}`
+                    )
                   ),
                 ReadinessLine(h, group)
-              )
-          )
+              );
+          })
         );

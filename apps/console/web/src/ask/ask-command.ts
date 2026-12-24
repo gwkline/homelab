@@ -5,6 +5,7 @@ import { UiRpc } from "effect/ui";
 
 import { AskClient, AskClientLive } from "./ask-client.ts";
 import { AskModelStatus } from "./ask-model-status.ts";
+import { AskModels } from "./ask-models.ts";
 
 export class AskHomelab extends UiRpc.CommandService<AskHomelab>()(
   "ask/AskHomelab",
@@ -18,7 +19,8 @@ export class AskHomelab extends UiRpc.CommandService<AskHomelab>()(
   }
 ) {}
 
-export const AskServices = Layer.merge(
+export const AskServices = Layer.mergeAll(
   AskHomelab.layer,
-  AskModelStatus.layer
+  AskModelStatus.layer,
+  AskModels.layer
 ).pipe(Layer.provide(AskClientLive));
