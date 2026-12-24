@@ -70,14 +70,13 @@ const runJob = Effect.fnUntraced(function* runJob(
   const auth = yield* setupGitAuth(settings).pipe(
     Effect.provideService(Process, inheritedGit(spawner))
   );
-  yield* syncRepos(
-    settings,
-    (operation) => Console.log(formatRepoStart(operation)),
-    (result) => {
+  yield* syncRepos(settings, {
+    onResult: (result) => {
       const failure = formatRepoFailure(result);
       return failure === undefined ? Effect.void : Console.log(failure);
-    }
-  ).pipe(
+    },
+    onStart: (operation) => Console.log(formatRepoStart(operation)),
+  }).pipe(
     Effect.provideService(Process, inheritedGit(spawner, auth.environment))
   );
   const command = environment.JOB_COMMAND;

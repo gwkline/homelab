@@ -11,6 +11,7 @@ import { workspaceError } from "./errors.ts";
 // whatever copy it had.
 
 export const REPOS_DIRECTORY = "repos";
+const DEFAULT_REPO_TIMEOUT_MS = 600_000;
 
 // Which git command the result came from, so the report can keep the old
 // library's two-line failure output without re-deriving it.
@@ -50,18 +51,25 @@ const isGitDirectory = (
 // the existing tree. A spawn failure is treated the same way here.
 const succeeded = (
   process: Process["Service"],
-  args: readonly string[]
+  args: readonly string[],
+  timeoutMs: number
 ): Effect.Effect<boolean> =>
-  process.run({ args, command: "git", timeoutMs: 600_000 }).pipe(
+  process.run({ args, command: "git", timeoutMs }).pipe(
     Effect.map((result) => result.exitCode === 0),
     Effect.orElseSucceed(() => false)
   );
 
 export const syncRepos = (
   settings: WorkspaceSettings,
-  onStart: (operation: RepoOperation) => Effect.Effect<void> = () =>
-    Effect.void,
-  onResult: (result: RepoResult) => Effect.Effect<void> = () => Effect.void
+  {
+    timeoutMs = DEFAULT_REPO_TIMEOUT_MS,
+    onStart = () => Effect.void,
+    onResult = () => Effect.void,
+  }: {
+    readonly timeoutMs?: number;
+    readonly onStart?: (operation: RepoOperation) => Effect.Effect<void>;
+    readonly onResult?: (result: RepoResult) => Effect.Effect<void>;
+  } = {}
 ): Effect.Effect<
   RepoReport,
   WorkspaceError,
@@ -94,7 +102,8 @@ export const syncRepos = (
         process,
         existing
           ? ["-C", destination, "pull", "--ff-only"]
-          : ["clone", url, destination]
+          : ["clone", url, destination],
+        timeoutMs
       );
       const result: RepoResult = {
         ...operation,
