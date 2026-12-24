@@ -1,4 +1,16 @@
-# Factory orchestrator: Effect tick with kubectl, gh and git.
+# Factory Effect tick and reclaimer.
+FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS reclaimer-build
+WORKDIR /src
+COPY package.json package-lock.json ./
+COPY packages/domain/package.json packages/domain/
+COPY packages/process/package.json packages/process/
+RUN npm ci --include-workspace-root -w packages/domain -w packages/process --no-audit --no-fund
+COPY packages/domain/src/ packages/domain/src/
+COPY packages/process/src/ packages/process/src/
+COPY apps/factory/orchestrator/reclaimer.ts apps/factory/orchestrator/
+RUN ./node_modules/.bin/esbuild apps/factory/orchestrator/reclaimer.ts \
+  --bundle --platform=node --target=node24 --format=esm --outfile=/reclaimer.mjs
+
 FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
@@ -22,7 +34,8 @@ RUN npm ci -w apps/factory/orchestrator --omit=dev --no-audit --no-fund && npm c
 COPY packages/domain/src/ packages/domain/src/
 COPY packages/process/src/ packages/process/src/
 COPY apps/factory/orchestrator/commands.ts apps/factory/orchestrator/ledger.ts apps/factory/orchestrator/publish.ts apps/factory/orchestrator/tick.ts apps/factory/orchestrator/worker.ts apps/factory/orchestrator/worker-job.ts apps/factory/orchestrator/knowledge-context.sh apps/factory/orchestrator/
-COPY apps/factory/orchestrator/run-reclaimer.sh /orch/
+COPY --from=reclaimer-build /reclaimer.mjs /orch/reclaimer.mjs
+COPY --chmod=755 apps/factory/orchestrator/run-reclaimer.sh /orch/
 ENV HOME=/home/nonroot
 USER 1000:1000
 ENTRYPOINT ["node", "/app/apps/factory/orchestrator/tick.ts"]

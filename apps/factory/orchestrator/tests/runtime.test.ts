@@ -18,7 +18,7 @@ test("shimmed CLI ticks publish, repair and park against a real local Git origin
       timeout: 45_000,
     }
   );
-  expect(output.match(/^PASS:/gmu)).toHaveLength(9);
+  expect(output.match(/^PASS:/gmu)).toHaveLength(11);
 }, 50_000);
 
 test("the image ships the Git path used by the publisher", () => {

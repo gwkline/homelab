@@ -23,6 +23,10 @@ git clone -q "${FIX}/origin.git" "${FIX}/seed" 2> /dev/null
 mkdir -p "${FIX}/seed/.github/workflows"
 echo "hello" > "${FIX}/seed/README.md"
 echo "name: ci" > "${FIX}/seed/.github/workflows/ci.yaml"
+mkdir -p "${FIX}/seed/packages/domain" "${FIX}/seed/packages/process" "${FIX}/seed/packages/api"
+for manifest in package.json package-lock.json packages/domain/package.json packages/process/package.json packages/api/package.json; do
+  printf '{}\n' > "${FIX}/seed/${manifest}"
+done
 git -C "${FIX}/seed" add -A
 git -C "${FIX}/seed" commit -qm init
 git -C "${FIX}/seed" push -q origin HEAD:main
@@ -143,6 +147,25 @@ grep -q "issue edit 42 .*--add-label factory/failed --add-label factory/stuck" "
 grep -q '\.github/workflows/ci\.yaml' "${FIX}/status.md" || fail "run comment does not name the protected path"
 grep -q "not published" "${FIX}/tick-42.log" || fail "orchestrator did not log why"
 echo "PASS: a patch touching .github/ is parked on factory/stuck without a push or a PR"
+
+issue=60
+for path in packages/domain/package.json packages/process/package.json package-lock.json package.json; do
+  patch_for "${path}" > "${FIX}/patch.diff"
+  tick "${issue}"
+  if branch_exists "${issue}"; then fail "a patch touching ${path} was pushed"; fi
+  if grep -q '^gh pr create' "${FIX}/gh.log"; then fail "a patch touching ${path} opened a PR"; fi
+  grep -q "issue edit ${issue} .*--add-label factory/failed --add-label factory/stuck" "${FIX}/gh.log" \
+    || fail "a patch touching ${path} was not parked"
+  grep -Fxq "${path}" "${FIX}/status.md" || fail "run comment does not name ${path}"
+  issue=$((issue + 1))
+done
+echo "PASS: patches to reviewer dependencies are parked without a push or a PR"
+
+patch_for packages/api/package.json > "${FIX}/patch.diff"
+tick "${issue}"
+branch_exists "${issue}" || fail "a patch to an unrelated package was not pushed"
+grep -q '^gh pr create .*--draft' "${FIX}/gh.log" || fail "a patch to an unrelated package did not open a draft PR"
+echo "PASS: an unrelated package can still be published"
 
 # --- 3. an issue needing a capability its profile lacks is parked unrun ---------------
 tick 43 NEEDS=cluster

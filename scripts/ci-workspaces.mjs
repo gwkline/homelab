@@ -219,7 +219,12 @@ const consumers = [
   ["apps/factory/github-app/token-service.ts", ["apps/factory/collector"]],
   [
     "apps/factory/lib",
-    ["apps/factory/collector", "apps/factory/orchestrator", "packages/domain"],
+    [
+      "apps/factory/collector",
+      "apps/factory/orchestrator",
+      "apps/factory/reviewer",
+      "packages/domain",
+    ],
   ],
   ["apps/factory/orchestrator", ["packages/domain"]],
   ["deploy/console", [consoleWorkspace, "packages/k8s"]],
