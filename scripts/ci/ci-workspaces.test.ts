@@ -45,7 +45,11 @@ test("workspace scope selects transitive consumers and treats both gate paths as
         photosRuntime: false,
         shellFixtures: false,
         typescriptFixtures: true,
-        workspaces: ["apps/console", "packages/fixtures"],
+        workspaces: [
+          "apps/console",
+          "apps/factory/github-app",
+          "packages/fixtures",
+        ],
       });
       for (const input of [
         "scripts/ci/ci-gates.ts",

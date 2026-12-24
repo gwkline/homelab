@@ -249,7 +249,9 @@ const writeTokenFile = (
     },
   });
 
-const mintToken = (args: CliArgs): Effect.Effect<void, MintError> =>
+export const mintInstallationToken = (
+  permissions: PermissionRequest | undefined
+) =>
   Effect.gen(function* mintThroughService() {
     const env = yield* readMintEnv();
     const { appId, installationId } = env;
@@ -269,10 +271,15 @@ const mintToken = (args: CliArgs): Effect.Effect<void, MintError> =>
       try: () =>
         createTokenService({ appId, installationId, privateKey }, options),
     });
-    const minted = yield* Effect.tryPromise({
+    return yield* Effect.tryPromise({
       catch: () => mintError("exchange", EXCHANGE_FAILED),
-      try: () => service.getToken(args.permissions),
+      try: () => service.getToken(permissions),
     });
+  });
+
+const mintToken = (args: CliArgs): Effect.Effect<void, MintError> =>
+  Effect.gen(function* writeMintedToken() {
+    const minted = yield* mintInstallationToken(args.permissions);
     if (args.outFile !== null) {
       yield* writeTokenFile(args.outFile, minted.token);
       yield* Console.log(`expires_at=${minted.expiresAt.toISOString()}`);
