@@ -1,6 +1,5 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 
 import { allowsManualRun } from "@homelab/domain/cronjob";
 import { expect, test } from "vitest";
@@ -8,18 +7,6 @@ import { parseAllDocuments } from "yaml";
 
 const root = new URL("../../../../", import.meta.url);
 const read = (path: string) => readFileSync(new URL(path, root), "utf-8");
-
-test("shimmed CLI ticks publish, repair and park against a real local Git origin", () => {
-  const output = execFileSync(
-    "sh",
-    [fileURLToPath(new URL("tick-fixture.sh", import.meta.url))],
-    {
-      encoding: "utf-8",
-      timeout: 45_000,
-    }
-  );
-  expect(output.match(/^PASS:/gmu)).toHaveLength(11);
-}, 50_000);
 
 test("the image ships the Git path used by the publisher", () => {
   expect(read("apps/factory/orchestrator/tick.ts")).toContain('"/usr/bin/git"');

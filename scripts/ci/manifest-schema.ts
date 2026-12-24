@@ -1,0 +1,359 @@
+import { Schema } from "effect";
+
+const {
+  Array: List,
+  Boolean,
+  Int,
+  Literal,
+  optionalKey: optional,
+  String,
+  Struct,
+} = Schema;
+const Strings = List(String);
+const StringMap = Schema.Record(String, String);
+const NamedPort = Schema.Union([Int, String]);
+const Metadata = Struct({
+  annotations: optional(StringMap),
+  labels: optional(StringMap),
+  name: String,
+  namespace: optional(String),
+});
+const Selector = Struct({ matchLabels: StringMap });
+const KeyRef = Struct({
+  key: String,
+  name: String,
+  namespace: optional(String),
+});
+
+const resource = <
+  const A extends string,
+  const K extends string,
+  const F extends Schema.Struct.Fields,
+>(
+  apiVersion: A,
+  kind: K,
+  fields: F
+) =>
+  Struct({
+    apiVersion: Literal(apiVersion),
+    kind: Literal(kind),
+    metadata: Metadata,
+    ...fields,
+  });
+
+const Kustomization = Struct({
+  apiVersion: Literal("kustomize.config.k8s.io/v1beta1"),
+  components: optional(Strings),
+  images: optional(
+    List(
+      Struct({
+        digest: optional(String),
+        name: String,
+        newTag: optional(String),
+      })
+    )
+  ),
+  kind: Literal("Kustomization"),
+  labels: optional(
+    List(Struct({ includeSelectors: optional(Boolean), pairs: StringMap }))
+  ),
+  namespace: optional(String),
+  patches: optional(
+    List(
+      Struct({ patch: String, target: Struct({ kind: String, name: String }) })
+    )
+  ),
+  resources: Strings,
+});
+
+const ClaimSpec = Struct({
+  accessModes: Strings,
+  resources: Struct({ requests: Struct({ storage: String }) }),
+});
+const PersistentVolumeClaim = resource("v1", "PersistentVolumeClaim", {
+  spec: ClaimSpec,
+});
+const Namespace = resource("v1", "Namespace", {});
+const ServiceAccount = resource("v1", "ServiceAccount", {
+  automountServiceAccountToken: optional(Boolean),
+});
+const ConfigMap = resource("v1", "ConfigMap", { data: StringMap });
+const Service = resource("v1", "Service", {
+  spec: Struct({
+    clusterIP: optional(String),
+    ports: List(
+      Struct({ name: String, port: Int, targetPort: optional(NamedPort) })
+    ),
+    selector: StringMap,
+    type: optional(String),
+  }),
+});
+
+const Ingress = resource("networking.k8s.io/v1", "Ingress", {
+  spec: Struct({
+    defaultBackend: Struct({
+      service: Struct({ name: String, port: Struct({ number: Int }) }),
+    }),
+    ingressClassName: String,
+    tls: List(Struct({ hosts: Strings })),
+  }),
+});
+const NetworkPeer = Struct({
+  namespaceSelector: optional(Selector),
+  podSelector: optional(Selector),
+});
+const NetworkPorts = List(
+  Struct({ port: NamedPort, protocol: Schema.Literals(["TCP", "UDP", "SCTP"]) })
+);
+const NetworkPolicy = resource("networking.k8s.io/v1", "NetworkPolicy", {
+  spec: Struct({
+    egress: optional(
+      List(Struct({ ports: NetworkPorts, to: List(NetworkPeer) }))
+    ),
+    ingress: optional(
+      List(Struct({ from: List(NetworkPeer), ports: NetworkPorts }))
+    ),
+    podSelector: Selector,
+    policyTypes: List(Schema.Literals(["Ingress", "Egress"])),
+  }),
+});
+
+const ExternalSecret = resource("external-secrets.io/v1", "ExternalSecret", {
+  spec: Struct({
+    data: List(
+      Struct({ remoteRef: Struct({ key: String }), secretKey: String })
+    ),
+    refreshInterval: String,
+    secretStoreRef: Struct({
+      kind: Schema.Literals(["SecretStore", "ClusterSecretStore"]),
+      name: String,
+    }),
+    target: Struct({
+      creationPolicy: Schema.Literals(["Owner", "Orphan", "Merge", "None"]),
+      name: String,
+      template: Struct({ data: StringMap, engineVersion: Literal("v2") }),
+    }),
+  }),
+});
+const ClusterSecretStore = resource(
+  "external-secrets.io/v1",
+  "ClusterSecretStore",
+  {
+    spec: Struct({
+      conditions: List(Struct({ namespaces: Strings })),
+      provider: Struct({
+        onepasswordSDK: Struct({
+          auth: Struct({ serviceAccountSecretRef: KeyRef }),
+          cache: Struct({ maxSize: Int, ttl: String }),
+          vault: String,
+        }),
+      }),
+    }),
+  }
+);
+
+const rbacApi = "rbac.authorization.k8s.io/v1";
+const ResourceRule = Struct({
+  apiGroups: Strings,
+  resourceNames: optional(Strings),
+  resources: Strings,
+  verbs: Strings,
+});
+const NonResourceRule = Struct({ nonResourceURLs: Strings, verbs: Strings });
+const ClusterRole = resource(rbacApi, "ClusterRole", {
+  rules: List(Schema.Union([ResourceRule, NonResourceRule])),
+});
+const Role = resource(rbacApi, "Role", { rules: List(ResourceRule) });
+const Subjects = List(
+  Struct({ kind: String, name: String, namespace: optional(String) })
+);
+const roleRef = <const K extends string>(kind: K) =>
+  Struct({
+    apiGroup: Literal("rbac.authorization.k8s.io"),
+    kind: Literal(kind),
+    name: String,
+  });
+const ClusterRoleBinding = resource(rbacApi, "ClusterRoleBinding", {
+  roleRef: roleRef("ClusterRole"),
+  subjects: Subjects,
+});
+const RoleBinding = resource(rbacApi, "RoleBinding", {
+  roleRef: Schema.Union([roleRef("Role"), roleRef("ClusterRole")]),
+  subjects: Subjects,
+});
+
+const Probe = Struct({
+  failureThreshold: optional(Int),
+  httpGet: Struct({ path: String, port: NamedPort }),
+  periodSeconds: Int,
+});
+const Env = Schema.Union([
+  Struct({ name: String, value: String }),
+  Struct({
+    name: String,
+    valueFrom: Schema.Union([
+      Struct({ secretKeyRef: KeyRef }),
+      Struct({ fieldRef: Struct({ fieldPath: String }) }),
+    ]),
+  }),
+]);
+const Container = Struct({
+  args: optional(Strings),
+  command: optional(Strings),
+  env: optional(List(Env)),
+  image: String,
+  imagePullPolicy: optional(String),
+  name: String,
+  ports: optional(List(Struct({ containerPort: Int, name: String }))),
+  readinessProbe: optional(Probe),
+  resources: optional(
+    Struct({ limits: optional(StringMap), requests: optional(StringMap) })
+  ),
+  securityContext: optional(
+    Struct({
+      allowPrivilegeEscalation: optional(Boolean),
+      capabilities: optional(Struct({ drop: Strings })),
+      privileged: optional(Boolean),
+      readOnlyRootFilesystem: optional(Boolean),
+      runAsGroup: optional(Int),
+      runAsNonRoot: optional(Boolean),
+      runAsUser: optional(Int),
+    })
+  ),
+  startupProbe: optional(Probe),
+  volumeMounts: optional(
+    List(
+      Struct({
+        mountPath: String,
+        name: String,
+        readOnly: optional(Boolean),
+        subPath: optional(String),
+      })
+    )
+  ),
+});
+const PodTemplate = Struct({
+  metadata: Struct({ labels: StringMap }),
+  spec: Struct({
+    automountServiceAccountToken: optional(Boolean),
+    containers: Schema.NonEmptyArray(Container),
+    hostPID: optional(Boolean),
+    restartPolicy: optional(String),
+    securityContext: optional(
+      Struct({
+        fsGroup: optional(Int),
+        fsGroupChangePolicy: optional(String),
+        seccompProfile: Struct({ type: String }),
+      })
+    ),
+    serviceAccountName: optional(String),
+    tolerations: optional(List(Struct({ effect: String, key: String }))),
+    volumes: optional(
+      List(
+        Schema.Union([
+          Struct({ emptyDir: Struct({ sizeLimit: String }), name: String }),
+          Struct({ configMap: Struct({ name: String }), name: String }),
+          Struct({
+            hostPath: Struct({ path: String, type: String }),
+            name: String,
+          }),
+        ])
+      )
+    ),
+  }),
+});
+const workloadFields = { selector: Selector, template: PodTemplate };
+const Deployment = resource("apps/v1", "Deployment", {
+  spec: Struct({ replicas: Int, ...workloadFields }),
+});
+const StatefulSet = resource("apps/v1", "StatefulSet", {
+  spec: Struct({
+    replicas: Int,
+    serviceName: String,
+    ...workloadFields,
+    volumeClaimTemplates: List(Struct({ metadata: Metadata, spec: ClaimSpec })),
+  }),
+});
+const DaemonSet = resource("apps/v1", "DaemonSet", {
+  spec: Struct({ ...workloadFields, updateStrategy: Struct({ type: String }) }),
+});
+
+const Manifest = Schema.Union([
+  Kustomization,
+  PersistentVolumeClaim,
+  Namespace,
+  ServiceAccount,
+  ConfigMap,
+  Service,
+  Ingress,
+  NetworkPolicy,
+  ExternalSecret,
+  ClusterSecretStore,
+  ClusterRole,
+  Role,
+  ClusterRoleBinding,
+  RoleBinding,
+  Deployment,
+  StatefulSet,
+  DaemonSet,
+]);
+export const ManifestDocuments = Schema.NonEmptyArray(Manifest);
+export type ManifestBundle = Readonly<
+  Record<`${string}.yaml`, typeof ManifestDocuments.Type>
+>;
+
+export const kustomization = (
+  fields: Omit<typeof Kustomization.Type, "apiVersion" | "kind" | "components">
+): typeof Kustomization.Type => ({
+  apiVersion: "kustomize.config.k8s.io/v1beta1",
+  kind: "Kustomization",
+  ...fields,
+  components: ["../../components/labels"],
+});
+
+export const externalSecret = (
+  name: string,
+  namespace: string,
+  item: string,
+  keys: readonly string[]
+): typeof ExternalSecret.Type => ({
+  apiVersion: "external-secrets.io/v1",
+  kind: "ExternalSecret",
+  metadata: { name, namespace },
+  spec: {
+    data: keys.map((key) => ({
+      remoteRef: { key: `${item}/${key}` },
+      secretKey: key,
+    })),
+    refreshInterval: "1h",
+    secretStoreRef: { kind: "ClusterSecretStore", name: "onepassword" },
+    target: {
+      creationPolicy: "Owner",
+      name,
+      template: {
+        data: Object.fromEntries(
+          keys.map((key) => [key, `{{ .${key} | trim }}`])
+        ),
+        engineVersion: "v2",
+      },
+    },
+  },
+});
+
+export const tailnetIngress = (
+  name: string,
+  namespace: string
+): typeof Ingress.Type => ({
+  apiVersion: "networking.k8s.io/v1",
+  kind: "Ingress",
+  metadata: {
+    annotations: { "tailscale.com/tags": "tag:k8s-operator" },
+    name,
+    namespace,
+  },
+  spec: {
+    defaultBackend: { service: { name, port: { number: 80 } } },
+    ingressClassName: "tailscale",
+    tls: [{ hosts: [name] }],
+  },
+});
