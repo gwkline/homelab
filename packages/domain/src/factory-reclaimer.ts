@@ -37,6 +37,7 @@ export interface FactoryReclaimerTickInput {
   readonly repositories: readonly FactoryReclaimerObservedRepository[];
   readonly maxAttempts: number;
   readonly cooldownHours: number;
+  readonly excludedLabels?: readonly string[];
 }
 
 export const FactoryReclaimerActionKind = Schema.Literals(["requeue", "stuck"]);
@@ -60,6 +61,7 @@ export const FactoryReclaimerSkipReason = Schema.Literals([
 export type FactoryReclaimerSkipReason = typeof FactoryReclaimerSkipReason.Type;
 
 export const FactoryReclaimerSkip = Schema.Struct({
+  ageHours: Schema.optional(Schema.Int),
   issue: Schema.NullOr(ReclaimerIssueNumber),
   reason: FactoryReclaimerSkipReason,
   repo: Schema.String,
@@ -104,20 +106,39 @@ const summarizeRunMarkers = (
 const markerEpochSeconds = (
   timestamp: string,
   nowEpochSeconds: number
-): number =>
-  Option.match(DateTime.make(timestamp), {
+): number => {
+  const match =
+    /^(?<year>\d{4})(?<separator>-?)(?<month>\d{2})\k<separator>(?<day>\d{2})(?<time>T.*)?$/u.exec(
+      timestamp
+    );
+  if (!match?.groups || match.groups.year === "0000") {
+    return nowEpochSeconds;
+  }
+  const { year, month, day, time } = match.groups;
+  const date = `${year}-${month}-${day}`;
+  const calendarDate = DateTime.make(date);
+  if (
+    Option.isNone(calendarDate) ||
+    DateTime.formatIsoDateUtc(calendarDate.value) !== date ||
+    (time !== undefined && Number(time.slice(1, 3)) > 23)
+  ) {
+    return nowEpochSeconds;
+  }
+  return Option.match(DateTime.make(`${date}${time ?? ""}`), {
     onNone: () => nowEpochSeconds,
     onSome: (dateTime) => Math.trunc(DateTime.toEpochMillis(dateTime) / 1000),
   });
+};
 
 const ageHours = (nowEpochSeconds: number, thenEpochSeconds: number): number =>
   Math.trunc((nowEpochSeconds - thenEpochSeconds) / 3600);
 
-const hasExcludedLabel = (candidate: FactoryReclaimerCandidate): boolean =>
+export const isFactoryReclaimerExcluded = (
+  candidate: FactoryReclaimerCandidate,
+  excludedLabels: readonly string[] = EXCLUDED_LABELS
+): boolean =>
   candidate.isPullRequest ||
-  candidate.labels.some((label) =>
-    EXCLUDED_LABELS.some((excluded) => excluded === label)
-  );
+  candidate.labels.some((label) => excludedLabels.includes(label));
 
 /** Plans at most one reclaimer action without performing any reads or writes. */
 export const planFactoryReclaimerTick = (
@@ -137,7 +158,7 @@ export const planFactoryReclaimerTick = (
 
     for (const observed of repository.candidates.value) {
       const { candidate } = observed;
-      if (hasExcludedLabel(candidate)) {
+      if (isFactoryReclaimerExcluded(candidate, input.excludedLabels)) {
         skipped.push({
           issue: candidate.number,
           reason: "excluded",
@@ -197,6 +218,7 @@ export const planFactoryReclaimerTick = (
           };
         }
         skipped.push({
+          ageHours: age,
           issue: candidate.number,
           reason: "cooling-down",
           repo: repository.repo,
