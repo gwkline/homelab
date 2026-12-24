@@ -1,6 +1,7 @@
 import type { Html } from "effect/ui/html";
 
 import { AppRoute } from "../registry/routes.ts";
+import { encodeWorkloadsSearch } from "../workloads/workloads-search.ts";
 import type { Finding } from "./overview-health.ts";
 
 export type SourceState =
@@ -83,7 +84,14 @@ export const summaryPanel = <M>(h: Html.H<M>, sources: readonly Source[]) =>
     .children(...sources.map((source) => tile(h, source)));
 
 export const listHrefs = {
-  Apps: () => AppRoute.Workloads.href({ params: { "*": "" } }),
+  Apps: (findings: readonly Finding[]) =>
+    AppRoute.Workloads.href({
+      params: { "*": "" },
+      // The tile checks every deployment, so infrastructure ones must show.
+      search: findings.length
+        ? { state: encodeWorkloadsSearch({ attention: "only", infra: "all" }) }
+        : {},
+    }),
   // One outcome filter cannot hold both kinds, so a mix opens every run.
   Automations: (findings: readonly Finding[]) => {
     const unknown = findings.filter((item) => item.unknown).length;

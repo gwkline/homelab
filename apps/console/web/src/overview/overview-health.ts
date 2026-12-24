@@ -42,7 +42,7 @@ export interface Finding {
   unknown: boolean;
 }
 
-const appFinding = (deployment: DeploymentInventory): Finding[] => {
+export const appFinding = (deployment: DeploymentInventory): Finding[] => {
   const group = {
     deployment,
     kind: "Deployment",

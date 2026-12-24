@@ -87,7 +87,26 @@ test("a denied sibling watch leaves live sources current", async ({
   page,
 }) => {
   await page.goto(deniedConsole.url);
-  const tile = page.getByRole("link", { name: /^Apps —/u });
+  const tile = page.getByRole("link", { name: /^Apps \d+ of/u });
   await expect(tile).toContainText("1 of 3");
   await expect(tile).not.toContainText("Updates paused");
+});
+
+test("the Apps tile opens only the apps to check", async ({
+  console,
+  page,
+}) => {
+  await page.goto(console.url);
+  const tile = page.getByRole("link", { name: /^Apps \d+ of/u });
+  await expect(tile).toContainText("2 to check");
+  await tile.click();
+  await expect(page).toHaveURL(/attention%3Donly/u);
+  await expect(page.locator(".app-result")).toHaveText(/^2 of \d+$/u);
+  await expect(page.locator("#main")).toContainText("knowledge-ingest");
+  await expect(page.locator("#main")).toContainText("knowledge-embedder");
+  await page
+    .getByRole("button", { name: /Apps to check/u })
+    .first()
+    .click();
+  await expect(page).not.toHaveURL(/attention/u);
 });

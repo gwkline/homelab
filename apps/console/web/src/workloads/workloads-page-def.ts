@@ -81,6 +81,7 @@ export const WorkloadsPageDef = Html.component({
   }),
   message: UiSchema.TaggedEnum({
     Changed: {
+      attention: Schema.optional(Schema.Literals(["only"])),
       filter: Schema.optional(Schema.String),
       infra: Schema.optional(Schema.Literals(["all"])),
       namespace: Schema.optional(Schema.String),
