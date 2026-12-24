@@ -153,23 +153,43 @@ export const parseRpcResult = (
   }
 };
 
-// Extract the JSON objects the executed code logged. Executor prefixes
-// each console.log line with "[log] "; a chunk may trail with further
-// output, so try the whole chunk then its first line.
+// Extract the JSON objects the executed code logged. Executor v1
+// prefixed each console.log line with "[log] "; v2 returns the raw
+// console output, one JSON object per line. Both formats are parsed;
+// non-JSON lines are skipped.
 export const extractLogs = (text: string): readonly JsonObject[] => {
   const out: JsonObject[] = [];
-  for (const chunk of text.split("[log] ").slice(1)) {
-    const stripped = chunk.trim();
-    for (const candidate of [stripped, stripped.split("\n")[0] ?? ""]) {
-      try {
-        const obj: unknown = JSON.parse(candidate);
-        if (isRecord(obj)) {
-          out.push(obj);
-          break;
+  const chunks = text.split("[log] ").slice(1);
+  if (chunks.length > 0) {
+    for (const chunk of chunks) {
+      const stripped = chunk.trim();
+      for (const candidate of [stripped, stripped.split("\n")[0] ?? ""]) {
+        try {
+          const obj: unknown = JSON.parse(candidate);
+          if (isRecord(obj)) {
+            out.push(obj);
+            break;
+          }
+        } catch {
+          continue;
         }
-      } catch {
-        continue;
       }
+    }
+    return out;
+  }
+  // v2: unprefixed console output
+  for (const line of text.split("\n")) {
+    const stripped = line.trim();
+    if (stripped === "") {
+      continue;
+    }
+    try {
+      const obj: unknown = JSON.parse(stripped);
+      if (isRecord(obj)) {
+        out.push(obj);
+      }
+    } catch {
+      // a non-JSON console line: skip
     }
   }
   return out;
