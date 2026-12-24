@@ -43,7 +43,7 @@ fi
 if [ -f /usr/local/bin/prepare ]; then
   PREPARE=/usr/local/bin/prepare
 else
-  PREPARE="${_ENTRYPOINT_DIR}/prepare.sh"
+  PREPARE="${_ENTRYPOINT_DIR}/prepare"
 fi
 # Above this, a patch is runaway output (vendored trees, caches), not a change.
 PATCH_MAX_BYTES="${WORKER_PATCH_MAX_BYTES:-524288}"
@@ -206,7 +206,7 @@ for _state_dir in "${HOME}" "${XDG_CONFIG_HOME:-}" "${XDG_DATA_HOME:-}" "${XDG_S
 done
 
 # --- GitHub credential boundary ---------------------------------------------
-# The Job's initContainer normally ran `prepare` (apps/factory/worker/prepare.sh):
+# The Job's initContainer normally ran `prepare`:
 # the repo is already cloned and this container must hold no GitHub
 # credential, since the agent reads untrusted text and runs as PID 1's child.
 # A Job spec without that initContainer hands the token here instead; the
