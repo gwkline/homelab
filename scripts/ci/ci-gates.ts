@@ -1183,7 +1183,10 @@ const scopeFixtures: readonly [
     ["tools/apps-iac/tests/stack.test.ts"],
     { typescriptFixtures: true, workspaces: ["tools/apps-iac"] },
   ],
-  [["scripts/tailnet.jq"], { typescriptFixtures: true }],
+  [
+    ["scripts/ci/verify-checks.ts"],
+    { deployer: true, typescriptFixtures: true, workspaces: ["scripts/ci"] },
+  ],
   [["scripts/verify.sh"], { deployer: true }],
   [["scripts/ci/verify.ts"], { deployer: true, workspaces: ["scripts/ci"] }],
   [

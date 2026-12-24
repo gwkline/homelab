@@ -5,14 +5,12 @@ import type { WorkspaceSettings } from "./config.ts";
 import type { WorkspaceError } from "./errors.ts";
 import { workspaceError } from "./errors.ts";
 
-// The port of apps/shared/workspace-lib.sh's `setup_git_auth` and
-// `setup_gh_cli`. A token never enters argv or a URL: git asks the helper for
+// A token never enters argv or a URL: Git asks the helper for
 // it, and the global credential helper reads the mounted file when git uses
 // it, so a rotated Secret is picked up without restarting the pod.
 
 export const GIT_ASKPASS = "GIT_ASKPASS";
 
-// The old library chmodded the askpass file 700 before exporting it.
 const ASKPASS_MODE = 0o700;
 
 // What setup leaves for the caller to apply to its environment. `environment`
@@ -25,7 +23,7 @@ export const GitAuthSetupSchema = Schema.Struct({
 });
 export type GitAuthSetup = typeof GitAuthSetupSchema.Type;
 
-// The exact helper the old library generated. `$1` is git's prompt; the
+// `$1` is Git's prompt; the
 // username is fixed because GitHub accepts any username with a PAT in the
 // password position.
 export const askpassScript = (token: string): string =>

@@ -50,10 +50,9 @@ Accounting for every in-scope file before the rebuild (see the draft PR descript
 | --- | --- | --- | --- |
 | `collector/*` (TS, ~700) | issue admission, ETag polling, retry/backoff, token narrowing | collector.test.ts (321), github-client.test.ts (336) | port first (already TS; lowest risk) |
 | `github-app/token-service.ts`, `mint.ts` | installation tokens, cache, CLI | token-service.test.ts (376) | port |
-| `lib/factory.sh` (110) | gh wrapper, labels, markers, classify_checks, verify_for, protected paths | factory.test.sh | port (shared TS factory library; marker strings byte-identical) |
+| `packages/domain/src/factory-helpers.ts` | markers, check classification, verify command, protected paths | factory-helpers.test.mjs, factory-policy.test.mjs | shared Effect library; marker strings byte-identical |
 | `orchestrator/tick.ts` | the tick: reclaim, claim, spawn worker Job, watch, publish | tick.test.ts, runtime.test.ts, worker-job.test.ts | Effect tick; git, kubectl and gh through Process |
-| `orchestrator/marker.sh` | legacy run marker template, retained for shell byte-parity tests | packages/domain/tests/factory-helpers.test.mjs | runtime uses the shared Factory domain helper |
-| `orchestrator/run-reclaimer.sh` | requeue/park failed issues | reclaimer.test.sh | port |
+| `orchestrator/reclaimer.ts` | requeue/park failed issues | factory-reclaimer.test.mjs | Effect runtime; shell launcher retained |
 | `orchestrator/knowledge-context.ts` (shell launcher retained) | brief knowledge context, fail-open | knowledge-context.test.ts | active |
 | `orchestrator/worker-job.ts` | RunProfile → Job manifest | worker-job.test.ts | Effect Schema → manifest builder |
 | `reviewer/run-reviewer.sh` | verdict comments, auto-merge | review.test.sh (see tests/reviewer) | port |
@@ -71,7 +70,7 @@ ADR-001 D5/D6/D7 and ADR-003 are behaviour contracts; the port must keep exit co
 | File | Role | Disposition |
 | --- | --- | --- |
 | `shared/skills-lib.sh` | pinned private-skills sync (ADR-007) | thin adapter to `tools/skills`; Git via ChildProcess, token never in argv/env |
-| `shared/workspace-lib.sh` | Git auth and repo sync | T3 Code and Hermes use `tools/workspace`; the ops image still sources the shell library |
+| `tools/workspace` | Git auth and repo sync | Effect services used by T3 Code, Hermes, and the ops image |
 | Work resource guard and shims, `shared/work-resource-guard-profile.sh` | disk backpressure, build serialization | Linux guard and shims in `tools/resource-guard/` and `tools/build-shims/`; keep the sourced profile in shell |
 | `shared/install-*.sh` | pinned CLI installers at image build | leave (image build steps, no runtime logic; rennovate pins stay) |
 | `tools/t3code/init-workspace-cli.ts`, `agent-state.ts` | pod entrypoint and agent state | Effect v4 handles startup, periodic saves and graceful shutdown |

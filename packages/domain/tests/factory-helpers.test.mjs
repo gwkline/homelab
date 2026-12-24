@@ -1,6 +1,3 @@
-import { execFileSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
-
 import { it } from "@effect/vitest";
 import { assert } from "vitest";
 
@@ -9,42 +6,7 @@ import {
   factoryMarkerBody,
 } from "../src/factory-helpers.ts";
 
-const root = fileURLToPath(new URL("../../../", import.meta.url));
-const factoryLibDir = `${root}/apps/factory/lib`;
-
-const shell = (command, env) =>
-  execFileSync("sh", ["-c", command], {
-    encoding: "utf-8",
-    env: { ...process.env, FACTORY_LIB_DIR: factoryLibDir, ...env },
-  });
-
-const shellClassify = (json) => {
-  const output = shell(
-    '. "$FACTORY_LIB_DIR/factory.sh"; printf \'%s\' "$CHECKS_JSON" | classify_checks',
-    { CHECKS_JSON: json }
-  );
-  return output.endsWith("\n") ? output.slice(0, -1) : output;
-};
-
-const shellMarker = (input) =>
-  shell(
-    '. "$FACTORY_LIB_DIR/factory.sh"; . "$MARKER_SCRIPT"; factory_marker_body "$MARKER_STATUS" "$MARKER_EXTRA" "$MARKER_UPDATED"',
-    {
-      FACTORY_TRIGGERED_BY: input.requestedBy ?? "",
-      MARKER_EXTRA: input.extraMarkdown ?? "",
-      MARKER_SCRIPT: `${root}/apps/factory/orchestrator/marker.sh`,
-      MARKER_STATUS: input.status,
-      MARKER_UPDATED: input.updatedAt ?? "",
-      NUM: String(input.issue),
-      PROFILE: input.workflow.profile,
-      RUN_TS: input.startedAt,
-      WORKER_IMAGE: input.workflow.image,
-      WORKER_MODEL: input.workerModel ?? "",
-      WORKFLOW_VERSION: input.workflow.version,
-    }
-  );
-
-it("matches marker.sh byte for byte, including optional rows and final newline", () => {
+it("formats run marker bytes, including optional rows and final newline", () => {
   const cases = [
     {
       extraMarkdown: "## report\n\nraw | markdown",
@@ -79,18 +41,92 @@ it("matches marker.sh byte for byte, including optional rows and final newline",
     },
   ];
 
-  for (const input of cases) {
+  const expected = [
+    [
+      "<!-- factory:run:27:2026-09-05T00:00:00Z -->",
+      "## 🏭 Factory Run",
+      "",
+      "| | |",
+      "|---|---|",
+      "| Status | published |",
+      "| Started | 2026-09-05T00:00:00Z |",
+      "| Updated | 2026-09-05T00:01:00Z |",
+      "| Requested by | octo |",
+      "| Model | model-x |",
+      "| Profile | code-pr |",
+      "| Workflow | code-pr@v2 (worker@sha256:abc) |",
+      "",
+      "## report",
+      "",
+      "raw | markdown",
+      "",
+    ].join("\n"),
+    [
+      "<!-- factory:run:9:start -->",
+      "## 🏭 Factory Run",
+      "",
+      "| | |",
+      "|---|---|",
+      "| Status | running |",
+      "| Started | start |",
+      "| Profile | security |",
+      "| Workflow | security@v1 (image) |",
+      "",
+      "_Worker dispatched._",
+      "",
+    ].join("\n"),
+    [
+      "<!-- factory:run:41:timestamp -->",
+      "## 🏭 Factory Run",
+      "",
+      "| | |",
+      "|---|---|",
+      "| Status | failed |",
+      "| Started | timestamp |",
+      "| Updated |   |",
+      "| Requested by | two\nlines |",
+      "| Model |   |",
+      "| Profile | p |",
+      "| Workflow | p@v (i) |",
+      "",
+      " leading\ntrailing ",
+      "",
+    ].join("\n"),
+  ];
+
+  for (const [index, input] of cases.entries()) {
     const actual = factoryMarkerBody(input);
-    assert.equal(actual, shellMarker(input));
+    assert.equal(actual, expected[index]);
     assert.equal(actual.endsWith("\n"), true);
   }
 });
 
-it("matches classify_checks jq precedence and malformed-input behavior", () => {
+it("preserves check classification precedence and malformed-input behavior", () => {
   const cases = [
     ["", "pending"],
     ["not-json", "pending"],
     ["{}", "pending"],
+    [
+      '{"check_runs":[{"status":"in_progress"},{"conclusion":"timed_out"}]}',
+      "red",
+    ],
+    ['{"check_runs":[{"conclusion":"cancelled"}]}', "red"],
+    [
+      '{"check_runs":[{"conclusion":"success"},{"status":"in_progress"}]}',
+      "pending",
+    ],
+    [
+      '{"check_runs":[{"conclusion":"success"},{"conclusion":"skipped"},{"conclusion":"neutral"}]}',
+      "green",
+    ],
+    [
+      '{"check_runs":[{"conclusion":"skipped"},{"conclusion":"skipped"}]}',
+      "unknown",
+    ],
+    [
+      '{"check_runs":[{"conclusion":"success"},{"conclusion":"startup_failure"}]}',
+      "unknown",
+    ],
     ['{"check_runs":null}', "pending"],
     ['{"check_runs":false}', "pending"],
     ['{"check_runs":[]}', "pending"],
@@ -129,16 +165,6 @@ it("matches classify_checks jq precedence and malformed-input behavior", () => {
       classifyChecksJson(json),
       expected,
       `TypeScript result for ${json}`
-    );
-    assert.equal(
-      shellClassify(json),
-      expected,
-      `shell fixture result for ${json}`
-    );
-    assert.equal(
-      classifyChecksJson(json),
-      shellClassify(json),
-      `parity for ${json}`
     );
   }
 });

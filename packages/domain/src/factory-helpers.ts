@@ -19,7 +19,7 @@ export interface FactoryMarkerBodyInput {
   readonly workflow: FactoryWorkflow;
 }
 
-/** Reproduces marker.sh's body, including its raw interpolation and final LF. */
+/** Formats the run ledger comment with raw Markdown and a final LF. */
 export const factoryMarkerBody = (input: FactoryMarkerBodyInput): string => {
   const rows = [
     input.updatedAt ? `| Updated | ${input.updatedAt} |\n` : "",

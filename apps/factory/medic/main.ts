@@ -92,10 +92,10 @@ const readLabels = Effect.fnUntraced(function* readLabels(
 ) {
   const fs = yield* FileSystem.FileSystem;
   const override = env.FACTORY_LIB_DIR || "/usr/local/lib/factory";
-  const legacyLib = yield* fs
-    .exists(`${override}/factory.sh`)
+  const exists = yield* fs
+    .exists(`${override}/labels.json`)
     .pipe(Effect.orElseSucceed(() => false));
-  const directory = legacyLib
+  const directory = exists
     ? override
     : fileURLToPath(new URL("../lib", import.meta.url));
   return yield* fs.readFileString(`${directory}/labels.json`).pipe(
@@ -106,7 +106,7 @@ const readLabels = Effect.fnUntraced(function* readLabels(
     ),
     Effect.catch(() =>
       Console.error(
-        `factory.sh: cannot read the label list from ${directory}/labels.json`
+        `cannot read the label list from ${directory}/labels.json`
       ).pipe(Effect.andThen(Effect.fail(78)))
     )
   );
