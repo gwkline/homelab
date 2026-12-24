@@ -172,7 +172,7 @@ export const runScenarios = Effect.fnUntraced(function* ({
   );
   yield* tools.run("node", [
     "--experimental-strip-types",
-    "packages/fixtures/kind/gen-seed.mjs",
+    "packages/fixtures/kind/gen-seed.ts",
   ]);
   const diff = yield* run({
     args: ["diff", "--quiet", "--", `${seed}/`],
