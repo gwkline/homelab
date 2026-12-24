@@ -77,13 +77,10 @@ it.effect(
           init?.method === "POST"
             ? Response.json({ choices: [{ message: { content } }] })
             : Response.json({
-                data: [
-                  {
-                    id: url.toString().includes("mac.test")
-                      ? "new-mac"
-                      : "new-local",
-                  },
-                ],
+                data: (url.toString().includes("mac.test")
+                  ? ["new-mac"]
+                  : ["new-local", "extra-local"]
+                ).map((id) => ({ id })),
               })
         )
       );
@@ -105,7 +102,18 @@ it.effect(
         macConfigured: true,
         macOnline: true,
         models: [
+          {
+            id: "default-local",
+            label: "default-local · Homelab",
+            source: "homelab",
+          },
+          {
+            id: "extra-local",
+            label: "extra-local · Homelab",
+            source: "homelab",
+          },
           { id: "new-local", label: "new-local · Homelab", source: "homelab" },
+          { id: "default-mac", label: "default-mac · Mac MLX", source: "mac" },
           { id: "new-mac", label: "new-mac · Mac MLX", source: "mac" },
         ],
       });

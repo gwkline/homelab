@@ -10,13 +10,13 @@ The deployment does not configure a chat model for Ask. The page links directly 
 
 - `CONSOLE_ASK_MODEL_URL`: full OpenAI-compatible chat completions URL, such as `http://chat-model.agents.svc.cluster.local:8080/v1/chat/completions`.
 - `CONSOLE_ASK_MODEL`: the default model ID exposed by that endpoint.
-- `CONSOLE_ASK_MODELS`: optional comma-separated additional IDs for endpoints that don't return a model list.
+- `CONSOLE_ASK_MODELS`: optional comma-separated additional model IDs or aliases.
 - `CONSOLE_ASK_MODEL_API_KEY`: optional bearer token.
 - `CONSOLE_ASK_MAC_URL` and `CONSOLE_ASK_MAC_MODEL`: optional second endpoint and default model ID, for example an Apple Silicon Mac running [oMLX](https://github.com/jundot/omlx) with a private Tailscale HTTPS URL ending in `/v1/chat/completions`.
-- `CONSOLE_ASK_MAC_MODELS` and `CONSOLE_ASK_MAC_API_KEY`: optional fallback model IDs and bearer token for the Mac.
+- `CONSOLE_ASK_MAC_MODELS` and `CONSOLE_ASK_MAC_API_KEY`: optional additional model IDs or aliases and bearer token for the Mac.
 - `CONSOLE_ASK_TIMEOUT_SECONDS`: chat request timeout (defaults to 25). Increase it if cold loads or CPU offload are slow.
 
-Ask checks `/v1/models` when the page opens and every 15 seconds while it's open. The Homelab models remain selectable if their listing request fails. Mac models only appear if the Mac answers that request; this doesn't guarantee it can load every listed model. If the Mac disconnects, the picker falls back to the first available model for the **next** submission; an in-flight question is never resent to another backend automatically. Follow-ups include recent turns even when you switch models.
+Ask checks `/v1/models` when the page opens and every 15 seconds while it's open. Discovered IDs are added to the configured IDs and aliases. The configured Homelab models remain selectable if their listing request fails. Mac models only appear if the Mac answers that request; this doesn't guarantee it can load every listed model. If the Mac disconnects, the picker falls back to the first available model for the **next** submission; an in-flight question is never resent to another backend automatically. Follow-ups include recent turns even when you switch models.
 
 If deploying keys with Kubernetes Secrets, supply them through External Secrets and document new references in `docs/secrets-inventory.md` before applying them. For a Mac endpoint, keep the inference listener private (e.g. Tailscale Serve to loopback, not Funnel) and restrict access to Console's identity. Expose only local chat models; runtimes with cloud forwarding should have it disabled (e.g. [Ollama local-only mode](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features)).
 

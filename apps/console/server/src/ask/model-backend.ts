@@ -93,12 +93,7 @@ export const listBackend = (backend: ReturnType<typeof makeBackend>) =>
     }
     const discovered = yield* backend.discover;
     const online = discovered !== null;
-    const ids = discovered?.length
-      ? [
-          ...backend.ids.filter((id) => discovered.includes(id)),
-          ...discovered.filter((id) => !backend.ids.includes(id)),
-        ]
-      : backend.ids;
+    const ids = [...new Set([...backend.ids, ...(discovered ?? [])])];
     const label = backend.source === "mac" ? "Mac MLX" : "Homelab";
     return {
       models:
