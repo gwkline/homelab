@@ -55,6 +55,7 @@ jobs:
             node_modules
             packages/*/node_modules
             apps/*/node_modules
+            tools/*/node_modules
           key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-full-${{ hashFiles('package-lock.json', 'package.json', 'packages/*/package.json', 'apps/*/package.json') }}
       - run: npm ci --no-audit --no-fund
         if: steps.node-modules-cache.outputs.cache-hit != 'true'
@@ -129,6 +130,7 @@ jobs:
             node_modules
             packages/*/node_modules
             apps/*/node_modules
+            tools/*/node_modules
           key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-full-${{ hashFiles('package-lock.json', 'package.json', 'packages/*/package.json', 'apps/*/package.json') }}
       - run: npm ci --no-audit --no-fund
         if: steps.node-modules-cache.outputs.cache-hit != 'true'
@@ -157,6 +159,7 @@ jobs:
             node_modules
             packages/*/node_modules
             apps/*/node_modules
+            tools/*/node_modules
           key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-full-${{ hashFiles('package-lock.json', 'package.json', 'packages/*/package.json', 'apps/*/package.json') }}
       - run: npm ci --no-audit --no-fund
         if: steps.node-modules-cache.outputs.cache-hit != 'true'
@@ -191,6 +194,7 @@ jobs:
             node_modules
             packages/*/node_modules
             apps/*/node_modules
+            tools/*/node_modules
           key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-full-${{ hashFiles('package-lock.json', 'package.json', 'packages/*/package.json', 'apps/*/package.json') }}
       - run: npm ci --no-audit --no-fund
         if: steps.node-modules-cache.outputs.cache-hit != 'true'
@@ -235,6 +239,7 @@ jobs:
             node_modules
             packages/*/node_modules
             apps/*/node_modules
+            tools/*/node_modules
           key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-full-${{ hashFiles('package-lock.json', 'package.json', 'packages/*/package.json', 'apps/*/package.json') }}
       - run: npm ci --no-audit --no-fund
         if: steps.node-modules-cache.outputs.cache-hit != 'true'
@@ -283,6 +288,7 @@ jobs:
             node_modules
             packages/*/node_modules
             apps/*/node_modules
+            tools/*/node_modules
           key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-full-${{ hashFiles('package-lock.json', 'package.json', 'packages/*/package.json', 'apps/*/package.json') }}
       - run: npm ci --no-audit --no-fund
         if: steps.node-modules-cache.outputs.cache-hit != 'true'
@@ -345,6 +351,7 @@ jobs:
             node_modules
             packages/*/node_modules
             apps/*/node_modules
+            tools/*/node_modules
           key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-ignore-scripts-${{ hashFiles('package-lock.json', 'package.json', 'packages/*/package.json', 'apps/*/package.json') }}
       # verify.sh includes TypeScript-backed boundary fixtures.
       - run: npm ci --ignore-scripts --no-audit --no-fund
@@ -386,6 +393,7 @@ jobs:
             node_modules
             packages/*/node_modules
             apps/*/node_modules
+            tools/*/node_modules
           key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-ignore-scripts-${{ hashFiles('package-lock.json', 'package.json', 'packages/*/package.json', 'apps/*/package.json') }}
       - run: npm ci --ignore-scripts --no-audit --no-fund
         if: steps.node-modules-cache.outputs.cache-hit != 'true'
@@ -464,6 +472,7 @@ jobs:
             node_modules
             packages/*/node_modules
             apps/*/node_modules
+            tools/*/node_modules
           key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-ignore-scripts-${{ hashFiles('package-lock.json', 'package.json', 'packages/*/package.json', 'apps/*/package.json') }}
       - run: npm ci --ignore-scripts --no-audit --no-fund
         if: steps.node-modules-cache.outputs.cache-hit != 'true'
@@ -525,6 +534,7 @@ jobs:
             node_modules
             packages/*/node_modules
             apps/*/node_modules
+            tools/*/node_modules
           key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-ignore-scripts-${{ hashFiles('package-lock.json', 'package.json', 'packages/*/package.json', 'apps/*/package.json') }}
       # Manifest fixtures import the lockfile-pinned YAML parser.
       - run: npm ci --ignore-scripts --no-audit --no-fund

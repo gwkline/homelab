@@ -93,6 +93,7 @@ export default {
         "apps/email-triage/**/*.ts",
         "packages/**/*.ts",
         "apps/console/**/*.ts",
+        "tools/bootstrap-iac/**/*.ts",
         "tools/host-ops/**/*.ts",
         "apps/hermes/**/*.ts",
       ],

@@ -8,7 +8,7 @@ npm run lint && npm run format:check && npm run typecheck && npm test
 ./scripts/verify.sh    # shell/Dockerfile/workflow lint, manifest builds and references, gitleaks
 ```
 
-CI runs the same checks, plus the knowledge suites against a real Postgres, the retrieval eval, every `apps/**/tests/*.test.sh` and `deploy/*/tests/*.test.sh` fixture test, and the ESO and work-t3code-desktop Node render tests. The path-scoped E2E workflow runs the Console runtime and rendered-manifest smoke tests on kind clusters.
+CI runs the same checks, plus the knowledge suites against a real Postgres, the retrieval eval, every `apps/**/tests/*.test.sh` and `deploy/*/tests/*.test.sh` fixture test, and the ESO and work-t3code-desktop Node render tests. The path-scoped E2E workflow runs the Console runtime and rendered-manifest smoke tests, and the [operator bootstrap stack](tools/bootstrap-iac/README.md), on kind clusters.
 
 With Node 24, Docker, kind and kubectl installed, run the manifest smoke locally with `node scripts/ci/manifest-smoke.ts` after `npm ci`. Set `SMOKE_KEEP=1` to keep a cluster the script creates for inspection. Use `SMOKE_REUSE=1` only with an explicitly selected disposable kubeconfig: the smoke submits manifests and runs a Job in that context.
 

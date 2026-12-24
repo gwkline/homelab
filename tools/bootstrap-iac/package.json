@@ -1,0 +1,27 @@
+{
+  "name": "@homelab/bootstrap-iac",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "deploy": "ALCHEMY_TELEMETRY_DISABLED=1 alchemy deploy --config alchemy.run.ts --stage cluster --force",
+    "plan": "ALCHEMY_TELEMETRY_DISABLED=1 alchemy plan --config alchemy.run.ts --stage cluster",
+    "test": "vitest run",
+    "typecheck": "effect-tsgo tsc -p . --noEmit",
+    "verify": "node src/verify.ts"
+  },
+  "dependencies": {
+    "@alchemy.run/kubernetes": "2.0.0-beta.88",
+    "@effect/platform-node": "4.2.1",
+    "@homelab/host-ops": "0.1.0",
+    "@homelab/image-policy": "0.1.0",
+    "@homelab/process": "0.1.0",
+    "alchemy": "2.0.0-beta.88",
+    "effect": "4.2.1",
+    "yaml": "2.9.1"
+  },
+  "devDependencies": {
+    "@effect/vitest": "4.2.1",
+    "@types/node": "26.6.6"
+  }
+}
