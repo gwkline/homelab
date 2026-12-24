@@ -45,7 +45,11 @@ test("workspace scope selects transitive consumers and treats both gate paths as
         photosRuntime: false,
         shellFixtures: false,
         typescriptFixtures: true,
-        workspaces: ["apps/console", "packages/fixtures"],
+        workspaces: [
+          "apps/console",
+          "apps/factory/github-app",
+          "packages/fixtures",
+        ],
       });
       for (const input of [
         "scripts/ci/ci-gates.ts",
@@ -58,6 +62,10 @@ test("workspace scope selects transitive consumers and treats both gate paths as
         scopeForPaths(["models/email-classifier/fetch/export-gmail.ts"])
           .workspaces,
         ["apps/email-triage"]
+      );
+      assert.equal(
+        scopeForPaths(["scripts/ci/knowledge-pg.ts"]).knowledgePostgres,
+        true
       );
       const unknown = scopeForPaths(["packages/unknown/src/index.ts"]);
       assert.equal(unknown.workspaces, "all");

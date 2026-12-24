@@ -1145,7 +1145,11 @@ const scopeFixtures: readonly [
     {
       console: true,
       typescriptFixtures: true,
-      workspaces: ["apps/console", "packages/fixtures"],
+      workspaces: [
+        "apps/console",
+        "apps/factory/github-app",
+        "packages/fixtures",
+      ],
     },
   ],
   [["packages/unknown/src/index.ts"], unknownPackageScope],
