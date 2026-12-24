@@ -3,10 +3,14 @@ import type { StorageVolume } from "@homelab/api/storage";
 import { observationOf } from "./storage-page-def.ts";
 
 export interface SharedDisk {
-  readonly groupId: string;
   readonly node: string;
   readonly count: number;
-  readonly duplicateUsage: boolean;
+  readonly volumes: readonly StorageVolume[];
+}
+
+interface DuplicateUsage {
+  readonly id: string;
+  readonly node: string;
   readonly volumes: readonly StorageVolume[];
 }
 
@@ -47,20 +51,43 @@ const diskReadingOf = (
   };
 };
 
-const hasDuplicateUsage = (
-  readings: readonly DiskReading[],
+const clustersOf = <T>(
+  readings: readonly T[],
+  valueOf: (reading: T) => number,
   tolerance: number
 ) => {
-  let min = Infinity;
-  let max = -Infinity;
-  for (const { used } of readings) {
-    if (used === undefined) {
-      return false;
+  const sorted = readings.toSorted((a, b) => valueOf(a) - valueOf(b));
+  const clusters: T[][] = [];
+  let cluster: T[] = [];
+  let minimum = -Infinity;
+  for (const reading of sorted) {
+    const value = valueOf(reading);
+    if (value - minimum > tolerance) {
+      cluster = [];
+      clusters.push(cluster);
+      minimum = value;
     }
-    min = Math.min(min, used);
-    max = Math.max(max, used);
+    cluster.push(reading);
   }
-  return max - min <= tolerance;
+  return clusters.filter((members) => members.length > 1);
+};
+
+const duplicateClustersOf = (
+  readings: readonly DiskReading[],
+  capacity: number
+) => {
+  const eligible = readings.flatMap(({ available, used, volume }) =>
+    used !== undefined &&
+    used <= capacity &&
+    used + available >= capacity * 0.85
+      ? [{ used, volume }]
+      : []
+  );
+  return clustersOf(
+    eligible,
+    ({ used }) => used,
+    Math.max(4 * 1024 * 1024, capacity * 0.002)
+  );
 };
 
 export const analyzeSharedDisks = (
@@ -84,38 +111,40 @@ export const analyzeSharedDisks = (
 
   const groups: SharedDisk[] = [];
   const byVolume = new Map<string, SharedDisk>();
+  const duplicateUsageByVolume = new Map<string, DuplicateUsage>();
   for (const readings of byDiskSize.values()) {
-    const sorted = readings.toSorted((a, b) => a.available - b.available);
-    for (let start = 0; start < sorted.length;) {
-      const first = sorted[start];
-      if (first === undefined) {
-        break;
-      }
-      const tolerance = toleranceOf(first.capacity);
-      let end = start + 1;
-      while (
-        end < sorted.length &&
-        (sorted[end]?.available ?? Infinity) - first.available <= tolerance
-      ) {
-        end += 1;
-      }
-      const matches = sorted.slice(start, end);
-      start = end;
-      if (matches.length < 2) {
-        continue;
-      }
+    const first = readings[0];
+    if (first === undefined) {
+      continue;
+    }
+    const { capacity, node: diskNode } = first;
+    for (const matches of clustersOf(
+      readings,
+      ({ available }) => available,
+      toleranceOf(capacity)
+    )) {
       const group: SharedDisk = {
         count: matches.length,
-        duplicateUsage: hasDuplicateUsage(matches, tolerance),
-        groupId: JSON.stringify([first.node, first.capacity, first.available]),
-        node: first.node,
+        node: diskNode,
         volumes: matches.map(({ volume }) => volume),
       };
       groups.push(group);
       for (const volume of group.volumes) {
         byVolume.set(volumeKey(volume), group);
       }
+      for (const duplicates of duplicateClustersOf(matches, capacity)) {
+        const members = duplicates.map(({ volume }) => volume);
+        const keys = members.map(volumeKey).toSorted();
+        const duplicate: DuplicateUsage = {
+          id: JSON.stringify([diskNode, keys[0]]),
+          node: diskNode,
+          volumes: members,
+        };
+        for (const key of keys) {
+          duplicateUsageByVolume.set(key, duplicate);
+        }
+      }
     }
   }
-  return { byVolume, groups };
+  return { byVolume, duplicateUsageByVolume, groups };
 };

@@ -148,6 +148,7 @@ test("Storage groups duplicate usage without hiding distinct volume usage", asyn
   });
   const siblings = [
     sibling("console-shared", "server", 128, 60, 68),
+    sibling("console-distinct", "server", 128, 60, 5),
     sibling("cache-shared", "agent-1", 32, 24, 3),
   ];
   await page.routeWebSocket("**/rpc", (socket) => {
@@ -174,14 +175,20 @@ test("Storage groups duplicate usage without hiding distinct volume usage", asyn
   await expect(
     map.getByRole("link", { name: /console-data|console-shared/u })
   ).toHaveCount(0);
+  await expect(
+    map.getByRole("link", { name: /console-distinct/u })
+  ).toBeVisible();
   await expect(map.getByRole("link", { name: /cache-data/u })).toBeVisible();
   await expect(map.getByRole("link", { name: /cache-shared/u })).toBeVisible();
   await expect(page.getByText("+ 1 sharing disk", { exact: true })).toHaveCount(
-    2
+    1
   );
   await expect(
+    page.getByText("+ 2 sharing disk", { exact: true })
+  ).toBeVisible();
+  await expect(
     page.getByText(
-      "4 volumes report shared disk capacity. These readings aren't additive."
+      "5 volumes report shared disk capacity. These readings aren't additive."
     )
   ).toBeVisible();
   const table = page.getByRole("table", { name: "Application volumes" });
@@ -190,6 +197,11 @@ test("Storage groups duplicate usage without hiding distinct volume usage", asyn
       .getByRole("row", { name: /console-data/u })
       .getByText("Shared disk", { exact: true })
   ).toHaveCount(2);
+  await expect(
+    table
+      .getByRole("row", { name: /console-distinct/u })
+      .getByText("Shared disk", { exact: true })
+  ).toHaveCount(1);
   await expect(
     table
       .getByRole("row", { name: /cache-data/u })

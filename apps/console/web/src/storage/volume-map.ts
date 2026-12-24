@@ -59,20 +59,15 @@ const usedEntriesOf = (
   const shared = analyzeSharedDisks(snapshot.volumes, node);
   const matching = new Set(volumes);
   const grouped = new Map(
-    shared.groups
-      .filter(({ duplicateUsage }) => duplicateUsage)
-      .map(
-        (group) =>
-          [
-            group,
-            group.volumes.filter((volume) => matching.has(volume)),
-          ] as const
-      )
+    [...new Set(shared.duplicateUsageByVolume.values())].map(
+      (group) =>
+        [group, group.volumes.filter((volume) => matching.has(volume))] as const
+    )
   );
   let collapsedCount = 0;
   const entries = volumes.flatMap((volume) => {
     const label = volumeKey(volume);
-    const group = shared.byVolume.get(label);
+    const group = shared.duplicateUsageByVolume.get(label);
     const members = group === undefined ? undefined : grouped.get(group);
     if (group !== undefined && members !== undefined && members.length > 1) {
       if (members[0] !== volume) {
@@ -88,7 +83,7 @@ const usedEntriesOf = (
         href: AppRoute.Storage.href({
           search: { ...route.search, node: group.node },
         }),
-        id: group.groupId,
+        id: group.id,
         label: `${group.node} · shared disk (${members.length} volumes)`,
         shortLabel: `${group.node} shared (${members.length})`,
       };

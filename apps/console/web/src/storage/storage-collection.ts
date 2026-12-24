@@ -113,10 +113,8 @@ export const StorageCollection = Page.fragment(
     const pageCount = pageCountOf(ordered.length, size);
     const page = Math.min(pageNumberOf(route.search.page), pageCount);
     const visible = ordered.slice((page - 1) * size, page * size);
-    const { byVolume: sharedDisks } = analyzeSharedDisks(
-      snapshot.volumes,
-      route.search.node
-    );
+    const { byVolume: sharedDisks, duplicateUsageByVolume } =
+      analyzeSharedDisks(snapshot.volumes, route.search.node);
     const sharedCount = visible.filter((volume) =>
       sharedDisks.has(volumeKey(volume))
     ).length;
@@ -175,6 +173,7 @@ export const StorageCollection = Page.fragment(
             .attrs({ role: "status" })
             .children("No volumes match these filters.")
         : VolumeRows(h, {
+            duplicateUsageByVolume,
             machines,
             range: route.search.range ?? "24h",
             selectedClaim: route.search.claim,

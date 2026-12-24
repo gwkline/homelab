@@ -22,6 +22,7 @@ export const VolumeRows = Page.fragment(
   (
     h,
     props: {
+      readonly duplicateUsageByVolume: ReadonlyMap<string, unknown>;
       readonly machines: ReadonlySet<string>;
       readonly range: StorageRange;
       readonly selectedClaim: string | undefined;
@@ -58,13 +59,13 @@ export const VolumeRows = Page.fragment(
         props.selectedClaim === volume.claim &&
         (props.selectedNode === undefined ||
           nodes.includes(props.selectedNode));
-      const shared = props.sharedDisks.get(volumeKey(volume));
+      const key = volumeKey(volume);
       const sharedLabel = () =>
         h.span.class("storage-shared-disk").children("Shared disk");
       return {
         capacity: [
           valueOf(observation?.capacity ?? { _tag: "missing" }, "capacity"),
-          shared === undefined ? null : sharedLabel(),
+          props.sharedDisks.has(key) ? sharedLabel() : null,
         ],
         href,
         machine,
@@ -73,7 +74,7 @@ export const VolumeRows = Page.fragment(
         selected,
         used: [
           valueOf(observation?.used ?? { _tag: "missing" }, "used"),
-          shared?.duplicateUsage ? sharedLabel() : null,
+          props.duplicateUsageByVolume.has(key) ? sharedLabel() : null,
         ],
       };
     };

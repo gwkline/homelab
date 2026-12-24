@@ -26,25 +26,30 @@ const volume = (
 
 it("groups duplicate host readings with identical usage", () => {
   const volumes = [volume("one"), volume("two")];
-  const { byVolume, groups } = analyzeSharedDisks(volumes);
+  const { byVolume, duplicateUsageByVolume, groups } =
+    analyzeSharedDisks(volumes);
   assert.lengthOf(groups, 1);
   assert.include(groups[0], {
     count: 2,
-    duplicateUsage: true,
     node: "node-a",
   });
   assert.deepEqual(groups[0]?.volumes, volumes);
   assert.equal(byVolume.get("app/one"), byVolume.get("app/two"));
+  assert.deepEqual(duplicateUsageByVolume.get("app/one")?.volumes, volumes);
+  assert.equal(
+    duplicateUsageByVolume.get("app/one"),
+    duplicateUsageByVolume.get("app/two")
+  );
 });
 
 it("groups capacity without treating distinct or unavailable usage as duplicate", () => {
   for (const used of [observed(100 * MiB), { _tag: "failed" }] as const) {
-    const { byVolume, groups } = analyzeSharedDisks([
+    const { duplicateUsageByVolume, groups } = analyzeSharedDisks([
       volume("one"),
       volume("two", { used }),
     ]);
     assert.lengthOf(groups, 1);
-    assert.isFalse(byVolume.get("app/two")?.duplicateUsage);
+    assert.equal(duplicateUsageByVolume.size, 0);
   }
 });
 
@@ -71,7 +76,7 @@ it("requires a known node, matching positive capacity, and comparable available 
   }
 });
 
-it("uses the larger tolerance and does not chain together nonmatching readings", () => {
+it("uses the larger capacity tolerance and does not chain together nonmatching readings", () => {
   const capacity = observed(10_000 * MiB);
   const volumes = [
     volume("one", { capacity }),
@@ -84,7 +89,7 @@ it("uses the larger tolerance and does not chain together nonmatching readings",
   ];
   const { byVolume, groups } = analyzeSharedDisks(volumes);
   assert.lengthOf(groups, 1);
-  assert.isTrue(byVolume.get("app/two")?.duplicateUsage);
+  assert.isTrue(byVolume.has("app/two"));
   assert.isFalse(byVolume.has("app/three"));
 });
 
@@ -97,8 +102,39 @@ it("uses the selected observation when scoped to a node", () => {
     two,
   ];
   assert.isEmpty(analyzeSharedDisks(volumes).groups);
-  assert.isFalse(
-    analyzeSharedDisks(volumes, "node-b").byVolume.get("app/one")
-      ?.duplicateUsage
+  const { byVolume, duplicateUsageByVolume } = analyzeSharedDisks(
+    volumes,
+    "node-b"
   );
+  assert.isTrue(byVolume.has("app/one"));
+  assert.equal(duplicateUsageByVolume.size, 0);
+});
+
+it("keeps small per-volume usage separate on a large shared disk", () => {
+  const capacity = observed(1024 * 1024 * MiB);
+  const available = observed(700 * 1024 * MiB);
+  const { duplicateUsageByVolume, groups } = analyzeSharedDisks([
+    volume("one", { available, capacity, used: observed(2 * 1024 * MiB) }),
+    volume("two", { available, capacity, used: observed(8 * 1024 * MiB) }),
+  ]);
+  assert.lengthOf(groups, 1);
+  assert.equal(duplicateUsageByVolume.size, 0);
+});
+
+it("groups duplicate filesystem used readings alongside distinct or missing usage", () => {
+  const one = volume("one", { used: observed(550 * MiB) });
+  const two = volume("two", { used: observed(554 * MiB) });
+  const three = volume("three", { used: observed(555 * MiB) });
+  const four = volume("four", { used: { _tag: "missing" } });
+  const { duplicateUsageByVolume, groups } = analyzeSharedDisks([
+    one,
+    two,
+    three,
+    four,
+  ]);
+  assert.equal(groups[0]?.count, 4);
+  assert.equal(duplicateUsageByVolume.size, 2);
+  assert.deepEqual(duplicateUsageByVolume.get("app/one")?.volumes, [one, two]);
+  assert.isFalse(duplicateUsageByVolume.has("app/three"));
+  assert.isFalse(duplicateUsageByVolume.has("app/four"));
 });
