@@ -58,6 +58,10 @@ for (const width of [320, 390, 1280, 1920]) {
           ).toHaveAttribute("href", /#photos-heading$/u);
         } else if (data.state === "available") {
           await expect(panel).toContainText("512.0 GiB free");
+          await expect(panel.locator(".capacity-fill")).not.toHaveCSS(
+            "background-color",
+            "rgba(0, 0, 0, 0)"
+          );
         } else {
           await expect(panel.locator(".capacity-track")).toHaveCount(0);
           await expect(panel).toContainText("monitor");

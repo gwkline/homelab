@@ -170,6 +170,19 @@
 .overview-attention li a:hover {
   background: var(--surface-muted);
 }
+.capacity-track {
+  height: 0.45rem;
+  border-radius: var(--r-full);
+  background: var(--surface-muted);
+}
+
+.capacity-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+
 .history-card {
   display: grid;
   gap: var(--s3);
