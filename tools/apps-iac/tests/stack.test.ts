@@ -77,8 +77,7 @@ const workload = (
     },
   };
   return {
-    apiVersion:
-      kind === "Deployment" || kind === "StatefulSet" ? "apps/v1" : "batch/v1",
+    apiVersion: kind === "Job" || kind === "CronJob" ? "batch/v1" : "apps/v1",
     kind,
     metadata: { name: "example", namespace: "agents" },
     spec:
@@ -291,11 +290,17 @@ metadata: { name: app, namespace: later }
   );
 
   test.effect(
-    "pins container and init images in Deployments, StatefulSets, Jobs and CronJobs",
+    "pins container and init images in Deployments, StatefulSets, DaemonSets, Jobs and CronJobs",
     () =>
       Effect.gen(function* pinWorkloads() {
         const pins = yield* decodePins(pinConfig);
-        for (const kind of ["Deployment", "StatefulSet", "Job", "CronJob"]) {
+        for (const kind of [
+          "Deployment",
+          "StatefulSet",
+          "DaemonSet",
+          "Job",
+          "CronJob",
+        ]) {
           const original = workload(
             kind,
             `${appRepo}:latest`,
