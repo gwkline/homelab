@@ -212,6 +212,7 @@ const consumers = [
   ["apps/factory/lib", ["apps/factory/collector", "packages/domain"]],
   ["apps/factory/orchestrator", ["packages/domain"]],
   ["deploy/console", [consoleWorkspace, "packages/k8s"]],
+  ["tools/workspace", ["apps/hermes"]],
 ];
 
 const within = (path, prefix) =>

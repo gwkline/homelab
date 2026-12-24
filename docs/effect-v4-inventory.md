@@ -76,7 +76,7 @@ ADR-001 D5/D6/D7 and ADR-003 are behaviour contracts; the port must keep exit co
 | `t3code/init-workspace.sh`, `agent-state.sh` | pod entrypoint logic | agent state runs through `tools/t3code/agent-state.ts`; the shell entrypoint still coordinates periodic and shutdown saves |
 | `tools/t3code/docker-port-client.ts` | work-only TCP relay | runs in the T3 Code image via a local Node wrapper; the host peer runs `deploy/work-docker-vm/transport.ts` |
 | `t3code/systemd-inhibit-stub.sh` | small runtime helper | port |
-| `hermes/run-hermes.sh` (107), `check-skills-sync.sh` | entrypoint + warning | port |
+| `hermes/src/main.ts` | entrypoint + skills warning | ported |
 
 ## scripts/ (scope 2 — port where provable)
 

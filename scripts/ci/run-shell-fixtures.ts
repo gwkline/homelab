@@ -22,7 +22,6 @@ export const PRIORITIZED_SHELL_FIXTURES: readonly string[] = [
   "apps/factory/worker/tests/entrypoint.test.sh",
   "apps/shared/tests/work-resource-guard.test.sh",
   "apps/t3code/tests/agent-state.test.sh",
-  "apps/photos/tests/reports.test.sh",
   "apps/factory/orchestrator/tests/knowledge-context.test.sh",
 ];
 
