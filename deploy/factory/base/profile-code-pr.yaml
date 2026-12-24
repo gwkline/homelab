@@ -1,6 +1,6 @@
 # Callers supply only repo/task inputs; the profile fixes everything else. The
 # orchestrator renders each worker Job from this (apps/factory/orchestrator/
-# worker-job.jq), so a change here applies from the next run.
+# worker-job.ts), so a change here applies from the next run.
 #   activeDeadlineSeconds  stay under the orchestrator's 3900s tick deadline
 #   priorityClassName      homelab-batch: evicted first under node pressure
 #   workSizeLimit          the /work emptyDir: clone, build output, scratch

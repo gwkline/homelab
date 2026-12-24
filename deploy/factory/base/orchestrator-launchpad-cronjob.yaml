@@ -22,6 +22,7 @@ spec:
           automountServiceAccountToken: true # needs k8s API to spawn worker Jobs
           containers:
             - name: orchestrator
+              # Inherit the same tick entrypoint as the homelab CronJob.
               image: ghcr.io/gwkline/homelab/factory/orchestrator:latest
               env:
                 - name: FACTORY_REPO

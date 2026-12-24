@@ -223,10 +223,16 @@ const consumers = [
   ["apps/factory/github-app/token-service.ts", ["apps/factory/collector"]],
   [
     "apps/factory/lib",
-    ["apps/factory/collector", "apps/factory/reviewer", "packages/domain"],
+    [
+      "apps/factory/collector",
+      "apps/factory/orchestrator",
+      "apps/factory/reviewer",
+      "packages/domain",
+    ],
   ],
   ["apps/factory/orchestrator", ["packages/domain"]],
   ["deploy/console", [consoleWorkspace, "packages/k8s"]],
+  ["deploy/factory/base", ["apps/factory/orchestrator"]],
   ["tools/workspace", ["apps/hermes"]],
 ];
 
@@ -405,7 +411,7 @@ const runNativePrelude = async () => {
     ["test", "-w", "apps/knowledge-embedder"],
     ["test", "-w", "apps/factory/collector"],
     ["test", "-w", "apps/factory/github-app"],
-    ["test", "-w", "apps/factory/orchestrator"],
+    ["run", "test:knowledge-context", "-w", "apps/factory/orchestrator"],
   ];
   const results = await Promise.all(
     commands.map((args) => {
@@ -501,6 +507,9 @@ const runScoped = (operation) => {
     if (workspace === "scripts/ci") {
       npm("run", "test:ci-scripts");
       continue;
+    }
+    if (workspace === "apps/factory/orchestrator") {
+      npm("run", "test:knowledge-context", "-w", workspace);
     }
     const manifest = readJson(`${workspace}/package.json`);
     if (manifest.scripts.test === "vitest run") {
