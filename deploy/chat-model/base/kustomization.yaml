@@ -7,6 +7,7 @@ labels:
     includeSelectors: false
 
 resources:
+  - runtimeclass.yaml
   - pvc.yaml
   - deployment.yaml
   - service.yaml
