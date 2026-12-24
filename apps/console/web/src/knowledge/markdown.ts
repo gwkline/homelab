@@ -97,7 +97,7 @@ const readList = <M>(
     while (item !== null && item.indent > first.indent) {
       const list = readList(h, lines, end, item);
       nested.push(list.node);
-      end = list.end;
+      ({ end } = list);
       item = listItem(lines[end] ?? "");
     }
     items.push(h.li.children(label, nested));
