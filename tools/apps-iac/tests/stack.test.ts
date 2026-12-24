@@ -1,13 +1,18 @@
 import { fileURLToPath } from "node:url";
 
 import { NodeServices } from "@effect/platform-node";
-import { assert, expect, layer } from "@effect/vitest";
+import { assert, expect, it, layer } from "@effect/vitest";
 import { ProcessLive } from "@homelab/process/live";
 import { Effect, Layer, Schema } from "effect";
 
 import { deployerTargets, isDeployerTarget } from "../src/deployer-boundary.ts";
 import { renderDeployerBatches } from "../src/deployer.ts";
-import { coreModules, knowledgeModule, renderModule } from "../src/modules.ts";
+import {
+  coreModules,
+  extraModules,
+  knowledgeModule,
+  renderModule,
+} from "../src/modules.ts";
 import {
   ImageDigest,
   ImageDigests,
@@ -83,6 +88,31 @@ const workload = (
   };
 };
 
+it.effect("renders typed modules without Kustomize or deployer ownership", () =>
+  Effect.gen(function* typedObjects() {
+    const object = workload("StatefulSet", appPin, initPin);
+    const objects = [object];
+    const module = { objects: Effect.succeed(objects) };
+    expect(yield* renderModule(module)).toEqual({ module, objects });
+    expect(isDeployerTarget(module, object)).toBe(false);
+  })
+);
+
+it.effect("renders an empty typed module", () =>
+  Effect.gen(function* emptyTypedModule() {
+    const module = { objects: Effect.succeed([]) };
+    expect((yield* renderModule(module)).objects).toEqual([]);
+  })
+);
+
+it.effect("propagates typed module errors", () =>
+  Effect.gen(function* typedModuleError() {
+    const error = new Error("Manifest source failed");
+    const module = { objects: Effect.fail(error) };
+    expect(yield* Effect.flip(renderModule(module))).toBe(error);
+  })
+);
+
 layer(Live, { timeout: "60 seconds" })("app stack manifests", (test) => {
   test.effect(
     "matches every object in the home base, including its cross-base replacement",
@@ -106,6 +136,48 @@ layer(Live, { timeout: "60 seconds" })("app stack manifests", (test) => {
           .map(objectId);
         expect(ids.length).toBeGreaterThan(0);
         expect(new Set(ids).size).toBe(ids.length);
+      }),
+    RENDER_TIMEOUT
+  );
+
+  test.effect(
+    "adds exactly the extra bases on opt-in, independently of the deployer",
+    () =>
+      Effect.gen(function* optInExtras() {
+        expect(extraModules.map(({ base }) => base)).toEqual([
+          "deploy/photos/base",
+          "deploy/executor/base",
+          "deploy/email-triage/base",
+          "deploy/chat-model/base",
+          "deploy/kured/base",
+          "deploy/nas-backup/base",
+        ]);
+        const extras = yield* Effect.forEach(extraModules, renderModule);
+        for (const { objects } of extras) {
+          expect(objects.length).toBeGreaterThan(0);
+        }
+        const extraObjects = extras.flatMap(({ objects }) => objects);
+        const extraIds = new Set(extraObjects.map(objectId));
+        const defaults = (yield* renderApps()).flat();
+        expect(defaults.map(objectId).filter((id) => extraIds.has(id))).toEqual(
+          []
+        );
+        expect(
+          byId((yield* renderApps({ includeExtras: true })).flat())
+        ).toEqual(byId([...defaults, ...extraObjects]));
+        const allIds = (yield* renderApps({
+          includeDeployerTargets: true,
+          includeExtras: true,
+        }))
+          .flat()
+          .map(objectId);
+        expect(new Set(allIds).size).toBe(allIds.length);
+        expect(
+          extraObjects.some(
+            ({ kind, metadata }) =>
+              kind === "Secret" && metadata.name === "executor-auth"
+          )
+        ).toBe(false);
       }),
     RENDER_TIMEOUT
   );
