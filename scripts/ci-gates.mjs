@@ -694,6 +694,7 @@ const scopeFixtures = [
         "apps/console",
         "apps/knowledge",
         "deploy/deployer",
+        "deploy/email-classifier",
         "deploy/image-policy",
         "packages/fixtures",
         "packages/process",
