@@ -28,33 +28,42 @@ const stackObjects = Effect.gen(function* stackObjects() {
   return [...files, ...bases].flat();
 });
 
+// Rendering the kustomize bases outlasts the 5s default on a loaded runner.
+const RENDER_TIMEOUT = 60_000;
+
 const identity = ({ apiVersion, kind, metadata }: KubeObject) =>
   [apiVersion.split("/")[0], kind, metadata.namespace, metadata.name].join("/");
 
 layer(Live, { timeout: "60 seconds" })("bootstrap stack objects", (test) => {
-  test.effect("gives every object its own resource id", () =>
-    Effect.gen(function* uniqueIds() {
-      const ids = (yield* stackObjects).map(objectId);
-      expect(ids.length).toBeGreaterThan(50);
-      expect(new Set(ids).size).toBe(ids.length);
-    })
+  test.effect(
+    "gives every object its own resource id",
+    () =>
+      Effect.gen(function* uniqueIds() {
+        const ids = (yield* stackObjects).map(objectId);
+        expect(ids.length).toBeGreaterThan(50);
+        expect(new Set(ids).size).toBe(ids.length);
+      }),
+    RENDER_TIMEOUT
   );
 
-  test.effect("manages nothing deploy/deployer also applies", () =>
-    Effect.gen(function* noOverlap() {
-      const targets = [
-        ...readText("deploy/deployer/src/deploy.ts").matchAll(
-          /"(?<base>deploy\/[a-z0-9-]+\/base)"/gu
-        ),
-      ].map((match) => match.groups?.["base"] ?? "");
-      expect(targets).toContain("deploy/console/base");
-      const deployed = yield* Effect.forEach(new Set(targets), kustomize);
-      const owned = new Set(deployed.flat().map(identity));
-      const shared = (yield* stackObjects)
-        .map(identity)
-        .filter((id) => owned.has(id));
-      expect(shared).toEqual([]);
-    })
+  test.effect(
+    "manages nothing deploy/deployer also applies",
+    () =>
+      Effect.gen(function* noOverlap() {
+        const targets = [
+          ...readText("deploy/deployer/src/deploy.ts").matchAll(
+            /"(?<base>deploy\/[a-z0-9-]+\/base)"/gu
+          ),
+        ].map((match) => match.groups?.["base"] ?? "");
+        expect(targets).toContain("deploy/console/base");
+        const deployed = yield* Effect.forEach(new Set(targets), kustomize);
+        const owned = new Set(deployed.flat().map(identity));
+        const shared = (yield* stackObjects)
+          .map(identity)
+          .filter((id) => owned.has(id));
+        expect(shared).toEqual([]);
+      }),
+    RENDER_TIMEOUT
   );
 
   test.effect("resolves a relative path where npm was invoked", () =>
