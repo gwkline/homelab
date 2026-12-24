@@ -6,6 +6,8 @@ No secrets: no secret references anywhere in this base, so there is no row to ad
 
 ## Bootstrap (once per cluster)
 
+From the homelab checkout, use Node 24 with dependencies installed (`npm ci`). Use only a trusted model archive from your own training pipeline; loading a joblib model can execute code.
+
 ```sh
 KC=~/kubeconfig-homelab  # name it on every command, per AGENTS.md
 
@@ -16,20 +18,22 @@ kubectl --kubeconfig "$KC" apply -k deploy/namespaces/base
 #    The deployment waits quietly for the model; order does not matter.
 kubectl --kubeconfig "$KC" apply -k deploy/email-classifier/base
 
-# 3. one-shot populate pod builds the venv on the PVC, then waits for the
-#    model tarball.
+# 3. Start the temporary pod; delete any old populate pod before applying.
 kubectl --kubeconfig "$KC" apply -f deploy/email-classifier/populate/populate.yaml
-kubectl --kubeconfig "$KC" logs -n email-agent -f email-classifier-populate
 
 # 4. from the machine holding the trained artifacts (EMAIL_CLASSIFIER_HOME):
-cd "$EMAIL_CLASSIFIER_HOME/artifacts" && tar -czf /tmp/model.tgz model
-kubectl --kubeconfig "$KC" exec -i -n email-agent email-classifier-populate -- \
-	sh -c 'cat > /state/incoming/model.tgz' </tmp/model.tgz
-# populate prints POPULATE_DONE and exits; then:
+tar -czf /tmp/model.tgz -C "$EMAIL_CLASSIFIER_HOME/artifacts" model
+KUBECONFIG="$KC" node deploy/email-classifier/src/populate-main.ts --model /tmp/model.tgz
+
+# 5. After the CLI prints POPULATE_DONE, delete the temporary pod.
 kubectl --kubeconfig "$KC" delete pod -n email-agent email-classifier-populate
 ```
 
-The deployment's wait loop notices the model within ~10s and starts serving.
+The CLI waits for the pod, builds the CPU-only venv on the PVC, streams the archive through kubectl, and verifies that joblib can load the model. The deployment's wait loop notices the model within ~10s and starts serving.
+
+## Tests
+
+Run `npx vitest run deploy/email-classifier` with a Python venv on `PATH` and `pip install -r deploy/email-classifier/requirements-test.txt` applied to that venv. The GPU proxy tests exercise the real FastAPI app without loading a model or contacting a GPU.
 
 ## Tailnet front door (Mac-side briefing)
 

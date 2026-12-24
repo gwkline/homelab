@@ -858,6 +858,7 @@ const scopeFixtures = [
         "apps/hermes",
         "apps/knowledge",
         "deploy/deployer",
+        "deploy/email-classifier",
         "deploy/image-policy",
         "packages/fixtures",
         "packages/process",
