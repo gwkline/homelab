@@ -1,0 +1,30 @@
+# Operator OAuth clients for the self-hosted Executor (1Password homelab
+# vault, item executor-oauth): the Google client covers Gmail / Google
+# Calendar / Google Drive / YouTube connect flows; the GitHub client covers
+# the GitHub app. Wired into the StatefulSet as EXECUTOR_OAUTH_* env.
+# Rotate only in the provider consoles, then update the vault item.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: executor-oauth
+  namespace: agents
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: onepassword
+    kind: ClusterSecretStore
+  target:
+    name: executor-oauth
+  data:
+    - secretKey: google-client-id
+      remoteRef:
+        key: executor-oauth/google-client-id
+    - secretKey: google-client-secret
+      remoteRef:
+        key: executor-oauth/google-client-secret
+    - secretKey: github-client-id
+      remoteRef:
+        key: executor-oauth/github-client-id
+    - secretKey: github-client-secret
+      remoteRef:
+        key: executor-oauth/github-client-secret
