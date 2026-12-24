@@ -1,22 +1,20 @@
 // Collector configuration, read entirely from CronJob env (see README).
 import { createHash } from "node:crypto";
 
-import { Config, ConfigProvider, Effect, Schema, SchemaGetter } from "effect";
+import {
+  Config,
+  ConfigProvider,
+  Data,
+  Effect,
+  Schema,
+  SchemaGetter,
+} from "effect";
 
-// The collector loop still asks for settings synchronously, so this is the
-// shape it sees. 78 is EX_CONFIG: the deployment supplied a setting the
-// collector cannot run with.
-export class ConfigError extends Error {
+export class ConfigError extends Data.TaggedError("ConfigError")<{
+  readonly message: string;
+}> {
   readonly exitCode = 78;
-  constructor(message: string) {
-    super(message);
-    this.name = "ConfigError";
-  }
 }
-
-// The Effect callers (and FA-05's loop) get the same failure without a throw;
-// both members are Effect's own tagged config and schema errors.
-export type CollectorConfigError = Config.ConfigError | Schema.SchemaError;
 
 // Every factory lifecycle label. An issue carrying any of these already maps
 // to a logical Run. The shell components read the same set from
@@ -171,32 +169,24 @@ const rawCollectorConfig = Config.all({
 
 const decodeCollectorConfig = Schema.decodeUnknownEffect(CollectorConfigSchema);
 
-// The Effect entry point: read the supplied environment, then decode it. A
-// missing required variable and a malformed value both fail in the typed
-// channel, because the collector cannot start either way.
+const toConfigError = (error: Config.ConfigError | Schema.SchemaError) =>
+  new ConfigError({
+    message: error.message.includes('at ["repos"]')
+      ? `FACTORY_REPOS is required: ${error.message}`
+      : error.message,
+  });
+
 export const configFromEnv = (
   env: Record<string, string | undefined>
-): Effect.Effect<CollectorConfig, CollectorConfigError> =>
+): Effect.Effect<CollectorConfig, ConfigError> =>
   rawCollectorConfig.pipe(
     Effect.flatMap(decodeCollectorConfig),
+    Effect.mapError(toConfigError),
     Effect.provideService(
       ConfigProvider.ConfigProvider,
       ConfigProvider.fromEnvRecord(env, { preserveEmptyStrings: true })
     )
   );
-
-const toLegacyConfigError = (error: CollectorConfigError): ConfigError => {
-  const message = error.message.includes('at ["repos"]')
-    ? `FACTORY_REPOS is required: ${error.message}`
-    : error.message;
-  return new ConfigError(message);
-};
-
-// The synchronous adapter the loop still calls; FA-05 moves that caller onto
-// configFromEnv. This is the one place a config failure leaves the typed
-// channel, so it keeps the exit code the CronJob and its tests expect.
-export const loadConfig = (env: NodeJS.ProcessEnv): CollectorConfig =>
-  Effect.runSync(configFromEnv(env).pipe(Effect.mapError(toLegacyConfigError)));
 
 // One repository/issue/rule version maps to exactly one logical Run. The key
 // is logged for audit; the durable ledger is the GitHub label set.
