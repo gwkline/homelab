@@ -9,6 +9,8 @@ on:
       - deploy/**
       - clusters/**
       - "scripts/ci/manifest-smoke*.ts"
+      - tools/bootstrap-iac/**
+      - tools/host-ops/src/versions.ts
       - apps/console/**
       - packages/api/**
       - packages/design/**
@@ -45,6 +47,7 @@ jobs:
       manifest_smoke: ${{ steps.diff.outputs.manifest_smoke }}
       console_e2e: ${{ steps.diff.outputs.console_e2e }}
       console_runtime_e2e: ${{ steps.diff.outputs.console_runtime_e2e }}
+      bootstrap_iac: ${{ steps.diff.outputs.bootstrap_iac }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -74,6 +77,9 @@ jobs:
 
           flag=manifest_smoke
           changed deploy clusters 'scripts/ci/manifest-smoke*.ts' packages/process package.json package-lock.json
+
+          flag=bootstrap_iac
+          changed tools/bootstrap-iac tools/host-ops/src/versions.ts deploy/eso deploy/cnpg deploy/image-policy deploy/operator-policies deploy/policies deploy/tailscale packages/process package.json package-lock.json tsconfig.base.json
 
           console_paths=(apps/console packages/fixtures packages/k8s packages/design package.json package-lock.json tsconfig.base.json)
           flag=console_e2e
@@ -175,9 +181,37 @@ jobs:
       - name: Smoke the rendered manifests against the API server
         run: node scripts/ci/manifest-smoke.ts
 
+  # The operator bootstrap stack (tools/bootstrap-iac) against an empty Kind
+  # cluster. The stack creates the cluster itself; kind-action only installs
+  # the pinned kind and kubectl.
+  bootstrap-iac:
+    needs: [changes]
+    if: needs.changes.outputs.bootstrap_iac == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+          version: v0.33.0
+          kubectl_version: v1.36.6
+      - name: Build a cluster's operators from the Alchemy stack
+        run: npm run verify -w @homelab/bootstrap-iac
+
   e2e:
     if: always()
-    needs: [changes, manifest-smoke, console-e2e, console-runtime-e2e]
+    needs:
+      [changes, manifest-smoke, console-e2e, console-runtime-e2e, bootstrap-iac]
     runs-on: ubuntu-latest
     steps:
       - name: Require triggered E2E checks
@@ -187,3 +221,4 @@ jobs:
           test "${{ needs.changes.outputs.manifest_smoke != 'true' || needs.manifest-smoke.result == 'success' }}" = true
           test "${{ needs.changes.outputs.console_e2e != 'true' || needs.console-e2e.result == 'success' }}" = true
           test "${{ needs.changes.outputs.console_runtime_e2e != 'true' || needs.console-runtime-e2e.result == 'success' }}" = true
+          test "${{ needs.changes.outputs.bootstrap_iac != 'true' || needs.bootstrap-iac.result == 'success' }}" = true

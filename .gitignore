@@ -47,3 +47,4 @@ __pycache__/
 
 # Generated tables and stats from swarm/gen.mjs
 swarm/.generated/
+.alchemy/

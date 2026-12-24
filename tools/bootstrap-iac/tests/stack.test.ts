@@ -1,0 +1,90 @@
+import { NodeServices } from "@effect/platform-node";
+import { expect, layer } from "@effect/vitest";
+import { ProcessLive } from "@homelab/process/live";
+import { Effect, Layer } from "effect";
+
+import {
+  foundations,
+  kustomize,
+  manifestFile,
+  objectId,
+  parseObjects,
+  readText,
+} from "../src/objects.ts";
+import type { KubeObject } from "../src/objects.ts";
+import { sources } from "../src/stack.ts";
+
+const Live = Layer.provide(ProcessLive, NodeServices.layer);
+
+const stackObjects = Effect.gen(function* stackObjects() {
+  const files = yield* Effect.forEach(Object.values(sources.files), (path) =>
+    manifestFile(path)
+  );
+  const bases = yield* Effect.forEach(
+    Object.values(sources.kustomizations),
+    kustomize
+  );
+  return [...files, ...bases].flat();
+});
+
+const identity = ({ apiVersion, kind, metadata }: KubeObject) =>
+  [apiVersion.split("/")[0], kind, metadata.namespace, metadata.name].join("/");
+
+layer(Live, { timeout: "60 seconds" })("bootstrap stack objects", (test) => {
+  test.effect("gives every object its own resource id", () =>
+    Effect.gen(function* uniqueIds() {
+      const ids = (yield* stackObjects).map(objectId);
+      expect(ids.length).toBeGreaterThan(50);
+      expect(new Set(ids).size).toBe(ids.length);
+    })
+  );
+
+  test.effect("manages nothing deploy/deployer also applies", () =>
+    Effect.gen(function* noOverlap() {
+      const targets = [
+        ...readText("deploy/deployer/src/deploy.ts").matchAll(
+          /"(?<base>deploy\/[a-z0-9-]+\/base)"/gu
+        ),
+      ].map((match) => match.groups?.["base"] ?? "");
+      expect(targets).toContain("deploy/console/base");
+      const deployed = yield* Effect.forEach(new Set(targets), kustomize);
+      const owned = new Set(deployed.flat().map(identity));
+      const shared = (yield* stackObjects)
+        .map(identity)
+        .filter((id) => owned.has(id));
+      expect(shared).toEqual([]);
+    })
+  );
+
+  test.effect("applies namespaces and CRDs before anything else", () =>
+    Effect.gen(function* foundationsFirst() {
+      const objects = yield* parseObjects(`
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: operator, namespace: tools }
+---
+apiVersion: v1
+kind: Namespace
+metadata: { name: tools }
+---
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata: { name: things.example.com }
+`);
+      const { first, rest } = foundations(objects);
+      expect(first.map(objectId)).toEqual([
+        "Namespace-tools",
+        "CustomResourceDefinition-things.example.com",
+      ]);
+      expect(rest.map(objectId)).toEqual(["Deployment-tools-operator"]);
+    })
+  );
+
+  test.effect("rejects a document that is not a Kubernetes object", () =>
+    Effect.gen(function* rejectsNonObject() {
+      const error = yield* Effect.flip(parseObjects("kind: Namespace"));
+      expect(error.message).toContain("apiVersion");
+    })
+  );
+});

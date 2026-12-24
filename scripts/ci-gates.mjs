@@ -156,7 +156,7 @@ const cacheMatchesInstall = (cache, scope, profile) => {
     cache.if === scope &&
     !Object.hasOwn(cache, "continue-on-error") &&
     String(cache.with?.path).trim() ===
-      "node_modules\npackages/*/node_modules\napps/*/node_modules" &&
+      "node_modules\npackages/*/node_modules\napps/*/node_modules\ntools/*/node_modules" &&
     cache.with.key === key &&
     !Object.hasOwn(cache.with, "restore-keys")
   );
@@ -364,7 +364,12 @@ const galleryGateProblems = (workflow) => {
   return problems;
 };
 
-const kindJobs = ["console-runtime-e2e", "console-e2e", "manifest-smoke"];
+const kindJobs = [
+  "console-runtime-e2e",
+  "console-e2e",
+  "manifest-smoke",
+  "bootstrap-iac",
+];
 
 const runtimeGateProblems = (workflow) => {
   const problems = [];
@@ -1037,6 +1042,7 @@ const scopeFixtures = [
         "packages/fixtures",
         "packages/process",
         "scripts/ci",
+        "tools/bootstrap-iac",
         "tools/egress-smoke",
         "tools/failover-drill",
         "tools/host-ops",

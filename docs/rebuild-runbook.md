@@ -33,6 +33,15 @@ Upgrading k3s/Tailscale: [runbook-server-cluster.md](runbook-server-cluster.md#u
 
 Run from the repo root with `KUBECONFIG` pointing at the new cluster. `node tools/host-ops/src/recovery-drill-main.ts` runs steps 3.2–3.8 and times each (section 4).
 
+For a new cluster, [the bootstrap stack](../tools/bootstrap-iac/README.md) does the operator installs in 3.2, 3.4, 3.5 and 3.7 in one command. It needs kubectl and helm:
+
+```sh
+npm ci
+npm run deploy -w @homelab/bootstrap-iac
+```
+
+Then run 3.3 and 3.6 and continue from 3.8. The by-hand commands below are what the drill times; use one path or the other, because `helm upgrade` cannot take over the stack's objects.
+
 ### 3.1 Node
 
 ```sh
