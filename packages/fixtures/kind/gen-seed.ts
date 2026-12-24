@@ -5,31 +5,14 @@
 // are real, so only namespaces and pods are seeded, with the catalog's
 // names so fold output and screenshots look like the fixture world.
 // The seed files are committed; rerun this when the catalog changes:
-//   node --experimental-strip-types packages/fixtures/kind/gen-seed.mjs
-import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
-import url from "node:url";
+//   node --experimental-strip-types packages/fixtures/kind/gen-seed.ts
+import { NodeRuntime, NodeServices } from "@effect/platform-node";
+import { Console, Effect, FileSystem, Path, Schema } from "effect";
+import { ChildProcess } from "effect/process";
+import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 
-const { NAMESPACES, PODS } = await import(
-  url.pathToFileURL(
-    url.fileURLToPath(new URL("../src/catalog.ts", import.meta.url))
-  ).href
-);
-
-const out = (name, body) => {
-  const file = url.fileURLToPath(new URL(`seed/${name}`, import.meta.url));
-  writeFileSync(file, body);
-  // The drift guard compares this file byte-for-byte with what CI
-  // regenerates, and the format gate requires the repo's formatting —
-  // both hold only if the generator formats its own output, the
-  // gen.mjs precedent. A hand-format step here would make the
-  // committed seed drift from a raw regeneration.
-  execFileSync("npx", ["oxfmt", file], { stdio: "ignore" });
-};
-
-mkdirSync(url.fileURLToPath(new URL("seed", import.meta.url)), {
-  recursive: true,
-});
+import { NAMESPACES, PODS } from "../src/catalog.ts";
+import type { FixturePod } from "../src/types.ts";
 
 // Namespaces from the catalog with their Pod Security labels. Kind
 // owns kube-system, and the catalog's kube-system values match the
@@ -49,7 +32,6 @@ ${labels}
 `;
   })
   .join("\n---\n");
-out("namespaces.yaml", `${namespaceYaml}\n`);
 
 // The catalog's pods as bare pods. A kind node runs them as real
 // containers: the long-lived ones sleep, the done job exits zero, and
@@ -57,7 +39,7 @@ out("namespaces.yaml", `${namespaceYaml}\n`);
 // real thing, not a label pretending to be it.
 // One pod's container command: the long-lived sleep, the done job
 // exits zero, crashy exits one so the kubelet reports CrashLoopBackOff.
-const commandOf = (pod) => {
+const commandOf = (pod: FixturePod) => {
   if (pod.name === "crashy") {
     return "exit 1";
   }
@@ -95,14 +77,11 @@ ${restart}  containers:
         type: RuntimeDefault
 `;
 }).join("\n---\n");
-out("pods.yaml", `${podYaml}\n`);
 
 // The api-denied scenario's identity: a ServiceAccount whose Role
 // grants nothing, so a client speaking as it is refused where the
 // console's real viewer is not.
-out(
-  "rbac-denied.yaml",
-  `apiVersion: v1
+const deniedYaml = `apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: console-denied
@@ -128,7 +107,42 @@ subjects:
 - kind: ServiceAccount
   name: console-denied
   namespace: sandbox
-`
-);
+`;
 
-console.log("seed written to packages/fixtures/kind/seed/");
+class SeedFormatterError extends Schema.TaggedError<
+  SeedFormatterError,
+  { readonly brand: unique symbol }
+>()("SeedFormatterError", { message: Schema.String }) {}
+
+const generate = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const spawner = yield* ChildProcessSpawner;
+  const seed = path.join(import.meta.dirname, "seed");
+  yield* fs.makeDirectory(seed, { recursive: true });
+
+  // The drift and format gates both compare the formatted output.
+  for (const [name, body] of [
+    ["namespaces.yaml", `${namespaceYaml}\n`],
+    ["pods.yaml", `${podYaml}\n`],
+    ["rbac-denied.yaml", deniedYaml],
+  ] as const) {
+    const file = path.join(seed, name);
+    yield* fs.writeFileString(file, body);
+    const code = yield* spawner.exitCode(
+      ChildProcess.make("npx", ["oxfmt", file], {
+        stderr: "ignore",
+        stdout: "ignore",
+      })
+    );
+    if (code !== 0) {
+      return yield* new SeedFormatterError({
+        message: `oxfmt exited with code ${code}: ${file}`,
+      });
+    }
+  }
+
+  yield* Console.log("seed written to packages/fixtures/kind/seed/");
+});
+
+NodeRuntime.runMain(generate.pipe(Effect.provide(NodeServices.layer)));
