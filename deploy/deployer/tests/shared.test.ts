@@ -16,6 +16,46 @@ import {
 const parse = (input: string) => JSON.parse(input);
 const stringify = (input: unknown) => JSON.stringify(input);
 
+test("rendered objects flatten kubectl Lists and retain non-rollout intent", () =>
+  Effect.runPromise(
+    Effect.gen(function* renderedObjects() {
+      const workload = {
+        kind: "StatefulSet",
+        metadata: { creationTimestamp: null, annotations: { keep: "yes" } },
+        spec: { replicas: 2, template: {} },
+        status: { readyReplicas: 2 },
+      };
+      const config = { kind: "ConfigMap", data: { key: "value" } };
+      const result = yield* deployerObjects(
+        "rev",
+        [workload, { kind: "List", items: [config] }]
+          .map((doc) => JSON.stringify(doc, null, 2))
+          .join("\n")
+      );
+      assert.equal(result.exitCode, 0);
+      const [tracked, untouched] = parse(result.stdout).items;
+      assert.deepEqual(untouched, config);
+      assert.equal(tracked.metadata.annotations.keep, "yes");
+      assert.equal(
+        tracked.metadata.annotations["deployer.homelab/revision"],
+        "rev"
+      );
+      assert.deepEqual(
+        parse(tracked.metadata.annotations["deployer.homelab/intent"]),
+        {
+          kind: "StatefulSet",
+          metadata: { annotations: { keep: "yes" } },
+          spec: { replicas: 2 },
+        }
+      );
+      assert.deepEqual(
+        parse((yield* deployerObjects("rev", "")).stdout).items,
+        []
+      );
+      assert.equal((yield* deployerObjects("rev", "{")).exitCode, 4);
+    })
+  ));
+
 test("rollout history records distinct templates and only confirms a matching rollback", () =>
   Effect.runPromise(
     Effect.gen(function* rolloutHistory() {
@@ -77,6 +117,18 @@ test("rollout history records distinct templates and only confirms a matching ro
       assert.notEqual(
         (yield* goodRolloutPatch("stale", "now", stringify(current))).exitCode,
         0
+      );
+      const malformed = {
+        ...current,
+        metadata: {
+          ...current.metadata,
+          annotations: { ...current.metadata.annotations, [history]: "{" },
+        },
+      };
+      assert.equal(
+        (yield* goodRolloutPatch("third", "now", stringify(malformed)))
+          .exitCode,
+        5
       );
 
       current.spec.replicas = 3;
