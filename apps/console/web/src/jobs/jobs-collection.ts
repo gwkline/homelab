@@ -176,7 +176,9 @@ export const JobsCollection = Page.fragment(
     const warned = visible.filter((group) =>
       group.events.some((event) => event.type === "Warning")
     ).length;
-    const filtering = Boolean(term || search.namespace || search.status);
+    const activityOpen = search.activity
+      ? search.activity === "open"
+      : Boolean(term || search.namespace || search.status);
     return PageLayout(h, {
       body: h.div.class("automation-list").children(
         search.status && !runsOnly
@@ -186,12 +188,22 @@ export const JobsCollection = Page.fragment(
           ? null
           : h.details
               .class("jobs-activity")
-              .attrs({ open: filtering ? "" : undefined })
+              .attrs({ open: activityOpen ? "open" : undefined })
               .children(
-                h.summary.children(
-                  h.h2.children(`Related activity · ${visible.length}`),
-                  warned ? h.strong.children(`${warned} with warnings`) : null
-                ),
+                h.summary
+                  // The route owns `open`; the native toggle would flip it back.
+                  .on(
+                    "click",
+                    {
+                      _tag: "ActivityToggled",
+                      activity: activityOpen ? "closed" : "open",
+                    },
+                    { preventDefault: true }
+                  )
+                  .children(
+                    h.h2.children(`Related activity · ${visible.length}`),
+                    warned ? h.strong.children(`${warned} with warnings`) : null
+                  ),
                 activity
               )
       ),

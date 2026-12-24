@@ -10,7 +10,7 @@ import { WatchEvents } from "../events/queries.ts";
 import { WatchPods } from "../pods/watch-pods.ts";
 import { AppRoute } from "../registry/routes.ts";
 import { WatchBatch } from "./jobs-queries.ts";
-import { JobStatusFilter } from "./jobs-route.ts";
+import { ActivityDisclosure, JobStatusFilter } from "./jobs-route.ts";
 import { selectedAutomation } from "./selected-automation.ts";
 
 export const JobsPageDef = Html.component({
@@ -35,6 +35,7 @@ export const JobsPageDef = Html.component({
     ),
   }),
   message: UiSchema.TaggedEnum({
+    ActivityToggled: { activity: ActivityDisclosure },
     SearchChanged: {
       filter: Schema.optional(Schema.String),
       namespace: Schema.optional(Schema.String),
