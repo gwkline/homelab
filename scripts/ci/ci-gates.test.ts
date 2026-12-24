@@ -32,6 +32,24 @@ test("workflow parsing rejects invalid YAML", () =>
     /cannot parse ci\.yaml/u
   ));
 
+test("workflow parsing preserves both dependency forms without matching partial job names", () =>
+  Effect.runPromise(
+    parseWorkflow(
+      "ci.yaml",
+      "jobs: { stage: { needs: changes }, ci: { needs: unit-tests-shard-2 }, build: { needs: [changes, stage] } }"
+    ).pipe(
+      Effect.map((workflow) => {
+        assert.equal(workflow.jobs?.stage?.needs, "changes");
+        assert.deepEqual(workflow.jobs?.build?.needs, ["changes", "stage"]);
+        assert.ok(
+          workflowProblems(workflow, []).includes(
+            "ci must depend on unit-tests"
+          )
+        );
+      })
+    )
+  ));
+
 test("workflow parsing rejects invalid job shapes", () =>
   assert.rejects(
     Effect.runPromise(

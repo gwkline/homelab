@@ -33,7 +33,9 @@ const stepSchema = Schema.Struct({
 const jobSchema = Schema.Struct({
   "continue-on-error": Schema.optional(Schema.Unknown),
   if: mutableOptional(Schema.Union([Schema.String, Schema.Boolean])),
-  needs: mutableOptional(Schema.mutable(Schema.Array(Schema.String))),
+  needs: mutableOptional(
+    Schema.Union([Schema.String, Schema.Array(Schema.String)])
+  ),
   outputs: Schema.optional(dictionary),
   permissions: Schema.optional(dictionary),
   steps: mutableOptional(Schema.mutable(Schema.Array(stepSchema))),
@@ -482,10 +484,14 @@ const galleryGateProblems = (workflow: Workflow) => {
 
 const kindJobs = ["console-runtime-e2e", "console-e2e", "manifest-smoke"];
 
+const dependencyList = (needs: Job["needs"]): readonly string[] =>
+  typeof needs === "string" ? [needs] : (needs ?? []);
+
 const runtimeGateProblems = (workflow: Workflow) => {
   const problems = [];
+  const dependencies = dependencyList(workflow.jobs?.e2e?.needs);
   for (const job of ["changes", ...kindJobs]) {
-    if (!(workflow.jobs?.e2e?.needs ?? []).includes(job)) {
+    if (!dependencies.includes(job)) {
       problems.push(`the main e2e check must depend on ${job}`);
     }
   }
@@ -506,7 +512,7 @@ const runtimeGateProblems = (workflow: Workflow) => {
 
 const kindSeparationProblems = ({ jobs = {} }: Workflow) =>
   kindJobs
-    .filter((job) => jobs[job] || jobs.ci?.needs?.includes(job))
+    .filter((job) => jobs[job] || dependencyList(jobs.ci?.needs).includes(job))
     .map((job) => `${job} must stay outside the required ci workflow`);
 
 const unitGateProblems = (workflow: Workflow) => {
@@ -614,7 +620,7 @@ const gateProblems = ({ jobs = {} }: Workflow) => {
     const gate = jobs[downstream];
     const clauses = String(gate?.if).split(/\s+&&\s+/u);
     for (const name of requiredJobs) {
-      if (!gate?.needs?.includes(name)) {
+      if (!dependencyList(gate?.needs).includes(name)) {
         problems.push(`${downstream} must depend on ${name}`);
       }
       const requiresResult =
@@ -698,13 +704,13 @@ const stagedImageProblems = ({ jobs = {} }: Workflow) => {
   }
   problems.push(...releaseOutsidePublishProblems(jobs));
   if (
-    !jobs.publish?.needs?.includes("stage") ||
+    !dependencyList(jobs.publish?.needs).includes("stage") ||
     !String(jobs.publish?.if).includes(stageSettled)
   ) {
     problems.push("publish must wait for stage");
   }
   problems.push(...publishReleaseProblems(jobs.publish));
-  if (!jobs.ci?.needs?.includes("stage")) {
+  if (!dependencyList(jobs.ci?.needs).includes("stage")) {
     problems.push("ci must depend on stage");
   }
   return problems;
@@ -945,7 +951,7 @@ const jobOf = (workflow: Workflow, name: string) =>
 const stepsOf = (workflow: Workflow, name: string) =>
   needed(jobOf(workflow, name).steps, `${name}.steps`);
 const depsOf = (workflow: Workflow, name: string) =>
-  needed(jobOf(workflow, name).needs, `${name}.needs`);
+  dependencyList(needed(jobOf(workflow, name).needs, `${name}.needs`));
 const stepOf = (
   workflow: Workflow,
   name: string,
