@@ -9,7 +9,11 @@
     "enabled": true,
     "schedule": ["before 6am on monday"]
   },
-  "ignorePaths": ["deploy/cnpg/base/upstream.yaml", "deploy/eso/base/eso.yaml"],
+  "ignorePaths": [
+    "deploy/cnpg/base/upstream.yaml",
+    "deploy/eso/base/eso.yaml",
+    "deploy/kured/base/upstream.yaml"
+  ],
   "kubernetes": {
     "managerFilePatterns": ["/^deploy/.+\\.ya?ml$/"]
   },
@@ -37,6 +41,24 @@
         "renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)(?: registryUrl=(?<registryUrl>\\S+))?(?: versioning=(?<versioning>\\S+))?(?: extractVersion=(?<extractVersion>\\S+))?\\n\\s*export const [A-Za-z0-9_]+ = \"(?<currentValue>[^\"]+)\";",
         "renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\n\\s*[A-Za-z0-9_]+: \"?(?<currentValue>[0-9][^\"\\s@:]*)",
         "renovate: datasource=(?<datasource>docker) depName=(?<depName>\\S+)\\n\\s*[A-Za-z0-9_]+: \\S+?:(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[0-9a-f]{64})"
+      ]
+    },
+    {
+      "customType": "regex",
+      "description": "Digest-pinned leaf manifest builder images",
+      "managerFilePatterns": ["/^deploy/[^/]+/manifests\\.ts$/"],
+      "matchStrings": [
+        "// renovate: datasource=(?<datasource>docker) depName=(?<depName>\\S+)\\n\\s*export const [A-Za-z0-9_]+ =\\s*\\n?\\s*\"\\S+?:(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[0-9a-f]{64})\";"
+      ]
+    },
+    {
+      "customType": "regex",
+      "description": "Kured image override stores its tag and digest in separate fields",
+      "managerFilePatterns": ["/^deploy/kured/base/kustomization\\.yaml$/"],
+      "datasourceTemplate": "docker",
+      "matchStrings": [
+        "name: (?<depName>ghcr\\.io/kubereboot/kured)\\n\\s+newTag: (?<currentValue>\\S+)\\n\\s+digest: (?<currentDigest>sha256:[0-9a-f]{64})",
+        "digest: (?<currentDigest>sha256:[0-9a-f]{64})\\n\\s+name: (?<depName>ghcr\\.io/kubereboot/kured)\\n\\s+newTag: (?<currentValue>\\S+)"
       ]
     },
     {
@@ -88,7 +110,29 @@
       "description": "Downloaded build tools: grouped, reviewed by hand. Bump the sha256 recorded next to each version in the same PR",
       "groupName": "build tools",
       "matchManagers": ["custom.regex"],
+      "matchPackageNames": [
+        "!dbeaver/cloudbeaver",
+        "!ghcr.io/headlamp-k8s/headlamp"
+      ],
       "automerge": false
+    },
+    {
+      "description": "Leaf application images: update the committed YAML and its typed builder in the same PR",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": [
+        "dbeaver/cloudbeaver",
+        "ghcr.io/headlamp-k8s/headlamp"
+      ],
+      "groupName": "leaf application images"
+    },
+    {
+      "description": "Kured: the image override moves with the typed builder and vendored release",
+      "matchPackageNames": ["ghcr.io/kubereboot/kured"],
+      "groupName": "kured",
+      "automerge": false,
+      "prBodyNotes": [
+        "Re-vendor `deploy/kured/base/upstream.yaml` when the tag changes and update the `upstream.yaml` documents in `deploy/kured/manifests.ts`."
+      ]
     },
     {
       "description": "Agent CLIs recorded in Dockerfiles/install scripts: weekly, non-major automerge once a release is 3 days old",
