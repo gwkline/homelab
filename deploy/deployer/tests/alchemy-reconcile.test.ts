@@ -100,12 +100,14 @@ test("Alchemy reconciles a pinned deployment previously owned by deployer", asyn
       managedFields: [{ manager: "deployer" }],
       uid: workUid,
     },
+    spec: fixture["spec"],
   };
   const patches: {
     contentType: string | undefined;
     manifest: unknown;
     url: string;
   }[] = [];
+  let rejectRetirement = false;
   const server = createServer(
     { cert, key: readFileSync(keyFile) },
     (request, response) => {
@@ -140,12 +142,10 @@ test("Alchemy reconciles a pinned deployment previously owned by deployer", asyn
         const contentType = request.headers["content-type"];
         const manager = url.searchParams.get("fieldManager");
         const force = url.searchParams.get("force");
-        const manifest = Schema.decodeUnknownSync(FakeManifest)(
-          JSON.parse(body)
-        );
+        const patch: unknown = JSON.parse(body);
         patches.push({
           contentType,
-          manifest,
+          manifest: patch,
           url: `${url.pathname}${url.search}`,
         });
         if (
@@ -159,10 +159,7 @@ test("Alchemy reconciles a pinned deployment previously owned by deployer", asyn
             .end(JSON.stringify({ message: "Field owned by deployer" }));
           return;
         }
-        if (
-          contentType !== "application/apply-patch+yaml" ||
-          manager !== "alchemy"
-        ) {
+        if (contentType !== "application/apply-patch+yaml") {
           response
             .writeHead(400)
             .end(
@@ -170,14 +167,43 @@ test("Alchemy reconciles a pinned deployment previously owned by deployer", asyn
             );
           return;
         }
-        live = {
-          ...manifest,
-          metadata: {
-            ...manifest.metadata,
-            managedFields: [{ manager }],
-            uid: live.metadata.uid,
-          },
-        };
+        switch (manager) {
+          case "alchemy": {
+            const manifest = Schema.decodeUnknownSync(FakeManifest)(patch);
+            live = {
+              ...manifest,
+              metadata: {
+                ...manifest.metadata,
+                managedFields: [
+                  ...live.metadata.managedFields.filter(
+                    (field) => field.manager !== "alchemy"
+                  ),
+                  { manager },
+                ],
+                uid: live.metadata.uid,
+              },
+            };
+            break;
+          }
+          case "deployer": {
+            if (rejectRetirement) {
+              response
+                .writeHead(403)
+                .end(JSON.stringify({ message: "Forbidden" }));
+              return;
+            }
+            live.metadata.managedFields = live.metadata.managedFields.filter(
+              (field) => field.manager !== "deployer"
+            );
+            break;
+          }
+          default: {
+            response
+              .writeHead(400)
+              .end(JSON.stringify({ message: "Unexpected manager" }));
+            return;
+          }
+        }
         response.end(JSON.stringify(live));
       });
     }
@@ -243,6 +269,15 @@ test("Alchemy reconciles a pinned deployment previously owned by deployer", asyn
       manifest: manifests[0],
       url: `${deployPath}?fieldManager=alchemy&force=true`,
     },
+    {
+      contentType: "application/apply-patch+yaml",
+      manifest: {
+        apiVersion: fixture.apiVersion,
+        kind: fixture.kind,
+        metadata: fixture.metadata,
+      },
+      url: `${deployPath}?fieldManager=deployer&force=true`,
+    },
   ]);
   const applied = Schema.decodeUnknownSync(FakeManifest)(patches[0]?.manifest);
   assert.equal(applied.spec.template.spec.containers[0]?.image, image);
@@ -260,7 +295,8 @@ test("Alchemy reconciles a pinned deployment previously owned by deployer", asyn
     }
   );
   assert.equal(live.metadata.uid, workUid);
-  assert.equal(live.metadata.managedFields[0]?.manager, "alchemy");
+  assert.deepEqual(live.metadata.managedFields, [{ manager: "alchemy" }]);
+  assert.deepEqual(live.spec, applied.spec);
   assert.equal(existsSync(ambientDir), false);
   assert.equal(process.env["ALCHEMY_DIR"], ambientDir);
   const state = path.join(stateDir, "state", "homelab-deployer", "regular");
@@ -278,8 +314,42 @@ test("Alchemy reconciles a pinned deployment previously owned by deployer", asyn
       stateDir,
     })
   );
-  assert.equal(patches.length, 1);
+  assert.equal(patches.length, 2);
   assert.equal(live.metadata.uid, workUid);
+  await Effect.runPromise(
+    reconcileManifests({ kubeconfig, manifests, onlyLegacy: true, stateDir })
+  );
+  assert.equal(patches.length, 2);
+  await Effect.runPromise(
+    reconcileManifests({
+      kubeconfig,
+      manifests,
+      stage: "already-owned",
+      stateDir,
+    })
+  );
+  assert.deepEqual(
+    patches.slice(2).map(({ url }) => url),
+    [`${deployPath}?fieldManager=alchemy&force=true`]
+  );
+
+  live.metadata.managedFields.push({ manager: "deployer" });
+  rejectRetirement = true;
+  const retry = reconcileManifests({
+    kubeconfig,
+    manifests,
+    onlyLegacy: true,
+    stage: "retry",
+    stateDir,
+  });
+  await assert.rejects(
+    Effect.runPromise(retry),
+    /Cannot retire deployer ownership.*HTTP 403/u
+  );
+  rejectRetirement = false;
+  await Effect.runPromise(retry);
+  assert.deepEqual(live.metadata.managedFields, [{ manager: "alchemy" }]);
+  assert.deepEqual(live.spec, applied.spec);
 });
 
 test("in-cluster kubeconfig references mounted credentials without reading them", async (t) => {

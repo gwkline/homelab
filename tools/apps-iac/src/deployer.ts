@@ -1,6 +1,17 @@
+import { request } from "node:https";
 import path from "node:path";
 
 import * as Kubernetes from "@alchemy.run/kubernetes";
+import {
+  connectCluster,
+  readObject,
+  resolveKindSpec,
+} from "@alchemy.run/kubernetes/Client";
+import {
+  buildKubernetesObjectPathWithSpec,
+  toKubernetesObjectRef,
+} from "@alchemy.run/kubernetes/Objects";
+import { NodeServices } from "@effect/platform-node";
 import * as Alchemy from "alchemy";
 import * as Alchemist from "alchemy/Alchemist";
 import { AlchemyContext } from "alchemy/AlchemyContext";
@@ -106,9 +117,7 @@ export const pinDeployerImages = (
   );
 
 const serviceAccount = "/var/run/secrets/kubernetes.io/serviceaccount";
-const encodeKubeconfig = Schema.encodeEffect(
-  Schema.fromJsonString(Schema.Json)
-);
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Json));
 
 class KubeconfigError extends Data.TaggedError("KubeconfigError")<{
   readonly message: string;
@@ -135,7 +144,7 @@ export const resolveDeployerKubeconfig = Effect.fnUntraced(
     const kubeconfig = path.join(workDir, "kubeconfig.json");
     yield* fs.writeFileString(
       kubeconfig,
-      yield* encodeKubeconfig({
+      yield* encodeJson({
         apiVersion: "v1",
         clusters: [
           {
@@ -165,39 +174,169 @@ export const resolveDeployerKubeconfig = Effect.fnUntraced(
 export interface ReconcileOptions {
   readonly manifests: readonly KubeObject[];
   readonly kubeconfig: string;
+  readonly onlyLegacy?: boolean;
   readonly stateDir: string;
   readonly stage?: string;
 }
 
+const legacyManager = "deployer";
+const ManagedFields = Schema.Struct({
+  metadata: Schema.Struct({
+    managedFields: Schema.optionalKey(
+      Schema.Array(
+        Schema.Struct({ manager: Schema.optionalKey(Schema.String) })
+      )
+    ),
+  }),
+});
+
+const RetirementError = Data.TaggedError("RetirementError")<{
+  readonly message: string;
+}>;
+
+const hasLegacyOwner = Effect.fnUntraced(function* hasLegacyOwner(
+  transport: Kubernetes.ClusterTransport,
+  manifest: KubeObject
+) {
+  const live = yield* readObject({
+    object: toKubernetesObjectRef(manifest),
+    transport,
+  });
+  const { metadata } = yield* Schema.decodeUnknownEffect(ManagedFields)(live);
+  return (
+    metadata.managedFields?.some(({ manager }) => manager === legacyManager) ??
+    false
+  );
+});
+
+const retireLegacyOwner = Effect.fnUntraced(function* retireLegacyOwner(
+  transport: Kubernetes.ClusterTransport,
+  manifest: KubeObject
+) {
+  if (!(yield* hasLegacyOwner(transport, manifest))) {
+    return;
+  }
+  const object = toKubernetesObjectRef(manifest);
+  const spec = yield* resolveKindSpec({ input: object, transport });
+  const url = new URL(
+    buildKubernetesObjectPathWithSpec(object, spec),
+    transport.endpoint
+  );
+  url.search = `fieldManager=${legacyManager}&force=true`;
+  const {
+    apiVersion,
+    kind,
+    metadata: { name, namespace },
+  } = manifest;
+  const body = yield* encodeJson({
+    apiVersion,
+    kind,
+    metadata: { name, ...(namespace ? { namespace } : {}) },
+  });
+  const headers = yield* transport.headers.pipe(Effect.timeout("10 seconds"));
+  const ca = transport.certificateAuthorityData;
+  return yield* Effect.callback<
+    undefined,
+    InstanceType<typeof RetirementError>
+  >((resume, signal) => {
+    const fail = (reason: string) =>
+      resume(
+        Effect.fail(
+          new RetirementError({
+            message: `Cannot retire ${legacyManager} ownership of ${objectId(manifest)}: ${reason}`,
+          })
+        )
+      );
+    const patch = request(
+      url,
+      {
+        ...(ca === undefined ? {} : { ca: Buffer.from(ca, "base64") }),
+        ...(transport.clientCert
+          ? {
+              cert: transport.clientCert.certificate,
+              key: transport.clientCert.key,
+            }
+          : {}),
+        headers: {
+          ...headers,
+          "Content-Length": Buffer.byteLength(body),
+          "Content-Type": "application/apply-patch+yaml",
+        },
+        method: "PATCH",
+        ...(transport.insecureSkipTlsVerify
+          ? { rejectUnauthorized: false }
+          : {}),
+        signal,
+      },
+      (response) => {
+        response.on("error", (error) => fail(error.message));
+        response.on("end", () => {
+          const status = response.statusCode ?? 0;
+          if (status >= 200 && status < 300) {
+            resume(Effect.undefined);
+          } else {
+            fail(`HTTP ${status}`);
+          }
+        });
+        response.resume();
+      }
+    );
+    patch.on("error", (error) => fail(error.message));
+    patch.end(body);
+  }).pipe(Effect.timeout("10 seconds"));
+});
+
 export const reconcileManifests = ({
   kubeconfig,
   manifests,
+  onlyLegacy = false,
   stage = "regular",
   stateDir,
 }: ReconcileOptions) => {
   const cluster = Kubernetes.KubeConfig({ path: kubeconfig });
-  const stack = Alchemy.Stack(
-    "homelab-deployer",
-    { providers: Kubernetes.providers(), state: Alchemy.localState() },
-    Effect.forEach(
-      manifests,
-      (manifest) =>
-        Kubernetes.Manifest(objectId(manifest), { cluster, manifest }),
-      { discard: true }
-    ).pipe(RemovalPolicy.retain())
-  );
   return Effect.gen(function* reconcile() {
+    const transport =
+      manifests.length > 0 ? yield* connectCluster(cluster) : undefined;
+    const desired =
+      onlyLegacy && transport
+        ? yield* Effect.filter(manifests, (manifest) =>
+            hasLegacyOwner(transport, manifest)
+          )
+        : manifests;
+    if (onlyLegacy && desired.length === 0) {
+      return;
+    }
+    const stack = Alchemy.Stack(
+      "homelab-deployer",
+      { providers: Kubernetes.providers(), state: Alchemy.localState() },
+      Effect.forEach(
+        desired,
+        (manifest) =>
+          Kubernetes.Manifest(objectId(manifest), { cluster, manifest }),
+        { discard: true }
+      ).pipe(RemovalPolicy.retain())
+    );
     const plan = yield* Alchemist.plan({ operation: "deploy", stack, stage });
     yield* Alchemist.apply(plan).pipe(Effect.asVoid);
+    if (transport) {
+      yield* Effect.forEach(
+        desired,
+        (manifest) => retireLegacyOwner(transport, manifest),
+        { discard: true }
+      );
+    }
   }).pipe(
     Effect.provide(
-      Alchemist.layer().pipe(
-        Layer.provide(
-          Layer.succeed(AlchemyContext, {
-            adopt: false,
-            dev: false,
-            dotAlchemy: path.resolve(stateDir),
-          })
+      Layer.merge(
+        Kubernetes.KubeConfigAdapter.pipe(Layer.provide(NodeServices.layer)),
+        Alchemist.layer().pipe(
+          Layer.provide(
+            Layer.succeed(AlchemyContext, {
+              adopt: false,
+              dev: false,
+              dotAlchemy: path.resolve(stateDir),
+            })
+          )
         )
       )
     ),

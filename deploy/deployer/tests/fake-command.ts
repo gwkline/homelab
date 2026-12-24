@@ -251,8 +251,16 @@ export const withFixtureReconciler = (
 ) =>
   Effect.provideService(
     reconciler,
-    (manifests: readonly KubeObject[], _work: string, stage: string) =>
+    (
+      manifests: readonly KubeObject[],
+      _work: string,
+      stage: string,
+      onlyLegacy: boolean
+    ) =>
       Effect.gen(function* reconcileFixture() {
+        if (onlyLegacy) {
+          return;
+        }
         const { err, ExitCode, out } = yield* Effect.promise(
           () => import("../src/shared.ts")
         );

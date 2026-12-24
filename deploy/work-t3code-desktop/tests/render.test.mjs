@@ -5,6 +5,8 @@ import { readFileSync } from "node:fs";
 import { buildSync } from "esbuild";
 import YAML from "yaml";
 
+import { deployerTargets } from "../../../tools/apps-iac/src/deployer-boundary.ts";
+
 const render = (path) =>
   YAML.parseAllDocuments(
     execFileSync("kubectl", ["kustomize", path], { encoding: "utf-8" })
@@ -151,12 +153,13 @@ assert.equal(
   workRole.rules.some((rule) => rule.resources.includes("secrets")),
   false
 );
-const deployer = readFileSync("deploy/deployer/src/deploy.ts", "utf-8");
-assert.match(deployer, /"deploy\/t3code-desktop\/base", "StatefulSet"/u);
-assert.match(
-  deployer,
-  /"deploy\/work-t3code-desktop\/base", "StatefulSet", "ConfigMap"/u
-);
+assert.deepEqual(deployerTargets["deploy/t3code-desktop/base"], [
+  "StatefulSet",
+]);
+assert.deepEqual(deployerTargets["deploy/work-t3code-desktop/base"], [
+  "StatefulSet",
+  "ConfigMap",
+]);
 console.log(
   "Desktop work VM, isolation, memory, claims and personal sandbox render correctly"
 );

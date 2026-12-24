@@ -49,12 +49,14 @@ const lines = (text: string) =>
 const reconcile = Effect.fnUntraced(function* reconcile(
   manifests: readonly KubeObject[],
   work: string,
-  stage: string
+  stage: string,
+  onlyLegacy: boolean
 ) {
   const kubeconfig = yield* resolveDeployerKubeconfig(work);
   return yield* reconcileManifests({
     kubeconfig,
     manifests,
+    onlyLegacy,
     stage,
     stateDir: path.join(work, ".alchemy"),
   });
@@ -318,17 +320,23 @@ const applyBatch = Effect.fnUntraced(function* applyBatch(
     yield* command("kubectl", ["diff", ...ssa, "-f", pinned], { cwd }),
     true
   );
-  if (diff.exitCode === 0) {
-    yield* out(`${short(sha)}: no changes\n`);
-  } else if (diff.exitCode === 1) {
-    if (window && !(yield* window)) {
-      yield* deferDesktop;
-      return [];
-    }
-    const reconcileBatch = yield* DeployerReconciler;
-    yield* reconcileBatch(manifests, work, window ? "desktop" : "regular");
-  } else {
+  if (diff.exitCode !== 0 && diff.exitCode !== 1) {
     return yield* fail("server-side dry run failed; applying nothing");
+  }
+  if (window && !(yield* window)) {
+    yield* deferDesktop;
+    return [];
+  }
+  const onlyLegacy = diff.exitCode === 0;
+  const reconcileBatch = yield* DeployerReconciler;
+  yield* reconcileBatch(
+    manifests,
+    work,
+    window ? "desktop" : "regular",
+    onlyLegacy
+  );
+  if (onlyLegacy) {
+    yield* out(`${short(sha)}: no changes\n`);
   }
   return workloads(manifests);
 });
