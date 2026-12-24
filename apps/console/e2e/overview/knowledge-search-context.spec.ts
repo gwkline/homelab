@@ -123,3 +123,39 @@ test("context marks the selected passage and shows other matches in source order
   await expect(passages.first()).toContainText("matched passages");
   await expect(passages.last()).toHaveAttribute("aria-current", "true");
 });
+
+test("code excerpts preserve line breaks and indentation in results and context", async ({
+  console,
+  page,
+}) => {
+  const code = "# Console settings\nserver:\n  port: 8080\n  tls: true";
+  await page.routeWebSocket("**/rpc/knowledge", (socket) => {
+    const server = socket.connectToServer();
+    server.onMessage((frame) =>
+      socket.send(
+        typeof frame === "string"
+          ? frame
+              .replace('"sourcePath":null', '"sourcePath":"console.yaml"')
+              .replace(
+                /"text":"Search returns [^"]+"/u,
+                `"text":${JSON.stringify(code)}`
+              )
+          : frame
+      )
+    );
+  });
+  await page.goto(`${console.url}/knowledge`);
+  const query = page.getByRole("searchbox");
+  await query.fill("console settings");
+  await query.press("Enter");
+  const hit = page.locator(".knowledge-result").last();
+  const excerpt = hit.locator("pre.knowledge-code-excerpt");
+  await expect(excerpt).toHaveCSS("white-space", "pre-wrap");
+  expect(await excerpt.textContent()).toBe(code);
+  await hit.getByRole("button", { name: "View in context" }).click();
+  const context = hit.locator(
+    ".knowledge-context-panel .knowledge-code-excerpt"
+  );
+  await expect(context).toBeVisible();
+  expect(await context.textContent()).toBe(code);
+});

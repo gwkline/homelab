@@ -34,6 +34,23 @@ const offsetOf = (hit: KnowledgeSearchHit) =>
   hit.anchors.find((anchor) => anchor.type === "offset")?.start ??
   Number.MAX_SAFE_INTEGER;
 
+const Excerpt = <M>(h: Html.H<M>, hit: KnowledgeSearchHit) => {
+  const filename = hit.sourcePath?.split("/").at(-1) ?? "";
+  const extension = /\.[^.]+$/u.exec(filename)?.[0]?.toLowerCase();
+  const prose =
+    extension === undefined ||
+    [".md", ".mdx", ".markdown", ".txt"].includes(extension);
+  return h.div
+    .class("knowledge-result-body")
+    .children(
+      prose
+        ? renderMarkdown(h, hit.text)
+        : h.pre
+            .class("knowledge-code-excerpt")
+            .children(h.code.children(hit.text))
+    );
+};
+
 const sourceContext = (hit: KnowledgeSearchHit) => {
   const url = httpUrl(hit.sourceHref);
   const isGitHub = url?.hostname === "github.com";
@@ -101,9 +118,7 @@ const ContextPanel = <M>(
                   ...headingsOf(passage),
                 ].join(" › ")
               ),
-            h.div
-              .class("knowledge-result-body")
-              .children(renderMarkdown(h, passage.text))
+            Excerpt(h, passage)
           );
       })
     ),
@@ -168,9 +183,7 @@ export const KnowledgeResults = <M>(
                       Icon(h, { name: "externalLink", size: "0.875rem" })
                     )
             ),
-            h.div
-              .class("knowledge-result-body")
-              .children(renderMarkdown(h, hit.text)),
+            Excerpt(h, hit),
             h.div.class("knowledge-actions").children(
               Button(h, {
                 label: isOpen ? "Hide context" : "View in context",
