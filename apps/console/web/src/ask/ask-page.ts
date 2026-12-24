@@ -1,7 +1,7 @@
 import type { AskModelsResult, AskResult } from "@homelab/api/ask";
 import { Button } from "@homelab/design/Button";
 import { PageHeader } from "@homelab/design/PageHeader";
-import { Effect, Schema } from "effect";
+import { Effect, Schema, Stream } from "effect";
 import { Command, Component, Mount } from "effect/ui";
 import { Html } from "effect/ui/html";
 
@@ -51,18 +51,22 @@ const followQuestion = Mount.make(
   {
     args: { count: Schema.Finite },
   },
-  (node: HTMLElement, { count }) =>
-    Effect.sync(() => {
-      if (count > 0) {
-        const latest = node.querySelector(".ask-exchange:last-child");
-        const scroll = node.parentElement;
-        if (latest && scroll) {
-          scroll.scrollTop +=
-            latest.getBoundingClientRect().top -
-            scroll.getBoundingClientRect().top;
-        }
-      }
-    }).pipe(Effect.as(Component.noop))
+  (node: HTMLElement, _args, changes) =>
+    changes.pipe(
+      Stream.filter(({ count }) => count > 0),
+      Stream.runForEach(() =>
+        Effect.sync(() => {
+          const latest = node.querySelector(".ask-exchange:last-child");
+          const scroll = node.parentElement;
+          if (latest && scroll) {
+            scroll.scrollTop +=
+              latest.getBoundingClientRect().top -
+              scroll.getBoundingClientRect().top;
+          }
+        })
+      ),
+      Effect.as(Component.noop)
+    )
 );
 
 const configurationStatus = (unconfigured: boolean, down: boolean) => {
