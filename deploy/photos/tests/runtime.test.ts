@@ -1,0 +1,84 @@
+import { NodeServices } from "@effect/platform-node";
+import { it } from "@effect/vitest";
+import { Effect, FileSystem, Path, Stream } from "effect";
+import { ChildProcess } from "effect/process";
+import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
+import { assert } from "vitest";
+
+// Records every docker call; FAIL_ON makes the matching one fail.
+const FAKE_DOCKER = `#!/bin/sh
+printf '%s\\n' "$*" >> "$DOCKER_LOG"
+case "$*" in *"$FAIL_ON"*) exit 1 ;; esac
+case "$1" in
+  create) wc -l < "$DOCKER_LOG" | sed 's/^ */id/' ;;
+  inspect) echo true ;;
+  exec) case "$*" in *pg_dump*) echo dump ;; *-i*) cat >/dev/null ;; esac ;;
+  cp) case "$2" in *:/tmp/expected.json) echo '{}' > "$3" ;; esac ;;
+  run) case "$*" in *-cf*) echo tar ;; *-xf*) cat >/dev/null ;; esac ;;
+esac
+`;
+
+const verify = (failOn: string) =>
+  Effect.gen(function* runRuntime() {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const spawner = yield* ChildProcessSpawner;
+    const root = yield* fs.makeTempDirectoryScoped();
+    const log = `${root}/docker.log`;
+    yield* fs.writeFileString(`${root}/docker`, FAKE_DOCKER, { mode: 0o755 });
+    const handle = yield* spawner.spawn(
+      ChildProcess.make(
+        process.execPath,
+        [path.join(import.meta.dirname, "runtime.ts")],
+        {
+          env: {
+            DOCKER_LOG: log,
+            FAIL_ON: failOn,
+            PATH: `${root}:${process.env.PATH}`,
+          },
+          extendEnv: true,
+        }
+      )
+    );
+    const [output, code] = yield* Effect.all(
+      [handle.all.pipe(Stream.decodeText, Stream.mkString), handle.exitCode],
+      { concurrency: "unbounded" }
+    );
+    const calls = (yield* fs.readFileString(log)).trim().split("\n");
+    return { calls, code, output };
+  });
+
+const count = (calls: readonly string[], pattern: RegExp) =>
+  calls.filter((call) => pattern.test(call)).length;
+
+it.live(
+  "backs up, restores into a fresh stack and removes everything",
+  () =>
+    Effect.gen(function* passes() {
+      const { calls, code, output } = yield* verify("never-matches");
+      assert.strictEqual(code, 0, output);
+      assert.match(output, /Fresh Photos stack verified/u);
+      assert.deepStrictEqual(
+        calls
+          .filter((call) => call.includes("--input-type=module"))
+          .map((call) => call.split(" ").at(-1)),
+        ["control", "restricted", "restored"]
+      );
+      assert.strictEqual(count(calls, /^create /u), 6);
+      assert.strictEqual(count(calls, /^rm -fv /u), 6);
+      assert.match(calls.at(-1) ?? "", /^network rm photos-[0-9a-f]{16}$/u);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  30_000
+);
+
+it.live(
+  "removes containers and the network after a failure",
+  () =>
+    Effect.gen(function* fails() {
+      const { calls, code, output } = yield* verify("disable-links");
+      assert.strictEqual(code, 1, output);
+      assert.strictEqual(count(calls, /^rm -fv /u), 3);
+      assert.match(calls.at(-1) ?? "", /^network rm /u);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  30_000
+);

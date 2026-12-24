@@ -396,7 +396,7 @@ jobs:
       - name: Exercise Photos sharing in disposable containers
         if: steps.scope.outputs.photos != 'false'
         timeout-minutes: 12
-        run: sh deploy/photos/tests/runtime.sh
+        run: node deploy/photos/tests/runtime.ts
 
   shell-fixtures:
     runs-on: ubuntu-latest
