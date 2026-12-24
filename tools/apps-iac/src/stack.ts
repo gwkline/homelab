@@ -5,22 +5,31 @@ import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import { Effect } from "effect";
 
 import { isDeployerTarget } from "./deployer-boundary.ts";
-import { coreModules, knowledgeModule, renderModule } from "./modules.ts";
+import {
+  coreModules,
+  extraModules,
+  knowledgeModule,
+  renderModule,
+} from "./modules.ts";
 import { foundations, objectId, pinImages } from "./objects.ts";
 import type { ImageDigests, KubeObject } from "./objects.ts";
 
 export interface AppsOptions {
   readonly imageDigests?: ImageDigests;
   readonly includeDeployerTargets?: boolean;
+  readonly includeExtras?: boolean;
 }
 
 export const renderApps = Effect.fnUntraced(function* renderApps({
   imageDigests = {},
   includeDeployerTargets = false,
+  includeExtras = false,
 }: AppsOptions = {}) {
-  const modules = includeDeployerTargets
-    ? [...coreModules, knowledgeModule]
-    : coreModules;
+  const modules = [
+    ...coreModules,
+    ...(includeDeployerTargets ? [knowledgeModule] : []),
+    ...(includeExtras ? extraModules : []),
+  ];
   const rendered = yield* Effect.forEach(modules, renderModule);
   return yield* Effect.forEach(rendered, ({ module, objects }) =>
     Effect.forEach(

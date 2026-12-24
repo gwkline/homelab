@@ -62,8 +62,10 @@ Only wrapped commands are serialized. Direct real-binary calls, different lock i
 
 ## Tests
 
+From the repository root with Node 24, npm dependencies and a C compiler installed, build the launcher and the three Node bundles with `node tools/resource-guard/build.ts OUTPUT_DIR`.
+
 ```sh
-sh apps/shared/tests/work-resource-guard.test.sh
+npx vitest run --project shared apps/shared/tests/work-resource-guard.test.ts
 ```
 
-The shell entrypoint builds the same runtime as the image and keeps the Effect Vitest suite discoverable by the existing `apps/**/tests/*.test.sh` CI convention. Tests run real subprocesses, process groups, flock contention, signals, and nested Node invocations. Process integration tests inject only disk measurements; unit fixtures also cover procfs parsing and ancestry failures. No production environment variable bypasses filesystem probes, and no test fills the host disk.
+The Vitest fixture builds the same runtime as the image and runs the resource-guard and build-shims suites. Tests run real subprocesses, process groups, flock contention, signals, and nested Node invocations. Process integration tests inject only disk measurements; unit fixtures also cover procfs parsing and ancestry failures. No production environment variable bypasses filesystem probes, and no test fills the host disk.

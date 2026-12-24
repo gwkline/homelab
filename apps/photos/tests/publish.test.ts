@@ -14,9 +14,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { TestContext } from "node:test";
-import { test } from "node:test";
 
+import { it, onTestFinished } from "@effect/vitest";
 import { Effect } from "effect";
 
 import { publishReport } from "../src/publish.ts";
@@ -31,14 +30,9 @@ const sample = {
 const encode = (value: unknown) => JSON.stringify(value);
 const decode = (value: string) => JSON.parse(value);
 
-const testReport = (
-  name: string,
-  run: (t: TestContext) => Effect.Effect<void, unknown>
-) => test(name, (t) => Effect.runPromise(run(t)));
-
-const fixture = (t: TestContext) => {
+const fixture = () => {
   const root = mkdtempSync(path.join(tmpdir(), "photos-publish-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
   const source = path.join(root, "private");
   const output = path.join(root, "export");
   mkdirSync(output, { mode: 0o750 });
@@ -63,10 +57,10 @@ const fixture = (t: TestContext) => {
   };
 };
 
-testReport(
+it.effect(
   "publishes the disk field allowlist and replaces the file atomically",
-  Effect.fnUntraced(function* checkDiskReport(t: TestContext) {
-    const { disk, output, writeSource, publishDisk } = fixture(t);
+  Effect.fnUntraced(function* checkDiskReport() {
+    const { disk, output, writeSource, publishDisk } = fixture();
     writeSource({
       ...sample,
       path: "private",
@@ -95,10 +89,10 @@ testReport(
   })
 );
 
-testReport(
+it.effect(
   "keeps an old disk report on invalid source data",
-  Effect.fnUntraced(function* checkInvalidDisk(t: TestContext) {
-    const { disk, source, writeSource, publishDisk } = fixture(t);
+  Effect.fnUntraced(function* checkInvalidDisk() {
+    const { disk, source, writeSource, publishDisk } = fixture();
     writeFileSync(disk, "old");
     for (const invalid of [
       { ...sample, observed_at: 101 },
@@ -117,10 +111,10 @@ testReport(
   })
 );
 
-testReport(
+it.effect(
   "retains exact byte counts and the strict 25% pressure boundary",
-  Effect.fnUntraced(function* checkByteCounts(t: TestContext) {
-    const { disk, source, publishDisk } = fixture(t);
+  Effect.fnUntraced(function* checkByteCounts() {
+    const { disk, source, publishDisk } = fixture();
     const report = encode(sample)
       .replace('"available_bytes":25', '"available_bytes":9007199254740993')
       .replace('"capacity_bytes":100', '"capacity_bytes":36028797018963972');
@@ -136,10 +130,10 @@ testReport(
   })
 );
 
-testReport(
+it.effect(
   "exports only the recovery summary and leaves it in place when unavailable",
-  Effect.fnUntraced(function* checkRecovery(t: TestContext) {
-    const { source, output, recovery, publishRecovery, invoke } = fixture(t);
+  Effect.fnUntraced(function* checkRecovery() {
+    const { source, output, recovery, publishRecovery, invoke } = fixture();
     rmSync(source);
     const command = (...args: string[]) => {
       const result = invokeFixtureCli("history", source, ...args);
@@ -169,11 +163,11 @@ testReport(
   })
 );
 
-testReport(
+it.effect(
   "rejects unsafe sources and export directories",
-  Effect.fnUntraced(function* checkUnsafePaths(t: TestContext) {
+  Effect.fnUntraced(function* checkUnsafePaths() {
     const { disk, source, root, output, recovery, writeSource, publishDisk } =
-      fixture(t);
+      fixture();
     writeSource(sample);
     const link = path.join(root, "link");
     symlinkSync(source, link);
@@ -190,8 +184,8 @@ testReport(
   })
 );
 
-test("publish CLI is quiet on success and distinguishes usage errors", (t) => {
-  const { invoke, writeSource } = fixture(t);
+it("publish CLI is quiet on success and distinguishes usage errors", () => {
+  const { invoke, writeSource } = fixture();
   writeSource(sample);
   const success = invoke("disk");
   assert.equal(success.status, 0);

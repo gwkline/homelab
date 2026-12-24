@@ -8,7 +8,7 @@ import type {
   IngestRequestInput,
   IngestStore,
 } from "../../server/ingest/store.ts";
-import type { LogFields, LogLevel, Logger } from "../../src/log.ts";
+import type { LogFields, LogLevel, Logger } from "../../src/shared/log.ts";
 
 export const TEST_TOKEN = "ingest-test-token-1234567890";
 

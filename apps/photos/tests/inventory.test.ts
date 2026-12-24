@@ -10,9 +10,9 @@ import {
 import Fs from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import Path from "node:path";
-import { test } from "node:test";
 
 import { NodeServices } from "@effect/platform-node";
+import { it, vi } from "@effect/vitest";
 import { Effect } from "effect";
 
 import { exportRoot, fileInfo, fingerprint } from "../src/files.ts";
@@ -30,8 +30,8 @@ const trees = (parent: string) => {
   return { a, b };
 };
 
-test("estimates a nonempty export without exposing file names", (t) => {
-  const { a } = trees(scratch(t));
+it("estimates a nonempty export without exposing file names", () => {
+  const { a } = trees(scratch());
   check(a, 1);
   for (const name of ["private.HEIC", "private.mov", "private.xmp"]) {
     writeFileSync(Path.join(a, name), "x");
@@ -44,8 +44,8 @@ test("estimates a nonempty export without exposing file names", (t) => {
   }
 });
 
-test("counts duplicate content, allows renames and catches corruption", (t) => {
-  const { a, b } = trees(scratch(t));
+it("counts duplicate content, allows renames and catches corruption", () => {
+  const { a, b } = trees(scratch());
   for (const name of ["private.jpg", "extra.jpg"]) {
     writeFileSync(Path.join(a, name), "a");
   }
@@ -58,8 +58,8 @@ test("counts duplicate content, allows renames and catches corruption", (t) => {
   assert.equal(check(a, 0, "--copy", b).status, "matched");
 });
 
-test("rejects incomplete, linked and overlapping trees", (t) => {
-  const parent = scratch(t);
+it("rejects incomplete, linked and overlapping trees", () => {
+  const parent = scratch();
   const { a, b } = trees(parent);
   writeFileSync(Path.join(a, "private.jpg"), "a");
   writeFileSync(Path.join(a, "private.icloud"), "");
@@ -75,8 +75,8 @@ test("rejects incomplete, linked and overlapping trees", (t) => {
   check(`${Path.join(a, "link")}/`, 2);
 });
 
-test("known missing originals block a match; unknown is distinct from zero", (t) => {
-  const { a, b } = trees(scratch(t));
+it("known missing originals block a match; unknown is distinct from zero", () => {
+  const { a, b } = trees(scratch());
   for (const root of [a, b]) {
     writeFileSync(Path.join(root, "private.heic"), "photo");
     writeFileSync(Path.join(root, "private.mov"), "video data");
@@ -101,8 +101,8 @@ test("known missing originals block a match; unknown is distinct from zero", (t)
   cli("inventory", 2, a, "--annual-gb", "0.5");
 });
 
-test("hard links do not count as independent copies", (t) => {
-  const { a, b } = trees(scratch(t));
+it("hard links do not count as independent copies", () => {
+  const { a, b } = trees(scratch());
   const original = Path.join(a, "private.jpg");
   const alias = Path.join(b, "renamed.jpg");
   writeFileSync(original, "photo");
@@ -115,56 +115,58 @@ test("hard links do not count as independent copies", (t) => {
   assert.equal(check(a, 0, "--copy", b).shared_files, 0);
 });
 
-test("refuses a subdirectory of a live library", (t) => {
-  const a = Path.join(scratch(t), "private.photoslibrary", "originals");
+it("refuses a subdirectory of a live library", () => {
+  const a = Path.join(scratch(), "private.photoslibrary", "originals");
   mkdirSync(a, { recursive: true });
   writeFileSync(Path.join(a, "private.jpg"), "photo");
   check(a, 2);
 });
 
-test("an unreadable estimate is unresolved", (t) => {
-  const { a } = trees(scratch(t));
-  writeFileSync(Path.join(a, "private.jpg"), "photo");
-  t.mock.method(Fs, "open", () =>
-    Promise.reject(
-      Object.assign(new Error("access denied"), { code: "EACCES" })
-    )
-  );
-  syncBuiltinESMExports();
-  t.after(() => {
-    t.mock.restoreAll();
-    syncBuiltinESMExports();
-  });
-  return Effect.runPromise(
-    Effect.gen(function* checkUnreadable() {
-      const root = yield* exportRoot(a);
-      const result = yield* scan(root, false);
-      assert.equal(result.totals.unresolved, 1);
-      assert.equal(result.totals.files, 0);
-    }).pipe(Effect.provide(NodeServices.layer))
-  );
-});
+it.effect("an unreadable estimate is unresolved", () =>
+  Effect.gen(function* checkUnreadable() {
+    const { a } = trees(scratch());
+    writeFileSync(Path.join(a, "private.jpg"), "photo");
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        const open = vi
+          .spyOn(Fs, "open")
+          .mockRejectedValue(
+            Object.assign(new Error("access denied"), { code: "EACCES" })
+          );
+        syncBuiltinESMExports();
+        return open;
+      }),
+      (open) =>
+        Effect.sync(() => {
+          open.mockRestore();
+          syncBuiltinESMExports();
+        })
+    );
+    const root = yield* exportRoot(a);
+    const result = yield* scan(root, false);
+    assert.equal(result.totals.unresolved, 1);
+    assert.equal(result.totals.files, 0);
+  }).pipe(Effect.provide(NodeServices.layer))
+);
 
-test("refuses both file and symlink replacements after enumeration", (t) => {
-  const dir = scratch(t);
-  const path = Path.join(dir, "private.jpg");
-  const replacement = Path.join(dir, "replacement.jpg");
-  writeFileSync(path, "original");
-  return Effect.runPromise(
-    Effect.gen(function* checkReplacement() {
-      const before = yield* fileInfo(path);
-      writeFileSync(replacement, "replaced");
-      renameSync(replacement, path);
-      assert.equal(
-        (yield* Effect.flip(fingerprint(path, before)))._tag,
-        "Unreadable"
-      );
-      renameSync(path, replacement);
-      symlinkSync(replacement, path);
-      assert.equal(
-        (yield* Effect.flip(fingerprint(path, before)))._tag,
-        "Unreadable"
-      );
-    })
-  );
-});
+it.effect("refuses both file and symlink replacements after enumeration", () =>
+  Effect.gen(function* checkReplacement() {
+    const dir = scratch();
+    const path = Path.join(dir, "private.jpg");
+    const replacement = Path.join(dir, "replacement.jpg");
+    writeFileSync(path, "original");
+    const before = yield* fileInfo(path);
+    writeFileSync(replacement, "replaced");
+    renameSync(replacement, path);
+    assert.equal(
+      (yield* Effect.flip(fingerprint(path, before)))._tag,
+      "Unreadable"
+    );
+    renameSync(path, replacement);
+    symlinkSync(replacement, path);
+    assert.equal(
+      (yield* Effect.flip(fingerprint(path, before)))._tag,
+      "Unreadable"
+    );
+  })
+);

@@ -29,6 +29,21 @@ export default defineConfig({
       "models/gavin-voice",
       "apps/console/vitest.config.ts",
       "apps/factory/orchestrator",
+      {
+        test: {
+          include: [
+            "apps/factory/worker/tests/context-eval.test.ts",
+            "apps/factory/worker/tests/prepare.test.ts",
+          ],
+          name: "factory-worker",
+        },
+      },
+      {
+        test: {
+          include: ["apps/shared/tests/*.test.ts"],
+          name: "shared",
+        },
+      },
       "tools/apps-iac",
       "tools/bootstrap-iac",
       "tools/egress-smoke",

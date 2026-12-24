@@ -11,10 +11,13 @@ KUBECONFIG=~/kubeconfig-homelab npm run deploy -w @homelab/apps-iac
 
 - **The deployer keeps its objects by default.** This apps stack excludes the [deployer's targeted kinds](src/deployer-boundary.ts). Use the existing kustomize path to seed them on a normal rebuild.
 - **`APPS_INCLUDE_DEPLOYER_TARGETS=true`** applies the full core set and adds the normally separate Knowledge base. Use it for an isolated clean rebuild, not against a running deployer: both paths use `fieldManager=alchemy` and force conflicts, so an opt-in apply could overwrite the CI-pinned deployer intent.
+- **`APPS_INCLUDE_EXTRAS=true`** adds Photos, Executor, Email Triage, Chat Model, Kured and NAS Backup. It is off by default and independent of deployer ownership. Photos stays at its [zero-replica pilot boundary](../../deploy/photos/README.md); the stack does not add pilot credentials or access overlays. The `executor-auth` Secret is [created manually](../../deploy/executor/README.md#prerequisites), not declared by the stack.
 - **`APPS_IMAGE_DIGESTS`** optionally takes a JSON object keyed by untagged image repository, with a CI-signed `repo@sha256:...` value for the same repository. Matching container and init-container images are pinned; unlisted images keep the base reference. This validates pin format, not signatures; admission still performs verification. An environment-only pin is not recorded in git for the registry retention tool.
 - **Destroy retains applied objects.** State lives in `tools/apps-iac/.alchemy/`; a subsequent deploy forces re-apply on the specified kubeconfig even if state exists.
 - **The Alchemy packages are betas, pinned exactly.** Move them together.
 
 The [deployer](../../deploy/deployer) uses this workspace's typed rendering and digest pinning, then reconciles through its own `homelab-deployer` stack after a server-side diff. It keeps separate, ephemeral regular and desktop stage state below `/tmp/deployer/.alchemy/state`, retains objects, and uses the same `fieldManager=alchemy` as the kubectl-based rollback worker. It does not share this workspace's CLI stack state.
+
+`npm run verify -w @homelab/apps-iac` needs Docker, kind, kubectl and Helm. It bootstraps a disposable Kind cluster, deploys this stack with `APPS_INCLUDE_DEPLOYER_TARGETS=true`, checks that every object exists and passes a server-side dry-run, deploys again with fresh state and deletes the cluster. Kind has no GPU, NAS or node host paths, so no rollout is checked. `BOOTSTRAP_KEEP=1` keeps the cluster.
 
 Run the render and deployer-boundary tests with `npm test -w @homelab/apps-iac`. They need kubectl but no Kubernetes cluster.
