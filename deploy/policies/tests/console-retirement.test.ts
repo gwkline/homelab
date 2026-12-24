@@ -11,6 +11,8 @@ import { Effect, FileSystem, Layer, Predicate } from "effect";
 import { assert } from "vitest";
 import YAML from "yaml";
 
+import { deployerTargets } from "../../../tools/apps-iac/src/deployer-boundary.ts";
+
 const REPO_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 const liveLayer = ProcessLive.pipe(Layer.provideMerge(NodeServices.layer));
 
@@ -332,13 +334,13 @@ const consoleRetirementViolations = (
 const RETIRED_PANEL_PATTERN = /deploy\/panel\/base/u;
 
 const registrationViolations = (
-  deployScript: string,
+  targets: Readonly<Partial<Record<string, readonly string[]>>>,
   homeKustomization: string
 ): readonly string[] => {
   const violations: string[] = [];
-  if (!deployScript.includes('["deploy/console/base", "Deployment"]')) {
+  if (!targets["deploy/console/base"]?.includes("Deployment")) {
     violations.push(
-      "deploy.ts does not register deploy/console/base Deployment"
+      "deployer does not register deploy/console/base Deployment"
     );
   }
   if (!homeKustomization.includes("deploy/panel-storage/base")) {
@@ -347,7 +349,7 @@ const registrationViolations = (
     );
   }
   if (
-    RETIRED_PANEL_PATTERN.test(deployScript) ||
+    Object.hasOwn(targets, "deploy/panel/base") ||
     RETIRED_PANEL_PATTERN.test(homeKustomization)
   ) {
     violations.push("retired Panel workload remains registered");
@@ -363,14 +365,11 @@ it.live(
       const docs = yield* renderHome;
       assert.deepEqual(consoleRetirementViolations(docs), []);
 
-      const deployScript = yield* fs.readFileString(
-        `${REPO_ROOT}/deploy/deployer/src/deploy.ts`
-      );
       const homeKustomization = yield* fs.readFileString(
         `${REPO_ROOT}/clusters/home/base/kustomization.yaml`
       );
       assert.deepEqual(
-        registrationViolations(deployScript, homeKustomization),
+        registrationViolations(deployerTargets, homeKustomization),
         []
       );
     }).pipe(Effect.provide(liveLayer))
@@ -410,7 +409,10 @@ it.live(
 
       assert.include(
         registrationViolations(
-          '[["deploy/console/base", "Deployment"], ["deploy/panel/base", "Deployment"]]',
+          {
+            "deploy/console/base": ["Deployment"],
+            "deploy/panel/base": ["Deployment"],
+          },
           "deploy/panel-storage/base\n"
         ),
         "retired Panel workload remains registered"

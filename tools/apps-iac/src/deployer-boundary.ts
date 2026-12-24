@@ -3,9 +3,9 @@ import type { KubeObject } from "./objects.ts";
 
 type Base = AppModule["base"];
 
-// deploy/deployer/src/deploy.ts applies only these kinds from these bases.
+// Preserve the order used by the deployer's diff and rollout reporting.
+// oxlint-disable-next-line sort-keys
 export const deployerTargets: Partial<Record<Base, readonly string[]>> = {
-  "deploy/console/base": ["Deployment"],
   "deploy/factory/base": [
     "ConfigMap",
     "CronJob",
@@ -15,10 +15,11 @@ export const deployerTargets: Partial<Record<Base, readonly string[]>> = {
   ],
   "deploy/hermes/base": ["StatefulSet"],
   "deploy/knowledge/base": ["Deployment", "NetworkPolicy"],
-  "deploy/t3code-desktop/base": ["StatefulSet"],
+  "deploy/console/base": ["Deployment"],
   "deploy/t3code/base": ["StatefulSet"],
-  "deploy/work-t3code-desktop/base": ["StatefulSet", "ConfigMap"],
+  "deploy/t3code-desktop/base": ["StatefulSet"],
   "deploy/work-t3code/base": ["StatefulSet"],
+  "deploy/work-t3code-desktop/base": ["StatefulSet", "ConfigMap"],
 };
 
 export const isDeployerTarget = ({ base }: AppModule, { kind }: KubeObject) =>

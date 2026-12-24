@@ -1,6 +1,16 @@
 import path from "node:path";
 
-import { DateTime, Effect, Schema } from "effect";
+import {
+  deployerImageRepos,
+  deployerTargets,
+  ImageDigests,
+  pinDeployerImages,
+  reconcileManifests,
+  renderDeployerBatches,
+  resolveDeployerKubeconfig,
+} from "@homelab/apps-iac/deployer";
+import type { KubeObject } from "@homelab/apps-iac/deployer";
+import { Context, DateTime, Effect, Schema } from "effect";
 import { FileSystem } from "effect/FileSystem";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 
@@ -21,26 +31,7 @@ import {
 
 const repo = "gwkline/homelab";
 const depth = 100;
-const desktopBase = "deploy/t3code-desktop/base";
-const targets = [
-  [
-    "deploy/factory/base",
-    "ConfigMap",
-    "CronJob",
-    "ExternalSecret",
-    "NetworkPolicy",
-    "ServiceAccount",
-  ],
-  ["deploy/hermes/base", "StatefulSet"],
-  ["deploy/knowledge/base", "Deployment", "NetworkPolicy"],
-  ["deploy/console/base", "Deployment"],
-  ["deploy/t3code/base", "StatefulSet"],
-  ["deploy/t3code-desktop/base", "StatefulSet"],
-  ["deploy/work-t3code/base", "StatefulSet"],
-  ["deploy/work-t3code-desktop/base", "StatefulSet", "ConfigMap"],
-] as const;
-
-const ssa = ["--server-side", "--field-manager=deployer", "--force-conflicts"];
+const ssa = ["--server-side", "--field-manager=alchemy", "--force-conflicts"];
 const eastern = DateTime.zoneMakeNamedUnsafe("America/New_York");
 const desktopWindowOpen = DateTime.now.pipe(
   Effect.map((now) => {
@@ -54,7 +45,33 @@ const deferDesktop = out(
 const short = (sha: string) => sha.slice(0, 7);
 const lines = (text: string) =>
   text === "" ? [] : text.replace(/\n$/u, "").split("\n");
-const secondWord = (line: string) => line.trim().split(/\s+/u)[1] ?? "";
+
+const reconcile = Effect.fnUntraced(function* reconcile(
+  manifests: readonly KubeObject[],
+  work: string,
+  stage: string
+) {
+  const kubeconfig = yield* resolveDeployerKubeconfig(work);
+  return yield* reconcileManifests({
+    kubeconfig,
+    manifests,
+    stage,
+    stateDir: path.join(work, ".alchemy"),
+  });
+});
+
+type ReconcileBatch = (
+  ...args: Parameters<typeof reconcile>
+) => Effect.Effect<
+  void,
+  Effect.Error<ReturnType<typeof reconcile>> | ExitCode,
+  FileSystem
+>;
+
+export const DeployerReconciler = Context.Reference<ReconcileBatch>(
+  "homelab/deployer/Reconciler",
+  { defaultValue: () => reconcile }
+);
 
 const WorkflowRuns = Schema.Struct({
   workflow_runs: Schema.Array(
@@ -70,6 +87,9 @@ const RegistryToken = Schema.Struct({ token: Schema.String });
 const RegistryTags = Schema.Struct({
   tags: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))),
 });
+const encodePinned = Schema.encodeEffect(
+  Schema.fromJsonString(Schema.Unknown, { space: 2 })
+);
 const workloadIdentity = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
     Schema.Struct({
@@ -127,67 +147,17 @@ const workflowState = (
   return latest.status === "completed" ? latest.conclusion : latest.status;
 };
 
-const documents = (text: string) => {
-  const docs: { kind: string; lines: string[] }[] = [];
-  let doc = { kind: "", lines: [] as string[] };
-  for (const line of lines(text)) {
-    if (line.startsWith("---")) {
-      docs.push(doc);
-      doc = { kind: "", lines: [] };
-    } else {
-      if (line.startsWith("kind:")) {
-        doc.kind = secondWord(line);
-      }
-      doc.lines.push(line);
-    }
-  }
-  docs.push(doc);
-  return docs;
-};
-
-const render = Effect.fnUntraced(function* render(cwd: string) {
-  let regular = "";
-  let desktop = "";
-  for (const [directory, ...kinds] of targets) {
-    const yaml = yield* check(
-      yield* command("kubectl", ["kustomize", directory], { cwd })
-    );
-    const selected = new Set<string>(kinds);
-    for (const doc of documents(yaml)) {
-      if (selected.has(doc.kind)) {
-        const document = `---\n${doc.lines.join("\n")}\n`;
-        if (directory === desktopBase) {
-          desktop += document;
-        } else {
-          regular += document;
-        }
-      }
-    }
-  }
-  return { desktop, regular };
-});
-
-const workloads = (text: string) =>
-  documents(text).flatMap(({ kind, lines: body }) => {
-    if (kind !== "Deployment" && kind !== "StatefulSet") {
-      return [];
-    }
-    let meta = false;
-    let name = "";
-    let ns = "";
-    for (const line of body) {
-      if (/^[^ ]/u.test(line)) {
-        meta = line.startsWith("metadata:");
-      }
-      if (meta && line.startsWith("  name:")) {
-        name = secondWord(line);
-      }
-      if (meta && line.startsWith("  namespace:")) {
-        ns = secondWord(line);
-      }
-    }
-    return [{ name: `${kind.toLowerCase()}/${name}`, ns }];
-  });
+const workloads = (objects: readonly KubeObject[]) =>
+  objects.flatMap(({ kind, metadata }) =>
+    kind === "Deployment" || kind === "StatefulSet"
+      ? [
+          {
+            name: `${kind.toLowerCase()}/${metadata.name}`,
+            ns: metadata.namespace ?? "",
+          },
+        ]
+      : []
+  );
 
 const ghcrToken = Effect.fnUntraced(function* ghcrToken(image: string) {
   const client = yield* http;
@@ -317,7 +287,7 @@ const syncWorkload = Effect.fnUntraced(function* syncWorkload(
 });
 
 const applyBatch = Effect.fnUntraced(function* applyBatch(
-  yaml: string,
+  objects: readonly KubeObject[],
   candidates: readonly string[],
   sha: string,
   work: string,
@@ -325,41 +295,24 @@ const applyBatch = Effect.fnUntraced(function* applyBatch(
   window?: Effect.Effect<boolean>
 ) {
   const fs = yield* FileSystem;
-  let rendered = yaml;
-  const refs = [
-    ...new Set(
-      rendered.match(/ghcr\.io\/gwkline\/homelab\/[a-z0-9/-]+:latest/gu)
-    ),
-  ].toSorted();
-  for (const ref of refs) {
-    const image = ref.slice("ghcr.io/".length, -":latest".length);
+  const pins: Record<string, string> = {};
+  for (const imageRepo of yield* deployerImageRepos(objects)) {
+    const image = imageRepo.slice("ghcr.io/".length);
     const tag = yield* imageTag(image, candidates);
     const digest = yield* ghcrDigest(image, tag);
     yield* out(`ghcr.io/${image}:${tag} -> ${digest}\n`);
-    rendered = rendered.replaceAll(ref, `ghcr.io/${image}@${digest}`);
+    pins[imageRepo] = `${imageRepo}@${digest}`;
   }
 
-  const renderedFile = path.join(work, "rendered.yaml");
   const pinned = path.join(work, "pinned.json");
-  yield* fs.writeFileString(renderedFile, rendered);
-  const objects = yield* check(
-    yield* command(
-      "kubectl",
-      [
-        "create",
-        "--dry-run=client",
-        "--validate=false",
-        "-f",
-        renderedFile,
-        "-o",
-        "json",
-      ],
-      { cwd }
-    )
+  const digests = yield* Schema.decodeEffect(ImageDigests)(pins);
+  const manifests = yield* deployerObjects(
+    sha,
+    yield* pinDeployerImages(objects, digests)
   );
   yield* fs.writeFileString(
     pinned,
-    yield* check(yield* deployerObjects(sha, objects))
+    yield* encodePinned({ apiVersion: "v1", items: manifests, kind: "List" })
   );
   const diff = yield* report(
     yield* command("kubectl", ["diff", ...ssa, "-f", pinned], { cwd }),
@@ -372,14 +325,12 @@ const applyBatch = Effect.fnUntraced(function* applyBatch(
       yield* deferDesktop;
       return [];
     }
-    yield* check(
-      yield* command("kubectl", ["apply", ...ssa, "-f", pinned], { cwd }),
-      true
-    );
+    const reconcileBatch = yield* DeployerReconciler;
+    yield* reconcileBatch(manifests, work, window ? "desktop" : "regular");
   } else {
     return yield* fail("server-side dry run failed; applying nothing");
   }
-  return workloads(rendered);
+  return workloads(manifests);
 });
 
 export const deployProgram = (work = "/tmp/deployer") =>
@@ -444,7 +395,7 @@ export const deployProgram = (work = "/tmp/deployer") =>
       `deploying ${short(sha)}: the newest commit with successful ci and e2e runs\n`
     );
     const sparse = `${[
-      ...targets.map(([dir]) => `/${dir}/`),
+      ...Object.keys(deployerTargets).map((dir) => `/${dir}/`),
       "/deploy/components/",
     ].join("\n")}\n`;
     const checkout = yield* report(
@@ -467,18 +418,22 @@ export const deployProgram = (work = "/tmp/deployer") =>
       true
     );
 
-    const { regular, desktop } = yield* render(cwd);
+    const { regular, desktop } = yield* renderDeployerBatches(cwd).pipe(
+      Effect.catchTag("KustomizeError", ({ exitCode, stderr }) =>
+        err(stderr).pipe(Effect.andThen(Effect.fail(new ExitCode(exitCode))))
+      )
+    );
     const candidates = commits
       .slice(index)
       .filter((commit) => green.has(commit))
       .map((commit) => `sha-${short(commit)}`);
     const pending =
-      regular === ""
+      regular.length === 0
         ? []
         : yield* applyBatch(regular, candidates, sha, work, cwd);
     const desktopResult = yield* Effect.result(
       Effect.gen(function* deployDesktop() {
-        if (desktop === "") {
+        if (desktop.length === 0) {
           return [];
         }
         if (!(yield* desktopWindowOpen)) {

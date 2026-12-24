@@ -77,7 +77,7 @@ const applyRollback = (namespace: string, stdin: string, dryRun = false) =>
       namespace,
       "apply",
       "--server-side",
-      "--field-manager=deployer",
+      "--field-manager=alchemy",
       "--force-conflicts",
       "-f",
       "-",

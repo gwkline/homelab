@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 
-import { expectSuccess, Process } from "@homelab/process";
+import { Process } from "@homelab/process";
 import { Data, Effect, Schema } from "effect";
 import { parseAllDocuments } from "yaml";
 
@@ -61,16 +61,30 @@ export const parseObjects = (yaml: string) =>
 
 export const repoRoot = new URL("../../../", import.meta.url);
 
-export const kustomize = Effect.fnUntraced(function* kustomize(base: string) {
+const KustomizeError = Data.TaggedError("KustomizeError")<{
+  readonly exitCode: number;
+  readonly message: string;
+  readonly stderr: string;
+}>;
+
+export const kustomize = Effect.fnUntraced(function* kustomize(
+  base: string,
+  cwd = fileURLToPath(repoRoot)
+) {
   const process = yield* Process;
-  const { stdout } = yield* process
-    .run({
-      args: ["kustomize", base],
-      command: "kubectl",
-      cwd: fileURLToPath(repoRoot),
-    })
-    .pipe(Effect.flatMap(expectSuccess));
-  return yield* parseObjects(stdout);
+  const result = yield* process.run({
+    args: ["kustomize", base],
+    command: "kubectl",
+    cwd,
+  });
+  if (result.exitCode !== 0) {
+    return yield* new KustomizeError({
+      exitCode: result.exitCode,
+      message: `kubectl kustomize ${base} exited with code ${result.exitCode}`,
+      stderr: result.stderr,
+    });
+  }
+  return yield* parseObjects(result.stdout);
 });
 
 const Container = preserveFields({ image: Schema.String });
@@ -85,7 +99,7 @@ const CronJobSpec = preserveFields({
   jobTemplate: preserveFields({ spec: WorkloadSpec }),
 });
 
-const imageRepo = (image: string) => {
+export const imageRepo = (image: string) => {
   const [withoutDigest = ""] = image.split("@", 1);
   const colon = withoutDigest.lastIndexOf(":");
   return colon > withoutDigest.lastIndexOf("/")
@@ -115,13 +129,9 @@ const pinPodTemplate = (
   };
 };
 
-export const pinImages = Effect.fnUntraced(function* pinImages(
-  object: KubeObject,
-  pins: ImageDigests
+const workloadTemplate = Effect.fnUntraced(function* workloadTemplate(
+  object: KubeObject
 ) {
-  if (Object.keys(pins).length === 0) {
-    return object;
-  }
   switch (object.kind) {
     case "Deployment":
     case "StatefulSet":
@@ -130,8 +140,11 @@ export const pinImages = Effect.fnUntraced(function* pinImages(
         object["spec"]
       );
       return {
-        ...object,
-        spec: { ...spec, template: pinPodTemplate(spec.template, pins) },
+        replace: (template: typeof PodTemplate.Type) => ({
+          ...object,
+          spec: { ...spec, template },
+        }),
+        template: spec.template,
       };
     }
     case "CronJob": {
@@ -140,20 +153,47 @@ export const pinImages = Effect.fnUntraced(function* pinImages(
       );
       const job = spec.jobTemplate.spec;
       return {
-        ...object,
-        spec: {
-          ...spec,
-          jobTemplate: {
-            ...spec.jobTemplate,
-            spec: { ...job, template: pinPodTemplate(job.template, pins) },
+        replace: (template: typeof PodTemplate.Type) => ({
+          ...object,
+          spec: {
+            ...spec,
+            jobTemplate: {
+              ...spec.jobTemplate,
+              spec: { ...job, template },
+            },
           },
-        },
+        }),
+        template: job.template,
       };
     }
     default: {
-      return object;
+      return null;
     }
   }
+});
+
+export const workloadImages = Effect.fnUntraced(function* workloadImages(
+  object: KubeObject
+) {
+  const workload = yield* workloadTemplate(object);
+  if (!workload) {
+    return [];
+  }
+  const { containers, initContainers = [] } = workload.template.spec;
+  return [...containers, ...initContainers].map(({ image }) => image);
+});
+
+export const pinImages = Effect.fnUntraced(function* pinImages(
+  object: KubeObject,
+  pins: ImageDigests
+) {
+  if (Object.keys(pins).length === 0) {
+    return object;
+  }
+  const workload = yield* workloadTemplate(object);
+  return workload
+    ? workload.replace(pinPodTemplate(workload.template, pins))
+    : object;
 });
 
 export const objectId = ({ apiVersion, kind, metadata }: KubeObject) => {

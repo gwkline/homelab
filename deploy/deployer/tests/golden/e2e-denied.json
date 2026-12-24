@@ -1,6 +1,6 @@
 {
   "status": 1,
   "stdout": "",
-  "stderr": "fixture: E2E workflow runs forbidden\ncannot read E2E runs from the GitHub API; applying nothing\n",
-  "trace": "{\"tool\":\"git\",\"argv\":[\"clone\",\"-q\",\"--filter=blob:none\",\"--no-checkout\",\"https://github.com/gwkline/homelab.git\",\"<tmp>/work/repo\"]}\n{\"tool\":\"git\",\"argv\":[\"rev-list\",\"--first-parent\",\"--max-count=100\",\"HEAD\"]}\n{\"tool\":\"curl\",\"argv\":[\"-fsS\",\"https://api.github.com/repos/gwkline/homelab/actions/workflows/ci.yaml/runs?branch=main&per_page=100\"]}\n{\"tool\":\"curl\",\"argv\":[\"-fsS\",\"https://api.github.com/repos/gwkline/homelab/actions/workflows/e2e.yaml/runs?branch=main&per_page=100\"]}\n"
+  "stderr": "cannot read E2E runs from the GitHub API; applying nothing\n",
+  "trace": "{\"tool\":\"git\",\"argv\":[\"clone\",\"-q\",\"--filter=blob:none\",\"--no-checkout\",\"https://github.com/gwkline/homelab.git\",\"<tmp>/work/repo\"]}\n{\"tool\":\"git\",\"argv\":[\"rev-list\",\"--first-parent\",\"--max-count=100\",\"HEAD\"]}\n{\"tool\":\"http\",\"argv\":[\"GET\",\"https://api.github.com/repos/gwkline/homelab/actions/workflows/ci.yaml/runs?branch=main&per_page=100\"]}\n{\"tool\":\"http\",\"argv\":[\"GET\",\"https://api.github.com/repos/gwkline/homelab/actions/workflows/e2e.yaml/runs?branch=main&per_page=100\"]}\n"
 }

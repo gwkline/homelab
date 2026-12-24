@@ -3,6 +3,7 @@ import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
+import type { KubeObject } from "@homelab/apps-iac/deployer";
 import { Process } from "@homelab/process";
 import type { Command, CommandSpec } from "@homelab/process/command";
 import { ProcessLive } from "@homelab/process/live";
@@ -147,7 +148,6 @@ const IntentAnnotation = "deployer.homelab/intent";
 const decodeObject = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.JsonObject)
 );
-const decodeItems = Schema.decodeUnknownEffect(Schema.Array(Schema.JsonObject));
 const decodeJsonObject = Schema.decodeUnknownEffect(Schema.JsonObject);
 const decodeOptionalObject = Schema.decodeUnknownEffect(
   Schema.NullOr(Schema.JsonObject)
@@ -155,25 +155,24 @@ const decodeOptionalObject = Schema.decodeUnknownEffect(
 const encodeObject = Schema.encodeEffect(
   Schema.fromJsonString(Schema.JsonObject)
 );
-const encodeManifest = Schema.encodeEffect(
-  Schema.fromJsonString(Schema.JsonObject, { space: 2 })
-);
 const annotations = (metadata: Schema.JsonObject) =>
   decodeOptionalObject(metadata.annotations ?? null);
 
 const decorateWorkload = Effect.fnUntraced(function* decorateWorkload(
   revision: string,
-  object: Schema.JsonObject
+  object: KubeObject
 ) {
   if (object.kind !== "Deployment" && object.kind !== "StatefulSet") {
     return object;
   }
-  const metadata = yield* decodeJsonObject(object.metadata);
-  const spec = yield* decodeJsonObject(object.spec);
-  const existing = yield* annotations(metadata);
-  const { creationTimestamp: _creationTimestamp, ...intentMetadata } = metadata;
+  const { metadata } = object;
+  const jsonMetadata = yield* decodeJsonObject(metadata);
+  const spec = yield* decodeJsonObject(object["spec"]);
+  const existing = yield* annotations(jsonMetadata);
+  const { creationTimestamp: _creationTimestamp, ...intentMetadata } =
+    jsonMetadata;
   const { template: _template, ...intentSpec } = spec;
-  const { status: _status, ...rest } = object;
+  const { status: _status, ...rest } = yield* decodeJsonObject(object);
   const intent = yield* encodeObject({
     ...rest,
     metadata: intentMetadata,
@@ -192,38 +191,16 @@ const decorateWorkload = Effect.fnUntraced(function* decorateWorkload(
   };
 });
 
-export const deployerObjects = Effect.fnUntraced(
-  function* deployerObjects(revision: string, input: string) {
-    const items: Schema.JsonObject[] = [];
-    // kubectl's JSON printer starts each top-level object on its own unindented line.
-    const documents =
-      input.trim() === "" ? [] : input.trim().split(/\n(?=\{)/u);
-    for (const document of documents) {
-      const object = yield* decodeObject(document);
-      const objects =
-        object.kind === "List" ? yield* decodeItems(object.items) : [object];
-      for (const item of objects) {
-        items.push(yield* decorateWorkload(revision, item));
-      }
-    }
-    // oxlint-disable-next-line sort-keys -- Keep the pinned manifest's serialization stable.
-    const stdout = yield* encodeManifest({
-      apiVersion: "v1",
-      kind: "List",
-      items,
-    });
-    return {
-      exitCode: 0,
-      stderr: "",
-      stdout: `${stdout}\n`,
-    };
-  },
-  Effect.orElseSucceed(() => ({
-    exitCode: 4,
-    stderr: "cannot parse rendered objects from kubectl\n",
-    stdout: "",
-  }))
-);
+export const deployerObjects = Effect.fnUntraced(function* deployerObjects(
+  revision: string,
+  objects: readonly KubeObject[]
+) {
+  const manifests: KubeObject[] = [];
+  for (const object of objects) {
+    manifests.push(yield* decorateWorkload(revision, object));
+  }
+  return manifests;
+});
 
 const rolloutTemplate = Effect.fnUntraced(function* rolloutTemplate(
   spec: Schema.JsonObject

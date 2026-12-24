@@ -1181,7 +1181,11 @@ const scopeFixtures: readonly [
   [["tools/postgres-ops/tests/fixture.test.ts"], { typescriptFixtures: true }],
   [
     ["tools/apps-iac/tests/stack.test.ts"],
-    { typescriptFixtures: true, workspaces: ["tools/apps-iac"] },
+    {
+      deployer: true,
+      typescriptFixtures: true,
+      workspaces: ["deploy/deployer", "tools/apps-iac"],
+    },
   ],
   [
     ["scripts/ci/verify-checks.ts"],
