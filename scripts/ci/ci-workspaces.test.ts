@@ -54,6 +54,10 @@ test("workspace scope selects transitive consumers and treats both gate paths as
       ]) {
         assert.deepEqual(scopeForPaths([input]), scopeForPaths(null));
       }
+      assert.equal(
+        scopeForPaths(["scripts/ci/knowledge-pg.ts"]).knowledgePostgres,
+        true
+      );
       const unknown = scopeForPaths(["packages/unknown/src/index.ts"]);
       assert.equal(unknown.workspaces, "all");
       assert.equal(unknown.photos, true);
