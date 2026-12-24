@@ -74,6 +74,9 @@ const completed = (logs: readonly string[]) => ({
 
 const toJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
+const asText = (answer: unknown) =>
+  typeof answer === "string" ? answer : toJson(answer);
+
 const run = (
   args: readonly string[],
   tools: unknown,
@@ -102,7 +105,7 @@ const run = (
           id: 1,
           jsonrpc: "2.0",
           result: {
-            content: [{ text: toJson(respond(logged)), type: "text" }],
+            content: [{ text: asText(respond(logged)), type: "text" }],
           },
         })
       );
@@ -293,5 +296,17 @@ it.live("an execution that did not complete fails the command", () =>
       }))
     );
     expect(String(failed)).toContain("execution failed: timed out");
+  })
+);
+
+it.live('plain-text output keeps mail text containing "[log] "', () =>
+  Effect.gen(function* plainText() {
+    const { tools } = fakeTools({
+      gmailUsersMessagesGet: (call) => message(call.input.path.id ?? ""),
+    });
+    const { lines } = yield* run(["fetch-archive", "a,b"], tools, (logs) =>
+      logs.join("\n")
+    );
+    expect(lines).toEqual([compactJson("a", true), compactJson("b", true)]);
   })
 );

@@ -47,8 +47,10 @@ const toJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 type Executor = Effect.Success<typeof connectExecutor>;
 
+// The log extractor splits plain-text output on the v1 "[log] " prefix, so
+// mail text containing it is escaped.
 const EMIT = `
-const emit = (o) => console.log(JSON.stringify(o));
+const emit = (o) => console.log(JSON.stringify(o).replaceAll("[log] ", "[log]\\\\u0020"));
 `;
 
 // The generated tools take { accountId, input }, and the id is only
