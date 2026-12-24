@@ -4,8 +4,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { serve } from "@hono/node-server";
 
 import { embeddingProviderFromEnv } from "../src/embedder.ts";
-import { createJsonLogger } from "../src/log.ts";
-import { createPgPool } from "../src/pg-pool.ts";
+import { createJsonLogger } from "../src/shared/log.ts";
+import { createPgPool } from "../src/shared/pg-pool.ts";
 import { createApp } from "./retrieval/app.ts";
 import { configFromEnv } from "./retrieval/config.ts";
 import {

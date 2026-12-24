@@ -3,12 +3,12 @@ import { once } from "node:events";
 import { serve } from "@hono/node-server";
 import { Data, Deferred, Effect } from "effect";
 
-import { createJsonLogger } from "../src/log.ts";
-import { createPgPool } from "../src/pg-pool.ts";
 import {
   KNOWLEDGE_SCHEMA_VERSION,
   migrateKnowledgeSchema,
 } from "../src/schema.ts";
+import { createJsonLogger } from "../src/shared/log.ts";
+import { createPgPool } from "../src/shared/pg-pool.ts";
 import { createApp } from "./ingest/app.ts";
 import { ingestConfigFromEnv } from "./ingest/config.ts";
 import { createMemoryManifestStore } from "./ingest/git-sync.ts";
