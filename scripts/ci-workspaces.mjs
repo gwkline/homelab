@@ -269,8 +269,7 @@ export const scopeForPaths = (paths) => {
   const scope = {
     console: all || touches(paths, consoleInputs),
     deployer: all || touches(paths, fixtureInputs.deployer),
-    knowledgePostgres:
-      paths === null || touches(paths, knowledgePostgresInputs),
+    knowledgePostgres: all || touches(paths, knowledgePostgresInputs),
     photos:
       homeRenderBase || unknownPackage || touches(paths, fixtureInputs.photos),
     shellFixtures:
@@ -535,6 +534,7 @@ if (isMain) {
       `photos=${scope.photos}`,
       `typescript_fixtures=${scope.typescriptFixtures}`,
       `shell_fixtures=${scope.shellFixtures}`,
+      `unit_tests_shard_2=${scope.workspaces === "all"}`,
       `deployer=${scope.deployer}`,
     ].join("\n");
     console.log(output);
