@@ -369,8 +369,7 @@ export const resolveBaseCommit = (env = process.env, exec = runCommand) => {
   return base;
 };
 
-const changedPaths = () => {
-  const base = resolveBaseCommit();
+const changedPaths = (base) => {
   if (!base) {
     return null;
   }
@@ -533,7 +532,8 @@ const isMain =
 if (isMain) {
   const [operation] = process.argv.slice(2);
   if (operation === "scope") {
-    const scope = scopeForPaths(changedPaths());
+    const base = resolveBaseCommit();
+    const scope = scopeForPaths(changedPaths(base));
     const selection =
       typeof scope.workspaces === "string"
         ? scope.workspaces
@@ -542,6 +542,7 @@ if (isMain) {
       `Workspace checks: ${selection}; Console browser and build: ${scope.console}`
     );
     const output = [
+      `base=${base ?? ""}`,
       `workspaces=${selection}`,
       `console=${scope.console}`,
       `knowledge_postgres=${scope.knowledgePostgres}`,

@@ -462,8 +462,8 @@ jobs:
           test "$skills_status" -eq 0 && test "$fixtures_status" -eq 0
 
   # Optional checks and images whose build inputs changed. Image inputs are
-  # the image's directory, its Dockerfile COPY sources and the shared context
-  # rules. On main the diff starts at the
+  # the Dockerfile, its context inputs and the shared context rules.
+  # On main the diff starts at the
   # last green run, so a failed build is retried by the next push. Scheduled
   # and manual runs rebuild everything.
   changes:
@@ -489,8 +489,12 @@ jobs:
           # Keep the manifestless packages/github directory for scope resolution.
           sparse-checkout: |
             /apps/*/Dockerfile
+            /apps/*/Dockerfile.dockerignore
             /apps/factory/*/Dockerfile
+            /apps/factory/*/Dockerfile.dockerignore
             /images/*/Dockerfile
+            /images/*/Dockerfile.dockerignore
+            /scripts/ci/image-scope.ts
             /scripts/ci-workspaces.mjs
             /tsconfig.check.json
             /apps/*/package.json
@@ -501,6 +505,9 @@ jobs:
             /scripts/ci/package.json
             /tools/*/package.json
             /packages/github/vitest.config.ts
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
       - name: Select affected checks
         id: scope
         env:
@@ -509,32 +516,12 @@ jobs:
         run: node scripts/ci-workspaces.mjs scope
       - id: diff
         env:
-          GH_TOKEN: ${{ github.token }}
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          BASE: ${{ steps.scope.outputs.base }}
         run: |
-          all=false
-          case "$GITHUB_EVENT_NAME" in
-            schedule | workflow_dispatch) all=true ;;
-            *)
-              BASE="${PR_BASE:-$(gh run list --workflow ci.yaml --branch main --status success --limit 1 --json headSha --jq '.[0].headSha // ""')}"
-              git cat-file -e "${BASE}^{commit}" 2>/dev/null || all=true
-              ;;
-          esac
-          for df in apps/*/Dockerfile apps/factory/*/Dockerfile images/*/Dockerfile; do
-            dir="${df%/Dockerfile}"
-            srcs="$(awk '/^COPY/ && !/--from/ { for (i = 2; i < NF; i++) if ($i !~ /^--/) print $i }' "$df")"
-            # Keep these exclusions in sync with the root .dockerignore.
-            # shellcheck disable=SC2086 # srcs is a word list of pathspecs
-            if $all || ! git diff --quiet "$BASE" HEAD -- .dockerignore "$dir" $srcs \
-                ':(exclude,glob)**/tests/**' ':(exclude,glob)**/e2e/**' \
-                ':(exclude,glob)**/*.test.*' ':(exclude,glob)**/*.spec.*' \
-                ':(exclude,glob)**/README.md'; then
-              echo "$dir"
-            fi
-          done | jq -Rnc '[inputs | {dir: ., name: sub("^(apps|images)/"; "")}]' > images.json
-          cat images.json
-          echo "images=$(cat images.json)" >> "$GITHUB_OUTPUT"
-          if $all || ! git diff --quiet "$BASE" HEAD -- renovate.json; then
+          images="$(node scripts/ci/image-scope.ts "$BASE")"
+          echo "$images"
+          echo "images=$images" >> "$GITHUB_OUTPUT"
+          if [[ -z "$BASE" ]] || ! git diff --quiet "$BASE" HEAD -- renovate.json; then
             echo "renovate=true" >> "$GITHUB_OUTPUT"
           fi
 
@@ -613,14 +600,14 @@ jobs:
           context: .
           file: ${{ matrix.image.dir }}/Dockerfile
           cache-from: type=registry,ref=ghcr.io/${{ github.repository }}/${{ matrix.image.name }}:buildcache
+          load: ${{ matrix.image.name == 'factory/worker' }}
+          tags: ${{ matrix.image.name == 'factory/worker' && 'factory-worker-smoke' || '' }}
 
       # Every advertised coding CLI answers, non-root holds, pinned skills
-      # match their sha. The rebuild is a cache hit.
+      # match their sha.
       - name: Smoke test factory/worker image
         if: matrix.image.name == 'factory/worker'
-        run: |
-          docker buildx build --load -t factory-worker-smoke -f apps/factory/worker/Dockerfile .
-          docker run --rm --entrypoint /usr/local/bin/smoke-test factory-worker-smoke
+        run: docker run --pull=never --rm --entrypoint /usr/local/bin/smoke-test factory-worker-smoke
 
   # Main only. Builds while the checks run and pushes by digest with no tag,
   # so nothing resolves to the image until `publish` passes the checks. This
@@ -665,18 +652,22 @@ jobs:
         with:
           context: .
           file: ${{ matrix.image.dir }}/Dockerfile
-          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          # Export the smoke image in parallel with the registry push. The
+          # registry exporter must be last so its digest is returned.
+          outputs: |
+            ${{ matrix.image.name == 'factory/worker' && 'type=docker,name=factory-worker-smoke' || '' }}
+            type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           labels: ${{ steps.meta.outputs.labels }}
           sbom: generator=${{ env.SBOM_GENERATOR }}
           provenance: mode=max
           cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache
-          cache-to: type=registry,ref=${{ env.IMAGE }}:buildcache,mode=max,image-manifest=true,oci-mediatypes=true
+          # These images spent 32–68s exporting max caches. Keep their
+          # runtime layers, not every intermediate build layer.
+          cache-to: type=registry,ref=${{ env.IMAGE }}:buildcache,mode=${{ contains(fromJSON('["factory/worker","factory/security","hermes","t3code"]'), matrix.image.name) && 'min' || 'max' }},image-manifest=true,oci-mediatypes=true
 
       - name: Smoke test factory/worker image
         if: matrix.image.name == 'factory/worker'
-        run: |
-          docker buildx build --load -t factory-worker-smoke -f apps/factory/worker/Dockerfile .
-          docker run --rm --entrypoint /usr/local/bin/smoke-test factory-worker-smoke
+        run: docker run --pull=never --rm --entrypoint /usr/local/bin/smoke-test factory-worker-smoke
 
       # Matrix jobs cannot hand outputs to their counterparts, so each digest
       # travels as an artifact. A failed build or smoke test uploads none.
