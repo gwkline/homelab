@@ -79,6 +79,30 @@ spec:
                 secretKeyRef:
                   name: executor-auth
                   key: encryption-key
+            # Operator OAuth clients (ExternalSecret executor-oauth): the
+            # Google client powers the Gmail / Calendar / Drive / YouTube
+            # connect flows; the GitHub client the GitHub app. Callback:
+            # https://executor.<tailnet>/api/oauth/callback.
+            - name: EXECUTOR_OAUTH_GOOGLE_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: executor-oauth
+                  key: google-client-id
+            - name: EXECUTOR_OAUTH_GOOGLE_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: executor-oauth
+                  key: google-client-secret
+            - name: EXECUTOR_OAUTH_GITHUB_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: executor-oauth
+                  key: github-client-id
+            - name: EXECUTOR_OAUTH_GITHUB_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: executor-oauth
+                  key: github-client-secret
           volumeMounts:
             - name: data
               mountPath: /app/data

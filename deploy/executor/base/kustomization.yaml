@@ -12,6 +12,8 @@ resources:
   - statefulset.yaml
   - netpol.yaml
   - ingress.yaml
+  - pat.yaml
+  - oauth-clients.yaml
 
 components:
   - ../../components/labels

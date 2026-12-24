@@ -589,13 +589,13 @@ it.live("the executor batchModify resumes only an exactly echoed write", () =>
       Effect.sync(() => rmSync(home, { force: true, recursive: true }))
     );
     const ids = ["m1", "m2"];
-    const expected = expectedBatchModify(ids);
+    const expected = expectedBatchModify(["t1", "t2"]);
     let request = 0;
     const { requests, transport } = yield* buildExecutor(() => {
       const index = request;
       request += 1;
       if (index === 0) {
-        return new Response(sseBody({ protocolVersion: "2025-03-26" }), {
+        return new Response(sseBody({ protocolVersion: "2025-06-18" }), {
           headers: {
             "content-type": "text/event-stream",
             "mcp-session-id": "sess-1",
@@ -606,6 +606,25 @@ it.live("the executor batchModify resumes only an exactly echoed write", () =>
         return new Response("", { status: 202 });
       }
       if (index === 2) {
+        // the map-threads execute: readMessage rows for each id
+        const rows = [
+          { id: "m1", t: "t1" },
+          { id: "m2", t: "t2" },
+        ];
+        const logLine = `[log] ${JSON.stringify({ batch: rows })}`;
+        return new Response(
+          sseBody({
+            content: [
+              {
+                text: logLine,
+                type: "text",
+              },
+            ],
+          }),
+          { headers: { "content-type": "text/event-stream" } }
+        );
+      }
+      if (index === 3) {
         return Response.json(
           {
             id: 1,
@@ -641,7 +660,7 @@ it.live("the executor batchModify resumes only an exactly echoed write", () =>
       expect(later.sessionId).toBe("sess-1");
     }
     // the resume carries the FULL original arguments and an accept
-    const resume = parseJson(requests[3]?.bodyText ?? "{}") as {
+    const resume = parseJson(requests[4]?.bodyText ?? "{}") as {
       params: {
         arguments: { action: string; content: string; executionId: string };
         name: string;
@@ -654,13 +673,12 @@ it.live("the executor batchModify resumes only an exactly echoed write", () =>
     const encoded = parseJson(jsonText(expected));
     expect(content).toEqual(encoded);
     // the paused execute carried exactly the planned write
-    const execute = parseJson(requests[2]?.bodyText ?? "{}") as {
+    const execute = parseJson(requests[3]?.bodyText ?? "{}") as {
       params: { arguments: { code: string }; name: string };
     };
     expect(execute.params.name).toBe("execute");
-    expect(execute.params.arguments.code).toContain(
-      'removeLabelIds: ["INBOX"]'
-    );
+    expect(execute.params.arguments.code).toContain('removed: ["INBOX"]');
+    expect(execute.params.arguments.code).toContain('"t1"');
   })
 );
 
@@ -671,11 +689,11 @@ it.live("a mismatched elicitation echo is declined and fails closed", () =>
       Effect.sync(() => rmSync(home, { force: true, recursive: true }))
     );
     const ids = ["m1"];
-    const expected = expectedBatchModify(ids);
+    const expected = expectedBatchModify(["t1"]);
     // the echo widens the write: INBOX *and* UNREAD would be removed
     const widened = {
-      body: { ids: [...ids], removeLabelIds: ["INBOX", "UNREAD"] },
-      userId: "me",
+      removed: ["INBOX", "UNREAD"],
+      threadIds: ["t1"],
     };
     expect(jsonText(widened)).not.toBe(jsonText(expected));
     let request = 0;
@@ -683,7 +701,7 @@ it.live("a mismatched elicitation echo is declined and fails closed", () =>
       const index = request;
       request += 1;
       if (index === 0) {
-        return new Response(sseBody({ protocolVersion: "2025-03-26" }), {
+        return new Response(sseBody({ protocolVersion: "2025-06-18" }), {
           headers: {
             "content-type": "text/event-stream",
             "mcp-session-id": "sess-1",
@@ -694,6 +712,21 @@ it.live("a mismatched elicitation echo is declined and fails closed", () =>
         return new Response("", { status: 202 });
       }
       if (index === 2) {
+        // the map-threads execute: readMessage row for the id
+        const logLine = `[log] ${JSON.stringify({ batch: [{ id: "m1", t: "t1" }] })}`;
+        return new Response(
+          sseBody({
+            content: [
+              {
+                text: logLine,
+                type: "text",
+              },
+            ],
+          }),
+          { headers: { "content-type": "text/event-stream" } }
+        );
+      }
+      if (index === 3) {
         return Response.json(
           {
             id: 1,
@@ -726,11 +759,11 @@ it.live("a mismatched elicitation echo is declined and fails closed", () =>
       expect(failure.message).toContain("declined");
     }
     // exactly one resume, and it declines
-    const decline = parseJson(requests[3]?.bodyText ?? "{}") as {
+    const decline = parseJson(requests[4]?.bodyText ?? "{}") as {
       params: { arguments: { action: string }; name: string };
     };
     expect(decline.params.name).toBe("resume");
     expect(decline.params.arguments.action).toBe("decline");
-    expect(requests).toHaveLength(4);
+    expect(requests).toHaveLength(5);
   })
 );

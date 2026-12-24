@@ -20,8 +20,8 @@ Exit codes: `0` for a healthy run, a skipped lock, or graceful degradation; `1` 
 
 `GMAIL_TRANSPORT` selects one of two live layers behind the same `GmailTransport` interface:
 
-- **`executor`** (default; the current Mac-side production path): JSON-RPC over HTTP to `EXECUTOR_URL` (`http://localhost:4789/mcp`). Bearer token from `EXECUTOR_TOKEN`, else parsed from `~/.hermes/config.yaml` or `~/.hermes/profiles/homelab/config.yaml` (the `kb_ingest.py` approach; the token is never logged). Sessions rotate every 20 calls. Gmail writes go through the executor's **elicitation pause**: the paused arguments are echoed back and deep-compared to the exact planned write (`userId: "me"`, same ids in the same order, `removeLabelIds: ["INBOX"]` only); a mismatch is declined and fails the run, never retried.
-- **`oauth`** (the in-cluster target): exchanges `GMAIL_CLIENT_ID` / `GMAIL_CLIENT_SECRET` / `GMAIL_REFRESH_TOKEN` for an access token at `oauth2.googleapis.com`, caches it until expiry, and speaks Gmail REST directly through the repo `@effect/platform` HttpClient. No pause; the same verify-by-readback step runs.
+- **`executor`** (default; the in-cluster production path): JSON-RPC over HTTP to `EXECUTOR_URL` (default `http://executor.agents.svc:8080/mcp`, the self-hosted Executor v2 Service in `agents`). Bearer token from `EXECUTOR_TOKEN` (the org PAT, e.g. from the `executor-pat` secret), else parsed from `~/.hermes/config.yaml` or `~/.hermes/profiles/homelab/config.yaml` (the `kb_ingest.py` approach; the token is never logged). Sessions rotate every 20 calls. Gmail rides the v2 tool surface: `tools.gmail.search` ({query, max}) lists the batch, `tools.gmail.readMessage` ({messageId}) fetches metadata and verification rows, and the write is ONE `tools.gmail.modify` ({threadIds, removed: ["INBOX"]}) — message ids are mapped to threads first so the write form is fully known before any mutation. Org PATs auto-approve app writes (no pause); if a deployment ever pauses writes, the echoed arguments are deep-compared to the exact planned write (same threadIds, `removed: ["INBOX"]` only) and a mismatch is declined and fails the run, never retried.
+- **`oauth`** (alternative): exchanges `GMAIL_CLIENT_ID` / `GMAIL_CLIENT_SECRET` / `GMAIL_REFRESH_TOKEN` for an access token at `oauth2.googleapis.com`, caches it until expiry, and speaks Gmail REST directly through the repo `@effect/platform` HttpClient. No pause; the same verify-by-readback step runs. Dormant: the in-cluster deploy uses the executor transport.
 
 ## Classifier
 
@@ -38,7 +38,7 @@ Each run leaves `batch.json`, `classify-output.json`, `plan.json`, `verified.jso
 | Knob | Default | Meaning |
 | --- | --- | --- |
 | `GMAIL_TRANSPORT` | `executor` | `executor` or `oauth` |
-| `EXECUTOR_URL` | `http://localhost:4789/mcp` | executor MCP endpoint |
+| `EXECUTOR_URL` | `http://executor.agents.svc:8080/mcp` | executor MCP endpoint |
 | `EXECUTOR_TOKEN` | (config.yaml) | executor bearer token |
 | `GMAIL_CLIENT_ID` / `GMAIL_CLIENT_SECRET` / `GMAIL_REFRESH_TOKEN` | — | oauth transport credentials |
 | `CLASSIFIER_URL` | in-cluster predict URL | classifier endpoint |
