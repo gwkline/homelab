@@ -2,7 +2,7 @@ import { ConsoleAction } from "@homelab/api/console-action";
 import { IconSprite } from "@homelab/design/Icon";
 import { bindShortcuts } from "@homelab/design/Keyboard";
 import { Schema } from "effect";
-import { Command, Component, Router } from "effect/ui";
+import { Component, Router } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { AppMessage } from "./app-message.ts";
@@ -37,6 +37,7 @@ import {
   ChatWorkspace,
   closeMobileMenu,
   openChatWorkspace,
+  pickPaletteRoute,
   sidebarNavigate,
   workspaceClasses,
   WorkspaceHeader,
@@ -206,8 +207,7 @@ const AppNoDeps = AppDef.make({
         paletteHighlight:
           count === 0 ? 0 : ($.model.paletteHighlight + delta + count) % count,
       }),
-    PalettePick: ($, { route }) =>
-      $.run(Router.push(AppRoute, route).pipe(Command.asNoop)),
+    PalettePick: ($, { route }) => $.run(pickPaletteRoute(route)),
     PaletteQuery: ($, { value }) =>
       $.evolve({ paletteHighlight: 0, paletteQuery: value }),
     ToggleChat: ($) => $.evolve({ chatOpen: !$.model.chatOpen }),

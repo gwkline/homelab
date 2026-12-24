@@ -47,6 +47,33 @@ test("the sidebar Chat link selects Chat even when already at /ask", async ({
     "aria-pressed",
     "true"
   );
+  await views.getByRole("button", { name: "Models" }).click();
+  await page.getByRole("button", { name: "Open menu" }).click();
+  await page.getByRole("link", { exact: true, name: "Chat" }).click();
+  await expect(views.getByRole("button", { name: "Chat" })).toHaveAttribute(
+    "aria-pressed",
+    "true"
+  );
+});
+
+test("the palette Chat command selects Chat without leaving /ask", async ({
+  console,
+  page,
+}) => {
+  await page.goto(`${console.url}/ask`);
+  const views = page.getByRole("group", { name: "Chat views" });
+  await views.getByRole("button", { name: "Models" }).click();
+  await page.getByRole("button", { name: /Search/u }).click();
+  await page.getByRole("combobox", { name: "Search commands" }).fill("Chat");
+  await page.getByRole("option", { exact: true, name: "Chat" }).click();
+  await expect(page).toHaveURL(`${console.url}/ask`);
+  await expect(
+    page.getByRole("dialog", { name: "Command palette" })
+  ).toBeHidden();
+  await expect(views.getByRole("button", { name: "Chat" })).toHaveAttribute(
+    "aria-pressed",
+    "true"
+  );
 });
 
 test("lists models and saves email only when an operator flags a corrected prediction", async ({

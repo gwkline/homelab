@@ -1,5 +1,6 @@
 import { SkipLink } from "@homelab/design/Accessibility";
 import { Icon } from "@homelab/design/Icon";
+import { Command, Component, Router } from "effect/ui";
 import type { Html } from "effect/ui/html";
 import type { Input } from "effect/ui/View";
 
@@ -29,7 +30,17 @@ export const openChatWorkspace = {
   chatTab: "chat",
   mobileMenuOpen: false,
   narrowChat: true,
+  paletteOpen: false,
 } as const;
+
+export const pickPaletteRoute = (route: AppRoute) =>
+  Router.push(AppRoute, route).pipe(
+    Command.map((outcome) =>
+      route._tag === "Ask" && outcome === "navigated"
+        ? AppMessage.ChatOpened()
+        : Component.noop
+    )
+  );
 const openMobileMenu = afterScheduledFocus(
   focusMobileMenuClose,
   AppMessage.ToggleMobileMenu
