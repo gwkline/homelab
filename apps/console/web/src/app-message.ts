@@ -14,5 +14,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   PaletteMove: { count: Schema.Finite, delta: Schema.Finite },
   PalettePick: { route: AppRoute },
   PaletteQuery: { value: Schema.String },
+  ToggleChat: {},
   ToggleMobileMenu: {},
+  ToggleWorkspace: {},
 });

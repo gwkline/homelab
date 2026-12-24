@@ -117,6 +117,107 @@
   height: 100%;
 }
 
+.workspace {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(17rem, 32%) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+  min-width: 0;
+}
+
+.workspace-chat {
+  min-width: 0;
+  overflow: auto;
+  padding: var(--s4);
+  border-inline-end: var(--hairline) solid var(--border);
+  background: var(--surface);
+}
+
+.workspace-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  margin-block-end: var(--s4);
+}
+
+.workspace-links a:any-link {
+  color: var(--fg-muted);
+  padding: var(--s2) var(--s3);
+  border-radius: var(--r-sm);
+  text-decoration: none;
+}
+
+.workspace-links a:any-link:hover,
+.workspace-links a:any-link[aria-current] {
+  background: var(--surface-muted);
+  color: var(--fg);
+}
+
+.workspace-links a[aria-current] {
+  font-weight: var(--weight-semibold);
+}
+
+.workspace-skip {
+  display: contents;
+}
+
+.workspace-toggle.button {
+  flex: none;
+}
+
+.workspace-toggle-narrow.button {
+  display: none;
+}
+
+@media (width > 60rem) {
+  .workspace.workspace-chat-collapsed {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .workspace-chat-collapsed > .workspace-chat,
+  .workspace-chat-collapsed > a[href="#workspace-chat"] {
+    display: none;
+  }
+}
+
+@media (width <= 60rem) {
+  .workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .workspace-chat {
+    border-inline-end: 0;
+  }
+
+  .workspace:not(.workspace-narrow-chat) > .workspace-chat,
+  .workspace-skip:not(.workspace-narrow-chat) > a[href="#workspace-chat"],
+  .workspace-narrow-chat > .workspace-panel,
+  .workspace-narrow-chat > a[href="#main"],
+  .workspace-toggle-wide.button {
+    display: none;
+  }
+
+  .workspace-toggle-narrow.button {
+    display: inline-flex;
+  }
+}
+
+@media (width <= 26rem) {
+  .console-header .palette-trigger {
+    min-width: 0;
+  }
+
+  .workspace-toggle-narrow.button {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+  }
+
+  .workspace-toggle-label {
+    display: none;
+  }
+}
+
 .console-header {
   display: flex;
   align-items: center;

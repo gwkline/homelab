@@ -1,0 +1,132 @@
+import { SkipLink } from "@homelab/design/Accessibility";
+import { Icon } from "@homelab/design/Icon";
+import type { Html } from "effect/ui/html";
+import type { Input } from "effect/ui/View";
+
+import { AppMessage } from "../app-message.ts";
+import { AppRoute } from "../registry/routes.ts";
+import { PanelLinks } from "./panel-links.ts";
+import { afterScheduledFocus } from "./route-helpers.ts";
+import { SearchTrigger } from "./search-trigger.ts";
+import {
+  focusMobileMenuClose,
+  focusMobileMenuToggle,
+  MobileMenuToggle,
+} from "./sidebar.ts";
+
+type Message = typeof AppMessage.Type;
+
+export const closeMobileMenu = afterScheduledFocus(
+  focusMobileMenuToggle,
+  AppMessage.CloseMobileMenu
+);
+const openMobileMenu = afterScheduledFocus(
+  focusMobileMenuClose,
+  AppMessage.ToggleMobileMenu
+);
+
+export const WorkspaceHeader = <R>(
+  h: Html.H<Message>,
+  model: {
+    readonly chatOpen: boolean;
+    readonly mobileMenuOpen: boolean;
+    readonly narrowChat: boolean;
+  },
+  openPalette: () => Message,
+  statusbar: Input<Message, R>
+) =>
+  h.div.class("console-header").children(
+    MobileMenuToggle(h, {
+      expanded: model.mobileMenuOpen,
+      onClose: closeMobileMenu,
+      onOpen: openMobileMenu,
+    }),
+    h.button
+      .class(
+        "button",
+        "button-secondary",
+        "button-sm",
+        "workspace-toggle",
+        "workspace-toggle-wide"
+      )
+      .attrs({
+        "aria-controls": "workspace-chat",
+        "aria-expanded": model.chatOpen ? "true" : "false",
+        "aria-label": model.chatOpen ? "Hide chat" : "Show chat",
+        type: "button",
+      })
+      .on("click", () => AppMessage.ToggleChat())
+      .children(Icon(h, { name: "messageSquare" }), "Chat"),
+    h.button
+      .class(
+        "button",
+        "button-secondary",
+        "button-sm",
+        "workspace-toggle",
+        "workspace-toggle-narrow"
+      )
+      .attrs({
+        "aria-controls": "workspace-chat main",
+        "aria-label": model.narrowChat ? "Show Console panel" : "Show chat",
+        type: "button",
+      })
+      .on("click", () => AppMessage.ToggleWorkspace())
+      .children(
+        Icon(h, {
+          name: model.narrowChat ? "layoutDashboard" : "messageSquare",
+        }),
+        h.span
+          .class("workspace-toggle-label")
+          .children(model.narrowChat ? "Panel" : "Chat")
+      ),
+    SearchTrigger(h, openPalette),
+    statusbar
+  );
+
+export const workspaceClasses = (model: {
+  readonly chatOpen: boolean;
+  readonly narrowChat: boolean;
+}) =>
+  [
+    !model.chatOpen && "workspace-chat-collapsed",
+    model.narrowChat && "workspace-narrow-chat",
+  ] as const;
+
+export const WorkspaceSkipLinks = <M>(
+  h: Html.H<M>,
+  model: Parameters<typeof workspaceClasses>[0]
+) =>
+  h.div
+    .class("workspace-skip", ...workspaceClasses(model))
+    .children(
+      SkipLink(h, { label: "Skip to chat", target: "#workspace-chat" }),
+      SkipLink(h)
+    );
+
+export const ChatWorkspace = <M>(
+  h: Html.H<M>,
+  {
+    chat,
+    models,
+    showModels,
+  }: {
+    readonly chat: Input<M>;
+    readonly models: Input<M>;
+    readonly showModels: boolean;
+  }
+) =>
+  h.section
+    .attrs({
+      "aria-label": "Chat workspace",
+      id: "workspace-chat",
+      tabindex: "0",
+    })
+    .class("workspace-chat")
+    .children(
+      PanelLinks(h, "Chat views", [
+        { href: AppRoute.Ask.href(), label: "Chat", selected: !showModels },
+        { href: AppRoute.Models.href(), label: "Models", selected: showModels },
+      ]),
+      h.div.attrs({ hidden: showModels ? "" : undefined }).children(chat),
+      models
+    );

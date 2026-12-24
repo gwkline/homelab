@@ -56,7 +56,7 @@ export const restoreShellScroll = (container: Element) =>
       number,
       { main: number; table: number; href: string | undefined }
     >();
-    const main = () => container.querySelector<HTMLElement>("main");
+    const main = () => container.querySelector<HTMLElement>("#main");
     const table = () =>
       container.querySelector<HTMLElement>(".machines-wide .table-viewport");
     let cancelFocus: (() => void) | undefined;

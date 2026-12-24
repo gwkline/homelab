@@ -12,6 +12,7 @@ test("pod collection navigation, namespaced identity, filters, sort and reload",
 }) => {
   await page.goto(console.url);
   await page.getByRole("link", { name: "Pods" }).click();
+  await page.getByRole("button", { name: "Hide chat" }).click();
   await expect(page).not.toHaveURL(/filter=|namespace=/u);
   await expect(page.getByRole("heading", { name: "Pods" })).toBeVisible();
   await expect(page.getByRole("table", { name: "Pods" })).toBeVisible();
@@ -54,6 +55,7 @@ test("pod collection navigation, namespaced identity, filters, sort and reload",
   await expect(page.getByRole("row", { name: /builder-7/u })).toBeVisible();
   await expect(page.getByRole("row", { name: /panel/u })).toHaveCount(0);
   await page.reload();
+  await page.getByRole("button", { name: "Hide chat" }).click();
   await expect(page.getByRole("row", { name: /builder-7/u })).toBeVisible();
   await page.goBack();
   await expect(page).toHaveURL(/namespace=sandbox/u);

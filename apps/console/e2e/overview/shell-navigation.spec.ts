@@ -3,6 +3,54 @@ import { expect } from "playwright/test";
 
 import { test } from "../parity/harness.ts";
 
+test("Chat keeps its draft through panel navigation and the Models view", async ({
+  console,
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ height: 900, width: 1280 });
+  await page.goto(console.url);
+  const chat = page.getByRole("region", { name: "Chat workspace" });
+  const main = page.locator("#main");
+  const draft = chat.getByRole("textbox", { name: "Your question" });
+  await expect(main.getByRole("heading", { name: "Overview" })).toBeVisible();
+  await draft.fill("Which machines need attention?");
+  await page
+    .getByRole("navigation", { name: "Console" })
+    .getByRole("link", { name: "Apps" })
+    .click();
+  const apps = main.getByRole("navigation", { name: "Apps views" });
+  await apps.getByRole("link", { name: "Hermes" }).click();
+  await expect(main.getByRole("heading", { name: "Hermes" })).toBeVisible();
+  await apps.getByRole("link", { name: "T3 Code" }).click();
+  await expect(main.getByRole("heading", { name: "T3 Code" })).toBeVisible();
+  const views = chat.getByRole("navigation", { name: "Chat views" });
+  await views.getByRole("link", { name: "Models" }).click();
+  await expect(chat.getByRole("heading", { name: "Models" })).toBeVisible();
+  await expect(main.getByRole("heading", { name: "T3 Code" })).toBeVisible();
+  await views.getByRole("link", { name: "Chat" }).click();
+  await expect(draft).toHaveValue("Which machines need attention?");
+  await page.getByRole("button", { name: "Hide chat" }).click();
+  await expect(chat).toBeHidden();
+  await page.getByRole("button", { name: "Show chat" }).click();
+  await expect(draft).toHaveValue("Which machines need attention?");
+  await page.screenshot({
+    path: testInfo.outputPath("chat-split-desktop.png"),
+  });
+
+  await page.setViewportSize({ height: 844, width: 390 });
+  await expect(main).toBeHidden();
+  await expect(chat).toBeVisible();
+  expect(
+    await chat.evaluate((element) => element.scrollWidth <= element.clientWidth)
+  ).toBe(true);
+  await page.screenshot({
+    path: testInfo.outputPath("chat-workspace-phone.png"),
+  });
+  await page.getByRole("button", { name: "Show Console panel" }).click();
+  await expect(main.getByRole("heading", { name: "T3 Code" })).toBeVisible();
+  await expect(chat).toBeHidden();
+});
+
 test("mobile hamburger opens a left drawer without pushing the page", async ({
   console,
   page,
@@ -87,17 +135,16 @@ test("drawer is accessible at phone sizes and desktop retains the sidebar", asyn
   }
   const links = nav.locator(".sidebar-link");
   await expect(links).toContainText([
+    "Chat",
     "Overview",
     "Apps",
-    "T3 Code",
+    "Storage",
     "Automations",
     "Activity",
     "Issues",
-    "Logs",
     "Knowledge",
     "Machines",
     "Network",
-    "Storage",
     "Pods",
     "Namespaces",
   ]);

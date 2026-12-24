@@ -11,7 +11,7 @@ const follow = async (page: Page, link: Locator) => {
   );
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(destination);
-  await expect(page.locator("main h1")).toBeVisible();
+  await expect(page.locator("#main h1")).toBeVisible();
 };
 
 const back = async (page: Page, link: Locator) => {

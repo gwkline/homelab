@@ -1,5 +1,4 @@
 import { ConsoleAction } from "@homelab/api/console-action";
-import { SkipLink } from "@homelab/design/Accessibility";
 import { IconSprite } from "@homelab/design/Icon";
 import { bindShortcuts } from "@homelab/design/Keyboard";
 import { Schema } from "effect";
@@ -7,8 +6,10 @@ import { Command, Component, Router } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { AppMessage } from "./app-message.ts";
+import { readStream } from "./data/reading.ts";
 import { LazyActionControls } from "./lazy-action-controls.ts";
 import { MachineSavedFilter } from "./machines/saved-filter-decode.ts";
+import { WatchPods } from "./pods/queries.ts";
 import { childrenOf, navEntries } from "./registry/index.ts";
 import { AppRoute } from "./registry/routes.ts";
 import { CommandPaletteLazy } from "./shell/command-palette-lazy.ts";
@@ -22,22 +23,31 @@ import {
   standalonePages,
 } from "./shell/route-helpers.ts";
 import type { StandaloneRoute } from "./shell/route-helpers.ts";
-import { SearchTrigger } from "./shell/search-trigger.ts";
-import {
-  focusMobileMenuClose,
-  focusMobileMenuToggle,
-  MobileMenuBackdrop,
-  MobileMenuToggle,
-  ShellSidebar,
-} from "./shell/sidebar.ts";
+import { MobileMenuBackdrop, ShellSidebar } from "./shell/sidebar.ts";
 import { ShellStatusbar } from "./shell/statusbar.ts";
+import {
+  isChatRoute,
+  panelRouteOf,
+  showIssuesInNav,
+} from "./shell/workspace-state.ts";
+import {
+  ChatWorkspace,
+  closeMobileMenu,
+  workspaceClasses,
+  WorkspaceHeader,
+  WorkspaceSkipLinks,
+} from "./shell/workspace.ts";
 import { Theme, ThemeLayers, ThemeKind } from "./theme.ts";
 
 import "./shell/shell.css";
 
 const AppDef = Html.component({
   children: ($) => ({
-    ...childrenOf($.model.route, $.props.initialSavedFilters),
+    ...childrenOf(
+      $.model.panelRoute,
+      $.props.initialSavedFilters,
+      $.model.route._tag === "Models"
+    ),
     action:
       $.model.action !== null &&
       Component.child(LazyActionControls, {
@@ -83,6 +93,7 @@ const AppDef = Html.component({
         props: {
           highlighted: $.model.paletteHighlight,
           query: $.model.paletteQuery,
+          route: $.model.route,
         },
       }),
     statusbar: Component.child(ShellStatusbar, {}),
@@ -90,10 +101,13 @@ const AppDef = Html.component({
   message: AppMessage,
   model: Schema.Struct({
     action: Schema.NullOr(ConsoleAction),
+    chatOpen: Schema.Boolean,
     mobileMenuOpen: Schema.Boolean,
+    narrowChat: Schema.Boolean,
     paletteHighlight: Schema.Finite,
     paletteOpen: Schema.Boolean,
     paletteQuery: Schema.String,
+    panelRoute: AppRoute,
     recovery: Schema.Boolean,
     route: AppRoute,
   }),
@@ -103,17 +117,21 @@ const AppDef = Html.component({
     initialTheme: ThemeKind,
     route: AppRoute,
   }),
+  queries: { pods: { args: () => ({}), query: WatchPods } },
   reads: { theme: Theme },
 });
 
-const Sidebar = AppDef.fragment((h, route: AppRoute, expanded: boolean) =>
-  ShellSidebar(h, {
-    entries: navEntries,
-    expanded,
-    onClose: closeMobileMenu,
-    onNavigate: closeMobileMenu,
-    route,
-  })
+const Sidebar = AppDef.fragment(
+  (h, route: AppRoute, panelRoute: AppRoute, expanded: boolean) =>
+    ShellSidebar(h, {
+      entries: showIssuesInNav(panelRoute, readStream(h.queries.pods))
+        ? navEntries
+        : navEntries.filter((entry) => entry.label !== "Issues"),
+      expanded,
+      onClose: closeMobileMenu,
+      onNavigate: closeMobileMenu,
+      route,
+    })
 );
 
 const openPalette = afterScheduledFocus(focusPaletteInput, () =>
@@ -121,27 +139,6 @@ const openPalette = afterScheduledFocus(focusPaletteInput, () =>
 );
 const openRecoverySearch = afterScheduledFocus(focusPaletteInput, () =>
   AppMessage.OpenPalette({ recovery: true })
-);
-const closeMobileMenu = afterScheduledFocus(
-  focusMobileMenuToggle,
-  AppMessage.CloseMobileMenu
-);
-const openMobileMenu = afterScheduledFocus(
-  focusMobileMenuClose,
-  AppMessage.ToggleMobileMenu
-);
-
-const ShellHeader = AppDef.fragment(
-  (h, model: { readonly mobileMenuOpen: boolean }) =>
-    h.div.class("console-header").children(
-      MobileMenuToggle(h, {
-        expanded: model.mobileMenuOpen,
-        onClose: closeMobileMenu,
-        onOpen: openMobileMenu,
-      }),
-      SearchTrigger(h, openPalette),
-      h.children.statusbar()
-    )
 );
 
 const StandalonePage = AppDef.fragment((h, route: StandaloneRoute) =>
@@ -153,10 +150,13 @@ const StandalonePage = AppDef.fragment((h, route: StandaloneRoute) =>
 const AppNoDeps = AppDef.make({
   init: ($) => ({
     action: null,
+    chatOpen: true,
     mobileMenuOpen: false,
+    narrowChat: isChatRoute($.props.route),
     paletteHighlight: 0,
     paletteOpen: false,
     paletteQuery: "",
+    panelRoute: panelRouteOf($.props.route),
     recovery: false,
     route: $.props.route,
   }),
@@ -173,7 +173,14 @@ const AppNoDeps = AppDef.make({
     ActionDismissed: ($) => $.evolve({ action: null }),
     ActionPicked: ($, { action }) => $.evolve({ action, paletteOpen: false }),
     ChangedRoute: ($, { route }) =>
-      $.evolve({ mobileMenuOpen: false, paletteOpen: false, route }),
+      $.evolve({
+        chatOpen: isChatRoute(route) || $.model.chatOpen,
+        mobileMenuOpen: false,
+        narrowChat: isChatRoute(route),
+        paletteOpen: false,
+        panelRoute: panelRouteOf(route, $.model.panelRoute),
+        route,
+      }),
     CloseMobileMenu: ($) => $.evolve({ mobileMenuOpen: false }),
     ClosePalette: ($) => $.evolve({ paletteOpen: false }),
     OpenPalette: ($, { recovery }) =>
@@ -192,8 +199,10 @@ const AppNoDeps = AppDef.make({
       $.run(Router.push(AppRoute, route).pipe(Command.asNoop)),
     PaletteQuery: ($, { value }) =>
       $.evolve({ paletteHighlight: 0, paletteQuery: value }),
+    ToggleChat: ($) => $.evolve({ chatOpen: !$.model.chatOpen }),
     ToggleMobileMenu: ($) =>
       $.evolve({ mobileMenuOpen: !$.model.mobileMenuOpen }),
+    ToggleWorkspace: ($) => $.evolve({ narrowChat: !$.model.narrowChat }),
   },
   view: (h, model) =>
     h.div
@@ -206,18 +215,30 @@ const AppNoDeps = AppDef.make({
       )
       .children(
         IconSprite(h),
-        SkipLink(h),
+        WorkspaceSkipLinks(h, model),
         model.mobileMenuOpen ? MobileMenuBackdrop(h, closeMobileMenu) : null,
-        Sidebar(h, model.route, model.mobileMenuOpen),
-        h.div
-          .class("main-col")
-          .children(
-            ShellHeader(h, model),
-            h.main
+        Sidebar(h, model.route, model.panelRoute, model.mobileMenuOpen),
+        h.div.class("main-col").children(
+          WorkspaceHeader(h, model, openPalette, h.children.statusbar()),
+          h.main.class("workspace", ...workspaceClasses(model)).children(
+            ChatWorkspace(h, {
+              chat: h.children.ask({
+                fallback: (state) => lazyFallback(h, state),
+              }),
+              models:
+                model.route._tag === "Models"
+                  ? h.children.models({
+                      fallback: (state) => lazyFallback(h, state),
+                    })
+                  : null,
+              showModels: model.route._tag === "Models",
+            }),
+            h.div
               .attrs({ id: "main", tabindex: "0" })
-              .class("main")
-              .children(pageFor(h, model))
-          ),
+              .class("main", "workspace-panel")
+              .children(pageFor(h, { route: model.panelRoute }))
+          )
+        ),
         model.paletteOpen
           ? h.children.palette({
               fallback: () =>
@@ -237,17 +258,6 @@ const pageFor = AppDef.fragment((h, model: { route: AppRoute }) => {
       fallback: () => h.p.attr("role", "status").children("Opening machine…"),
     });
   }
-  if (model.route._tag === "Machines") {
-    return h.children.list({ fallback: (state) => lazyFallback(h, state) });
-  }
-  if (model.route._tag === "Gallery") {
-    return h.children.gallery({ fallback: (state) => lazyFallback(h, state) });
-  }
-  if (model.route._tag === "Issues") {
-    return h.children.issues({
-      fallback: (state) => lazyFallback(h, state),
-    });
-  }
   if (isStandaloneRoute(model.route)) {
     return StandalonePage(h, model.route);
   }
@@ -262,19 +272,6 @@ const pageFor = AppDef.fragment((h, model: { route: AppRoute }) => {
   if (model.route._tag.startsWith("Namespace")) {
     return h.children.ns({
       fallback: (state) => lazyFallback(h, state),
-    });
-  }
-  if (model.route._tag === "Storage") {
-    return h.children.storage({
-      fallback: (state) => lazyFallback(h, state),
-    });
-  }
-  if (model.route._tag === "Uptime") {
-    return h.children.uptime({ fallback: (state) => lazyFallback(h, state) });
-  }
-  if (model.route._tag === "Workloads") {
-    return h.children.workloads({
-      fallback: () => h.p.attr("role", "status").children("Opening apps…"),
     });
   }
   if (model.route._tag === "Services" || model.route._tag === "Service") {

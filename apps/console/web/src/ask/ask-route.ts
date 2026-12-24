@@ -5,8 +5,8 @@ import type { NavEntry } from "../registry/page.ts";
 export const AskRoute = Route.make("/ask");
 
 export const AskNav: Omit<NavEntry, "href"> = {
-  active: (route) => route._tag === "Ask",
+  active: (route) => route._tag === "Ask" || route._tag === "Models",
   group: "Home",
-  icon: "activity",
-  label: "Ask the homelab",
+  icon: "messageSquare",
+  label: "Chat",
 };

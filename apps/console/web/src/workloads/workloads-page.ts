@@ -1,10 +1,13 @@
 import { PageHeader } from "@homelab/design/PageHeader";
-import { Layer } from "effect";
-import { Command, Component, Router } from "effect/ui";
+import { Layer, Schema } from "effect";
+import { Command, Component, Router, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { readStream } from "../data/reading.ts";
 import { DeployerQueries } from "../get-deployer-status.ts";
 import { AppRoute } from "../registry/routes.ts";
+import { lazyFallback } from "../shell/lazy-fallback.ts";
+import { PanelLinks } from "../shell/panel-links.ts";
 import { WorkloadDetail } from "./workload-detail.ts";
 import { collection } from "./workloads-collection.ts";
 import { inventoryOf, isOwnedRevision } from "./workloads-model.ts";
@@ -142,9 +145,62 @@ const WorkloadsPage = Page.make({
   },
 });
 
-export const WorkloadsPageLive = WorkloadsPage.pipe(
+const WorkloadsPageLive = WorkloadsPage.pipe(
   Component.provide([
     WatchWorkloads.layer.pipe(Layer.provide(WorkloadsClientLive)),
     DeployerQueries,
   ])
 );
+
+const T3Code = Component.lazy("T3CodePage", () =>
+  // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
+  import("../t3code/t3code-page.ts").then((module) => module.T3CodePageLive)
+);
+
+const Hermes = Component.lazy("HermesPage", () =>
+  // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
+  import("../hermes/hermes-page.ts").then((module) => module.HermesPageLive)
+);
+
+export const AppsPageLive = Html.component({
+  children: ({ props }) => ({
+    hermes: props.route._tag === "Hermes" && Component.child(Hermes, {}),
+    t3code: props.route._tag === "T3Code" && Component.child(T3Code, {}),
+    workloads:
+      props.route._tag === "Workloads" &&
+      Component.child(WorkloadsPageLive, {
+        key: props.route.params["*"],
+        props,
+      }),
+  }),
+  message: UiSchema.TaggedEnum({}),
+  model: Schema.Struct({}),
+  name: "AppsPage",
+  props: Schema.Struct({ route: AppRoute }),
+}).make({
+  init: () => ({}),
+  update: {},
+  view: (h) =>
+    h.div.children(
+      PanelLinks(h, "Apps views", [
+        {
+          href: AppRoute.Workloads.href({ params: { "*": "" } }),
+          label: "Inventory",
+          selected: h.props.route._tag === "Workloads",
+        },
+        {
+          href: AppRoute.T3Code.href(),
+          label: "T3 Code",
+          selected: h.props.route._tag === "T3Code",
+        },
+        {
+          href: AppRoute.Hermes.href(),
+          label: "Hermes",
+          selected: h.props.route._tag === "Hermes",
+        },
+      ]),
+      h.children.workloads(),
+      h.children.t3code({ fallback: (state) => lazyFallback(h, state) }),
+      h.children.hermes({ fallback: (state) => lazyFallback(h, state) })
+    ),
+});

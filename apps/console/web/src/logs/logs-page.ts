@@ -14,6 +14,7 @@ import { SearchLogs, SearchLogsLive } from "./search-logs.ts";
 import "./logs.css";
 
 const Message = UiSchema.TaggedEnum({
+  LiveToggled: {},
   NamespaceChanged: { value: LogSearchNamespace },
   QueryChanged: { value: Schema.String },
   SearchSubmitted: {},
@@ -24,6 +25,7 @@ const Page = Html.component({
   message: Message,
   model: Schema.Struct({
     draft: LogSearchInput,
+    live: Schema.Boolean,
     revision: Schema.Natural,
     submitted: Schema.NullOr(LogSearchInput),
   }),
@@ -34,7 +36,7 @@ const Page = Html.component({
       args: ({ model }) =>
         model.submitted === null
           ? undefined
-          : { ...model.submitted, revision: model.revision },
+          : { ...model.submitted, live: model.live, revision: model.revision },
       query: SearchLogs,
     },
   },
@@ -90,10 +92,21 @@ const Results = Page.fragment((h, entries: readonly LogSearchEntry[]) =>
 const Content = Page.make({
   init: () => ({
     draft: { namespace: "" as const, query: "", service: "" },
+    live: false,
     revision: 0,
     submitted: null,
   }),
   update: {
+    LiveToggled: ($) =>
+      $.evolve({
+        live: !$.model.live,
+        revision: $.model.revision + 1,
+        submitted: $.model.submitted ?? {
+          namespace: "",
+          query: "",
+          service: "",
+        },
+      }),
     NamespaceChanged: ($, { value }) =>
       $.evolve({ draft: { ...$.model.draft, namespace: value } }),
     QueryChanged: ($, { value }) =>
@@ -158,6 +171,17 @@ const Content = Page.make({
             }),
             Button(h, { label: "Search", type: "submit", variant: "primary" })
           ),
+        h.div.class("log-feed-controls").children(
+          Button(h, {
+            label: model.live ? "Pause live feed" : "Start live feed",
+            onClick: Message.LiveToggled(),
+          }),
+          h.span.children(
+            model.live
+              ? "Refreshing submitted filters every 10 seconds"
+              : "Live feed paused"
+          )
+        ),
         h.p
           .attrs({ role: failed ? "alert" : "status" })
           .class("log-search-status")
@@ -169,7 +193,7 @@ const Content = Page.make({
           : null
       ),
       layout: "explorer",
-      title: "Logs",
+      title: "Live logs",
     });
   },
 });
