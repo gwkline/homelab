@@ -34,10 +34,14 @@ const run = (fails: (call: string) => boolean = () => false) =>
       expect(options.env?.["KUBECONFIG"]).toMatch(/apps-iac-.*\/kubeconfig$/u);
       expect(options.env?.["APPS_INCLUDE_DEPLOYER_TARGETS"]).toBe("true");
       expect(options.env?.["APPS_IMAGE_DIGESTS"]).toBeUndefined();
+      expect(options.env?.["APPS_ONLY_KINDS"]).toBeUndefined();
       expect(options.env?.["BOOTSTRAP_LOCAL_CLUSTER"]).toBe("apps-iac");
       return { code: fails(call) ? 1 : 0 };
     });
-    const exit = yield* verify({ APPS_IMAGE_DIGESTS: "{}" }, 123).pipe(
+    const exit = yield* verify(
+      { APPS_IMAGE_DIGESTS: "{}", APPS_ONLY_KINDS: "Role" },
+      123
+    ).pipe(
       Effect.provide([spawner, nodeFileSystem]),
       Effect.provide(Kustomize),
       Effect.exit
