@@ -470,6 +470,10 @@ it.live(
           "apps/factory/reviewer/run-reviewer.sh",
           "apps/factory/collector/config.ts",
           "apps/factory/lib/labels.json",
+          "packages/domain/package.json",
+          "packages/process/package.json",
+          "package-lock.json",
+          "apps/hermes/package.json",
           "renovate.json",
         ]) {
           writeFileSync(

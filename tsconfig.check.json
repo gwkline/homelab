@@ -5,6 +5,7 @@
     { "path": "apps/factory/collector" },
     { "path": "apps/factory/github-app" },
     { "path": "apps/factory/medic" },
+    { "path": "apps/factory/reviewer" },
     { "path": "apps/hermes" },
     { "path": "apps/knowledge" },
     { "path": "apps/knowledge-embedder" },

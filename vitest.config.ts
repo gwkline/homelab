@@ -5,6 +5,7 @@ export default defineConfig({
   test: {
     projects: [
       "apps/factory/medic",
+      "apps/factory/reviewer",
       "apps/hermes/vitest.config.ts",
       "deploy/image-policy",
       "deploy/work-docker-vm",

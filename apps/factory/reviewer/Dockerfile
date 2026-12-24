@@ -13,11 +13,13 @@ RUN sh /usr/local/lib/install-kubectl.sh
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY apps/factory/medic/package.json apps/factory/medic/
+COPY apps/factory/reviewer/package.json apps/factory/reviewer/
 COPY packages/domain/package.json packages/domain/
 COPY packages/process/package.json packages/process/
-RUN npm ci -w apps/factory/medic --omit=dev --ignore-scripts --no-audit --no-fund \
+RUN npm ci -w apps/factory/medic -w apps/factory/reviewer --omit=dev --ignore-scripts --no-audit --no-fund \
   && npm cache clean --force
 COPY apps/factory/medic/main.ts apps/factory/medic/repair.ts apps/factory/medic/
+COPY apps/factory/reviewer/reviewer.ts apps/factory/reviewer/
 COPY packages/domain/src/factory-helpers.ts packages/domain/src/
 COPY packages/process/src/ packages/process/src/
 
@@ -28,6 +30,5 @@ COPY apps/factory/reviewer/run-reviewer.sh /reviewer/run-reviewer.sh
 COPY apps/factory/reviewer/run-sweeper.sh /reviewer/run-sweeper.sh
 COPY apps/factory/medic/run-medic.sh /reviewer/run-medic.sh
 RUN chmod +x /reviewer/run-reviewer.sh /reviewer/run-sweeper.sh /reviewer/run-medic.sh
-# The pods' runAsUser.
 USER 1000:1000
-ENTRYPOINT ["/reviewer/run-reviewer.sh"]
+ENTRYPOINT ["node", "/app/apps/factory/reviewer/reviewer.ts"]
