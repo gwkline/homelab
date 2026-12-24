@@ -56,16 +56,16 @@ jobs:
             packages/*/node_modules
             apps/*/node_modules
           key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-full-${{ hashFiles('package-lock.json', 'package.json', 'packages/*/package.json', 'apps/*/package.json') }}
+      - run: npm ci --no-audit --no-fund
+        if: steps.node-modules-cache.outputs.cache-hit != 'true'
       - name: Select affected workspaces
         id: scope
         env:
           GH_TOKEN: ${{ github.token }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
-        run: node scripts/ci-workspaces.mjs scope
-      - run: npm ci --no-audit --no-fund
-        if: steps.node-modules-cache.outputs.cache-hit != 'true'
+        run: node scripts/ci/ci-workspaces.ts scope
       - name: Verify required Console gates
-        run: node scripts/ci-gates.mjs
+        run: node scripts/ci/ci-gates.ts
       # ultracite, then knip on the active application workspaces.
       - name: Lint (including Console)
         run: npm run lint
@@ -88,7 +88,7 @@ jobs:
         run: |
           # Restored outputs may be newer than this checkout; still compare input contents.
           find apps packages -name node_modules -prune -o -name tsconfig.tsbuildinfo -exec touch -t 200001010000 {} +
-          node scripts/ci-workspaces.mjs typecheck
+          node scripts/ci/ci-workspaces.ts typecheck
       - name: ESM only
         run: |
           if grep -rn --include='*.ts' --include='*.tsx' --include='*.mjs' --include='*.js' \
@@ -180,20 +180,12 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
-      - name: Select affected workspaces
-        id: scope
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-        run: node scripts/ci-workspaces.mjs scope
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         id: setup-node
-        if: steps.scope.outputs.workspaces != '[]'
         with:
           node-version: 24
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         id: node-modules-cache
-        if: steps.scope.outputs.workspaces != '[]'
         with:
           path: |
             node_modules
@@ -201,7 +193,13 @@ jobs:
             apps/*/node_modules
           key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-full-${{ hashFiles('package-lock.json', 'package.json', 'packages/*/package.json', 'apps/*/package.json') }}
       - run: npm ci --no-audit --no-fund
-        if: steps.scope.outputs.workspaces != '[]' && steps.node-modules-cache.outputs.cache-hit != 'true'
+        if: steps.node-modules-cache.outputs.cache-hit != 'true'
+      - name: Select affected workspaces
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/ci/ci-workspaces.ts scope
       - name: Install classifier proxy test dependencies
         # A full run leaves the classifier suite to shard 2.
         if: contains(steps.scope.outputs.workspaces, '"deploy/email-classifier"')
@@ -214,7 +212,7 @@ jobs:
         env:
           CI_WORKSPACES: ${{ steps.scope.outputs.workspaces }}
           CI_VITEST_SHARD: ${{ steps.scope.outputs.workspaces == 'all' && '1/2' || '' }}
-        run: node scripts/ci-workspaces.mjs test
+        run: node scripts/ci/ci-workspaces.ts test
 
   unit-tests-shard-2:
     needs: [changes]
@@ -249,7 +247,7 @@ jobs:
         env:
           CI_WORKSPACES: all
           CI_VITEST_SHARD: "2/2"
-        run: node scripts/ci-workspaces.mjs test
+        run: node scripts/ci/ci-workspaces.ts test
 
   # The knowledge suites gated on DATABASE_URL (schema, channels, queue,
   # service lifecycle), against the cluster's Postgres extensions.
@@ -332,12 +330,6 @@ jobs:
           # Full history for the gitleaks mainline scan below.
           fetch-depth: 0
           persist-credentials: false
-      - name: Select affected checks
-        id: scope
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-        run: node scripts/ci-workspaces.mjs scope
       - name: Install pinned linters
         run: |
           ./scripts/install-ci-tools.sh "$RUNNER_TEMP/bin"
@@ -357,6 +349,12 @@ jobs:
       # verify.sh includes TypeScript-backed boundary fixtures.
       - run: npm ci --ignore-scripts --no-audit --no-fund
         if: steps.node-modules-cache.outputs.cache-hit != 'true'
+      - name: Select affected checks
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/ci/ci-workspaces.ts scope
       - run: ./scripts/verify.sh
         env:
           VERIFY_DEPLOYER: ${{ steps.scope.outputs.deployer }}
@@ -587,7 +585,10 @@ jobs:
             /images/*/Dockerfile
             /images/*/Dockerfile.dockerignore
             /scripts/ci/image-scope.ts
-            /scripts/ci-workspaces.mjs
+            /scripts/ci/ci-workspaces.ts
+            /scripts/ci/gate-cli.ts
+            /package.json
+            /package-lock.json
             /tsconfig.check.json
             /apps/*/package.json
             /apps/factory/*/package.json
@@ -600,12 +601,13 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
+      - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Select affected checks
         id: scope
         env:
           GH_TOKEN: ${{ github.token }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
-        run: node scripts/ci-workspaces.mjs scope
+        run: node scripts/ci/ci-workspaces.ts scope
       - id: diff
         env:
           BASE: ${{ steps.scope.outputs.base }}

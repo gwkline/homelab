@@ -1,14 +1,26 @@
 // Inspect only the calls on the element itself. A nested child's label or
 // event handler cannot satisfy its parent's control contract.
+import type { Expression, Node } from "typescript-api/ast";
 import * as is from "typescript-api/ast/is";
 
-const methodsOf = (element, ancestors) => {
-  const methods = new Map();
+type Methods = ReadonlyMap<string, readonly Expression[]>;
+type Attributes = ReadonlySet<string>;
+type Flag = (node: Node, rule: string, detail: string) => void;
+
+const textOf = (node: Node | undefined): string | undefined =>
+  node && "text" in node && typeof node.text === "string"
+    ? node.text
+    : undefined;
+
+const methodsOf = (element: Node, ancestors: readonly Node[]) => {
+  const methods = new Map<string, readonly Expression[]>();
   let receiver = element;
   for (let i = ancestors.length - 1; i > 0; i -= 2) {
     const access = ancestors[i];
     const call = ancestors[i - 1];
     if (
+      !access ||
+      !call ||
       !is.isPropertyAccessExpression(access) ||
       access.expression !== receiver ||
       !is.isCallExpression(call) ||
@@ -26,12 +38,15 @@ const methodsOf = (element, ancestors) => {
   return methods;
 };
 
-const attributesOf = (methods) => {
-  const names = new Set();
+const attributesOf = (methods: Methods) => {
+  const names = new Set<string>();
   const attrs = methods.get("attrs")?.[0];
   if (attrs && is.isObjectLiteralExpression(attrs)) {
     for (const field of attrs.properties) {
-      names.add(field.name?.text);
+      const name = "name" in field ? textOf(field.name) : undefined;
+      if (name !== undefined) {
+        names.add(name);
+      }
     }
   }
   const attr = methods.get("attr")?.[0];
@@ -52,18 +67,25 @@ const controls = new Set([
 const statusClass =
   /^(?:status|(?:[\w-]+[-_])?(?:badge|status-dot|status-pill))$/u;
 
-const checkButton = (methods, attrs, node, flag) => {
+const eventOf = (methods: Methods) => textOf(methods.get("on")?.[0]);
+
+const checkButton = (
+  methods: Methods,
+  attrs: Attributes,
+  node: Node,
+  flag: Flag
+) => {
   const classes = methods.get("class") ?? [];
   const styled =
-    classes.some((arg) => arg.text === "button") &&
+    classes.some((arg) => textOf(arg) === "button") &&
     classes.some((arg) =>
-      /^button-(?:primary|secondary|ghost|danger)$/u.test(arg.text)
+      /^button-(?:primary|secondary|ghost|danger)$/u.test(textOf(arg) ?? "")
     ) &&
-    classes.some((arg) => /^button-(?:sm|md|lg)$/u.test(arg.text));
+    classes.some((arg) => /^button-(?:sm|md|lg)$/u.test(textOf(arg) ?? ""));
   const toggle = attrs.has("aria-pressed") || attrs.has("aria-expanded");
   if (
     !attrs.has("type") ||
-    (!styled && !(toggle && methods.get("on")?.[0]?.text === "click"))
+    (!styled && !(toggle && eventOf(methods) === "click"))
   ) {
     flag(
       node,
@@ -72,15 +94,27 @@ const checkButton = (methods, attrs, node, flag) => {
     );
   }
 };
-const inputType = (methods) =>
-  methods
-    .get("attrs")?.[0]
-    ?.properties?.find((field) => field.name?.text === "type")?.initializer
-    ?.text;
-const eventOf = (methods) => methods.get("on")?.[0]?.text;
-const namedField = (attrs) =>
+const inputType = (methods: Methods) => {
+  const args = methods.get("attrs")?.[0];
+  if (!args || !is.isObjectLiteralExpression(args)) {
+    return;
+  }
+  const field = args.properties.find(
+    (item) => "name" in item && textOf(item.name) === "type"
+  );
+  return field && "initializer" in field
+    ? textOf(field.initializer)
+    : undefined;
+};
+const namedField = (attrs: Attributes) =>
   attrs.has("aria-label") || attrs.has("aria-labelledby");
-const checkField = (tag, methods, attrs, node, flag) => {
+const checkField = (
+  tag: string,
+  methods: Methods,
+  attrs: Attributes,
+  node: Node,
+  flag: Flag
+) => {
   const event = eventOf(methods);
   const named = namedField(attrs);
   const controlled = attrs.has("value") || methods.has("value");
@@ -96,7 +130,7 @@ const checkField = (tag, methods, attrs, node, flag) => {
       attrs.has("data-filter") &&
       controlled &&
       event === "input" &&
-      ["text", "search"].includes(type)
+      (type === "text" || type === "search")
     ) {
       return;
     }
@@ -116,7 +150,11 @@ const checkField = (tag, methods, attrs, node, flag) => {
   );
 };
 
-export const checkConsolePattern = (node, ancestors, flag) => {
+export const checkConsolePattern = (
+  node: Node,
+  ancestors: readonly Node[],
+  flag: Flag
+) => {
   if (
     is.isCallExpression(node) &&
     is.isPropertyAccessExpression(node.expression) &&

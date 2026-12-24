@@ -4,7 +4,7 @@ The map of the rebuild: which package owns which kind of code, which way depende
 
 ## Package list and allowed dependency directions
 
-Arrows read "may import". Anything not listed is forbidden; the `scripts/boundaries.mjs` gate (SP-04) enforces this list mechanically.
+Arrows read "may import". Anything not listed is forbidden; the `scripts/ci/boundaries.ts` gate (SP-04) enforces this list mechanically.
 
 ```
 effect                      (imported by everything; nothing imports us from it)
