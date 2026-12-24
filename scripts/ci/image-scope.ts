@@ -2,6 +2,11 @@ import { execFileSync } from "node:child_process";
 import { existsSync, globSync, readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 
+import { NodeRuntime, NodeServices } from "@effect/platform-node";
+import { Console, Data, Effect, FileSystem, Schema } from "effect";
+
+import { isMain, runCommand } from "./gate-cli.ts";
+
 interface Image {
   customIgnore?: boolean;
   dir: string;
@@ -190,24 +195,30 @@ export const selectImages = (
 const git = (...args: string[]) =>
   execFileSync("git", args, { encoding: "utf-8" });
 
-if (import.meta.main) {
-  const [base] = process.argv.slice(2);
+class MissingImageScopeOutput extends Data.TaggedError(
+  "MissingImageScopeOutput"
+)<{
+  readonly message: string;
+}> {}
+
+const runImageScope = Effect.fnUntraced(function* runImageScope(
+  base: string | undefined,
+  outputPath?: string
+) {
+  const options = { cwd: process.cwd() };
   let paths: string[] | null = null;
   if (base) {
-    try {
-      paths = git(
-        "diff",
-        "--no-renames",
-        "--name-only",
-        "-z",
-        base,
-        "HEAD",
-        "--"
+    const diff = yield* Effect.result(
+      runCommand(
+        "git",
+        ["diff", "--no-renames", "--name-only", "-z", base, "HEAD", "--"],
+        options
       )
-        .split("\0")
-        .filter(Boolean);
-    } catch {
-      console.warn("Base diff unavailable; rebuilding all images");
+    );
+    if (diff._tag === "Success") {
+      paths = diff.success.split("\0").filter(Boolean);
+    } else {
+      yield* Console.warn("Base diff unavailable; rebuilding all images");
     }
   }
   const images = globSync([
@@ -224,5 +235,51 @@ if (import.meta.main) {
   const selected = selectImages(images, paths, (ref, path) =>
     git("show", `${ref === "base" ? base : "HEAD"}:${path}`)
   ).map(({ dir }) => ({ dir, name: dir.replace(/^(?:apps|images)\//u, "") }));
-  console.log(JSON.stringify(selected));
+  const json = yield* Schema.encodeEffect(
+    Schema.fromJsonString(
+      Schema.Array(Schema.Struct({ dir: Schema.String, name: Schema.String }))
+    )
+  )(selected);
+  yield* Console.log(json);
+  if (outputPath !== undefined) {
+    const renovate =
+      !base ||
+      (yield* Effect.result(
+        runCommand(
+          "git",
+          ["diff", "--quiet", base, "HEAD", "--", "renovate.json"],
+          options
+        )
+      ))._tag === "Failure";
+    const fs = yield* FileSystem.FileSystem;
+    yield* fs.writeFileString(
+      outputPath,
+      `images=${json}\n${renovate ? "renovate=true\n" : ""}`,
+      { flag: "a" }
+    );
+  }
+});
+
+const main = Effect.fnUntraced(function* main(
+  args: readonly string[],
+  outputPath: string | undefined
+) {
+  const [command, base] = args;
+  if (command === "--github-output") {
+    if (!outputPath) {
+      return yield* new MissingImageScopeOutput({
+        message: "GITHUB_OUTPUT is required",
+      });
+    }
+    return yield* runImageScope(base, outputPath);
+  }
+  return yield* runImageScope(command);
+});
+
+if (isMain(import.meta.url)) {
+  NodeRuntime.runMain(
+    main(process.argv.slice(2), process.env.GITHUB_OUTPUT).pipe(
+      Effect.provide(NodeServices.layer)
+    )
+  );
 }
