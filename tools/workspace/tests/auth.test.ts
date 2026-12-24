@@ -110,6 +110,10 @@ it.effect(
         encoding: "utf-8",
       });
       assert.equal(prompted.stdout, "env-token\n");
+      const username = spawnSync("sh", [askpass, "Username for 'x':"], {
+        encoding: "utf-8",
+      });
+      assert.equal(username.stdout, "x-access-token\n");
     })
 );
 

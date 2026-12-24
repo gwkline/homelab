@@ -59,7 +59,7 @@ export const tick = Effect.fnUntraced(function* tick({
   const fs = yield* FileSystem.FileSystem;
   const primary = env.FACTORY_LIB_DIR || "/usr/local/lib/factory";
   const directory = (yield* fs
-    .exists(path.join(primary, "factory.sh"))
+    .exists(path.join(primary, "labels.json"))
     .pipe(Effect.orElseSucceed(() => false)))
     ? primary
     : libraryFallback;
@@ -68,9 +68,7 @@ export const tick = Effect.fnUntraced(function* tick({
     fs.readFileString(labelPath).pipe(Effect.flatMap(decodeLabels))
   );
   if (Result.isFailure(labels)) {
-    yield* Console.error(
-      `factory.sh: cannot read the label list from ${labelPath}`
-    );
+    yield* Console.error(`cannot read the label list from ${labelPath}`);
     return 78;
   }
   const repo = env.FACTORY_REPO;

@@ -1,0 +1,241 @@
+import { readFileSync } from "node:fs";
+
+import { NodeServices } from "@effect/platform-node";
+import { assert, expect, layer } from "@effect/vitest";
+import { ProcessLive } from "@homelab/process/live";
+import { Effect, Layer, Schema } from "effect";
+
+import { deployerTargets, isDeployerTarget } from "../src/deployer-boundary.ts";
+import { coreModules, knowledgeModule, renderModule } from "../src/modules.ts";
+import {
+  ImageDigest,
+  ImageDigests,
+  kustomize,
+  objectId,
+  parseObjects,
+  pinImages,
+  repoRoot,
+} from "../src/objects.ts";
+import type { KubeObject } from "../src/objects.ts";
+import { applyBatches, renderApps } from "../src/stack.ts";
+
+const Live = Layer.provideMerge(ProcessLive, NodeServices.layer);
+const RENDER_TIMEOUT = 60_000;
+const byId = (objects: readonly KubeObject[]) =>
+  objects.toSorted((left, right) =>
+    objectId(left).localeCompare(objectId(right))
+  );
+
+const expectedDeployerTargets = () => {
+  const source = readFileSync(
+    new URL("deploy/deployer/src/deploy.ts", repoRoot),
+    "utf-8"
+  );
+  const desktopBase = /const desktopBase = "(?<base>[^"]+)"/u.exec(source)
+    ?.groups?.["base"];
+  const targets = /const targets = \[(?<targets>[\s\S]*?)\] as const;/u.exec(
+    source
+  )?.groups?.["targets"];
+  expect(desktopBase).toBeDefined();
+  expect(targets).toBeDefined();
+  return [...(targets ?? "").matchAll(/\[(?<row>[^\]]+)\]/gu)].map(
+    ({ groups }) => {
+      const entries = [
+        ...(groups?.["row"] ?? "").matchAll(/"(?<quoted>[^"]+)"|desktopBase/gu),
+      ].map((entry) => entry.groups?.["quoted"] ?? desktopBase ?? "");
+      const [base = "", ...kinds] = entries;
+      return { base, kinds };
+    }
+  );
+};
+
+const appRepo = "ghcr.io/gwkline/homelab/console";
+const initRepo = "registry.example:5000/tools/init";
+const digest = `sha256:${"a".repeat(64)}`;
+const appPin = `${appRepo}@${digest}`;
+const initPin = `${initRepo}@${digest}`;
+const decodePins = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(ImageDigests)
+);
+const pinConfig = JSON.stringify({ [appRepo]: appPin, [initRepo]: initPin });
+const mismatchedRepo = JSON.stringify({ [appRepo]: initPin });
+
+const workload = (
+  kind: string,
+  appImage: string,
+  initImage: string
+): KubeObject => {
+  const template = {
+    metadata: { labels: { app: "example" } },
+    spec: {
+      containers: [
+        { image: appImage, name: "example" },
+        { image: "busybox:1", name: "unchanged" },
+      ],
+      initContainers: [{ image: initImage, name: "init" }],
+      serviceAccountName: "example",
+    },
+  };
+  return {
+    apiVersion:
+      kind === "Deployment" || kind === "StatefulSet" ? "apps/v1" : "batch/v1",
+    kind,
+    metadata: { name: "example", namespace: "agents" },
+    spec:
+      kind === "CronJob"
+        ? { jobTemplate: { spec: { template } }, schedule: "0 * * * *" }
+        : { template },
+  };
+};
+
+layer(Live, { timeout: "60 seconds" })("app stack manifests", (test) => {
+  test.effect(
+    "matches every object in the home base, including its cross-base replacement",
+    () =>
+      Effect.gen(function* parity() {
+        const rendered = yield* Effect.forEach(coreModules, renderModule);
+        const actual = rendered.flatMap(({ objects }) => objects);
+        const expected = yield* kustomize("clusters/home/base");
+        expect(actual.length).toBeGreaterThan(0);
+        expect(byId(actual)).toEqual(byId(expected));
+      }),
+    RENDER_TIMEOUT
+  );
+
+  test.effect(
+    "uses unique Alchemy IDs for core and knowledge objects",
+    () =>
+      Effect.gen(function* uniqueIds() {
+        const ids = (yield* renderApps({ includeDeployerTargets: true }))
+          .flat()
+          .map(objectId);
+        expect(ids.length).toBeGreaterThan(0);
+        expect(new Set(ids).size).toBe(ids.length);
+      }),
+    RENDER_TIMEOUT
+  );
+
+  test.effect(
+    "matches the deployer's exact ownership and excludes it by default",
+    () =>
+      Effect.gen(function* ownership() {
+        const targets = expectedDeployerTargets();
+        expect(targets.length).toBeGreaterThan(0);
+        expect(deployerTargets).toEqual(
+          Object.fromEntries(targets.map(({ base, kinds }) => [base, kinds]))
+        );
+        const modules = [...coreModules, knowledgeModule];
+        const all = yield* Effect.forEach(modules, renderModule);
+        expect(
+          targets.filter(
+            ({ base }) => !modules.some((module) => module.base === base)
+          )
+        ).toEqual([]);
+        const expected = all.flatMap(({ module, objects }) =>
+          objects.filter(({ kind }) =>
+            targets.some(
+              ({ base, kinds }) => base === module.base && kinds.includes(kind)
+            )
+          )
+        );
+        const classified = all.flatMap(({ module, objects }) =>
+          objects.filter((object) => isDeployerTarget(module, object))
+        );
+        expect(expected.length).toBeGreaterThan(0);
+        expect(byId(classified)).toEqual(byId(expected));
+
+        const ownedIds = new Set(expected.map(objectId));
+        const normal = (yield* renderApps()).flat();
+        const optIn = (yield* renderApps({
+          includeDeployerTargets: true,
+        })).flat();
+        expect(
+          normal.filter((object) => ownedIds.has(objectId(object)))
+        ).toEqual([]);
+        expect(byId(optIn)).toEqual(
+          byId(all.flatMap(({ objects }) => objects))
+        );
+        expect(byId(normal)).toEqual(
+          byId(
+            all
+              .filter(({ module }) => module !== knowledgeModule)
+              .flatMap(({ objects }) => objects)
+              .filter((object) => !ownedIds.has(objectId(object)))
+          )
+        );
+      }),
+    RENDER_TIMEOUT
+  );
+
+  test.effect(
+    "puts all namespaces before application batches without changing module order",
+    () =>
+      Effect.gen(function* order() {
+        const [namespaceA, namespaceB, deployment, service] =
+          yield* parseObjects(`
+apiVersion: v1
+kind: Namespace
+metadata: { name: first }
+---
+apiVersion: v1
+kind: Namespace
+metadata: { name: later }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: app, namespace: later }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: app, namespace: later }
+`);
+        assert(namespaceA && namespaceB && deployment && service);
+        expect(
+          applyBatches([[namespaceA], [deployment], [], [namespaceB, service]])
+        ).toEqual([[namespaceA, namespaceB], [deployment], [service]]);
+        expect(applyBatches([])).toEqual([]);
+      })
+  );
+
+  test.effect("accepts only bare repository digest references", () =>
+    Effect.gen(function* digestRefs() {
+      const decode = Schema.decodeUnknownEffect(ImageDigest);
+      expect(yield* decode(appPin)).toBe(appPin);
+      expect(yield* decode(initPin)).toBe(initPin);
+      for (const ref of [
+        appRepo,
+        `${appRepo}:latest`,
+        `${appRepo}:latest@${digest}`,
+        `${appRepo}@sha256:abc`,
+        `${appPin}\n`,
+      ]) {
+        expect(yield* Effect.flip(decode(ref))).toBeDefined();
+      }
+      expect(yield* Effect.flip(decodePins(mismatchedRepo))).toBeDefined();
+      expect(yield* Effect.flip(decodePins("not JSON"))).toBeDefined();
+    })
+  );
+
+  test.effect(
+    "pins container and init images in Deployments, StatefulSets, Jobs and CronJobs",
+    () =>
+      Effect.gen(function* pinWorkloads() {
+        const pins = yield* decodePins(pinConfig);
+        for (const kind of ["Deployment", "StatefulSet", "Job", "CronJob"]) {
+          const original = workload(
+            kind,
+            `${appRepo}:latest`,
+            `${initRepo}@sha256:${"b".repeat(64)}`
+          );
+          expect(yield* pinImages(original, pins)).toEqual(
+            workload(kind, appPin, initPin)
+          );
+          expect(yield* pinImages(original, yield* decodePins("{}"))).toBe(
+            original
+          );
+        }
+        const malformed = { ...workload("Job", appRepo, initRepo), spec: {} };
+        expect(yield* Effect.flip(pinImages(malformed, pins))).toBeDefined();
+      })
+  );
+});

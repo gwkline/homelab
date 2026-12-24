@@ -5,16 +5,13 @@ import type { WorkspaceSettings } from "./config.ts";
 import type { WorkspaceError } from "./errors.ts";
 import { workspaceError } from "./errors.ts";
 
-// The port of apps/shared/workspace-lib.sh's `sync_repos`. A repo that is
-// already cloned is fast-forwarded and never rewritten; any git failure is a
-// report line, not a thrown error, because the old library kept going with
-// whatever copy it had.
+// Existing clones are fast-forwarded, never rewritten. Git failures are
+// reported so sync can continue with the remaining repositories.
 
 export const REPOS_DIRECTORY = "repos";
 const DEFAULT_REPO_TIMEOUT_MS = 600_000;
 
-// Which git command the result came from, so the report can keep the old
-// library's two-line failure output without re-deriving it.
+// The Git operation determines which status and failure lines to report.
 export const RepoActionSchema = Schema.Literals(["clone", "pull"]);
 export type RepoAction = typeof RepoActionSchema.Type;
 

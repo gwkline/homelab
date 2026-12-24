@@ -23,8 +23,8 @@ COPY apps/factory/reviewer/reviewer.ts apps/factory/reviewer/run-sweeper.ts apps
 COPY packages/domain/src/factory-helpers.ts packages/domain/src/
 COPY packages/process/src/ packages/process/src/
 
-# Shared factory shell library and label list (apps/factory/lib).
-COPY apps/factory/lib/factory.sh apps/factory/lib/labels.json /usr/local/lib/factory/
+# Shared Factory lifecycle labels.
+COPY apps/factory/lib/labels.json /usr/local/lib/factory/
 WORKDIR /reviewer
 COPY apps/factory/reviewer/run-reviewer.sh /reviewer/run-reviewer.sh
 COPY apps/factory/reviewer/run-sweeper.sh /reviewer/run-sweeper.sh

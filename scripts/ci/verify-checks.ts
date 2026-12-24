@@ -575,17 +575,20 @@ const isValidPhotosService = (
   spec: Record<string, unknown>
 ): boolean => {
   const ports = asArray(spec.ports);
+  const { externalIPs } = spec;
   return (
     Object.keys(annotations).length === 0 &&
     spec.type === "ClusterIP" &&
-    asArray(spec.externalIPs).length === 0 &&
+    (isNullish(externalIPs) ||
+      externalIPs === false ||
+      isDeepStrictEqual(externalIPs, [])) &&
     isNullish(spec.loadBalancerClass) &&
     ports.every((port) => isNullish(asRecord(port).nodePort))
   );
 };
 
 const isValidTailnetIngress = (
-  tags: string,
+  tags: unknown,
   spec: Record<string, unknown>
 ): boolean => {
   const hosts = asArray(spec.tls).flatMap((entry) =>
@@ -601,7 +604,7 @@ const isValidTailnetIngress = (
 };
 
 const isValidTailnetService = (
-  tags: string,
+  tags: unknown,
   annotations: Record<string, unknown>
 ): boolean => {
   const hostname = annotations["tailscale.com/hostname"];
@@ -615,10 +618,11 @@ const isValidTailnetService = (
 
 export const isTailnetValid = (doc: K8sObject): boolean => {
   const annotations = asRecord(doc.metadata?.annotations);
-  if ("tailscale.com/funnel" in annotations) {
+  if (Object.hasOwn(annotations, "tailscale.com/funnel")) {
     return false;
   }
-  const tags = asString(annotations["tailscale.com/tags"]) ?? "";
+  const rawTags = annotations["tailscale.com/tags"];
+  const tags = isNullish(rawTags) || rawTags === false ? "" : rawTags;
   const spec = asRecord(doc.spec);
   if (doc.metadata?.namespace === "photos") {
     if (doc.kind === "Ingress") {

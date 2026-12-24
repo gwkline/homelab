@@ -81,7 +81,7 @@ export const FactoryCheckConclusion = Schema.Literals([
 ]);
 export type FactoryCheckConclusion = typeof FactoryCheckConclusion.Type;
 
-// The four verdicts classify_checks can reach (apps/factory/lib/factory.sh).
+// The four verdicts returned by the Factory check classifier.
 // An empty or unreadable run list is pending, never green.
 export const FactoryCheckVerdict = Schema.Literals([
   "green",

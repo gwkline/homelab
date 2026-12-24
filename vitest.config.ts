@@ -28,6 +28,7 @@ export default defineConfig({
       "models/gavin-voice",
       "apps/console/vitest.config.ts",
       "apps/factory/orchestrator",
+      "tools/apps-iac",
       "tools/bootstrap-iac",
       "tools/egress-smoke",
       "tools/failover-drill",

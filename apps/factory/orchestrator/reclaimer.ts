@@ -86,13 +86,13 @@ const read = <A, E, R>(
 const loadLabels = Effect.gen(function* readLabels() {
   const fs = yield* FileSystem.FileSystem;
   const lib = process.env.FACTORY_LIB_DIR || "/usr/local/lib/factory";
-  const dir = (yield* fs.exists(path.join(lib, "factory.sh")))
+  const dir = (yield* fs.exists(path.join(lib, "labels.json")))
     ? lib
     : path.join(import.meta.dirname, "../lib");
   return yield* fs.readFileString(path.join(dir, "labels.json")).pipe(
     Effect.flatMap(decodeLabels),
     Effect.catch(() =>
-      fail(`factory.sh: cannot read the label list from ${dir}/labels.json`, 78)
+      fail(`cannot read the label list from ${dir}/labels.json`, 78)
     )
   );
 });
