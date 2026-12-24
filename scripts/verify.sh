@@ -271,6 +271,9 @@ node_ip="$(KUBECONFIG=/dev/null kubectl label --local -f clusters/home/node/node
 console_api_cidr="$(KUBECONFIG=/dev/null kubectl label --local -f "$work/render/deploy_console_trial.yaml" verify=render -o json | jq -s -r '.[] | select(.kind == "NetworkPolicy" and .metadata.name == "console-kube-api") | .spec.egress[0].to[1].ipBlock.cidr')"
 [[ -n "$node_ip" && "$console_api_cidr" == "$node_ip/32" ]] || fail 'Console trial API egress does not match the home node IP'
 
+echo '==> Console Knowledge access contract'
+./node_modules/.bin/vitest run --root deploy/policies tests/console-knowledge.test.ts
+
 jq -e '
   [.[] | select(.kind == "CronJob" and .metadata.namespace == "agents" and .metadata.name == "deployer") | .spec]
   | length > 0 and all(.[];
@@ -284,15 +287,7 @@ jq -e -L scripts '
   [.[] | select(tailnet_valid | not) | "\(.kind)/\(.metadata.namespace)/\(.metadata.name)"]
   | unique | if length == 0 then true else error(join(", ")) end
 ' "$work/rendered.json" >/dev/null || fail 'unexpected tailnet exposure'
-}
-
-check_kustomize_contracts() {
-  echo '==> Console Knowledge access and Tailnet exposure contracts'
-  local knowledge=policies/tests/console-knowledge.test.ts
-  local exposure=tailscale/tests/exposure.test.ts
-  [[ -f "deploy/$knowledge" ]] || fail "missing contract: deploy/$knowledge"
-  [[ -f "deploy/$exposure" ]] || fail "missing contract: deploy/$exposure"
-  ./node_modules/.bin/vitest run --root deploy "$knowledge" "$exposure"
+./node_modules/.bin/vitest run --root deploy/tailscale tests/exposure.test.ts
 }
 
 check_deployer() {
@@ -461,16 +456,13 @@ check_personal_skills >"$work/out-personal-skills.log" 2>&1 &
 p_ps=$!
 check_kustomize >"$work/out-kustomize.log" 2>&1 &
 p_ku=$!
-check_kustomize_contracts >"$work/out-kustomize-contracts.log" 2>&1 &
-p_kc=$!
 check_deployer >"$work/out-deployer.log" 2>&1 &
 p_de=$!
 check_gitleaks >"$work/out-gitleaks.log" 2>&1 &
 p_gl=$!
 
 failed=0
-for entry in "shellcheck:$p_sc" "static:$p_st" "personal-skills:$p_ps" "kustomize:$p_ku" \
-    "kustomize-contracts:$p_kc" "deployer:$p_de" "gitleaks:$p_gl"; do
+for entry in "shellcheck:$p_sc" "static:$p_st" "personal-skills:$p_ps" "kustomize:$p_ku" "deployer:$p_de" "gitleaks:$p_gl"; do
   name="${entry%%:*}"
   pid="${entry#*:}"
   rc=0
