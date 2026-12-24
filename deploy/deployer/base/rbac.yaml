@@ -1,4 +1,4 @@
-# Apply rights for exactly the kinds deploy.sh's targets keep, per namespace,
+# Apply rights for exactly the kinds the deployer's targets keep, per namespace,
 # plus list/watch on the workloads for rollout status. No secrets, pods/exec,
 # or anything cluster-scoped, and no Roles or RoleBindings: writing those needs
 # escalate/bind, which would make the deployer admin of sandbox. They are

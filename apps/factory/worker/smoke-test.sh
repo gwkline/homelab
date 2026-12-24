@@ -34,9 +34,11 @@ PRIVILEGED=$(find / -xdev -type f -perm /6000 2>/dev/null || true)
 # The agent runs as this user; it must not be able to change what the worker
 # executes or sources after it (#431).
 for f in /usr/local/bin/entrypoint /usr/local/bin/prepare /usr/local/bin/smoke-test \
-  /usr/local/lib/skills-lib.sh /usr/local/bin /usr/local/lib; do
+  /usr/local/lib/skills-lib.sh /usr/local/lib/skills-sync/main.mjs \
+  /usr/local/lib/skills-sync /usr/local/bin /usr/local/lib; do
   [ ! -w "$f" ] || fail "writable by $(id -un): $f"
 done
+[ -x /usr/local/lib/skills-sync/main.mjs ] || fail "skills-sync bundle missing or not executable"
 
 # Pinned verification skills: content sha must match the manifest.
 SKILLS_DIR="${FACTORY_SKILLS_DIR:-/usr/local/share/worker/skills}"

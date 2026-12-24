@@ -14,7 +14,7 @@ import type { Connected, Endpoint } from "./endpoint.ts";
 import { kubernetesError } from "./errors.ts";
 import type { KubernetesError, ResourceEvent } from "./errors.ts";
 import { defaultPolicy, withReconnect } from "./reconnect.ts";
-import type { ReconnectHooks } from "./reconnect.ts";
+import type { ReconnectHooks, ReconnectPolicy } from "./reconnect.ts";
 import type { KindSpec } from "./registry.ts";
 import { eventFor } from "./watch-event.ts";
 
@@ -182,10 +182,11 @@ export const watchKind = <A>(
   client: HttpClient.HttpClient,
   endpoint: Endpoint,
   spec: KindSpec<A>,
-  hooks?: ReconnectHooks | undefined
+  hooks?: ReconnectHooks | undefined,
+  reconnectPolicy: ReconnectPolicy = defaultPolicy
 ): Stream.Stream<ResourceEvent<A>, KubernetesError, FileSystem.FileSystem> =>
   withReconnect(
     () => openAttempt(client, endpoint, spec),
-    defaultPolicy,
+    reconnectPolicy,
     hooks
   );

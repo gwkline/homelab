@@ -347,10 +347,10 @@ export const linkGenerated = (
     const fs = yield* FileSystem.FileSystem;
     const present = yield* isDirectory(store);
     if (!present) {
-      return {
-        removed: [],
-        warnings: [`link source store ${store} missing — nothing to link`],
-      };
+      return yield* skillsError(
+        "io",
+        `link source store ${store} missing — nothing to link`
+      );
     }
     yield* fs
       .makeDirectory(linkDir, { recursive: true })

@@ -1,12 +1,21 @@
 import { Process, expectSuccess } from "@homelab/process";
-import { Equal, Effect, Option, Schema, Stream } from "effect";
-import { Command, Flag } from "effect/cli";
+import {
+  Console,
+  Equal,
+  Effect,
+  Exit,
+  Option,
+  Runtime,
+  Schema,
+  Stream,
+} from "effect";
+import { CliError, CliOutput, Command, Flag } from "effect/cli";
 import { Stdio as StdioTag } from "effect/Stdio";
 import type { Stdio as StdioService } from "effect/Stdio";
 
 import { decodeConfigurationJson, encodeJson } from "./decode.ts";
 import type { ImagePolicyError } from "./errors.ts";
-import { imagePolicyError } from "./errors.ts";
+import { imagePolicyError, reportFailure } from "./errors.ts";
 import { hardenConfiguration } from "./post-renderer.ts";
 import type { MutatingWebhookConfiguration } from "./schema.ts";
 import {
@@ -208,4 +217,28 @@ const hardenCommand = Command.make(
   Command.withDescription("Apply the image webhook status exclusion after Helm")
 );
 
-export const hardenProgram = Command.run(hardenCommand, { version: "0.1.0" });
+const formatter = CliOutput.defaultFormatter({ colors: false });
+const output = CliOutput.layerPresenter({
+  present: (event) =>
+    event._tag === "InvalidInvocation"
+      ? Console.error(formatter.formatErrors(event.errors))
+      : CliOutput.defaultPresenter.present(event),
+});
+
+export const hardenCli = Command.run(hardenCommand, { version: "0.1.0" }).pipe(
+  Effect.provide(output),
+  Effect.tapCause(reportFailure)
+);
+
+export const hardenTeardown: Runtime.Teardown = (exit, onExit) => {
+  const result = Exit.findError(exit);
+  if (
+    result._tag === "Success" &&
+    result.success instanceof CliError.ShowHelp &&
+    result.success.errors.length > 0
+  ) {
+    onExit(2);
+  } else {
+    Runtime.defaultTeardown(exit, onExit);
+  }
+};

@@ -1,22 +1,25 @@
+import { createHash } from "node:crypto";
+import type { BigIntStats } from "node:fs";
+import { stat } from "node:fs/promises";
 import path from "node:path";
-import { DatabaseSync, backup } from "node:sqlite";
+import sqlite, { DatabaseSync } from "node:sqlite";
 
 import {
+  Clock,
   Data,
   Duration,
   Effect,
   FileSystem,
   Option,
+  Predicate,
   Result,
   Schedule,
   Schema,
 } from "effect";
 
-// A port of apps/t3code/agent-state.sh. The pod keeps each agent CLI's state
-// under $HOME; this module mirrors those directories between the container's
-// home and the data PVC. Saves must propagate deletions (a logout stays logged
-// out), copy each file atomically, and copy SQLite databases through SQLite's
-// backup API so a save taken mid-write is never torn.
+// Mirror agent state between the container's home and the data PVC. Saves
+// propagate deletions (a logout stays logged out). SQLite's backup API
+// keeps a snapshot taken mid-write from tearing.
 
 export const AgentStateErrorKinds = Schema.Literals([
   "decode",
@@ -89,26 +92,29 @@ export const DEFAULT_LOCK_PATH = "/tmp/agent-state.lock";
 
 const DATABASE_SUFFIXES = [".db", ".sqlite"] as const;
 const SIDECAR_SUFFIXES = ["-wal", "-shm", "-journal"] as const;
+const MAX_WAL_BYTES = 16 * 1024 * 1024;
+const DEFAULT_MAX_IDLE_SECS = 24 * 60 * 60;
+const NS_PER_MS = 1_000_000;
 
 // chmod takes the permission and setuid bits; the file-type bits above them
 // are not permissions.
-const PERMISSION_MASK = 4095;
+const MODE_BITS = 4096;
 
 const isDatabaseName = (name: string): boolean =>
   DATABASE_SUFFIXES.some((suffix) => name.endsWith(suffix));
 
-// rsync excludes every SQLite shape; the mirror pass must leave them for the
-// backup pass, which removes stale sidecars when it rewrites a database.
+// The mirror pass leaves SQLite files for the backup pass, which removes
+// stale sidecars when it rewrites a database.
 const isSqliteArtifact = (name: string): boolean =>
   isDatabaseName(name) ||
   DATABASE_SUFFIXES.some((suffix) =>
     SIDECAR_SUFFIXES.some((sidecar) => name.endsWith(`${suffix}${sidecar}`))
   );
 
-const io = <A, E extends { readonly message: string }>(
-  effect: Effect.Effect<A, E>,
+const io = <A, E extends { readonly message: string }, R>(
+  effect: Effect.Effect<A, E, R>,
   where: string
-): Effect.Effect<A, AgentStateError> =>
+): Effect.Effect<A, AgentStateError, R> =>
   Effect.mapError(effect, (cause) => error("io", where, cause.message));
 
 const decodeTarget = (
@@ -161,12 +167,6 @@ const lstatType = (
     Effect.map(Option.getOrUndefined)
   );
 
-const cleanup = (
-  fs: FileSystem.FileSystem,
-  where: string
-): Effect.Effect<void> =>
-  fs.remove(where, { force: true, recursive: true }).pipe(Effect.ignore);
-
 const preserveTimes = (
   fs: FileSystem.FileSystem,
   where: string,
@@ -179,10 +179,16 @@ const preserveTimes = (
 const isSourceDirectory = (
   fs: FileSystem.FileSystem,
   from: string
-): Effect.Effect<boolean> =>
-  fs.stat(from).pipe(
-    Effect.map((info) => info.type === "Directory"),
-    Effect.orElseSucceed(() => false)
+): Effect.Effect<boolean, AgentStateError> =>
+  io(
+    fs.stat(from).pipe(
+      Effect.map((info) => info.type === "Directory"),
+      Effect.catchIf(
+        (failure) => failure.reason._tag === "NotFound",
+        () => Effect.succeed(false)
+      )
+    ),
+    from
   );
 
 // Walks the kept part of a source tree. The walk skips the excluded names at
@@ -266,7 +272,7 @@ const ensureDirectory = (
     if (existing !== undefined && existing !== "Directory") {
       yield* io(fs.remove(where, { force: true, recursive: true }), where);
     }
-    yield* io(fs.makeDirectory(where, { recursive: true }), where);
+    yield* io(fs.makeDirectory(where, { mode: 0o700, recursive: true }), where);
   });
 
 const copyRegularFile = (
@@ -276,23 +282,35 @@ const copyRegularFile = (
 ): Effect.Effect<void, AgentStateError> =>
   Effect.gen(function* run() {
     const info = yield* io(fs.stat(from), from);
+    const existing = yield* Effect.option(fs.lstat(to));
+    if (
+      Option.isSome(existing) &&
+      existing.value.type === "File" &&
+      existing.value.size === info.size &&
+      existing.value.mode === info.mode &&
+      Option.isSome(existing.value.mtime) &&
+      Option.isSome(info.mtime) &&
+      existing.value.mtime.value.getTime() === info.mtime.value.getTime()
+    ) {
+      return;
+    }
     const directory = path.dirname(to);
     yield* io(fs.makeDirectory(directory, { recursive: true }), directory);
-    if ((yield* lstatType(fs, to)) === "Directory") {
+    if (Option.isSome(existing) && existing.value.type === "Directory") {
       yield* io(fs.remove(to, { force: true, recursive: true }), to);
     }
-    const temporary = yield* io(
-      fs.makeTempFile({ directory, prefix: path.basename(to) }),
-      directory
-    );
-    yield* Effect.ensuring(
+    yield* Effect.scoped(
       Effect.gen(function* replace() {
+        const staging = yield* io(
+          fs.makeTempDirectoryScoped({ directory }),
+          directory
+        );
+        const temporary = path.join(staging, "file");
         yield* io(fs.copyFile(from, temporary), from);
-        yield* io(fs.chmod(temporary, info.mode % PERMISSION_MASK), temporary);
+        yield* io(fs.chmod(temporary, info.mode % MODE_BITS), temporary);
         yield* preserveTimes(fs, temporary, info);
         yield* io(fs.rename(temporary, to), to);
-      }),
-      cleanup(fs, temporary)
+      })
     );
   });
 
@@ -305,7 +323,11 @@ const copySymbolicLink = (
     const target = yield* io(fs.readLink(from), from);
     const directory = path.dirname(to);
     yield* io(fs.makeDirectory(directory, { recursive: true }), directory);
-    yield* cleanup(fs, to);
+    const existing = yield* Effect.option(fs.readLink(to));
+    if (Option.contains(existing, target)) {
+      return;
+    }
+    yield* io(fs.remove(to, { force: true, recursive: true }), to);
     yield* io(fs.symlink(target, to), to);
   });
 
@@ -368,34 +390,197 @@ const removeSidecars = (
     { concurrency: 1, discard: true }
   );
 
-const isNotADatabase = (cause: unknown): cause is Error =>
-  cause instanceof Error && cause.message === "file is not a database";
+const fileMetadata = (where: string) =>
+  // @effect-diagnostics-next-line unknownInEffectCatch:off
+  Effect.tryPromise({
+    catch: (cause) => cause,
+    try: () => stat(where, { bigint: true }),
+  });
 
-// A file named like a database but holding something else is copied verbatim,
-// so this message is an internal signal, not a user-facing failure.
-const NOT_A_DATABASE = "the file is not a database";
+const metadataToken = (info: BigIntStats): string =>
+  [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(":");
+
+const fileToken = (where: string) =>
+  fileMetadata(where).pipe(
+    Effect.map((info) => (info.isFile() ? metadataToken(info) : null)),
+    Effect.orElseSucceed(() => null)
+  );
+
+const hasSidecar = (fs: FileSystem.FileSystem, where: string) =>
+  fs.lstat(where).pipe(
+    Effect.as(true),
+    Effect.orElseSucceed((failure) => failure.reason._tag !== "NotFound")
+  );
+
+const walToken = Effect.fnUntraced(function* walFingerprint(
+  fs: FileSystem.FileSystem,
+  from: string
+) {
+  const wal = `${from}-wal`;
+  const info = yield* fileMetadata(wal).pipe(
+    Effect.catchIf(
+      (cause) =>
+        Predicate.hasProperty(cause, "code") && cause.code === "ENOENT",
+      () => Effect.succeed(null)
+    )
+  );
+  if (info === null || (info.isFile() && info.size === 0n)) {
+    return "";
+  }
+  if (!info.isFile() || info.size > MAX_WAL_BYTES) {
+    return null;
+  }
+  const contents = yield* Effect.scoped(
+    Effect.flatMap(fs.open(wal, { flag: "r" }), (file) =>
+      file.readAlloc(MAX_WAL_BYTES + 1)
+    )
+  );
+  if (Option.isNone(contents) || BigInt(contents.value.length) !== info.size) {
+    return null;
+  }
+  return `${metadataToken(info)}:${createHash("sha256").update(contents.value).digest("hex")}`;
+});
+
+const sourceToken = Effect.fnUntraced(function* sourceFingerprint(
+  fs: FileSystem.FileSystem,
+  from: string
+) {
+  const main = yield* fileToken(from);
+  if (main === null || (yield* hasSidecar(fs, `${from}-journal`))) {
+    return null;
+  }
+  const wal = yield* walToken(fs, from).pipe(Effect.orElseSucceed(() => null));
+  return wal === null ? null : `${main}:${wal}`;
+});
+
+const Snapshot = Schema.fromJsonString(
+  Schema.Struct({
+    dest: Schema.String,
+    recorded_ns: Schema.Finite,
+    source: Schema.String,
+  })
+);
+
+const snapshotPath = (cache: string, from: string, to: string): string =>
+  path.join(
+    cache,
+    `${createHash("sha256").update(from).update("\0").update(to).digest("hex")}.json`
+  );
+
+const cacheSettings = () => {
+  const raw = process.env.AGENT_STATE_SQLITE_MAX_IDLE_SECS?.trim() ?? "";
+  const idle = /^[+-]?\d+$/u.test(raw) ? Number(raw) : DEFAULT_MAX_IDLE_SECS;
+  return {
+    directory:
+      process.env.AGENT_STATE_SQLITE_CACHE ||
+      "/tmp/t3-agent-state-sqlite-cache",
+    maxAgeMs: Math.max(0, idle) * 1000,
+  };
+};
+
+const canSkipBackup = Effect.fnUntraced(function* checkSnapshot(
+  fs: FileSystem.FileSystem,
+  record: string,
+  maxAgeMs: number,
+  source: string,
+  to: string
+) {
+  for (const suffix of SIDECAR_SUFFIXES) {
+    if (yield* hasSidecar(fs, `${to}${suffix}`)) {
+      return false;
+    }
+  }
+  const dest = yield* fileToken(to);
+  const cached = yield* fs
+    .readFileString(record)
+    .pipe(Effect.flatMap(Schema.decodeEffect(Snapshot)), Effect.option);
+  if (Option.isNone(cached)) {
+    return false;
+  }
+  const now = yield* Clock.currentTimeMillis;
+  const age = now - cached.value.recorded_ns / NS_PER_MS;
+  return (
+    cached.value.source === source &&
+    cached.value.dest === dest &&
+    age >= 0 &&
+    age < maxAgeMs
+  );
+});
+
+const rememberBackup = Effect.fnUntraced(function* storeSnapshot(
+  fs: FileSystem.FileSystem,
+  record: string,
+  before: string,
+  from: string,
+  to: string
+) {
+  // A write during backup can make the snapshot older than the current source.
+  if ((yield* sourceToken(fs, from)) !== before) {
+    return;
+  }
+  const dest = yield* fileToken(to);
+  if (dest === null) {
+    return;
+  }
+  yield* Effect.scoped(
+    Effect.gen(function* write() {
+      const directory = path.dirname(record);
+      yield* fs.makeDirectory(directory, { mode: 0o700, recursive: true });
+      const staging = yield* fs.makeTempDirectoryScoped({ directory });
+      const temporary = path.join(staging, "snapshot.json");
+      const now = yield* Clock.currentTimeMillis;
+      const contents = yield* Schema.encodeEffect(Snapshot)({
+        dest,
+        recorded_ns: now * NS_PER_MS,
+        source: before,
+      });
+      yield* fs.writeFileString(temporary, contents, { mode: 0o600 });
+      yield* fs.rename(temporary, record);
+    })
+  ).pipe(Effect.ignore);
+});
+
+const sqliteCode = (cause: unknown): number | undefined =>
+  Predicate.hasProperty(cause, "errcode") && typeof cause.errcode === "number"
+    ? cause.errcode % 256
+    : undefined;
+
+const SQLITE_BUSY = 5;
+const SQLITE_LOCKED = 6;
+const SQLITE_NOTADB = 26;
 
 const tryBackup = (
   from: string,
   to: string
 ): Effect.Effect<boolean, AgentStateError> =>
   Effect.tryPromise({
-    catch: (cause) =>
-      isNotADatabase(cause)
-        ? error("sqlite", from, NOT_A_DATABASE)
-        : error("sqlite", from, "cannot back up the database"),
-    try: () => {
-      const database = new DatabaseSync(from);
-      return backup(database, to).finally(() => {
+    catch: sqliteCode,
+    // @effect-diagnostics-next-line asyncFunction:off
+    try: async () => {
+      const database = new DatabaseSync(from, { readOnly: true });
+      try {
+        // Probe through the connection: Node's backup can report SQLITE_OK
+        // instead of SQLITE_BUSY on a source locked by a rollback writer.
+        database.prepare("PRAGMA schema_version").get();
+        await sqlite.backup(database, to);
+      } finally {
         database.close();
-      });
+      }
     },
   }).pipe(
+    Effect.uninterruptible,
+    Effect.retry({
+      schedule: Schedule.spaced(Duration.millis(100)),
+      times: 99,
+      while: (code) =>
+        code === SQLITE_BUSY || code === SQLITE_LOCKED || code === 0,
+    }),
     Effect.as(true),
     Effect.catchIf(
-      (failure) => failure.message === NOT_A_DATABASE,
+      (code) => code === SQLITE_NOTADB,
       () => Effect.succeed(false)
-    )
+    ),
+    Effect.mapError(() => error("sqlite", from, "cannot back up the database"))
   );
 
 // Writes the backup to a temporary name and renames it into place, so a reader
@@ -404,34 +589,56 @@ const tryBackup = (
 const copyDatabase = (
   fs: FileSystem.FileSystem,
   from: string,
-  to: string
+  to: string,
+  cache: ReturnType<typeof cacheSettings> | undefined
 ): Effect.Effect<void, AgentStateError> =>
   Effect.gen(function* run() {
+    const record =
+      cache === undefined ? undefined : snapshotPath(cache.directory, from, to);
+    const before = record === undefined ? null : yield* sourceToken(fs, from);
+    if (
+      cache !== undefined &&
+      record !== undefined &&
+      before !== null &&
+      (yield* canSkipBackup(fs, record, cache.maxAgeMs, before, to))
+    ) {
+      return;
+    }
     const directory = path.dirname(to);
     yield* io(fs.makeDirectory(directory, { recursive: true }), directory);
-    const temporary = yield* io(
-      fs.makeTempFile({ directory, prefix: path.basename(to) }),
-      directory
-    );
-    yield* Effect.ensuring(
+    yield* Effect.scoped(
       Effect.gen(function* replace() {
+        const staging = yield* io(
+          fs.makeTempDirectoryScoped({ directory }),
+          directory
+        );
+        const temporary = path.join(staging, "database");
+        const info = yield* io(fs.stat(from), from);
         const backedUp = yield* tryBackup(from, temporary);
         if (!backedUp) {
-          const info = yield* io(fs.stat(from), from);
-          yield* removeSidecars(fs, temporary);
           yield* io(fs.copyFile(from, temporary), from);
-          yield* io(
-            fs.chmod(temporary, info.mode % PERMISSION_MASK),
-            temporary
-          );
           yield* preserveTimes(fs, temporary, info);
         }
-        yield* removeSidecars(fs, temporary);
+        yield* io(
+          Effect.scoped(
+            Effect.flatMap(
+              fs.open(temporary, { flag: "r" }),
+              (file) => file.sync
+            )
+          ),
+          temporary
+        );
+        yield* io(
+          fs.chmod(temporary, backedUp ? 0o600 : info.mode % MODE_BITS),
+          temporary
+        );
         yield* removeSidecars(fs, to);
         yield* io(fs.rename(temporary, to), to);
-      }),
-      cleanup(fs, temporary)
+      })
     );
+    if (record !== undefined && before !== null) {
+      yield* rememberBackup(fs, record, before, from, to);
+    }
   });
 
 const removeDatabase = (
@@ -459,11 +666,12 @@ const syncDatabases = (
 ): Effect.Effect<void, AgentStateError> =>
   Effect.gen(function* run() {
     const wanted = yield* findDatabases(fs, from, excluded);
+    const cache = removeExtras ? cacheSettings() : undefined;
     const copies = yield* Effect.forEach(
       wanted,
       (rel) =>
         Effect.result(
-          copyDatabase(fs, path.join(from, rel), path.join(to, rel))
+          copyDatabase(fs, path.join(from, rel), path.join(to, rel), cache)
         ),
       { concurrency: 1 }
     );
@@ -497,9 +705,9 @@ const syncDirectory = (
     if (!(yield* isSourceDirectory(fs, from))) {
       return;
     }
-    yield* io(fs.makeDirectory(to, { recursive: true }), to);
     const excluded = new Set(directory.excluded);
     const entries = yield* listEntries(fs, from, excluded);
+    yield* ensureDirectory(fs, to);
     yield* Effect.forEach(
       entries,
       (entry) =>
@@ -515,6 +723,17 @@ const syncDirectory = (
       yield* prune(fs, to, new Set(entries.map((entry) => entry.path)));
     }
     yield* syncDatabases(fs, from, to, excluded, removeExtras);
+    const directories = entries
+      .filter((entry) => entry.kind === "directory")
+      .map((entry) => entry.path)
+      .toReversed();
+    for (const rel of [...directories, ""]) {
+      const source = path.join(from, rel);
+      const destination = path.join(to, rel);
+      const info = yield* io(fs.stat(source), source);
+      yield* io(fs.chmod(destination, info.mode % MODE_BITS), destination);
+      yield* preserveTimes(fs, destination, info);
+    }
   });
 
 const runDirectories = (
@@ -558,14 +777,15 @@ const acquireLock = (
     ),
     Effect.retry({
       schedule: Schedule.spaced(Duration.millis(100)),
-      times: 100,
+      times: 99,
     })
   );
 
 const releaseLock = (
   fs: FileSystem.FileSystem,
   lockPath: string
-): Effect.Effect<void> => cleanup(fs, lockPath);
+): Effect.Effect<void, AgentStateError> =>
+  io(fs.remove(lockPath, { force: true }), lockPath);
 
 // Mirror the container's state onto the PVC. The lock is a directory because
 // the periodic save and the shutdown save are separate processes, so an

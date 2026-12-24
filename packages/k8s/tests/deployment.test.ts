@@ -7,7 +7,6 @@ import type { Server } from "node:http";
 import { NodeFileSystem } from "@effect/platform-node";
 import { it } from "@effect/vitest";
 import { Kubernetes } from "@homelab/k8s/kubernetes";
-import { KubernetesLive } from "@homelab/k8s/live";
 import type { Scope } from "effect";
 import {
   Cause,
@@ -27,6 +26,7 @@ import {
   deploymentSpec,
 } from "../src/kinds/deployment.ts";
 import { kindFor, registeredKinds } from "../src/registry.ts";
+import { KubernetesWireLive } from "./wire-reconnect.ts";
 
 const TOKEN_FILE = "/tmp/k8s-deployment-test-token";
 
@@ -125,7 +125,7 @@ const startApi = (
   );
 
 const session = (base: string) =>
-  KubernetesLive.pipe(
+  KubernetesWireLive.pipe(
     Layer.provide(
       Layer.mergeAll(
         FetchHttpClient.layer,

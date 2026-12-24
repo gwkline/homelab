@@ -1,0 +1,392 @@
+import assert from "node:assert/strict";
+import type { ExecFileException } from "node:child_process";
+import { execFile } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { availableParallelism, tmpdir } from "node:os";
+import path from "node:path";
+import { describe, test } from "node:test";
+import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
+
+import { NodeFileSystem, NodeServices } from "@effect/platform-node";
+import { ProcessLive } from "@homelab/process/live";
+import { Effect, Layer, Sink, Stream } from "effect";
+import { ChildProcess } from "effect/process";
+import {
+  ChildProcessSpawner,
+  ExitCode,
+  make,
+  makeHandle,
+  ProcessId,
+} from "effect/process/ChildProcessSpawner";
+import { TestClock } from "effect/testing";
+
+import { deployProgram } from "../src/deploy.ts";
+import { rollbackProgram } from "../src/rollback.ts";
+import { DeployerOutput, deployerExitCode } from "../src/shared.ts";
+import { fakeCommand } from "./fake-command.ts";
+
+const deployCases = [
+  ["deploy", 0, "fixture: patched deployment/app"],
+  ["no-changes", 0, "3333333: no changes"],
+  ["patch-retry", 0, "fixture: patched deployment/app"],
+  ["api-denied", 1, "cannot read CI runs"],
+  ["e2e-denied", 1, "cannot read E2E runs"],
+  ["e2e-invalid", 1, "cannot parse E2E runs"],
+  ["e2e-missing", 1, "has green ci and e2e"],
+  ["e2e-newest-failed", 1, "has green ci and e2e"],
+  ["e2e-head-green", 0, "deploying 5555555"],
+  ["e2e-head-cancelled", 0, "deploying 3333333"],
+  ["e2e-head-missing", 0, "deploying 3333333"],
+  ["e2e-full-page", 0, "deploying 3333333"],
+  ["e2e-truncated", 1, "cannot parse E2E runs"],
+  ["no-green", 1, "no commit in the last 100"],
+  ["registry-denied", 1, "cannot list the tags"],
+  ["no-image", 1, "no green build"],
+  ["empty-tags", 1, "no green build"],
+  ["no-digest", 1, "cannot resolve"],
+  ["render-failed", 5, "fixture: render refused"],
+  ["diff-denied", 1, "server-side dry run failed"],
+  ["apply-denied", 13, "fixture: apply forbidden"],
+  ["rollout-failed", 1, "fixture: rollout failed"],
+  ["stale-generation", 1, "fixture: rolled out"],
+  ["stale-uid", 1, "fixture: rolled out"],
+  ["stale-revision", 1, "fixture: rolled out"],
+  ["patch-denied", 1, "Error from server (Forbidden): fixture"],
+  ["patch-exhausted", 1, "Error from server (Conflict): fixture"],
+] as const;
+
+const rollbackCases = [
+  ["rollback", 0, "applied"],
+  ["stateful-retry", 0, "applied"],
+  ["stateful-conflict-exhausted", 1, "the next run will retry"],
+  ["already-applied", 0, "applied"],
+  ["no-request", 0, ""],
+  ["already-finished", 0, ""],
+  ["rollback-ineligible", 1, "The workload is not eligible"],
+  ["pause-denied", 1, "Could not verify the deployer is paused"],
+  ["unpaused", 1, "The deployer must be paused and idle"],
+  ["rollback-replaced", 1, "The workload was replaced"],
+  ["stale-anchor", 1, "The workload or its previous good revision changed"],
+  ["rollback-denied", 1, "Kubernetes rejected the rollback dry run"],
+  [
+    "rollback-extra-settings",
+    1,
+    "Kubernetes would keep pod settings outside the recorded revision",
+  ],
+] as const;
+
+const src = path.join(import.meta.dirname, "../src");
+const fixtures = path.join(import.meta.dirname, "fake-command.ts");
+const execFileAsync = promisify(execFile);
+
+const setupCli = (tmp: string) => {
+  const work = path.join(tmp, "work");
+  const fixtureDeploy = path.join(tmp, "deploy.mjs");
+  writeFileSync(
+    fixtureDeploy,
+    `
+    import { deployProgram } from ${JSON.stringify(pathToFileURL(path.join(src, "deploy.ts")).href)};
+    import { runMain } from ${JSON.stringify(pathToFileURL(path.join(src, "shared.ts")).href)};
+    runMain(import.meta.url, deployProgram(process.env.FIXTURE_WORK));
+  `
+  );
+  for (const tool of ["git", "gh", "curl", "kubectl"]) {
+    writeFileSync(
+      path.join(tmp, tool),
+      '#!/bin/sh\nexec "$FIXTURE_NODE" "$FIXTURE_FAKE" "${0##*/}" "$@"\n',
+      { mode: 0o755 }
+    );
+  }
+  const run = (scenario: string, entry: string) => {
+    const traceFile = path.join(tmp, "trace");
+    writeFileSync(traceFile, "");
+    return execFileAsync(process.execPath, [entry, "--unused"], {
+      encoding: "utf-8",
+      env: {
+        ...process.env,
+        PATH: `${tmp}:${process.env.PATH}`,
+        FIXTURE_CASE: scenario,
+        FIXTURE_TRACE: traceFile,
+        FIXTURE_NODE: process.execPath,
+        FIXTURE_FAKE: fixtures,
+        FIXTURE_WORK: work,
+        KUBECONFIG: "/dev/null",
+        TMPDIR: tmp,
+      },
+      timeout: 30_000,
+    })
+      .then(
+        ({ stdout, stderr }) => ({ status: 0, stdout, stderr }),
+        (error: ExecFileException & { stdout: string; stderr: string }) => {
+          assert.equal(error.signal ?? null, null);
+          if (typeof error.code !== "number") {
+            throw error;
+          }
+          return {
+            status: error.code,
+            stdout: error.stdout,
+            stderr: error.stderr,
+          };
+        }
+      )
+      .then((result) => ({
+        ...result,
+        trace: readFileSync(traceFile, "utf-8").replaceAll(tmp, "<tmp>"),
+      }));
+  };
+
+  return { fixtureDeploy, run };
+};
+
+const outputStream = (text: string) =>
+  text === "" ? Stream.empty : Stream.encodeText(Stream.make(text));
+
+const fixtureSpawner = (scenario: string, trace: string) =>
+  Layer.effect(
+    ChildProcessSpawner,
+    ChildProcessSpawner.pipe(
+      Effect.map((live) =>
+        make(
+          Effect.fnUntraced(function* spawnFixture(command) {
+            assert.ok(ChildProcess.isStandardCommand(command));
+            if (command.command === "jq") {
+              return yield* live.spawn(command);
+            }
+            const args = command.args.map((arg) => {
+              assert.ok(typeof arg === "string");
+              return arg;
+            });
+            const input = command.options.stdin;
+            const stdin = Stream.isStream(input)
+              ? yield* Stream.mkString(Stream.decodeText(input))
+              : "";
+            const result = yield* Effect.promise(() =>
+              Promise.resolve(
+                fakeCommand(command.command, args, scenario, trace, () => stdin)
+              )
+            );
+            if (
+              scenario === "desktop-window-closes" &&
+              command.command === "kubectl" &&
+              args[0] === "diff" &&
+              result.exitCode === 1 &&
+              readFileSync(args.at(-1) ?? "", "utf-8").includes(
+                '"name": "t3code-desktop"'
+              )
+            ) {
+              yield* TestClock.setTime(Date.parse("2026-07-01T10:00:00Z"));
+            }
+            const code = ExitCode(result.exitCode);
+            return makeHandle({
+              all: outputStream(result.stdout + result.stderr),
+              exitCode: Effect.succeed(code),
+              exitStatus: Effect.succeed({ _tag: "Exited", code }),
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+              isRunning: Effect.succeed(false),
+              kill: () => Effect.void,
+              pid: ProcessId(0),
+              stderr: outputStream(result.stderr),
+              stdin: Sink.drain,
+              stdout: outputStream(result.stdout),
+              unref: Effect.succeed(Effect.void),
+            });
+          })
+        )
+      )
+    )
+  ).pipe(Layer.provide(NodeServices.layer));
+
+const runInProcess = (
+  tmp: string,
+  scenario: string,
+  kind: "deploy" | "rollback",
+  signal: AbortSignal,
+  now?: number
+) => {
+  const trace = path.join(tmp, "trace");
+  writeFileSync(trace, "");
+  const runtime = ProcessLive.pipe(
+    Layer.provideMerge(fixtureSpawner(scenario, trace)),
+    Layer.merge(NodeFileSystem.layer)
+  );
+  const program =
+    kind === "deploy" ? deployProgram(path.join(tmp, "work")) : rollbackProgram;
+  let stdout = "";
+  let stderr = "";
+  const run = deployerExitCode(program).pipe(
+    Effect.provide(runtime),
+    Effect.provideService(DeployerOutput, {
+      stderr: (text) => {
+        stderr += text;
+      },
+      stdout: (text) => {
+        stdout += text;
+      },
+    }),
+    Effect.map((status) => ({
+      status,
+      stderr,
+      stdout,
+      trace: readFileSync(trace, "utf-8").replaceAll(tmp, "<tmp>"),
+    }))
+  );
+  return Effect.runPromise(
+    now === undefined
+      ? run
+      : TestClock.setTime(now).pipe(
+          Effect.andThen(run),
+          Effect.provide(TestClock.layer())
+        ),
+    { signal }
+  );
+};
+
+const runScenario = (
+  tmp: string,
+  scenario: string,
+  kind: "deploy" | "rollback",
+  signal: AbortSignal
+) => {
+  if (scenario === "deploy" || scenario === "rollback-denied") {
+    const { fixtureDeploy, run } = setupCli(tmp);
+    return run(
+      scenario,
+      kind === "deploy" ? fixtureDeploy : path.join(src, "rollback.ts")
+    );
+  }
+  return runInProcess(tmp, scenario, kind, signal);
+};
+
+const registerScenarios = () => {
+  for (const [kind, cases] of [
+    ["deploy", deployCases],
+    ["rollback", rollbackCases],
+  ] as const) {
+    for (const [scenario, status, expected] of cases) {
+      test(`Effect deployer: ${scenario}`, { timeout: 30_000 }, (t) => {
+        const tmp = mkdtempSync(path.join(tmpdir(), "deployer-parity-"));
+        t.after(() => rmSync(tmp, { recursive: true, force: true }));
+        // Captured from the shell entrypoints before cutover, with temp paths and trace timestamps normalized.
+        const golden = JSON.parse(
+          readFileSync(
+            path.join(import.meta.dirname, "golden", `${scenario}.json`),
+            "utf-8"
+          )
+        );
+        return runScenario(tmp, scenario, kind, t.signal).then((ts) => {
+          assert.deepEqual(ts, golden);
+          assert.equal(ts.status, status, ts.stderr);
+          assert.ok((ts.stdout + ts.stderr + ts.trace).includes(expected));
+          if (scenario === "deploy") {
+            assert.match(
+              ts.stdout,
+              /main @ 5555555: newest ci run in_progress/u
+            );
+            assert.match(
+              ts.stdout,
+              /main @ 5555555: newest e2e run in_progress/u
+            );
+            assert.match(ts.stdout, /deploying 3333333/u);
+            assert.match(ts.stdout, /factory\/worker:sha-1111111 -> sha256:/u);
+            assert.match(ts.stdout, /\/worker:sha-3333333 -> sha256:/u);
+            assert.doesNotMatch(ts.trace, /skip:latest|"gh"/u);
+            assert.match(
+              ts.trace,
+              /"diff"[^\n]+\n[^\n]+"apply"[^\n]+\n[^\n]+"get","deployment\/app"/u
+            );
+          }
+          if (
+            [
+              "api-denied",
+              "e2e-denied",
+              "e2e-invalid",
+              "e2e-missing",
+              "e2e-newest-failed",
+              "no-green",
+              "registry-denied",
+              "no-image",
+              "no-digest",
+              "render-failed",
+              "diff-denied",
+              "stale-anchor",
+              "pause-denied",
+            ].includes(scenario)
+          ) {
+            assert.doesNotMatch(ts.trace, /"apply"/u);
+          }
+          if (
+            ["rollback-denied", "rollback-extra-settings"].includes(scenario)
+          ) {
+            assert.equal(ts.trace.match(/"apply"/gu)?.length, 1);
+            assert.match(ts.trace, /--dry-run=server/u);
+          }
+          if (scenario === "stateful-conflict-exhausted") {
+            assert.equal(ts.trace.match(/"delete"/gu)?.length, 3);
+            assert.doesNotMatch(ts.trace, /"patch"/u);
+          }
+        });
+      });
+    }
+  }
+};
+
+describe(
+  "Deployer parity",
+  { concurrency: Math.min(4, availableParallelism()) },
+  registerScenarios
+);
+
+for (const [scenario, time, expected] of [
+  ["desktop-window-closed", "2026-01-01T07:59:59Z", "not submitted"],
+  ["desktop-window-open", "2026-01-01T08:00:00Z", "applied"],
+  ["desktop-window-closed", "2026-01-01T11:00:00Z", "not submitted"],
+  ["desktop-window-open", "2026-07-01T07:00:00Z", "applied"],
+  ["desktop-window-open", "2026-07-01T09:59:59Z", "applied"],
+  ["desktop-window-closes", "2026-07-01T09:59:59Z", "diff only"],
+  ["desktop-window-closed", "2026-07-01T10:00:00Z", "not submitted"],
+  ["desktop-diff-denied", "2026-07-01T07:00:00Z", "rejected"],
+] as const) {
+  test(`desktop maintenance window: ${scenario} at ${time}`, (t) => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "deployer-desktop-"));
+    t.after(() => rmSync(tmp, { recursive: true, force: true }));
+    return runInProcess(
+      tmp,
+      scenario,
+      "deploy",
+      t.signal,
+      Date.parse(time)
+    ).then(({ status, stderr, stdout, trace }) => {
+      assert.equal(status, expected === "rejected" ? 1 : 0, stderr);
+      assert.match(trace, /"apply"[^\n]+Deployment/u);
+      assert.match(trace, /"rollout","status","deployment\/app"/u);
+      const desktopDiff = /"diff"[^\n]+t3code-desktop/u;
+      const desktopApply = /"apply"[^\n]+t3code-desktop/u;
+      const desktopRollout =
+        /"rollout","status","statefulset\/t3code-desktop"/u;
+      if (expected === "applied") {
+        assert.match(trace, desktopDiff);
+        assert.match(trace, desktopApply);
+        assert.match(trace, desktopRollout);
+        assert.doesNotMatch(stdout, /deferring/u);
+      } else {
+        assert.doesNotMatch(trace, desktopApply);
+        assert.doesNotMatch(trace, desktopRollout);
+        if (expected === "not submitted") {
+          assert.doesNotMatch(trace, desktopDiff);
+        } else {
+          assert.match(trace, desktopDiff);
+        }
+        if (expected === "rejected") {
+          assert.match(stderr, /desktop admission refused/u);
+        } else {
+          assert.match(
+            stdout,
+            /deferring agents\/statefulset\/t3code-desktop/u
+          );
+        }
+      }
+    });
+  });
+}

@@ -19,21 +19,33 @@ export const findmntUuid = (
 ): Effect.Effect<string, MigrationError, ChildProcessSpawner> =>
   Effect.gen(function* readMountUuid() {
     const spawner = yield* ChildProcessSpawner;
-    const output = yield* spawner
-      .string(
-        ChildProcess.make("findmnt", [
-          "-n",
-          "-o",
-          "UUID",
-          "--mountpoint",
-          mount,
-        ])
+    const { code, output } = yield* Effect.scoped(
+      Effect.gen(function* readFindmnt() {
+        const handle = yield* spawner.spawn(
+          ChildProcess.make(
+            "findmnt",
+            ["-n", "-o", "UUID", "--mountpoint", mount],
+            {
+              stderr: "inherit",
+            }
+          )
+        );
+        return yield* Effect.all(
+          {
+            code: handle.exitCode,
+            output: Stream.mkString(Stream.decodeText(handle.stdout)),
+          },
+          { concurrency: "unbounded" }
+        );
+      })
+    ).pipe(
+      Effect.mapError(() =>
+        migrationError("mount", "cannot read the filesystem UUID")
       )
-      .pipe(
-        Effect.mapError(() =>
-          migrationError("mount", "cannot read the filesystem UUID")
-        )
-      );
+    );
+    if (code !== 0) {
+      return yield* migrationError("mount", "cannot read the filesystem UUID");
+    }
     return output.trim();
   });
 

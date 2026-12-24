@@ -9,6 +9,19 @@ import type { SkillsSettings } from "./settings.ts";
 const tail = (text: string): string =>
   text.length <= 300 ? text : text.slice(-300);
 
+const GIT_ENV = {
+  GH_ENTERPRISE_TOKEN: "",
+  GH_TOKEN: "",
+  GITHUB_ENTERPRISE_TOKEN: "",
+  GITHUB_TOKEN: "",
+  GITHUB_TOKEN_FILE: "",
+  GIT_ASKPASS: "",
+  GIT_TERMINAL_PROMPT: "0",
+  SKILLS_ASKPASS_TOKEN: "",
+  SKILLS_AUTH_TOKEN: "",
+  SKILLS_TOKEN_SESSION: "",
+};
+
 const run = (
   args: readonly string[],
   kind: SkillsErrorKind,
@@ -21,7 +34,7 @@ const run = (
       .run({
         args: [...args],
         command: "git",
-        ...(env === undefined ? {} : { env: { ...env } }),
+        env: { ...GIT_ENV, ...env },
       })
       .pipe(
         Effect.mapError((error) =>
@@ -104,12 +117,7 @@ const fetchWithAskpass = (
   Effect.scoped(
     Effect.gen(function* git3() {
       const fs = yield* FileSystem.FileSystem;
-      const env: Record<string, string> = {
-        GH_TOKEN: "",
-        GITHUB_TOKEN: "",
-        GIT_TERMINAL_PROMPT: "0",
-        SKILLS_TOKEN_SESSION: "",
-      };
+      const env: Record<string, string> = {};
       if (Option.isSome(token)) {
         const path = yield* Path.Path;
         const dir = yield* fs

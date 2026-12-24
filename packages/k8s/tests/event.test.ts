@@ -10,8 +10,8 @@ import { assert } from "vitest";
 
 import { decodeEvent, eventSpec } from "../src/kinds/event.ts";
 import { kindFor, registeredKinds } from "../src/registry.ts";
-import { watchKind } from "../src/watch-kind.ts";
 import { startFakeApi } from "./fake-api.ts";
+import { watchWireKind } from "./wire-reconnect.ts";
 
 // A core/v1 Event as the API sends it: the aggregated BackOff a kubelet
 // reports, with its object reference, both observation times and the newer
@@ -201,7 +201,7 @@ it.live(
         Stream.runCollect(
           Stream.take(
             Stream.provideService(
-              watchKind(client, endpoint, eventSpec),
+              watchWireKind(client, endpoint, eventSpec),
               FileSystem.FileSystem,
               fs
             ),
