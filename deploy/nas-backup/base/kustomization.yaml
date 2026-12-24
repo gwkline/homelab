@@ -1,0 +1,20 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Encrypted offsite backup of the whole NAS volume (/srv/nas) to Backblaze B2.
+# Not a deployer target: CronJobs and RBAC apply manually, like the deployer
+# and postgres backup crons.
+
+labels:
+  - pairs:
+      app.kubernetes.io/name: nas-backup
+    includeSelectors: false
+
+resources:
+  - namespace.yaml
+  - externalsecret.yaml
+  - netpol.yaml
+  - jobs.yaml
+
+components:
+  - ../../components/labels

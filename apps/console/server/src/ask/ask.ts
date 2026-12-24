@@ -181,11 +181,12 @@ const handlers = AskRpcs.toLayer(
     const state = yield* MachinesState;
     const knowledgeSearch = yield* KnowledgeSearchService;
     const logSearch = yield* LogSearchService;
-    const ask = ({ history, question }: AskInput): Effect.Effect<AskResult> =>
+    const ask = (input: AskInput): Effect.Effect<AskResult> =>
       Effect.gen(function* () {
-        if (!model) {
+        if (!model.configured) {
           return { _tag: "unconfigured" };
         }
+        const { history, question } = input;
         const query = question.trim();
         if (!query) {
           return { _tag: "unavailable" };
@@ -225,36 +226,43 @@ const handlers = AskRpcs.toLayer(
           `Metrics: ${machines.usageLastUpdatedAt ? `${machines.usageUnavailable ? "stale" : "last observed"} ${machines.usageLastUpdatedAt}` : "no readings"}`,
           `Logs: ${logs?._tag === "available" ? `${logs.entries.length} recent lines in agents/sandbox (last hour)` : (logs?._tag ?? "not searched; ask about logs to include them")}`,
         ];
-        const reply = yield* model({
-          coverage,
-          evidence: evidence.map(({ id, label, summary }) => ({
-            id,
-            label,
-            summary,
-          })),
-          history,
-          proposals: proposals.map(({ id, target }) => ({ id, target })),
-          question: query,
-        });
-        if (!reply) {
+        const answered = yield* model.ask(
+          {
+            coverage,
+            evidence: evidence.map(({ id, label, summary }) => ({
+              id,
+              label,
+              summary,
+            })),
+            history,
+            proposals: proposals.map(({ id, target }) => ({ id, target })),
+            question: query,
+          },
+          input
+        );
+        if (!answered) {
           return { _tag: "unavailable" };
         }
+        const { reply } = answered;
         const cited = new Set(reply.citations);
         return {
           _tag: "answered",
           answer: reply.answer,
           coverage,
           evidence: evidence.filter(({ id }) => cited.has(id)),
+          model: answered.model,
           proposal:
             proposals.find(({ id }) => id === reply.proposal)?.action ?? null,
+          source: answered.source,
         };
       });
     return {
       AskHomelab: ask,
       AskModelStatus: () =>
         Effect.succeed(
-          model ? ("configured" as const) : ("unconfigured" as const)
+          model.configured ? ("configured" as const) : ("unconfigured" as const)
         ),
+      AskModels: model.listModels,
     };
   })
 );

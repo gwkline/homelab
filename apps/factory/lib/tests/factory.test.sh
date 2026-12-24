@@ -60,7 +60,7 @@ echo "PASS: one verify table, one label list, one medic marker"
 protected="$(printf '%s\n' .github/workflows/ci.yaml apps/factory/reviewer/run-reviewer.sh \
   apps/factory/collector/config.ts apps/factory/lib/labels.json renovate.json \
   packages/domain/src/factory-helpers.ts packages/process/src/process.ts package.json package-lock.json \
-  packages/api/package.json packages/domain-extra/src/index.ts packages/process-extra/src/index.ts \
+  apps/hermes/package.json packages/api/package.json packages/domain-extra/src/index.ts packages/process-extra/src/index.ts \
   apps/console/package-lock.json package.json.md package-lock.json.md \
   docs/renovate.json.md apps/factory/worker/entrypoint.sh README.md .githubx/y | factory_protected_paths)"
 [ "${protected}" = ".github/workflows/ci.yaml
@@ -71,7 +71,8 @@ renovate.json
 packages/domain/src/factory-helpers.ts
 packages/process/src/process.ts
 package.json
-package-lock.json" ] || fail "factory_protected_paths picked: ${protected}"
+package-lock.json
+apps/hermes/package.json" ] || fail "factory_protected_paths picked: ${protected}"
 [ -z "$(printf '' | factory_protected_paths)" ] || fail "empty input must yield nothing"
 echo "PASS: factory_protected_paths covers code and dependencies that gate Factory PRs"
 

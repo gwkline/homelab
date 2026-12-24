@@ -111,32 +111,22 @@ jobs:
           key: ${{ steps.tsbuildinfo.outputs.cache-primary-key }}
 
   console-gallery:
+    needs: [changes]
+    if: needs.changes.outputs.console != 'false'
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      actions: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
-      - name: Select affected workspaces
-        id: scope
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-        run: node scripts/ci-workspaces.mjs scope
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        if: steps.scope.outputs.console != 'false'
         with:
           node-version: 24
           cache: npm
       - run: npm ci --no-audit --no-fund
-        if: steps.scope.outputs.console != 'false'
       - run: npx playwright install --only-shell chromium
-        if: steps.scope.outputs.console != 'false'
       - name: Console Gallery keyboard and axe
-        if: steps.scope.outputs.console != 'false'
         run: npx playwright test --config apps/console/e2e/overview/playwright.config.ts apps/console/e2e/overview/data-primitives.spec.ts apps/console/e2e/overview/primitives-a11y.spec.ts
 
   unit-tests:
@@ -170,56 +160,40 @@ jobs:
         run: node scripts/ci-workspaces.mjs test
 
   unit-tests-shard-2:
+    needs: [changes]
+    if: needs.changes.outputs.unit_tests_shard_2 != 'false'
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      actions: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
-      - name: Select affected workspaces
-        id: scope
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-        run: node scripts/ci-workspaces.mjs scope
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        if: steps.scope.outputs.workspaces == 'all'
         with:
           node-version: 24
           cache: npm
       - run: npm ci --no-audit --no-fund
-        if: steps.scope.outputs.workspaces == 'all'
       - name: Unit tests (Vitest shard 2/2)
-        if: steps.scope.outputs.workspaces == 'all'
         env:
-          CI_WORKSPACES: ${{ steps.scope.outputs.workspaces }}
+          CI_WORKSPACES: all
           CI_VITEST_SHARD: "2/2"
         run: node scripts/ci-workspaces.mjs test
 
   # The knowledge suites gated on DATABASE_URL (schema, channels, queue,
   # service lifecycle), against the cluster's Postgres extensions.
   knowledge-postgres:
+    needs: [changes]
+    if: needs.changes.outputs.knowledge_postgres != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
-      actions: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
-      - name: Select affected checks
-        id: scope
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-        run: node scripts/ci-workspaces.mjs scope
       - name: Start Postgres with pgvector and pg_textsearch
-        if: steps.scope.outputs.knowledge_postgres != 'false'
         run: |
           (
             status=0
@@ -230,14 +204,11 @@ jobs:
             echo "$status" > "$RUNNER_TEMP/knowledge-pg.status"
           ) </dev/null > "$RUNNER_TEMP/knowledge-pg.log" 2>&1 &
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        if: steps.scope.outputs.knowledge_postgres != 'false'
         with:
           node-version: 24
           cache: npm
       - run: npm ci --no-audit --no-fund
-        if: steps.scope.outputs.knowledge_postgres != 'false'
       - name: Wait for Postgres readiness
-        if: steps.scope.outputs.knowledge_postgres != 'false'
         run: |
           status_file="$RUNNER_TEMP/knowledge-pg.status"
           deadline=$((SECONDS + 300))
@@ -266,7 +237,6 @@ jobs:
           echo "::error::Timed out waiting for knowledge-pg to accept TCP connections"
           exit 1
       - name: Knowledge suites against Postgres
-        if: steps.scope.outputs.knowledge_postgres != 'false'
         env:
           DATABASE_URL: postgresql://postgres:knowledge@localhost:5432/knowledge
         run: npm test -w apps/knowledge
@@ -305,35 +275,25 @@ jobs:
         run: gitleaks git --log-opts=--first-parent --config .gitleaks.toml --redact
 
   typescript-fixtures:
+    needs: [changes]
+    if: needs.changes.outputs.typescript_fixtures != 'false'
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      actions: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
           persist-credentials: false
-      - name: Select affected checks
-        id: scope
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-        run: node scripts/ci-workspaces.mjs scope
       - name: Install pinned tools for render fixtures
-        if: steps.scope.outputs.typescript_fixtures != 'false'
         run: |
           ./scripts/install-ci-tools.sh "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        if: steps.scope.outputs.typescript_fixtures != 'false'
         with:
           node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts --no-audit --no-fund
-        if: steps.scope.outputs.typescript_fixtures != 'false'
       - name: TypeScript fixture tests
-        if: steps.scope.outputs.typescript_fixtures != 'false'
         shell: bash
         run: |
           (
@@ -377,46 +337,33 @@ jobs:
           done
           exit "$status"
       - name: Node render fixture tests
-        if: steps.scope.outputs.typescript_fixtures != 'false'
         run: node --test deploy/eso/tests/render.test.mjs deploy/work-t3code-desktop/tests/render.test.mjs
       - name: GHCR retention fixtures
-        if: steps.scope.outputs.typescript_fixtures != 'false'
         run: npm --prefix tools/ghcr-retention test
 
   photos-fixtures:
+    needs: [changes]
+    if: needs.changes.outputs.photos != 'false'
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      actions: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
           persist-credentials: false
-      - name: Select affected checks
-        id: scope
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-        run: node scripts/ci-workspaces.mjs scope
       - name: Install pinned tools for render fixtures
-        if: steps.scope.outputs.photos != 'false'
         run: |
           ./scripts/install-ci-tools.sh "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        if: steps.scope.outputs.photos != 'false'
         with:
           node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts --no-audit --no-fund
-        if: steps.scope.outputs.photos != 'false'
       - name: Photos TypeScript fixtures
-        if: steps.scope.outputs.photos != 'false'
         run: npm test -w apps/photos
 
       - name: Photos link policy fixture
-        if: steps.scope.outputs.photos != 'false'
         run: |
           sudo apt-get update
           sudo apt-get install -y postgresql
@@ -426,70 +373,49 @@ jobs:
           node_modules/.bin/effect-tsgo tsc -p deploy/photos/tests --noEmit
           node --test deploy/photos/tests/link-policy.test.ts
       - name: Photos boundary fixtures
-        if: steps.scope.outputs.photos != 'false'
         run: node_modules/.bin/vitest run --root deploy/photos --exclude '**/link-policy.test.ts'
 
   photos-runtime-smoke:
+    needs: [changes]
+    if: needs.changes.outputs.photos != 'false'
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      actions: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
           persist-credentials: false
-      - name: Select affected checks
-        id: scope
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-        run: node scripts/ci-workspaces.mjs scope
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        if: steps.scope.outputs.photos != 'false'
         with:
           node-version: 24
       - run: npm ci --workspace apps/photos --omit=dev --ignore-scripts --no-audit --no-fund
-        if: steps.scope.outputs.photos != 'false'
       - name: Exercise Photos sharing in disposable containers
-        if: steps.scope.outputs.photos != 'false'
         timeout-minutes: 12
         run: node deploy/photos/tests/runtime.ts
 
   shell-fixtures:
+    needs: [changes]
+    if: needs.changes.outputs.shell_fixtures != 'false'
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      actions: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
           persist-credentials: false
-      - name: Select affected checks
-        id: scope
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-        run: node scripts/ci-workspaces.mjs scope
       - name: Install pinned linters
-        if: steps.scope.outputs.shell_fixtures != 'false'
         run: |
           ./scripts/install-ci-tools.sh "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        if: steps.scope.outputs.shell_fixtures != 'false'
         with:
           node-version: 24
           cache: npm
       # Manifest fixtures import the lockfile-pinned YAML parser.
       - run: npm ci --ignore-scripts --no-audit --no-fund
-        if: steps.scope.outputs.shell_fixtures != 'false'
       - name: Build skills-sync
-        if: steps.scope.outputs.shell_fixtures != 'false'
         run: npm --prefix tools/skills run build
       - name: Skills-sync checks and shell fixture tests
-        if: steps.scope.outputs.shell_fixtures != 'false'
         run: |
           (
             npm --prefix tools/skills run typecheck
@@ -508,8 +434,9 @@ jobs:
           cat "$RUNNER_TEMP/skills-sync.log"
           test "$skills_status" -eq 0 && test "$fixtures_status" -eq 0
 
-  # Images whose build inputs changed: the image's directory, its Dockerfile
-  # COPY sources and the shared context rules. On main the diff starts at the
+  # Optional checks and images whose build inputs changed. Image inputs are
+  # the image's directory, its Dockerfile COPY sources and the shared context
+  # rules. On main the diff starts at the
   # last green run, so a failed build is retried by the next push. Scheduled
   # and manual runs rebuild everything.
   changes:
@@ -520,16 +447,39 @@ jobs:
     outputs:
       images: ${{ steps.diff.outputs.images }}
       renovate: ${{ steps.diff.outputs.renovate }}
+      console: ${{ steps.scope.outputs.console }}
+      unit_tests_shard_2: ${{ steps.scope.outputs.unit_tests_shard_2 }}
+      knowledge_postgres: ${{ steps.scope.outputs.knowledge_postgres }}
+      typescript_fixtures: ${{ steps.scope.outputs.typescript_fixtures }}
+      photos: ${{ steps.scope.outputs.photos }}
+      shell_fixtures: ${{ steps.scope.outputs.shell_fixtures }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
           fetch-depth: 0
           sparse-checkout-cone-mode: false
+          # Keep the manifestless packages/github directory for scope resolution.
           sparse-checkout: |
             /apps/*/Dockerfile
             /apps/factory/*/Dockerfile
             /images/*/Dockerfile
+            /scripts/ci-workspaces.mjs
+            /tsconfig.check.json
+            /apps/*/package.json
+            /apps/factory/*/package.json
+            /deploy/*/package.json
+            /models/*/package.json
+            /packages/*/package.json
+            /scripts/ci/package.json
+            /tools/*/package.json
+            /packages/github/vitest.config.ts
+      - name: Select affected checks
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/ci-workspaces.mjs scope
       - id: diff
         env:
           GH_TOKEN: ${{ github.token }}
@@ -613,7 +563,7 @@ jobs:
         photos-runtime-smoke,
       ]
     if: >-
-      always() && !cancelled() && needs.changes.result == 'success' && needs.check.result == 'success' && needs.console-gallery.result == 'success' && needs.unit-tests.result == 'success' && needs.unit-tests-shard-2.result == 'success' && needs.validate.result == 'success' && needs.shell-fixtures.result == 'success' && needs.typescript-fixtures.result == 'success' && needs.photos-fixtures.result == 'success' && needs.photos-runtime-smoke.result == 'success' && needs.knowledge-postgres.result == 'success' && needs.changes.outputs.images != '[]' && (github.event_name == 'pull_request' || github.ref != 'refs/heads/main')
+      always() && !cancelled() && needs.changes.result == 'success' && needs.check.result == 'success' && (needs.console-gallery.result == 'success' || needs.console-gallery.result == 'skipped') && needs.unit-tests.result == 'success' && (needs.unit-tests-shard-2.result == 'success' || needs.unit-tests-shard-2.result == 'skipped') && needs.validate.result == 'success' && (needs.shell-fixtures.result == 'success' || needs.shell-fixtures.result == 'skipped') && (needs.typescript-fixtures.result == 'success' || needs.typescript-fixtures.result == 'skipped') && (needs.photos-fixtures.result == 'success' || needs.photos-fixtures.result == 'skipped') && (needs.photos-runtime-smoke.result == 'success' || needs.photos-runtime-smoke.result == 'skipped') && (needs.knowledge-postgres.result == 'success' || needs.knowledge-postgres.result == 'skipped') && needs.changes.outputs.images != '[]' && (github.event_name == 'pull_request' || github.ref != 'refs/heads/main')
     name: build ${{ matrix.image.name }}
     strategy:
       matrix:
@@ -739,7 +689,7 @@ jobs:
         photos-runtime-smoke,
       ]
     if: >-
-      always() && !cancelled() && needs.changes.result == 'success' && needs.check.result == 'success' && needs.console-gallery.result == 'success' && needs.unit-tests.result == 'success' && needs.unit-tests-shard-2.result == 'success' && needs.validate.result == 'success' && needs.shell-fixtures.result == 'success' && needs.typescript-fixtures.result == 'success' && needs.photos-fixtures.result == 'success' && needs.photos-runtime-smoke.result == 'success' && needs.knowledge-postgres.result == 'success' && needs.changes.outputs.images != '[]' && (needs.stage.result == 'success' || needs.stage.result == 'failure') && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+      always() && !cancelled() && needs.changes.result == 'success' && needs.check.result == 'success' && (needs.console-gallery.result == 'success' || needs.console-gallery.result == 'skipped') && needs.unit-tests.result == 'success' && (needs.unit-tests-shard-2.result == 'success' || needs.unit-tests-shard-2.result == 'skipped') && needs.validate.result == 'success' && (needs.shell-fixtures.result == 'success' || needs.shell-fixtures.result == 'skipped') && (needs.typescript-fixtures.result == 'success' || needs.typescript-fixtures.result == 'skipped') && (needs.photos-fixtures.result == 'success' || needs.photos-fixtures.result == 'skipped') && (needs.photos-runtime-smoke.result == 'success' || needs.photos-runtime-smoke.result == 'skipped') && (needs.knowledge-postgres.result == 'success' || needs.knowledge-postgres.result == 'skipped') && needs.changes.outputs.images != '[]' && (needs.stage.result == 'success' || needs.stage.result == 'failure') && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     name: publish ${{ matrix.image.name }}
     strategy:
       # One image failing must not cancel the others mid-publish. An image whose
@@ -840,14 +790,14 @@ jobs:
       - name: Require Console and repository checks
         run: |
           test "${{ needs.check.result }}" = success
-          test "${{ needs.console-gallery.result }}" = success
+          test "${{ needs.console-gallery.result }}" = success || test "${{ needs.console-gallery.result }}" = skipped
           test "${{ needs.unit-tests.result }}" = success
-          test "${{ needs.unit-tests-shard-2.result }}" = success
-          test "${{ needs.knowledge-postgres.result }}" = success
+          test "${{ needs.unit-tests-shard-2.result }}" = success || test "${{ needs.unit-tests-shard-2.result }}" = skipped
+          test "${{ needs.knowledge-postgres.result }}" = success || test "${{ needs.knowledge-postgres.result }}" = skipped
           test "${{ needs.validate.result }}" = success
-          test "${{ needs.shell-fixtures.result }}" = success
-          test "${{ needs.typescript-fixtures.result }}" = success
-          test "${{ needs.photos-fixtures.result }}" = success
-          test "${{ needs.photos-runtime-smoke.result }}" = success
+          test "${{ needs.shell-fixtures.result }}" = success || test "${{ needs.shell-fixtures.result }}" = skipped
+          test "${{ needs.typescript-fixtures.result }}" = success || test "${{ needs.typescript-fixtures.result }}" = skipped
+          test "${{ needs.photos-fixtures.result }}" = success || test "${{ needs.photos-fixtures.result }}" = skipped
+          test "${{ needs.photos-runtime-smoke.result }}" = success || test "${{ needs.photos-runtime-smoke.result }}" = skipped
           test "${{ needs.changes.result }}" = success
           test "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = false
