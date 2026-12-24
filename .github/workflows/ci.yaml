@@ -162,6 +162,12 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
         if: steps.scope.outputs.workspaces != '[]'
+      - name: Install classifier proxy test dependencies
+        if: steps.scope.outputs.workspaces == 'all' || contains(steps.scope.outputs.workspaces, '"deploy/email-classifier"')
+        run: |
+          python3 -m venv "$RUNNER_TEMP/classifier-test"
+          "$RUNNER_TEMP/classifier-test/bin/python3" -m pip install -r deploy/email-classifier/requirements-test.txt
+          echo "$RUNNER_TEMP/classifier-test/bin" >> "$GITHUB_PATH"
       - name: Unit tests (including Console)
         if: steps.scope.outputs.workspaces != '[]'
         env:
@@ -192,6 +198,12 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
         if: steps.scope.outputs.workspaces == 'all'
+      - name: Install classifier proxy test dependencies
+        if: steps.scope.outputs.workspaces == 'all'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/classifier-test"
+          "$RUNNER_TEMP/classifier-test/bin/python3" -m pip install -r deploy/email-classifier/requirements-test.txt
+          echo "$RUNNER_TEMP/classifier-test/bin" >> "$GITHUB_PATH"
       - name: Unit tests (Vitest shard 2/2)
         if: steps.scope.outputs.workspaces == 'all'
         env:
