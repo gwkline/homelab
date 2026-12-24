@@ -211,11 +211,11 @@ describe("the focus ring", () => {
   it.effect("is the shared :focus-visible rule, never plain :focus", () =>
     Effect.sync(() => {
       const ring = rule(":focus-visible");
-      assert.include(ring, "outline: 2px solid var(--accent)");
-      assert.include(ring, "outline-offset: 2px");
+      assert.include(ring, "outline: 2px solid var(--ring)");
+      assert.include(ring, "outline-offset: 3px");
       assert.include(
         rule(`.${focusRingClass}:focus-visible`),
-        "outline: 2px solid var(--accent)"
+        "outline: 2px solid var(--ring)"
       );
     })
   );

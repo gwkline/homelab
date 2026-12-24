@@ -112,7 +112,15 @@ export const planPackage = (
       .slice(0, input.keep)
       .map((version) => version.name);
 
-    const roots: Digest[] = [...latest, ...newest, ...input.pinned];
+    const buildCache = versions
+      .filter((version) => tagsOf(version).includes("buildcache"))
+      .map((version) => version.name);
+    const roots: Digest[] = [
+      ...latest,
+      ...newest,
+      ...input.pinned,
+      ...buildCache,
+    ];
 
     // A publish in flight has pushed its digest but not its tag yet; the
     // version is within a day of its creation, so it is still being built.

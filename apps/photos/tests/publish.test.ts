@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   closeSync,
@@ -17,14 +16,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 
 import { Effect } from "effect";
 
 import { publishReport } from "../src/publish.ts";
+import { invokeFixtureCli } from "./fixtures.ts";
 
-const historyCLI = fileURLToPath(new URL("../src/history.ts", import.meta.url));
-const publishCLI = fileURLToPath(new URL("../src/publish.ts", import.meta.url));
 const sample = {
   format: 1,
   observed_at: 100,
@@ -52,9 +49,7 @@ const fixture = (t: TestContext) => {
   const publishRecovery = (now: number) =>
     publishReport("recovery", source, output, now);
   const invoke = (kind: string) =>
-    spawnSync(process.execPath, [publishCLI, kind, source, output], {
-      encoding: "utf-8",
-    });
+    invokeFixtureCli("publish", kind, source, output);
   return {
     disk: path.join(output, "disk.json"),
     recovery: path.join(output, "recovery.json"),
@@ -147,13 +142,7 @@ testReport(
     const { source, output, recovery, publishRecovery, invoke } = fixture(t);
     rmSync(source);
     const command = (...args: string[]) => {
-      const result = spawnSync(
-        process.execPath,
-        [historyCLI, source, ...args],
-        {
-          encoding: "utf-8",
-        }
-      );
+      const result = invokeFixtureCli("history", source, ...args);
       assert.equal(result.status, 0, result.stderr);
     };
     command("init");

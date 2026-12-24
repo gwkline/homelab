@@ -12,6 +12,9 @@ immich=$(image ghcr.io/immich-app/immich-server)
 server=
 cache=
 db=
+immich_pull=
+postgres_pull=
+valkey_pull=
 network=$(docker network create --internal "photos-$(openssl rand -hex 8)")
 remove_stack() {
   for id in "${server:-}" "${cache:-}" "${db:-}"; do
@@ -22,25 +25,45 @@ remove_stack() {
   db=
 }
 cleanup() {
+  for pid in "$immich_pull" "$postgres_pull" "$valkey_pull"; do
+    if [ -n "$pid" ]; then
+      kill "$pid" 2>/dev/null || :
+      wait "$pid" 2>/dev/null || :
+    fi
+  done
   if [ -n "$work" ]; then rm -rf "$work"; fi
   remove_stack
   docker network rm "$network" >/dev/null
 }
 work=
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 work=$(mktemp -d)
+if ! docker image inspect "$immich" >/dev/null 2>&1; then
+  docker pull -q "$immich" &
+  immich_pull=$!
+fi
+if ! docker image inspect "$postgres" >/dev/null 2>&1; then
+  docker pull -q "$postgres" &
+  postgres_pull=$!
+fi
+if ! docker image inspect "$valkey" >/dev/null 2>&1; then
+  docker pull -q "$valkey" &
+  valkey_pull=$!
+fi
 create() {
   docker create --network "$network" --user 1000:1000 --cap-drop ALL \
     --security-opt no-new-privileges --log-driver none "$@"
 }
 ready() {
-  for _ in $(seq 1 60); do
+  for _ in $(seq 1 480); do
     if [ "$(docker inspect -f '{{.State.Running}}' "$1")" != true ]; then
       echo "$2 exited during startup" >&2
       return 1
     fi
     if docker exec "$1" sh -c "$3" >/dev/null 2>&1; then return; fi
-    sleep 2
+    sleep 0.25
   done
   echo "$2 readiness timed out" >&2
   return 1
@@ -69,6 +92,10 @@ policy() {
 }
 
 services() {
+  if [ -n "$valkey_pull" ]; then
+    wait "$valkey_pull"
+    valkey_pull=
+  fi
   cache=$(create --network-alias immich-cache --tmpfs /data:rw,uid=1000,gid=1000 \
     "$valkey" valkey-server --aclfile /tmp/users.acl --appendonly yes)
   hash=$(printf %s "$REDIS_PASSWORD" | openssl dgst -sha256 -r | cut -d' ' -f1)
@@ -77,6 +104,10 @@ services() {
   docker start "$cache" >/dev/null
   ready "$cache" Valkey 'valkey-cli ping 2>&1 | grep -q NOAUTH'
 
+  if [ -n "$immich_pull" ]; then
+    wait "$immich_pull"
+    immich_pull=
+  fi
   server=$(create -v /data --tmpfs /cache:rw,uid=1000,gid=1000 \
     -e DB_HOSTNAME=immich-db -e DB_DATABASE_NAME=immich -e DB_USERNAME=immich_app \
     -e DB_VECTOR_EXTENSION=vectorchord -e DB_PASSWORD -e REDIS_HOSTNAME=immich-cache \
@@ -101,6 +132,10 @@ media() {
     --cap-drop ALL --security-opt no-new-privileges --entrypoint tar "$immich" -C /data "$@"
 }
 
+if [ -n "$postgres_pull" ]; then
+  wait "$postgres_pull"
+  postgres_pull=
+fi
 database
 docker exec -i "$db" psql -X -U postgres -d immich -v ON_ERROR_STOP=1 <<'SQL'
 CREATE EXTENSION IF NOT EXISTS vchord CASCADE;

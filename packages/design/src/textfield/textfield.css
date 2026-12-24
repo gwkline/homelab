@@ -19,7 +19,7 @@
   gap: var(--s2);
   align-items: center;
   padding: 0 var(--s3);
-  background: var(--surface);
+  background: var(--field);
   border: var(--hairline) solid var(--border-strong);
   border-radius: var(--r-md);
   color: var(--fg);
@@ -35,16 +35,21 @@
   font: inherit;
 }
 
+.field-input::placeholder {
+  color: var(--fg-subtle);
+  opacity: 1;
+}
+
 /* The wrapper shows focus, so the input's own ring would draw a second
  * rectangle inside it. */
 .field-input:focus-visible {
   outline: none;
 }
 
-.field-control:focus-within {
-  border-color: var(--accent);
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+.field-control:has(.field-input:focus-visible) {
+  border-color: var(--ring);
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
 }
 
 .field[data-invalid] .field-control {

@@ -73,7 +73,7 @@ const deployer = {
           spec: {
             containers: [
               {
-                command: ["sh", "/opt/deployer/deploy.sh"],
+                command: ["node", "/usr/local/lib/deployer/deploy.mjs"],
                 image: "ghcr.io/gwkline/homelab/ops:sha-def5678",
                 name: "deployer",
               },

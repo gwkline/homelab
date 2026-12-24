@@ -304,8 +304,8 @@ const parse = (
   return { command: parseAttempt(kind, args), path };
 };
 
-if (isReportMain(import.meta.url)) {
-  process.exitCode = await runReportCommand(
+export const runHistoryCli = () =>
+  runReportCommand(
     parse,
     ({ path, command }) =>
       Clock.currentTimeMillis.pipe(
@@ -318,4 +318,7 @@ if (isReportMain(import.meta.url)) {
     usage,
     Console.log('{"status": "unavailable"}')
   );
+
+if (isReportMain(import.meta.url)) {
+  process.exitCode = await runHistoryCli();
 }

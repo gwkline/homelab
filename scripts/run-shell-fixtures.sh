@@ -9,7 +9,20 @@ if (($# > 0)); then
   tests=("$@")
 else
   shopt -s nullglob
-  tests=(apps/*/tests/*.test.sh apps/factory/*/tests/*.test.sh deploy/*/tests/*.test.sh)
+  tests=()
+  declare -A prioritized=()
+  for t in \
+    apps/factory/worker/tests/entrypoint.test.sh \
+    apps/shared/tests/work-resource-guard.test.sh \
+    apps/t3code/tests/agent-state.test.sh \
+    apps/factory/orchestrator/tests/knowledge-context.test.sh; do
+    [[ -f "$t" ]] || continue
+    tests+=("$t")
+    prioritized[$t]=1
+  done
+  for t in apps/*/tests/*.test.sh apps/factory/*/tests/*.test.sh deploy/*/tests/*.test.sh; do
+    [[ -z ${prioritized[$t]+x} ]] && tests+=("$t")
+  done
 fi
 
 if ((${#tests[@]} == 0)); then

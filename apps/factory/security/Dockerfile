@@ -11,6 +11,12 @@ RUN apt-get update \
       git ca-certificates openssh-client python3 python3-pip make g++ curl unzip xz-utils jq shellcheck golang-go \
   && rm -rf /var/lib/apt/lists/*
 
+# PyPI publishes no checksum file; the exact version is asserted instead.
+# renovate: datasource=pypi depName=semgrep
+ARG SEMGREP_VERSION=1.185.0
+RUN pip3 install --no-cache-dir --break-system-packages "semgrep==${SEMGREP_VERSION}" \
+  && test "$(semgrep --version)" = "${SEMGREP_VERSION}"
+
 ENV RUSTUP_HOME=/usr/local/rustup \
     CARGO_HOME=/usr/local/cargo \
     PATH=/usr/local/cargo/bin:${PATH}
@@ -44,12 +50,6 @@ RUN curl -fsSLo "/tmp/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
   && install -m755 /tmp/gitleaks /usr/local/bin/gitleaks \
   && rm -rf /tmp/* \
   && gitleaks version
-
-# PyPI publishes no checksum file; the exact version is asserted instead.
-# renovate: datasource=pypi depName=semgrep
-ARG SEMGREP_VERSION=1.185.0
-RUN pip3 install --no-cache-dir --break-system-packages "semgrep==${SEMGREP_VERSION}" \
-  && test "$(semgrep --version)" = "${SEMGREP_VERSION}"
 
 # renovate: datasource=github-releases depName=aquasecurity/trivy extractVersion=^v(?<version>.+)$
 ARG TRIVY_VERSION=0.76.2

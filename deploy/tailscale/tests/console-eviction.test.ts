@@ -47,8 +47,16 @@ const renderKustomize = Effect.fn("renderKustomize")(function* renderKustomize(
       maxOutputBytes: 16 * 1024 * 1024,
     })
     .pipe(Effect.flatMap(expectSuccess));
-  return parseYamlDocs(result.stdout);
+  const docs: readonly K8sObject[] = parseYamlDocs(result.stdout);
+  return docs;
 });
+
+const renderHome = Effect.runSync(
+  Effect.cached(renderKustomize("clusters/home"))
+);
+const renderConsoleBase = Effect.runSync(
+  Effect.cached(renderKustomize("deploy/console/base"))
+);
 
 const EXPECTED_TOLERATIONS = ["not-ready", "unreachable"].map((key) => ({
   effect: "NoExecute",
@@ -137,14 +145,14 @@ it.live(
   () =>
     Effect.gen(function* verifyConsoleEvictionContract() {
       const fs = yield* FileSystem.FileSystem;
-      const homeDocs = yield* renderKustomize("clusters/home");
+      const homeDocs = yield* renderHome;
       assert.deepEqual(consoleProxyClassIngressViolations(homeDocs), []);
 
       const proxyClassYaml = yield* fs.readFileString(
         `${REPO_ROOT}/deploy/tailscale/proxyclass.yaml`
       );
       const proxyClasses = parseYamlDocs(proxyClassYaml);
-      const consoleBaseDocs = yield* renderKustomize("deploy/console/base");
+      const consoleBaseDocs = yield* renderConsoleBase;
       assert.deepEqual(
         evictionPolicyViolations(proxyClasses, consoleBaseDocs),
         []
@@ -157,12 +165,12 @@ it.live(
   () =>
     Effect.gen(function* verifyConsoleEvictionRejections() {
       const fs = yield* FileSystem.FileSystem;
-      const homeDocs = yield* renderKustomize("clusters/home");
+      const homeDocs = yield* renderHome;
       const proxyClassYaml = yield* fs.readFileString(
         `${REPO_ROOT}/deploy/tailscale/proxyclass.yaml`
       );
       const proxyClasses = parseYamlDocs(proxyClassYaml);
-      const consoleBaseDocs = yield* renderKustomize("deploy/console/base");
+      const consoleBaseDocs = yield* renderConsoleBase;
 
       const withExtraIngress: readonly K8sObject[] = [
         ...homeDocs,

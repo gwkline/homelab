@@ -13,8 +13,8 @@ import {
   persistentVolumeSpec,
 } from "../src/kinds/pv.ts";
 import { kindFor, registeredKinds } from "../src/registry.ts";
-import { watchKind } from "../src/watch-kind.ts";
 import { startFakeApi } from "./fake-api.ts";
+import { watchWireKind } from "./wire-reconnect.ts";
 
 const GIB = 1_073_741_824;
 
@@ -224,7 +224,7 @@ it.live(
         Stream.runCollect(
           Stream.take(
             Stream.provideService(
-              watchKind(client, endpoint, persistentVolumeSpec),
+              watchWireKind(client, endpoint, persistentVolumeSpec),
               FileSystem.FileSystem,
               fs
             ),

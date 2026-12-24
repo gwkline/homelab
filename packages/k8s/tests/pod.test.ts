@@ -10,8 +10,8 @@ import { assert } from "vitest";
 import type { Endpoint } from "../src/endpoint.ts";
 import { decodePod, podSpec } from "../src/kinds/pod.ts";
 import { kindFor, registeredKinds } from "../src/registry.ts";
-import { watchKind } from "../src/watch-kind.ts";
 import { fullPod } from "./pod-fixtures.ts";
+import { watchWireKind } from "./wire-reconnect.ts";
 
 it.effect("a full pod decodes every domain field honestly", () =>
   Effect.gen(function* () {
@@ -238,7 +238,7 @@ it.live(
       const events = yield* Stream.runCollect(
         Stream.take(
           Stream.provideService(
-            watchKind(client, endpoint, podSpec),
+            watchWireKind(client, endpoint, podSpec),
             FileSystem.FileSystem,
             fs
           ),
