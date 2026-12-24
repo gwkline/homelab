@@ -2,7 +2,6 @@ import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   mkdtempSync,
-  mkdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -194,30 +193,33 @@ const writeExecutable = (filePath, contents) => {
   chmodSync(filePath, 0o755);
 };
 
-const shellScenario = ({
+const runReclaimer = ({
   comments = {},
   dryRun = "false",
-  failAuth = false,
+  authFailures = 0,
   failComments = "",
   failEdit = false,
   failListing = false,
   failPr = "",
   issues,
+  labelContents,
   maxAttempts = 4,
   openPr = "",
   cooldownHours = 24,
 }) => {
-  const fixture = mkdtempSync(join(tmpdir(), "factory-reclaimer-parity-"));
-  const bin = join(fixture, "bin");
-  mkdirSync(bin);
-  const gh = join(bin, "fixture-gh");
+  const fixture = mkdtempSync(join(tmpdir(), "factory-reclaimer-"));
+  const gh = join(fixture, "fixture-gh");
   writeExecutable(
     gh,
     `#!/bin/sh
 set -eu
 printf '%s\\n' "$*" >> "$GH_FIXTURE_DIR/trace.log"
 case "$*" in
-  *"auth status"*) exit ${failAuth ? 1 : 0} ;;
+  *"auth status"*)
+    count=$(cat "$GH_FIXTURE_DIR/auth-count")
+    printf '%s\n' "$((count + 1))" > "$GH_FIXTURE_DIR/auth-count"
+    [ "$count" -ge ${authFailures} ] || exit 1
+    ;;
   *"issues?"*) ${failListing ? "exit 1" : `cat "$GH_FIXTURE_DIR/issues.json"`} ;;
   *"/comments?per_page=100"*)
     number=$(printf '%s' "$*" | sed -n 's#.*issues/\\([0-9][0-9]*\\)/comments.*#\\1#p')
@@ -247,16 +249,6 @@ esac
   );
   const preload = join(fixture, "clock.mjs");
   writeFileSync(preload, `Date.now = () => ${now * 1000};\n`, "utf-8");
-  writeExecutable(
-    join(bin, "date"),
-    `#!/bin/sh
-case "$*" in
-  "-u +%s") printf '%s\\n' "$TEST_NOW" ;;
-  "-u +%Y-%m-%dT%H:%M:%SZ") printf '2026-09-05T00:00:00Z\\n' ;;
-  *) exec /bin/date "$@" ;;
-esac
-`
-  );
 
   writeFileSync(
     join(fixture, "issues.json"),
@@ -270,33 +262,39 @@ esac
       "utf-8"
     );
   }
-  const invoke = (launcher) => {
+  try {
     for (const log of ["actions", "trace", "writes"]) {
       writeFileSync(join(fixture, `${log}.log`), "", "utf-8");
     }
-    const { error, status, stderr, stdout } = spawnSync("sh", [launcher], {
-      encoding: "utf-8",
-      env: {
-        ...process.env,
-        PATH: `${bin}:${process.env.PATH}`,
-        GH_AUTH_SKIP: failAuth ? "" : "1",
-        GH_FIXTURE_DIR: fixture,
-        GH_BIN: gh,
-        NODE_OPTIONS: `--import=${preload}`,
-        TEST_NOW: String(now),
-        TZ: "UTC",
-        FACTORY_LIB_DIR: join(root, "apps/factory/lib"),
-        FACTORY_REPOS: "owner/repo",
-        FACTORY_RECLAIM_DRY_RUN: dryRun,
-        FACTORY_RETRY_ATTEMPTS: "3",
-        FACTORY_RETRY_DELAY: "0",
-        RECLAIMER_MAX_ATTEMPTS: String(maxAttempts),
-        RECLAIMER_COOLDOWN_H: String(cooldownHours),
-        FAIL_COMMENTS: failComments,
-        FAIL_PR: failPr,
-        OPEN_PR: openPr,
-      },
-    });
+    writeFileSync(join(fixture, "auth-count"), "0\n", "utf-8");
+    if (labelContents !== undefined) {
+      writeFileSync(join(fixture, "labels.json"), labelContents, "utf-8");
+    }
+    const { error, status, stderr, stdout } = spawnSync(
+      "sh",
+      [join(root, "apps/factory/orchestrator/run-reclaimer.sh")],
+      {
+        encoding: "utf-8",
+        env: {
+          ...process.env,
+          GH_AUTH_SKIP: authFailures > 0 ? "" : "1",
+          GH_FIXTURE_DIR: fixture,
+          GH_BIN: gh,
+          NODE_OPTIONS: `--import=${preload}`,
+          TZ: "UTC",
+          FACTORY_LIB_DIR: fixture,
+          FACTORY_REPOS: "owner/repo",
+          FACTORY_RECLAIM_DRY_RUN: dryRun,
+          FACTORY_RETRY_ATTEMPTS: "3",
+          FACTORY_RETRY_DELAY: "0",
+          RECLAIMER_MAX_ATTEMPTS: String(maxAttempts),
+          RECLAIMER_COOLDOWN_H: String(cooldownHours),
+          FAIL_COMMENTS: failComments,
+          FAIL_PR: failPr,
+          OPEN_PR: openPr,
+        },
+      }
+    );
     assert.ifError(error);
     const log = (name) => readFileSync(join(fixture, `${name}.log`), "utf-8");
     return {
@@ -307,22 +305,12 @@ esac
       trace: log("trace").trim().split("\n").filter(Boolean),
       writes: log("writes"),
     };
-  };
-  try {
-    const current = invoke(
-      join(root, "apps/factory/orchestrator/run-reclaimer.sh")
-    );
-    const legacy = process.env.RECLAIMER_LEGACY_PATH;
-    if (legacy && !failEdit) {
-      assert.deepEqual(current, invoke(legacy));
-    }
-    return current;
   } finally {
     rmSync(fixture, { recursive: true, force: true });
   }
 };
 
-it("matches the shell reclaimer for deterministic stubbed GitHub reads and action boundaries", () => {
+it("requeues one eligible issue after checking cooldown, attempts and PR reads", () => {
   const issues = [
     { number: 1, title: "excluded", labels: [{ name: "factory/queued" }] },
     {
@@ -349,7 +337,7 @@ it("matches the shell reclaimer for deterministic stubbed GitHub reads and actio
     5: [marker(5, ago(24))],
     6: [marker(6, ago(48))],
   };
-  const shell = shellScenario({
+  const shell = runReclaimer({
     comments,
     failComments: "3",
     failPr: "2",
@@ -380,6 +368,13 @@ it("matches the shell reclaimer for deterministic stubbed GitHub reads and actio
   ]);
   assert.deepEqual(shell.actions, [`requeue:${typed.action?.issue}`]);
   assert.equal(shell.status, 0);
+  assert.deepEqual(
+    shell.writes
+      .split("\n")
+      .filter((line) => line.startsWith("issue "))
+      .map((line) => line.split(" ").slice(0, 3).join(" ")),
+    ["issue edit 5", "issue comment 5"]
+  );
   assert.match(shell.output, /cooling down \(23h < 24h\)/u);
   assert.match(shell.writes, /factory:reclaim:5:2026-09-05T00:00:00Z/u);
   assert.notMatch(shell.trace.join("\n"), /issue-(?:1|6)\/code-pr/u);
@@ -391,12 +386,12 @@ it("matches the shell reclaimer for deterministic stubbed GitHub reads and actio
   });
 });
 
-it("matches shell stuck actions, skips unreadable data, and leaves failed listings unchanged", () => {
+it("parks open PRs, skips unreadable data, and leaves failed listings unchanged", () => {
   const openPrIssues = [
     { number: 20, title: "open PR", labels: [{ name: "factory/failed" }] },
     { number: 21, title: "later", labels: [{ name: "factory/failed" }] },
   ];
-  const shellOpenPr = shellScenario({ issues: openPrIssues, openPr: "20" });
+  const shellOpenPr = runReclaimer({ issues: openPrIssues, openPr: "20" });
   const typedOpenPr = plan([
     {
       repo: "owner/repo",
@@ -411,7 +406,7 @@ it("matches shell stuck actions, skips unreadable data, and leaves failed listin
   assert.match(shellOpenPr.writes, /name=factory\/stuck/u);
   assert.notMatch(shellOpenPr.trace.join("\n"), /issues\/20\/comments/u);
 
-  const failedComments = shellScenario({
+  const failedComments = runReclaimer({
     comments: { 22: [marker(22, ago(80))] },
     failComments: "22",
     issues: [
@@ -438,7 +433,7 @@ it("matches shell stuck actions, skips unreadable data, and leaves failed listin
   ]);
   assert.equal(typedFailedComments.skipped[0]?.reason, "comments-read-failed");
 
-  const failedListing = shellScenario({
+  const failedListing = runReclaimer({
     failListing: true,
     issues: [
       {
@@ -462,10 +457,10 @@ it("parks exhausted attempts once and does not act on already labeled issues", (
   const comments = {
     30: [100, 90, 80, 70].map((hours) => marker(30, ago(hours))),
   };
-  const firstTick = shellScenario({ comments, issues: [issue] });
+  const firstTick = runReclaimer({ comments, issues: [issue] });
   assert.deepEqual(firstTick.actions, ["stuck:30"]);
   assert.match(firstTick.output, /attempts exhausted \(4\/4\): exhausted/u);
-  const secondTick = shellScenario({
+  const secondTick = runReclaimer({
     issues: [
       { ...issue, labels: [...issue.labels, { name: "factory/stuck" }] },
       {
@@ -486,11 +481,11 @@ it("dry-run makes no writes and a failed edit is never retried or followed by a 
     { labels: [{ name: "factory/failed" }], number: 32, title: "old" },
   ];
   const comments = { 32: [marker(32, ago(48))] };
-  const dryRun = shellScenario({ comments, dryRun: "true", issues });
+  const dryRun = runReclaimer({ comments, dryRun: "true", issues });
   assert.equal(dryRun.status, 0);
   assert.equal(dryRun.writes, "");
   assert.match(dryRun.output, /would requeue owner\/repo#32/u);
-  const failedWrite = shellScenario({ comments, failEdit: true, issues });
+  const failedWrite = runReclaimer({ comments, failEdit: true, issues });
   assert.equal(failedWrite.status, 13);
   assert.equal(
     failedWrite.trace.filter((line) => line.startsWith("issue ")).length,
@@ -499,8 +494,29 @@ it("dry-run makes no writes and a failed edit is never retried or followed by a 
   assert.notMatch(failedWrite.output, /done/u);
 });
 
+it("scans after authentication recovers within the retry limit", () => {
+  const result = runReclaimer({ authFailures: 2, issues: [] });
+  assert.equal(result.status, 0);
+  assert.deepEqual(result.trace.slice(0, 3), [
+    "auth status",
+    "auth status",
+    "auth status",
+  ]);
+  assert.match(result.output, /done \(acted: 0\)/u);
+});
+
+it("rejects an invalid labels-only override without calling GitHub", () => {
+  const result = runReclaimer({ issues: [], labelContents: "{}" });
+  assert.equal(result.status, 78);
+  assert.deepEqual(result.trace, []);
+  assert.match(
+    result.stderr,
+    /cannot read the label list from .*\/labels\.json/u
+  );
+});
+
 it("returns a failed auth status after exhausting configured retries without scanning", () => {
-  const result = shellScenario({ failAuth: true, issues: [] });
+  const result = runReclaimer({ authFailures: 3, issues: [] });
   assert.equal(result.status, 1);
   assert.deepEqual(
     result.trace,
@@ -515,7 +531,7 @@ it("does not requeue based on a year-only or rolled-over marker", () => {
     number,
     title: "invalid marker",
   }));
-  const result = shellScenario({
+  const result = runReclaimer({
     issues,
     comments: {
       33: [marker(33, "2026")],

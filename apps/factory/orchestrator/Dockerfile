@@ -23,8 +23,8 @@ RUN sh /usr/local/lib/install-kubectl.sh
 COPY apps/shared/install-gh.sh /usr/local/lib/install-gh.sh
 RUN sh /usr/local/lib/install-gh.sh
 
-# Shared factory shell library and label list (apps/factory/lib).
-COPY apps/factory/lib/factory.sh apps/factory/lib/labels.json /usr/local/lib/factory/
+# Shared Factory lifecycle labels.
+COPY apps/factory/lib/labels.json /usr/local/lib/factory/
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY apps/factory/orchestrator/package.json apps/factory/orchestrator/
