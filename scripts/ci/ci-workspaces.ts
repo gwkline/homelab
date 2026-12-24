@@ -632,7 +632,16 @@ const runFullTests = Effect.fnUntraced(function* runFullTests(
   if (shard === "1/2") {
     yield* runNativePrelude(options);
   }
-  yield* npm(options, "exec", "--", "vitest", "run", `--shard=${shard}`);
+  yield* npm(
+    options,
+    "exec",
+    "--",
+    "vitest",
+    "run",
+    "--project",
+    "!ci-scripts",
+    `--shard=${shard}`
+  );
 });
 
 const selectionSchema = Schema.fromJsonString(Schema.Array(Schema.String));
