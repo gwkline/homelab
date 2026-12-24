@@ -11,16 +11,16 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { TestContext } from "node:test";
-import { test } from "node:test";
+
+import { it as test, onTestFinished } from "@effect/vitest";
 
 import { invokeFixtureCli } from "./fixtures.ts";
 
 const empty = { recent: [], last_pass: null };
 
-const fixture = (t: TestContext) => {
+const fixture = () => {
   const directory = mkdtempSync(path.join(tmpdir(), "photos-history-"));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
   const db = path.join(directory, "private?#.db");
   const invoke = (...args: string[]) =>
     invokeFixtureCli("history", db, ...args);
@@ -37,8 +37,8 @@ const fixture = (t: TestContext) => {
   return { db, invoke, command, python };
 };
 
-test("unavailable and empty histories are distinct", (t) => {
-  const { db, command } = fixture(t);
+test("unavailable and empty histories are distinct", () => {
+  const { db, command } = fixture();
   assert.deepEqual(command(1, "summary"), { status: "unavailable" });
   assert.ok(!existsSync(db));
   assert.deepEqual(command(0, "init"), { status: "initialized" });
@@ -58,8 +58,8 @@ test("unavailable and empty histories are distinct", (t) => {
   command(1, "summary");
 });
 
-test("isolates destinations and retains the latest success beyond seven attempts", (t) => {
-  const { command } = fixture(t);
+test("isolates destinations and retains the latest success beyond seven attempts", () => {
+  const { command } = fixture();
   command(0, "init");
   command(0, "backup", "local", "--finished", 10, "--point", 1, "--passed");
   command(1, "backup", "local", "--finished", 10, "--failed");
@@ -80,8 +80,8 @@ test("isolates destinations and retains the latest success beyond seven attempts
   assert.deepEqual(offsite.backup.recent, []);
 });
 
-test("requires all four explicit confirmations for a passed drill", (t) => {
-  const { command } = fixture(t);
+test("requires all four explicit confirmations for a passed drill", () => {
+  const { command } = fixture();
   command(0, "init");
   const drill = [
     "drill",
@@ -123,8 +123,8 @@ test("requires all four explicit confirmations for a passed drill", (t) => {
   assert.equal(offsite.drill.recent[0].passed, false);
 });
 
-test("rejects invalid dates and distinguishes usage errors", (t) => {
-  const { command, invoke } = fixture(t);
+test("rejects invalid dates and distinguishes usage errors", () => {
+  const { command, invoke } = fixture();
   command(0, "init");
   command(1, "backup", "local", "--finished", 10, "--passed");
   command(1, "backup", "local", "--point", 11, "--finished", 10, "--passed");
@@ -146,8 +146,8 @@ test("rejects invalid dates and distinguishes usage errors", (t) => {
   assert.equal(invoke("--help").status, 0);
 });
 
-test("reads and writes the old Python SQLite schema without conversion", (t) => {
-  const { db, command, python } = fixture(t);
+test("reads and writes the old Python SQLite schema without conversion", () => {
+  const { db, command, python } = fixture();
   writeFileSync(db, "", { mode: 0o600 });
   const legacySchema = `CREATE TABLE attempts (
     destination TEXT NOT NULL,

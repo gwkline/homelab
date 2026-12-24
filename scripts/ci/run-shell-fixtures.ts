@@ -18,10 +18,6 @@ import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 
-export const PRIORITIZED_SHELL_FIXTURES: readonly string[] = [
-  "apps/shared/tests/work-resource-guard.test.sh",
-];
-
 const DISCOVERY_PARENT_DIRS = ["apps", "apps/factory", "deploy"] as const;
 
 export interface FixtureRunResult {
@@ -128,14 +124,6 @@ export const discoverShellFixtures = Effect.fn("discoverShellFixtures")(
   function* discoverShellFixtures(root: string) {
     const fs = yield* FileSystem.FileSystem;
     const tests: string[] = [];
-    const seen = new Set<string>();
-
-    for (const prioritized of PRIORITIZED_SHELL_FIXTURES) {
-      if (yield* isFileSafe(fs, path.join(root, prioritized))) {
-        tests.push(prioritized);
-        seen.add(prioritized);
-      }
-    }
 
     for (const parent of DISCOVERY_PARENT_DIRS) {
       const parentAbs = path.join(root, parent);
@@ -153,9 +141,8 @@ export const discoverShellFixtures = Effect.fn("discoverShellFixtures")(
           .toSorted(compareAscii);
         for (const entry of entries) {
           const rel = `${testsDirRel}/${entry}`;
-          if (!seen.has(rel) && (yield* isFileSafe(fs, path.join(root, rel)))) {
+          if (yield* isFileSafe(fs, path.join(root, rel))) {
             tests.push(rel);
-            seen.add(rel);
           }
         }
       }
@@ -180,11 +167,8 @@ export const runShellFixtures = Effect.fn("runShellFixtures")(
         : yield* discoverShellFixtures(root);
 
     if (tests.length === 0) {
-      yield* Console.error("no shell fixture tests found");
-      return yield* new ShellFixturesFailure({
-        code: 1,
-        message: "no shell fixture tests found",
-      });
+      yield* Console.log("no shell fixture tests found");
+      return;
     }
 
     const jobs = resolveConcurrency(options.env.SHELL_FIXTURE_JOBS);

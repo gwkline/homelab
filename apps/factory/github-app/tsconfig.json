@@ -17,5 +17,5 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["token-service.ts", "mint.ts", "tests"]
+  "include": ["*.ts", "tests"]
 }

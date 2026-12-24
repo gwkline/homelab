@@ -25,6 +25,7 @@ import { ProcessLive } from "@homelab/process/live";
 import { Process } from "@homelab/process/process";
 import { Effect, Layer, Schema } from "effect";
 import { afterEach, assert, vi } from "vitest";
+import { parse } from "yaml";
 
 import type { SkillsError } from "../src/errors.ts";
 import { StatusRecord } from "../src/status.ts";
@@ -727,6 +728,70 @@ it(
         path.join(fixture.links, "software-development/poteto-mode/SKILL.md")
       )
     );
+  },
+  CLI_TEST_TIMEOUT
+);
+
+const InitContainers = Schema.Struct({
+  spec: Schema.Struct({
+    template: Schema.Struct({
+      spec: Schema.Struct({
+        initContainers: Schema.Array(
+          Schema.Struct({
+            command: Schema.Array(Schema.String),
+            name: Schema.String,
+          })
+        ),
+      }),
+    }),
+  }),
+});
+
+it.each(["hermes", "t3code"])(
+  "%s init container syncs with node and never blocks the pod",
+  (app) => {
+    const manifest = Schema.decodeUnknownSync(InitContainers)(
+      parse(
+        readFileSync(
+          new URL(
+            `../../../deploy/${app}/base/statefulset.yaml`,
+            import.meta.url
+          ),
+          "utf-8"
+        )
+      )
+    );
+    const [shell = "", flag = "", script = ""] =
+      manifest.spec.template.spec.initContainers.find(
+        ({ name }) => name === "skills-sync"
+      )?.command ?? [];
+    const installed = "node /usr/local/lib/skills-sync/main.mjs sync";
+    assert.include(script, installed);
+
+    const fixture = makeFixture();
+    const boot = (overrides: Env = {}) =>
+      spawnSync(
+        shell,
+        [flag, script.replace(installed, `node "${bundle}" sync`)],
+        {
+          encoding: "utf-8",
+          env: {
+            ...process.env,
+            ...envFor(fixture, overrides),
+            PATH: `${path.dirname(process.execPath)}:${process.env.PATH}`,
+          },
+          timeout: 5000,
+        }
+      );
+    const ok = boot();
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.include(ok.stdout, "[skills-sync] OK");
+    const degraded = boot({
+      SKILLS_REPO_URL: `file://${fixture.root}/missing`,
+    });
+    assert.equal(degraded.status, 0, degraded.stderr);
+    assert.include(degraded.stderr, "[skills-sync] FAILED (degraded)");
+    assert.equal(readStatus(fixture.status).ok, false);
   },
   CLI_TEST_TIMEOUT
 );

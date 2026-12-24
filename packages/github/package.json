@@ -1,0 +1,23 @@
+{
+  "name": "@homelab/github",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./actions": "./src/actions.ts",
+    "./client/fake": "./src/client/fake.ts",
+    "./client/github": "./src/client/github.ts",
+    "./client/live": "./src/client/live.ts",
+    "./client/token": "./src/client/token.ts",
+    "./issues": "./src/issues.ts",
+    "./packages": "./src/packages.ts",
+    "./pulls": "./src/pulls.ts"
+  },
+  "dependencies": {
+    "@homelab/domain": "0.1.0",
+    "effect": "4.2.1"
+  },
+  "devDependencies": {
+    "@effect/vitest": "4.2.1"
+  }
+}
