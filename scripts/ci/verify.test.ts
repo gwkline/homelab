@@ -112,9 +112,17 @@ test("isAllowedEgressCidr and findVendorIpCidrs reject public vendor CIDRs", () 
   const hits = findVendorIpCidrs(
     "deploy/net.yaml",
     [
-      "  cidr: 0.0.0.0/0",
-      "  cidr: 140.82.112.0/20 # github",
-      "  to: [{ ipBlock: { cidr: 10.0.0.0/8 } }, { ipBlock: { cidr: 140.82.112.0/20 } }]",
+      "apiVersion: networking.k8s.io/v1",
+      "kind: NetworkPolicy",
+      "spec:",
+      "  egress:",
+      "    - to:",
+      "        - ipBlock:",
+      "            cidr: 0.0.0.0/0",
+      "        - ipBlock:",
+      "            cidr: 140.82.112.0/20 # github",
+      '    - to: [{ podSelector: { matchLabels: { note: "a#b" } } }, { ipBlock: { cidr: 140.82.112.0/20 } }]',
+      "    - to: [{ ipBlock: { cidr: 10.0.0.0/8 } }, { podSelector: { matchLabels: { cidr: internal } } }]",
     ].join("\n")
   );
   assert.equal(hits.length, 2);

@@ -261,24 +261,40 @@ export const isAllowedEgressCidr = (cidr: string): boolean => {
   );
 };
 
+const collectIpBlockCidrs = (value: unknown, out: string[]): void => {
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      collectIpBlockCidrs(item, out);
+    }
+    return;
+  }
+  if (!Predicate.isObject(value)) {
+    return;
+  }
+  const record = value as Record<string, unknown>;
+  const ipBlock = asRecord(record.ipBlock);
+  const cidr = asString(ipBlock.cidr);
+  if (cidr !== undefined) {
+    out.push(cidr);
+  }
+  for (const child of Object.values(record)) {
+    collectIpBlockCidrs(child, out);
+  }
+};
+
 export const findVendorIpCidrs = (
   file: string,
   content: string
 ): readonly string[] => {
-  const hits: string[] = [];
-  const lines = content.split(/\r?\n/u);
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i] ?? "";
-    const code = line.replace(/#.*$/u, "");
-    for (const match of code.matchAll(/cidr:\s*(?<cidr>[^\s,}\]]+)/gu)) {
-      const cidr = match.groups?.cidr;
-      if (cidr !== undefined && !isAllowedEgressCidr(cidr)) {
-        hits.push(`  ${file}:${i + 1}:${line}`);
-        break;
-      }
+  const cidrs: string[] = [];
+  for (const doc of YAML.parseAllDocuments(content)) {
+    if (doc.errors.length === 0) {
+      collectIpBlockCidrs(doc.toJS(), cidrs);
     }
   }
-  return hits;
+  return cidrs
+    .filter((cidr) => !isAllowedEgressCidr(cidr))
+    .map((cidr) => `  ${file}: ipBlock.cidr=${cidr}`);
 };
 
 export const findForeignHomelabImages = (
