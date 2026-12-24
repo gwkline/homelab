@@ -1,0 +1,22 @@
+{
+  "ok": true,
+  "gate": "neural",
+  "model_version": "neural-v4",
+  "total": 1,
+  "cap": 50,
+  "write": { "removeLabelIds": ["INBOX"], "keep": ["UNREAD"] },
+  "qualifying": [],
+  "skipped": [
+    {
+      "id": "msg-3003",
+      "from": "promo@deals-daily.test",
+      "subject": "Flash deals inside",
+      "predicted": "archive",
+      "p_archive": 0.93,
+      "p_respond": 0.06,
+      "model_version": "neural-v4",
+      "reason": "p_respond>=0.05"
+    }
+  ],
+  "briefing_note": null
+}

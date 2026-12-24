@@ -1,0 +1,42 @@
+{
+  "ok": true,
+  "gate": "neural",
+  "model_version": "neural-v4",
+  "total": 3,
+  "cap": 2,
+  "write": { "removeLabelIds": ["INBOX"], "keep": ["UNREAD"] },
+  "qualifying": [
+    {
+      "id": "msg-6007",
+      "from": "b@newsletters.test",
+      "subject": "Daily digest B",
+      "predicted": "archive",
+      "p_archive": 0.99,
+      "p_respond": 0.002,
+      "model_version": "neural-v4"
+    },
+    {
+      "id": "msg-6008",
+      "from": "c@newsletters.test",
+      "subject": "Daily digest C",
+      "predicted": "archive",
+      "p_archive": 0.97,
+      "p_respond": 0.003,
+      "model_version": "neural-v4"
+    }
+  ],
+  "skipped": [],
+  "briefing_note": null,
+  "deferred_over_cap": [
+    {
+      "id": "msg-6006",
+      "from": "a@newsletters.test",
+      "subject": "Daily digest A",
+      "predicted": "archive",
+      "p_archive": 0.95,
+      "p_respond": 0.01,
+      "model_version": "neural-v4",
+      "reason": "over_cap"
+    }
+  ]
+}

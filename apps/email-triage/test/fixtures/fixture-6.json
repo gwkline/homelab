@@ -1,0 +1,52 @@
+{
+  "ok": true,
+  "degraded": false,
+  "model_version": "neural-v4",
+  "count": 3,
+  "predictions": [
+    {
+      "id": "msg-6006",
+      "from": "a@newsletters.test",
+      "subject": "Daily digest A",
+      "snippet": "Stories from the community.",
+      "labelIds": ["INBOX", "UNREAD"],
+      "failed": false,
+      "predicted": "archive",
+      "confidence": 0.95,
+      "probabilities": { "archive": 0.95, "respond": 0.01, "mark-read": 0.04 },
+      "model_version": "neural-v4"
+    },
+    {
+      "id": "msg-6007",
+      "from": "b@newsletters.test",
+      "subject": "Daily digest B",
+      "snippet": "More stories for you.",
+      "labelIds": ["INBOX", "UNREAD"],
+      "failed": false,
+      "predicted": "archive",
+      "confidence": 0.99,
+      "probabilities": {
+        "archive": 0.99,
+        "respond": 0.002,
+        "mark-read": 0.008
+      },
+      "model_version": "neural-v4"
+    },
+    {
+      "id": "msg-6008",
+      "from": "c@newsletters.test",
+      "subject": "Daily digest C",
+      "snippet": "Roundup of the weekend.",
+      "labelIds": ["INBOX", "UNREAD"],
+      "failed": false,
+      "predicted": "archive",
+      "confidence": 0.97,
+      "probabilities": {
+        "archive": 0.97,
+        "respond": 0.003,
+        "mark-read": 0.027
+      },
+      "model_version": "neural-v4"
+    }
+  ]
+}

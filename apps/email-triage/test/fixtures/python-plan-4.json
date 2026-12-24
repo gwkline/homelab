@@ -1,0 +1,22 @@
+{
+  "ok": true,
+  "gate": "neural",
+  "model_version": "neural-v4",
+  "total": 1,
+  "cap": 50,
+  "write": { "removeLabelIds": ["INBOX"], "keep": ["UNREAD"] },
+  "qualifying": [],
+  "skipped": [
+    {
+      "id": "msg-4004",
+      "from": "boss@widgets-inc.test",
+      "subject": "Re: quarterly plan",
+      "predicted": "respond",
+      "p_archive": 0.11,
+      "p_respond": 0.72,
+      "model_version": "neural-v4",
+      "reason": "flagged:respond"
+    }
+  ],
+  "briefing_note": null
+}

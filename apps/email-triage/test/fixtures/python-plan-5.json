@@ -1,0 +1,22 @@
+{
+  "ok": true,
+  "gate": "classical_fallback",
+  "model_version": "tfidf-v1.5",
+  "total": 1,
+  "cap": 50,
+  "write": { "removeLabelIds": ["INBOX"], "keep": ["UNREAD"] },
+  "qualifying": [],
+  "skipped": [
+    {
+      "id": "msg-5005",
+      "from": "news@old-erp.test",
+      "subject": "Server maintenance window",
+      "predicted": "archive",
+      "p_archive": 0.99,
+      "p_respond": 0.004,
+      "model_version": "tfidf-v1.5",
+      "reason": "classical_row"
+    }
+  ],
+  "briefing_note": "Classifier served the classical fallback today -- auto-archive skipped (only the neural model's calibrated probability qualifies)."
+}

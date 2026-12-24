@@ -1,0 +1,22 @@
+{
+  "ok": true,
+  "gate": "no_predictions",
+  "model_version": "neural-v4",
+  "total": 1,
+  "cap": 50,
+  "write": { "removeLabelIds": ["INBOX"], "keep": ["UNREAD"] },
+  "qualifying": [],
+  "skipped": [
+    {
+      "id": "msg-7007",
+      "from": "shop@acme-store.test",
+      "subject": "Order confirmation",
+      "predicted": null,
+      "p_archive": null,
+      "p_respond": null,
+      "model_version": null,
+      "reason": "prediction_failed"
+    }
+  ],
+  "briefing_note": "No predictions completed this run -- no auto-archive."
+}

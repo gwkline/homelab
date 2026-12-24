@@ -1,0 +1,24 @@
+{
+  "ok": true,
+  "degraded": false,
+  "model_version": "tfidf-v1.5",
+  "count": 1,
+  "predictions": [
+    {
+      "id": "msg-5005",
+      "from": "news@old-erp.test",
+      "subject": "Server maintenance window",
+      "snippet": "Scheduled downtime this weekend.",
+      "labelIds": ["INBOX", "UNREAD"],
+      "failed": false,
+      "predicted": "archive",
+      "confidence": 0.99,
+      "probabilities": {
+        "archive": 0.99,
+        "respond": 0.004,
+        "mark-read": 0.006
+      },
+      "model_version": "tfidf-v1.5"
+    }
+  ]
+}
