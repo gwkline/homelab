@@ -61,7 +61,6 @@ RUN curl -fsSL "https://codeload.github.com/${PSTACK_REPO}/tar.gz/${PSTACK_REF}"
 # carries the content sha the smoke test enforces).
 COPY apps/factory/worker/brief.schema.json /usr/local/share/worker/brief.schema.json
 COPY apps/factory/worker/skills /usr/local/share/worker/skills
-COPY --from=worker-build --chmod=755 --chown=root:root /worker.mjs /usr/local/share/worker/main.mjs
 
 # node:24 already ships the non-root node user (uid 1000). The agent runs
 # untrusted text, so nothing in the image may raise privilege: strip every
@@ -72,6 +71,7 @@ RUN ln -s /usr/local/share/worker/main.mjs /usr/local/bin/entrypoint \
 USER node
 WORKDIR /work
 
+COPY --from=worker-build --chmod=755 --chown=root:root /worker.mjs /usr/local/share/worker/main.mjs
 # Root-owned so the agent cannot change what the worker runs or sources.
 COPY --chmod=644 --chown=root:root apps/shared/skills-lib.sh /usr/local/lib/skills-lib.sh
 COPY --from=skills-build --chown=0:0 --chmod=0555 /src/tools/skills/dist/main.mjs /usr/local/lib/skills-sync/main.mjs
