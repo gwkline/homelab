@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import nodePath from "node:path";
 
 const repoUrl = (path) => new URL(`../${path}`, import.meta.url);
@@ -136,7 +137,11 @@ const consoleInputs = [
   "packages/fixtures",
   "packages/github",
 ];
-const fullWorkspaceInputs = ["tsconfig.check.json", "vitest.config.ts"];
+const fullWorkspaceInputs = [
+  "scripts/ci/vitest-sequencer.ts",
+  "tsconfig.check.json",
+  "vitest.config.ts",
+];
 const knowledgePostgresInputs = [
   "apps/knowledge",
   "packages/domain",
@@ -472,6 +477,11 @@ const runFullTests = async () => {
 };
 
 const runScoped = (operation) => {
+  // Many tests start Node subprocesses that compile the same modules.
+  process.env.NODE_COMPILE_CACHE ||= nodePath.join(
+    tmpdir(),
+    "node-compile-cache"
+  );
   const raw = process.env.CI_WORKSPACES || "all";
   if (raw === "all") {
     return operation === "test" ? runFullTests() : npm("run", "typecheck");
