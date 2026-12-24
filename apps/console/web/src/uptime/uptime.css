@@ -1,0 +1,133 @@
+.uptime-content,
+.uptime-services,
+.uptime-list {
+  display: grid;
+  gap: var(--s4);
+  min-inline-size: 0;
+}
+
+.uptime-content > p {
+  margin: 0;
+  max-inline-size: 72ch;
+}
+
+.uptime-window,
+.uptime-legend > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
+.uptime-window button[aria-pressed="true"] {
+  background: var(--accent-surface);
+  border-color: var(--accent-border);
+}
+
+.uptime-content .stat-tile-label {
+  white-space: normal;
+}
+
+.uptime-legend,
+.uptime-service-head,
+.uptime-inspection {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--s2) var(--s4);
+}
+
+.uptime-legend h2,
+.uptime-service h3 {
+  margin: 0;
+  font-size: var(--text-lg);
+}
+
+.uptime-list {
+  padding: 0;
+  margin: var(--s3) 0 0;
+  list-style: none;
+}
+
+.uptime-service {
+  min-inline-size: 0;
+  padding: var(--s4);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-xl);
+  background: var(--surface);
+}
+
+.uptime-service-head {
+  justify-content: flex-start;
+  overflow-wrap: anywhere;
+}
+
+.uptime-service-head > div:first-child {
+  flex: 1 1 auto;
+}
+
+.uptime-numbers {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s3);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.uptime-history {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: var(--r-sm);
+  margin-block-start: var(--s3);
+}
+
+.uptime-day {
+  min-inline-size: 0;
+  block-size: var(--s6);
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: var(--fill-3);
+  cursor: pointer;
+}
+
+.uptime-day[data-day-state="operational"] {
+  background: var(--ok);
+}
+.uptime-day[data-day-state="degraded"] {
+  background: var(--warn);
+}
+.uptime-day[data-day-state="outage"] {
+  background: var(--danger);
+}
+
+.uptime-day:is(:hover, :focus-visible, [aria-pressed="true"]) {
+  outline: var(--r-sm) solid var(--fg);
+  outline-offset: var(--r-xs);
+  z-index: 1;
+}
+
+.uptime-day:focus-visible {
+  outline-color: var(--ring);
+}
+
+.uptime-axis {
+  display: flex;
+  justify-content: space-between;
+  margin-block-start: var(--s1);
+  font-size: var(--text-xs);
+}
+
+.uptime-inspection {
+  margin-block-start: var(--s2);
+  padding-block-start: var(--s2);
+  border-block-start: var(--hairline) solid var(--border);
+  font-size: var(--text-sm);
+}
+
+.uptime-filter {
+  display: grid;
+  gap: var(--s1);
+}

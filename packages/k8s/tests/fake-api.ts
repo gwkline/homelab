@@ -8,10 +8,11 @@ import path from "node:path";
 
 import { NodeFileSystem } from "@effect/platform-node";
 import type { NodeEvent } from "@homelab/k8s/errors";
-import { KubernetesLive } from "@homelab/k8s/live";
 import { ConfigProvider, Effect, Layer, Queue } from "effect";
 import type { Scope } from "effect";
 import { FetchHttpClient } from "effect/http";
+
+import { KubernetesWireLive } from "./wire-reconnect.ts";
 
 interface ScriptedList {
   readonly status: number;
@@ -111,7 +112,7 @@ export const watchLine = (type: string, name: string): string =>
   JSON.stringify({ type, object: nodeObject(name) });
 
 export const session = (api: FakeApi, tokenFile: string) =>
-  KubernetesLive.pipe(
+  KubernetesWireLive.pipe(
     Layer.provide(
       Layer.mergeAll(
         FetchHttpClient.layer,

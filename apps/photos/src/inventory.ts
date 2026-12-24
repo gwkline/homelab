@@ -259,6 +259,8 @@ const command = Command.make(
   )
 );
 
+export const runInventoryCli = () => run(command);
+
 if (isMain(import.meta.url, import.meta.main)) {
-  run(command);
+  runInventoryCli();
 }

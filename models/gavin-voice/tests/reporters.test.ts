@@ -11,14 +11,17 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { test } from "vitest";
 import type { TestContext } from "vitest";
 
+import { bundleScripts, scriptPath } from "./cli-fixture.ts";
+
+const bundledScript = bundleScripts("scorecard", "render-pr-body");
+
 const fixture = (name: string) => new URL(`fixtures/${name}`, import.meta.url);
 
-const setup = (t: TestContext) => {
+const setup = (t: TestContext, entrypoint = bundledScript) => {
   const local = mkdtempSync(path.join(tmpdir(), "gavin-voice-reporters-"));
   t.onTestFinished(() => rmSync(local, { recursive: true, force: true }));
   const results = (tag: string, name: string) =>
@@ -29,9 +32,7 @@ const setup = (t: TestContext) => {
   }
   copyFileSync(fixture("generations.json"), results("v2", "generations.json"));
   const run = (script: "scorecard" | "render-pr-body", ...args: string[]) => {
-    const entry = fileURLToPath(
-      new URL(`../scripts/${script}.ts`, import.meta.url)
-    );
+    const entry = entrypoint(script);
     const result = spawnSync(process.execPath, [entry, ...args], {
       cwd: local,
       env: { ...process.env, GAVIN_VOICE_LOCAL: local },
@@ -61,7 +62,10 @@ for (const { name, tag, args } of [
   { name: "sparse", tag: "sparse", args: ["--tag", "sparse"] },
 ]) {
   test(`scorecard: Python markdown parity (${name})`, (t) => {
-    const { results, run } = setup(t);
+    const { results, run } = setup(
+      t,
+      name === "default" ? scriptPath : bundledScript
+    );
     const output = results(tag, "scorecard.md");
     const result = run("scorecard", ...args);
     const expected = readFileSync(fixture(`scorecard-${name}.txt`));
@@ -77,7 +81,7 @@ for (const { name, tag, args } of [
 }
 
 test("PR body: Python markdown parity without private samples", (t) => {
-  const { results, run } = setup(t);
+  const { results, run } = setup(t, scriptPath);
   const output = results("v2", "pr body.md");
   const result = run("render-pr-body", results("v2", "results.json"), output);
   assert.equal(result.status, 0, result.stderr.toString());

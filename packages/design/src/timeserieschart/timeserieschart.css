@@ -6,7 +6,7 @@
 }
 
 .ts-frame:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--ring);
   outline-offset: 3px;
   border-radius: var(--r-sm);
 }
@@ -124,9 +124,9 @@
   transform: translateX(-50%);
   border: var(--hairline) solid var(--border);
   border-radius: var(--r-sm);
-  background: var(--surface);
+  background: var(--raised);
   color: var(--fg);
-  box-shadow: var(--shadow-overlay);
+  box-shadow: var(--shadow-popover);
   font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
   pointer-events: none;

@@ -7,8 +7,8 @@ import { assert } from "vitest";
 
 import { decodeJob, jobSpec } from "../src/kinds/job.ts";
 import { kindFor, registeredKinds } from "../src/registry.ts";
-import { watchKind } from "../src/watch-kind.ts";
 import { startFakeApi } from "./fake-api.ts";
+import { watchWireKind } from "./wire-reconnect.ts";
 
 const suspendCondition = {
   lastTransitionTime: "2026-12-09T00:12:00Z",
@@ -266,7 +266,7 @@ it.live(
         Stream.runCollect(
           Stream.take(
             Stream.provideService(
-              watchKind(client, endpoint, jobSpec),
+              watchWireKind(client, endpoint, jobSpec),
               FileSystem.FileSystem,
               fs
             ),

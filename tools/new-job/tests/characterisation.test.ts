@@ -1,12 +1,14 @@
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 
+import { ProcessDown } from "@homelab/process/fake";
 import { Effect } from "effect";
 import { assert, it } from "vitest";
 import { parse } from "yaml";
 
 import { DEFAULT_REPO, decodeArgs } from "../src/args.ts";
 import { OPS_IMAGE, buildNewJobManifest, jobCommand } from "../src/manifest.ts";
+import { runNewJobCli } from "../src/run.ts";
 import { renderManifest } from "../src/yaml.ts";
 
 const MAIN = path.join(import.meta.dirname, "../src/main.ts");
@@ -141,6 +143,17 @@ spec:
 const runCli = (args: readonly string[]) =>
   spawnSync(process.execPath, [MAIN, ...args], { encoding: "utf-8" });
 
+const invoke = (args: readonly string[]) => {
+  const result = Effect.runSync(
+    runNewJobCli(args).pipe(Effect.provide(ProcessDown))
+  );
+  return {
+    status: result.exitCode,
+    stderr: result.stderr.map((line) => `${line}\n`).join(""),
+    stdout: result.stdout.map((line) => `${line}\n`).join(""),
+  };
+};
+
 it("matches the legacy --print golden manifest for the default repo", () => {
   assert.equal(DEFAULT_REPO, "gwkline/homelab");
   assert.equal(OPS_IMAGE, "ghcr.io/gwkline/homelab/ops:latest");
@@ -156,7 +169,7 @@ it("matches the legacy --print golden manifest for the default repo", () => {
 });
 
 it("matches the legacy --print golden for --repo and multiline commands", () => {
-  const result = runCli([
+  const result = invoke([
     "--print",
     "--repo",
     "gwkline/launchpad",
@@ -189,7 +202,7 @@ it("round-trips commands containing quotes, colons, tabs and backslashes through
 });
 
 it("exits 2 with the usage line on invalid arguments", () => {
-  const result = runCli(["only-a-name"]);
+  const result = invoke(["only-a-name"]);
   assert.equal(result.status, 2);
   assert.equal(result.stdout, "");
   assert.equal(
