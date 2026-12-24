@@ -5,13 +5,15 @@ import { assert, expect, vi } from "vitest";
 
 import { makeAskModel, makeAskModelRegistry } from "../server/src/ask/model.ts";
 
-const input = {
+const current = {
   coverage: ["Metrics: no readings"],
   evidence: [{ id: "doc-1", label: "Runbook", summary: "Read the runbook." }],
-  history: [],
   proposals: [],
   question: "Where are the docs?",
 };
+const user = { role: "user", text: "Can you help me?" } as const;
+const assistant = { role: "assistant", text: "Sure!" } as const;
+const input = { ...current, history: [user, assistant] };
 
 const endpoint = "https://chat.test/v1/chat/completions";
 const macEndpoint = "https://mac.test/api/v1/chat/completions";
@@ -50,11 +52,11 @@ it.effect(
       const body = yield* Schema.decodeUnknownEffect(
         Schema.fromJsonString(Schema.Unknown)
       )(call?.[1]?.body);
-      const expectedInput = yield* encode(input);
       expect(body).toMatchObject({
         messages: [
           { role: "system" },
-          { content: expectedInput, role: "user" },
+          ...input.history.map(({ role, text }) => ({ content: text, role })),
+          { content: yield* encode(current), role: "user" },
         ],
         model: "fixture-model",
         stream: false,
