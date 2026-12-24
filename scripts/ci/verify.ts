@@ -301,10 +301,10 @@ const checkTypeScriptGates = Effect.fnUntraced(function* checkTypeScriptGates(
   );
   const [boundariesRes, lockSyncRes, tsSlopRes] = yield* Effect.all(
     [
-      tools.exec("node", ["scripts/boundaries.mjs"], { cwd: ctx.root }),
-      tools.exec("node", ["scripts/lock-sync.mjs"], { cwd: ctx.root }),
+      tools.exec("node", ["scripts/ci/boundaries.ts"], { cwd: ctx.root }),
+      tools.exec("node", ["scripts/ci/lock-sync.ts"], { cwd: ctx.root }),
       hasTsApi
-        ? tools.exec("node", ["scripts/ts-slop.mjs"], { cwd: ctx.root })
+        ? tools.exec("node", ["scripts/ci/ts-slop.ts"], { cwd: ctx.root })
         : Effect.succeed(null),
     ],
     { concurrency: "unbounded" }

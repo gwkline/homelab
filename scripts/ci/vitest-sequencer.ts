@@ -15,6 +15,7 @@ export const slowFiles = [
   { file: "tools/workspace/tests/run-job.test.ts", shard: 2 },
   { file: "models/gavin-voice/tests/reporters.test.ts", shard: 2 },
   { file: "tools/failover-drill/tests/failover-drill.test.ts", shard: 2 },
+  { file: "deploy/email-classifier/src/worker.test.ts", shard: 2 },
 ];
 
 // Vitest orders uncached files by project name, which starts whichever slow

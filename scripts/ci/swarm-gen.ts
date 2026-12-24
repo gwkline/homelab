@@ -1,13 +1,28 @@
-import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
-import path from "node:path";
+import { NodeRuntime, NodeServices } from "@effect/platform-node";
+import { Console, Data, Effect, FileSystem, Path } from "effect";
+import { ChildProcess } from "effect/process";
+import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 
-// Anchor outputs to this script's own folder so the generator writes
-// swarm/tasks.json and swarm/.generated no matter where it runs from.
-const HERE = import.meta.dirname;
+interface Task {
+  readonly deps: readonly string[];
+  readonly done: string;
+  readonly id: string;
+  readonly owns: string;
+  readonly tier: string;
+  readonly title: string;
+  readonly wave: number;
+}
 
-const T = [];
-const t = (id, tier, wave, title, owns, deps, done) =>
+const T: Task[] = [];
+const t = (
+  id: string,
+  tier: string,
+  wave: number,
+  title: string,
+  owns: string,
+  deps: string,
+  done: string
+) =>
   T.push({
     deps: deps ? deps.split(" ") : [],
     done,
@@ -17,7 +32,7 @@ const t = (id, tier, wave, title, owns, deps, done) =>
     title,
     wave,
   });
-const pad = (n) => String(n).padStart(2, "0");
+const pad = (n: number) => String(n).padStart(2, "0");
 
 // ───────── Wave 0: spine (lead model, mostly serial) ─────────
 const SP = [
@@ -35,19 +50,19 @@ const SP = [
   ],
   [
     "Close the gate gaps: ban decodeUnknownSync/JSON.parse outside boundary helpers, count complexity in generator bodies, check raw values in CSS, ban numeric clamps on readings; add fixture files that must fail the gate",
-    "scripts/ts-slop.mjs scripts/ts-slop-fixtures/**",
+    "scripts/ci/ts-slop.ts scripts/ts-slop-fixtures/**",
     "SP-01",
     "Each rule has a failing fixture and a passing fixture, run in CI",
   ],
   [
     "Package boundary gate: domain imports only effect; design never imports app code; web never imports server; clients never import each other",
-    "scripts/boundaries.mjs",
+    "scripts/ci/boundaries.ts",
     "SP-01",
     "A deliberate violation in a fixture fails CI",
   ],
   [
     "Task runner for workers: `scripts/task-check <task-id>` runs lint, format, typecheck and tests for the task's owned paths and fails if any file outside them changed",
-    "scripts/task-check.mjs swarm/tasks.json",
+    "scripts/ci/task-check.ts swarm/tasks.json",
     "SP-03 SP-04",
     "Running it on a branch that touches an unowned file exits non-zero",
   ],
@@ -201,9 +216,9 @@ const SP = [
     "SP-29",
     "A worker given only this guide and a task line can finish the task",
   ],
-];
-for (const [i, r] of SP.entries()) {
-  t(`SP-${pad(i + 1)}`, "lead", 0, ...r);
+] as const;
+for (const [i, [title, owns, deps, done]] of SP.entries()) {
+  t(`SP-${pad(i + 1)}`, "lead", 0, title, owns, deps, done);
 }
 
 // ───────── Wave 1: design system ─────────
@@ -291,16 +306,18 @@ const DS = [
     "Accessibility utilities: focus ring, skip link, visually-hidden, roving tabindex helper",
     "worker",
   ],
-];
+] as const;
 for (const [i, [title, tier]] of DS.entries()) {
   const id = `DS-${pad(i + 1)}`;
-  const first = title.split(/[ :,]/u)[0].toLowerCase();
+  const first = title.split(/[ :,]/u)[0]?.toLowerCase() ?? "";
   const slug =
     first === "datatable"
-      ? `datatable/${title
-          .split(" ")[1]
-          .toLowerCase()
-          .replaceAll(/[^a-z]/gu, "")}`
+      ? `datatable/${
+          title
+            .split(" ")[1]
+            ?.toLowerCase()
+            .replaceAll(/[^a-z]/gu, "") ?? ""
+        }`
       : first;
   // base.css is every DS task's shared append-only stylesheet: each
   // primitive adds its own classes at the end, never edits another's.
@@ -310,7 +327,7 @@ for (const [i, [title, tier]] of DS.entries()) {
   // known clash like package-lock.json. The absorption map names the
   // seed file a task takes over — its old import path must keep
   // compiling through a re-export shim.
-  const ABSORB = {
+  const ABSORB: Readonly<Record<string, string>> = {
     "DS-07": "packages/design/src/status.ts",
     "DS-09": "packages/design/src/panel.ts",
     "DS-18": "packages/design/src/data-table.ts",
@@ -346,7 +363,7 @@ const KINDS = [
   ["pv", "PersistentVolume and StorageClass"],
   ["event", "Event"],
   ["networkpolicy", "NetworkPolicy"],
-];
+] as const;
 for (const [i, [k, label]] of KINDS.entries()) {
   t(
     `DM-${pad(i + 1)}`,
@@ -391,7 +408,7 @@ const DM2 = [
   ["deploy", "Deploy record: commit, images, outcome, duration"],
   ["caller", "Caller identity"],
   ["topology", "Topology graph: nodes, edges, traffic weights"],
-];
+] as const;
 for (const [i, [k, label]] of DM2.entries()) {
   t(
     `DM-${pad(i + 16)}`,
@@ -494,7 +511,7 @@ const CL2 = [
     "packages/process/src/**",
     "SP-01",
   ],
-];
+] as const;
 for (const [i, [title, owns, deps]] of CL2.entries()) {
   t(
     `CL-${pad(i + 16)}`,
@@ -603,7 +620,7 @@ const SV = [
     "Health of every data source the console depends on",
     "SP-09",
   ],
-];
+] as const;
 for (const [i, [k, label, deps]] of SV.entries()) {
   t(
     `SV-${pad(i + 1)}`,
@@ -848,7 +865,7 @@ const PG = [
     "SV-25 DS-31",
     "worker",
   ],
-];
+] as const;
 for (const [i, [k, label, deps, tier]] of PG.entries()) {
   t(
     `PG-${pad(i + 1)}`,
@@ -862,7 +879,11 @@ for (const [i, [k, label, deps, tier]] of PG.entries()) {
 }
 
 // ───────── Wave 5: ports (independent of the console UI) ─────────
-const port = (prefix, wave, rows) => {
+const port = (
+  prefix: string,
+  wave: number,
+  rows: readonly (readonly [string, string, string, string?])[]
+) => {
   for (const [i, [title, owns, deps, tier]] of rows.entries()) {
     t(
       `${prefix}-${pad(i + 1)}`,
@@ -1377,7 +1398,7 @@ const QA = [
     "knip.json",
     "QA-12",
   ],
-];
+] as const;
 for (const [i, [title, owns, deps]] of QA.entries()) {
   t(`QA-${pad(i + 1)}`, "worker", 6, title, owns, deps, "Green in CI");
 }
@@ -1413,7 +1434,7 @@ const RV = [
     "Motion review: every transition has a purpose, a duration token and a reduced-motion path",
     "vision",
   ],
-];
+] as const;
 for (const [i, [title, tier]] of RV.entries()) {
   t(
     `RV-${pad(i + 1)}`,
@@ -1460,7 +1481,7 @@ const DL = [
     "(PR body)",
     "DL-05",
   ],
-];
+] as const;
 for (const [i, [title, owns, deps]] of DL.entries()) {
   t(
     `DL-${pad(i + 1)}`,
@@ -1474,41 +1495,54 @@ for (const [i, [title, owns, deps]] of DL.entries()) {
 }
 
 // ───────── validate and emit ─────────
-const ids = new Set(T.map((x) => x.id));
-if (ids.size !== T.length) {
-  throw new Error("duplicate ids");
-}
-const missing = T.flatMap((x) =>
-  x.deps.filter((d) => d && !ids.has(d)).map((d) => `${x.id} -> ${d}`)
-);
-if (missing.length > 0) {
-  throw new Error(`unknown deps: ${missing.join(", ")}`);
-}
-// cycle check + depth
-const depth = new Map();
-const visit = (id, stack = []) => {
-  if (depth.has(id)) {
-    return depth.get(id);
+class TaskGenerationError extends Data.TaggedError("TaskGenerationError")<{
+  readonly message: string;
+}> {}
+
+const validateTasks = Effect.gen(function* validateTaskGraph() {
+  const dependencies = new Map(T.map((task) => [task.id, task.deps]));
+  if (dependencies.size !== T.length) {
+    return yield* new TaskGenerationError({ message: "duplicate ids" });
   }
-  if (stack.includes(id)) {
-    throw new Error(`cycle: ${[...stack, id].join(" > ")}`);
+  const missing = T.flatMap((x) =>
+    x.deps.filter((d) => !dependencies.has(d)).map((d) => `${x.id} -> ${d}`)
+  );
+  if (missing.length > 0) {
+    return yield* new TaskGenerationError({
+      message: `unknown deps: ${missing.join(", ")}`,
+    });
   }
-  const x = T.find((y) => y.id === id);
-  const d = x.deps.length
-    ? 1 + Math.max(...x.deps.map((p) => visit(p, [...stack, id])))
-    : 0;
-  depth.set(id, d);
-  return d;
-};
-for (const x of T) {
-  visit(x.id);
-}
-writeFileSync(path.join(HERE, "tasks.json"), JSON.stringify(T, null, 1));
-// The repo's format gate checks this file, so the generator formats its
-// own output — a regenerated task list can never fail CI on shape.
-execFileSync("npx", ["oxfmt", path.join(HERE, "tasks.json")], {
-  stdio: "ignore",
+
+  const visited = new Set<string>();
+  const findCycle = (
+    id: string,
+    stack: readonly string[]
+  ): string | undefined => {
+    if (visited.has(id)) {
+      return;
+    }
+    const path = [...stack, id];
+    if (stack.includes(id)) {
+      return `cycle: ${path.join(" > ")}`;
+    }
+    for (const dependency of dependencies.get(id) ?? []) {
+      const cycle = findCycle(dependency, path);
+      if (cycle !== undefined) {
+        return cycle;
+      }
+    }
+    visited.add(id);
+  };
+  for (const task of T) {
+    const cycle = findCycle(task.id, []);
+    if (cycle !== undefined) {
+      return yield* new TaskGenerationError({ message: cycle });
+    }
+  }
+  return dependencies;
 });
+
+const renderTasks = () => JSON.stringify(T, null, 1);
 const WAVES = [
   "Wave 0 — Spine",
   "Wave 1 — Design system",
@@ -1528,21 +1562,15 @@ for (const [i, w] of WAVES.entries()) {
     md += `| ${x.id} | ${x.tier} | ${x.title} | \`${x.owns.split(" ").join("` `")}\` | ${x.deps.join(" ") || "—"} | ${x.done} |\n`;
   }
 }
-// Scratch outputs for a human diffing the generated tables; ignored,
-// never committed.
-mkdirSync(path.join(HERE, ".generated"), { recursive: true });
-writeFileSync(path.join(HERE, ".generated/tasks-body.md"), md);
-const by = (k) => {
-  const counts = {};
+const by = (k: "tier" | "wave") => {
+  const counts: Record<string, number> = {};
   for (const x of T) {
     counts[x[k]] = (counts[x[k]] || 0) + 1;
   }
   return counts;
 };
-const closure = (x) =>
-  x.deps.flatMap((d) => [d, ...closure(T.find((y) => y.id === d))]);
-const seen = new Map();
-const clashes = [];
+const seen = new Map<string, string>();
+const clashes: string[] = [];
 for (const x of T) {
   for (const p of x.owns.split(" ")) {
     if (p.startsWith("(")) {
@@ -1555,44 +1583,85 @@ for (const x of T) {
     }
   }
 }
-const preGate = T.filter(
-  (x) => x.tier === "worker" && !closure(x).includes("SP-29")
-);
-const early = T.filter(
-  (x) =>
-    x.tier === "worker" &&
-    closure(x)
-      .filter((d) => d.startsWith("SP-"))
-      .every((d) => ["SP-01", "SP-03", "SP-04"].includes(d))
-);
-const spineNeeded = [
-  ...new Set(preGate.flatMap(closure).filter((d) => d.startsWith("SP-"))),
-].toSorted();
-writeFileSync(
-  path.join(HERE, ".generated/stats.json"),
-  JSON.stringify(
-    {
-      clashes,
-      early: early.map((x) => x.id),
-      preGate: preGate.map((x) => x.id),
-      spineNeeded,
-      tier: by("tier"),
-      total: T.length,
-      wave: by("wave"),
-    },
-    null,
-    1
-  )
-);
-console.log(
-  T.length,
-  by("tier"),
-  "clashes",
-  clashes,
-  "preGate",
-  preGate.length,
-  "early",
-  early.length,
-  "needs",
-  spineNeeded.join(" ")
-);
+const summarize = (dependencies: ReadonlyMap<string, readonly string[]>) => {
+  const closure = (id: string): string[] =>
+    (dependencies.get(id) ?? []).flatMap((d) => [d, ...closure(d)]);
+  const preGate = T.filter(
+    (x) => x.tier === "worker" && !closure(x.id).includes("SP-29")
+  );
+  const early = T.filter(
+    (x) =>
+      x.tier === "worker" &&
+      closure(x.id)
+        .filter((d) => d.startsWith("SP-"))
+        .every((d) => ["SP-01", "SP-03", "SP-04"].includes(d))
+  );
+  const spineNeeded = [
+    ...new Set(
+      preGate.flatMap((x) => closure(x.id)).filter((d) => d.startsWith("SP-"))
+    ),
+  ].toSorted();
+  return {
+    early: early.length,
+    preGate: preGate.length,
+    spineNeeded,
+    stats: JSON.stringify(
+      {
+        clashes,
+        early: early.map((x) => x.id),
+        preGate: preGate.map((x) => x.id),
+        spineNeeded,
+        tier: by("tier"),
+        total: T.length,
+        wave: by("wave"),
+      },
+      null,
+      1
+    ),
+  };
+};
+
+const generate = Effect.gen(function* generateTasks() {
+  const dependencies = yield* validateTasks;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const spawner = yield* ChildProcessSpawner;
+  const swarm = path.join(import.meta.dirname, "../../swarm");
+  const tasks = path.join(swarm, "tasks.json");
+  yield* fs.writeFileString(tasks, renderTasks());
+  // The repo's format gate checks this file, so the generator formats its
+  // own output — a regenerated task list can never fail CI on shape.
+  const code = yield* spawner.exitCode(
+    ChildProcess.make("npx", ["oxfmt", tasks], {
+      stderr: "ignore",
+      stdout: "ignore",
+    })
+  );
+  if (code !== 0) {
+    return yield* new TaskGenerationError({
+      message: `oxfmt exited with code ${code}: ${tasks}`,
+    });
+  }
+
+  // Scratch outputs for a human diffing the generated tables; ignored,
+  // never committed.
+  const generated = path.join(swarm, ".generated");
+  yield* fs.makeDirectory(generated, { recursive: true });
+  yield* fs.writeFileString(path.join(generated, "tasks-body.md"), md);
+  const { early, preGate, spineNeeded, stats } = summarize(dependencies);
+  yield* fs.writeFileString(path.join(generated, "stats.json"), stats);
+  yield* Console.log(
+    T.length,
+    by("tier"),
+    "clashes",
+    clashes,
+    "preGate",
+    preGate,
+    "early",
+    early,
+    "needs",
+    spineNeeded.join(" ")
+  );
+});
+
+NodeRuntime.runMain(generate.pipe(Effect.provide(NodeServices.layer)));

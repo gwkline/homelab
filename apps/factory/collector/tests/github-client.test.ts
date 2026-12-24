@@ -2,9 +2,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { GitHubClient, nextPageUrl } from "../github-client.ts";
-import type { GitHubClientOptions } from "../github-client.ts";
-import { GitHubApiError } from "../github-errors.ts";
+import { Clock, Duration, Effect } from "effect";
+import { FetchHttpClient } from "effect/http";
+
+import { makeGitHubClient, nextPageUrl } from "../github-client.ts";
+import type { CollectorClient, GitHubClientOptions } from "../github-client.ts";
+import { GitHubError } from "../github-errors.ts";
 
 interface FakeRequest {
   body: string | undefined;
@@ -35,13 +38,33 @@ const issue = (
   ...extra,
 });
 
+const bodyText = (body: RequestInit["body"]): string | undefined => {
+  if (typeof body === "string") {
+    return body;
+  }
+  if (body instanceof Uint8Array || body instanceof ArrayBuffer) {
+    return new TextDecoder().decode(body);
+  }
+  return undefined;
+};
+
+test("fake Fetch reads string and binary request bodies", () => {
+  const text = '{"labels":["queued"]}';
+  const bytes = new TextEncoder().encode(text);
+  assert.equal(bodyText(text), text);
+  assert.equal(bodyText(bytes), text);
+  assert.equal(bodyText(bytes.buffer), text);
+  assert.equal(bodyText(null), undefined);
+});
+
 const client = (
   handler: Handler,
-  overrides: Partial<GitHubClientOptions> = {}
-): { client: GitHubClient; requests: FakeRequest[]; sleeps: number[] } => {
+  overrides: Partial<GitHubClientOptions> = {},
+  now = 1500
+) => {
   const requests: FakeRequest[] = [];
   const sleeps: number[] = [];
-  const fetchImpl = (async (
+  const fetchImpl: typeof fetch = async (
     url: string | URL | RequestInfo,
     init?: RequestInit
   ): Promise<Response> => {
@@ -50,7 +73,7 @@ const client = (
       headers[key] = value;
     }
     const request: FakeRequest = {
-      body: typeof init?.body === "string" ? init.body : undefined,
+      body: bodyText(init?.body),
       headers,
       method: init?.method ?? "GET",
       url: String(url),
@@ -64,19 +87,55 @@ const client = (
         headers: spec.headers ?? {},
       }
     );
-  }) as typeof fetch;
-  const githubClient = new GitHubClient({
+  };
+  const settings = {
     apiBase: "https://github.example/api/v3",
-    tokenProvider: async () => "test-token",
-    fetchImpl,
+    token: Effect.succeed("test-token"),
     backoffMs: 1,
     maxWaitMs: 5,
-    sleep: async (ms: number) => {
-      sleeps.push(ms);
-    },
     ...overrides,
-  });
-  return { client: githubClient, requests, sleeps };
+  };
+  const nowNanos = BigInt(now) * 1_000_000n;
+  const clock: Clock.Clock = {
+    currentTimeMillis: Effect.succeed(now),
+    currentTimeMillisUnsafe: () => now,
+    currentTimeNanos: Effect.succeed(nowNanos),
+    currentTimeNanosUnsafe: () => nowNanos,
+    monotonicTimeNanos: Effect.succeed(nowNanos),
+    monotonicTimeNanosUnsafe: () => nowNanos,
+    sleep: (duration) => {
+      const ms = Duration.toMillis(duration);
+      return ms === 10_000
+        ? Effect.never
+        : Effect.sync(() => {
+            sleeps.push(ms);
+          });
+    },
+  };
+  const run = <A>(
+    use: (github: CollectorClient) => Effect.Effect<A, GitHubError>
+  ) =>
+    Effect.runPromise(
+      makeGitHubClient(settings).pipe(
+        Effect.flatMap(use),
+        Effect.provide(FetchHttpClient.layer),
+        Effect.provideService(FetchHttpClient.Fetch, fetchImpl),
+        Effect.provideService(Clock.Clock, clock)
+      )
+    );
+  return {
+    client: {
+      addLabels: (...args: Parameters<CollectorClient["addLabels"]>) =>
+        run((github) => github.addLabels(...args)),
+      getIssue: (...args: Parameters<CollectorClient["getIssue"]>) =>
+        run((github) => github.getIssue(...args)),
+      listOpenIssues: (
+        ...args: Parameters<CollectorClient["listOpenIssues"]>
+      ) => run((github) => github.listOpenIssues(...args)),
+    },
+    requests,
+    sleeps,
+  };
 };
 
 const listPage = (issues: unknown[], nextPage?: number): FakeResponseSpec => ({
@@ -109,6 +168,22 @@ test("pagination follows Link rel=next and aggregates every page", async () => {
   );
   assert.equal(result.pages, 2);
   assert.equal(result.etag, '"etag-list"');
+  assert.equal(requests.length, 2);
+});
+
+test("pagination accepts a canonical next link when the API base specifies its default port", async () => {
+  const { client: c, requests } = client(
+    (request) =>
+      request.url.includes("page=2")
+        ? listPage([issue(2, "2026-09-02T00:00:00Z")])
+        : listPage([issue(1, "2026-09-01T00:00:00Z")], 2),
+    { apiBase: "https://github.example:443/api/v3" }
+  );
+  const result = await c.listOpenIssues("o/r");
+  assert.deepEqual(
+    result.issues.map((entry) => entry.number),
+    [1, 2]
+  );
   assert.equal(requests.length, 2);
 });
 
@@ -229,6 +304,44 @@ test("429 with Retry-After waits the requested seconds then succeeds", async () 
   assert.deepEqual(sleeps, [2000]);
 });
 
+test("403 with HTTP-date Retry-After retries using the clock and cap", async () => {
+  const cases = [
+    { header: "Thu, 01 Jan 1970 00:00:04 GMT", maxWaitMs: 5000, wait: 2500 },
+    { header: "Thu, 01 Jan 1970 00:00:04 GMT", maxWaitMs: 1000, wait: 1000 },
+    { header: "Thu, 01 Jan 1970 00:00:01 GMT", maxWaitMs: 5000, wait: 1 },
+  ];
+  for (const { header, maxWaitMs, wait } of cases) {
+    let calls = 0;
+    const { client: c, sleeps } = client(
+      () => {
+        calls += 1;
+        return calls === 1
+          ? { headers: { "retry-after": header }, status: 403 }
+          : listPage([]);
+      },
+      { maxWaitMs }
+    );
+    const result = await c.listOpenIssues("o/r");
+    assert.equal(result.pages, 1);
+    assert.equal(calls, 2);
+    assert.deepEqual(sleeps, [wait]);
+  }
+});
+
+test("403 with invalid Retry-After remains a permanent error", async () => {
+  const {
+    client: c,
+    requests,
+    sleeps,
+  } = client(() => ({
+    headers: { "retry-after": "invalid" },
+    status: 403,
+  }));
+  await assert.rejects(c.listOpenIssues("o/r"), /HTTP 403/u);
+  assert.equal(requests.length, 1);
+  assert.deepEqual(sleeps, []);
+});
+
 test("5xx errors retry with capped exponential backoff then succeed", async () => {
   let calls = 0;
   const { client: c, sleeps } = client(() => {
@@ -251,7 +364,7 @@ test("network errors retry and eventually throw", async () => {
   await assert.rejects(
     c.listOpenIssues("o/r"),
     (error: unknown) =>
-      error instanceof GitHubApiError &&
+      error instanceof GitHubError &&
       error.kind === "network" &&
       error.status === 0
   );
@@ -267,7 +380,7 @@ test("client errors (404) throw immediately without retry", async () => {
   await assert.rejects(
     c.listOpenIssues("o/r"),
     (error: unknown) =>
-      error instanceof GitHubApiError &&
+      error instanceof GitHubError &&
       error.kind === "http" &&
       error.status === 404
   );
@@ -284,7 +397,7 @@ test("error messages never carry tokens, URLs, or response bodies", async () => 
     await c.listOpenIssues("o/r");
     assert.fail("expected throw");
   } catch (error) {
-    assert.ok(error instanceof GitHubApiError);
+    assert.ok(error instanceof GitHubError);
     assert.equal(error.message, "GitHub API request failed (HTTP 422)");
     assert.match(String(error), /422/u);
     assert.doesNotMatch(String(error), /secret/u);
@@ -333,4 +446,93 @@ test("nextPageUrl parses Link headers", () => {
     null
   );
   assert.equal(nextPageUrl(null), null);
+});
+
+test("only the first page receives the validator, and its ETag is retained", async () => {
+  const { client: c, requests } = client((request) =>
+    request.url.includes("page=2")
+      ? { ...listPage([]), headers: { etag: '"second"' } }
+      : listPage([], 2)
+  );
+  const result = await c.listOpenIssues("o/r", { etag: '"previous"' });
+  assert.equal(result.etag, '"etag-list"');
+  assert.equal(requests[0]?.headers["if-none-match"], '"previous"');
+  assert.equal(requests[1]?.headers["if-none-match"], undefined);
+});
+
+test("a later 304 fails instead of returning a partial listing", async () => {
+  const { client: c, requests } = client((request) =>
+    request.url.includes("page=2") ? { status: 304 } : listPage([], 2)
+  );
+  await assert.rejects(
+    c.listOpenIssues("o/r"),
+    (error: unknown) =>
+      error instanceof GitHubError &&
+      error.kind === "decode" &&
+      error.status === 304
+  );
+  assert.equal(requests.length, 2);
+});
+
+test("pagination rejects a link outside the API before sending another request", async () => {
+  const { client: c, requests } = client(() => ({
+    ...listPage([]),
+    headers: { link: '<https://other.example/issues?page=2>; rel="next"' },
+  }));
+  await assert.rejects(c.listOpenIssues("o/r"), /pagination link escaped/u);
+  assert.equal(requests.length, 1);
+});
+
+test("pagination rejects a same-origin link outside the configured API path", async () => {
+  const { client: c, requests } = client(() => ({
+    ...listPage([]),
+    headers: {
+      link: '<https://github.example/api/v3/../other?page=2>; rel="next"',
+    },
+  }));
+  await assert.rejects(c.listOpenIssues("o/r"), /pagination link escaped/u);
+  assert.equal(requests.length, 1);
+});
+
+test("a malformed page fails without retry, while malformed rows are skipped", async () => {
+  const malformedPage = client(() => ({ body: { issues: [] }, status: 200 }));
+  await assert.rejects(
+    malformedPage.client.listOpenIssues("o/r"),
+    (error: unknown) => error instanceof GitHubError && error.kind === "decode"
+  );
+  assert.equal(malformedPage.requests.length, 1);
+  const malformedRows = client(() =>
+    listPage([
+      null,
+      { number: 2 },
+      issue(3, "2026-09-03T00:00:00Z", {
+        labels: ["one", { name: "two" }, null],
+      }),
+    ])
+  );
+  const result = await malformedRows.client.listOpenIssues("o/r");
+  assert.deepEqual(
+    result.issues.map((ref) => ref.number),
+    [3]
+  );
+  assert.deepEqual(result.issues[0]?.labels, ["one", "two"]);
+});
+
+test("a future primary reset controls the delay, subject to the ceiling", async () => {
+  const {
+    client: c,
+    requests,
+    sleeps,
+  } = client(
+    () =>
+      requests.length === 1
+        ? {
+            headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "3" },
+            status: 403,
+          }
+        : listPage([]),
+    { maxWaitMs: 1000 }
+  );
+  await c.listOpenIssues("o/r");
+  assert.deepEqual(sleeps, [1000]);
 });

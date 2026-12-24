@@ -1,28 +1,22 @@
+import path from "node:path";
 // The 10k-row benchmark drives the production browser app through its real
 // server RPC stream. The server is a perf-only fixture entry, never a route
 // interception or a production configuration switch.
-import { spawn } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
+import { inspect } from "node:util";
 
-import { NodeRuntime } from "@effect/platform-node";
-import { Config, Effect } from "effect";
-import { chromium } from "playwright";
-import type { Browser, Page } from "playwright";
+import { NodeRuntime, NodeServices } from "@effect/platform-node";
+import { Config, Console, Effect, FileSystem } from "effect";
+import type { Page } from "playwright";
 
+import { browser } from "./browser.ts";
 import { BUDGETS } from "./budgets.ts";
-import { listenPort, stopChild } from "./child-process.ts";
-import type { FixtureChild } from "./child-process.ts";
+import { spawnServer } from "./child-process.ts";
 import { failPerf, tryPerfPromise } from "./errors.ts";
 import type { PerfError } from "./errors.ts";
 
 const FIXTURE_ENTRY = path.resolve(import.meta.dirname, "fixture-server.ts");
 const WEB_DIST = path.resolve(import.meta.dirname, "../web/dist");
 const LOGIN = "perf@local";
-
-const promise = tryPerfPromise;
-const fail = failPerf;
 
 const measureScroll = (
   page: Page
@@ -34,7 +28,8 @@ const measureScroll = (
   },
   PerfError
 > =>
-  promise(() =>
+  tryPerfPromise(() =>
+    // @effect-diagnostics-next-line asyncFunction:off -- runs in the browser
     page.evaluate(async () => {
       const viewport = document.querySelector<HTMLElement>(
         ".machines-wide .table-viewport"
@@ -91,157 +86,138 @@ const measureScroll = (
     })
   );
 
-const run = Effect.gen(function* () {
-  const authDir = yield* promise(() =>
-    mkdtemp(path.join(os.tmpdir(), "console-perf-auth-"))
+const run = Effect.gen(function* fps() {
+  const fs = yield* FileSystem.FileSystem;
+  const authDir = yield* fs.makeTempDirectoryScoped({
+    prefix: "console-perf-auth-",
+  });
+  yield* fs.writeFileString(path.join(authDir, "users"), `perf=${LOGIN}\n`);
+  const webDist = yield* Config.String("CONSOLE_WEB_DIST").pipe(
+    Config.withDefault(WEB_DIST)
   );
-  let child: FixtureChild | undefined;
-  let browser: Browser | undefined;
-  const work = Effect.gen(function* () {
-    yield* promise(() =>
-      writeFile(path.join(authDir, "users"), `perf=${LOGIN}\n`)
-    );
-    const webDist = yield* Config.String("CONSOLE_WEB_DIST").pipe(
-      Config.withDefault(WEB_DIST)
-    );
-    child = spawn(
-      process.execPath,
-      ["--experimental-strip-types", FIXTURE_ENTRY],
-      {
-        env: {
-          CONSOLE_AUTH_DIR: authDir,
-          CONSOLE_PORT: "0",
-          CONSOLE_TRUST_TAILNET_LOGIN: "true",
-          CONSOLE_WEB_DIST: webDist,
-        },
-        stdio: ["ignore", "pipe", "pipe"],
-      }
-    );
-    const port = yield* listenPort(child);
-    browser = yield* promise(() => chromium.launch());
-    const context = yield* promise(() =>
-      browser.newContext({
-        extraHTTPHeaders: { "tailscale-user-login": LOGIN },
-        viewport: { height: 800, width: 1920 },
-      })
-    );
-    const page = yield* promise(() => context.newPage());
-    yield* promise(() => page.goto(`http://127.0.0.1:${port}/machines`));
-    yield* promise(() =>
-      page
-        .locator(`.machines-summary[data-machine-count="${BUDGETS.tableRows}"]`)
-        .waitFor({ state: "visible", timeout: 45_000 })
-    );
+  const server = yield* spawnServer(
+    ["--experimental-strip-types", FIXTURE_ENTRY],
+    {
+      CONSOLE_AUTH_DIR: authDir,
+      CONSOLE_PORT: "0",
+      CONSOLE_TRUST_TAILNET_LOGIN: "true",
+      CONSOLE_WEB_DIST: webDist,
+    }
+  );
+  const port = yield* server.listening;
+  const chrome = yield* browser;
+  const context = yield* tryPerfPromise(() =>
+    chrome.newContext({
+      extraHTTPHeaders: { "tailscale-user-login": LOGIN },
+      viewport: { height: 800, width: 1920 },
+    })
+  );
+  const page = yield* tryPerfPromise(() => context.newPage());
+  yield* tryPerfPromise(() => page.goto(`http://127.0.0.1:${port}/machines`));
+  yield* tryPerfPromise(() =>
+    page
+      .locator(`.machines-summary[data-machine-count="${BUDGETS.tableRows}"]`)
+      .waitFor({ state: "visible", timeout: 45_000 })
+  );
 
-    const before = yield* promise(() =>
-      page.locator(".machines-wide .table-viewport").evaluate((element) => {
-        if (!(element instanceof HTMLElement)) {
-          return { issue: "table viewport is not an HTMLElement" };
-        }
-        const rows = element.querySelectorAll("tbody tr");
-        return {
-          clientHeight: element.clientHeight,
-          first: rows[0]?.textContent?.trim() ?? "",
-          renderedRows: rows.length,
-          scrollHeight: element.scrollHeight,
-        };
-      })
+  const before = yield* tryPerfPromise(() =>
+    page.locator(".machines-wide .table-viewport").evaluate((element) => {
+      if (!(element instanceof HTMLElement)) {
+        return { issue: "table viewport is not an HTMLElement" };
+      }
+      const rows = element.querySelectorAll("tbody tr");
+      return {
+        clientHeight: element.clientHeight,
+        first: rows[0]?.textContent?.trim() ?? "",
+        renderedRows: rows.length,
+        scrollHeight: element.scrollHeight,
+      };
+    })
+  );
+  if ("issue" in before) {
+    return yield* failPerf(before.issue);
+  }
+  if (before.scrollHeight <= before.clientHeight) {
+    return yield* failPerf(`table does not overflow: ${inspect(before)}`);
+  }
+  if (before.renderedRows >= BUDGETS.tableRows) {
+    return yield* failPerf(
+      `table is not virtualized: rendered ${before.renderedRows}`
     );
-    if ("issue" in before) {
-      return yield* fail(before.issue);
-    }
-    if (before.scrollHeight <= before.clientHeight) {
-      return yield* fail(`table does not overflow: ${JSON.stringify(before)}`);
-    }
-    if (before.renderedRows >= BUDGETS.tableRows) {
-      return yield* fail(
-        `table is not virtualized: rendered ${before.renderedRows}`
-      );
-    }
-    const viewport = page.locator(".machines-wide .table-viewport");
-    yield* promise(() =>
-      viewport.evaluate((element) => {
-        if (element instanceof HTMLElement) {
-          element.scrollTop = element.scrollHeight;
-        }
-      })
+  }
+  const viewport = page.locator(".machines-wide .table-viewport");
+  yield* tryPerfPromise(() =>
+    viewport.evaluate((element) => {
+      if (element instanceof HTMLElement) {
+        element.scrollTop = element.scrollHeight;
+      }
+    })
+  );
+  yield* tryPerfPromise(() =>
+    page
+      .getByRole("link", { name: `agent-${BUDGETS.tableRows - 1}` })
+      .waitFor({ state: "attached", timeout: 15_000 })
+  );
+  const after = yield* tryPerfPromise(() =>
+    viewport.evaluate((element) => {
+      if (!(element instanceof HTMLElement)) {
+        return { issue: "table viewport is not an HTMLElement" };
+      }
+      const rows = element.querySelectorAll("tbody tr");
+      return {
+        first: rows[0]?.textContent?.trim() ?? "",
+        renderedRows: rows.length,
+        scrollHeight: element.scrollHeight,
+        scrollTop: element.scrollTop,
+      };
+    })
+  );
+  if ("issue" in after) {
+    return yield* failPerf(after.issue);
+  }
+  if (before.first === after.first || after.scrollTop <= 0) {
+    return yield* failPerf(
+      `far scroll did not transition rows: ${inspect({ after, before })}`
     );
-    yield* promise(() =>
-      page
-        .getByRole("link", { name: `agent-${BUDGETS.tableRows - 1}` })
-        .waitFor({ state: "attached", timeout: 15_000 })
+  }
+  yield* tryPerfPromise(() =>
+    viewport.evaluate((element) => {
+      if (element instanceof HTMLElement) {
+        element.scrollTop = 0;
+      }
+    })
+  );
+  yield* tryPerfPromise(() =>
+    page
+      .getByRole("link", { exact: true, name: "agent-0" })
+      .waitFor({ state: "attached" })
+  );
+  yield* Effect.sleep("250 millis");
+  const sample = yield* measureScroll(page).pipe(
+    Effect.timeoutOrElse({
+      duration: "5 seconds",
+      orElse: () =>
+        failPerf("scroll animation stalled before completing its sample"),
+    })
+  );
+  if (sample.issue !== undefined) {
+    return yield* failPerf(sample.issue);
+  }
+  yield* Console.log(
+    `fps: ${sample.fps.toFixed(1)}; moved frames ${sample.movedFrames}; rows ${BUDGETS.tableRows}; rendered ${before.renderedRows}->${after.renderedRows}; viewport ${before.clientHeight}px of ${after.scrollHeight}px; floor ${BUDGETS.tableFpsFloor}`
+  );
+  if (
+    sample.movedFrames < sample.fps * 1.5 ||
+    sample.fps < BUDGETS.tableFpsFloor
+  ) {
+    return yield* failPerf(
+      `scroll frame budget failed: ${sample.fps.toFixed(1)} FPS, ${sample.movedFrames} moving frames`
     );
-    const after = yield* promise(() =>
-      viewport.evaluate((element) => {
-        if (!(element instanceof HTMLElement)) {
-          return { issue: "table viewport is not an HTMLElement" };
-        }
-        const rows = element.querySelectorAll("tbody tr");
-        return {
-          first: rows[0]?.textContent?.trim() ?? "",
-          renderedRows: rows.length,
-          scrollHeight: element.scrollHeight,
-          scrollTop: element.scrollTop,
-        };
-      })
-    );
-    if ("issue" in after) {
-      return yield* fail(after.issue);
-    }
-    if (before.first === after.first || after.scrollTop <= 0) {
-      return yield* fail(
-        `far scroll did not transition rows: ${JSON.stringify({ after, before })}`
-      );
-    }
-    yield* promise(() =>
-      viewport.evaluate((element) => {
-        if (element instanceof HTMLElement) {
-          element.scrollTop = 0;
-        }
-      })
-    );
-    yield* promise(() =>
-      page
-        .getByRole("link", { exact: true, name: "agent-0" })
-        .waitFor({ state: "attached" })
-    );
-    yield* Effect.sleep("250 millis");
-    const sample = yield* Effect.race(
-      measureScroll(page),
-      Effect.sleep("5 seconds").pipe(
-        Effect.andThen(
-          fail("scroll animation stalled before completing its sample")
-        )
-      )
-    );
-    if (sample.issue !== undefined) {
-      return yield* fail(sample.issue);
-    }
-    process.stdout.write(
-      `fps: ${sample.fps.toFixed(1)}; moved frames ${sample.movedFrames}; rows ${BUDGETS.tableRows}; rendered ${before.renderedRows}->${after.renderedRows}; viewport ${before.clientHeight}px of ${after.scrollHeight}px; floor ${BUDGETS.tableFpsFloor}\n`
-    );
-    if (
-      sample.movedFrames < sample.fps * 1.5 ||
-      sample.fps < BUDGETS.tableFpsFloor
-    ) {
-      return yield* fail(
-        `scroll frame budget failed: ${sample.fps.toFixed(1)} FPS, ${sample.movedFrames} moving frames`
-      );
-    }
-  });
-  const cleanup = Effect.suspend(() => {
-    const removeAuth = promise(() =>
-      rm(authDir, { force: true, recursive: true })
-    );
-    const stopServer =
-      child === undefined
-        ? removeAuth
-        : stopChild(child).pipe(Effect.ensuring(removeAuth));
-    return browser === undefined
-      ? stopServer
-      : promise(() => browser.close()).pipe(Effect.ensuring(stopServer));
-  });
-  yield* work.pipe(Effect.ensuring(cleanup));
+  }
 });
 
-NodeRuntime.runMain(run);
+run.pipe(
+  Effect.scoped,
+  Effect.provide(NodeServices.layer),
+  NodeRuntime.runMain
+);

@@ -45,6 +45,6 @@ __pycache__/
 .ci-tools/
 .exemplar-screens/
 
-# Generated tables and stats from swarm/gen.mjs
+# Generated tables and stats from scripts/ci/swarm-gen.ts
 swarm/.generated/
 .alchemy/

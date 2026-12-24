@@ -2,8 +2,11 @@
 // bundle sizes, the server soak, the 10k-row table — so CI enforces
 // the rebuild's promises with one step, and a human reproduces any
 // break with the same command.
-import { spawn } from "node:child_process";
 import path from "node:path";
+
+import { NodeRuntime, NodeServices } from "@effect/platform-node";
+import { Console, Effect } from "effect";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 const steps = [
   "bundle.ts",
@@ -16,25 +19,38 @@ const steps = [
 // Each step runs as its own process, in order, because determinism is
 // the point of a perf run: one step's leak cannot poison the next
 // step's measurement.
-let failed = false;
-for (const step of steps) {
-  process.stdout.write(`perf: ${step}\n`);
-  const child = spawn(
-    process.execPath,
-    ["--experimental-strip-types", path.join(import.meta.dirname, step)],
-    { stdio: "inherit" }
-  );
-  // Awaiting the child's own "exit" event is the exit-code boundary;
-  // there is no promise-returning API for it in node:child_process.
-  // slop: the exit-code boundary is event-shaped by design
-  const exit = await new Promise<number>((resolve) => {
-    child.on("exit", (code: number | null) => resolve(code ?? 1));
-  });
-  failed ||= exit !== 0;
-}
+const run = Effect.gen(function* perf() {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  let failed = false;
+  for (const step of steps) {
+    yield* Console.log(`perf: ${step}`);
+    const status = yield* Effect.scoped(
+      spawner
+        .spawn(
+          ChildProcess.make(
+            process.execPath,
+            [
+              "--experimental-strip-types",
+              path.join(import.meta.dirname, step),
+            ],
+            {
+              forceKillAfter: "30 seconds",
+              stderr: "inherit",
+              stdin: "inherit",
+              stdout: "inherit",
+            }
+          )
+        )
+        .pipe(Effect.flatMap((child) => child.exitStatus))
+    );
+    failed ||= status._tag !== "Exited" || status.code !== 0;
+  }
+  if (failed) {
+    yield* Console.error("perf: a budget broke");
+    process.exitCode = 1;
+    return;
+  }
+  yield* Console.log("perf: every budget held");
+});
 
-if (failed) {
-  process.stderr.write("perf: a budget broke\n");
-  process.exit(1);
-}
-process.stdout.write("perf: every budget held\n");
+run.pipe(Effect.provide(NodeServices.layer), NodeRuntime.runMain);

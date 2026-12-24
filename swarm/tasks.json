@@ -21,7 +21,7 @@
     "deps": ["SP-01"],
     "done": "Each rule has a failing fixture and a passing fixture, run in CI",
     "id": "SP-03",
-    "owns": "scripts/ts-slop.mjs scripts/ts-slop-fixtures/**",
+    "owns": "scripts/ci/ts-slop.ts scripts/ts-slop-fixtures/**",
     "tier": "lead",
     "title": "Close the gate gaps: ban decodeUnknownSync/JSON.parse outside boundary helpers, count complexity in generator bodies, check raw values in CSS, ban numeric clamps on readings; add fixture files that must fail the gate",
     "wave": 0
@@ -30,7 +30,7 @@
     "deps": ["SP-01"],
     "done": "A deliberate violation in a fixture fails CI",
     "id": "SP-04",
-    "owns": "scripts/boundaries.mjs",
+    "owns": "scripts/ci/boundaries.ts",
     "tier": "lead",
     "title": "Package boundary gate: domain imports only effect; design never imports app code; web never imports server; clients never import each other",
     "wave": 0
@@ -39,7 +39,7 @@
     "deps": ["SP-03", "SP-04"],
     "done": "Running it on a branch that touches an unowned file exits non-zero",
     "id": "SP-05",
-    "owns": "scripts/task-check.mjs swarm/tasks.json",
+    "owns": "scripts/ci/task-check.ts swarm/tasks.json",
     "tier": "lead",
     "title": "Task runner for workers: `scripts/task-check <task-id>` runs lint, format, typecheck and tests for the task's owned paths and fails if any file outside them changed",
     "wave": 0

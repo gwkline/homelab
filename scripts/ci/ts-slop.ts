@@ -1,13 +1,11 @@
-#!/usr/bin/env node
 // Anti-slop gate for the Effect v4 code (packages/** and apps/console/**).
-// Every rule here exists because a worker (or I) produced the failure it
-// bans. Console elements require their exact ui-* rule above the builder.
+// Console elements require their exact ui-* rule above the builder.
 // Other violations require an inline marker carrying a
 // written reason:
 //
 //   const x = Date.now() // slop: clock service lives behind this adapter
 //
-// Run: node scripts/ts-slop.mjs   (also part of `npm run lint`)
+// Run: node scripts/ci/ts-slop.ts   (also part of `npm run lint`)
 //
 // The gate proves itself: scripts/ts-slop-fixtures holds one failing and
 // one passing file per rule, and every run checks that the failing ones
@@ -17,21 +15,25 @@
 // Parses through the aliased typescript-api dep (TypeScript 7.1, whose
 // package exposes the sync/ast JS API; the repo's own `typescript` stays
 // 7.0.2 for compiling).
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { NodeRuntime, NodeServices } from "@effect/platform-node";
+import type { PlatformError } from "effect";
+import { Console, Data, Effect, FileSystem } from "effect";
+import type { CallExpression, Node, SourceFile } from "typescript-api/ast";
 import { SyntaxKind as K } from "typescript-api/ast";
 import * as is from "typescript-api/ast/is";
 import { API } from "typescript-api/sync";
 
-import { primitiveInventory } from "../apps/console/e2e/overview/primitive-inventory.ts";
-import design from "../packages/design/package.json" with { type: "json" };
-import { checkConsolePattern } from "./console-patterns.mjs";
+import { primitiveInventory } from "../../apps/console/e2e/overview/primitive-inventory.ts";
+import design from "../../packages/design/package.json" with { type: "json" };
+import { checkConsolePattern } from "./console-patterns.ts";
+import { isMain, setExitCode } from "./gate-cli.ts";
 
 const rawColour =
   /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|oklch|oklab|hwb|lab|lch)\(/iu;
-const ROOT = path.join(import.meta.dirname, "..");
+const ROOT = path.join(import.meta.dirname, "../..");
 const SCOPE_DIRS = ["packages", "apps/console"];
 const MAX_LINES = 300;
 const MAX_COMPLEXITY = 15;
@@ -46,11 +48,13 @@ const SLOP = /\/\/\s*slop:\s*\S|\/\*\s*slop:\s*\S/u;
 const FIXTURE_FILE =
   /(?:[\\/]fake(?:[._-][\\/]|\.ts$)|[\\/]fixtures[\\/]|[\\/]kind[\\/])/u;
 
-const isUiFile = (name) => /[/\\]apps[/\\]console[/\\]web[/\\]/u.test(name);
-const isDesignPkg = (name) => /[/\\]packages[/\\]design[/\\]/u.test(name);
-const isBoundary = (name) => BOUNDARY_FILE.test(path.basename(name));
+const isUiFile = (name: string) =>
+  /[/\\]apps[/\\]console[/\\]web[/\\]/u.test(name);
+const isDesignPkg = (name: string) =>
+  /[/\\]packages[/\\]design[/\\]/u.test(name);
+const isBoundary = (name: string) => BOUNDARY_FILE.test(path.basename(name));
 
-const DECISION_KINDS = new Set([
+const DECISION_KINDS = new Set<K>([
   K.IfStatement,
   K.ForStatement,
   K.ForOfStatement,
@@ -60,7 +64,7 @@ const DECISION_KINDS = new Set([
   K.CaseClause,
 ]);
 
-const FUNCTION_KINDS = (node) =>
+const FUNCTION_KINDS = (node: Node) =>
   is.isFunctionDeclaration(node) ||
   is.isArrowFunction(node) ||
   is.isMethodDeclaration(node) ||
@@ -95,32 +99,54 @@ const RULES = [
   "file-length",
 ];
 
-const walk = (dir, suffix) => {
-  const out = [];
-  if (!existsSync(dir)) {
-    return out;
+interface Violation {
+  readonly detail: string;
+  readonly file: string;
+  readonly line: number;
+  readonly rule: string;
+}
+
+interface SourcePaths {
+  readonly ts: string[];
+  readonly css: string[];
+}
+
+const walk = Effect.fnUntraced(function* walk(
+  dir: string,
+  paths: SourcePaths,
+  tsSuffix: RegExp
+): Effect.fn.Return<void, PlatformError.PlatformError, FileSystem.FileSystem> {
+  const fs = yield* FileSystem.FileSystem;
+  if (!(yield* fs.exists(dir))) {
+    return;
   }
-  for (const entry of readdirSync(dir)) {
-    const filePath = path.join(dir, entry);
+  for (const entry of yield* fs.readDirectory(dir)) {
     if (entry === "node_modules" || entry === "dist") {
       continue;
     }
-    if (statSync(filePath).isDirectory()) {
-      out.push(...walk(filePath, suffix));
-    } else if (suffix.test(entry)) {
-      out.push(filePath);
+    const file = path.join(dir, entry);
+    if ((yield* fs.stat(file)).type === "Directory") {
+      yield* walk(file, paths, tsSuffix);
+    } else if (tsSuffix.test(entry)) {
+      paths.ts.push(file);
+    } else if (entry.endsWith(".css")) {
+      paths.css.push(file);
     }
   }
-  return out;
-};
+});
 
-// Scans one set of files and returns violations as
-// { file, line, rule, detail } records. Pure: callers decide what a
-// violation means (repo scan: any is a failure; fixture scan: the
-// named rule must appear).
-const scan = (tsPaths, cssPaths) => {
-  const found = [];
-  const report = (fileName, file, node, rule, detail) => {
+const scanTypescript = (
+  repo: string,
+  tsPaths: readonly string[]
+): Violation[] => {
+  const found: Violation[] = [];
+  const report = (
+    fileName: string,
+    file: SourceFile,
+    node: Node,
+    rule: string,
+    detail: string
+  ) => {
     const { line } = file.getLineAndCharacterOfPosition(node.getStart());
     const lines = file.text.split("\n");
     const markedHere = SLOP.test(lines[line] ?? "");
@@ -130,19 +156,19 @@ const scan = (tsPaths, cssPaths) => {
     }
     found.push({
       detail,
-      file: path.relative(ROOT, fileName),
+      file: path.relative(repo, fileName),
       line: line + 1,
       rule,
     });
   };
 
-  const api = new API();
-  const program = api.createProgram(
+  using api = new API();
+  using program = api.createProgram(
     tsPaths.map((f) => ({ uri: pathToFileURL(f).href })),
     { noResolve: true, skipLibCheck: true, target: 99 }
   );
 
-  const checkTypes = (file, node) => {
+  const checkTypes = (file: SourceFile, node: Node) => {
     if (node.kind === K.AnyKeyword) {
       report(
         file.fileName,
@@ -172,7 +198,7 @@ const scan = (tsPaths, cssPaths) => {
     }
   };
 
-  const checkFlow = (file, node) => {
+  const checkFlow = (file: SourceFile, node: Node) => {
     if (is.isThrowStatement(node)) {
       report(
         file.fileName,
@@ -202,7 +228,7 @@ const scan = (tsPaths, cssPaths) => {
     }
   };
 
-  const checkAccess = (file, node) => {
+  const checkAccess = (file: SourceFile, node: Node) => {
     const reachesEnv =
       is.isPropertyAccessExpression(node) &&
       is.isIdentifier(node.expression) &&
@@ -222,7 +248,7 @@ const scan = (tsPaths, cssPaths) => {
   // A clamp is Math.min or Math.max with a bare number for an argument.
   // In fixture-shaped code bounds are the point; against a real reading
   // a clamp invents a number that was never measured.
-  const checkClamp = (file, node) => {
+  const checkClamp = (file: SourceFile, node: CallExpression) => {
     const callee = node.expression;
     if (
       !is.isPropertyAccessExpression(callee) ||
@@ -249,7 +275,7 @@ const scan = (tsPaths, cssPaths) => {
     }
   };
 
-  const checkIdentifierCall = (file, node, name) => {
+  const checkIdentifierCall = (file: SourceFile, node: Node, name: string) => {
     if (name === "fetch") {
       report(
         file.fileName,
@@ -270,7 +296,13 @@ const scan = (tsPaths, cssPaths) => {
     }
   };
 
-  const checkMethodCall = (file, node, lhs, name, fileName) => {
+  const checkMethodCall = (
+    file: SourceFile,
+    node: Node,
+    lhs: string,
+    name: string,
+    fileName: string
+  ) => {
     if (lhs === "Date" && (name === "now" || name === "parse")) {
       report(file.fileName, file, node, "no-date-now", "use the Clock service");
     }
@@ -314,7 +346,11 @@ const scan = (tsPaths, cssPaths) => {
     }
   };
 
-  const checkCall = (file, node, fileName) => {
+  const checkCall = (
+    file: SourceFile,
+    node: CallExpression,
+    fileName: string
+  ) => {
     const callee = node.expression;
     if (is.isIdentifier(callee)) {
       checkIdentifierCall(file, node, callee.text);
@@ -333,8 +369,11 @@ const scan = (tsPaths, cssPaths) => {
     checkClamp(file, node);
   };
 
-  const checkImports = (file, node, fileName) => {
-    if (!is.isImportDeclaration(node)) {
+  const checkImports = (file: SourceFile, node: Node, fileName: string) => {
+    if (
+      !is.isImportDeclaration(node) ||
+      !is.isStringLiteral(node.moduleSpecifier)
+    ) {
       return;
     }
     const spec = node.moduleSpecifier.text;
@@ -362,7 +401,10 @@ const scan = (tsPaths, cssPaths) => {
     }
   };
 
-  const checkUiLiteral = (file, node, fileName) => {
+  const checkUiLiteral = (file: SourceFile, node: Node, fileName: string) => {
+    if (!("text" in node) || typeof node.text !== "string") {
+      return;
+    }
     const rawColor =
       (is.isStringLiteral(node) ||
         node.kind === K.NoSubstitutionTemplateLiteral ||
@@ -383,12 +425,12 @@ const scan = (tsPaths, cssPaths) => {
     }
   };
 
-  const checkFunctionShape = (file, node) => {
+  const checkFunctionShape = (file: SourceFile, node: Node) => {
     if (!FUNCTION_KINDS(node)) {
       return;
     }
     let complexity = 0;
-    const count = (n) => {
+    const count = (n: Node) => {
       if (DECISION_KINDS.has(n.kind) || is.isConditionalExpression(n)) {
         complexity += 1;
       }
@@ -410,14 +452,14 @@ const scan = (tsPaths, cssPaths) => {
     );
   };
 
-  const checkLine = (fileName, file, i, text) => {
+  const checkLine = (fileName: string, i: number, text: string) => {
     if (SLOP.test(text)) {
       return;
     }
     if (/@ts-ignore|@ts-expect-error/u.test(text)) {
       found.push({
         detail: "fix the type error, or write a slop reason",
-        file: path.relative(ROOT, fileName),
+        file: path.relative(repo, fileName),
         line: i + 1,
         rule: "no-suppression",
       });
@@ -425,7 +467,7 @@ const scan = (tsPaths, cssPaths) => {
     if (/\bconsole\.(?:log|error|warn|info|debug)\(/u.test(text)) {
       found.push({
         detail: "use the Logger service",
-        file: path.relative(ROOT, fileName),
+        file: path.relative(repo, fileName),
         line: i + 1,
         rule: "no-console",
       });
@@ -437,12 +479,11 @@ const scan = (tsPaths, cssPaths) => {
     if (rawPx) {
       found.push({
         detail: "raw px value; use a spacing token",
-        file: path.relative(ROOT, fileName),
+        file: path.relative(repo, fileName),
         line: i + 1,
         rule: "ui-token",
       });
     }
-    void file;
   };
 
   for (const fileName of tsPaths) {
@@ -453,16 +494,16 @@ const scan = (tsPaths, cssPaths) => {
     if (file.text.split("\n").length > MAX_LINES) {
       found.push({
         detail: `${file.text.split("\n").length} lines (max ${MAX_LINES})`,
-        file: path.relative(ROOT, fileName),
+        file: path.relative(repo, fileName),
         line: 1,
         rule: "file-length",
       });
     }
 
-    const ancestors = [];
+    const ancestors: Node[] = [];
     const checkUI = isUiFile(fileName);
     const lines = file.text.split("\n");
-    const flag = (node, rule, detail) => {
+    const flag = (node: Node, rule: string, detail: string) => {
       const { line } = file.getLineAndCharacterOfPosition(node.getStart());
       const marker = `// ${rule}: `;
       const previous = lines[line - 1]?.trim() ?? "";
@@ -471,12 +512,12 @@ const scan = (tsPaths, cssPaths) => {
       }
       found.push({
         detail,
-        file: path.relative(ROOT, fileName),
+        file: path.relative(repo, fileName),
         line: line + 1,
         rule,
       });
     };
-    const visit = (node) => {
+    const visit = (node: Node) => {
       if (checkUI) {
         checkConsolePattern(node, ancestors, flag);
       }
@@ -496,14 +537,23 @@ const scan = (tsPaths, cssPaths) => {
     file.forEachChild(visit);
 
     for (const [i, text] of lines.entries()) {
-      checkLine(fileName, file, i, text);
+      checkLine(fileName, i, text);
     }
   }
 
+  return found;
+};
+
+const scanCss = Effect.fnUntraced(function* scanCss(
+  repo: string,
+  cssPaths: readonly string[]
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const found: Violation[] = [];
   // Raw values in stylesheets: the design package owns every literal;
   // colour values live only in the token file itself.
   for (const fileName of cssPaths) {
-    const text = readFileSync(fileName, "utf-8");
+    const text = yield* fs.readFileString(fileName);
     const isTokenFile = fileName.endsWith("tokens.css");
     const inDesign = isDesignPkg(fileName);
     const lines = text.split("\n");
@@ -515,7 +565,7 @@ const scan = (tsPaths, cssPaths) => {
       if (rawColour.test(line) && !isTokenFile) {
         found.push({
           detail: "raw colour outside tokens.css",
-          file: path.relative(ROOT, fileName),
+          file: path.relative(repo, fileName),
           line: i + 1,
           rule: "ui-token",
         });
@@ -523,7 +573,7 @@ const scan = (tsPaths, cssPaths) => {
       if (/\b\d+(?:\.\d+)?px\b/u.test(line) && !inDesign) {
         found.push({
           detail: "raw px value; use a spacing token",
-          file: path.relative(ROOT, fileName),
+          file: path.relative(repo, fileName),
           line: i + 1,
           rule: "ui-token",
         });
@@ -532,109 +582,139 @@ const scan = (tsPaths, cssPaths) => {
   }
 
   return found;
-};
+});
 
-const repoFiles = SCOPE_DIRS.flatMap((dir) =>
-  walk(path.join(ROOT, dir), /\.(?:ts|tsx)$/u)
-);
-const repoCss = SCOPE_DIRS.flatMap((dir) =>
-  walk(path.join(ROOT, dir), /\.css$/u)
-);
+class SlopScanFailure extends Data.TaggedError("SlopScanFailure")<{
+  readonly cause: unknown;
+  readonly message: string;
+}> {}
 
-// The gate proves itself against the fixture set before judging the
-// repo: every rule has one file that must fail with that rule and one
-// that must pass.
-const fixtureDir = path.join(ROOT, "scripts/ts-slop-fixtures");
-const failingDir = path.join(fixtureDir, "failing");
-const passingDir = path.join(fixtureDir, "passing");
-const fixtureFailures = [];
-const fixturePass = [];
+export const scanSlop = Effect.fnUntraced(function* scanSlop(
+  repo: string,
+  paths: SourcePaths
+) {
+  const typescript = yield* Effect.try({
+    catch: (cause) =>
+      new SlopScanFailure({
+        cause,
+        message: `could not scan TypeScript in ${repo}`,
+      }),
+    try: () => (paths.ts.length === 0 ? [] : scanTypescript(repo, paths.ts)),
+  });
+  const css = yield* scanCss(repo, paths.css);
+  return [...typescript, ...css];
+});
 
-if (existsSync(failingDir) && existsSync(passingDir)) {
-  const failing = walk(failingDir, /\.ts$/u);
-  const passing = walk(passingDir, /\.ts$/u);
-  const badCss = walk(failingDir, /\.css$/u);
-  const goodCss = walk(passingDir, /\.css$/u);
-  const failingFound = scan(failing, badCss);
-  const passingFound = scan(passing, goodCss);
+const checkFixtures = Effect.fnUntraced(function* checkFixtures(repo: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const fixtureDir = path.join(repo, "scripts/ts-slop-fixtures");
+  const failingDir = path.join(fixtureDir, "failing");
+  const passingDir = path.join(fixtureDir, "passing");
+  if (!(yield* fs.exists(failingDir)) || !(yield* fs.exists(passingDir))) {
+    return ["fixture set missing: scripts/ts-slop-fixtures"];
+  }
+
+  const bad: SourcePaths = { css: [], ts: [] };
+  const good: SourcePaths = { css: [], ts: [] };
+  yield* walk(failingDir, bad, /\.ts$/u);
+  yield* walk(passingDir, good, /\.ts$/u);
+  const { css: badCss, ts: failing } = bad;
+  const { css: goodCss, ts: passing } = good;
+  const failingFound = yield* scanSlop(repo, bad);
+  const passingFound = yield* scanSlop(repo, good);
+  const fixtureFailures: string[] = [];
+  const fixturePass: string[] = [];
   for (const css of badCss) {
     if (
       !failingFound.some(
-        (v) => v.file === path.relative(ROOT, css) && v.rule === "ui-token"
+        (v) => v.file === path.relative(repo, css) && v.rule === "ui-token"
       )
     ) {
-      fixtureFailures.push(`${path.relative(ROOT, css)}: expected ui-token`);
+      fixtureFailures.push(`${path.relative(repo, css)}: expected ui-token`);
     }
   }
 
+  const covered = new Set<string>();
   for (const fileName of failing) {
     // The rule a failing fixture exercises rides in its header:
     //   // rule: no-date-now
-    const text = readFileSync(fileName, "utf-8");
+    const text = yield* fs.readFileString(fileName);
     const named = /^\/\/\s*rule:\s*(?<rule>[\w-]+)$/mu.exec(text)?.groups?.rule;
     if (named === undefined) {
       fixtureFailures.push(
-        `${path.relative(ROOT, fileName)}: no "// rule:" header`
+        `${path.relative(repo, fileName)}: no "// rule:" header`
       );
       continue;
     }
+    covered.add(named);
     const hit = failingFound.some(
-      (v) => v.file === path.relative(ROOT, fileName) && v.rule === named
+      (v) => v.file === path.relative(repo, fileName) && v.rule === named
     );
     if (!hit) {
       fixtureFailures.push(
-        `${path.relative(ROOT, fileName)}: expected ${named}, not raised`
+        `${path.relative(repo, fileName)}: expected ${named}, not raised`
       );
     }
   }
   for (const fileName of [...passing, ...goodCss]) {
     const hit = passingFound.filter(
-      (v) => v.file === path.relative(ROOT, fileName)
+      (v) => v.file === path.relative(repo, fileName)
     );
     if (hit.length > 0) {
       fixturePass.push(
-        `${path.relative(ROOT, fileName)}: expected clean, raised ${hit.map((v) => v.rule).join(", ")}`
+        `${path.relative(repo, fileName)}: expected clean, raised ${hit.map((v) => v.rule).join(", ")}`
       );
     }
   }
-  const covered = new Set(
-    walk(failingDir, /\.ts$/u).flatMap((f) => {
-      const named = /^\/\/\s*rule:\s*(?<rule>[\w-]+)$/mu.exec(
-        readFileSync(f, "utf-8")
-      )?.groups?.rule;
-      return named === undefined ? [] : [named];
-    })
-  );
   for (const rule of RULES) {
     if (!covered.has(rule)) {
       fixtureFailures.push(`missing failing fixture for rule: ${rule}`);
     }
   }
-} else {
-  fixtureFailures.push("fixture set missing: scripts/ts-slop-fixtures");
-}
+  return [...fixtureFailures, ...fixturePass];
+});
 
-const unclassified = Object.keys(design.exports).filter(
-  (key) =>
-    !primitiveInventory.some(
-      (entry) => entry.exportPath === key && entry.kind !== "missing-example"
-    )
-);
-const violations = scan(repoFiles, repoCss);
-const problems = [
-  ...unclassified.map(
-    (key) => `Classify design export ${key} in the Console gallery inventory`
-  ),
-  ...fixtureFailures,
-  ...fixturePass,
-  ...violations.map((v) => `${v.file}:${v.line} ${v.rule}: ${v.detail}`),
-];
-
-if (problems.length > 0) {
-  console.error(`ts-slop: ${problems.length} violation(s)`);
-  for (const p of problems) {
-    console.error(`  ${p}`);
+export const checkSlop = Effect.fnUntraced(function* checkSlop(repo: string) {
+  const files: SourcePaths = { css: [], ts: [] };
+  for (const dir of SCOPE_DIRS) {
+    yield* walk(path.join(repo, dir), files, /\.(?:ts|tsx)$/u);
   }
-  process.exit(1);
+  const fixtures = yield* checkFixtures(repo);
+  const unclassified = Object.keys(design.exports).filter(
+    (key) =>
+      !primitiveInventory.some(
+        (entry) => entry.exportPath === key && entry.kind !== "missing-example"
+      )
+  );
+  const violations = yield* scanSlop(repo, files);
+  return [
+    ...unclassified.map(
+      (key) => `Classify design export ${key} in the Console gallery inventory`
+    ),
+    ...fixtures,
+    ...violations.map(
+      (entry) => `${entry.file}:${entry.line} ${entry.rule}: ${entry.detail}`
+    ),
+  ];
+});
+
+if (isMain(import.meta.url)) {
+  NodeRuntime.runMain(
+    checkSlop(ROOT).pipe(
+      Effect.flatMap((problems) =>
+        Effect.gen(function* report() {
+          if (problems.length === 0) {
+            yield* Console.log("ts-slop: clean (fixtures verified)");
+            return;
+          }
+          yield* Console.error(`ts-slop: ${problems.length} violation(s)`);
+          for (const problem of problems) {
+            yield* Console.error(`  ${problem}`);
+          }
+          yield* setExitCode(1);
+        })
+      ),
+      Effect.provide(NodeServices.layer)
+    )
+  );
 }
-console.log("ts-slop: clean (fixtures verified)");

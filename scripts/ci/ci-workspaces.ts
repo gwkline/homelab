@@ -1,0 +1,784 @@
+import { tmpdir } from "node:os";
+import nodePath from "node:path";
+
+import { NodeRuntime, NodeServices } from "@effect/platform-node";
+import {
+  Console,
+  Data,
+  Effect,
+  FileSystem,
+  Predicate,
+  Schema,
+  Stream,
+} from "effect";
+import { ChildProcess } from "effect/process";
+import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
+
+import { isMain, runCommand, setExitCode } from "./gate-cli.ts";
+
+const repoRoot = nodePath.join(import.meta.dirname, "../..");
+const references = Schema.fromJsonString(
+  Schema.Struct({
+    references: Schema.Array(Schema.Struct({ path: Schema.String })),
+  })
+);
+const dependencySet = Schema.optional(
+  Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown))
+);
+const workspaceManifest = Schema.fromJsonString(
+  Schema.Struct({
+    dependencies: dependencySet,
+    devDependencies: dependencySet,
+    name: Schema.optional(Schema.String),
+    optionalDependencies: dependencySet,
+    peerDependencies: dependencySet,
+  })
+);
+
+const consoleWorkspace = "apps/console";
+const shared = [
+  ".github/workflows/ci.yaml",
+  ".npmrc",
+  "package.json",
+  "package-lock.json",
+  "scripts/ci/ci-gates.ts",
+  "scripts/ci/ci-workspaces.ts",
+  "scripts/ci/gate-cli.ts",
+  "tsconfig.base.json",
+];
+// Workspaces that import a package without listing it in a package.json
+// (no manifest or test-only import).
+const extraWorkspaceDeps: readonly (readonly [string, readonly string[]])[] = [
+  [consoleWorkspace, ["packages/fixtures"]],
+  ["deploy/deployer", ["packages/process"]],
+  ["scripts/ci", ["packages/process"]],
+  ["tools/t3code", ["packages/process"]],
+];
+
+type Graph = Map<string, Set<string>>;
+
+const addEdge = (graph: Graph, from: string, to: string) => {
+  let targets = graph.get(from);
+  if (!targets) {
+    targets = new Set();
+    graph.set(from, targets);
+  }
+  targets.add(to);
+};
+
+const collectTransitive = (seeds: Iterable<string>, graph: Graph) => {
+  const visited = new Set(seeds);
+  for (const current of visited) {
+    for (const next of graph.get(current) ?? []) {
+      visited.add(next);
+    }
+  }
+  return visited;
+};
+
+const buildDependencyGraphs = Effect.fnUntraced(function* buildDependencyGraphs(
+  repo: string,
+  workspaces: readonly string[]
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const workspaceByPackage = new Map<string, string>();
+  const manifests = new Map<string, typeof workspaceManifest.Type>();
+  for (const workspace of workspaces) {
+    const file = nodePath.join(repo, workspace, "package.json");
+    if (!(yield* fs.exists(file))) {
+      continue;
+    }
+    const manifest = yield* Schema.decodeEffect(workspaceManifest)(
+      yield* fs.readFileString(file)
+    );
+    manifests.set(workspace, manifest);
+    if (manifest.name) {
+      workspaceByPackage.set(manifest.name, workspace);
+    }
+  }
+
+  const resolvePackage = Effect.fnUntraced(function* resolvePackage(
+    name: string
+  ) {
+    const known = workspaceByPackage.get(name);
+    if (known !== undefined) {
+      return known;
+    }
+    if (name.startsWith("@homelab/")) {
+      const candidate = `packages/${name.slice("@homelab/".length)}`;
+      if (yield* fs.exists(nodePath.join(repo, candidate))) {
+        return candidate;
+      }
+    }
+    return null;
+  });
+
+  const manifestDependencies: Graph = new Map();
+  const reverseDependents: Graph = new Map();
+  const packageNodes = new Set(
+    workspaces.filter((workspace) => workspace.startsWith("packages/"))
+  );
+
+  for (const [workspace, manifest] of manifests) {
+    const depNames = [
+      ...Object.keys(manifest.dependencies ?? {}),
+      ...Object.keys(manifest.devDependencies ?? {}),
+      ...Object.keys(manifest.peerDependencies ?? {}),
+      ...Object.keys(manifest.optionalDependencies ?? {}),
+    ];
+    for (const depName of depNames) {
+      const target = yield* resolvePackage(depName);
+      if (!target || target === workspace) {
+        continue;
+      }
+      addEdge(manifestDependencies, workspace, target);
+      addEdge(reverseDependents, target, workspace);
+      if (target.startsWith("packages/")) {
+        packageNodes.add(target);
+      }
+    }
+  }
+
+  for (const [workspace, deps] of extraWorkspaceDeps) {
+    for (const dep of deps) {
+      addEdge(reverseDependents, dep, workspace);
+      if (dep.startsWith("packages/")) {
+        packageNodes.add(dep);
+      }
+    }
+  }
+
+  return {
+    knownPackages: [...packageNodes],
+    manifestDependencies,
+    reverseDependents,
+  };
+});
+
+const fullWorkspaceInputs = [
+  "scripts/ci/vitest-sequencer.ts",
+  "tsconfig.check.json",
+  "vitest.config.ts",
+];
+const knowledgePostgresInputs = [
+  "apps/knowledge",
+  "packages/domain",
+  "packages/pg",
+  "packages/process",
+  "package.json",
+  "package-lock.json",
+  ".npmrc",
+  ".github/workflows/ci.yaml",
+  "scripts/ci/ci-gates.ts",
+];
+const fixtureTools = ["scripts/install-ci-tools.sh"];
+const renderInputs = ["clusters/home", "deploy/components", "deploy/console"];
+// The bases clusters/home renders, which Photos and TypeScript fixtures assert
+// on. The CI gate keeps this list equal to the kustomization.
+export const homeRenderBases = [
+  "cloudbeaver",
+  "console",
+  "deployer",
+  "email-classifier",
+  "factory",
+  "github-tokens",
+  "grafana",
+  "headlamp",
+  "hermes",
+  "image-policy",
+  "loki",
+  "namespaces",
+  "panel-storage",
+  "policies",
+  "postgres",
+  "retained-secrets",
+  "t3code",
+  "t3code-desktop",
+  "tailscale",
+  "victoriametrics",
+  "work-docker-vm",
+  "work-t3code",
+  "work-t3code-desktop",
+].map((app) => `deploy/${app}/base`);
+const shellFixturePath =
+  /^(?:apps\/(?:factory\/)?|deploy\/)[^/]+\/tests\/[^/]+\.test\.sh$/u;
+const consumers: readonly (readonly [string, readonly string[]])[] = [
+  ["apps/factory/github-app/token-service.ts", ["apps/factory/collector"]],
+  [
+    "apps/factory/lib",
+    [
+      "apps/factory/collector",
+      "apps/factory/orchestrator",
+      "apps/factory/reviewer",
+      "packages/domain",
+    ],
+  ],
+  ["apps/factory/orchestrator", ["packages/domain"]],
+  ["deploy/console", [consoleWorkspace, "packages/k8s"]],
+  ["deploy/factory/base", ["apps/factory/orchestrator"]],
+  ["tools/workspace", ["apps/hermes"]],
+];
+
+const within = (path: string, prefix: string) =>
+  path === prefix || path.startsWith(`${prefix}/`);
+
+const touches = (paths: readonly string[], roots: readonly string[]) =>
+  paths.some((path) => roots.some((root) => within(path, root)));
+
+interface WorkspaceScope {
+  readonly console: boolean;
+  readonly deployer: boolean;
+  readonly knowledgePostgres: boolean;
+  readonly photos: boolean;
+  readonly photosRuntime: boolean;
+  readonly shellFixtures: boolean;
+  readonly typescriptFixtures: boolean;
+  readonly workspaces: readonly string[] | "all";
+}
+
+export const loadWorkspaceScope = Effect.fnUntraced(
+  function* loadWorkspaceScope(repo: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const config = yield* Schema.decodeEffect(references)(
+      yield* fs.readFileString(nodePath.join(repo, "tsconfig.check.json"))
+    );
+    const workspaces = config.references.map(({ path }) => path);
+    const { knownPackages, manifestDependencies, reverseDependents } =
+      yield* buildDependencyGraphs(repo, workspaces);
+
+    const withPackageDeps = (roots: readonly string[]) => [
+      ...new Set([
+        ...roots,
+        ...collectTransitive(
+          roots.filter((root) => knownPackages.includes(root)),
+          manifestDependencies
+        ),
+      ]),
+    ];
+
+    const consoleInputs = [
+      ...collectTransitive([consoleWorkspace], manifestDependencies),
+      "deploy/console",
+      "packages/fixtures",
+      "packages/github",
+    ];
+    const fixtureInputs = {
+      deployer: withPackageDeps([
+        "deploy/deployer",
+        "packages/process",
+        "scripts/ci/verify-checks.ts",
+        "scripts/ci/verify.ts",
+        "scripts/verify.sh",
+      ]),
+      photos: withPackageDeps([
+        ...fixtureTools,
+        ...renderInputs,
+        "apps/photos",
+        "deploy/photos",
+        "packages/process",
+        "vitest.config.ts",
+      ]),
+      // The smoke test runs containers and renders nothing.
+      photosRuntime: ["apps/photos", "deploy/photos"],
+      shellFixtures: withPackageDeps([
+        ...fixtureTools,
+        "apps/factory/lib",
+        "apps/factory/medic",
+        "apps/factory/orchestrator",
+        "apps/factory/reviewer",
+        "apps/factory/worker",
+        "apps/photos",
+        "apps/shared",
+        "apps/t3code",
+        "deploy/factory",
+        "packages/process",
+        "scripts/ci/run-shell-fixtures.ts",
+        "scripts/run-shell-fixtures.sh",
+        "tools/build-shims",
+        "tools/resource-guard",
+        "tools/skills",
+        "tools/t3code",
+      ]),
+      typescriptFixtures: withPackageDeps([
+        ...fixtureTools,
+        ...renderInputs,
+        "apps/factory/lib",
+        "apps/factory/orchestrator",
+        "apps/factory/worker",
+        "apps/shared",
+        "deploy/deployer",
+        "deploy/eso",
+        "deploy/github-tokens",
+        "deploy/image-policy",
+        "deploy/knowledge",
+        "deploy/panel-storage",
+        "deploy/policies",
+        "deploy/t3code-desktop",
+        "deploy/tailscale",
+        "deploy/work-docker-vm",
+        "deploy/work-t3code",
+        "deploy/work-t3code-desktop",
+        "packages/domain",
+        "packages/github",
+        "packages/process",
+        "scripts/tailnet.jq",
+        "tools/ghcr-retention",
+        "tools/new-job",
+        "tools/postgres-ops",
+        "tools/t3code",
+        "tools/workspace",
+        "vitest.config.ts",
+      ]),
+    };
+    const isUnknownPackagePath = (path: string) =>
+      within(path, "packages") &&
+      !knownPackages.some((pkg) => within(path, pkg));
+
+    const selectWorkspaces = (paths: readonly string[]) => {
+      const directlyChanged = new Set<string>();
+      const selected = new Set<string>();
+      for (const path of paths) {
+        for (const node of [...workspaces, ...knownPackages]) {
+          if (within(path, node)) {
+            directlyChanged.add(node);
+          }
+        }
+        for (const [input, dependents] of consumers) {
+          if (within(path, input)) {
+            for (const workspace of dependents) {
+              selected.add(workspace);
+            }
+          }
+        }
+      }
+      for (const workspace of collectTransitive(
+        directlyChanged,
+        reverseDependents
+      )) {
+        selected.add(workspace);
+      }
+      return workspaces.filter((workspace) => selected.has(workspace));
+    };
+
+    const scopeForPaths = (paths: readonly string[] | null): WorkspaceScope => {
+      const all = paths === null || touches(paths, shared);
+      const unknownPackage = !all && paths.some(isUnknownPackagePath);
+      const homeRenderBase = all || touches(paths, homeRenderBases);
+      const scope = {
+        console: all || touches(paths, consoleInputs),
+        deployer: all || touches(paths, fixtureInputs.deployer),
+        knowledgePostgres: all || touches(paths, knowledgePostgresInputs),
+        photos:
+          homeRenderBase ||
+          unknownPackage ||
+          touches(paths, fixtureInputs.photos),
+        photosRuntime: all || touches(paths, fixtureInputs.photosRuntime),
+        shellFixtures:
+          all ||
+          touches(paths, fixtureInputs.shellFixtures) ||
+          paths.some((path) => shellFixturePath.test(path)),
+        typescriptFixtures:
+          homeRenderBase ||
+          unknownPackage ||
+          touches(paths, fixtureInputs.typescriptFixtures),
+      };
+      if (all || unknownPackage || touches(paths, fullWorkspaceInputs)) {
+        return { ...scope, workspaces: "all" };
+      }
+      return {
+        ...scope,
+        workspaces: selectWorkspaces(paths),
+      };
+    };
+
+    return { scopeForPaths, workspaces };
+  }
+);
+
+type Environment = Readonly<Record<string, string | undefined>>;
+type Execute = (
+  command: string,
+  args: string[]
+) => Effect.Effect<string, unknown, ChildProcessSpawner>;
+
+const commitShaPattern = /^[a-f0-9]{40}$/u;
+const mainRunEvents = new Set(["push", "schedule", "workflow_dispatch"]);
+const runsSchema = Schema.fromJsonString(Schema.Array(Schema.Unknown));
+
+export const resolveBaseCommit = Effect.fnUntraced(function* resolveBaseCommit(
+  env: Environment,
+  exec: Execute
+) {
+  const event = env.GITHUB_EVENT_NAME;
+  if (event === "pull_request") {
+    const base = env.PR_BASE ?? "";
+    return commitShaPattern.test(base) ? base : null;
+  }
+  if (event !== "push" || env.GITHUB_REF !== "refs/heads/main") {
+    return null;
+  }
+  const runs = yield* Effect.result(
+    exec("gh", [
+      "run",
+      "list",
+      "--workflow",
+      "ci.yaml",
+      "--branch",
+      "main",
+      "--status",
+      "success",
+      "--limit",
+      "10",
+      "--json",
+      "headSha,event",
+    ])
+  );
+  if (runs._tag === "Failure") {
+    yield* Console.warn(
+      "Last green main CI run lookup failed; running full workspace checks"
+    );
+    return null;
+  }
+  const list = yield* Effect.result(
+    Schema.decodeEffect(runsSchema)(runs.success || "[]")
+  );
+  if (list._tag === "Failure") {
+    yield* Console.warn(
+      "Last green main CI run output was invalid; running full workspace checks"
+    );
+    return null;
+  }
+  const match = list.success.find(
+    (run) =>
+      Predicate.hasProperty(run, "event") &&
+      typeof run.event === "string" &&
+      mainRunEvents.has(run.event)
+  );
+  const base = Predicate.hasProperty(match, "headSha")
+    ? match.headSha
+    : undefined;
+  if (typeof base !== "string" || !commitShaPattern.test(base)) {
+    yield* Console.warn(
+      "No prior green main CI run found; running full workspace checks"
+    );
+    return null;
+  }
+  const head = yield* Effect.result(exec("git", ["rev-parse", "HEAD"]));
+  if (head._tag === "Failure" || head.success.trim() === base) {
+    yield* Console.warn(
+      "HEAD matches last green main CI run; running full workspace checks"
+    );
+    return null;
+  }
+  const ancestor = yield* Effect.result(
+    exec("git", ["merge-base", "--is-ancestor", base, "HEAD"])
+  );
+  if (ancestor._tag === "Failure") {
+    yield* Console.warn(
+      "Last green main commit is not an ancestor of HEAD; running full workspace checks"
+    );
+    return null;
+  }
+  return base;
+});
+
+const changedPaths = Effect.fnUntraced(function* changedPaths(
+  base: string | null,
+  exec: Execute
+) {
+  if (!base) {
+    return null;
+  }
+  const diff = yield* Effect.result(
+    exec("git", [
+      "diff",
+      "--no-renames",
+      "--name-only",
+      "-z",
+      base,
+      "HEAD",
+      "--",
+    ])
+  );
+  if (diff._tag === "Failure") {
+    yield* Console.warn("Base diff unavailable; running full workspace checks");
+    return null;
+  }
+  const paths = diff.success.split("\0").filter(Boolean);
+  yield* Console.log(
+    `Scoped against ${base.slice(0, 12)} (${paths.length} changed file(s))`
+  );
+  return paths;
+});
+
+class WorkspaceGateFailure extends Data.TaggedError("WorkspaceGateFailure")<{
+  readonly message: string;
+}> {}
+
+const NpmExit = Data.TaggedError("NpmExit")<{ readonly code: number }>;
+
+interface NpmOptions {
+  readonly cwd: string;
+  readonly env: Environment;
+}
+
+const npm = Effect.fnUntraced(function* npm(
+  options: NpmOptions,
+  ...args: string[]
+) {
+  const spawner = yield* ChildProcessSpawner;
+  const child = yield* spawner.spawn(
+    ChildProcess.make("npm", args, {
+      ...options,
+      stderr: "inherit",
+      stdin: "inherit",
+      stdout: "inherit",
+    })
+  );
+  const status = yield* child.exitStatus;
+  if (status._tag === "Signaled" || status.code !== 0) {
+    return yield* new NpmExit({
+      code: status._tag === "Signaled" ? 1 : status.code,
+    });
+  }
+}, Effect.scoped);
+
+const captureNpm = Effect.fnUntraced(function* captureNpm(
+  options: NpmOptions,
+  args: string[]
+) {
+  const spawner = yield* ChildProcessSpawner;
+  const child = yield* spawner.spawn(
+    ChildProcess.make("npm", args, {
+      ...options,
+      stderr: "pipe",
+      stdin: "ignore",
+      stdout: "pipe",
+    })
+  );
+  return yield* Effect.all(
+    {
+      output: child.all.pipe(Stream.decodeText(), Stream.mkString),
+      status: child.exitStatus,
+    },
+    { concurrency: "unbounded" }
+  );
+}, Effect.scoped);
+
+const nativePrelude = [
+  ["run", "test:ci-scripts"],
+  ["test", "-w", "apps/knowledge"],
+  ["test", "-w", "apps/knowledge-embedder"],
+  ["test", "-w", "apps/factory/collector"],
+  ["test", "-w", "apps/factory/github-app"],
+  ["run", "test:knowledge-context", "-w", "apps/factory/orchestrator"],
+];
+
+const writePrelude = (text: string): Effect.Effect<void> =>
+  Effect.callback((resume) => {
+    process.stdout.write(text, () => resume(Effect.void));
+  });
+
+const runNativePrelude = Effect.fnUntraced(function* runNativePrelude(
+  options: NpmOptions
+) {
+  const results = yield* Effect.forEach(
+    nativePrelude,
+    (args) => Effect.result(captureNpm(options, args)),
+    { concurrency: "unbounded" }
+  );
+  let code = 0;
+  const log: string[] = [];
+  for (const [index, result] of results.entries()) {
+    log.push(`\n> npm ${nativePrelude[index]?.join(" ")}\n`);
+    if (result._tag === "Failure") {
+      log.push(`${String(result.failure)}\n`);
+      code ||= 1;
+      continue;
+    }
+    const { output, status } = result.success;
+    log.push(output);
+    if (status._tag === "Signaled") {
+      log.push(`npm terminated by ${status.signal}\n`);
+      code ||= 1;
+    } else {
+      code ||= status.code;
+    }
+  }
+  yield* writePrelude(log.join(""));
+  if (code !== 0) {
+    return yield* new NpmExit({ code });
+  }
+});
+
+const runFullTests = Effect.fnUntraced(function* runFullTests(
+  options: NpmOptions
+) {
+  const shard = options.env.CI_VITEST_SHARD;
+  if (!shard) {
+    return yield* npm(options, "test");
+  }
+  if (shard !== "1/2" && shard !== "2/2") {
+    return yield* new WorkspaceGateFailure({
+      message: "Invalid CI_VITEST_SHARD",
+    });
+  }
+  if (shard === "1/2") {
+    yield* runNativePrelude(options);
+  }
+  yield* npm(options, "exec", "--", "vitest", "run", `--shard=${shard}`);
+});
+
+const selectionSchema = Schema.fromJsonString(Schema.Array(Schema.String));
+const testManifest = Schema.fromJsonString(
+  Schema.Struct({
+    name: Schema.String,
+    scripts: Schema.Struct({ test: Schema.optional(Schema.String) }),
+  })
+);
+
+const runScoped = Effect.fnUntraced(function* runScoped(
+  repo: string,
+  operation: "test" | "typecheck",
+  workspaces: readonly string[],
+  options: NpmOptions
+) {
+  const raw = options.env.CI_WORKSPACES || "all";
+  if (raw === "all") {
+    return yield* operation === "test"
+      ? runFullTests(options)
+      : npm(options, "run", "typecheck");
+  }
+  const selected = yield* Effect.result(
+    Schema.decodeEffect(selectionSchema)(raw)
+  );
+  if (
+    selected._tag === "Failure" ||
+    !selected.success.every((workspace) => workspaces.includes(workspace))
+  ) {
+    return yield* new WorkspaceGateFailure({
+      message: "Invalid CI_WORKSPACES",
+    });
+  }
+  if (selected.success.length === 0) {
+    return;
+  }
+  if (operation === "typecheck") {
+    return yield* npm(
+      options,
+      "exec",
+      "--",
+      "effect-tsgo",
+      "tsc",
+      "-b",
+      "--incremental",
+      ...selected.success
+    );
+  }
+
+  const fs = yield* FileSystem.FileSystem;
+  const projects: string[] = [];
+  const native: string[] = [];
+  for (const workspace of selected.success) {
+    if (workspace === "deploy/deployer") {
+      // Its Node tests run in validate via scripts/verify.sh.
+      continue;
+    }
+    if (workspace === "scripts/ci") {
+      yield* npm(options, "run", "test:ci-scripts");
+      continue;
+    }
+    if (workspace === "apps/factory/orchestrator") {
+      yield* npm(options, "run", "test:knowledge-context", "-w", workspace);
+    }
+    const manifest = yield* Schema.decodeEffect(testManifest)(
+      yield* fs.readFileString(nodePath.join(repo, workspace, "package.json"))
+    );
+    if (manifest.scripts.test === "vitest run") {
+      projects.push("--project", manifest.name);
+    } else {
+      native.push("--workspace", workspace);
+    }
+  }
+  if (native.length > 0) {
+    yield* npm(options, "test", ...native);
+  }
+  if (projects.length > 0) {
+    yield* npm(options, "exec", "--", "vitest", "run", ...projects);
+  }
+});
+
+const formatScope = (
+  base: string | null,
+  scope: WorkspaceScope,
+  selection: string
+) =>
+  [
+    `base=${base ?? ""}`,
+    `workspaces=${selection}`,
+    `console=${scope.console}`,
+    `knowledge_postgres=${scope.knowledgePostgres}`,
+    `photos=${scope.photos}`,
+    `photos_runtime=${scope.photosRuntime}`,
+    `typescript_fixtures=${scope.typescriptFixtures}`,
+    `shell_fixtures=${scope.shellFixtures}`,
+    `unit_tests_shard_2=${scope.workspaces === "all"}`,
+    `deployer=${scope.deployer}`,
+  ].join("\n");
+
+const encodeSelection = Schema.encodeSync(selectionSchema);
+
+export const runWorkspaceGate = Effect.fnUntraced(function* runWorkspaceGate(
+  repo: string,
+  operation: string | undefined,
+  { cwd, env }: NpmOptions
+) {
+  const { scopeForPaths, workspaces } = yield* loadWorkspaceScope(repo);
+  if (operation === "scope") {
+    const fs = yield* FileSystem.FileSystem;
+    const exec = (command: string, args: string[]) =>
+      runCommand(command, args, { cwd });
+    const base = yield* resolveBaseCommit(env, exec);
+    const scope = scopeForPaths(yield* changedPaths(base, exec));
+    const selection =
+      scope.workspaces === "all" ? "all" : encodeSelection(scope.workspaces);
+    yield* Console.log(
+      `Workspace checks: ${selection}; Console browser and build: ${scope.console}`
+    );
+    const output = formatScope(base, scope, selection);
+    yield* Console.log(output);
+    if (env.GITHUB_OUTPUT === undefined) {
+      return yield* new WorkspaceGateFailure({
+        message: "GITHUB_OUTPUT is required",
+      });
+    }
+    yield* fs.writeFileString(env.GITHUB_OUTPUT, `${output}\n`, { flag: "a" });
+  } else if (operation === "test" || operation === "typecheck") {
+    // Many tests start Node subprocesses that compile the same modules.
+    yield* runScoped(repo, operation, workspaces, {
+      cwd,
+      env: {
+        ...env,
+        NODE_COMPILE_CACHE:
+          env.NODE_COMPILE_CACHE ||
+          nodePath.join(tmpdir(), "node-compile-cache"),
+      },
+    });
+  } else {
+    return yield* new WorkspaceGateFailure({
+      message: "Expected scope, test or typecheck",
+    });
+  }
+});
+
+if (isMain(import.meta.url)) {
+  NodeRuntime.runMain(
+    runWorkspaceGate(repoRoot, process.argv[2], {
+      cwd: process.cwd(),
+      env: process.env,
+    }).pipe(
+      Effect.catchTag("NpmExit", ({ code }) => setExitCode(code)),
+      Effect.provide(NodeServices.layer)
+    )
+  );
+}

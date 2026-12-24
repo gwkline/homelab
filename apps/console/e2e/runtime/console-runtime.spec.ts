@@ -55,7 +55,9 @@ test("tailnet-authenticated browser reads projected Machines and Services", asyn
   const machineName = nodeText?.trim() ?? "";
   expect(machineName).not.toBe("");
   await firstNodeLink.click();
-  await expect(page.getByRole("heading", { name: machineName })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { exact: true, name: machineName })
+  ).toBeVisible();
   await expect(
     page.getByRole("region", { name: "Pods on this machine" })
   ).toBeVisible();
