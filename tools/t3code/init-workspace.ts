@@ -1,26 +1,26 @@
 import path from "node:path";
 
 import type { Process } from "@homelab/process/process";
-import { Data, Effect, FileSystem, Option, Result, Schema } from "effect";
+import {
+  Console,
+  Data,
+  Effect,
+  FileSystem,
+  Option,
+  Result,
+  Schema,
+} from "effect";
 import type { Path } from "effect";
 
 import type { WorkspaceSettings } from "../workspace/src/workspace.ts";
 import {
   decodeSettings,
   formatSyncReport,
+  setupGhCli,
   setupGitAuth,
   syncRepos,
 } from "../workspace/src/workspace.ts";
 import { agentStateRestore, agentStateSave } from "./agent-state.ts";
-
-// The provable half of apps/t3code/init-workspace.sh. The shell entrypoint
-// also supervises the pod, registers repositories with `t3`, seeds the
-// agent CLIs' trust/settings JSON and runs the server with a save timer.
-// Those need binaries outside the admitted Process set (t3, python3, a
-// re-exec of the guard) or are process-lifecycle concerns, so they stay in
-// shell. What is left here is the boot sequence whose semantics the ported
-// agent-state and workspace modules can prove: authenticate git, restore the
-// SQLite-and-file state from the PVC, and fast-forward the repositories.
 
 export const DEFAULT_HOME_DIR = "/home/node";
 export const AGENT_STATE_DIRECTORY = "agent-state";
@@ -51,6 +51,7 @@ export const SaveOutcomeSchema = Schema.Literals([
 export type SaveOutcome = typeof SaveOutcomeSchema.Type;
 
 const RawEnvironment = Schema.Struct({
+  AGENT_STATE_LOCK: Schema.optional(Schema.String),
   HOME: Schema.optional(Schema.String),
 });
 
@@ -89,7 +90,7 @@ export const decodeInitEnvironment = (
     return {
       dataDir: workspace.dataDir,
       homeDir,
-      lockPath: DEFAULT_AGENT_STATE_LOCK,
+      lockPath: raw.AGENT_STATE_LOCK || DEFAULT_AGENT_STATE_LOCK,
       stateDir: path.join(workspace.dataDir, AGENT_STATE_DIRECTORY),
       workspace,
     };
@@ -206,21 +207,40 @@ export const WorkspaceInitSchema = Schema.Struct({
 });
 export type WorkspaceInit = typeof WorkspaceInitSchema.Type;
 
-export const initialiseWorkspace = (
-  settings: InitSettings
+export const initialiseWorkspace = <R>(
+  settings: InitSettings,
+  linkSkills: Effect.Effect<void, never, R>
 ): Effect.Effect<
   WorkspaceInit,
   InitError,
-  FileSystem.FileSystem | Path.Path | Process
+  FileSystem.FileSystem | Path.Path | Process | R
 > =>
   Effect.gen(function* initialiseWorkspaceProgram() {
+    const reader = yield* setupGhCli({
+      ...settings.workspace,
+      writerTokenFile: settings.workspace.tokenFile,
+    });
+    if (Option.isSome(reader)) {
+      yield* applyGitEnvironment({
+        GH_TOKEN: reader.value,
+        GITHUB_TOKEN: reader.value,
+      });
+    }
     const auth = yield* setupGitAuth(settings.workspace).pipe(
       Effect.mapError(() =>
         initError("workspace", "cannot set up git authentication")
       )
     );
     yield* applyGitEnvironment(auth.environment);
+    const writer = yield* setupGhCli(settings.workspace);
+    if (Option.isSome(writer)) {
+      yield* applyGitEnvironment({ GH_TOKEN: writer.value });
+    }
     const state = yield* restoreState(settings);
+    for (const warning of state.warnings) {
+      yield* Console.error(warning);
+    }
+    yield* linkSkills;
     const repositoryLines = yield* syncRepositories(settings.workspace);
     return { ...state, repositoryLines };
   });
