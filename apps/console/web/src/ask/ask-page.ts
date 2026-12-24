@@ -157,7 +157,7 @@ const Page = Html.component({
             : []
         );
       return $.evolve({
-        draft: retry ? draft : "",
+        draft: retry || prompt !== undefined ? draft : "",
         exchanges: [
           ...(retry ? exchanges.slice(0, -1) : exchanges),
           { question, result: null },

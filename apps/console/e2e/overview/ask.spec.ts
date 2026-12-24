@@ -53,8 +53,14 @@ test("Ask hides Mac models when discovery reports the Mac offline", async ({
   await expect(page.getByRole("option", { name: /Mac MLX/u })).toHaveCount(0);
 });
 
-test("Ask submits a starter prompt immediately", async ({ console, page }) => {
+test("Ask submits a starter prompt immediately without clearing a draft", async ({
+  console,
+  page,
+}) => {
   await page.goto(`${console.url}/ask`);
+  const input = page.getByRole("textbox", { name: "Your question" });
+  const draft = "What about the pods?";
+  await input.fill(draft);
   await page
     .getByRole("button", { name: "Which machines need attention?" })
     .click();
@@ -66,6 +72,10 @@ test("Ask submits a starter prompt immediately", async ({ console, page }) => {
   await expect(
     page.getByRole("button", { name: "Which machines need attention?" })
   ).toHaveCount(0);
+  await expect(input).toHaveValue(draft);
+  await input.press("Enter");
+  await expect(conversation.getByText(draft, { exact: true })).toBeVisible();
+  await expect(input).toHaveValue("");
 });
 
 test("Ask grounds fixture answers and opens the existing confirmation without executing", async ({
