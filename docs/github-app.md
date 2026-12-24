@@ -54,14 +54,16 @@ Tokens live in memory only, never in manifests, logs, or on a PVC; error message
 
 ```sh
 npm test -w apps/factory/github-app                                 # mocked exchange, throwaway RSA keys
-REPO=gwkline/launchpad ISSUE=<n> sh apps/factory/github-app/smoke-test.sh   # real App: read issue, create/delete a branch
+npm run smoke-test -w apps/factory/github-app -- gwkline/launchpad <issue-number>   # real App: read issue, create/delete a branch
 ```
+
+The smoke test also accepts `REPO` and `ISSUE`. It uses `GH_TOKEN`, then a readable `GH_TOKEN_FILE`, then mints a short-lived App token with the permissions above.
 
 ## Rotation and recovery
 
 | Event | Action |
 | --- | --- |
-| Planned rotation | Generate a new key → update 1Password → wait for the hourly sync, or force it with `kubectl -n sandbox annotate externalsecret github-app external-secrets.io/force-sync="$(date +%s)" --overwrite` → run `smoke-test.sh` → remove the old key |
+| Planned rotation | Generate a new key → update 1Password → wait for the hourly sync, or force it with `kubectl -n sandbox annotate externalsecret github-app external-secrets.io/force-sync="$(date +%s)" --overwrite` → run the App smoke test above → remove the old key |
 | Suspected compromise | Remove the key in GitHub now (minted tokens die within 1 h; revoke the installation for an immediate kill), then rotate |
 | Lost key | Generate a new key on the same App and rotate |
 | Deleted App / wrong installation | Recreate and reinstall; update `app-id`/`installation-id` in 1Password |

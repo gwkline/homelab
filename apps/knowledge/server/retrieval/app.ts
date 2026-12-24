@@ -18,9 +18,9 @@ import {
 
 import { fuseReciprocalRank } from "../../src/fusion.ts";
 import type { ChannelRanking } from "../../src/fusion.ts";
-import type { Logger } from "../../src/log.ts";
 import { roleAllowsPath, roleForHeader } from "../../src/shared/auth-token.ts";
 import { Auth } from "../../src/shared/auth.ts";
+import type { Logger } from "../../src/shared/log.ts";
 import { RequestId, requestIdFrom } from "../../src/shared/request-id.ts";
 import type { RetrievalConfig } from "./config.ts";
 import { buildContract, SearchResponseSchema } from "./contract.ts";

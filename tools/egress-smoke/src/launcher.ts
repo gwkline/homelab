@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 
 import { Process } from "@homelab/process";
-import { Clock, Console, Data, Effect, Schema } from "effect";
+import { Clock, Console, Data, Effect } from "effect";
 
 import { configMap, deadlineSeconds, job, name, namespaces } from "./job.ts";
 import type { Namespace } from "./job.ts";
@@ -17,9 +17,6 @@ const waitingReasons =
   "{.items[*].status.containerStatuses[*].state.waiting.reason}";
 const startupErrors =
   /ErrImagePull|ImagePullBackOff|CreateContainerConfigError|InvalidImageName/u;
-const encodeManifest = Schema.encodeEffect(
-  Schema.fromJsonString(Schema.Unknown)
-);
 
 class LaunchFailure extends Data.TaggedError("LaunchFailure")<{
   readonly exitCode: number;
@@ -181,13 +178,13 @@ const runSmoke = Effect.fnUntraced(function* runSmoke(
       kubectl(
         ["apply", "--server-side", `--field-manager=${name}`, "-f", "-"],
         {
-          stdin: yield* encodeManifest(configMap(namespace, probe)),
+          stdin: yield* configMap(namespace, probe),
         }
       )
     );
     yield* checked(
       kubectl(["apply", "-f", "-"], {
-        stdin: yield* encodeManifest(job(namespace, lanTarget, lanPort)),
+        stdin: yield* job(namespace, lanTarget, lanPort),
       })
     );
     yield* Console.log(

@@ -8,9 +8,9 @@ The v1 component here was never deployed: its `executor-tailnet` LoadBalancer Se
 
 - Secret `executor-auth` (keys `api-key`, `encryption-key`) — one-time, from a machine with kubectl access to the cluster:
   ```sh
-  ./deploy/executor/create-auth-secret.sh
+  npm exec -- executor-auth-secret
   ```
-  `EXECUTOR_API_KEY` is the MCP/dashboard Bearer; `EXECUTOR_ENCRYPTION_KEY` encrypts stored credentials on the volume. Never rotate in place — a new encryption key makes every stored token undecryptable.
+  The command defaults to `agents`; pass `--namespace <namespace>` to override it. `EXECUTOR_API_KEY` is the MCP/dashboard Bearer; `EXECUTOR_ENCRYPTION_KEY` encrypts stored credentials on the volume. Never rotate in place — a new encryption key makes every stored token undecryptable.
 - ConfigMap `agents/tailnet-env` key `tailnet-name` must be set ([tailnet DNS suffix](../tailscale/README.md#tailnet-dns-suffix)). `BETTER_AUTH_URL` is derived from it, so no ts.net hostname lands in this public repo.
 
 ## Apply

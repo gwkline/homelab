@@ -29,6 +29,7 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
   "apps/factory": [
     "@homelab/factory-core",
     "@homelab/domain",
+    "@homelab/github",
     "@homelab/process",
   ],
   "apps/knowledge": ["@homelab/domain", "@homelab/pg", "@homelab/process"],
