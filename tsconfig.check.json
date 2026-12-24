@@ -30,6 +30,7 @@
     { "path": "packages/telemetry" },
     { "path": "packages/victoriametrics" },
     { "path": "scripts/ci" },
+    { "path": "swarm" },
     { "path": "tools/egress-smoke" },
     { "path": "tools/failover-drill" },
     { "path": "tools/host-ops" },
