@@ -44,13 +44,14 @@ export const UptimeFilters = (
           )
       ),
       h.label.class("uptime-infra-toggle").children(
+        // ui-field: Filter chips target the native input by data-filter; checked binds its live state.
         h.input
           .attrs({
             "aria-label": "Show infrastructure",
-            checked: infra === "all" ? "checked" : undefined,
             "data-filter": "infra",
             type: "checkbox",
           })
+          .checked(infra === "all")
           .on("change", ({ checked }) =>
             Message.ToggledInfrastructure({ checked })
           ),

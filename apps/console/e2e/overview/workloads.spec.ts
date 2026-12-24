@@ -47,6 +47,11 @@ test("observed workload groups filter, scope, sort and link to scoped member pod
       .locator(".app-list > li")
       .filter({ hasText: /knowledge-ingest-4b8d6f5c9/u })
   ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Remove filter Revisions All" })
+    .click();
+  await expect(revisions).not.toBeChecked();
+  await revisions.check();
   await expect(
     page.locator(".app-list > li").filter({ hasText: /crashy/u })
   ).toContainText("Keeps restarting");
@@ -222,9 +227,19 @@ test("Apps hides infrastructure unless opted in and keeps readable and technical
     .click();
   await expect(infrastructure).toBeChecked();
   await expect(infrastructure).toBeFocused();
+  await infrastructure.uncheck();
+  await infrastructure.check();
   await page
     .getByRole("button", { name: "Remove filter Infrastructure Shown" })
     .click();
+  await expect(metrics).toHaveCount(0);
+  await expect(infrastructure).not.toBeChecked();
+  await infrastructure.click();
+  await expect(metrics).toBeVisible();
+  await page
+    .getByRole("button", { exact: true, name: "Clear filters" })
+    .click();
+  await expect(infrastructure).not.toBeChecked();
   await expect(metrics).toHaveCount(0);
 
   const search = page.getByRole("textbox", { name: "Search workloads" });

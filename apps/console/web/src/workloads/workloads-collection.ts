@@ -167,13 +167,14 @@ export const collection = Page.fragment(
               )
           ),
           h.label.class("workloads-revisions-toggle").children(
+            // ui-field: Filter chips target the native input by data-filter; checked binds its live state.
             h.input
               .attrs({
                 "aria-label": "Show app revisions",
-                checked: search.revisions === "all" ? "checked" : undefined,
                 "data-filter": "revisions",
                 type: "checkbox",
               })
+              .checked(search.revisions === "all")
               .on("change", ({ checked }) => ({
                 _tag: "Changed" as const,
                 revisions: checked ? ("all" as const) : undefined,
@@ -181,13 +182,14 @@ export const collection = Page.fragment(
             "Show app revisions"
           ),
           h.label.class("workloads-revisions-toggle").children(
+            // ui-field: Filter chips target the native input by data-filter; checked binds its live state.
             h.input
               .attrs({
                 "aria-label": "Show infrastructure",
-                checked: search.infra === "all" ? "checked" : undefined,
                 "data-filter": "infra",
                 type: "checkbox",
               })
+              .checked(search.infra === "all")
               .on("change", ({ checked }) => ({
                 _tag: "Changed" as const,
                 infra: checked ? ("all" as const) : undefined,

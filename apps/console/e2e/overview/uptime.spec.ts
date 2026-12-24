@@ -66,6 +66,8 @@ test("uptime links only to observed fixture apps and keeps keyboard focus in his
     .click();
   await expect(infrastructure).toBeChecked();
   await expect(infrastructure).toBeFocused();
+  await infrastructure.uncheck();
+  await infrastructure.check();
   const search = page.getByRole("textbox", { name: "Search services" });
   await search.fill("metrics from each machine");
   await expect(daemon).toBeVisible();
@@ -76,9 +78,13 @@ test("uptime links only to observed fixture apps and keeps keyboard focus in his
     .getByRole("button", { name: "Remove filter Infrastructure Shown" })
     .click();
   await expect(page.getByText("No matching services.")).toBeVisible();
+  await expect(infrastructure).not.toBeChecked();
+  await infrastructure.click();
+  await expect(daemon).toBeVisible();
   await page
     .getByRole("button", { exact: true, name: "Clear filters" })
     .click();
   await expect(search).toHaveValue("");
+  await expect(infrastructure).not.toBeChecked();
   await expect(daemon).toHaveCount(0);
 });
