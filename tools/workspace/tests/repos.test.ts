@@ -87,6 +87,10 @@ it.effect("sync creates the repos directory and clones each missing repo", () =>
         ["clone", "https://example.test/beta", path.join(directory, "beta")],
       ]
     );
+    assert.deepEqual(
+      script.calls.map((call) => call.timeoutMs),
+      [600_000, 600_000]
+    );
     assert.deepEqual(formatSyncReport(report), [
       "[workspace] cloning https://example.test/alpha.git",
       "[workspace] cloning https://example.test/beta",
