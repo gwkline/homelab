@@ -59,6 +59,7 @@ test("Chat tabs keep panel history, scroll, and URL filters", async ({
   await page.setViewportSize({ height: 480, width: 1280 });
   await page.goto(console.url);
   const panel = page.locator("#main");
+  await expect(panel.getByRole("heading", { name: "Overview" })).toBeVisible();
   await panel.evaluate((node) => node.scrollTo(0, 200));
   const top = await panel.evaluate((node) => node.scrollTop);
   expect(top).toBeGreaterThan(0);
@@ -73,7 +74,6 @@ test("Chat tabs keep panel history, scroll, and URL filters", async ({
   await page.goBack();
   await expect(panel.getByRole("heading", { name: "Overview" })).toBeVisible();
 });
-
 test("the mobile skip link focuses Chat without hiding it", async ({
   console,
   page,

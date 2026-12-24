@@ -25,6 +25,30 @@ const offlineTest = test.extend<{ modelsOfflineConsole: ConsoleServer }>({
   },
 });
 
+test("the sidebar Chat link selects Chat even when already at /ask", async ({
+  console,
+  page,
+}) => {
+  await page.setViewportSize({ height: 844, width: 390 });
+  await page.goto(`${console.url}/ask`);
+  const views = page.getByRole("group", { name: "Chat views" });
+  await views.getByRole("button", { name: "Models" }).click();
+  const skip = page.getByRole("link", { name: "Skip to chat" });
+  await skip.focus();
+  await skip.press("Enter");
+  await expect(views.getByRole("button", { name: "Models" })).toHaveAttribute(
+    "aria-pressed",
+    "true"
+  );
+  await page.getByRole("button", { name: "Open menu" }).click();
+  await page.getByRole("link", { exact: true, name: "Chat" }).click();
+  await expect(page).toHaveURL(`${console.url}/ask`);
+  await expect(views.getByRole("button", { name: "Chat" })).toHaveAttribute(
+    "aria-pressed",
+    "true"
+  );
+});
+
 test("lists models and saves email only when an operator flags a corrected prediction", async ({
   console,
   page,

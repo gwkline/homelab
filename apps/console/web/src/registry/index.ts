@@ -11,7 +11,6 @@ import { KnowledgeNav } from "../knowledge/knowledge-route.ts";
 import { MachinesNav } from "../machines/machines-route.ts";
 import type { MachineSavedFilter } from "../machines/saved-filter-decode.ts";
 import { NamespacesNav } from "../namespaces/namespaces-route.ts";
-import { OverviewPageLive } from "../overview/overview-page.ts";
 import { OverviewNav } from "../overview/overview-route.ts";
 import { PodsNav } from "../pods/pods-route.ts";
 import { ServicesNav } from "../services/services-route.ts";
@@ -24,6 +23,12 @@ import { AppRoute } from "./routes.ts";
 const AskPage = Component.lazy("Ask", () =>
   // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
   import("../ask/ask-page.ts").then((module) => module.AskPageLive)
+);
+const OverviewPage = Component.lazy("Overview", () =>
+  // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
+  import("../overview/overview-page.ts").then(
+    (module) => module.OverviewPageLive
+  )
 );
 const Gallery = Component.lazy("Gallery", () =>
   // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
@@ -142,7 +147,7 @@ export const childrenOf = (
     Component.child(NamespacesPage, { props: { route } }),
   overview:
     route._tag === "Overview" &&
-    Component.child(OverviewPageLive, { props: { title: "Overview" } }),
+    Component.child(OverviewPage, { props: { title: "Overview" } }),
   pods:
     (route._tag === "Pods" || route._tag === "Pod") &&
     Component.child(Pods, {

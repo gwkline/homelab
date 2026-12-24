@@ -63,14 +63,10 @@ export const restoreShellScroll = (container: Element) =>
     yield* Effect.addFinalizer(() => Effect.sync(() => cancelFocus?.()));
     let active: Router.Location | undefined = router.location();
     let panel = panelLocationOf(active);
-    let panelChanged = false;
 
     yield* Stream.runForEach(router.changes, (next) =>
       Effect.sync(() => {
-        const nextPanel = panelLocationOf(next, panel);
-        panelChanged ||= nextPanel !== panel;
-        panel = nextPanel;
-        if (active !== undefined && panelChanged) {
+        if (active !== undefined && panelLocationOf(next, panel) !== panel) {
           cancelFocus?.();
           positions.delete(active.index);
           positions.set(active.index, {
@@ -92,9 +88,9 @@ export const restoreShellScroll = (container: Element) =>
     yield* Stream.runForEach(router.settled, ({ location, scroll }) =>
       Effect.sync(() => {
         active = location;
-        const changed = panelChanged;
-        panelChanged = false;
-        if (!(scroll && changed)) {
+        const previous = panel;
+        panel = panelLocationOf(location, previous);
+        if (!scroll || panel === previous) {
           return;
         }
         const saved =

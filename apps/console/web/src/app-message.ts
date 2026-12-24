@@ -9,6 +9,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ActionDismissed: {},
   ActionPicked: { action: ConsoleAction },
   ChangedRoute: { route: AppRoute },
+  ChatOpened: {},
   ChatTabSelected: { tab: ChatTab },
   CloseMobileMenu: {},
   ClosePalette: {},

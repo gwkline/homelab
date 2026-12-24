@@ -36,6 +36,8 @@ import {
 import {
   ChatWorkspace,
   closeMobileMenu,
+  openChatWorkspace,
+  sidebarNavigate,
   workspaceClasses,
   WorkspaceHeader,
   WorkspaceSkipLinks,
@@ -124,7 +126,6 @@ const AppDef = Html.component({
   queries: { pods: { args: () => ({}), query: WatchPods } },
   reads: { theme: Theme },
 });
-
 const Sidebar = AppDef.fragment(
   (h, route: AppRoute, panelRoute: AppRoute, expanded: boolean) =>
     ShellSidebar(h, {
@@ -133,7 +134,7 @@ const Sidebar = AppDef.fragment(
         : navEntries.filter((entry) => entry.label !== "Issues"),
       expanded,
       onClose: closeMobileMenu,
-      onNavigate: closeMobileMenu,
+      onNavigate: sidebarNavigate,
       route,
     })
 );
@@ -189,6 +190,7 @@ const AppNoDeps = AppDef.make({
             panelRoute: panelRouteOf(route, $.model.panelRoute),
             route,
           }),
+    ChatOpened: ($) => $.evolve(openChatWorkspace),
     ChatTabSelected: ($, { tab }) => $.evolve({ chatTab: tab }),
     CloseMobileMenu: ($) => $.evolve({ mobileMenuOpen: false }),
     ClosePalette: ($) => $.evolve({ paletteOpen: false }),
@@ -254,10 +256,9 @@ const AppNoDeps = AppDef.make({
         h.children.action({ fallback: (state) => lazyFallback(h, state) })
       ),
 });
-
 const pageFor = AppDef.fragment((h, model: { route: AppRoute }) => {
   if (model.route._tag === "Overview") {
-    return h.children.overview();
+    return h.children.overview({ fallback: (state) => lazyFallback(h, state) });
   }
   if (model.route._tag === "Machine") {
     return h.children.detail({

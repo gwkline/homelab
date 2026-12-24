@@ -4,6 +4,7 @@ import type { Html } from "effect/ui/html";
 import type { Input } from "effect/ui/View";
 
 import { AppMessage } from "../app-message.ts";
+import { AppRoute } from "../registry/routes.ts";
 import { afterScheduledFocus } from "./route-helpers.ts";
 import { SearchTrigger } from "./search-trigger.ts";
 import {
@@ -18,6 +19,17 @@ export const closeMobileMenu = afterScheduledFocus(
   focusMobileMenuToggle,
   AppMessage.CloseMobileMenu
 );
+export const sidebarNavigate = (href: string) =>
+  href === AppRoute.Ask.href()
+    ? afterScheduledFocus(focusMobileMenuToggle, AppMessage.ChatOpened)()
+    : closeMobileMenu();
+
+export const openChatWorkspace = {
+  chatOpen: true,
+  chatTab: "chat",
+  mobileMenuOpen: false,
+  narrowChat: true,
+} as const;
 const openMobileMenu = afterScheduledFocus(
   focusMobileMenuClose,
   AppMessage.ToggleMobileMenu
