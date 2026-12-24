@@ -5,10 +5,11 @@
   "type": "module",
   "scripts": {
     "test": "node --experimental-strip-types --test tests/*.test.ts",
-    "typecheck": "tsc -p . --noEmit",
+    "typecheck": "effect-tsgo tsc -p . --noEmit",
     "start": "node --experimental-strip-types run-collector.ts"
   },
   "dependencies": {
+    "@effect/platform-node": "4.2.1",
     "effect": "4.2.1"
   }
 }

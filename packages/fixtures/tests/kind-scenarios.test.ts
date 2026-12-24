@@ -128,7 +128,7 @@ it.effect("blocks seed application when regeneration shows drift", () =>
     expect(fixture.local.at(-1)).toEqual([
       "node",
       "--experimental-strip-types",
-      "packages/fixtures/kind/gen-seed.mjs",
+      "packages/fixtures/kind/gen-seed.ts",
     ]);
   }).pipe(Effect.provide(NodeFileSystem.layer))
 );
