@@ -1,8 +1,10 @@
 #!/usr/bin/env node
+import { realpathSync } from "node:fs";
 import { constants } from "node:os";
+import { pathToFileURL } from "node:url";
 
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
-import { Cause, Data, Duration, Effect, Exit, Option, Schema } from "effect";
+import { Cause, Data, Effect, Exit, Option, Schema } from "effect";
 import { ChildProcess } from "effect/process";
 import type {
   ChildProcessSpawner,
@@ -124,14 +126,6 @@ const runCommand = (
     return yield* inhibitError("signal", "the child could not be observed");
   });
 
-// The original stub `exec`s `sleep 2147483647`, so the process must stay alive
-// until a signal ends it. A pending Effect sleep alone does not keep the Node
-// event loop alive, so wake periodically: each timer holds the process open
-// and the loop never finishes.
-const holdLock: Effect.Effect<void> = Effect.forever(
-  Effect.sleep(Duration.hours(1))
-);
-
 // Exit code 127 is the shell's "command not found"; the original stub treats it
 // as a misread option value and holds the lock rather than dying. Every other
 // status is the command's answer and is returned unchanged.
@@ -143,11 +137,11 @@ export const inhibit = (
   Effect.gen(function* inhibitProgram() {
     const plan = yield* parseInhibitArgs(argv);
     if (plan._tag === "hold") {
-      return yield* holdLock;
+      return yield* Effect.never;
     }
     const code = yield* runCommand(plan.command, plan.args);
     if (shouldHold(code)) {
-      return yield* holdLock;
+      return yield* Effect.never;
     }
     yield* Effect.sync(() => {
       process.exitCode = code;
@@ -156,7 +150,10 @@ export const inhibit = (
 
 // Only run when this file is the program. Importing it for its decision logic
 // in a test must not hold a lock or spawn anything.
-if (import.meta.main) {
+if (
+  process.argv[1] &&
+  pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url
+) {
   NodeRuntime.runMain(
     inhibit(process.argv.slice(2)).pipe(Effect.provide(NodeServices.layer))
   );

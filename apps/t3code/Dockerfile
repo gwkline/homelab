@@ -12,8 +12,11 @@ COPY tools/skills/src/ tools/skills/src/
 RUN npm --prefix tools/skills run build
 
 FROM build AS t3code-tools
-COPY tools/t3code/agent-state.ts tools/t3code/agent-state-cli.ts tools/t3code/docker-port-client.mjs tools/t3code/docker-port-client.ts tools/t3code/
-RUN ./node_modules/.bin/esbuild tools/t3code/agent-state-cli.ts --bundle --platform=node --target=node24 --format=esm --outfile=/agent-state.mjs \
+COPY packages/process/ packages/process/
+COPY tools/workspace/src/ tools/workspace/src/
+COPY tools/t3code/ tools/t3code/
+RUN ./node_modules/.bin/esbuild tools/t3code/init-workspace-cli.ts --bundle --platform=node --target=node24 --format=esm --outfile=/init-workspace.mjs \
+  && ./node_modules/.bin/esbuild tools/t3code/inhibit-stub.ts --bundle --platform=node --target=node24 --format=esm --outfile=/systemd-inhibit.mjs \
   && ./node_modules/.bin/esbuild tools/t3code/docker-port-client.mjs --bundle --platform=node --target=node24 --format=esm --outfile=/docker-port-client.mjs
 
 FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS runtime-apt
@@ -116,19 +119,15 @@ RUN --mount=type=cache,target=/root/.npm --mount=type=tmpfs,target=/root/.t3 \
 COPY apps/t3code/install-docker-client.sh /usr/local/lib/install-docker-client.sh
 RUN sh /usr/local/lib/install-docker-client.sh
 
-COPY apps/shared/workspace-lib.sh /usr/local/lib/workspace-lib.sh
 COPY apps/shared/skills-lib.sh /usr/local/lib/skills-lib.sh
 COPY --from=skills-build --chown=0:0 --chmod=0555 /src/tools/skills/dist/main.mjs /usr/local/lib/skills-sync/main.mjs
 COPY --from=guard-build /guard/ /usr/local/lib/work-resource-guard/
 COPY apps/shared/work-resource-guard-profile.sh /etc/profile.d/work-resource-guard.sh
-COPY apps/t3code/systemd-inhibit-stub.sh /usr/local/bin/systemd-inhibit
-RUN chmod 0755 /usr/local/bin/systemd-inhibit \
-  && /usr/local/bin/systemd-inhibit --what=sleep /bin/echo inhibit-smoke-ok
-COPY apps/t3code/agent-state.sh /usr/local/lib/agent-state.sh
-COPY --from=t3code-tools /agent-state.mjs /docker-port-client.mjs /usr/local/lib/
-COPY apps/t3code/opencode-auth.sh /usr/local/lib/opencode-auth.sh
-COPY apps/t3code/init-workspace.sh /usr/local/bin/init-workspace
-RUN chmod +x /usr/local/bin/init-workspace \
+COPY --from=t3code-tools --chmod=0555 /init-workspace.mjs /systemd-inhibit.mjs /usr/local/lib/
+COPY --from=t3code-tools /docker-port-client.mjs /usr/local/lib/
+RUN ln -s /usr/local/lib/init-workspace.mjs /usr/local/bin/init-workspace \
+  && ln -s /usr/local/lib/systemd-inhibit.mjs /usr/local/bin/systemd-inhibit \
+  && /usr/local/bin/systemd-inhibit --what=sleep /bin/echo inhibit-smoke-ok \
   && ln -s /usr/local/lib/work-resource-guard/launch /usr/local/bin/work-resource-guard \
   && ln -s /usr/local/lib/work-resource-guard/launch /usr/local/bin/install-work-build-shims
 
