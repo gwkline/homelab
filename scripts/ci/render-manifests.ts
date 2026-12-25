@@ -5,26 +5,39 @@ import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import { Console, Effect, FileSystem, Result, Schema } from "effect";
 import { parseAllDocuments, stringify } from "yaml";
 
+import { manifests as chatModel } from "../../deploy/chat-model/manifests.ts";
 import { manifests as cloudbeaver } from "../../deploy/cloudbeaver/manifests.ts";
+import { manifests as deployer } from "../../deploy/deployer/manifests.ts";
+import { manifests as emailTriage } from "../../deploy/email-triage/manifests.ts";
 import { manifests as githubTokens } from "../../deploy/github-tokens/manifests.ts";
 import { manifests as headlamp } from "../../deploy/headlamp/manifests.ts";
 import { manifests as kured } from "../../deploy/kured/manifests.ts";
 import { manifests as namespaces } from "../../deploy/namespaces/manifests.ts";
+import { manifests as operatorPolicies } from "../../deploy/operator-policies/manifests.ts";
 import { manifests as panelStorage } from "../../deploy/panel-storage/manifests.ts";
 import { manifests as postgres } from "../../deploy/postgres/manifests.ts";
 import { manifests as retainedSecrets } from "../../deploy/retained-secrets/manifests.ts";
+import { manifests as workDockerVm } from "../../deploy/work-docker-vm/manifests.ts";
+import { manifests as workT3codeDesktop } from "../../deploy/work-t3code-desktop/manifests.ts";
 import { isMain, setExitCode } from "./gate-cli.ts";
 import { ManifestDocuments } from "./manifest-schema.ts";
 import type { ManifestBundle } from "./manifest-schema.ts";
 
-const leafBases = {
+const bases = {
+  "chat-model": chatModel,
   cloudbeaver,
+  deployer,
+  "email-triage": emailTriage,
   "github-tokens": githubTokens,
   headlamp,
   kured,
   namespaces,
+  "operator-policies": operatorPolicies,
   "panel-storage": panelStorage,
+  postgres,
   "retained-secrets": retainedSecrets,
+  "work-docker-vm": workDockerVm,
+  "work-t3code-desktop": workT3codeDesktop,
 } satisfies Readonly<Record<string, ManifestBundle>>;
 
 const postgresPassthrough = [
@@ -39,7 +52,7 @@ const decodeDocuments = Schema.decodeUnknownEffect(ManifestDocuments, {
   onExcessProperty: "error",
 });
 
-// Kubernetes interprets unquoted file modes such as 0400 as octal.
+// Kubernetes reads YAML 1.1 scalars, including octal file modes.
 const yamlOptions = { version: "1.1" } as const;
 
 const parseYaml = (source: string) => {
@@ -127,18 +140,17 @@ export const renderManifests = Effect.fnUntraced(function* renderManifests(
   mode: "check" | "write"
 ) {
   const problems: string[] = [];
-  for (const [base, bundle] of Object.entries(leafBases)) {
-    problems.push(...(yield* renderBase(root, base, bundle, mode)));
+  for (const [base, bundle] of Object.entries(bases)) {
+    problems.push(
+      ...(yield* renderBase(
+        root,
+        base,
+        bundle,
+        mode,
+        base === "postgres" ? postgresPassthrough : []
+      ))
+    );
   }
-  problems.push(
-    ...(yield* renderBase(
-      root,
-      "postgres",
-      postgres,
-      mode,
-      postgresPassthrough
-    ))
-  );
   return problems;
 });
 
@@ -161,7 +173,7 @@ const main = Effect.gen(function* main() {
     return yield* setExitCode(1);
   }
   yield* Console.log(
-    `render-manifests: ${Object.keys(leafBases).length} leaf bases and typed Postgres manifests in sync`
+    `render-manifests: ${Object.keys(bases).length} bases in sync`
   );
 });
 

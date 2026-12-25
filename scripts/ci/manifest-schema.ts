@@ -19,10 +19,16 @@ const Metadata = Struct({
   namespace: optional(String),
 });
 const Selector = Struct({ matchLabels: StringMap });
+const NetworkSelector = Struct({ matchLabels: optional(StringMap) });
 const KeyRef = Struct({
   key: String,
   name: String,
   namespace: optional(String),
+});
+const PodKeyRef = Struct({
+  key: String,
+  name: String,
+  optional: optional(Boolean),
 });
 
 const resource = <
@@ -44,6 +50,16 @@ const resource = <
 const Kustomization = Struct({
   apiVersion: Literal("kustomize.config.k8s.io/v1beta1"),
   components: optional(Strings),
+  configMapGenerator: optional(
+    List(
+      Struct({
+        files: Strings,
+        name: String,
+        namespace: String,
+        options: Struct({ disableNameSuffixHash: Boolean }),
+      })
+    )
+  ),
   images: optional(
     List(
       Struct({
@@ -78,7 +94,13 @@ const Namespace = resource("v1", "Namespace", {});
 const ServiceAccount = resource("v1", "ServiceAccount", {
   automountServiceAccountToken: optional(Boolean),
 });
-const ConfigMap = resource("v1", "ConfigMap", { data: StringMap });
+const ConfigMap = resource("v1", "ConfigMap", { data: optional(StringMap) });
+const ServiceAccountToken = resource("v1", "Secret", {
+  type: Literal("kubernetes.io/service-account-token"),
+});
+const RuntimeClass = resource("node.k8s.io/v1", "RuntimeClass", {
+  handler: String,
+});
 const Service = resource("v1", "Service", {
   spec: Struct({
     clusterIP: optional(String),
@@ -99,10 +121,13 @@ const Ingress = resource("networking.k8s.io/v1", "Ingress", {
     tls: List(Struct({ hosts: Strings })),
   }),
 });
-const NetworkPeer = Struct({
-  namespaceSelector: optional(Selector),
-  podSelector: optional(Selector),
-});
+const NetworkPeer = Schema.Union([
+  Struct({
+    namespaceSelector: optional(NetworkSelector),
+    podSelector: optional(NetworkSelector),
+  }),
+  Struct({ ipBlock: Struct({ cidr: String }) }),
+]);
 const NetworkPorts = List(
   Struct({ port: NamedPort, protocol: Schema.Literals(["TCP", "UDP", "SCTP"]) })
 );
@@ -112,9 +137,9 @@ const NetworkPolicy = resource("networking.k8s.io/v1", "NetworkPolicy", {
       List(Struct({ ports: NetworkPorts, to: List(NetworkPeer) }))
     ),
     ingress: optional(
-      List(Struct({ from: List(NetworkPeer), ports: NetworkPorts }))
+      List(Struct({ from: optional(List(NetworkPeer)), ports: NetworkPorts }))
     ),
-    podSelector: Selector,
+    podSelector: NetworkSelector,
     policyTypes: List(Schema.Literals(["Ingress", "Egress"])),
   }),
 });
@@ -186,14 +211,15 @@ const RoleBinding = resource(rbacApi, "RoleBinding", {
 const Probe = Struct({
   failureThreshold: optional(Int),
   httpGet: Struct({ path: String, port: NamedPort }),
-  periodSeconds: Int,
+  periodSeconds: optional(Int),
 });
 const Env = Schema.Union([
   Struct({ name: String, value: String }),
   Struct({
     name: String,
     valueFrom: Schema.Union([
-      Struct({ secretKeyRef: KeyRef }),
+      Struct({ configMapKeyRef: PodKeyRef }),
+      Struct({ secretKeyRef: PodKeyRef }),
       Struct({ fieldRef: Struct({ fieldPath: String }) }),
     ]),
   }),
@@ -208,6 +234,7 @@ const Container = Struct({
   env: optional(List(Env)),
   image: String,
   imagePullPolicy: optional(String),
+  livenessProbe: optional(Probe),
   name: String,
   ports: optional(List(Struct({ containerPort: Int, name: String }))),
   readinessProbe: optional(Probe),
@@ -239,8 +266,12 @@ const PodLabels = Struct({ labels: StringMap });
 const PodSpec = Struct({
   automountServiceAccountToken: optional(Boolean),
   containers: Schema.NonEmptyArray(Container),
+  enableServiceLinks: optional(Boolean),
   hostPID: optional(Boolean),
+  initContainers: optional(Schema.NonEmptyArray(Container)),
+  nodeSelector: optional(StringMap),
   restartPolicy: optional(String),
+  runtimeClassName: optional(String),
   securityContext: optional(
     Struct({
       fsGroup: optional(Int),
@@ -252,6 +283,7 @@ const PodSpec = Struct({
     })
   ),
   serviceAccountName: optional(String),
+  terminationGracePeriodSeconds: optional(Int),
   tolerations: optional(List(Struct({ effect: String, key: String }))),
   volumes: optional(
     List(
@@ -260,7 +292,10 @@ const PodSpec = Struct({
           emptyDir: Struct({ sizeLimit: optional(String) }),
           name: String,
         }),
-        Struct({ configMap: Struct({ name: String }), name: String }),
+        Struct({
+          configMap: Struct({ defaultMode: optional(Int), name: String }),
+          name: String,
+        }),
         Struct({
           hostPath: Struct({ path: String, type: String }),
           name: String,
@@ -274,7 +309,11 @@ const PodSpec = Struct({
         }),
         Struct({
           name: String,
-          secret: Struct({ defaultMode: optional(Int), secretName: String }),
+          secret: Struct({
+            defaultMode: optional(Int),
+            optional: optional(Boolean),
+            secretName: String,
+          }),
         }),
       ])
     )
@@ -283,14 +322,20 @@ const PodSpec = Struct({
 const PodTemplate = Struct({ metadata: PodLabels, spec: PodSpec });
 const workloadFields = { selector: Selector, template: PodTemplate };
 const Deployment = resource("apps/v1", "Deployment", {
-  spec: Struct({ replicas: Int, ...workloadFields }),
+  spec: Struct({
+    replicas: Int,
+    strategy: optional(Struct({ type: Literal("Recreate") })),
+    ...workloadFields,
+  }),
 });
 const StatefulSet = resource("apps/v1", "StatefulSet", {
   spec: Struct({
     replicas: Int,
     serviceName: String,
     ...workloadFields,
-    volumeClaimTemplates: List(Struct({ metadata: Metadata, spec: ClaimSpec })),
+    volumeClaimTemplates: optional(
+      List(Struct({ metadata: Metadata, spec: ClaimSpec }))
+    ),
   }),
 });
 const DaemonSet = resource("apps/v1", "DaemonSet", {
@@ -305,12 +350,13 @@ const CronJob = resource("batch/v1", "CronJob", {
     jobTemplate: Struct({
       spec: Struct({
         activeDeadlineSeconds: optional(Int),
-        backoffLimit: Int,
+        backoffLimit: optional(Int),
         template: Struct({ metadata: optional(PodLabels), spec: PodSpec }),
-        ttlSecondsAfterFinished: Int,
+        ttlSecondsAfterFinished: optional(Int),
       }),
     }),
     schedule: String,
+    startingDeadlineSeconds: optional(Int),
     successfulJobsHistoryLimit: optional(Int),
     suspend: optional(Boolean),
   }),
@@ -357,6 +403,8 @@ const Manifest = Schema.Union([
   Namespace,
   ServiceAccount,
   ConfigMap,
+  ServiceAccountToken,
+  RuntimeClass,
   Service,
   Ingress,
   NetworkPolicy,

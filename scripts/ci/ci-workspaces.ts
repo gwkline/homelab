@@ -204,13 +204,19 @@ export const homeRenderBases = [
 const shellFixturePath =
   /^(?:apps\/(?:factory\/)?|deploy\/)[^/]+\/tests\/[^/]+\.test\.sh$/u;
 const manifestDriftInputs = [
+  "chat-model",
   "cloudbeaver",
+  "deployer",
+  "email-triage",
   "github-tokens",
   "headlamp",
   "kured",
   "namespaces",
+  "operator-policies",
   "panel-storage",
   "retained-secrets",
+  "work-docker-vm",
+  "work-t3code-desktop",
 ].flatMap((base) => [`deploy/${base}/base`, `deploy/${base}/manifests.ts`]);
 const consumers: readonly (readonly [string, readonly string[]])[] = [
   ["apps/factory/github-app/token-service.ts", ["apps/factory/collector"]],
@@ -300,6 +306,7 @@ export const loadWorkspaceScope = Effect.fnUntraced(
         ...fixtureTools,
         "apps/shared/skills-lib.sh",
         "packages/process",
+        "scripts/ci/lanes.ts",
         "scripts/ci/run-shell-fixtures.ts",
         "scripts/run-shell-fixtures.sh",
         "tools/skills",
@@ -311,6 +318,7 @@ export const loadWorkspaceScope = Effect.fnUntraced(
         "apps/factory/orchestrator",
         "apps/factory/test-fixture-process.ts",
         "apps/factory/worker",
+        "scripts/ci/lanes.ts",
         "apps/shared",
         "deploy/deployer",
         "deploy/eso",
@@ -524,6 +532,141 @@ const changedPaths = Effect.fnUntraced(function* changedPaths(
 class WorkspaceGateFailure extends Data.TaggedError("WorkspaceGateFailure")<{
   readonly message: string;
 }> {}
+
+const sharedE2eInputs = [
+  ".github/workflows/e2e.yaml",
+  "scripts/ci/ci-workspaces.ts",
+  "scripts/ci/gate-cli.ts",
+];
+const consoleE2eInputs = [
+  "apps/console",
+  "packages/fixtures",
+  "packages/k8s",
+  "packages/design",
+  "package.json",
+  "package-lock.json",
+  "tsconfig.base.json",
+];
+const e2eInputs = [
+  [
+    "manifest_smoke",
+    [
+      "deploy",
+      "clusters",
+      "scripts/ci/manifest-smoke*.ts",
+      "packages/process",
+      "package.json",
+      "package-lock.json",
+    ],
+  ],
+  [
+    "bootstrap_iac",
+    [
+      "tools/bootstrap-iac",
+      "tools/host-ops/src/versions.ts",
+      "deploy/components/labels",
+      "deploy/eso",
+      "deploy/cnpg",
+      "deploy/image-policy",
+      "deploy/operator-policies",
+      "deploy/policies",
+      "deploy/tailscale",
+      "packages/process",
+      "package.json",
+      "package-lock.json",
+      "tsconfig.base.json",
+    ],
+  ],
+  ["apps_iac", ["tools/apps-iac", "deploy/*/base/**", "clusters/home"]],
+  ["console_e2e", [...consoleE2eInputs, "packages/process", "oxfmt.config.ts"]],
+  [
+    "console_runtime_e2e",
+    [
+      ...consoleE2eInputs,
+      "deploy/console/base/rbac.yaml",
+      "packages/api",
+      "packages/domain",
+      "packages/telemetry",
+      "packages/victoriametrics",
+      ".dockerignore",
+    ],
+  ],
+] as const;
+
+export const selectE2eChecks = Effect.fnUntraced(function* selectE2eChecks<
+  E,
+  R,
+>(
+  env: Environment,
+  exec: (command: string, args: string[]) => Effect.Effect<string, E, R>
+) {
+  if (env.GITHUB_EVENT_NAME === "workflow_dispatch") {
+    return e2eInputs.map(([flag]) => flag);
+  }
+  // Retry E2E inputs that changed in an earlier push but never passed.
+  const base =
+    env.GITHUB_EVENT_NAME === "push"
+      ? (yield* exec("gh", [
+          "run",
+          "list",
+          "--workflow",
+          "e2e.yaml",
+          "--branch",
+          "main",
+          "--event",
+          "push",
+          "--status",
+          "success",
+          "--limit",
+          "1",
+          "--json",
+          "headSha",
+          "--jq",
+          '.[0].headSha // ""',
+        ])).trim()
+      : (env.PR_BASE ?? "");
+  if (
+    !commitShaPattern.test(base) ||
+    (yield* Effect.result(
+      exec("git", ["merge-base", "--is-ancestor", base, "HEAD"])
+    ))._tag === "Failure"
+  ) {
+    return e2eInputs.map(([flag]) => flag);
+  }
+  const changed = [];
+  for (const [flag, paths] of e2eInputs) {
+    const diff = yield* Effect.result(
+      exec("git", [
+        "diff",
+        "--quiet",
+        base,
+        "HEAD",
+        "--",
+        ...sharedE2eInputs,
+        ...paths,
+      ])
+    );
+    if (diff._tag === "Failure") {
+      changed.push(flag);
+    }
+  }
+  return changed;
+});
+
+const appendScopeOutput = Effect.fnUntraced(function* appendScopeOutput(
+  env: Environment,
+  output: string
+) {
+  if (env.GITHUB_OUTPUT === undefined) {
+    return yield* new WorkspaceGateFailure({
+      message: "GITHUB_OUTPUT is required",
+    });
+  }
+  if (output) {
+    const fs = yield* FileSystem.FileSystem;
+    yield* fs.writeFileString(env.GITHUB_OUTPUT, `${output}\n`, { flag: "a" });
+  }
+});
 
 const NpmExit = Data.TaggedError("NpmExit")<{ readonly code: number }>;
 
@@ -752,11 +895,17 @@ export const runWorkspaceGate = Effect.fnUntraced(function* runWorkspaceGate(
   operation: string | undefined,
   { cwd, env }: NpmOptions
 ) {
+  const exec = (command: string, args: string[]) =>
+    runCommand(command, args, { cwd });
+  if (operation === "e2e-scope") {
+    const checks = yield* selectE2eChecks(env, exec);
+    return yield* appendScopeOutput(
+      env,
+      checks.map((flag) => `${flag}=true`).join("\n")
+    );
+  }
   const { scopeForPaths, workspaces } = yield* loadWorkspaceScope(repo);
   if (operation === "scope") {
-    const fs = yield* FileSystem.FileSystem;
-    const exec = (command: string, args: string[]) =>
-      runCommand(command, args, { cwd });
     const base = yield* resolveBaseCommit(env, exec);
     const scope = scopeForPaths(yield* changedPaths(base, exec));
     const selection =
@@ -766,12 +915,7 @@ export const runWorkspaceGate = Effect.fnUntraced(function* runWorkspaceGate(
     );
     const output = formatScope(base, scope, selection);
     yield* Console.log(output);
-    if (env.GITHUB_OUTPUT === undefined) {
-      return yield* new WorkspaceGateFailure({
-        message: "GITHUB_OUTPUT is required",
-      });
-    }
-    yield* fs.writeFileString(env.GITHUB_OUTPUT, `${output}\n`, { flag: "a" });
+    yield* appendScopeOutput(env, output);
   } else if (operation === "test" || operation === "typecheck") {
     // Many tests start Node subprocesses that compile the same modules.
     yield* runScoped(repo, operation, workspaces, {
@@ -785,7 +929,7 @@ export const runWorkspaceGate = Effect.fnUntraced(function* runWorkspaceGate(
     });
   } else {
     return yield* new WorkspaceGateFailure({
-      message: "Expected scope, test or typecheck",
+      message: "Expected scope, e2e-scope, test or typecheck",
     });
   }
 });

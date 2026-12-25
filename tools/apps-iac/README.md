@@ -11,9 +11,10 @@ KUBECONFIG=~/kubeconfig-homelab npm run plan -w @homelab/apps-iac
 KUBECONFIG=~/kubeconfig-homelab npm run deploy -w @homelab/apps-iac
 ```
 
-- **The deployer keeps its objects by default.** This apps stack excludes the [deployer's targeted kinds](src/deployer-boundary.ts). Use the existing kustomize path to seed them on a normal rebuild.
+- **The deployer keeps its objects by default.** This apps stack excludes the [deployer's targeted kinds](src/deployer-boundary.ts). Opt in to seed them during a clean rebuild.
 - **`APPS_INCLUDE_DEPLOYER_TARGETS=true`** applies the full core set and adds the normally separate Knowledge base. Use it for an isolated clean rebuild, not against a running deployer: both paths use `fieldManager=alchemy` and force conflicts, so an opt-in apply could overwrite the CI-pinned deployer intent.
 - **`APPS_INCLUDE_EXTRAS=true`** adds Photos, Executor, Email Triage, Chat Model, Kured and NAS Backup. It is off by default and independent of deployer ownership. Photos stays at its [zero-replica pilot boundary](../../deploy/photos/README.md); the stack does not add pilot credentials or access overlays. The `executor-auth` Secret is [created manually](../../deploy/executor/README.md#prerequisites), not declared by the stack.
+- **`APPS_ONLY_KINDS`** limits plan and deploy to a comma-separated list of case-sensitive Kubernetes kinds, for example `Role,RoleBinding`. It narrows the selected modules and does not override deployer ownership. An unset or empty value leaves the kind filter off. Use it on an existing cluster where dependencies such as namespaces are already present.
 - **`APPS_IMAGE_DIGESTS`** optionally takes a JSON object keyed by untagged image repository, with a CI-signed `repo@sha256:...` value for the same repository. Matching container and init-container images are pinned; unlisted images keep the base reference. This validates pin format, not signatures; admission still performs verification. An environment-only pin is not recorded in git for the registry retention tool.
 - **Destroy retains applied objects.** State lives in `tools/apps-iac/.alchemy/`; a subsequent deploy forces re-apply on the specified kubeconfig even if state exists.
 - **The Alchemy packages are betas, pinned exactly.** Move them together.

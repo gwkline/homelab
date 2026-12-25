@@ -16,9 +16,11 @@ import { createHash } from "node:crypto";
 
 import { Data, Effect, Result, Schema } from "effect";
 
-import { chunkDocumentVersion } from "../../src/chunk.ts";
-import { ChunkFormatSchema } from "../../src/chunk/schema.ts";
-import type { ChunkFormat } from "../../src/chunk/schema.ts";
+import {
+  chunkDocumentVersion,
+  ChunkFormatSchema,
+} from "../../src/chunk/index.ts";
+import type { ChunkFormat } from "../../src/chunk/index.ts";
 import { classifyContent } from "../../src/git-source.ts";
 import type { Logger } from "../../src/shared/log.ts";
 import { readGitHubBlob } from "./git-fetch.ts";
@@ -694,17 +696,19 @@ export const createMemoryPipelineSink = (
       if (existed) {
         return Promise.resolve({ chunks: 0, status: "ok" });
       }
-      const chunks = chunkDocumentVersion(
-        {
-          content: doc.content,
-          documentId: doc.documentId,
-          format: doc.format,
-          namespace: doc.namespace,
-          versionId: doc.versionId,
-        },
-        options.maxChars === undefined ? {} : { maxChars: options.maxChars }
-      ).length;
-      return Promise.resolve({ chunks, status: "ok" });
+      const chunks = Effect.runSync(
+        chunkDocumentVersion(
+          {
+            content: doc.content,
+            documentId: doc.documentId,
+            format: doc.format,
+            namespace: doc.namespace,
+            versionId: doc.versionId,
+          },
+          options.maxChars === undefined ? {} : { maxChars: options.maxChars }
+        )
+      );
+      return Promise.resolve({ chunks: chunks.length, status: "ok" });
     },
     tombstoneDocument: (documentId) => {
       tombstoned.push(documentId);

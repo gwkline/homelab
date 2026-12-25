@@ -18,12 +18,14 @@ export interface AppsOptions {
   readonly imageDigests?: ImageDigests;
   readonly includeDeployerTargets?: boolean;
   readonly includeExtras?: boolean;
+  readonly onlyKinds?: readonly string[] | null;
 }
 
 export const renderApps = Effect.fnUntraced(function* renderApps({
   imageDigests = {},
   includeDeployerTargets = false,
   includeExtras = false,
+  onlyKinds = null,
 }: AppsOptions = {}) {
   const modules = [
     ...coreModules,
@@ -36,7 +38,9 @@ export const renderApps = Effect.fnUntraced(function* renderApps({
   return yield* Effect.forEach(rendered, ({ module, objects }) =>
     Effect.forEach(
       objects.filter(
-        (object) => includeDeployerTargets || !isDeployerTarget(module, object)
+        (object) =>
+          (onlyKinds === null || onlyKinds.includes(object.kind)) &&
+          (includeDeployerTargets || !isDeployerTarget(module, object))
       ),
       (object) => pinImages(object, imageDigests)
     )

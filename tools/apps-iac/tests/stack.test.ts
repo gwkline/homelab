@@ -8,8 +8,9 @@ import { ProcessLive } from "@homelab/process/live";
 import { collection } from "alchemy/Provider";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import { Stack } from "alchemy/Stack";
-import { Effect, Layer, Schema } from "effect";
+import { ConfigProvider, Effect, Layer, Schema } from "effect";
 
+import { onlyKindsConfig } from "../src/config.ts";
 import { deployerTargets, isDeployerTarget } from "../src/deployer-boundary.ts";
 import { renderDeployerBatches } from "../src/deployer.ts";
 import {
@@ -148,6 +149,24 @@ it.effect("rejects a Postgres base missing the typed identities", () =>
   })
 );
 
+const parseOnlyKinds = (env: Record<string, string>) =>
+  onlyKindsConfig.parse(ConfigProvider.fromEnv({ env }));
+
+it.effect("parses an optional, comma-separated kind filter", () =>
+  Effect.gen(function* onlyKinds() {
+    expect(yield* parseOnlyKinds({})).toBeNull();
+    expect(yield* parseOnlyKinds({ APPS_ONLY_KINDS: "" })).toBeNull();
+    expect(
+      yield* parseOnlyKinds({ APPS_ONLY_KINDS: " Role, RoleBinding " })
+    ).toEqual(["Role", "RoleBinding"]);
+    for (const invalid of ["Role,,RoleBinding", "apps/v1", " "]) {
+      expect(
+        yield* Effect.flip(parseOnlyKinds({ APPS_ONLY_KINDS: invalid }))
+      ).toBeDefined();
+    }
+  })
+);
+
 layer(Live, { timeout: "60 seconds" })("app stack manifests", (test) => {
   test.effect(
     "registers Postgres with stable identities and retain policy, without the operator",
@@ -174,6 +193,38 @@ layer(Live, { timeout: "60 seconds" })("app stack manifests", (test) => {
         expect(Object.keys(stack.resources)).not.toContain(
           "apiextensions.k8s.io:CustomResourceDefinition::clusters.postgresql.cnpg.io"
         );
+      }),
+    RENDER_TIMEOUT
+  );
+
+  test.effect(
+    "selects only the requested kinds within the configured deployer boundary",
+    () =>
+      Effect.gen(function* filterKinds() {
+        const onlyKinds = ["Role", "RoleBinding", "CronJob"];
+        const normal = (yield* renderApps()).flat();
+        const optIn = (yield* renderApps({
+          includeDeployerTargets: true,
+        })).flat();
+        const select = (objects: readonly KubeObject[]) =>
+          objects.filter(({ kind }) => onlyKinds.includes(kind));
+        expect(select(normal).map(({ kind }) => kind)).toEqual(
+          expect.arrayContaining(["Role", "RoleBinding"])
+        );
+        expect(select(optIn).length).toBeGreaterThan(select(normal).length);
+        expect((yield* renderApps({ onlyKinds })).flat()).toEqual(
+          select(normal)
+        );
+        expect(
+          (yield* renderApps({
+            includeDeployerTargets: true,
+            onlyKinds,
+          })).flat()
+        ).toEqual(select(optIn));
+        expect(applyBatches(yield* renderApps({ onlyKinds: [] }))).toEqual([]);
+        expect(
+          applyBatches(yield* renderApps({ onlyKinds: ["role"] }))
+        ).toEqual([]);
       }),
     RENDER_TIMEOUT
   );
