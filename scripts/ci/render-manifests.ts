@@ -8,6 +8,7 @@ import { parseAllDocuments, stringify } from "yaml";
 import { manifests as chatModel } from "../../deploy/chat-model/manifests.ts";
 import { manifests as cloudbeaver } from "../../deploy/cloudbeaver/manifests.ts";
 import { manifests as deployer } from "../../deploy/deployer/manifests.ts";
+import { manifests as emailClassifier } from "../../deploy/email-classifier/manifests.ts";
 import { manifests as emailTriage } from "../../deploy/email-triage/manifests.ts";
 import { manifests as executor } from "../../deploy/executor/manifests.ts";
 import { manifests as githubTokens } from "../../deploy/github-tokens/manifests.ts";
@@ -15,16 +16,21 @@ import { manifests as grafana } from "../../deploy/grafana/manifests.ts";
 import { manifests as headlamp } from "../../deploy/headlamp/manifests.ts";
 import { manifests as imagePolicy } from "../../deploy/image-policy/manifests.ts";
 import { manifests as kured } from "../../deploy/kured/manifests.ts";
+import { manifests as loki } from "../../deploy/loki/manifests.ts";
 import { manifests as namespaces } from "../../deploy/namespaces/manifests.ts";
 import { manifests as nasBackup } from "../../deploy/nas-backup/manifests.ts";
 import { manifests as operatorPolicies } from "../../deploy/operator-policies/manifests.ts";
 import { manifests as panelStorage } from "../../deploy/panel-storage/manifests.ts";
+import { manifests as photos } from "../../deploy/photos/manifests.ts";
 import { manifests as postgres } from "../../deploy/postgres/manifests.ts";
 import { manifests as retainedSecrets } from "../../deploy/retained-secrets/manifests.ts";
 import { manifests as t3codeDesktop } from "../../deploy/t3code-desktop/manifests.ts";
+import { manifests as t3code } from "../../deploy/t3code/manifests.ts";
 import { manifests as tailscale } from "../../deploy/tailscale/manifests.ts";
+import { manifests as victoriaMetrics } from "../../deploy/victoriametrics/manifests.ts";
 import { manifests as workDockerVm } from "../../deploy/work-docker-vm/manifests.ts";
 import { manifests as workT3codeDesktop } from "../../deploy/work-t3code-desktop/manifests.ts";
+import { manifests as workT3code } from "../../deploy/work-t3code/manifests.ts";
 import { isMain, setExitCode } from "./gate-cli.ts";
 import { ManifestDocuments } from "./manifest-schema.ts";
 import type { ManifestBundle } from "./manifest-schema.ts";
@@ -33,6 +39,7 @@ const bases = {
   "chat-model": chatModel,
   cloudbeaver,
   deployer,
+  "email-classifier": emailClassifier,
   "email-triage": emailTriage,
   executor,
   "github-tokens": githubTokens,
@@ -40,15 +47,20 @@ const bases = {
   headlamp,
   "image-policy": imagePolicy,
   kured,
+  loki,
   namespaces,
   "nas-backup": nasBackup,
   "operator-policies": operatorPolicies,
   "panel-storage": panelStorage,
+  photos,
   postgres,
   "retained-secrets": retainedSecrets,
+  t3code,
   "t3code-desktop": t3codeDesktop,
   tailscale,
+  victoriametrics: victoriaMetrics,
   "work-docker-vm": workDockerVm,
+  "work-t3code": workT3code,
   "work-t3code-desktop": workT3codeDesktop,
 } satisfies Readonly<Record<string, ManifestBundle>>;
 

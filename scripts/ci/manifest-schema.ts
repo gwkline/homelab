@@ -19,7 +19,21 @@ const Metadata = Struct({
   namespace: optional(String),
 });
 const Selector = Struct({ matchLabels: StringMap });
-const NetworkSelector = Struct({ matchLabels: optional(StringMap) });
+const selectorRequirements = <const O extends readonly string[]>(
+  operators: O
+) =>
+  List(
+    Struct({
+      key: String,
+      operator: Schema.Literals(operators),
+      values: optional(Strings),
+    })
+  );
+const labelRequirements = ["In", "NotIn", "Exists", "DoesNotExist"] as const;
+const NetworkSelector = Struct({
+  matchExpressions: optional(selectorRequirements(labelRequirements)),
+  matchLabels: optional(StringMap),
+});
 const KeyRef = Struct({
   key: String,
   name: String,
@@ -86,6 +100,35 @@ const ClaimSpec = Struct({
   accessModes: Strings,
   resources: Struct({ requests: Struct({ storage: String }) }),
   storageClassName: optional(String),
+  volumeName: optional(String),
+});
+const PersistentVolume = resource("v1", "PersistentVolume", {
+  spec: Struct({
+    accessModes: Strings,
+    capacity: Struct({ storage: String }),
+    claimRef: Struct({ name: String, namespace: String }),
+    local: Struct({ path: String }),
+    nodeAffinity: Struct({
+      required: Struct({
+        nodeSelectorTerms: List(
+          Struct({
+            matchExpressions: selectorRequirements([
+              ...labelRequirements,
+              "Gt",
+              "Lt",
+            ]),
+          })
+        ),
+      }),
+    }),
+    persistentVolumeReclaimPolicy: Schema.Literals([
+      "Delete",
+      "Retain",
+      "Recycle",
+    ]),
+    storageClassName: String,
+    volumeMode: Schema.Literals(["Block", "Filesystem"]),
+  }),
 });
 const PersistentVolumeClaim = resource("v1", "PersistentVolumeClaim", {
   spec: ClaimSpec,
@@ -101,11 +144,17 @@ const ServiceAccountToken = resource("v1", "Secret", {
 const RuntimeClass = resource("node.k8s.io/v1", "RuntimeClass", {
   handler: String,
 });
+const Protocol = Schema.Literals(["TCP", "UDP", "SCTP"]);
 const Service = resource("v1", "Service", {
   spec: Struct({
     clusterIP: optional(String),
     ports: List(
-      Struct({ name: String, port: Int, targetPort: optional(NamedPort) })
+      Struct({
+        name: String,
+        port: Int,
+        protocol: optional(Protocol),
+        targetPort: optional(NamedPort),
+      })
     ),
     selector: StringMap,
     type: optional(String),
@@ -130,16 +179,19 @@ const NetworkPeer = Schema.Union([
     ipBlock: Struct({ cidr: String, except: optional(Strings) }),
   }),
 ]);
-const NetworkPorts = List(
-  Struct({ port: NamedPort, protocol: Schema.Literals(["TCP", "UDP", "SCTP"]) })
-);
+const NetworkPorts = List(Struct({ port: NamedPort, protocol: Protocol }));
 const NetworkPolicy = resource("networking.k8s.io/v1", "NetworkPolicy", {
   spec: Struct({
     egress: optional(
       List(Struct({ ports: optional(NetworkPorts), to: List(NetworkPeer) }))
     ),
     ingress: optional(
-      List(Struct({ from: optional(List(NetworkPeer)), ports: NetworkPorts }))
+      List(
+        Struct({
+          from: optional(List(NetworkPeer)),
+          ports: optional(NetworkPorts),
+        })
+      )
     ),
     podSelector: NetworkSelector,
     policyTypes: List(Schema.Literals(["Ingress", "Egress"])),
@@ -214,12 +266,18 @@ const RoleBinding = resource(rbacApi, "RoleBinding", {
   subjects: Subjects,
 });
 
-const Probe = Struct({
+const probeTiming = {
   failureThreshold: optional(Int),
-  httpGet: Struct({ path: String, port: NamedPort }),
   periodSeconds: optional(Int),
   timeoutSeconds: optional(Int),
-});
+};
+const Probe = Schema.Union([
+  Struct({
+    ...probeTiming,
+    httpGet: Struct({ path: String, port: NamedPort }),
+  }),
+  Struct({ ...probeTiming, tcpSocket: Struct({ port: NamedPort }) }),
+]);
 const Env = Schema.Union([
   Struct({ name: String, value: String }),
   Struct({
@@ -272,8 +330,12 @@ const Container = Struct({
       })
     )
   ),
+  workingDir: optional(String),
 });
-const PodLabels = Struct({ labels: StringMap });
+const PodMetadata = Struct({
+  annotations: optional(StringMap),
+  labels: StringMap,
+});
 const PodSpec = Struct({
   automountServiceAccountToken: optional(Boolean),
   containers: Schema.NonEmptyArray(Container),
@@ -281,6 +343,7 @@ const PodSpec = Struct({
   hostPID: optional(Boolean),
   initContainers: optional(Schema.NonEmptyArray(Container)),
   nodeSelector: optional(StringMap),
+  priorityClassName: optional(String),
   restartPolicy: optional(String),
   runtimeClassName: optional(String),
   securityContext: optional(
@@ -301,7 +364,10 @@ const PodSpec = Struct({
     List(
       Schema.Union([
         Struct({
-          emptyDir: Struct({ sizeLimit: optional(String) }),
+          emptyDir: Struct({
+            medium: optional(String),
+            sizeLimit: optional(String),
+          }),
           name: String,
         }),
         Struct({
@@ -332,7 +398,7 @@ const PodSpec = Struct({
     )
   ),
 });
-const PodTemplate = Struct({ metadata: PodLabels, spec: PodSpec });
+const PodTemplate = Struct({ metadata: PodMetadata, spec: PodSpec });
 const workloadFields = { selector: Selector, template: PodTemplate };
 const Deployment = resource("apps/v1", "Deployment", {
   spec: Struct({
@@ -364,7 +430,7 @@ const CronJob = resource("batch/v1", "CronJob", {
       spec: Struct({
         activeDeadlineSeconds: optional(Int),
         backoffLimit: optional(Int),
-        template: Struct({ metadata: optional(PodLabels), spec: PodSpec }),
+        template: Struct({ metadata: optional(PodMetadata), spec: PodSpec }),
         ttlSecondsAfterFinished: optional(Int),
       }),
     }),
@@ -431,6 +497,7 @@ const ClusterImagePolicy = resource(
 
 const Manifest = Schema.Union([
   Kustomization,
+  PersistentVolume,
   PersistentVolumeClaim,
   Namespace,
   ServiceAccount,
