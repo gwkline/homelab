@@ -504,3 +504,23 @@ it.live("TypeScript fixture suites follow what each one reads", () =>
     }
   }).pipe(Effect.provide(NodeServices.layer))
 );
+
+it.live("every narrow fixture suite input starts the TypeScript job", () =>
+  Effect.gen(function* verify() {
+    const { scopeForPaths, selectFixtureSuites } =
+      yield* loadWorkspaceScope(repo);
+    for (const input of [
+      ...Object.values(fixtureSuiteInputs)
+        .flat()
+        // Whole trees: only some of their files start the job.
+        .filter((root) => root !== "clusters" && root !== "deploy"),
+      "scripts/ci/vitest-sequencer.ts",
+    ]) {
+      expect(scopeForPaths([input]).typescriptFixtures, input).toBeTruthy();
+    }
+    expect(selectFixtureSuites(["tools/egress-smoke/src/canary.ts"])).toBe(
+      "deploy/policies"
+    );
+    expect(selectFixtureSuites(["scripts/ci/vitest-sequencer.ts"])).toBe("all");
+  }).pipe(Effect.provide(NodeServices.layer))
+);

@@ -372,6 +372,11 @@ export const loadWorkspaceScope = Effect.fnUntraced(
         ...renderInputs,
         "scripts/ci/fixtures.vitest.config.ts",
         "scripts/ci/lanes.ts",
+        "scripts/ci/vitest-sequencer.ts",
+        // A suite's selection is unreachable unless its inputs start the job.
+        ...Object.values(fixtureSuiteInputs)
+          .flat()
+          .filter((input) => !renderedManifests.includes(input)),
         "apps/shared",
         "deploy/deployer",
         "deploy/eso",
