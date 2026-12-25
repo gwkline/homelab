@@ -1,0 +1,213 @@
+import {
+  dnsEgress,
+  kustomization,
+  publicInternet,
+} from "../../scripts/ci/manifest-schema.ts";
+import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
+
+// renovate: datasource=docker depName=docker.io/restic/restic
+export const RESTIC_IMAGE =
+  "docker.io/restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a";
+
+const name = "nas-backup";
+const namespace = "backup";
+const app = { app: name };
+const b2Secret = "nas-backup-b2";
+const resticSecret = "nas-backup-restic";
+
+const storedSecret = (secret: string, item: string, keys: readonly string[]) =>
+  ({
+    apiVersion: "external-secrets.io/v1",
+    kind: "ExternalSecret",
+    metadata: { name: secret, namespace },
+    spec: {
+      data: keys.map((key) => ({
+        remoteRef: { key: `${item}/${key}` },
+        secretKey: key,
+      })),
+      refreshInterval: "1h",
+      secretStoreRef: { kind: "ClusterSecretStore", name: "onepassword" },
+      target: { creationPolicy: "Owner", name: secret },
+    },
+  }) as const;
+
+const b2Env = (env: string, key: string) => ({
+  name: env,
+  valueFrom: { secretKeyRef: { key, name: b2Secret } },
+});
+
+const env = [
+  b2Env("B2_ACCOUNT_ID", "keyID"),
+  b2Env("B2_ACCOUNT_KEY", "appKey"),
+  { name: "RESTIC_REPOSITORY", value: "b2:gwkline-homelab-nas:/restic-nas" },
+  { name: "RESTIC_PASSWORD_FILE", value: "/etc/restic/password" },
+  { name: "RESTIC_CACHE_DIR", value: "/cache" },
+];
+
+const nasMount = { mountPath: "/nas", name: "nas", readOnly: true };
+const workMounts = [
+  { mountPath: "/cache", name: "cache" },
+  { mountPath: "/tmp", name: "tmp" },
+  { mountPath: "/etc/restic", name: "restic-password", readOnly: true },
+];
+
+const nasVolume = {
+  hostPath: { path: "/srv/nas", type: "Directory" },
+  name: "nas",
+};
+const workVolumes = [
+  { emptyDir: { sizeLimit: "4Gi" }, name: "cache" },
+  { emptyDir: {}, name: "tmp" },
+  {
+    name: "restic-password",
+    secret: {
+      items: [{ key: "password", path: "password" }],
+      secretName: resticSecret,
+    },
+  },
+];
+
+const resticJob = (
+  job: string,
+  schedule: string,
+  script: readonly string[],
+  mountNas: boolean
+) =>
+  ({
+    apiVersion: "batch/v1",
+    kind: "CronJob",
+    metadata: { name: job, namespace },
+    spec: {
+      concurrencyPolicy: "Forbid",
+      failedJobsHistoryLimit: 4,
+      jobTemplate: {
+        spec: {
+          activeDeadlineSeconds: 21_600,
+          backoffLimit: 2,
+          template: {
+            metadata: { labels: app },
+            spec: {
+              automountServiceAccountToken: false,
+              containers: [
+                {
+                  args: [[...script, ""].join("\n")],
+                  command: ["/bin/sh", "-c"],
+                  env,
+                  image: RESTIC_IMAGE,
+                  name: "restic",
+                  resources: {
+                    limits: { cpu: "2", memory: "1Gi" },
+                    requests: { cpu: "100m", memory: "256Mi" },
+                  },
+                  securityContext: {
+                    allowPrivilegeEscalation: false,
+                    capabilities: { drop: ["ALL"] },
+                    readOnlyRootFilesystem: true,
+                  },
+                  volumeMounts: mountNas
+                    ? [nasMount, ...workMounts]
+                    : workMounts,
+                },
+              ],
+              // /srv/nas exists only on gkline-desktop.
+              nodeSelector: { "kubernetes.io/hostname": "gkline-desktop" },
+              restartPolicy: "Never",
+              securityContext: {
+                runAsNonRoot: true,
+                runAsUser: 1000,
+                seccompProfile: { type: "RuntimeDefault" },
+              },
+              volumes: mountNas ? [nasVolume, ...workVolumes] : workVolumes,
+            },
+          },
+        },
+      },
+      schedule,
+      startingDeadlineSeconds: 60,
+      successfulJobsHistoryLimit: 4,
+    },
+  }) as const;
+
+export const manifests = {
+  "externalsecret.yaml": [
+    storedSecret(b2Secret, "backblaze-b2", ["keyID", "appKey"]),
+    storedSecret(resticSecret, "restic-nas-password", ["password"]),
+  ],
+  "jobs.yaml": [
+    resticJob(
+      name,
+      "30 3 * * 1",
+      [
+        "set -eu",
+        "restic init 2>/dev/null || true",
+        "# 4000 KiB/s ~= 32 Mbps: seeds in ~17h without saturating the",
+        "# home uplink that remote sessions also ride.",
+        "restic backup /nas --exclude /nas/lost+found --limit-upload 4000 --verbose=1",
+        "restic forget --keep-within 90d --verbose=1",
+      ],
+      true
+    ),
+    // Samples 2 GiB of pack data to stay inside the free egress allowance.
+    resticJob(
+      "nas-backup-verify",
+      "0 4 2 * *",
+      [
+        "set -eu",
+        "restic check --read-data-subset=2G --verbose=1",
+        "restic prune --verbose=1",
+      ],
+      false
+    ),
+  ],
+  "kustomization.yaml": [
+    kustomization({
+      labels: [
+        { includeSelectors: false, pairs: { "app.kubernetes.io/name": name } },
+      ],
+      resources: [
+        "namespace.yaml",
+        "externalsecret.yaml",
+        "netpol.yaml",
+        "jobs.yaml",
+      ],
+    }),
+  ],
+  // hostPath volumes are forbidden under baseline and restricted PSA.
+  "namespace.yaml": [
+    {
+      apiVersion: "v1",
+      kind: "Namespace",
+      metadata: {
+        labels: { "pod-security.kubernetes.io/enforce": "privileged" },
+        name: namespace,
+      },
+    },
+  ],
+  "netpol.yaml": [
+    {
+      apiVersion: "networking.k8s.io/v1",
+      kind: "NetworkPolicy",
+      metadata: { name: "default-deny-egress", namespace },
+      spec: { podSelector: {}, policyTypes: ["Egress"] },
+    },
+    {
+      apiVersion: "networking.k8s.io/v1",
+      kind: "NetworkPolicy",
+      metadata: { name: "default-deny-ingress", namespace },
+      spec: { podSelector: {}, policyTypes: ["Ingress"] },
+    },
+    {
+      apiVersion: "networking.k8s.io/v1",
+      kind: "NetworkPolicy",
+      metadata: { name: "nas-backup-egress-public", namespace },
+      spec: {
+        egress: [
+          dnsEgress,
+          { ports: [{ port: 443, protocol: "TCP" }], to: [publicInternet] },
+        ],
+        podSelector: { matchLabels: app },
+        policyTypes: ["Egress"],
+      },
+    },
+  ],
+} satisfies ManifestBundle;
