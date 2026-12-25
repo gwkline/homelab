@@ -1,16 +1,17 @@
 import { randomBytes } from "node:crypto";
 
-import { Effect, Option } from "effect";
+import { Effect, Option, Schema } from "effect";
 
 import {
   buildEnvironment,
-  configFromEnv,
+  decodeConfigFromEnv,
   enabled,
   LOCK_OWNER_ENV,
   log,
+  ModeSchema,
   REFUSED,
   readonlyCommand,
-  tools,
+  ToolSchema,
 } from "./config.ts";
 import type { Config, Environment, Tool } from "./config.ts";
 import {
@@ -254,20 +255,20 @@ export const serializedBuild = Effect.fnUntraced(function* serializedBuild(
 });
 
 const isHelp = (arg: Argument | undefined) => arg === "--help" || arg === "-h";
-const isMode = (arg: Argument | undefined) => arg === "run" || arg === "build";
+const isMode = Schema.is(ModeSchema);
+const isTool = Schema.is(ToolSchema);
 
 const parseTool = (
   args: readonly Argument[]
 ): { tool: Tool; rest: readonly Argument[] } | undefined => {
   const [flag, name] = args;
   if (flag === "--tool") {
-    const tool = tools.find((value) => value === name);
-    if (tool) {
-      return { rest: args.slice(2), tool };
+    if (isTool(name)) {
+      return { rest: args.slice(2), tool: name };
     }
   } else if (typeof flag === "string" && flag.startsWith("--tool=")) {
-    const tool = tools.find((value) => value === flag.slice("--tool=".length));
-    if (tool) {
+    const tool = flag.slice("--tool=".length);
+    if (isTool(tool)) {
       return { rest: args.slice(1), tool };
     }
   }
@@ -305,9 +306,7 @@ export const guard = Effect.fnUntraced(function* guard(
   ) {
     return yield* execCommand(command, env);
   }
-  const config = yield* Effect.option(
-    Effect.try(() => configFromEnv(env, mode))
-  );
+  const config = yield* Effect.option(decodeConfigFromEnv(env, mode));
   if (Option.isNone(config)) {
     log("invalid guard configuration; refusing work");
     return REFUSED;
