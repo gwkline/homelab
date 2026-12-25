@@ -43,6 +43,9 @@ spec:
                 secretKeyRef:
                   name: knowledge-db
                   key: databaseUrl
+            # Leave room for a rolling-update surge pod under knowledge_owner's 20-connection limit.
+            - name: KNOWLEDGE_PG_POOL_MAX
+              value: "5"
             - name: KNOWLEDGE_RETRIEVAL_TOKEN_FILE
               value: /secrets/token
             # Read-only token: /v1/search only. Absent until provisioned.

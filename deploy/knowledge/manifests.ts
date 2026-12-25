@@ -326,6 +326,10 @@ export const manifests = {
                     },
                   },
                   {
+                    name: "KNOWLEDGE_PG_POOL_MAX",
+                    value: "5",
+                  },
+                  {
                     name: "KNOWLEDGE_RETRIEVAL_TOKEN_FILE",
                     value: "/secrets/token",
                   },
