@@ -79,10 +79,6 @@ export const manifests = {
           {
             ports: [
               {
-                port: 9500,
-                protocol: "TCP",
-              },
-              {
                 port: 9501,
                 protocol: "TCP",
               },

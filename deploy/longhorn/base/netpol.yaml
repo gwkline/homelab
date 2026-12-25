@@ -29,8 +29,6 @@ metadata:
 spec:
   ingress:
     - ports:
-        - port: 9500
-          protocol: TCP
         - port: 9501
           protocol: TCP
         - port: 9502
