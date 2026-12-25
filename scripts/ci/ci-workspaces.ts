@@ -354,6 +354,7 @@ export const loadWorkspaceScope = Effect.fnUntraced(
         "apps/photos",
         "deploy/photos",
         "packages/process",
+        "scripts/ci/lanes.ts",
         "vitest.config.ts",
       ]),
       // The smoke test runs containers and renders nothing.

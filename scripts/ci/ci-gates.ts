@@ -193,6 +193,7 @@ const fixtureLaneCommands = (job: keyof typeof fixtureLanes) =>
     lane.commands.map((command) => command.join(" "))
   );
 const tsFixtureCommands = fixtureLaneCommands(tsFixturesJob);
+const photosFixtureStep = "node scripts/ci/lanes.ts photos-fixtures";
 
 const tsFixtureProblems = (step: Step | undefined) => {
   const problems = tsFixtureCommandProblems(tsFixtureCommands);
@@ -260,8 +261,10 @@ const installPinnedTools =
 const fixtureCommands: Readonly<Record<string, readonly string[]>> = {
   [knowledgePostgresJob]: ["npm test -w apps/knowledge"],
   "photos-fixtures": [
+    "npm test -w apps/photos",
+    "node_modules/.bin/effect-tsgo tsc -p deploy/photos/tests --noEmit",
     "node --test deploy/photos/tests/link-policy.test.ts",
-    "node_modules/.bin/vitest run --root deploy/photos --exclude '**/link-policy.test.ts'",
+    "node_modules/.bin/vitest run --root deploy/photos --exclude **/link-policy.test.ts",
   ],
   "shell-fixtures": [
     "npm --prefix tools/skills run build",
@@ -420,7 +423,7 @@ const fixtureDependencyProblems = (
     (step) => step.name === tsFixturesName
   );
   for (const [name, command] of [
-    ["photos-fixtures", "npm test -w apps/photos"],
+    ["photos-fixtures", photosFixtureStep],
     ["photos-runtime-smoke", "node deploy/photos/tests/runtime.ts"],
   ] as const) {
     problems.push(
@@ -903,7 +906,9 @@ const optionalStepProblems = (jobName: string, steps: readonly Step[]) => {
   }
   const commands = steps.flatMap((step) => step.run?.split("\n") ?? []);
   if (
-    (jobName === tsFixturesJob || jobName === "shell-fixtures") &&
+    (jobName === tsFixturesJob ||
+      jobName === "shell-fixtures" ||
+      jobName === "photos-fixtures") &&
     commands.includes(`node scripts/ci/lanes.ts ${jobName}`)
   ) {
     commands.push(...fixtureLaneCommands(jobName));
@@ -1281,6 +1286,7 @@ const scopeFixtures: readonly [
   [
     ["scripts/ci/lanes.ts"],
     {
+      photos: true,
       shellFixtures: true,
       typescriptFixtures: true,
       workspaces: ["scripts/ci"],
@@ -1627,6 +1633,33 @@ const checkWorkflowFixtures = (
   fixtures.push([
     fullSmokeInstall,
     "photos-runtime-smoke must install dependencies before node deploy/photos/tests/runtime.ts",
+  ]);
+  const missingPhotosRunner = structuredClone(workflow);
+  stepOf(
+    missingPhotosRunner,
+    "photos-fixtures",
+    (step) => step.run === photosFixtureStep
+  ).run = "npm test -w apps/photos";
+  fixtures.push([
+    missingPhotosRunner,
+    `photos-fixtures must install dependencies before ${photosFixtureStep}`,
+  ]);
+  const earlyPhotosRunner = structuredClone(workflow);
+  const photosSteps = stepsOf(earlyPhotosRunner, "photos-fixtures");
+  const photosRunnerIndex = photosSteps.findIndex(
+    (step) => step.run === photosFixtureStep
+  );
+  const photosToolsIndex = photosSteps.findIndex((step) =>
+    String(step.run).includes(installPinnedTools)
+  );
+  photosSteps.splice(
+    photosToolsIndex,
+    0,
+    ...photosSteps.splice(photosRunnerIndex, 1)
+  );
+  fixtures.push([
+    earlyPhotosRunner,
+    `photos-fixtures must install pinned tools after npm ci and before ${photosFixtureStep}`,
   ]);
   const installChanges: readonly ((steps: Step[]) => unknown)[] = [
     (steps) =>

@@ -95,6 +95,29 @@ it.live(
     }).pipe(Effect.provide(NodeServices.layer))
 );
 
+it.live("Photos scopes image policy changes only when home renders them", () =>
+  Effect.gen(function* verify() {
+    const { scopeForPaths } = yield* loadWorkspaceScope(repo);
+    const nonRendered = [
+      "deploy/image-policy/manifests.ts",
+      "deploy/image-policy/README.md",
+      "deploy/deployer/README.md",
+      "docs/adr/adr-004-cosign-admission-verification.md",
+    ];
+    expect(scopeForPaths(nonRendered)).toMatchObject({
+      photos: false,
+      typescriptFixtures: true,
+    });
+    expect(
+      scopeForPaths([
+        ...nonRendered,
+        "deploy/image-policy/base/clusterimagepolicy.yaml",
+      ])
+    ).toMatchObject({ photos: true, typescriptFixtures: true });
+    expect(scopeForPaths(["scripts/ci/lanes.ts"]).photos).toBe(true);
+  }).pipe(Effect.provide(NodeServices.layer))
+);
+
 it.live(
   "each new typed manifest base selects drift tests for builder-only and YAML-only changes",
   () =>

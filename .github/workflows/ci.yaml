@@ -408,20 +408,8 @@ jobs:
         run: |
           node tools/fetch-pinned/src/main.ts install ci-tools --bindir "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - name: Photos TypeScript fixtures
-        run: npm test -w apps/photos
-
-      - name: Photos link policy fixture
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y postgresql
-          pg_bin="$(pg_config --bindir)"
-          export PATH="$pg_bin:$PATH"
-          for tool in initdb pg_ctl psql; do "$tool" --version; done
-          node_modules/.bin/effect-tsgo tsc -p deploy/photos/tests --noEmit
-          node --test deploy/photos/tests/link-policy.test.ts
-      - name: Photos boundary fixtures
-        run: node_modules/.bin/vitest run --root deploy/photos --exclude '**/link-policy.test.ts'
+      - name: Photos fixtures
+        run: node scripts/ci/lanes.ts photos-fixtures
 
   photos-runtime-smoke:
     needs: [changes]
