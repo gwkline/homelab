@@ -35,7 +35,7 @@ WORKDIR /src
 COPY tools/resource-guard/ tools/resource-guard/
 COPY tools/build-shims/ tools/build-shims/
 RUN --mount=type=bind,from=build,source=/src/node_modules,target=/src/node_modules \
-  sh tools/resource-guard/build.sh /guard
+  node tools/resource-guard/build.ts /guard
 
 FROM runtime-apt
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]

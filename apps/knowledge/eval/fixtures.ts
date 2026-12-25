@@ -3,16 +3,21 @@
  * (chunk ids, best first) that model one retrieval scenario.
  */
 
-export interface EvalQuery {
-  id: string;
+import * as Schema from "effect/Schema";
+
+export const EvalQuerySchema = Schema.Struct({
+  channels: Schema.mutableKey(
+    Schema.Struct({
+      bm25: Schema.mutableKey(Schema.mutable(Schema.Array(Schema.String))),
+      vector: Schema.mutableKey(Schema.mutable(Schema.Array(Schema.String))),
+    })
+  ),
+  id: Schema.mutableKey(Schema.String),
   /** For report readability only. */
-  query: string;
-  relevant: string[];
-  channels: {
-    bm25: string[];
-    vector: string[];
-  };
-}
+  query: Schema.mutableKey(Schema.String),
+  relevant: Schema.mutableKey(Schema.mutable(Schema.Array(Schema.String))),
+});
+export type EvalQuery = typeof EvalQuerySchema.Type;
 
 export const EVAL_FIXTURES: EvalQuery[] = [
   {

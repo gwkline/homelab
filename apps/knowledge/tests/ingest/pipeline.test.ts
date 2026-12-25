@@ -24,7 +24,7 @@ import type {
 } from "../../server/ingest/store.ts";
 import { runWorkerCycle } from "../../server/ingest/worker.ts";
 import type { WorkerDeps } from "../../server/ingest/worker.ts";
-import { sha256Hex as sha256Content } from "../../src/chunk.ts";
+import { sha256Hex as sha256Content } from "../../src/chunk/index.ts";
 import { resolveEmbeddingWorkerConfig } from "../../src/embed/engine.ts";
 import {
   createFakeEmbeddingProvider,

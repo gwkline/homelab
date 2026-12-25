@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { test } from "node:test";
+import { expect, it } from "@effect/vitest";
 
 import {
   checkDeployerCadence,
@@ -19,16 +18,15 @@ import {
   parseGitOwner,
 } from "./verify-checks.ts";
 
-test("parseGitOwner extracts owner from HTTPS and SSH remote URLs", () => {
-  assert.equal(
-    parseGitOwner("https://github.com/gwkline/homelab.git"),
+it("parseGitOwner extracts owner from HTTPS and SSH remote URLs", () => {
+  expect(parseGitOwner("https://github.com/gwkline/homelab.git")).toBe(
     "gwkline"
   );
-  assert.equal(parseGitOwner("https://github.com/gwkline/homelab"), "gwkline");
-  assert.equal(parseGitOwner("git@github.com:gwkline/homelab.git"), "gwkline");
+  expect(parseGitOwner("https://github.com/gwkline/homelab")).toBe("gwkline");
+  expect(parseGitOwner("git@github.com:gwkline/homelab.git")).toBe("gwkline");
 });
 
-test("checkKustomizeLayout validates bases, components, and Console trials", () => {
+it("checkKustomizeLayout validates bases, components, and Console trials", () => {
   const files = new Map<string, string>([
     [
       "deploy/console/base/kustomization.yaml",
@@ -45,20 +43,19 @@ test("checkKustomizeLayout validates bases, components, and Console trials", () 
     [...files.keys()],
     (file) => files.get(file) ?? ""
   );
-  assert.deepEqual(problems, [
+  expect(problems).toStrictEqual([
     "deploy/broken/base/kustomization.yaml does not include deploy/components/labels",
     "kustomization outside deploy/<component>/base or Console trial: deploy/other/overlay/kustomization.yaml",
   ]);
 });
 
-test("expandCronField and findCronJobScheduleCollisions detect equivalent schedules", () => {
-  assert.equal(expandCronField("*/15", 0, 59), "0 15 30 45");
-  assert.equal(expandCronField("0,15,30,45", 0, 59), "0 15 30 45");
-  assert.equal(expandCronField("5-7", 0, 23), "5 6 7");
-  assert.equal(expandCronField("*/0", 0, 59), null);
-  assert.equal(expandCronField("60", 0, 59), null);
-  assert.equal(
-    cronScheduleKey("*/15 * * * *"),
+it("expandCronField and findCronJobScheduleCollisions detect equivalent schedules", () => {
+  expect(expandCronField("*/15", 0, 59)).toBe("0 15 30 45");
+  expect(expandCronField("0,15,30,45", 0, 59)).toBe("0 15 30 45");
+  expect(expandCronField("5-7", 0, 23)).toBe("5 6 7");
+  expect(expandCronField("*/0", 0, 59)).toBe(null);
+  expect(expandCronField("60", 0, 59)).toBe(null);
+  expect(cronScheduleKey("*/15 * * * *")).toBe(
     cronScheduleKey("0,15,30,45 * * * *")
   );
 
@@ -80,12 +77,12 @@ spec:
       file: "deploy/factory/base/jobs.yaml",
     },
   ]);
-  assert.equal(collisions.length, 1);
-  assert.match(collisions[0]?.first ?? "", /job-a/u);
-  assert.match(collisions[0]?.second ?? "", /job-b/u);
+  expect(collisions.length).toBe(1);
+  expect(collisions[0]?.first ?? "").toMatch(/job-a/u);
+  expect(collisions[0]?.second ?? "").toMatch(/job-b/u);
 });
 
-test("findHardCodedTailnetLines flags real suffixes and allows placeholders/examples", () => {
+it("findHardCodedTailnetLines flags real suffixes and allows placeholders/examples", () => {
   const tsNet = ["ts", "net"].join(".");
   const realLine = `https://my-tailnet.${tsNet}/app`;
   const hits = findHardCodedTailnetLines(
@@ -98,16 +95,16 @@ test("findHardCodedTailnetLines flags real suffixes and allows placeholders/exam
       `never hard-coded foo.${tsNet}`,
     ].join("\n")
   );
-  assert.deepEqual(hits, [`docs/test.md:1:${realLine}`]);
+  expect(hits).toStrictEqual([`docs/test.md:1:${realLine}`]);
 });
 
-test("isAllowedEgressCidr and findVendorIpCidrs reject public vendor CIDRs", () => {
-  assert.equal(isAllowedEgressCidr("0.0.0.0/0"), true);
-  assert.equal(isAllowedEgressCidr("10.0.0.0/8"), true);
-  assert.equal(isAllowedEgressCidr("172.16.0.0/12"), true);
-  assert.equal(isAllowedEgressCidr("192.168.1.0/24"), true);
-  assert.equal(isAllowedEgressCidr("100.64.0.0/10"), true);
-  assert.equal(isAllowedEgressCidr("140.82.112.0/20"), false);
+it("isAllowedEgressCidr and findVendorIpCidrs reject public vendor CIDRs", () => {
+  expect(isAllowedEgressCidr("0.0.0.0/0")).toBe(true);
+  expect(isAllowedEgressCidr("10.0.0.0/8")).toBe(true);
+  expect(isAllowedEgressCidr("172.16.0.0/12")).toBe(true);
+  expect(isAllowedEgressCidr("192.168.1.0/24")).toBe(true);
+  expect(isAllowedEgressCidr("100.64.0.0/10")).toBe(true);
+  expect(isAllowedEgressCidr("140.82.112.0/20")).toBe(false);
 
   const hits = findVendorIpCidrs(
     "deploy/net.yaml",
@@ -125,12 +122,12 @@ test("isAllowedEgressCidr and findVendorIpCidrs reject public vendor CIDRs", () 
       "    - to: [{ ipBlock: { cidr: 10.0.0.0/8 } }, { podSelector: { matchLabels: { cidr: internal } } }]",
     ].join("\n")
   );
-  assert.equal(hits.length, 2);
-  assert.match(hits[0] ?? "", /140\.82\.112\.0\/20/u);
-  assert.match(hits[1] ?? "", /140\.82\.112\.0\/20/u);
+  expect(hits.length).toBe(2);
+  expect(hits[0] ?? "").toMatch(/140\.82\.112\.0\/20/u);
+  expect(hits[1] ?? "").toMatch(/140\.82\.112\.0\/20/u);
 });
 
-test("findForeignHomelabImages catches mismatched registry owners", () => {
+it("findForeignHomelabImages catches mismatched registry owners", () => {
   const expectedLine = ["image: ghcr.io", "gwkline", "homelab/console:v1"].join(
     "/"
   );
@@ -142,11 +139,11 @@ test("findForeignHomelabImages catches mismatched registry owners", () => {
     `${expectedLine}\n${foreignLine}\n`,
     "gwkline"
   );
-  assert.equal(hits.length, 1);
-  assert.match(hits[0] ?? "", /someone/u);
+  expect(hits.length).toBe(1);
+  expect(hits[0] ?? "").toMatch(/someone/u);
 });
 
-test("rendered manifest checks catch missing ServiceAccount, profile, overlap, digest, cadence, and tailnet issues", () => {
+it("rendered manifest checks catch missing ServiceAccount, profile, overlap, digest, cadence, and tailnet issues", () => {
   const docs = [
     {
       kind: "ServiceAccount",
@@ -212,13 +209,14 @@ test("rendered manifest checks catch missing ServiceAccount, profile, overlap, d
     },
   ];
 
-  assert.equal(checkServiceAccounts(docs).length, 1);
-  assert.equal(checkFactoryProfiles(docs).length, 0);
-  assert.equal(checkSandboxEgressOverlap(docs).length, 1);
-  assert.equal(
-    checkThirdPartyImageDigests(docs, "ghcr.io/gwkline/homelab/").length,
-    1
-  );
-  assert.equal(checkDeployerCadence(docs), true);
-  assert.deepEqual(checkTailnetExposure(docs), ["Ingress/console/bad-funnel"]);
+  expect(checkServiceAccounts(docs).length).toBe(1);
+  expect(checkFactoryProfiles(docs).length).toBe(0);
+  expect(checkSandboxEgressOverlap(docs).length).toBe(1);
+  expect(
+    checkThirdPartyImageDigests(docs, "ghcr.io/gwkline/homelab/").length
+  ).toBe(1);
+  expect(checkDeployerCadence(docs)).toBe(true);
+  expect(checkTailnetExposure(docs)).toStrictEqual([
+    "Ingress/console/bad-funnel",
+  ]);
 });
