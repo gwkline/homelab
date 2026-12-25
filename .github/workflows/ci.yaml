@@ -36,6 +36,7 @@ env:
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       actions: read
@@ -105,6 +106,7 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.console != 'false'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -134,6 +136,7 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.console != 'false'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -167,6 +170,7 @@ jobs:
 
   unit-tests:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       actions: read
@@ -214,6 +218,7 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.unit_tests_shard_2 != 'false'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -283,6 +288,7 @@ jobs:
 
   validate:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       actions: read
@@ -328,6 +334,7 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.typescript_fixtures != 'false'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -366,6 +373,7 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.photos != 'false'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -410,6 +418,7 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.photos_runtime != 'false'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -428,6 +437,7 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.shell_fixtures != 'false'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -466,6 +476,7 @@ jobs:
   # and manual runs rebuild everything.
   changes:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read
       actions: read
@@ -605,6 +616,7 @@ jobs:
       matrix:
         image: ${{ fromJSON(needs.changes.outputs.images) }}
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
@@ -635,6 +647,7 @@ jobs:
       matrix:
         image: ${{ fromJSON(needs.changes.outputs.images) }}
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     permissions:
       contents: read
       packages: write
@@ -718,6 +731,7 @@ jobs:
       always() && !cancelled() && needs.changes.result == 'success' && needs.check.result == 'success' && (needs.console-gallery.result == 'success' || needs.console-gallery.result == 'skipped') && (needs.console-perf.result == 'success' || needs.console-perf.result == 'skipped') && needs.unit-tests.result == 'success' && (needs.unit-tests-shard-2.result == 'success' || needs.unit-tests-shard-2.result == 'skipped') && needs.validate.result == 'success' && (needs.shell-fixtures.result == 'success' || needs.shell-fixtures.result == 'skipped') && (needs.typescript-fixtures.result == 'success' || needs.typescript-fixtures.result == 'skipped') && (needs.photos-fixtures.result == 'success' || needs.photos-fixtures.result == 'skipped') && (needs.photos-runtime-smoke.result == 'success' || needs.photos-runtime-smoke.result == 'skipped') && (needs.knowledge-postgres.result == 'success' || needs.knowledge-postgres.result == 'skipped') && needs.changes.outputs.images != '[]' && (needs.stage.result == 'success' || needs.stage.result == 'failure') && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     name: publish
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       packages: write
@@ -785,6 +799,7 @@ jobs:
       - stage
       - publish
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Require Console and repository checks
         run: |

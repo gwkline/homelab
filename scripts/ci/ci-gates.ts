@@ -40,6 +40,7 @@ const jobSchema = Schema.Struct({
   outputs: Schema.optional(dictionary),
   permissions: Schema.optional(dictionary),
   steps: mutableOptional(Schema.mutable(Schema.Array(stepSchema))),
+  "timeout-minutes": Schema.optional(Schema.Unknown),
 });
 const jobsSchema = Schema.Record(Schema.String, jobSchema);
 const workflowSchema = Schema.Struct({ jobs: Schema.optional(jobsSchema) });
@@ -83,6 +84,26 @@ const kustomization = Schema.Struct({
   components: Schema.optional(Schema.Array(Schema.String)),
   resources: Schema.optional(Schema.Array(Schema.String)),
 });
+
+const maxJobTimeoutMinutes = 60;
+
+export const jobTimeoutProblems = (file: string, { jobs = {} }: Workflow) => {
+  const problems = [];
+  for (const [job, config] of Object.entries(jobs)) {
+    const timeout = config["timeout-minutes"];
+    if (
+      typeof timeout !== "number" ||
+      !Number.isInteger(timeout) ||
+      timeout < 1 ||
+      timeout > maxJobTimeoutMinutes
+    ) {
+      problems.push(
+        `${file}: ${job} must set timeout-minutes to an integer from 1 to ${maxJobTimeoutMinutes}`
+      );
+    }
+  }
+  return problems;
+};
 
 const kustomizedDirs = Effect.fnUntraced(function* kustomizedDirs(
   repo: string,
@@ -1805,11 +1826,15 @@ export const checkCiGates = Effect.fnUntraced(function* checkCiGates(
     fs
       .readFileString(nodePath.join(repo, path))
       .pipe(Effect.flatMap((text) => parseWorkflow(path, text)));
-  const workflow = yield* readWorkflow(".github/workflows/ci.yaml");
-  const e2e = yield* readWorkflow(".github/workflows/e2e.yaml");
+  const ciPath = ".github/workflows/ci.yaml";
+  const e2ePath = ".github/workflows/e2e.yaml";
+  const workflow = yield* readWorkflow(ciPath);
+  const e2e = yield* readWorkflow(e2ePath);
   const { scopeForPaths, workspaces } = yield* loadWorkspaceScope(repo);
   const directories = yield* kustomizedDirs(repo, "clusters/home");
   const problems = [
+    ...jobTimeoutProblems(ciPath, workflow),
+    ...jobTimeoutProblems(e2ePath, e2e),
     ...workflowProblems(workflow, workspaces),
     ...kindSeparationProblems(workflow),
     ...runtimeGateProblems(e2e),
