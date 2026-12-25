@@ -27,6 +27,7 @@ import { afterEach, assert, vi } from "vitest";
 import { posixChecksum } from "../src/checksum.ts";
 import { runCli } from "../src/cli.ts";
 import type { PersonalSkillsError } from "../src/errors.ts";
+import { frontmatterField, stripFrontmatter } from "../src/frontmatter.ts";
 import type { InstallOutcome } from "../src/install.ts";
 import { runFromEnv } from "../src/install.ts";
 import type { ManifestEntry } from "../src/manifest.ts";
@@ -38,6 +39,34 @@ const fixture = path.join(
   "../../../examples/personal-skills-fixture"
 );
 const SAMPLE = "tailnet-etiquette";
+
+it("matches POSIX cksum for empty, ASCII and multi-byte-length inputs", () => {
+  assert.equal(posixChecksum(new Uint8Array()), "4294967295:0");
+  assert.equal(
+    posixChecksum(new TextEncoder().encode("123456789")),
+    "930766865:9"
+  );
+  assert.equal(posixChecksum(new Uint8Array(256)), "4215202376:256");
+});
+
+it("strips fenced frontmatter without reading nested or body fields", () => {
+  const text =
+    "---\r\n description: nested\r\ndescription:\tfirst\r\n---\r\nbody";
+  assert.equal(frontmatterField(text, "description"), "first\r");
+  assert.equal(stripFrontmatter(text), "body\n");
+  assert.equal(
+    frontmatterField("---\n---\ndescription: body", "description"),
+    ""
+  );
+  assert.equal(frontmatterField("description: body", "description"), "");
+  assert.equal(stripFrontmatter(""), "");
+  assert.equal(stripFrontmatter("body"), "body");
+  assert.equal(stripFrontmatter("---\ndescription: unclosed"), "");
+  assert.equal(
+    frontmatterField("---\ndescription: unclosed", "description"),
+    "unclosed"
+  );
+});
 
 const roots: string[] = [];
 afterEach(() => {
