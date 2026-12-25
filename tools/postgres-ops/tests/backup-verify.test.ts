@@ -91,7 +91,7 @@ it.live(
 );
 
 it.live(
-  "creates a restore Job with the backup image and cleans up on success",
+  "uses the completed Job's named PostgreSQL container image and cleans up on success",
   () =>
     Effect.gen(function* checkSuccessfulRestore() {
       const result = yield* run(
@@ -117,6 +117,13 @@ it.live(
       expect(result.stdout).toBe(
         "--- backup job log ---\nbackup ok\n--- restore job log ---\nrestore done\n--- source row counts ---\npublic.docs|2\nPASS: backup run + restore test into scratch succeeded\n"
       );
+      expect(result.calls[4]?.args.slice(-5)).toEqual([
+        "get",
+        "job",
+        expect.stringMatching(/^pg-backup-verify-\d+$/u),
+        "-o",
+        'jsonpath={.spec.template.spec.initContainers[?(@.name=="pg-backup")].image}{.spec.template.spec.containers[?(@.name=="pg-backup")].image}',
+      ]);
       const job = result.calls.find(({ stdin }) => stdin !== undefined);
       expect(job?.args.slice(-3)).toEqual(["create", "-f", "-"]);
       const manifest = yield* Schema.decodeEffect(

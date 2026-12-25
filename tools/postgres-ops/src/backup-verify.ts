@@ -223,10 +223,10 @@ export const verifyBackup = Effect.fnUntraced(function* verifyBackup(
 
   const image = (yield* kc([
     "get",
-    "cronjob",
-    "pg-backup",
+    "job",
+    backup,
     "-o",
-    "jsonpath={.spec.jobTemplate.spec.template.spec.containers[0].image}",
+    'jsonpath={.spec.template.spec.initContainers[?(@.name=="pg-backup")].image}{.spec.template.spec.containers[?(@.name=="pg-backup")].image}',
   ])).trimEnd();
   if (image === "") {
     return yield* fail("cannot read the pg-backup image");
