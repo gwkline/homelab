@@ -491,7 +491,7 @@ it.live("TypeScript fixture suites follow what each one reads", () =>
     for (const paths of [
       null,
       [".github/workflows/ci.yaml"],
-      ["package-lock.json"],
+      ["bun.lock"],
       ["vitest.config.ts"],
       ["scripts/ci/lanes.ts"],
       ["scripts/ci/fixtures.vitest.config.ts"],

@@ -299,10 +299,16 @@
     {
       "description": "npm: grouped non-major updates",
       "groupName": "npm non-major",
-      "matchManagers": ["npm"],
+      "matchManagers": ["npm", "bun"],
       "matchUpdateTypes": ["minor", "patch"],
       "automerge": true,
       "minimumReleaseAge": "3 days"
+    },
+    {
+      "description": "Bun: packageManager, the Dockerfile images and bootstrap.sh move together",
+      "groupName": "bun",
+      "matchPackageNames": ["bun", "oven/bun"],
+      "automerge": false
     },
     {
       "description": "GitHub Actions: monthly, grouped",

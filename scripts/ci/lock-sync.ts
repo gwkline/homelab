@@ -2,6 +2,7 @@ import path from "node:path";
 
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import { Console, Effect, FileSystem, Schema } from "effect";
+import YAML from "yaml";
 
 import { isMain, setExitCode } from "./gate-cli.ts";
 
@@ -24,11 +25,9 @@ const rootPackage = Schema.fromJsonString(
 const workspacePackage = Schema.fromJsonString(
   Schema.Struct({ ...dependencySets, exports: Schema.optional(Schema.Unknown) })
 );
-const lockfile = Schema.fromJsonString(
-  Schema.Struct({
-    packages: Schema.Record(Schema.String, Schema.Struct(dependencySets)),
-  })
-);
+const lockfile = Schema.Struct({
+  workspaces: Schema.Record(Schema.String, Schema.Struct(dependencySets)),
+});
 
 const findWorkspaces = Effect.fnUntraced(function* findWorkspaces(
   root: string,
@@ -68,17 +67,18 @@ export const checkLockSync = Effect.fnUntraced(function* checkLockSync(
     yield* fs.readFileString(path.join(root, "package.json"))
   );
   const workspaces = yield* findWorkspaces(root, manifest.workspaces);
-  const lock = yield* Schema.decodeEffect(lockfile)(
-    yield* fs.readFileString(path.join(root, "package-lock.json"))
+  // bun.lock is JSON with trailing commas, which the YAML parser accepts.
+  const lock = yield* Schema.decodeUnknownEffect(lockfile)(
+    YAML.parse(yield* fs.readFileString(path.join(root, "bun.lock")))
   );
   const failures: string[] = [];
   for (const workspace of workspaces) {
     const pkg = yield* Schema.decodeEffect(workspacePackage)(
       yield* fs.readFileString(path.join(root, workspace, "package.json"))
     );
-    const entry = lock.packages[workspace];
+    const entry = lock.workspaces[workspace];
     if (entry === undefined) {
-      failures.push(`${workspace}: no lockfile entry — run npm install`);
+      failures.push(`${workspace}: no lockfile entry — run bun install`);
       continue;
     }
     for (const [specifier, target] of Object.entries(pkg.exports ?? {})) {
@@ -100,14 +100,14 @@ export const checkLockSync = Effect.fnUntraced(function* checkLockSync(
       for (const name of Object.keys(declared)) {
         if (!(name in locked)) {
           failures.push(
-            `${workspace}: ${field} ${name} is missing from package-lock.json — run npm install`
+            `${workspace}: ${field} ${name} is missing from bun.lock — run bun install`
           );
         }
       }
       for (const name of Object.keys(locked)) {
         if (!(name in declared)) {
           failures.push(
-            `${workspace}: lockfile lists ${name} under ${field} but package.json does not — run npm install`
+            `${workspace}: lockfile lists ${name} under ${field} but package.json does not — run bun install`
           );
         }
       }

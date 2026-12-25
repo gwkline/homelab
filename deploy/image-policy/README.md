@@ -6,10 +6,10 @@ The webhook only intercepts namespaces labeled `policy.sigstore.dev/include: "tr
 
 ## Apply
 
-Install the controller before `clusters/home`, which applies the policy. Prepare the image-policy tools on the operator laptop before recovery: use Node.js 24 from a trusted package source (or verify the official release against its signed checksums) and build the standalone launchers from this checkout's committed `package-lock.json`:
+Install the controller before `clusters/home`, which applies the policy. Prepare the image-policy tools on the operator laptop before recovery: use Node.js 24 from a trusted package source (or verify the official release against its signed checksums) and build the standalone launchers from this checkout's committed `bun.lock` with the Bun version in `package.json`:
 
 ```sh
-npm ci
+bun install --frozen-lockfile
 npm run build -w @homelab/image-policy
 ```
 

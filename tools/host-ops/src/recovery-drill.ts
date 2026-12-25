@@ -175,7 +175,7 @@ export const runRecoveryDrill = (
     if (!hasHardenBundle) {
       return yield* hostOpsError(
         "preflight",
-        "FAIL: Build image-policy launchers before the drill: npm ci && npm run build -w @homelab/image-policy"
+        "FAIL: Build image-policy launchers before the drill: bun install --frozen-lockfile && npm run build -w @homelab/image-policy"
       );
     }
 
