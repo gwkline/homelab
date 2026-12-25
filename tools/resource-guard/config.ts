@@ -1,5 +1,7 @@
 import { writeSync } from "node:fs";
 
+import { Effect, Result, Schema } from "effect";
+
 export const GIB = 1024 ** 3;
 export const REFUSED = 75;
 export const DEFAULT_PATH = "/bin:/usr/bin";
@@ -17,62 +19,75 @@ export const tools = [
   "docker",
   "depot",
 ] as const;
-export type Tool = (typeof tools)[number];
+export const ToolSchema = Schema.Literals(tools);
+export type Tool = typeof ToolSchema.Type;
 export type Environment = Readonly<NodeJS.ProcessEnv>;
-export type Mode = "run" | "build";
+export const ModeSchema = Schema.Literals(["run", "build"]);
+export type Mode = typeof ModeSchema.Type;
 
-export interface Config {
-  readonly path: string;
-  readonly lockPath: string;
-  readonly startBytes: number;
-  readonly stopBytes: number;
-  readonly pollSeconds: number;
-  readonly graceSeconds: number;
-}
+const PositiveNumber = Schema.Finite.check(Schema.isGreaterThan(0));
+const isPositive = Schema.is(PositiveNumber);
+const ConfigSchema = Schema.Struct({
+  graceSeconds: PositiveNumber,
+  lockPath: Schema.String,
+  path: Schema.String,
+  pollSeconds: PositiveNumber,
+  startBytes: PositiveNumber,
+  stopBytes: PositiveNumber,
+});
+export type Config = typeof ConfigSchema.Type;
 
 export const enabled = (env: Environment): boolean =>
   env.WORK_RESOURCE_GUARD === "1" && env.WORK_RESOURCE_SCOPE === "work";
 
-const positive = (env: Environment, key: string, fallback: number): number => {
+const positive = (env: Environment, key: string, fallback: number) => {
   const raw = env[key]?.trim().replaceAll(/(?<=\d)_(?=\d)/gu, "");
   if (raw === undefined) {
-    return fallback;
+    return Effect.succeed(fallback);
   }
   const value = /^[+]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/iu.test(raw)
     ? Number(raw)
     : Number.NaN;
-  if (!Number.isFinite(value) || value <= 0) {
-    throw new RangeError("invalid guard configuration");
-  }
-  return value;
+  return isPositive(value)
+    ? Effect.succeed(value)
+    : Effect.fail(new RangeError("invalid guard configuration"));
 };
+
+export const decodeConfigFromEnv = Effect.fnUntraced(
+  function* decodeConfigFromEnv(env: Environment, mode: Mode = "build") {
+    const startGiB = yield* mode === "run"
+      ? positive(env, "WORK_SERVER_START_GIB", 22)
+      : positive(env, "WORK_GUARD_START_GIB", 25);
+    const stopGiB = yield* positive(env, "WORK_GUARD_STOP_GIB", 20);
+    const startBytes = Math.trunc(startGiB * GIB);
+    const stopBytes = Math.trunc(stopGiB * GIB);
+    if (
+      !isPositive(startBytes) ||
+      !isPositive(stopBytes) ||
+      startBytes <= stopBytes
+    ) {
+      return yield* Effect.fail(new RangeError("invalid guard watermarks"));
+    }
+    return {
+      graceSeconds: yield* positive(env, "WORK_GUARD_GRACE_SECONDS", 5),
+      lockPath: env.WORK_BUILD_LOCK ?? "/data/.work-build.lock",
+      path: env.WORK_GUARD_PATH ?? "/data",
+      pollSeconds: yield* positive(env, "WORK_GUARD_POLL_SECONDS", 2),
+      startBytes,
+      stopBytes,
+    } satisfies Config;
+  }
+);
 
 export const configFromEnv = (
   env: Environment,
   mode: Mode = "build"
 ): Config => {
-  const startBytes = Math.trunc(
-    (mode === "run"
-      ? positive(env, "WORK_SERVER_START_GIB", 22)
-      : positive(env, "WORK_GUARD_START_GIB", 25)) * GIB
-  );
-  const stopBytes = Math.trunc(positive(env, "WORK_GUARD_STOP_GIB", 20) * GIB);
-  if (
-    !Number.isFinite(startBytes) ||
-    !Number.isFinite(stopBytes) ||
-    startBytes <= stopBytes ||
-    stopBytes <= 0
-  ) {
-    throw new RangeError("invalid guard watermarks");
+  const result = Effect.runSync(Effect.result(decodeConfigFromEnv(env, mode)));
+  if (Result.isFailure(result)) {
+    throw result.failure;
   }
-  return {
-    graceSeconds: positive(env, "WORK_GUARD_GRACE_SECONDS", 5),
-    lockPath: env.WORK_BUILD_LOCK ?? "/data/.work-build.lock",
-    path: env.WORK_GUARD_PATH ?? "/data",
-    pollSeconds: positive(env, "WORK_GUARD_POLL_SECONDS", 2),
-    startBytes,
-    stopBytes,
-  };
+  return result.success;
 };
 
 export const log = (message: string): void => {

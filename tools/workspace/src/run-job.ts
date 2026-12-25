@@ -12,9 +12,10 @@ import { Console, Effect, Layer } from "effect";
 import { ChildProcess } from "effect/process";
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 
-import { formatRepoFailure, formatRepoStart } from "./report.ts";
 import {
   decodeSettings,
+  formatRepoFailure,
+  formatRepoStart,
   setupGitAuth,
   syncRepos,
   workspaceError,

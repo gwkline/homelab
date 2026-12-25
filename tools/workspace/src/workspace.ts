@@ -25,8 +25,13 @@ export {
 } from "./repos.ts";
 export type {
   RepoAction,
+  RepoOperation,
   RepoOutcome,
   RepoReport,
   RepoResult,
 } from "./repos.ts";
-export { formatSyncReport } from "./report.ts";
+export {
+  formatRepoFailure,
+  formatRepoStart,
+  formatSyncReport,
+} from "./report.ts";

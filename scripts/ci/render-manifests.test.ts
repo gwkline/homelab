@@ -12,6 +12,7 @@ import { NodeServices } from "@effect/platform-node";
 import { expect, it } from "@effect/vitest";
 import { Effect } from "effect";
 
+import { manifests as postgres } from "../../deploy/postgres/manifests.ts";
 import type { ManifestBundle } from "./manifest-schema.ts";
 import { renderBase, renderManifests } from "./render-manifests.ts";
 
@@ -110,6 +111,42 @@ it.live("an invalid builder is diagnosed without writing its YAML", (t) => {
     expect(empty).toStrictEqual([]);
   }).pipe(Effect.provide(NodeServices.layer));
 });
+
+it.live(
+  "Postgres rendering manages the Cluster and backup files without rewriting passthrough YAML",
+  (t) => {
+    const root = mkdtempSync(path.join(tmpdir(), "postgres-manifests-test-"));
+    t.onTestFinished(() => rmSync(root, { force: true, recursive: true }));
+    const base = "deploy/postgres/base";
+    const dir = path.join(root, base);
+    mkdirSync(dir, { recursive: true });
+    const passthrough = "# Maintained separately\n";
+    const netpol = path.join(dir, "netpol.yaml");
+    writeFileSync(netpol, passthrough);
+
+    return Effect.gen(function* verifyPostgresDrift() {
+      const render = (mode: "check" | "write") =>
+        renderBase(root, "postgres", postgres, mode, ["netpol.yaml"]);
+      expect(yield* render("check")).toStrictEqual([
+        `${base}/backup.yaml: missing YAML file`,
+        `${base}/cluster.yaml: missing YAML file`,
+      ]);
+      expect(yield* render("write")).toStrictEqual([]);
+      expect(readFileSync(netpol, "utf-8")).toBe(passthrough);
+      expect(yield* render("check")).toStrictEqual([]);
+      writeFileSync(
+        path.join(dir, "backup.yaml"),
+        readFileSync(path.join(dir, "backup.yaml"), "utf-8").replace(
+          "name: pg-backup\n",
+          "name: other-claim\n"
+        )
+      );
+      expect(yield* render("check")).toStrictEqual([
+        `${base}/backup.yaml: manifest drift`,
+      ]);
+    }).pipe(Effect.provide(NodeServices.layer));
+  }
+);
 
 it.live(
   "Kubernetes octal modes and YAML 1.1 strings survive rendering",

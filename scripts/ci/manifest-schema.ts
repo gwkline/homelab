@@ -224,6 +224,10 @@ const Env = Schema.Union([
     ]),
   }),
 ]);
+const Resources = Struct({
+  limits: optional(StringMap),
+  requests: optional(StringMap),
+});
 const Container = Struct({
   args: optional(Strings),
   command: optional(Strings),
@@ -234,9 +238,7 @@ const Container = Struct({
   name: String,
   ports: optional(List(Struct({ containerPort: Int, name: String }))),
   readinessProbe: optional(Probe),
-  resources: optional(
-    Struct({ limits: optional(StringMap), requests: optional(StringMap) })
-  ),
+  resources: optional(Resources),
   securityContext: optional(
     Struct({
       allowPrivilegeEscalation: optional(Boolean),
@@ -260,62 +262,64 @@ const Container = Struct({
     )
   ),
 });
-const PodTemplate = Struct({
-  metadata: Struct({ labels: StringMap }),
-  spec: Struct({
-    automountServiceAccountToken: optional(Boolean),
-    containers: Schema.NonEmptyArray(Container),
-    enableServiceLinks: optional(Boolean),
-    hostPID: optional(Boolean),
-    initContainers: optional(Schema.NonEmptyArray(Container)),
-    nodeSelector: optional(StringMap),
-    restartPolicy: optional(String),
-    runtimeClassName: optional(String),
-    securityContext: optional(
-      Struct({
-        fsGroup: optional(Int),
-        fsGroupChangePolicy: optional(String),
-        runAsGroup: optional(Int),
-        runAsNonRoot: optional(Boolean),
-        runAsUser: optional(Int),
-        seccompProfile: Struct({ type: String }),
-      })
-    ),
-    serviceAccountName: optional(String),
-    terminationGracePeriodSeconds: optional(Int),
-    tolerations: optional(List(Struct({ effect: String, key: String }))),
-    volumes: optional(
-      List(
-        Schema.Union([
-          Struct({
-            emptyDir: Struct({ sizeLimit: optional(String) }),
-            name: String,
+const PodLabels = Struct({ labels: StringMap });
+const PodSpec = Struct({
+  automountServiceAccountToken: optional(Boolean),
+  containers: Schema.NonEmptyArray(Container),
+  enableServiceLinks: optional(Boolean),
+  hostPID: optional(Boolean),
+  initContainers: optional(Schema.NonEmptyArray(Container)),
+  nodeSelector: optional(StringMap),
+  restartPolicy: optional(String),
+  runtimeClassName: optional(String),
+  securityContext: optional(
+    Struct({
+      fsGroup: optional(Int),
+      fsGroupChangePolicy: optional(String),
+      runAsGroup: optional(Int),
+      runAsNonRoot: optional(Boolean),
+      runAsUser: optional(Int),
+      seccompProfile: Struct({ type: String }),
+    })
+  ),
+  serviceAccountName: optional(String),
+  terminationGracePeriodSeconds: optional(Int),
+  tolerations: optional(List(Struct({ effect: String, key: String }))),
+  volumes: optional(
+    List(
+      Schema.Union([
+        Struct({
+          emptyDir: Struct({ sizeLimit: optional(String) }),
+          name: String,
+        }),
+        Struct({
+          configMap: Struct({ defaultMode: optional(Int), name: String }),
+          name: String,
+        }),
+        Struct({
+          hostPath: Struct({ path: String, type: String }),
+          name: String,
+        }),
+        Struct({
+          name: String,
+          persistentVolumeClaim: Struct({
+            claimName: String,
+            readOnly: optional(Boolean),
           }),
-          Struct({
-            configMap: Struct({ defaultMode: optional(Int), name: String }),
-            name: String,
+        }),
+        Struct({
+          name: String,
+          secret: Struct({
+            defaultMode: optional(Int),
+            optional: optional(Boolean),
+            secretName: String,
           }),
-          Struct({
-            hostPath: Struct({ path: String, type: String }),
-            name: String,
-          }),
-          Struct({
-            name: String,
-            persistentVolumeClaim: Struct({ claimName: String }),
-          }),
-          Struct({
-            name: String,
-            secret: Struct({
-              defaultMode: optional(Int),
-              optional: optional(Boolean),
-              secretName: String,
-            }),
-          }),
-        ])
-      )
-    ),
-  }),
+        }),
+      ])
+    )
+  ),
 });
+const PodTemplate = Struct({ metadata: PodLabels, spec: PodSpec });
 const workloadFields = { selector: Selector, template: PodTemplate };
 const Deployment = resource("apps/v1", "Deployment", {
   spec: Struct({
@@ -339,19 +343,57 @@ const DaemonSet = resource("apps/v1", "DaemonSet", {
 });
 const CronJob = resource("batch/v1", "CronJob", {
   spec: Struct({
-    concurrencyPolicy: Schema.Literals(["Allow", "Forbid", "Replace"]),
-    failedJobsHistoryLimit: Int,
+    concurrencyPolicy: optional(
+      Schema.Literals(["Allow", "Forbid", "Replace"])
+    ),
+    failedJobsHistoryLimit: optional(Int),
     jobTemplate: Struct({
       spec: Struct({
-        activeDeadlineSeconds: Int,
+        activeDeadlineSeconds: optional(Int),
         backoffLimit: optional(Int),
-        template: PodTemplate,
+        template: Struct({ metadata: optional(PodLabels), spec: PodSpec }),
         ttlSecondsAfterFinished: optional(Int),
       }),
     }),
     schedule: String,
     startingDeadlineSeconds: optional(Int),
-    successfulJobsHistoryLimit: Int,
+    successfulJobsHistoryLimit: optional(Int),
+    suspend: optional(Boolean),
+  }),
+});
+const cnpgApi = "postgresql.cnpg.io";
+const CnpgCluster = resource(`${cnpgApi}/v1`, "Cluster", {
+  spec: Struct({
+    affinity: Struct({ nodeSelector: StringMap }),
+    bootstrap: Struct({ initdb: Struct({ dataChecksums: Boolean }) }),
+    enableSuperuserAccess: Boolean,
+    imageCatalogRef: Struct({
+      apiGroup: Literal(cnpgApi),
+      kind: Literal("ClusterImageCatalog"),
+      major: Int,
+      name: String,
+    }),
+    instances: Int,
+    managed: Struct({
+      roles: List(
+        Struct({
+          connectionLimit: Int,
+          login: Boolean,
+          name: String,
+          passwordSecret: Struct({ name: String }),
+          superuser: Boolean,
+        })
+      ),
+    }),
+    postgresql: Struct({
+      extensions: List(
+        Struct({ image: optional(Struct({ reference: String })), name: String })
+      ),
+      shared_preload_libraries: Strings,
+    }),
+    priorityClassName: String,
+    resources: Resources,
+    storage: Struct({ size: String, storageClass: String }),
   }),
 });
 
@@ -376,11 +418,14 @@ const Manifest = Schema.Union([
   StatefulSet,
   DaemonSet,
   CronJob,
+  CnpgCluster,
 ]);
 export const ManifestDocuments = Schema.NonEmptyArray(Manifest);
 export type ManifestBundle = Readonly<
   Record<`${string}.yaml`, typeof ManifestDocuments.Type>
 >;
+
+export type CronJobManifest = typeof CronJob.Type;
 
 export const kustomization = (
   fields: Omit<typeof Kustomization.Type, "apiVersion" | "kind" | "components">
