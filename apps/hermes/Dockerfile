@@ -10,6 +10,8 @@ RUN npm --prefix tools/skills run build
 COPY tools/workspace/src/ tools/workspace/src/
 COPY apps/hermes/src/ apps/hermes/src/
 RUN ./node_modules/.bin/esbuild apps/hermes/src/main.ts --bundle --platform=node --target=node24 --format=esm --outfile=/run-hermes.mjs
+COPY tools/fetch-pinned/src/ tools/fetch-pinned/src/
+RUN ./node_modules/.bin/esbuild tools/fetch-pinned/src/main.ts --bundle --platform=node --target=node24 --format=esm --outfile=/fetch-pinned.mjs
 
 # Upstream distributes hermes-agent as an image (its setup.py refuses pip
 # builds), so we build on their pinned release.
@@ -19,16 +21,13 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends curl ca-certificates \
   && rm -rf /var/lib/apt/lists/*
 
-COPY apps/shared/install-kubectl.sh /usr/local/lib/install-kubectl.sh
-RUN sh /usr/local/lib/install-kubectl.sh
-
+COPY --from=skills-build --chown=0:0 --chmod=0555 /usr/local/bin/node /usr/local/lib/skills-sync/node
 # Baked in so every shell finds gh on PATH, independent of the PVC.
-COPY apps/shared/install-gh.sh /usr/local/lib/install-gh.sh
-RUN sh /usr/local/lib/install-gh.sh
+RUN --mount=type=bind,from=skills-build,source=/fetch-pinned.mjs,target=/tmp/fetch-pinned.mjs \
+  /usr/local/lib/skills-sync/node --use-env-proxy --use-system-ca /tmp/fetch-pinned.mjs install kubectl gh
 
 COPY apps/shared/skills-lib.sh /usr/local/lib/skills-lib.sh
 COPY --from=skills-build --chown=0:0 --chmod=0555 /src/tools/skills/dist/main.mjs /usr/local/lib/skills-sync/main.mjs
-COPY --from=skills-build --chown=0:0 --chmod=0555 /usr/local/bin/node /usr/local/lib/skills-sync/node
 COPY --from=skills-build --chown=0:0 --chmod=0555 /run-hermes.mjs /usr/local/lib/hermes/run-hermes.mjs
 
 # HERMES_HOME is a PVC, so the entrypoint (not this build) copies the Photon

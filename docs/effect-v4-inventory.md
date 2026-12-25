@@ -72,7 +72,7 @@ ADR-001 D5/D6/D7 and ADR-003 are behaviour contracts; the port must keep exit co
 | `shared/skills-lib.sh` | pinned private-skills sync (ADR-007) | thin adapter to `tools/skills`; Git via ChildProcess, token never in argv/env |
 | `tools/workspace` | Git auth and repo sync | Effect services used by T3 Code, Hermes, and the ops image |
 | Work resource guard and shims, `shared/work-resource-guard-profile.sh` | disk backpressure, build serialization | Linux guard and shims in `tools/resource-guard/` and `tools/build-shims/`; keep the sourced profile in shell |
-| `shared/install-*.sh` | pinned CLI installers at image build | leave (image build steps, no runtime logic; rennovate pins stay) |
+| [`tools/fetch-pinned`](../tools/fetch-pinned) | pinned CLI installers at image build | Effect CLI, run after Node is available |
 | `tools/t3code/init-workspace-cli.ts`, `agent-state.ts` | pod entrypoint and agent state | Effect v4 handles startup, periodic saves and graceful shutdown |
 | `tools/t3code/docker-port-client.ts` | work-only TCP relay | runs in the T3 Code image via a local Node wrapper; the host peer runs `deploy/work-docker-vm/transport.ts` |
 | `tools/t3code/inhibit-stub.ts` | container keep-awake helper | Effect v4 |
@@ -90,7 +90,8 @@ ADR-001 D5/D6/D7 and ADR-003 are behaviour contracts; the port must keep exit co
 | `rebuild-check.sh` (322), `recovery-drill.sh`, `pg-*` | live-cluster ops runbooks | leave (operator-run kubectl flows; porting adds risk, no payoff) |
 | `new-job.sh` (129) | one-off Job manifest | port (Schema manifest builder + kubectl) |
 | [`tools/ghcr-retention/src/main.ts`](../tools/ghcr-retention/src/main.ts) | GHCR pruning | Effect GitHub API service; after root `npm ci`, run `node tools/ghcr-retention/src/main.ts` from the checkout root (Node 24). Uses `GH_TOKEN`; dry run unless `--delete` is passed. |
-| `check-personal-skills.sh`, `create-onepassword-*`, `install-ci-tools.sh` | fixture checks, one-time ops, pinned tool install | leave |
+| `check-personal-skills.sh`, `create-onepassword-*` | fixture checks, one-time ops | leave |
+| [`tools/fetch-pinned`](../tools/fetch-pinned) | pinned tools for container builds and CI | Effect CLI |
 
 ## images/ops, deploy Python (scope 2)
 

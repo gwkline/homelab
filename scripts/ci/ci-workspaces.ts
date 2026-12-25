@@ -172,7 +172,7 @@ const knowledgePostgresInputs = [
   "scripts/ci/ci-gates.ts",
   "scripts/ci/knowledge-pg.ts",
 ];
-const fixtureTools = ["scripts/install-ci-tools.sh"];
+const fixtureTools = ["tools/fetch-pinned"];
 const renderInputs = ["clusters/home", "deploy/components", "deploy/console"];
 // The bases clusters/home renders, which Photos and TypeScript fixtures assert
 // on. The CI gate keeps this list equal to the kustomization.
@@ -243,6 +243,7 @@ const consumers: readonly (readonly [string, readonly string[]])[] = [
   ...["deploy/postgres/base", "deploy/postgres/manifests.ts"].map(
     (input) => [input, ["scripts/ci", "tools/apps-iac"]] as const
   ),
+  ["renovate.json", ["tools/fetch-pinned"]],
   ["tools/workspace", ["apps/hermes"]],
 ];
 
@@ -855,6 +856,10 @@ const runScoped = Effect.fnUntraced(function* runScoped(
     }
     if (workspace === "scripts/ci") {
       yield* npm(options, "run", "test:ci-scripts");
+      continue;
+    }
+    if (workspace === "tools/fetch-pinned") {
+      projects.push("--project", "fetch-pinned");
       continue;
     }
     if (workspace === "apps/factory/orchestrator") {

@@ -34,6 +34,7 @@
     { "path": "tools/bootstrap-iac" },
     { "path": "tools/egress-smoke" },
     { "path": "tools/failover-drill" },
+    { "path": "tools/fetch-pinned" },
     { "path": "tools/host-ops" },
     { "path": "tools/new-job" },
     { "path": "tools/t3code" },

@@ -96,7 +96,7 @@ spec:
               value: /home/node/.t3/cache/npm
             - name: UV_CACHE_DIR
               value: /home/node/.t3/cache/uv
-            # cursor-agent ships in the image via apps/shared/install-agent-clis.sh
+            # cursor-agent ships in the image via tools/fetch-pinned.
             # (pinned + sha256-verified). Auth is CURSOR_API_KEY (--api-key also
             # works). Optional until the key is provisioned: empty means the CLI
             # stays unauthenticated, the workspace boots fine.
