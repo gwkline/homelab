@@ -185,7 +185,10 @@ it.live("listLiveDocuments queries git live documents for one source", () =>
     const [query] = queries();
     assert.ok(query);
     assert.deepEqual(query.parameters, ["homelab-docs", "git", "source-a"]);
-    assert.match(query.text, /d\.url IS NOT NULL/u);
+    assert.match(
+      query.text,
+      /d\.url IS NOT NULL OR latest\.commit_ref IS NOT NULL/u
+    );
     assert.match(query.text, /ORDER BY idoc\.published_at DESC/u);
 
     const emptyNsError = yield* Effect.flip(

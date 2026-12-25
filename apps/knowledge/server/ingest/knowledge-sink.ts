@@ -221,21 +221,19 @@ ON CONFLICT (source_key) DO UPDATE SET
     const rows = await this.query(
       `SELECT d.id, d.external_id
 FROM document d
+LEFT JOIN LATERAL (
+  SELECT idoc.source_id, idoc.commit_ref
+  FROM ingest_document idoc
+  WHERE idoc.namespace = d.namespace
+    AND idoc.external_id = d.external_id
+  ORDER BY idoc.published_at DESC, idoc.document_id DESC
+  LIMIT 1
+) latest ON true
 WHERE d.namespace = $1
   AND d.source = $2
-  AND d.url IS NOT NULL
   AND d.deleted_at IS NULL
-  AND COALESCE(
-    (
-      SELECT idoc.source_id
-      FROM ingest_document idoc
-      WHERE idoc.namespace = d.namespace
-        AND idoc.external_id = d.external_id
-      ORDER BY idoc.published_at DESC, idoc.document_id DESC
-      LIMIT 1
-    ),
-    $3
-  ) = $3
+  AND COALESCE(latest.source_id, $3) = $3
+  AND (d.url IS NOT NULL OR latest.commit_ref IS NOT NULL)
 ORDER BY d.external_id ASC, d.id ASC`,
       [decodedNamespace.success, GIT_SOURCE_KIND, decodedSourceId.success]
     );

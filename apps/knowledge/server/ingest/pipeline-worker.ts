@@ -522,6 +522,7 @@ export const createPipelineHandler = (deps: PipelineDeps): JobHandler => {
       const { source } = payload;
       let content: string;
       let documentId: string;
+      let resolvedUrl: string | null = source.url;
       if (source.kind === "github") {
         const repositoryUrl =
           source.url ??
@@ -543,6 +544,7 @@ export const createPipelineHandler = (deps: PipelineDeps): JobHandler => {
             }),
         });
         ({ documentId, text: content } = blob);
+        resolvedUrl = checkedUrl;
       } else if (source.kind === "url" || source.kind === "web") {
         const { url } = source;
         if (url === null) {
@@ -577,7 +579,7 @@ export const createPipelineHandler = (deps: PipelineDeps): JobHandler => {
         namespace: payload.namespace,
         source: source.kind === "github" ? "git" : "url",
         title: payload.title,
-        url: source.url,
+        url: resolvedUrl,
         versionId: payload.version.versionId,
       };
       return yield* ingest(doc, job, payload);
