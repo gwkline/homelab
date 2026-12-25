@@ -436,6 +436,7 @@ it("fresh-manifest replay preserves `this` binding on class-based PipelineSink i
 
   class ClassSink implements PipelineSink {
     private readonly live: readonly string[];
+    private processed = 0;
     readonly tombstoned: string[] = [];
 
     constructor(live: readonly string[]) {
@@ -447,7 +448,8 @@ it("fresh-manifest replay preserves `this` binding on class-based PipelineSink i
     }
 
     processDocumentVersion(): Promise<{ chunks: number; status: "ok" }> {
-      return Promise.resolve({ chunks: 0, status: "ok" });
+      this.processed += 1;
+      return Promise.resolve({ chunks: this.processed, status: "ok" });
     }
 
     tombstoneDocument(documentId: string): Promise<void> {

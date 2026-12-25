@@ -23,7 +23,7 @@ import {
   GIT_SOURCE_KIND,
   GitSourceManifestSchema,
 } from "../../src/git/sync.ts";
-import type { GitSourceManifest } from "../../src/git/sync.ts";
+import type { GitLiveDocument, GitSourceManifest } from "../../src/git/sync.ts";
 import { processDocumentVersion } from "../../src/ingest/index.ts";
 import {
   buildChunkSupersede,
@@ -95,6 +95,7 @@ const ManifestRowSchema = Schema.Struct({
 
 const LiveDocumentRowSchema = Schema.Struct({
   external_id: Schema.NonEmptyString,
+  id: Schema.NonEmptyString,
 });
 
 const decodeManifest = Schema.decodeUnknownResult(GitSourceManifestSchema);
@@ -202,7 +203,7 @@ ON CONFLICT (source_key) DO UPDATE SET
   async listLiveDocuments(
     namespace: string,
     sourceId: string
-  ): Promise<readonly string[]> {
+  ): Promise<readonly GitLiveDocument[]> {
     const decodedNamespace = decodeDocumentId(namespace);
     if (Result.isFailure(decodedNamespace)) {
       throw knowledgeSinkError(
@@ -218,7 +219,7 @@ ON CONFLICT (source_key) DO UPDATE SET
       );
     }
     const rows = await this.query(
-      `SELECT d.external_id
+      `SELECT d.id, d.external_id
 FROM document d
 WHERE d.namespace = $1
   AND d.source = $2
@@ -235,10 +236,10 @@ WHERE d.namespace = $1
     ),
     $3
   ) = $3
-ORDER BY d.external_id ASC`,
+ORDER BY d.external_id ASC, d.id ASC`,
       [decodedNamespace.success, GIT_SOURCE_KIND, decodedSourceId.success]
     );
-    const externalIds: string[] = [];
+    const liveDocuments: GitLiveDocument[] = [];
     for (const row of rows) {
       const decoded = decodeLiveDocumentRow(row);
       if (Result.isFailure(decoded)) {
@@ -247,9 +248,12 @@ ORDER BY d.external_id ASC`,
           "knowledge-sink: live document row did not decode"
         );
       }
-      externalIds.push(decoded.success.external_id);
+      liveDocuments.push({
+        documentId: decoded.success.id,
+        externalId: decoded.success.external_id,
+      });
     }
-    return externalIds;
+    return liveDocuments;
   }
 
   async processDocumentVersion(

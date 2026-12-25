@@ -35,8 +35,14 @@ const responder =
     if (failOn !== undefined && text.includes(failOn)) {
       return { _tag: "error", code: "XX000", message: `${failOn} failed` };
     }
-    if (text.startsWith("SELECT d.external_id")) {
-      return rows(["external_id"], [["docs/a.md"], ["docs/b.md"]]);
+    if (text.startsWith("SELECT d.id, d.external_id")) {
+      return rows(
+        ["id", "external_id"],
+        [
+          ["doc-a", "docs/a.md"],
+          ["doc-b", "docs/b.md"],
+        ]
+      );
     }
     if (text.includes("ON CONFLICT (namespace, source, external_id)")) {
       return rows(["id", "version"], [[parameters[0] ?? "", "1"]]);
@@ -169,10 +175,13 @@ it.live("manifest reads and writes are single statements", () =>
 it.live("listLiveDocuments queries git live documents for one source", () =>
   Effect.gen(function* liveDocs() {
     const { queries, sink } = yield* sinkOver();
-    const externalIds = yield* Effect.promise(() =>
+    const liveDocuments = yield* Effect.promise(() =>
       sink.listLiveDocuments("homelab-docs", "source-a")
     );
-    assert.deepEqual(externalIds, ["docs/a.md", "docs/b.md"]);
+    assert.deepEqual(liveDocuments, [
+      { documentId: "doc-a", externalId: "docs/a.md" },
+      { documentId: "doc-b", externalId: "docs/b.md" },
+    ]);
     const [query] = queries();
     assert.ok(query);
     assert.deepEqual(query.parameters, ["homelab-docs", "git", "source-a"]);
@@ -414,11 +423,24 @@ VALUES ($1, $2, $3, $4, $5, $6, '{}'::jsonb)`,
 
       assert.deepEqual(
         yield* Effect.promise(() => sink.listLiveDocuments(ns, sourceA)),
-        ["docs/live-a.md", "docs/unledgered.md"]
+        [
+          { documentId: liveA.documentId, externalId: "docs/live-a.md" },
+          {
+            documentId: unledgered.documentId,
+            externalId: "docs/unledgered.md",
+          },
+        ]
       );
       assert.deepEqual(
         yield* Effect.promise(() => sink.listLiveDocuments(ns, sourceB)),
-        ["docs/live-b.md", "docs/shared.md", "docs/unledgered.md"]
+        [
+          { documentId: liveB.documentId, externalId: "docs/live-b.md" },
+          { documentId: sharedPath.documentId, externalId: "docs/shared.md" },
+          {
+            documentId: unledgered.documentId,
+            externalId: "docs/unledgered.md",
+          },
+        ]
       );
     })
 );

@@ -22,6 +22,7 @@ import {
 } from "../../src/chunk/index.ts";
 import type { ChunkFormat } from "../../src/chunk/index.ts";
 import { classifyContent, GIT_SOURCE_KIND } from "../../src/git/sync.ts";
+import type { GitLiveDocument } from "../../src/git/sync.ts";
 import type { Logger } from "../../src/shared/log.ts";
 import { readGitHubBlob } from "./git-fetch.ts";
 import { syncGitSourceDocuments } from "./git-sync.ts";
@@ -194,11 +195,11 @@ export type PipelineSinkOutcome = typeof PipelineSinkOutcomeSchema.Type;
  * serving immediately; hard delete is a separate GC job (ADR-002 D10).
  */
 export interface PipelineSink {
-  /** Live git external ids for a source, consulted on fresh-manifest replays. */
+  /** Live git documents for a source, consulted on fresh-manifest replays. */
   listLiveDocuments?: (
     namespace: string,
     sourceId: string
-  ) => Promise<readonly string[]>;
+  ) => Promise<readonly (string | GitLiveDocument)[]>;
   processDocumentVersion: (
     doc: PipelineDocument
   ) => Promise<PipelineSinkOutcome>;
@@ -696,7 +697,7 @@ export const createMemoryPipelineSink = (
   return {
     documents,
     listLiveDocuments: (namespace) => {
-      const live = new Set<string>();
+      const live = new Map<string, GitLiveDocument>();
       for (const doc of documents.values()) {
         if (
           doc.namespace === namespace &&
@@ -704,10 +705,19 @@ export const createMemoryPipelineSink = (
           doc.url !== null &&
           !tombstonedIds.has(doc.documentId)
         ) {
-          live.add(doc.externalId);
+          live.set(doc.documentId, {
+            documentId: doc.documentId,
+            externalId: doc.externalId,
+          });
         }
       }
-      return Promise.resolve([...live].toSorted());
+      return Promise.resolve(
+        [...live.values()].toSorted((a, b) =>
+          a.externalId === b.externalId
+            ? a.documentId.localeCompare(b.documentId)
+            : a.externalId.localeCompare(b.externalId)
+        )
+      );
     },
     processDocumentVersion: (doc) => {
       const key = `${doc.namespace}|${doc.source}|${doc.externalId}|${doc.versionId}`;

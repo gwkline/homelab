@@ -1015,3 +1015,29 @@ it("fresh-manifest replay tombstones removed and now-skipped docs idempotently",
   assert.equal(secondReplay.added, 2);
   assert.equal(secondReplay.deleted, 0);
 });
+
+it("plan preserves stored documentId for aliased live orphans and skips aliases matching a live path", async () => {
+  const aliasedOrphanId = documentIdFor(NAMESPACE, "docs/old-path.md");
+  const aliasedKeptId = documentIdFor(NAMESPACE, "docs/kept.md");
+  const ops = await Effect.runPromise(
+    planGitSource(
+      { commitSha: null, entries: {}, sourceKey: "src-key" },
+      [{ blobHash: "a".repeat(40), path: "docs/kept.md", size: 10 }],
+      NAMESPACE,
+      [
+        { documentId: aliasedOrphanId, externalId: "alias/old-doc" },
+        { documentId: aliasedKeptId, externalId: "alias/kept-doc" },
+      ]
+    )
+  );
+  const deletes = ops.filter((op) => op.kind === "deleted");
+  assert.deepEqual(deletes, [
+    {
+      blobHash: null,
+      documentId: aliasedOrphanId,
+      kind: "deleted",
+      path: "alias/old-doc",
+      previous: null,
+    },
+  ]);
+});

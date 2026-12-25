@@ -863,18 +863,43 @@ const compareTreeEntries = (
   return 0;
 };
 
+export const GitLiveDocumentSchema = Schema.Struct({
+  documentId: Schema.NonEmptyString,
+  externalId: Schema.NonEmptyString,
+});
+export type GitLiveDocument = typeof GitLiveDocumentSchema.Type;
+
+const compareLiveDocuments = (
+  left: GitLiveDocument,
+  right: GitLiveDocument
+): number => {
+  if (left.externalId < right.externalId) {
+    return -1;
+  }
+  if (left.externalId > right.externalId) {
+    return 1;
+  }
+  if (left.documentId < right.documentId) {
+    return -1;
+  }
+  if (left.documentId > right.documentId) {
+    return 1;
+  }
+  return 0;
+};
+
 /**
  * Diff the manifest against the current tree, deterministically. A deletion
  * paired with an add of the same blob is a rename; the same blob at two live
- * paths is a copy and both stay adds. Known-live external ids absent from both
+ * paths is a copy and both stay adds. Known-live documents absent from both
  * the manifest and the current tree emit orphan deletions that never pair as
- * renames.
+ * renames, carrying their stored document id when provided.
  */
 export const planGitSource = (
   manifest: GitSourceManifest,
   tree: readonly GitTreeEntry[],
   namespace: string,
-  knownLiveExternalIds: readonly string[] = []
+  knownLiveDocuments: readonly (string | GitLiveDocument)[] = []
 ): Effect.Effect<readonly GitSyncOp[], GitSourceError> =>
   Effect.gen(function* plan() {
     const decodedManifest = yield* decodeOr(
@@ -895,14 +920,19 @@ export const planGitSource = (
       "config",
       "invalid namespace"
     );
-    const decodedLiveIds = yield* decodeOr(
-      Schema.Array(Schema.NonEmptyString),
-      knownLiveExternalIds,
+    const decodedLiveDocs = yield* decodeOr(
+      Schema.Array(
+        Schema.Union([Schema.NonEmptyString, GitLiveDocumentSchema])
+      ),
+      knownLiveDocuments,
       "decode",
-      "the known-live external ids did not decode"
+      "the known-live documents did not decode"
     );
     const current = decodedTree.toSorted(compareTreeEntries);
     const currentPaths = new Set(current.map((entry) => entry.path));
+    const currentDocumentIds = new Set(
+      current.map((entry) => documentIdFor(decodedNamespace, entry.path))
+    );
     const previousPaths = Object.keys(decodedManifest.entries).toSorted();
     const unchanged: Extract<GitSyncOp, { kind: "unchanged" }>[] = [];
     const added: Extract<GitSyncOp, { kind: "added" }>[] = [];
@@ -955,18 +985,34 @@ export const planGitSource = (
       });
     }
     const manifestPaths = new Set(previousPaths);
-    const orphanPaths = [...new Set(decodedLiveIds)]
-      .filter(
-        (externalId) =>
-          !currentPaths.has(externalId) && !manifestPaths.has(externalId)
-      )
-      .toSorted();
-    for (const orphanPath of orphanPaths) {
+    const seenOrphanIds = new Set<string>();
+    const orphans: GitLiveDocument[] = [];
+    for (const entry of decodedLiveDocs) {
+      const live: GitLiveDocument =
+        typeof entry === "string"
+          ? {
+              documentId: documentIdFor(decodedNamespace, entry),
+              externalId: entry,
+            }
+          : entry;
+      if (
+        currentPaths.has(live.externalId) ||
+        manifestPaths.has(live.externalId) ||
+        currentDocumentIds.has(live.documentId) ||
+        seenOrphanIds.has(live.documentId)
+      ) {
+        continue;
+      }
+      seenOrphanIds.add(live.documentId);
+      orphans.push(live);
+    }
+    orphans.sort(compareLiveDocuments);
+    for (const orphan of orphans) {
       deleted.push({
         blobHash: null,
-        documentId: documentIdFor(decodedNamespace, orphanPath),
+        documentId: orphan.documentId,
         kind: "deleted",
-        path: orphanPath,
+        path: orphan.externalId,
         previous: null,
       });
     }
@@ -1070,10 +1116,10 @@ export interface GitRepository {
 
 /** The durable side of a sync: the manifest and the document rows. */
 export interface GitSourceStore {
-  /** Live external ids for this source's namespace, consulted on fresh-manifest replays. */
+  /** Live documents for this source's namespace, consulted on fresh-manifest replays. */
   readonly listLiveExternalIds?: (
     namespace: string
-  ) => Effect.Effect<readonly string[], GitSourceError>;
+  ) => Effect.Effect<readonly (string | GitLiveDocument)[], GitSourceError>;
   readonly loadManifest: (
     sourceKey: string
   ) => Effect.Effect<GitSourceManifest, GitSourceError>;
@@ -1104,8 +1150,11 @@ export const createInMemoryGitSourceStore = (): InMemoryGitSourceStore => {
       Effect.sync(() =>
         [...documents.values()]
           .filter((document) => document.namespace === namespace)
-          .map((document) => document.externalId)
-          .toSorted()
+          .map((document) => ({
+            documentId: document.documentId,
+            externalId: document.externalId,
+          }))
+          .toSorted(compareLiveDocuments)
       ),
     loadManifest: (sourceKey) =>
       Effect.succeed(
@@ -1300,16 +1349,25 @@ export const syncGitSource = (
     const tree = yield* repository.listBlobs(commitSha);
     const { entries: keptEntries, excluded } = filterGitTree(tree, resolved);
     const manifest = yield* store.loadManifest(sourceKey);
-    const liveExternalIds =
+    const liveDocuments =
       manifest.commitSha === null && store.listLiveExternalIds !== undefined
         ? yield* store.listLiveExternalIds(resolved.namespace)
         : [];
-    const liveExternalIdSet = new Set(liveExternalIds);
+    const liveByPath = new Map<string, string>();
+    const liveByDocumentId = new Map<string, string>();
+    for (const entry of liveDocuments) {
+      if (typeof entry === "string") {
+        liveByPath.set(entry, documentIdFor(resolved.namespace, entry));
+      } else {
+        liveByPath.set(entry.externalId, entry.documentId);
+        liveByDocumentId.set(entry.documentId, entry.externalId);
+      }
+    }
     const ops = yield* planGitSource(
       manifest,
       keptEntries,
       resolved.namespace,
-      liveExternalIds
+      liveDocuments
     );
     const changed = ops.filter((op) => op.kind !== "unchanged");
     const counts = {
@@ -1367,13 +1425,16 @@ export const syncGitSource = (
               )
             );
             nextEntries.delete(op.path);
-          } else if (op.kind === "added" && liveExternalIdSet.has(op.path)) {
+          } else if (
+            op.kind === "added" &&
+            (liveByPath.has(op.path) || liveByDocumentId.has(op.documentId))
+          ) {
             // Fresh-manifest replay: path was live before, now skipped as non-text.
             tombstones.push(
               tombstoneOf(
                 null,
-                op.documentId,
-                op.path,
+                liveByPath.get(op.path) ?? op.documentId,
+                liveByDocumentId.get(op.documentId) ?? op.path,
                 resolved.namespace,
                 commitSha,
                 null
