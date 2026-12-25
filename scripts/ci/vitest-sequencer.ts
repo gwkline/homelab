@@ -4,18 +4,21 @@ import nodePath from "node:path";
 import { BaseSequencer } from "vitest/node";
 import type { TestSpecification } from "vitest/node";
 
-// Start the expensive files early. Shard 1 also runs the prelude, and only
-// shard 2 has the classifier's Python dependencies in a full run.
+// Start the expensive files early. Only shard 2 has the classifier's Python
+// dependencies in a full run.
 export const slowFiles = [
   { file: "apps/shared/tests/work-resource-guard.test.ts", shard: 2 },
   { file: "tools/apps-iac/tests/stack.test.ts", shard: 1 },
+  { file: "apps/knowledge/tests/eval/cli.test.ts", shard: 1 },
+  { file: "apps/knowledge/tests/retrieval/boot-order.test.ts", shard: 2 },
+  { file: "apps/knowledge/tests/git-source.test.ts", shard: 2 },
   { file: "tools/bootstrap-iac/tests/stack.test.ts", shard: 2 },
-  { file: "tools/apps-iac/tests/verify.test.ts", shard: 2 },
-  { file: "deploy/email-classifier/src/gpu-proxy.test.ts", shard: 2 },
-  { file: "models/gavin-voice/tests/reporters.test.ts", shard: 2 },
+  { file: "tools/apps-iac/tests/verify.test.ts", shard: 1 },
+  { file: "models/gavin-voice/tests/reporters.test.ts", shard: 1 },
   { file: "tools/failover-drill/tests/failover-drill.test.ts", shard: 2 },
-  { file: "tools/workspace/tests/run-job.test.ts", shard: 2 },
+  { file: "tools/workspace/tests/run-job.test.ts", shard: 1 },
   { file: "models/gavin-voice/tests/corpus-tools.test.ts", shard: 1 },
+  { file: "deploy/email-classifier/src/gpu-proxy.test.ts", shard: 2 },
   { file: "deploy/email-classifier/src/worker.test.ts", shard: 2 },
 ];
 

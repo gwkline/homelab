@@ -708,29 +708,28 @@ const captureNpm = Effect.fnUntraced(function* captureNpm(
   );
 }, Effect.scoped);
 
-const nativePrelude = [
-  ["run", "test:ci-scripts"],
-  ["test", "-w", "apps/knowledge"],
-  ["test", "-w", "apps/knowledge-embedder"],
+const testBundleBuilds = [
+  ["run", "build", "-w", "apps/knowledge"],
+  ["run", "build", "-w", "apps/knowledge-embedder"],
 ];
 
-const writePrelude = (text: string): Effect.Effect<void> =>
+const writeBuildLogs = (text: string): Effect.Effect<void> =>
   Effect.callback((resume) => {
     process.stdout.write(text, () => resume(Effect.void));
   });
 
-const runNativePrelude = Effect.fnUntraced(function* runNativePrelude(
+const buildTestBundles = Effect.fnUntraced(function* buildTestBundles(
   options: NpmOptions
 ) {
   const results = yield* Effect.forEach(
-    nativePrelude,
+    testBundleBuilds,
     (args) => Effect.result(captureNpm(options, args)),
     { concurrency: "unbounded" }
   );
   let code = 0;
   const log: string[] = [];
   for (const [index, result] of results.entries()) {
-    log.push(`\n> npm ${nativePrelude[index]?.join(" ")}\n`);
+    log.push(`\n> npm ${testBundleBuilds[index]?.join(" ")}\n`);
     if (result._tag === "Failure") {
       log.push(`${String(result.failure)}\n`);
       code ||= 1;
@@ -745,7 +744,7 @@ const runNativePrelude = Effect.fnUntraced(function* runNativePrelude(
       code ||= status.code;
     }
   }
-  yield* writePrelude(log.join(""));
+  yield* writeBuildLogs(log.join(""));
   if (code !== 0) {
     return yield* new NpmExit({ code });
   }
@@ -763,19 +762,8 @@ const runFullTests = Effect.fnUntraced(function* runFullTests(
       message: "Invalid CI_VITEST_SHARD",
     });
   }
-  if (shard === "1/2") {
-    yield* runNativePrelude(options);
-  }
-  yield* npm(
-    options,
-    "exec",
-    "--",
-    "vitest",
-    "run",
-    "--project",
-    "!ci-scripts",
-    `--shard=${shard}`
-  );
+  yield* buildTestBundles(options);
+  yield* npm(options, "exec", "--", "vitest", "run", `--shard=${shard}`);
 });
 
 const selectionSchema = Schema.fromJsonString(Schema.Array(Schema.String));
