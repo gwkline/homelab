@@ -88,6 +88,29 @@ it.live(
 );
 
 it.live(
+  "each new typed manifest base selects drift tests for builder-only and YAML-only changes",
+  () =>
+    Effect.gen(function* verify() {
+      const { scopeForPaths } = yield* loadWorkspaceScope(repo);
+      for (const base of [
+        "chat-model",
+        "deployer",
+        "email-triage",
+        "operator-policies",
+        "work-docker-vm",
+        "work-t3code-desktop",
+      ]) {
+        for (const file of ["base/kustomization.yaml", "manifests.ts"]) {
+          const input = `deploy/${base}/${file}`;
+          expect(scopeForPaths([input]).workspaces, input).toContain(
+            "scripts/ci"
+          );
+        }
+      }
+    }).pipe(Effect.provide(NodeServices.layer))
+);
+
+it.live(
   "workspace base uses PR metadata or the last eligible main run and falls back on lookup errors",
   () =>
     Effect.gen(function* verify() {

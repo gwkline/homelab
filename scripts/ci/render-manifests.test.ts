@@ -15,7 +15,7 @@ import { Effect } from "effect";
 import type { ManifestBundle } from "./manifest-schema.ts";
 import { renderBase, renderManifests } from "./render-manifests.ts";
 
-it.live("committed YAML matches the typed leaf manifests", () =>
+it.live("committed YAML matches the typed manifests", () =>
   Effect.gen(function* verifyCommittedYaml() {
     const problems = yield* renderManifests(
       path.join(import.meta.dirname, "../.."),
@@ -110,3 +110,70 @@ it.live("an invalid builder is diagnosed without writing its YAML", (t) => {
     expect(empty).toStrictEqual([]);
   }).pipe(Effect.provide(NodeServices.layer));
 });
+
+it.live(
+  "Kubernetes octal modes and YAML 1.1 strings survive rendering",
+  (t) => {
+    const root = mkdtempSync(path.join(tmpdir(), "leaf-manifests-test-"));
+    t.onTestFinished(() => rmSync(root, { force: true, recursive: true }));
+    const dir = path.join(root, "deploy/fixture/base");
+    const file = path.join(dir, "statefulset.yaml");
+    mkdirSync(dir, { recursive: true });
+    const source = `apiVersion: apps/v1
+kind: StatefulSet
+metadata: { name: 'on' }
+spec:
+  replicas: 1
+  serviceName: fixture
+  selector: { matchLabels: { app: fixture } }
+  template:
+    metadata: { labels: { app: fixture } }
+    spec:
+      containers: [{ name: fixture, image: fixture }]
+      volumes:
+        - name: fixture
+          configMap: { name: fixture, defaultMode: 0555 }
+`;
+    writeFileSync(file, source);
+    const bundle = {
+      "statefulset.yaml": [
+        {
+          apiVersion: "apps/v1",
+          kind: "StatefulSet",
+          metadata: { name: "on" },
+          spec: {
+            replicas: 1,
+            selector: { matchLabels: { app: "fixture" } },
+            serviceName: "fixture",
+            template: {
+              metadata: { labels: { app: "fixture" } },
+              spec: {
+                containers: [{ image: "fixture", name: "fixture" }],
+                volumes: [
+                  {
+                    configMap: { defaultMode: 0o555, name: "fixture" },
+                    name: "fixture",
+                  },
+                ],
+              },
+            },
+          },
+        },
+      ],
+    } satisfies ManifestBundle;
+
+    return Effect.gen(function* verifyYamlVersion() {
+      const check = renderBase(root, "fixture", bundle, "check");
+      const write = renderBase(root, "fixture", bundle, "write");
+      expect(yield* check).toStrictEqual([]);
+      expect(yield* write).toStrictEqual([]);
+      expect(readFileSync(file, "utf-8")).toBe(source);
+      writeFileSync(file, source.replace("0555", "0440"));
+      expect(yield* check).toStrictEqual([
+        "deploy/fixture/base/statefulset.yaml: manifest drift",
+      ]);
+      expect(yield* write).toStrictEqual([]);
+      expect(yield* check).toStrictEqual([]);
+    }).pipe(Effect.provide(NodeServices.layer));
+  }
+);

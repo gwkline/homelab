@@ -40,7 +40,7 @@ npm ci
 npm run deploy -w @homelab/bootstrap-iac
 ```
 
-Then run 3.3 and 3.6 and continue from 3.8. The by-hand commands below are what the drill times; use one path or the other, because `helm upgrade` cannot take over the objects the stack applies itself.
+Then run 3.3 and 3.6 and continue from 3.8. Use one operator install path or the other: `helm upgrade` cannot take over the objects the bootstrap stack applies itself.
 
 ### 3.1 Node
 
@@ -99,13 +99,16 @@ kubectl -n cnpg-system rollout status deploy/cnpg-controller-manager
 
 ### 3.6 Core set
 
+From the repo root with Node 24, the new cluster's `KUBECONFIG`, and `APPS_ONLY_KINDS` unset:
+
 ```sh
-kubectl apply -k clusters/home
+npm ci   # skip if already run for the bootstrap stack
+APPS_INCLUDE_DEPLOYER_TARGETS=true npm run deploy -w @homelab/apps-iac
 ```
 
-Namespaces, policies, the ClusterImagePolicy, the ClusterSecretStore and every ExternalSecret, postgres, the metrics and logging stack (VictoriaMetrics, Loki, Grafana), and every core workload, in dependency order ([clusters/home/README.md](../clusters/home/README.md)). Preview with `kubectl kustomize clusters/home`. From here `deploy/deployer` checks for updates to homelab images every 3 minutes.
+The [app manifest stack](../tools/apps-iac/README.md) applies namespaces, policies, the ClusterImagePolicy, the ClusterSecretStore and ExternalSecrets, Postgres, the metrics and logging stack (VictoriaMetrics, Loki, Grafana), and the core workloads in dependency order. The opt-in also adds the Knowledge base. Preview with `APPS_INCLUDE_DEPLOYER_TARGETS=true npm run plan -w @homelab/apps-iac`.
 
-The [app manifest stack](../tools/apps-iac/README.md) can plan and apply the TypeScript composition of this set. Phase 2 leaves the command above as the normal rebuild path: the Alchemy stack skips deployer-owned objects by default and does not seed them. Its explicit opt-in is for isolated clean rebuilds or a planned ownership handoff, not a live deployer.
+Use this opt-in only on a clean rebuild, not against an active deployer: without it the stack skips deployer-owned objects, but with it the stack can overwrite their pinned images. After the rebuild, the deployer checks for updates to homelab images every 3 minutes. The automated recovery drill still uses the legacy render for its timed workloads stage.
 
 ### 3.7 Tailscale operator
 
