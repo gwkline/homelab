@@ -146,7 +146,7 @@ const memoryEnv = {
 for (const name of ["ingest", "retrieval"]) {
   const bundle = path.resolve(import.meta.dirname, `../../dist/${name}.js`);
 
-  it(`${name} serves its OpenAPI document and shuts down cleanly`, async () => {
+  it.concurrent(`${name} serves its OpenAPI document and shuts down cleanly`, async () => {
     const service = await startService(bundle, memoryEnv);
     const closed = once(service.process, "close");
     try {
@@ -168,7 +168,7 @@ for (const name of ["ingest", "retrieval"]) {
     assert.match(service.output(), /"msg":"shutdown"[^\n]*"signal":"SIGTERM"/u);
   }, 35_000);
 
-  it(`${name} reports a startup failure if its port is occupied`, async () => {
+  it.concurrent(`${name} reports a startup failure if its port is occupied`, async () => {
     const blocker = createServer().listen(0);
     try {
       await once(blocker, "listening");
@@ -191,7 +191,7 @@ for (const name of ["ingest", "retrieval"]) {
 
 it.skipIf(!hasLiveDb)(
   "retrieval first: it waits on an empty database until ingest migrates",
-  { timeout: 120_000 },
+  { concurrent: true, timeout: 120_000 },
   async () => {
     await withFreshDatabase(async (url) => {
       const retrieval = await startService(RETRIEVAL_ENTRY, retrievalEnv(url));
@@ -224,7 +224,7 @@ it.skipIf(!hasLiveDb)(
 
 it.skipIf(!hasLiveDb)(
   "ingest first, two replicas racing the migration: retrieval serves at once",
-  { timeout: 120_000 },
+  { concurrent: true, timeout: 120_000 },
   async () => {
     await withFreshDatabase(async (url) => {
       const replicas = await Promise.all([
@@ -249,7 +249,7 @@ it.skipIf(!hasLiveDb)(
   }
 );
 
-it(
+it.concurrent(
   "retrieval stays up but NotReady while its database is unreachable",
   {
     timeout: 60_000,
@@ -276,7 +276,7 @@ it(
 
 it.skipIf(!hasLiveDb)(
   "terminated database connections crash neither service",
-  { timeout: 120_000 },
+  { concurrent: true, timeout: 120_000 },
   async () => {
     await withFreshDatabase(async (url) => {
       const ingest = await startService(INGEST_ENTRY, ingestEnv(url));

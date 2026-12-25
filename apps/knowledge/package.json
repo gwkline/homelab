@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "esbuild server/ingest.ts server/retrieval.ts --bundle --platform=node --format=esm --outdir=dist --banner:js=\"import { createRequire as bundleCreateRequire } from 'node:module'; const require = bundleCreateRequire(import.meta.url);\"",
-    "test": "npm run build && vitest run",
+    "test": "npm run build && vitest run --no-isolate",
     "eval": "node --experimental-strip-types eval/run-eval.ts",
     "typecheck": "tsc -p . --noEmit"
   },

@@ -1,7 +1,8 @@
 import path from "node:path";
+import { env } from "node:process";
 
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
-import { Console, Data, Effect } from "effect";
+import { Console, Data, Effect, FileSystem, Option, Schedule } from "effect";
 import { ChildProcess } from "effect/process";
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 
@@ -31,34 +32,17 @@ const runDocker = Effect.fnUntraced(function* runDocker(...args: string[]) {
   return status._tag === "Signaled" ? 1 : status.code;
 }, Effect.scoped);
 
-export const startKnowledgePostgres = Effect.fnUntraced(
-  function* startKnowledgePostgres<E, R>(
-    docker: (...args: string[]) => Effect.Effect<number, E, R>
+/** `started` is the background build and run's exit code, once it has one. */
+export const awaitKnowledgePostgres = Effect.fnUntraced(
+  function* awaitKnowledgePostgres<E, R, E2, R2>(
+    started: Effect.Effect<Option.Option<number>, E, R>,
+    docker: (...args: string[]) => Effect.Effect<number, E2, R2>
   ) {
-    const status = yield* Effect.gen(function* buildAndStart() {
-      const build = yield* docker(
-        "build",
-        "-t",
-        CONTAINER,
-        "apps/knowledge/tests/postgres"
-      );
-      if (build !== 0) {
-        return build;
-      }
-      return yield* docker(
-        "run",
-        "-d",
-        "--name",
-        CONTAINER,
-        "-p",
-        "5432:5432",
-        "-e",
-        "POSTGRES_PASSWORD=knowledge",
-        "-e",
-        "POSTGRES_DB=knowledge",
-        CONTAINER
-      );
-    }).pipe(
+    const status = yield* started.pipe(
+      Effect.repeat({
+        schedule: Schedule.spaced("500 millis"),
+        until: Option.isSome,
+      }),
       Effect.timeoutOrElse({
         duration: "5 minutes",
         orElse: () =>
@@ -68,7 +52,8 @@ export const startKnowledgePostgres = Effect.fnUntraced(
               message: "Timed out building or starting knowledge-pg",
             })
           ),
-      })
+      }),
+      Effect.map(Option.getOrThrow)
     );
     if (status !== 0) {
       return yield* new KnowledgePostgresFailure({
@@ -103,9 +88,33 @@ export const startKnowledgePostgres = Effect.fnUntraced(
   }
 );
 
+/** Reads what the workflow's background step leaves in RUNNER_TEMP. */
+const backgroundStart = Effect.gen(function* backgroundStart() {
+  const fs = yield* FileSystem.FileSystem;
+  const temp = env["RUNNER_TEMP"] ?? "";
+  const file = path.join(temp, `${CONTAINER}.status`);
+  const text = (yield* fs.exists(file)) ? yield* fs.readFileString(file) : "";
+  return {
+    log: fs.readFileString(path.join(temp, `${CONTAINER}.log`)),
+    status: text.endsWith("\n")
+      ? Option.some(Number(text))
+      : Option.none<number>(),
+  };
+});
+
 if (isMain(import.meta.url)) {
   NodeRuntime.runMain(
-    startKnowledgePostgres(runDocker).pipe(
+    awaitKnowledgePostgres(
+      backgroundStart.pipe(Effect.map(({ status }) => status)),
+      runDocker
+    ).pipe(
+      Effect.ensuring(
+        backgroundStart.pipe(
+          Effect.flatMap(({ log }) => log),
+          Effect.flatMap(Console.log),
+          Effect.ignore
+        )
+      ),
       Effect.catchTag("KnowledgePostgresFailure", ({ code, message }) =>
         Console.error(`::error::${message}`).pipe(
           Effect.andThen(setExitCode(code))
