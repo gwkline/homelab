@@ -21,7 +21,7 @@ import {
   ChunkFormatSchema,
 } from "../../src/chunk/index.ts";
 import type { ChunkFormat } from "../../src/chunk/index.ts";
-import { classifyContent } from "../../src/git/sync.ts";
+import { classifyContent, GIT_SOURCE_KIND } from "../../src/git/sync.ts";
 import type { Logger } from "../../src/shared/log.ts";
 import { readGitHubBlob } from "./git-fetch.ts";
 import { syncGitSourceDocuments } from "./git-sync.ts";
@@ -194,6 +194,11 @@ export type PipelineSinkOutcome = typeof PipelineSinkOutcomeSchema.Type;
  * serving immediately; hard delete is a separate GC job (ADR-002 D10).
  */
 export interface PipelineSink {
+  /** Live git external ids for a source, consulted on fresh-manifest replays. */
+  listLiveDocuments?: (
+    namespace: string,
+    sourceId: string
+  ) => Promise<readonly string[]>;
   processDocumentVersion: (
     doc: PipelineDocument
   ) => Promise<PipelineSinkOutcome>;
@@ -687,12 +692,27 @@ export const createMemoryPipelineSink = (
 } => {
   const documents = new Map<string, PipelineDocument>();
   const tombstoned: string[] = [];
+  const tombstonedIds = new Set<string>();
   return {
     documents,
+    listLiveDocuments: (namespace) => {
+      const live = new Set<string>();
+      for (const doc of documents.values()) {
+        if (
+          doc.namespace === namespace &&
+          doc.source === GIT_SOURCE_KIND &&
+          !tombstonedIds.has(doc.documentId)
+        ) {
+          live.add(doc.externalId);
+        }
+      }
+      return Promise.resolve([...live].toSorted());
+    },
     processDocumentVersion: (doc) => {
       const key = `${doc.namespace}|${doc.source}|${doc.externalId}|${doc.versionId}`;
       const existed = documents.has(key);
       documents.set(key, doc);
+      tombstonedIds.delete(doc.documentId);
       if (existed) {
         return Promise.resolve({ chunks: 0, status: "ok" });
       }
@@ -712,6 +732,7 @@ export const createMemoryPipelineSink = (
     },
     tombstoneDocument: (documentId) => {
       tombstoned.push(documentId);
+      tombstonedIds.add(documentId);
       return Promise.resolve();
     },
     tombstoned,

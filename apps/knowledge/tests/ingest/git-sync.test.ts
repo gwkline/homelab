@@ -12,6 +12,7 @@ import {
   syncGitSourceDocuments,
 } from "../../server/ingest/git-sync.ts";
 import { createMemoryIngestStore } from "../../server/ingest/memory-store.ts";
+import { createMemoryPipelineSink } from "../../server/ingest/pipeline-worker.ts";
 import type { PipelineSink } from "../../server/ingest/pipeline-worker.ts";
 import type { IngestStore } from "../../server/ingest/store.ts";
 import { documentIdFor } from "../../src/git/sync.ts";
@@ -315,5 +316,103 @@ it("the default sync clones a local repository and follows changes across runs",
   );
   assert.deepEqual(sink.tombstoned, [
     documentIdFor("homelab-docs", "docs/runbook.md"),
+  ]);
+});
+
+it("fresh-manifest replay through the adapter tombstones orphan docs and spares non-git docs", async ({
+  onTestFinished,
+}) => {
+  const fixture = await fixtureRepo();
+  onTestFinished(fixture.cleanup);
+  await writeFile(
+    path.join(fixture.repoDir, "docs/legacy.md"),
+    "# Legacy\n\nOld guide.\n"
+  );
+  commitAll(fixture.repoDir, "add legacy");
+
+  const manifests = createMemoryManifestStore();
+  const sink = createMemoryPipelineSink();
+  const store = createMemoryIngestStore();
+  const config = {
+    namespace: "homelab-docs",
+    ref: "main",
+    repositoryUrl: fixture.repoDir,
+  };
+  const drainToSink = async (): Promise<void> => {
+    const jobs = await store.claim({ limit: 20, workerId: "replay-test" });
+    for (const job of jobs) {
+      if (job.payload.kind !== "document-version") {
+        continue;
+      }
+      const dv = job.payload.documentVersion;
+      await sink.processDocumentVersion({
+        content: dv.content,
+        documentId: dv.documentId,
+        externalId: dv.externalId,
+        format: "markdown",
+        namespace: dv.namespace,
+        source: dv.source,
+        title: dv.title ?? null,
+        url: dv.url ?? null,
+        versionId: dv.versionId,
+      });
+    }
+  };
+
+  // Seed a non-git document in the same namespace to verify it is untouched.
+  await sink.processDocumentVersion({
+    content: "External doc body.",
+    documentId: "url-doc-1",
+    externalId: "https://example.invalid/doc",
+    format: "text",
+    namespace: "homelab-docs",
+    source: "url",
+    title: "External",
+    url: "https://example.invalid/doc",
+    versionId: "url-doc-1-v1",
+  });
+
+  const first = await syncGitSourceDocuments({
+    config,
+    manifests,
+    sink,
+    sourceId: "homelab-docs",
+    store,
+  });
+  assert.equal(first.added, 2);
+  await drainToSink();
+
+  // Delete docs/legacy.md and wipe the manifest row (the model-switch replay recipe).
+  await rm(path.join(fixture.repoDir, "docs/legacy.md"));
+  commitAll(fixture.repoDir, "remove legacy");
+  manifests.manifests.delete(first.sourceKey);
+
+  const replay = await syncGitSourceDocuments({
+    config,
+    manifests,
+    sink,
+    sourceId: "homelab-docs",
+    store,
+  });
+  assert.equal(replay.added, 1);
+  assert.equal(replay.deleted, 1);
+  assert.deepEqual(sink.tombstoned, [
+    documentIdFor("homelab-docs", "docs/legacy.md"),
+  ]);
+  await drainToSink();
+
+  // A second fresh-manifest replay finds no remaining orphans.
+  manifests.manifests.delete(first.sourceKey);
+  const secondReplay = await syncGitSourceDocuments({
+    config,
+    manifests,
+    sink,
+    sourceId: "homelab-docs",
+    store,
+  });
+  assert.equal(secondReplay.added, 1);
+  assert.equal(secondReplay.deleted, 0);
+  assert.deepEqual(sink.tombstoned, [
+    documentIdFor("homelab-docs", "docs/legacy.md"),
   ]);
 });

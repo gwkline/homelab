@@ -10,6 +10,7 @@ import type {
 } from "@homelab/pg/fake";
 import { layer } from "@homelab/pg/live";
 import { Effect, ManagedRuntime } from "effect";
+import { SqlClient } from "effect/sql";
 import { assert } from "vitest";
 
 import { resolveEmbeddingWorkerConfig } from "../../src/embed/engine.ts";
@@ -33,6 +34,9 @@ const responder =
   ({ parameters, text }: FakeQuery) => {
     if (failOn !== undefined && text.includes(failOn)) {
       return { _tag: "error", code: "XX000", message: `${failOn} failed` };
+    }
+    if (text.startsWith("SELECT d.external_id")) {
+      return rows(["external_id"], [["docs/a.md"], ["docs/b.md"]]);
     }
     if (text.includes("ON CONFLICT (namespace, source, external_id)")) {
       return rows(["id", "version"], [[parameters[0] ?? "", "1"]]);
@@ -72,6 +76,7 @@ const sinkOver = (failOn?: string) =>
             connection.queries().map((query) => query.text.split(/\s/u)[0])
           )
           .filter((statements) => statements.length > 0),
+      queries: () => connections.flatMap((connection) => connection.queries()),
       sink: new PgKnowledgeSink(runtime, { config }),
     };
   });
@@ -161,6 +166,35 @@ it.live("manifest reads and writes are single statements", () =>
   })
 );
 
+it.live("listLiveDocuments queries git live documents for one source", () =>
+  Effect.gen(function* liveDocs() {
+    const { queries, sink } = yield* sinkOver();
+    const externalIds = yield* Effect.promise(() =>
+      sink.listLiveDocuments("homelab-docs", "source-a")
+    );
+    assert.deepEqual(externalIds, ["docs/a.md", "docs/b.md"]);
+    const [query] = queries();
+    assert.ok(query);
+    assert.deepEqual(query.parameters, ["homelab-docs", "git", "source-a"]);
+
+    const emptyNsError = yield* Effect.flip(
+      Effect.tryPromise({
+        catch: String,
+        try: () => sink.listLiveDocuments("", "source-a"),
+      })
+    );
+    assert.match(emptyNsError, /namespace/u);
+
+    const emptySourceError = yield* Effect.flip(
+      Effect.tryPromise({
+        catch: String,
+        try: () => sink.listLiveDocuments("homelab-docs", ""),
+      })
+    );
+    assert.match(emptySourceError, /source id/u);
+  })
+);
+
 const databaseUrl = process.env["DATABASE_URL"] ?? "";
 
 it.live.skipIf(databaseUrl === "")(
@@ -205,6 +239,114 @@ it.live.skipIf(databaseUrl === "")(
       assert.deepEqual(
         yield* Effect.promise(() => sink.loadManifest(id)),
         manifest
+      );
+
+      // Verify live document listing isolates source_id, skips tombstones and non-git docs.
+      const ns = `ns-${randomUUID().slice(0, 12)}`;
+      const sourceA = `src-a-${id}`;
+      const sourceB = `src-b-${id}`;
+      const liveA = {
+        ...doc,
+        documentId: `${id}-a`,
+        externalId: "docs/live-a.md",
+        namespace: ns,
+        source: "git",
+        versionId: `${id}-a-v1`,
+      };
+      const tombA = {
+        ...doc,
+        documentId: `${id}-tomb`,
+        externalId: "docs/tomb-a.md",
+        namespace: ns,
+        source: "git",
+        versionId: `${id}-tomb-v1`,
+      };
+      const liveB = {
+        ...doc,
+        documentId: `${id}-b`,
+        externalId: "docs/live-b.md",
+        namespace: ns,
+        source: "git",
+        versionId: `${id}-b-v1`,
+      };
+      const nonGit = {
+        ...doc,
+        documentId: `${id}-url`,
+        externalId: "https://example.invalid/page",
+        namespace: ns,
+        source: "url",
+        versionId: `${id}-url-v1`,
+      };
+      const unledgered = {
+        ...doc,
+        documentId: `${id}-unledgered`,
+        externalId: "docs/unledgered.md",
+        namespace: ns,
+        source: "git",
+        versionId: `${id}-unledgered-v1`,
+      };
+      for (const entry of [liveA, tombA, liveB, nonGit, unledgered]) {
+        yield* Effect.promise(() => sink.processDocumentVersion(entry));
+      }
+      yield* Effect.promise(() => sink.tombstoneDocument(tombA.documentId));
+
+      yield* Effect.promise(() =>
+        runtime.runPromise(
+          SqlClient.SqlClient.pipe(
+            Effect.flatMap((client) =>
+              Effect.all([
+                client.unsafe(
+                  `INSERT INTO ingest_document
+  (document_id, namespace, source_id, external_id, version_id, content_hash, provenance)
+VALUES ($1, $2, $3, $4, $5, $6, '{}'::jsonb)`,
+                  [
+                    `${id}-ledger-a`,
+                    ns,
+                    sourceA,
+                    liveA.externalId,
+                    liveA.versionId,
+                    "a".repeat(64),
+                  ]
+                ),
+                client.unsafe(
+                  `INSERT INTO ingest_document
+  (document_id, namespace, source_id, external_id, version_id, content_hash, provenance)
+VALUES ($1, $2, $3, $4, $5, $6, '{}'::jsonb)`,
+                  [
+                    `${id}-ledger-tomb`,
+                    ns,
+                    sourceA,
+                    tombA.externalId,
+                    tombA.versionId,
+                    "a".repeat(64),
+                  ]
+                ),
+                client.unsafe(
+                  `INSERT INTO ingest_document
+  (document_id, namespace, source_id, external_id, version_id, content_hash, provenance)
+VALUES ($1, $2, $3, $4, $5, $6, '{}'::jsonb)`,
+                  [
+                    `${id}-ledger-b`,
+                    ns,
+                    sourceB,
+                    liveB.externalId,
+                    liveB.versionId,
+                    "a".repeat(64),
+                  ]
+                ),
+              ])
+            )
+          )
+        )
+      );
+
+      assert.deepEqual(
+        yield* Effect.promise(() => sink.listLiveDocuments(ns, sourceA)),
+        ["docs/live-a.md", "docs/unledgered.md"]
+      );
+      assert.deepEqual(
+        yield* Effect.promise(() => sink.listLiveDocuments(ns, sourceB)),
+        ["docs/live-b.md", "docs/unledgered.md"]
       );
     })
 );

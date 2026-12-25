@@ -19,7 +19,10 @@ import { embeddingWorkerConfigFromEnv } from "../../src/embed/engine.ts";
 import type { EmbeddingWorkerConfig } from "../../src/embed/engine.ts";
 import { embeddingProviderFromEnv } from "../../src/embed/providers.ts";
 import type { EmbeddingEnv } from "../../src/embed/providers.ts";
-import { GitSourceManifestSchema } from "../../src/git/sync.ts";
+import {
+  GIT_SOURCE_KIND,
+  GitSourceManifestSchema,
+} from "../../src/git/sync.ts";
 import type { GitSourceManifest } from "../../src/git/sync.ts";
 import { processDocumentVersion } from "../../src/ingest/index.ts";
 import {
@@ -90,8 +93,13 @@ const ManifestRowSchema = Schema.Struct({
   entries: Schema.optionalKey(Schema.Unknown),
 });
 
+const LiveDocumentRowSchema = Schema.Struct({
+  external_id: Schema.NonEmptyString,
+});
+
 const decodeManifest = Schema.decodeUnknownResult(GitSourceManifestSchema);
 const decodeManifestRow = Schema.decodeUnknownResult(ManifestRowSchema);
+const decodeLiveDocumentRow = Schema.decodeUnknownResult(LiveDocumentRowSchema);
 const decodeDocument = Schema.decodeUnknownResult(PipelineDocumentSchema);
 const decodeDocumentId = Schema.decodeUnknownResult(Schema.NonEmptyString);
 
@@ -189,6 +197,60 @@ ON CONFLICT (source_key) DO UPDATE SET
   updated_at = now()`,
       [sourceKey, commitSha, JSON.stringify(entries)]
     );
+  }
+
+  async listLiveDocuments(
+    namespace: string,
+    sourceId: string
+  ): Promise<readonly string[]> {
+    const decodedNamespace = decodeDocumentId(namespace);
+    if (Result.isFailure(decodedNamespace)) {
+      throw knowledgeSinkError(
+        "document",
+        "knowledge-sink: live document namespace must be a non-empty string"
+      );
+    }
+    const decodedSourceId = decodeDocumentId(sourceId);
+    if (Result.isFailure(decodedSourceId)) {
+      throw knowledgeSinkError(
+        "document",
+        "knowledge-sink: live document source id must be a non-empty string"
+      );
+    }
+    const rows = await this.query(
+      `SELECT d.external_id
+FROM document d
+WHERE d.namespace = $1
+  AND d.source = $2
+  AND d.deleted_at IS NULL
+  AND (
+    EXISTS (
+      SELECT 1 FROM ingest_document idoc
+      WHERE idoc.namespace = d.namespace
+        AND idoc.source_id = $3
+        AND idoc.external_id = d.external_id
+    )
+    OR NOT EXISTS (
+      SELECT 1 FROM ingest_document idoc
+      WHERE idoc.namespace = d.namespace
+        AND idoc.external_id = d.external_id
+    )
+  )
+ORDER BY d.external_id ASC`,
+      [decodedNamespace.success, GIT_SOURCE_KIND, decodedSourceId.success]
+    );
+    const externalIds: string[] = [];
+    for (const row of rows) {
+      const decoded = decodeLiveDocumentRow(row);
+      if (Result.isFailure(decoded)) {
+        throw knowledgeSinkError(
+          "document",
+          "knowledge-sink: live document row did not decode"
+        );
+      }
+      externalIds.push(decoded.success.external_id);
+    }
+    return externalIds;
   }
 
   async processDocumentVersion(

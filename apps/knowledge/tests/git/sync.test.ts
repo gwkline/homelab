@@ -899,3 +899,119 @@ it("a large change streams through a bounded read window", async () => {
     `held ${peakHeld} blobs at once; the window is ${SYNC_READ_CONCURRENCY}`
   );
 });
+
+it("plan emits deterministic orphan deletions for known-live paths without pairing renames", async () => {
+  const ops = await Effect.runPromise(
+    planGitSource(
+      { commitSha: null, entries: {}, sourceKey: "k" },
+      [
+        { blobHash: "a".repeat(40), path: "docs/kept.md", size: 10 },
+        { blobHash: "b".repeat(40), path: "docs/new.md", size: 10 },
+      ],
+      NAMESPACE,
+      [
+        "docs/z-removed.md",
+        "docs/kept.md",
+        "docs/a-removed.md",
+        "docs/z-removed.md",
+      ]
+    )
+  );
+  assert.deepEqual(
+    ops.map((op) => ({
+      blobHash: op.blobHash,
+      kind: op.kind,
+      path: op.kind === "renamed" ? op.toPath : op.path,
+    })),
+    [
+      { blobHash: "a".repeat(40), kind: "added", path: "docs/kept.md" },
+      { blobHash: "b".repeat(40), kind: "added", path: "docs/new.md" },
+      { blobHash: null, kind: "deleted", path: "docs/a-removed.md" },
+      { blobHash: null, kind: "deleted", path: "docs/z-removed.md" },
+    ]
+  );
+  const deletes = ops.filter((op) => op.kind === "deleted");
+  for (const op of deletes) {
+    assert.equal(op.previous, null);
+    assert.equal(op.documentId, documentIdFor(NAMESPACE, op.path));
+  }
+});
+
+it("fresh-manifest replay tombstones removed and now-skipped docs idempotently", async ({
+  onTestFinished,
+}) => {
+  const fixture = await createFixtureRepository();
+  onTestFinished(fixture.cleanup);
+  const store = createInMemoryGitSourceStore();
+  let liveLookups = 0;
+  const { listLiveExternalIds } = store;
+  assert.ok(listLiveExternalIds, "in-memory store lists live external ids");
+  const trackedStore = {
+    ...store,
+    listLiveExternalIds: (namespace: string) => {
+      liveLookups += 1;
+      return listLiveExternalIds(namespace);
+    },
+  };
+  const config = sourceConfig(fixture.repoDir);
+
+  const first = await Effect.runPromise(
+    syncGitSource(makeRepository(fixture.repoDir), trackedStore, config)
+  );
+  assert.equal(first.added, 4);
+  assert.equal(first.deleted, 0);
+  assert.equal(liveLookups, 1);
+
+  // Routine incremental sync with an existing manifest does not query live ids.
+  const incremental = await Effect.runPromise(
+    syncGitSource(makeRepository(fixture.repoDir), trackedStore, config)
+  );
+  assert.equal(incremental.unchanged, 4);
+  assert.equal(liveLookups, 1);
+
+  // Remove one path and turn another previously-text path into an empty file,
+  // then delete the manifest row to simulate a model-switch replay.
+  await rm(path.join(fixture.repoDir, "notes.txt"));
+  await writeFile(path.join(fixture.repoDir, "src/app.ts"), "");
+  const secondCommit = commitAll(fixture.repoDir, "remove and empty");
+  store.manifests.delete(first.sourceKey);
+
+  const replay = await Effect.runPromise(
+    syncGitSource(makeRepository(fixture.repoDir), trackedStore, config)
+  );
+  assert.equal(liveLookups, 2);
+  assert.equal(replay.added, 2);
+  assert.equal(replay.deleted, 1);
+  assert.equal(replay.renamed, 0);
+  assert.equal(replay.commitSha, secondCommit);
+
+  const removedId = documentIdFor(NAMESPACE, "notes.txt");
+  const emptiedId = documentIdFor(NAMESPACE, "src/app.ts");
+  assert.equal(store.documents.has(removedId), false);
+  assert.equal(store.documents.has(emptiedId), false);
+  assert.equal(store.documents.size, 2);
+
+  const removedTombstone = store.tombstones.find(
+    (entry) => entry.documentId === removedId
+  );
+  assert.ok(removedTombstone);
+  assert.equal(removedTombstone.blobHash, null);
+  assert.equal(removedTombstone.contentHash, null);
+  assert.equal(removedTombstone.version, null);
+  assert.equal(removedTombstone.renamedTo, null);
+  assert.equal(removedTombstone.tombstoneCommitSha, secondCommit);
+
+  const emptiedTombstone = store.tombstones.find(
+    (entry) => entry.documentId === emptiedId
+  );
+  assert.ok(emptiedTombstone);
+  assert.equal(emptiedTombstone.tombstoneCommitSha, secondCommit);
+
+  // Deleting the manifest and replaying again is a clean no-op for deletions.
+  store.manifests.delete(first.sourceKey);
+  const secondReplay = await Effect.runPromise(
+    syncGitSource(makeRepository(fixture.repoDir), trackedStore, config)
+  );
+  assert.equal(secondReplay.added, 2);
+  assert.equal(secondReplay.deleted, 0);
+});
