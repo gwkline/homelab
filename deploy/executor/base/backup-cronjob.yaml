@@ -1,0 +1,111 @@
+# Nightly offsite backup of the executor data PVC (data-executor-0, local-path)
+# to the same Backblaze B2 bucket as nas-backup, under its own restic repo path
+# /restic-executor. That PVC holds every OAuth connection, app install and the
+# PGlite database; losing it loses the instance (README). The 03:17 schedule is
+# offset from pg-backup (02:30) and nas-backup (Mondays 03:30).
+# The volume is mounted read-only here while the executor pod holds it
+# read-write: local-path is a plain node directory, so a concurrent read-only
+# mount is safe, and the PV's node affinity already pins this pod to the
+# volume's node (RWO, same node as the executor pod) — no nodeSelector needed.
+# The snapshot is crash-consistent, not transactional: PGlite is an embedded
+# database and may be caught mid-write, the same tradeoff nas-backup makes.
+# RPO is at most 24h; executor's own startup is the repair path.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: executor-backup
+  namespace: agents
+  labels:
+    app: executor-backup
+spec:
+  schedule: "17 3 * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 60
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      # The whole 5Gi PVC at the capped 4000 KiB/s seeds in ~22 min; 1h is
+      # comfortably past that even on a first run.
+      activeDeadlineSeconds: 3600
+      backoffLimit: 2
+      template:
+        metadata:
+          labels:
+            app: executor-backup
+        spec:
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: restic
+              image: docker.io/restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: [ALL]
+                readOnlyRootFilesystem: true
+              resources:
+                requests: { cpu: 100m, memory: 256Mi }
+                limits: { cpu: "2", memory: 1Gi }
+              env:
+                - name: B2_ACCOUNT_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: executor-backup-b2
+                      key: keyID
+                - name: B2_ACCOUNT_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: executor-backup-b2
+                      key: appKey
+                # Same bucket as nas-backup, distinct repo path (nas-backup's
+                # is /restic-nas): independent repos, no shared snapshots, so
+                # a corrupted snapshot in one cannot propagate to the other.
+                - name: RESTIC_REPOSITORY
+                  value: "b2:gwkline-homelab-nas:/restic-executor"
+                - name: RESTIC_PASSWORD_FILE
+                  value: /etc/restic/password
+                - name: RESTIC_CACHE_DIR
+                  value: /cache
+              command: ["/bin/sh", "-c"]
+              args:
+                - |
+                  set -eu
+                  restic init 2>/dev/null || true
+                  # 4000 KiB/s ~= 32 Mbps, the same uplink-politeness cap as
+                  # nas-backup, so a first seed cannot starve remote sessions.
+                  restic backup /data --limit-upload 4000 --verbose=1
+                  # The repo is at most 5 GiB, so unlike nas-backup's monthly
+                  # verify/prune split, forgetting with --prune nightly is
+                  # free and no unreferenced data is ever stored.
+                  restic forget --keep-within 90d --prune --verbose=1
+              volumeMounts:
+                - { name: cache, mountPath: /cache }
+                # Read-only mount of the live PVC; see the header comment.
+                - { name: data, mountPath: /data, readOnly: true }
+                - {
+                    name: restic-password,
+                    mountPath: /etc/restic,
+                    readOnly: true,
+                  }
+                - { name: tmp, mountPath: /tmp }
+          volumes:
+            - name: cache
+              emptyDir:
+                sizeLimit: 1Gi
+            - name: data
+              persistentVolumeClaim:
+                claimName: data-executor-0
+                readOnly: true
+            - name: restic-password
+              secret:
+                secretName: executor-backup-restic
+                items:
+                  - { key: password, path: password }
+            - name: tmp
+              emptyDir: {}

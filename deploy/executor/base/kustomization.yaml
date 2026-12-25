@@ -14,6 +14,8 @@ resources:
   - ingress.yaml
   - pat.yaml
   - oauth-clients.yaml
+  - backup-cronjob.yaml
+  - backup-secrets.yaml
 
 components:
   - ../../components/labels
