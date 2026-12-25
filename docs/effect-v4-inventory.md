@@ -28,8 +28,7 @@ Accounting for every in-scope file before the rebuild (see the draft PR descript
 | File | Role | Tests | Disposition |
 | --- | --- | --- | --- |
 | `src/schema/` | numbered migrations, corpus statement builders | src/schema/*.test.ts | Effect modules |
-| `src/shared/pg-pool.ts` | pool | pg-pool tests | replace with `effect/sql` PgClient (behaviour parity via integration tests) |
-| `src/git-source.ts` (1625) | incremental git sync → document versions | git-source.test.ts (1202) | port (git via ChildProcess service) |
+| `src/git/` | incremental git sync → document versions | git-source.test.ts, tests/git/ | Effect modules (git via ChildProcess service) |
 | `src/chunk/` | deterministic chunking + anchors | src/chunk/chunk.test.ts | Effect modules |
 | `src/embed/` | providers + batched retrying engine | src/embed/*.test.ts | Effect modules |
 | `src/ingest/` | processDocumentVersion | src/ingest/pipeline.test.ts | Effect modules |

@@ -21,7 +21,7 @@ import {
   ChunkFormatSchema,
 } from "../../src/chunk/index.ts";
 import type { ChunkFormat } from "../../src/chunk/index.ts";
-import { classifyContent } from "../../src/git-source.ts";
+import { classifyContent } from "../../src/git/sync.ts";
 import type { Logger } from "../../src/shared/log.ts";
 import { readGitHubBlob } from "./git-fetch.ts";
 import { syncGitSourceDocuments } from "./git-sync.ts";

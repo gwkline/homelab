@@ -1,19 +1,19 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { test } from "node:test";
 
+import { it } from "@effect/vitest";
 import { Effect } from "effect";
-import type { Pool } from "pg";
 
 import { createFixtureHandler } from "../../server/ingest/fixture-worker.ts";
 import { PgIngestStore } from "../../server/ingest/pg-store.ts";
-import type { QueueDbClient } from "../../server/ingest/pg-store.ts";
 import { runWorkerCycle } from "../../server/ingest/worker.ts";
+import { sqlQuery } from "../../server/postgres.ts";
+import type { SqlQuery } from "../../server/postgres.ts";
 import {
   KNOWLEDGE_SCHEMA_VERSION,
   readSchemaVersionWith,
 } from "../../src/schema/index.ts";
-import { migrateDatabase } from "../live-fixtures.ts";
+import { makeTestSql, migrateDatabase } from "../live-fixtures.ts";
 import { makeIngestInput, makeWorkerConfig, noopLogger } from "./helpers.ts";
 /**
  * Live-Postgres queue tests, run only when DATABASE_URL is set. Covers what
@@ -23,18 +23,6 @@ import { makeIngestInput, makeWorkerConfig, noopLogger } from "./helpers.ts";
  */
 
 const hasLiveDb = Boolean(process.env["DATABASE_URL"]);
-
-const createPgPool = async (connectionString: string): Promise<Pool> => {
-  const { default: pg } = await import("pg");
-  return new pg.Pool({ connectionString });
-};
-
-const wrapClient = (pool: Pool): QueueDbClient => ({
-  query: async (text, params) => {
-    const result = await pool.query(text, params);
-    return { rows: (result.rows ?? []) as Record<string, unknown>[] };
-  },
-});
 
 const testInput = (run: string, index: number) =>
   makeIngestInput({
@@ -53,17 +41,19 @@ const testInput = (run: string, index: number) =>
     version: { commit: `c${index}`, versionId: `v${index}` },
   });
 
-const cleanupRun = async (pool: Pool, run: string): Promise<void> => {
+const cleanupRun = async (query: SqlQuery, run: string): Promise<void> => {
   const prefix = `${run}-%`;
-  await pool.query("DELETE FROM ingest_job WHERE source_id LIKE $1", [
-    `${prefix}%`,
-  ]);
-  await pool.query("DELETE FROM ingest_document WHERE source_id LIKE $1", [
-    `${prefix}%`,
-  ]);
-  await pool.query("DELETE FROM ingest_source WHERE source_id LIKE $1", [
-    `${prefix}%`,
-  ]);
+  await Effect.runPromise(
+    Effect.gen(function* cleanup() {
+      yield* query("DELETE FROM ingest_job WHERE source_id LIKE $1", [prefix]);
+      yield* query("DELETE FROM ingest_document WHERE source_id LIKE $1", [
+        prefix,
+      ]);
+      yield* query("DELETE FROM ingest_source WHERE source_id LIKE $1", [
+        prefix,
+      ]);
+    })
+  );
 };
 
 /** Drain-claim loop for one racer: claim until the queue is empty. */
@@ -82,81 +72,82 @@ const claimLoop = async (
   return claimed;
 };
 
-test(
+it.skipIf(!hasLiveDb)(
   "live postgres: schema applies and the store pings",
-  { skip: hasLiveDb ? false : "DATABASE_URL is not set" },
   async () => {
     const databaseUrl = process.env["DATABASE_URL"] ?? "";
-    const pool = await createPgPool(databaseUrl);
+    const runtime = await makeTestSql(databaseUrl);
+    const query = sqlQuery(runtime);
     try {
-      const store = new PgIngestStore(wrapClient(pool));
+      const store = new PgIngestStore(query);
       await migrateDatabase(databaseUrl);
       await store.ping();
       assert.equal(
-        await Effect.runPromise(
-          readSchemaVersionWith((text) =>
-            Effect.promise(() => wrapClient(pool).query(text, [])).pipe(
-              Effect.map(({ rows }) => rows)
-            )
-          )
-        ),
+        await Effect.runPromise(readSchemaVersionWith(query)),
         KNOWLEDGE_SCHEMA_VERSION
       );
     } finally {
-      await pool.end();
+      await runtime.dispose();
     }
   }
 );
 
-test(
+it.skipIf(!hasLiveDb)(
   "live postgres: concurrent claims never hand one job to two workers",
-  { skip: hasLiveDb ? false : "DATABASE_URL is not set" },
   async () => {
     const databaseUrl = process.env["DATABASE_URL"] ?? "";
     const run = randomUUID().slice(0, 8);
-    const pool = await createPgPool(databaseUrl);
+    const runtime = await makeTestSql(databaseUrl);
+    const query = sqlQuery(runtime);
     try {
-      const store = new PgIngestStore(wrapClient(pool));
+      const store = new PgIngestStore(query);
       await migrateDatabase(databaseUrl);
       for (let i = 0; i < 12; i += 1) {
         await store.enqueueIngest(testInput(run, i));
       }
       // Three independent connections race for the same rows.
-      const pools = [
-        await createPgPool(databaseUrl),
-        await createPgPool(databaseUrl),
-        await createPgPool(databaseUrl),
+      const replicas = [
+        await makeTestSql(databaseUrl),
+        await makeTestSql(databaseUrl),
+        await makeTestSql(databaseUrl),
       ];
-      const racers = pools.map((p, index) =>
-        claimLoop(new PgIngestStore(wrapClient(p)), `race-worker-${index}`)
-      );
-      const results = await Promise.all(racers);
-      const all = results.flat().toSorted();
-      assert.equal(all.length, 12, "every job claimed exactly once in total");
-      assert.equal(
-        new Set(all).size,
-        12,
-        "no job was claimed by two workers (FOR UPDATE SKIP LOCKED)"
-      );
-      for (const p of pools) {
-        await p.end();
+      try {
+        const racers = replicas.map((replica, index) =>
+          claimLoop(
+            new PgIngestStore(sqlQuery(replica)),
+            `race-worker-${index}`
+          )
+        );
+        const results = await Promise.all(racers);
+        const all = results.flat().toSorted();
+        assert.equal(all.length, 12, "every job claimed exactly once in total");
+        assert.equal(
+          new Set(all).size,
+          12,
+          "no job was claimed by two workers (FOR UPDATE SKIP LOCKED)"
+        );
+      } finally {
+        await Promise.all(replicas.map((replica) => replica.dispose()));
       }
     } finally {
-      await cleanupRun(pool, run);
-      await pool.end();
+      try {
+        await cleanupRun(query, run);
+      } finally {
+        await runtime.dispose();
+      }
     }
   }
 );
 
-test(
+it.skipIf(!hasLiveDb)(
   "live postgres: duplicate requests collapse to one job row",
-  { skip: hasLiveDb ? false : "DATABASE_URL is not set" },
   async () => {
     const databaseUrl = process.env["DATABASE_URL"] ?? "";
     const run = randomUUID().slice(0, 8);
-    const pool = await createPgPool(databaseUrl);
+    const runtime = await makeTestSql(databaseUrl);
+    const query = sqlQuery(runtime);
     try {
-      const store = new PgIngestStore(wrapClient(pool));
+      const store = new PgIngestStore(query);
       await migrateDatabase(databaseUrl);
       const input = testInput(run, 0);
       const sequential = await store.enqueueIngest(input);
@@ -175,27 +166,32 @@ test(
       ]);
       assert.equal(a.job.jobId, sequential.job.jobId);
       assert.equal(b.job.jobId, sequential.job.jobId);
-      const counted = await pool.query(
-        "SELECT COUNT(*)::int AS n FROM ingest_job WHERE idempotency_key = $1",
-        [a.job.idempotencyKey]
+      const counted = await Effect.runPromise(
+        query(
+          "SELECT COUNT(*)::int AS n FROM ingest_job WHERE idempotency_key = $1",
+          [a.job.idempotencyKey]
+        )
       );
-      assert.equal(counted.rows[0]?.["n"], 1);
+      assert.equal(counted[0]?.["n"], 1);
     } finally {
-      await cleanupRun(pool, run);
-      await pool.end();
+      try {
+        await cleanupRun(query, run);
+      } finally {
+        await runtime.dispose();
+      }
     }
   }
 );
 
-test(
+it.skipIf(!hasLiveDb)(
   "live postgres: failed attempts retry with backoff and dead-letter",
-  { skip: hasLiveDb ? false : "DATABASE_URL is not set" },
   async () => {
     const databaseUrl = process.env["DATABASE_URL"] ?? "";
     const run = randomUUID().slice(0, 8);
-    const pool = await createPgPool(databaseUrl);
+    const runtime = await makeTestSql(databaseUrl);
+    const query = sqlQuery(runtime);
     try {
-      const store = new PgIngestStore(wrapClient(pool), {
+      const store = new PgIngestStore(query, {
         defaultMaxAttempts: 2,
       });
       await migrateDatabase(databaseUrl);
@@ -232,21 +228,24 @@ test(
         "a dead job cannot be completed"
       );
     } finally {
-      await cleanupRun(pool, run);
-      await pool.end();
+      try {
+        await cleanupRun(query, run);
+      } finally {
+        await runtime.dispose();
+      }
     }
   }
 );
 
-test(
+it.skipIf(!hasLiveDb)(
   "live postgres: crash recovery re-runs the job without double-publishing",
-  { skip: hasLiveDb ? false : "DATABASE_URL is not set" },
   async () => {
     const databaseUrl = process.env["DATABASE_URL"] ?? "";
     const run = randomUUID().slice(0, 8);
-    const pool = await createPgPool(databaseUrl);
+    const runtime = await makeTestSql(databaseUrl);
+    const query = sqlQuery(runtime);
     try {
-      const store = new PgIngestStore(wrapClient(pool));
+      const store = new PgIngestStore(query);
       await migrateDatabase(databaseUrl);
       const input = testInput(run, 0);
       const { job } = await store.enqueueIngest(input);
@@ -263,9 +262,11 @@ test(
         true
       );
       // Simulate the crash: no heartbeat, no completion.
-      await pool.query(
-        "UPDATE ingest_job SET heartbeat_at = now() - interval '2 hours' WHERE id = $1",
-        [job.jobId]
+      await Effect.runPromise(
+        query(
+          "UPDATE ingest_job SET heartbeat_at = now() - interval '2 hours' WHERE id = $1",
+          [job.jobId]
+        )
       );
       assert.equal(await store.recoverStale(3600), 1);
       const reset = await store.getJob(job.jobId);
@@ -287,31 +288,36 @@ test(
         0,
         "the re-run published nothing new (idempotent version identity)"
       );
-      const published = await pool.query(
-        "SELECT COUNT(*)::int AS n FROM ingest_document WHERE source_id = $1",
-        [input.source.sourceId]
+      const published = await Effect.runPromise(
+        query(
+          "SELECT COUNT(*)::int AS n FROM ingest_document WHERE source_id = $1",
+          [input.source.sourceId]
+        )
       );
       assert.equal(
-        published.rows[0]?.["n"],
+        published[0]?.["n"],
         1,
         "exactly one document version exists after crash recovery"
       );
     } finally {
-      await cleanupRun(pool, run);
-      await pool.end();
+      try {
+        await cleanupRun(query, run);
+      } finally {
+        await runtime.dispose();
+      }
     }
   }
 );
 
-test(
+it.skipIf(!hasLiveDb)(
   "live postgres: the fixture worker drains jobs end to end",
-  { skip: hasLiveDb ? false : "DATABASE_URL is not set" },
   async () => {
     const databaseUrl = process.env["DATABASE_URL"] ?? "";
     const run = randomUUID().slice(0, 8);
-    const pool = await createPgPool(databaseUrl);
+    const runtime = await makeTestSql(databaseUrl);
+    const query = sqlQuery(runtime);
     try {
-      const store = new PgIngestStore(wrapClient(pool));
+      const store = new PgIngestStore(query);
       await migrateDatabase(databaseUrl);
       for (let i = 0; i < 4; i += 1) {
         await store.enqueueIngest(testInput(run, i));
@@ -342,21 +348,24 @@ test(
         "getSource is null for unknown ids"
       );
     } finally {
-      await cleanupRun(pool, run);
-      await pool.end();
+      try {
+        await cleanupRun(query, run);
+      } finally {
+        await runtime.dispose();
+      }
     }
   }
 );
 
-test(
+it.skipIf(!hasLiveDb)(
   "live postgres: finished jobs drop their text, and old ones are pruned",
-  { skip: hasLiveDb ? false : "DATABASE_URL is not set" },
   async () => {
     const databaseUrl = process.env["DATABASE_URL"] ?? "";
     const run = randomUUID().slice(0, 8);
-    const pool = await createPgPool(databaseUrl);
+    const runtime = await makeTestSql(databaseUrl);
+    const query = sqlQuery(runtime);
     try {
-      const store = new PgIngestStore(wrapClient(pool));
+      const store = new PgIngestStore(query);
       await migrateDatabase(databaseUrl);
       const sourceId = `${run}-source`;
       const version = (n: number) => ({
@@ -378,24 +387,31 @@ test(
         });
       }
       const ids = [older.job.jobId, newer.job.jobId];
-      const { rows } = await pool.query(
-        "SELECT payload FROM ingest_job WHERE id = ANY($1) ORDER BY id",
-        [ids]
+      const rows = await Effect.runPromise(
+        query(
+          `SELECT payload->'documentVersion' ? 'content' AS has_content,
+                payload->'documentVersion'->>'documentId' AS document_id
+          FROM ingest_job WHERE id = ANY($1) ORDER BY id`,
+          [ids]
+        )
       );
       assert.equal(rows.length, 2);
       for (const row of rows) {
-        const documentVersion = row["payload"]?.documentVersion;
-        assert.equal(documentVersion?.content, undefined, "text is dropped");
-        assert.ok(documentVersion?.documentId, "metadata stays");
+        assert.equal(row["has_content"], false, "text is dropped");
+        assert.ok(row["document_id"], "metadata stays");
       }
 
-      await pool.query(
-        "UPDATE ingest_job SET finished_at = now() - make_interval(days => $2) WHERE id = $1",
-        [older.job.jobId, 30]
+      await Effect.runPromise(
+        query(
+          "UPDATE ingest_job SET finished_at = now() - make_interval(days => $2) WHERE id = $1",
+          [older.job.jobId, 30]
+        )
       );
-      await pool.query(
-        "UPDATE ingest_job SET finished_at = now() - make_interval(days => $2) WHERE id = $1",
-        [newer.job.jobId, 29]
+      await Effect.runPromise(
+        query(
+          "UPDATE ingest_job SET finished_at = now() - make_interval(days => $2) WHERE id = $1",
+          [newer.job.jobId, 29]
+        )
       );
       await store.pruneFinished(14);
       assert.equal(await store.getJob(older.job.jobId), null);
@@ -405,8 +421,11 @@ test(
         "the source's latest sync survives the prune"
       );
     } finally {
-      await cleanupRun(pool, run);
-      await pool.end();
+      try {
+        await cleanupRun(query, run);
+      } finally {
+        await runtime.dispose();
+      }
     }
   }
 );

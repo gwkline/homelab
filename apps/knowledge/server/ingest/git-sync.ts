@@ -5,15 +5,20 @@
  * manifest keeps incremental syncs to changed blobs only.
  */
 
-import { Data, Result, Schema } from "effect";
+import { Data, Effect, Schema } from "effect";
 
-import { buildIngestJob, syncGitRepository } from "../../src/git-source.ts";
+import {
+  GitRepositoryLive,
+  syncGitRepository,
+} from "../../src/git/repository.ts";
+import { gitSourceError } from "../../src/git/sync.ts";
 import type {
   GitSourceConfig,
   GitSourceManifest,
   GitSourceStore,
   GitSyncReport,
-} from "../../src/git-source.ts";
+} from "../../src/git/sync.ts";
+import { buildIngestJob } from "../../src/git/versions.ts";
 import type { PipelineSink } from "./pipeline-worker.ts";
 import type { IngestStore } from "./store.ts";
 import { DocumentVersionPayloadSchema } from "./store.ts";
@@ -73,7 +78,13 @@ export const createMemoryManifestStore = (): GitManifestStore & {
   };
 };
 
-const decodePayload = Schema.decodeUnknownResult(DocumentVersionPayloadSchema);
+const decodePayload = Schema.decodeUnknownEffect(DocumentVersionPayloadSchema);
+
+const storeFailure = (cause: unknown) =>
+  gitSourceError(
+    "store",
+    cause instanceof Error ? cause.message : String(cause)
+  );
 
 /** Run one git-source sync, bridging its output onto the queue and sink. */
 export const syncGitSourceDocuments = async (
@@ -91,30 +102,50 @@ export const syncGitSourceDocuments = async (
     );
   }
   const gitSourceStore: GitSourceStore = {
-    loadManifest: (sourceKey) => deps.manifests.loadManifest(sourceKey),
-    saveManifest: (manifest) => deps.manifests.saveManifest(manifest),
-    tombstoneDocument: async (tombstone) => {
-      await deps.sink.tombstoneDocument(tombstone.documentId);
-    },
-    upsertDocument: async (document) => {
-      const job = buildIngestJob(document);
+    loadManifest: (sourceKey) =>
+      Effect.tryPromise({
+        catch: storeFailure,
+        try: () => deps.manifests.loadManifest(sourceKey),
+      }),
+    saveManifest: (manifest) =>
+      Effect.tryPromise({
+        catch: storeFailure,
+        try: () => deps.manifests.saveManifest(manifest),
+      }),
+    tombstoneDocument: (tombstone) =>
+      Effect.tryPromise({
+        catch: storeFailure,
+        try: () => deps.sink.tombstoneDocument(tombstone.documentId),
+      }).pipe(Effect.asVoid),
+    upsertDocument: Effect.fnUntraced(function* upsert(document) {
+      const job = yield* buildIngestJob(document);
       // The queue decodes a `document-version` payload on the way in; decode
       // it here first so a malformed payload is this adapter's typed error
       // rather than a cast the type system cannot check.
-      const payload = decodePayload(job.payload);
-      if (Result.isFailure(payload)) {
-        throw gitSyncError(
-          "decode",
-          `git-sync: document ${JSON.stringify(document.documentId)} produced a payload the queue cannot read`
-        );
-      }
-      await deps.store.enqueueDocumentVersion(payload.success, deps.sourceId);
-    },
+      const payload = yield* decodePayload(job.payload).pipe(
+        Effect.mapError(() =>
+          gitSourceError(
+            "decode",
+            `git-sync: document ${JSON.stringify(document.documentId)} produced a payload the queue cannot read`
+          )
+        )
+      );
+      yield* Effect.tryPromise({
+        catch: storeFailure,
+        try: () => deps.store.enqueueDocumentVersion(payload, deps.sourceId),
+      });
+    }),
   };
-  const gitSync = deps.gitSync ?? syncGitRepository;
-  return await gitSync(gitSourceStore, {
+  const config = {
     namespace: deps.config.namespace,
     ref: deps.config.ref,
     repositoryUrl,
-  });
+  };
+  return deps.gitSync === undefined
+    ? await Effect.runPromise(
+        syncGitRepository(gitSourceStore, config).pipe(
+          Effect.provide(GitRepositoryLive)
+        )
+      )
+    : await deps.gitSync(gitSourceStore, config);
 };

@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { test } from "node:test";
 
+import { it } from "@effect/vitest";
 import { Schema } from "effect";
 
 import {
@@ -190,7 +190,7 @@ const options = (overrides: Partial<SearchOptions> = {}): SearchOptions => ({
 const ids = (candidates: readonly { chunk: { chunkId: string } }[]): string[] =>
   candidates.map((candidate) => candidate.chunk.chunkId);
 
-test("bm25 ranks only live, in-namespace chunks with a positive score", async () => {
+it("bm25 ranks only live, in-namespace chunks with a positive score", async () => {
   const store = new MemoryStore({ documents: corpus() });
   const result = await store.search(options({ query: "postgres" }));
 
@@ -203,7 +203,7 @@ test("bm25 ranks only live, in-namespace chunks with a positive score", async ()
   assert.deepEqual(ids(result.vector), [], "no embedding means no vector");
 });
 
-test("includeSuperseded re-admits superseded chunks, never deleted ones", async () => {
+it("includeSuperseded re-admits superseded chunks, never deleted ones", async () => {
   const store = new MemoryStore({ documents: corpus() });
   const result = await store.search(
     options({
@@ -219,7 +219,7 @@ test("includeSuperseded re-admits superseded chunks, never deleted ones", async 
   );
 });
 
-test("tag and source filters are conjunctive", async () => {
+it("tag and source filters are conjunctive", async () => {
   const store = new MemoryStore({ documents: corpus() });
 
   const tagged = await store.search(
@@ -251,7 +251,7 @@ test("tag and source filters are conjunctive", async () => {
   assert.deepEqual(ids(sourced.bm25), ["chunk-b1"]);
 });
 
-test("bm25 orders by score, breaks ties by chunk id, and honours the window", async () => {
+it("bm25 orders by score, breaks ties by chunk id, and honours the window", async () => {
   const store = new MemoryStore({
     documents: [
       document({
@@ -293,7 +293,7 @@ test("bm25 orders by score, breaks ties by chunk id, and honours the window", as
   );
 });
 
-test("the vector channel ranks by cosine and skips unembedded chunks", async () => {
+it("the vector channel ranks by cosine and skips unembedded chunks", async () => {
   const store = new MemoryStore({ documents: corpus() });
   const result = await store.search(
     options({ query: "zzzz", queryEmbedding: [1, 0] })
@@ -313,7 +313,7 @@ test("the vector channel ranks by cosine and skips unembedded chunks", async () 
   );
 });
 
-test("embedQuery normalises, is deterministic, and abstains on no tokens", () => {
+it("embedQuery normalises, is deterministic, and abstains on no tokens", () => {
   const store = new MemoryStore({ documents: [] });
 
   assert.equal(store.embedQuery("!!!"), null, "no tokens means no direction");
@@ -332,7 +332,7 @@ test("embedQuery normalises, is deterministic, and abstains on no tokens", () =>
   );
 });
 
-test("a chunk without anchors cannot be constructed", () => {
+it("a chunk without anchors cannot be constructed", () => {
   assert.throws(
     () =>
       new MemoryStore({
@@ -355,7 +355,7 @@ test("a chunk without anchors cannot be constructed", () => {
   );
 });
 
-test("the search boundary refuses impossible options", () => {
+it("the search boundary refuses impossible options", () => {
   const base = {
     filters: { includeSuperseded: false, sourceIds: [], tags: [] },
     limitPerChannel: 1,
@@ -377,7 +377,7 @@ test("the search boundary refuses impossible options", () => {
   }
 });
 
-test("document inputs are decoded before they reach the store", () => {
+it("document inputs are decoded before they reach the store", () => {
   const decode = Schema.decodeUnknownResult(MemoryStoreOptionsSchema);
   assert.equal(decode({ documents: [document()] })._tag, "Success");
   const unknownKind = {
@@ -387,9 +387,11 @@ test("document inputs are decoded before they reach the store", () => {
   assert.equal(decode({ documents: [unknownKind] })._tag, "Failure");
 });
 
-test("the seed file loads documents and rejects malformed files", async (t) => {
+it("the seed file loads documents and rejects malformed files", async ({
+  onTestFinished,
+}) => {
   const dir = await mkdtemp(path.join(tmpdir(), "retrieval-seed-"));
-  t.after(() => rm(dir, { force: true, recursive: true }));
+  onTestFinished(() => rm(dir, { force: true, recursive: true }));
   const good = path.join(dir, "seed.json");
   await writeFile(good, JSON.stringify({ documents: corpus() }));
 

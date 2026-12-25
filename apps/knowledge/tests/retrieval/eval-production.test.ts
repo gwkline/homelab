@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
 
+import { it } from "@effect/vitest";
 import { Effect } from "effect";
 
 import {
@@ -9,14 +9,14 @@ import {
   EVAL_DOCS,
 } from "../../eval/corpus.ts";
 import { mrrAtK, recallAtK } from "../../eval/metrics.ts";
-import { sqlLayer } from "../../server/postgres.ts";
+import { sqlQuery } from "../../server/postgres.ts";
 import { createApp } from "../../server/retrieval/app.ts";
 import { baseConfig } from "../../server/retrieval/config.ts";
 import { PgRetrievalStore } from "../../server/retrieval/pg-store.ts";
 import { resolveEmbeddingWorkerConfig } from "../../src/embed/engine.ts";
 import { createFakeEmbeddingProvider } from "../../src/embed/providers.ts";
 import { processDocumentVersion } from "../../src/ingest/index.ts";
-import { migrateDatabase } from "../live-fixtures.ts";
+import { makeTestSql, migrateDatabase } from "../live-fixtures.ts";
 import { hasLiveDb, withFreshDatabase } from "./live-db.ts";
 
 /**
@@ -41,26 +41,17 @@ const silent = {
   warn: (): void => undefined,
 };
 
-test(
+it.skipIf(!hasLiveDb)(
   "production retrieval meets the eval floors on the eval corpus",
-  { skip: hasLiveDb ? false : "DATABASE_URL is not set", timeout: 120_000 },
+  { timeout: 120_000 },
   async () => {
     await withFreshDatabase(async (url) => {
-      const { default: pg } = await import("pg");
-      const pool = new pg.Pool({ connectionString: url });
+      const sql = await makeTestSql(url);
       try {
         await migrateDatabase(url);
         const provider = await Effect.runPromise(createFakeEmbeddingProvider());
         const titles = new Map(EVAL_DOCS.map((doc) => [doc.id, doc.title]));
-        const sql = await Effect.runPromise(
-          sqlLayer({
-            applicationName: "knowledge-eval",
-            max: 2,
-            statementTimeoutMs: 30_000,
-            url,
-          })
-        );
-        await Effect.runPromise(
+        await sql.runPromise(
           Effect.gen(function* ingestCorpus() {
             const config = yield* resolveEmbeddingWorkerConfig({ provider });
             for (const chunk of EVAL_CHUNKS) {
@@ -78,12 +69,12 @@ test(
                 { config }
               );
             }
-          }).pipe(Effect.provide(sql))
+          })
         );
         const app = createApp({
           config: baseConfig(TOKEN, { defaultNamespace: NAMESPACE }),
           logger: silent,
-          store: new PgRetrievalStore(pool, { provider }),
+          store: new PgRetrievalStore(sqlQuery(sql), { provider }),
         });
         const scored = [];
         for (const query of EVAL_CORPUS_QUERIES.filter(
@@ -117,7 +108,7 @@ test(
         );
         assert.ok(mrr >= PRODUCTION_FLOORS.mrrAt5, `mrr@5 ${mrr}: ${detail}`);
       } finally {
-        await pool.end();
+        await sql.dispose();
       }
     });
   }

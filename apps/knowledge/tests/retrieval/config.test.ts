@@ -2,15 +2,18 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+
+import { it } from "@effect/vitest";
 
 import { configFromEnv } from "../../server/retrieval/config.ts";
 
 const ADMIN = "retrieval-admin-token-1234567890";
 
-test("the search token is optional until its secret is provisioned", async (t) => {
+it("the search token is optional until its secret is provisioned", async ({
+  onTestFinished,
+}) => {
   const dir = await mkdtemp(path.join(tmpdir(), "retrieval-config-"));
-  t.after(() => rm(dir, { force: true, recursive: true }));
+  onTestFinished(() => rm(dir, { force: true, recursive: true }));
   const file = path.join(dir, "token");
 
   const absent = configFromEnv({

@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
 
+import { it } from "@effect/vitest";
 import { Effect } from "effect";
 
+import type { SqlQuery } from "../../server/postgres.ts";
 import { PgRetrievalStore } from "../../server/retrieval/pg-store.ts";
 import { StoreUnavailableError } from "../../server/retrieval/store.ts";
 import type { SearchOptions } from "../../server/retrieval/store.ts";
@@ -13,11 +14,11 @@ import {
 import { KNOWLEDGE_SCHEMA_VERSION } from "../../src/schema/index.ts";
 
 /**
- * Fake pg pool: answers canned rows per statement shape (BM25 scan, vector
+ * Answers canned rows per statement shape (BM25 scan, vector
  * scan, citation join), recording those in `queries`. Schema-ledger reads
  * report `schemaVersion` (default: current) and land in `schemaQueries`.
  */
-const fakePool = (rows: {
+const fakeQuery = (rows: {
   bm25?: Record<string, unknown>[];
   metadata?: Record<string, unknown>[];
   models?: Record<string, unknown>[];
@@ -26,54 +27,44 @@ const fakePool = (rows: {
 }) => {
   const queries: { params: unknown[]; text: string }[] = [];
   const schemaQueries: string[] = [];
-  return {
-    queries,
-    query: (
-      text: string,
-      params: unknown[]
-    ): Promise<{ rows: Record<string, unknown>[] }> => {
+  const query: SqlQuery = (text, params = []) =>
+    Effect.sync(() => {
       if (text.includes("knowledge_schema_migration")) {
         schemaQueries.push(text);
         const version = rows.schemaVersion ?? KNOWLEDGE_SCHEMA_VERSION;
-        return Promise.resolve({
-          rows: text.includes("to_regclass")
-            ? [{ present: version > 0 }]
-            : [{ version }],
-        });
+        return text.includes("to_regclass")
+          ? [{ present: version > 0 }]
+          : [{ version }];
       }
-      queries.push({ params, text });
+      queries.push({ params: [...params], text });
       if (text.includes("to_bm25query")) {
-        return Promise.resolve({ rows: rows.bm25 ?? [] });
+        return rows.bm25 ?? [];
       }
       if (text.includes("<=>")) {
-        return Promise.resolve({ rows: rows.vector ?? [] });
+        return rows.vector ?? [];
       }
       if (text.includes("JOIN document")) {
-        return Promise.resolve({ rows: rows.metadata ?? [] });
+        return rows.metadata ?? [];
       }
       if (text.includes('GROUP BY "embedding_model"')) {
-        return Promise.resolve({ rows: rows.models ?? [] });
+        return rows.models ?? [];
       }
-      return Promise.resolve({ rows: [] });
-    },
-    schemaQueries,
-  };
+      return [];
+    });
+  return { queries, query, schemaQueries };
 };
 
 const fakeEmbeddings = await Effect.runPromise(
   createFakeEmbeddingProvider("fake/deterministic-v1", 384)
 );
 
-type PoolLike = ConstructorParameters<typeof PgRetrievalStore>[0];
-
-/** Build the fake pool + a store over it + the recorded query log. */
-const rig = (rows: Parameters<typeof fakePool>[0]) => {
-  const fake = fakePool(rows);
-  const pool = fake as unknown as PoolLike;
+/** Build a store and record the SQL it runs. */
+const rig = (rows: Parameters<typeof fakeQuery>[0]) => {
+  const fake = fakeQuery(rows);
   return {
     queries: fake.queries,
     schemaQueries: fake.schemaQueries,
-    store: new PgRetrievalStore(pool, {
+    store: new PgRetrievalStore(fake.query, {
       provider: fakeEmbeddings,
     }),
   };
@@ -108,7 +99,7 @@ const searchOptions = (
   ...overrides,
 });
 
-test("bm25-only search: channel query + citation join, mapped candidates", async () => {
+it("bm25-only search: channel query + citation join, mapped candidates", async () => {
   const pool = rig({
     bm25: [
       {
@@ -142,7 +133,7 @@ test("bm25-only search: channel query + citation join, mapped candidates", async
   assert.match(bm25Text ?? "", /AND "valid_to" IS NULL/u);
 });
 
-test("vector search runs when a query embedding is present", async () => {
+it("vector search runs when a query embedding is present", async () => {
   const pool = rig({
     metadata: [metadataRow()],
     vector: [
@@ -174,7 +165,7 @@ test("vector search runs when a query embedding is present", async () => {
   assert.match(vectorQuery?.text ?? "", /"embedding_model" = \$3/u);
 });
 
-test("tombstoned documents drop out of both channels' candidates", async () => {
+it("tombstoned documents drop out of both channels' candidates", async () => {
   const pool = rig({
     bm25: [
       {
@@ -199,7 +190,7 @@ test("tombstoned documents drop out of both channels' candidates", async () => {
   assert.ok(join, "the D8 live-join predicate is in the SQL");
 });
 
-test("sourceId filters and superseded status map through the join", async () => {
+it("sourceId filters and superseded status map through the join", async () => {
   const pool = rig({
     bm25: [
       {
@@ -234,7 +225,7 @@ test("sourceId filters and superseded status map through the join", async () => 
   assert.deepEqual(join?.params?.[1], ["doc-1"], "sourceIds reach the join");
 });
 
-test("tag filters return an honest empty (no tag column in #56)", async () => {
+it("tag filters return an honest empty (no tag column in #56)", async () => {
   const pool = rig({});
   const result = await pool.store.search(
     searchOptions({
@@ -245,7 +236,7 @@ test("tag filters return an honest empty (no tag column in #56)", async () => {
   assert.equal(pool.queries.length, 0, "no SQL ran at all");
 });
 
-test("title falls back to the external id when the document has none", async () => {
+it("title falls back to the external id when the document has none", async () => {
   const pool = rig({
     bm25: [
       {
@@ -265,20 +256,18 @@ test("title falls back to the external id when the document has none", async () 
   assert.equal(candidate.chunk.title, "docs/runbook.md");
 });
 
-test("database failures surface as StoreUnavailableError", async () => {
-  const pool = {
-    query: (): Promise<{ rows: Record<string, unknown>[] }> =>
-      Promise.reject(new Error("connection refused")),
-  } as unknown as ConstructorParameters<typeof PgRetrievalStore>[0];
+const unavailableQuery = () => Effect.fail(new Error("connection refused"));
+
+it("database failures surface as StoreUnavailableError", async () => {
   await assert.rejects(
-    new PgRetrievalStore(pool, {
+    new PgRetrievalStore(unavailableQuery, {
       provider: fakeEmbeddings,
     }).search(searchOptions()),
     /retrieval store unavailable/u
   );
 });
 
-test("embedQuery returns a validated vector or null on failure", async () => {
+it("embedQuery returns a validated vector or null on failure", async () => {
   const { store: s } = rig({});
   const vector = await s.embedQuery("restart the primary");
   assert.ok(Array.isArray(vector));
@@ -295,8 +284,8 @@ test("embedQuery returns a validated vector or null on failure", async () => {
   assert.equal(await broken.embedQuery("restart"), null);
 });
 
-test("search is unavailable until ingest has migrated, and retrieval issues no DDL", async () => {
-  const rows: Parameters<typeof fakePool>[0] = { schemaVersion: 0 };
+it("search is unavailable until ingest has migrated, and retrieval issues no DDL", async () => {
+  const rows: Parameters<typeof fakeQuery>[0] = { schemaVersion: 0 };
   const pool = rig(rows);
   await assert.rejects(
     pool.store.search(searchOptions()),
@@ -331,7 +320,7 @@ test("search is unavailable until ingest has migrated, and retrieval issues no D
   );
 });
 
-test("only a real embedding provider enables the vector channel", () => {
+it("only a real embedding provider enables the vector channel", () => {
   const { store: fake } = rig({});
   assert.equal(fake.vectorSearch, false);
   const real = new PgRetrievalStore({} as never, {
@@ -345,7 +334,7 @@ test("only a real embedding provider enables the vector channel", () => {
   assert.equal(real.vectorSearch, true);
 });
 
-test("the embedding report counts live embedded chunks per stored model", async () => {
+it("the embedding report counts live embedded chunks per stored model", async () => {
   const pool = rig({
     models: [
       { chunks: "12", model: "BAAI/bge-small-en-v1.5" },

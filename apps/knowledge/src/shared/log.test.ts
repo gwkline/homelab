@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import test from "node:test";
 
+import { it } from "@effect/vitest";
 import { Effect, Logger, References } from "effect";
 
 import { createJsonLogger, makeJsonLogger } from "./log.ts";
 
-test("the json logger writes one structured line per log", async () => {
+it("the json logger writes one structured line per log", async () => {
   const lines: string[] = [];
   const logger = makeJsonLogger((line) => {
     lines.push(line);
@@ -30,7 +30,7 @@ test("the json logger writes one structured line per log", async () => {
   assert.match(line, /"time":"\d{4}-\d{2}-\d{2}T/u);
 });
 
-test("a line below the minimum level is never written", async () => {
+it("a line below the minimum level is never written", async () => {
   const lines: string[] = [];
   const logger = makeJsonLogger((line) => {
     lines.push(line);
@@ -46,7 +46,7 @@ test("a line below the minimum level is never written", async () => {
   assert.equal(lines.length, 0);
 });
 
-test("the service logger writes the level names and fields collectors read", () => {
+it("the service logger writes the level names and fields collectors read", () => {
   const lines: string[] = [];
   const logger = createJsonLogger((line) => {
     lines.push(line);

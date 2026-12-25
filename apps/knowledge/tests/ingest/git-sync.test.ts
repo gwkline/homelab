@@ -3,7 +3,9 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+
+import { it } from "@effect/vitest";
+import { Effect } from "effect";
 
 import {
   createMemoryManifestStore,
@@ -12,8 +14,8 @@ import {
 import { createMemoryIngestStore } from "../../server/ingest/memory-store.ts";
 import type { PipelineSink } from "../../server/ingest/pipeline-worker.ts";
 import type { IngestStore } from "../../server/ingest/store.ts";
-import { documentIdFor } from "../../src/git-source.ts";
-import type { GitSourceDocument, GitSyncReport } from "../../src/git-source.ts";
+import { documentIdFor } from "../../src/git/sync.ts";
+import type { GitSourceDocument, GitSyncReport } from "../../src/git/sync.ts";
 
 const git = (cwd: string, args: string[]): string =>
   execFileSync("git", args, { cwd, encoding: "utf-8", stdio: "pipe" });
@@ -115,7 +117,7 @@ const firstClaimedJob = async (store: IngestStore) => {
   return job;
 };
 
-test("unknown manifest keys load empty and saved manifests round-trip per key", async () => {
+it("unknown manifest keys load empty and saved manifests round-trip per key", async () => {
   const manifests = createMemoryManifestStore();
   assert.deepEqual(await manifests.loadManifest("git-missing"), {
     commitSha: null,
@@ -132,7 +134,7 @@ test("unknown manifest keys load empty and saved manifests round-trip per key", 
   assert.equal(manifests.manifests.get("git-missing"), saved);
 });
 
-test("a source without a repository URL fails before any git work", async () => {
+it("a source without a repository URL fails before any git work", async () => {
   for (const repositoryUrl of [null, "", "   "]) {
     let calls = 0;
     await assert.rejects(
@@ -154,7 +156,7 @@ test("a source without a repository URL fails before any git work", async () => 
   }
 });
 
-test("injected sync bridges documents onto the queue and tombstones onto the sink", async () => {
+it("injected sync bridges documents onto the queue and tombstones onto the sink", async () => {
   const manifests = createMemoryManifestStore();
   const sink = recordingSink();
   const store = createMemoryIngestStore();
@@ -169,24 +171,30 @@ test("injected sync bridges documents onto the queue and tombstones onto the sin
     gitSync: async (gitSourceStore, config) => {
       seen.push({
         config,
-        manifest: await gitSourceStore.loadManifest("git-test"),
+        manifest: await Effect.runPromise(
+          gitSourceStore.loadManifest("git-test")
+        ),
       });
-      await gitSourceStore.upsertDocument(document());
-      await gitSourceStore.tombstoneDocument({
-        blobHash: "d".repeat(40),
-        contentHash: "e".repeat(64),
-        documentId: "doc-old",
-        externalId: "docs/old.md",
-        namespace: "homelab-docs",
-        renamedTo: null,
-        tombstoneCommitSha: "f".repeat(40),
-        version: 1,
-      });
-      await gitSourceStore.saveManifest({
-        commitSha: "b".repeat(40),
-        entries: {},
-        sourceKey: "git-test",
-      });
+      await Effect.runPromise(gitSourceStore.upsertDocument(document()));
+      await Effect.runPromise(
+        gitSourceStore.tombstoneDocument({
+          blobHash: "d".repeat(40),
+          contentHash: "e".repeat(64),
+          documentId: "doc-old",
+          externalId: "docs/old.md",
+          namespace: "homelab-docs",
+          renamedTo: null,
+          tombstoneCommitSha: "f".repeat(40),
+          version: 1,
+        })
+      );
+      await Effect.runPromise(
+        gitSourceStore.saveManifest({
+          commitSha: "b".repeat(40),
+          entries: {},
+          sourceKey: "git-test",
+        })
+      );
       return report({ added: 1, deleted: 1 });
     },
     manifests,
@@ -225,9 +233,11 @@ test("injected sync bridges documents onto the queue and tombstones onto the sin
   );
 });
 
-test("the default sync clones a local repository and follows changes across runs", async (t) => {
+it("the default sync clones a local repository and follows changes across runs", async ({
+  onTestFinished,
+}) => {
   const fixture = await fixtureRepo();
-  t.after(fixture.cleanup);
+  onTestFinished(fixture.cleanup);
   const manifests = createMemoryManifestStore();
   const sink = recordingSink();
   const store = createMemoryIngestStore();

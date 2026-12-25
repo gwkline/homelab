@@ -43,8 +43,8 @@ import type {
   GitSourceDocument,
   GitSourceStore,
   GitSyncReport,
-} from "../git-source.ts";
-import { buildIngestJob } from "../git-source.ts";
+} from "../git/sync.ts";
+import { buildIngestJob } from "../git/versions.ts";
 import {
   buildChunkUpsertQuery,
   buildDocumentCurrentVersionQuery,
@@ -237,14 +237,14 @@ it("malformed document-version payloads fail loudly, never ingest", async () => 
 });
 
 it("parseDocumentVersionPayload accepts the git-source bridge shape", () => {
-  const document = {
+  const document: GitSourceDocument = {
     blobHash: "a".repeat(40),
-    commitSha: "abc123",
+    commitSha: "a".repeat(40),
     contentHash: "b".repeat(64),
     contentKind: "code",
     documentId: "0a1b2c3d-e00f-4a5b-8c9d-0e1f2a3b4c5d",
     externalId: "src/main.ts",
-    firstCommitSha: "abc123",
+    firstCommitSha: "a".repeat(40),
     language: "ts",
     lineRange: { end: 3, start: 1 },
     namespace: "homelab-docs",
@@ -259,13 +259,13 @@ it("parseDocumentVersionPayload accepts the git-source bridge shape", () => {
     title: "main.ts",
     url: "https://github.com/gwkline/homelab/blob/abc123/src/main.ts",
     version: 1,
-  } as GitSourceDocument;
-  const bridge = buildIngestJob(document);
+  };
+  const bridge = Effect.runSync(buildIngestJob(document));
   const parsed = parseDocumentVersionPayload(bridge.payload, "job-x");
   assert.equal(parsed.content, document.text);
   assert.equal(parsed.format, "code");
   assert.equal(parsed.source, "git");
-  assert.equal(parsed.provenance?.["commitSha"], "abc123");
+  assert.equal(parsed.provenance?.["commitSha"], document.commitSha);
 });
 
 it("url document jobs fetch, verify the content hash, and ingest", async () => {
@@ -334,12 +334,12 @@ it("file sources are rejected with a routing hint", async () => {
 
 const gitDocument = (path: string): GitSourceDocument => ({
   blobHash: "a".repeat(40),
-  commitSha: "abc123",
+  commitSha: "a".repeat(40),
   contentHash: "b".repeat(64),
   contentKind: "markdown",
   documentId: `id-${path.replaceAll("/", "-")}`,
   externalId: path,
-  firstCommitSha: "abc123",
+  firstCommitSha: "a".repeat(40),
   language: "markdown",
   lineRange: { end: 2, start: 1 },
   namespace: "homelab-docs",
@@ -368,26 +368,31 @@ it("github source_sync enqueues document-version jobs and tombstones deletions",
   const { job } = await store.enqueueSourceSync("homelab-docs");
 
   const gitSync = async (
-    gitSourceStore: GitSourceStore,
-    _config: GitSourceConfig
+    gitSourceStore: GitSourceStore
   ): Promise<GitSyncReport> => {
     // Simulate the real sync: one upsert, one tombstone, one manifest save.
-    await gitSourceStore.upsertDocument(gitDocument("docs/runbook.md"));
-    await gitSourceStore.tombstoneDocument({
-      blobHash: "c".repeat(40),
-      contentHash: "d".repeat(64),
-      documentId: "id-old",
-      externalId: "docs/old.md",
-      namespace: "homelab-docs",
-      renamedTo: null,
-      tombstoneCommitSha: "abc123",
-      version: 1,
-    });
-    await gitSourceStore.saveManifest({
-      commitSha: "abc123",
-      entries: {},
-      sourceKey: "git-abc",
-    });
+    await Effect.runPromise(
+      gitSourceStore.upsertDocument(gitDocument("docs/runbook.md"))
+    );
+    await Effect.runPromise(
+      gitSourceStore.tombstoneDocument({
+        blobHash: "c".repeat(40),
+        contentHash: "d".repeat(64),
+        documentId: "id-old",
+        externalId: "docs/old.md",
+        namespace: "homelab-docs",
+        renamedTo: null,
+        tombstoneCommitSha: "abc123",
+        version: 1,
+      })
+    );
+    await Effect.runPromise(
+      gitSourceStore.saveManifest({
+        commitSha: "abc123",
+        entries: {},
+        sourceKey: "git-abc",
+      })
+    );
     return fakeReport({ added: 1, deleted: 1 });
   };
 
@@ -413,7 +418,9 @@ it("github source_sync enqueues document-version jobs and tombstones deletions",
   const gitSyncAgain = async (
     gitSourceStore: GitSourceStore
   ): Promise<GitSyncReport> => {
-    await gitSourceStore.upsertDocument(gitDocument("docs/runbook.md"));
+    await Effect.runPromise(
+      gitSourceStore.upsertDocument(gitDocument("docs/runbook.md"))
+    );
     return fakeReport({ added: 0, unchanged: 1 });
   };
   await store.complete("child-worker", child.jobId, {

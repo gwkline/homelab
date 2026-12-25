@@ -5,6 +5,24 @@ import { DEFAULT_PG_CONFIG, validateConfig } from "@homelab/pg/config";
 import { postgresError } from "@homelab/pg/errors";
 import { layer } from "@homelab/pg/live";
 import { Duration, Effect, Redacted } from "effect";
+import type { ManagedRuntime } from "effect";
+import { SqlClient } from "effect/sql";
+
+export type SqlQuery = (
+  text: string,
+  params?: readonly unknown[]
+) => Effect.Effect<readonly Record<string, unknown>[], unknown>;
+
+export const sqlQuery =
+  (
+    runtime: ManagedRuntime.ManagedRuntime<SqlClient.SqlClient, unknown>
+  ): SqlQuery =>
+  (text, params) =>
+    Effect.gen(function* query() {
+      const context = yield* runtime.contextEffect;
+      const sql = yield* SqlClient.SqlClient.pipe(Effect.provide(context));
+      return yield* sql.unsafe<Record<string, unknown>>(text, params);
+    });
 
 export interface SqlLayerOptions {
   readonly applicationName: string;

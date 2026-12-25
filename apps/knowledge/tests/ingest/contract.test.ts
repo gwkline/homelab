@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+
+import { it } from "@effect/vitest";
 
 import { createApp } from "../../server/ingest/app.ts";
 import { baseConfig } from "../../server/ingest/config.ts";
 import type { IngestStore } from "../../server/ingest/store.ts";
-import { documentIdFor } from "../../src/git-source.ts";
+import { documentIdFor } from "../../src/git/sync.ts";
 import {
   bearer,
   createHarness,
@@ -14,7 +15,7 @@ import {
   TEST_TOKEN,
 } from "./helpers.ts";
 
-test("healthz answers without auth and reports liveness only", async () => {
+it("healthz answers without auth and reports liveness only", async () => {
   const { app } = createHarness();
   const res = await app.request("/healthz");
   assert.equal(res.status, 200);
@@ -22,7 +23,7 @@ test("healthz answers without auth and reports liveness only", async () => {
   assert.equal(body["status"], "ok");
 });
 
-test("readyz distinguishes a healthy store from database unavailability", async () => {
+it("readyz distinguishes a healthy store from database unavailability", async () => {
   const { app } = createHarness();
   const ok = await app.request("/readyz");
   assert.equal(ok.status, 200);
@@ -52,7 +53,7 @@ test("readyz distinguishes a healthy store from database unavailability", async 
   assert.deepEqual(body["checks"], { database: "down" });
 });
 
-test("readiness reports database down when the probe times out", async () => {
+it("readiness reports database down when the probe times out", async () => {
   const hungStore = new Proxy(createHarness().store, {
     get(target, property, receiver) {
       if (property === "ping") {
@@ -75,7 +76,7 @@ test("readiness reports database down when the probe times out", async () => {
   assert.deepEqual(hung["checks"], { database: "down" });
 });
 
-test("all /v1 routes reject missing, malformed, and wrong tokens", async () => {
+it("all /v1 routes reject missing, malformed, and wrong tokens", async () => {
   const { app } = createHarness();
   const body = makeIngestBody();
   const targets: [string, RequestInit][] = [
@@ -115,7 +116,7 @@ test("all /v1 routes reject missing, malformed, and wrong tokens", async () => {
   assert.equal(good.status, 200);
 });
 
-test("openapi document is served unauthenticated", async () => {
+it("openapi document is served unauthenticated", async () => {
   const { app } = createHarness();
   const res = await app.request("/openapi.json");
   assert.equal(res.status, 200);
@@ -126,7 +127,7 @@ test("openapi document is served unauthenticated", async () => {
   );
 });
 
-test("ingest rejects untrusted input: missing fields, bad patterns, bad hashes", async () => {
+it("ingest rejects untrusted input: missing fields, bad patterns, bad hashes", async () => {
   const { app } = createHarness();
   const cases: [string, Record<string, unknown>][] = [
     ["bad namespace", { namespace: "Homelab_Docs" }],
@@ -157,7 +158,7 @@ test("ingest rejects untrusted input: missing fields, bad patterns, bad hashes",
   await Promise.all(requests);
 });
 
-test("ingest rejects malformed JSON bodies with 422", async () => {
+it("ingest rejects malformed JSON bodies with 422", async () => {
   const { app } = createHarness();
   const res = await app.request("/v1/ingest", {
     body: "{not json",
@@ -172,7 +173,7 @@ test("ingest rejects malformed JSON bodies with 422", async () => {
   );
 });
 
-test("unknown routes answer the standard error envelope", async () => {
+it("unknown routes answer the standard error envelope", async () => {
   const { app } = createHarness();
   const res = await app.request("/v1/nope", { headers: bearer() });
   assert.equal(res.status, 404);
@@ -180,7 +181,7 @@ test("unknown routes answer the standard error envelope", async () => {
   assert.equal((err["error"] as Record<string, unknown>)["code"], "not_found");
 });
 
-test("ingest/version enqueues a git-identity document version and dedupes replays", async () => {
+it("ingest/version enqueues a git-identity document version and dedupes replays", async () => {
   const { app, store } = createHarness();
   // Register the source the way the /v1/ingest route does.
   const seeded = await app.request("/v1/ingest", {
@@ -241,7 +242,7 @@ test("ingest/version enqueues a git-identity document version and dedupes replay
   );
 });
 
-test("corpus source listing, sync and job lookup cannot cross namespaces", async () => {
+it("corpus source listing, sync and job lookup cannot cross namespaces", async () => {
   const { app } = createHarness();
   const headers = bearer();
   const seed = (namespace: string, sourceId: string) =>
@@ -294,7 +295,7 @@ test("corpus source listing, sync and job lookup cannot cross namespaces", async
   );
 });
 
-test("ingest/version refuses unknown sources, namespace mismatches, and bad input", async () => {
+it("ingest/version refuses unknown sources, namespace mismatches, and bad input", async () => {
   const { app } = createHarness();
   const seeded = await app.request("/v1/ingest", {
     body: JSON.stringify(makeIngestBody()),
@@ -369,7 +370,7 @@ test("ingest/version refuses unknown sources, namespace mismatches, and bad inpu
   }
 });
 
-test("openapi document lists /v1/ingest/version", async () => {
+it("openapi document lists /v1/ingest/version", async () => {
   const { app } = createHarness();
   const res = await app.request("/openapi.json");
   assert.equal(res.status, 200);

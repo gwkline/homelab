@@ -22,6 +22,7 @@ export const CommandSpec = Schema.Struct({
   cwd: Schema.optional(Schema.String),
   env: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   maxOutputBytes: Schema.optional(Schema.Finite),
+  preserveStdoutBytes: Schema.optionalKey(Schema.Boolean),
   secrets: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   stdin: Schema.optional(Schema.String),
   timeoutMs: Schema.optional(Schema.Finite),
@@ -37,5 +38,6 @@ export const CommandResult = Schema.Struct({
   exitCode: Schema.Int,
   stderr: Schema.String,
   stdout: Schema.String,
+  stdoutBytes: Schema.optionalKey(Schema.Uint8Array),
 });
 export type CommandResult = typeof CommandResult.Type;

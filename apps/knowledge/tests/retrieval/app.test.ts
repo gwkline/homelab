@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+
+import { it } from "@effect/vitest";
 
 import { createApp } from "../../server/retrieval/app.ts";
 import { baseConfig } from "../../server/retrieval/config.ts";
@@ -107,7 +108,7 @@ const envelope = async (
   return body.error;
 };
 
-test("healthz answers without auth", async () => {
+it("healthz answers without auth", async () => {
   const app = harness();
   try {
     const res = await app.request("/healthz");
@@ -118,7 +119,7 @@ test("healthz answers without auth", async () => {
   }
 });
 
-test("a missing or unknown bearer is a 401 envelope with no run id", async () => {
+it("a missing or unknown bearer is a 401 envelope with no run id", async () => {
   const app = harness();
   try {
     const missing = await app.request("/v1/search", {
@@ -141,7 +142,7 @@ test("a missing or unknown bearer is a 401 envelope with no run id", async () =>
   }
 });
 
-test("the scoped token cannot publish versions, ingest content, or use unknown routes", async () => {
+it("the scoped token cannot publish versions, ingest content, or use unknown routes", async () => {
   const searchToken = "retrieval-search-token-0987654321";
   const app = harness({
     config: baseConfig(TOKEN, { searchNamespace: "default", searchToken }),
@@ -178,7 +179,7 @@ test("the scoped token cannot publish versions, ingest content, or use unknown r
   }
 });
 
-test("the search token cannot search another namespace or omit its scope", async () => {
+it("the search token cannot search another namespace or omit its scope", async () => {
   const searchToken = "retrieval-search-token-0987654321";
   const app = harness({
     config: baseConfig(TOKEN, { searchNamespace: "personal", searchToken }),
@@ -215,7 +216,7 @@ test("the search token cannot search another namespace or omit its scope", async
   }
 });
 
-test("a search token without a namespace is denied even if config validation is bypassed", async () => {
+it("a search token without a namespace is denied even if config validation is bypassed", async () => {
   const searchToken = "retrieval-search-token-0987654321";
   const app = harness({ config: baseConfig(TOKEN, { searchToken }) });
   try {
@@ -231,7 +232,7 @@ test("a search token without a namespace is denied even if config validation is 
   }
 });
 
-test("hybrid search returns cited, ranked chunks in the contract envelope", async () => {
+it("hybrid search returns cited, ranked chunks in the contract envelope", async () => {
   const app = harness();
   try {
     const res = await post(app, "/v1/search", {
@@ -269,7 +270,7 @@ test("hybrid search returns cited, ranked chunks in the contract envelope", asyn
   }
 });
 
-test("validation failures are a 422 invalid_request envelope", async () => {
+it("validation failures are a 422 invalid_request envelope", async () => {
   const app = harness();
   try {
     const cases: unknown[] = [
@@ -290,7 +291,7 @@ test("validation failures are a 422 invalid_request envelope", async () => {
   }
 });
 
-test("bm25 mode never embeds and reports no vector score", async () => {
+it("bm25 mode never embeds and reports no vector score", async () => {
   const app = harness();
   try {
     const res = await post(app, "/v1/search", {
@@ -312,7 +313,7 @@ test("bm25 mode never embeds and reports no vector score", async () => {
   }
 });
 
-test("the request filters reach the store", async () => {
+it("the request filters reach the store", async () => {
   const seen: SearchOptions[] = [];
   const store: RetrievalStore = {
     search: (options) => {
@@ -342,7 +343,7 @@ test("the request filters reach the store", async () => {
   }
 });
 
-test("a search beyond the deadline is a 504 timeout envelope", async () => {
+it("a search beyond the deadline is a 504 timeout envelope", async () => {
   const store: RetrievalStore = {
     search: () => new Promise<ChannelResults>(() => {}),
   };
@@ -361,7 +362,7 @@ test("a search beyond the deadline is a 504 timeout envelope", async () => {
   }
 });
 
-test("passthrough routes without an ingest API are a 503 envelope", async () => {
+it("passthrough routes without an ingest API are a 503 envelope", async () => {
   const app = harness();
   try {
     const sources = await app.request("/v1/sources", { headers: bearer() });
@@ -372,7 +373,7 @@ test("passthrough routes without an ingest API are a 503 envelope", async () => 
   }
 });
 
-test("readyz follows the database check; healthz does not", async () => {
+it("readyz follows the database check; healthz does not", async () => {
   let healthy = false;
   const store: RetrievalStore = {
     ping: () =>
@@ -397,7 +398,7 @@ test("readyz follows the database check; healthz does not", async () => {
   }
 });
 
-test("metrics is Prometheus text and names the vector channel state", async () => {
+it("metrics is Prometheus text and names the vector channel state", async () => {
   const app = harness();
   try {
     const res = await app.request("/metrics");
@@ -412,7 +413,7 @@ test("metrics is Prometheus text and names the vector channel state", async () =
   }
 });
 
-test("the OpenAPI document describes every served route", async () => {
+it("the OpenAPI document describes every served route", async () => {
   const app = harness();
   try {
     const res = await app.request("/openapi.json");
