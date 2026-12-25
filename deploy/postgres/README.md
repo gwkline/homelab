@@ -16,15 +16,14 @@ Database pods prefer different nodes; each pooler has two replicas with soft hos
 Part of `clusters/home`. The deployer does not apply the Postgres base or Knowledge's ExternalSecret. From the merged revision, apply Postgres first and wait for the instances and poolers before switching Knowledge:
 
 ```sh
-export KUBECONFIG=~/kubeconfig-homelab
-kubectl apply -k deploy/postgres/base
-kubectl -n database get cluster,pooler,pods -w
-kubectl -n database rollout status deploy/pg-primary-pooler-rw
-kubectl -n database rollout status deploy/pg-primary-pooler-ro
-kubectl apply -k deploy/knowledge/base
+KUBECONFIG=~/kubeconfig-homelab kubectl apply -k deploy/postgres/base
+KUBECONFIG=~/kubeconfig-homelab kubectl -n database get cluster,pooler,pods -w
+KUBECONFIG=~/kubeconfig-homelab kubectl -n database rollout status deploy/pg-primary-pooler-rw
+KUBECONFIG=~/kubeconfig-homelab kubectl -n database rollout status deploy/pg-primary-pooler-ro
+KUBECONFIG=~/kubeconfig-homelab kubectl apply -k deploy/knowledge/base
 ```
 
-If the deployer already owns the Knowledge Deployments and NetworkPolicies, let it reconcile those and manually apply just `deploy/knowledge/base/externalsecret.yaml` instead of the full Knowledge base. Wait for External Secrets to reconcile the updated `knowledge-db` template and for the Knowledge NetworkPolicies to allow the pooler, then run `kubectl -n agents rollout restart deploy/knowledge-ingest deploy/knowledge-retrieval` so both reload the URL from their environment. Check both rollouts and run the [Knowledge search check](../knowledge/README.md#verify). For cutover rollback, reapply the prior Knowledge ExternalSecret and repeat the sync and restart; the direct primary endpoint remains allowed.
+If the deployer already owns the Knowledge Deployments and NetworkPolicies, let it reconcile those and manually apply just `deploy/knowledge/base/externalsecret.yaml` instead of the full Knowledge base. Wait for External Secrets to reconcile the updated `knowledge-db` template and for the Knowledge NetworkPolicies to allow the pooler, then run `KUBECONFIG=~/kubeconfig-homelab kubectl -n agents rollout restart deploy/knowledge-ingest deploy/knowledge-retrieval` so both reload the URL from their environment. Check both rollouts and run the [Knowledge search check](../knowledge/README.md#verify). For cutover rollback, reapply the prior Knowledge ExternalSecret and repeat the sync and restart; the direct primary endpoint remains allowed.
 
 ## Upgrade the operand and extensions
 
