@@ -1,6 +1,6 @@
 import { kustomization } from "../../scripts/ci/manifest-schema.ts";
 import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
-import { pvcBackupClaims } from "../nas-backup/pvc-backups.ts";
+import { pvcBackupClaims, workVmDrillName } from "../nas-backup/pvc-backups.ts";
 
 // renovate: datasource=docker depName=registry.k8s.io/kube-state-metrics/kube-state-metrics
 export const kubeStateMetricsImage =
@@ -22,6 +22,7 @@ const backupSchedules = [
   ["backup", "nas-backup", 8 * 86_400],
   ["backup", "nas-restore-drill", 8 * 86_400],
   ["backup", "nas-backup-verify", 35 * 86_400],
+  ["work", workVmDrillName, 36 * 3600],
   ...Object.entries(pvcBackupClaims).flatMap(([namespace, claims]) => [
     ...claims.map(
       (claim) => [namespace, `pvc-backup-${claim}`, 36 * 3600] as const
@@ -29,32 +30,51 @@ const backupSchedules = [
     [namespace, "pvc-backup-verify", 8 * 86_400] as const,
   ]),
 ] as const;
+const photosBackupSchedules = [
+  ["photos", "photos-backup", 36 * 3600],
+  ["photos", "photos-restore-drill", 8 * 86_400],
+] as const;
 const backupNamespaces = [...new Set(backupSchedules.map(([ns]) => ns))].join(
   "|"
 );
-const backupJobs = [...new Set(backupSchedules.map(([, name]) => name))].join(
-  "|"
-);
+const backupJobs = [
+  ...new Set(
+    [...backupSchedules, ...photosBackupSchedules].map(([, name]) => name)
+  ),
+].join("|");
+const photosBackupFilter = `{namespace="photos",cronjob=~"${photosBackupSchedules
+  .map(([, name]) => name)
+  .join("|")}"}`;
+const activeSchedule = (selector: string) =>
+  `kube_cronjob_spec_suspend${selector} == 0`;
+const scheduleStale = (
+  [namespace, cronjob, maxAge]: readonly [string, string, number],
+  optIn = false
+) => {
+  const schedule = `{namespace="${namespace}",cronjob="${cronjob}"}`;
+  const overdue = `time() - (
+            kube_cronjob_status_last_successful_time${schedule}
+            or on (namespace, cronjob) kube_cronjob_created${schedule}
+          ) > ${maxAge}`;
+  const expr = optIn
+    ? `(${overdue})
+          and on (namespace, cronjob) (${activeSchedule(schedule)})`
+    : `${overdue}
+          or absent(kube_cronjob_created${schedule})`;
+  return `      - alert: BackupScheduleStale
+        expr: >-
+          ${expr}
+        for: 15m
+        annotations:
+          summary: "${namespace}/${cronjob} is ${optIn ? "overdue" : "missing or overdue"}"`;
+};
 
 const backupRules = `groups:
   - name: backup-resilience
     interval: 1m
     rules:
-${backupSchedules
-  .map(([namespace, cronjob, maxAge]) => {
-    const schedule = `{namespace="${namespace}",cronjob="${cronjob}"}`;
-    return `      - alert: BackupScheduleStale
-        expr: >-
-          time() - (
-            kube_cronjob_status_last_successful_time${schedule}
-            or on (namespace, cronjob) kube_cronjob_created${schedule}
-          ) > ${maxAge}
-          or absent(kube_cronjob_created${schedule})
-        for: 15m
-        annotations:
-          summary: "${namespace}/${cronjob} is missing or overdue"`;
-  })
-  .join("\n")}
+${backupSchedules.map((schedule) => scheduleStale(schedule)).join("\n")}
+${photosBackupSchedules.map((schedule) => scheduleStale(schedule, true)).join("\n")}
       - alert: LatestBackupJobFailed
         expr: >-
           max by (namespace, cronjob) (
@@ -67,6 +87,13 @@ ${backupSchedules
           ) > on (namespace, cronjob) (
             kube_cronjob_status_last_successful_time{namespace=~"${backupNamespaces}"}
             or on (namespace, cronjob) kube_cronjob_created{namespace=~"${backupNamespaces}"}
+            or (
+              (
+                kube_cronjob_status_last_successful_time${photosBackupFilter}
+                or on (namespace, cronjob) kube_cronjob_created${photosBackupFilter}
+              )
+              and on (namespace, cronjob) (${activeSchedule(photosBackupFilter)})
+            )
           )
         annotations:
           summary: "{{ $labels.namespace }}/{{ $labels.cronjob }} failed since its last success"

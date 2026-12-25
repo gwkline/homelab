@@ -8,6 +8,44 @@ import { hostError } from "./error.ts";
 export const ROOT = "/etc/work-docker-vm";
 export const LIB = "/usr/local/lib/work-docker-vm";
 export const RUNTIME = `/usr/bin/node ${LIB}/runtime.mjs`;
+export const BACKUP_ENV = `${ROOT}/backup.env`;
+export const BACKUP_PASSWORD = `${ROOT}/restic-password`;
+export const BACKUP_IMAGE = "work-docker-vm.qcow2";
+export const backupStaging = (config: Pick<Config, "mount">) =>
+  `${config.mount}/backup-staging`;
+
+export const backupUnit = (config: Pick<Config, "mount">) => `[Unit]
+Description=Back up the Work Docker VM offsite
+ConditionPathExists=${BACKUP_ENV}
+ConditionPathIsMountPoint=${config.mount}
+RequiresMountsFor=${config.mount}
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=${BACKUP_ENV}
+ExecStart=/usr/bin/node ${LIB}/backup.mjs
+TimeoutStartSec=24h
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=${backupStaging(config)}
+Nice=10
+`;
+
+export const backupTimer = `[Unit]
+Description=Daily Work Docker VM offsite backup
+
+[Timer]
+OnCalendar=*-*-* 02:30:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+`;
 
 export const unitPrelude = (description: string, config: Config) =>
   `[Unit]\nDescription=${description}\nRequiresMountsFor=${config.mount}\nConditionPathIsMountPoint=${config.mount}\nAfter=network-online.target work-docker-network.service\nRequires=work-docker-network.service\n\n`;
@@ -92,7 +130,7 @@ RestrictSUIDSGID=yes
 LockPersonality=yes
 RestrictAddressFamilies=AF_UNIX AF_INET
 AppArmorProfile=work-dockervm
-ReadWritePaths=${config.mount}/vm /run/work-dockervm
+ReadWritePaths=${config.mount}/vm ${backupStaging(config)} /run/work-dockervm
 ReadOnlyPaths=${config.mount}/vm/base.qcow2 ${config.mount}/vm/seed.iso
 ${binds}MemoryMax=10G
 MemorySwapMax=0
@@ -144,6 +182,7 @@ profile work-dockervm flags=(attach_disconnected) {
  ${config.mount}/ r,
  ${config.mount}/vm/ rw,
  ${config.mount}/vm/** rwk,
+ ${backupStaging(config)}/capture-*/${BACKUP_IMAGE} rwk,
  /var/lib/work-docker-vm/ r,
  /var/lib/work-docker-vm/inhibited r,
 ${sourceRules} network inet stream,

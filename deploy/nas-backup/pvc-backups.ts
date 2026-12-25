@@ -29,11 +29,13 @@ export const pvcBackupClaims = {
 } as const;
 
 const app = { app: "pvc-backup" };
-const b2Secret = "pvc-backup-b2";
-const passwordSecret = "pvc-backup-restic";
-const secretEnv = (name: string, key: string) => ({
+const b2Secret = (namespace: string) =>
+  namespace === "work" ? "work-backup-b2" : "pvc-backup-b2";
+const passwordSecret = (namespace: string) =>
+  namespace === "work" ? "work-backup-restic" : "pvc-backup-restic";
+const secretEnv = (name: string, key: string, namespace: string) => ({
   name,
-  valueFrom: { secretKeyRef: { key, name: b2Secret } },
+  valueFrom: { secretKeyRef: { key, name: b2Secret(namespace) } },
 });
 
 const backup = [
@@ -47,106 +49,145 @@ const verify = [
   "restic --retry-lock=30m prune --max-repack-size 2G",
 ].join("\n");
 
+export const workVmDrillName = "work-vm-restore-drill";
+const workVmDrill = [
+  'snapshots="$(restic --retry-lock=30m snapshots --json --host work-docker-vm --latest 1)"',
+  'snapshot="$(printf "%s\\n" "$snapshots" | jq -ec \'.[0] // error("no Work VM snapshot")\')"',
+  'id="$(printf "%s\\n" "$snapshot" | jq -er .id)"',
+  'timestamp="$(printf "%s\\n" "$snapshot" | jq -er \'.time | sub("\\\\.[0-9]+"; "") | fromdateiso8601\')"',
+  'age="$(($(date -u +%s) - timestamp))"',
+  'if [ "$age" -lt 0 ] || [ "$age" -ge 129600 ]; then echo "Work VM snapshot is not fresh (<36 hours)" >&2; exit 1; fi',
+  'image="$(printf "%s\\n" "$snapshot" | jq -er \'.paths | if length == 1 then .[0] | select(endswith("/backup-staging/work-docker-vm.qcow2")) else empty end\')"',
+  "restic --retry-lock=30m check --read-data-subset=1/4",
+  "set -o pipefail",
+  // SIGPIPE from head kills restic before it can release a repository lock.
+  'status=0; restic --no-lock dump "$id" "$image" | head -c 512 > /verify/header || status=$?',
+  'case "$status" in 0|141) ;; *) exit "$status";; esac',
+  'test "$(wc -c < /verify/header)" -eq 512',
+  "test \"$(od -An -t x1 -N 4 /verify/header | tr -d '[:space:]')\" = 514649fb",
+  'echo "Work VM snapshot and QCOW2 header verified"',
+].join("\n");
+
 const job = (
   image: string,
   namespace: string,
   schedule: string,
-  claim?: string
-): CronJobManifest => ({
-  apiVersion: "batch/v1",
-  kind: "CronJob",
-  metadata: {
-    name: claim ? `pvc-backup-${claim}` : "pvc-backup-verify",
-    namespace,
-  },
-  spec: {
-    concurrencyPolicy: "Forbid",
-    failedJobsHistoryLimit: 3,
-    jobTemplate: {
-      spec: {
-        activeDeadlineSeconds: 43_200,
-        backoffLimit: 1,
-        template: {
-          metadata: { labels: app },
-          spec: {
-            automountServiceAccountToken: false,
-            containers: [
-              {
-                args: [claim ? backup : verify],
-                command: ["/bin/sh", "-eu", "-c"],
-                env: [
-                  secretEnv("B2_ACCOUNT_ID", "keyID"),
-                  secretEnv("B2_ACCOUNT_KEY", "appKey"),
-                  namespace === "work"
-                    ? secretEnv("RESTIC_REPOSITORY", "repository")
-                    : {
-                        name: "RESTIC_REPOSITORY",
-                        value: `b2:gwkline-homelab-nas:/restic-pvc-${namespace}`,
-                      },
-                  {
-                    name: "RESTIC_PASSWORD_FILE",
-                    value: "/etc/restic/password",
-                  },
-                  { name: "RESTIC_CACHE_DIR", value: "/tmp/cache" },
-                  ...(claim ? [{ name: "CLAIM", value: claim }] : []),
-                ],
-                image,
-                name: "restic",
-                resources: {
-                  limits: { memory: "2Gi" },
-                  requests: { cpu: "100m", memory: "256Mi" },
-                },
-                securityContext: {
-                  allowPrivilegeEscalation: false,
-                  capabilities: { drop: ["ALL"] },
-                  readOnlyRootFilesystem: true,
-                },
-                volumeMounts: [
-                  {
-                    mountPath: "/etc/restic",
-                    name: "password",
-                    readOnly: true,
-                  },
-                  { mountPath: "/tmp", name: "tmp" },
-                  ...(claim
-                    ? [{ mountPath: "/source", name: "source", readOnly: true }]
-                    : []),
-                ],
-              },
-            ],
-            restartPolicy: "Never",
-            securityContext: {
-              fsGroup: 1000,
-              runAsGroup: 1000,
-              runAsNonRoot: true,
-              runAsUser: 1000,
-              seccompProfile: { type: "RuntimeDefault" },
-            },
-            volumes: [
-              { name: "password", secret: { secretName: passwordSecret } },
-              { emptyDir: { sizeLimit: "8Gi" }, name: "tmp" },
-              ...(claim
-                ? [
-                    {
-                      name: "source",
-                      persistentVolumeClaim: {
-                        claimName: claim,
-                        readOnly: true,
-                      },
-                    },
-                  ]
-                : []),
-            ],
-          },
-        },
-        ttlSecondsAfterFinished: 1_209_600,
-      },
+  claim?: string,
+  diskDrill = false
+): CronJobManifest => {
+  const pvcName = claim ? `pvc-backup-${claim}` : "pvc-backup-verify";
+  const pvcScript = claim ? backup : verify;
+  return {
+    apiVersion: "batch/v1",
+    kind: "CronJob",
+    metadata: {
+      name: diskDrill ? workVmDrillName : pvcName,
+      namespace,
     },
-    schedule,
-    startingDeadlineSeconds: 14_400,
-    successfulJobsHistoryLimit: 2,
-  },
-});
+    spec: {
+      concurrencyPolicy: "Forbid",
+      failedJobsHistoryLimit: 3,
+      jobTemplate: {
+        spec: {
+          activeDeadlineSeconds: 43_200,
+          backoffLimit: 1,
+          template: {
+            metadata: { labels: app },
+            spec: {
+              automountServiceAccountToken: false,
+              containers: [
+                {
+                  args: [diskDrill ? workVmDrill : pvcScript],
+                  command: ["/bin/sh", "-eu", "-c"],
+                  env: [
+                    secretEnv("B2_ACCOUNT_ID", "keyID", namespace),
+                    secretEnv("B2_ACCOUNT_KEY", "appKey", namespace),
+                    namespace === "work"
+                      ? secretEnv("RESTIC_REPOSITORY", "repository", namespace)
+                      : {
+                          name: "RESTIC_REPOSITORY",
+                          value: `b2:gwkline-homelab-nas:/restic-pvc-${namespace}`,
+                        },
+                    {
+                      name: "RESTIC_PASSWORD_FILE",
+                      value: "/etc/restic/password",
+                    },
+                    { name: "RESTIC_CACHE_DIR", value: "/tmp/cache" },
+                    ...(claim ? [{ name: "CLAIM", value: claim }] : []),
+                  ],
+                  image,
+                  name: "restic",
+                  resources: {
+                    limits: { memory: "2Gi" },
+                    requests: { cpu: "100m", memory: "256Mi" },
+                  },
+                  securityContext: {
+                    allowPrivilegeEscalation: false,
+                    capabilities: { drop: ["ALL"] },
+                    readOnlyRootFilesystem: true,
+                  },
+                  volumeMounts: [
+                    {
+                      mountPath: "/etc/restic",
+                      name: "password",
+                      readOnly: true,
+                    },
+                    { mountPath: "/tmp", name: "tmp" },
+                    ...(diskDrill
+                      ? [{ mountPath: "/verify", name: "verify" }]
+                      : []),
+                    ...(claim
+                      ? [
+                          {
+                            mountPath: "/source",
+                            name: "source",
+                            readOnly: true,
+                          },
+                        ]
+                      : []),
+                  ],
+                },
+              ],
+              restartPolicy: "Never",
+              securityContext: {
+                fsGroup: 1000,
+                runAsGroup: 1000,
+                runAsNonRoot: true,
+                runAsUser: 1000,
+                seccompProfile: { type: "RuntimeDefault" },
+              },
+              volumes: [
+                {
+                  name: "password",
+                  secret: { secretName: passwordSecret(namespace) },
+                },
+                { emptyDir: { sizeLimit: "8Gi" }, name: "tmp" },
+                ...(diskDrill
+                  ? [{ emptyDir: { sizeLimit: "1Mi" }, name: "verify" }]
+                  : []),
+                ...(claim
+                  ? [
+                      {
+                        name: "source",
+                        persistentVolumeClaim: {
+                          claimName: claim,
+                          readOnly: true,
+                        },
+                      },
+                    ]
+                  : []),
+              ],
+            },
+          },
+          ttlSecondsAfterFinished: 1_209_600,
+        },
+      },
+      schedule,
+      startingDeadlineSeconds: diskDrill ? 21_600 : 14_400,
+      successfulJobsHistoryLimit: 2,
+    },
+  };
+};
 
 export const pvcBackupDocuments = (
   image: string
@@ -157,7 +198,7 @@ export const pvcBackupDocuments = (
         ? []
         : [
             externalSecret(
-              b2Secret,
+              b2Secret(namespace),
               namespace,
               namespace === "work" ? "work-backup-b2" : "backblaze-b2",
               namespace === "work"
@@ -165,7 +206,7 @@ export const pvcBackupDocuments = (
                 : ["keyID", "appKey"]
             ),
             externalSecret(
-              passwordSecret,
+              passwordSecret(namespace),
               namespace,
               namespace === "work"
                 ? "work-backup-restic"
@@ -190,6 +231,9 @@ export const pvcBackupDocuments = (
         job(image, namespace, `${index * 7} 1 * * *`, claim)
       ),
       job(image, namespace, "0 16 * * 6"),
+      ...(namespace === "work"
+        ? [job(image, namespace, "30 4 * * *", undefined, true)]
+        : []),
     ]
   );
   if (!first) {

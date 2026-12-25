@@ -62,6 +62,16 @@ data:
           - alert: BackupScheduleStale
             expr: >-
               time() - (
+                kube_cronjob_status_last_successful_time{namespace="work",cronjob="work-vm-restore-drill"}
+                or on (namespace, cronjob) kube_cronjob_created{namespace="work",cronjob="work-vm-restore-drill"}
+              ) > 129600
+              or absent(kube_cronjob_created{namespace="work",cronjob="work-vm-restore-drill"})
+            for: 15m
+            annotations:
+              summary: "work/work-vm-restore-drill is missing or overdue"
+          - alert: BackupScheduleStale
+            expr: >-
+              time() - (
                 kube_cronjob_status_last_successful_time{namespace="agents",cronjob="pvc-backup-data-hermes-0"}
                 or on (namespace, cronjob) kube_cronjob_created{namespace="agents",cronjob="pvc-backup-data-hermes-0"}
               ) > 129600
@@ -229,18 +239,45 @@ data:
             for: 15m
             annotations:
               summary: "work/pvc-backup-verify is missing or overdue"
+          - alert: BackupScheduleStale
+            expr: >-
+              (time() - (
+                kube_cronjob_status_last_successful_time{namespace="photos",cronjob="photos-backup"}
+                or on (namespace, cronjob) kube_cronjob_created{namespace="photos",cronjob="photos-backup"}
+              ) > 129600)
+              and on (namespace, cronjob) (kube_cronjob_spec_suspend{namespace="photos",cronjob="photos-backup"} == 0)
+            for: 15m
+            annotations:
+              summary: "photos/photos-backup is overdue"
+          - alert: BackupScheduleStale
+            expr: >-
+              (time() - (
+                kube_cronjob_status_last_successful_time{namespace="photos",cronjob="photos-restore-drill"}
+                or on (namespace, cronjob) kube_cronjob_created{namespace="photos",cronjob="photos-restore-drill"}
+              ) > 691200)
+              and on (namespace, cronjob) (kube_cronjob_spec_suspend{namespace="photos",cronjob="photos-restore-drill"} == 0)
+            for: 15m
+            annotations:
+              summary: "photos/photos-restore-drill is overdue"
           - alert: LatestBackupJobFailed
             expr: >-
               max by (namespace, cronjob) (
                 label_replace(
                   (kube_job_created and on (namespace, job_name) (kube_job_failed{condition="true"} == 1))
                   * on (namespace, job_name) group_left (owner_name)
-                  kube_job_owner{owner_kind="CronJob",owner_is_controller="true",owner_name=~"pg-backup|pg-restore-drill|nas-backup|nas-restore-drill|nas-backup-verify|pvc-backup-data-hermes-0|pvc-backup-data-t3code-0|pvc-backup-t3state-t3code-0|pvc-backup-data-t3code-desktop-0|pvc-backup-t3state-t3code-desktop|pvc-backup-console-model-feedback|pvc-backup-panel-stats|pvc-backup-verify|pvc-backup-email-classifier-state|pvc-backup-email-classifier-neural|pvc-backup-data-work-t3code-ssd|pvc-backup-t3state-work-t3code-ssd|pvc-backup-t3state-work-t3code-0|pvc-backup-data-work-t3code-desktop|pvc-backup-t3state-work-t3code-desktop"},
+                  kube_job_owner{owner_kind="CronJob",owner_is_controller="true",owner_name=~"pg-backup|pg-restore-drill|nas-backup|nas-restore-drill|nas-backup-verify|work-vm-restore-drill|pvc-backup-data-hermes-0|pvc-backup-data-t3code-0|pvc-backup-t3state-t3code-0|pvc-backup-data-t3code-desktop-0|pvc-backup-t3state-t3code-desktop|pvc-backup-console-model-feedback|pvc-backup-panel-stats|pvc-backup-verify|pvc-backup-email-classifier-state|pvc-backup-email-classifier-neural|pvc-backup-data-work-t3code-ssd|pvc-backup-t3state-work-t3code-ssd|pvc-backup-t3state-work-t3code-0|pvc-backup-data-work-t3code-desktop|pvc-backup-t3state-work-t3code-desktop|photos-backup|photos-restore-drill"},
                   "cronjob", "$1", "owner_name", "(.*)"
                 )
               ) > on (namespace, cronjob) (
-                kube_cronjob_status_last_successful_time{namespace=~"database|backup|agents|email-agent|work"}
-                or on (namespace, cronjob) kube_cronjob_created{namespace=~"database|backup|agents|email-agent|work"}
+                kube_cronjob_status_last_successful_time{namespace=~"database|backup|work|agents|email-agent"}
+                or on (namespace, cronjob) kube_cronjob_created{namespace=~"database|backup|work|agents|email-agent"}
+                or (
+                  (
+                    kube_cronjob_status_last_successful_time{namespace="photos",cronjob=~"photos-backup|photos-restore-drill"}
+                    or on (namespace, cronjob) kube_cronjob_created{namespace="photos",cronjob=~"photos-backup|photos-restore-drill"}
+                  )
+                  and on (namespace, cronjob) (kube_cronjob_spec_suspend{namespace="photos",cronjob=~"photos-backup|photos-restore-drill"} == 0)
+                )
               )
             annotations:
               summary: "{{ $labels.namespace }}/{{ $labels.cronjob }} failed since its last success"

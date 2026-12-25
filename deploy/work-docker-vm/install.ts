@@ -22,6 +22,9 @@ import {
 } from "./host.ts";
 import {
   appArmorProfile,
+  backupStaging,
+  backupTimer,
+  backupUnit,
   guest,
   json,
   LIB,
@@ -335,6 +338,25 @@ const account = Effect.fnUntraced(function* account(
   return { gid: Number(gid), shell, uid: Number(uid) };
 });
 
+const prepareBackupStaging = Effect.fnUntraced(function* prepareBackupStaging(
+  config: Config,
+  group: number
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const staging = backupStaging(config);
+  if (yield* absent(staging)) {
+    yield* fs.makeDirectory(staging, { mode: 0o710 });
+  }
+  const info = yield* syscall(() => lstat(staging));
+  if (!info.isDirectory() || info.uid !== 0) {
+    return yield* hostError(
+      "Work VM backup staging must be a root-owned directory"
+    );
+  }
+  yield* fs.chown(staging, 0, group);
+  yield* fs.chmod(staging, 0o710);
+});
+
 const install = Effect.fnUntraced(function* install(
   config: Config,
   raw: string,
@@ -351,6 +373,7 @@ const install = Effect.fnUntraced(function* install(
     );
   }
   const runtime = yield* fs.readFileString(join(source, "runtime.mjs"));
+  const backup = yield* fs.readFileString(join(source, "backup.mjs"));
   yield* fs.makeDirectory(dirname(INHIBIT), { recursive: true });
   const vm = join(base, "vm");
   const disk = join(vm, "disk.qcow2");
@@ -418,6 +441,7 @@ const install = Effect.fnUntraced(function* install(
   }
   yield* fs.makeDirectory(vm, { mode: 0o700, recursive: true });
   yield* fs.chown(vm, vmUser.uid, vmUser.gid);
+  yield* prepareBackupStaging(config, vmUser.gid);
   const backing = join(vm, "base.qcow2");
   if (!(yield* fs.exists(backing))) {
     yield* fs.copyFile(join(cache, IMAGE), backing);
@@ -425,6 +449,7 @@ const install = Effect.fnUntraced(function* install(
   yield* fs.makeDirectory(ROOT, { mode: 0o755, recursive: true });
   yield* fs.makeDirectory(LIB, { mode: 0o755, recursive: true });
   yield* write(join(LIB, "runtime.mjs"), runtime, 0o644);
+  yield* write(join(LIB, "backup.mjs"), backup, 0o644);
   yield* write(join(ROOT, "vm.json"), raw, 0o640, vmUser.gid);
   yield* write(join(ROOT, "watch.json"), raw);
   yield* write(join(ROOT, "proxy.json"), raw, 0o640, proxyUser.gid);
@@ -434,6 +459,8 @@ const install = Effect.fnUntraced(function* install(
   );
   const units = "/etc/systemd/system";
   yield* write(join(units, UNIT), vmUnit(config));
+  yield* write(join(units, "work-docker-backup.service"), backupUnit(config));
+  yield* write(join(units, "work-docker-backup.timer"), backupTimer);
   yield* write(
     join(units, "work-docker-watch.service"),
     `${unitPrelude("Fail-closed work pod source identity", config)}[Service]

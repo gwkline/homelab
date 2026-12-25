@@ -4,6 +4,7 @@ import YAML from "yaml";
 import { manifests as knowledge } from "../../deploy/knowledge/manifests.ts";
 import { manifests as loki } from "../../deploy/loki/manifests.ts";
 import { manifests as nas } from "../../deploy/nas-backup/manifests.ts";
+import { manifests as photos } from "../../deploy/photos/manifests.ts";
 import { manifests as postgres } from "../../deploy/postgres/manifests.ts";
 import { manifests as metrics } from "../../deploy/victoriametrics/manifests.ts";
 
@@ -148,7 +149,9 @@ it("alerts on every scheduled backup and drill, without alerting on the suspende
 it("backs up PVCs read-only and verifies the remote repository without PVC access", () => {
   const jobs = nas["pvc-backups.yaml"].filter((doc) => doc.kind === "CronJob");
   const backups = jobs.filter(
-    (doc) => doc.metadata.name !== "pvc-backup-verify"
+    (doc) =>
+      doc.metadata.name !== "pvc-backup-verify" &&
+      doc.metadata.name !== "work-vm-restore-drill"
   );
   expect(backups).toHaveLength(14);
   for (const job of backups) {
@@ -162,7 +165,7 @@ it("backs up PVCs read-only and verifies the remote repository without PVC acces
       expect(pod.containers[0].env).toContainEqual({
         name: "RESTIC_REPOSITORY",
         valueFrom: {
-          secretKeyRef: { key: "repository", name: "pvc-backup-b2" },
+          secretKeyRef: { key: "repository", name: "work-backup-b2" },
         },
       });
     }
@@ -176,4 +179,129 @@ it("backs up PVCs read-only and verifies the remote repository without PVC acces
     );
     expect(pod.containers[0].args?.[0]).toContain("check --read-data-subset");
   }
+});
+
+it("keeps Photos backups opt-in and restores without live Photos storage or credentials", () => {
+  const jobs = photos["backup.yaml"];
+  const backup = jobs.find((job) => job.metadata.name === "photos-backup");
+  const drill = jobs.find(
+    (job) => job.metadata.name === "photos-restore-drill"
+  );
+  for (const job of [backup, drill]) {
+    expect(job?.metadata.namespace).toBe("photos");
+    expect(job?.spec.suspend).toBe(true);
+  }
+  const backupPod = backup?.spec.jobTemplate.spec.template.spec;
+  expect(backupPod?.volumes).toContainEqual({
+    name: "media",
+    persistentVolumeClaim: { claimName: "photos-media", readOnly: true },
+  });
+  expect(backupPod?.containers[0].volumeMounts).toContainEqual({
+    mountPath: "/media",
+    name: "media",
+    readOnly: true,
+    subPath: "library",
+  });
+  const drillPod = drill?.spec.jobTemplate.spec.template.spec;
+  expect(drillPod).not.toHaveProperty("nodeSelector");
+  for (const volume of drillPod?.volumes ?? []) {
+    expect(volume).not.toHaveProperty("persistentVolumeClaim");
+    expect(volume).not.toHaveProperty("hostPath");
+  }
+  expect(JSON.stringify(drillPod)).not.toMatch(
+    /photos-server|photos-db-bootstrap/u
+  );
+});
+
+it("only alerts on active Photos schedules and always monitors the Work VM drill", () => {
+  const [config] = metrics["backup-alerts.yaml"];
+  const { groups } = YAML.parse(config.data["backup.yaml"]) as {
+    groups: { rules: { alert: string; expr: string }[] }[];
+  };
+  const rules = groups.flatMap((group) => group.rules);
+  const stale = rules.filter((rule) => rule.alert === "BackupScheduleStale");
+  for (const [cronjob, maxAge] of [
+    ["photos-backup", 129_600],
+    ["photos-restore-drill", 691_200],
+  ] as const) {
+    const selector = `{namespace="photos",cronjob="${cronjob}"}`;
+    const matching = stale.filter((rule) => rule.expr.includes(selector));
+    expect(matching).toHaveLength(1);
+    expect(matching[0]?.expr).toContain(
+      `> ${maxAge}) and on (namespace, cronjob) (kube_cronjob_spec_suspend${selector} == 0)`
+    );
+    expect(matching[0]?.expr).not.toContain("absent(");
+  }
+  const work = '{namespace="work",cronjob="work-vm-restore-drill"}';
+  const staleWork = stale.find((rule) => rule.expr.includes(work));
+  expect(staleWork?.expr).toContain(
+    `> 129600 or absent(kube_cronjob_created${work})`
+  );
+  expect(staleWork?.expr).not.toContain("spec_suspend");
+
+  const failed = rules.find((rule) => rule.alert === "LatestBackupJobFailed");
+  const owners = /owner_name=~"(?<names>[^"]+)"/u
+    .exec(failed?.expr ?? "")
+    ?.groups?.names?.split("|");
+  expect(owners).toEqual(
+    expect.arrayContaining([
+      "photos-backup",
+      "photos-restore-drill",
+      "work-vm-restore-drill",
+    ])
+  );
+  const photosFilter =
+    '{namespace="photos",cronjob=~"photos-backup|photos-restore-drill"}';
+  expect(failed?.expr).toContain(
+    `and on (namespace, cronjob) (kube_cronjob_spec_suspend${photosFilter} == 0)`
+  );
+  expect(failed?.expr).toMatch(
+    /kube_cronjob_created\{namespace=~"[^"]*\bwork\b/u
+  );
+});
+
+it("verifies the offsite Work VM disk without access to the source node", () => {
+  const drill = nas["pvc-backups.yaml"]
+    .filter((doc) => doc.kind === "CronJob")
+    .find((doc) => doc.metadata.name === "work-vm-restore-drill");
+  if (!drill) {
+    throw new Error("missing Work VM restore drill");
+  }
+  expect(drill.metadata.namespace).toBe("work");
+  expect(drill.spec).toMatchObject({
+    concurrencyPolicy: "Forbid",
+    schedule: "30 4 * * *",
+    startingDeadlineSeconds: 21_600,
+  });
+  const pod = drill.spec.jobTemplate.spec.template.spec;
+  expect(pod).not.toHaveProperty("nodeSelector");
+  for (const volume of pod.volumes ?? []) {
+    expect(volume).not.toHaveProperty("persistentVolumeClaim");
+    expect(volume).not.toHaveProperty("hostPath");
+  }
+  expect(pod).toMatchObject({
+    automountServiceAccountToken: false,
+    securityContext: { runAsNonRoot: true },
+    volumes: [
+      { name: "password", secret: { secretName: "work-backup-restic" } },
+      { emptyDir: { sizeLimit: "8Gi" }, name: "tmp" },
+      { emptyDir: { sizeLimit: "1Mi" }, name: "verify" },
+    ],
+  });
+  const [restic] = pod.containers;
+  for (const [name, key] of [
+    ["RESTIC_REPOSITORY", "repository"],
+    ["B2_ACCOUNT_ID", "keyID"],
+    ["B2_ACCOUNT_KEY", "appKey"],
+  ]) {
+    expect(restic?.env).toContainEqual({
+      name,
+      valueFrom: { secretKeyRef: { key, name: "work-backup-b2" } },
+    });
+  }
+  expect(restic?.args?.[0]).toContain("snapshots --json --host work-docker-vm");
+  expect(restic?.args?.[0]).toContain("129600");
+  expect(restic?.args?.[0]).toContain("check --read-data-subset=1/4");
+  expect(restic?.args?.[0]).toContain('dump "$id" "$image" | head -c 512');
+  expect(restic?.args?.[0]).toContain("514649fb");
 });

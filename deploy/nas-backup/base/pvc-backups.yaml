@@ -1143,7 +1143,7 @@ spec:
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:
-  name: pvc-backup-b2
+  name: work-backup-b2
   namespace: work
 spec:
   data:
@@ -1162,7 +1162,7 @@ spec:
     name: onepassword
   target:
     creationPolicy: Owner
-    name: pvc-backup-b2
+    name: work-backup-b2
     template:
       data:
         keyID: "{{ .keyID | trim }}"
@@ -1173,7 +1173,7 @@ spec:
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:
-  name: pvc-backup-restic
+  name: work-backup-restic
   namespace: work
 spec:
   data:
@@ -1186,7 +1186,7 @@ spec:
     name: onepassword
   target:
     creationPolicy: Owner
-    name: pvc-backup-restic
+    name: work-backup-restic
     template:
       data:
         password: "{{ .password | trim }}"
@@ -1262,17 +1262,17 @@ spec:
                   valueFrom:
                     secretKeyRef:
                       key: keyID
-                      name: pvc-backup-b2
+                      name: work-backup-b2
                 - name: B2_ACCOUNT_KEY
                   valueFrom:
                     secretKeyRef:
                       key: appKey
-                      name: pvc-backup-b2
+                      name: work-backup-b2
                 - name: RESTIC_REPOSITORY
                   valueFrom:
                     secretKeyRef:
                       key: repository
-                      name: pvc-backup-b2
+                      name: work-backup-b2
                 - name: RESTIC_PASSWORD_FILE
                   value: /etc/restic/password
                 - name: RESTIC_CACHE_DIR
@@ -1313,7 +1313,7 @@ spec:
           volumes:
             - name: password
               secret:
-                secretName: pvc-backup-restic
+                secretName: work-backup-restic
             - emptyDir:
                 sizeLimit: 8Gi
               name: tmp
@@ -1359,17 +1359,17 @@ spec:
                   valueFrom:
                     secretKeyRef:
                       key: keyID
-                      name: pvc-backup-b2
+                      name: work-backup-b2
                 - name: B2_ACCOUNT_KEY
                   valueFrom:
                     secretKeyRef:
                       key: appKey
-                      name: pvc-backup-b2
+                      name: work-backup-b2
                 - name: RESTIC_REPOSITORY
                   valueFrom:
                     secretKeyRef:
                       key: repository
-                      name: pvc-backup-b2
+                      name: work-backup-b2
                 - name: RESTIC_PASSWORD_FILE
                   value: /etc/restic/password
                 - name: RESTIC_CACHE_DIR
@@ -1410,7 +1410,7 @@ spec:
           volumes:
             - name: password
               secret:
-                secretName: pvc-backup-restic
+                secretName: work-backup-restic
             - emptyDir:
                 sizeLimit: 8Gi
               name: tmp
@@ -1456,17 +1456,17 @@ spec:
                   valueFrom:
                     secretKeyRef:
                       key: keyID
-                      name: pvc-backup-b2
+                      name: work-backup-b2
                 - name: B2_ACCOUNT_KEY
                   valueFrom:
                     secretKeyRef:
                       key: appKey
-                      name: pvc-backup-b2
+                      name: work-backup-b2
                 - name: RESTIC_REPOSITORY
                   valueFrom:
                     secretKeyRef:
                       key: repository
-                      name: pvc-backup-b2
+                      name: work-backup-b2
                 - name: RESTIC_PASSWORD_FILE
                   value: /etc/restic/password
                 - name: RESTIC_CACHE_DIR
@@ -1507,7 +1507,7 @@ spec:
           volumes:
             - name: password
               secret:
-                secretName: pvc-backup-restic
+                secretName: work-backup-restic
             - emptyDir:
                 sizeLimit: 8Gi
               name: tmp
@@ -1553,17 +1553,17 @@ spec:
                   valueFrom:
                     secretKeyRef:
                       key: keyID
-                      name: pvc-backup-b2
+                      name: work-backup-b2
                 - name: B2_ACCOUNT_KEY
                   valueFrom:
                     secretKeyRef:
                       key: appKey
-                      name: pvc-backup-b2
+                      name: work-backup-b2
                 - name: RESTIC_REPOSITORY
                   valueFrom:
                     secretKeyRef:
                       key: repository
-                      name: pvc-backup-b2
+                      name: work-backup-b2
                 - name: RESTIC_PASSWORD_FILE
                   value: /etc/restic/password
                 - name: RESTIC_CACHE_DIR
@@ -1604,7 +1604,7 @@ spec:
           volumes:
             - name: password
               secret:
-                secretName: pvc-backup-restic
+                secretName: work-backup-restic
             - emptyDir:
                 sizeLimit: 8Gi
               name: tmp
@@ -1650,17 +1650,17 @@ spec:
                   valueFrom:
                     secretKeyRef:
                       key: keyID
-                      name: pvc-backup-b2
+                      name: work-backup-b2
                 - name: B2_ACCOUNT_KEY
                   valueFrom:
                     secretKeyRef:
                       key: appKey
-                      name: pvc-backup-b2
+                      name: work-backup-b2
                 - name: RESTIC_REPOSITORY
                   valueFrom:
                     secretKeyRef:
                       key: repository
-                      name: pvc-backup-b2
+                      name: work-backup-b2
                 - name: RESTIC_PASSWORD_FILE
                   value: /etc/restic/password
                 - name: RESTIC_CACHE_DIR
@@ -1701,7 +1701,7 @@ spec:
           volumes:
             - name: password
               secret:
-                secretName: pvc-backup-restic
+                secretName: work-backup-restic
             - emptyDir:
                 sizeLimit: 8Gi
               name: tmp
@@ -1749,17 +1749,17 @@ spec:
                   valueFrom:
                     secretKeyRef:
                       key: keyID
-                      name: pvc-backup-b2
+                      name: work-backup-b2
                 - name: B2_ACCOUNT_KEY
                   valueFrom:
                     secretKeyRef:
                       key: appKey
-                      name: pvc-backup-b2
+                      name: work-backup-b2
                 - name: RESTIC_REPOSITORY
                   valueFrom:
                     secretKeyRef:
                       key: repository
-                      name: pvc-backup-b2
+                      name: work-backup-b2
                 - name: RESTIC_PASSWORD_FILE
                   value: /etc/restic/password
                 - name: RESTIC_CACHE_DIR
@@ -1795,11 +1795,128 @@ spec:
           volumes:
             - name: password
               secret:
-                secretName: pvc-backup-restic
+                secretName: work-backup-restic
             - emptyDir:
                 sizeLimit: 8Gi
               name: tmp
       ttlSecondsAfterFinished: 1209600
   schedule: 0 16 * * 6
   startingDeadlineSeconds: 14400
+  successfulJobsHistoryLimit: 2
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: work-vm-restore-drill
+  namespace: work
+spec:
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 43200
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app: pvc-backup
+        spec:
+          automountServiceAccountToken: false
+          containers:
+            - args:
+                - >-
+                  snapshots="$(restic --retry-lock=30m snapshots --json --host work-docker-vm --latest 1)"
+
+                  snapshot="$(printf "%s\n" "$snapshots" | jq -ec '.[0] // error("no Work VM snapshot")')"
+
+                  id="$(printf "%s\n" "$snapshot" | jq -er .id)"
+
+                  timestamp="$(printf "%s\n" "$snapshot" | jq -er '.time | sub("\\.[0-9]+"; "") | fromdateiso8601')"
+
+                  age="$(($(date -u +%s) - timestamp))"
+
+                  if [ "$age" -lt 0 ] || [ "$age" -ge 129600 ]; then echo "Work VM snapshot is not fresh (<36 hours)" >&2; exit 1; fi
+
+                  image="$(printf "%s\n" "$snapshot" | jq -er '.paths | if length == 1 then .[0] | select(endswith("/backup-staging/work-docker-vm.qcow2")) else empty end')"
+
+                  restic --retry-lock=30m check --read-data-subset=1/4
+
+                  set -o pipefail
+
+                  status=0; restic --no-lock dump "$id" "$image" | head -c 512 > /verify/header || status=$?
+
+                  case "$status" in 0|141) ;; *) exit "$status";; esac
+
+                  test "$(wc -c < /verify/header)" -eq 512
+
+                  test "$(od -An -t x1 -N 4 /verify/header | tr -d '[:space:]')" = 514649fb
+
+                  echo "Work VM snapshot and QCOW2 header verified"
+              command:
+                - /bin/sh
+                - -eu
+                - -c
+              env:
+                - name: B2_ACCOUNT_ID
+                  valueFrom:
+                    secretKeyRef:
+                      key: keyID
+                      name: work-backup-b2
+                - name: B2_ACCOUNT_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      key: appKey
+                      name: work-backup-b2
+                - name: RESTIC_REPOSITORY
+                  valueFrom:
+                    secretKeyRef:
+                      key: repository
+                      name: work-backup-b2
+                - name: RESTIC_PASSWORD_FILE
+                  value: /etc/restic/password
+                - name: RESTIC_CACHE_DIR
+                  value: /tmp/cache
+              image: docker.io/restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a
+              name: restic
+              resources:
+                limits:
+                  memory: 2Gi
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+                readOnlyRootFilesystem: true
+              volumeMounts:
+                - mountPath: /etc/restic
+                  name: password
+                  readOnly: true
+                - mountPath: /tmp
+                  name: tmp
+                - mountPath: /verify
+                  name: verify
+          restartPolicy: Never
+          securityContext:
+            fsGroup: 1000
+            runAsGroup: 1000
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          volumes:
+            - name: password
+              secret:
+                secretName: work-backup-restic
+            - emptyDir:
+                sizeLimit: 8Gi
+              name: tmp
+            - emptyDir:
+                sizeLimit: 1Mi
+              name: verify
+      ttlSecondsAfterFinished: 1209600
+  schedule: 30 4 * * *
+  startingDeadlineSeconds: 21600
   successfulJobsHistoryLimit: 2

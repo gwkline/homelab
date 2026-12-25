@@ -21,6 +21,8 @@ The [inactive Photos credential manifests](../deploy/photos/credentials.yaml) ar
 | `photos-db-bootstrap` (`password`) | photos | `photos-db-bootstrap` | PostgreSQL bootstrap only |
 | `photos-server` (`database-password`, `cache-password`) | photos | `photos-server` | Immich application role and Valkey login |
 | `photos-cache` (`users.acl`) | photos | `photos-cache` | Valkey ACL file with the default user's password hash corresponding to the server credential |
+| `photos-backup-b2` (`keyID`, `appKey`, `repository`) | photos | `photos-backup-b2` | Photos backup and restore drill; key scoped to the dedicated B2 bucket |
+| `photos-backup-restic` (`password`) | photos | `photos-backup-restic` | Photos backup and restore drill repository password |
 
 ## Synced from 1Password (ExternalSecret)
 
@@ -55,8 +57,8 @@ The [inactive Photos credential manifests](../deploy/photos/credentials.yaml) ar
 | `pg-offsite-restic` (`password`) | database | `restic-nas-password` → `password` | PostgreSQL backup and restore drill | Reuses the existing restic password |
 | `pvc-backup-b2` (`keyID`, `appKey`) | agents | `backblaze-b2` → `keyID`, `appKey` | PVC backups and repository verification | Reuses the existing bucket key with a separate repository prefix |
 | `pvc-backup-restic` (`password`) | agents | `restic-nas-password` → `password` | PVC backups and repository verification | Reuses the existing restic password |
-| `pvc-backup-b2` (`keyID`, `appKey`, `repository`) | work | `work-backup-b2` → same fields | Work PVC backups and repository verification | Provision only after destination approval. Use a separate bucket-scoped key and full restic B2 repository URL; never use the personal NAS bucket |
-| `pvc-backup-restic` (`password`) | work | `work-backup-restic` → `password` | Work PVC backups and repository verification | Separate random restic password; never reuse the personal key |
+| `work-backup-b2` (`keyID`, `appKey`, `repository`) | work | `work-backup-b2` → same fields | Work PVC backups and Work VM disk restore drill | Provision only after destination approval. Use a separate bucket-scoped key and full restic B2 repository URL; never use the personal NAS bucket. Provision matching host-only values separately |
+| `work-backup-restic` (`password`) | work | `work-backup-restic` → `password` | Work PVC backups and Work VM disk restore drill | Separate random restic password; never reuse the personal key. Provision the same password in the host-only file |
 | `gmail-oauth` (`client_id`, `client_secret`, `refresh_token`) | email-agent | `gmail-oauth` → `client_id`, `client_secret`, `refresh_token` | email-triage CronJob (planned; apps/email-triage) | Gmail OAuth client for the in-cluster `oauth` transport: refresh-token grant against `oauth2.googleapis.com`, `gmail.modify` only. The Mac-side runs use the executor transport and never read this secret. No manifest references it yet — this row lands first per the inventory contract; the deploy PR adds the ExternalSecret and the CronJob together |
 
 ## Created by hand
@@ -68,6 +70,15 @@ The [inactive Photos credential manifests](../deploy/photos/credentials.yaml) ar
 | `onepassword-service-account` (`token`) | external-secrets | `node tools/host-ops/src/onepassword-sa-main.ts` (env, stdin, or hidden prompt; server-side apply) | The bootstrap secret. Rotation: `deploy/eso/README.md` |
 | `work-docker-client` (`ca.pem`, `cert.pem`, `key.pem`, `ports.json`) | work | Generated work-only Docker service CA; private files to server-side apply | Guest-root Docker/API and authenticated fixed guest-service ports only. Read-only work mount; no personal consumer. CA signing key stays in a root-only host authority directory outside guest/pod. This generated service authority is manually managed, not an ESO placeholder |
 | `executor-auth` (`api-key`, `encryption-key`) | agents | `npm exec -- executor-auth-secret` (one-time, idempotent-guarded; plain `kubectl create`, no last-applied annotation) | Headless key material supplied at boot, never saved by the app: EXECUTOR_ENCRYPTION_KEY encrypts stored OAuth credentials on the /app/data PVC — never rotate in place, a new key makes stored credentials undecryptable. MCP consumer auth is separate (browser OAuth or a dashboard-minted personal access token). If migrated to 1Password, item values must match exactly (ESO's first sync would overwrite the Secret) |
+
+## Host-only Work VM backup files
+
+Provision these files separately on the designated backup host, root-owned with mode `0600`. Do not put them in Git, Kubernetes, or the disk backup. See [Work VM backup setup](../deploy/work-docker-vm/README.md#offsite-disk-backup-and-restore).
+
+| File | Source | Consumer |
+| --- | --- | --- |
+| `/etc/work-docker-vm/backup.env` | `work-backup-b2` → `B2_ACCOUNT_ID` (from `keyID`), `B2_ACCOUNT_KEY` (from `appKey`), `RESTIC_REPOSITORY` (from `repository`) | `work-docker-backup.service`; approved Work repository only, never the personal NAS bucket |
+| `/etc/work-docker-vm/restic-password` | `work-backup-restic` → `password` | Host restic via `RESTIC_PASSWORD_FILE`; must match the password used by the cluster drill |
 
 ## Referenced but not provided
 
