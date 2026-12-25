@@ -1,13 +1,14 @@
 # Server cluster runbook — first-time hardware, OS, and k3s
 
-From bare machines to Ready k3s nodes, plus the one-time external accounts. One machine runs the k3s **server**; any others join as **agent** nodes. Deploying the cluster itself is [rebuild-runbook.md](rebuild-runbook.md).
+From bare machines to Ready k3s nodes, plus the one-time external accounts. The HA target is three k3s **servers** with embedded etcd, a floating LAN API address, and one **agent**. One server can run by itself before peers join. Once three etcd members are configured, two must be online to make progress: one surviving server alone does not provide a functioning API. Deploying the cluster itself is [rebuild-runbook.md](rebuild-runbook.md).
 
-| Placeholder     | Meaning                            |
-| --------------- | ---------------------------------- |
-| `<user>`        | your username on the servers       |
-| `<server-ip>`   | LAN IP of the k3s server           |
-| `<agent-ip>`    | LAN IP of an agent node (optional) |
-| `<github-user>` | GitHub owner of this repo          |
+| Placeholder     | Meaning                              |
+| --------------- | ------------------------------------ |
+| `<user>`        | your username on the servers         |
+| `<server-ip>`   | Reserved LAN IP of the first server  |
+| `<api-vip>`     | Unused, reserved floating LAN API IP |
+| `<agent-ip>`    | LAN IP of an agent node (optional)   |
+| `<github-user>` | GitHub owner of this repo            |
 
 ## 0. Prerequisites
 
@@ -24,7 +25,7 @@ From bare machines to Ready k3s nodes, plus the one-time external accounts. One 
 
 1. Flash `ubuntu-24.04.x-live-server-amd64.iso` with [balenaEtcher](https://etcher.balena.io/) or `dd`.
 2. Installer: Ubuntu Server (no extras), DHCP, **use entire disk** with the default LVM layout (bootstrap grows the root volume to fill it), user `<user>`, hostname `agent-1`, `agent-2`, …, **[x] Install OpenSSH server**, no snaps.
-3. Reboot, note the IP from the summary screen or your router, and make it a DHCP reservation for this machine. The server's address is in `clusters/home/node/node.yaml`; NetworkPolicies allow the Kubernetes API by it, so update that file if the address differs.
+3. Reboot and reserve each host's LAN IP in DHCP. Set `ip` (server 1), `server-2`, `server-3`, and `api-vip` in `clusters/home/node/node.yaml` before applying the core set. Keep `cni-ip` unchanged. For a standalone server without HA addresses, repeat its reserved LAN IP in the remaining fields; do not pick unused-looking addresses on a live LAN.
 
 Headless physical hosts also need `nomodeset`, or a reboot without a monitor can hang:
 
@@ -40,25 +41,67 @@ sudo grep -c nomodeset /boot/grub/grub.cfg   # must be >= 1
 
 Shared k3s/kubelet settings live in `bootstrap/k3s-config.yaml` (`/etc/rancher/k3s/config.yaml`) and `bootstrap/kubelet-config.yaml` (`/etc/rancher/k3s/kubelet-config.yaml`), while server-only settings (disabled add-ons, secrets encryption, audit log, controller-manager GC) live in `bootstrap/k3s-server-config.yaml` (`/etc/rancher/k3s/config.yaml.d/05-server.yaml`, installed on servers only because `k3s agent` rejects server-only keys); the script also raises the inotify limits. To change a setting on a running node, edit the file in git and re-run the script with the same role (or reload with `k3s-killall.sh` + `systemctl start` per `docs/node-storage-policy.md`).
 
-Server (first machine only):
+Initialize the first server (omit `K3S_API_VIP` only for a standalone cluster without a floating address):
 
 ```sh
 ssh <user>@<server-ip>
 sudo apt-get install -y git
 git clone https://github.com/<github-user>/homelab.git && cd homelab
-./bootstrap/bootstrap.sh server
+K3S_API_VIP=<api-vip> ./bootstrap/bootstrap.sh server
 ```
 
-Each agent node (optional), with the token from `ssh <user>@<server-ip> sudo cat /var/lib/rancher/k3s/server/node-token`:
+On each new server, clone the same revision and run the following **one at a time**. Get the join token from `/var/lib/rancher/k3s/server/node-token` on the first server via a trusted session and paste it only into the hidden prompt. All servers must use the same critical k3s settings. Allow TCP 2379–2380 between the servers (not from agents or the internet), TCP 6443 from trusted nodes/admin clients, and the required [k3s node traffic](https://docs.k3s.io/installation/requirements#networking).
+
+```sh
+K3S_API_VIP=<api-vip> ./bootstrap/bootstrap.sh server <server-ip>
+```
+
+Check each join before starting the next. A two-member etcd cluster needs both members; do not pause in that state. Bring up the [floating API address](#floating-api-address), then bootstrap the fourth machine:
 
 ```sh
 ssh <user>@<agent-ip>
 sudo apt-get install -y git
 git clone https://github.com/<github-user>/homelab.git && cd homelab
-./bootstrap/bootstrap.sh agent <server-ip>   # prompts for the node token
+./bootstrap/bootstrap.sh agent <api-vip>   # prompts for the node token
 ```
 
-`sudo k3s kubectl get nodes` on the server shows every node Ready within ~60 s.
+`sudo k3s kubectl get nodes` should show three Ready nodes with the `control-plane,etcd` roles and one Ready agent. Run the [HA verification](#verify-ha) before switching clients over.
+
+### Floating API address
+
+Place all three servers on the same Ethernet LAN. Exclude the VIP from the DHCP pool and do not assign it as a secondary address manually. Install `keepalived` on each server (`sudo apt-get install -y keepalived`) and put the following in `/etc/keepalived/keepalived.conf`. Replace `LAN_INTERFACE`, `API_VIP`, and `LAN_PREFIX` (for example, `24`) on each host. Choose a VRID unused on that LAN; allow VRRP (IP protocol 112) on the server LAN interfaces. Keep the config root-owned and do not start Keepalived before the substitutions.
+
+```text
+global_defs {
+    enable_script_security
+    script_user root
+}
+
+vrrp_script k3s_ready {
+    script "/usr/local/bin/k3s kubectl --kubeconfig=/etc/rancher/k3s/k3s.yaml --server=https://127.0.0.1:6443 --request-timeout=2s get --raw=/readyz"
+    interval 3
+    timeout 3
+    fall 2
+    rise 2
+    init_fail
+}
+
+vrrp_instance K3S_API {
+    state BACKUP
+    interface LAN_INTERFACE
+    virtual_router_id 51
+    priority 100
+    advert_int 1
+    virtual_ipaddress {
+        API_VIP/LAN_PREFIX dev LAN_INTERFACE
+    }
+    track_script {
+        k3s_ready
+    }
+}
+```
+
+Start it with `sudo systemctl enable --now keepalived`. Keepalived advertises the address only on a server with a ready local API, without relying on a Kubernetes Lease. Verify only one server owns the VIP (`ip -4 addr show` on each). If VRRP is blocked, fix the LAN before relying on the VIP; never make all three advertise it independently. This is a LAN endpoint: a remote client needs a trusted route to that LAN or a separate tailnet endpoint. Never forward port 6443 from the internet.
 
 ## 4. kubectl from the laptop
 
@@ -66,12 +109,52 @@ git clone https://github.com/<github-user>/homelab.git && cd homelab
 brew install kubectl helm                                   # or see kubernetes.io/docs/tasks/tools
 ssh <user>@<server-ip> sudo cat /etc/rancher/k3s/k3s.yaml > ~/kubeconfig-homelab
 chmod 600 ~/kubeconfig-homelab
-sed -i '' "s|127.0.0.1|<server>.<tailnet>.ts.net|" ~/kubeconfig-homelab   # GNU sed: drop the ''
+sed -i '' "s|127.0.0.1|<api-vip>|" ~/kubeconfig-homelab   # GNU sed: drop the ''
 export KUBECONFIG=~/kubeconfig-homelab
 kubectl get nodes
 ```
 
-The API certificate covers the node's tailnet name and IP (bootstrap writes them to `/etc/rancher/k3s/config.yaml.d/10-tailnet.yaml`) and its LAN IP, so TLS verification stays on. Never add `insecure-skip-tls-verify`. If the certificate doesn't match, re-run `bootstrap.sh server`, which restarts k3s.
+Use `<server>.<tailnet>.ts.net` instead of the VIP only when there's no route to the LAN; that name targets one server, not the HA address. Bootstrap writes the tailnet SANs and optional LAN VIP to `/etc/rancher/k3s/config.yaml.d/10-tailnet.yaml` on each server. Never add `insecure-skip-tls-verify`. If a SAN is missing, check the host's drop-in and repeat bootstrap with the correct VIP and original init/join invocation.
+
+## Migrate an existing SQLite server
+
+1. Reserve distinct addresses for the three servers and VIP. Commit and apply the updated API policies from `kubectl apply -k clusters/home` before additional servers become API endpoints. Do not change the first server's identity, k3s version, or data directory during the conversion. Check the secrets-encryption prerequisites below first.
+2. Schedule downtime. Stop `k3s`; take a consistent, protected off-host copy of `/var/lib/rancher/k3s/server` (including SQLite, the token and encryption state), `/etc/rancher/k3s`, and the k3s systemd unit and environment. Back up workload volumes separately. Verify the copy before restarting. If conversion fails before any servers join, stop k3s and restore the complete pre-migration data and configuration, including the old unit without `--cluster-init`. Restoring it later would discard post-backup changes.
+3. On the existing server run `K3S_API_VIP=<api-vip> ./bootstrap/bootstrap.sh server`. The installer's `--cluster-init` restarts k3s and converts existing SQLite data to embedded etcd in place. Verify the API and existing objects before proceeding, and create an on-demand snapshot with `sudo k3s etcd-snapshot save --name pre-ha-join`.
+4. Join servers 2 and 3 using the first server's LAN IP, set up Keepalived on all three, then join the worker through the VIP. If the worker is already enrolled, re-run its bootstrap against the VIP without deleting its node or data. Test failover before switching operator kubeconfigs.
+5. Apply [CoreDNS HA](#apply-coredns-ha) and run [HA verification](#verify-ha). The scheduled compressed etcd snapshots are written locally four times a day, retaining eight scheduled snapshots per server. Keep verified off-host copies with the corresponding server token; snapshots do not protect local PVC data.
+
+### Apply CoreDNS HA
+
+The core set includes `deploy/coredns/base`; the deployer does not apply these objects. Apply this base manually if not applying the root. The built-in admission policy (Kubernetes 1.36+) changes only the packaged CoreDNS Deployment on create/update. An existing Deployment needs a restart after the binding is active:
+
+```sh
+kubectl apply -k deploy/coredns/base
+kubectl -n kube-system rollout restart deploy/coredns
+kubectl -n kube-system rollout status deploy/coredns --timeout=120s
+kubectl -n kube-system get pods -l k8s-app=kube-dns -o wide
+kubectl -n kube-system get pdb coredns
+```
+
+Expect two Ready replicas, preferably on distinct hosts, and a PDB with minimum availability one. If the first rollout still has one replica, wait for the binding to be observed and repeat the rollout restart. Soft spread permits both replicas to land on one eligible host; it does not restore etcd quorum.
+
+### Verify HA
+
+1. With a matching `etcdctl` client on a server, verify three started members and all endpoints healthy. Use the k3s local etcd client certificates (do not copy private keys to a laptop):
+
+   ```sh
+   sudo etcdctl --endpoints=https://127.0.0.1:2379 \
+     --cacert=/var/lib/rancher/k3s/server/tls/etcd/server-ca.crt \
+     --cert=/var/lib/rancher/k3s/server/tls/etcd/client.crt \
+     --key=/var/lib/rancher/k3s/server/tls/etcd/client.key member list -w table
+   sudo etcdctl --endpoints=https://127.0.0.1:2379 \
+     --cacert=/var/lib/rancher/k3s/server/tls/etcd/server-ca.crt \
+     --cert=/var/lib/rancher/k3s/server/tls/etcd/client.crt \
+     --key=/var/lib/rancher/k3s/server/tls/etcd/client.key endpoint health --cluster
+   ```
+
+2. From an external LAN client, poll `kubectl --kubeconfig ~/kubeconfig-homelab --server=https://<api-vip>:6443 --request-timeout=5s get --raw=/readyz`. During an approved window stop k3s on the VIP holder, leaving the other two servers up. Confirm the VIP moves, the same TLS-verified request succeeds again, and a write against the surviving quorum succeeds (for example, create and delete a disposable ConfigMap in a test namespace). Record the outage duration.
+3. Restart the stopped server and wait for all three endpoints to be healthy before another disruption. Check cluster DNS from a running pod and verify that every live API EndpointSlice address is covered with `node tools/host-ops/src/rebuild-check-main.ts --phase cluster`.
 
 ## 5. One-time external accounts
 
@@ -96,7 +179,7 @@ Deliberate, never automatic. Version and installer sha256 always change together
    ```
 
 2. Update `K3S_VERSION` + `K3S_INSTALLER_SHA256` and/or `TAILSCALE_VERSION` + `TAILSCALE_INSTALLER_SHA256` in `tools/host-ops/src/versions.ts` (env overrides allow upgrading a node before the repo change lands).
-3. Re-run `./bootstrap/bootstrap.sh server` (upgrade-aware), then each agent; check `k3s --version` and `tailscale version`.
+3. Take and copy an etcd snapshot before the upgrade. Upgrade one server at a time using its original init/join invocation and `K3S_API_VIP`; ensure two peers stay online and check node readiness and etcd health before each next server. Then upgrade the agent against the VIP; check `k3s --version` and `tailscale version`.
 4. Run `node tools/host-ops/src/rebuild-check-main.ts`.
 
 ## Secrets encryption and the audit log
@@ -119,10 +202,22 @@ API audit events go to `/var/lib/rancher/k3s/server/logs/audit.log`, rotated at 
 
 ## When a node dies
 
-- **Agent node:** reinstall Ubuntu (step 2), then `./bootstrap/bootstrap.sh agent <server-ip>` with the same token.
-- **Server:** reinstall, bootstrap as server, then [rebuild-runbook.md](rebuild-runbook.md).
+- **Agent node:** reinstall Ubuntu (step 2), then `./bootstrap/bootstrap.sh agent <api-vip>` with the same token.
+- **One server in a healthy 3-server cluster:** keep quorum online, fence the failed host, and replace it using the server join invocation, never `--cluster-init` or `--cluster-reset`. For a permanently lost host, delete its Kubernetes Node from the surviving API and verify the old etcd member is removed before enrolling the replacement. If membership does not reconcile, stop and resolve it before disrupting another server.
 
 PVC data on the dead node is gone (local-path). Repos re-clone; unpushed agent work is lost.
+
+### Recover lost quorum
+
+If two peers are only temporarily offline, bring one back and let etcd recover normally. Do **not** reset for a temporary outage. When quorum cannot be recovered, fence both old peers and stop their k3s services first so they cannot return with stale databases. Stop k3s on the chosen survivor and preserve its current data directory before resetting:
+
+```sh
+sudo systemctl stop k3s
+sudo k3s server --cluster-reset
+sudo systemctl start k3s
+```
+
+This reconstitutes membership around the surviving datastore. If that data is unusable, use `sudo k3s server --cluster-reset --cluster-reset-restore-path=<snapshot-path>` instead, with the matching server token in k3s configuration (or a protected token file) before invoking restore; recovery loses writes after the snapshot. Wait for the reset command to exit successfully before starting the unit normally, without reset flags. Confirm readiness and one healthy etcd member, then move aside the stale `/var/lib/rancher/k3s/server/db` on each fenced peer while stopped and join them one at a time. See the [k3s snapshot restore procedure](https://docs.k3s.io/cli/etcd-snapshot#restoring-snapshots) before making changes.
 
 ### Measure failover on an existing cluster
 

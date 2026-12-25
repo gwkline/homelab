@@ -2,7 +2,7 @@
 
 From a Ready k3s server to the full platform, using only this repo and the credentials below. First-time hardware, OS, and k3s setup is [runbook-server-cluster.md](runbook-server-cluster.md).
 
-**Target: fast recovery, not HA.** One k3s server (agent nodes optional) with node-bound local-path PVCs. Nothing is backed up: PVC state is recreated empty.
+**Target: rebuild from scratch.** One embedded-etcd server is sufficient for the drill. For three-server HA, a stable API VIP, and an agent, follow the [server cluster runbook](runbook-server-cluster.md). This drill recreates local-path PVCs empty; etcd snapshots protect cluster metadata, not PVC contents. For existing data, use the documented restore procedure rather than this blank-cluster rebuild.
 
 ## 1. Inputs
 
@@ -50,9 +50,9 @@ git clone https://github.com/gwkline/homelab.git && cd homelab
 ./bootstrap/bootstrap.sh server
 ```
 
-Fetch the kubeconfig to the driver ([runbook-server-cluster.md](runbook-server-cluster.md) step 4) and confirm `kubectl get nodes` is Ready. Join agent nodes now or later.
+Fetch the kubeconfig to the driver ([runbook-server-cluster.md](runbook-server-cluster.md) step 4) and confirm `kubectl get nodes` is Ready. For a standalone rebuild use the server's tailnet address. For the HA build, follow the server runbook to join the two additional servers, bring up the VIP, and enroll the agent.
 
-The server must come back on the address in `clusters/home/node/node.yaml` (its DHCP reservation). Otherwise update that file before the core set, or the API allowances in the NetworkPolicies point at the old address: `kubectl get endpointslices -n default -l kubernetes.io/service-name=kubernetes` shows the live one. `node tools/host-ops/src/rebuild-check-main.ts` (3.8) compares them.
+Set `ip`, `server-2`, `server-3`, and `api-vip` in `clusters/home/node/node.yaml` before applying the core set. For a standalone rebuild, repeat the server's DHCP reservation if HA addresses are not allocated. Leave `cni-ip` unchanged. The rebuild check (3.8) verifies the rendered policies cover all live API EndpointSlice addresses. After the core set, [roll out CoreDNS HA](runbook-server-cluster.md#apply-coredns-ha); for HA builds then [verify etcd quorum and VIP failover](runbook-server-cluster.md#verify-ha).
 
 ### 3.2 External Secrets Operator
 
@@ -140,7 +140,7 @@ It fails on any of these:
 - an unreachable API server;
 - a `kubectl diff` error, or drift;
 - a node under pressure or off the pinned k3s version;
-- an API endpoint that isn't the node IP in `clusters/home/node/node.yaml`;
+- a live API endpoint not covered by a server address in the rendered NetworkPolicies;
 - a Deployment or StatefulSet not ready;
 - policy-controller unavailable;
 - a secret store or ExternalSecret not Ready;
