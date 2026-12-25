@@ -1,11 +1,20 @@
+import {
+  dnsEgress,
+  externalSecret,
+  publicInternet,
+} from "../../scripts/ci/manifest-schema.ts";
 import type {
   CronJobManifest,
   ManifestBundle,
 } from "../../scripts/ci/manifest-schema.ts";
+import { RESTIC_IMAGE } from "../nas-backup/manifests.ts";
 
 const namespace = "database";
 const clusterName = "pg-primary";
 const backupName = "pg-backup";
+const restoreName = "pg-restore-drill";
+const offsiteB2 = "pg-offsite-b2";
+const offsitePassword = "pg-offsite-restic";
 const ownerSecret = `${clusterName}-knowledge-owner`;
 const pgTextsearchImage =
   "ghcr.io/gwkline/homelab/pg-textsearch@sha256:8076cc6902d6ebadbd66419988bd0612a3ca93ed0601eb6a5edd21857bca2790";
@@ -18,11 +27,10 @@ const pgvectorImage =
 export const backupImage =
   "ghcr.io/cloudnative-pg/postgresql:18.7-202611122305-minimal-trixie@sha256:b98ae0b74a12f20ccff32219be0e33fdd35c7e2e8e73c8bff9173f1128e167d1";
 
-const backupClaim = (readOnly = false) => ({
+const backupClaim = () => ({
   name: "backup",
   persistentVolumeClaim: {
     claimName: backupName,
-    ...(readOnly && { readOnly }),
   },
 });
 const tmpVolume = { emptyDir: {}, name: "tmp" };
@@ -58,10 +66,12 @@ const container = (
 
 const pod = (
   workload: Container,
-  volumes: NonNullable<PodSpec["volumes"]>
+  volumes: NonNullable<PodSpec["volumes"]>,
+  init?: Container
 ): PodSpec => ({
   automountServiceAccountToken: false,
   containers: [workload],
+  ...(init && { initContainers: [init] }),
   restartPolicy: "Never",
   securityContext: {
     fsGroup: 26,
@@ -105,6 +115,7 @@ done
 # A dump that cannot be read back is not a backup.
 pg_restore --list "$out.tmp" >/dev/null
 mv "$out.tmp" "$out"
+printf '%s\\n' "$out" > /tmp/completed-dump
 echo "backup ok $out sha256:$(sha256sum "$out" | cut -d' ' -f1) $(du -h "$out" | cut -f1)"
 keep=$((RETENTION_DAYS + 1))
 ls -1t /backup/knowledge-*.dump | tail -n +"$keep" | while read -r old; do
@@ -113,17 +124,58 @@ done
 echo "kept $(ls -1 /backup/knowledge-*.dump | wc -l) dump(s)"
 `;
 
-const restoreDrillScript = `export LC_ALL=C
-latest=""
-for dump in /backup/knowledge-*.dump; do
-  [ -f "$dump" ] && [ ! -L "$dump" ] || continue
-  stamp=\${dump#/backup/knowledge-}
-  stamp=\${stamp%.dump}
-  case "$stamp" in *[!0-9]*) continue ;; esac
-  [ "\${#stamp}" -eq 14 ] || continue
-  latest=$dump
-done
-[ -n "$latest" ] || { echo "No completed backup dump found"; exit 1; }
+const offsiteRestic = (
+  name: string,
+  script: string,
+  readDump: boolean
+): Container => ({
+  ...container(
+    name,
+    script,
+    [
+      tmpMount,
+      { mountPath: "/etc/restic", name: "restic-password", readOnly: true },
+      ...(readDump
+        ? [{ mountPath: "/backup", name: "backup", readOnly: true }]
+        : []),
+    ],
+    [
+      {
+        name: "B2_ACCOUNT_ID",
+        valueFrom: { secretKeyRef: { key: "keyID", name: offsiteB2 } },
+      },
+      {
+        name: "B2_ACCOUNT_KEY",
+        valueFrom: { secretKeyRef: { key: "appKey", name: offsiteB2 } },
+      },
+      {
+        name: "RESTIC_REPOSITORY",
+        value: "b2:gwkline-homelab-nas:/restic-postgres",
+      },
+      { name: "RESTIC_PASSWORD_FILE", value: "/etc/restic/password" },
+      { name: "RESTIC_CACHE_DIR", value: "/tmp/restic-cache" },
+    ]
+  ),
+  image: RESTIC_IMAGE,
+});
+
+const offsitePasswordVolume = {
+  name: "restic-password",
+  secret: { secretName: offsitePassword },
+};
+
+const uploadScript = `if ! restic cat config >/dev/null; then
+  restic init
+fi
+restic --retry-lock=15m backup --host pg-primary --stdin --stdin-filename knowledge.dump < "$(cat /tmp/completed-dump)"
+restic --retry-lock=15m forget --keep-daily 30 --keep-weekly 8 --prune
+`;
+
+const downloadScript = `restic --retry-lock=15m restore latest --host pg-primary --verify --target /tmp/offsite
+`;
+
+const restoreDrillScript = `latest=/tmp/offsite/knowledge.dump
+[ -s "$latest" ] || { echo "No completed offsite backup dump found"; exit 1; }
 [ -z "$(find "$latest" -mmin +2160 -print)" ] || { echo "Latest backup is over 36 hours old"; exit 1; }
 
 export PGHOST=/tmp/socket PGUSER=postgres
@@ -217,6 +269,27 @@ const cluster = {
 
 export const manifests = {
   "backup.yaml": [
+    externalSecret(offsiteB2, namespace, "backblaze-b2", ["keyID", "appKey"]),
+    externalSecret(offsitePassword, namespace, "restic-nas-password", [
+      "password",
+    ]),
+    {
+      apiVersion: "networking.k8s.io/v1",
+      kind: "NetworkPolicy",
+      metadata: { name: "allow-pg-offsite-egress", namespace },
+      spec: {
+        egress: [
+          dnsEgress,
+          { ports: [{ port: 443, protocol: "TCP" }], to: [publicInternet] },
+        ],
+        podSelector: {
+          matchExpressions: [
+            { key: "app", operator: "In", values: [backupName, restoreName] },
+          ],
+        },
+        policyTypes: ["Egress"],
+      },
+    },
     {
       apiVersion: "v1",
       kind: "PersistentVolumeClaim",
@@ -274,6 +347,16 @@ export const manifests = {
         template: {
           metadata: { labels: { app: backupName } },
           spec: pod(
+            offsiteRestic("upload", uploadScript, true),
+            [
+              backupClaim(),
+              {
+                name: "ca",
+                secret: { defaultMode: 0o400, secretName: `${clusterName}-ca` },
+              },
+              offsitePasswordVolume,
+              tmpVolume,
+            ],
             container(
               backupName,
               backupScript,
@@ -302,15 +385,7 @@ export const manifests = {
                 { name: "PGCONNECT_TIMEOUT", value: "10" },
                 retentionDays,
               ]
-            ),
-            [
-              backupClaim(),
-              {
-                name: "ca",
-                secret: { defaultMode: 0o400, secretName: `${clusterName}-ca` },
-              },
-              tmpVolume,
-            ]
+            )
           ),
         },
         ttlSecondsAfterFinished: 604_800,
@@ -318,16 +393,16 @@ export const manifests = {
       schedule: "30 2 * * *",
       successfulJobsHistoryLimit: 3,
     }),
-    cronJob("pg-restore-drill", {
+    cronJob(restoreName, {
       concurrencyPolicy: "Forbid",
       failedJobsHistoryLimit: 3,
       job: {
         activeDeadlineSeconds: 3600,
         backoffLimit: 0,
         template: {
+          metadata: { labels: { app: restoreName } },
           spec: pod(
             container("restore-dump", restoreDrillScript, [
-              { mountPath: "/backup", name: "backup", readOnly: true },
               tmpMount,
               {
                 mountPath: "/extensions/pgvector",
@@ -341,7 +416,6 @@ export const manifests = {
               },
             ]),
             [
-              backupClaim(true),
               { emptyDir: { sizeLimit: "25Gi" }, name: "tmp" },
               {
                 image: { pullPolicy: "IfNotPresent", reference: pgvectorImage },
@@ -354,7 +428,9 @@ export const manifests = {
                 },
                 name: "pg-textsearch",
               },
-            ]
+              offsitePasswordVolume,
+            ],
+            offsiteRestic("download", downloadScript, false)
           ),
         },
         ttlSecondsAfterFinished: 2_592_000,

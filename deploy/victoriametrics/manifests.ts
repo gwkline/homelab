@@ -1,5 +1,6 @@
 import { kustomization } from "../../scripts/ci/manifest-schema.ts";
 import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
+import { pvcBackupClaims } from "../nas-backup/pvc-backups.ts";
 
 // renovate: datasource=docker depName=registry.k8s.io/kube-state-metrics/kube-state-metrics
 export const kubeStateMetricsImage =
@@ -21,7 +22,19 @@ const backupSchedules = [
   ["backup", "nas-backup", 8 * 86_400],
   ["backup", "nas-restore-drill", 8 * 86_400],
   ["backup", "nas-backup-verify", 35 * 86_400],
+  ...Object.entries(pvcBackupClaims).flatMap(([namespace, claims]) => [
+    ...claims.map(
+      (claim) => [namespace, `pvc-backup-${claim}`, 36 * 3600] as const
+    ),
+    [namespace, "pvc-backup-verify", 8 * 86_400] as const,
+  ]),
 ] as const;
+const backupNamespaces = [...new Set(backupSchedules.map(([ns]) => ns))].join(
+  "|"
+);
+const backupJobs = [...new Set(backupSchedules.map(([, name]) => name))].join(
+  "|"
+);
 
 const backupRules = `groups:
   - name: backup-resilience
@@ -48,12 +61,12 @@ ${backupSchedules
             label_replace(
               (kube_job_created and on (namespace, job_name) (kube_job_failed{condition="true"} == 1))
               * on (namespace, job_name) group_left (owner_name)
-              kube_job_owner{owner_kind="CronJob",owner_is_controller="true",owner_name=~"${backupSchedules.map(([, name]) => name).join("|")}"},
+              kube_job_owner{owner_kind="CronJob",owner_is_controller="true",owner_name=~"${backupJobs}"},
               "cronjob", "$1", "owner_name", "(.*)"
             )
           ) > on (namespace, cronjob) (
-            kube_cronjob_status_last_successful_time{namespace=~"database|backup"}
-            or on (namespace, cronjob) kube_cronjob_created{namespace=~"database|backup"}
+            kube_cronjob_status_last_successful_time{namespace=~"${backupNamespaces}"}
+            or on (namespace, cronjob) kube_cronjob_created{namespace=~"${backupNamespaces}"}
           )
         annotations:
           summary: "{{ $labels.namespace }}/{{ $labels.cronjob }} failed since its last success"

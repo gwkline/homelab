@@ -32,6 +32,6 @@ Both services are ClusterIP-only. Ingress is limited to Console and the backup r
 
 ## Backup health
 
-The `backup-alerts` Deployment evaluates Kubernetes Job and CronJob metrics once a minute. It flags missing schedules, a PostgreSQL backup or drill overdue by 36 hours, a NAS backup or drill overdue by eight days, and a NAS check/prune overdue by 35 days. Failed Jobs remain flagged until a newer successful run. A new schedule without a success is measured from its creation.
+The `backup-alerts` Deployment evaluates Kubernetes Job and CronJob metrics once a minute. It flags missing schedules, PostgreSQL or PVC daily jobs overdue by 36 hours, NAS backup/restore or PVC repository checks overdue by eight days, and NAS check/prune overdue by 35 days. Failed Jobs remain flagged until a newer successful run. A new schedule without a success is measured from its creation.
 
 Query `ALERTS{alertname=~"BackupScheduleStale|LatestBackupJobFailed",alertstate="firing"}` in VictoriaMetrics, or port-forward `deployment/backup-alerts 8880:8880` in `agents` to view its rules. These are in-cluster alerts, not notifications; there is no configured external receiver to warn if the entire cluster is offline.

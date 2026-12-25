@@ -35,6 +35,14 @@ Run this once after the first seed. For full recovery, run `restic restore lates
 
 gkline-desktop auto-reboots for Ubuntu unattended-upgrades (glibc/kernel patches land at ~06:00 UTC). A reboot mid-run kills the pod, so the jobs carry `backoffLimit: 2`: the Job retries and restic dedup resumes from the packs already in B2 — a reboot costs a re-hash, never a restart from zero.
 
+## PVC backups
+
+The base also declares daily per-claim backups and weekly repository verification in `agents`, `email-agent` and `work`. Initialize each repository once before its first backup using `restic init` from a trusted operator session with the same repository URL and credentials as its CronJob. Personal repositories are `b2:gwkline-homelab-nas:/restic-pvc-agents` and `b2:gwkline-homelab-nas:/restic-pvc-email-agent`. The shared External Secrets store does not serve `email-agent`; securely provision the two classifier Secrets listed in the [inventory](../../docs/secrets-inventory.md) there, rather than widening vault access. Work needs an approved, separate B2 bucket/key and encryption password; provision the work vault items only after approval.
+
+Each claim is mounted read-only and backed up as UID 1000. Snapshots retain 14 daily and eight weekly points. Each weekly check verifies repository structure and a rotating quarter of stored packs and then prunes, with at most 2 GB of repacking per run. This verifies backup bytes, not application consistency: close live editors and databases for an application-consistent recovery point. If a claim is unreadable or a backup reports changed/unreadable files, investigate rather than weakening permissions. A first seed may need operator scheduling if many large claims share the link.
+
+To rehearse recovery, select the snapshot with `restic snapshots --host <claim>` and run `restic restore <snapshot> --verify --target <scratch-directory>`. Restore to an isolated filesystem, confirm owner/mode and application opens the data, then copy into a new claim with the original offline. Do not restore over a running workload.
+
 ## Second fallback (planned)
 
 A second destination is a new bucket + key item + one more CronJob with a different `RESTIC_REPOSITORY`; nothing else changes. Independent repos, never a restic `copy` job, so a corrupted snapshot in one cannot propagate.

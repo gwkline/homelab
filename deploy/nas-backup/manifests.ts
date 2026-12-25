@@ -4,6 +4,7 @@ import {
   publicInternet,
 } from "../../scripts/ci/manifest-schema.ts";
 import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
+import { pvcBackupDocuments } from "./pvc-backups.ts";
 
 // renovate: datasource=docker depName=docker.io/restic/restic
 export const RESTIC_IMAGE =
@@ -201,6 +202,7 @@ export const manifests = {
         "externalsecret.yaml",
         "netpol.yaml",
         "jobs.yaml",
+        "pvc-backups.yaml",
       ],
     }),
   ],
@@ -242,4 +244,5 @@ export const manifests = {
       },
     },
   ],
+  "pvc-backups.yaml": pvcBackupDocuments(RESTIC_IMAGE),
 } satisfies ManifestBundle;
