@@ -12,10 +12,11 @@ import { NodeServices } from "@effect/platform-node";
 import { expect, it } from "@effect/vitest";
 import { Effect } from "effect";
 
+import { manifests as postgres } from "../../deploy/postgres/manifests.ts";
 import type { ManifestBundle } from "./manifest-schema.ts";
 import { renderBase, renderManifests } from "./render-manifests.ts";
 
-it.live("committed YAML matches the typed leaf manifests", () =>
+it.live("committed YAML matches the typed manifests", () =>
   Effect.gen(function* verifyCommittedYaml() {
     const problems = yield* renderManifests(
       path.join(import.meta.dirname, "../.."),
@@ -110,3 +111,106 @@ it.live("an invalid builder is diagnosed without writing its YAML", (t) => {
     expect(empty).toStrictEqual([]);
   }).pipe(Effect.provide(NodeServices.layer));
 });
+
+it.live(
+  "Postgres rendering manages the Cluster and backup files without rewriting passthrough YAML",
+  (t) => {
+    const root = mkdtempSync(path.join(tmpdir(), "postgres-manifests-test-"));
+    t.onTestFinished(() => rmSync(root, { force: true, recursive: true }));
+    const base = "deploy/postgres/base";
+    const dir = path.join(root, base);
+    mkdirSync(dir, { recursive: true });
+    const passthrough = "# Maintained separately\n";
+    const netpol = path.join(dir, "netpol.yaml");
+    writeFileSync(netpol, passthrough);
+
+    return Effect.gen(function* verifyPostgresDrift() {
+      const render = (mode: "check" | "write") =>
+        renderBase(root, "postgres", postgres, mode, ["netpol.yaml"]);
+      expect(yield* render("check")).toStrictEqual([
+        `${base}/backup.yaml: missing YAML file`,
+        `${base}/cluster.yaml: missing YAML file`,
+      ]);
+      expect(yield* render("write")).toStrictEqual([]);
+      expect(readFileSync(netpol, "utf-8")).toBe(passthrough);
+      expect(yield* render("check")).toStrictEqual([]);
+      writeFileSync(
+        path.join(dir, "backup.yaml"),
+        readFileSync(path.join(dir, "backup.yaml"), "utf-8").replace(
+          "name: pg-backup\n",
+          "name: other-claim\n"
+        )
+      );
+      expect(yield* render("check")).toStrictEqual([
+        `${base}/backup.yaml: manifest drift`,
+      ]);
+    }).pipe(Effect.provide(NodeServices.layer));
+  }
+);
+
+it.live(
+  "Kubernetes octal modes and YAML 1.1 strings survive rendering",
+  (t) => {
+    const root = mkdtempSync(path.join(tmpdir(), "leaf-manifests-test-"));
+    t.onTestFinished(() => rmSync(root, { force: true, recursive: true }));
+    const dir = path.join(root, "deploy/fixture/base");
+    const file = path.join(dir, "statefulset.yaml");
+    mkdirSync(dir, { recursive: true });
+    const source = `apiVersion: apps/v1
+kind: StatefulSet
+metadata: { name: 'on' }
+spec:
+  replicas: 1
+  serviceName: fixture
+  selector: { matchLabels: { app: fixture } }
+  template:
+    metadata: { labels: { app: fixture } }
+    spec:
+      containers: [{ name: fixture, image: fixture }]
+      volumes:
+        - name: fixture
+          configMap: { name: fixture, defaultMode: 0555 }
+`;
+    writeFileSync(file, source);
+    const bundle = {
+      "statefulset.yaml": [
+        {
+          apiVersion: "apps/v1",
+          kind: "StatefulSet",
+          metadata: { name: "on" },
+          spec: {
+            replicas: 1,
+            selector: { matchLabels: { app: "fixture" } },
+            serviceName: "fixture",
+            template: {
+              metadata: { labels: { app: "fixture" } },
+              spec: {
+                containers: [{ image: "fixture", name: "fixture" }],
+                volumes: [
+                  {
+                    configMap: { defaultMode: 0o555, name: "fixture" },
+                    name: "fixture",
+                  },
+                ],
+              },
+            },
+          },
+        },
+      ],
+    } satisfies ManifestBundle;
+
+    return Effect.gen(function* verifyYamlVersion() {
+      const check = renderBase(root, "fixture", bundle, "check");
+      const write = renderBase(root, "fixture", bundle, "write");
+      expect(yield* check).toStrictEqual([]);
+      expect(yield* write).toStrictEqual([]);
+      expect(readFileSync(file, "utf-8")).toBe(source);
+      writeFileSync(file, source.replace("0555", "0440"));
+      expect(yield* check).toStrictEqual([
+        "deploy/fixture/base/statefulset.yaml: manifest drift",
+      ]);
+      expect(yield* write).toStrictEqual([]);
+      expect(yield* check).toStrictEqual([]);
+    }).pipe(Effect.provide(NodeServices.layer));
+  }
+);

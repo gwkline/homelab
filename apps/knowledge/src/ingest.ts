@@ -8,12 +8,19 @@
  * Logs carry only identifiers and counts, never document or chunk text.
  */
 
-import { chunkDocumentVersion, CHUNKER_VERSION, sha256Hex } from "./chunk.ts";
-import type { NormalizedDocumentVersion } from "./chunk.ts";
+import { Effect } from "effect";
+
+import {
+  chunkDocumentVersion,
+  CHUNKER_VERSION,
+  sha256Hex,
+} from "./chunk/index.ts";
+import type {
+  CitationAnchor,
+  NormalizedDocumentVersion,
+} from "./chunk/index.ts";
 import { embedChunkTexts } from "./embedder.ts";
 import type { EmbeddingWorkerConfig } from "./embedder.ts";
-import type { CitationAnchor } from "./pgvector.ts";
-import { toPgvectorLiteral } from "./pgvector.ts";
 import {
   buildDocumentUpsert,
   buildDocumentVersionIdLookup,
@@ -22,6 +29,7 @@ import {
   buildNamespaceRegistration,
 } from "./schema.ts";
 import type { SchemaQuery } from "./schema.ts";
+import { toPgvectorLiteral } from "./search/pgvector.ts";
 import type { PgPool } from "./shared/pg-transaction.ts";
 import { withTransaction } from "./shared/pg-transaction.ts";
 
@@ -102,7 +110,7 @@ const readRowVersion = (value: unknown, label: string): number => {
 };
 
 export interface ChunkUpsertRow {
-  anchors: CitationAnchor[];
+  anchors: readonly CitationAnchor[];
   chunkId: string;
   chunkerVersion: string;
   contentHash: string;
@@ -253,7 +261,9 @@ export const processDocumentVersion = async (
   const { config, jobId = null } = options;
   const log = options.log ?? noopLog;
   const contentHash = sha256Hex(doc.content);
-  const chunks = chunkDocumentVersion(doc, { maxChars: config.maxChars });
+  const chunks = await Effect.runPromise(
+    chunkDocumentVersion(doc, { maxChars: config.maxChars })
+  );
   log({
     bytes: doc.content.length,
     chunkerVersion: CHUNKER_VERSION,

@@ -32,7 +32,9 @@ export const renderApps = Effect.fnUntraced(function* renderApps({
     ...(includeDeployerTargets ? [knowledgeModule] : []),
     ...(includeExtras ? extraModules : []),
   ];
-  const rendered = yield* Effect.forEach(modules, renderModule);
+  const rendered = yield* Effect.forEach(modules, (module) =>
+    renderModule(module)
+  );
   return yield* Effect.forEach(rendered, ({ module, objects }) =>
     Effect.forEach(
       objects.filter(
