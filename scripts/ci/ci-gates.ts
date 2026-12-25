@@ -216,27 +216,18 @@ const tsFixtureProblems = (step: Step | undefined) => {
 const fullSuiteScope = "steps.scope.outputs.workspaces == 'all'";
 const workspaceOutput = `\${{ steps.scope.outputs.workspaces }}`;
 const setupNode = "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020";
-const cacheAction = "actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830";
-const cacheId = "node-modules-cache";
-const cacheMiss = "steps.node-modules-cache.outputs.cache-hit != 'true'";
+// The repository's Actions allowlist excludes oven-sh/setup-bun, so Bun comes
+// from its own npm lockfile.
+const installBun =
+  'npm ci --prefix .github/bun-cli && echo "$PWD/.github/bun-cli/node_modules/.bin" >> "$GITHUB_PATH"';
 const workspaceScope = "steps.scope.outputs.workspaces != '[]'";
-const npmInstall = "npm ci --no-audit --no-fund";
-const fixtureInstall = "npm ci --ignore-scripts --no-audit --no-fund";
-const fixtureInstallFor = (job: string) => {
-  if (job === "photos-runtime-smoke") {
-    return "npm ci --workspace apps/photos --omit=dev --ignore-scripts --no-audit --no-fund";
-  }
-  return [
-    "check",
-    "unit-tests",
-    "unit-tests-shard-2",
-    "console-gallery",
-    "console-perf",
-    knowledgePostgresJob,
-  ].includes(job)
-    ? npmInstall
-    : fixtureInstall;
-};
+const frozenInstall = "bun install --frozen-lockfile --ignore-scripts";
+const installFor = (job: string) =>
+  job === "photos-runtime-smoke"
+    ? `${frozenInstall} --production --filter ./apps/photos`
+    : frozenInstall;
+const installsDependencies =
+  /\b(?:bun install|bun ci|npm ci(?! --prefix \.github\/bun-cli)|npm install)\b/u;
 const optionalScopes = {
   "console-gallery": "console",
   "console-perf": "console",
@@ -283,63 +274,22 @@ const fixtureCommands: Readonly<Record<string, readonly string[]>> = {
 const hasWorkspaceScope = (step: Step | undefined) =>
   step?.if === workspaceScope && step.env?.CI_WORKSPACES === workspaceOutput;
 
-const cacheMatchesInstall = (
-  cache: Step | undefined,
-  scope: string | undefined,
-  profile: string
-) => {
-  const key = `node-modules-\${{ runner.os }}-\${{ runner.arch }}-\${{ steps.setup-node.outputs.node-version }}-${profile}-\${{ hashFiles('package-lock.json', 'package.json', 'packages/*/package.json', 'apps/*/package.json') }}`;
-  return (
-    cache?.uses === cacheAction &&
-    cache.if === scope &&
-    !Object.hasOwn(cache, "continue-on-error") &&
-    String(cache.with?.path).trim() ===
-      "node_modules\npackages/*/node_modules\napps/*/node_modules\ntools/*/node_modules" &&
-    cache.with?.key === key &&
-    !Object.hasOwn(cache.with ?? {}, "restore-keys")
-  );
-};
-
-const isCacheMissInstall = (
-  job: string,
-  steps: readonly Step[],
-  index: number
-) => {
-  const install = steps[index];
-  const installCondition = cacheMiss;
-  if (
-    job === "photos-runtime-smoke" ||
-    install?.run !== fixtureInstallFor(job) ||
-    install.if !== installCondition
-  ) {
-    return false;
-  }
-  const cacheIndex = steps.findIndex((step) => step.id === cacheId);
-  const node = steps[cacheIndex - 1];
-  const profile = install.run === npmInstall ? "full" : "ignore-scripts";
-  return (
-    cacheIndex > 0 &&
-    cacheIndex < index &&
-    node?.uses === setupNode &&
-    node.id === "setup-node" &&
-    node.if === undefined &&
-    node.with?.["node-version"] === 24 &&
-    !Object.hasOwn(node.with ?? {}, "cache") &&
-    !Object.hasOwn(node, "continue-on-error") &&
-    cacheMatchesInstall(steps[cacheIndex], undefined, profile)
-  );
-};
-
 const installConditionMatches = (
   job: string,
   steps: readonly Step[],
   index: number
 ) => {
   const step = steps[index];
+  const bun = steps
+    .slice(0, Math.max(0, index))
+    .find((candidate) => candidate.run === installBun);
   return (
-    step?.run === fixtureInstallFor(job) &&
+    step?.run === installFor(job) &&
     !Object.hasOwn(step, "continue-on-error") &&
-    (!Object.hasOwn(step, "if") || isCacheMissInstall(job, steps, index))
+    !Object.hasOwn(step, "if") &&
+    bun !== undefined &&
+    !Object.hasOwn(bun, "if") &&
+    !Object.hasOwn(bun, "continue-on-error")
   );
 };
 
@@ -367,9 +317,10 @@ const verifyDependencies = (
     problems.push(`${job} must set up Node before installing dependencies`);
   }
   if (
-    steps.filter((step) => String(step.run).includes("npm ci")).length !== 1
+    steps.filter((step) => installsDependencies.test(String(step.run)))
+      .length !== 1
   ) {
-    problems.push(`${job} must use one npm install for its checks`);
+    problems.push(`${job} must use one dependency install for its checks`);
   }
   if (
     pinnedToolJobs.has(job) &&
@@ -388,7 +339,7 @@ const verifyDependencies = (
     })
   ) {
     problems.push(
-      `${job} must install pinned tools after npm ci and before ${check}`
+      `${job} must install pinned tools after bun install and before ${check}`
     );
   }
   return { checkIndex, problems };
@@ -456,12 +407,7 @@ const validateProblems = (workflow: Workflow) => {
   }
   if (
     job?.["continue-on-error"] ||
-    steps.some(
-      (step, index) =>
-        (Object.hasOwn(step, "if") &&
-          !isCacheMissInstall("validate", steps, index)) ||
-        step["continue-on-error"]
-    )
+    steps.some((step) => Object.hasOwn(step, "if") || step["continue-on-error"])
   ) {
     problems.push("validate must run all checks without conditions");
   }
@@ -825,7 +771,10 @@ const scopeSelectionProblems = (workflow: Workflow) => {
 const checkConfig = "tsconfig.check.json";
 const scopeInputsFor = (workspaces: readonly string[]) => [
   "package.json",
-  "package-lock.json",
+  "bun.lock",
+  "bunfig.toml",
+  ".github/bun-cli/package.json",
+  ".github/bun-cli/package-lock.json",
   "scripts/ci/ci-workspaces.ts",
   "scripts/ci/gate-cli.ts",
   "scripts/ci/image-scope.ts",
@@ -882,11 +831,8 @@ const optionalCheckoutPresent = (job: Job | undefined) => {
 };
 const optionalStepProblems = (jobName: string, steps: readonly Step[]) => {
   const problems = [];
-  for (const [index, step] of steps.entries()) {
-    if (
-      Object.hasOwn(step, "if") &&
-      !isCacheMissInstall(jobName, steps, index)
-    ) {
+  for (const step of steps) {
+    if (Object.hasOwn(step, "if")) {
       problems.push(
         `${jobName}: ${step.name ?? step.run ?? step.uses} must use job-level scope`
       );
@@ -981,6 +927,25 @@ const scopedJobProblems = (
   return problems;
 };
 
+const rootManifest = Schema.fromJsonString(
+  Schema.Struct({ packageManager: Schema.optional(Schema.String) })
+);
+const bunCliManifest = Schema.fromJsonString(
+  Schema.Struct({ dependencies: Schema.Struct({ bun: Schema.String }) })
+);
+// CI installs the bun-cli pin, which must be the exact Bun that writes bun.lock.
+export const packageManagerProblems = (
+  manifest: { readonly packageManager?: string | undefined },
+  ciVersion: string
+) => {
+  if (!/^bun@\d+\.\d+\.\d+$/u.test(manifest.packageManager ?? "")) {
+    return ["package.json must pin packageManager to an exact bun version"];
+  }
+  return manifest.packageManager === `bun@${ciVersion}`
+    ? []
+    : [".github/bun-cli/package.json must pin the packageManager version"];
+};
+
 const homeRenderProblems = (
   bases: readonly string[],
   dirs: readonly string[]
@@ -1067,9 +1032,7 @@ const lateInstallFixture = (workflow: Workflow) => {
   const copy = structuredClone(workflow);
   const steps = stepsOf(copy, "validate");
   const [install] = steps.splice(
-    steps.findIndex((step) =>
-      String(step.run).includes("npm ci --ignore-scripts")
-    ),
+    steps.findIndex((step) => step.run === frozenInstall),
     1
   );
   steps.splice(
@@ -1077,7 +1040,7 @@ const lateInstallFixture = (workflow: Workflow) => {
       String(step.run).includes("./scripts/verify.sh")
     ) + 1,
     0,
-    needed(install, "npm install")
+    needed(install, "dependency install")
   );
   return copy;
 };
@@ -1204,7 +1167,8 @@ const scopeFixtures: readonly [
   ],
   [["packages/unknown/src/index.ts"], unknownPackageScope],
   [["tsconfig.check.json"], { workspaces: "all" }],
-  [["package-lock.json"], fullScope],
+  [["bun.lock"], fullScope],
+  [["bunfig.toml"], fullScope],
   [["package.json"], fullScope],
   [[".npmrc"], fullScope],
   [[".github/workflows/ci.yaml"], fullScope],
@@ -1622,30 +1586,25 @@ const checkWorkflowFixtures = (
   stepOf(
     fullSmokeInstall,
     "photos-runtime-smoke",
-    (step) => step.run === fixtureInstallFor("photos-runtime-smoke")
-  ).run = fixtureInstall;
+    (step) => step.run === installFor("photos-runtime-smoke")
+  ).run = frozenInstall;
   fixtures.push([
     fullSmokeInstall,
     "photos-runtime-smoke must install dependencies before node deploy/photos/tests/runtime.ts",
   ]);
+  const install = (steps: Step[]) =>
+    needed(
+      steps.find((step) => step.run === frozenInstall),
+      "fixture install"
+    );
+  const bun = (steps: Step[]) =>
+    steps.findIndex((step) => step.run === installBun);
   const installChanges: readonly ((steps: Step[]) => unknown)[] = [
-    (steps) =>
-      (needed(
-        steps.find((step) => step.run === fixtureInstall),
-        "fixture install"
-      ).if = "false"),
-    (steps) =>
-      steps.splice(
-        steps.findIndex((step) => step.id === cacheId),
-        1
-      ),
-    (steps) => {
-      const cache = needed(
-        steps.find((step) => step.id === cacheId)?.with,
-        "fixture cache"
-      );
-      cache.key = String(cache.key).replace("-ignore-scripts-", "-full-");
-    },
+    (steps) => (install(steps).if = "false"),
+    (steps) => (install(steps).run = "bun install"),
+    (steps) => steps.splice(bun(steps), 1),
+    (steps) => steps.push(...steps.splice(bun(steps), 1)),
+    (steps) => (steps[bun(steps)] = { run: "npm install --global bun" }),
   ];
   for (const change of installChanges) {
     const copy = structuredClone(workflow);
@@ -1663,7 +1622,7 @@ const checkWorkflowFixtures = (
   validateSteps.unshift(...validateSteps.splice(pinnedIndex, 1));
   fixtures.push([
     earlyPinnedTools,
-    "validate must install pinned tools after npm ci and before verify.sh",
+    "validate must install pinned tools after bun install and before verify.sh",
   ]);
   for (const field of ["if", "continue-on-error"] as const) {
     const copy = structuredClone(workflow);
@@ -1672,7 +1631,7 @@ const checkWorkflowFixtures = (
       "validate",
       (step) => step.run === "./scripts/verify.sh"
     );
-    verify[field] = field === "if" ? cacheMiss : true;
+    verify[field] = field === "if" ? "false" : true;
     fixtures.push([copy, "validate must run all checks without conditions"]);
   }
   for (const name of strictlyRequiredJobs) {
@@ -1857,6 +1816,14 @@ export const checkCiGates = Effect.fnUntraced(function* checkCiGates(
   const e2e = yield* readWorkflow(e2ePath);
   const { scopeForPaths, workspaces } = yield* loadWorkspaceScope(repo);
   const directories = yield* kustomizedDirs(repo, "clusters/home");
+  const manifest = yield* Schema.decodeEffect(rootManifest)(
+    yield* fs.readFileString(nodePath.join(repo, "package.json"))
+  );
+  const bunCli = yield* Schema.decodeEffect(bunCliManifest)(
+    yield* fs.readFileString(
+      nodePath.join(repo, ".github/bun-cli/package.json")
+    )
+  );
   const problems = [
     ...jobTimeoutProblems(ciPath, workflow),
     ...jobTimeoutProblems(e2ePath, e2e),
@@ -1864,6 +1831,7 @@ export const checkCiGates = Effect.fnUntraced(function* checkCiGates(
     ...kindSeparationProblems(workflow),
     ...runtimeGateProblems(e2e),
     ...homeRenderProblems(homeRenderBases, directories),
+    ...packageManagerProblems(manifest, bunCli.dependencies.bun),
   ];
   if (problems.length > 0) {
     return problems;

@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import { Console, Data, Effect, FileSystem, Schema } from "effect";
+import YAML from "yaml";
 
 import { isMain, runCommand } from "./gate-cli.ts";
 
@@ -15,11 +16,11 @@ type ReadAt = (ref: "base" | "head", path: string) => string | undefined;
 type Manifest = Record<string, unknown> & { scripts?: Record<string, string> };
 type Lock = Record<string, unknown> & {
   lockfileVersion?: number;
-  packages?: Record<string, { link?: boolean; resolved?: string }>;
+  workspaces?: Record<string, unknown>;
 };
 
 const rootManifest = "package.json";
-const lockfile = "package-lock.json";
+const lockfile = "bun.lock";
 const imageSelection = Schema.fromJsonString(
   Schema.Array(Schema.Struct({ dir: Schema.String, name: Schema.String }))
 );
@@ -93,40 +94,40 @@ const withoutCiScripts = ({ scripts, ...rest }: Manifest) => ({
       ),
 });
 
+// Only workspace records can be attributed to one image. Resolutions live in
+// `packages` and stay shared inputs, as do the root and added or removed records.
 const changedLockWorkspaces = (before: Lock, after: Lock) => {
-  const { packages: oldPackages, ...oldMetadata } = before;
-  const { packages: newPackages, ...newMetadata } = after;
+  const { workspaces: oldWorkspaces, ...oldMetadata } = before;
+  const { workspaces: newWorkspaces, ...newMetadata } = after;
   if (
-    before.lockfileVersion !== 3 ||
-    !oldPackages ||
-    !newPackages ||
+    before.lockfileVersion !== 2 ||
+    !oldWorkspaces ||
+    !newWorkspaces ||
     !isDeepStrictEqual(oldMetadata, newMetadata)
   ) {
     return null;
   }
-  const workspaces = new Set();
-  // Only unchanged local links prove a record is workspace-local. Resolutions
-  // and hoisting changes elsewhere in the lockfile stay shared inputs.
-  for (const [path, entry] of Object.entries(oldPackages)) {
-    if (
-      entry.link &&
-      entry.resolved &&
-      isDeepStrictEqual(entry, newPackages[path])
-    ) {
-      workspaces.add(entry.resolved);
-    }
-  }
   const changed = [
-    ...new Set([...Object.keys(oldPackages), ...Object.keys(newPackages)]),
-  ].filter((path) => !isDeepStrictEqual(oldPackages[path], newPackages[path]));
-  return changed.every((path) => workspaces.has(path)) ? changed : null;
+    ...new Set([...Object.keys(oldWorkspaces), ...Object.keys(newWorkspaces)]),
+  ].filter(
+    (path) => !isDeepStrictEqual(oldWorkspaces[path], newWorkspaces[path])
+  );
+  return changed.every(
+    (path) =>
+      path !== "" &&
+      Object.hasOwn(oldWorkspaces, path) &&
+      Object.hasOwn(newWorkspaces, path)
+  )
+    ? changed
+    : null;
 };
 
 const compare = <T, R>(
   paths: string[],
   path: string,
   readAt: ReadAt,
-  compareJson: (before: T, after: T) => R
+  compareJson: (before: T, after: T) => R,
+  parse: (text: string) => unknown = JSON.parse
 ): R | null => {
   if (paths.includes(path)) {
     try {
@@ -135,7 +136,7 @@ const compare = <T, R>(
       if (before === undefined || after === undefined) {
         return null;
       }
-      return compareJson(JSON.parse(before) as T, JSON.parse(after) as T);
+      return compareJson(parse(before) as T, parse(after) as T);
     } catch {
       return null;
     }
@@ -158,11 +159,13 @@ export const selectImages = (
     (before: Manifest, after: Manifest) =>
       isDeepStrictEqual(withoutCiScripts(before), withoutCiScripts(after))
   );
+  // bun.lock is JSON with trailing commas, which the YAML parser accepts.
   const lockWorkspaces = compare(
     paths,
     lockfile,
     readAt,
-    changedLockWorkspaces
+    changedLockWorkspaces,
+    YAML.parse
   );
   return images.filter(({ dir, dockerfile, customIgnore }) => {
     const inputs = sourcesFor(dockerfile);

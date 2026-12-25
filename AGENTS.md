@@ -5,7 +5,7 @@ For every agent working in this repo: factory workers, hermes, t3code sessions a
 ## Before you open a PR
 
 ```sh
-npm ci
+bun install --frozen-lockfile   # or: npx --yes bun@1.5.0 install --frozen-lockfile
 npm run lint && npm run format:check && npm run typecheck && npm test
 ./scripts/verify.sh   # needs shellcheck, kubectl, jq, openssl and gitleaks
 ```
@@ -26,7 +26,7 @@ npm run lint && npm run format:check && npm run typecheck && npm test
 
 ## Factory PRs
 
-A factory PR must not change what admits or merges it: `.github/`, `apps/factory/collector/`, `apps/factory/reviewer/`, `apps/factory/lib/`, `packages/domain/`, `packages/process/`, `apps/hermes/package.json`, and the root files `package.json`, `package-lock.json`, and `renovate.json`. The orchestrator refuses to publish such a patch ([ADR-001](docs/adr/adr-001-factory-run-contract.md) D7).
+A factory PR must not change what admits or merges it: `.github/`, `apps/factory/collector/`, `apps/factory/reviewer/`, `apps/factory/lib/`, `packages/domain/`, `packages/process/`, `apps/hermes/package.json`, and the root files `package.json`, `bun.lock`, `bunfig.toml`, and `renovate.json`. The orchestrator refuses to publish such a patch ([ADR-001](docs/adr/adr-001-factory-run-contract.md) D7).
 
 ## Writing
 
