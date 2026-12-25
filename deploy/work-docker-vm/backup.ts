@@ -1,9 +1,10 @@
+import { randomUUID } from "node:crypto";
 import { lstat } from "node:fs/promises";
 import { createConnection } from "node:net";
 import path from "node:path";
 import { createInterface } from "node:readline";
 
-import { Effect, FileSystem, Schema } from "effect";
+import { Effect, Exit, FileSystem, Schema } from "effect";
 
 import { GIB, readConfig } from "./config.ts";
 import type { Config } from "./config.ts";
@@ -21,19 +22,11 @@ import { available, QMP, UNIT } from "./runtime.ts";
 const { join } = path;
 const host = "work-docker-vm";
 const qemuImg = "/usr/bin/qemu-img";
-const job = "work-docker-offsite-backup";
 const fileMode = (mode: number) => mode % 4096;
 const QmpMessage = Schema.fromJsonString(
   Schema.Struct({
     QMP: Schema.optional(Schema.Unknown),
-    data: Schema.optional(
-      Schema.Struct({
-        device: Schema.optional(Schema.String),
-        error: Schema.optional(Schema.String),
-      })
-    ),
     error: Schema.optional(Schema.Unknown),
-    event: Schema.optional(Schema.String),
     id: Schema.optional(Schema.String),
     return: Schema.optional(Schema.Unknown),
   })
@@ -54,107 +47,141 @@ const diskDevice = (devices: unknown, disk: string) => {
   return matches.length === 1 ? matches[0]?.device : undefined;
 };
 
-export const captureLive = (socket: string, disk: string, target: string) =>
-  Effect.callback(
-    (
-      resume: (
-        result: Effect.Effect<void, ReturnType<typeof hostError>>
-      ) => void
+const qmp = (
+  socket: string,
+  command: string,
+  args?: Readonly<Record<string, unknown>>
+) =>
+  Effect.callback<unknown, ReturnType<typeof hostError>>((resume) => {
+    const client = createConnection(socket);
+    const lines = createInterface({ input: client });
+    const capabilities = "qmp_capabilities";
+    let stage = "greeting";
+    let settled = false;
+    const close = () => {
+      settled = true;
+      client.destroy();
+      lines.close();
+    };
+    const finish = (
+      result: Effect.Effect<unknown, ReturnType<typeof hostError>>
     ) => {
-      const client = createConnection(socket);
-      const lines = createInterface({ input: client });
-      let timer: NodeJS.Timeout;
-      let stage = "greeting";
-      let settled = false;
-      const close = () => {
-        clearTimeout(timer);
-        if (stage === "drive-backup" && client.writable) {
-          client.end(
-            `${JSON.stringify({
-              arguments: { device: job, force: true },
-              execute: "block-job-cancel",
-            })}\n`
-          );
-          client.destroySoon();
-        } else {
-          client.destroy();
-        }
-        lines.close();
-      };
-      const finish = (message?: string) => {
-        if (settled) {
-          return;
-        }
-        settled = true;
+      if (!settled) {
         close();
-        resume(message ? Effect.fail(hostError(message)) : Effect.void);
-      };
-      const deadline = (ms: number) => {
-        clearTimeout(timer);
-        timer = setTimeout(() => finish("QMP backup timed out"), ms);
-      };
-      const send = (
-        execute: string,
-        args?: Readonly<Record<string, unknown>>
-      ) => {
-        stage = execute;
-        deadline(execute === "drive-backup" ? 2 * 3_600_000 : 5000);
-        client.write(
-          `${JSON.stringify({ arguments: args, execute, id: execute })}\n`
-        );
-      };
-      deadline(5000);
-      client.on("error", () => finish("cannot reach the Work VM monitor"));
-      client.once("close", () => finish("Work VM monitor disconnected"));
-      lines.on("error", () => finish("cannot read the Work VM monitor"));
-      lines.on("line", (line) => {
-        try {
-          const response = decodeReply(line);
-          if (stage === "greeting" && response.QMP) {
-            send("qmp_capabilities");
-          } else if (response.id === stage && response.error) {
-            finish(`QMP rejected ${stage}`);
-          } else if (stage === "qmp_capabilities" && response.id === stage) {
-            send("query-block");
-          } else if (stage === "query-block" && response.id === stage) {
-            const device = diskDevice(response.return, disk);
-            if (!device) {
-              finish("Work VM disk is not uniquely identified by QMP");
-              return;
-            }
-            send("drive-backup", {
-              device,
-              format: "qcow2",
-              "job-id": job,
-              mode: "existing",
-              sync: "full",
-              target,
-            });
-          } else if (
-            stage === "drive-backup" &&
-            response.data?.device === job
-          ) {
-            if (
-              response.event === "BLOCK_JOB_COMPLETED" &&
-              !response.data.error
-            ) {
-              stage = "done";
-              finish();
-            } else if (
-              response.event === "BLOCK_JOB_COMPLETED" ||
-              response.event === "BLOCK_JOB_CANCELLED" ||
-              response.event === "BLOCK_JOB_ERROR"
-            ) {
-              finish("Work VM live disk capture failed");
-            }
-          }
-        } catch {
-          finish("invalid Work VM monitor reply");
+        resume(result);
+      }
+    };
+    const fail = (message: string) => finish(Effect.fail(hostError(message)));
+    const send = (
+      execute: string,
+      arguments_?: Readonly<Record<string, unknown>>
+    ) => {
+      stage = execute;
+      client.write(
+        `${JSON.stringify({ arguments: arguments_, execute, id: execute })}\n`
+      );
+    };
+    client.on("error", () => fail("cannot reach the Work VM monitor"));
+    client.once("close", () => fail("Work VM monitor disconnected"));
+    lines.on("error", () => fail("cannot read the Work VM monitor"));
+    lines.on("line", (line) => {
+      try {
+        const response = decodeReply(line);
+        if (stage === "greeting" && response.QMP) {
+          send(capabilities);
+        } else if (response.id === stage && response.error) {
+          fail(`QMP rejected ${stage}`);
+        } else if (response.id === capabilities && stage === capabilities) {
+          send(command, args);
+        } else if (response.id === command && stage === command) {
+          finish(Effect.succeed(response.return));
         }
-      });
-      return Effect.sync(close);
-    }
+      } catch {
+        fail("invalid Work VM monitor reply");
+      }
+    });
+    return Effect.sync(close);
+  }).pipe(
+    Effect.timeoutOrElse({
+      duration: "5 seconds",
+      orElse: () => Effect.fail(hostError("Work VM monitor command timed out")),
+    })
   );
+
+const decodeJobs = Schema.decodeUnknownSync(
+  Schema.Array(
+    Schema.Struct({
+      error: Schema.optional(Schema.String),
+      id: Schema.String,
+      status: Schema.String,
+    })
+  )
+);
+const waitForCapture = Effect.fnUntraced(function* waitForCapture(
+  socket: string,
+  id: string
+) {
+  while (true) {
+    // Leave the monitor available for the service's graceful powerdown.
+    yield* Effect.sleep("1 second");
+    const reply = yield* qmp(socket, "query-jobs");
+    const jobs = yield* Effect.try({
+      catch: () => hostError("invalid Work VM job list"),
+      try: () => decodeJobs(reply),
+    });
+    const current = jobs.find((job) => job.id === id);
+    if (!current) {
+      return yield* hostError("Work VM backup job disappeared");
+    }
+    if (current.status === "concluded") {
+      return current;
+    }
+  }
+});
+
+export const captureLive = Effect.fnUntraced(function* captureLive(
+  socket: string,
+  disk: string,
+  target: string
+) {
+  const reply = yield* qmp(socket, "query-block");
+  const device = yield* Effect.try({
+    catch: () => hostError("invalid Work VM disk list"),
+    try: () => diskDevice(reply, disk),
+  });
+  if (!device) {
+    return yield* hostError("Work VM disk is not uniquely identified by QMP");
+  }
+  const id = `work-docker-offsite-backup-${randomUUID()}`;
+  const job = yield* Effect.acquireUseRelease(
+    qmp(socket, "drive-backup", {
+      "auto-dismiss": false,
+      device,
+      format: "qcow2",
+      "job-id": id,
+      mode: "existing",
+      sync: "full",
+      target,
+    }),
+    () =>
+      waitForCapture(socket, id).pipe(
+        Effect.timeoutOrElse({
+          duration: "2 hours",
+          orElse: () => Effect.fail(hostError("QMP backup timed out")),
+        })
+      ),
+    (_, exit) =>
+      Effect.gen(function* releaseJob() {
+        if (Exit.isFailure(exit)) {
+          yield* qmp(socket, "job-cancel", { id }).pipe(Effect.ignore);
+        }
+        yield* qmp(socket, "job-dismiss", { id }).pipe(Effect.ignore);
+      })
+  );
+  if (job.error) {
+    return yield* hostError("Work VM live disk capture failed");
+  }
+});
 
 const privateFile = Effect.fnUntraced(function* privateFile(file: string) {
   const info = yield* syscall(() => lstat(file));

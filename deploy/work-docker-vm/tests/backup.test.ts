@@ -51,7 +51,7 @@ it("uses only the Work B2 environment and rejects missing or personal credential
   }
 });
 
-it.each(["complete", "missing", "failed", "disconnect"] as const)(
+it.each(["complete", "missing", "failed", "disconnect", "vanished"] as const)(
   "handles QMP backup outcome: %s",
   async (outcome) => {
     const dir = await mkdtemp(join(tmpdir(), "work-qmp-"));
@@ -59,15 +59,26 @@ it.each(["complete", "missing", "failed", "disconnect"] as const)(
     const disk = join(dir, "disk.qcow2");
     const target = join(dir, "work-docker-vm.qcow2");
     const requests: unknown[] = [];
+    const polls: {
+      readonly connection: number;
+      readonly driveClosed: boolean;
+    }[] = [];
+    let connections = 0;
+    let driveClosed = false;
+    let jobId = "";
     const server = createServer((client) => {
+      connections += 1;
+      const connection = connections;
       const send = (message: unknown) =>
         client.write(`${JSON.stringify(message)}\n`);
       send({ QMP: {} });
       createInterface({ input: client }).on("line", (line) => {
-        const { execute, id } = JSON.parse(line) as {
+        const request = JSON.parse(line) as {
+          arguments?: { "job-id"?: string };
           execute: string;
           id: string;
         };
+        const { execute, id } = request;
         if (execute === "query-block") {
           send({
             id,
@@ -79,21 +90,28 @@ it.each(["complete", "missing", "failed", "disconnect"] as const)(
             ],
           });
         } else if (execute === "drive-backup") {
-          requests.push(JSON.parse(line));
-          send({ id, return: {} });
-          send({ data: { device: "other-job" }, event: "BLOCK_JOB_COMPLETED" });
+          requests.push(request);
+          jobId = request.arguments?.["job-id"] ?? "";
+          client.once("close", () => {
+            driveClosed = true;
+          });
           if (outcome === "disconnect") {
             client.end();
             return;
           }
-          send({
-            data: {
-              device: "work-docker-offsite-backup",
-              ...(outcome === "failed" ? { error: "I/O error" } : {}),
-            },
-            event: "BLOCK_JOB_COMPLETED",
-          });
-        } else if (execute === "qmp_capabilities") {
+          send({ id, return: {} });
+        } else if (execute === "query-jobs") {
+          polls.push({ connection, driveClosed });
+          const current = {
+            ...(outcome === "failed" ? { error: "I/O error" } : {}),
+            id: jobId,
+            status:
+              outcome === "complete" && polls.length === 1
+                ? "running"
+                : "concluded",
+          };
+          send({ id, return: outcome === "vanished" ? [] : [current] });
+        } else {
           send({ id, return: {} });
         }
       });
@@ -105,6 +123,7 @@ it.each(["complete", "missing", "failed", "disconnect"] as const)(
         disconnect: "disconnected",
         failed: "capture failed",
         missing: "not uniquely identified",
+        vanished: "job disappeared",
       };
       await (outcome === "complete"
         ? expect(result).resolves.toBeUndefined()
@@ -115,9 +134,12 @@ it.each(["complete", "missing", "failed", "disconnect"] as const)(
           : [
               {
                 arguments: {
+                  "auto-dismiss": false,
                   device: "disk",
                   format: "qcow2",
-                  "job-id": "work-docker-offsite-backup",
+                  "job-id": expect.stringMatching(
+                    /^work-docker-offsite-backup-/u
+                  ),
                   mode: "existing",
                   sync: "full",
                   target,
@@ -127,6 +149,11 @@ it.each(["complete", "missing", "failed", "disconnect"] as const)(
               },
             ]
       );
+      if (outcome === "complete") {
+        expect(polls).toHaveLength(2);
+        expect(polls[0]?.connection).not.toBe(polls[1]?.connection);
+        expect(polls.every((poll) => poll.driveClosed)).toBe(true);
+      }
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
       await rm(dir, { force: true, recursive: true });
