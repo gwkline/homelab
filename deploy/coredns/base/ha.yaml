@@ -1,24 +1,25 @@
-# k3s owns the packaged Deployment. Apply the HA settings when any server
-# reconciles it without taking ownership of the image or the default Corefile.
 apiVersion: admissionregistration.k8s.io/v1
 kind: MutatingAdmissionPolicy
 metadata:
   name: homelab-coredns-ha
 spec:
   failurePolicy: Fail
-  reinvocationPolicy: Never
+  matchConditions:
+    - expression: request.namespace == 'kube-system' && object.metadata.name == 'coredns'
+      name: packaged-coredns
   matchConstraints:
     resourceRules:
-      - apiGroups: [apps]
-        apiVersions: [v1]
-        operations: [CREATE, UPDATE]
-        resources: [deployments]
-  matchConditions:
-    - name: packaged-coredns
-      expression: "request.namespace == 'kube-system' && object.metadata.name == 'coredns'"
+      - apiGroups:
+          - apps
+        apiVersions:
+          - v1
+        operations:
+          - CREATE
+          - UPDATE
+        resources:
+          - deployments
   mutations:
-    - patchType: JSONPatch
-      jsonPatch:
+    - jsonPatch:
         expression: >-
           [
             JSONPatch{op: "add", path: "/spec/replicas", value: 2},
@@ -26,21 +27,22 @@ spec:
               op: "add",
               path: "/spec/template/spec/topologySpreadConstraints",
               value: []
-            }
-          ] + ["kubernetes.io/hostname", "topology.kubernetes.io/zone"].map(key,
+            },
             JSONPatch{
               op: "add",
               path: "/spec/template/spec/topologySpreadConstraints/-",
               value: Object.spec.template.spec.topologySpreadConstraints{
                 maxSkew: 1,
-                topologyKey: key,
+                topologyKey: "kubernetes.io/hostname",
                 whenUnsatisfiable: "ScheduleAnyway",
                 labelSelector: Object.spec.template.spec.topologySpreadConstraints.labelSelector{
                   matchLabels: {"k8s-app": "kube-dns"}
                 }
               }
             }
-          )
+          ]
+      patchType: JSONPatch
+  reinvocationPolicy: Never
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: MutatingAdmissionPolicyBinding

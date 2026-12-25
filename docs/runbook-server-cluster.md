@@ -118,7 +118,7 @@ Use `<server>.<tailnet>.ts.net` instead of the VIP only when there's no route to
 
 ## Migrate an existing SQLite server
 
-1. Reserve distinct addresses for the three servers and VIP. Commit and apply the updated API policies from `kubectl apply -k clusters/home` before additional servers become API endpoints. Do not change the first server's identity, k3s version, or data directory during the conversion. Check the secrets-encryption prerequisites below first.
+1. Reserve distinct addresses for the three servers and VIP. Commit and apply the updated API policies with `KUBECONFIG=~/kubeconfig-homelab kubectl apply -k clusters/home` before additional servers become API endpoints. Do not change the first server's identity, k3s version, or data directory during the conversion. Check the secrets-encryption prerequisites below first.
 2. Schedule downtime. Stop `k3s`; take a consistent, protected off-host copy of `/var/lib/rancher/k3s/server` (including SQLite, the token and encryption state), `/etc/rancher/k3s`, and the k3s systemd unit and environment. Back up workload volumes separately. Verify the copy before restarting. If conversion fails before any servers join, stop k3s and restore the complete pre-migration data and configuration, including the old unit without `--cluster-init`. Restoring it later would discard post-backup changes.
 3. On the existing server run `K3S_API_VIP=<api-vip> ./bootstrap/bootstrap.sh server`. The installer's `--cluster-init` restarts k3s and converts existing SQLite data to embedded etcd in place. Verify the API and existing objects before proceeding, and create an on-demand snapshot with `sudo k3s etcd-snapshot save --name pre-ha-join`.
 4. Join servers 2 and 3 using the first server's LAN IP, set up Keepalived on all three, then join the worker through the VIP. If the worker is already enrolled, re-run its bootstrap against the VIP without deleting its node or data. Test failover before switching operator kubeconfigs.
@@ -129,11 +129,11 @@ Use `<server>.<tailnet>.ts.net` instead of the VIP only when there's no route to
 The core set includes `deploy/coredns/base`; the deployer does not apply these objects. Apply this base manually if not applying the root. The built-in admission policy (Kubernetes 1.36+) changes only the packaged CoreDNS Deployment on create/update. An existing Deployment needs a restart after the binding is active:
 
 ```sh
-kubectl apply -k deploy/coredns/base
-kubectl -n kube-system rollout restart deploy/coredns
-kubectl -n kube-system rollout status deploy/coredns --timeout=120s
-kubectl -n kube-system get pods -l k8s-app=kube-dns -o wide
-kubectl -n kube-system get pdb coredns
+KUBECONFIG=~/kubeconfig-homelab kubectl apply -k deploy/coredns/base
+KUBECONFIG=~/kubeconfig-homelab kubectl -n kube-system rollout restart deploy/coredns
+KUBECONFIG=~/kubeconfig-homelab kubectl -n kube-system rollout status deploy/coredns --timeout=120s
+KUBECONFIG=~/kubeconfig-homelab kubectl -n kube-system get pods -l k8s-app=kube-dns -o wide
+KUBECONFIG=~/kubeconfig-homelab kubectl -n kube-system get pdb coredns
 ```
 
 Expect two Ready replicas, preferably on distinct hosts, and a PDB with minimum availability one. If the first rollout still has one replica, wait for the binding to be observed and repeat the rollout restart. Soft spread permits both replicas to land on one eligible host; it does not restore etcd quorum.

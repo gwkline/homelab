@@ -37,21 +37,20 @@ export const manifests = {
     op: "add",
     path: "/spec/template/spec/topologySpreadConstraints",
     value: []
-  }
-] + ["kubernetes.io/hostname", "topology.kubernetes.io/zone"].map(key,
+  },
   JSONPatch{
     op: "add",
     path: "/spec/template/spec/topologySpreadConstraints/-",
     value: Object.spec.template.spec.topologySpreadConstraints{
       maxSkew: 1,
-      topologyKey: key,
+      topologyKey: "kubernetes.io/hostname",
       whenUnsatisfiable: "ScheduleAnyway",
       labelSelector: Object.spec.template.spec.topologySpreadConstraints.labelSelector{
         matchLabels: {"k8s-app": "kube-dns"}
       }
     }
   }
-)`,
+]`,
             },
             patchType: "JSONPatch",
           },
