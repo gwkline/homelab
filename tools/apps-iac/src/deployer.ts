@@ -11,6 +11,7 @@ import {
   buildKubernetesObjectPathWithSpec,
   toKubernetesObjectRef,
 } from "@alchemy.run/kubernetes/Objects";
+import { postgresState } from "@alchemy.run/sql/PostgresState";
 import { NodeServices } from "@effect/platform-node";
 import * as Alchemy from "alchemy";
 import * as Alchemist from "alchemy/Alchemist";
@@ -18,6 +19,7 @@ import { AlchemyContext } from "alchemy/AlchemyContext";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import { Data, Effect, Layer, Schema } from "effect";
 import { FileSystem } from "effect/FileSystem";
+import type { Redacted } from "effect/Redacted";
 
 import { deployerTargets } from "./deployer-boundary.ts";
 import {
@@ -175,6 +177,7 @@ export interface ReconcileOptions {
   readonly manifests: readonly KubeObject[];
   readonly kubeconfig: string;
   readonly onlyLegacy?: boolean;
+  readonly postgresStateUrl?: Redacted<string>;
   readonly stateDir: string;
   readonly stage?: string;
 }
@@ -290,6 +293,7 @@ export const reconcileManifests = ({
   kubeconfig,
   manifests,
   onlyLegacy = false,
+  postgresStateUrl,
   stage = "regular",
   stateDir,
 }: ReconcileOptions) => {
@@ -308,7 +312,12 @@ export const reconcileManifests = ({
     }
     const stack = Alchemy.Stack(
       "homelab-deployer",
-      { providers: Kubernetes.providers(), state: Alchemy.localState() },
+      {
+        providers: Kubernetes.providers(),
+        state: postgresStateUrl
+          ? postgresState({ url: postgresStateUrl })
+          : Alchemy.localState(),
+      },
       Effect.forEach(
         desired,
         (manifest) =>

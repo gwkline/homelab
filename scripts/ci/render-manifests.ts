@@ -15,6 +15,7 @@ import { manifests as kured } from "../../deploy/kured/manifests.ts";
 import { manifests as namespaces } from "../../deploy/namespaces/manifests.ts";
 import { manifests as operatorPolicies } from "../../deploy/operator-policies/manifests.ts";
 import { manifests as panelStorage } from "../../deploy/panel-storage/manifests.ts";
+import { manifests as postgres } from "../../deploy/postgres/manifests.ts";
 import { manifests as retainedSecrets } from "../../deploy/retained-secrets/manifests.ts";
 import { manifests as workDockerVm } from "../../deploy/work-docker-vm/manifests.ts";
 import { manifests as workT3codeDesktop } from "../../deploy/work-t3code-desktop/manifests.ts";
@@ -33,10 +34,19 @@ const bases = {
   namespaces,
   "operator-policies": operatorPolicies,
   "panel-storage": panelStorage,
+  postgres,
   "retained-secrets": retainedSecrets,
   "work-docker-vm": workDockerVm,
   "work-t3code-desktop": workT3codeDesktop,
 } satisfies Readonly<Record<string, ManifestBundle>>;
+
+const postgresPassthrough = [
+  "cluster-image-catalog.yaml",
+  "databases.yaml",
+  "kustomization.yaml",
+  "netpol.yaml",
+  "owner-secrets.yaml",
+];
 
 const decodeDocuments = Schema.decodeUnknownEffect(ManifestDocuments, {
   onExcessProperty: "error",
@@ -59,7 +69,8 @@ export const renderBase = Effect.fnUntraced(function* renderBase(
   root: string,
   base: string,
   bundle: ManifestBundle,
-  mode: "check" | "write"
+  mode: "check" | "write",
+  passthrough: readonly string[] = []
 ) {
   const fs = yield* FileSystem.FileSystem;
   const relativeDir = path.join("deploy", base, "base");
@@ -117,7 +128,7 @@ export const renderBase = Effect.fnUntraced(function* renderBase(
     }
   }
   for (const file of [...actual].toSorted()) {
-    if (!Object.hasOwn(bundle, file)) {
+    if (!(Object.hasOwn(bundle, file) || passthrough.includes(file))) {
       problems.push(`${path.join(relativeDir, file)}: unexpected YAML file`);
     }
   }
@@ -130,7 +141,15 @@ export const renderManifests = Effect.fnUntraced(function* renderManifests(
 ) {
   const problems: string[] = [];
   for (const [base, bundle] of Object.entries(bases)) {
-    problems.push(...(yield* renderBase(root, base, bundle, mode)));
+    problems.push(
+      ...(yield* renderBase(
+        root,
+        base,
+        bundle,
+        mode,
+        base === "postgres" ? postgresPassthrough : []
+      ))
+    );
   }
   return problems;
 });

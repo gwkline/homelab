@@ -1,9 +1,9 @@
 import { isDeepStrictEqual } from "node:util";
 
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
-import { Console, Effect, FileSystem, Schema } from "effect";
+import { Console, Data, Effect, FileSystem, Schema } from "effect";
 
-import { runCommand } from "./gate-cli.ts";
+import { isMain, runCommand } from "./gate-cli.ts";
 
 interface Image {
   customIgnore?: boolean;
@@ -197,7 +197,8 @@ export const selectImages = (
 
 const imageScope = Effect.fnUntraced(function* imageScope(
   cwd: string,
-  base: string | undefined
+  base: string | undefined,
+  outputPath?: string
 ) {
   const git = (...args: string[]) => runCommand("git", args, { cwd });
   const paths = base
@@ -250,12 +251,48 @@ const imageScope = Effect.fnUntraced(function* imageScope(
   const selected = selectImages(images, paths, (ref, path) =>
     manifests.get(`${ref}:${path}`)
   ).map(({ dir }) => ({ dir, name: dir.replace(/^(?:apps|images)\//u, "") }));
-  yield* Console.log(yield* Schema.encodeEffect(imageSelection)(selected));
+  const json = yield* Schema.encodeEffect(imageSelection)(selected);
+  yield* Console.log(json);
+  if (outputPath !== undefined) {
+    const renovate =
+      !base ||
+      (yield* Effect.result(
+        git("diff", "--quiet", base, "HEAD", "--", "renovate.json")
+      ))._tag === "Failure";
+    yield* fs.writeFileString(
+      outputPath,
+      `images=${json}\n${renovate ? "renovate=true\n" : ""}`,
+      { flag: "a" }
+    );
+  }
 });
 
-if (import.meta.main) {
+class MissingImageScopeOutput extends Data.TaggedError(
+  "MissingImageScopeOutput"
+)<{
+  readonly message: string;
+}> {}
+
+const main = Effect.fnUntraced(function* main(
+  cwd: string,
+  args: readonly string[],
+  outputPath: string | undefined
+) {
+  const [command, base] = args;
+  if (command === "--github-output") {
+    if (!outputPath) {
+      return yield* new MissingImageScopeOutput({
+        message: "GITHUB_OUTPUT is required",
+      });
+    }
+    return yield* imageScope(cwd, base, outputPath);
+  }
+  return yield* imageScope(cwd, command);
+});
+
+if (isMain(import.meta.url)) {
   NodeRuntime.runMain(
-    imageScope(process.cwd(), process.argv[2]).pipe(
+    main(process.cwd(), process.argv.slice(2), process.env.GITHUB_OUTPUT).pipe(
       Effect.provide(NodeServices.layer)
     )
   );

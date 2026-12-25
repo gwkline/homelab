@@ -13,6 +13,7 @@ import {
   resolveBaseCommit,
 } from "./ci-workspaces.ts";
 import { isMain, setExitCode } from "./gate-cli.ts";
+import { fixtureLanes } from "./lanes.ts";
 
 const dictionary = Schema.Record(
   Schema.String,
@@ -149,19 +150,10 @@ const vitestFixtureSuites = [
   "tools/workspace",
 ];
 
-const tsFixtureProblems = (step: Step | undefined) => {
-  if (!step) {
-    return [];
-  }
+const tsFixtureCommandProblems = (commands: readonly string[]) => {
   const problems = [];
-  if (Object.hasOwn(step, "continue-on-error")) {
-    problems.push(
-      `${tsFixturesJob}: TypeScript fixtures must not set continue-on-error`
-    );
-  }
-  const run = String(step.run);
   if (
-    !run.split("\n").some((line) => {
+    !commands.some((line) => {
       const command = line.trim();
       return (
         command.startsWith(`${workerJobRunner} `) &&
@@ -175,7 +167,7 @@ const tsFixtureProblems = (step: Step | undefined) => {
   }
   for (const [runner, ...fixtures] of migratedVitestFixtures) {
     const args = new Set(
-      run.split("\n").flatMap((line) => {
+      commands.flatMap((line) => {
         const command = line.trim();
         return command.startsWith(`${runner} `)
           ? command.slice(runner.length).trim().split(/\s+/u)
@@ -191,7 +183,7 @@ const tsFixtureProblems = (step: Step | undefined) => {
     }
   }
   const nodeArgs = new Set(
-    run.split("\n").flatMap((line) => {
+    commands.flatMap((line) => {
       const [command, flag, ...args] = line.trim().split(/\s+/u);
       return command === "node" && flag === "--test" ? args : [];
     })
@@ -203,13 +195,32 @@ const tsFixtureProblems = (step: Step | undefined) => {
       );
     }
   }
-  const words = new Set(run.split(/[\s;]+/u));
+  const words = new Set(commands.flatMap((command) => command.split(/\s+/u)));
   for (const suite of vitestFixtureSuites) {
     if (!words.has(suite)) {
       problems.push(
         `${tsFixturesJob}: TypeScript fixtures must include ${suite}`
       );
     }
+  }
+  return problems;
+};
+
+const fixtureLaneCommands = (job: keyof typeof fixtureLanes) =>
+  fixtureLanes[job].flatMap((lane) =>
+    lane.commands.map((command) => command.join(" "))
+  );
+const tsFixtureCommands = fixtureLaneCommands(tsFixturesJob);
+
+const tsFixtureProblems = (step: Step | undefined) => {
+  const problems = tsFixtureCommandProblems(tsFixtureCommands);
+  if (step?.run !== "node scripts/ci/lanes.ts typescript-fixtures") {
+    problems.push(`${tsFixturesName} must run the TypeScript fixture lanes`);
+  }
+  if (step && Object.hasOwn(step, "continue-on-error")) {
+    problems.push(
+      `${tsFixturesJob}: TypeScript fixtures must not set continue-on-error`
+    );
   }
   return problems;
 };
@@ -378,12 +389,10 @@ const fixtureDependencyProblems = (
     "shell-fixtures",
     fixtures,
     script,
-    (step) =>
-      String(step.run)
-        .split("\n")
-        .some((line) => line.trim() === `./scripts/${script}`)
+    (step) => step.run === "node scripts/ci/lanes.ts shell-fixtures"
   );
   if (
+    !fixtureLaneCommands("shell-fixtures").includes(`./scripts/${script}`) ||
     !fixtures
       .slice(0, Math.max(0, checkIndex))
       .some(
@@ -514,13 +523,33 @@ const kindJobs = [
   "console-e2e",
   "manifest-smoke",
   "bootstrap-iac",
+  "apps-iac",
 ];
 
 const dependencyList = (needs: Job["needs"]): readonly string[] =>
   typeof needs === "string" ? [needs] : (needs ?? []);
 
+const checkoutStep = (job: Job | undefined) =>
+  job?.steps?.find((step) => String(step.uses).startsWith("actions/checkout@"));
+
 const runtimeGateProblems = (workflow: Workflow) => {
-  const problems = [];
+  const changes = workflow.jobs?.changes;
+  const scopeCommand = "node scripts/ci/ci-workspaces.ts e2e-scope";
+  const scopeSteps = changes?.steps ?? [];
+  const { checkIndex, problems } = verifyDependencies(
+    "changes",
+    scopeSteps,
+    scopeCommand,
+    (step) => step.id === "diff" && step.run === scopeCommand
+  );
+  if (
+    checkoutStep(changes)?.with?.["fetch-depth"] !== 0 ||
+    scopeSteps[checkIndex]?.if !== undefined
+  ) {
+    problems.push(
+      "E2E changes must compare against full history unconditionally"
+    );
+  }
   const dependencies = dependencyList(workflow.jobs?.e2e?.needs);
   for (const job of ["changes", ...kindJobs]) {
     if (!dependencies.includes(job)) {
@@ -675,7 +704,9 @@ const gateProblems = ({ jobs = {} }: Workflow) => {
   return problems;
 };
 
-const releaseCommand = /cosign\s+(?:sign|attest)\b|imagetools\s+create\b/u;
+const publishCommand = "node scripts/ci/publish.ts";
+const releaseCommand =
+  /cosign\s+(?:sign|attest)\b|imagetools\s+create\b|scripts\/ci\/publish\.ts\b/u;
 
 const releaseOutsidePublishProblems = (jobs: Jobs) => {
   const problems = [];
@@ -696,16 +727,19 @@ const releaseOutsidePublishProblems = (jobs: Jobs) => {
 };
 
 const publishReleaseProblems = (publish: Job | undefined) => {
-  const script = (publish?.steps ?? [])
-    .map((step) => String(step.run ?? ""))
-    .join("\n");
-  const signAt = script.indexOf("cosign sign --yes");
-  const tagAt = script.indexOf("docker buildx imagetools create");
-  const attestAt = script.indexOf("cosign attest --yes --type slsaprovenance1");
-  if (signAt === -1 || tagAt === -1 || signAt >= tagAt || attestAt === -1) {
-    return [
-      "publish must sign staged digests before tagging and attest provenance",
-    ];
+  const steps = (publish?.steps ?? []).filter((step) =>
+    releaseCommand.test(String(step.run))
+  );
+  const [release] = steps;
+  if (
+    steps.length !== 1 ||
+    release?.run !== publishCommand ||
+    Object.hasOwn(release, "if") ||
+    Object.hasOwn(release, "continue-on-error") ||
+    release.env?.IMAGES_JSON !== `\${{ needs.changes.outputs.images }}` ||
+    release.env?.GH_TOKEN !== `\${{ github.token }}`
+  ) {
+    return ["publish must run the staged image release script"];
   }
   return [];
 };
@@ -779,14 +813,13 @@ const scopeSelectionProblems = (workflow: Workflow) => {
   return problems;
 };
 
-const checkoutStep = (job: Job | undefined) =>
-  job?.steps?.find((step) => String(step.uses).startsWith("actions/checkout@"));
 const checkConfig = "tsconfig.check.json";
 const scopeInputsFor = (workspaces: readonly string[]) => [
   "package.json",
   "package-lock.json",
   "scripts/ci/ci-workspaces.ts",
   "scripts/ci/gate-cli.ts",
+  "scripts/ci/image-scope.ts",
   checkConfig,
   "packages/github/vitest.config.ts",
   ...workspaces.map((directory) => `${directory}/package.json`),
@@ -808,6 +841,15 @@ const changesScopeProblems = (
   }
   if (checkout?.["fetch-depth"] !== 0) {
     problems.push("changes must fetch history for the scope comparison");
+  }
+  const imageScope = changes?.steps?.find((step) => step.id === "diff");
+  if (
+    imageScope?.run !==
+      'node scripts/ci/image-scope.ts --github-output "$BASE"' ||
+    imageScope.env?.BASE !== `\${{ steps.scope.outputs.base }}` ||
+    imageScope.if !== undefined
+  ) {
+    problems.push("changes must run image scope against the selected base");
   }
   for (const flag of new Set(Object.values(optionalScopes))) {
     if (changes?.outputs?.[flag] !== `\${{ steps.scope.outputs.${flag} }}`) {
@@ -847,15 +889,18 @@ const optionalStepProblems = (jobName: string, steps: readonly Step[]) => {
       problems.push(`${jobName} steps must not set continue-on-error`);
     }
   }
+  const commands = steps.flatMap((step) => step.run?.split("\n") ?? []);
+  if (
+    (jobName === tsFixturesJob || jobName === "shell-fixtures") &&
+    commands.includes(`node scripts/ci/lanes.ts ${jobName}`)
+  ) {
+    commands.push(...fixtureLaneCommands(jobName));
+  }
   for (const command of fixtureCommands[jobName] ?? []) {
     if (
-      !steps.some((step) =>
-        String(step.run)
-          .split("\n")
-          .some(
-            (line) =>
-              line.trim() === command || line.trim().startsWith(`${command} `)
-          )
+      !commands.some(
+        (line) =>
+          line.trim() === command || line.trim().startsWith(`${command} `)
       )
     ) {
       problems.push(`${jobName} must run ${command}`);
@@ -1222,6 +1267,14 @@ const scopeFixtures: readonly [
     ["scripts/ci/run-shell-fixtures.ts"],
     { shellFixtures: true, workspaces: ["scripts/ci"] },
   ],
+  [
+    ["scripts/ci/lanes.ts"],
+    {
+      shellFixtures: true,
+      typescriptFixtures: true,
+      workspaces: ["scripts/ci"],
+    },
+  ],
   [["tools/postgres-ops/tests/fixture.test.ts"], { typescriptFixtures: true }],
   [
     ["tools/apps-iac/tests/stack.test.ts"],
@@ -1456,18 +1509,31 @@ const checkWorkflowFixtures = (
   directories: readonly string[]
 ) => {
   const fixtureSuite = needed(vitestFixtureSuites[0], "Vitest fixture suite");
-  const missingMigratedFixtures = migratedVitestFixtures.flatMap(
-    ([, ...paths]) =>
-      paths.map((fixture): [Workflow, string] => [
-        changedTypeScriptFixtures(workflow, (step) => ({
-          ...step,
-          run: String(step.run).replace(fixture, ""),
-        })),
-        `TypeScript fixtures must run ${fixture} with Vitest`,
-      ])
-  );
+  for (const [fixture, expected] of [
+    ...migratedVitestFixtures.flatMap(([, ...paths]) =>
+      paths.map(
+        (path) =>
+          [path, `TypeScript fixtures must run ${path} with Vitest`] as const
+      )
+    ),
+    [
+      workerJobFixture,
+      `TypeScript fixtures must run ${workerJobFixture} with Vitest`,
+    ],
+    [fixtureSuite, `TypeScript fixtures must include ${fixtureSuite}`],
+  ] as const) {
+    const commands = tsFixtureCommands.map((command) =>
+      command.replace(fixture, "")
+    );
+    if (
+      !tsFixtureCommandProblems(commands).some((problem) =>
+        problem.includes(expected)
+      )
+    ) {
+      throw new Error(`missing fixture command was not caught: ${expected}`);
+    }
+  }
   const fixtures: [Workflow, string][] = [
-    ...missingMigratedFixtures,
     [missingUnitFixture(workflow), "Unit tests (including Console)"],
     [
       missingUnitDependencyFixture(workflow),
@@ -1493,16 +1559,9 @@ const checkWorkflowFixtures = (
     [
       changedTypeScriptFixtures(workflow, (step) => ({
         ...step,
-        run: String(step.run).replace(workerJobFixture, ""),
+        run: "true",
       })),
-      `TypeScript fixtures must run ${workerJobFixture} with Vitest`,
-    ],
-    [
-      changedTypeScriptFixtures(workflow, (step) => ({
-        ...step,
-        run: String(step.run).replace(fixtureSuite, ""),
-      })),
-      `TypeScript fixtures must include ${fixtureSuite}`,
+      "TypeScript fixture tests must run the TypeScript fixture lanes",
     ],
     [
       missingKnowledgeSuccessRequirementFixture(workflow),
@@ -1686,6 +1745,10 @@ const checkWorkflowFixtures = (
       "stage must not sign, attest or tag",
     ],
     [
+      (copy) => stepsOf(copy, "stage").push({ run: publishCommand }),
+      "stage must not sign, attest or tag",
+    ],
+    [
       (copy) =>
         (jobOf(copy, "publish").needs = depsOf(copy, "publish").filter(
           (job) => job !== "stage"
@@ -1702,15 +1765,14 @@ const checkWorkflowFixtures = (
     ],
     [
       (copy) => {
-        const release = stepOf(copy, "publish", (step) =>
-          String(step.run).includes("cosign sign --yes")
+        const release = stepOf(
+          copy,
+          "publish",
+          (step) => step.run === publishCommand
         );
-        release.run = String(release.run).replace(
-          "cosign sign --yes",
-          "# skipped sign"
-        );
+        release.run = `${publishCommand} --dry-run`;
       },
-      "publish must sign staged digests before tagging and attest provenance",
+      "publish must run the staged image release script",
     ],
     [
       (copy) =>
@@ -1751,19 +1813,11 @@ const checkWorkflowFixtures = (
   }
 };
 
-const checkRuntimeFixtures = (
-  workflow: Workflow,
-  e2e: Workflow,
-  workspaces: readonly string[]
-) => {
-  const workerJobWithOptions = changedTypeScriptFixtures(workflow, (step) => ({
-    ...step,
-    run: String(step.run).replace(
-      workerJobFixture,
-      `--reporter=dot ${workerJobFixture}`
-    ),
-  }));
-  if (workflowProblems(workerJobWithOptions, workspaces).length) {
+const checkRuntimeFixtures = (e2e: Workflow) => {
+  const workerJobWithOptions = tsFixtureCommands.map((command) =>
+    command.replace(workerJobFixture, `--reporter=dot ${workerJobFixture}`)
+  );
+  if (tsFixtureCommandProblems(workerJobWithOptions).length) {
     throw new Error("Worker Job fixture with additional options was rejected");
   }
   const missingRuntimeDependency = structuredClone(e2e);
@@ -1823,7 +1877,7 @@ export const checkCiGates = Effect.fnUntraced(function* checkCiGates(
         );
       }
       checkWorkflowFixtures(workflow, workspaces, directories);
-      checkRuntimeFixtures(workflow, e2e, workspaces);
+      checkRuntimeFixtures(e2e);
     },
   });
   for (const [label, env, responses, expected] of baseFixtures) {

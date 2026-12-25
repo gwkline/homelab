@@ -9,6 +9,8 @@ on:
       - deploy/**
       - clusters/**
       - "scripts/ci/manifest-smoke*.ts"
+      - scripts/ci/ci-workspaces.ts
+      - scripts/ci/gate-cli.ts
       - tools/bootstrap-iac/**
       - tools/apps-iac/**
       - tools/host-ops/src/versions.ts
@@ -55,42 +57,15 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts --no-audit --no-fund
       - id: diff
         env:
           GH_TOKEN: ${{ github.token }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
-        run: |
-          BASE="$PR_BASE"
-          all=false
-          case "$GITHUB_EVENT_NAME" in
-            workflow_dispatch) all=true ;;
-            push)
-              # Retry E2E inputs that changed in an earlier push but never passed.
-              BASE="$(gh run list --workflow e2e.yaml --branch main --event push --status success --limit 1 --json headSha --jq '.[0].headSha // ""')"
-              ;;
-          esac
-          git merge-base --is-ancestor "$BASE" HEAD 2>/dev/null || all=true
-
-          changed() {
-            if $all || ! git diff --quiet "$BASE" HEAD -- .github/workflows/e2e.yaml "$@"; then
-              echo "$flag=true" >> "$GITHUB_OUTPUT"
-            fi
-          }
-
-          flag=manifest_smoke
-          changed deploy clusters 'scripts/ci/manifest-smoke*.ts' packages/process package.json package-lock.json
-
-          flag=bootstrap_iac
-          changed tools/bootstrap-iac tools/host-ops/src/versions.ts deploy/components/labels deploy/eso deploy/cnpg deploy/image-policy deploy/operator-policies deploy/policies deploy/tailscale packages/process package.json package-lock.json tsconfig.base.json
-
-          flag=apps_iac
-          changed tools/apps-iac 'deploy/*/base/**' clusters/home
-
-          console_paths=(apps/console packages/fixtures packages/k8s packages/design package.json package-lock.json tsconfig.base.json)
-          flag=console_e2e
-          changed "${console_paths[@]}" packages/process oxfmt.config.ts
-          flag=console_runtime_e2e
-          changed "${console_paths[@]}" deploy/console/base/rbac.yaml packages/api packages/domain packages/telemetry packages/victoriametrics .dockerignore
+        run: node scripts/ci/ci-workspaces.ts e2e-scope
 
   # Console production identity, read-only RBAC, live Kubernetes watches,
   # health, restart/reconnect, and browser behavior in disposable Kind.

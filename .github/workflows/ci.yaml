@@ -354,51 +354,7 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
         if: steps.node-modules-cache.outputs.cache-hit != 'true'
       - name: TypeScript fixture tests
-        shell: bash
-        run: |
-          (
-            sudo apt-get update
-            sudo apt-get install -y acl attr rsync
-            npx effect-tsgo tsc -p deploy/work-t3code/src
-            npx effect-tsgo tsc -p deploy/t3code-desktop/node-profiles
-            npx vitest run --root deploy/work-t3code
-            npx vitest run --root deploy/t3code-desktop/node-profiles
-          ) > "$RUNNER_TEMP/host-storage-fixtures.log" 2>&1 &
-          host_pid=$!
-          (
-            node_modules/.bin/vitest run --project factory-orchestrator apps/factory/orchestrator/tests/worker-job.test.ts apps/factory/orchestrator/tests/tick-cli.test.ts
-            node_modules/.bin/vitest run --project factory-worker --project shared apps/factory/worker/tests/context-eval.test.ts apps/factory/worker/tests/prepare.test.ts apps/shared/tests/work-resource-guard.test.ts
-            npm --prefix tools/skills run build
-            node --test apps/factory/worker/tests/brief-validation.test.ts apps/factory/worker/tests/entrypoint.test.ts
-            for suite in deploy/image-policy deploy/policies deploy/tailscale \
-              tools/apps-iac tools/new-job tools/t3code tools/workspace; do
-              node_modules/.bin/vitest run --root "$suite"
-            done
-          ) > "$RUNNER_TEMP/typescript-fixtures.log" 2>&1 &
-          typescript_pid=$!
-          (
-            npm --prefix tools/postgres-ops test
-          ) > "$RUNNER_TEMP/postgres-ops-fixtures.log" 2>&1 &
-          postgres_pid=$!
-
-          pids=("$host_pid" "$typescript_pid" "$postgres_pid")
-          logs=(host-storage-fixtures typescript-fixtures postgres-ops-fixtures)
-          names=("Host storage and desktop profile fixtures" "TypeScript fixture tests" "Postgres ops fixture tests")
-          status=0
-          for i in "${!pids[@]}"; do
-            lane_status=0
-            wait "${pids[i]}" || lane_status=$?
-            echo "::group::${names[i]}"
-            cat "$RUNNER_TEMP/${logs[i]}.log"
-            echo "::endgroup::"
-            if (( lane_status != 0 )); then
-              echo "::error::${names[i]} failed (exit $lane_status)"
-              if (( status == 0 )); then
-                status=$lane_status
-              fi
-            fi
-          done
-          exit "$status"
+        run: node scripts/ci/lanes.ts typescript-fixtures
       - name: Node render fixture tests
         run: node --test deploy/eso/tests/render.test.mjs deploy/work-t3code-desktop/tests/render.test.mjs
       - name: GHCR retention fixtures
@@ -499,23 +455,7 @@ jobs:
       - name: Build skills-sync
         run: npm --prefix tools/skills run build
       - name: Skills-sync checks and shell fixture tests
-        run: |
-          (
-            npm --prefix tools/skills run typecheck
-            npm --prefix tools/skills test
-          ) > "$RUNNER_TEMP/skills-sync.log" 2>&1 &
-          skills_pid=$!
-          (
-            ./scripts/run-shell-fixtures.sh
-          ) &
-          fixtures_pid=$!
-
-          skills_status=0
-          fixtures_status=0
-          wait "$skills_pid" || skills_status=$?
-          wait "$fixtures_pid" || fixtures_status=$?
-          cat "$RUNNER_TEMP/skills-sync.log"
-          test "$skills_status" -eq 0 && test "$fixtures_status" -eq 0
+        run: node scripts/ci/lanes.ts shell-fixtures
 
   # Optional checks and images whose build inputs changed. Image inputs are
   # the Dockerfile, its context inputs and the shared context rules.
@@ -578,13 +518,7 @@ jobs:
       - id: diff
         env:
           BASE: ${{ steps.scope.outputs.base }}
-        run: |
-          images="$(node scripts/ci/image-scope.ts "$BASE")"
-          echo "$images"
-          echo "images=$images" >> "$GITHUB_OUTPUT"
-          if [[ -z "$BASE" ]] || ! git diff --quiet "$BASE" HEAD -- renovate.json; then
-            echo "renovate=true" >> "$GITHUB_OUTPUT"
-          fi
+        run: node scripts/ci/image-scope.ts --github-output "$BASE"
 
   # renovate.json changed: validate it, then list every dependency the
   # managers extract and the update each would get.
@@ -778,6 +712,25 @@ jobs:
       packages: write
       id-token: write # keyless cosign signing via OIDC
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        id: setup-node
+        with:
+          node-version: 24
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: node-modules-cache
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+            apps/*/node_modules
+            tools/*/node_modules
+          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-full-${{ hashFiles('package-lock.json', 'package.json', 'packages/*/package.json', 'apps/*/package.json') }}
+      - run: npm ci --no-audit --no-fund
+        if: steps.node-modules-cache.outputs.cache-hit != 'true'
+
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
@@ -793,126 +746,11 @@ jobs:
         with:
           cosign-release: v2.6.5
 
-      # Pre-initialize the Sigstore TUF root once into a seed directory, give
-      # each concurrent image worker its own TUF_ROOT copy so parallel cosign
-      # processes never contend for the TUF cache lock, sign all staged images
-      # concurrently, check main's head once after signing, then tag and attest
-      # every signed image concurrently. One image failing (or missing its
-      # staged digest) never cancels the others, and the job exits non-zero if
-      # any image failed.
       - name: Sign, tag, and attest staged images
-        shell: bash
         env:
           IMAGES_JSON: ${{ needs.changes.outputs.images }}
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          seed_tuf="${RUNNER_TEMP}/tuf-seed"
-          TUF_ROOT="${seed_tuf}" cosign initialize
-
-          mapfile -t names < <(jq -r '.[].name' <<< "${IMAGES_JSON}")
-          if (( ${#names[@]} == 0 )); then
-            echo "::error::no images to publish"
-            exit 1
-          fi
-
-          sign_pids=()
-          sign_logs=()
-          for name in "${names[@]}"; do
-            slug="${name//\//-}"
-            log="${RUNNER_TEMP}/publish-${slug}.log"
-            sign_logs+=("${log}")
-            (
-              set -euo pipefail
-              tuf_root="${RUNNER_TEMP}/tuf-${slug}"
-              cp -R "${seed_tuf}" "${tuf_root}"
-              image="ghcr.io/${GITHUB_REPOSITORY}/${name}"
-              digest_file="${RUNNER_TEMP}/staged/digest-${slug}/digest"
-              if [[ ! -f "${digest_file}" ]]; then
-                echo "::error::missing staged digest for ${name}"
-                exit 1
-              fi
-              digest="$(cat "${digest_file}")"
-              if [[ ! "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-                echo "::error::invalid staged digest for ${name}: ${digest}"
-                exit 1
-              fi
-              TUF_ROOT="${tuf_root}" cosign sign --yes "${image}@${digest}"
-            ) > "${log}" 2>&1 &
-            sign_pids+=("$!")
-          done
-
-          status=0
-          signed_indices=()
-          for i in "${!sign_pids[@]}"; do
-            image_status=0
-            wait "${sign_pids[i]}" || image_status=$?
-            if (( image_status != 0 )); then
-              echo "::group::publish ${names[i]}"
-              cat "${sign_logs[i]}"
-              echo "::endgroup::"
-              echo "::error::publish ${names[i]} failed during signing (exit ${image_status})"
-              if (( status == 0 )); then
-                status=${image_status}
-              fi
-            else
-              signed_indices+=("${i}")
-            fi
-          done
-
-          if (( ${#signed_indices[@]} == 0 )); then
-            exit "${status}"
-          fi
-
-          tag_latest=false
-          if ! head="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"; then
-            echo "::notice::could not verify main head; latest stays put"
-          elif [ "${head}" = "${GITHUB_SHA}" ]; then
-            tag_latest=true
-          else
-            echo "::notice::main is at ${head}, not ${GITHUB_SHA}; latest stays put"
-          fi
-
-          release_pids=()
-          for i in "${signed_indices[@]}"; do
-            name="${names[i]}"
-            slug="${name//\//-}"
-            log="${sign_logs[i]}"
-            (
-              set -euo pipefail
-              tuf_root="${RUNNER_TEMP}/tuf-${slug}"
-              image="ghcr.io/${GITHUB_REPOSITORY}/${name}"
-              digest="$(cat "${RUNNER_TEMP}/staged/digest-${slug}/digest")"
-              tag_args=(--tag "${image}:sha-${GITHUB_SHA:0:7}")
-              if [[ "${tag_latest}" == "true" ]]; then
-                tag_args+=(--tag "${image}:latest")
-              fi
-              docker buildx imagetools create "${tag_args[@]}" "${image}@${digest}"
-              # The SBOM and provenance also ride in the signed index as BuildKit
-              # attestations. This adds a signed, Rekor-logged provenance
-              # attestation (`cosign verify-attestation --type slsaprovenance1`).
-              provenance="${RUNNER_TEMP}/provenance-${slug}.json"
-              docker buildx imagetools inspect "${image}@${digest}" --format '{{ json .Provenance.SLSA }}' > "${provenance}"
-              TUF_ROOT="${tuf_root}" cosign attest --yes --type slsaprovenance1 --predicate "${provenance}" "${image}@${digest}"
-            ) >> "${log}" 2>&1 &
-            release_pids+=("$!")
-          done
-
-          for j in "${!release_pids[@]}"; do
-            i="${signed_indices[j]}"
-            image_status=0
-            wait "${release_pids[j]}" || image_status=$?
-            echo "::group::publish ${names[i]}"
-            cat "${sign_logs[i]}"
-            echo "::endgroup::"
-            if (( image_status != 0 )); then
-              echo "::error::publish ${names[i]} failed (exit ${image_status})"
-              if (( status == 0 )); then
-                status=${image_status}
-              fi
-            fi
-          done
-          exit "${status}"
+        run: node scripts/ci/publish.ts
 
   # The single required status check: green only when every job above
   # succeeded or was legitimately skipped.
