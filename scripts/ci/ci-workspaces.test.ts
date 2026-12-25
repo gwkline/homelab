@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
   mkdirSync,
@@ -17,6 +18,7 @@ import {
   loadWorkspaceScope,
   resolveBaseCommit,
   runWorkspaceGate,
+  selectE2eChecks,
 } from "./ci-workspaces.ts";
 
 const repo = path.join(import.meta.dirname, "../..");
@@ -81,6 +83,15 @@ it.live(
             scopeForPaths([`deploy/${base}/${file}`]).workspaces
           ).toStrictEqual(["scripts/ci"]);
         }
+      }
+      for (const file of [
+        "base/cluster.yaml",
+        "base/backup.yaml",
+        "manifests.ts",
+      ]) {
+        expect(
+          scopeForPaths([`deploy/postgres/${file}`]).workspaces
+        ).toStrictEqual(["scripts/ci", "tools/apps-iac"]);
       }
       expect(unknown.photos).toBe(true);
       expect(unknown.console).toBe(false);
@@ -155,6 +166,151 @@ it.live(
         yield* resolveBaseCommit(main, () => Effect.succeed("not JSON"))
       ).toBe(null);
     }).pipe(Effect.provide(NodeServices.layer))
+);
+
+const allE2e = [
+  "manifest_smoke",
+  "bootstrap_iac",
+  "apps_iac",
+  "console_e2e",
+  "console_runtime_e2e",
+];
+
+it.live("E2E scope retries changes since the last successful main push", () =>
+  Effect.gen(function* verify() {
+    const base = "a".repeat(40);
+    const calls: string[][] = [];
+    const exec = (command: string, args: string[]) => {
+      calls.push([command, ...args]);
+      if (command === "gh") {
+        return Effect.succeed(`${base}\n`);
+      }
+      return args.includes("packages/domain")
+        ? Effect.fail("changed")
+        : Effect.succeed("");
+    };
+    assert.deepEqual(
+      yield* selectE2eChecks({ GITHUB_EVENT_NAME: "push" }, exec),
+      ["console_runtime_e2e"]
+    );
+    assert.deepEqual(calls[0], [
+      "gh",
+      "run",
+      "list",
+      "--workflow",
+      "e2e.yaml",
+      "--branch",
+      "main",
+      "--event",
+      "push",
+      "--status",
+      "success",
+      "--limit",
+      "1",
+      "--json",
+      "headSha",
+      "--jq",
+      '.[0].headSha // ""',
+    ]);
+    assert.deepEqual(calls[1], [
+      "git",
+      "merge-base",
+      "--is-ancestor",
+      base,
+      "HEAD",
+    ]);
+    assert.equal(calls.slice(2).length, allE2e.length);
+    assert.deepEqual(calls[4]?.slice(-3), [
+      "tools/apps-iac",
+      "deploy/*/base/**",
+      "clusters/home",
+    ]);
+    for (const diff of calls.slice(2)) {
+      assert.deepEqual(diff.slice(0, 7), [
+        "git",
+        "diff",
+        "--quiet",
+        base,
+        "HEAD",
+        "--",
+        ".github/workflows/e2e.yaml",
+      ]);
+    }
+  })
+);
+
+it.live(
+  "changes to the E2E scope selector or its CLI helper select every suite",
+  () =>
+    Effect.gen(function* verify() {
+      const env = {
+        GITHUB_EVENT_NAME: "pull_request",
+        PR_BASE: "a".repeat(40),
+      };
+      for (const changed of [
+        "scripts/ci/ci-workspaces.ts",
+        "scripts/ci/gate-cli.ts",
+      ]) {
+        const diff = (_command: string, args: string[]) =>
+          args[0] === "diff" && args.includes(changed)
+            ? Effect.fail("changed")
+            : Effect.succeed("");
+        assert.deepEqual(yield* selectE2eChecks(env, diff), allE2e, changed);
+      }
+    })
+);
+
+it.live(
+  "E2E scope uses the PR ancestor, selects nothing on a clean diff and runs all checks without an ancestor",
+  () =>
+    Effect.gen(function* verify() {
+      const pr = { GITHUB_EVENT_NAME: "pull_request", PR_BASE: "a".repeat(40) };
+      const clean = (command: string, args: string[]) => {
+        assert.equal(command, "git");
+        assert.equal(args[2], pr.PR_BASE);
+        return Effect.succeed("");
+      };
+      assert.deepEqual(yield* selectE2eChecks(pr, clean), []);
+      assert.deepEqual(
+        yield* selectE2eChecks(pr, () => Effect.fail("not an ancestor")),
+        allE2e
+      );
+      assert.deepEqual(
+        yield* selectE2eChecks({ GITHUB_EVENT_NAME: "push" }, () =>
+          Effect.succeed("")
+        ),
+        allE2e
+      );
+      const lookupFailure = new Error("lookup failed");
+      const failed = yield* Effect.result(
+        selectE2eChecks({ GITHUB_EVENT_NAME: "push" }, () =>
+          Effect.fail(lookupFailure)
+        )
+      );
+      assert.equal(failed._tag, "Failure");
+      if (failed._tag === "Failure") {
+        assert.equal(failed.failure, lookupFailure);
+      }
+    })
+);
+
+it.live(
+  "E2E dispatch exports all scope outputs without loading workspace manifests",
+  (t) => {
+    const cwd = mkdtempSync(path.join(tmpdir(), "ci-e2e-scope-test-"));
+    t.onTestFinished(() => rmSync(cwd, { force: true, recursive: true }));
+    const output = path.join(cwd, "github-output");
+    writeFileSync(output, "previous=value\n");
+    return Effect.gen(function* verify() {
+      yield* runWorkspaceGate(cwd, "e2e-scope", {
+        cwd,
+        env: { GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_OUTPUT: output },
+      });
+      expect(readFileSync(output, "utf-8")).toBe(
+        `previous=value\n${allE2e.map((flag) => `${flag}=true\n`).join("")}`
+      );
+    }).pipe(Effect.provide(NodeServices.layer));
+  }
 );
 
 it.live(
