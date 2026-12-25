@@ -249,6 +249,37 @@ it.live("the openai-compatible provider sends inputs and maps the answer", () =>
   })
 );
 
+it.live("a blank API key leaves the endpoint unauthenticated", () =>
+  Effect.gen(function* run() {
+    const auth: (string | undefined)[] = [];
+    const server = createServer((request, response) => {
+      auth.push(request.headers.authorization);
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ data: [{ embedding: [1, 0, 0, 0] }] }));
+    });
+    yield* Effect.acquireRelease(
+      Effect.promise(async () => {
+        server.listen(0, "127.0.0.1");
+        await once(server, "listening");
+      }),
+      () => Effect.sync(() => server.close())
+    );
+    const address = server.address();
+    assert.ok(address !== null && typeof address === "object");
+
+    const provider = yield* withHttp(
+      embeddingProviderFromEnv({
+        KNOWLEDGE_EMBEDDING_API_KEY: "",
+        KNOWLEDGE_EMBEDDING_BASE_URL: `http://127.0.0.1:${address.port}/v1`,
+        KNOWLEDGE_EMBEDDING_DIMENSIONS: "4",
+        KNOWLEDGE_EMBEDDING_PROVIDER: "openai",
+      })
+    );
+    yield* provider.embed(["first"]);
+    assert.deepEqual(auth, [undefined]);
+  })
+);
+
 it.live("the openai-compatible provider refuses an invalid base url", () =>
   Effect.gen(function* run() {
     const error = yield* withHttpFailure(
