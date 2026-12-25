@@ -1320,6 +1320,12 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
                       optional: true,
                     },
                   },
+                  {
+                    configMapRef: {
+                      name: "console-ask-mac",
+                      optional: true,
+                    },
+                  },
                 ],
                 image: "ghcr.io/gwkline/homelab/console:latest",
                 livenessProbe: {

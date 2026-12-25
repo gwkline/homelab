@@ -22,6 +22,18 @@ Each origin serves `GET /health` and `POST /v1/chat/completions`. The email clas
 
 Configured Gavin Voice registers appear in the Console Chat model picker. Agent clients using an allowlisted Console bearer token can discover the email classifier at `GET /api/tools` and invoke `POST /api/tools/classify-email` with `subject`, `sender`, and `body_preview`. This runs a prediction only; it does not act on mail or save feedback.
 
+### Optional MacBook chat backend
+
+Create the optional `console-ask-mac` ConfigMap in `agents` after the Console Deployment references it. The deployer does not create this ConfigMap or any required network policy. After creating or changing the ConfigMap, manually restart `deploy/console` to reload its environment.
+
+| Key | Value |
+| --- | --- |
+| `CONSOLE_ASK_MAC_URL` | Private HTTPS chat completions URL, including `/v1/chat/completions` |
+| `CONSOLE_ASK_MAC_MODEL` | Default Mac model ID as reported by `/v1/models` |
+| `CONSOLE_ASK_MAC_MODELS` | Optional comma-separated additional model IDs or aliases |
+
+Console must be able to resolve and route to the Mac's tailnet endpoint. Restrict the tailnet grant to the Console egress identity and manually apply a narrowly scoped egress policy for only that destination and port (or the dedicated egress proxy it uses). The existing Console ingress does not provide tailnet egress. Do not put any bearer token in the ConfigMap. See [MacBook setup](../../docs/console/ask.md#macbook-setup-omlx--tailscale-serve) for the serving and rollout steps.
+
 To enable agent bearer access, provision `console-tool-auth/tokens` in 1Password and have an operator apply the reviewed `console-tool-auth` ExternalSecret in `agents`. The deployer rolls out the Console Deployment but does not apply its ExternalSecrets. Agents must reach Console through its private Tailscale ingress. Until the optional Secret is synced, bearer calls are denied; allowlisted browser access is unchanged.
 
 ## Corrected examples

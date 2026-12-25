@@ -15,6 +15,12 @@ const liveLayer = ProcessLive.pipe(Layer.provideMerge(NodeServices.layer));
 interface Container {
   readonly args?: readonly string[];
   readonly env?: readonly { readonly name: string; readonly value?: string }[];
+  readonly envFrom?: readonly {
+    readonly configMapRef?: {
+      readonly name: string;
+      readonly optional?: boolean;
+    };
+  }[];
   readonly name: string;
   readonly ports?: readonly {
     readonly containerPort: number;
@@ -68,16 +74,14 @@ it.live("Console Ask reaches the in-cluster chat model it names", () =>
   Effect.gen(function* verifyChatModelContract() {
     const home = yield* render("clusters/home");
     const model = yield* render("deploy/chat-model/base");
+    const console = find(home, "Deployment", "console").spec.template?.spec
+      .containers[0];
     const env = Object.fromEntries(
-      find(
-        home,
-        "Deployment",
-        "console"
-      ).spec.template?.spec.containers[0]?.env?.map(({ name, value }) => [
-        name,
-        value,
-      ]) ?? []
+      console?.env?.map(({ name, value }) => [name, value]) ?? []
     );
+    assert.deepInclude(console?.envFrom ?? [], {
+      configMapRef: { name: "console-ask-mac", optional: true },
+    });
     const url = new URL(env["CONSOLE_ASK_MODEL_URL"] ?? "");
     assert.strictEqual(url.hostname, "chat-model.agents.svc.cluster.local");
     assert.strictEqual(url.pathname, "/v1/chat/completions");
