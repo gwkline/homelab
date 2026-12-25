@@ -1,6 +1,8 @@
 # App manifest stack
 
-An [Alchemy v2](https://v2.alchemy.run) stack for the [home core set](../../docs/rebuild-runbook.md#36-core-set), after the operator bootstrap. TypeScript owns the composition, cross-base Docker endpoint replacement, image inputs and apply order. The existing kustomize bases still supply the object bodies for the stack and the deployer.
+An [Alchemy v2](https://v2.alchemy.run) stack for the [home core set](../../docs/rebuild-runbook.md#36-core-set), after the operator bootstrap. TypeScript owns the composition, cross-base Docker endpoint replacement, image inputs and apply order. The existing kustomize bases still support the deployer and manual rebuild path.
+
+The [typed Postgres manifests](../../deploy/postgres/manifests.ts) define the Cluster, backup PVC and the backup file's CronJobs and NetworkPolicy. The apps stack uses those bodies with Kustomize labels; `render-manifests` checks their committed YAML for drift. The CNPG operator remains in [bootstrap-iac](../bootstrap-iac).
 
 With Node 24 and kubectl installed, after `npm ci`:
 

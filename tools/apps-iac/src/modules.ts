@@ -4,6 +4,7 @@ import { Data, Effect, FileSystem, Schema } from "effect";
 
 import { kustomize, parseObjects, repoRoot } from "./objects.ts";
 import type { KubeObject } from "./objects.ts";
+import { postgresModule } from "./postgres.ts";
 
 export interface ManifestModule {
   readonly base: `deploy/${string}/base`;
@@ -22,7 +23,7 @@ export const coreModules = [
   base("image-policy"),
   base("github-tokens"),
   base("tailscale"),
-  base("postgres"),
+  postgresModule,
   base("cloudbeaver"),
   base("t3code"),
   base("t3code-desktop"),
