@@ -1221,7 +1221,10 @@ const scopeFixtures: readonly [
   ],
   [["deploy/photos/tests/runtime.ts"], { photos: true, photosRuntime: true }],
   [["deploy/photos-archive/tests/runtime.ts"], {}],
-  [["deploy/loki/base/alloy.yaml"], { photos: true, typescriptFixtures: true }],
+  [
+    ["deploy/loki/base/alloy.yaml"],
+    { photos: true, typescriptFixtures: true, workspaces: ["scripts/ci"] },
+  ],
   // #829 and #826: bases that clusters/home does not render.
   [
     [
