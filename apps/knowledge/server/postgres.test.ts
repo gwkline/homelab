@@ -47,7 +47,11 @@ const tlsServer = (files: { cert: string; key: string }) =>
       const trusted = { count: 0 };
       const server = createServer((socket) => {
         socket.once("data", (packet) => {
-          if (packet.length !== 8 || packet.readUInt32BE(4) !== 80877103) {
+          if (
+            typeof packet === "string" ||
+            packet.length !== 8 ||
+            packet.readUInt32BE(4) !== 80_877_103
+          ) {
             socket.destroy();
             return;
           }
