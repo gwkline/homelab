@@ -60,8 +60,8 @@ Schedules are staggered away from nightly `pg-backup` (`02:17 UTC`), weekly `nas
 
 `defaultBackupStore.backupTarget` starts empty so Longhorn installs cleanly before offsite credentials exist. When ready:
 
-1. Create a bucket-scoped Backblaze B2 application key (`gwkline-homelab-longhorn`) and store it in 1Password vault `homelab` (row in [docs/secrets-inventory.md](../../docs/secrets-inventory.md)).
-2. Create Secret `longhorn-backup-b2` in `longhorn-system` with keys `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_ENDPOINTS` (`https://s3.<region>.backblazeb2.com`).
+1. Create a bucket-scoped Backblaze B2 application key (`gwkline-homelab-longhorn`) and store it in 1Password vault `homelab` as item `longhorn-backup-b2` (fields `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_ENDPOINTS`; row in [docs/secrets-inventory.md](../../docs/secrets-inventory.md)).
+2. Add `longhorn-system` to `ClusterSecretStore/onepassword`'s `spec.conditions` namespace list (`deploy/github-tokens/manifests.ts`) and add an `ExternalSecret` in `deploy/longhorn/manifests.ts` syncing `longhorn-backup-b2` into `longhorn-system`.
 3. Set `defaultBackupStore.backupTarget: "s3://gwkline-homelab-longhorn@<region>/"` and `defaultBackupStore.backupTargetCredentialSecret: "longhorn-backup-b2"` in `deploy/longhorn/values.yaml` and re-run `helm upgrade`.
 
 ## Verify
