@@ -24,10 +24,15 @@ type Lease = typeof Lease.Type;
 
 const readLease = Effect.fnUntraced(function* (send: Transport, path: string) {
   const response = yield* send(HttpClientRequest.get(path));
-  return yield* response.json.pipe(
+  const serverTime = DateTime.make(response.headers.date ?? "");
+  const now = Option.isSome(serverTime)
+    ? serverTime.value
+    : yield* DateTime.now;
+  const lease = yield* response.json.pipe(
     Effect.flatMap(Schema.decodeUnknownEffect(Lease)),
     Effect.mapError(() => actionFailure("unavailable"))
   );
+  return { lease, now };
 });
 
 const writeLease = (
@@ -55,8 +60,7 @@ export const withActionLease = <A, R>(
 ) => {
   const path = `/apis/coordination.k8s.io/v1/namespaces/agents/leases/console-actions-${group}`;
   const acquire = Effect.gen(function* () {
-    const lease = yield* readLease(send, path);
-    const now = yield* DateTime.now;
+    const { lease, now } = yield* readLease(send, path);
     const { spec } = lease;
     if (spec?.holderIdentity) {
       const renewed = DateTime.make(spec.renewTime ?? "");
@@ -83,7 +87,7 @@ export const withActionLease = <A, R>(
     );
   });
   const release = Effect.gen(function* () {
-    const lease = yield* readLease(send, path);
+    const { lease } = yield* readLease(send, path);
     if (lease.spec?.holderIdentity === holderIdentity) {
       yield* writeLease(send, path, lease, {});
     }

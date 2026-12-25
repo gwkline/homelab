@@ -1,6 +1,7 @@
 import { it } from "@effect/vitest";
 import { Effect, Schema } from "effect";
 import { HttpClientResponse } from "effect/http";
+import { TestClock } from "effect/testing";
 import { assert } from "vitest";
 
 import { actionFailure } from "../server/src/action-kube-transport.ts";
@@ -17,7 +18,10 @@ const Lease = Schema.Struct({
   }),
 });
 const decode = Schema.decodeUnknownEffect(Schema.fromJsonString(Lease));
-const fixture = (spec: typeof Lease.Type.spec = {}, race = false) => {
+const fixture = (
+  spec: typeof Lease.Type.spec = {},
+  { date, race = false }: { date?: string; race?: boolean } = {}
+) => {
   let revision = 1;
   let current = spec;
   const writes: (typeof Lease.Type)[] = [];
@@ -30,10 +34,10 @@ const fixture = (spec: typeof Lease.Type.spec = {}, race = false) => {
       const response = () =>
         HttpClientResponse.fromWeb(
           request,
-          Response.json({
-            metadata: { resourceVersion: String(revision) },
-            spec: current,
-          })
+          Response.json(
+            { metadata: { resourceVersion: String(revision) }, spec: current },
+            { headers: date === undefined ? {} : { date } }
+          )
         );
       if (request.method === "GET") {
         return response();
@@ -93,7 +97,7 @@ it.effect(
   "does not mutate when another writer wins the resourceVersion race",
   () =>
     Effect.gen(function* () {
-      const { send, writes } = fixture({}, true);
+      const { send, writes } = fixture({}, { race: true });
       const result = yield* withActionLease(
         send,
         "storage",
@@ -127,6 +131,43 @@ it.effect(
       assert.equal(writes[0]?.spec.holderIdentity, "replacement");
       assert.deepEqual(writes[1]?.spec, {});
     })
+);
+
+it.effect(
+  "uses the API server clock to reject takeover despite an ahead local clock",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(180_000);
+      const { send, writes } = fixture(
+        {
+          holderIdentity: "active-owner",
+          leaseDurationSeconds: 90,
+          renewTime: "1970-01-01T00:00:00.000Z",
+        },
+        { date: "Thu, 01 Jan 1970 00:00:30 GMT" }
+      );
+      const result = yield* withActionLease(
+        send,
+        "storage",
+        "replacement",
+        Effect.die("must not mutate")
+      ).pipe(Effect.flip);
+      assert.deepEqual(result, actionFailure("conflict"));
+      assert.isEmpty(writes);
+    })
+);
+
+it.effect("timestamps acquisitions using the API server clock", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(180_000);
+    const { send, writes } = fixture(
+      {},
+      { date: "Thu, 01 Jan 1970 00:00:30 GMT" }
+    );
+    yield* withActionLease(send, "storage", "first", Effect.void);
+    assert.equal(writes[0]?.spec.acquireTime, "1970-01-01T00:00:30.000000Z");
+    assert.equal(writes[0]?.spec.renewTime, "1970-01-01T00:00:30.000000Z");
+  })
 );
 
 it.effect("lets the Lease expire if the mutation outcome is unknown", () =>
