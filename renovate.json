@@ -61,7 +61,7 @@
       "datasourceTemplate": "docker",
       "matchStrings": [
         "image: (?<depName>docker\\.io/library/node)@(?<currentDigest>sha256:[0-9a-f]{64}) # (?<currentValue>[^\\s]+)",
-        "// renovate: datasource=docker currentValue=(?<currentValue>[^\\s]+)\\nexport const canaryNodeImage =\\s*\"(?<depName>docker\\.io/library/node)@(?<currentDigest>sha256:[0-9a-f]{64})\";"
+        "export const canaryNodeTag = \"(?<currentValue>[^\"\\s]+)\";\\nexport const canaryNodeImage =\\s*\"(?<depName>docker\\.io/library/node)@(?<currentDigest>sha256:[0-9a-f]{64})\";"
       ]
     },
     {

@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import { Console, Effect, FileSystem, Result, Schema } from "effect";
-import { parseAllDocuments, stringify } from "yaml";
+import { Document, isScalar, parseAllDocuments, visit } from "yaml";
 
 import { manifests as chatModel } from "../../deploy/chat-model/manifests.ts";
 import { manifests as cloudbeaver } from "../../deploy/cloudbeaver/manifests.ts";
@@ -26,7 +26,11 @@ import { manifests as nasBackup } from "../../deploy/nas-backup/manifests.ts";
 import { manifests as operatorPolicies } from "../../deploy/operator-policies/manifests.ts";
 import { manifests as panelStorage } from "../../deploy/panel-storage/manifests.ts";
 import { manifests as photos } from "../../deploy/photos/manifests.ts";
-import { manifests as policies } from "../../deploy/policies/manifests.ts";
+import {
+  canaryNodeImage,
+  canaryNodeTag,
+  manifests as policies,
+} from "../../deploy/policies/manifests.ts";
 import { manifests as postgres } from "../../deploy/postgres/manifests.ts";
 import { manifests as retainedSecrets } from "../../deploy/retained-secrets/manifests.ts";
 import { manifests as t3codeDesktop } from "../../deploy/t3code-desktop/manifests.ts";
@@ -82,6 +86,8 @@ const postgresPassthrough = [
   "owner-secrets.yaml",
 ];
 
+const policyImageTags = new Map([[canaryNodeImage, canaryNodeTag]]);
+
 const decodeDocuments = Schema.decodeUnknownEffect(ManifestDocuments, {
   onExcessProperty: "error",
 });
@@ -99,12 +105,41 @@ const parseYaml = (source: string) => {
   });
 };
 
+const stringifyManifest = (
+  manifest: unknown,
+  imageTags?: ReadonlyMap<string, string>
+) => {
+  const doc = new Document(manifest, {
+    ...yamlOptions,
+    aliasDuplicateObjects: false,
+  });
+  if (imageTags) {
+    visit(doc, {
+      Pair: (_, { key, value }) => {
+        if (
+          isScalar(key) &&
+          key.value === "image" &&
+          isScalar(value) &&
+          typeof value.value === "string"
+        ) {
+          const tag = imageTags.get(value.value);
+          if (tag) {
+            value.comment = ` ${tag}`;
+          }
+        }
+      },
+    });
+  }
+  return doc.toString();
+};
+
 export const renderBase = Effect.fnUntraced(function* renderBase(
   root: string,
   base: string,
   bundle: ManifestBundle,
   mode: "check" | "write",
-  passthrough: readonly string[] = []
+  passthrough: readonly string[] = [],
+  imageTags?: ReadonlyMap<string, string>
 ) {
   const fs = yield* FileSystem.FileSystem;
   const relativeDir = path.join("deploy", base, "base");
@@ -151,11 +186,7 @@ export const renderBase = Effect.fnUntraced(function* renderBase(
     if (mode === "write") {
       yield* fs.writeFileString(
         target,
-        expected
-          .map((doc) =>
-            stringify(doc, { ...yamlOptions, aliasDuplicateObjects: false })
-          )
-          .join("---\n")
+        expected.map((doc) => stringifyManifest(doc, imageTags)).join("---\n")
       );
     } else {
       problems.push(`${relativeFile}: ${problem}`);
@@ -181,7 +212,8 @@ export const renderManifests = Effect.fnUntraced(function* renderManifests(
         base,
         bundle,
         mode,
-        base === "postgres" ? postgresPassthrough : []
+        base === "postgres" ? postgresPassthrough : [],
+        base === "policies" ? policyImageTags : undefined
       ))
     );
   }

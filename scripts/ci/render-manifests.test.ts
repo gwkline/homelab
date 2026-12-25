@@ -14,6 +14,10 @@ import { NodeServices } from "@effect/platform-node";
 import { expect, it } from "@effect/vitest";
 import { Effect } from "effect";
 
+import {
+  canaryNodeImage,
+  canaryNodeTag,
+} from "../../deploy/policies/manifests.ts";
 import { manifests as postgres } from "../../deploy/postgres/manifests.ts";
 import type { ManifestBundle } from "./manifest-schema.ts";
 import { bases, renderBase, renderManifests } from "./render-manifests.ts";
@@ -42,6 +46,29 @@ it.live("committed YAML matches the typed manifests", () =>
     );
     expect(problems).toStrictEqual([]);
   }).pipe(Effect.provide(NodeServices.layer))
+);
+
+it.live(
+  "generated egress canaries keep both Renovate image tag comments",
+  (t) => {
+    const root = mkdtempSync(path.join(tmpdir(), "canary-manifests-test-"));
+    t.onTestFinished(() => rmSync(root, { force: true, recursive: true }));
+
+    return Effect.gen(function* verifyCanaryImageTags() {
+      expect(yield* renderManifests(root, "write")).toStrictEqual([]);
+      const source = readFileSync(
+        path.join(root, "deploy/policies/base/egress-canary.yaml"),
+        "utf-8"
+      );
+      const imageLine = `image: ${canaryNodeImage} # ${canaryNodeTag}`;
+      expect(
+        source
+          .split("\n")
+          .map((line) => line.trim())
+          .filter((line) => line.startsWith("image:"))
+      ).toStrictEqual([imageLine, imageLine]);
+    }).pipe(Effect.provide(NodeServices.layer));
+  }
 );
 
 const fixtures = {
