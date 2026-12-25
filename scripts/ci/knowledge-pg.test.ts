@@ -1,13 +1,12 @@
-import assert from "node:assert/strict";
-import { test } from "node:test";
-
+import { expect, it } from "@effect/vitest";
 import { Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 
 import { startKnowledgePostgres } from "./knowledge-pg.ts";
 
-test("knowledge Postgres builds, starts detached, and retries the TCP probe until ready", () =>
-  Effect.runPromise(
+it.effect(
+  "knowledge Postgres builds, starts detached, and retries the TCP probe until ready",
+  () =>
     Effect.gen(function* verify() {
       const calls: string[][] = [];
       let attempts = 0;
@@ -34,7 +33,7 @@ test("knowledge Postgres builds, starts detached, and retries the TCP probe unti
         "-d",
         "knowledge",
       ];
-      assert.deepEqual(calls, [
+      expect(calls).toStrictEqual([
         ["build", "-t", "knowledge-pg", "apps/knowledge/tests/postgres"],
         [
           "run",
@@ -52,11 +51,12 @@ test("knowledge Postgres builds, starts detached, and retries the TCP probe unti
         probe,
         probe,
       ]);
-    }).pipe(Effect.provide(TestClock.layer()))
-  ));
+    })
+);
 
-test("knowledge Postgres preserves Docker build and start failure codes without probing", () =>
-  Effect.runPromise(
+it.effect(
+  "knowledge Postgres preserves Docker build and start failure codes without probing",
+  () =>
     Effect.gen(function* verify() {
       for (const failedCommand of ["build", "run"]) {
         const calls: string[] = [];
@@ -66,20 +66,23 @@ test("knowledge Postgres preserves Docker build and start failure codes without 
             return command === failedCommand ? 17 : 0;
           })
         ).pipe(Effect.result);
-        assert.equal(result._tag, "Failure");
-        assert.match(result.failure.message, /Failed to build or start/u);
-        assert.ok("code" in result.failure);
-        assert.equal(result.failure.code, 17);
-        assert.deepEqual(
-          calls,
+        expect(result).toMatchObject({
+          _tag: "Failure",
+          failure: {
+            code: 17,
+            message: expect.stringMatching(/Failed to build or start/u),
+          },
+        });
+        expect(calls).toStrictEqual(
           failedCommand === "build" ? ["build"] : ["build", "run"]
         );
       }
     })
-  ));
+);
 
-test("knowledge Postgres times out if Docker never completes the build", () =>
-  Effect.runPromise(
+it.effect(
+  "knowledge Postgres times out if Docker never completes the build",
+  () =>
     Effect.gen(function* verify() {
       const fiber = yield* startKnowledgePostgres(() => Effect.never).pipe(
         Effect.result,
@@ -87,13 +90,18 @@ test("knowledge Postgres times out if Docker never completes the build", () =>
       );
       yield* TestClock.adjust("5 minutes");
       const result = yield* Fiber.join(fiber);
-      assert.equal(result._tag, "Failure");
-      assert.match(result.failure.message, /Timed out building or starting/u);
-    }).pipe(Effect.provide(TestClock.layer()))
-  ));
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: {
+          message: expect.stringMatching(/Timed out building or starting/u),
+        },
+      });
+    })
+);
 
-test("knowledge Postgres prints container logs if no probe reports readiness", () =>
-  Effect.runPromise(
+it.effect(
+  "knowledge Postgres prints container logs if no probe reports readiness",
+  () =>
     Effect.gen(function* verify() {
       const calls: string[][] = [];
       const fiber = yield* startKnowledgePostgres((...args) =>
@@ -104,9 +112,13 @@ test("knowledge Postgres prints container logs if no probe reports readiness", (
       ).pipe(Effect.result, Effect.forkChild);
       yield* TestClock.adjust("1 minute");
       const result = yield* Fiber.join(fiber);
-      assert.equal(result._tag, "Failure");
-      assert.match(result.failure.message, /Timed out waiting.*TCP/u);
-      assert.equal(calls.filter(([command]) => command === "exec").length, 60);
-      assert.deepEqual(calls.at(-1), ["logs", "knowledge-pg"]);
-    }).pipe(Effect.provide(TestClock.layer()))
-  ));
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: {
+          message: expect.stringMatching(/Timed out waiting.*TCP/u),
+        },
+      });
+      expect(calls.filter(([command]) => command === "exec").length).toBe(60);
+      expect(calls.at(-1)).toStrictEqual(["logs", "knowledge-pg"]);
+    })
+);

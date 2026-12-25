@@ -1,4 +1,4 @@
-import type { PgClient, PgPool } from "../src/pg-client.ts";
+import type { PgClient, PgPool } from "../src/shared/pg-transaction.ts";
 
 export interface FakePool {
   /** Every statement in order, tagged with its checkout (null for `pool.query`). */

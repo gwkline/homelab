@@ -5,12 +5,15 @@
  * "vector" channel with no synonym knowledge.
  */
 
+import * as Schema from "effect/Schema";
+
 import type { EvalChunk, EvalCorpusQuery } from "./corpus.ts";
 
-export interface ScoredChunk {
-  chunkId: string;
-  score: number;
-}
+export const ScoredChunkSchema = Schema.Struct({
+  chunkId: Schema.mutableKey(Schema.String),
+  score: Schema.mutableKey(Schema.Number),
+});
+export type ScoredChunk = typeof ScoredChunkSchema.Type;
 
 export interface Bm25Index {
   postings: Map<string, string[]>;

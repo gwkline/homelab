@@ -7,6 +7,7 @@ export default {
   ignorePatterns: [
     ...(preset.ignorePatterns ?? []),
     "deploy/photos/base/check-media.mjs",
+    "deploy/policies/base/egress-canary.mjs",
     "deploy/work-t3code-desktop/base/work-vm-client.mjs",
   ],
 };

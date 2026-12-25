@@ -16,9 +16,9 @@
  * `limit` rows; over-fetch if a guaranteed count matters.
  */
 
-import type { PgClient, PgPool } from "./pg-client.ts";
 import { parseAnchors } from "./pgvector.ts";
 import type { CitationAnchor } from "./pgvector.ts";
+import type { PgClient, PgPool } from "./shared/pg-transaction.ts";
 
 export const BM25_TABLE = "chunks";
 export const BM25_COLUMN = "text";

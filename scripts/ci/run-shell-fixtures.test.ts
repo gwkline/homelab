@@ -1,8 +1,7 @@
-import assert from "node:assert/strict";
 import path from "node:path";
-import { test } from "node:test";
 
 import { NodeServices } from "@effect/platform-node";
+import { expect, it } from "@effect/vitest";
 import { Effect, Exit, FileSystem, Layer } from "effect";
 
 import {
@@ -31,18 +30,19 @@ const withTempRepo = <A, E, R>(
     })
   );
 
-test("resolveConcurrency parses positive integer overrides and falls back safely", () => {
-  assert.equal(resolveConcurrency("6", 2), 6);
-  assert.equal(resolveConcurrency(" 3 ", 8), 3);
-  assert.equal(resolveConcurrency("0", 4), 4);
-  assert.equal(resolveConcurrency("-2", 4), 4);
-  assert.equal(resolveConcurrency("abc", 4), 4);
-  assert.equal(resolveConcurrency(undefined, 8), 8);
-  assert.equal(resolveConcurrency(undefined, 0), 4);
+it("resolveConcurrency parses positive integer overrides and falls back safely", () => {
+  expect(resolveConcurrency("6", 2)).toBe(6);
+  expect(resolveConcurrency(" 3 ", 8)).toBe(3);
+  expect(resolveConcurrency("0", 4)).toBe(4);
+  expect(resolveConcurrency("-2", 4)).toBe(4);
+  expect(resolveConcurrency("abc", 4)).toBe(4);
+  expect(resolveConcurrency(undefined, 8)).toBe(8);
+  expect(resolveConcurrency(undefined, 0)).toBe(4);
 });
 
-test("discoverShellFixtures finds shell fixtures in order without duplicates", () =>
-  Effect.runPromise(
+it.live(
+  "discoverShellFixtures finds shell fixtures in order without duplicates",
+  () =>
     withTempRepo(
       [
         "apps/alpha/tests/z.test.sh",
@@ -55,7 +55,7 @@ test("discoverShellFixtures finds shell fixtures in order without duplicates", (
       (root) =>
         Effect.gen(function* verifyDiscovery() {
           const found = yield* discoverShellFixtures(root);
-          assert.deepEqual(found, [
+          expect(found).toStrictEqual([
             "apps/alpha/tests/a.test.sh",
             "apps/alpha/tests/z.test.sh",
             "apps/factory/worker/tests/brief.test.sh",
@@ -63,10 +63,11 @@ test("discoverShellFixtures finds shell fixtures in order without duplicates", (
           ]);
         })
     ).pipe(Effect.provide(NodeServices.layer))
-  ));
+);
 
-test("runShellFixtures runs explicit args in parallel and fails when any test exits non-zero", () =>
-  Effect.runPromise(
+it.live(
+  "runShellFixtures runs explicit args in parallel and fails when any test exits non-zero",
+  () =>
     Effect.gen(function* verifyRun() {
       const executed: string[] = [];
       const fakeRunner = Layer.succeed(ShellFixtureRunner, {
@@ -86,8 +87,8 @@ test("runShellFixtures runs explicit args in parallel and fails when any test ex
           env: { SHELL_FIXTURE_JOBS: "2" },
         }).pipe(Effect.provide(layer))
       );
-      assert.ok(Exit.isSuccess(okExit));
-      assert.deepEqual(executed, ["a.test.sh", "b.test.sh"]);
+      expect(Exit.isSuccess(okExit)).toBeTruthy();
+      expect(executed).toStrictEqual(["a.test.sh", "b.test.sh"]);
 
       const failExit = yield* Effect.exit(
         runShellFixtures({
@@ -95,27 +96,24 @@ test("runShellFixtures runs explicit args in parallel and fails when any test ex
           env: { SHELL_FIXTURE_JOBS: "2" },
         }).pipe(Effect.provide(layer))
       );
-      assert.ok(Exit.isFailure(failExit));
+      expect(Exit.isFailure(failExit)).toBeTruthy();
     })
-  ));
+);
 
-test("runShellFixtures is a no-op when no tests are discovered", () =>
-  Effect.runPromise(
-    withTempRepo([], (root) =>
-      Effect.gen(function* verifyEmpty() {
-        const fakeRunner = Layer.succeed(ShellFixtureRunner, {
-          runTest: () => Effect.die(new Error("unexpected fixture invocation")),
-        });
-        const exit = yield* Effect.exit(
-          runShellFixtures({
-            args: [],
-            env: {},
-            root,
-          }).pipe(
-            Effect.provide(Layer.mergeAll(NodeServices.layer, fakeRunner))
-          )
-        );
-        assert.ok(Exit.isSuccess(exit));
-      })
-    ).pipe(Effect.provide(NodeServices.layer))
-  ));
+it.live("runShellFixtures is a no-op when no tests are discovered", () =>
+  withTempRepo([], (root) =>
+    Effect.gen(function* verifyEmpty() {
+      const fakeRunner = Layer.succeed(ShellFixtureRunner, {
+        runTest: () => Effect.die(new Error("unexpected fixture invocation")),
+      });
+      const exit = yield* Effect.exit(
+        runShellFixtures({
+          args: [],
+          env: {},
+          root,
+        }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, fakeRunner)))
+      );
+      expect(Exit.isSuccess(exit)).toBeTruthy();
+    })
+  ).pipe(Effect.provide(NodeServices.layer))
+);

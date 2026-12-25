@@ -64,4 +64,4 @@ The app is shaped like `apps/factory/orchestrator` (a tick that exits): the late
 
 ## Tests
 
-`npm test -w apps/email-triage` runs the guard tests (each fixture cross-checked byte-for-byte against the recorded output of the real Python `auto_archive.py plan`) and the pipeline tests (faked transports and log sink, no network).
+`npm test -w apps/email-triage` runs the guard tests (each fixture cross-checked byte-for-byte against the recorded output of the real Python `auto_archive.py plan`), the pipeline tests (faked transports and log sink, no network) and the tests for `models/email-classifier/fetch/export-gmail.ts`, which shares the `executor` transport's MCP session.
