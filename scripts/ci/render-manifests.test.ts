@@ -1,7 +1,9 @@
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -12,9 +14,30 @@ import { NodeServices } from "@effect/platform-node";
 import { expect, it } from "@effect/vitest";
 import { Effect } from "effect";
 
+import {
+  canaryNodeImage,
+  canaryNodeTag,
+  manifests as policies,
+} from "../../deploy/policies/manifests.ts";
 import { manifests as postgres } from "../../deploy/postgres/manifests.ts";
 import type { ManifestBundle } from "./manifest-schema.ts";
-import { renderBase, renderManifests } from "./render-manifests.ts";
+import { bases, renderBase, renderManifests } from "./render-manifests.ts";
+
+it("registers every non-vendored deploy base for drift checks", () => {
+  const deployDir = path.join(import.meta.dirname, "../../deploy");
+  const vendored = new Set(["cnpg", "eso"]);
+  const managed = readdirSync(deployDir, { withFileTypes: true })
+    .filter(
+      (entry) =>
+        entry.isDirectory() &&
+        !vendored.has(entry.name) &&
+        existsSync(path.join(deployDir, entry.name, "base"))
+    )
+    .map((entry) => entry.name)
+    .toSorted();
+
+  expect(Object.keys(bases).toSorted()).toStrictEqual(managed);
+});
 
 it.live("committed YAML matches the typed manifests", () =>
   Effect.gen(function* verifyCommittedYaml() {
@@ -25,6 +48,63 @@ it.live("committed YAML matches the typed manifests", () =>
     expect(problems).toStrictEqual([]);
   }).pipe(Effect.provide(NodeServices.layer))
 );
+
+it.live(
+  "generated egress canaries keep both Renovate image tag comments",
+  (t) => {
+    const root = mkdtempSync(path.join(tmpdir(), "canary-manifests-test-"));
+    t.onTestFinished(() => rmSync(root, { force: true, recursive: true }));
+
+    return Effect.gen(function* verifyCanaryImageTags() {
+      expect(yield* renderManifests(root, "write")).toStrictEqual([]);
+      const source = readFileSync(
+        path.join(root, "deploy/policies/base/egress-canary.yaml"),
+        "utf-8"
+      );
+      const imageLine = `image: ${canaryNodeImage} # ${canaryNodeTag}`;
+      expect(
+        source
+          .split("\n")
+          .map((line) => line.trim())
+          .filter((line) => line.startsWith("image:"))
+      ).toStrictEqual([imageLine, imageLine]);
+    }).pipe(Effect.provide(NodeServices.layer));
+  }
+);
+
+it.live("a canary tag-only change is detected and rewritten", (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), "canary-tag-drift-test-"));
+  t.onTestFinished(() => rmSync(root, { force: true, recursive: true }));
+  const base = "deploy/policies/base";
+  const filename = "egress-canary.yaml";
+  const relative = path.join(base, filename);
+  const file = path.join(root, relative);
+  const committed = readFileSync(
+    path.join(import.meta.dirname, "../..", relative),
+    "utf-8"
+  );
+  mkdirSync(path.join(root, base), { recursive: true });
+  writeFileSync(file, committed);
+  const bundle = { [filename]: policies[filename] };
+  const nextTag = `${canaryNodeTag}-test`;
+  const imageTags = new Map([[canaryNodeImage, nextTag]]);
+  const render = (mode: "check" | "write") =>
+    renderBase(root, "policies", bundle, mode, [], imageTags);
+
+  return Effect.gen(function* verifyTagOnlyDrift() {
+    expect(yield* render("check")).toStrictEqual([
+      `${relative}: image tag comment drift`,
+    ]);
+    expect(readFileSync(file, "utf-8")).toBe(committed);
+    expect(yield* render("write")).toStrictEqual([]);
+    expect(
+      readFileSync(file, "utf-8").split(
+        `image: ${canaryNodeImage} # ${nextTag}`
+      )
+    ).toHaveLength(3);
+    expect(yield* render("check")).toStrictEqual([]);
+  }).pipe(Effect.provide(NodeServices.layer));
+});
 
 const fixtures = {
   "empty.yaml": [

@@ -3,18 +3,23 @@ import { isDeepStrictEqual } from "node:util";
 
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import { Console, Effect, FileSystem, Result, Schema } from "effect";
-import { parseAllDocuments, stringify } from "yaml";
+import { Document, isScalar, parseAllDocuments, visit } from "yaml";
+import type { Scalar } from "yaml";
 
 import { manifests as chatModel } from "../../deploy/chat-model/manifests.ts";
 import { manifests as cloudbeaver } from "../../deploy/cloudbeaver/manifests.ts";
+import { manifests as consoleManifests } from "../../deploy/console/manifests.ts";
 import { manifests as deployer } from "../../deploy/deployer/manifests.ts";
 import { manifests as emailClassifier } from "../../deploy/email-classifier/manifests.ts";
 import { manifests as emailTriage } from "../../deploy/email-triage/manifests.ts";
 import { manifests as executor } from "../../deploy/executor/manifests.ts";
+import { manifests as factory } from "../../deploy/factory/manifests.ts";
 import { manifests as githubTokens } from "../../deploy/github-tokens/manifests.ts";
 import { manifests as grafana } from "../../deploy/grafana/manifests.ts";
 import { manifests as headlamp } from "../../deploy/headlamp/manifests.ts";
+import { manifests as hermes } from "../../deploy/hermes/manifests.ts";
 import { manifests as imagePolicy } from "../../deploy/image-policy/manifests.ts";
+import { manifests as knowledge } from "../../deploy/knowledge/manifests.ts";
 import { manifests as kured } from "../../deploy/kured/manifests.ts";
 import { manifests as loki } from "../../deploy/loki/manifests.ts";
 import { manifests as namespaces } from "../../deploy/namespaces/manifests.ts";
@@ -22,6 +27,11 @@ import { manifests as nasBackup } from "../../deploy/nas-backup/manifests.ts";
 import { manifests as operatorPolicies } from "../../deploy/operator-policies/manifests.ts";
 import { manifests as panelStorage } from "../../deploy/panel-storage/manifests.ts";
 import { manifests as photos } from "../../deploy/photos/manifests.ts";
+import {
+  canaryNodeImage,
+  canaryNodeTag,
+  manifests as policies,
+} from "../../deploy/policies/manifests.ts";
 import { manifests as postgres } from "../../deploy/postgres/manifests.ts";
 import { manifests as retainedSecrets } from "../../deploy/retained-secrets/manifests.ts";
 import { manifests as t3codeDesktop } from "../../deploy/t3code-desktop/manifests.ts";
@@ -35,17 +45,21 @@ import { isMain, setExitCode } from "./gate-cli.ts";
 import { ManifestDocuments } from "./manifest-schema.ts";
 import type { ManifestBundle } from "./manifest-schema.ts";
 
-const bases = {
+export const bases = {
   "chat-model": chatModel,
   cloudbeaver,
+  console: consoleManifests,
   deployer,
   "email-classifier": emailClassifier,
   "email-triage": emailTriage,
   executor,
+  factory,
   "github-tokens": githubTokens,
   grafana,
   headlamp,
+  hermes,
   "image-policy": imagePolicy,
+  knowledge,
   kured,
   loki,
   namespaces,
@@ -53,6 +67,7 @@ const bases = {
   "operator-policies": operatorPolicies,
   "panel-storage": panelStorage,
   photos,
+  policies,
   postgres,
   "retained-secrets": retainedSecrets,
   t3code,
@@ -72,6 +87,8 @@ const postgresPassthrough = [
   "owner-secrets.yaml",
 ];
 
+const policyImageTags = new Map([[canaryNodeImage, canaryNodeTag]]);
+
 const decodeDocuments = Schema.decodeUnknownEffect(ManifestDocuments, {
   onExcessProperty: "error",
 });
@@ -79,14 +96,60 @@ const decodeDocuments = Schema.decodeUnknownEffect(ManifestDocuments, {
 // Kubernetes reads YAML 1.1 scalars, including octal file modes.
 const yamlOptions = { version: "1.1" } as const;
 
-const parseYaml = (source: string) => {
-  const docs = parseAllDocuments(source, yamlOptions);
-  return docs.map((doc): unknown => {
-    if (doc.errors.length > 0) {
-      throw new Error(doc.errors.map((error) => error.message).join("; "));
-    }
-    return doc.toJSON();
+const visitImageTags = (
+  doc: Document,
+  imageTags: ReadonlyMap<string, string>,
+  onImageTag: (image: Scalar, tag: string) => void
+) => {
+  visit(doc, {
+    Pair: (_, { key, value }) => {
+      if (
+        isScalar(key) &&
+        key.value === "image" &&
+        isScalar(value) &&
+        typeof value.value === "string"
+      ) {
+        const tag = imageTags.get(value.value);
+        if (tag) {
+          onImageTag(value, ` ${tag}`);
+        }
+      }
+    },
   });
+};
+
+const parseYaml = (source: string, imageTags?: ReadonlyMap<string, string>) => {
+  let tagsInSync = true;
+  const manifests = parseAllDocuments(source, yamlOptions).map(
+    (doc): unknown => {
+      if (doc.errors.length > 0) {
+        throw new Error(doc.errors.map((error) => error.message).join("; "));
+      }
+      if (imageTags) {
+        visitImageTags(doc, imageTags, (image, tag) => {
+          tagsInSync &&= image.comment === tag;
+        });
+      }
+      return doc.toJSON();
+    }
+  );
+  return { manifests, tagsInSync };
+};
+
+const stringifyManifest = (
+  manifest: unknown,
+  imageTags?: ReadonlyMap<string, string>
+) => {
+  const doc = new Document(manifest, {
+    ...yamlOptions,
+    aliasDuplicateObjects: false,
+  });
+  if (imageTags) {
+    visitImageTags(doc, imageTags, (image, tag) => {
+      image.comment = tag;
+    });
+  }
+  return doc.toString();
 };
 
 export const renderBase = Effect.fnUntraced(function* renderBase(
@@ -94,7 +157,8 @@ export const renderBase = Effect.fnUntraced(function* renderBase(
   base: string,
   bundle: ManifestBundle,
   mode: "check" | "write",
-  passthrough: readonly string[] = []
+  passthrough: readonly string[] = [],
+  imageTags?: ReadonlyMap<string, string>
 ) {
   const fs = yield* FileSystem.FileSystem;
   const relativeDir = path.join("deploy", base, "base");
@@ -123,29 +187,29 @@ export const renderBase = Effect.fnUntraced(function* renderBase(
       const parsed = yield* Effect.result(
         Effect.try({
           catch: String,
-          try: () => parseYaml(source),
+          try: () => parseYaml(source, imageTags),
         })
       );
       if (
         Result.isSuccess(parsed) &&
-        isDeepStrictEqual(parsed.success, expected)
+        isDeepStrictEqual(parsed.success.manifests, expected)
       ) {
-        continue;
+        if (parsed.success.tagsInSync) {
+          continue;
+        }
+        problem = "image tag comment drift";
+      } else {
+        problem = Result.isFailure(parsed)
+          ? `invalid YAML: ${parsed.failure}`
+          : "manifest drift";
       }
-      problem = Result.isFailure(parsed)
-        ? `invalid YAML: ${parsed.failure}`
-        : "manifest drift";
     } else {
       problem = "missing YAML file";
     }
     if (mode === "write") {
       yield* fs.writeFileString(
         target,
-        expected
-          .map((doc) =>
-            stringify(doc, { ...yamlOptions, aliasDuplicateObjects: false })
-          )
-          .join("---\n")
+        expected.map((doc) => stringifyManifest(doc, imageTags)).join("---\n")
       );
     } else {
       problems.push(`${relativeFile}: ${problem}`);
@@ -171,7 +235,8 @@ export const renderManifests = Effect.fnUntraced(function* renderManifests(
         base,
         bundle,
         mode,
-        base === "postgres" ? postgresPassthrough : []
+        base === "postgres" ? postgresPassthrough : [],
+        base === "policies" ? policyImageTags : undefined
       ))
     );
   }
