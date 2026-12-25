@@ -406,6 +406,7 @@ jobs:
             /apps/*/Dockerfile.dockerignore
             /images/*/Dockerfile
             /images/*/Dockerfile.dockerignore
+            /.github/bun-cli/package*.json
             /scripts/ci/image-scope.ts
             /scripts/ci/ci-workspaces.ts
             /scripts/ci/gate-cli.ts

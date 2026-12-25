@@ -773,6 +773,8 @@ const scopeInputsFor = (workspaces: readonly string[]) => [
   "package.json",
   "bun.lock",
   "bunfig.toml",
+  ".github/bun-cli/package.json",
+  ".github/bun-cli/package-lock.json",
   "scripts/ci/ci-workspaces.ts",
   "scripts/ci/gate-cli.ts",
   "scripts/ci/image-scope.ts",
