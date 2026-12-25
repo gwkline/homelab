@@ -112,11 +112,19 @@
       "matchManagers": ["custom.regex"],
       "matchPackageNames": [
         "!dbeaver/cloudbeaver",
+        "!docker.io/valkey/valkey",
         "!ghcr.io/ggml-org/llama.cpp",
         "!ghcr.io/headlamp-k8s/headlamp",
+        "!ghcr.io/immich-app/immich-server",
+        "!ghcr.io/immich-app/postgres",
         "!ghcr.io/usefulsoftwareco/executor-selfhost",
+        "!grafana/alloy",
         "!grafana/grafana",
-        "!docker.io/restic/restic"
+        "!grafana/loki",
+        "!docker.io/restic/restic",
+        "!python",
+        "!registry.k8s.io/kube-state-metrics/kube-state-metrics",
+        "!victoriametrics/victoria-metrics"
       ],
       "automerge": false
     },
@@ -130,6 +138,37 @@
         "docker.io/restic/restic"
       ],
       "groupName": "leaf application images"
+    },
+    {
+      "description": "Email classifier image: update the committed YAML and its typed builder in the same PR",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["python"],
+      "groupName": "email classifier image"
+    },
+    {
+      "description": "Loki and Alloy images: update the committed YAML and their typed builder in the same PR",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["grafana/alloy", "grafana/loki"],
+      "groupName": "loki images"
+    },
+    {
+      "description": "Photos images: update the committed YAML and their typed builder in the same PR",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": [
+        "docker.io/valkey/valkey",
+        "ghcr.io/immich-app/immich-server",
+        "ghcr.io/immich-app/postgres"
+      ],
+      "groupName": "photos images"
+    },
+    {
+      "description": "VictoriaMetrics images: update the committed YAML and their typed builder in the same PR",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": [
+        "registry.k8s.io/kube-state-metrics/kube-state-metrics",
+        "victoriametrics/victoria-metrics"
+      ],
+      "groupName": "victoriametrics images"
     },
     {
       "description": "Executor image: update the committed YAML and its typed builder in the same PR",
