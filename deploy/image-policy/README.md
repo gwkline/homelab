@@ -1,10 +1,12 @@
 # Image admission policy
 
-Sigstore policy-controller admits a `ghcr.io/gwkline/homelab/**` image only if it carries a keyless cosign signature from this repo's `ci.yaml` workflow on `main`. Third-party images match no policy and are admitted; their digest pin is the guarantee. See [ADR-004](../../docs/adr/adr-004-cosign-admission-verification.md).
+Sigstore policy-controller admits a `ghcr.io/gwkline/homelab/**` image only if it carries a keyless cosign signature from this repo's `ci.yaml` or `release.yaml` workflow on `main`. Third-party images match no policy and are admitted; their digest pin is the guarantee. See [ADR-004](../../docs/adr/adr-004-cosign-admission-verification.md).
 
 The webhook only intercepts namespaces labeled `policy.sigstore.dev/include: "true"` (`agents`, `sandbox`, `work`; see `deploy/namespaces`). It resolves tags to digests at admission and verifies the signature on the digest.
 
 ## Apply
+
+To update an existing installation, run `kubectl --kubeconfig ~/kubeconfig-homelab apply -k deploy/image-policy/base` from the repo root on up-to-date `main`. Apply the policy before moving image publishing to `release.yaml`; no controller reinstall is needed.
 
 Install the controller before `clusters/home`, which applies the policy. Prepare the image-policy tools on the operator laptop before recovery: use Node.js 24 from a trusted package source (or verify the official release against its signed checksums) and build the standalone launchers from this checkout's committed `bun.lock` with the Bun version in `package.json`:
 
