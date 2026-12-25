@@ -1186,7 +1186,10 @@ const scopeFixtures: readonly [
     ],
     { workspaces: ["scripts/ci"] },
   ],
-  [["deploy/nas-backup/README.md", "deploy/nas-backup/base/jobs.yaml"], {}],
+  [
+    ["deploy/nas-backup/README.md", "deploy/nas-backup/base/jobs.yaml"],
+    { workspaces: ["scripts/ci"] },
+  ],
   [
     [
       "deploy/kured/base/upstream.yaml",

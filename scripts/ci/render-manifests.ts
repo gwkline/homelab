@@ -9,13 +9,19 @@ import { manifests as chatModel } from "../../deploy/chat-model/manifests.ts";
 import { manifests as cloudbeaver } from "../../deploy/cloudbeaver/manifests.ts";
 import { manifests as deployer } from "../../deploy/deployer/manifests.ts";
 import { manifests as emailTriage } from "../../deploy/email-triage/manifests.ts";
+import { manifests as executor } from "../../deploy/executor/manifests.ts";
 import { manifests as githubTokens } from "../../deploy/github-tokens/manifests.ts";
+import { manifests as grafana } from "../../deploy/grafana/manifests.ts";
 import { manifests as headlamp } from "../../deploy/headlamp/manifests.ts";
+import { manifests as imagePolicy } from "../../deploy/image-policy/manifests.ts";
 import { manifests as kured } from "../../deploy/kured/manifests.ts";
 import { manifests as namespaces } from "../../deploy/namespaces/manifests.ts";
+import { manifests as nasBackup } from "../../deploy/nas-backup/manifests.ts";
 import { manifests as operatorPolicies } from "../../deploy/operator-policies/manifests.ts";
 import { manifests as panelStorage } from "../../deploy/panel-storage/manifests.ts";
 import { manifests as retainedSecrets } from "../../deploy/retained-secrets/manifests.ts";
+import { manifests as t3codeDesktop } from "../../deploy/t3code-desktop/manifests.ts";
+import { manifests as tailscale } from "../../deploy/tailscale/manifests.ts";
 import { manifests as workDockerVm } from "../../deploy/work-docker-vm/manifests.ts";
 import { manifests as workT3codeDesktop } from "../../deploy/work-t3code-desktop/manifests.ts";
 import { isMain, setExitCode } from "./gate-cli.ts";
@@ -27,13 +33,19 @@ const bases = {
   cloudbeaver,
   deployer,
   "email-triage": emailTriage,
+  executor,
   "github-tokens": githubTokens,
+  grafana,
   headlamp,
+  "image-policy": imagePolicy,
   kured,
   namespaces,
+  "nas-backup": nasBackup,
   "operator-policies": operatorPolicies,
   "panel-storage": panelStorage,
   "retained-secrets": retainedSecrets,
+  "t3code-desktop": t3codeDesktop,
+  tailscale,
   "work-docker-vm": workDockerVm,
   "work-t3code-desktop": workT3codeDesktop,
 } satisfies Readonly<Record<string, ManifestBundle>>;
