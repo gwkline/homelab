@@ -317,6 +317,7 @@ it("keeps backup suspended until activation and restores only from offsite scrat
       assert.notProperty(postgres, "env");
       assert.notInclude(JSON.stringify(pod), "photos-server");
       assert.notInclude(JSON.stringify(pod), "photos-db-bootstrap");
+      assert.include(resticScript, String.raw`path !~ /\/\./`);
       assert.include(resticScript, "$4 <= 8388608");
       assert.include(resticScript, "no eligible Photos sample file");
       assert.include(resticScript, "--verify --target /verify/db");

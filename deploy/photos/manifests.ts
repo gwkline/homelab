@@ -55,7 +55,7 @@ sample="$(awk '
     start = index($0, " /media/")
     if (start == 0) next
     path = substr($0, start + 1)
-    if (path ~ /^[a-zA-Z0-9_. \/-]+$/) { print path; exit }
+    if (path ~ /^[a-zA-Z0-9_. \/-]+$/ && path !~ /\/\./) { print path; exit }
   }
 ' /tmp/snapshot.list)"
 [ -n "$snapshot" ] && [ -n "$sample" ] || { echo "Snapshot contains no eligible Photos sample file"; exit 1; }
