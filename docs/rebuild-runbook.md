@@ -111,9 +111,9 @@ The [app manifest stack](../tools/apps-iac/README.md) applies namespaces, polici
 Restart the k3s-created CoreDNS Deployment so the admission policy sets it to two replicas. Confirm the rollout and replica count; if the first rollout still has one replica, wait for the binding to be observed and repeat the restart.
 
 ```sh
-KUBECONFIG=~/kubeconfig-homelab kubectl -n kube-system rollout restart deployment/coredns
-KUBECONFIG=~/kubeconfig-homelab kubectl -n kube-system rollout status deployment/coredns --timeout=120s
-KUBECONFIG=~/kubeconfig-homelab kubectl -n kube-system get deployment/coredns
+kubectl -n kube-system rollout restart deployment/coredns
+kubectl -n kube-system rollout status deployment/coredns --timeout=120s
+kubectl -n kube-system get deployment/coredns
 ```
 
 Use this opt-in only on a clean rebuild, not against an active deployer: without it the stack skips deployer-owned objects, but with it the stack can overwrite their pinned images. After the rebuild, the deployer checks for updates to homelab images every 3 minutes. The automated recovery drill still uses the legacy render for its timed workloads stage.
