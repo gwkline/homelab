@@ -9,20 +9,23 @@
  * come from one model.
  */
 
-import { Data, Result, Schema } from "effect";
+import { Data, Effect, Result, Schema } from "effect";
+import type { ManagedRuntime } from "effect";
+import { FetchHttpClient } from "effect/http";
+import { SqlClient } from "effect/sql";
+import { isSqlError } from "effect/sql/SqlError";
 
-import { embeddingWorkerConfigFromEnv } from "../../src/embedder.ts";
-import type { EmbeddingWorkerConfig } from "../../src/embedder.ts";
+import { embeddingWorkerConfigFromEnv } from "../../src/embed/engine.ts";
+import type { EmbeddingWorkerConfig } from "../../src/embed/engine.ts";
+import { embeddingProviderFromEnv } from "../../src/embed/providers.ts";
+import type { EmbeddingEnv } from "../../src/embed/providers.ts";
 import type { GitSourceManifest } from "../../src/git-source.ts";
 import { GitSourceManifestSchema } from "../../src/git/sync.ts";
-import { processDocumentVersion } from "../../src/ingest.ts";
-import type { DocumentIngestOutcome } from "../../src/ingest.ts";
+import { processDocumentVersion } from "../../src/ingest/index.ts";
 import {
   buildChunkSupersede,
   buildDocumentTombstone,
-} from "../../src/schema.ts";
-import type { PgPool } from "../../src/shared/pg-transaction.ts";
-import { withTransaction } from "../../src/shared/pg-transaction.ts";
+} from "../../src/schema/index.ts";
 import type { GitManifestStore } from "./git-sync.ts";
 import type {
   PipelineDocument,
@@ -49,12 +52,26 @@ export const knowledgeSinkError = (
 ): KnowledgeSinkError => new KnowledgeSinkError({ kind, message });
 
 export interface PgSinkOptions {
-  /** Embedding worker config; defaults to the shared env knobs. */
-  config?: EmbeddingWorkerConfig;
-  env?: Record<string, string | undefined>;
+  readonly config: EmbeddingWorkerConfig;
   /** Structured sink log (identifiers + counts only). */
-  log?: (entry: Record<string, string | number | boolean | null>) => void;
+  readonly log?: (
+    entry: Record<string, string | number | boolean | null>
+  ) => void;
 }
+
+/** The embedding worker config from the knobs retrieval reads too. */
+export const sinkEmbeddingConfigFromEnv = (env: EmbeddingEnv) =>
+  embeddingProviderFromEnv(env).pipe(
+    Effect.flatMap((provider) => embeddingWorkerConfigFromEnv(env, provider)),
+    Effect.provide(FetchHttpClient.layer)
+  );
+
+// The driver's `SqlError` message is generic, and a job's recorded failure has
+// to carry the server's reason.
+const withServerReason = <E>(error: E): E | Error =>
+  isSqlError(error) && error.reason.cause instanceof Error
+    ? new Error(error.reason.cause.message, { cause: error })
+    : error;
 
 const PipelineDocumentSchema = Schema.Struct({
   content: Schema.String,
@@ -107,24 +124,47 @@ const asManifest = (
 };
 
 /**
- * Pipeline sink and git manifest store over the service's pg pool. Single
- * statements use the pool; transactions check out their own connection.
+ * Pipeline sink and git manifest store over the service's SQL client. A
+ * transaction reserves its own connection; single statements use the pool.
  */
 export class PgKnowledgeSink implements PipelineSink, GitManifestStore {
-  private readonly pool: PgPool;
+  private readonly runtime: ManagedRuntime.ManagedRuntime<
+    SqlClient.SqlClient,
+    unknown
+  >;
   private readonly config: EmbeddingWorkerConfig;
   private readonly log: PgSinkOptions["log"];
 
-  constructor(pool: PgPool, options: PgSinkOptions = {}) {
-    this.pool = pool;
-    this.config =
-      options.config ??
-      embeddingWorkerConfigFromEnv(options.env ?? process.env);
+  constructor(
+    runtime: ManagedRuntime.ManagedRuntime<SqlClient.SqlClient, unknown>,
+    options: PgSinkOptions
+  ) {
+    this.runtime = runtime;
+    this.config = options.config;
     this.log = options.log;
   }
 
+  private run<A, E>(
+    effect: Effect.Effect<A, E, SqlClient.SqlClient>
+  ): Promise<A> {
+    return this.runtime.runPromise(Effect.mapError(effect, withServerReason));
+  }
+
+  private query(
+    text: string,
+    params: readonly unknown[]
+  ): Promise<readonly Record<string, unknown>[]> {
+    return this.run(
+      SqlClient.SqlClient.pipe(
+        Effect.flatMap((sql) =>
+          sql.unsafe<Record<string, unknown>>(text, params)
+        )
+      )
+    );
+  }
+
   async loadManifest(sourceKey: string): Promise<GitSourceManifest> {
-    const { rows } = await this.pool.query(
+    const rows = await this.query(
       "SELECT commit_sha, entries FROM git_source_manifest WHERE source_key = $1",
       [sourceKey]
     );
@@ -140,7 +180,7 @@ export class PgKnowledgeSink implements PipelineSink, GitManifestStore {
       );
     }
     const { commitSha, entries, sourceKey } = decoded.success;
-    await this.pool.query(
+    await this.query(
       `INSERT INTO git_source_manifest (source_key, commit_sha, entries)
 VALUES ($1, $2, $3::jsonb)
 ON CONFLICT (source_key) DO UPDATE SET
@@ -161,24 +201,11 @@ ON CONFLICT (source_key) DO UPDATE SET
         `knowledge-sink: document ${JSON.stringify(doc.documentId)} did not decode`
       );
     }
-    const version = decoded.success;
-    const outcome: DocumentIngestOutcome = await processDocumentVersion(
-      this.pool,
-      {
-        content: version.content,
-        documentId: version.documentId,
-        externalId: version.externalId,
-        format: version.format,
-        namespace: version.namespace,
-        source: version.source,
-        title: version.title,
-        url: version.url,
-        versionId: version.versionId,
-      },
-      {
+    const outcome = await this.runtime.runPromise(
+      processDocumentVersion(decoded.success, {
         config: this.config,
         ...(this.log === undefined ? {} : { log: this.log }),
-      }
+      })
     );
     return {
       chunks: outcome.totalChunks,
@@ -194,11 +221,17 @@ ON CONFLICT (source_key) DO UPDATE SET
         "knowledge-sink: tombstone document id must be a non-empty string"
       );
     }
-    await withTransaction(this.pool, async (client) => {
-      const tombstone = buildDocumentTombstone(decoded.success);
-      await client.query(tombstone.text, tombstone.params);
-      const supersede = buildChunkSupersede(decoded.success);
-      await client.query(supersede.text, supersede.params);
-    });
+    await this.run(
+      SqlClient.SqlClient.pipe(
+        Effect.flatMap((sql) =>
+          sql.withTransaction(
+            Effect.gen(function* tombstone() {
+              yield* yield* buildDocumentTombstone(decoded.success);
+              yield* yield* buildChunkSupersede(decoded.success);
+            })
+          )
+        )
+      )
+    );
   }
 }

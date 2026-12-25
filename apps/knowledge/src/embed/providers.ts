@@ -392,7 +392,8 @@ export const embeddingProviderFromEnv = (
       baseUrl,
       dimensions,
       model: env.KNOWLEDGE_EMBEDDING_MODEL ?? DEFAULT_EMBEDDING_MODEL,
-      ...(apiKey === undefined ? {} : { apiKey }),
+      // A blank variable is how a manifest says the endpoint needs no key.
+      ...(apiKey === undefined || apiKey.trim() === "" ? {} : { apiKey }),
     });
   });
 

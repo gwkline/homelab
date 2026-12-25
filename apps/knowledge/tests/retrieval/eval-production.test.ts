@@ -1,21 +1,22 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { Effect } from "effect";
+
 import {
   EVAL_CHUNKS,
   EVAL_CORPUS_QUERIES,
   EVAL_DOCS,
 } from "../../eval/corpus.ts";
 import { mrrAtK, recallAtK } from "../../eval/metrics.ts";
+import { sqlLayer } from "../../server/postgres.ts";
 import { createApp } from "../../server/retrieval/app.ts";
 import { baseConfig } from "../../server/retrieval/config.ts";
 import { PgRetrievalStore } from "../../server/retrieval/pg-store.ts";
-import {
-  createFakeEmbeddingProvider,
-  resolveEmbeddingWorkerConfig,
-} from "../../src/embedder.ts";
-import { processDocumentVersion } from "../../src/ingest.ts";
-import { migrateKnowledgeSchema } from "../../src/schema.ts";
+import { resolveEmbeddingWorkerConfig } from "../../src/embed/engine.ts";
+import { createFakeEmbeddingProvider } from "../../src/embed/providers.ts";
+import { processDocumentVersion } from "../../src/ingest/index.ts";
+import { migrateDatabase } from "../live-fixtures.ts";
 import { hasLiveDb, withFreshDatabase } from "./live-db.ts";
 
 /**
@@ -48,33 +49,41 @@ test(
       const { default: pg } = await import("pg");
       const pool = new pg.Pool({ connectionString: url });
       try {
-        await migrateKnowledgeSchema(pool);
-        const config = resolveEmbeddingWorkerConfig({
-          provider: createFakeEmbeddingProvider(),
-        });
+        await migrateDatabase(url);
+        const provider = await Effect.runPromise(createFakeEmbeddingProvider());
         const titles = new Map(EVAL_DOCS.map((doc) => [doc.id, doc.title]));
-        for (const chunk of EVAL_CHUNKS) {
-          await processDocumentVersion(
-            pool,
-            {
-              content: chunk.text,
-              documentId: chunk.id,
-              externalId: chunk.id,
-              format: "text",
-              namespace: NAMESPACE,
-              source: "file",
-              title: titles.get(chunk.docId) ?? chunk.docId,
-              versionId: `${chunk.id}-v1`,
-            },
-            { config }
-          );
-        }
+        const sql = await Effect.runPromise(
+          sqlLayer({
+            applicationName: "knowledge-eval",
+            max: 2,
+            statementTimeoutMs: 30_000,
+            url,
+          })
+        );
+        await Effect.runPromise(
+          Effect.gen(function* ingestCorpus() {
+            const config = yield* resolveEmbeddingWorkerConfig({ provider });
+            for (const chunk of EVAL_CHUNKS) {
+              yield* processDocumentVersion(
+                {
+                  content: chunk.text,
+                  documentId: chunk.id,
+                  externalId: chunk.id,
+                  format: "text",
+                  namespace: NAMESPACE,
+                  source: "file",
+                  title: titles.get(chunk.docId) ?? chunk.docId,
+                  versionId: `${chunk.id}-v1`,
+                },
+                { config }
+              );
+            }
+          }).pipe(Effect.provide(sql))
+        );
         const app = createApp({
           config: baseConfig(TOKEN, { defaultNamespace: NAMESPACE }),
           logger: silent,
-          store: new PgRetrievalStore(pool, {
-            provider: createFakeEmbeddingProvider(),
-          }),
+          store: new PgRetrievalStore(pool, { provider }),
         });
         const scored = [];
         for (const query of EVAL_CORPUS_QUERIES.filter(

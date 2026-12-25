@@ -1,11 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { Effect } from "effect";
+
 import { PgRetrievalStore } from "../../server/retrieval/pg-store.ts";
 import { StoreUnavailableError } from "../../server/retrieval/store.ts";
 import type { SearchOptions } from "../../server/retrieval/store.ts";
-import { createFakeEmbeddingProvider } from "../../src/embedder.ts";
-import { KNOWLEDGE_SCHEMA_VERSION } from "../../src/schema.ts";
+import {
+  createFakeEmbeddingProvider,
+  embeddingProviderError,
+} from "../../src/embed/providers.ts";
+import { KNOWLEDGE_SCHEMA_VERSION } from "../../src/schema/index.ts";
 
 /**
  * Fake pg pool: answers canned rows per statement shape (BM25 scan, vector
@@ -55,6 +60,10 @@ const fakePool = (rows: {
   };
 };
 
+const fakeEmbeddings = await Effect.runPromise(
+  createFakeEmbeddingProvider("fake/deterministic-v1", 384)
+);
+
 type PoolLike = ConstructorParameters<typeof PgRetrievalStore>[0];
 
 /** Build the fake pool + a store over it + the recorded query log. */
@@ -65,7 +74,7 @@ const rig = (rows: Parameters<typeof fakePool>[0]) => {
     queries: fake.queries,
     schemaQueries: fake.schemaQueries,
     store: new PgRetrievalStore(pool, {
-      provider: createFakeEmbeddingProvider("fake/deterministic-v1", 384),
+      provider: fakeEmbeddings,
     }),
   };
 };
@@ -263,7 +272,7 @@ test("database failures surface as StoreUnavailableError", async () => {
   } as unknown as ConstructorParameters<typeof PgRetrievalStore>[0];
   await assert.rejects(
     new PgRetrievalStore(pool, {
-      provider: createFakeEmbeddingProvider("fake/deterministic-v1", 384),
+      provider: fakeEmbeddings,
     }).search(searchOptions()),
     /retrieval store unavailable/u
   );
@@ -277,11 +286,10 @@ test("embedQuery returns a validated vector or null on failure", async () => {
   const broken = new PgRetrievalStore({} as never, {
     provider: {
       dimensions: 384,
-      embed: () => {
-        throw new Error("provider down");
-      },
+      embed: () =>
+        Effect.fail(embeddingProviderError("network", "provider down")),
       model: "broken",
-      name: "broken",
+      name: "fake",
     },
   });
   assert.equal(await broken.embedQuery("restart"), null);
@@ -329,7 +337,7 @@ test("only a real embedding provider enables the vector channel", () => {
   const real = new PgRetrievalStore({} as never, {
     provider: {
       dimensions: 384,
-      embed: () => Promise.resolve([]),
+      embed: () => Effect.succeed([]),
       model: "BAAI/bge-small-en-v1.5",
       name: "openai-compatible",
     },

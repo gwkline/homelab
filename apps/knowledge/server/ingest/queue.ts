@@ -1,7 +1,7 @@
 /**
  * Pure queue core (ADR-002 D5): SQL, idempotency keys, and backoff math. No
  * I/O; `PgIngestStore` executes it and `MemoryIngestStore` mirrors the same
- * state machine. The tables are defined in `knowledge/src/schema.ts`.
+ * state machine. The tables are defined in `knowledge/src/schema/migrations.ts`.
  *
  * `document` jobs carry identity only and the worker fetches content;
  * `document-version` jobs carry their own content. `ingest_document`'s UNIQUE

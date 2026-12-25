@@ -11,12 +11,6 @@ import {
 } from "./schema.ts";
 import type { KnowledgeMigration } from "./schema.ts";
 
-/**
- * The module keeps the `.mts` extension because the pre-cutover DDL owner
- * check scans `.ts` sources and still knows only the old `schema.ts` as the
- * one place `CREATE TABLE` lives. It compiles and bundles as a TypeScript
- * module either way.
- */
 export { KNOWLEDGE_NAMESPACE_PATTERN } from "./schema.ts";
 
 /**
@@ -274,27 +268,41 @@ export const migrateKnowledgeSchema: Effect.Effect<
   );
 });
 
-/** Highest applied migration id; 0 before ingest has migrated anything. */
+/**
+ * Highest applied migration id; 0 before ingest has migrated anything. The
+ * caller supplies the driver, so retrieval can ask over its own `pg` pool.
+ */
+export const readSchemaVersionWith = <E, R>(
+  query: (
+    text: string
+  ) => Effect.Effect<readonly Record<string, unknown>[], E, R>
+): Effect.Effect<number, KnowledgeSchemaError | E, R> =>
+  Effect.gen(function* readVersion() {
+    const ledger = yield* query(
+      "SELECT to_regclass('knowledge_schema_migration') IS NOT NULL AS present"
+    );
+    const ledgerRows = yield* Effect.fromResult(
+      Result.mapError(decodeLedgerPresence(ledger), ledgerError)
+    );
+    if (ledgerRows[0]?.present !== true) {
+      return 0;
+    }
+    const version = yield* query(
+      "SELECT COALESCE(max(id), 0) AS version FROM knowledge_schema_migration"
+    );
+    const versionRows = yield* Effect.fromResult(
+      Result.mapError(decodeSchemaVersion(version), ledgerError)
+    );
+    return versionRows[0]?.version ?? 0;
+  });
+
 export const readKnowledgeSchemaVersion: Effect.Effect<
   number,
   KnowledgeSchemaError | SqlError,
   SqlClient.SqlClient
 > = Effect.gen(function* readVersion() {
   const sql = yield* SqlClient.SqlClient;
-  const ledger = yield* sql.unsafe<Record<string, unknown>>(
-    "SELECT to_regclass('knowledge_schema_migration') IS NOT NULL AS present"
+  return yield* readSchemaVersionWith((text) =>
+    sql.unsafe<Record<string, unknown>>(text)
   );
-  const ledgerRows = yield* Effect.fromResult(
-    Result.mapError(decodeLedgerPresence(ledger), ledgerError)
-  );
-  if (ledgerRows[0]?.present !== true) {
-    return 0;
-  }
-  const version = yield* sql.unsafe<Record<string, unknown>>(
-    "SELECT COALESCE(max(id), 0) AS version FROM knowledge_schema_migration"
-  );
-  const versionRows = yield* Effect.fromResult(
-    Result.mapError(decodeSchemaVersion(version), ledgerError)
-  );
-  return versionRows[0]?.version ?? 0;
 });

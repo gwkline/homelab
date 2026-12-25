@@ -26,22 +26,22 @@ DATABASE_URL=postgresql://postgres:knowledge@localhost:5432/knowledge \
   npm test -w apps/knowledge
 ```
 
-`tests/embed-smoke.test.ts` calls a real embedding provider only when `KNOWLEDGE_EMBEDDING_SMOKE_URL` is set.
+`src/embed/smoke.test.ts` calls a real embedding provider only when `KNOWLEDGE_EMBEDDING_SMOKE_URL` is set.
 
 ## Modules
 
 | File | Role |
 | --- | --- |
-| `src/schema.ts` | Every table and index, as numbered migrations that knowledge-ingest applies under an advisory lock; retrieval only checks the applied version. Also the corpus statement builders. |
-| `src/shared/pg-transaction.ts` | Pool surface and `withTransaction`, which runs each transaction on one checked-out connection. |
+| `src/schema/` | Every table and index, as numbered migrations that knowledge-ingest applies under an advisory lock; retrieval only checks the applied version. Also the corpus statement builders. |
 | `src/git-source.ts` | Incremental Git sync into whole-file documents, emitted as `document-version` ingest jobs. |
 | `src/chunk/` | Deterministic markdown/code/text chunking with citation anchors. |
-| `src/embedder.ts` | Embedding providers plus a batched, bounded, retrying request engine. |
-| `src/ingest.ts` | Chunk, embed, and persist one document version. |
+| `src/embed/` | Embedding providers plus a batched, bounded, retrying request engine. |
+| `src/ingest/` | Chunk, embed, and persist one document version. |
 | `src/search/bm25.ts` | Keyword channel over a partial pg_textsearch index. |
 | `src/search/pgvector.ts` | Semantic channel over a partial HNSW cosine index. |
 | `src/search/fusion.ts` | Reciprocal Rank Fusion, used by `/v1/search` and the eval. |
-| `src/shared/pg-pool.ts` | The services' pool: size, connection and statement timeouts, and an idle-error listener. |
+| `server/postgres.ts` | The `@homelab/pg` client ingest runs migrations and writes on. |
+| `src/shared/pg-pool.ts` | The `pg` pool behind the job queue and retrieval: size, connection and statement timeouts, and an idle-error listener. |
 | `src/shared/` | Bearer check, request id, JSON logger, and the 503 store error, shared by both services. |
 
 ## Key contracts

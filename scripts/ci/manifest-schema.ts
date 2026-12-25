@@ -55,8 +55,8 @@ const Kustomization = Struct({
       Struct({
         files: Strings,
         name: String,
-        namespace: String,
-        options: Struct({ disableNameSuffixHash: Boolean }),
+        namespace: optional(String),
+        options: optional(Struct({ disableNameSuffixHash: Boolean })),
       })
     )
   ),
@@ -126,7 +126,9 @@ const NetworkPeer = Schema.Union([
     namespaceSelector: optional(NetworkSelector),
     podSelector: optional(NetworkSelector),
   }),
-  Struct({ ipBlock: Struct({ cidr: String }) }),
+  Struct({
+    ipBlock: Struct({ cidr: String, except: optional(Strings) }),
+  }),
 ]);
 const NetworkPorts = List(
   Struct({ port: NamedPort, protocol: Schema.Literals(["TCP", "UDP", "SCTP"]) })
@@ -134,7 +136,7 @@ const NetworkPorts = List(
 const NetworkPolicy = resource("networking.k8s.io/v1", "NetworkPolicy", {
   spec: Struct({
     egress: optional(
-      List(Struct({ ports: NetworkPorts, to: List(NetworkPeer) }))
+      List(Struct({ ports: optional(NetworkPorts), to: List(NetworkPeer) }))
     ),
     ingress: optional(
       List(Struct({ from: optional(List(NetworkPeer)), ports: NetworkPorts }))
@@ -155,9 +157,13 @@ const ExternalSecret = resource("external-secrets.io/v1", "ExternalSecret", {
       name: String,
     }),
     target: Struct({
-      creationPolicy: Schema.Literals(["Owner", "Orphan", "Merge", "None"]),
+      creationPolicy: optional(
+        Schema.Literals(["Owner", "Orphan", "Merge", "None"])
+      ),
       name: String,
-      template: Struct({ data: StringMap, engineVersion: Literal("v2") }),
+      template: optional(
+        Struct({ data: StringMap, engineVersion: Literal("v2") })
+      ),
     }),
   }),
 });
@@ -212,6 +218,7 @@ const Probe = Struct({
   failureThreshold: optional(Int),
   httpGet: Struct({ path: String, port: NamedPort }),
   periodSeconds: optional(Int),
+  timeoutSeconds: optional(Int),
 });
 const Env = Schema.Union([
   Struct({ name: String, value: String }),
@@ -224,6 +231,10 @@ const Env = Schema.Union([
     ]),
   }),
 ]);
+const SecurityProfile = Struct({
+  localhostProfile: optional(String),
+  type: String,
+});
 const Resources = Struct({
   limits: optional(StringMap),
   requests: optional(StringMap),
@@ -274,12 +285,13 @@ const PodSpec = Struct({
   runtimeClassName: optional(String),
   securityContext: optional(
     Struct({
+      appArmorProfile: optional(SecurityProfile),
       fsGroup: optional(Int),
       fsGroupChangePolicy: optional(String),
       runAsGroup: optional(Int),
       runAsNonRoot: optional(Boolean),
       runAsUser: optional(Int),
-      seccompProfile: Struct({ type: String }),
+      seccompProfile: SecurityProfile,
     })
   ),
   serviceAccountName: optional(String),
@@ -311,6 +323,7 @@ const PodSpec = Struct({
           name: String,
           secret: Struct({
             defaultMode: optional(Int),
+            items: optional(List(Struct({ key: String, path: String }))),
             optional: optional(Boolean),
             secretName: String,
           }),
@@ -397,6 +410,25 @@ const CnpgCluster = resource(`${cnpgApi}/v1`, "Cluster", {
   }),
 });
 
+const ClusterImagePolicy = resource(
+  "policy.sigstore.dev/v1beta1",
+  "ClusterImagePolicy",
+  {
+    spec: Struct({
+      authorities: List(
+        Struct({
+          ctlog: Struct({ url: String }),
+          keyless: Struct({
+            identities: List(Struct({ issuer: String, subject: String })),
+            url: String,
+          }),
+        })
+      ),
+      images: List(Struct({ glob: String })),
+    }),
+  }
+);
+
 const Manifest = Schema.Union([
   Kustomization,
   PersistentVolumeClaim,
@@ -419,6 +451,7 @@ const Manifest = Schema.Union([
   DaemonSet,
   CronJob,
   CnpgCluster,
+  ClusterImagePolicy,
 ]);
 export const ManifestDocuments = Schema.NonEmptyArray(Manifest);
 export type ManifestBundle = Readonly<
@@ -435,6 +468,35 @@ export const kustomization = (
   ...fields,
   components: ["../../components/labels"],
 });
+
+export const dnsEgress = {
+  ports: [
+    { port: 53, protocol: "UDP" },
+    { port: 53, protocol: "TCP" },
+  ],
+  to: [
+    {
+      namespaceSelector: {
+        matchLabels: { "kubernetes.io/metadata.name": "kube-system" },
+      },
+      podSelector: { matchLabels: { "k8s-app": "kube-dns" } },
+    },
+  ],
+} as const;
+
+// Excludes the LAN, cluster, link-local and tailnet ranges.
+export const publicInternet = {
+  ipBlock: {
+    cidr: "0.0.0.0/0",
+    except: [
+      "10.0.0.0/8",
+      "172.16.0.0/12",
+      "192.168.0.0/16",
+      "169.254.0.0/16",
+      "100.64.0.0/10",
+    ],
+  },
+} as const;
 
 export const externalSecret = (
   name: string,

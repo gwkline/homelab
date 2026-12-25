@@ -16,16 +16,15 @@
 import { Effect, Schema } from "effect";
 import type { Pool } from "pg";
 
-import type { EmbeddingProvider } from "../../src/embedder.ts";
 import {
-  embeddingProviderFromEnv,
   embeddingVectorProblem,
   isFakeEmbeddingProvider,
-} from "../../src/embedder.ts";
+} from "../../src/embed/providers.ts";
+import type { EmbeddingProvider } from "../../src/embed/providers.ts";
 import {
   KNOWLEDGE_SCHEMA_VERSION,
-  readKnowledgeSchemaVersion,
-} from "../../src/schema.ts";
+  readSchemaVersionWith,
+} from "../../src/schema/index.ts";
 import { buildBm25SearchQuery, parseBm25Rows } from "../../src/search/bm25.ts";
 import {
   EMBEDDING_MODEL_COUNT_SQL,
@@ -105,12 +104,8 @@ const nonEmptyAnchors = (
 };
 
 export interface PgStoreOptions {
-  /**
-   * Query-embedding provider; defaults to the shared env config. Its `model`
-   * is also the vector channel's model filter.
-   */
-  env?: Record<string, string | undefined>;
-  provider?: EmbeddingProvider;
+  /** Query-embedding provider. Its `model` is also the vector channel's model filter. */
+  provider: EmbeddingProvider;
 }
 
 /** Citation join; enforces live documents and the source filter before fusion. */
@@ -136,10 +131,9 @@ export class PgRetrievalStore implements RetrievalStore {
   private schemaReady = false;
   readonly vectorSearch: boolean;
 
-  constructor(pool: Pool, options: PgStoreOptions = {}) {
+  constructor(pool: Pool, options: PgStoreOptions) {
     this.pool = pool;
-    this.provider =
-      options.provider ?? embeddingProviderFromEnv(options.env ?? process.env);
+    this.provider = options.provider;
     // Fake vectors carry no meaning; ranking by them only adds noise.
     this.vectorSearch = !isFakeEmbeddingProvider(this.provider);
   }
@@ -147,12 +141,12 @@ export class PgRetrievalStore implements RetrievalStore {
   /** Embed the query; a provider failure disables the vector channel instead of failing the search. */
   async embedQuery(query: string): Promise<number[] | null> {
     try {
-      const [vector] = await this.provider.embed([query]);
+      const [vector] = await Effect.runPromise(this.provider.embed([query]));
       if (vector === undefined) {
         return null;
       }
       const problem = embeddingVectorProblem(vector, this.provider.dimensions);
-      return problem === null ? vector : null;
+      return problem === null ? [...vector] : null;
     } catch {
       return null;
     }
@@ -163,7 +157,18 @@ export class PgRetrievalStore implements RetrievalStore {
     if (this.schemaReady) {
       return;
     }
-    const version = await readKnowledgeSchemaVersion(this.pool);
+    const version = await Effect.runPromise(
+      readSchemaVersionWith((text) =>
+        Effect.tryPromise({
+          catch: (cause) => cause,
+          try: async () => {
+            const { rows } =
+              await this.pool.query<Record<string, unknown>>(text);
+            return rows;
+          },
+        })
+      )
+    );
     if (version < KNOWLEDGE_SCHEMA_VERSION) {
       throw new StoreUnavailableError({
         message: `knowledge schema is at version ${version}, this build needs ${KNOWLEDGE_SCHEMA_VERSION}; knowledge-ingest applies migrations`,
