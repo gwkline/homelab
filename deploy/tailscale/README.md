@@ -86,7 +86,13 @@ After replacing OAuth credentials, sync the ExternalSecret (`kubectl -n tailscal
 1. Apply the policy and OAuth changes first. Apply `deploy/tailscale/base` to update namespace admission, then apply the ProxyClass and ProxyGroup and wait for availability as above.
 2. Apply the changed NetworkPolicy and Ingress resources from the merged manifests (the deployer does not apply them). Apply the Console NetworkPolicy with its Ingress; those changes must happen together. Apply Knowledge separately if installed. Budget a brief interruption while the standalone device is removed and the Service is advertised.
 3. In [Services](https://console.tailscale.com/admin/services) check that each service has approved replica hosts. Verify HTTPS using the hostnames from `kubectl get ingress -A` and test a signed-in Console session from a user-owned tailnet device. With two nodes, check `kubectl -n tailscale get pods -l tailscale.com/parent-resource=homelab-ingress -o wide` for placement. On a planned one-node test, verify HTTPS via the remaining replica, then bring the other node back.
-4. Keep the old `homelab-console` ProxyClass until verified. To roll back, restore the previous Ingress annotations and Console NetworkPolicy from the previous revision; wait for the HA Services to withdraw and the standalone proxies to return. Only delete the group after no Ingress points to it; restore the baseline namespace label only after the privileged pods are gone.
+4. Keep the old `homelab-console` ProxyClass until verified.
+
+### Roll back to standalone ingress
+
+1. Keep the operator, OAuth credential, tailnet policy, and ProxyGroup in place for cleanup. For each Ingress being rolled back, delete it **with the `tailscale.com/proxy-group` annotation still present** (for example, `kubectl -n agents delete ingress console --wait=true --timeout=180s`). Removing the annotation first prevents the operator from finding the group and running HA finalization.
+2. In [Services](https://console.tailscale.com/admin/services), confirm the matching `svc:` Service has been withdrawn before recreating the Ingress. If deletion stalls or the Service remains, diagnose the operator and its OAuth permissions; do not strip finalizers or delete the group to unblock it.
+3. Reapply the standalone Ingress from the previous revision, along with the previous Console NetworkPolicy when rolling back Console. Verify that the standalone proxy comes up and HTTPS works. Delete the ProxyGroup only after every HA Ingress referencing it has finalized. Restore the baseline namespace label only after the privileged pods are gone.
 
 ## How exposure works
 
