@@ -36,7 +36,7 @@ sudo grep -c nomodeset /boot/grub/grub.cfg   # must be >= 1
 
 ## 3. Bootstrap k3s + Tailscale
 
-`bootstrap/bootstrap.sh` installs pinned, sha256-verified Tailscale (with Tailscale SSH) and k3s. It requires Ubuntu 24.04 on amd64/arm64 and a non-root sudo user.
+`bootstrap/bootstrap.sh` installs pinned, sha256-verified Tailscale (with Tailscale SSH) and k3s, plus `open-iscsi` (with `iscsid` enabled) and `nfs-common` for Longhorn replicated storage. It requires Ubuntu 24.04 on amd64/arm64 and a non-root sudo user.
 
 Shared k3s/kubelet settings live in `bootstrap/k3s-config.yaml` (`/etc/rancher/k3s/config.yaml`) and `bootstrap/kubelet-config.yaml` (`/etc/rancher/k3s/kubelet-config.yaml`), while server-only settings (disabled add-ons, secrets encryption, audit log, controller-manager GC) live in `bootstrap/k3s-server-config.yaml` (`/etc/rancher/k3s/config.yaml.d/05-server.yaml`, installed on servers only because `k3s agent` rejects server-only keys); the script also raises the inotify limits. To change a setting on a running node, edit the file in git and re-run the script with the same role (or reload with `k3s-killall.sh` + `systemctl start` per `docs/node-storage-policy.md`).
 

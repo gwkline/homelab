@@ -219,10 +219,24 @@ export const runBootstrap = (
               "ca-certificates",
               "git",
               "jq",
+              "open-iscsi",
+              "nfs-common",
             ],
             command: "sudo",
           })
           .pipe(Effect.flatMap((r) => expectHostSuccess(r, "apt-get install")));
+
+        stdout.push("==> enabling open-iscsi (Longhorn storage prerequisite)");
+        yield* hostExec
+          .run({
+            args: ["systemctl", "enable", "--now", "iscsid"],
+            command: "sudo",
+          })
+          .pipe(
+            Effect.flatMap((r) =>
+              expectHostSuccess(r, "systemctl enable --now iscsid")
+            )
+          );
 
         // Grow root LV into free VG space when > 1 GiB is available.
         const vgsRes = yield* hostExec

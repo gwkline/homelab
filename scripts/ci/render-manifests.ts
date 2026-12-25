@@ -18,6 +18,7 @@ import { manifests as imagePolicy } from "../../deploy/image-policy/manifests.ts
 import { manifests as knowledge } from "../../deploy/knowledge/manifests.ts";
 import { manifests as kured } from "../../deploy/kured/manifests.ts";
 import { manifests as loki } from "../../deploy/loki/manifests.ts";
+import { manifests as longhorn } from "../../deploy/longhorn/manifests.ts";
 import { manifests as namespaces } from "../../deploy/namespaces/manifests.ts";
 import { manifests as nasBackup } from "../../deploy/nas-backup/manifests.ts";
 import { manifests as operatorPolicies } from "../../deploy/operator-policies/manifests.ts";
@@ -54,6 +55,7 @@ export const bases = {
   knowledge,
   kured,
   loki,
+  longhorn,
   namespaces,
   "nas-backup": nasBackup,
   "operator-policies": operatorPolicies,

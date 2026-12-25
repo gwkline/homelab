@@ -175,6 +175,25 @@ describe("bootstrap", () => {
           expect(outcome.exitCode).toBe(0);
           expect(
             host.calls.some(
+              (c) =>
+                c.command === "sudo" &&
+                c.args[0] === "apt-get" &&
+                c.args.includes("open-iscsi") &&
+                c.args.includes("nfs-common")
+            )
+          ).toBe(true);
+          expect(
+            host.calls.some(
+              (c) =>
+                c.command === "sudo" &&
+                c.args[0] === "systemctl" &&
+                c.args[1] === "enable" &&
+                c.args[2] === "--now" &&
+                c.args[3] === "iscsid"
+            )
+          ).toBe(true);
+          expect(
+            host.calls.some(
               (c) => c.command === "sudo" && c.args[0] === "lvextend"
             )
           ).toBe(true);
