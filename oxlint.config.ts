@@ -33,10 +33,7 @@ export default {
       // Promise wrappers around callback-style node:http / node:net.
       files: [
         "apps/factory/collector/*.ts",
-        "apps/knowledge/src/embedder.ts",
         "apps/knowledge/src/git-source.ts",
-        "apps/knowledge/src/ingest.ts",
-        "apps/knowledge/src/schema.ts",
         "apps/knowledge/server/ingest/worker.ts",
       ],
       rules: {

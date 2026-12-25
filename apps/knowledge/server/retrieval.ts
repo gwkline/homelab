@@ -2,8 +2,10 @@ import { once } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { serve } from "@hono/node-server";
+import { Effect } from "effect";
+import { FetchHttpClient } from "effect/http";
 
-import { embeddingProviderFromEnv } from "../src/embedder.ts";
+import { embeddingProviderFromEnv } from "../src/embed/providers.ts";
 import { createJsonLogger } from "../src/shared/log.ts";
 import { createPgPool } from "../src/shared/pg-pool.ts";
 import { createApp } from "./retrieval/app.ts";
@@ -81,7 +83,11 @@ try {
   } else {
     // knowledge-ingest owns migrations; the store answers 503 until the
     // schema version this build needs is in place.
-    const provider = embeddingProviderFromEnv(process.env);
+    const provider = await Effect.runPromise(
+      embeddingProviderFromEnv(process.env).pipe(
+        Effect.provide(FetchHttpClient.layer)
+      )
+    );
     const pgStore = new PgRetrievalStore(pool, { provider });
     if (!pgStore.vectorSearch) {
       logger.warn(

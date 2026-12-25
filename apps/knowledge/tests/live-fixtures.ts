@@ -1,8 +1,8 @@
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
 
-import type { PgPool } from "../src/shared/pg-transaction.ts";
-import { withTransaction } from "../src/shared/pg-transaction.ts";
+import { sqlLayer } from "../server/postgres.ts";
+import { migrateKnowledgeSchema } from "../src/schema/index.ts";
 
 export interface ChunkFixture {
   chunkId: string;
@@ -72,23 +72,15 @@ FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text
   );
 });
 
-/**
- * Installs the extensions in `public`, outside any scratch schema a test may
- * drop. Concurrent `CREATE EXTENSION IF NOT EXISTS` races on a fresh
- * database, so this queues on the migration lock like ingest does.
- */
-export const ensurePublicExtensions = (pool: PgPool): Promise<void> =>
-  withTransaction(pool, async (client) => {
-    await client.query(
-      "SELECT pg_advisory_xact_lock(hashtext('knowledge_schema_migration'))",
-      []
-    );
-    await client.query(
-      "CREATE EXTENSION IF NOT EXISTS vector SCHEMA public",
-      []
-    );
-    await client.query(
-      "CREATE EXTENSION IF NOT EXISTS pg_textsearch SCHEMA public",
-      []
-    );
-  });
+/** Brings the database at `url` up to the current schema, as ingest does. */
+export const migrateDatabase = async (url: string): Promise<void> => {
+  const layer = await Effect.runPromise(
+    sqlLayer({
+      applicationName: "knowledge-test",
+      max: 1,
+      statementTimeoutMs: 30_000,
+      url,
+    })
+  );
+  await Effect.runPromise(migrateKnowledgeSchema.pipe(Effect.provide(layer)));
+};

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 
+import { Effect } from "effect";
 import type { Pool } from "pg";
 
 import { createFixtureHandler } from "../../server/ingest/fixture-worker.ts";
@@ -10,9 +11,9 @@ import type { QueueDbClient } from "../../server/ingest/pg-store.ts";
 import { runWorkerCycle } from "../../server/ingest/worker.ts";
 import {
   KNOWLEDGE_SCHEMA_VERSION,
-  migrateKnowledgeSchema,
-  readKnowledgeSchemaVersion,
-} from "../../src/schema.ts";
+  readSchemaVersionWith,
+} from "../../src/schema/index.ts";
+import { migrateDatabase } from "../live-fixtures.ts";
 import { makeIngestInput, makeWorkerConfig, noopLogger } from "./helpers.ts";
 /**
  * Live-Postgres queue tests, run only when DATABASE_URL is set. Covers what
@@ -89,10 +90,16 @@ test(
     const pool = await createPgPool(databaseUrl);
     try {
       const store = new PgIngestStore(wrapClient(pool));
-      await migrateKnowledgeSchema(pool);
+      await migrateDatabase(databaseUrl);
       await store.ping();
       assert.equal(
-        await readKnowledgeSchemaVersion(pool),
+        await Effect.runPromise(
+          readSchemaVersionWith((text) =>
+            Effect.promise(() => wrapClient(pool).query(text, [])).pipe(
+              Effect.map(({ rows }) => rows)
+            )
+          )
+        ),
         KNOWLEDGE_SCHEMA_VERSION
       );
     } finally {
@@ -110,7 +117,7 @@ test(
     const pool = await createPgPool(databaseUrl);
     try {
       const store = new PgIngestStore(wrapClient(pool));
-      await migrateKnowledgeSchema(pool);
+      await migrateDatabase(databaseUrl);
       for (let i = 0; i < 12; i += 1) {
         await store.enqueueIngest(testInput(run, i));
       }
@@ -150,7 +157,7 @@ test(
     const pool = await createPgPool(databaseUrl);
     try {
       const store = new PgIngestStore(wrapClient(pool));
-      await migrateKnowledgeSchema(pool);
+      await migrateDatabase(databaseUrl);
       const input = testInput(run, 0);
       const sequential = await store.enqueueIngest(input);
       assert.equal(
@@ -191,7 +198,7 @@ test(
       const store = new PgIngestStore(wrapClient(pool), {
         defaultMaxAttempts: 2,
       });
-      await migrateKnowledgeSchema(pool);
+      await migrateDatabase(databaseUrl);
       const { job } = await store.enqueueIngest(testInput(run, 0));
 
       const [claimed] = await store.claim({ limit: 1, workerId: "w1" });
@@ -240,7 +247,7 @@ test(
     const pool = await createPgPool(databaseUrl);
     try {
       const store = new PgIngestStore(wrapClient(pool));
-      await migrateKnowledgeSchema(pool);
+      await migrateDatabase(databaseUrl);
       const input = testInput(run, 0);
       const { job } = await store.enqueueIngest(input);
 
@@ -305,7 +312,7 @@ test(
     const pool = await createPgPool(databaseUrl);
     try {
       const store = new PgIngestStore(wrapClient(pool));
-      await migrateKnowledgeSchema(pool);
+      await migrateDatabase(databaseUrl);
       for (let i = 0; i < 4; i += 1) {
         await store.enqueueIngest(testInput(run, i));
       }
@@ -350,7 +357,7 @@ test(
     const pool = await createPgPool(databaseUrl);
     try {
       const store = new PgIngestStore(wrapClient(pool));
-      await migrateKnowledgeSchema(pool);
+      await migrateDatabase(databaseUrl);
       const sourceId = `${run}-source`;
       const version = (n: number) => ({
         content: `# Doc ${n}\n\nprivate body ${run}`,
