@@ -12,7 +12,7 @@ kubectl wait --for=condition=Established crd/clusters.postgresql.cnpg.io
 kubectl -n cnpg-system rollout status deploy/cnpg-controller-manager
 ```
 
-The admission webhooks are `failurePolicy: Fail`: `Cluster`/`Database` creates fail until the controller is Ready.
+The admission webhooks are `failurePolicy: Fail`: `Cluster`/`Database` creates fail until the controller is Ready. The operator has two replicas with leader election and soft hostname spread. Its disruption budget allows one voluntary eviction at a time.
 
 ## Notes
 

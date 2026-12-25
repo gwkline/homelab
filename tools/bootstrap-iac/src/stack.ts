@@ -15,7 +15,9 @@ import {
   kustomize,
   manifestFile,
   objectId,
+  readText,
   readValues,
+  repoRoot,
 } from "./objects.ts";
 import type { KubeObject } from "./objects.ts";
 
@@ -118,9 +120,14 @@ export const bootstrap = (cluster: Cluster) =>
       after(cluster, priorityClasses),
       yield* kustomize(sources.kustomizations.eso),
       "external-secrets",
-      ["external-secrets-webhook", "external-secrets"]
+      [
+        "external-secrets-webhook",
+        "external-secrets-cert-controller",
+        "external-secrets",
+      ]
     );
 
+    const policySpread = "deploy/image-policy/webhook-spread.yaml";
     const policyRevision = [
       POLICY_CHART_VERSION,
       readValues("deploy/image-policy/values.yaml"),
@@ -137,8 +144,19 @@ export const bootstrap = (cluster: Cluster) =>
     const policyReady = yield* waitFor(
       "policy-controller-ready",
       after(cluster, policyController.ready),
-      [rollout("cosign-system", "policy-controller-webhook")],
-      policyRevision
+      [
+        [
+          "-n",
+          "cosign-system",
+          "patch",
+          "deployment/policy-controller-webhook",
+          "--type=merge",
+          "--patch-file",
+          `${repoRoot}${policySpread}`,
+        ],
+        rollout("cosign-system", "policy-controller-webhook"),
+      ],
+      [policyRevision, readText(policySpread)]
     );
     const hardened = yield* HardenImagePolicy({
       connection: after(cluster, policyReady.ready),

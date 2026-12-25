@@ -48,6 +48,58 @@ layer(Live, { timeout: "60 seconds" })("bootstrap stack objects", (test) => {
   );
 
   test.effect(
+    "renders two CNPG replicas with leader election, soft spread, and one allowed disruption",
+    () =>
+      Effect.gen(function* cnpgHa() {
+        const objects = yield* kustomize(sources.kustomizations.cnpg);
+        const manager = (kind: string) =>
+          objects.find(
+            (object) =>
+              object.kind === kind &&
+              object.metadata.namespace === "cnpg-system" &&
+              object.metadata.name === "cnpg-controller-manager"
+          );
+        const deployment = manager("Deployment");
+        const selector = {
+          matchLabels: { "app.kubernetes.io/name": "cloudnative-pg" },
+        };
+        expect(deployment?.["spec"]).toMatchObject({
+          replicas: 2,
+          selector,
+          template: {
+            spec: {
+              containers: expect.arrayContaining([
+                expect.objectContaining({
+                  args: expect.arrayContaining(["--leader-elect"]),
+                  name: "manager",
+                }),
+              ]),
+              tolerations: ["not-ready", "unreachable"].map((taint) => ({
+                effect: "NoExecute",
+                key: `node.kubernetes.io/${taint}`,
+                operator: "Exists",
+                tolerationSeconds: 30,
+              })),
+              topologySpreadConstraints: [
+                {
+                  labelSelector: selector,
+                  maxSkew: 1,
+                  topologyKey: "kubernetes.io/hostname",
+                  whenUnsatisfiable: "ScheduleAnyway",
+                },
+              ],
+            },
+          },
+        });
+        expect(manager("PodDisruptionBudget")?.["spec"]).toEqual({
+          maxUnavailable: 1,
+          selector,
+        });
+      }),
+    RENDER_TIMEOUT
+  );
+
+  test.effect(
     "manages nothing deploy/deployer also applies",
     () =>
       Effect.gen(function* noOverlap() {

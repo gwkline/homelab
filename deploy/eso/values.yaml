@@ -21,7 +21,11 @@ processClusterStore: true
 processSecretStore: true
 processClusterGenerator: true
 processPushSecret: true
-leaderElect: false
+leaderElect: true
+replicaCount: 2
+podDisruptionBudget:
+  enabled: true
+  maxUnavailable: 1
 concurrent: 1
 rbac:
   create: true
@@ -38,6 +42,19 @@ serviceAccount:
   automount: true
 
 global:
+  tolerations:
+    - key: node.kubernetes.io/not-ready
+      operator: Exists
+      effect: NoExecute
+      tolerationSeconds: 30
+    - key: node.kubernetes.io/unreachable
+      operator: Exists
+      effect: NoExecute
+      tolerationSeconds: 30
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: ScheduleAnyway
   compatibility:
     openshift:
       adaptSecurityContext: disabled
@@ -82,6 +99,10 @@ networkPolicy:
 
 webhook:
   create: true
+  replicaCount: 2
+  podDisruptionBudget:
+    enabled: true
+    maxUnavailable: 1
   image:
     repository: ghcr.io/external-secrets/external-secrets
     tag: v2.15.0@sha256:6888f243e5f8f7592c6d7fae2a5547c9e33531441b47b53807b9093b25a00e31
@@ -119,6 +140,10 @@ webhook:
 
 certController:
   create: true
+  replicaCount: 2
+  podDisruptionBudget:
+    enabled: true
+    maxUnavailable: 1
   enablePartialCache: true
   image:
     repository: ghcr.io/external-secrets/external-secrets

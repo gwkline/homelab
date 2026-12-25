@@ -64,6 +64,7 @@ kubectl apply --server-side -k deploy/eso/base
 kubectl wait --for=condition=Established \
   crd/externalsecrets.external-secrets.io crd/clustersecretstores.external-secrets.io
 kubectl -n external-secrets rollout status deploy/external-secrets-webhook
+kubectl -n external-secrets rollout status deploy/external-secrets-cert-controller
 kubectl -n external-secrets rollout status deploy/external-secrets
 ```
 
@@ -85,6 +86,8 @@ helm repo add sigstore https://sigstore.github.io/helm-charts
 helm upgrade --install policy-controller sigstore/policy-controller \
   --version 0.10.8 -n cosign-system --create-namespace \
   --values deploy/image-policy/values.yaml
+kubectl -n cosign-system patch deployment/policy-controller-webhook \
+  --type=merge --patch-file deploy/image-policy/webhook-spread.yaml
 node deploy/image-policy/dist/harden-main.mjs --kubeconfig "$KUBECONFIG"
 kubectl -n cosign-system rollout status deploy/policy-controller-webhook
 ```
