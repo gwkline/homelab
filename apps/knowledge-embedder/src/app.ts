@@ -18,19 +18,11 @@ import {
   HttpApiSchema,
 } from "effect/http-api";
 
+import { EmbedderConfig } from "./config.ts";
+import type { EmbedderSettings } from "./config.ts";
+import { Embedder } from "./embed.ts";
+import type { Embed } from "./embed.ts";
 import type { Logger } from "./log.ts";
-
-export interface EmbedderDeps {
-  /** One vector per input, in order. */
-  embed: (inputs: string[]) => Promise<number[][]>;
-  /** /readyz answers 503 until the model has loaded. */
-  isReady: () => boolean;
-  logger: Logger;
-  /** The model string callers must send; stored on every chunk they embed. */
-  model: string;
-  /** Refused before any inference; the knowledge engine batches at most 32. */
-  maxBatch: number;
-}
 
 const OkStatus = Schema.Struct({ status: Schema.Literals(["ok"]) });
 const LoadingStatus = Schema.Struct({
@@ -160,7 +152,9 @@ const estimateTokens = (inputs: string[]): number =>
   inputs.reduce((sum, input) => sum + Math.ceil(input.length / 4), 0);
 
 const handleEmbeddings = (
-  deps: EmbedderDeps,
+  { maxBatch, model }: EmbedderSettings,
+  embed: Embed,
+  logger: Logger,
   request: HttpServerRequest.HttpServerRequest
 ): Effect.Effect<
   typeof EmbedResponse.Type,
@@ -174,36 +168,33 @@ const handleEmbeddings = (
     );
     const body = yield* parseBody(text);
     const inputs = yield* readInputs(body);
-    if (body["model"] !== deps.model) {
+    if (body["model"] !== model) {
       return yield* Effect.fail(
         badRequest(
           "unknown_model",
-          `model must be ${JSON.stringify(deps.model)}, got ${JSON.stringify(body["model"])}`
+          `model must be ${JSON.stringify(model)}, got ${JSON.stringify(body["model"])}`
         )
       );
     }
-    if (inputs.length > deps.maxBatch) {
+    if (inputs.length > maxBatch) {
       return yield* Effect.fail(
         badRequest(
           "batch_too_large",
-          `input has ${inputs.length} entries; the limit is ${deps.maxBatch}`
+          `input has ${inputs.length} entries; the limit is ${maxBatch}`
         )
       );
     }
 
     const startedAt = yield* Clock.currentTimeMillis;
-    const vectors = yield* Effect.tryPromise({
-      catch: (error) => error,
-      try: () => deps.embed(inputs),
-    }).pipe(
+    const vectors = yield* embed(inputs).pipe(
       Effect.catch((error) =>
         Effect.gen(function* reportEmbedFailure() {
           const failedAt = yield* Clock.currentTimeMillis;
           // The reason stays in the server log; callers get a stable message.
-          deps.logger.error("embedding failed", {
+          logger.error("embedding failed", {
             count: inputs.length,
             ms: failedAt - startedAt,
-            reason: error instanceof Error ? error.message : String(error),
+            reason: error.message,
           });
           return yield* Effect.fail(
             embedFailure("the embedding model failed; see the server logs")
@@ -214,31 +205,39 @@ const handleEmbeddings = (
     const finishedAt = yield* Clock.currentTimeMillis;
     const tokens = estimateTokens(inputs);
     const data = vectors.map((embedding, index) => ({ embedding, index }));
-    deps.logger.info("embedded", {
+    logger.info("embedded", {
       count: inputs.length,
       dims: (vectors[0] ?? []).length,
       ms: finishedAt - startedAt,
     });
     return {
       data,
-      model: deps.model,
+      model,
       usage: { prompt_tokens: tokens, total_tokens: tokens },
     };
   });
 
-const EmbedderGroupLayer = (deps: EmbedderDeps) =>
+const EmbedderGroupLayer = (logger: Logger) =>
   HttpApiBuilder.group(EmbedderApi, "embedder", (handlers) =>
-    handlers
-      .handle("health", () => Effect.succeed(okStatus()))
-      .handle("ready", () =>
-        deps.isReady()
-          ? Effect.succeed(okStatus())
-          : Effect.fail(loadingStatus())
-      )
-      .handle("embeddings", ({ request }) => handleEmbeddings(deps, request))
+    Effect.gen(function* buildHandlers() {
+      const config = yield* EmbedderConfig;
+      const embedder = yield* Embedder;
+      return handlers
+        .handle("health", () => Effect.succeed(okStatus()))
+        .handle("ready", () =>
+          embedder.isReady.pipe(
+            Effect.flatMap((ready) =>
+              ready ? Effect.succeed(okStatus()) : Effect.fail(loadingStatus())
+            )
+          )
+        )
+        .handle("embeddings", ({ request }) =>
+          handleEmbeddings(config, embedder.embed, logger, request)
+        );
+    })
   );
 
-export const embedderRoutes = (deps: EmbedderDeps) =>
+export const embedderRoutes = (logger: Logger) =>
   HttpApiBuilder.layer(EmbedderApi).pipe(
-    Layer.provide(EmbedderGroupLayer(deps))
+    Layer.provide(EmbedderGroupLayer(logger))
   );

@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
+import { once } from "node:events";
 import { createServer } from "node:net";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { it } from "@effect/vitest";
+import { expect } from "vitest";
 
 import { hasLiveDb, queryDatabase, withFreshDatabase } from "./live-db.ts";
 
@@ -46,9 +48,10 @@ interface Service {
 
 const startService = async (
   entry: string,
-  env: Record<string, string>
+  env: NodeJS.ProcessEnv,
+  boundPort?: number
 ): Promise<Service> => {
-  const port = await freePort();
+  const port = boundPort ?? (await freePort());
   const child = spawn(
     process.execPath,
     ["--experimental-strip-types", "--no-warnings", entry],
@@ -131,6 +134,60 @@ const ingestEnv = (url: string): Record<string, string> => ({
   KNOWLEDGE_INGEST_DATABASE_URL: url,
   KNOWLEDGE_INGEST_TOKEN: TOKEN,
 });
+
+const memoryEnv = {
+  ...ingestEnv(""),
+  ...retrievalEnv(""),
+  DATABASE_URL: undefined,
+  KNOWLEDGE_INGEST_WORKER: "false",
+  KNOWLEDGE_SEED_FILE: undefined,
+};
+
+for (const name of ["ingest", "retrieval"]) {
+  const bundle = path.resolve(import.meta.dirname, `../../dist/${name}.js`);
+
+  it(`${name} serves its OpenAPI document and shuts down cleanly`, async () => {
+    const service = await startService(bundle, memoryEnv);
+    const closed = once(service.process, "close");
+    try {
+      await waitFor(service, "/healthz", 200);
+      const response = await fetch(`${service.base}/openapi.json`);
+      assert.equal(response.status, 200);
+      const apiPath = name === "ingest" ? "/v1/ingest" : "/v1/search";
+      expect(await response.json()).toMatchObject({
+        paths: { [apiPath]: { post: expect.any(Object) } },
+      });
+
+      const missing = await fetch(`${service.base}/not-a-route`);
+      assert.equal(missing.status, 404);
+    } finally {
+      assert.equal(await stop(service), 0, service.output());
+    }
+    await closed;
+    assert.match(service.output(), /"msg":"listening"/u);
+    assert.match(service.output(), /"msg":"shutdown"[^\n]*"signal":"SIGTERM"/u);
+  }, 35_000);
+
+  it(`${name} reports a startup failure if its port is occupied`, async () => {
+    const blocker = createServer().listen(0);
+    try {
+      await once(blocker, "listening");
+      const address = blocker.address();
+      assert.ok(address !== null && typeof address !== "string");
+      const service = await startService(bundle, memoryEnv, address.port);
+      try {
+        const [code] = await once(service.process, "close");
+        assert.equal(code, 1, service.output());
+        assert.match(service.output(), /"msg":"startup failed"/u);
+        assert.doesNotMatch(service.output(), /"msg":"listening"/u);
+      } finally {
+        service.process.kill();
+      }
+    } finally {
+      blocker.close();
+    }
+  });
+}
 
 it.skipIf(!hasLiveDb)(
   "retrieval first: it waits on an empty database until ingest migrates",
