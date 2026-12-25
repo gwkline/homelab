@@ -8,6 +8,7 @@ import type { Scalar } from "yaml";
 
 import { manifests as chatModel } from "../../deploy/chat-model/manifests.ts";
 import { manifests as consoleManifests } from "../../deploy/console/manifests.ts";
+import { manifests as coredns } from "../../deploy/coredns/manifests.ts";
 import { manifests as deployer } from "../../deploy/deployer/manifests.ts";
 import { manifests as emailClassifier } from "../../deploy/email-classifier/manifests.ts";
 import { manifests as emailTriage } from "../../deploy/email-triage/manifests.ts";
@@ -44,6 +45,7 @@ import type { ManifestBundle } from "./manifest-schema.ts";
 export const bases = {
   "chat-model": chatModel,
   console: consoleManifests,
+  coredns,
   deployer,
   "email-classifier": emailClassifier,
   "email-triage": emailTriage,

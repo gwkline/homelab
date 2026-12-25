@@ -324,6 +324,32 @@ const PriorityClass = resource("scheduling.k8s.io/v1", "PriorityClass", {
   ),
   value: Int,
 });
+const MutatingAdmissionPolicy = resource(
+  admissionApi,
+  "MutatingAdmissionPolicy",
+  {
+    spec: Struct({
+      failurePolicy: Schema.Literals(["Fail", "Ignore"]),
+      matchConditions: optional(List(NamedExpression)),
+      matchConstraints: AdmissionMatchResources,
+      mutations: List(
+        Struct({
+          jsonPatch: Struct({ expression: String }),
+          patchType: Literal("JSONPatch"),
+        })
+      ),
+      reinvocationPolicy: Schema.Literals(["Never", "IfNeeded"]),
+    }),
+  }
+);
+const MutatingAdmissionPolicyBinding = resource(
+  admissionApi,
+  "MutatingAdmissionPolicyBinding",
+  { spec: Struct({ policyName: String }) }
+);
+const PodDisruptionBudget = resource("policy/v1", "PodDisruptionBudget", {
+  spec: Struct({ minAvailable: NamedPort, selector: NetworkSelector }),
+});
 
 const probeTiming = {
   failureThreshold: optional(Int),
@@ -607,6 +633,9 @@ const Manifest = Schema.Union([
   RoleBinding,
   ValidatingAdmissionPolicy,
   ValidatingAdmissionPolicyBinding,
+  MutatingAdmissionPolicy,
+  MutatingAdmissionPolicyBinding,
+  PodDisruptionBudget,
   PriorityClass,
   Deployment,
   StatefulSet,
