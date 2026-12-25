@@ -170,6 +170,7 @@ const knowledgePostgresInputs = [
   ".npmrc",
   ".github/workflows/ci.yaml",
   "scripts/ci/ci-gates.ts",
+  "scripts/ci/knowledge-pg.ts",
 ];
 const fixtureTools = ["scripts/install-ci-tools.sh"];
 const renderInputs = ["clusters/home", "deploy/components", "deploy/console"];
@@ -225,6 +226,7 @@ const consumers: readonly (readonly [string, readonly string[]])[] = [
   ["apps/factory/orchestrator", ["packages/domain"]],
   ["deploy/console", [consoleWorkspace, "packages/k8s"]],
   ["deploy/factory/base", ["apps/factory/orchestrator"]],
+  ["models/email-classifier/fetch", ["apps/email-triage"]],
   ...manifestDriftInputs.map((input) => [input, ["scripts/ci"]] as const),
   ...["deploy/postgres/base", "deploy/postgres/manifests.ts"].map(
     (input) => [input, ["scripts/ci", "tools/apps-iac"]] as const
@@ -634,7 +636,16 @@ const runFullTests = Effect.fnUntraced(function* runFullTests(
   if (shard === "1/2") {
     yield* runNativePrelude(options);
   }
-  yield* npm(options, "exec", "--", "vitest", "run", `--shard=${shard}`);
+  yield* npm(
+    options,
+    "exec",
+    "--",
+    "vitest",
+    "run",
+    "--project",
+    "!ci-scripts",
+    `--shard=${shard}`
+  );
 });
 
 const selectionSchema = Schema.fromJsonString(Schema.Array(Schema.String));

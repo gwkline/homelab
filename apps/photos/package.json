@@ -7,11 +7,14 @@
     "build": "esbuild storage=src/storage-cli.ts monitor=src/monitor-cli.ts --bundle --platform=node --target=node24 --format=esm --out-extension:.js=.mjs --outdir=dist",
     "build:fixtures": "esbuild inventory=tests/inventory-cli.ts recovery=src/recovery.ts pilot=src/pilot.ts history=tests/history-cli.ts publish=src/publish.ts --bundle --splitting --platform=node --target=node24 --format=esm --out-extension:.js=.mjs --outdir=dist/fixtures",
     "build:check-media": "esbuild ../../deploy/photos/check-media.ts --bundle --platform=node --target=node24 --format=esm --minify --outfile=../../deploy/photos/base/check-media.mjs",
-    "test": "npm run build && npm run build:fixtures && node --test tests/*.test.ts",
+    "test": "npm run build && npm run build:fixtures && vitest run tests --testTimeout=60000",
     "typecheck": "effect-tsgo tsc -p ."
   },
   "dependencies": {
     "@effect/platform-node": "4.2.1",
     "effect": "4.2.1"
+  },
+  "devDependencies": {
+    "@effect/vitest": "4.2.1"
   }
 }

@@ -10,7 +10,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { Result, Schema } from "effect";
 
-import type { Logger } from "../../src/log.ts";
+import type { Logger } from "../../src/shared/log.ts";
 import { WorkerConfigSchema } from "./config.ts";
 import type { WorkerConfig } from "./config.ts";
 import { retryDelaySeconds } from "./queue.ts";

@@ -1,3 +1,5 @@
+import { Schema } from "effect";
+
 // The Postgres image has the matching pg_restore and PVC access, but no Node.
 export const restoreScript = `
 set -- "$1"/knowledge-*.dump
@@ -26,6 +28,8 @@ interface RestoreJobOptions {
   readonly scratch: string;
 }
 
+const encodeJob = Schema.encodeEffect(Schema.fromJsonString(Schema.JsonObject));
+
 export const restoreJob = ({
   cluster,
   image,
@@ -37,7 +41,7 @@ export const restoreJob = ({
   const credentials = (key: string) => ({
     secretKeyRef: { key, name: `${cluster}-knowledge-owner` },
   });
-  return {
+  return encodeJob({
     apiVersion: "batch/v1",
     kind: "Job",
     metadata: { labels, name, namespace },
@@ -99,5 +103,5 @@ export const restoreJob = ({
         },
       },
     },
-  };
+  });
 };

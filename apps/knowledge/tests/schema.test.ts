@@ -4,7 +4,6 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-import type { PgClient } from "../src/pg-client.ts";
 import { parseAnchors } from "../src/pgvector.ts";
 import {
   buildChunkReactivateCurrent,
@@ -24,6 +23,7 @@ import {
   readKnowledgeSchemaVersion,
 } from "../src/schema.ts";
 import type { ChunkUpsertInput } from "../src/schema.ts";
+import type { PgClient } from "../src/shared/pg-transaction.ts";
 import { fakePool } from "./fake-pool.ts";
 import { ensurePublicExtensions } from "./live-fixtures.ts";
 

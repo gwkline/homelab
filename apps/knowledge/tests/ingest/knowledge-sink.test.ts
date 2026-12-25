@@ -6,7 +6,7 @@ import {
   createFakeEmbeddingProvider,
   resolveEmbeddingWorkerConfig,
 } from "../../src/embedder.ts";
-import type { PgClient } from "../../src/pg-client.ts";
+import type { PgClient } from "../../src/shared/pg-transaction.ts";
 import { fakePool } from "../fake-pool.ts";
 
 const backend = (failOn?: string): PgClient => ({
