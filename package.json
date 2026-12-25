@@ -20,7 +20,7 @@
   "type": "module",
   "scripts": {
     "lint": "oxlint . && node scripts/ci/ts-slop.ts && knip --workspace apps/console --workspace packages/api --workspace packages/design --workspace packages/domain --workspace packages/k8s --workspace packages/victoriametrics --workspace packages/fixtures",
-    "lint:fix": "oxlint --fix . && npm run format",
+    "lint:fix": "sh -c 'if [ \"$#\" -eq 0 ]; then set -- .; fi; lint=0; oxlint --fix \"$@\" || lint=$?; oxfmt \"$@\"; format=$?; if [ \"$lint\" -ne 0 ]; then exit \"$lint\"; fi; exit \"$format\"' --",
     "format": "oxfmt .",
     "format:check": "oxfmt --check .",
     "typecheck": "effect-tsgo tsc -b --incremental tsconfig.check.json",
