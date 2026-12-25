@@ -1,6 +1,8 @@
 # PostgreSQL (pg-primary)
 
-CNPG-managed PostgreSQL 18 for the knowledge base, with pgvector and `pg_textsearch` (BM25; homelab-built image from `images/pg-textsearch`). One instance with a local-path PVC on the server node: recovery means reapply and reschedule. This is not HA.
+CNPG-managed PostgreSQL 18 for the knowledge base, with pgvector and `pg_textsearch` (BM25; homelab-built image from `images/pg-textsearch`). Like PlanetScale Neki's single-shard architecture, it uses real Postgres instances (one primary and two streaming replicas), a manager in each database pod, and automated failover. Two stateless PgBouncer deployments provide separate read/write and replica-only entry points, not multi-shard query routing.
+
+Database pods prefer different nodes; each pooler has two replicas with soft hostname spread and a disruption budget of one available pod. A single eligible node with enough capacity can host new pods, but existing local-path PVCs stay on their original nodes. Pods on the same node share its failure domain, and asynchronous replication can lose recent writes during an unplanned failover. Clients must reconnect and retry interrupted work as appropriate.
 
 ## Prerequisites
 
@@ -11,7 +13,18 @@ CNPG-managed PostgreSQL 18 for the knowledge base, with pgvector and `pg_textsea
 
 ## Apply
 
-Part of `clusters/home`. Standalone: `kubectl apply -k deploy/postgres/base`, then `kubectl -n database get cluster pg-primary -w` until it reports a healthy state.
+Part of `clusters/home`. The deployer does not apply the Postgres base or Knowledge's ExternalSecret. From the merged revision, apply Postgres first and wait for the instances and poolers before switching Knowledge:
+
+```sh
+export KUBECONFIG=~/kubeconfig-homelab
+kubectl apply -k deploy/postgres/base
+kubectl -n database get cluster,pooler,pods -w
+kubectl -n database rollout status deploy/pg-primary-pooler-rw
+kubectl -n database rollout status deploy/pg-primary-pooler-ro
+kubectl apply -k deploy/knowledge/base
+```
+
+If the deployer already owns the Knowledge Deployments and NetworkPolicies, let it reconcile those and manually apply just `deploy/knowledge/base/externalsecret.yaml` instead of the full Knowledge base. Wait for External Secrets to reconcile the updated `knowledge-db` template and for the Knowledge NetworkPolicies to allow the pooler, then run `kubectl -n agents rollout restart deploy/knowledge-ingest deploy/knowledge-retrieval` so both reload the URL from their environment. Check both rollouts and run the [Knowledge search check](../knowledge/README.md#verify). For cutover rollback, reapply the prior Knowledge ExternalSecret and repeat the sync and restart; the direct primary endpoint remains allowed.
 
 ## Upgrade the operand and extensions
 
@@ -21,10 +34,10 @@ After merging an operand/extension upgrade:
 
 1. Wait for successful main CI publication of `ghcr.io/gwkline/homelab/pg-textsearch`.
 2. Resolve that main build's immutable digest, update `spec.postgresql.extensions[name=pg-textsearch].image.reference` in `base/cluster.yaml` through a separately verified PR, and wait for its required CI. Keep the catalog unapplied until this pin is merged.
-3. Take and verify a database backup before the single-instance restart: run the backup verifier below and require its PASS. A dump is the data rollback plan for an operand or extension change the old image cannot safely re-read; do not treat re-pinning the old image as one.
+3. Take and verify a database backup before the rolling update: run the backup verifier below and require its PASS. A dump is the data rollback plan for an operand or extension change the old image cannot safely re-read; do not treat re-pinning the old image as one.
 4. Apply only fresh merged manifests in the maintenance window. Check PostgreSQL and extension versions, preload, BM25/vector query results and stored indexes. Extension binaries and SQL definitions can differ: review upstream upgrade scripts before any `ALTER EXTENSION UPDATE`; do not run it blindly.
 
-There is one database instance, so operand changes interrupt the knowledge services. An extension major or PostgreSQL major needs a separate migration, not a tag edit.
+A primary switchover can still briefly interrupt Knowledge during a rolling update. An extension major or PostgreSQL major needs a separate migration, not a tag edit.
 
 ## Verify
 
@@ -52,18 +65,34 @@ This runs one backup now, restores the newest dump into a new scratch database, 
 
 Run it after first deploy, after each operand bump, and whenever the backup path is touched. For deterministic row-count parity, quiet the ingest writer first with `KUBECONFIG=~/kubeconfig-homelab kubectl -n agents scale deploy knowledge-ingest --replicas=0`. Restore it afterward with `KUBECONFIG=~/kubeconfig-homelab kubectl -n agents scale deploy knowledge-ingest --replicas=1`. A live ingest that lands rows between the dump and the count can produce a churn false-fail (seen live once; the paused run passed clean twice).
 
-This is v1: same-disk copies only. Off-node/offsite base backups and WAL archiving (PITR) are open on #53; the remaining PVCs are open on #358. Until #53 lands, the dump protects against logical disasters (bad migration, dropped objects, operator error), not against the disk or the node.
+The dump PVC is node-local and is not an off-node backup. Keep these logical dumps for convenient restores even after enabling off-node protection.
+
+### Enable off-node backups
+
+Off-node base backups and WAL archiving (for point-in-time recovery) are not enabled in the home base. With CNPG 1.30.2, use the [Barman Cloud plugin](https://cloudnative-pg.io/plugin-barman-cloud/docs/usage/) rather than the deprecated in-tree `barmanObjectStore`. Enable it through a follow-up Git change after provisioning:
+
+1. Install a compatible Barman Cloud plugin and its `ObjectStore` CRD. Create a private S3-compatible bucket outside this cluster's failure domain, with a dedicated prefix for `pg-primary` and credentials scoped to that prefix (list, read, write and delete for retention).
+2. Store the credentials in a 1Password item in the `homelab` vault. Record the contract in [the secrets inventory](../../docs/secrets-inventory.md) before adding an ExternalSecret using `ClusterSecretStore/onepassword` in `database`. Have it create `pg-primary-object-store` with keys `ACCESS_KEY_ID` and `ACCESS_SECRET_KEY`; don't put credential values in manifests.
+3. Add an `ObjectStore` in `database` named `pg-primary-backup`. Set `spec.configuration.destinationPath` to the bucket and prefix, `endpointURL` if needed, and `s3Credentials.accessKeyId` and `secretAccessKey` to the Secret keys above. Set the object's `spec.retentionPolicy` for the intended recovery window.
+4. Add the following to the Cluster spec and create a daily `ScheduledBackup` with `spec.cluster.name: pg-primary`, `spec.method: plugin`, and `spec.pluginConfiguration.name: barman-cloud.cloudnative-pg.io`:
+
+   ```yaml
+   plugins:
+     - name: barman-cloud.cloudnative-pg.io
+       isWALArchiver: true
+       parameters:
+         barmanObjectName: pg-primary-backup
+   ```
+
+5. Before enabling archiving, extend `allow-instance-egress` to permit the instance pods (including the Barman sidecar) to reach the object-store endpoint on TCP 443. Scope the rule to the endpoint's pod selectors or published destination CIDRs; Kubernetes NetworkPolicy does not match DNS names. After enabling, check WAL uploads and a completed base backup, then restore to a separate Cluster before relying on it.
 
 ## Isolation
 
 - Database `knowledge`, owned by the non-superuser login role `knowledge_owner`. A new app gets its own database and `<app>_owner` role, with no cross-grants. Superuser access is disabled; extensions are installed declaratively via the `Database` resources.
-- The `database` namespace is default-deny. Allowed in: the CNPG operator (8000/9187) and the SQL clients named in `allow-sql-clients` (5432): cloudbeaver, knowledge-ingest and knowledge-retrieval in `agents`.
-- Connect at `pg-primary-rw.database.svc:5432` over TLS. For `verify-full`, the CA is in Secret `pg-primary-ca`.
+- The `database` namespace is default-deny. Instances admit manager traffic from CNPG and database peers, and SQL from the poolers, database peers and backup job. Knowledge can still reach the direct primary for rollback. Poolers admit SQL from Knowledge and metrics from the operator; they need Kubernetes API access to watch their configuration.
+- Knowledge connects to `pg-primary-pooler-rw.database.svc:5432`. The `pg-primary-pooler-ro.database.svc:5432` endpoint needs a healthy replica and may return stale reads; it is not used by Knowledge. Both poolers use transaction mode, support protocol prepared statements, ignore the client's `statement_timeout` startup parameter and enforce a 30-second pooler query timeout instead.
+- The logical backup still connects directly to `pg-primary-rw.database.svc:5432` with TLS `verify-full` and Secret `pg-primary-ca`. Poolers use the cluster certificate by default; don't assume that certificate covers the pooler DNS names.
 
 ## Node drains
 
-The operator's PodDisruptionBudget `pg-primary-primary` (minAvailable 1) blocks evicting the only instance, so a drain of the server node waits on it. Run `kubectl cnpg maintenance set pg-primary -n database --reusePVC` first, which lifts it, and `kubectl cnpg maintenance unset pg-primary -n database` after.
-
-## Scaling
-
-Extra instances add availability only on distinct hardware, and local-path data does not follow a reschedule. Nightly dumps (`base/backup.yaml`) stay on the same disk; WAL archiving would need an egress rule in `allow-instance-egress`.
+Check placement, replication health and disruption budgets before draining a node. If it hosts the primary, switch over to a healthy replica on a different node first. If every replica or every pod in a pooler deployment is on the node being drained, the disruption budgets can block the drain; do not bypass them as a routine step. When only one node is available, plan for downtime rather than treating the colocated replicas as HA.
