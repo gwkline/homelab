@@ -42,6 +42,8 @@ From the repo root with Node 24 and the repo dependencies installed (`npm ci`), 
 
 `base/backup.yaml`: `CronJob/pg-backup` (02:30 UTC daily) dumps the `knowledge` database in custom format to the dedicated `pg-backup` PVC (5Gi budget). The job prunes dumps older than 14 days while keeping at least the newest 14, and prints `backup ok <file> sha256:<digest> <size>` on success. Credentials are the owner-role Secret; TLS is `verify-full` against `pg-primary-ca`. The dump image is the operand pin from `cluster-image-catalog.yaml` — bump the two together.
 
+`CronJob/pg-restore-drill` (05:00 UTC daily, also available in Console) rejects missing or stale dumps, restores the latest dump into an isolated Postgres server over a Unix socket, and queries the restored documents and ingest queue. The drill has no production SQL credentials and mounts the backup read-only; scratch data is deleted with the pod. Keep its pgvector and pg_textsearch pins aligned with the ClusterImageCatalog and Cluster. The backup and drill are monitored by [VictoriaMetrics](../victoriametrics/README.md#backup-health).
+
 From the repo root with Node 24, `kubectl`, `diff`, and dependencies installed (`npm ci`), run:
 
 ```sh

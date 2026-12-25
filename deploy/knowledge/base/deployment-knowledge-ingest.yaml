@@ -5,6 +5,8 @@ metadata:
   namespace: agents
 spec:
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: knowledge-ingest
@@ -14,6 +16,15 @@ spec:
         app: knowledge-ingest
     spec:
       automountServiceAccountToken: false
+      tolerations:
+        - key: node.kubernetes.io/not-ready
+          operator: Exists
+          effect: NoExecute
+          tolerationSeconds: 30
+        - key: node.kubernetes.io/unreachable
+          operator: Exists
+          effect: NoExecute
+          tolerationSeconds: 30
       securityContext:
         seccompProfile:
           type: RuntimeDefault
@@ -32,6 +43,8 @@ spec:
               value: /secrets-github/token
             - name: KNOWLEDGE_INGEST_TOKEN_FILE
               value: /secrets/token
+            - name: KNOWLEDGE_INGEST_CLAIM_BATCH
+              value: "1"
             # Semantic search: the in-cluster embedder sidecar. The model
             # string is the tag stored on every chunk this service embeds
             # and must match the sidecar's served model exactly.
@@ -81,7 +94,7 @@ spec:
             httpGet:
               path: /readyz
               port: http
-            periodSeconds: 30
+            periodSeconds: 5
             timeoutSeconds: 3
           livenessProbe:
             httpGet:

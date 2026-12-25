@@ -1,0 +1,131 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: backup-alert-rules
+  namespace: agents
+data:
+  backup.yaml: >
+    groups:
+      - name: backup-resilience
+        interval: 1m
+        rules:
+          - alert: BackupScheduleStale
+            expr: >-
+              time() - (
+                kube_cronjob_status_last_successful_time{namespace="database",cronjob="pg-backup"}
+                or on (namespace, cronjob) kube_cronjob_created{namespace="database",cronjob="pg-backup"}
+              ) > 129600
+              or absent(kube_cronjob_created{namespace="database",cronjob="pg-backup"})
+            for: 15m
+            annotations:
+              summary: "database/pg-backup is missing or overdue"
+          - alert: BackupScheduleStale
+            expr: >-
+              time() - (
+                kube_cronjob_status_last_successful_time{namespace="database",cronjob="pg-restore-drill"}
+                or on (namespace, cronjob) kube_cronjob_created{namespace="database",cronjob="pg-restore-drill"}
+              ) > 129600
+              or absent(kube_cronjob_created{namespace="database",cronjob="pg-restore-drill"})
+            for: 15m
+            annotations:
+              summary: "database/pg-restore-drill is missing or overdue"
+          - alert: BackupScheduleStale
+            expr: >-
+              time() - (
+                kube_cronjob_status_last_successful_time{namespace="backup",cronjob="nas-backup"}
+                or on (namespace, cronjob) kube_cronjob_created{namespace="backup",cronjob="nas-backup"}
+              ) > 691200
+              or absent(kube_cronjob_created{namespace="backup",cronjob="nas-backup"})
+            for: 15m
+            annotations:
+              summary: "backup/nas-backup is missing or overdue"
+          - alert: BackupScheduleStale
+            expr: >-
+              time() - (
+                kube_cronjob_status_last_successful_time{namespace="backup",cronjob="nas-restore-drill"}
+                or on (namespace, cronjob) kube_cronjob_created{namespace="backup",cronjob="nas-restore-drill"}
+              ) > 691200
+              or absent(kube_cronjob_created{namespace="backup",cronjob="nas-restore-drill"})
+            for: 15m
+            annotations:
+              summary: "backup/nas-restore-drill is missing or overdue"
+          - alert: BackupScheduleStale
+            expr: >-
+              time() - (
+                kube_cronjob_status_last_successful_time{namespace="backup",cronjob="nas-backup-verify"}
+                or on (namespace, cronjob) kube_cronjob_created{namespace="backup",cronjob="nas-backup-verify"}
+              ) > 3024000
+              or absent(kube_cronjob_created{namespace="backup",cronjob="nas-backup-verify"})
+            for: 15m
+            annotations:
+              summary: "backup/nas-backup-verify is missing or overdue"
+          - alert: LatestBackupJobFailed
+            expr: >-
+              max by (namespace, cronjob) (
+                label_replace(
+                  (kube_job_created and on (namespace, job_name) (kube_job_failed{condition="true"} == 1))
+                  * on (namespace, job_name) group_left (owner_name)
+                  kube_job_owner{owner_kind="CronJob",owner_is_controller="true",owner_name=~"pg-backup|pg-restore-drill|nas-backup|nas-restore-drill|nas-backup-verify"},
+                  "cronjob", "$1", "owner_name", "(.*)"
+                )
+              ) > on (namespace, cronjob) (
+                kube_cronjob_status_last_successful_time{namespace=~"database|backup"}
+                or on (namespace, cronjob) kube_cronjob_created{namespace=~"database|backup"}
+              )
+            annotations:
+              summary: "{{ $labels.namespace }}/{{ $labels.cronjob }} failed since its last success"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backup-alerts
+  namespace: agents
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: backup-alerts
+  template:
+    metadata:
+      labels:
+        app: backup-alerts
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - args:
+            - -rule=/rules/backup.yaml
+            - -configCheckInterval=1m
+            - -datasource.url=http://victoriametrics.agents.svc:8428
+            - -remoteRead.url=http://victoriametrics.agents.svc:8428
+            - -remoteWrite.url=http://victoriametrics.agents.svc:8428
+            - -notifier.blackhole
+          image: victoriametrics/vmalert:v1.156.0@sha256:4fea7d1a888d4db4ff18804434ef0f3ca8eb6482e289c50d32001c2db218287c
+          name: vmalert
+          resources:
+            limits:
+              memory: 128Mi
+            requests:
+              cpu: 10m
+              memory: 32Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+            runAsGroup: 65534
+            runAsNonRoot: true
+            runAsUser: 65534
+          volumeMounts:
+            - mountPath: /rules
+              name: rules
+              readOnly: true
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+        - configMap:
+            name: backup-alert-rules
+          name: rules

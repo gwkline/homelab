@@ -2,7 +2,7 @@
 
 From a Ready k3s server to the full platform, using only this repo and the credentials below. First-time hardware, OS, and k3s setup is [runbook-server-cluster.md](runbook-server-cluster.md).
 
-**Target: fast recovery, not HA.** One k3s server (agent nodes optional) with node-bound local-path PVCs. Nothing is backed up: PVC state is recreated empty.
+**Target: fast recovery, not HA.** One k3s server (agent nodes optional) with node-bound local-path PVCs. Applying manifests creates empty PVCs, not recovered state. See the [backup and restore inventory](backup-restore-inventory.md) for independent copies and known gaps before replacing a disk or node.
 
 ## 1. Inputs
 
@@ -14,7 +14,7 @@ Only documented sources; anything else you need is a drill finding (section 6).
 | `kubectl` and `helm` on the driver | same, step 4 |
 | Audited Node.js 24 and prebuilt, lockfile-backed image-policy launchers on the driver laptop only | [Image admission setup](../deploy/image-policy/README.md#apply); prepare before the post-bootstrap drill |
 | `OP_SERVICE_ACCOUNT_TOKEN` | 1Password; read-only on vault `homelab`. Entered via env or stdin only |
-| Everything else (GitHub tokens and App, Tailscale OAuth, model key, Postgres role passwords, Grafana, Console, CloudBeaver and knowledge credentials) | synced from vault `homelab` by ESO. Every item in [secrets-inventory.md](secrets-inventory.md) must exist before 3.6, or its ExternalSecret stays not Ready and 3.8 fails |
+| Everything else (GitHub tokens and App, Tailscale OAuth, model key, Postgres role passwords, Console and knowledge credentials) | synced from vault `homelab` by ESO. Every item in [secrets-inventory.md](secrets-inventory.md) must exist before 3.6, or its ExternalSecret stays not Ready and 3.8 fails |
 
 ## 2. Pinned versions
 
@@ -106,7 +106,7 @@ npm ci   # skip if already run for the bootstrap stack
 APPS_INCLUDE_DEPLOYER_TARGETS=true npm run deploy -w @homelab/apps-iac
 ```
 
-The [app manifest stack](../tools/apps-iac/README.md) applies namespaces, policies, the ClusterImagePolicy, the ClusterSecretStore and ExternalSecrets, Postgres, the metrics and logging stack (VictoriaMetrics, Loki, Grafana), and the core workloads in dependency order. The opt-in also adds the Knowledge base. Preview with `APPS_INCLUDE_DEPLOYER_TARGETS=true npm run plan -w @homelab/apps-iac`.
+The [app manifest stack](../tools/apps-iac/README.md) applies namespaces, policies, the ClusterImagePolicy, the ClusterSecretStore and ExternalSecrets, Postgres, the metrics and logging stack (VictoriaMetrics, Loki), and the core workloads in dependency order. The opt-in also adds the Knowledge base. Preview with `APPS_INCLUDE_DEPLOYER_TARGETS=true npm run plan -w @homelab/apps-iac`.
 
 Use this opt-in only on a clean rebuild, not against an active deployer: without it the stack skips deployer-owned objects, but with it the stack can overwrite their pinned images. After the rebuild, the deployer checks for updates to homelab images every 3 minutes. The automated recovery drill still uses the legacy render for its timed workloads stage.
 

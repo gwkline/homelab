@@ -158,6 +158,7 @@ const Service = resource("v1", "Service", {
         })
       )
     ),
+    publishNotReadyAddresses: optional(Boolean),
     selector: StringMap,
     type: optional(String),
   }),
@@ -437,6 +438,16 @@ const PodSpec = Struct({
       })
     )
   ),
+  topologySpreadConstraints: optional(
+    List(
+      Struct({
+        labelSelector: Selector,
+        maxSkew: Int,
+        topologyKey: String,
+        whenUnsatisfiable: Literal("ScheduleAnyway"),
+      })
+    )
+  ),
   volumes: optional(
     List(
       Schema.Union([
@@ -453,6 +464,13 @@ const PodSpec = Struct({
         }),
         Struct({
           hostPath: Struct({ path: String, type: String }),
+          name: String,
+        }),
+        Struct({
+          image: Struct({
+            pullPolicy: Literal("IfNotPresent"),
+            reference: String,
+          }),
           name: String,
         }),
         Struct({
@@ -500,6 +518,7 @@ const Deployment = resource("apps/v1", "Deployment", {
 });
 const StatefulSet = resource("apps/v1", "StatefulSet", {
   spec: Struct({
+    podManagementPolicy: optional(Literal("Parallel")),
     replicas: Int,
     serviceName: String,
     ...workloadFields,

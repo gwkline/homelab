@@ -71,7 +71,7 @@ const resticJob = (
   job: string,
   schedule: string,
   script: readonly string[],
-  mountNas: boolean
+  { deadline = 21_600, mountNas = false, restore = false } = {}
 ) =>
   ({
     apiVersion: "batch/v1",
@@ -82,7 +82,7 @@ const resticJob = (
       failedJobsHistoryLimit: 4,
       jobTemplate: {
         spec: {
-          activeDeadlineSeconds: 21_600,
+          activeDeadlineSeconds: deadline,
           backoffLimit: 2,
           template: {
             metadata: { labels: app },
@@ -104,26 +104,39 @@ const resticJob = (
                     capabilities: { drop: ["ALL"] },
                     readOnlyRootFilesystem: true,
                   },
-                  volumeMounts: mountNas
-                    ? [nasMount, ...workMounts]
-                    : workMounts,
+                  volumeMounts: [
+                    ...(mountNas ? [nasMount] : []),
+                    ...workMounts,
+                    ...(restore
+                      ? [{ mountPath: "/verify", name: "verify" }]
+                      : []),
+                  ],
                 },
               ],
               // /srv/nas exists only on gkline-desktop.
-              nodeSelector: { "kubernetes.io/hostname": "gkline-desktop" },
+              ...(mountNas && {
+                nodeSelector: { "kubernetes.io/hostname": "gkline-desktop" },
+              }),
               restartPolicy: "Never",
               securityContext: {
+                fsGroup: 1000,
                 runAsNonRoot: true,
                 runAsUser: 1000,
                 seccompProfile: { type: "RuntimeDefault" },
               },
-              volumes: mountNas ? [nasVolume, ...workVolumes] : workVolumes,
+              volumes: [
+                ...(mountNas ? [nasVolume] : []),
+                ...workVolumes,
+                ...(restore
+                  ? [{ emptyDir: { sizeLimit: "64Mi" }, name: "verify" }]
+                  : []),
+              ],
             },
           },
         },
       },
       schedule,
-      startingDeadlineSeconds: 60,
+      startingDeadlineSeconds: 21_600,
       successfulJobsHistoryLimit: 4,
     },
   }) as const;
@@ -145,18 +158,37 @@ export const manifests = {
         "restic backup /nas --exclude /nas/lost+found --limit-upload 4000 --verbose=1",
         "restic forget --keep-within 90d --verbose=1",
       ],
-      true
+      { deadline: 86_400, mountNas: true }
     ),
     // Samples 2 GiB of pack data to stay inside the free egress allowance.
+    resticJob("nas-backup-verify", "0 4 2 * *", [
+      "set -eu",
+      "restic --retry-lock=30m check --read-data-subset=2G --verbose=1",
+      "restic --retry-lock=30m prune --verbose=1",
+    ]),
     resticJob(
-      "nas-backup-verify",
-      "0 4 2 * *",
+      "nas-restore-drill",
+      "30 3 * * 4",
       [
         "set -eu",
-        "restic check --read-data-subset=2G --verbose=1",
-        "restic prune --verbose=1",
+        "export LC_ALL=C",
+        'sample_dir="/nas/files/mac-apple-rescue-2026-12-19/raw-local/Windows-archive/Photos"',
+        'restic --retry-lock=30m ls --long --recursive latest "$sample_dir" > /tmp/snapshot.list',
+        'snapshot="$(awk \'NR == 1 && $1 == "snapshot" && $2 ~ /^[a-f0-9]+$/ { print $2 }\' /tmp/snapshot.list)"',
+        `sample="$(awk -v dir="$sample_dir/" '
+          /^-/ && $4 ~ /^[0-9]+$/ && $4 > 0 && $4 <= 8388608 {
+            start = index($0, " " dir)
+            if (start == 0) next
+            path = substr($0, start + 1)
+            if (path ~ /^[a-zA-Z0-9_. \\/-]+$/) { print path; exit }
+          }
+        ' /tmp/snapshot.list)"`,
+        '[ -n "$snapshot" ] && [ -n "$sample" ] || { echo "Snapshot contains no eligible NAS sample file"; exit 1; }',
+        'restic --retry-lock=30m restore "$snapshot" --include "$sample" --verify --target /verify',
+        '[ -s "/verify$sample" ] || { echo "NAS sample was not restored"; exit 1; }',
+        'echo "NAS snapshot $snapshot sample successfully restored and verified"',
       ],
-      false
+      { deadline: 3600, restore: true }
     ),
   ],
   "kustomization.yaml": [

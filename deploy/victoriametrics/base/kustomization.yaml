@@ -9,6 +9,7 @@ labels:
 resources:
   - victoriametrics.yaml
   - kube-state-metrics.yaml
+  - backup-alerts.yaml
   - rbac.yaml
   - netpol.yaml
 

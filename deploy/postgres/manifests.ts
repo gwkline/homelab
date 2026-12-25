@@ -7,6 +7,11 @@ const namespace = "database";
 const clusterName = "pg-primary";
 const backupName = "pg-backup";
 const ownerSecret = `${clusterName}-knowledge-owner`;
+const pgTextsearchImage =
+  "ghcr.io/gwkline/homelab/pg-textsearch@sha256:8076cc6902d6ebadbd66419988bd0612a3ca93ed0601eb6a5edd21857bca2790";
+// Match the pgvector extension pin in base/cluster-image-catalog.yaml.
+const pgvectorImage =
+  "ghcr.io/cloudnative-pg/pgvector:0.8.7-202611122352-18-trixie@sha256:969f10190a34052c88492d5632ce3e49c042b59553ed363427235abdf93457d2";
 
 // Match the operand pin in base/cluster-image-catalog.yaml.
 // renovate: datasource=docker depName=ghcr.io/cloudnative-pg/postgresql
@@ -119,8 +124,26 @@ for dump in /backup/knowledge-*.dump; do
   latest=$dump
 done
 [ -n "$latest" ] || { echo "No completed backup dump found"; exit 1; }
-pg_restore --list "$latest" >/dev/null
-sha256sum -- "$latest"
+[ -z "$(find "$latest" -mmin +2160 -print)" ] || { echo "Latest backup is over 36 hours old"; exit 1; }
+
+export PGHOST=/tmp/socket PGUSER=postgres
+unset PGPORT
+mkdir -m 700 "$PGHOST"
+initdb --pgdata=/tmp/restore --auth=trust --username="$PGUSER" >/dev/null
+cat >> /tmp/restore/postgresql.conf <<'CONF'
+listen_addresses = ''
+unix_socket_directories = '/tmp/socket'
+extension_control_path = '$system:/extensions/pgvector/share:/extensions/pg-textsearch/share'
+dynamic_library_path = '$libdir:/extensions/pgvector/lib:/extensions/pg-textsearch/lib'
+shared_preload_libraries = 'pg_textsearch'
+shared_buffers = '32MB'
+CONF
+trap 'pg_ctl --pgdata=/tmp/restore --mode=immediate --wait stop >/dev/null || true' EXIT
+pg_ctl --pgdata=/tmp/restore --log=/tmp/restore.log --wait start || { tail -n 30 /tmp/restore.log >&2; exit 1; }
+createdb knowledge_restore
+pg_restore --exit-on-error --no-owner --no-privileges --dbname=knowledge_restore "$latest"
+psql --no-psqlrc --dbname=knowledge_restore --set=ON_ERROR_STOP=1 --command='SELECT count(*) FROM public.document_version; SELECT count(*) FROM public.ingest_job;'
+echo "Scratch database restore succeeded for $latest"
 `;
 
 const cleanupScript = `export LC_ALL=C
@@ -177,10 +200,7 @@ const cluster = {
       extensions: [
         { name: "pgvector" },
         {
-          image: {
-            reference:
-              "ghcr.io/gwkline/homelab/pg-textsearch@sha256:8076cc6902d6ebadbd66419988bd0612a3ca93ed0601eb6a5edd21857bca2790",
-          },
+          image: { reference: pgTextsearchImage },
           name: "pg-textsearch",
         },
       ],
@@ -249,6 +269,7 @@ export const manifests = {
       concurrencyPolicy: "Forbid",
       failedJobsHistoryLimit: 3,
       job: {
+        activeDeadlineSeconds: 7200,
         backoffLimit: 2,
         template: {
           metadata: { labels: { app: backupName } },
@@ -278,6 +299,7 @@ export const manifests = {
                 },
                 { name: "PGSSLMODE", value: "verify-full" },
                 { name: "PGSSLROOTCERT", value: "/certs/ca.crt" },
+                { name: "PGCONNECT_TIMEOUT", value: "10" },
                 retentionDays,
               ]
             ),
@@ -297,22 +319,49 @@ export const manifests = {
       successfulJobsHistoryLimit: 3,
     }),
     cronJob("pg-restore-drill", {
+      concurrencyPolicy: "Forbid",
+      failedJobsHistoryLimit: 3,
       job: {
-        activeDeadlineSeconds: 900,
+        activeDeadlineSeconds: 3600,
         backoffLimit: 0,
         template: {
           spec: pod(
-            container("verify-dump", restoreDrillScript, [
+            container("restore-dump", restoreDrillScript, [
               { mountPath: "/backup", name: "backup", readOnly: true },
               tmpMount,
+              {
+                mountPath: "/extensions/pgvector",
+                name: "pgvector",
+                readOnly: true,
+              },
+              {
+                mountPath: "/extensions/pg-textsearch",
+                name: "pg-textsearch",
+                readOnly: true,
+              },
             ]),
-            [backupClaim(true), tmpVolume]
+            [
+              backupClaim(true),
+              { emptyDir: { sizeLimit: "25Gi" }, name: "tmp" },
+              {
+                image: { pullPolicy: "IfNotPresent", reference: pgvectorImage },
+                name: "pgvector",
+              },
+              {
+                image: {
+                  pullPolicy: "IfNotPresent",
+                  reference: pgTextsearchImage,
+                },
+                name: "pg-textsearch",
+              },
+            ]
           ),
         },
         ttlSecondsAfterFinished: 2_592_000,
       },
-      schedule: "0 0 * * *",
-      suspend: true,
+      schedule: "0 5 * * *",
+      startingDeadlineSeconds: 7200,
+      successfulJobsHistoryLimit: 3,
     }),
     cronJob("pg-backup-cleanup", {
       job: {

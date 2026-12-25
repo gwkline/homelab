@@ -28,4 +28,10 @@ curl -s 'http://localhost:8428/api/v1/query?query=up'
 
 ## Notes
 
-Both services are ClusterIP-only. Ingress is limited to Console → VictoriaMetrics (8428) and VictoriaMetrics → kube-state-metrics (8080). Metrics are disposable telemetry and not backed up.
+Both services are ClusterIP-only. Ingress is limited to Console and the backup rule evaluator → VictoriaMetrics (8428), and VictoriaMetrics → kube-state-metrics (8080). Metrics are disposable telemetry and not backed up.
+
+## Backup health
+
+The `backup-alerts` Deployment evaluates Kubernetes Job and CronJob metrics once a minute. It flags missing schedules, a PostgreSQL backup or drill overdue by 36 hours, a NAS backup or drill overdue by eight days, and a NAS check/prune overdue by 35 days. Failed Jobs remain flagged until a newer successful run. A new schedule without a success is measured from its creation.
+
+Query `ALERTS{alertname=~"BackupScheduleStale|LatestBackupJobFailed",alertstate="firing"}` in VictoriaMetrics, or port-forward `deployment/backup-alerts 8880:8880` in `agents` to view its rules. These are in-cluster alerts, not notifications; there is no configured external receiver to warn if the entire cluster is offline.

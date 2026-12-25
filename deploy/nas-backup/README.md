@@ -19,16 +19,17 @@ Encrypted, deduplicated, compressed offsite copy of everything under `/srv/nas` 
 - `nas-backup`: Mondays 03:30, incremental, upload capped at 4000 KiB/s (~32 Mbps) so seeds and remote sessions share the uplink politely. Retention: `--keep-within 90d`.
 - `nas-backup-verify`: 2nd of month 04:00, `restic check --read-data-subset=2G`
   - prune (sampled read stays inside the free egress allowance).
+- `nas-restore-drill`: Thursdays 03:30, restores one nonempty archive file up to 8 MiB from the latest snapshot and verifies its contents against the repository. Unlike the backup, it can run with the NAS or desktop offline.
 - Seed a fresh bucket: `kubectl -n backup create job nas-backup-seed --from=cronjob/nas-backup` (~17 h at the capped rate).
 
-## Restore drill (run one after the first seed, then quarterly)
+## Restore drills
 
 ```
-kubectl -n backup create job nas-restore-drill --image=docker.io/restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a \
-  --env B2_ACCOUNT_ID=... --env B2_ACCOUNT_KEY=... ... restic restore latest --target /verify
+kubectl -n backup create job nas-restore-after-seed --from=cronjob/nas-restore-drill
+kubectl -n backup logs job/nas-restore-after-seed
 ```
 
-Prefer the CronJob template: copy the pod spec, mount the secret, run `restic restore latest --include "/nas/files/mac-apple-rescue-2026-12-19/raw-local/Windows-archive/Photos" --target /verify`, then diff sample files against the NAS and delete the job.
+Run this once after the first seed. For full recovery, run `restic restore latest --verify --target <scratch-disk>` on an isolated recovery host with space for the archive. A successful automatic sample is not a test of the full archive or recovery time. See [backup health](../victoriametrics/README.md#backup-health) for stale schedules and failed Jobs.
 
 ## Node reboots
 

@@ -9,9 +9,6 @@ metadata:
     app: alloy
 data:
   config.alloy: |
-    // Single collector replica discovers pods via the API. Positions
-    // live on the data volume (--storage.path flag on the Deployment) so
-    // container restarts don't replay old lines.
     discovery.kubernetes "pods" {
       role = "pod"
     }
@@ -73,6 +70,10 @@ data:
     loki.source.kubernetes "pods" {
       targets    = discovery.relabel.pods.output
       forward_to = [loki.process.redact.receiver]
+
+      clustering {
+        enabled = true
+      }
     }
 
     // Redact credentials at source, before anything lands on disk in Loki.
@@ -113,25 +114,48 @@ data:
       endpoint {
         url = "http://loki.agents.svc:3100/loki/api/v1/push"
       }
+
+      wal {
+        enabled = true
+      }
     }
 ---
-# Exactly one replica: a second would push every line twice.
+apiVersion: v1
+kind: Service
+metadata:
+  name: alloy-peers
+  namespace: agents
+spec:
+  clusterIP: None
+  ports:
+    - name: http
+      port: 12345
+      targetPort: http
+  publishNotReadyAddresses: true
+  selector:
+    app: alloy
+    app.kubernetes.io/component: collector
+---
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata:
   name: alloy
   namespace: agents
 spec:
-  replicas: 1
+  podManagementPolicy: Parallel
+  replicas: 2
+  serviceName: alloy-peers
   selector:
     matchLabels:
       app: alloy
+      app.kubernetes.io/component: collector
   template:
     metadata:
       annotations:
         homelab.gwkline.io/log-scope: exclude-photos
       labels:
         app: alloy
+        app.kubernetes.io/component: collector
     spec:
       serviceAccountName: alloy
       automountServiceAccountToken: true
@@ -147,6 +171,11 @@ spec:
             - /etc/alloy/config.alloy
             - --storage.path=/var/lib/alloy/data
             - --server.http.listen-addr=0.0.0.0:12345
+            - --stability.level=experimental
+            - --cluster.enabled
+            - --cluster.name=homelab-logs
+            - --cluster.join-addresses=dns+alloy-peers.agents.svc:12345
+            - --cluster.rejoin-interval=15s
             - --disable-reporting
           ports:
             - name: http
@@ -181,14 +210,35 @@ spec:
               mountPath: /var/lib/alloy
             - name: tmp
               mountPath: /tmp
+      tolerations:
+        - effect: NoExecute
+          key: node.kubernetes.io/not-ready
+          operator: Exists
+          tolerationSeconds: 30
+        - effect: NoExecute
+          key: node.kubernetes.io/unreachable
+          operator: Exists
+          tolerationSeconds: 30
+      topologySpreadConstraints:
+        - labelSelector:
+            matchLabels:
+              app: alloy
+              app.kubernetes.io/component: collector
+          maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
       volumes:
         - name: config
           configMap:
             name: alloy-config
-        # Read positions and the write-ahead buffer.
-        - name: data
-          emptyDir:
-            sizeLimit: 1Gi
         - name: tmp
           emptyDir:
             sizeLimit: 256Mi
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 5Gi
