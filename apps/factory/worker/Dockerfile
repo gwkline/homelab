@@ -15,6 +15,8 @@ COPY apps/factory/worker/smoke-test-main.ts apps/factory/worker/smoke-test.ts ap
 RUN ./node_modules/.bin/esbuild apps/factory/worker/smoke-test-main.ts --bundle --platform=node --target=node24 \
       --format=esm --outfile=/smoke-test.mjs \
       --banner:js="import { createRequire as bundleCreateRequire } from 'node:module'; const require = bundleCreateRequire(import.meta.url);"
+COPY tools/fetch-pinned/src/ tools/fetch-pinned/src/
+RUN ./node_modules/.bin/esbuild tools/fetch-pinned/src/main.ts --bundle --platform=node --target=node24 --format=esm --outfile=/fetch-pinned.mjs
 
 FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS skills-build
 WORKDIR /src
@@ -38,14 +40,10 @@ RUN apt-get update \
 ENV RUSTUP_HOME=/usr/local/rustup \
     CARGO_HOME=/usr/local/cargo \
     PATH=/usr/local/cargo/bin:${PATH}
-COPY apps/shared/install-rust.sh /usr/local/lib/install-rust.sh
-RUN sh /usr/local/lib/install-rust.sh
-
-COPY apps/shared/install-gh.sh /usr/local/lib/install-gh.sh
-RUN sh /usr/local/lib/install-gh.sh
-
-COPY apps/shared/install-agent-clis.sh /usr/local/lib/install-agent-clis.sh
-RUN --mount=type=cache,target=/root/.npm sh /usr/local/lib/install-agent-clis.sh
+RUN --mount=type=bind,from=worker-build,source=/fetch-pinned.mjs,target=/tmp/fetch-pinned.mjs \
+  node --use-env-proxy --use-system-ca /tmp/fetch-pinned.mjs install rust gh
+RUN --mount=type=bind,from=worker-build,source=/fetch-pinned.mjs,target=/tmp/fetch-pinned.mjs --mount=type=cache,target=/root/.npm \
+  node --use-env-proxy --use-system-ca /tmp/fetch-pinned.mjs install agent-clis
 
 # P-Stack agent workflows: the official Cursor plugin tree, pinned to an
 # upstream commit.

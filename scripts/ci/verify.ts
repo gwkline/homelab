@@ -245,7 +245,9 @@ const optionalTool = Effect.fnUntraced(function* optionalTool(
     return true;
   }
   if (env.CI) {
-    return yield* fail(`${name} not installed (scripts/install-ci-tools.sh)`);
+    return yield* fail(
+      `${name} not installed (node tools/fetch-pinned/src/main.ts install ci-tools --bindir <dir>)`
+    );
   }
   log.push(`  SKIP: ${name} not installed`);
   return false;

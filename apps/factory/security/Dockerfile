@@ -11,6 +11,8 @@ RUN npm ci -w packages/process --include-workspace-root --no-audit --no-fund
 COPY packages/process/ packages/process/
 COPY apps/factory/worker/prepare-main.ts apps/factory/worker/prepare.ts apps/factory/worker/
 RUN ./node_modules/.bin/esbuild apps/factory/worker/prepare-main.ts --bundle --platform=node --target=node24 --format=esm --outfile=dist/prepare.mjs
+COPY tools/fetch-pinned/src/ tools/fetch-pinned/src/
+RUN ./node_modules/.bin/esbuild tools/fetch-pinned/src/main.ts --bundle --platform=node --target=node24 --format=esm --outfile=/fetch-pinned.mjs
 
 FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
@@ -29,15 +31,9 @@ RUN pip3 install --no-cache-dir --break-system-packages "semgrep==${SEMGREP_VERS
 ENV RUSTUP_HOME=/usr/local/rustup \
     CARGO_HOME=/usr/local/cargo \
     PATH=/usr/local/cargo/bin:${PATH}
-COPY apps/shared/install-rust.sh /usr/local/lib/install-rust.sh
-RUN sh /usr/local/lib/install-rust.sh
-
-COPY apps/shared/install-gh.sh /usr/local/lib/install-gh.sh
-RUN sh /usr/local/lib/install-gh.sh
-
 # kubectl kustomize renders deploy/ for the kustomize-verify section.
-COPY apps/shared/install-kubectl.sh /usr/local/lib/install-kubectl.sh
-RUN sh /usr/local/lib/install-kubectl.sh
+RUN --mount=type=bind,from=prepare-build,source=/fetch-pinned.mjs,target=/tmp/fetch-pinned.mjs \
+  node --use-env-proxy --use-system-ca /tmp/fetch-pinned.mjs install rust gh kubectl
 
 # renovate: datasource=github-releases depName=hadolint/hadolint extractVersion=^v(?<version>.+)$
 ARG HADOLINT_VERSION=2.15.1

@@ -261,10 +261,17 @@ const optionalScopes = {
 };
 const optionalJobs = Object.keys(optionalScopes);
 const coreJobs = ["check", "unit-tests", "validate"];
+const pinnedToolJobs = new Set([
+  "validate",
+  "photos-fixtures",
+  "shell-fixtures",
+  tsFixturesJob,
+]);
+const installPinnedTools =
+  'node tools/fetch-pinned/src/main.ts install ci-tools --bindir "$RUNNER_TEMP/bin"';
 const fixtureCommands: Readonly<Record<string, readonly string[]>> = {
   [knowledgePostgresJob]: ["npm test -w apps/knowledge"],
   "photos-fixtures": [
-    "./scripts/install-ci-tools.sh",
     "node --test deploy/photos/tests/link-policy.test.ts",
     "node_modules/.bin/vitest run --root deploy/photos --exclude '**/link-policy.test.ts'",
   ],
@@ -274,12 +281,12 @@ const fixtureCommands: Readonly<Record<string, readonly string[]>> = {
     "npm --prefix tools/skills test",
   ],
   [tsFixturesJob]: [
-    "./scripts/install-ci-tools.sh",
     "npx effect-tsgo tsc -p deploy/work-t3code/src",
     "npx effect-tsgo tsc -p deploy/t3code-desktop/node-profiles",
     "npx vitest run --root deploy/work-t3code",
     "npx vitest run --root deploy/t3code-desktop/node-profiles",
-    "node --test deploy/eso/tests/render.test.mjs deploy/work-t3code-desktop/tests/render.test.mjs",
+    "node_modules/.bin/effect-tsgo tsc -p deploy/tsconfig.render-tests.json",
+    "node --test deploy/eso/tests/render.test.ts deploy/work-t3code-desktop/tests/render.test.ts",
     "npm --prefix tools/ghcr-retention test",
     "npm --prefix tools/postgres-ops test",
   ],
@@ -376,6 +383,26 @@ const verifyDependencies = (
   ) {
     problems.push(`${job} must use one npm install for its checks`);
   }
+  if (
+    pinnedToolJobs.has(job) &&
+    installIndex !== -1 &&
+    !steps.slice(installIndex + 1, Math.max(0, checkIndex)).some((step) => {
+      const lines = new Set(
+        String(step.run)
+          .split("\n")
+          .map((line) => line.trim())
+      );
+      return (
+        !Object.hasOwn(step, "if") &&
+        lines.has(installPinnedTools) &&
+        lines.has('echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"')
+      );
+    })
+  ) {
+    problems.push(
+      `${job} must install pinned tools after npm ci and before ${check}`
+    );
+  }
   return { checkIndex, problems };
 };
 
@@ -385,7 +412,7 @@ const fixtureDependencyProblems = (
 ) => {
   const fixtures = workflow.jobs?.["shell-fixtures"]?.steps ?? [];
   const script = "run-shell-fixtures.sh";
-  const { checkIndex, problems } = verifyDependencies(
+  const { problems } = verifyDependencies(
     "shell-fixtures",
     fixtures,
     script,
@@ -393,18 +420,9 @@ const fixtureDependencyProblems = (
   );
   if (
     !fixtureLaneCommands("shell-fixtures").includes(`./scripts/${script}`) ||
-    !fixtures
-      .slice(0, Math.max(0, checkIndex))
-      .some(
-        (step) =>
-          !Object.hasOwn(step, "if") &&
-          String(step.run).includes("./scripts/install-ci-tools.sh")
-      ) ||
     validate.some((step) => String(step.run).includes(`./scripts/${script}`))
   ) {
-    problems.push(
-      "Shell fixture tests must run with pinned tools outside validate"
-    );
+    problems.push("Shell fixture tests must run outside validate");
   }
   const tsFixtures = workflow.jobs?.[tsFixturesJob]?.steps ?? [];
   const tsValidation = verifyDependencies(
@@ -1330,9 +1348,15 @@ const scopeFixtures: readonly [
     },
   ],
   [
-    ["scripts/install-ci-tools.sh"],
-    { photos: true, shellFixtures: true, typescriptFixtures: true },
+    ["tools/fetch-pinned/src/pins.ts"],
+    {
+      photos: true,
+      shellFixtures: true,
+      typescriptFixtures: true,
+      workspaces: ["tools/fetch-pinned"],
+    },
   ],
+  [["renovate.json"], { workspaces: ["tools/fetch-pinned"] }],
   [
     ["scripts/ci/manifest-smoke.ts"],
     { console: false, workspaces: ["scripts/ci"] },
@@ -1673,6 +1697,16 @@ const checkWorkflowFixtures = (
       "validate must install dependencies before verify.sh",
     ]);
   }
+  const earlyPinnedTools = structuredClone(workflow);
+  const validateSteps = stepsOf(earlyPinnedTools, "validate");
+  const pinnedIndex = validateSteps.findIndex((step) =>
+    String(step.run).includes(installPinnedTools)
+  );
+  validateSteps.unshift(...validateSteps.splice(pinnedIndex, 1));
+  fixtures.push([
+    earlyPinnedTools,
+    "validate must install pinned tools after npm ci and before verify.sh",
+  ]);
   for (const field of ["if", "continue-on-error"] as const) {
     const copy = structuredClone(workflow);
     const verify = stepOf(

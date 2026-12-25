@@ -292,10 +292,6 @@ jobs:
           # Full history for the gitleaks mainline scan below.
           fetch-depth: 0
           persist-credentials: false
-      - name: Install pinned linters
-        run: |
-          ./scripts/install-ci-tools.sh "$RUNNER_TEMP/bin"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         id: setup-node
         with:
@@ -312,6 +308,10 @@ jobs:
       # verify.sh includes TypeScript-backed boundary fixtures.
       - run: npm ci --ignore-scripts --no-audit --no-fund
         if: steps.node-modules-cache.outputs.cache-hit != 'true'
+      - name: Install pinned linters
+        run: |
+          node tools/fetch-pinned/src/main.ts install ci-tools --bindir "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: Select affected checks
         id: scope
         env:
@@ -334,10 +334,6 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - name: Install pinned tools for render fixtures
-        run: |
-          ./scripts/install-ci-tools.sh "$RUNNER_TEMP/bin"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         id: setup-node
         with:
@@ -353,10 +349,16 @@ jobs:
           key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-ignore-scripts-${{ hashFiles('package-lock.json', 'package.json', 'packages/*/package.json', 'apps/*/package.json') }}
       - run: npm ci --ignore-scripts --no-audit --no-fund
         if: steps.node-modules-cache.outputs.cache-hit != 'true'
+      - name: Install pinned tools for render fixtures
+        run: |
+          node tools/fetch-pinned/src/main.ts install ci-tools --bindir "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: TypeScript fixture tests
         run: node scripts/ci/lanes.ts typescript-fixtures
       - name: Node render fixture tests
-        run: node --test deploy/eso/tests/render.test.mjs deploy/work-t3code-desktop/tests/render.test.mjs
+        run: |
+          node_modules/.bin/effect-tsgo tsc -p deploy/tsconfig.render-tests.json
+          node --test deploy/eso/tests/render.test.ts deploy/work-t3code-desktop/tests/render.test.ts
       - name: GHCR retention fixtures
         run: npm --prefix tools/ghcr-retention test
 
@@ -370,10 +372,6 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - name: Install pinned tools for render fixtures
-        run: |
-          ./scripts/install-ci-tools.sh "$RUNNER_TEMP/bin"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         id: setup-node
         with:
@@ -389,6 +387,10 @@ jobs:
           key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-ignore-scripts-${{ hashFiles('package-lock.json', 'package.json', 'packages/*/package.json', 'apps/*/package.json') }}
       - run: npm ci --ignore-scripts --no-audit --no-fund
         if: steps.node-modules-cache.outputs.cache-hit != 'true'
+      - name: Install pinned tools for render fixtures
+        run: |
+          node tools/fetch-pinned/src/main.ts install ci-tools --bindir "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: Photos TypeScript fixtures
         run: npm test -w apps/photos
 
@@ -432,10 +434,6 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - name: Install pinned linters
-        run: |
-          ./scripts/install-ci-tools.sh "$RUNNER_TEMP/bin"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         id: setup-node
         with:
@@ -452,6 +450,10 @@ jobs:
       # Manifest fixtures import the lockfile-pinned YAML parser.
       - run: npm ci --ignore-scripts --no-audit --no-fund
         if: steps.node-modules-cache.outputs.cache-hit != 'true'
+      - name: Install pinned linters
+        run: |
+          node tools/fetch-pinned/src/main.ts install ci-tools --bindir "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: Build skills-sync
         run: npm --prefix tools/skills run build
       - name: Skills-sync checks and shell fixture tests
