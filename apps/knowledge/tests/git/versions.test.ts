@@ -3,8 +3,8 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { test } from "node:test";
 
+import { it } from "@effect/vitest";
 import { Effect } from "effect";
 
 import { parseLsTreeOutput } from "../../src/git/plumbing.ts";
@@ -120,9 +120,11 @@ const sourceConfig = (repoDir: string): GitSourceConfig => ({
   repositoryUrl: repoDir,
 });
 
-test("documents convert to worker-shaped ingest jobs deterministically", async (t) => {
+it("documents convert to worker-shaped ingest jobs deterministically", async ({
+  onTestFinished,
+}) => {
   const fixture = await createFixtureRepository();
-  t.after(fixture.cleanup);
+  onTestFinished(fixture.cleanup);
   const store = createInMemoryGitSourceStore();
   const config = sourceConfig(fixture.repoDir);
   await Effect.runPromise(
@@ -191,9 +193,11 @@ test("documents convert to worker-shaped ingest jobs deterministically", async (
   assert.equal(nextJob.payload.format, "markdown");
 });
 
-test("a rename yields a fresh version whose job carries the old path", async (t) => {
+it("a rename yields a fresh version whose job carries the old path", async ({
+  onTestFinished,
+}) => {
   const fixture = await createFixtureRepository();
-  t.after(fixture.cleanup);
+  onTestFinished(fixture.cleanup);
   const store = createInMemoryGitSourceStore();
   const config = sourceConfig(fixture.repoDir);
   await Effect.runPromise(
@@ -225,7 +229,7 @@ test("a rename yields a fresh version whose job carries the old path", async (t)
   );
 });
 
-test("a malformed document fails as a typed error, not a throw", async () => {
+it("a malformed document fails as a typed error, not a throw", async () => {
   const error = await Effect.runPromise(Effect.flip(buildIngestJob({})));
   assert.equal(error._tag, "GitSourceError");
   assert.equal(error.kind, "decode");

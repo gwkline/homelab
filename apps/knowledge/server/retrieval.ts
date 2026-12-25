@@ -2,12 +2,12 @@ import { once } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { serve } from "@hono/node-server";
-import { Effect } from "effect";
+import { Effect, ManagedRuntime } from "effect";
 import { FetchHttpClient } from "effect/http";
 
 import { embeddingProviderFromEnv } from "../src/embed/providers.ts";
 import { createJsonLogger } from "../src/shared/log.ts";
-import { createPgPool } from "../src/shared/pg-pool.ts";
+import { sqlLayer, sqlQuery } from "./postgres.ts";
 import { createApp } from "./retrieval/app.ts";
 import { configFromEnv } from "./retrieval/config.ts";
 import {
@@ -57,22 +57,21 @@ const reportEmbeddingModels = async (
 
 try {
   const config = configFromEnv(process.env);
-  const pool =
+  const sql =
     config.databaseUrl === null
       ? null
-      : await createPgPool({
-          applicationName: "knowledge-retrieval",
-          connectionString: config.databaseUrl,
-          max: config.poolMax,
-          onError: (error) => {
-            logger.warn("idle postgres connection failed", {
-              reason: error.message,
-            });
-          },
-          statementTimeoutMs: config.requestTimeoutMs,
-        });
+      : ManagedRuntime.make(
+          await Effect.runPromise(
+            sqlLayer({
+              applicationName: "knowledge-retrieval",
+              max: config.poolMax,
+              statementTimeoutMs: config.requestTimeoutMs,
+              url: config.databaseUrl,
+            })
+          )
+        );
   let store;
-  if (pool === null) {
+  if (sql === null) {
     store = config.seedFile
       ? memoryStoreFromSeedFile(config.seedFile)
       : new MemoryStore({ documents: [] });
@@ -88,7 +87,7 @@ try {
         Effect.provide(FetchHttpClient.layer)
       )
     );
-    const pgStore = new PgRetrievalStore(pool, { provider });
+    const pgStore = new PgRetrievalStore(sqlQuery(sql), { provider });
     if (!pgStore.vectorSearch) {
       logger.warn(
         "no embedding provider configured; every search is served BM25-only",
@@ -115,7 +114,7 @@ try {
       server.close();
       await once(server, "close");
       await app.dispose();
-      await pool?.end();
+      await sql?.dispose();
       process.exit(0);
     } catch (error) {
       logger.error("shutdown failed", {

@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Effect, ManagedRuntime } from "effect";
 import { SqlClient } from "effect/sql";
 
 import { sqlLayer } from "../server/postgres.ts";
@@ -18,6 +18,18 @@ export interface ChunkFixture {
 /** Each fixture document has exactly one version, `<documentId>:v1`. */
 export const fixtureVersionId = (documentId: string): string =>
   `${documentId}:v1`;
+
+export const makeTestSql = async (url: string) =>
+  ManagedRuntime.make(
+    await Effect.runPromise(
+      sqlLayer({
+        applicationName: "knowledge-test",
+        max: 1,
+        statementTimeoutMs: 30_000,
+        url,
+      })
+    )
+  );
 
 /**
  * Inserts raw chunk rows together with the namespace, document, and version

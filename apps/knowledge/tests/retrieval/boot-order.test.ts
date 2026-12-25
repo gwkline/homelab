@@ -3,10 +3,11 @@ import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { createServer } from "node:net";
 import path from "node:path";
-import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { hasLiveDb, withFreshDatabase } from "./live-db.ts";
+import { it } from "@effect/vitest";
+
+import { hasLiveDb, queryDatabase, withFreshDatabase } from "./live-db.ts";
 
 /**
  * Runs the real ingest and retrieval entrypoints: boot order on a fresh,
@@ -131,9 +132,9 @@ const ingestEnv = (url: string): Record<string, string> => ({
   KNOWLEDGE_INGEST_TOKEN: TOKEN,
 });
 
-test(
+it.skipIf(!hasLiveDb)(
   "retrieval first: it waits on an empty database until ingest migrates",
-  { skip: hasLiveDb ? false : "DATABASE_URL is not set", timeout: 120_000 },
+  { timeout: 120_000 },
   async () => {
     await withFreshDatabase(async (url) => {
       const retrieval = await startService(RETRIEVAL_ENTRY, retrievalEnv(url));
@@ -142,13 +143,11 @@ test(
         await waitFor(retrieval, "/healthz", 200);
         assert.equal((await search(retrieval)).status, 503);
 
-        const { default: pg } = await import("pg");
-        const probe = new pg.Pool({ connectionString: url });
-        const tables = await probe.query(
+        const tables = await queryDatabase(
+          url,
           "SELECT count(*)::int AS n FROM pg_tables WHERE schemaname = 'public'"
         );
-        await probe.end();
-        assert.equal(tables.rows[0]?.["n"], 0, "retrieval created nothing");
+        assert.equal(tables[0]?.["n"], 0, "retrieval created nothing");
 
         ingest = await startService(INGEST_ENTRY, ingestEnv(url));
         await waitFor(ingest, "/readyz", 200);
@@ -166,9 +165,9 @@ test(
   }
 );
 
-test(
+it.skipIf(!hasLiveDb)(
   "ingest first, two replicas racing the migration: retrieval serves at once",
-  { skip: hasLiveDb ? false : "DATABASE_URL is not set", timeout: 120_000 },
+  { timeout: 120_000 },
   async () => {
     await withFreshDatabase(async (url) => {
       const replicas = await Promise.all([
@@ -193,7 +192,7 @@ test(
   }
 );
 
-test(
+it(
   "retrieval stays up but NotReady while its database is unreachable",
   {
     timeout: 60_000,
@@ -218,9 +217,9 @@ test(
   }
 );
 
-test(
+it.skipIf(!hasLiveDb)(
   "terminated database connections crash neither service",
-  { skip: hasLiveDb ? false : "DATABASE_URL is not set", timeout: 120_000 },
+  { timeout: 120_000 },
   async () => {
     await withFreshDatabase(async (url) => {
       const ingest = await startService(INGEST_ENTRY, ingestEnv(url));
@@ -232,18 +231,13 @@ test(
         // Leaves idle clients in both pools, the case that used to crash.
         assert.equal((await search(retrieval)).status, 200);
 
-        const { default: pg } = await import("pg");
-        const admin = new pg.Pool({ connectionString: url });
-        const killed = await admin.query(
+        const killed = await queryDatabase(
+          url,
           `SELECT count(pg_terminate_backend(pid))::int AS n FROM pg_stat_activity
            WHERE datname = current_database()
              AND application_name IN ('knowledge-ingest', 'knowledge-retrieval')`
         );
-        await admin.end();
-        assert.ok(
-          Number(killed.rows[0]?.["n"]) >= 2,
-          "both pools held connections"
-        );
+        assert.ok(Number(killed[0]?.["n"]) >= 2, "both pools held connections");
 
         await sleep(1000);
         assert.equal(ingest.process.exitCode, null, ingest.output());

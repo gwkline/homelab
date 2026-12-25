@@ -170,6 +170,7 @@ const execute = (
         exitCode: captured.exitCode,
         stderr: text(captured.stderr),
         stdout: text(captured.stdout),
+        ...(spec.preserveStdoutBytes ? { stdoutBytes: captured.stdout } : {}),
       };
     })
   );

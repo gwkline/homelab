@@ -7,8 +7,10 @@
  * error rather than a `TypeError` thrown from a mapper or a cast over it.
  */
 
-import { Data, Result, Schema } from "effect";
+import { Data, Effect, Result, Schema } from "effect";
+import { isSqlError } from "effect/sql/SqlError";
 
+import type { SqlQuery } from "../postgres.ts";
 import {
   ACTIVE_SYNC_JOB_SQL,
   CLAIM_SQL,
@@ -64,13 +66,6 @@ import {
   StoreUnavailableError,
 } from "./store.ts";
 
-export interface QueueDbClient {
-  query: (
-    text: string,
-    params?: unknown[]
-  ) => Promise<{ rows: Record<string, unknown>[] }>;
-}
-
 export const PgIngestStoreOptionsSchema = Schema.Struct({
   defaultMaxAttempts: Schema.optionalKey(
     Schema.Int.check(Schema.isGreaterThan(0))
@@ -101,8 +96,7 @@ export type IngestStoreDecodeFailure = InstanceType<
 
 const NonEmptyString = Schema.String.check(Schema.isNonEmpty());
 
-// PostgreSQL returns `count()`/`sum()` as `bigint`, which the driver hands
-// over as a string; an `int4` arrives as a number. Both are the same reading.
+// Source aggregates are selected as text; integer columns arrive as numbers.
 const Count = Schema.Union([
   Schema.Natural,
   Schema.NumberFromString.check(
@@ -208,6 +202,9 @@ const decode = <S extends Schema.ConstraintDecoder<unknown>>(
   );
 
 const describe = (error: unknown): string => {
+  if (isSqlError(error) && error.reason.cause instanceof Error) {
+    return error.reason.cause.message;
+  }
   if (error instanceof Error) {
     return error.message;
   }
@@ -217,12 +214,12 @@ const describe = (error: unknown): string => {
 // The driver can throw synchronously or reject; one adapter turns both into
 // the store's own availability error so no raw driver value leaves here.
 const runQuery = async (
-  client: QueueDbClient,
+  query: SqlQuery,
   text: string,
   params: unknown[]
-): Promise<{ rows: Record<string, unknown>[] }> => {
+): Promise<readonly Record<string, unknown>[]> => {
   try {
-    return await client.query(text, params);
+    return await Effect.runPromise(query(text, params));
   } catch (error) {
     throw new StoreUnavailableError({
       message: `ingest store unavailable: ${describe(error)}`,
@@ -379,11 +376,11 @@ const sourceStatusFromRow = (
 export class PgIngestStore implements IngestStore {
   readonly backend = "postgres" as const;
 
-  private readonly client: QueueDbClient;
+  private readonly query: SqlQuery;
   private readonly options: PgIngestStoreOptions;
 
-  constructor(client: QueueDbClient, options: PgIngestStoreOptions = {}) {
-    this.client = client;
+  constructor(query: SqlQuery, options: PgIngestStoreOptions = {}) {
+    this.query = query;
     this.options = options;
   }
 
@@ -400,7 +397,7 @@ export class PgIngestStore implements IngestStore {
   }
 
   async ping(): Promise<void> {
-    await runQuery(this.client, PING_SQL, []);
+    await runQuery(this.query, PING_SQL, []);
   }
 
   async enqueueIngest(request: IngestRequestInput): Promise<EnqueueResult> {
@@ -448,8 +445,7 @@ export class PgIngestStore implements IngestStore {
       throw decodedId.failure;
     }
     const id = decodedId.success;
-    const existing = await runQuery(this.client, SOURCE_BY_ID_SQL, [id]);
-    const [sourceRow] = existing.rows;
+    const [sourceRow] = await runQuery(this.query, SOURCE_BY_ID_SQL, [id]);
     if (sourceRow === undefined) {
       throw new SourceNotFoundError(`unknown source: ${id}`);
     }
@@ -469,11 +465,10 @@ export class PgIngestStore implements IngestStore {
     ) {
       throw new SourceNotFoundError(`unknown source: ${id}`);
     }
-    const active = await runQuery(this.client, ACTIVE_SYNC_JOB_SQL, [
+    const [activeRow] = await runQuery(this.query, ACTIVE_SYNC_JOB_SQL, [
       id,
       source.namespace,
     ]);
-    const [activeRow] = active.rows;
     if (activeRow !== undefined) {
       const record = recordFromRow(activeRow, "active sync job");
       if (Result.isFailure(record)) {
@@ -497,7 +492,7 @@ export class PgIngestStore implements IngestStore {
     source: IngestSourceInput,
     namespace: string
   ): Promise<void> {
-    await runQuery(this.client, SOURCE_UPSERT_SQL, [
+    await runQuery(this.query, SOURCE_UPSERT_SQL, [
       source.sourceId,
       source.kind,
       namespace,
@@ -528,7 +523,7 @@ export class PgIngestStore implements IngestStore {
     const version = decodedPayload.success;
     const id = decodedId.success;
     // Register a minimal source row if absent so the source list shows counts.
-    await runQuery(this.client, SOURCE_INSERT_IF_MISSING_SQL, [
+    await runQuery(this.query, SOURCE_INSERT_IF_MISSING_SQL, [
       id,
       version.source === "git" ? "github" : "url",
       version.namespace,
@@ -564,7 +559,7 @@ export class PgIngestStore implements IngestStore {
       throw maxAttempts.failure;
     }
     const jobId = input.jobId ?? newJobId();
-    const { rows } = await runQuery(this.client, ENQUEUE_JOB_SQL, [
+    const rows = await runQuery(this.query, ENQUEUE_JOB_SQL, [
       jobId,
       input.kind,
       input.idempotencyKey,
@@ -590,7 +585,7 @@ export class PgIngestStore implements IngestStore {
   }
 
   async getJob(jobId: string): Promise<IngestJobRecord | null> {
-    const { rows } = await runQuery(this.client, JOB_BY_ID_SQL, [jobId]);
+    const rows = await runQuery(this.query, JOB_BY_ID_SQL, [jobId]);
     const [row] = rows;
     if (row === undefined) {
       return null;
@@ -605,7 +600,7 @@ export class PgIngestStore implements IngestStore {
   async getSource(
     sourceId: string
   ): Promise<(IngestSourceInput & { namespace: string }) | null> {
-    const { rows } = await runQuery(this.client, SOURCE_BY_ID_SQL, [sourceId]);
+    const rows = await runQuery(this.query, SOURCE_BY_ID_SQL, [sourceId]);
     const [row] = rows;
     if (row === undefined) {
       return null;
@@ -621,7 +616,7 @@ export class PgIngestStore implements IngestStore {
   }
 
   async listSources(namespace?: string): Promise<SourceStatus[]> {
-    const { rows } = await runQuery(this.client, SOURCE_LIST_SQL, [
+    const rows = await runQuery(this.query, SOURCE_LIST_SQL, [
       namespace ?? null,
     ]);
     const sources: SourceStatus[] = [];
@@ -636,14 +631,14 @@ export class PgIngestStore implements IngestStore {
   }
 
   async pruneFinished(retentionDays: number): Promise<number> {
-    const { rows } = await runQuery(this.client, PRUNE_FINISHED_SQL, [
+    const rows = await runQuery(this.query, PRUNE_FINISHED_SQL, [
       retentionDays,
     ]);
     return rows.length;
   }
 
   async recoverStale(leaseSeconds: number): Promise<number> {
-    const { rows } = await runQuery(this.client, RECOVER_STALE_SQL, [
+    const rows = await runQuery(this.query, RECOVER_STALE_SQL, [
       leaseSeconds,
       STALE_RECOVERY_MESSAGE,
     ]);
@@ -660,7 +655,7 @@ export class PgIngestStore implements IngestStore {
     if (Result.isFailure(decodedRequest)) {
       throw decodedRequest.failure;
     }
-    const { rows } = await runQuery(this.client, CLAIM_SQL, [
+    const rows = await runQuery(this.query, CLAIM_SQL, [
       decodedRequest.success.workerId,
       decodedRequest.success.limit,
     ]);
@@ -699,7 +694,7 @@ export class PgIngestStore implements IngestStore {
     if (jobIds.length === 0) {
       return;
     }
-    await runQuery(this.client, HEARTBEAT_SQL, [jobIds, workerId]);
+    await runQuery(this.query, HEARTBEAT_SQL, [jobIds, workerId]);
   }
 
   async complete(
@@ -716,7 +711,7 @@ export class PgIngestStore implements IngestStore {
     if (Result.isFailure(decodedOutcome)) {
       throw decodedOutcome.failure;
     }
-    const { rows } = await runQuery(this.client, COMPLETE_SQL, [
+    const rows = await runQuery(this.query, COMPLETE_SQL, [
       jobId,
       JSON.stringify(decodedOutcome.success),
       workerId,
@@ -730,7 +725,7 @@ export class PgIngestStore implements IngestStore {
     error: string,
     retryDelaySeconds: number
   ): Promise<JobState | null> {
-    const { rows } = await runQuery(this.client, FAIL_SQL, [
+    const rows = await runQuery(this.query, FAIL_SQL, [
       jobId,
       error,
       retryDelaySeconds,
@@ -761,7 +756,7 @@ export class PgIngestStore implements IngestStore {
       throw decodedPayload.failure;
     }
     const document = decodedPayload.success;
-    const { rows } = await runQuery(this.client, PUBLISH_DOCUMENT_SQL, [
+    const rows = await runQuery(this.query, PUBLISH_DOCUMENT_SQL, [
       documentIdFor(
         document.namespace,
         document.source.sourceId,

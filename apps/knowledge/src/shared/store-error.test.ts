@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+
+import { it } from "@effect/vitest";
 
 import { StoreUnavailableError, storeUnavailable } from "./store-error.ts";
 
-test("a store failure keeps its name, message, and type", () => {
+it("a store failure keeps its name, message, and type", () => {
   const error = storeUnavailable("database down");
 
   assert.equal(error.name, "StoreUnavailableError");

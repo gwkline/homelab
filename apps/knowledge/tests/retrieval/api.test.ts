@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { test } from "node:test";
+
+import { it } from "@effect/vitest";
 
 import { createApp } from "../../server/retrieval/app.ts";
 import { baseConfig } from "../../server/retrieval/config.ts";
@@ -102,14 +103,14 @@ const search = async (
   };
 };
 
-test("healthz answers without auth", async () => {
+it("healthz answers without auth", async () => {
   const { app } = harness();
   const res = await app.request("/healthz");
   assert.equal(res.status, 200);
   assert.deepEqual(await res.json(), { status: "ok" });
 });
 
-test("v1 routes reject missing or invalid bearer tokens", async () => {
+it("v1 routes reject missing or invalid bearer tokens", async () => {
   const { app } = harness();
   const noAuth = await app.request("/v1/search", {
     body: JSON.stringify({ query: "restart postgres" }),
@@ -130,7 +131,7 @@ test("v1 routes reject missing or invalid bearer tokens", async () => {
   assert.equal(sources.status, 401, "the passthrough routes are guarded too");
 });
 
-test("hybrid search returns cited, ranked results", async () => {
+it("hybrid search returns cited, ranked results", async () => {
   const h = harness();
   const { status, body } = await search(h, {
     query: "restart postgres primary",
@@ -154,7 +155,7 @@ test("hybrid search returns cited, ranked results", async () => {
   assert.equal(provenance["ingestionEventId"], "evt-1");
 });
 
-test("bm25 mode ranks without embeddings and validates input", async () => {
+it("bm25 mode ranks without embeddings and validates input", async () => {
   const h = harness();
   const ok = await search(h, {
     mode: "bm25",
@@ -178,14 +179,14 @@ test("bm25 mode ranks without embeddings and validates input", async () => {
   assert.equal(badNamespace.status, 422);
 });
 
-test("unanswerable queries return an empty result, never fabricated hits", async () => {
+it("unanswerable queries return an empty result, never fabricated hits", async () => {
   const h = harness();
   const { status, body } = await search(h, { query: "quantum chromodynamics" });
   assert.equal(status, 200);
   assert.equal((body["results"] as unknown[]).length, 0);
 });
 
-test("sources passthrough answers 503 when the ingest API is unset", async () => {
+it("sources passthrough answers 503 when the ingest API is unset", async () => {
   const h = harness();
   const sources = await h.app.request("/v1/sources", { headers: bearer() });
   assert.equal(sources.status, 503);
@@ -204,7 +205,7 @@ test("sources passthrough answers 503 when the ingest API is unset", async () =>
   assert.equal(publish.status, 503);
 });
 
-test("sources and sync-jobs passthrough proxies the ingest API verbatim", async () => {
+it("sources and sync-jobs passthrough proxies the ingest API verbatim", async () => {
   const seen: { auth: string | undefined; path: string }[] = [];
   const stub = createServer((req, res) => {
     seen.push({ auth: req.headers.authorization, path: req.url ?? "" });
@@ -335,7 +336,7 @@ test("sources and sync-jobs passthrough proxies the ingest API verbatim", async 
   }
 });
 
-test("passthrough ids are validated before proxying", async () => {
+it("passthrough ids are validated before proxying", async () => {
   const h = harness({ ingestBaseUrl: "http://127.0.0.1:1" });
   const badSync = await h.app.request("/v1/sources/..%2Fetc/sync", {
     headers: bearer(),
@@ -348,7 +349,7 @@ test("passthrough ids are validated before proxying", async () => {
   assert.equal(badJob.status, 422);
 });
 
-test("without a real embedding model every search is BM25 and says so", async () => {
+it("without a real embedding model every search is BM25 and says so", async () => {
   const memory = new MemoryStore({ documents: documents() });
   let embedded = 0;
   const store: RetrievalStore = {
@@ -393,7 +394,7 @@ test("without a real embedding model every search is BM25 and says so", async ()
   );
 });
 
-test("metrics report an enabled vector channel and answer 503 when the store fails", async () => {
+it("metrics report an enabled vector channel and answer 503 when the store fails", async () => {
   const { app } = harness();
   const enabled = await (await app.request("/metrics")).text();
   assert.match(enabled, /^knowledge_vector_search_enabled 1$/mu);
@@ -411,7 +412,7 @@ test("metrics report an enabled vector channel and answer 503 when the store fai
   assert.equal((await down.request("/metrics")).status, 503);
 });
 
-test("readyz follows the store's database check; healthz never does", async () => {
+it("readyz follows the store's database check; healthz never does", async () => {
   let healthy = true;
   const store: RetrievalStore = {
     ping: () =>
@@ -433,7 +434,7 @@ test("readyz follows the store's database check; healthz never does", async () =
   assert.equal((await app.request("/healthz")).status, 200);
 });
 
-test("the scoped token searches and reaches exactly the source management routes", async () => {
+it("the scoped token searches and reaches exactly the source management routes", async () => {
   const searchToken = "retrieval-search-token-0987654321";
   const app = createApp({
     config: baseConfig(TOKEN, { searchNamespace: "default", searchToken }),

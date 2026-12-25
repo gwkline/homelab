@@ -73,7 +73,9 @@ const fromProcess = (error: ProcessError): GitPlumbingError =>
 // timeout or output cap, never a zero or negative one.
 const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
 
-const TokenSchema = Schema.String.check(Schema.isPattern(/^\S{8,512}$/u));
+export const GitTokenSchema = Schema.String.check(
+  Schema.isPattern(/^\S{8,512}$/u)
+);
 
 // A directory is never allowed to look like an option, and a path that git
 // would read as more than one line is not a path.
@@ -112,7 +114,7 @@ const commonFields = {
   repositoryUrl: RepositoryUrlSchema,
   sshCommand: Schema.optionalKey(Schema.NonEmptyString),
   timeoutMs: Schema.optionalKey(Positive),
-  token: Schema.optionalKey(TokenSchema),
+  token: Schema.optionalKey(GitTokenSchema),
 };
 
 export const CommonOptionsSchema = Schema.Struct(commonFields);
@@ -170,7 +172,11 @@ export type LsTreeOptions = typeof LsTreeOptionsSchema.Type;
 
 export const RevParseOptionsSchema = Schema.Struct({
   ...commonFields,
-  candidate: RevisionSchema,
+  candidate: Schema.String.check(
+    Schema.isPattern(
+      /^(?!-)(?:refs\/remotes\/origin\/)?[^\s\0]{1,256}(?:\^\{commit\})?$/u
+    )
+  ),
 });
 export type RevParseOptions = typeof RevParseOptionsSchema.Type;
 
@@ -459,7 +465,8 @@ const runGit = (
   context: ResolvedContext,
   args: readonly string[],
   acceptNonZero: boolean,
-  cwd?: string
+  cwd?: string,
+  preserveStdoutBytes = false
 ): Effect.Effect<CommandResult, GitPlumbingError> =>
   Effect.gen(function* run() {
     const auth = gitEnvironment(
@@ -472,6 +479,7 @@ const runGit = (
       args: [...args],
       command: "git",
       env: auth.env,
+      ...(preserveStdoutBytes ? { preserveStdoutBytes: true } : {}),
       ...(cwd === undefined ? {} : { cwd }),
       ...(Object.keys(auth.secrets).length === 0
         ? {}
@@ -633,7 +641,8 @@ export class GitPlumbing extends Context.Service<
             context,
             args,
             false,
-            context.directory
+            context.directory,
+            decoded.type === "blob" || decoded.type === undefined
           );
         });
 

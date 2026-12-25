@@ -4,9 +4,9 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
+import { it } from "@effect/vitest";
 import { Effect } from "effect";
 
 import { parseLsTreeOutput } from "../../src/git/plumbing.ts";
@@ -183,7 +183,7 @@ const configFailure = (config: GitSourceConfig): Promise<GitSourceError> =>
 const matches = (pattern: string, filePath: string): Promise<boolean> =>
   Effect.runPromise(matchGitPath(pattern, filePath));
 
-test("config validation: urls, refs, namespace, patterns, token", async () => {
+it("config validation: urls, refs, namespace, patterns, token", async () => {
   const resolved = await Effect.runPromise(
     resolveGitSourceConfig({
       namespace: "docs",
@@ -253,7 +253,7 @@ test("config validation: urls, refs, namespace, patterns, token", async () => {
   }
 });
 
-test("document ids are deterministic, UUID-shaped, and path-scoped", () => {
+it("document ids are deterministic, UUID-shaped, and path-scoped", () => {
   const first = documentIdFor("ns", "README.md");
   const again = documentIdFor("ns", "README.md");
   const other = documentIdFor("ns", "docs/README.md");
@@ -265,7 +265,7 @@ test("document ids are deterministic, UUID-shaped, and path-scoped", () => {
   );
 });
 
-test("source keys separate namespace, repository, and ref", () => {
+it("source keys separate namespace, repository, and ref", () => {
   const base = { namespace: "n", ref: "main", repositoryUrl: "/tmp/r" };
   assert.equal(deriveSourceKey(base), deriveSourceKey({ ...base }));
   assert.notEqual(
@@ -274,7 +274,7 @@ test("source keys separate namespace, repository, and ref", () => {
   );
 });
 
-test("glob matching covers **, dir subtrees, bare names, and anchoring", async () => {
+it("glob matching covers **, dir subtrees, bare names, and anchoring", async () => {
   assert.equal(await matches("**", "any/where.md"), true);
   assert.equal(await matches("*.md", "docs/a.md"), true);
   assert.equal(await matches("*.md", "docs/a.txt"), false);
@@ -299,7 +299,7 @@ test("glob matching covers **, dir subtrees, bare names, and anchoring", async (
   assert.equal(error.kind, "pattern");
 });
 
-test("defaults exclude vendored, generated, lockfiles, binaries, and secrets", () => {
+it("defaults exclude vendored, generated, lockfiles, binaries, and secrets", () => {
   // Binary payloads are excluded later, at assessment time.
   for (const excluded of [
     "package-lock.json",
@@ -337,14 +337,14 @@ test("defaults exclude vendored, generated, lockfiles, binaries, and secrets", (
   assert.ok(DEFAULT_EXCLUDE_PATTERNS.includes("node_modules"));
 });
 
-test("secret-name detection applies in every mode", () => {
+it("secret-name detection applies in every mode", () => {
   assert.equal(looksSecretNamed(".env"), true);
   assert.equal(looksSecretNamed("config/.env.production"), true);
   assert.equal(looksSecretNamed("secrets/api.txt"), true);
   assert.equal(looksSecretNamed("src/app.ts"), false);
 });
 
-test("binary detection: extensions, NUL bytes, and mojibake ratio", () => {
+it("binary detection: extensions, NUL bytes, and mojibake ratio", () => {
   assert.equal(isBinaryExtension("logo.png"), true);
   assert.equal(isBinaryExtension("notes.txt"), false);
   assert.equal(sniffBinary(PNG_BYTES), true);
@@ -353,7 +353,7 @@ test("binary detection: extensions, NUL bytes, and mojibake ratio", () => {
   assert.equal(sniffBinary(latin1), true);
 });
 
-test("blob assessment gates: empty, too-large, secret, binary, text", () => {
+it("blob assessment gates: empty, too-large, secret, binary, text", () => {
   assert.deepEqual(assessBlob("empty.txt", Uint8Array.of(), 1000), {
     kind: "empty",
   });
@@ -386,7 +386,7 @@ test("blob assessment gates: empty, too-large, secret, binary, text", () => {
   );
 });
 
-test("content classification separates markdown, code, and plain text", () => {
+it("content classification separates markdown, code, and plain text", () => {
   assert.deepEqual(classifyContent("README.md"), {
     contentKind: "markdown",
     language: "markdown",
@@ -405,7 +405,7 @@ test("content classification separates markdown, code, and plain text", () => {
   });
 });
 
-test("canonical URLs are commit-pinned per forge and file:// for local", async () => {
+it("canonical URLs are commit-pinned per forge and file:// for local", async () => {
   const sha = "a".repeat(40);
   const url = (repositoryUrl: string, filePath: string): Promise<string> =>
     Effect.runPromise(canonicalSourceUrl(repositoryUrl, sha, filePath));
@@ -432,7 +432,7 @@ test("canonical URLs are commit-pinned per forge and file:// for local", async (
   );
 });
 
-test("tree filtering: include, exclude, and default exclusions compose", async () => {
+it("tree filtering: include, exclude, and default exclusions compose", async () => {
   const resolved = await Effect.runPromise(
     resolveGitSourceConfig({
       exclude: ["src/legacy/**"],
@@ -456,7 +456,7 @@ test("tree filtering: include, exclude, and default exclusions compose", async (
   assert.equal(filtered.excluded, 2);
 });
 
-test("plan diffs add/change/delete/rename and skips unchanged blobs", async () => {
+it("plan diffs add/change/delete/rename and skips unchanged blobs", async () => {
   const manifest = {
     commitSha: "a".repeat(40),
     entries: {
@@ -498,7 +498,7 @@ test("plan diffs add/change/delete/rename and skips unchanged blobs", async () =
   assert.deepEqual(await runPlan(), ops);
 });
 
-test("plan keeps copies as separate adds (same blob, both paths live)", async () => {
+it("plan keeps copies as separate adds (same blob, both paths live)", async () => {
   const ops = await Effect.runPromise(
     planGitSource(
       { commitSha: null, entries: {}, sourceKey: "k" },
@@ -517,9 +517,11 @@ test("plan keeps copies as separate adds (same blob, both paths live)", async ()
   assert.notEqual(ops[0]?.documentId, ops[1]?.documentId);
 });
 
-test("fixture repo: first sync ingests selected files with full provenance", async (t) => {
+it("fixture repo: first sync ingests selected files with full provenance", async ({
+  onTestFinished,
+}) => {
   const fixture = await createFixtureRepository();
-  t.after(fixture.cleanup);
+  onTestFinished(fixture.cleanup);
   const store = createInMemoryGitSourceStore();
   const repository = makeRepository(fixture.repoDir);
   const report = await Effect.runPromise(
@@ -586,9 +588,11 @@ test("fixture repo: first sync ingests selected files with full provenance", asy
   );
 });
 
-test("resync with no changes skips every blob and rewrites nothing", async (t) => {
+it("resync with no changes skips every blob and rewrites nothing", async ({
+  onTestFinished,
+}) => {
   const fixture = await createFixtureRepository();
-  t.after(fixture.cleanup);
+  onTestFinished(fixture.cleanup);
   const store = createInMemoryGitSourceStore();
   const repository = makeRepository(fixture.repoDir);
   const config = sourceConfig(fixture.repoDir);
@@ -619,9 +623,11 @@ test("resync with no changes skips every blob and rewrites nothing", async (t) =
   assert.equal(store.tombstones.length, 0);
 });
 
-test("fixture repo: add/change/delete/rename across syncs", async (t) => {
+it("fixture repo: add/change/delete/rename across syncs", async ({
+  onTestFinished,
+}) => {
   const fixture = await createFixtureRepository();
-  t.after(fixture.cleanup);
+  onTestFinished(fixture.cleanup);
   const store = createInMemoryGitSourceStore();
   const config = sourceConfig(fixture.repoDir);
   await Effect.runPromise(
@@ -740,9 +746,11 @@ test("fixture repo: add/change/delete/rename across syncs", async (t) => {
   assert.equal(store.tombstones.length, tombstoneCount);
 });
 
-test("include patterns scope a namespace without touching other sources", async (t) => {
+it("include patterns scope a namespace without touching other sources", async ({
+  onTestFinished,
+}) => {
   const fixture = await createFixtureRepository();
-  t.after(fixture.cleanup);
+  onTestFinished(fixture.cleanup);
   const store = createInMemoryGitSourceStore();
   const report = await Effect.runPromise(
     syncGitSource(
@@ -763,9 +771,11 @@ test("include patterns scope a namespace without touching other sources", async 
   );
 });
 
-test("secret and binary detection survives applyDefaultExcludes: false", async (t) => {
+it("secret and binary detection survives applyDefaultExcludes: false", async ({
+  onTestFinished,
+}) => {
   const fixture = await createFixtureRepository();
-  t.after(fixture.cleanup);
+  onTestFinished(fixture.cleanup);
   const store = createInMemoryGitSourceStore();
   const report = await Effect.runPromise(
     syncGitSource(
@@ -784,9 +794,11 @@ test("secret and binary detection survives applyDefaultExcludes: false", async (
   assert.equal(store.documents.has(documentIdFor(NAMESPACE, ".env")), false);
 });
 
-test("oversized blobs are skipped as too-large without ingestion", async (t) => {
+it("oversized blobs are skipped as too-large without ingestion", async ({
+  onTestFinished,
+}) => {
   const fixture = await createFixtureRepository();
-  t.after(fixture.cleanup);
+  onTestFinished(fixture.cleanup);
   const store = createInMemoryGitSourceStore();
   const report = await Effect.runPromise(
     syncGitSource(
@@ -804,7 +816,7 @@ test("oversized blobs are skipped as too-large without ingestion", async (t) => 
   assert.equal(store.documents.size, 0);
 });
 
-test("URL-embedded credentials are rejected in every form", async () => {
+it("URL-embedded credentials are rejected in every form", async () => {
   for (const url of [
     "https://user:token@github.com/owner/repo.git",
     "https://token@github.com/owner/repo.git",
@@ -822,7 +834,7 @@ test("URL-embedded credentials are rejected in every form", async () => {
   }
 });
 
-test("a large change streams through a bounded read window", async () => {
+it("a large change streams through a bounded read window", async () => {
   // 96 changed files of 768 KiB each: ~72 MiB if read all at once.
   const files = 96;
   const blobBytes = 768 * 1024;

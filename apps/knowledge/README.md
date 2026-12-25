@@ -4,7 +4,7 @@ Hybrid retrieval library for the homelab knowledge base: ingest sources into Pos
 
 The two services live here too, built into one image (`Dockerfile`) with one bundle per entrypoint; each Deployment picks its own (see `deploy/knowledge/README.md`):
 
-- **`server/ingest.ts`** (`server/ingest/`) runs the durable queue: `source_sync` jobs call `src/git-source.ts`, and `document-version` jobs call `processDocumentVersion`. `document-version` jobs come from git syncs or from `POST /v1/ingest/version`, which accepts inline content and derives the same document identity a git sync would have.
+- **`server/ingest.ts`** (`server/ingest/`) runs the durable queue: `source_sync` jobs call `src/git/`, and `document-version` jobs call `processDocumentVersion`. `document-version` jobs come from git syncs or from `POST /v1/ingest/version`, which accepts inline content and derives the same document identity a git sync would have.
 - **`server/retrieval.ts`** (`server/retrieval/`) serves `POST /v1/search` using the channel queries here and RRF fusion. Without `DATABASE_URL` it falls back to an in-memory store.
 
 Shared HTTP, auth, logging and store errors are in `src/`. The bundles inline everything except `pg`, the one runtime dependency in `package.json`.
@@ -33,7 +33,7 @@ DATABASE_URL=postgresql://postgres:knowledge@localhost:5432/knowledge \
 | File | Role |
 | --- | --- |
 | `src/schema/` | Every table and index, as numbered migrations that knowledge-ingest applies under an advisory lock; retrieval only checks the applied version. Also the corpus statement builders. |
-| `src/git-source.ts` | Incremental Git sync into whole-file documents, emitted as `document-version` ingest jobs. |
+| `src/git/` | Incremental Git sync into whole-file documents, emitted as `document-version` ingest jobs. |
 | `src/chunk/` | Deterministic markdown/code/text chunking with citation anchors. |
 | `src/embed/` | Embedding providers plus a batched, bounded, retrying request engine. |
 | `src/ingest/` | Chunk, embed, and persist one document version. |
@@ -41,7 +41,7 @@ DATABASE_URL=postgresql://postgres:knowledge@localhost:5432/knowledge \
 | `src/search/pgvector.ts` | Semantic channel over a partial HNSW cosine index. |
 | `src/search/fusion.ts` | Reciprocal Rank Fusion, used by `/v1/search` and the eval. |
 | `server/postgres.ts` | The `@homelab/pg` client ingest runs migrations and writes on. |
-| `src/shared/pg-pool.ts` | The `pg` pool behind the job queue and retrieval: size, connection and statement timeouts, and an idle-error listener. |
+| `server/postgres.ts` | Configures the shared Effect SQL layer for ingest and retrieval via `@homelab/pg`. |
 | `src/shared/` | Bearer check, request id, JSON logger, and the 503 store error, shared by both services. |
 
 ## Key contracts

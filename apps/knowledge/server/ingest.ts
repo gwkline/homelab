@@ -9,7 +9,6 @@ import {
   migrateKnowledgeSchema,
 } from "../src/schema/index.ts";
 import { createJsonLogger } from "../src/shared/log.ts";
-import { createPgPool } from "../src/shared/pg-pool.ts";
 import { createApp } from "./ingest/app.ts";
 import { ingestConfigFromEnv } from "./ingest/config.ts";
 import { createMemoryManifestStore } from "./ingest/git-sync.ts";
@@ -25,7 +24,7 @@ import {
   pipelineConfigFromEnv,
 } from "./ingest/pipeline-worker.ts";
 import { startWorker } from "./ingest/worker.ts";
-import { sqlLayer } from "./postgres.ts";
+import { sqlLayer, sqlQuery } from "./postgres.ts";
 
 const logger = createJsonLogger();
 
@@ -56,27 +55,6 @@ const program = Effect.gen(function* runIngest() {
   const config = yield* ingestConfigFromEnv(process.env);
   const { databaseUrl } = config;
 
-  const pool =
-    databaseUrl === null
-      ? null
-      : yield* Effect.tryPromise({
-          catch: (cause) => startupError(messageOf(cause)),
-          try: () =>
-            createPgPool({
-              applicationName: "knowledge-ingest",
-              connectionString: databaseUrl,
-              max: config.pool.max,
-              onError: (error) => {
-                logger.warn("idle postgres connection failed", {
-                  reason: error.message,
-                });
-              },
-              statementTimeoutMs: config.pool.statementTimeoutMs,
-            }),
-        });
-
-  // The sink and migrations run on the Effect SQL client; the queue store
-  // above keeps its own `pg` pool.
   const sql =
     databaseUrl === null
       ? null
@@ -104,9 +82,9 @@ const program = Effect.gen(function* runIngest() {
           log: (entry) => logger.info("sink", entry),
         });
   const store =
-    pool === null
+    sql === null
       ? createMemoryIngestStore({ maxAttempts: config.worker.maxAttempts })
-      : new PgIngestStore(pool, {
+      : new PgIngestStore(sqlQuery(sql), {
           defaultMaxAttempts: config.worker.maxAttempts,
         });
   const sink = pgSink ?? createMemoryPipelineSink();
@@ -175,7 +153,6 @@ const program = Effect.gen(function* runIngest() {
     try: async () => {
       server.close();
       await Promise.all([worker?.stop(), once(server, "close")]);
-      await pool?.end();
       await sql?.dispose();
       await app.dispose();
     },

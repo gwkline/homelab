@@ -4,9 +4,12 @@
  * binary blobs fail loudly instead of being ingested.
  */
 
-import { Data, Result, Schema } from "effect";
+import { Data, Effect, Result, Schema } from "effect";
 
-import { openGitRepository } from "../../src/git-source.ts";
+import {
+  GitRepositoryLive,
+  openGitRepository,
+} from "../../src/git/repository.ts";
 import {
   assessBlob,
   classifyContent,
@@ -98,27 +101,30 @@ export const readGitHubBlob = async (
   }
   const input = decoded.success;
   const repositoryUrl = normalizeUrl(input);
-  const repository = await openGitRepository({ repositoryUrl });
-  const commitSha = await repository.resolveCommit(input.ref);
-  const entry = await repository.findBlob(commitSha, input.path);
-  if (entry === null) {
-    throw gitFetchError(
-      "repository",
-      `git-fetch: path ${JSON.stringify(input.path)} not found at ${input.ref}`
-    );
-  }
   const maxBlobBytes = input.maxBlobBytes ?? DEFAULT_MAX_BLOB_BYTES;
-  if (entry.size !== null && entry.size > maxBlobBytes) {
-    throw gitFetchError(
-      "repository",
-      `git-fetch: ${input.path} is not ingestable text (too-large)`
-    );
-  }
-  const assessment = assessBlob(
-    input.path,
-    await repository.readBlob(entry.blobHash),
-    maxBlobBytes
+  const fetched = await Effect.runPromise(
+    Effect.gen(function* read() {
+      const repository = yield* openGitRepository({ repositoryUrl });
+      const commitSha = yield* repository.resolveCommit(input.ref);
+      const entry = yield* repository.findBlob(commitSha, input.path);
+      if (entry === null) {
+        return yield* gitFetchError(
+          "repository",
+          `git-fetch: path ${JSON.stringify(input.path)} not found at ${input.ref}`
+        );
+      }
+      const assessment =
+        entry.size !== null && entry.size > maxBlobBytes
+          ? { kind: "too-large" as const }
+          : assessBlob(
+              input.path,
+              yield* repository.readBlob(entry.blobHash),
+              maxBlobBytes
+            );
+      return { assessment, commitSha };
+    }).pipe(Effect.provide(GitRepositoryLive))
   );
+  const { assessment, commitSha } = fetched;
   if (assessment.kind !== "text") {
     throw gitFetchError(
       "repository",

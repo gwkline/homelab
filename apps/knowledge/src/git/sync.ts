@@ -19,7 +19,11 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { Data, Effect, Schema } from "effect";
 
-import { GitTreeEntrySchema, normalizeRepositoryUrl } from "./plumbing.ts";
+import {
+  GitTokenSchema,
+  GitTreeEntrySchema,
+  normalizeRepositoryUrl,
+} from "./plumbing.ts";
 import type { GitTreeEntry } from "./plumbing.ts";
 
 export type { GitTreeEntry } from "./plumbing.ts";
@@ -81,15 +85,16 @@ const NamespaceSchema = Schema.String.check(
   Schema.isPattern(/^[\w.-]{1,128}$/u)
 );
 
-const ShaSchema = Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/u));
-
-const TokenSchema = Schema.String.check(Schema.isPattern(/^\S{8,512}$/u));
+export const GitObjectShaSchema = Schema.String.check(
+  Schema.isPattern(/^[0-9a-f]{40}$/u)
+);
+const ShaSchema = GitObjectShaSchema;
 
 const PositiveInteger = Schema.Int.check(Schema.isGreaterThan(0));
 
 // Refs are the only caller-controlled git argument; reject option smuggling
 // and revision syntax that would make one ref mean more than one revision.
-const GitRefSchema = Schema.String.check(
+export const GitRefSchema = Schema.String.check(
   Schema.isPattern(
     /^(?!-)(?!\/)(?!.*\.\.)(?!.*@\{)(?!.*[~^:?*[\]\\])(?!.*\/$)(?!.*\.$)(?!.*\.lock$)[^\s\0]{1,256}$/u
   )
@@ -217,7 +222,7 @@ export const resolveGitSourceConfig = (
       input.token === undefined || input.token === null
         ? null
         : yield* decodeConfig(
-            TokenSchema,
+            GitTokenSchema,
             input.token,
             "token must be a whitespace-free string (8-512 chars)"
           );

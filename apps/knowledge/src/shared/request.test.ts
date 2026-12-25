@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+
+import { it } from "@effect/vitest";
 
 import { requestLogFields } from "./request.ts";
 
-test("the completion log names the request and strips its query", () => {
+it("the completion log names the request and strips its query", () => {
   const fields = requestLogFields(
     { method: "POST", originalUrl: "/v1/search?q=private-text" },
     { status: 200 },

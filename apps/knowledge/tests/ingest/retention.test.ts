@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+
+import { it } from "@effect/vitest";
 
 import { createFixtureHandler } from "../../server/ingest/fixture-worker.ts";
 import { createMemoryIngestStore } from "../../server/ingest/memory-store.ts";
@@ -22,7 +23,7 @@ import {
 const DAY_MS = 86_400_000;
 const DROP_CONTENT = /payload #- '\{documentVersion,content\}'/u;
 
-test("every terminal transition drops the job's document text; retries keep it", () => {
+it("every terminal transition drops the job's document text; retries keep it", () => {
   assert.match(COMPLETE_SQL, DROP_CONTENT);
   for (const sql of [FAIL_SQL, RECOVER_STALE_SQL]) {
     assert.match(
@@ -32,7 +33,7 @@ test("every terminal transition drops the job's document text; retries keep it",
   }
 });
 
-test("the prune deletes old finished jobs but spares each source's latest", () => {
+it("the prune deletes old finished jobs but spares each source's latest", () => {
   assert.match(
     PRUNE_FINISHED_SQL,
     /finished_at < now\(\) - make_interval\(days => \$1\)/u
@@ -47,7 +48,7 @@ const input = (n: number) =>
     externalId: `docs/${n}.md`,
   });
 
-test("old finished jobs are pruned; the source keeps its last sync and last error", async () => {
+it("old finished jobs are pruned; the source keeps its last sync and last error", async () => {
   const clock = createTestClock();
   const store = createMemoryIngestStore({ maxAttempts: 1, now: clock.now });
   const deps: WorkerDeps = {
@@ -79,7 +80,7 @@ test("old finished jobs are pruned; the source keeps its last sync and last erro
   assert.equal(await store.pruneFinished(14), 0, "a second prune is a no-op");
 });
 
-test("the worker prunes at most once per interval", async () => {
+it("the worker prunes at most once per interval", async () => {
   const store = createMemoryIngestStore();
   const retentions: number[] = [];
   const counting: IngestStore = Object.assign(Object.create(store), {

@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+
+import { it } from "@effect/vitest";
+import { Effect } from "effect";
 
 import {
   IngestStoreDecodeError,
   PgIngestStore,
 } from "../../server/ingest/pg-store.ts";
-import type { QueueDbClient } from "../../server/ingest/pg-store.ts";
 import {
   ACTIVE_SYNC_JOB_SQL,
   CLAIM_SQL,
@@ -30,6 +31,7 @@ import {
   SourceNotFoundError,
   StoreUnavailableError,
 } from "../../server/ingest/store.ts";
+import type { SqlQuery } from "../../server/postgres.ts";
 import { makeIngestInput } from "./helpers.ts";
 
 interface Call {
@@ -41,15 +43,14 @@ type Answer = { rows: Record<string, unknown>[] } | Error;
 
 const fakeClient = (respond: (text: string, params: unknown[]) => Answer) => {
   const calls: Call[] = [];
-  const client: QueueDbClient = {
-    query: (text, params = []) => {
-      calls.push({ params, text });
-      const answer = respond(text, params);
+  const client: SqlQuery = (text, params = []) =>
+    Effect.suspend(() => {
+      calls.push({ params: [...params], text });
+      const answer = respond(text, [...params]);
       return answer instanceof Error
-        ? Promise.reject(answer)
-        : Promise.resolve(answer);
-    },
-  };
+        ? Effect.fail(answer)
+        : Effect.succeed(answer.rows);
+    });
   return { calls, client };
 };
 
@@ -107,7 +108,7 @@ const sourceRow = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
-test("ping runs the readiness statement and maps a driver failure to StoreUnavailableError", async () => {
+it("ping runs the readiness statement and maps a driver failure to StoreUnavailableError", async () => {
   const ok = fakeClient(() => ({ rows: [{ ok: 1 }] }));
   await new PgIngestStore(ok.client).ping();
   assert.equal(ok.calls.length, 1);
@@ -122,7 +123,7 @@ test("ping runs the readiness statement and maps a driver failure to StoreUnavai
   );
 });
 
-test("enqueueIngest upserts the source then enqueues one derived document job", async () => {
+it("enqueueIngest upserts the source then enqueues one derived document job", async () => {
   const { calls, client } = fakeClient((text) => {
     if (text === SOURCE_UPSERT_SQL) {
       return { rows: [] };
@@ -147,7 +148,7 @@ test("enqueueIngest upserts the source then enqueues one derived document job", 
   assert.equal(calls[1]?.params[4], input.namespace);
 });
 
-test("enqueueIngest reports a duplicate when the idempotency key already won", async () => {
+it("enqueueIngest reports a duplicate when the idempotency key already won", async () => {
   const { client } = fakeClient((text) =>
     text === ENQUEUE_JOB_SQL
       ? { rows: [jobRow({ duplicate: true })] }
@@ -159,7 +160,7 @@ test("enqueueIngest reports a duplicate when the idempotency key already won", a
   assert.equal(result.duplicate, true);
 });
 
-test("enqueueSourceSync refuses an unknown source with SourceNotFoundError", async () => {
+it("enqueueSourceSync refuses an unknown source with SourceNotFoundError", async () => {
   const { client } = fakeClient(() => ({ rows: [] }));
   await assert.rejects(
     new PgIngestStore(client).enqueueSourceSync("missing"),
@@ -167,7 +168,7 @@ test("enqueueSourceSync refuses an unknown source with SourceNotFoundError", asy
   );
 });
 
-test("enqueueSourceSync returns the active sync job as a duplicate", async () => {
+it("enqueueSourceSync returns the active sync job as a duplicate", async () => {
   const { calls, client } = fakeClient((text) => {
     if (text === SOURCE_BY_ID_SQL) {
       return { rows: [sourceRow()] };
@@ -198,7 +199,7 @@ test("enqueueSourceSync returns the active sync job as a duplicate", async () =>
   );
 });
 
-test("enqueueSourceSync enqueues a fresh sync with the source namespace", async () => {
+it("enqueueSourceSync enqueues a fresh sync with the source namespace", async () => {
   const { calls, client } = fakeClient((text) => {
     if (text === SOURCE_BY_ID_SQL) {
       return { rows: [sourceRow()] };
@@ -227,7 +228,7 @@ test("enqueueSourceSync enqueues a fresh sync with the source namespace", async 
   assert.equal(enqueue?.params[4], "homelab-docs");
 });
 
-test("enqueueDocumentVersion registers a minimal source and reuses the deterministic job id", async () => {
+it("enqueueDocumentVersion registers a minimal source and reuses the deterministic job id", async () => {
   const payload = {
     content: "# Runbook\n",
     documentId: "doc-1",
@@ -267,7 +268,7 @@ test("enqueueDocumentVersion registers a minimal source and reuses the determini
   assert.equal(enqueue?.params[2], deriveDocumentVersionKey(payload));
 });
 
-test("getJob maps a row and is null when absent", async () => {
+it("getJob maps a row and is null when absent", async () => {
   const present = fakeClient(() => ({ rows: [jobRow({ id: "job-9" })] }));
   const job = await new PgIngestStore(present.client).getJob("job-9");
   assert.equal(job?.jobId, "job-9");
@@ -277,7 +278,7 @@ test("getJob maps a row and is null when absent", async () => {
   assert.equal(await new PgIngestStore(absent.client).getJob("missing"), null);
 });
 
-test("getJob reads result counts and timestamps as ISO strings", async () => {
+it("getJob reads result counts and timestamps as ISO strings", async () => {
   const { client } = fakeClient(() => ({
     rows: [
       jobRow({
@@ -295,7 +296,7 @@ test("getJob reads result counts and timestamps as ISO strings", async () => {
   assert.equal(job?.finishedAt, "2026-09-14T01:02:03.000Z");
 });
 
-test("getSource maps identity columns and is null when unknown", async () => {
+it("getSource maps identity columns and is null when unknown", async () => {
   const present = fakeClient(() => ({ rows: [sourceRow()] }));
   const source = await new PgIngestStore(present.client).getSource(
     "homelab-docs"
@@ -317,7 +318,7 @@ test("getSource maps identity columns and is null when unknown", async () => {
   );
 });
 
-test("listSources maps counts, the active job, last error and last sync", async () => {
+it("listSources maps counts, the active job, last error and last sync", async () => {
   const { client } = fakeClient(() => ({
     rows: [
       {
@@ -349,7 +350,7 @@ test("listSources maps counts, the active job, last error and last sync", async 
   assert.equal(source?.lastSyncAt, "2026-09-12T00:00:00Z");
 });
 
-test("pruneFinished and recoverStale return the number of affected rows", async () => {
+it("pruneFinished and recoverStale return the number of affected rows", async () => {
   const pruned = fakeClient((text) =>
     text === PRUNE_FINISHED_SQL
       ? { rows: [{ id: "a" }, { id: "b" }] }
@@ -365,7 +366,7 @@ test("pruneFinished and recoverStale return the number of affected rows", async 
   assert.deepEqual(recovered.calls[0]?.params, [60, STALE_RECOVERY_MESSAGE]);
 });
 
-test("claim decodes each claimed payload and keeps the attempt number", async () => {
+it("claim decodes each claimed payload and keeps the attempt number", async () => {
   const row = {
     attempts: 2,
     id: "job-claimed",
@@ -389,20 +390,20 @@ test("claim decodes each claimed payload and keeps the attempt number", async ()
   assert.deepEqual(calls[0]?.params, ["w1", 2]);
 });
 
-test("heartbeat skips the query for an empty claim list", async () => {
+it("heartbeat skips the query for an empty claim list", async () => {
   const { calls, client } = fakeClient(() => ({ rows: [] }));
   await new PgIngestStore(client).heartbeat("w1", []);
   assert.equal(calls.length, 0);
 });
 
-test("heartbeat renews a non-empty claim list", async () => {
+it("heartbeat renews a non-empty claim list", async () => {
   const { calls, client } = fakeClient(() => ({ rows: [] }));
   await new PgIngestStore(client).heartbeat("w1", ["job-1", "job-2"]);
   assert.equal(calls[0]?.text, HEARTBEAT_SQL);
   assert.deepEqual(calls[0]?.params, [["job-1", "job-2"], "w1"]);
 });
 
-test("complete reports whether the guarded update matched a row", async () => {
+it("complete reports whether the guarded update matched a row", async () => {
   const hit = fakeClient((text) =>
     text === COMPLETE_SQL ? { rows: [{ id: "job-1" }] } : { rows: [] }
   );
@@ -426,7 +427,7 @@ test("complete reports whether the guarded update matched a row", async () => {
   );
 });
 
-test("fail returns the new state or null when the claim was lost", async () => {
+it("fail returns the new state or null when the claim was lost", async () => {
   const retry = fakeClient((text) =>
     text === FAIL_SQL ? { rows: [{ status: "retryable" }] } : { rows: [] }
   );
@@ -443,7 +444,7 @@ test("fail returns the new state or null when the claim was lost", async () => {
   );
 });
 
-test("publishDocumentVersion keys the insert on the deterministic document id", async () => {
+it("publishDocumentVersion keys the insert on the deterministic document id", async () => {
   const payload = documentPayload();
   const { calls, client } = fakeClient((text) =>
     text === PUBLISH_DOCUMENT_SQL
@@ -478,7 +479,7 @@ test("publishDocumentVersion keys the insert on the deterministic document id", 
   );
 });
 
-test("an input outside the contract is a typed input decode error", async () => {
+it("an input outside the contract is a typed input decode error", async () => {
   const { calls, client } = fakeClient(() => ({ rows: [] }));
   const bad = {
     ...makeIngestInput(),
@@ -492,7 +493,7 @@ test("an input outside the contract is a typed input decode error", async () => 
   assert.equal(calls.length, 0, "nothing reaches the database");
 });
 
-test("an unreadable job row is a typed row decode error, not a TypeError", async () => {
+it("an unreadable job row is a typed row decode error, not a TypeError", async () => {
   const { client } = fakeClient(() => ({
     rows: [jobRow({ status: "teleported" })],
   }));
@@ -505,7 +506,7 @@ test("an unreadable job row is a typed row decode error, not a TypeError", async
   );
 });
 
-test("a document row whose payload is not a document job is a row decode error", async () => {
+it("a document row whose payload is not a document job is a row decode error", async () => {
   const { client } = fakeClient(() => ({
     rows: [jobRow({ payload: { kind: "document" } })],
   }));
@@ -515,7 +516,7 @@ test("a document row whose payload is not a document job is a row decode error",
   );
 });
 
-test("a claimed row with an unknown payload kind is a row decode error", async () => {
+it("a claimed row with an unknown payload kind is a row decode error", async () => {
   const { client } = fakeClient((text) =>
     text === CLAIM_SQL
       ? {
@@ -541,7 +542,7 @@ test("a claimed row with an unknown payload kind is a row decode error", async (
   );
 });
 
-test("an unreadable source list nested value is a row decode error", async () => {
+it("an unreadable source list nested value is a row decode error", async () => {
   const { client } = fakeClient(() => ({
     rows: [
       {
@@ -560,7 +561,7 @@ test("an unreadable source list nested value is a row decode error", async () =>
   );
 });
 
-test("a non-positive max-attempts option fails before any insert", async () => {
+it("a non-positive max-attempts option fails before any insert", async () => {
   const { calls, client } = fakeClient(() => ({ rows: [] }));
   await assert.rejects(
     new PgIngestStore(client, { defaultMaxAttempts: 0 }).enqueueIngest(
@@ -575,7 +576,7 @@ test("a non-positive max-attempts option fails before any insert", async () => {
   );
 });
 
-test("a rejected driver query is a StoreUnavailableError", async () => {
+it("a rejected driver query is a StoreUnavailableError", async () => {
   const { client } = fakeClient(() => new Error("socket closed"));
   await assert.rejects(
     new PgIngestStore(client).claim({ limit: 1, workerId: "w1" }),
