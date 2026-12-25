@@ -29,7 +29,9 @@ Ingress is default-deny in `agents`, `sandbox`, `work`, `database`, the operator
 
 k3s's embedded kube-router installs a pod's firewall chain after the CNI has wired the pod. So a new pod's first ~0.5 s of traffic is not filtered: a probe in `sandbox` connected everywhere at t=0 and was blocked from t=0.5 s on (#324). After that every policy holds. A malicious image could open one connection at PID 1 start, before its policy applies. Factory workers clone and only then start the agent, seconds later, so prompt injection can't reach the window.
 
-`egress-canary` (`deploy/policies/base/egress-canary.yaml`) checks enforcement every 30 minutes in `sandbox` and `work`. Its pod is selected only by `default-deny-egress`, since the public-only policies exclude `app.kubernetes.io/name=egress-canary`. After 5 s it tries `1.1.1.1:80`, the API VIP `10.43.0.1:443` and the LAN gateway `192.168.1.1:80`, and the Job fails if any of them connects. A failed `egress-canary-*` Job means egress policy is not enforced in that namespace.
+`egress-canary` (`deploy/policies/base/egress-canary.yaml`) checks enforcement every 30 minutes in `sandbox` and `work`. Its pod is selected only by `default-deny-egress`, since the public-only policies exclude `app.kubernetes.io/name=egress-canary`. After 5 s it tries `1.1.1.1:80`, the API VIP `10.43.0.1:443` and the LAN gateway `192.168.1.1:80`, and the Job fails if any of them connects. Check the logs of a failed `egress-canary-*` Job to distinguish unexpected connectivity from a broken canary.
+
+The canary runs the bundled Effect TCP check from a ConfigMap in each namespace. Regenerate the bundle with `npm --prefix tools/egress-smoke run build:canary` after changing its source. After merging, a cluster admin applies `deploy/policies/base` to update the CronJobs and their ConfigMaps; the deployer does not manage this base.
 
 ## Required destinations
 
