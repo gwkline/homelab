@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { sha256Hex } from "../src/chunk.ts";
+import { sha256Hex } from "../src/chunk/index.ts";
 import {
   createFakeEmbeddingProvider,
   createOpenAICompatibleProvider,
@@ -22,7 +22,7 @@ import {
   processDocumentVersion,
 } from "../src/ingest.ts";
 import type { ChunkUpsertRow, IngestDocumentVersion } from "../src/ingest.ts";
-import { EMBEDDING_DIMENSIONS } from "../src/pgvector.ts";
+import { EMBEDDING_DIMENSIONS } from "../src/search/pgvector.ts";
 import type { PgClient, PgPool } from "../src/shared/pg-transaction.ts";
 import { fakePool } from "./fake-pool.ts";
 import type { FakePool } from "./fake-pool.ts";

@@ -2,7 +2,7 @@ import { it } from "@effect/vitest";
 import { Effect } from "effect";
 import { assert } from "vitest";
 
-import { parseAnchors } from "../pgvector.ts";
+import { parseAnchors } from "../search/pgvector.ts";
 import { ChunkError } from "./errors.ts";
 import {
   chunkDocumentVersion,
@@ -185,13 +185,17 @@ it.effect("anchors survive the retrieval-side #56 round trip", () =>
       doc({ content: MARKDOWN_DOC, format: "markdown" })
     );
     for (const chunk of chunks) {
-      assert.deepEqual(parseAnchors(chunk.anchors, "test"), [...chunk.anchors]);
+      assert.deepEqual(yield* parseAnchors(chunk.anchors, "test"), [
+        ...chunk.anchors,
+      ]);
     }
     const codeChunks = yield* chunkDocumentVersion(
       doc({ content: "a\nb\nc\nd\n", format: "code" })
     );
     for (const chunk of codeChunks) {
-      assert.deepEqual(parseAnchors(chunk.anchors, "test"), [...chunk.anchors]);
+      assert.deepEqual(yield* parseAnchors(chunk.anchors, "test"), [
+        ...chunk.anchors,
+      ]);
     }
   })
 );
