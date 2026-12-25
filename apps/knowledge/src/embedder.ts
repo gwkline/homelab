@@ -10,8 +10,8 @@
 import { createHash } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { DEFAULT_MAX_CHARS } from "./chunk.ts";
-import { EMBEDDING_DIMENSIONS, EMBEDDING_MODEL } from "./pgvector.ts";
+import { DEFAULT_MAX_CHARS } from "./chunk/index.ts";
+import { EMBEDDING_DIMENSIONS, EMBEDDING_MODEL } from "./search/pgvector.ts";
 
 export interface EmbeddingProvider {
   dimensions: number;

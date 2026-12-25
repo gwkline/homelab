@@ -35,12 +35,12 @@ DATABASE_URL=postgresql://postgres:knowledge@localhost:5432/knowledge \
 | `src/schema.ts` | Every table and index, as numbered migrations that knowledge-ingest applies under an advisory lock; retrieval only checks the applied version. Also the corpus statement builders. |
 | `src/shared/pg-transaction.ts` | Pool surface and `withTransaction`, which runs each transaction on one checked-out connection. |
 | `src/git-source.ts` | Incremental Git sync into whole-file documents, emitted as `document-version` ingest jobs. |
-| `src/chunk.ts` | Deterministic markdown/code/text chunking with citation anchors. |
+| `src/chunk/` | Deterministic markdown/code/text chunking with citation anchors. |
 | `src/embedder.ts` | Embedding providers plus a batched, bounded, retrying request engine. |
 | `src/ingest.ts` | Chunk, embed, and persist one document version. |
-| `src/bm25.ts` | Keyword channel over a partial pg_textsearch index. |
-| `src/pgvector.ts` | Semantic channel over a partial HNSW cosine index. |
-| `src/fusion.ts` | Reciprocal Rank Fusion, used by `/v1/search` and the eval. |
+| `src/search/bm25.ts` | Keyword channel over a partial pg_textsearch index. |
+| `src/search/pgvector.ts` | Semantic channel over a partial HNSW cosine index. |
+| `src/search/fusion.ts` | Reciprocal Rank Fusion, used by `/v1/search` and the eval. |
 | `src/shared/pg-pool.ts` | The services' pool: size, connection and statement timeouts, and an idle-error listener. |
 | `src/shared/` | Bearer check, request id, JSON logger, and the 503 store error, shared by both services. |
 
@@ -57,7 +57,7 @@ DATABASE_URL=postgresql://postgres:knowledge@localhost:5432/knowledge \
 
 ## Evaluation
 
-`eval/` compares BM25-only, vector-only, and fused retrieval over a small committed corpus (`eval/corpus.ts`) and hand-labeled channel fixtures (`eval/fixtures.ts`). Channel rankings come from eval-local scorers (`eval/rank.ts`), not from `src/`, so a broken retriever shows up as a metric drop. Fusion is the real `src/fusion.ts`. The production path is gated separately: `tests/retrieval/eval-production.test.ts` ingests the same corpus with `processDocumentVersion` and scores `/v1/search` against Postgres.
+`eval/` compares BM25-only, vector-only, and fused retrieval over a small committed corpus (`eval/corpus.ts`) and hand-labeled channel fixtures (`eval/fixtures.ts`). Channel rankings come from eval-local scorers (`eval/rank.ts`), not from `src/`, so a broken retriever shows up as a metric drop. Fusion is the real `src/search/fusion.ts`. The production path is gated separately: `tests/retrieval/eval-production.test.ts` ingests the same corpus with `processDocumentVersion` and scores `/v1/search` against Postgres.
 
 The metrics are Recall@5, MRR@5, precision, citation accuracy, no-answer correctness, and latency. Every run records git SHA, schema version, embedding model, chunker version, and retrieval config.
 
