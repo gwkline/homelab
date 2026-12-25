@@ -273,7 +273,7 @@ class MissingImageScopeOutput extends Data.TaggedError(
   readonly message: string;
 }> {}
 
-const main = Effect.fnUntraced(function* main(
+export const runImageScope = Effect.fnUntraced(function* runImageScope(
   cwd: string,
   args: readonly string[],
   outputPath: string | undefined
@@ -292,8 +292,10 @@ const main = Effect.fnUntraced(function* main(
 
 if (isMain(import.meta.url)) {
   NodeRuntime.runMain(
-    main(process.cwd(), process.argv.slice(2), process.env.GITHUB_OUTPUT).pipe(
-      Effect.provide(NodeServices.layer)
-    )
+    runImageScope(
+      process.cwd(),
+      process.argv.slice(2),
+      process.env.GITHUB_OUTPUT
+    ).pipe(Effect.provide(NodeServices.layer))
   );
 }

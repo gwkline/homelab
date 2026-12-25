@@ -175,9 +175,9 @@ it("keeps numeric env spelling and distinguishes bad watermarks", () => {
   );
 });
 
-it(
+it.concurrent(
   "preserves exact argv, environment and exit status",
-  withFixture((f) => {
+  withFixture(async (f) => {
     const args = [
       "space word",
       "quote'\"",
@@ -190,7 +190,7 @@ it(
       CARGO_BUILD_JOBS: "7",
       NODE_OPTIONS: "--trace-warnings --max-old-space-size=1024",
     };
-    const result = f.cli(
+    const result = await f.cli(
       js(
         "console.log(JSON.stringify([process.argv.slice(1),process.env.CARGO_BUILD_JOBS,process.env.NODE_OPTIONS])); process.exitCode=23",
         ...args
@@ -249,9 +249,9 @@ it("preserves NODE_OPTIONS and adds missing defaults", () => {
   }
 });
 
-it(
+it.concurrent(
   "execs unmodified when disabled or out of scope",
-  withFixture((f) => {
+  withFixture(async (f) => {
     const cmd = js(
       "console.log(JSON.stringify([process.env.CARGO_BUILD_JOBS,process.env.NODE_OPTIONS])); process.exitCode=19"
     );
@@ -261,7 +261,7 @@ it(
       { WORK_RESOURCE_SCOPE: "" },
     ]) {
       for (const mode of ["run", "build"]) {
-        const result = f.cli(cmd, mode, {
+        const result = await f.cli(cmd, mode, {
           ...f.env,
           ...setting,
           WORK_GUARD_PATH: "/does-not-exist",
@@ -273,10 +273,10 @@ it(
   })
 );
 
-it(
+it.concurrent(
   "passes read-only queries even with invalid configuration",
-  withFixture((f) => {
-    const result = f.cli([node, "--version"], "build", {
+  withFixture(async (f) => {
+    const result = await f.cli([node, "--version"], "build", {
       ...f.env,
       WORK_GUARD_POLL_SECONDS: "not a number",
     });
@@ -336,9 +336,9 @@ it("classifies Depot diagnostics conservatively", () => {
   }
 });
 
-it(
+it.concurrent(
   "execs Depot diagnostics below the build budget without locking",
-  withFixture((f) => {
+  withFixture(async (f) => {
     const depot = f.path("depot");
     makeExecutable(
       depot,
@@ -350,12 +350,12 @@ it(
       WORK_GUARD_POLL_SECONDS: "invalid",
     };
     const args = ["ci", "diagnose", "--run", "run-id", "--output", "json"];
-    const result = f.cli([depot, ...args], "build", env, "depot");
+    const result = await f.cli([depot, ...args], "build", env, "depot");
     assert.equal(result.status, 0);
     assert.deepEqual(JSON.parse(result.stdout), args);
     assert.equal(result.stderr, "");
     assert.isFalse(existsSync(f.config.lockPath));
-    const heavy = f.cli(
+    const heavy = await f.cli(
       [depot, "build", "."],
       "build",
       { ...env, WORK_GUARD_POLL_SECONDS: "0.03" },
@@ -367,10 +367,10 @@ it(
   })
 );
 
-it(
+it.concurrent(
   "fails closed on invalid active config",
-  withFixture((f) => {
-    const result = f.cli(js("console.log('should not run')"), "build", {
+  withFixture(async (f) => {
+    const result = await f.cli(js("console.log('should not run')"), "build", {
       ...f.env,
       WORK_GUARD_START_GIB: "bad",
     });
@@ -379,7 +379,7 @@ it(
   })
 );
 
-it(
+it.concurrent(
   "refuses low launch without deleting data",
   withFixture(async (f) => {
     const preserve = f.path("preserve-source");
@@ -396,28 +396,39 @@ it(
   })
 );
 
-it(
+it.concurrent(
   "fails closed on lock errors",
-  withFixture((f) => {
+  withFixture(async (f) => {
     assert.equal(
-      f.cli(nothing, "build", {
-        ...f.env,
-        WORK_BUILD_LOCK: f.path("absent/lock"),
-      }).status,
+      (
+        await f.cli(nothing, "build", {
+          ...f.env,
+          WORK_BUILD_LOCK: f.path("absent/lock"),
+        })
+      ).status,
       75
     );
   })
 );
 
-it(
+it.concurrent(
   "serializes independent builds with flock",
   withFixture(async (f) => {
     const events = f.path("events");
-    const code =
-      "const fs=require('node:fs');const [file,id]=process.argv.slice(1);fs.appendFileSync(file,'start:'+id+'\\n');setTimeout(()=>fs.appendFileSync(file,'end:'+id+'\\n'),250)";
-    const first = f.start(js(code, events, "a"));
+    const release = f.path("release");
+    const code = `const fs=require('node:fs');const [file,id,release]=process.argv.slice(1);
+      fs.appendFileSync(file,'start:'+id+'\\n');
+      const end=()=>fs.appendFileSync(file,'end:'+id+'\\n');
+      if (!release) end();
+      else {const poll=setInterval(()=>{if(fs.existsSync(release)){clearInterval(poll);end()}},5)}`;
+    const first = f.start(js(code, events, "a", release));
     await waitFile(events);
     const second = f.start(js(code, events, "b"));
+    await waitFor(() =>
+      second.logs().includes("waiting for shared build slot")
+    );
+    assert.equal(read(events), "start:a\n");
+    writeFileSync(release, "");
     const results = await Promise.all([first.finished, second.finished]);
     for (const result of results) {
       assert.equal(result.status, 0, result.stderr);
@@ -426,10 +437,10 @@ it(
   })
 );
 
-it(
+it.concurrent(
   "reenters through a shell without an inherited lock descriptor",
-  withFixture((f) => {
-    const result = f.cli([
+  withFixture(async (f) => {
+    const result = await f.cli([
       "/bin/sh",
       "-c",
       '"$@"; exit $?',
@@ -442,10 +453,10 @@ it(
   })
 );
 
-it(
+it.concurrent(
   "reenters through real Node spawn",
-  withFixture((f) => {
-    const result = f.cli(
+  withFixture(async (f) => {
+    const result = await f.cli(
       spawnNested(nested("npm", js("console.log('node nested')")))
     );
     assert.equal(result.status, 0, result.stderr);
@@ -498,17 +509,17 @@ it(
   })
 );
 
-it(
+it.concurrent(
   "kills the entire stubborn group on low space before releasing the slot",
   withFixture(async (f) => {
     const { command, ready } = f.stubbornGroup();
     assert.equal((await f.inject(command, "build", ready).finished).status, 75);
     await assertGroupDead(ready);
-    assert.equal(f.cli(nothing).status, 0);
+    assert.equal((await f.cli(nothing)).status, 0);
   })
 );
 
-it(
+it.concurrent(
   "stops the build when the stderr reader closes before low space",
   withFixture(async (f) => {
     const { command, ready } = f.stubbornGroup();
@@ -519,11 +530,11 @@ it(
     writeFileSync(low, "");
     assert.equal((await finished).status, 75);
     await assertGroupDead(ready);
-    assert.equal(f.cli(nothing).status, 0);
+    assert.equal((await f.cli(nothing)).status, 0);
   })
 );
 
-it(
+it.concurrent(
   "kills the group when a running build loses filesystem statistics",
   withFixture(async (f) => {
     const { command, ready } = f.stubbornGroup();
@@ -535,7 +546,7 @@ it(
   })
 );
 
-it(
+it.concurrent(
   "kills a group on external TERM and returns 143",
   withFixture(async (f) => {
     const { command, ready } = f.stubbornGroup();
@@ -547,14 +558,17 @@ it(
   })
 );
 
-it(
+it.concurrent(
   "preserves a child's signal exit status",
-  withFixture((f) => {
-    assert.equal(f.cli(js("process.kill(process.pid,'SIGTERM')")).status, 143);
+  withFixture(async (f) => {
+    assert.equal(
+      (await f.cli(js("process.kill(process.pid,'SIGTERM')"))).status,
+      143
+    );
   })
 );
 
-it(
+it.concurrent(
   "waits for server launch headroom, then exits on pressure",
   withFixture(async (f) => {
     const launches = f.path("launches");
@@ -570,7 +584,7 @@ it(
   })
 );
 
-it(
+it.concurrent(
   "preserves coordinated state-saver shutdown",
   withFixture(async (f) => {
     const ready = f.path("leader-ready");
@@ -599,7 +613,7 @@ it(
   })
 );
 
-it(
+it.concurrent(
   "waits on startup stat failure without launching and can be interrupted",
   withFixture(async (f) => {
     const file = f.path("launched");
@@ -632,25 +646,28 @@ it(
   })
 );
 
-it(
+it.concurrent(
   "returns 127 for missing executables directly and through a nested exec",
-  withFixture((f) => {
+  withFixture(async (f) => {
     const missing = f.path("no-executable");
-    assert.equal(f.cli([missing]).status, 127);
-    assert.equal(f.cli(spawnNested(nested("cargo", [missing]))).status, 127);
+    assert.equal((await f.cli([missing])).status, 127);
+    assert.equal(
+      (await f.cli(spawnNested(nested("cargo", [missing])))).status,
+      127
+    );
     const env = {
       ...f.env,
       WORK_RESOURCE_GUARD: "0",
       PATH: f.root,
       NODE_OPTIONS: '"bad',
     };
-    assert.equal(f.cli(["missing"], "run", env).status, 127);
+    assert.equal((await f.cli(["missing"], "run", env)).status, 127);
     writeFileSync(f.path("not-executable"), "exit 0");
-    assert.equal(f.cli(["not-executable"], "run", env).status, 126);
+    assert.equal((await f.cli(["not-executable"], "run", env)).status, 126);
     makeExecutable(f.path("invalid-format"), "exit 0");
-    assert.equal(f.cli(["invalid-format"], "run", env).status, 126);
+    assert.equal((await f.cli(["invalid-format"], "run", env)).status, 126);
     makeExecutable(f.path("real"), '#!/bin/sh\nprintf %s "$NODE_OPTIONS"\n');
-    const result = f.cli(["real"], "run", env);
+    const result = await f.cli(["real"], "run", env);
     assert.equal(result.status, 0);
     assert.equal(result.stdout, env.NODE_OPTIONS);
   })
@@ -665,16 +682,16 @@ it.effect("accepts exact watermarks", () =>
   })
 );
 
-it(
+it.concurrent(
   "does not lock or modify the environment for read-only queries",
-  withFixture((f) => {
+  withFixture(async (f) => {
     const query = f.path("query");
     makeExecutable(
       query,
       `#!${node}\nconsole.log(JSON.stringify([process.argv.slice(2),process.env.CARGO_BUILD_JOBS]));process.exitCode=13\n`
     );
     const args = ["view", "package-name", "--json"];
-    const result = f.cli([query, ...args], "build", {
+    const result = await f.cli([query, ...args], "build", {
       ...f.env,
       WORK_GUARD_PATH: "/does-not-exist",
     });
@@ -692,7 +709,7 @@ it(
   })
 );
 
-it(
+it.concurrent(
   "stops a nested build session before the server wrapper dies",
   withFixture(async (f) => {
     const { command, ready } = f.stubbornGroup();
@@ -703,11 +720,11 @@ it(
   })
 );
 
-it(
+it.concurrent(
   "cleans up same-group background writers when the leader exits",
   withFixture(async (f) => {
     const ready = f.path("background");
-    const result = f.cli(
+    const result = await f.cli(
       js(
         `const p=require('node:child_process').spawn(process.execPath,['-e',"process.on('SIGTERM',()=>{});setInterval(()=>{},1000)"],{stdio:'ignore'});
     require('node:fs').writeFileSync(process.argv[1],String(p.pid));process.exit(21)`,
@@ -719,7 +736,7 @@ it(
   })
 );
 
-it(
+it.concurrent(
   "handles signals and low space while waiting for a build slot",
   withFixture(async (f) => {
     const ready = f.path("ready");

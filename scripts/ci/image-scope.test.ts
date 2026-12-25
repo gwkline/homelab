@@ -9,9 +9,11 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { NodeServices } from "@effect/platform-node";
 import { expect, it } from "@effect/vitest";
+import { Console, Effect } from "effect";
 
-import { selectImages } from "./image-scope.ts";
+import { runImageScope, selectImages } from "./image-scope.ts";
 
 const images = [
   {
@@ -38,6 +40,27 @@ const dirs = (paths: string[] | null, before?: unknown, after?: unknown) =>
     paths,
     (ref: string) => JSON.stringify(ref === "base" ? before : after) ?? ""
   ).map(({ dir }) => dir);
+
+const captureScope = (
+  cwd: string,
+  args: readonly string[],
+  output?: string
+) => {
+  const stdout: string[] = [];
+  const stderr: string[] = [];
+  return runImageScope(cwd, args, output).pipe(
+    Effect.provide(NodeServices.layer),
+    Effect.provideService(Console.Console, {
+      ...console,
+      log: (...values: unknown[]) => stdout.push(`${values.join(" ")}\n`),
+      warn: (...values: unknown[]) => stderr.push(`${values.join(" ")}\n`),
+    }),
+    Effect.map(() => ({
+      stderr: stderr.join(""),
+      stdout: stdout.join(""),
+    }))
+  );
+};
 
 it("image scope follows context inputs rather than Dockerfile directories", () => {
   expect(dirs(["apps/a/tsconfig.json", "apps/b/main.test.ts"])).toStrictEqual(
@@ -109,9 +132,8 @@ it("unrecognized context sources stay conservative", () => {
   ]);
 });
 
-it(
+it.live(
   "image scope CLI selects changed inputs, handles an empty diff and falls back when Git fails",
-  { timeout: 30_000 },
   (t) => {
     const cwd = mkdtempSync(path.join(tmpdir(), "image-scope-test-"));
     t.onTestFinished(() => rmSync(cwd, { force: true, recursive: true }));
@@ -142,33 +164,30 @@ it(
     git("add", "apps/a/input");
     commit("change");
 
-    const run = (base: string) => {
-      const child = spawnSync(
-        process.execPath,
-        [path.join(import.meta.dirname, "image-scope.ts"), base],
-        { cwd, encoding: "utf-8" }
+    const run = (base: string) =>
+      captureScope(cwd, [base]).pipe(
+        Effect.map((result) => ({
+          images: JSON.parse(result.stdout) as unknown,
+          warning: result.stderr,
+        }))
       );
-      expect(child.status, child.stderr).toBe(0);
-      return {
-        images: JSON.parse(child.stdout) as unknown,
-        warning: child.stderr,
-      };
-    };
     const a = { dir: "apps/a", name: "a" };
     const b = { dir: "images/b", name: "b" };
-    expect(run("HEAD~1")).toStrictEqual({ images: [a], warning: "" });
-    expect(run("HEAD")).toStrictEqual({ images: [], warning: "" });
-    expect(run("")).toStrictEqual({ images: [a, b], warning: "" });
-    expect(run("missing-ref")).toStrictEqual({
-      images: [a, b],
-      warning: "Base diff unavailable; rebuilding all images\n",
+    return Effect.gen(function* assertSelection() {
+      expect(yield* run("HEAD~1")).toStrictEqual({ images: [a], warning: "" });
+      expect(yield* run("HEAD")).toStrictEqual({ images: [], warning: "" });
+      expect(yield* run("")).toStrictEqual({ images: [a, b], warning: "" });
+      expect(yield* run("missing-ref")).toStrictEqual({
+        images: [a, b],
+        warning: "Base diff unavailable; rebuilding all images\n",
+      });
     });
-  }
+  },
+  30_000
 );
 
-it(
+it.live(
   "image CLI preserves JSON stdout and appends only selected GitHub outputs",
-  { timeout: 30_000 },
   (t) => {
     const cwd = mkdtempSync(path.join(tmpdir(), "image-scope-"));
     t.onTestFinished(() => rmSync(cwd, { force: true, recursive: true }));
@@ -194,42 +213,43 @@ it(
       );
     commit("image");
     const base = git("rev-parse", "HEAD").trim();
-    const script = path.join(import.meta.dirname, "image-scope.ts");
     const output = path.join(cwd, "github-output");
-    const env = { ...process.env, GITHUB_OUTPUT: output };
     const run = (...args: string[]) =>
-      execFileSync(process.execPath, [script, ...args], {
-        cwd,
-        encoding: "utf-8",
-        env,
-      });
-    writeFileSync(output, "previous=value\n");
+      captureScope(cwd, args, output).pipe(
+        Effect.map((result) => result.stdout)
+      );
     const all = '[{"dir":"apps/example","name":"example"}]';
-    expect(run()).toBe(`${all}\n`);
-    expect(readFileSync(output, "utf-8")).toBe("previous=value\n");
-    expect(run("--github-output", base)).toBe("[]\n");
-    expect(readFileSync(output, "utf-8")).toBe("previous=value\nimages=[]\n");
-    writeFileSync(path.join(cwd, "renovate.json"), "{}\n");
-    git("add", "renovate.json");
-    commit("renovate");
-    expect(run("--github-output", base)).toBe("[]\n");
-    expect(run("--github-output", "")).toBe(`${all}\n`);
-    expect(run("--github-output", "0".repeat(40))).toBe(`${all}\n`);
-    expect(readFileSync(output, "utf-8")).toBe(
-      `previous=value\nimages=[]\nimages=[]\nrenovate=true\nimages=${all}\nrenovate=true\nimages=${all}\nrenovate=true\n`
-    );
-    const missingOutput = spawnSync(
-      process.execPath,
-      [script, "--github-output"],
-      {
-        cwd,
-        encoding: "utf-8",
-        env: { ...env, GITHUB_OUTPUT: "" },
-      }
-    );
-    expect(missingOutput.status).toBe(1);
-    expect(missingOutput.stdout + missingOutput.stderr).toMatch(
-      /GITHUB_OUTPUT is required/u
-    );
-  }
+    return Effect.gen(function* assertOutput() {
+      writeFileSync(output, "previous=value\n");
+      expect(yield* run()).toBe(`${all}\n`);
+      expect(readFileSync(output, "utf-8")).toBe("previous=value\n");
+      expect(yield* run("--github-output", base)).toBe("[]\n");
+      expect(readFileSync(output, "utf-8")).toBe("previous=value\nimages=[]\n");
+      writeFileSync(path.join(cwd, "renovate.json"), "{}\n");
+      git("add", "renovate.json");
+      commit("renovate");
+      expect(yield* run("--github-output", base)).toBe("[]\n");
+      expect(yield* run("--github-output", "")).toBe(`${all}\n`);
+      expect(yield* run("--github-output", "0".repeat(40))).toBe(`${all}\n`);
+      expect(readFileSync(output, "utf-8")).toBe(
+        `previous=value\nimages=[]\nimages=[]\nrenovate=true\nimages=${all}\nrenovate=true\nimages=${all}\nrenovate=true\n`
+      );
+    });
+  },
+  30_000
 );
+
+it("image scope CLI exits nonzero with no GitHub output path", () => {
+  const missingOutput = spawnSync(
+    process.execPath,
+    [path.join(import.meta.dirname, "image-scope.ts"), "--github-output"],
+    {
+      encoding: "utf-8",
+      env: { ...process.env, GITHUB_OUTPUT: "" },
+    }
+  );
+  expect(missingOutput.status).toBe(1);
+  expect(missingOutput.stdout + missingOutput.stderr).toMatch(
+    /GITHUB_OUTPUT is required/u
+  );
+});
