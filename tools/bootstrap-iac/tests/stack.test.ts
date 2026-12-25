@@ -1,7 +1,7 @@
 import { NodeServices } from "@effect/platform-node";
 import { assert, expect, layer } from "@effect/vitest";
 import { ProcessLive } from "@homelab/process/live";
-import { Effect, Layer } from "effect";
+import { Context, Effect, Layer } from "effect";
 
 import { deployerTargets } from "../../apps-iac/src/deployer-boundary.ts";
 import { helmCommand } from "../src/actions.ts";
@@ -16,8 +16,6 @@ import {
 import type { KubeObject } from "../src/objects.ts";
 import { sources } from "../src/stack.ts";
 
-const Live = Layer.provide(ProcessLive, NodeServices.layer);
-
 const stackObjects = Effect.gen(function* stackObjects() {
   const files = yield* Effect.forEach(Object.values(sources.files), (path) =>
     manifestFile(path)
@@ -28,6 +26,14 @@ const stackObjects = Effect.gen(function* stackObjects() {
   );
   return [...files, ...bases].flat();
 });
+
+const StackObjects = Context.Service<{
+  readonly render: typeof stackObjects;
+}>("bootstrap-iac/test/StackObjects");
+const Live = Layer.effect(
+  StackObjects,
+  Effect.map(Effect.cached(stackObjects), (render) => ({ render }))
+).pipe(Layer.provideMerge(Layer.provide(ProcessLive, NodeServices.layer)));
 
 // Rendering the kustomize bases outlasts the 5s default on a loaded runner.
 const RENDER_TIMEOUT = 60_000;
@@ -40,7 +46,8 @@ layer(Live, { timeout: "60 seconds" })("bootstrap stack objects", (test) => {
     "gives every object its own resource id",
     () =>
       Effect.gen(function* uniqueIds() {
-        const ids = (yield* stackObjects).map(objectId);
+        const { render } = yield* StackObjects;
+        const ids = (yield* render).map(objectId);
         expect(ids.length).toBeGreaterThan(50);
         expect(new Set(ids).size).toBe(ids.length);
       }),
@@ -55,7 +62,8 @@ layer(Live, { timeout: "60 seconds" })("bootstrap stack objects", (test) => {
         expect(targets).toContain("deploy/console/base");
         const deployed = yield* Effect.forEach(targets, kustomize);
         const owned = new Set(deployed.flat().map(identity));
-        const shared = (yield* stackObjects)
+        const { render } = yield* StackObjects;
+        const shared = (yield* render)
           .map(identity)
           .filter((id) => owned.has(id));
         expect(shared).toEqual([]);
