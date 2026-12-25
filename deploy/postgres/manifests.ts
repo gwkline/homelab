@@ -153,6 +153,19 @@ const cluster = {
     affinity: {
       nodeSelector: { "node-role.kubernetes.io/control-plane": "true" },
     },
+    backup: {
+      barmanObjectStore: {
+        data: { compression: "gzip", jobs: 2 },
+        destinationPath: "s3://gwkline-homelab-pg-pitr/",
+        endpointURL: "https://s3.us-west-004.backblazeb2.com",
+        s3Credentials: {
+          accessKeyId: { key: "keyID", name: "pg-backup-b2" },
+          secretAccessKey: { key: "appKey", name: "pg-backup-b2" },
+        },
+        wal: { compression: "gzip", maxParallel: 2 },
+      },
+      retentionPolicy: "14d",
+    },
     bootstrap: { initdb: { dataChecksums: true } },
     enableSuperuserAccess: false,
     imageCatalogRef: {
@@ -336,4 +349,19 @@ export const manifests = {
     }),
   ],
   "cluster.yaml": [cluster],
+  "pitr.yaml": [
+    {
+      apiVersion: "postgresql.cnpg.io/v1",
+      kind: "ScheduledBackup",
+      metadata: { name: "pg-primary-barman-daily", namespace },
+      spec: {
+        backupOwnerReference: "cluster",
+        cluster: { name: clusterName },
+        immediate: true,
+        method: "barmanObjectStore",
+        schedule: "0 0 3 * * *",
+        target: "prefer-standby",
+      },
+    },
+  ],
 } satisfies ManifestBundle;

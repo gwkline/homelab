@@ -207,6 +207,7 @@ it.live(
       expect(yield* render("check")).toStrictEqual([
         `${base}/backup.yaml: missing YAML file`,
         `${base}/cluster.yaml: missing YAML file`,
+        `${base}/pitr.yaml: missing YAML file`,
       ]);
       expect(yield* render("write")).toStrictEqual([]);
       expect(readFileSync(netpol, "utf-8")).toBe(passthrough);

@@ -13,6 +13,8 @@ resources:
   - databases.yaml
   - netpol.yaml
   - backup.yaml
+  - pitr.yaml
+  - pitr-secrets.yaml
 
 components:
   - ../../components/labels

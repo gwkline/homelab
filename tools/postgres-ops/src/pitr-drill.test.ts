@@ -1,0 +1,254 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { gzipSync } from "node:zlib";
+
+import { expect, it } from "vitest";
+import { parse, parseAllDocuments } from "yaml";
+
+import {
+  buildRecoveryCluster,
+  validateRecoveryTarget,
+  verifyArchiveContinuity,
+} from "./pitr-drill.ts";
+
+const base = new URL("../../../deploy/postgres/base/", import.meta.url);
+const read = (name: string) => readFileSync(new URL(name, base), "utf-8");
+const metadata = { name: "pg-primary", namespace: "database" };
+const affinity = {
+  nodeSelector: { "node-role.kubernetes.io/control-plane": "true" },
+};
+const barmanObjectStore = {
+  data: { compression: "gzip", jobs: 2 },
+  destinationPath: "s3://gwkline-homelab-pg-pitr/",
+  endpointURL: "https://s3.us-west-004.backblazeb2.com",
+  s3Credentials: {
+    accessKeyId: { key: "keyID", name: "pg-backup-b2" },
+    secretAccessKey: { key: "appKey", name: "pg-backup-b2" },
+  },
+  wal: { compression: "gzip", maxParallel: 2 },
+};
+
+it("wires B2 archiving, the daily base backup and the ESO credential into the single-node base", () => {
+  expect(parse(read("cluster.yaml"))).toMatchObject({
+    apiVersion: "postgresql.cnpg.io/v1",
+    kind: "Cluster",
+    metadata,
+    spec: {
+      affinity,
+      backup: { barmanObjectStore, retentionPolicy: "14d" },
+      instances: 1,
+    },
+  });
+  expect(parse(read("pitr.yaml"))).toMatchObject({
+    apiVersion: "postgresql.cnpg.io/v1",
+    kind: "ScheduledBackup",
+    metadata: {
+      name: "pg-primary-barman-daily",
+      namespace: metadata.namespace,
+    },
+    spec: {
+      backupOwnerReference: "cluster",
+      cluster: { name: metadata.name },
+      immediate: true,
+      method: "barmanObjectStore",
+      schedule: "0 0 3 * * *",
+      target: "prefer-standby",
+    },
+  });
+  expect(parse(read("pitr-secrets.yaml"))).toMatchObject({
+    apiVersion: "external-secrets.io/v1",
+    kind: "ExternalSecret",
+    metadata: { name: "pg-backup-b2", namespace: metadata.namespace },
+    spec: {
+      data: Object.values(barmanObjectStore.s3Credentials).map(
+        ({ key, name }) => ({
+          remoteRef: { key: `${name}/${key}` },
+          secretKey: key,
+        })
+      ),
+      refreshInterval: "1h",
+      secretStoreRef: { kind: "ClusterSecretStore", name: "onepassword" },
+      target: { creationPolicy: "Owner", name: "pg-backup-b2" },
+    },
+  });
+  expect(parse(read("kustomization.yaml"))).toMatchObject({
+    resources: expect.arrayContaining([
+      "cluster.yaml",
+      "pitr.yaml",
+      "pitr-secrets.yaml",
+    ]),
+  });
+});
+
+it("lets the PostgreSQL instances reach the B2 HTTPS endpoint without opening private networks", () => {
+  const policies: unknown[] = parseAllDocuments(read("netpol.yaml")).map(
+    (doc) => doc.toJS()
+  );
+  expect(policies).toContainEqual(
+    expect.objectContaining({
+      kind: "NetworkPolicy",
+      metadata: {
+        name: "allow-instance-egress",
+        namespace: metadata.namespace,
+      },
+      spec: expect.objectContaining({
+        egress: expect.arrayContaining([
+          {
+            ports: [{ port: 443, protocol: "TCP" }],
+            to: [
+              {
+                ipBlock: {
+                  cidr: "0.0.0.0/0",
+                  except: [
+                    "10.0.0.0/8",
+                    "172.16.0.0/12",
+                    "192.168.0.0/16",
+                    "169.254.0.0/16",
+                    "100.64.0.0/10",
+                  ],
+                },
+              },
+            ],
+          },
+        ]),
+        podSelector: { matchLabels: { "cnpg.io/cluster": metadata.name } },
+        policyTypes: ["Egress"],
+      }),
+    })
+  );
+});
+
+it.each([
+  { targetTime: "2026-12-23T03:00:00.123456Z" },
+  { targetLSN: "A/90000001" },
+  { targetName: "before-migration" },
+])(
+  "uses the archive only as a restore source for an isolated Cluster at %o",
+  (target) => {
+    const cluster = buildRecoveryCluster("pg-pitr-drill", target);
+    expect(cluster).toMatchObject({
+      apiVersion: "postgresql.cnpg.io/v1",
+      kind: "Cluster",
+      metadata: { name: "pg-pitr-drill", namespace: "database" },
+      spec: {
+        affinity,
+        bootstrap: {
+          recovery: { recoveryTarget: target, source: "pg-primary" },
+        },
+        externalClusters: [{ barmanObjectStore, name: "pg-primary" }],
+        instances: 1,
+      },
+    });
+    expect(cluster.spec).not.toHaveProperty("backup");
+    expect(cluster.spec.bootstrap).not.toHaveProperty("initdb");
+  }
+);
+
+it.each([
+  null,
+  {},
+  { targetLSN: "1/0", targetTime: "2026-12-23T03:00:00Z" },
+  { targetTime: "2026-12-23T03:00:00" },
+  { targetTime: "2026-12-23T03:00:00+01:00" },
+  { targetTime: "2026-02-29T03:00:00Z" },
+  { targetLSN: "1/100000000" },
+  { targetLSN: "1/G" },
+  { targetName: 123 },
+  { targetName: " " },
+  { targetName: "é".repeat(32) },
+])("rejects invalid, empty or conflicting recovery targets: %o", (target) => {
+  expect(() => validateRecoveryTarget(target)).toThrow();
+});
+
+it("rejects the production Cluster name", () => {
+  expect(() =>
+    buildRecoveryCluster("pg-primary", { targetLSN: "0/1" })
+  ).toThrow(/new CNPG Cluster name/u);
+});
+
+const segmentBytes = 1024 * 1024;
+const walFixture = (name: string, fill: number) => {
+  const bytes = Buffer.alloc(segmentBytes, fill);
+  return {
+    gzip: gzipSync(bytes),
+    name,
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+  };
+};
+
+// Cross a 4 GiB LSN rollover on timeline 2.
+const backup = {
+  completedAt: "2026-12-23T03:00:00Z",
+  endLSN: "1/FFF00010",
+  startLSN: "1/FFF00000",
+  timeline: 2,
+};
+const first = walFixture("000000020000000100000FFF", 1);
+const middle = walFixture("000000020000000200000000", 2);
+const last = walFixture("000000020000000200000001", 3);
+const archive = {
+  backups: [backup],
+  segmentBytes,
+  target: {
+    lsn: "2/00100001",
+    time: "2026-12-23T03:00:00.000001Z",
+    timeline: 2,
+  },
+  wal: [last, first, middle],
+};
+
+it("verifies complete, intact WAL from a completed backup to the target", () => {
+  expect(() => verifyArchiveContinuity(archive)).not.toThrow();
+});
+
+it("rejects a target before the first complete base backup and an empty backup catalog", () => {
+  expect(() =>
+    verifyArchiveContinuity({
+      ...archive,
+      target: { ...archive.target, time: "2026-12-23T02:59:59Z" },
+    })
+  ).toThrow(/No completed base backup/u);
+  expect(() => verifyArchiveContinuity({ ...archive, backups: [] })).toThrow(
+    /No completed base backup/u
+  );
+});
+
+it("rejects empty, gapped or wrong-timeline WAL archives", () => {
+  expect(() => verifyArchiveContinuity({ ...archive, wal: [] })).toThrow(
+    `Missing WAL segment ${first.name}`
+  );
+  expect(() =>
+    verifyArchiveContinuity({ ...archive, wal: [first, last] })
+  ).toThrow(`Missing WAL segment ${middle.name}`);
+  expect(() =>
+    verifyArchiveContinuity({
+      ...archive,
+      wal: [first, { ...middle, name: "000000010000000200000000" }, last],
+    })
+  ).toThrow(`Missing WAL segment ${middle.name}`);
+});
+
+it("rejects a truncated gzip, short WAL or same-length corruption", () => {
+  expect(() =>
+    verifyArchiveContinuity({
+      ...archive,
+      wal: [first, { ...middle, gzip: middle.gzip.subarray(0, -8) }, last],
+    })
+  ).toThrow(/Unreadable WAL segment/u);
+  expect(() =>
+    verifyArchiveContinuity({
+      ...archive,
+      wal: [
+        first,
+        { ...middle, gzip: gzipSync(Buffer.alloc(segmentBytes - 1)) },
+        last,
+      ],
+    })
+  ).toThrow(/Truncated WAL segment/u);
+  expect(() =>
+    verifyArchiveContinuity({
+      ...archive,
+      wal: [first, { ...middle, gzip: first.gzip }, last],
+    })
+  ).toThrow(/WAL checksum mismatch/u);
+});

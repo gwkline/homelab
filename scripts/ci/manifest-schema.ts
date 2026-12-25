@@ -533,9 +533,25 @@ const CronJob = resource("batch/v1", "CronJob", {
   }),
 });
 const cnpgApi = "postgresql.cnpg.io";
+const CnpgSecretKeyRef = Struct({ key: String, name: String });
 const CnpgCluster = resource(`${cnpgApi}/v1`, "Cluster", {
   spec: Struct({
     affinity: Struct({ nodeSelector: StringMap }),
+    backup: optional(
+      Struct({
+        barmanObjectStore: Struct({
+          data: optional(Struct({ compression: String, jobs: Int })),
+          destinationPath: String,
+          endpointURL: String,
+          s3Credentials: Struct({
+            accessKeyId: CnpgSecretKeyRef,
+            secretAccessKey: CnpgSecretKeyRef,
+          }),
+          wal: optional(Struct({ compression: String, maxParallel: Int })),
+        }),
+        retentionPolicy: String,
+      })
+    ),
     bootstrap: Struct({ initdb: Struct({ dataChecksums: Boolean }) }),
     enableSuperuserAccess: Boolean,
     imageCatalogRef: Struct({
@@ -565,6 +581,17 @@ const CnpgCluster = resource(`${cnpgApi}/v1`, "Cluster", {
     priorityClassName: String,
     resources: Resources,
     storage: Struct({ size: String, storageClass: String }),
+  }),
+});
+
+const CnpgScheduledBackup = resource(`${cnpgApi}/v1`, "ScheduledBackup", {
+  spec: Struct({
+    backupOwnerReference: Schema.Literals(["none", "self", "cluster"]),
+    cluster: Struct({ name: String }),
+    immediate: Boolean,
+    method: Literal("barmanObjectStore"),
+    schedule: String,
+    target: Schema.Literals(["primary", "prefer-standby"]),
   }),
 });
 
@@ -613,6 +640,7 @@ const Manifest = Schema.Union([
   DaemonSet,
   CronJob,
   CnpgCluster,
+  CnpgScheduledBackup,
   ClusterImagePolicy,
 ]);
 export const ManifestDocuments = Schema.NonEmptyArray(Manifest);

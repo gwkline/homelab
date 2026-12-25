@@ -1,6 +1,6 @@
 # PostgreSQL (pg-primary)
 
-CNPG-managed PostgreSQL 18 for the knowledge base, with pgvector and `pg_textsearch` (BM25; homelab-built image from `images/pg-textsearch`). One instance with a local-path PVC on the server node: recovery means reapply and reschedule. This is not HA.
+CNPG-managed PostgreSQL 18 for the knowledge base, with pgvector and `pg_textsearch` (BM25; homelab-built image from `images/pg-textsearch`). One instance with a local-path PVC on the server node. This is not HA.
 
 ## Prerequisites
 
@@ -10,6 +10,8 @@ CNPG-managed PostgreSQL 18 for the knowledge base, with pgvector and `pg_textsea
   To rotate, edit the password in 1Password. Within the hour ESO updates the Secret and the operator updates the role password. Restart the knowledge Deployments so they reconnect with the new value.
 
 ## Apply
+
+**Do not apply the PITR-enabled Postgres base (including via `clusters/home`) on the current operand.** Complete the [PITR activation prerequisites](../../docs/runbook-postgres-pitr.md#before-enabling) first.
 
 Part of `clusters/home`. Standalone: `kubectl apply -k deploy/postgres/base`, then `kubectl -n database get cluster pg-primary -w` until it reports a healthy state.
 
@@ -40,6 +42,10 @@ From the repo root with Node 24 and the repo dependencies installed (`npm ci`), 
 
 ## Backups
 
+The in-tree CNPG Barman Cloud configuration continuously archives WAL to Backblaze B2, takes a base backup immediately and then daily at 03:00 UTC, and keeps a 14-day recovery window. `prefer-standby` uses the primary when it is the only instance.
+
+**Live PITR is not enabled on the pinned `minimal-trixie` operand.** It lacks the `barman-cloud-wal-archive`, `barman-cloud-backup` and `barman-cloud-restore` commands. An in-tree rollout needs an operand proven to include them, using the coordinated operand/extension upgrade above. A `postgresql-standard-trixie` candidate must be checked explicitly: the matching `18.7-202611122305-standard-trixie` tag also lacks them. Alternatively install `plugin-barman-cloud` with cert-manager and migrate these manifests to its `ObjectStore` and plugin backup method; installing the plugin alone does not activate this in-tree configuration. See the [PITR runbook](../../docs/runbook-postgres-pitr.md) to activate, verify and recover.
+
 `base/backup.yaml`: `CronJob/pg-backup` (02:30 UTC daily) dumps the `knowledge` database in custom format to the dedicated `pg-backup` PVC (5Gi budget). The job prunes dumps older than 14 days while keeping at least the newest 14, and prints `backup ok <file> sha256:<digest> <size>` on success. Credentials are the owner-role Secret; TLS is `verify-full` against `pg-primary-ca`. The dump image is the operand pin from `cluster-image-catalog.yaml` — bump the two together.
 
 From the repo root with Node 24, `kubectl`, `diff`, and dependencies installed (`npm ci`), run:
@@ -52,7 +58,7 @@ This runs one backup now, restores the newest dump into a new scratch database, 
 
 Run it after first deploy, after each operand bump, and whenever the backup path is touched. For deterministic row-count parity, quiet the ingest writer first with `KUBECONFIG=~/kubeconfig-homelab kubectl -n agents scale deploy knowledge-ingest --replicas=0`. Restore it afterward with `KUBECONFIG=~/kubeconfig-homelab kubectl -n agents scale deploy knowledge-ingest --replicas=1`. A live ingest that lands rows between the dump and the count can produce a churn false-fail (seen live once; the paused run passed clean twice).
 
-This is v1: same-disk copies only. Off-node/offsite base backups and WAL archiving (PITR) are open on #53; the remaining PVCs are open on #358. Until #53 lands, the dump protects against logical disasters (bad migration, dropped objects, operator error), not against the disk or the node.
+The logical dumps remain on the same disk. They provide an independent format for logical recovery; they do not cover disk or node loss. Do not count the B2 copy as usable until both archival and a restore have been verified.
 
 ## Isolation
 
@@ -66,4 +72,4 @@ The operator's PodDisruptionBudget `pg-primary-primary` (minAvailable 1) blocks 
 
 ## Scaling
 
-Extra instances add availability only on distinct hardware, and local-path data does not follow a reschedule. Nightly dumps (`base/backup.yaml`) stay on the same disk; WAL archiving would need an egress rule in `allow-instance-egress`.
+Extra instances add availability only on distinct hardware, and local-path data does not follow a reschedule. PITR does not require a standby or a second node. `allow-instance-egress` allows public HTTPS for B2 without allowing the private, LAN or tailnet ranges; offsite recovery still needs a node with enough space for a fresh PVC.
