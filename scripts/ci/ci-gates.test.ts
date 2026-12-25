@@ -28,13 +28,16 @@ it("an empty jobs map reports missing required gates", () => {
   expect(problems).toContain("ci must depend on unit-tests");
 });
 
-it("the package manager must be an exactly pinned Bun", () => {
-  expect(packageManagerProblems({ packageManager: "bun@1.5.0" })).toStrictEqual(
-    []
-  );
+it("the package manager must be an exactly pinned Bun that CI installs", () => {
+  expect(
+    packageManagerProblems({ packageManager: "bun@1.5.0" }, "1.5.0")
+  ).toStrictEqual([]);
   for (const packageManager of [undefined, "bun@latest", "npm@10.8.3"]) {
-    expect(packageManagerProblems({ packageManager })).toHaveLength(1);
+    expect(packageManagerProblems({ packageManager }, "1.5.0")).toHaveLength(1);
   }
+  expect(
+    packageManagerProblems({ packageManager: "bun@1.5.0" }, "1.5.1")
+  ).toHaveLength(1);
 });
 
 it("no timeout problems are reported for an empty jobs map", () => {

@@ -216,14 +216,18 @@ const tsFixtureProblems = (step: Step | undefined) => {
 const fullSuiteScope = "steps.scope.outputs.workspaces == 'all'";
 const workspaceOutput = `\${{ steps.scope.outputs.workspaces }}`;
 const setupNode = "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020";
-const setupBun = "oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6";
+// The repository's Actions allowlist excludes oven-sh/setup-bun, so Bun comes
+// from its own npm lockfile.
+const installBun =
+  'npm ci --prefix .github/bun-cli && echo "$PWD/.github/bun-cli/node_modules/.bin" >> "$GITHUB_PATH"';
 const workspaceScope = "steps.scope.outputs.workspaces != '[]'";
 const frozenInstall = "bun install --frozen-lockfile --ignore-scripts";
 const installFor = (job: string) =>
   job === "photos-runtime-smoke"
     ? `${frozenInstall} --production --filter ./apps/photos`
     : frozenInstall;
-const installsDependencies = /\b(?:bun install|bun ci|npm ci|npm install)\b/u;
+const installsDependencies =
+  /\b(?:bun install|bun ci|npm ci(?! --prefix \.github\/bun-cli)|npm install)\b/u;
 const optionalScopes = {
   "console-gallery": "console",
   "console-perf": "console",
@@ -270,8 +274,6 @@ const fixtureCommands: Readonly<Record<string, readonly string[]>> = {
 const hasWorkspaceScope = (step: Step | undefined) =>
   step?.if === workspaceScope && step.env?.CI_WORKSPACES === workspaceOutput;
 
-// setup-bun takes its version from package.json's packageManager; an input
-// here would install a different Bun than the lockfile was written with.
 const installConditionMatches = (
   job: string,
   steps: readonly Step[],
@@ -280,14 +282,13 @@ const installConditionMatches = (
   const step = steps[index];
   const bun = steps
     .slice(0, Math.max(0, index))
-    .find((candidate) => candidate.uses?.startsWith("oven-sh/setup-bun@"));
+    .find((candidate) => candidate.run === installBun);
   return (
     step?.run === installFor(job) &&
     !Object.hasOwn(step, "continue-on-error") &&
     !Object.hasOwn(step, "if") &&
-    bun?.uses === setupBun &&
+    bun !== undefined &&
     !Object.hasOwn(bun, "if") &&
-    !Object.hasOwn(bun, "with") &&
     !Object.hasOwn(bun, "continue-on-error")
   );
 };
@@ -927,13 +928,21 @@ const scopedJobProblems = (
 const rootManifest = Schema.fromJsonString(
   Schema.Struct({ packageManager: Schema.optional(Schema.String) })
 );
-// Without an exact pin setup-bun installs whatever release is newest.
-export const packageManagerProblems = (manifest: {
-  readonly packageManager?: string | undefined;
-}) =>
-  /^bun@\d+\.\d+\.\d+$/u.test(manifest.packageManager ?? "")
+const bunCliManifest = Schema.fromJsonString(
+  Schema.Struct({ dependencies: Schema.Struct({ bun: Schema.String }) })
+);
+// CI installs the bun-cli pin, which must be the exact Bun that writes bun.lock.
+export const packageManagerProblems = (
+  manifest: { readonly packageManager?: string | undefined },
+  ciVersion: string
+) => {
+  if (!/^bun@\d+\.\d+\.\d+$/u.test(manifest.packageManager ?? "")) {
+    return ["package.json must pin packageManager to an exact bun version"];
+  }
+  return manifest.packageManager === `bun@${ciVersion}`
     ? []
-    : ["package.json must pin packageManager to an exact bun version"];
+    : [".github/bun-cli/package.json must pin the packageManager version"];
+};
 
 const homeRenderProblems = (
   bases: readonly string[],
@@ -1587,17 +1596,13 @@ const checkWorkflowFixtures = (
       "fixture install"
     );
   const bun = (steps: Step[]) =>
-    steps.findIndex((step) => step.uses === setupBun);
+    steps.findIndex((step) => step.run === installBun);
   const installChanges: readonly ((steps: Step[]) => unknown)[] = [
     (steps) => (install(steps).if = "false"),
     (steps) => (install(steps).run = "bun install"),
     (steps) => steps.splice(bun(steps), 1),
     (steps) => steps.push(...steps.splice(bun(steps), 1)),
-    (steps) =>
-      (steps[bun(steps)] = {
-        uses: setupBun,
-        with: { "bun-version": "latest" },
-      }),
+    (steps) => (steps[bun(steps)] = { run: "npm install --global bun" }),
   ];
   for (const change of installChanges) {
     const copy = structuredClone(workflow);
@@ -1812,6 +1817,11 @@ export const checkCiGates = Effect.fnUntraced(function* checkCiGates(
   const manifest = yield* Schema.decodeEffect(rootManifest)(
     yield* fs.readFileString(nodePath.join(repo, "package.json"))
   );
+  const bunCli = yield* Schema.decodeEffect(bunCliManifest)(
+    yield* fs.readFileString(
+      nodePath.join(repo, ".github/bun-cli/package.json")
+    )
+  );
   const problems = [
     ...jobTimeoutProblems(ciPath, workflow),
     ...jobTimeoutProblems(e2ePath, e2e),
@@ -1819,7 +1829,7 @@ export const checkCiGates = Effect.fnUntraced(function* checkCiGates(
     ...kindSeparationProblems(workflow),
     ...runtimeGateProblems(e2e),
     ...homeRenderProblems(homeRenderBases, directories),
-    ...packageManagerProblems(manifest),
+    ...packageManagerProblems(manifest, bunCli.dependencies.bun),
   ];
   if (problems.length > 0) {
     return problems;

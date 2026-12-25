@@ -305,7 +305,7 @@
       "minimumReleaseAge": "3 days"
     },
     {
-      "description": "Bun: packageManager, the Dockerfile images and bootstrap.sh move together",
+      "description": "Bun: packageManager, the CI install, the Dockerfile images and bootstrap.sh move together",
       "groupName": "bun",
       "matchPackageNames": ["bun", "oven/bun"],
       "automerge": false
