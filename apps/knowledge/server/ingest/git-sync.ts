@@ -109,7 +109,8 @@ export const syncGitSourceDocuments = async (
           listLiveExternalIds: (namespace) =>
             Effect.tryPromise({
               catch: storeFailure,
-              try: () => listLiveDocuments(namespace, deps.sourceId),
+              try: () =>
+                listLiveDocuments.call(deps.sink, namespace, deps.sourceId),
             }),
         }),
     loadManifest: (sourceKey) =>

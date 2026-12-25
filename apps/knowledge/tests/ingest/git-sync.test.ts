@@ -416,3 +416,50 @@ it("fresh-manifest replay through the adapter tombstones orphan docs and spares 
     documentIdFor("homelab-docs", "docs/legacy.md"),
   ]);
 });
+
+it("fresh-manifest replay preserves `this` binding on class-based PipelineSink implementations", async ({
+  onTestFinished,
+}) => {
+  const fixture = await fixtureRepo();
+  onTestFinished(fixture.cleanup);
+
+  class ClassSink implements PipelineSink {
+    private readonly live: readonly string[];
+    readonly tombstoned: string[] = [];
+
+    constructor(live: readonly string[]) {
+      this.live = live;
+    }
+
+    listLiveDocuments(): Promise<readonly string[]> {
+      return Promise.resolve(this.live);
+    }
+
+    processDocumentVersion(): Promise<{ chunks: number; status: "ok" }> {
+      return Promise.resolve({ chunks: 0, status: "ok" });
+    }
+
+    tombstoneDocument(documentId: string): Promise<void> {
+      this.tombstoned.push(documentId);
+      return Promise.resolve();
+    }
+  }
+
+  const sink = new ClassSink(["docs/runbook.md", "docs/orphan.md"]);
+  const result = await syncGitSourceDocuments({
+    config: {
+      namespace: "homelab-docs",
+      ref: "main",
+      repositoryUrl: fixture.repoDir,
+    },
+    manifests: createMemoryManifestStore(),
+    sink,
+    sourceId: "homelab-docs",
+    store: createMemoryIngestStore(),
+  });
+  assert.equal(result.added, 1);
+  assert.equal(result.deleted, 1);
+  assert.deepEqual(sink.tombstoned, [
+    documentIdFor("homelab-docs", "docs/orphan.md"),
+  ]);
+});
