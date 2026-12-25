@@ -19,9 +19,13 @@ spec:
           containers:
             - args:
                 - >
-                  restic --retry-lock=30m backup --host photos --limit-upload 4000 /staging/immich.dump /media
+                  restic --retry-lock=30m backup --json --host photos --limit-upload 4000 /staging/immich.dump /media > /tmp/backup.json || exit $?
 
-                  restic --retry-lock=30m forget --host photos --keep-daily 14 --keep-weekly 8 --prune
+                  snapshot="$(jq -er 'select(.message_type == "summary") | .snapshot_id | strings | select(test("^[a-f0-9]{64}$"))' /tmp/backup.json)"
+
+                  restic --retry-lock=30m tag --add complete "$snapshot"
+
+                  restic --retry-lock=30m forget --host photos --tag complete --keep-daily 14 --keep-weekly 8 --prune
               command:
                 - /bin/sh
                 - -eu
@@ -269,9 +273,11 @@ spec:
                 - >
                   export LC_ALL=C
 
-                  restic --retry-lock=30m ls --host photos --long --recursive latest /media > /tmp/snapshot.list
+                  snapshots="$(restic --retry-lock=30m snapshots --json --host photos --tag complete --latest 1)"
 
-                  snapshot="$(awk 'NR == 1 && $1 == "snapshot" && $2 ~ /^[a-f0-9]+$/ { print $2 }' /tmp/snapshot.list)"
+                  snapshot="$(printf '%s\n' "$snapshots" | jq -er '.[0].id // error("No completed Photos snapshot")')"
+
+                  restic --retry-lock=30m ls --long --recursive "$snapshot" /media > /tmp/snapshot.list
 
                   sample="$(awk '
                     /^-/ && $4 ~ /^[0-9]+$/ && $4 > 0 && $4 <= 8388608 {
@@ -282,7 +288,7 @@ spec:
                     }
                   ' /tmp/snapshot.list)"
 
-                  [ -n "$snapshot" ] && [ -n "$sample" ] || { echo "Snapshot contains no eligible Photos sample file"; exit 1; }
+                  [ -n "$sample" ] || { echo "Snapshot contains no eligible Photos sample file"; exit 1; }
 
                   restic --retry-lock=30m restore "$snapshot" --include /staging/immich.dump --verify --target /verify/db
 

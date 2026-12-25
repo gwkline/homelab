@@ -314,6 +314,9 @@ it("keeps backup suspended until activation and restores only from offsite scrat
         subPath: "library",
       });
       assert.include(resticScript, "--keep-daily 14 --keep-weekly 8 --prune");
+      assert.include(resticScript, "/tmp/backup.json || exit $?");
+      assert.include(resticScript, 'tag --add complete "$snapshot"');
+      assert.include(resticScript, "forget --host photos --tag complete");
       assert.include(
         pgScript,
         "pg_dump --format=custom --no-owner --no-privileges"
@@ -324,6 +327,10 @@ it("keeps backup suspended until activation and restores only from offsite scrat
       assert.notInclude(JSON.stringify(pod), "photos-server");
       assert.notInclude(JSON.stringify(pod), "photos-db-bootstrap");
       assert.include(resticScript, String.raw`path !~ /\/\./`);
+      assert.include(
+        resticScript,
+        "snapshots --json --host photos --tag complete"
+      );
       assert.include(resticScript, "$4 <= 8388608");
       assert.include(resticScript, "no eligible Photos sample file");
       assert.include(resticScript, "--verify --target /verify/db");
