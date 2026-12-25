@@ -36,6 +36,7 @@ env:
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       actions: read
@@ -67,7 +68,7 @@ jobs:
         run: node scripts/ci/ci-workspaces.ts scope
       - name: Verify required Console gates
         run: node scripts/ci/ci-gates.ts
-      # ultracite, then knip on the active application workspaces.
+      # Oxlint and the anti-slop gate, then knip on active workspaces.
       - name: Lint (including Console)
         run: npm run lint
       - name: Format check
@@ -105,6 +106,7 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.console != 'false'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -134,6 +136,7 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.console != 'false'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -167,6 +170,7 @@ jobs:
 
   unit-tests:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       actions: read
@@ -214,6 +218,7 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.unit_tests_shard_2 != 'false'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -259,6 +264,19 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      # The image pull overlaps Node setup and the dependency restore, so this
+      # is shell: the repository's scripts have no dependencies yet.
+      - name: Start Postgres with pgvector and pg_textsearch in the background
+        run: |
+          (
+            status=0
+            docker build -t knowledge-pg apps/knowledge/tests/postgres &&
+              docker run -d --name knowledge-pg -p 5432:5432 \
+                --tmpfs /var/lib/postgresql -e POSTGRES_INITDB_ARGS=--no-sync \
+                -e POSTGRES_PASSWORD=knowledge -e POSTGRES_DB=knowledge knowledge-pg ||
+              status=$?
+            echo "$status" > "$RUNNER_TEMP/knowledge-pg.status"
+          ) </dev/null > "$RUNNER_TEMP/knowledge-pg.log" 2>&1 &
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         id: setup-node
         with:
@@ -274,7 +292,7 @@ jobs:
           key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-full-${{ hashFiles('package-lock.json', 'package.json', 'packages/*/package.json', 'apps/*/package.json') }}
       - run: npm ci --no-audit --no-fund
         if: steps.node-modules-cache.outputs.cache-hit != 'true'
-      - name: Start Postgres with pgvector and pg_textsearch and wait for readiness
+      - name: Wait for Postgres readiness
         run: node scripts/ci/knowledge-pg.ts
       - name: Knowledge suites against Postgres
         env:
@@ -283,6 +301,7 @@ jobs:
 
   validate:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       actions: read
@@ -321,13 +340,14 @@ jobs:
       - run: ./scripts/verify.sh
         env:
           VERIFY_DEPLOYER: ${{ steps.scope.outputs.deployer }}
-      - name: Secret scan (git history, first-parent mainline)
-        run: gitleaks git --log-opts=--first-parent --config .gitleaks.toml --redact
+          # Secret scan of the first-parent mainline, beside the other checks.
+          VERIFY_HISTORY_SCAN: "true"
 
   typescript-fixtures:
     needs: [changes]
     if: needs.changes.outputs.typescript_fixtures != 'false'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -366,6 +386,7 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.photos != 'false'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -410,6 +431,7 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.photos_runtime != 'false'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -428,6 +450,7 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.shell_fixtures != 'false'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -466,6 +489,7 @@ jobs:
   # and manual runs rebuild everything.
   changes:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read
       actions: read
@@ -485,7 +509,8 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
           sparse-checkout-cone-mode: false
-          # Keep the manifestless packages/github directory for scope resolution.
+          # Keep packages/github for scope resolution and workspace bin targets
+          # so npm creates the same bin links in the shared cache as validate.
           sparse-checkout: |
             /apps/*/Dockerfile
             /apps/*/Dockerfile.dockerignore
@@ -503,11 +528,23 @@ jobs:
             /packages/*/package.json
             /scripts/ci/package.json
             /tools/*/package.json
+            /tools/host-ops/src/*-main.ts
             /packages/github/vitest.config.ts
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        id: setup-node
         with:
           node-version: 24
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: node-modules-cache
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+            apps/*/node_modules
+            tools/*/node_modules
+          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-ignore-scripts-${{ hashFiles('package-lock.json', 'package.json', 'packages/*/package.json', 'apps/*/package.json') }}
       - run: npm ci --ignore-scripts --no-audit --no-fund
+        if: steps.node-modules-cache.outputs.cache-hit != 'true'
       - name: Select affected checks
         id: scope
         env:
@@ -528,24 +565,38 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
-    env:
-      # renovate: datasource=npm depName=renovate
-      RENOVATE_VERSION: 44.239.1
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        id: setup-node
         with:
           node-version: 24
-      - run: npx --yes --package "renovate@${RENOVATE_VERSION}" -- renovate-config-validator --strict
+      - name: Read Renovate version
+        run: |
+          version=$(node -p 'require("./.github/renovate-cli/package.json").dependencies.renovate')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
+          printf 'RENOVATE_VERSION=%s\n' "$version" >> "$GITHUB_ENV"
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: renovate-cli-cache
+        with:
+          path: ${{ runner.temp }}/renovate-cli
+          key: renovate-cli-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-${{ env.RENOVATE_VERSION }}-${{ hashFiles('.github/renovate-cli/package-lock.json') }}
+      - name: Install Renovate CLI
+        if: steps.renovate-cli-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/renovate-cli"
+          cp .github/renovate-cli/package*.json "$RUNNER_TEMP/renovate-cli/"
+          npm ci --prefix "$RUNNER_TEMP/renovate-cli" --no-audit --no-fund
+      - run: '"$RUNNER_TEMP/renovate-cli/node_modules/.bin/renovate-config-validator" --strict'
       - name: Dry run
         env:
           # Read-only token for GitHub release and tag lookups.
           GITHUB_COM_TOKEN: ${{ github.token }}
           LOG_LEVEL: warn
         run: |
-          npx --yes --package "renovate@${RENOVATE_VERSION}" -- renovate \
+          "$RUNNER_TEMP/renovate-cli/node_modules/.bin/renovate" \
             --platform=local --dry-run=lookup --onboarding=false \
             --report-type=file --report-path="${RUNNER_TEMP}/renovate.json"
           jq -r '.repositories[].packageFiles | to_entries[] | .key as $m | .value[] | .packageFile as $f
@@ -578,6 +629,7 @@ jobs:
       matrix:
         image: ${{ fromJSON(needs.changes.outputs.images) }}
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
@@ -608,6 +660,7 @@ jobs:
       matrix:
         image: ${{ fromJSON(needs.changes.outputs.images) }}
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     permissions:
       contents: read
       packages: write
@@ -691,6 +744,7 @@ jobs:
       always() && !cancelled() && needs.changes.result == 'success' && needs.check.result == 'success' && (needs.console-gallery.result == 'success' || needs.console-gallery.result == 'skipped') && (needs.console-perf.result == 'success' || needs.console-perf.result == 'skipped') && needs.unit-tests.result == 'success' && (needs.unit-tests-shard-2.result == 'success' || needs.unit-tests-shard-2.result == 'skipped') && needs.validate.result == 'success' && (needs.shell-fixtures.result == 'success' || needs.shell-fixtures.result == 'skipped') && (needs.typescript-fixtures.result == 'success' || needs.typescript-fixtures.result == 'skipped') && (needs.photos-fixtures.result == 'success' || needs.photos-fixtures.result == 'skipped') && (needs.photos-runtime-smoke.result == 'success' || needs.photos-runtime-smoke.result == 'skipped') && (needs.knowledge-postgres.result == 'success' || needs.knowledge-postgres.result == 'skipped') && needs.changes.outputs.images != '[]' && (needs.stage.result == 'success' || needs.stage.result == 'failure') && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     name: publish
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       packages: write
@@ -758,6 +812,7 @@ jobs:
       - stage
       - publish
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Require Console and repository checks
         run: |

@@ -40,6 +40,7 @@ const jobSchema = Schema.Struct({
   outputs: Schema.optional(dictionary),
   permissions: Schema.optional(dictionary),
   steps: mutableOptional(Schema.mutable(Schema.Array(stepSchema))),
+  "timeout-minutes": Schema.optional(Schema.Unknown),
 });
 const jobsSchema = Schema.Record(Schema.String, jobSchema);
 const workflowSchema = Schema.Struct({ jobs: Schema.optional(jobsSchema) });
@@ -83,6 +84,26 @@ const kustomization = Schema.Struct({
   components: Schema.optional(Schema.Array(Schema.String)),
   resources: Schema.optional(Schema.Array(Schema.String)),
 });
+
+const maxJobTimeoutMinutes = 60;
+
+export const jobTimeoutProblems = (file: string, { jobs = {} }: Workflow) => {
+  const problems = [];
+  for (const [job, config] of Object.entries(jobs)) {
+    const timeout = config["timeout-minutes"];
+    if (
+      typeof timeout !== "number" ||
+      !Number.isInteger(timeout) ||
+      timeout < 1 ||
+      timeout > maxJobTimeoutMinutes
+    ) {
+      problems.push(
+        `${file}: ${job} must set timeout-minutes to an integer from 1 to ${maxJobTimeoutMinutes}`
+      );
+    }
+  }
+  return problems;
+};
 
 const kustomizedDirs = Effect.fnUntraced(function* kustomizedDirs(
   repo: string,
@@ -423,6 +444,9 @@ const validateProblems = (workflow: Workflow) => {
   const verify = steps[checkIndex];
   if (verify?.env?.VERIFY_DEPLOYER !== `\${{ steps.scope.outputs.deployer }}`) {
     problems.push("validate must pass the deployer scope to verify.sh");
+  }
+  if (verify?.env?.VERIFY_HISTORY_SCAN !== "true") {
+    problems.push("validate must run the git history secret scan in verify.sh");
   }
   if (
     job?.["continue-on-error"] ||
@@ -1449,6 +1473,23 @@ const baseFixtures: readonly [
   ],
 ];
 
+const verifyEnvFixtures = (workflow: Workflow) =>
+  (
+    [
+      ["VERIFY_DEPLOYER", "validate must pass the deployer scope"],
+      ["VERIFY_HISTORY_SCAN", "validate must run the git history secret scan"],
+    ] as const
+  ).map(([name, expected]): [Workflow, string] => {
+    const copy = structuredClone(workflow);
+    const verify = stepOf(
+      copy,
+      "validate",
+      (step) => step.run === "./scripts/verify.sh"
+    );
+    delete verify.env?.[name];
+    return [copy, expected];
+  });
+
 const checkWorkflowFixtures = (
   workflow: Workflow,
   workspaces: readonly string[],
@@ -1517,21 +1558,13 @@ const checkWorkflowFixtures = (
     "console-perf",
     (step) => step.run === "npx playwright install --only-shell chromium"
   ).run = "npx playwright install --no-shell chromium";
-  fixtures.push([
-    missingHeadlessShell,
-    "Console production gate must run after scoped Chromium installation in console-perf, not check",
-  ]);
-  const missingDeployerScope = structuredClone(workflow);
-  const deployerScope = stepOf(
-    missingDeployerScope,
-    "validate",
-    (step) => step.run === "./scripts/verify.sh"
+  fixtures.push(
+    [
+      missingHeadlessShell,
+      "Console production gate must run after scoped Chromium installation in console-perf, not check",
+    ],
+    ...verifyEnvFixtures(workflow)
   );
-  delete deployerScope.env?.VERIFY_DEPLOYER;
-  fixtures.push([
-    missingDeployerScope,
-    "validate must pass the deployer scope",
-  ]);
   for (const [name, flag] of Object.entries(optionalScopes)) {
     const unscoped = structuredClone(workflow);
     delete jobOf(unscoped, name).if;
@@ -1805,11 +1838,15 @@ export const checkCiGates = Effect.fnUntraced(function* checkCiGates(
     fs
       .readFileString(nodePath.join(repo, path))
       .pipe(Effect.flatMap((text) => parseWorkflow(path, text)));
-  const workflow = yield* readWorkflow(".github/workflows/ci.yaml");
-  const e2e = yield* readWorkflow(".github/workflows/e2e.yaml");
+  const ciPath = ".github/workflows/ci.yaml";
+  const e2ePath = ".github/workflows/e2e.yaml";
+  const workflow = yield* readWorkflow(ciPath);
+  const e2e = yield* readWorkflow(e2ePath);
   const { scopeForPaths, workspaces } = yield* loadWorkspaceScope(repo);
   const directories = yield* kustomizedDirs(repo, "clusters/home");
   const problems = [
+    ...jobTimeoutProblems(ciPath, workflow),
+    ...jobTimeoutProblems(e2ePath, e2e),
     ...workflowProblems(workflow, workspaces),
     ...kindSeparationProblems(workflow),
     ...runtimeGateProblems(e2e),

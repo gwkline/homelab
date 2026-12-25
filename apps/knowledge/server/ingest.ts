@@ -1,6 +1,3 @@
-import { once } from "node:events";
-
-import { serve } from "@hono/node-server";
 import { Data, Deferred, Effect, ManagedRuntime } from "effect";
 import { isSqlError } from "effect/sql/SqlError";
 
@@ -9,7 +6,8 @@ import {
   migrateKnowledgeSchema,
 } from "../src/schema/index.ts";
 import { createJsonLogger } from "../src/shared/log.ts";
-import { createApp } from "./ingest/app.ts";
+import { SHUTDOWN_DEADLINE_MS, startHttpServer } from "./http-server.ts";
+import { ingestRoutes } from "./ingest/app.ts";
 import { ingestConfigFromEnv } from "./ingest/config.ts";
 import { createMemoryManifestStore } from "./ingest/git-sync.ts";
 import {
@@ -27,10 +25,6 @@ import { startWorker } from "./ingest/worker.ts";
 import { sqlLayer, sqlQuery } from "./postgres.ts";
 
 const logger = createJsonLogger();
-
-// Kubernetes sends SIGKILL 30s after SIGTERM. A job still running at the
-// deadline is abandoned; its lease expires and another worker retries it.
-const SHUTDOWN_DEADLINE_MS = 25_000;
 
 // Startup failures are the entrypoint's own concern: the environment could
 // not become a config, or a boundary could not be opened.
@@ -123,17 +117,14 @@ const program = Effect.gen(function* runIngest() {
       })
     : null;
 
-  const app = createApp({ config, logger, store });
-  const server = yield* Effect.try({
-    catch: (cause) => startupError(messageOf(cause)),
-    try: () =>
-      serve({ fetch: app.fetch, port: config.port }, (info) => {
-        logger.info("listening", {
-          backend: store.backend,
-          port: info.port,
-          worker: worker === null ? "disabled" : worker.workerId,
-        });
-      }),
+  const closeServer = yield* startHttpServer(
+    ingestRoutes({ config, logger, store }),
+    config.port
+  ).pipe(Effect.mapError((cause) => startupError(messageOf(cause))));
+  logger.info("listening", {
+    backend: store.backend,
+    port: config.port,
+    worker: worker === null ? "disabled" : worker.workerId,
   });
 
   const signal = yield* Deferred.make<string>();
@@ -145,16 +136,16 @@ const program = Effect.gen(function* runIngest() {
 
   const received = yield* Deferred.await(signal);
   logger.info("shutdown", { signal: received });
+  // A job still running at the deadline is abandoned; its lease expires and
+  // another worker retries it.
   const deadline = setTimeout(() => process.exit(1), SHUTDOWN_DEADLINE_MS);
   deadline.unref();
 
   yield* Effect.tryPromise({
     catch: (cause) => startupError(messageOf(cause), received),
     try: async () => {
-      server.close();
-      await Promise.all([worker?.stop(), once(server, "close")]);
+      await Promise.all([Effect.runPromise(closeServer), worker?.stop()]);
       await sql?.dispose();
-      await app.dispose();
     },
   }).pipe(
     Effect.catch((error) =>

@@ -13,6 +13,7 @@ import path from "node:path";
 import { NodeServices } from "@effect/platform-node";
 import { expect, it } from "@effect/vitest";
 import { Effect } from "effect";
+import { onTestFinished } from "vitest";
 
 import {
   loadWorkspaceScope,
@@ -404,19 +405,23 @@ it.live(
   }
 );
 
-it(
-  "workspace shard one flushes native results in command order and skips Vitest on failure",
+it.each([
+  ["1/2", 7],
+  ["1/2", 0],
+  ["2/2", 0],
+] as const)(
+  "workspace shard %s builds both bundles before Vitest (build exit %i)",
   { timeout: 30_000 },
-  (t) => {
+  (shard, exitCode) => {
     const cwd = mkdtempSync(path.join(tmpdir(), "ci-workspaces-shard-"));
-    t.onTestFinished(() => rmSync(cwd, { force: true, recursive: true }));
+    onTestFinished(() => rmSync(cwd, { force: true, recursive: true }));
     writeFileSync(
       path.join(cwd, "npm"),
       [
         "#!/bin/sh",
         'printf "out: %s\\n" "$*"',
         'printf "err: %s\\n" "$*" >&2',
-        'if [ "$3" = "apps/knowledge" ]; then exit 7; fi',
+        'if [ "$4" = "apps/knowledge" ]; then exit "$BUILD_EXIT"; fi',
         "",
       ].join("\n"),
       { mode: 0o755 }
@@ -430,22 +435,30 @@ it(
         encoding: "utf-8",
         env: {
           ...process.env,
-          CI_VITEST_SHARD: "1/2",
+          BUILD_EXIT: String(exitCode),
+          CI_VITEST_SHARD: shard,
           CI_WORKSPACES: "all",
           PATH: cwd,
         },
       }
     );
-    expect(child.status).toBe(7);
-    expect(child.stderr).toBe("");
+    expect(child.status).toBe(exitCode);
+    expect(child.stderr).toBe(
+      exitCode === 0 ? `err: exec -- vitest run --shard=${shard}\n` : ""
+    );
     expect(
       child.stdout.split("\n").filter((line) => line.startsWith("> npm "))
     ).toStrictEqual([
-      "> npm run test:ci-scripts",
-      "> npm test -w apps/knowledge",
-      "> npm test -w apps/knowledge-embedder",
+      "> npm run build -w apps/knowledge",
+      "> npm run build -w apps/knowledge-embedder",
     ]);
-    expect(child.stdout).toMatch(/^err: test -w apps\/knowledge$/mu);
-    expect(child.stdout).not.toMatch(/vitest/u);
+    expect(child.stdout).toMatch(/^err: run build -w apps\/knowledge$/mu);
+    if (exitCode === 0) {
+      expect(child.stdout).toMatch(
+        new RegExp(`^out: exec -- vitest run --shard=${shard}$`, "mu")
+      );
+    } else {
+      expect(child.stdout).not.toMatch(/vitest/u);
+    }
   }
 );

@@ -31,8 +31,12 @@ import {
 import type { KubeObject } from "../src/objects.ts";
 import { postgresModule } from "../src/postgres.ts";
 import { applyBatches, apps, renderApps } from "../src/stack.ts";
+import { KustomizeCache } from "./kustomize-cache.ts";
 
-const Live = Layer.provideMerge(ProcessLive, NodeServices.layer);
+const Live = KustomizeCache.pipe(
+  Layer.provide(ProcessLive),
+  Layer.provideMerge(NodeServices.layer)
+);
 const RENDER_TIMEOUT = 60_000;
 const byId = (objects: readonly KubeObject[]) =>
   objects.toSorted((left, right) =>

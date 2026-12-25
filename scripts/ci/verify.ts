@@ -724,17 +724,6 @@ const checkKustomize = Effect.fn("verify.kustomize")(function* checkKustomize(
     log
   );
 
-  log.push("==> Console Knowledge access contract");
-  const knowledgeRes = yield* tools.exec(
-    "./node_modules/.bin/vitest",
-    ["run", "--root", "deploy/policies", "tests/console-knowledge.test.ts"],
-    { cwd: ctx.root }
-  );
-  pushOutput(log, knowledgeRes.output);
-  if (knowledgeRes.exitCode !== 0) {
-    return yield* fail("Console Knowledge access contract");
-  }
-
   if (!checkDeployerCadence(allDocs)) {
     return yield* fail("deployer cadence and Job deadlines");
   }
@@ -746,14 +735,24 @@ const checkKustomize = Effect.fn("verify.kustomize")(function* checkKustomize(
     return yield* fail("unexpected tailnet exposure");
   }
 
-  const exposureRes = yield* tools.exec(
+  log.push("==> Console Knowledge access and tailscale exposure contracts");
+  // One Vitest process: a second startup costs more than either suite.
+  const contractRes = yield* tools.exec(
     "./node_modules/.bin/vitest",
-    ["run", "--root", "deploy/tailscale", "tests"],
+    [
+      "run",
+      "--root",
+      "deploy",
+      "policies/tests/console-knowledge.test.ts",
+      "tailscale/tests",
+    ],
     { cwd: ctx.root }
   );
-  pushOutput(log, exposureRes.output);
-  if (exposureRes.exitCode !== 0) {
-    return yield* fail("tailscale exposure tests");
+  pushOutput(log, contractRes.output);
+  if (contractRes.exitCode !== 0) {
+    return yield* fail(
+      "Console Knowledge access or tailscale exposure contract"
+    );
   }
 });
 
@@ -773,9 +772,22 @@ const checkDeployer = Effect.fn("verify.deployer")(function* checkDeployer(
     .filter((name) => name.endsWith(".test.ts"))
     .toSorted(compareAscii)
     .map((name) => `deploy/deployer/tests/${name}`);
-  const res = yield* tools.exec("node", ["--test", ...testFiles], {
-    cwd: ctx.root,
-  });
+  const res = yield* Effect.scoped(
+    Effect.gen(function* runDeployerTests() {
+      // The suites start Node once per faked command, so share compiled code.
+      const cache = yield* fs
+        .makeTempDirectoryScoped({ prefix: "homelab-compile-cache-" })
+        .pipe(
+          Effect.mapError((err) =>
+            fail(`cannot create temp dir: ${err.message}`)
+          )
+        );
+      return yield* tools.exec("node", ["--test", ...testFiles], {
+        cwd: ctx.root,
+        env: { NODE_COMPILE_CACHE: cache },
+      });
+    })
+  );
   pushOutput(log, res.output);
   if (res.exitCode !== 0) {
     return yield* fail("deployer tests");
@@ -923,6 +935,32 @@ const checkGitleaks = Effect.fn("verify.gitleaks")(function* checkGitleaks(
   );
 });
 
+const checkGitHistory = Effect.fn("verify.gitHistory")(
+  function* checkGitHistory(ctx: VerifyContext, log: string[]) {
+    // CI only: it needs full history, and runs beside the other groups.
+    if (ctx.env.VERIFY_HISTORY_SCAN !== "true") {
+      return;
+    }
+    const tools = yield* VerifyTools;
+    log.push("==> secret scan (gitleaks, git history, first-parent mainline)");
+    const res = yield* tools.exec(
+      "gitleaks",
+      [
+        "git",
+        "--log-opts=--first-parent",
+        "--config",
+        ".gitleaks.toml",
+        "--redact",
+      ],
+      { cwd: ctx.root }
+    );
+    pushOutput(log, res.output);
+    if (res.exitCode !== 0) {
+      return yield* fail("secret-looking string in git history");
+    }
+  }
+);
+
 interface GroupOutcome {
   readonly failure: string | null;
   readonly lines: readonly string[];
@@ -989,6 +1027,7 @@ export const runVerify = Effect.fn("runVerify")(function* runVerify(
       runGroup("kustomize", (log) => checkKustomize(ctx, log)),
       runGroup("deployer", (log) => checkDeployer(ctx, log)),
       runGroup("gitleaks", (log) => checkGitleaks(ctx, log)),
+      runGroup("git-history", (log) => checkGitHistory(ctx, log)),
     ],
     { concurrency: "unbounded" }
   );

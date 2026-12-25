@@ -317,7 +317,7 @@ export class MemoryStore implements RetrievalStore {
     });
   }
 
-  /** Legacy adapter for the current Hono app; the typed error surfaces here. */
+  /** Promise adapter for store callers outside the Effect runtime. */
   search(options: SearchOptions): Promise<ChannelResults> {
     return Effect.runPromise(this.searchEffect(options));
   }

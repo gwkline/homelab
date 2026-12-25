@@ -40,42 +40,79 @@ it.live(
         expect(code, `${command} ${args.join(" ")}`).toBe(0);
       });
 
-      const missing = yield* runFixtureCommand(process.execPath, [builder], {
-        cwd: repo,
-      });
-      expect(missing.code).toBe(2);
-      expect(missing.output).toContain(`usage: node ${builder} OUTPUT_DIR`);
-
-      yield* run(process.execPath, [builder, runtime]);
-
-      const invalid = yield* runFixtureCommand(
-        process.execPath,
-        [builder, path.join(runtime, "launch")],
-        { cwd: repo }
+      const prepareRuntime = Effect.all(
+        [
+          Effect.gen(function* buildLaunchers() {
+            yield* run(process.execPath, [builder, runtime]);
+            yield* fs.symlink(
+              "launch",
+              path.join(runtime, "work-resource-guard")
+            );
+            yield* fs.symlink(
+              "launch",
+              path.join(runtime, "install-work-build-shims")
+            );
+          }),
+          run("node_modules/.bin/esbuild", [
+            "--bundle",
+            "--platform=node",
+            "--format=esm",
+            "--target=node24",
+            `--outfile=${path.join(runtime, "probe.mjs")}`,
+            "tools/resource-guard/tests/probe-fixture.ts",
+          ]),
+        ],
+        { concurrency: "unbounded" }
       );
-      expect(invalid.code).not.toBe(0);
 
-      yield* fs.symlink("launch", path.join(runtime, "work-resource-guard"));
-      yield* fs.symlink(
-        "launch",
-        path.join(runtime, "install-work-build-shims")
-      );
-      yield* run("node_modules/.bin/tsc", [
-        "-p",
-        "tools/resource-guard/tsconfig.json",
-      ]);
-      yield* run("node_modules/.bin/esbuild", [
-        "--bundle",
-        "--platform=node",
-        "--format=esm",
-        "--target=node24",
-        `--outfile=${path.join(runtime, "probe.mjs")}`,
-        "tools/resource-guard/tests/probe-fixture.ts",
-      ]);
-      yield* run(
-        "node_modules/.bin/vitest",
-        ["run", "--root", "tools", "resource-guard", "build-shims"],
-        { WORK_GUARD_TEST_RUNTIME: runtime }
+      yield* Effect.all(
+        [
+          Effect.gen(function* checkUsage() {
+            const missing = yield* runFixtureCommand(
+              process.execPath,
+              [builder],
+              { cwd: repo }
+            );
+            expect(missing.code).toBe(2);
+            expect(missing.output).toContain(
+              `usage: node ${builder} OUTPUT_DIR`
+            );
+          }),
+          run("node_modules/.bin/tsc", [
+            "-p",
+            "tools/resource-guard/tsconfig.json",
+          ]),
+          prepareRuntime.pipe(
+            Effect.andThen(
+              Effect.all(
+                [
+                  Effect.gen(function* checkInvalidOutput() {
+                    const invalid = yield* runFixtureCommand(
+                      process.execPath,
+                      [builder, path.join(runtime, "launch")],
+                      { cwd: repo }
+                    );
+                    expect(invalid.code).not.toBe(0);
+                  }),
+                  run(
+                    "node_modules/.bin/vitest",
+                    [
+                      "run",
+                      "--root",
+                      "tools",
+                      "--maxConcurrency=4",
+                      "resource-guard",
+                      "build-shims",
+                    ],
+                    { WORK_GUARD_TEST_RUNTIME: runtime }
+                  ),
+                ],
+                { concurrency: "unbounded" }
+              )
+            )
+          ),
+        ],
+        { concurrency: "unbounded" }
       );
     }).pipe(Effect.provide(NodeServices.layer)),
   90_000

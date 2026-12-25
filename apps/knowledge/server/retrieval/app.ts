@@ -752,7 +752,6 @@ export interface AppDeps {
 
 export interface RetrievalApp {
   readonly dispose: () => Promise<void>;
-  readonly fetch: (request: globalThis.Request) => Promise<globalThis.Response>;
   readonly request: (
     path: string,
     init?: RequestInit
@@ -831,7 +830,7 @@ const handleUnknown = (
     );
   });
 
-export const createApp = (deps: AppDeps): RetrievalApp => {
+export const retrievalRoutes = (deps: AppDeps) => {
   const contract = buildContract(deps.config);
   const api = buildApi(contract);
 
@@ -866,18 +865,22 @@ export const createApp = (deps: AppDeps): RetrievalApp => {
     router.add("*", "/v1/*", (request) => handleUnknown(deps, request))
   );
 
-  const appLayer = Layer.mergeAll(
+  return Layer.mergeAll(
     HttpApiBuilder.layer(api, { openapiPath: "/openapi.json" }).pipe(
       Layer.provide(handlers),
       Layer.provide(requestScopeLayer(deps))
     ),
     catchAll
-  ).pipe(Layer.provide(HttpServer.layerServices));
+  );
+};
 
-  const web = HttpRouter.toWebHandler(appLayer, { disableLogger: true });
+export const createApp = (deps: AppDeps): RetrievalApp => {
+  const web = HttpRouter.toWebHandler(
+    retrievalRoutes(deps).pipe(Layer.provide(HttpServer.layerServices)),
+    { disableLogger: true }
+  );
   return {
     dispose: web.dispose,
-    fetch: web.handler,
     request: (path, init) =>
       web.handler(new Request(new URL(path, "http://localhost"), init)),
   };
