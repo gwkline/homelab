@@ -15,7 +15,7 @@ import {
   classifyContent,
   documentIdFor as gitDocumentIdFor,
   GIT_SOURCE_KIND,
-} from "../../src/git-source.ts";
+} from "../../src/git/sync.ts";
 import { bearerTokenMatches } from "../../src/shared/auth-token.ts";
 import type { Logger } from "../../src/shared/log.ts";
 import type { IngestConfig } from "./config.ts";

@@ -4,8 +4,8 @@ import type { SpawnSyncOptionsWithStringEncoding } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { test } from "node:test";
 
+import { it } from "@effect/vitest";
 import { processError } from "@homelab/process/errors";
 import { makeProcessFake, makeProcessScript } from "@homelab/process/fake";
 import { Process } from "@homelab/process/process";
@@ -125,9 +125,11 @@ const createRepository = async (): Promise<Fixture> => {
   };
 };
 
-test("clone, ls-tree, cat-file and rev-parse read a bare copy", async (t) => {
+it("clone, ls-tree, cat-file and rev-parse read a bare copy", async ({
+  onTestFinished,
+}) => {
   const fixture = await createRepository();
-  t.after(fixture.cleanup);
+  onTestFinished(fixture.cleanup);
 
   const seen = await runWith(
     Effect.gen(function* readRepository() {
@@ -172,9 +174,11 @@ test("clone, ls-tree, cat-file and rev-parse read a bare copy", async (t) => {
   assert.match(seen, /^[0-9a-f]{40}$/u);
 });
 
-test("fetch advances a bare copy and diff reports the change", async (t) => {
+it("fetch advances a bare copy and diff reports the change", async ({
+  onTestFinished,
+}) => {
   const fixture = await createRepository();
-  t.after(fixture.cleanup);
+  onTestFinished(fixture.cleanup);
 
   await runWith(
     Effect.gen(function* cloneOnce() {
@@ -235,7 +239,7 @@ test("fetch advances a bare copy and diff reports the change", async (t) => {
   assert.equal(outcome.unchanged.stdout, "");
 });
 
-test("a token travels as an env-scoped secret header, never in argv", async () => {
+it("a token travels as an env-scoped secret header, never in argv", async () => {
   const script = makeProcessScript();
   script.results.push(
     { command: "git", exitCode: 0, stderr: "", stdout: "" },
@@ -297,9 +301,11 @@ test("a token travels as an env-scoped secret header, never in argv", async () =
   assert.equal(local.secrets, undefined);
 });
 
-test("git may only use the repository's own transport", async (t) => {
+it("git may only use the repository's own transport", async ({
+  onTestFinished,
+}) => {
   const fixture = await createRepository();
-  t.after(fixture.cleanup);
+  onTestFinished(fixture.cleanup);
 
   const transports = await Effect.runPromise(
     Effect.gen(function* transportsOf() {
@@ -329,7 +335,7 @@ test("git may only use the repository's own transport", async (t) => {
   assert.match(child.stderr, /transport 'file' not allowed/u);
 });
 
-test("normalized URLs cover scp syntax and reject credentials", async () => {
+it("normalized URLs cover scp syntax and reject credentials", async () => {
   const normalized = await Effect.runPromise(
     Effect.gen(function* normalizeAll() {
       return {
@@ -364,7 +370,7 @@ test("normalized URLs cover scp syntax and reject credentials", async () => {
   assert.equal(garbage.kind, "config");
 });
 
-test("invalid options are refused before git runs", async () => {
+it("invalid options are refused before git runs", async () => {
   const script = makeProcessScript();
   const layer = GitPlumbing.layer.pipe(Layer.provide(makeProcessFake(script)));
 
@@ -399,9 +405,11 @@ test("invalid options are refused before git runs", async () => {
   assert.equal(script.calls.length, 0);
 });
 
-test("a failing clone is a typed error and never leaks the token", async (t) => {
+it("a failing clone is a typed error and never leaks the token", async ({
+  onTestFinished,
+}) => {
   const root = await mkdtemp(path.join(tmpdir(), "git-plumbing-fail-"));
-  t.after(() => rm(root, { force: true, recursive: true }));
+  onTestFinished(() => rm(root, { force: true, recursive: true }));
   const missing = path.join(root, "missing-repo");
   const token = "ghp_clone-failure-token-12345";
 
@@ -421,7 +429,7 @@ test("a failing clone is a typed error and never leaks the token", async (t) => 
   assert.equal(error.message.includes(token), false);
 });
 
-test("ls-tree parsing skips non-blobs and rejects malformed records", async () => {
+it("ls-tree parsing skips non-blobs and rejects malformed records", async () => {
   const blobSha = "a".repeat(40);
   const commitSha = "b".repeat(40);
   const records = [

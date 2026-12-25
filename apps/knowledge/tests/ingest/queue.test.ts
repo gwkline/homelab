@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+
+import { it } from "@effect/vitest";
 
 import {
   CLAIM_SQL,
@@ -18,7 +19,7 @@ import {
 } from "../../server/ingest/queue.ts";
 import { makeIngestInput } from "./helpers.ts";
 
-test("claim uses FOR UPDATE SKIP LOCKED with the claimable partial-index predicate", () => {
+it("claim uses FOR UPDATE SKIP LOCKED with the claimable partial-index predicate", () => {
   assert.match(CLAIM_SQL, /FOR UPDATE SKIP LOCKED/u);
   assert.match(CLAIM_SQL, /WHERE status IN \('pending', 'retryable'\)/u);
   assert.match(CLAIM_SQL, /AND available_at <= now\(\)/u);
@@ -30,7 +31,7 @@ test("claim uses FOR UPDATE SKIP LOCKED with the claimable partial-index predica
   assert.match(CLAIM_SQL, /ORDER BY priority DESC, enqueued_at ASC, id ASC/u);
 });
 
-test("recovery resets expired leases and dead-letters exhausted jobs", () => {
+it("recovery resets expired leases and dead-letters exhausted jobs", () => {
   assert.match(
     RECOVER_STALE_SQL,
     /CASE WHEN attempts >= max_attempts THEN 'dead' ELSE 'pending' END/u
@@ -41,7 +42,7 @@ test("recovery resets expired leases and dead-letters exhausted jobs", () => {
   );
 });
 
-test("complete and fail are guarded on claim ownership", () => {
+it("complete and fail are guarded on claim ownership", () => {
   assert.match(
     COMPLETE_SQL,
     /WHERE id = \$1 AND worker_id = \$3 AND status = 'running'/u
@@ -57,14 +58,14 @@ test("complete and fail are guarded on claim ownership", () => {
   assert.match(FAIL_SQL, /now\(\) \+ make_interval\(secs => \$3\)/u);
 });
 
-test("heartbeat renews only the worker's own running claims", () => {
+it("heartbeat renews only the worker's own running claims", () => {
   assert.match(
     HEARTBEAT_SQL,
     /WHERE id = ANY\(\$1::text\[\]\) AND worker_id = \$2 AND status = 'running'/u
   );
 });
 
-test("enqueue collides on the idempotency key and returns the existing job", () => {
+it("enqueue collides on the idempotency key and returns the existing job", () => {
   assert.match(ENQUEUE_JOB_SQL, /ON CONFLICT \(idempotency_key\) DO NOTHING/u);
   assert.match(ENQUEUE_JOB_SQL, /WHERE j\.idempotency_key = \$3/u);
   // A row the INSERT returned is fresh; a row read back is the duplicate.
@@ -72,19 +73,19 @@ test("enqueue collides on the idempotency key and returns the existing job", () 
   assert.match(ENQUEUE_JOB_SQL, /j\.finished_at, TRUE AS duplicate/u);
 });
 
-test("publish is a no-op on the version identity", () => {
+it("publish is a no-op on the version identity", () => {
   assert.match(
     PUBLISH_DOCUMENT_SQL,
     /ON CONFLICT \(namespace, source_id, external_id, version_id\) DO NOTHING/u
   );
 });
 
-test("source upsert refreshes registration in place", () => {
+it("source upsert refreshes registration in place", () => {
   assert.match(SOURCE_UPSERT_SQL, /ON CONFLICT \(source_id\) DO UPDATE SET/u);
   assert.match(ENQUEUE_JOB_SQL, /\$6::jsonb/u);
 });
 
-test("job ids and document ids are well-shaped", () => {
+it("job ids and document ids are well-shaped", () => {
   const jobId = newJobId();
   assert.match(jobId, /^job_[0-9a-f-]{36}$/u);
   const docId = documentIdFor("ns", "src", "ext", "v1");
@@ -100,7 +101,7 @@ test("job ids and document ids are well-shaped", () => {
   );
 });
 
-test("the default idempotency key covers the full source event identity", () => {
+it("the default idempotency key covers the full source event identity", () => {
   const key = deriveIngestIdempotencyKey(makeIngestInput());
   assert.match(key, /^docevt_[0-9a-f]{64}$/u);
   assert.equal(
@@ -148,7 +149,7 @@ test("the default idempotency key covers the full source event identity", () => 
   );
 });
 
-test("retry backoff doubles from the base and caps at the max", () => {
+it("retry backoff doubles from the base and caps at the max", () => {
   const base = 1000;
   const max = 60_000;
   assert.equal(retryDelaySeconds(1, base, max), 1);
@@ -158,7 +159,7 @@ test("retry backoff doubles from the base and caps at the max", () => {
   assert.equal(retryDelaySeconds(0, base, max), 1, "attempts floor at 1");
 });
 
-test("job states cover the full state machine", () => {
+it("job states cover the full state machine", () => {
   assert.deepEqual(
     [...JOB_STATES],
     ["pending", "running", "succeeded", "retryable", "dead"]

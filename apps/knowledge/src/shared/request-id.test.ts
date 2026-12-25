@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+
+import { it } from "@effect/vitest";
 
 import { requestIdFrom } from "./request-id.ts";
 
-test("a caller request id survives when it is well formed", () => {
+it("a caller request id survives when it is well formed", () => {
   assert.equal(
     requestIdFrom("caller-request-1", () => "minted"),
     "caller-request-1"
@@ -14,7 +15,7 @@ test("a caller request id survives when it is well formed", () => {
   );
 });
 
-test("a malformed caller request id is replaced with a minted one", () => {
+it("a malformed caller request id is replaced with a minted one", () => {
   for (const malformed of ["short", "has space", "", "x".repeat(129)]) {
     assert.equal(
       requestIdFrom(malformed, () => "minted"),
@@ -27,6 +28,6 @@ test("a malformed caller request id is replaced with a minted one", () => {
   );
 });
 
-test("the default mint names the id for log correlation", () => {
+it("the default mint names the id for log correlation", () => {
   assert.match(requestIdFrom("short"), /^req_[0-9a-f-]{36}$/u);
 });

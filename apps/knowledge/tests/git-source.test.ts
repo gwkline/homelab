@@ -4,44 +4,84 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
+import { it } from "@effect/vitest";
+import { Effect } from "effect";
+import type { FileSystem } from "effect";
+
+import {
+  gitEnvironment,
+  gitTransport as transportEffect,
+  normalizeRepositoryUrl as normalizeUrlEffect,
+} from "../src/git/plumbing.ts";
+import type { GitPlumbing } from "../src/git/plumbing.ts";
+import {
+  GIT_SOURCE_TOKEN_ENV,
+  GIT_SOURCE_TOKEN_FILE_ENV,
+  GitRepositoryLive,
+  openGitRepository as openRepositoryEffect,
+  resolveGitSourceTokenFromEnv as resolveTokenEffect,
+  syncGitRepository as syncRepositoryEffect,
+} from "../src/git/repository.ts";
 import {
   assessBlob,
-  buildIngestJob,
-  canonicalSourceUrl,
+  canonicalSourceUrl as canonicalUrlEffect,
   classifyContent,
   createInMemoryGitSourceStore,
   DEFAULT_EXCLUDE_PATTERNS,
   deriveSourceKey,
   documentIdFor,
   filterGitTree,
-  GIT_INGEST_JOB_KIND,
-  GIT_SOURCE_TOKEN_ENV,
-  GIT_SOURCE_TOKEN_FILE_ENV,
-  gitProcessEnv,
-  gitTransport,
   isBinaryExtension,
   isDefaultExcluded,
   looksSecretNamed,
-  matchGitPath,
-  normalizeRepositoryUrl,
-  openGitRepository,
-  planGitSource,
-  resolveGitSourceConfig,
-  resolveGitSourceTokenFromEnv,
+  matchGitPath as matchPathEffect,
+  planGitSource as planEffect,
+  resolveGitSourceConfig as resolveConfigEffect,
   sha256Hex,
   sniffBinary,
   SYNC_READ_CONCURRENCY,
-  syncGitRepository,
-  syncGitSource,
-} from "../src/git-source.ts";
+  syncGitSource as syncEffect,
+} from "../src/git/sync.ts";
 import type {
   GitManifestEntry,
   GitRepository,
   GitSourceConfig,
-} from "../src/git-source.ts";
+} from "../src/git/sync.ts";
+import {
+  buildIngestJob as buildJobEffect,
+  GIT_INGEST_JOB_KIND,
+} from "../src/git/versions.ts";
+
+const runSync =
+  <P extends unknown[], A, E>(operation: (...args: P) => Effect.Effect<A, E>) =>
+  (...args: P): A =>
+    Effect.runSync(operation(...args));
+
+const runGit =
+  <P extends unknown[], A, E>(
+    operation: (
+      ...args: P
+    ) => Effect.Effect<A, E, GitPlumbing | FileSystem.FileSystem>
+  ) =>
+  (...args: P) =>
+    Effect.runPromise(
+      operation(...args).pipe(Effect.provide(GitRepositoryLive))
+    );
+
+const buildIngestJob = runSync(buildJobEffect);
+const canonicalSourceUrl = runSync(canonicalUrlEffect);
+const gitTransport = runSync(transportEffect);
+const matchGitPath = runSync(matchPathEffect);
+const normalizeRepositoryUrl = runSync(normalizeUrlEffect);
+const planGitSource = runSync(planEffect);
+const resolveGitSourceConfig = runSync(resolveConfigEffect);
+const openGitRepository = runGit(openRepositoryEffect);
+const resolveGitSourceTokenFromEnv = runGit(resolveTokenEffect);
+const syncGitRepository = runGit(syncRepositoryEffect);
+const syncGitSource = (...args: Parameters<typeof syncEffect>) =>
+  Effect.runPromise(syncEffect(...args));
 
 const NAMESPACE = "git-source-test";
 
@@ -146,7 +186,7 @@ const manifestEntry = (
   version,
 });
 
-test("config validation: urls, refs, namespace, patterns, token", () => {
+it("config validation: urls, refs, namespace, patterns, token", () => {
   assert.deepEqual(
     resolveGitSourceConfig({
       namespace: "docs",
@@ -262,32 +302,45 @@ test("config validation: urls, refs, namespace, patterns, token", () => {
   );
 });
 
-test("token is carried in env-scoped git config, never in argv or plain env", () => {
-  const withToken = gitProcessEnv("ghp_super-secret-token-123456");
-  assert.equal(withToken.GIT_TERMINAL_PROMPT, "0");
-  assert.equal(withToken.GIT_ALLOW_PROTOCOL, "https");
+it("token is carried in env-scoped git config, never in argv or plain env", () => {
+  const withToken = gitEnvironment("https", "ghp_super-secret-token-123456");
+  assert.equal(withToken.env.GIT_TERMINAL_PROMPT, "0");
+  assert.equal(withToken.env.GIT_ALLOW_PROTOCOL, "https");
   assert.equal(
-    withToken.GIT_CONFIG_KEY_0,
+    withToken.env.GIT_CONFIG_KEY_0,
     "http.https://github.com/.extraheader"
   );
-  assert.match(withToken.GIT_CONFIG_VALUE_0 ?? "", /^Authorization: Basic /u);
+  assert.equal(withToken.env.GIT_CONFIG_VALUE_0, undefined);
+  assert.match(
+    withToken.secrets.GIT_CONFIG_VALUE_0 ?? "",
+    /^Authorization: Basic /u
+  );
   assert.equal(
-    withToken.GIT_CONFIG_VALUE_0?.includes("ghp_super-secret-token-123456"),
+    withToken.secrets.GIT_CONFIG_VALUE_0?.includes(
+      "ghp_super-secret-token-123456"
+    ),
     false
   );
-  const withoutToken = gitProcessEnv(null);
-  assert.equal(withoutToken.GIT_CONFIG_COUNT, undefined);
-  assert.equal(withoutToken.GIT_TERMINAL_PROMPT, "0");
+  const withoutToken = gitEnvironment("https");
+  assert.equal(withoutToken.env.GIT_CONFIG_COUNT, undefined);
+  assert.equal(withoutToken.env.GIT_TERMINAL_PROMPT, "0");
 });
 
-test("git sends the token header to github.com and nowhere else", () => {
-  const env = gitProcessEnv("ghp_super-secret-token-123456");
+it("git sends the token header to github.com and nowhere else", () => {
+  const { env, secrets } = gitEnvironment(
+    "https",
+    "ghp_super-secret-token-123456"
+  );
   const headerFor = (url: string): string | null => {
     try {
       return execFileSync(
         "git",
         ["config", "--get-urlmatch", "http.extraheader", url],
-        { encoding: "utf-8", env, stdio: ["ignore", "pipe", "ignore"] }
+        {
+          encoding: "utf-8",
+          env: { ...process.env, ...env, ...secrets },
+          stdio: ["ignore", "pipe", "ignore"],
+        }
       ).trim();
     } catch {
       return null;
@@ -307,27 +360,32 @@ test("git sends the token header to github.com and nowhere else", () => {
   }
 });
 
-test("git may only use the repository's own transport", async (t) => {
+it("git may only use the repository's own transport", async ({
+  onTestFinished,
+}) => {
   assert.equal(gitTransport("https://github.com/gwkline/homelab"), "https");
   assert.equal(gitTransport("git@github.com:gwkline/homelab.git"), "ssh");
   assert.equal(gitTransport("/srv/repos/notes"), "file");
   assert.equal(gitTransport("file:///srv/repos/notes"), "file");
 
   const fixture = await createFixtureRepository();
-  t.after(fixture.cleanup);
+  onTestFinished(fixture.cleanup);
   assert.throws(
     () =>
       execFileSync(
         "git",
         ["clone", "--bare", fixture.repoDir, path.join(fixture.root, "copy")],
-        { env: gitProcessEnv(null), stdio: "pipe" }
+        {
+          env: { ...process.env, ...gitEnvironment("https").env },
+          stdio: "pipe",
+        }
       ),
     /transport 'file' not allowed/u,
     "an https-only git refuses a local path"
   );
 });
 
-test("document ids are deterministic, UUID-shaped, and path-scoped", () => {
+it("document ids are deterministic, UUID-shaped, and path-scoped", () => {
   const first = documentIdFor("ns", "README.md");
   const again = documentIdFor("ns", "README.md");
   const other = documentIdFor("ns", "docs/README.md");
@@ -339,7 +397,7 @@ test("document ids are deterministic, UUID-shaped, and path-scoped", () => {
   );
 });
 
-test("source keys separate namespace, repository, and ref", () => {
+it("source keys separate namespace, repository, and ref", () => {
   const base = { namespace: "n", ref: "main", repositoryUrl: "/tmp/r" };
   assert.equal(deriveSourceKey(base), deriveSourceKey({ ...base }));
   assert.notEqual(
@@ -348,7 +406,7 @@ test("source keys separate namespace, repository, and ref", () => {
   );
 });
 
-test("glob matching covers **, dir subtrees, bare names, and anchoring", () => {
+it("glob matching covers **, dir subtrees, bare names, and anchoring", () => {
   assert.equal(matchGitPath("**", "any/where.md"), true);
   assert.equal(matchGitPath("*.md", "docs/a.md"), true);
   assert.equal(matchGitPath("*.md", "docs/a.txt"), false);
@@ -371,7 +429,7 @@ test("glob matching covers **, dir subtrees, bare names, and anchoring", () => {
   assert.throws(() => matchGitPath("", "x"), /invalid path pattern/u);
 });
 
-test("defaults exclude vendored, generated, lockfiles, binaries, and secrets", () => {
+it("defaults exclude vendored, generated, lockfiles, binaries, and secrets", () => {
   // Binary payloads are excluded later, at assessment time.
   for (const excluded of [
     "package-lock.json",
@@ -409,14 +467,14 @@ test("defaults exclude vendored, generated, lockfiles, binaries, and secrets", (
   assert.ok(DEFAULT_EXCLUDE_PATTERNS.includes("node_modules"));
 });
 
-test("secret-name detection applies in every mode", () => {
+it("secret-name detection applies in every mode", () => {
   assert.equal(looksSecretNamed(".env"), true);
   assert.equal(looksSecretNamed("config/.env.production"), true);
   assert.equal(looksSecretNamed("secrets/api.txt"), true);
   assert.equal(looksSecretNamed("src/app.ts"), false);
 });
 
-test("binary detection: extensions, NUL bytes, and mojibake ratio", () => {
+it("binary detection: extensions, NUL bytes, and mojibake ratio", () => {
   assert.equal(isBinaryExtension("logo.png"), true);
   assert.equal(isBinaryExtension("notes.txt"), false);
   assert.equal(sniffBinary(PNG_BYTES), true);
@@ -425,7 +483,7 @@ test("binary detection: extensions, NUL bytes, and mojibake ratio", () => {
   assert.equal(sniffBinary(latin1), true);
 });
 
-test("blob assessment gates: empty, too-large, secret, binary, text", () => {
+it("blob assessment gates: empty, too-large, secret, binary, text", () => {
   assert.deepEqual(assessBlob("empty.txt", Uint8Array.of(), 1000), {
     kind: "empty",
   });
@@ -458,7 +516,7 @@ test("blob assessment gates: empty, too-large, secret, binary, text", () => {
   );
 });
 
-test("content classification separates markdown, code, and plain text", () => {
+it("content classification separates markdown, code, and plain text", () => {
   assert.deepEqual(classifyContent("README.md"), {
     contentKind: "markdown",
     language: "markdown",
@@ -477,7 +535,7 @@ test("content classification separates markdown, code, and plain text", () => {
   });
 });
 
-test("canonical URLs are commit-pinned per forge and file:// for local", () => {
+it("canonical URLs are commit-pinned per forge and file:// for local", () => {
   const sha = "a".repeat(40);
   assert.equal(
     canonicalSourceUrl("https://github.com/owner/repo.git", sha, "a/b.md"),
@@ -501,7 +559,7 @@ test("canonical URLs are commit-pinned per forge and file:// for local", () => {
   );
 });
 
-test("tree filtering: include, exclude, and default exclusions compose", () => {
+it("tree filtering: include, exclude, and default exclusions compose", () => {
   const resolved = resolveGitSourceConfig({
     exclude: ["src/legacy/**"],
     include: ["**"],
@@ -523,7 +581,7 @@ test("tree filtering: include, exclude, and default exclusions compose", () => {
   assert.equal(filtered.excluded, 2);
 });
 
-test("plan diffs add/change/delete/rename and skips unchanged blobs", () => {
+it("plan diffs add/change/delete/rename and skips unchanged blobs", () => {
   const manifest = {
     commitSha: "a".repeat(40),
     entries: {
@@ -565,7 +623,7 @@ test("plan diffs add/change/delete/rename and skips unchanged blobs", () => {
   assert.deepEqual(planGitSource(manifest, tree, NAMESPACE), ops);
 });
 
-test("plan keeps copies as separate adds (same blob, both paths live)", () => {
+it("plan keeps copies as separate adds (same blob, both paths live)", () => {
   const ops = planGitSource(
     { commitSha: null, entries: {}, sourceKey: "k" },
     [
@@ -582,9 +640,11 @@ test("plan keeps copies as separate adds (same blob, both paths live)", () => {
   assert.notEqual(ops[0]?.documentId, ops[1]?.documentId);
 });
 
-test("fixture repo: first sync ingests selected files with full provenance", async (t) => {
+it("fixture repo: first sync ingests selected files with full provenance", async ({
+  onTestFinished,
+}) => {
   const fixture = await createFixtureRepository();
-  t.after(fixture.cleanup);
+  onTestFinished(fixture.cleanup);
   const store = createInMemoryGitSourceStore();
   const repository = await openGitRepository({
     cacheDir: fixture.cacheDir,
@@ -657,9 +717,11 @@ test("fixture repo: first sync ingests selected files with full provenance", asy
   );
 });
 
-test("resync with no changes skips every blob and rewrites nothing", async (t) => {
+it("resync with no changes skips every blob and rewrites nothing", async ({
+  onTestFinished,
+}) => {
   const fixture = await createFixtureRepository();
-  t.after(fixture.cleanup);
+  onTestFinished(fixture.cleanup);
   const store = createInMemoryGitSourceStore();
   const repository = await openGitRepository({
     cacheDir: fixture.cacheDir,
@@ -689,9 +751,11 @@ test("resync with no changes skips every blob and rewrites nothing", async (t) =
   assert.equal(store.tombstones.length, 0);
 });
 
-test("fixture repo: add/change/delete/rename across syncs", async (t) => {
+it("fixture repo: add/change/delete/rename across syncs", async ({
+  onTestFinished,
+}) => {
   const fixture = await createFixtureRepository();
-  t.after(fixture.cleanup);
+  onTestFinished(fixture.cleanup);
   const store = createInMemoryGitSourceStore();
   const config = sourceConfig(fixture.repoDir);
   const open = (): Promise<GitRepository> =>
@@ -812,9 +876,11 @@ test("fixture repo: add/change/delete/rename across syncs", async (t) => {
   assert.equal(store.tombstones.length, tombstoneCount);
 });
 
-test("syncGitRepository drives clone/fetch + sync end to end", async (t) => {
+it("syncGitRepository drives clone/fetch + sync end to end", async ({
+  onTestFinished,
+}) => {
   const fixture = await createFixtureRepository();
-  t.after(fixture.cleanup);
+  onTestFinished(fixture.cleanup);
   const store = createInMemoryGitSourceStore();
   const report = await syncGitRepository(
     store,
@@ -824,9 +890,11 @@ test("syncGitRepository drives clone/fetch + sync end to end", async (t) => {
   assert.equal(store.documents.size, 4);
 });
 
-test("include patterns scope a namespace without touching other sources", async (t) => {
+it("include patterns scope a namespace without touching other sources", async ({
+  onTestFinished,
+}) => {
   const fixture = await createFixtureRepository();
-  t.after(fixture.cleanup);
+  onTestFinished(fixture.cleanup);
   const store = createInMemoryGitSourceStore();
   const repository = await openGitRepository({
     cacheDir: fixture.cacheDir,
@@ -849,9 +917,11 @@ test("include patterns scope a namespace without touching other sources", async 
   );
 });
 
-test("secret and binary detection survives applyDefaultExcludes: false", async (t) => {
+it("secret and binary detection survives applyDefaultExcludes: false", async ({
+  onTestFinished,
+}) => {
   const fixture = await createFixtureRepository();
-  t.after(fixture.cleanup);
+  onTestFinished(fixture.cleanup);
   const store = createInMemoryGitSourceStore();
   const repository = await openGitRepository({
     cacheDir: fixture.cacheDir,
@@ -872,9 +942,11 @@ test("secret and binary detection survives applyDefaultExcludes: false", async (
   assert.equal(store.documents.has(documentIdFor(NAMESPACE, ".env")), false);
 });
 
-test("oversized blobs are skipped as too-large without ingestion", async (t) => {
+it("oversized blobs are skipped as too-large without ingestion", async ({
+  onTestFinished,
+}) => {
   const fixture = await createFixtureRepository();
-  t.after(fixture.cleanup);
+  onTestFinished(fixture.cleanup);
   const store = createInMemoryGitSourceStore();
   const repository = await openGitRepository({
     cacheDir: fixture.cacheDir,
@@ -894,7 +966,7 @@ test("oversized blobs are skipped as too-large without ingestion", async (t) => 
   assert.equal(store.documents.size, 0);
 });
 
-test("normalized URLs cover scp syntax and reject garbage", () => {
+it("normalized URLs cover scp syntax and reject garbage", () => {
   assert.equal(
     normalizeRepositoryUrl("git@github.com:owner/repo.git"),
     "ssh://git@github.com/owner/repo.git"
@@ -909,18 +981,18 @@ test("normalized URLs cover scp syntax and reject garbage", () => {
     normalizeRepositoryUrl("ssh://git@github.com/owner/repo.git"),
     "ssh://git@github.com/owner/repo.git"
   );
-  assert.throws(() => normalizeRepositoryUrl(""), /repositoryUrl/u);
+  assert.throws(() => normalizeRepositoryUrl(""), /repository URL/u);
   assert.throws(
     () => normalizeRepositoryUrl("ftp://example.com/repo"),
     /protocol/u
   );
   assert.throws(
     () => normalizeRepositoryUrl("relative/path"),
-    /repositoryUrl/u
+    /repository URL/u
   );
 });
 
-test("URL-embedded credentials are rejected in every form", () => {
+it("URL-embedded credentials are rejected in every form", () => {
   for (const url of [
     "https://user:token@github.com/owner/repo.git",
     "https://token@github.com/owner/repo.git",
@@ -941,9 +1013,11 @@ test("URL-embedded credentials are rejected in every form", () => {
   );
 });
 
-test("token resolution: env file first, then raw env, then none", async (t) => {
+it("token resolution: env file first, then raw env, then none", async ({
+  onTestFinished,
+}) => {
   const root = await mkdtemp(path.join(tmpdir(), "git-source-token-"));
-  t.after(() => rm(root, { force: true, recursive: true }));
+  onTestFinished(() => rm(root, { force: true, recursive: true }));
   const tokenFile = path.join(root, "token");
   await writeFile(tokenFile, "ghp_file-mounted-token-1234\n");
 
@@ -994,9 +1068,11 @@ test("token resolution: env file first, then raw env, then none", async (t) => {
   );
 });
 
-test("clone failures are loud and never leak the token", async (t) => {
+it("clone failures are loud and never leak the token", async ({
+  onTestFinished,
+}) => {
   const root = await mkdtemp(path.join(tmpdir(), "git-source-clone-"));
-  t.after(() => rm(root, { force: true, recursive: true }));
+  onTestFinished(() => rm(root, { force: true, recursive: true }));
   const missing = path.join(root, "missing-repo");
   const token = "ghp_clone-failure-token-12345";
   // Empty strings read as "unset" to the resolver, so static keys restore
@@ -1005,7 +1081,7 @@ test("clone failures are loud and never leak the token", async (t) => {
   const previousRaw = process.env.GIT_SOURCE_TOKEN;
   process.env.GIT_SOURCE_TOKEN_FILE = "";
   process.env.GIT_SOURCE_TOKEN = token;
-  t.after(() => {
+  onTestFinished(() => {
     process.env.GIT_SOURCE_TOKEN_FILE = previousFile ?? "";
     process.env.GIT_SOURCE_TOKEN = previousRaw ?? "";
   });
@@ -1029,9 +1105,11 @@ test("clone failures are loud and never leak the token", async (t) => {
   assert.equal(store.documents.size, 0);
 });
 
-test("documents convert to worker-shaped ingest jobs deterministically", async (t) => {
+it("documents convert to worker-shaped ingest jobs deterministically", async ({
+  onTestFinished,
+}) => {
   const fixture = await createFixtureRepository();
-  t.after(fixture.cleanup);
+  onTestFinished(fixture.cleanup);
   const store = createInMemoryGitSourceStore();
   await syncGitRepository(
     store,
@@ -1095,82 +1173,117 @@ test("documents convert to worker-shaped ingest jobs deterministically", async (
   assert.equal(nextPayload["format"], "markdown");
 });
 
-test("empty and missing refs fail loudly", async (t) => {
+it("a 256-character branch resolves from the clone and after refresh", async ({
+  onTestFinished,
+}) => {
   const fixture = await createFixtureRepository();
-  t.after(fixture.cleanup);
+  onTestFinished(fixture.cleanup);
+  const ref = `${"a".repeat(127)}/${"b".repeat(128)}`;
+  git(fixture.repoDir, ["switch", "-c", ref]);
+  const options = {
+    cacheDir: fixture.cacheDir,
+    repositoryUrl: fixture.repoDir,
+  };
+  const cloned = await openGitRepository(options);
+  const first = git(fixture.repoDir, ["rev-parse", "HEAD"]).toString().trim();
+  assert.equal(await Effect.runPromise(cloned.resolveCommit(ref)), first);
+
+  await writeFixtureFile(fixture.repoDir, "README.md", "# Next version\n");
+  const second = commitAll(fixture.repoDir, "advance long branch");
+  const refreshed = await openGitRepository(options);
+  assert.equal(await Effect.runPromise(refreshed.resolveCommit(ref)), second);
+});
+
+it("empty and missing refs fail loudly", async ({ onTestFinished }) => {
+  const fixture = await createFixtureRepository();
+  onTestFinished(fixture.cleanup);
   const repository = await openGitRepository({
     cacheDir: fixture.cacheDir,
     repositoryUrl: fixture.repoDir,
   });
-  const commit = await repository.resolveCommit("main");
+  const commit = await Effect.runPromise(repository.resolveCommit("main"));
   assert.match(commit, /^[0-9a-f]{40}$/u);
   await assert.rejects(
-    () => repository.resolveCommit("no-such-branch"),
+    () => Effect.runPromise(repository.resolveCommit("no-such-branch")),
     /not found/u
   );
-  const blobs = await repository.listBlobs(commit);
+  const blobs = await Effect.runPromise(repository.listBlobs(commit));
   assert.ok(blobs.length >= 6);
   const readme = blobs.find((entry) => entry.path === "README.md");
   assert.ok(readme);
   assert.equal(typeof readme.size, "number");
-  const blob = await repository.readBlob(readme.blobHash);
+  const blob = await Effect.runPromise(repository.readBlob(readme.blobHash));
   assert.equal(
     Buffer.from(blob).toString("utf-8").startsWith("# Fixture repo"),
     true
   );
+  const image = blobs.find((entry) => entry.path === "assets/logo.png");
+  assert.ok(image);
+  assert.deepEqual(
+    await Effect.runPromise(repository.readBlob(image.blobHash)),
+    PNG_BYTES
+  );
 });
 
-test("findBlob resolves one path, literally, without listing the tree", async (t) => {
+it("findBlob resolves one path, literally, without listing the tree", async ({
+  onTestFinished,
+}) => {
   const fixture = await createFixtureRepository();
-  t.after(fixture.cleanup);
+  onTestFinished(fixture.cleanup);
   const repository = await openGitRepository({
     cacheDir: fixture.cacheDir,
     repositoryUrl: fixture.repoDir,
   });
-  const commit = await repository.resolveCommit("main");
-  const nested = await repository.findBlob(commit, "src/app.ts");
-  const listed = (await repository.listBlobs(commit)).find(
+  const commit = await Effect.runPromise(repository.resolveCommit("main"));
+  const nested = await Effect.runPromise(
+    repository.findBlob(commit, "src/app.ts")
+  );
+  const listed = (await Effect.runPromise(repository.listBlobs(commit))).find(
     (entry) => entry.path === "src/app.ts"
   );
   assert.deepEqual(nested, listed);
-  assert.equal(await repository.findBlob(commit, "src/missing.ts"), null);
   assert.equal(
-    await repository.findBlob(commit, "src/*.ts"),
+    await Effect.runPromise(repository.findBlob(commit, "src/missing.ts")),
+    null
+  );
+  assert.equal(
+    await Effect.runPromise(repository.findBlob(commit, "src/*.ts")),
     null,
     "glob characters are part of the path, not a pattern"
   );
   assert.equal(
-    await repository.findBlob(commit, "src"),
+    await Effect.runPromise(repository.findBlob(commit, "src")),
     null,
     "a directory is not a blob"
   );
 });
 
-test("a large change streams through a bounded read window", async () => {
+it("a large change streams through a bounded read window", async () => {
   // 96 changed files of 768 KiB each: ~72 MiB if read all at once.
   const files = 96;
   const blobBytes = 768 * 1024;
   let held = 0;
   let peakHeld = 0;
   const repository: GitRepository = {
-    findBlob: () => Promise.resolve(null),
+    findBlob: () => Effect.succeed(null),
     listBlobs: () =>
-      Promise.resolve(
+      Effect.succeed(
         Array.from({ length: files }, (_, index) => ({
           blobHash: createHash("sha1").update(String(index)).digest("hex"),
           path: `docs/${String(index).padStart(3, "0")}.md`,
           size: blobBytes,
         }))
       ),
-    readBlob: async () => {
-      held += 1;
-      peakHeld = Math.max(peakHeld, held);
-      await new Promise((resolve) => {
-        setImmediate(resolve);
-      });
-      return Buffer.alloc(blobBytes, "a");
-    },
-    resolveCommit: () => Promise.resolve("c".repeat(40)),
+    readBlob: () =>
+      Effect.promise(async () => {
+        held += 1;
+        peakHeld = Math.max(peakHeld, held);
+        await new Promise((resolve) => {
+          setImmediate(resolve);
+        });
+        return Buffer.alloc(blobBytes, "a");
+      }),
+    resolveCommit: () => Effect.succeed("c".repeat(40)),
   };
   const written: string[] = [];
   const store = createInMemoryGitSourceStore();
@@ -1178,13 +1291,14 @@ test("a large change streams through a bounded read window", async () => {
     repository,
     {
       ...store,
-      upsertDocument: async (document) => {
-        await new Promise((resolve) => {
-          setImmediate(resolve);
-        });
-        written.push(document.path);
-        held -= 1;
-      },
+      upsertDocument: (document) =>
+        Effect.promise(async () => {
+          await new Promise((resolve) => {
+            setImmediate(resolve);
+          });
+          written.push(document.path);
+          held -= 1;
+        }),
     },
     { namespace: NAMESPACE, ref: "main", repositoryUrl: "/repo" }
   );

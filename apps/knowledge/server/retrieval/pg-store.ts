@@ -14,7 +14,6 @@
  */
 
 import { Effect, Schema } from "effect";
-import type { Pool } from "pg";
 
 import {
   embeddingVectorProblem,
@@ -34,6 +33,7 @@ import {
   parsePgvectorRows,
 } from "../../src/search/pgvector.ts";
 import type { CitationAnchor, PgvectorHit } from "../../src/search/pgvector.ts";
+import type { SqlQuery } from "../postgres.ts";
 import type {
   ChannelResults,
   ChunkRecord,
@@ -126,13 +126,13 @@ WHERE c.chunk_id = ANY($1::text[])
 });
 
 export class PgRetrievalStore implements RetrievalStore {
-  private readonly pool: Pool;
+  private readonly query: SqlQuery;
   private readonly provider: EmbeddingProvider;
   private schemaReady = false;
   readonly vectorSearch: boolean;
 
-  constructor(pool: Pool, options: PgStoreOptions) {
-    this.pool = pool;
+  constructor(query: SqlQuery, options: PgStoreOptions) {
+    this.query = query;
     this.provider = options.provider;
     // Fake vectors carry no meaning; ranking by them only adds noise.
     this.vectorSearch = !isFakeEmbeddingProvider(this.provider);
@@ -157,18 +157,7 @@ export class PgRetrievalStore implements RetrievalStore {
     if (this.schemaReady) {
       return;
     }
-    const version = await Effect.runPromise(
-      readSchemaVersionWith((text) =>
-        Effect.tryPromise({
-          catch: (cause) => cause,
-          try: async () => {
-            const { rows } =
-              await this.pool.query<Record<string, unknown>>(text);
-            return rows;
-          },
-        })
-      )
-    );
+    const version = await Effect.runPromise(readSchemaVersionWith(this.query));
     if (version < KNOWLEDGE_SCHEMA_VERSION) {
       throw new StoreUnavailableError({
         message: `knowledge schema is at version ${version}, this build needs ${KNOWLEDGE_SCHEMA_VERSION}; knowledge-ingest applies migrations`,
@@ -191,11 +180,10 @@ export class PgRetrievalStore implements RetrievalStore {
           namespace: options.namespace,
         })
       );
-      const bm25Result = await this.pool.query<Record<string, unknown>>(
-        bm25.text,
-        [...bm25.params]
+      const bm25Rows = await Effect.runPromise(
+        this.query(bm25.text, bm25.params)
       );
-      const bm25Hits = Effect.runSync(parseBm25Rows(bm25Result.rows));
+      const bm25Hits = Effect.runSync(parseBm25Rows(bm25Rows));
 
       let vectorHits: readonly PgvectorHit[] = [];
       if (options.queryEmbedding !== null) {
@@ -207,11 +195,10 @@ export class PgRetrievalStore implements RetrievalStore {
             namespace: options.namespace,
           })
         );
-        const vectorResult = await this.pool.query<Record<string, unknown>>(
-          vector.text,
-          [...vector.params]
+        const vectorRows = await Effect.runPromise(
+          this.query(vector.text, vector.params)
         );
-        vectorHits = Effect.runSync(parsePgvectorRows(vectorResult.rows));
+        vectorHits = Effect.runSync(parsePgvectorRows(vectorRows));
       }
 
       const candidates = new Map<string, { bm25?: number; vector?: number }>();
@@ -227,11 +214,10 @@ export class PgRetrievalStore implements RetrievalStore {
 
       const ids = [...candidates.keys()];
       const metadataQuery = buildMetadataQuery(ids, options.filters.sourceIds);
-      const metadata = await this.pool.query<Record<string, unknown>>(
-        metadataQuery.text,
-        metadataQuery.params
+      const metadata = await Effect.runPromise(
+        this.query(metadataQuery.text, metadataQuery.params)
       );
-      const rows = decodeMetadata(metadata.rows);
+      const rows = decodeMetadata(metadata);
       const byChunkId = new Map<string, ChunkRecord>();
       for (const [index, row] of rows.entries()) {
         const context = `pg-store: citation row ${index}`;
@@ -311,8 +297,8 @@ export class PgRetrievalStore implements RetrievalStore {
   async embeddingReport(): Promise<EmbeddingReport> {
     try {
       await this.assertSchemaReady();
-      const { rows } = await this.pool.query<Record<string, unknown>>(
-        EMBEDDING_MODEL_COUNT_SQL
+      const rows = await Effect.runPromise(
+        this.query(EMBEDDING_MODEL_COUNT_SQL)
       );
       return {
         configuredModel: this.provider.model,
@@ -330,7 +316,7 @@ export class PgRetrievalStore implements RetrievalStore {
 
   /** Readiness probe; throws (fast) when the database is unreachable or not migrated. */
   async ping(): Promise<void> {
-    await this.pool.query("SELECT 1");
+    await Effect.runPromise(this.query("SELECT 1"));
     await this.assertSchemaReady();
   }
 }

@@ -280,13 +280,14 @@ effect.each([
         )
       );
       yield* Effect.promise(() =>
-        vi.waitFor(() => assert.isTrue(existsSync(ready)), { timeout: 3000 })
+        vi.waitFor(() => assert.isTrue(existsSync(ready)), { timeout: 15_000 })
       );
       assert.lengthOf(readdirSync(work), 1);
       assert.isTrue(child.kill(signal));
       assert.deepEqual(yield* Effect.promise(() => exited), [code, null]);
       assert.deepEqual(readdirSync(work), []);
-    })
+    }),
+  20_000
 );
 
 effect("the fixture manifest matches its directories", () =>

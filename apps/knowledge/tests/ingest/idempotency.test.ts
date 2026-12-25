@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+
+import { it } from "@effect/vitest";
 
 import { bearer, createHarness, getJson, makeIngestBody } from "./helpers.ts";
 
@@ -22,7 +23,7 @@ const postSync = async (
     method: "POST",
   });
 
-test("duplicate ingest requests reuse one job (same derived key)", async () => {
+it("duplicate ingest requests reuse one job (same derived key)", async () => {
   const harness = createHarness();
   const body = makeIngestBody();
   const first = await postIngest(harness, body);
@@ -39,7 +40,7 @@ test("duplicate ingest requests reuse one job (same derived key)", async () => {
   assert.equal(secondJob["idempotencyKey"], firstJob["idempotencyKey"]);
 });
 
-test("idempotency keys are scoped per source event: changed version or content is a new job", async () => {
+it("idempotency keys are scoped per source event: changed version or content is a new job", async () => {
   const harness = createHarness();
   const base = makeIngestBody();
   const original = await postIngest(harness, base);
@@ -61,7 +62,7 @@ test("idempotency keys are scoped per source event: changed version or content i
   assert.notEqual(newContentJob["jobId"], newVersionJob["jobId"]);
 });
 
-test("an explicit client idempotency key overrides the derived key", async () => {
+it("an explicit client idempotency key overrides the derived key", async () => {
   const harness = createHarness();
   const key = "client-event-2026-09-14";
   // Two different payloads under one client key → one job.
@@ -85,7 +86,7 @@ test("an explicit client idempotency key overrides the derived key", async () =>
   assert.equal(secondJob["duplicate"], true);
 });
 
-test("the resolved #56 provenance block rides on the job record", async () => {
+it("the resolved #56 provenance block rides on the job record", async () => {
   const harness = createHarness();
   const res = await postIngest(
     harness,
@@ -97,7 +98,7 @@ test("the resolved #56 provenance block rides on the job record", async () => {
   assert.equal(provenance["ingestionEventId"], job["jobId"]);
 });
 
-test("source sync: unknown source 404s, known source 202s, active sync dedupes", async () => {
+it("source sync: unknown source 404s, known source 202s, active sync dedupes", async () => {
   const harness = createHarness();
   const missing = await postSync(harness, "homelab-docs");
   assert.equal(missing.status, 404);
@@ -146,7 +147,7 @@ test("source sync: unknown source 404s, known source 202s, active sync dedupes",
   assert.notEqual(thirdJob["jobId"], jobId);
 });
 
-test("sync job status endpoint serves the panel contract", async () => {
+it("sync job status endpoint serves the panel contract", async () => {
   const harness = createHarness();
   await postIngest(harness, makeIngestBody());
   const sync = await postSync(harness, "homelab-docs");
@@ -169,7 +170,7 @@ test("sync job status endpoint serves the panel contract", async () => {
   assert.equal(missing.status, 404);
 });
 
-test("source list reports counts, last sync, and active jobs", async () => {
+it("source list reports counts, last sync, and active jobs", async () => {
   const harness = createHarness();
   const empty = await harness.app.request("/v1/sources", { headers: bearer() });
   assert.deepEqual(await getJson(empty), { sources: [] });

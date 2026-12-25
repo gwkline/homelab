@@ -295,11 +295,11 @@ export const SOURCE_LIST_SQL = `SELECT s.source_id, s.kind, s.namespace, s.repo,
   COALESCE((
     SELECT SUM(d.chunk_count) FROM ${DOCUMENT_TABLE} d
     WHERE d.source_id = s.source_id AND d.namespace = s.namespace
-  ), 0) AS chunk_count,
+  ), 0)::text AS chunk_count,
   (
     SELECT COUNT(*) FROM ${DOCUMENT_TABLE} d
     WHERE d.source_id = s.source_id AND d.namespace = s.namespace
-  ) AS document_count,
+  )::text AS document_count,
   (
     SELECT MAX(j.finished_at) FROM ${INGEST_TABLE} j
     WHERE j.source_id = s.source_id AND j.namespace = s.namespace AND j.status = 'succeeded'

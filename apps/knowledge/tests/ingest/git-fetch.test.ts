@@ -3,10 +3,11 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+
+import { it } from "@effect/vitest";
 
 import { readGitHubBlob } from "../../server/ingest/git-fetch.ts";
-import { documentIdFor } from "../../src/git-source.ts";
+import { documentIdFor } from "../../src/git/sync.ts";
 
 const git = (cwd: string, args: string[]): string =>
   execFileSync("git", args, { cwd, encoding: "utf-8", stdio: "pipe" });
@@ -54,9 +55,11 @@ const request = (repoDir: string, filePath: string, maxBlobBytes?: number) => ({
   repositoryUrl: repoDir,
 });
 
-test("a document job reads exactly its one path at the ref", async (t) => {
+it("a document job reads exactly its one path at the ref", async ({
+  onTestFinished,
+}) => {
   const fixture = await fixtureRepo();
-  t.after(fixture.cleanup);
+  onTestFinished(fixture.cleanup);
   const blob = await readGitHubBlob(
     request(fixture.repoDir, "docs/runbook.md")
   );
@@ -72,9 +75,11 @@ test("a document job reads exactly its one path at the ref", async (t) => {
   );
 });
 
-test("missing, binary, and oversized paths fail loudly", async (t) => {
+it("missing, binary, and oversized paths fail loudly", async ({
+  onTestFinished,
+}) => {
   const fixture = await fixtureRepo();
-  t.after(fixture.cleanup);
+  onTestFinished(fixture.cleanup);
   await assert.rejects(
     readGitHubBlob(request(fixture.repoDir, "docs/missing.md")),
     /not found at main/u

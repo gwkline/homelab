@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+
+import { it } from "@effect/vitest";
 
 import {
   createFixtureHandler,
@@ -56,7 +57,7 @@ const rig = (
   return { clock, deps, store };
 };
 
-test("fixture worker drains a document job: publish → succeeded → source counts", async () => {
+it("fixture worker drains a document job: publish → succeeded → source counts", async () => {
   const { deps, store } = rig();
   const { job } = await store.enqueueIngest(makeIngestInput());
   const cycle = await runWorkerCycle(deps());
@@ -81,7 +82,7 @@ test("fixture worker drains a document job: publish → succeeded → source cou
   assert.equal(sources[0]?.currentJob, null);
 });
 
-test("fixture chunk counts are deterministic per content hash", () => {
+it("fixture chunk counts are deterministic per content hash", () => {
   assert.equal(fixtureChunkCount("0".repeat(64)), 1);
   assert.equal(fixtureChunkCount("f".repeat(64)), 4);
   assert.equal(fixtureChunkCount("ff".padEnd(64, "0")), 4);
@@ -90,7 +91,7 @@ test("fixture chunk counts are deterministic per content hash", () => {
 const boom = (): Promise<never> =>
   Promise.reject(new Error("embedder exploded"));
 
-test("failed attempts retry with backoff, then dead-letter after max attempts", async () => {
+it("failed attempts retry with backoff, then dead-letter after max attempts", async () => {
   const { clock, deps, store } = rig({ maxAttempts: 2, retryBaseMs: 1000 });
   const { job } = await store.enqueueIngest(makeIngestInput());
 
@@ -122,7 +123,7 @@ test("failed attempts retry with backoff, then dead-letter after max attempts", 
   assert.equal(drained.claimed, 0, "dead jobs are never claimed again");
 });
 
-test("a recovered attempt succeeds and is not double-published", async () => {
+it("a recovered attempt succeeds and is not double-published", async () => {
   const { clock, deps, store } = rig({ leaseSeconds: 60 });
   const { job } = await store.enqueueIngest(makeIngestInput());
 
@@ -164,7 +165,7 @@ test("a recovered attempt succeeds and is not double-published", async () => {
   );
 });
 
-test("exhausted crash loops dead-letter without double-publishing", async () => {
+it("exhausted crash loops dead-letter without double-publishing", async () => {
   const { clock, store } = rig({ leaseSeconds: 60, maxAttempts: 2 });
   const { job } = await store.enqueueIngest(makeIngestInput());
   for (let round = 0; round < 2; round += 1) {
@@ -185,7 +186,7 @@ test("exhausted crash loops dead-letter without double-publishing", async () => 
   assert.equal(sources[0]?.documentCount, 0, "the job never completed");
 });
 
-test("concurrent workers never claim the same job and publish once", async () => {
+it("concurrent workers never claim the same job and publish once", async () => {
   const { deps, store } = rig({ claimBatchSize: 7 });
   const enqueued = [];
   for (let i = 0; i < 25; i += 1) {
@@ -231,7 +232,7 @@ test("concurrent workers never claim the same job and publish once", async () =>
   assert.equal(sources[0]?.documentCount, 25);
 });
 
-test("interleaved claims between workers never overlap", async () => {
+it("interleaved claims between workers never overlap", async () => {
   const { store } = rig();
   const indexes = [0, 1, 2, 3, 4, 5];
   await Promise.all(
@@ -260,7 +261,7 @@ test("interleaved claims between workers never overlap", async () => {
   assert.equal(seen.size, 6);
 });
 
-test("heartbeats keep the lease alive against recovery", async () => {
+it("heartbeats keep the lease alive against recovery", async () => {
   const { clock, store } = rig({ leaseSeconds: 60 });
   await store.enqueueIngest(makeIngestInput());
   const [claimed] = await store.claim({ limit: 1, workerId: "w" });
@@ -283,7 +284,7 @@ test("heartbeats keep the lease alive against recovery", async () => {
   );
 });
 
-test("zombie completions after recovery are rejected", async () => {
+it("zombie completions after recovery are rejected", async () => {
   const { clock, store } = rig({ leaseSeconds: 60 });
   const { job } = await store.enqueueIngest(makeIngestInput());
   await store.claim({ limit: 1, workerId: "zombie" });
@@ -304,7 +305,7 @@ test("zombie completions after recovery are rejected", async () => {
   assert.equal(done, true);
 });
 
-test("long-running workers: continuous loop drains and stops cleanly", async () => {
+it("long-running workers: continuous loop drains and stops cleanly", async () => {
   const { deps, store } = rig({ pollIntervalMs: 5 });
   const indexes = Array.from({ length: 12 }, (_, i) => i);
   await Promise.all(
@@ -354,7 +355,7 @@ const versionPayload = (
   ...overrides,
 });
 
-test("a document-version payload decodes and keeps its provenance", () => {
+it("a document-version payload decodes and keeps its provenance", () => {
   const parsed = parseDocumentVersionPayload(versionPayload(), "job-1");
   assert.equal(parsed.content, "# Runbook\n\nRestart the node.");
   assert.equal(parsed.format, "markdown");
@@ -363,7 +364,7 @@ test("a document-version payload decodes and keeps its provenance", () => {
   assert.equal(parsed.provenance?.["ref"], "main");
 });
 
-test("absent optional fields stay absent and absent provenance becomes null", () => {
+it("absent optional fields stay absent and absent provenance becomes null", () => {
   const parsed = parseDocumentVersionPayload(
     versionPayload({
       format: undefined,
@@ -377,7 +378,7 @@ test("absent optional fields stay absent and absent provenance becomes null", ()
   assert.equal(parsed.provenance, null);
 });
 
-test("a malformed document-version payload is refused", () => {
+it("a malformed document-version payload is refused", () => {
   const cases: unknown[] = [
     "not-an-object",
     {},
@@ -394,7 +395,7 @@ test("a malformed document-version payload is refused", () => {
   }
 });
 
-test("pipeline config defaults and environment overrides decode", () => {
+it("pipeline config defaults and environment overrides decode", () => {
   const defaults = pipelineConfigFromEnv({});
   assert.equal(defaults.maxContentBytes, DEFAULT_MAX_CONTENT_BYTES);
   assert.equal(defaults.fetchTimeoutMs, DEFAULT_FETCH_TIMEOUT_MS);
@@ -421,7 +422,7 @@ test("pipeline config defaults and environment overrides decode", () => {
   assert.equal(blank.maxContentBytes, DEFAULT_MAX_CONTENT_BYTES);
 });
 
-test("pipeline config refuses values that are not positive integers", () => {
+it("pipeline config refuses values that are not positive integers", () => {
   for (const [name, value] of [
     ["KNOWLEDGE_INGEST_MAX_CONTENT_BYTES", "not-a-number"],
     ["KNOWLEDGE_INGEST_MAX_CONTENT_BYTES", "0"],
@@ -435,7 +436,7 @@ test("pipeline config refuses values that are not positive integers", () => {
   }
 });
 
-test("a handler outcome outside the job-outcome schema fails the job", async () => {
+it("a handler outcome outside the job-outcome schema fails the job", async () => {
   const { deps, store } = rig();
   const { job } = await store.enqueueIngest(makeIngestInput());
   const cycle = await runWorkerCycle(

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+
+import { it } from "@effect/vitest";
 
 import { createApp } from "../../server/ingest/app.ts";
 import { baseConfig } from "../../server/ingest/config.ts";
@@ -35,7 +36,7 @@ const REFUSED = [
   "ssh://git@github.com/gwkline/homelab",
 ];
 
-test("only https URLs under an allowed prefix pass", () => {
+it("only https URLs under an allowed prefix pass", () => {
   assert.ok(
     isAllowedSourceUrl(
       "https://github.com/gwkline/homelab",
@@ -58,7 +59,7 @@ test("only https URLs under an allowed prefix pass", () => {
   }
 });
 
-test("the prefix allowlist is explicit and must end in a slash", () => {
+it("the prefix allowlist is explicit and must end in a slash", () => {
   assert.deepEqual(sourceUrlPrefixesFromEnv({}), ["https://github.com/"]);
   assert.deepEqual(
     sourceUrlPrefixesFromEnv({
@@ -82,7 +83,7 @@ test("the prefix allowlist is explicit and must end in a slash", () => {
   }
 });
 
-test("the ingest API refuses source URLs off the allowlist", async () => {
+it("the ingest API refuses source URLs off the allowlist", async () => {
   const { app } = createHarness();
   for (const url of REFUSED) {
     const res = await app.request("/v1/ingest", {
@@ -119,7 +120,7 @@ test("the ingest API refuses source URLs off the allowlist", async () => {
   assert.equal(ok.status, 202);
 });
 
-test("an explicit allowlist admits other https sources", async () => {
+it("an explicit allowlist admits other https sources", async () => {
   const store = createMemoryIngestStore();
   const app = createApp({
     config: baseConfig(TEST_TOKEN, {
@@ -144,7 +145,7 @@ test("an explicit allowlist admits other https sources", async () => {
   assert.equal(res.status, 202);
 });
 
-test("a stored source off the allowlist fails its job before git or fetch run", async () => {
+it("a stored source off the allowlist fails its job before git or fetch run", async () => {
   const store = createMemoryIngestStore({ maxAttempts: 1 });
   let fetched = 0;
   let synced = 0;

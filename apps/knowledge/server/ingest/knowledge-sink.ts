@@ -19,8 +19,8 @@ import { embeddingWorkerConfigFromEnv } from "../../src/embed/engine.ts";
 import type { EmbeddingWorkerConfig } from "../../src/embed/engine.ts";
 import { embeddingProviderFromEnv } from "../../src/embed/providers.ts";
 import type { EmbeddingEnv } from "../../src/embed/providers.ts";
-import type { GitSourceManifest } from "../../src/git-source.ts";
 import { GitSourceManifestSchema } from "../../src/git/sync.ts";
+import type { GitSourceManifest } from "../../src/git/sync.ts";
 import { processDocumentVersion } from "../../src/ingest/index.ts";
 import {
   buildChunkSupersede,

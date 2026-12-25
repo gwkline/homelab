@@ -5,6 +5,24 @@ import { DEFAULT_PG_CONFIG, validateConfig } from "@homelab/pg/config";
 import { postgresError } from "@homelab/pg/errors";
 import { layer } from "@homelab/pg/live";
 import { Duration, Effect, Redacted } from "effect";
+import type { ManagedRuntime } from "effect";
+import { SqlClient } from "effect/sql";
+
+export type SqlQuery = (
+  text: string,
+  params?: readonly unknown[]
+) => Effect.Effect<readonly Record<string, unknown>[], unknown>;
+
+export const sqlQuery =
+  (
+    runtime: ManagedRuntime.ManagedRuntime<SqlClient.SqlClient, unknown>
+  ): SqlQuery =>
+  (text, params) =>
+    Effect.gen(function* query() {
+      const context = yield* runtime.contextEffect;
+      const sql = yield* SqlClient.SqlClient.pipe(Effect.provide(context));
+      return yield* sql.unsafe<Record<string, unknown>>(text, params);
+    });
 
 export interface SqlLayerOptions {
   readonly applicationName: string;
@@ -18,6 +36,8 @@ export interface SqlLayerOptions {
 const tlsFromUrl = (url: string): ConnectionOptions | null => {
   const params = URL.parse(url)?.searchParams;
   const mode = params?.get("sslmode") ?? null;
+  const ssl = params?.get("ssl");
+  const sslEnabled = ssl === "true" || ssl === "1";
   const fileAt = (name: string): string | undefined => {
     const path = params?.get(name);
     return path ? readFileSync(path, "utf-8") : undefined;
@@ -31,7 +51,7 @@ const tlsFromUrl = (url: string): ConnectionOptions | null => {
     ...(key === undefined ? {} : { key }),
   };
   return mode === "disable" ||
-    (mode === null && Object.keys(files).length === 0)
+    (mode === null && !sslEnabled && Object.keys(files).length === 0)
     ? null
     : files;
 };

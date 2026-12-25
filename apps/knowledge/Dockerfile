@@ -26,17 +26,7 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends git ca-certificates \
   && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production
-# The bundles inline everything except pg (native-optional), the package's
-# only runtime dependency, so this installs pg and nothing else.
-COPY package.json package-lock.json ./
-COPY apps/knowledge/package.json apps/knowledge/
-# The declared @homelab workspace dependencies must have their
-# manifests present for npm ci's workspace resolution; the bundles
-# inline their source, so only pg truly installs at runtime.
-COPY packages/domain/package.json packages/domain/
-COPY packages/pg/package.json packages/pg/
-COPY packages/process/package.json packages/process/
-RUN npm ci -w apps/knowledge --omit=dev --no-audit --no-fund && npm cache clean --force
+# The bundles include all npm runtime dependencies.
 COPY --from=build --chown=1000:1000 --chmod=0555 /src/apps/knowledge/dist ./dist
 USER node
 EXPOSE 3000 3100
