@@ -1173,6 +1173,27 @@ it("documents convert to worker-shaped ingest jobs deterministically", async ({
   assert.equal(nextPayload["format"], "markdown");
 });
 
+it("a 256-character branch resolves from the clone and after refresh", async ({
+  onTestFinished,
+}) => {
+  const fixture = await createFixtureRepository();
+  onTestFinished(fixture.cleanup);
+  const ref = `${"a".repeat(127)}/${"b".repeat(128)}`;
+  git(fixture.repoDir, ["switch", "-c", ref]);
+  const options = {
+    cacheDir: fixture.cacheDir,
+    repositoryUrl: fixture.repoDir,
+  };
+  const cloned = await openGitRepository(options);
+  const first = git(fixture.repoDir, ["rev-parse", "HEAD"]).toString().trim();
+  assert.equal(await Effect.runPromise(cloned.resolveCommit(ref)), first);
+
+  await writeFixtureFile(fixture.repoDir, "README.md", "# Next version\n");
+  const second = commitAll(fixture.repoDir, "advance long branch");
+  const refreshed = await openGitRepository(options);
+  assert.equal(await Effect.runPromise(refreshed.resolveCommit(ref)), second);
+});
+
 it("empty and missing refs fail loudly", async ({ onTestFinished }) => {
   const fixture = await createFixtureRepository();
   onTestFinished(fixture.cleanup);

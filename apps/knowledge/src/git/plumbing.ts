@@ -172,7 +172,11 @@ export type LsTreeOptions = typeof LsTreeOptionsSchema.Type;
 
 export const RevParseOptionsSchema = Schema.Struct({
   ...commonFields,
-  candidate: RevisionSchema,
+  candidate: Schema.String.check(
+    Schema.isPattern(
+      /^(?!-)(?:refs\/remotes\/origin\/)?[^\s\0]{1,256}(?:\^\{commit\})?$/u
+    )
+  ),
 });
 export type RevParseOptions = typeof RevParseOptionsSchema.Type;
 
