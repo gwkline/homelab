@@ -2,7 +2,7 @@
 
 CNPG-managed PostgreSQL 18 for the knowledge base, with pgvector and `pg_textsearch` (BM25; homelab-built image from `images/pg-textsearch`). Like PlanetScale Neki's single-shard architecture, it uses real Postgres instances (one primary and two streaming replicas), a manager in each database pod, and automated failover. Two stateless PgBouncer deployments provide separate read/write and replica-only entry points, not multi-shard query routing.
 
-Database pods prefer different nodes; each pooler has two replicas with soft hostname spread and a disruption budget of one available pod. A single eligible node with enough capacity can host new pods, but existing local-path PVCs stay on their original nodes. Pods on the same node share its failure domain, and asynchronous replication can lose recent writes during an unplanned failover. Clients must reconnect and retry interrupted work as appropriate.
+Database pods prefer different nodes; each pooler has two replicas with soft hostname spread and a disruption budget of one available pod. A single eligible node with enough capacity can host new pods, but existing local-path PVCs stay on their original nodes. Commits normally wait for one healthy standby to flush WAL. If no standby is healthy, CNPG allows local-only commits to keep writes available; those writes can be lost if the primary fails before replication catches up. Pods on the same node share its failure domain. Clients must reconnect and retry interrupted work as appropriate.
 
 ## Prerequisites
 

@@ -566,6 +566,13 @@ const CnpgCluster = resource(`${cnpgApi}/v1`, "Cluster", {
         Struct({ image: optional(Struct({ reference: String })), name: String })
       ),
       shared_preload_libraries: Strings,
+      synchronous: optional(
+        Struct({
+          dataDurability: Schema.Literals(["required", "preferred"]),
+          method: Schema.Literals(["any", "first"]),
+          number: Int,
+        })
+      ),
     }),
     priorityClassName: String,
     resources: Resources,

@@ -189,6 +189,7 @@ const cluster = {
         },
       ],
       shared_preload_libraries: ["pg_textsearch"],
+      synchronous: { dataDurability: "preferred", method: "any", number: 1 },
     },
     priorityClassName,
     resources: {

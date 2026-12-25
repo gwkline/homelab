@@ -18,6 +18,10 @@ spec:
     # pg_textsearch requires preload; not a CNPG-managed library.
     shared_preload_libraries:
       - pg_textsearch
+    synchronous:
+      dataDurability: preferred
+      method: any
+      number: 1
     extensions:
       - name: pgvector
       # Mounted as an ImageVolume; ABI must match the operand (PG 18, trixie).
