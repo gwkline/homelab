@@ -67,17 +67,23 @@ export const fixtureLanes = {
           "apps/shared/tests/work-resource-guard.test.ts",
         ],
         ["npm", "--prefix", "tools/skills", "run", "build"],
-        ...[
-          "deploy/image-policy",
-          "deploy/policies",
-          "deploy/tailscale",
-          "tools/apps-iac",
-          "tools/new-job",
-          "tools/t3code",
-          "tools/workspace",
-        ].map(vitestRoot),
+        vitestRoot("tools/new-job"),
+        vitestRoot("tools/t3code"),
+        vitestRoot("tools/workspace"),
       ],
-      name: "TypeScript fixture tests",
+      name: "typescript-core",
+    },
+    {
+      commands: [vitestRoot("tools/apps-iac")],
+      name: "typescript-apps-iac",
+    },
+    {
+      commands: [
+        vitestRoot("deploy/image-policy"),
+        vitestRoot("deploy/policies"),
+        vitestRoot("deploy/tailscale"),
+      ],
+      name: "typescript-deploy",
     },
     {
       commands: [["npm", "--prefix", "tools/postgres-ops", "test"]],
