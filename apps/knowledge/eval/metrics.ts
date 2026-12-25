@@ -1,10 +1,13 @@
 /** Pure ranking metrics, all computed within a fixed cutoff `k`. */
 
-export interface MetricSet {
-  recall: number;
-  mrr: number;
-  precision: number;
-}
+import * as Schema from "effect/Schema";
+
+export const MetricSetSchema = Schema.Struct({
+  mrr: Schema.mutableKey(Schema.Number),
+  precision: Schema.mutableKey(Schema.Number),
+  recall: Schema.mutableKey(Schema.Number),
+});
+export type MetricSet = typeof MetricSetSchema.Type;
 
 export const recallAtK = (
   ranked: string[],

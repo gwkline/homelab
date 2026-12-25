@@ -226,6 +226,7 @@ const consumers: readonly (readonly [string, readonly string[]])[] = [
   ["apps/factory/orchestrator", ["packages/domain"]],
   ["deploy/console", [consoleWorkspace, "packages/k8s"]],
   ["deploy/factory/base", ["apps/factory/orchestrator"]],
+  ["models/email-classifier/fetch", ["apps/email-triage"]],
   ...manifestDriftInputs.map((input) => [input, ["scripts/ci"]] as const),
   ["tools/workspace", ["apps/hermes"]],
 ];
@@ -769,7 +770,16 @@ const runFullTests = Effect.fnUntraced(function* runFullTests(
   if (shard === "1/2") {
     yield* runNativePrelude(options);
   }
-  yield* npm(options, "exec", "--", "vitest", "run", `--shard=${shard}`);
+  yield* npm(
+    options,
+    "exec",
+    "--",
+    "vitest",
+    "run",
+    "--project",
+    "!ci-scripts",
+    `--shard=${shard}`
+  );
 });
 
 const selectionSchema = Schema.fromJsonString(Schema.Array(Schema.String));

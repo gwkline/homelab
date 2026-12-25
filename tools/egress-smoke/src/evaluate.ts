@@ -1,16 +1,11 @@
-/* eslint-disable no-redeclare -- Effect v4 exposes a Schema value and its
-   decoded type under one name; the redeclaration is the API, not a typo. */
-import { Schema } from "effect";
-
 import type { DnsOutcome, HttpsOutcome, TcpOutcome } from "./outcome.ts";
 import type { DnsTarget, HttpsTarget, TcpTarget } from "./targets.ts";
 
-export const Check = Schema.Struct({
-  name: Schema.String,
-  pass: Schema.Boolean,
-  result: Schema.String,
-});
-export type Check = typeof Check.Type;
+export interface Check {
+  readonly name: string;
+  readonly pass: boolean;
+  readonly result: string;
+}
 
 const displayTcp = (outcome: TcpOutcome): string => {
   if (outcome._tag === "Open") {

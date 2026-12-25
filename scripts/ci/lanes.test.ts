@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
 
 import { NodeServices } from "@effect/platform-node";
+import { it } from "@effect/vitest";
 import { Console, Effect } from "effect";
 
 import { runFixtureLanes, runLanes } from "./lanes.ts";
@@ -21,7 +21,7 @@ const run = (lanes: Parameters<typeof runLanes>[0]) => {
 
 const node = (script: string) => [process.execPath, "-e", script] as const;
 
-test("fixture lanes run commands in order and publish one group per lane", () =>
+it("fixture lanes run commands in order and publish one group per lane", () =>
   run([
     {
       commands: [node('console.log("first")'), node('console.error("second")')],
@@ -43,10 +43,10 @@ test("fixture lanes run commands in order and publish one group per lane", () =>
     })
   ));
 
-test("no lanes succeed without logging", () =>
+it("no lanes succeed without logging", () =>
   run([]).then((result) => assert.deepEqual(result, { code: 0, log: [] })));
 
-test("lane failures stop later commands but do not cancel siblings", () =>
+it("lane failures stop later commands but do not cancel siblings", () =>
   run([
     {
       commands: [
@@ -81,7 +81,7 @@ test("lane failures stop later commands but do not cancel siblings", () =>
     );
   }));
 
-test("unknown fixture lane sets are rejected", () =>
+it("unknown fixture lane sets are rejected", () =>
   assert.rejects(
     runFixtureLanes().pipe(
       Effect.provide(NodeServices.layer),

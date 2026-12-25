@@ -1,6 +1,19 @@
 # Gmail export (fetch)
 
-The raw data comes from Gavin's mailbox through the Executor MCP sidecar (`google_gmail` integration, read-only). Nothing here talks to Google directly: no OAuth credentials exist outside the Executor connection, so this procedure always runs from a Hermes/Executor session. The script below is the exact export used for the v1 dataset.
+The raw data comes from Gavin's mailbox through Executor's Gmail app (read-only here). Nothing here talks to Google directly: no OAuth credentials exist outside the Executor connection.
+
+## `export-gmail.ts`
+
+A Node CLI for the stride-sampled archive and for threads by id, over the same Executor v2 MCP transport as `apps/email-triage` (`EXECUTOR_URL`, `EXECUTOR_TOKEN` or the token in `~/.hermes/config.yaml`; see [its README](../../../apps/email-triage/README.md#gmail-transports)). Run from the repo root after `npm ci`:
+
+```sh
+export_gmail="node --experimental-strip-types models/email-classifier/fetch/export-gmail.ts"
+$export_gmail                              # same as `list`: TOTAL_SEEN and every 10th archived id
+$export_gmail fetch-archive <id>,<id>,...  # one compact JSON row per message, or ARCH_GET_ERR <id>
+$export_gmail fetch-threads <id>,<id>,...  # THREAD {m,t} per thread, or THREAD_ERR <id>
+```
+
+It calls the Gmail app's generated API tools (`tools.gmail.api.users.*`), which take a linked account id. The CLI reads that id from the tool's signature; set `GMAIL_ACCOUNT_ID` when more than one account is linked.
 
 ## What gets exported (all `format: 'metadata'`, never full bodies)
 
