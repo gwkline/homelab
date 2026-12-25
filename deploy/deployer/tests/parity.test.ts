@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import type { ExecFileException } from "node:child_process";
+import type { ExecException } from "node:child_process";
 import { execFile } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
@@ -128,20 +128,18 @@ const setupCli = (tmp: string, kind: "deploy" | "rollback") => {
       },
       timeout: 30_000,
     })
-      .then(
-        ({ stdout, stderr }) => ({ status: 0, stdout, stderr }),
-        (error: ExecFileException & { stdout: string; stderr: string }) => {
-          assert.equal(error.signal ?? null, null);
-          if (typeof error.code !== "number") {
-            throw error;
-          }
-          return {
-            status: error.code,
-            stdout: error.stdout,
-            stderr: error.stderr,
-          };
+      .then(({ stdout, stderr }) => ({ status: 0, stdout, stderr }))
+      .catch((error: ExecException & { stdout: string; stderr: string }) => {
+        assert.equal(error.signal ?? null, null);
+        if (typeof error.code !== "number") {
+          throw error;
         }
-      )
+        return {
+          status: error.code,
+          stdout: error.stdout,
+          stderr: error.stderr,
+        };
+      })
       .then((result) => ({
         ...result,
         trace: readFileSync(traceFile, "utf-8").replaceAll(tmp, "<tmp>"),
@@ -396,6 +394,42 @@ for (const [scenario, expected] of [
       }
     );
   });
+}
+
+for (const [scenario, skipped, reason] of [
+  ["stalled-crashloop", false, ""],
+  ["stalled-insufficient", false, ""],
+  ["stalled-node-notready", true, "node(s) not ready"],
+  ["stalled-volume-affinity", true, "volume node affinity conflict"],
+] as const) {
+  test(
+    `deployer dead-node rollout skip: ${scenario}`,
+    { timeout: 30_000 },
+    (t) => {
+      const tmp = mkdtempSync(path.join(tmpdir(), "deployer-stalled-"));
+      t.after(() => rmSync(tmp, { recursive: true, force: true }));
+      return runInProcess(tmp, scenario, "deploy", t.signal).then(
+        ({ status, stderr, stdout, trace }) => {
+          assert.match(trace, /"get","pods","-l","app=app","-o","json"/u);
+          if (skipped) {
+            assert.equal(status, 0, stderr);
+            assert.ok(
+              stdout.includes(
+                `skip agents/deployment/app: pods Pending on ${reason}; continuing without the rollout wait\n`
+              ),
+              stdout
+            );
+            assert.doesNotMatch(trace, /"rollout"/u);
+            assert.doesNotMatch(trace, /"patch","deployment\/app"/u);
+          } else {
+            assert.equal(status, 1, stderr);
+            assert.match(trace, /"rollout","status","deployment\/app"/u);
+            assert.ok(stderr.includes("fixture: rollout failed"), stderr);
+          }
+        }
+      );
+    }
+  );
 }
 
 for (const [scenario, time, expected] of [

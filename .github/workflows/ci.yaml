@@ -67,7 +67,7 @@ jobs:
         run: node scripts/ci/ci-workspaces.ts scope
       - name: Verify required Console gates
         run: node scripts/ci/ci-gates.ts
-      # ultracite, then knip on the active application workspaces.
+      # Oxlint and the anti-slop gate, then knip on active workspaces.
       - name: Lint (including Console)
         run: npm run lint
       - name: Format check
@@ -485,7 +485,8 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
           sparse-checkout-cone-mode: false
-          # Keep the manifestless packages/github directory for scope resolution.
+          # Keep packages/github for scope resolution and workspace bin targets
+          # so npm creates the same bin links in the shared cache as validate.
           sparse-checkout: |
             /apps/*/Dockerfile
             /apps/*/Dockerfile.dockerignore
@@ -503,11 +504,23 @@ jobs:
             /packages/*/package.json
             /scripts/ci/package.json
             /tools/*/package.json
+            /tools/host-ops/src/*-main.ts
             /packages/github/vitest.config.ts
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        id: setup-node
         with:
           node-version: 24
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: node-modules-cache
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+            apps/*/node_modules
+            tools/*/node_modules
+          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-ignore-scripts-${{ hashFiles('package-lock.json', 'package.json', 'packages/*/package.json', 'apps/*/package.json') }}
       - run: npm ci --ignore-scripts --no-audit --no-fund
+        if: steps.node-modules-cache.outputs.cache-hit != 'true'
       - name: Select affected checks
         id: scope
         env:
@@ -528,24 +541,38 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
-    env:
-      # renovate: datasource=npm depName=renovate
-      RENOVATE_VERSION: 44.239.1
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        id: setup-node
         with:
           node-version: 24
-      - run: npx --yes --package "renovate@${RENOVATE_VERSION}" -- renovate-config-validator --strict
+      - name: Read Renovate version
+        run: |
+          version=$(node -p 'require("./.github/renovate-cli/package.json").dependencies.renovate')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
+          printf 'RENOVATE_VERSION=%s\n' "$version" >> "$GITHUB_ENV"
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: renovate-cli-cache
+        with:
+          path: ${{ runner.temp }}/renovate-cli
+          key: renovate-cli-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-${{ env.RENOVATE_VERSION }}-${{ hashFiles('.github/renovate-cli/package-lock.json') }}
+      - name: Install Renovate CLI
+        if: steps.renovate-cli-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/renovate-cli"
+          cp .github/renovate-cli/package*.json "$RUNNER_TEMP/renovate-cli/"
+          npm ci --prefix "$RUNNER_TEMP/renovate-cli" --no-audit --no-fund
+      - run: '"$RUNNER_TEMP/renovate-cli/node_modules/.bin/renovate-config-validator" --strict'
       - name: Dry run
         env:
           # Read-only token for GitHub release and tag lookups.
           GITHUB_COM_TOKEN: ${{ github.token }}
           LOG_LEVEL: warn
         run: |
-          npx --yes --package "renovate@${RENOVATE_VERSION}" -- renovate \
+          "$RUNNER_TEMP/renovate-cli/node_modules/.bin/renovate" \
             --platform=local --dry-run=lookup --onboarding=false \
             --report-type=file --report-path="${RUNNER_TEMP}/renovate.json"
           jq -r '.repositories[].packageFiles | to_entries[] | .key as $m | .value[] | .packageFile as $f
