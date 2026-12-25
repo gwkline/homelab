@@ -6,9 +6,9 @@ ExternalSecrets that sync GitHub PATs from the `homelab` 1Password vault, plus `
 
 | Item | Field(s) | Secret | Namespaces | PAT scope |
 | --- | --- | --- | --- | --- |
-| `github-readonly` | `token` | `github-token` | agents, sandbox | Despite the name, the factory pushes branches, opens and merges PRs and edits issues with it: Contents, Issues and Pull requests read/write on the factory repos, plus read on the private repos agents clone |
+| `github-readonly` | `token` | `github-token` | agents, sandbox | Fine-grained PAT: Contents, Issues and Pull requests read/write on the factory repos (a scope wider than the remaining read-only consumers; the software factory that needed the write scope was removed), plus read on the private repos agents clone |
 | `work-github-writer` | `token`, `repos` | `work-github-token` | work | Contents + Pull requests: read/write on selected work repos only. `repos` holds clone URLs, one per line |
-| `factory-github-app` | `app-id`, `installation-id`, `private-key` | `github-app` | sandbox | GitHub App, not a PAT ([docs/github-app.md](../../docs/github-app.md)). The collector mints short-lived installation tokens with it |
+| `factory-github-app` | `app-id`, `installation-id`, `private-key` | `github-app` | sandbox | GitHub App, not a PAT ([docs/github-app.md](../../docs/github-app.md)). **Orphaned**: its only consumer, the factory collector, was removed with the software factory; the ExternalSecret is not applied (#490) |
 
 The personal and work tokens are separate items with separate permissions.
 

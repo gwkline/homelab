@@ -79,7 +79,7 @@ The API certificate covers the node's tailnet name and IP (bootstrap writes them
 | --- | --- | --- |
 | 1Password | Vault `homelab`; a service account that can read only that vault (its `ops_…` token is shown once) | [secrets-inventory.md](secrets-inventory.md) |
 | Tailscale | MagicDNS + HTTPS certs on; `tagOwners` owns `tag:k8s-operator`; OAuth client created **with** that tag (Devices/Core + Auth Keys write, Routes read), stored as item `tailscale-operator-oauth` | [deploy/tailscale/README.md](../deploy/tailscale/README.md) |
-| GitHub | Fine-grained PAT → item `github-readonly`. Despite the name the factory writes with it, so it needs Contents, Issues and Pull requests write on the factory repos | [deploy/github-tokens/README.md](../deploy/github-tokens/README.md) |
+| GitHub | Fine-grained PAT → item `github-readonly`. Its scope still includes Contents, Issues and Pull requests write on the factory repos from the removed software factory; the remaining consumers only read | [deploy/github-tokens/README.md](../deploy/github-tokens/README.md) |
 | GHCR | After CI's first push, make each `ghcr.io/<github-user>/homelab/*` package public (Packages → Package settings → visibility), or create `ghcr-pull` Secrets | `ImagePullBackOff` means this step was skipped |
 
 Then continue with [rebuild-runbook.md](rebuild-runbook.md) section 3.2; 3.1 is the bootstrap above.

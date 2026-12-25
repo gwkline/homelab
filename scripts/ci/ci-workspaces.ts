@@ -177,14 +177,10 @@ const renderInputs = ["clusters/home", "deploy/components", "deploy/console"];
 // The bases clusters/home renders, which Photos and TypeScript fixtures assert
 // on. The CI gate keeps this list equal to the kustomization.
 export const homeRenderBases = [
-  "cloudbeaver",
   "console",
   "deployer",
   "email-classifier",
-  "factory",
   "github-tokens",
-  "grafana",
-  "headlamp",
   "hermes",
   "image-policy",
   "loki",
@@ -201,18 +197,14 @@ export const homeRenderBases = [
   "work-t3code",
   "work-t3code-desktop",
 ].map((app) => `deploy/${app}/base`);
-const shellFixturePath =
-  /^(?:apps\/(?:factory\/)?|deploy\/)[^/]+\/tests\/[^/]+\.test\.sh$/u;
+const shellFixturePath = /^(?:apps\/|deploy\/)[^/]+\/tests\/[^/]+\.test\.sh$/u;
 const manifestDriftInputs = [
   "chat-model",
-  "cloudbeaver",
   "deployer",
   "email-classifier",
   "email-triage",
   "executor",
   "github-tokens",
-  "grafana",
-  "headlamp",
   "image-policy",
   "kured",
   "loki",
@@ -231,19 +223,7 @@ const manifestDriftInputs = [
   "work-t3code-desktop",
 ].flatMap((base) => [`deploy/${base}/base`, `deploy/${base}/manifests.ts`]);
 const consumers: readonly (readonly [string, readonly string[]])[] = [
-  ["apps/factory/github-app/token-service.ts", ["apps/factory/collector"]],
-  [
-    "apps/factory/lib",
-    [
-      "apps/factory/collector",
-      "apps/factory/orchestrator",
-      "apps/factory/reviewer",
-      "packages/domain",
-    ],
-  ],
-  ["apps/factory/orchestrator", ["packages/domain"]],
   ["deploy/console", [consoleWorkspace, "packages/k8s"]],
-  ["deploy/factory/base", ["apps/factory/orchestrator"]],
   ["models/email-classifier/fetch", ["apps/email-triage"]],
   ...manifestDriftInputs.map((input) => [input, ["scripts/ci"]] as const),
   ...["deploy/postgres/base", "deploy/postgres/manifests.ts"].map(
@@ -327,10 +307,6 @@ export const loadWorkspaceScope = Effect.fnUntraced(
       typescriptFixtures: withPackageDeps([
         ...fixtureTools,
         ...renderInputs,
-        "apps/factory/lib",
-        "apps/factory/orchestrator",
-        "apps/factory/test-fixture-process.ts",
-        "apps/factory/worker",
         "scripts/ci/lanes.ts",
         "apps/shared",
         "deploy/deployer",
@@ -736,9 +712,6 @@ const nativePrelude = [
   ["run", "test:ci-scripts"],
   ["test", "-w", "apps/knowledge"],
   ["test", "-w", "apps/knowledge-embedder"],
-  ["test", "-w", "apps/factory/collector"],
-  ["test", "-w", "apps/factory/github-app"],
-  ["run", "test:knowledge-context", "-w", "apps/factory/orchestrator"],
 ];
 
 const writePrelude = (text: string): Effect.Effect<void> =>
@@ -867,9 +840,6 @@ const runScoped = Effect.fnUntraced(function* runScoped(
     if (workspace === "tools/fetch-pinned") {
       projects.push("--project", "fetch-pinned");
       continue;
-    }
-    if (workspace === "apps/factory/orchestrator") {
-      yield* npm(options, "run", "test:knowledge-context", "-w", workspace);
     }
     const manifest = yield* Schema.decodeEffect(testManifest)(
       yield* fs.readFileString(nodePath.join(repo, workspace, "package.json"))

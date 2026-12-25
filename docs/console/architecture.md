@@ -19,7 +19,6 @@ packages/github        →    packages/domain
 packages/pg            →    effect only
 packages/config        →    effect only
 packages/process       →    effect only
-packages/factory-core  →    packages/domain, packages/github
 packages/telemetry     →    effect only
 apps/console/web       →    packages/design, packages/api, packages/domain
 apps/console/server    →    packages/api, packages/k8s, packages/victoriametrics,
@@ -27,7 +26,6 @@ apps/console/server    →    packages/api, packages/k8s, packages/victoriametri
 apps/console/e2e       →    nothing (it drives a browser against a URL)
 apps/knowledge         →    packages/domain, packages/pg, packages/process
 apps/knowledge-embedder →  packages/domain
-apps/factory            →  packages/factory-core, packages/domain, packages/process
 ```
 
 Hard rules the gate also checks:
@@ -69,7 +67,7 @@ Pages are built only from design primitives and the data conventions (SP-10); th
 
 ### A port from the old stack — keep the old tests
 
-Ports live where the new code lives (`apps/knowledge`, `apps/factory`, `packages/*`). Shared domain behavior is tested at its owning package boundary. Retired Panel behavior does not constrain Console features.
+Ports live where the new code lives (`apps/knowledge`, `packages/*`). Shared domain behavior is tested at its owning package boundary. Retired Panel behavior does not constrain Console features.
 
 ## File naming
 

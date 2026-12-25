@@ -68,19 +68,10 @@ discovery.relabel "pods" {
     target_label  = "workload"
   }
 
-  // Run identifier: the owning Job's name. Unique per run for Factory
-  // (hash-suffixed) and factory Jobs alike, and
-  // factory Job names embed the issue number (factory-issue-<n>-...).
+  // Run identifier: the owning Job's name (hash-suffixed Job names).
   rule {
     source_labels = ["__meta_kubernetes_pod_label_batch_kubernetes_io_job_name"]
     target_label  = "job_name"
-  }
-
-  // Factory profile (collector/reviewer/security/orchestrator/...):
-  // small bounded set.
-  rule {
-    source_labels = ["__meta_kubernetes_pod_label_factory_gwkline_io_profile"]
-    target_label  = "profile"
   }
 }
 
@@ -542,13 +533,6 @@ analytics:
                 podSelector: {
                   matchLabels: {
                     app: "alloy",
-                  },
-                },
-              },
-              {
-                podSelector: {
-                  matchLabels: {
-                    app: "grafana",
                   },
                 },
               },

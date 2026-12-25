@@ -1,6 +1,6 @@
 # VictoriaMetrics
 
-Single-node VictoriaMetrics plus kube-state-metrics in `agents`: the metrics backend for Grafana ([ADR-005](../../docs/adr/adr-005-metrics-logging-stack.md)). Scrape interval 30s, retention 30 days. The 15Gi PVC is not a limit: local-path doesn't enforce sizes, so the data shares the node filesystem the `homelab-node-filesystem` alert watches. `-storage.minFreeDiskSpaceBytes=15GB` makes VictoriaMetrics refuse writes before the node reaches its disk eviction threshold ([ADR-005 D3](../../docs/adr/adr-005-metrics-logging-stack.md#d3-retention-and-disk-budget)). It uses built-in promscrape: no vmagent, operators, or CRDs.
+Single-node VictoriaMetrics plus kube-state-metrics in `agents`: the metrics backend for Console ([ADR-005](../../docs/adr/adr-005-metrics-logging-stack.md)). Scrape interval 30s, retention 30 days. The 15Gi PVC is not a limit: local-path doesn't enforce sizes, so the data shares the node filesystem the `homelab-node-filesystem` alert watches. `-storage.minFreeDiskSpaceBytes=15GB` makes VictoriaMetrics refuse writes before the node reaches its disk eviction threshold ([ADR-005 D3](../../docs/adr/adr-005-metrics-logging-stack.md#d3-retention-and-disk-budget)). It uses built-in promscrape: no vmagent, operators, or CRDs.
 
 Scrape targets (ConfigMap `victoriametrics-scrape`):
 
@@ -15,7 +15,6 @@ k3s metrics-server is not scraped; nothing consumes its series.
 
 ```sh
 kubectl apply -k deploy/victoriametrics/base
-kubectl apply -k deploy/grafana/base   # datasource, dashboards, alerts
 ```
 
 There are no secrets: scraping uses the read-only `victoriametrics` ServiceAccount, which can read `nodes/metrics` and discover nodes. It has no `nodes/proxy`, so it cannot exec, attach, or read host logs through the kubelet.
@@ -29,4 +28,4 @@ curl -s 'http://localhost:8428/api/v1/query?query=up'
 
 ## Notes
 
-Both services are ClusterIP-only. Ingress is limited to Grafana → VictoriaMetrics (8428) and VictoriaMetrics → kube-state-metrics (8080). Metrics are disposable telemetry and not backed up.
+Both services are ClusterIP-only. Ingress is limited to Console → VictoriaMetrics (8428) and VictoriaMetrics → kube-state-metrics (8080). Metrics are disposable telemetry and not backed up.

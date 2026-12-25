@@ -3,12 +3,6 @@
   "references": [
     { "path": "apps/console" },
     { "path": "apps/email-triage" },
-    { "path": "apps/factory/collector" },
-    { "path": "apps/factory/github-app" },
-    { "path": "apps/factory/medic" },
-    { "path": "apps/factory/orchestrator" },
-    { "path": "apps/factory/reviewer" },
-    { "path": "apps/factory/security" },
     { "path": "apps/hermes" },
     { "path": "apps/knowledge" },
     { "path": "apps/knowledge-embedder" },

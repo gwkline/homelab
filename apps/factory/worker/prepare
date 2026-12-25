@@ -1,8 +1,0 @@
-#!/bin/sh
-set -eu
-
-main=/opt/factory-prepare/apps/factory/worker/main.mjs
-if [ ! -f "$main" ]; then
-  main="$(dirname "$0")/prepare-main.ts"
-fi
-exec node "$main" "$@"

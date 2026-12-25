@@ -10,10 +10,6 @@ resources:
 
 configMapGenerator:
   - name: egress-canary-script
-    namespace: sandbox
-    files:
-      - egress-canary.mjs
-  - name: egress-canary-script
     namespace: work
     files:
       - egress-canary.mjs

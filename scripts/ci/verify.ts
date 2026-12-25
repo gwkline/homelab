@@ -30,7 +30,6 @@ import {
   checkServiceAccounts,
   checkTailnetExposure,
   checkThirdPartyImageDigests,
-  findCronJobScheduleCollisions,
   findForeignHomelabImages,
   findHardCodedTailnetLines,
   findVendorIpCidrs,
@@ -407,37 +406,6 @@ const checkStaticPolicies = Effect.fnUntraced(function* checkStaticPolicies(
   );
   if (layoutProblems.length > 0) {
     return yield* fail(layoutProblems[0] ?? "kustomize layout");
-  }
-
-  log.push("==> factory CronJob schedule collision lint");
-  const factoryBaseDir = path.join(ctx.root, "deploy/factory/base");
-  const factoryEntries = (yield* readDirSafe(fs, factoryBaseDir))
-    .filter((name) => name.endsWith(".yaml"))
-    .toSorted(compareAscii);
-  const factoryYamlFiles = yield* Effect.forEach(
-    factoryEntries,
-    (name) => {
-      const rel = `deploy/factory/base/${name}`;
-      return fs.readFileString(path.join(ctx.root, rel)).pipe(
-        Effect.map((content) => ({ content, file: rel })),
-        Effect.mapError((err) => fail(`cannot read ${rel}: ${err.message}`))
-      );
-    },
-    { concurrency: ctx.jobs }
-  );
-  const collisions = findCronJobScheduleCollisions(factoryYamlFiles);
-  if (collisions.length > 0) {
-    const [first] = collisions;
-    if (first) {
-      log.push(
-        `  CronJob schedule collision — identical minute/hour pattern: ${first.key}`,
-        `    first:  ${first.first}`,
-        `    second: ${first.second}`
-      );
-    }
-    return yield* fail(
-      "factory CronJob schedule collision (deploy/factory/base)"
-    );
   }
 });
 

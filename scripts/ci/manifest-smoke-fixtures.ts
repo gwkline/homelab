@@ -67,11 +67,9 @@ export const permissionProbes: readonly Probe[] = [
   ["agents:hermes", "create", "pods", "agents", "no"],
   ["agents:t3code-readonly", "list", "pods", "", "yes"],
   ["agents:t3code-readonly", "create", "pods", "agents", "no"],
-  ["sandbox:factory-orchestrator", "create", "jobs", "sandbox", "yes"],
   ["agents:kube-state-metrics", "list", "deployments", "", "yes"],
   ["agents:victoriametrics", "get", "nodes", "", "yes", "metrics"],
   ["agents:victoriametrics", "get", "nodes", "", "no", "proxy"],
-  ["agents:headlamp", "list", "configmaps", "", "no"],
   ["agents:t3code-readonly", "list", "configmaps", "", "no"],
 ];
 

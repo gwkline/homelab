@@ -104,7 +104,7 @@ const egressCanary = (namespace: string): CronJobManifest => ({
 });
 
 export const manifests = {
-  "egress-canary.yaml": [egressCanary("sandbox"), egressCanary("work")],
+  "egress-canary.yaml": [egressCanary("work")],
   "kube-api-egress.yaml": [
     {
       apiVersion: "networking.k8s.io/v1",
@@ -392,11 +392,6 @@ export const manifests = {
       apiVersion: "kustomize.config.k8s.io/v1beta1",
       components: ["../../components/labels", "../../../clusters/home/node"],
       configMapGenerator: [
-        {
-          files: ["egress-canary.mjs"],
-          name: "egress-canary-script",
-          namespace: "sandbox",
-        },
         {
           files: ["egress-canary.mjs"],
           name: "egress-canary-script",

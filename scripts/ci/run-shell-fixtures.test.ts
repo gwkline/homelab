@@ -48,7 +48,6 @@ it.live(
         "apps/alpha/tests/z.test.sh",
         "apps/alpha/tests/a.test.sh",
         "apps/alpha/tests/helper.sh",
-        "apps/factory/worker/tests/brief.test.sh",
         "apps/shared/tests/fixture.test.ts",
         "deploy/example/tests/smoke.test.sh",
       ],
@@ -58,7 +57,6 @@ it.live(
           expect(found).toStrictEqual([
             "apps/alpha/tests/a.test.sh",
             "apps/alpha/tests/z.test.sh",
-            "apps/factory/worker/tests/brief.test.sh",
             "deploy/example/tests/smoke.test.sh",
           ]);
         })

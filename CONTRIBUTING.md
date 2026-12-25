@@ -19,7 +19,7 @@ The parked suites in `tools/egress-smoke` and `tools/skills` are not registered 
 ## Conventions
 
 - One kustomize base per component under `deploy/<component>/base/`; compose it into `clusters/home/base/kustomization.yaml`. Scripts, tests, helm values and the README sit beside `base/`.
-- Every base includes the `deploy/components/labels` Component. A base that runs an application also labels itself `app.kubernetes.io/name: <component>`. Factory CronJobs take their shared policy from `deploy/components/factory-cronjob`.
+- Every base includes the `deploy/components/labels` Component. A base that runs an application also labels itself `app.kubernetes.io/name: <component>`.
 - Images built here are referenced as `ghcr.io/gwkline/homelab/<app>:latest`; the deployer resolves and rolls them out. Add new homelab workloads to the [deployer's target list](deploy/deployer/src/deploy.ts). Changes to the deployer's own pinned image or commands need a [manual apply](deploy/deployer/README.md#applied-by-hand).
 - Shell is POSIX `sh` unless it needs bash, and stays shellcheck-clean. TypeScript is ESM, run directly with `--experimental-strip-types` where no bundle is needed.
 - Never commit secrets or kubeconfigs. Credentials come from 1Password through External Secrets.

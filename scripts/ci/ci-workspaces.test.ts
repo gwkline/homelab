@@ -47,11 +47,7 @@ it.live(
         photosRuntime: false,
         shellFixtures: false,
         typescriptFixtures: true,
-        workspaces: [
-          "apps/console",
-          "apps/factory/github-app",
-          "packages/fixtures",
-        ],
+        workspaces: ["apps/console", "packages/fixtures"],
       });
       for (const input of [
         "scripts/ci/ci-gates.ts",
@@ -70,9 +66,7 @@ it.live(
       const unknown = scopeForPaths(["packages/unknown/src/index.ts"]);
       expect(unknown.workspaces).toBe("all");
       for (const base of [
-        "cloudbeaver",
         "github-tokens",
-        "headlamp",
         "kured",
         "namespaces",
         "panel-storage",
@@ -109,7 +103,6 @@ it.live(
         "email-classifier",
         "email-triage",
         "executor",
-        "grafana",
         "image-policy",
         "loki",
         "nas-backup",
@@ -451,9 +444,6 @@ it(
       "> npm run test:ci-scripts",
       "> npm test -w apps/knowledge",
       "> npm test -w apps/knowledge-embedder",
-      "> npm test -w apps/factory/collector",
-      "> npm test -w apps/factory/github-app",
-      "> npm run test:knowledge-context -w apps/factory/orchestrator",
     ]);
     expect(child.stdout).toMatch(/^err: test -w apps\/knowledge$/mu);
     expect(child.stdout).not.toMatch(/vitest/u);

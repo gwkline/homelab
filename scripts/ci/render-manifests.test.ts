@@ -49,28 +49,25 @@ it.live("committed YAML matches the typed manifests", () =>
   }).pipe(Effect.provide(NodeServices.layer))
 );
 
-it.live(
-  "generated egress canaries keep both Renovate image tag comments",
-  (t) => {
-    const root = mkdtempSync(path.join(tmpdir(), "canary-manifests-test-"));
-    t.onTestFinished(() => rmSync(root, { force: true, recursive: true }));
+it.live("generated egress canary keeps its Renovate image tag comment", (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), "canary-manifests-test-"));
+  t.onTestFinished(() => rmSync(root, { force: true, recursive: true }));
 
-    return Effect.gen(function* verifyCanaryImageTags() {
-      expect(yield* renderManifests(root, "write")).toStrictEqual([]);
-      const source = readFileSync(
-        path.join(root, "deploy/policies/base/egress-canary.yaml"),
-        "utf-8"
-      );
-      const imageLine = `image: ${canaryNodeImage} # ${canaryNodeTag}`;
-      expect(
-        source
-          .split("\n")
-          .map((line) => line.trim())
-          .filter((line) => line.startsWith("image:"))
-      ).toStrictEqual([imageLine, imageLine]);
-    }).pipe(Effect.provide(NodeServices.layer));
-  }
-);
+  return Effect.gen(function* verifyCanaryImageTags() {
+    expect(yield* renderManifests(root, "write")).toStrictEqual([]);
+    const source = readFileSync(
+      path.join(root, "deploy/policies/base/egress-canary.yaml"),
+      "utf-8"
+    );
+    const imageLine = `image: ${canaryNodeImage} # ${canaryNodeTag}`;
+    expect(
+      source
+        .split("\n")
+        .map((line) => line.trim())
+        .filter((line) => line.startsWith("image:"))
+    ).toStrictEqual([imageLine]);
+  }).pipe(Effect.provide(NodeServices.layer));
+});
 
 it.live("a canary tag-only change is detected and rewritten", (t) => {
   const root = mkdtempSync(path.join(tmpdir(), "canary-tag-drift-test-"));
@@ -101,7 +98,7 @@ it.live("a canary tag-only change is detected and rewritten", (t) => {
       readFileSync(file, "utf-8").split(
         `image: ${canaryNodeImage} # ${nextTag}`
       )
-    ).toHaveLength(3);
+    ).toHaveLength(2);
     expect(yield* render("check")).toStrictEqual([]);
   }).pipe(Effect.provide(NodeServices.layer));
 });
