@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import { Console, Effect, FileSystem, Result, Schema } from "effect";
 import { Document, isScalar, parseAllDocuments, visit } from "yaml";
+import type { Scalar } from "yaml";
 
 import { manifests as chatModel } from "../../deploy/chat-model/manifests.ts";
 import { manifests as cloudbeaver } from "../../deploy/cloudbeaver/manifests.ts";
@@ -95,14 +96,44 @@ const decodeDocuments = Schema.decodeUnknownEffect(ManifestDocuments, {
 // Kubernetes reads YAML 1.1 scalars, including octal file modes.
 const yamlOptions = { version: "1.1" } as const;
 
-const parseYaml = (source: string) => {
-  const docs = parseAllDocuments(source, yamlOptions);
-  return docs.map((doc): unknown => {
-    if (doc.errors.length > 0) {
-      throw new Error(doc.errors.map((error) => error.message).join("; "));
-    }
-    return doc.toJSON();
+const visitImageTags = (
+  doc: Document,
+  imageTags: ReadonlyMap<string, string>,
+  onImageTag: (image: Scalar, tag: string) => void
+) => {
+  visit(doc, {
+    Pair: (_, { key, value }) => {
+      if (
+        isScalar(key) &&
+        key.value === "image" &&
+        isScalar(value) &&
+        typeof value.value === "string"
+      ) {
+        const tag = imageTags.get(value.value);
+        if (tag) {
+          onImageTag(value, ` ${tag}`);
+        }
+      }
+    },
   });
+};
+
+const parseYaml = (source: string, imageTags?: ReadonlyMap<string, string>) => {
+  let tagsInSync = true;
+  const manifests = parseAllDocuments(source, yamlOptions).map(
+    (doc): unknown => {
+      if (doc.errors.length > 0) {
+        throw new Error(doc.errors.map((error) => error.message).join("; "));
+      }
+      if (imageTags) {
+        visitImageTags(doc, imageTags, (image, tag) => {
+          tagsInSync &&= image.comment === tag;
+        });
+      }
+      return doc.toJSON();
+    }
+  );
+  return { manifests, tagsInSync };
 };
 
 const stringifyManifest = (
@@ -114,20 +145,8 @@ const stringifyManifest = (
     aliasDuplicateObjects: false,
   });
   if (imageTags) {
-    visit(doc, {
-      Pair: (_, { key, value }) => {
-        if (
-          isScalar(key) &&
-          key.value === "image" &&
-          isScalar(value) &&
-          typeof value.value === "string"
-        ) {
-          const tag = imageTags.get(value.value);
-          if (tag) {
-            value.comment = ` ${tag}`;
-          }
-        }
-      },
+    visitImageTags(doc, imageTags, (image, tag) => {
+      image.comment = tag;
     });
   }
   return doc.toString();
@@ -168,18 +187,22 @@ export const renderBase = Effect.fnUntraced(function* renderBase(
       const parsed = yield* Effect.result(
         Effect.try({
           catch: String,
-          try: () => parseYaml(source),
+          try: () => parseYaml(source, imageTags),
         })
       );
       if (
         Result.isSuccess(parsed) &&
-        isDeepStrictEqual(parsed.success, expected)
+        isDeepStrictEqual(parsed.success.manifests, expected)
       ) {
-        continue;
+        if (parsed.success.tagsInSync) {
+          continue;
+        }
+        problem = "image tag comment drift";
+      } else {
+        problem = Result.isFailure(parsed)
+          ? `invalid YAML: ${parsed.failure}`
+          : "manifest drift";
       }
-      problem = Result.isFailure(parsed)
-        ? `invalid YAML: ${parsed.failure}`
-        : "manifest drift";
     } else {
       problem = "missing YAML file";
     }

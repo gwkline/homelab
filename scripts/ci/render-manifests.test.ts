@@ -17,6 +17,7 @@ import { Effect } from "effect";
 import {
   canaryNodeImage,
   canaryNodeTag,
+  manifests as policies,
 } from "../../deploy/policies/manifests.ts";
 import { manifests as postgres } from "../../deploy/postgres/manifests.ts";
 import type { ManifestBundle } from "./manifest-schema.ts";
@@ -70,6 +71,40 @@ it.live(
     }).pipe(Effect.provide(NodeServices.layer));
   }
 );
+
+it.live("a canary tag-only change is detected and rewritten", (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), "canary-tag-drift-test-"));
+  t.onTestFinished(() => rmSync(root, { force: true, recursive: true }));
+  const base = "deploy/policies/base";
+  const filename = "egress-canary.yaml";
+  const relative = path.join(base, filename);
+  const file = path.join(root, relative);
+  const committed = readFileSync(
+    path.join(import.meta.dirname, "../..", relative),
+    "utf-8"
+  );
+  mkdirSync(path.join(root, base), { recursive: true });
+  writeFileSync(file, committed);
+  const bundle = { [filename]: policies[filename] };
+  const nextTag = `${canaryNodeTag}-test`;
+  const imageTags = new Map([[canaryNodeImage, nextTag]]);
+  const render = (mode: "check" | "write") =>
+    renderBase(root, "policies", bundle, mode, [], imageTags);
+
+  return Effect.gen(function* verifyTagOnlyDrift() {
+    expect(yield* render("check")).toStrictEqual([
+      `${relative}: image tag comment drift`,
+    ]);
+    expect(readFileSync(file, "utf-8")).toBe(committed);
+    expect(yield* render("write")).toStrictEqual([]);
+    expect(
+      readFileSync(file, "utf-8").split(
+        `image: ${canaryNodeImage} # ${nextTag}`
+      )
+    ).toHaveLength(3);
+    expect(yield* render("check")).toStrictEqual([]);
+  }).pipe(Effect.provide(NodeServices.layer));
+});
 
 const fixtures = {
   "empty.yaml": [
