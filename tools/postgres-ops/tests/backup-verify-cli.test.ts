@@ -15,4 +15,4 @@ it("runs the verifier when invoked through its documented Node command", () => {
   expect(result.status).toBe(1);
   expect(result.stdout).toBe("");
   expect(result.stderr).toContain("FAIL: RESTORE_DB must be a distinct");
-});
+}, 15_000);

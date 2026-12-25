@@ -155,6 +155,31 @@ it("sets the Barman backupID for a named restore point", () => {
   ).toStrictEqual(expected);
 });
 
+it("trims the Barman backupId without changing the literal restore point name", () => {
+  const targetName = " before-migration ";
+  const cluster = buildRecoveryCluster("pg-pitr-drill", {
+    backupId: " 20261223T025500 ",
+    targetName,
+  });
+  expect(cluster.spec.bootstrap.recovery.recoveryTarget).toStrictEqual({
+    backupID: "20261223T025500",
+    targetName,
+  });
+});
+
+it.each([
+  [{ targetLSN: " a/0 " }, { targetLSN: "A/0" }],
+  [
+    { targetTime: " 2026-12-23T03:00:00Z " },
+    { targetTime: "2026-12-23T03:00:00Z" },
+  ],
+])(
+  "normalizes whitespace around numeric recovery targets: %o",
+  (target, expected) => {
+    expect(validateRecoveryTarget(target)).toStrictEqual(expected);
+  }
+);
+
 it("rejects named restore points without a Barman backup ID", () => {
   const target = { targetName: "before-migration" };
   expect(() => validateRecoveryTarget(target)).toThrow(/require.*backupId/u);

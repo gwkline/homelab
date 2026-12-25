@@ -62,12 +62,14 @@ export const validateRecoveryTarget = (input: unknown): RecoveryTarget => {
   }
   switch (key) {
     case "targetTime": {
-      utcMicros(value);
-      return { targetTime: value };
+      const targetTime = value.trim();
+      utcMicros(targetTime);
+      return { targetTime };
     }
     case "targetLSN": {
-      lsn(value);
-      return { targetLSN: value.toUpperCase() };
+      const targetLSN = value.trim().toUpperCase();
+      lsn(targetLSN);
+      return { targetLSN };
     }
     case "targetName": {
       if (
@@ -85,7 +87,7 @@ export const validateRecoveryTarget = (input: unknown): RecoveryTarget => {
       if (typeof backupID !== "string" || !backupID.trim()) {
         throw new Error("Named restore points require the Barman backupId");
       }
-      return { backupID, targetName: value };
+      return { backupID: backupID.trim(), targetName: value };
     }
     default: {
       throw new Error(
