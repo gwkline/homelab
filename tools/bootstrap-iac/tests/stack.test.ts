@@ -83,6 +83,7 @@ layer(Live, { timeout: "60 seconds" })("bootstrap stack objects", (test) => {
               topologySpreadConstraints: [
                 {
                   labelSelector: selector,
+                  matchLabelKeys: ["pod-template-hash"],
                   maxSkew: 1,
                   topologyKey: "kubernetes.io/hostname",
                   whenUnsatisfiable: "ScheduleAnyway",

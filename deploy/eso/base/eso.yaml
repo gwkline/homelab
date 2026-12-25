@@ -34448,7 +34448,9 @@ spec:
           operator: Exists
           tolerationSeconds: 30
       topologySpreadConstraints:
-        - maxSkew: 1
+        - matchLabelKeys:
+            - pod-template-hash
+          maxSkew: 1
           topologyKey: kubernetes.io/hostname
           whenUnsatisfiable: ScheduleAnyway
           labelSelector:
@@ -34529,7 +34531,9 @@ spec:
           operator: Exists
           tolerationSeconds: 30
       topologySpreadConstraints:
-        - maxSkew: 1
+        - matchLabelKeys:
+            - pod-template-hash
+          maxSkew: 1
           topologyKey: kubernetes.io/hostname
           whenUnsatisfiable: ScheduleAnyway
           labelSelector:
@@ -34636,7 +34640,9 @@ spec:
           operator: Exists
           tolerationSeconds: 30
       topologySpreadConstraints:
-        - maxSkew: 1
+        - matchLabelKeys:
+            - pod-template-hash
+          maxSkew: 1
           topologyKey: kubernetes.io/hostname
           whenUnsatisfiable: ScheduleAnyway
           labelSelector:

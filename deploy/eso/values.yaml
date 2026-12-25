@@ -53,6 +53,7 @@ global:
       tolerationSeconds: 30
   topologySpreadConstraints:
     - maxSkew: 1
+      matchLabelKeys: [pod-template-hash]
       topologyKey: kubernetes.io/hostname
       whenUnsatisfiable: ScheduleAnyway
   compatibility:

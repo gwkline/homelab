@@ -46,6 +46,7 @@ it("configures fail-closed admission and soft hostname spread", () => {
   expect(spread).toEqual([
     {
       labelSelector: selector,
+      matchLabelKeys: ["pod-template-hash"],
       maxSkew: 1,
       topologyKey: "kubernetes.io/hostname",
       whenUnsatisfiable: "ScheduleAnyway",

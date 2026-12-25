@@ -174,6 +174,7 @@ test("all three deployments tolerate node failure and spread without requiring a
     assert.deepEqual(spec.template.spec.topologySpreadConstraints, [
       {
         labelSelector: spec.selector,
+        matchLabelKeys: ["pod-template-hash"],
         maxSkew: 1,
         topologyKey: "kubernetes.io/hostname",
         whenUnsatisfiable: "ScheduleAnyway",
