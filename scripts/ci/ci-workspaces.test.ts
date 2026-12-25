@@ -16,11 +16,13 @@ import { Effect } from "effect";
 import { onTestFinished } from "vitest";
 
 import {
+  fixtureSuiteInputs,
   loadWorkspaceScope,
   resolveBaseCommit,
   runWorkspaceGate,
   selectE2eChecks,
 } from "./ci-workspaces.ts";
+import { typescriptFixtureSuites } from "./lanes.ts";
 
 const repo = path.join(import.meta.dirname, "../..");
 const forbidden = () => Effect.die("unexpected subprocess");
@@ -335,6 +337,7 @@ it.live(
           "photos=true",
           "photos_runtime=true",
           "typescript_fixtures=true",
+          "fixture_suites=all",
           "shell_fixtures=true",
           "unit_tests_shard_2=true",
           "deployer=true",
@@ -461,4 +464,43 @@ it.each([
       expect(child.stdout).not.toMatch(/vitest/u);
     }
   }
+);
+
+it.live("TypeScript fixture suites follow what each one reads", () =>
+  Effect.gen(function* verify() {
+    const { selectFixtureSuites } = yield* loadWorkspaceScope(repo);
+    expect(Object.keys(fixtureSuiteInputs).toSorted()).toStrictEqual(
+      [...typescriptFixtureSuites].toSorted()
+    );
+    expect(selectFixtureSuites(["tools/t3code/tests/cli.test.ts"])).toBe(
+      "tools/t3code"
+    );
+    expect(selectFixtureSuites(["tools/workspace/src/run-job.ts"])).toBe(
+      "tools/t3code,tools/workspace"
+    );
+    expect(selectFixtureSuites(["tools/postgres-ops/src/backup.ts"])).toBe(
+      "tools/postgres-ops"
+    );
+    // Unrelated files do not widen the selection.
+    expect(
+      selectFixtureSuites(["README.md", "tools/t3code/package.json"])
+    ).toBe("tools/t3code");
+    expect(selectFixtureSuites(["deploy/tailscale/base/acl.yaml"])).toBe(
+      "deploy/policies,deploy/tailscale,tools/apps-iac"
+    );
+    for (const paths of [
+      null,
+      [".github/workflows/ci.yaml"],
+      ["package-lock.json"],
+      ["vitest.config.ts"],
+      ["scripts/ci/lanes.ts"],
+      ["scripts/ci/fixtures.vitest.config.ts"],
+      ["tools/fetch-pinned/src/main.ts"],
+      ["packages/unknown/src/index.ts"],
+      // A fixture input that no suite lists.
+      ["tools/t3code/src/cli.ts", "packages/domain/src/index.ts"],
+    ]) {
+      expect(selectFixtureSuites(paths)).toBe("all");
+    }
+  }).pipe(Effect.provide(NodeServices.layer))
 );
