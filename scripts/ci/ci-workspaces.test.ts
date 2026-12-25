@@ -84,6 +84,15 @@ it.live(
           ).toStrictEqual(["scripts/ci"]);
         }
       }
+      for (const file of [
+        "base/cluster.yaml",
+        "base/backup.yaml",
+        "manifests.ts",
+      ]) {
+        expect(
+          scopeForPaths([`deploy/postgres/${file}`]).workspaces
+        ).toStrictEqual(["scripts/ci", "tools/apps-iac"]);
+      }
       expect(unknown.photos).toBe(true);
       expect(unknown.console).toBe(false);
     }).pipe(Effect.provide(NodeServices.layer))
