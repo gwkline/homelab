@@ -374,13 +374,9 @@ jobs:
           node tools/fetch-pinned/src/main.ts install ci-tools --bindir "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: TypeScript fixture tests
+        env:
+          CI_FIXTURE_SUITES: ${{ needs.changes.outputs.fixture_suites }}
         run: node scripts/ci/lanes.ts typescript-fixtures
-      - name: Node render fixture tests
-        run: |
-          node_modules/.bin/effect-tsgo tsc -p deploy/tsconfig.render-tests.json
-          node --test deploy/eso/tests/render.test.ts deploy/work-t3code-desktop/tests/render.test.ts
-      - name: GHCR retention fixtures
-        run: npm --prefix tools/ghcr-retention test
 
   photos-fixtures:
     needs: [changes]
@@ -500,6 +496,7 @@ jobs:
       unit_tests_shard_2: ${{ steps.scope.outputs.unit_tests_shard_2 }}
       knowledge_postgres: ${{ steps.scope.outputs.knowledge_postgres }}
       typescript_fixtures: ${{ steps.scope.outputs.typescript_fixtures }}
+      fixture_suites: ${{ steps.scope.outputs.fixture_suites }}
       photos: ${{ steps.scope.outputs.photos }}
       photos_runtime: ${{ steps.scope.outputs.photos_runtime }}
       shell_fixtures: ${{ steps.scope.outputs.shell_fixtures }}

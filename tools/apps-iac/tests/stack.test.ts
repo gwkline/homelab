@@ -31,9 +31,9 @@ import {
 import type { KubeObject } from "../src/objects.ts";
 import { postgresModule } from "../src/postgres.ts";
 import { applyBatches, apps, renderApps } from "../src/stack.ts";
-import { KustomizeCache } from "./kustomize-cache.ts";
+import { PrewarmedKustomizeCache } from "./kustomize-cache.ts";
 
-const Live = KustomizeCache.pipe(
+const Live = PrewarmedKustomizeCache.pipe(
   Layer.provide(ProcessLive),
   Layer.provideMerge(NodeServices.layer)
 );

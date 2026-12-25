@@ -1,10 +1,19 @@
 import assert from "node:assert/strict";
+import path from "node:path";
 
 import { NodeServices } from "@effect/platform-node";
 import { it } from "@effect/vitest";
 import { Console, Effect } from "effect";
 
-import { runFixtureLanes, runLanes } from "./lanes.ts";
+import fixturesConfig from "./fixtures.vitest.config.ts";
+import {
+  parseSuiteSelection,
+  runFixtureLanes,
+  runLanes,
+  typescriptFixtureSuites,
+  typescriptLanes,
+} from "./lanes.ts";
+import type { FixtureSuite } from "./lanes.ts";
 
 const run = (lanes: Parameters<typeof runLanes>[0]) => {
   const log: unknown[][] = [];
@@ -88,4 +97,53 @@ it("unknown fixture lane sets are rejected", () =>
       Effect.runPromise
     ),
     /Expected typescript-fixtures or shell-fixtures/u
+  ));
+
+const commandsFor = (...suites: FixtureSuite[]) =>
+  typescriptLanes(new Set(suites)).flatMap((lane) =>
+    lane.commands.map((command) => command.join(" "))
+  );
+
+it("a selection runs only its own suites", () => {
+  assert.deepEqual(commandsFor("tools/t3code"), [
+    "node_modules/.bin/vitest run --config scripts/ci/fixtures.vitest.config.ts --project tools/t3code",
+  ]);
+  assert.deepEqual(commandsFor("tools/postgres-ops"), [
+    "npm --prefix tools/postgres-ops test",
+  ]);
+  for (const suite of typescriptFixtureSuites) {
+    assert.ok(commandsFor(suite).length > 0, `${suite} runs nothing`);
+  }
+});
+
+it("every unified Vitest project is selectable", () => {
+  const repo = path.join(import.meta.dirname, "../..");
+  const projects = (fixturesConfig.test?.projects ?? []).map((project) =>
+    path.relative(repo, (project as { root: string }).root)
+  );
+  const args =
+    typescriptLanes()
+      .flatMap((lane) => lane.commands)
+      .find((command) =>
+        command.includes("scripts/ci/fixtures.vitest.config.ts")
+      ) ?? [];
+  assert.deepEqual(
+    args.filter((_, index) => args[index - 1] === "--project"),
+    projects
+  );
+});
+
+it("an empty or full suite selection runs everything", () =>
+  Effect.forEach([undefined, "", "all"], (selection) =>
+    parseSuiteSelection(selection).pipe(
+      Effect.map((selected) =>
+        assert.deepEqual([...selected], [...typescriptFixtureSuites])
+      )
+    )
+  ).pipe(Effect.runPromise));
+
+it("unknown fixture suites are rejected", () =>
+  assert.rejects(
+    parseSuiteSelection("tools/t3code,tools/nope").pipe(Effect.runPromise),
+    /Unknown TypeScript fixture suite/u
   ));

@@ -199,6 +199,12 @@ const tsFixtureProblems = (step: Step | undefined) => {
   if (step?.run !== "node scripts/ci/lanes.ts typescript-fixtures") {
     problems.push(`${tsFixturesName} must run the TypeScript fixture lanes`);
   }
+  if (
+    step?.env?.CI_FIXTURE_SUITES !==
+    `\${{ needs.changes.outputs.fixture_suites }}`
+  ) {
+    problems.push(`${tsFixturesName} must run the suites selected by changes`);
+  }
   if (step && Object.hasOwn(step, "continue-on-error")) {
     problems.push(
       `${tsFixturesJob}: TypeScript fixtures must not set continue-on-error`
@@ -854,7 +860,10 @@ const changesScopeProblems = (
   ) {
     problems.push("changes must run image scope against the selected base");
   }
-  for (const flag of new Set(Object.values(optionalScopes))) {
+  for (const flag of new Set([
+    ...Object.values(optionalScopes),
+    "fixture_suites",
+  ])) {
     if (changes?.outputs?.[flag] !== `\${{ steps.scope.outputs.${flag} }}`) {
       problems.push(`changes must export the ${flag} scope output`);
     }
@@ -1545,6 +1554,10 @@ const checkWorkflowFixtures = (
         run: "true",
       })),
       "TypeScript fixture tests must run the TypeScript fixture lanes",
+    ],
+    [
+      changedTypeScriptFixtures(workflow, (step) => ({ ...step, env: {} })),
+      "TypeScript fixture tests must run the suites selected by changes",
     ],
     [
       missingKnowledgeSuccessRequirementFixture(workflow),

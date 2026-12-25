@@ -9,6 +9,7 @@ import type { TestSpecification } from "vitest/node";
 export const slowFiles = [
   { file: "apps/shared/tests/work-resource-guard.test.ts", shard: 2 },
   { file: "tools/apps-iac/tests/stack.test.ts", shard: 1 },
+  { file: "deploy/policies/tests/egress-canary.test.ts", shard: 2 },
   { file: "apps/knowledge/tests/eval/cli.test.ts", shard: 1 },
   { file: "apps/knowledge/tests/retrieval/boot-order.test.ts", shard: 2 },
   { file: "apps/knowledge/tests/git-source.test.ts", shard: 2 },
@@ -18,6 +19,9 @@ export const slowFiles = [
   { file: "tools/failover-drill/tests/failover-drill.test.ts", shard: 2 },
   { file: "tools/workspace/tests/run-job.test.ts", shard: 1 },
   { file: "models/gavin-voice/tests/corpus-tools.test.ts", shard: 1 },
+  { file: "tools/t3code/tests/workspace-cli.test.ts", shard: 1 },
+  { file: "tools/t3code/tests/agent-state.test.ts", shard: 2 },
+  { file: "tools/t3code/tests/docker-port-client.test.ts", shard: 1 },
   { file: "deploy/email-classifier/src/gpu-proxy.test.ts", shard: 2 },
   { file: "deploy/email-classifier/src/worker.test.ts", shard: 2 },
 ];

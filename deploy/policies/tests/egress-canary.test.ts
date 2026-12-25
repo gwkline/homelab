@@ -1,6 +1,7 @@
 import { execFile, execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:net";
+import type { Server } from "node:net";
 import { execPath } from "node:process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -134,7 +135,7 @@ it("mounts the current canary bundle in the isolated work CronJob", () => {
   }
 });
 
-it("fails when a TCP target is reachable and succeeds when it is refused", async () => {
+const listen = async () => {
   const server = createServer((socket) => socket.end());
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -142,22 +143,35 @@ it("fails when a TCP target is reachable and succeeds when it is refused", async
   if (address === null || typeof address === "string") {
     throw new Error("expected a TCP listener");
   }
-  const target = `127.0.0.1:${address.port}`;
+  return { server, target: `127.0.0.1:${address.port}` };
+};
+
+const close = async (server: Server) => {
+  const closed = once(server, "close");
+  server.close();
+  await closed;
+};
+
+// The canary waits 5 seconds before probing, so both cases run at once.
+it("fails when a TCP target is reachable and succeeds when it is refused", async () => {
+  const open = await listen();
   try {
-    await expect(runCanary(target)).rejects.toMatchObject({
-      code: 1,
-      stderr: "",
-      stdout: `egress-canary: reachable under default-deny: ${target}\n`,
-    });
+    const refused = await listen();
+    await close(refused.server);
+    await Promise.all([
+      expect(runCanary(open.target)).rejects.toMatchObject({
+        code: 1,
+        stderr: "",
+        stdout: `egress-canary: reachable under default-deny: ${open.target}\n`,
+      }),
+      expect(runCanary(refused.target)).resolves.toMatchObject({
+        stderr: "",
+        stdout: `egress-canary: blocked ${refused.target}\n`,
+      }),
+    ]);
   } finally {
-    const closed = once(server, "close");
-    server.close();
-    await closed;
+    await close(open.server);
   }
-  await expect(runCanary(target)).resolves.toMatchObject({
-    stderr: "",
-    stdout: `egress-canary: blocked ${target}\n`,
-  });
 }, 20_000);
 
 it.each([

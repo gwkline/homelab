@@ -1,3 +1,6 @@
+import { tmpdir } from "node:os";
+import nodePath from "node:path";
+
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import { Console, Data, Effect, Stream } from "effect";
 import { ChildProcess } from "effect/process";
@@ -12,12 +15,155 @@ interface Lane {
   readonly commands: readonly Command[];
 }
 
-const vitestRoot = (root: string): Command => [
-  "node_modules/.bin/vitest",
-  "run",
-  "--root",
-  root,
+class UnknownLaneSet extends Data.TaggedError("UnknownLaneSet")<{
+  readonly message: string;
+}> {}
+
+export const typescriptFixtureSuites = [
+  "apps/shared",
+  "deploy/image-policy",
+  "deploy/policies",
+  "deploy/t3code-desktop/node-profiles",
+  "deploy/tailscale",
+  "deploy/work-t3code",
+  "render",
+  "tools/apps-iac",
+  "tools/ghcr-retention",
+  "tools/new-job",
+  "tools/postgres-ops",
+  "tools/skills",
+  "tools/t3code",
+  "tools/workspace",
+] as const;
+
+export type FixtureSuite = (typeof typescriptFixtureSuites)[number];
+
+// These share one Vitest process, so its worker pool balances their files.
+const unifiedSuites = [
+  "deploy/image-policy",
+  "deploy/policies",
+  "deploy/tailscale",
+  "tools/apps-iac",
+  "tools/new-job",
+  "tools/t3code",
+  "tools/workspace",
+] as const satisfies readonly FixtureSuite[];
+
+// The runner image already has most of these, and `apt-get update` alone can
+// take 30 seconds on a slow mirror.
+const installStorageTools: Command = [
+  "sh",
+  "-c",
+  "{ command -v setfacl && command -v setfattr && command -v rsync; } >/dev/null || sudo apt-get install -y acl attr rsync || { sudo apt-get update && sudo apt-get install -y acl attr rsync; }",
 ];
+
+export const typescriptLanes = (
+  selected: ReadonlySet<FixtureSuite> = new Set(typescriptFixtureSuites)
+): Lane[] => {
+  const when = (suite: FixtureSuite, ...commands: Command[]) =>
+    selected.has(suite) ? commands : [];
+  const projects = unifiedSuites.filter((suite) => selected.has(suite));
+  return [
+    {
+      commands: [
+        ...when(
+          "deploy/work-t3code",
+          installStorageTools,
+          ["npx", "effect-tsgo", "tsc", "-p", "deploy/work-t3code/src"],
+          ["npx", "vitest", "run", "--root", "deploy/work-t3code"]
+        ),
+        ...when(
+          "deploy/t3code-desktop/node-profiles",
+          [
+            "npx",
+            "effect-tsgo",
+            "tsc",
+            "-p",
+            "deploy/t3code-desktop/node-profiles",
+          ],
+          [
+            "npx",
+            "vitest",
+            "run",
+            "--root",
+            "deploy/t3code-desktop/node-profiles",
+          ]
+        ),
+      ],
+      name: "Host storage and desktop profile fixtures",
+    },
+    {
+      commands: [
+        ...when("apps/shared", [
+          "node_modules/.bin/vitest",
+          "run",
+          "--project",
+          "shared",
+          "apps/shared/tests/work-resource-guard.test.ts",
+        ]),
+        ...when("tools/skills", [
+          "npm",
+          "--prefix",
+          "tools/skills",
+          "run",
+          "build",
+        ]),
+      ],
+      name: "Shared resource guard and skills build",
+    },
+    {
+      commands:
+        projects.length > 0
+          ? [
+              [
+                "node_modules/.bin/vitest",
+                "run",
+                "--config",
+                "scripts/ci/fixtures.vitest.config.ts",
+                ...projects.flatMap((project) => ["--project", project]),
+              ] as const,
+            ]
+          : [],
+      name: "Vitest fixture projects",
+    },
+    {
+      commands: when("tools/postgres-ops", [
+        "npm",
+        "--prefix",
+        "tools/postgres-ops",
+        "test",
+      ]),
+      name: "Postgres ops fixture tests",
+    },
+    {
+      commands: when("tools/ghcr-retention", [
+        "npm",
+        "--prefix",
+        "tools/ghcr-retention",
+        "test",
+      ]),
+      name: "GHCR retention fixtures",
+    },
+    {
+      commands: when(
+        "render",
+        [
+          "node_modules/.bin/effect-tsgo",
+          "tsc",
+          "-p",
+          "deploy/tsconfig.render-tests.json",
+        ],
+        [
+          "node",
+          "--test",
+          "deploy/eso/tests/render.test.ts",
+          "deploy/work-t3code-desktop/tests/render.test.ts",
+        ]
+      ),
+      name: "Node render fixture tests",
+    },
+  ].filter((lane) => lane.commands.length > 0);
+};
 
 export const fixtureLanes = {
   "shell-fixtures": [
@@ -33,68 +179,28 @@ export const fixtureLanes = {
       name: "Shell fixture tests",
     },
   ],
-  "typescript-fixtures": [
-    {
-      commands: [
-        ["sudo", "apt-get", "update"],
-        ["sudo", "apt-get", "install", "-y", "acl", "attr", "rsync"],
-        ["npx", "effect-tsgo", "tsc", "-p", "deploy/work-t3code/src"],
-        [
-          "npx",
-          "effect-tsgo",
-          "tsc",
-          "-p",
-          "deploy/t3code-desktop/node-profiles",
-        ],
-        ["npx", "vitest", "run", "--root", "deploy/work-t3code"],
-        [
-          "npx",
-          "vitest",
-          "run",
-          "--root",
-          "deploy/t3code-desktop/node-profiles",
-        ],
-      ],
-      name: "Host storage and desktop profile fixtures",
-    },
-    {
-      commands: [
-        [
-          "node_modules/.bin/vitest",
-          "run",
-          "--project",
-          "shared",
-          "apps/shared/tests/work-resource-guard.test.ts",
-        ],
-        ["npm", "--prefix", "tools/skills", "run", "build"],
-        vitestRoot("tools/new-job"),
-        vitestRoot("tools/t3code"),
-        vitestRoot("tools/workspace"),
-      ],
-      name: "typescript-core",
-    },
-    {
-      commands: [vitestRoot("tools/apps-iac")],
-      name: "typescript-apps-iac",
-    },
-    {
-      commands: [
-        vitestRoot("deploy/image-policy"),
-        vitestRoot("deploy/policies"),
-        vitestRoot("deploy/tailscale"),
-      ],
-      name: "typescript-deploy",
-    },
-    {
-      commands: [["npm", "--prefix", "tools/postgres-ops", "test"]],
-      name: "Postgres ops fixture tests",
-    },
-  ],
+  "typescript-fixtures": typescriptLanes(),
 } as const satisfies Record<string, readonly Lane[]>;
 
-class UnknownLaneSet extends Data.TaggedError("UnknownLaneSet")<{
-  readonly message: string;
-}> {}
+const isFixtureSuite = (name: string): name is FixtureSuite =>
+  (typescriptFixtureSuites as readonly string[]).includes(name);
+
+// An empty selection means the workflow could not narrow the run.
+export const parseSuiteSelection = Effect.fnUntraced(
+  function* parseSuiteSelection(selection = "") {
+    if (selection === "" || selection === "all") {
+      return new Set<FixtureSuite>(typescriptFixtureSuites);
+    }
+    const names = selection.split(",");
+    const known = names.filter(isFixtureSuite);
+    if (known.length !== names.length) {
+      return yield* new UnknownLaneSet({
+        message: `Unknown TypeScript fixture suite in: ${selection}`,
+      });
+    }
+    return new Set<FixtureSuite>(known);
+  }
+);
 
 const runCommand = Effect.fnUntraced(function* runCommand([
   program,
@@ -103,6 +209,13 @@ const runCommand = Effect.fnUntraced(function* runCommand([
   const spawner = yield* ChildProcessSpawner;
   const child = yield* spawner.spawn(
     ChildProcess.make(program, args, {
+      env: {
+        // Many fixtures start Node subprocesses that compile the same modules.
+        NODE_COMPILE_CACHE:
+          process.env["NODE_COMPILE_CACHE"] ||
+          nodePath.join(tmpdir(), "node-compile-cache"),
+      },
+      extendEnv: true,
       forceKillAfter: "2 seconds",
       stderr: "pipe",
       stdout: "pipe",
@@ -158,18 +271,24 @@ export const runLanes = Effect.fnUntraced(function* runLanes(
   return exitCode;
 });
 
-export const runFixtureLanes = (set?: string) =>
-  set === "typescript-fixtures" || set === "shell-fixtures"
+export const runFixtureLanes = (set?: string, selection?: string) => {
+  if (set === "typescript-fixtures") {
+    return parseSuiteSelection(selection).pipe(
+      Effect.flatMap((selected) => runLanes(typescriptLanes(selected)))
+    );
+  }
+  return set === "shell-fixtures"
     ? runLanes(fixtureLanes[set])
     : Effect.fail(
         new UnknownLaneSet({
           message: "Expected typescript-fixtures or shell-fixtures",
         })
       );
+};
 
 if (isMain(import.meta.url)) {
   NodeRuntime.runMain(
-    runFixtureLanes(process.argv[2]).pipe(
+    runFixtureLanes(process.argv[2], process.env.CI_FIXTURE_SUITES).pipe(
       Effect.flatMap(setExitCode),
       Effect.provide(NodeServices.layer)
     )

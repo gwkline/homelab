@@ -7,13 +7,13 @@ import { Effect, Layer, Schema } from "effect";
 import { fakeSpawner } from "../../bootstrap-iac/tests/fake-spawner.ts";
 import { renderApps } from "../src/stack.ts";
 import { verify } from "../src/verify.ts";
-import { KustomizeCache } from "./kustomize-cache.ts";
+import { PrewarmedKustomizeCache } from "./kustomize-cache.ts";
 
 const RENDER_TIMEOUT = 60_000;
 const decodeList = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ items: Schema.Array(Schema.Unknown) }))
 );
-const Render = KustomizeCache.pipe(
+const Render = PrewarmedKustomizeCache.pipe(
   Layer.provide(ProcessLive),
   Layer.provideMerge(NodeServices.layer)
 );
