@@ -1,3 +1,6 @@
+import { tmpdir } from "node:os";
+import nodePath from "node:path";
+
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import { Console, Data, Effect, Stream } from "effect";
 import { ChildProcess } from "effect/process";
@@ -206,6 +209,13 @@ const runCommand = Effect.fnUntraced(function* runCommand([
   const spawner = yield* ChildProcessSpawner;
   const child = yield* spawner.spawn(
     ChildProcess.make(program, args, {
+      env: {
+        // Many fixtures start Node subprocesses that compile the same modules.
+        NODE_COMPILE_CACHE:
+          process.env["NODE_COMPILE_CACHE"] ||
+          nodePath.join(tmpdir(), "node-compile-cache"),
+      },
+      extendEnv: true,
       forceKillAfter: "2 seconds",
       stderr: "pipe",
       stdout: "pipe",
