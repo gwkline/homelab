@@ -275,7 +275,7 @@ it.effect("every table is defined once, in the schema module", () =>
     assert.ok(definitions.length > 0);
     assert.deepEqual(
       [...new Set(definitions.map((definition) => definition.file))],
-      ["migrations.mts"]
+      ["migrations.ts"]
     );
     const tables = definitions.map((definition) => definition.table);
     assert.equal(new Set(tables).size, tables.length, tables.join(", "));

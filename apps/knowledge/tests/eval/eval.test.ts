@@ -45,7 +45,7 @@ import {
 } from "../../eval/rank.ts";
 import { collectRunMetadata } from "../../eval/run-meta.ts";
 import { EVAL_THRESHOLDS, evaluateThresholds } from "../../eval/thresholds.ts";
-import { KNOWLEDGE_SCHEMA_VERSION } from "../../src/schema.ts";
+import { KNOWLEDGE_SCHEMA_VERSION } from "../../src/schema/index.ts";
 
 const approx = (actual: number, expected: number, epsilon = 1e-9): void => {
   assert.ok(

@@ -1,18 +1,22 @@
 import { once } from "node:events";
 
 import { serve } from "@hono/node-server";
-import { Data, Deferred, Effect } from "effect";
+import { Data, Deferred, Effect, ManagedRuntime } from "effect";
+import { isSqlError } from "effect/sql/SqlError";
 
 import {
   KNOWLEDGE_SCHEMA_VERSION,
   migrateKnowledgeSchema,
-} from "../src/schema.ts";
+} from "../src/schema/index.ts";
 import { createJsonLogger } from "../src/shared/log.ts";
 import { createPgPool } from "../src/shared/pg-pool.ts";
 import { createApp } from "./ingest/app.ts";
 import { ingestConfigFromEnv } from "./ingest/config.ts";
 import { createMemoryManifestStore } from "./ingest/git-sync.ts";
-import { PgKnowledgeSink } from "./ingest/knowledge-sink.ts";
+import {
+  PgKnowledgeSink,
+  sinkEmbeddingConfigFromEnv,
+} from "./ingest/knowledge-sink.ts";
 import { createMemoryIngestStore } from "./ingest/memory-store.ts";
 import { PgIngestStore } from "./ingest/pg-store.ts";
 import {
@@ -21,6 +25,7 @@ import {
   pipelineConfigFromEnv,
 } from "./ingest/pipeline-worker.ts";
 import { startWorker } from "./ingest/worker.ts";
+import { sqlLayer } from "./postgres.ts";
 
 const logger = createJsonLogger();
 
@@ -42,6 +47,10 @@ const startupError = (
 
 const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
+
+// The driver's `SqlError` message is generic; the server's reason is its cause.
+const databaseError = (error: unknown) =>
+  startupError(messageOf(isSqlError(error) ? error.reason.cause : error));
 
 const program = Effect.gen(function* runIngest() {
   const config = yield* ingestConfigFromEnv(process.env);
@@ -66,12 +75,32 @@ const program = Effect.gen(function* runIngest() {
             }),
         });
 
+  // The sink and migrations run on the Effect SQL client; the queue store
+  // above keeps its own `pg` pool.
+  const sql =
+    databaseUrl === null
+      ? null
+      : ManagedRuntime.make(
+          yield* sqlLayer({
+            applicationName: "knowledge-ingest",
+            max: config.pool.max,
+            statementTimeoutMs: config.pool.statementTimeoutMs,
+            url: databaseUrl,
+          })
+        );
+  // A managed runtime keeps a failed layer build, so an unreachable database
+  // has to stop the process here for the restart to retry it.
+  if (sql !== null) {
+    yield* Effect.mapError(sql.contextEffect, databaseError);
+  }
+
   // One sink serves the worker and the git manifest store; the in-memory
   // pair keeps DB-less dev working without an assertion over the two.
   const pgSink =
-    pool === null
+    sql === null
       ? null
-      : new PgKnowledgeSink(pool, {
+      : new PgKnowledgeSink(sql, {
+          config: yield* sinkEmbeddingConfigFromEnv(process.env),
           log: (entry) => logger.info("sink", entry),
         });
   const store =
@@ -84,16 +113,16 @@ const program = Effect.gen(function* runIngest() {
   const manifests = pgSink ?? createMemoryManifestStore();
 
   if (config.applySchemaOnBoot) {
-    if (pool === null) {
+    if (sql === null) {
       logger.warn(
         "no database configured; running the in-memory queue and sink (jobs are NOT durable)",
         {}
       );
     } else {
-      const applied = yield* Effect.tryPromise({
-        catch: (cause) => startupError(messageOf(cause)),
-        try: () => migrateKnowledgeSchema(pool),
-      });
+      const applied = yield* migrateKnowledgeSchema.pipe(
+        Effect.provide(yield* sql.contextEffect),
+        Effect.mapError(databaseError)
+      );
       logger.info("knowledge schema migrated", {
         applied: applied.join(","),
         version: KNOWLEDGE_SCHEMA_VERSION,
@@ -147,6 +176,7 @@ const program = Effect.gen(function* runIngest() {
       server.close();
       await Promise.all([worker?.stop(), once(server, "close")]);
       await pool?.end();
+      await sql?.dispose();
       await app.dispose();
     },
   }).pipe(

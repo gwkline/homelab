@@ -1,4 +1,5 @@
 import type { Duplex } from "node:stream";
+import type { ConnectionOptions } from "node:tls";
 
 import { PgClient } from "@effect/sql-pg";
 import { Duration, Effect, Layer } from "effect";
@@ -11,6 +12,8 @@ import { Postgres, makePostgres } from "./postgres.ts";
 // Tests and embedded callers can supply the transport; production leaves it
 // out and the driver opens a TCP socket from the URL.
 export interface PgLayerOptions {
+  /** TLS material, such as a private CA; replaces the config's `ssl` flag. */
+  readonly tls?: ConnectionOptions | undefined;
   readonly transport?: (() => Duplex) | undefined;
 }
 
@@ -22,7 +25,7 @@ const poolConfig = (config: PgConfig, options: PgLayerOptions) => ({
   maxConnections: config.maxConnections,
   minConnections: config.minConnections,
   multiplex: config.multiplex,
-  ssl: config.ssl,
+  ssl: options.tls ?? config.ssl,
   // The server enforces the statement deadline, so a request that already
   // timed out on our side stops consuming the database.
   startupParameters: {
