@@ -131,6 +131,7 @@ spec:
                   set -eu
                   ts="$(date -u +%Y%m%d%H%M%S)"
                   out="/backup/knowledge-$ts.dump"
+                  trap 'rm -f "$out.tmp"' EXIT
                   # A fresh pod can out-run kube-router's policy sync and get
                   # its first connection attempt REJECTed; retry the connect
                   # phase instead of failing the night's backup.
