@@ -18,15 +18,15 @@ The [Tailscale Kubernetes operator](https://tailscale.com/kb/1236/kubernetes-ope
 Prerequisites: External Secrets Operator is running, `ClusterSecretStore` `onepassword` (in `clusters/home`) is Ready, and the [tailnet policy and OAuth credential](#tailnet-policy-for-ha-ingress) are ready.
 
 ```sh
-kubectl apply -k deploy/tailscale/base # namespace + ExternalSecret -> Secret operator-oauth
+KUBECONFIG=~/kubeconfig-homelab kubectl apply -k deploy/tailscale/base # namespace + ExternalSecret -> Secret operator-oauth
 helm repo add tailscale https://pkgs.tailscale.com/helmcharts
 helm upgrade --install tailscale-operator tailscale/tailscale-operator \
   --version 1.104.7 \
   -n tailscale --create-namespace \
   -f deploy/tailscale/values.yaml
-kubectl apply -f deploy/tailscale/proxyclass.yaml
-kubectl apply -f deploy/tailscale/proxygroup.yaml
-kubectl wait --for=condition=ProxyGroupAvailable proxygroup/homelab-ingress --timeout=180s
+KUBECONFIG=~/kubeconfig-homelab kubectl apply -f deploy/tailscale/proxyclass.yaml
+KUBECONFIG=~/kubeconfig-homelab kubectl apply -f deploy/tailscale/proxygroup.yaml
+KUBECONFIG=~/kubeconfig-homelab kubectl wait --for=condition=ProxyGroupAvailable proxygroup/homelab-ingress --timeout=180s
 ```
 
 - OAuth values are never passed to helm. With `oauth.clientId`/`clientSecret` empty, the chart mounts the pre-created Secret `operator-oauth` at `/oauth`.
@@ -79,18 +79,18 @@ Merge the following entries into [Access controls](https://console.tailscale.com
 
 `tag:k8s-proxy` tags the replica devices. The Ingress annotation retains `tag:k8s-operator` as the **Service** tag; the named approval rules do not allow replicas to advertise every service with that tag. If you deploy the optional Executor, add `"svc:executor": ["tag:k8s-proxy"]` to `autoApprovers.services` and grant `tcp:443` to that destination for its intended users. No subnet route auto-approvals are needed.
 
-After replacing OAuth credentials, sync the ExternalSecret (`kubectl -n tailscale annotate externalsecret operator-oauth external-secrets.io/force-sync="$(date +%s)" --overwrite`) and restart `deploy/operator` in `tailscale`. Keep the old credential until service checks pass.
+After replacing OAuth credentials, sync the ExternalSecret (`KUBECONFIG=~/kubeconfig-homelab kubectl -n tailscale annotate externalsecret operator-oauth external-secrets.io/force-sync="$(date +%s)" --overwrite`) and restart `deploy/operator` in `tailscale`. Keep the old credential until service checks pass.
 
 ## Cut over existing Ingresses
 
 1. Apply the policy and OAuth changes first. Apply `deploy/tailscale/base` to update namespace admission, then apply the ProxyClass and ProxyGroup and wait for availability as above.
 2. Apply the changed NetworkPolicy and Ingress resources from the merged manifests (the deployer does not apply them). Apply the Console NetworkPolicy with its Ingress; those changes must happen together. Apply Knowledge separately if installed. Budget a brief interruption while the standalone device is removed and the Service is advertised.
-3. In [Services](https://console.tailscale.com/admin/services) check that each service has approved replica hosts. Verify HTTPS using the hostnames from `kubectl get ingress -A` and test a signed-in Console session from a user-owned tailnet device. With two nodes, check `kubectl -n tailscale get pods -l tailscale.com/parent-resource=homelab-ingress -o wide` for placement. On a planned one-node test, verify HTTPS via the remaining replica, then bring the other node back.
+3. In [Services](https://console.tailscale.com/admin/services) check that each service has approved replica hosts. Verify HTTPS using the hostnames from `KUBECONFIG=~/kubeconfig-homelab kubectl get ingress -A` and test a signed-in Console session from a user-owned tailnet device. With two nodes, check `KUBECONFIG=~/kubeconfig-homelab kubectl -n tailscale get pods -l tailscale.com/parent-resource=homelab-ingress -o wide` for placement. On a planned one-node test, verify HTTPS via the remaining replica, then bring the other node back.
 4. Keep the old `homelab-console` ProxyClass until verified.
 
 ### Roll back to standalone ingress
 
-1. Keep the operator, OAuth credential, tailnet policy, and ProxyGroup in place for cleanup. For each Ingress being rolled back, delete it **with the `tailscale.com/proxy-group` annotation still present** (for example, `kubectl -n agents delete ingress console --wait=true --timeout=180s`). Removing the annotation first prevents the operator from finding the group and running HA finalization.
+1. Keep the operator, OAuth credential, tailnet policy, and ProxyGroup in place for cleanup. For each Ingress being rolled back, delete it **with the `tailscale.com/proxy-group` annotation still present** (for example, `KUBECONFIG=~/kubeconfig-homelab kubectl -n agents delete ingress console --wait=true --timeout=180s`). Removing the annotation first prevents the operator from finding the group and running HA finalization.
 2. In [Services](https://console.tailscale.com/admin/services), confirm the matching `svc:` Service has been withdrawn before recreating the Ingress. If deletion stalls or the Service remains, diagnose the operator and its OAuth permissions; do not strip finalizers or delete the group to unblock it.
 3. Reapply the standalone Ingress from the previous revision, along with the previous Console NetworkPolicy when rolling back Console. Verify that the standalone proxy comes up and HTTPS works. Delete the ProxyGroup only after every HA Ingress referencing it has finalized. Restore the baseline namespace label only after the privileged pods are gone.
 
@@ -130,7 +130,7 @@ HA proxy pods carry `tailscale.com/parent-resource=homelab-ingress` and `tailsca
 To rename the tailnet suffix, change it in the [Tailscale DNS settings](https://console.tailscale.com/admin/dns). Keep bare names in `spec.tls.hosts`; the operator discovers the suffix from the tailnet. Console's app links use the assigned Ingress status. To read Console's current hostname:
 
 ```sh
-kubectl -n agents get ingress console -o jsonpath='{.status.loadBalancer.ingress[0].hostname}'
+KUBECONFIG=~/kubeconfig-homelab kubectl -n agents get ingress console -o jsonpath='{.status.loadBalancer.ingress[0].hostname}'
 ```
 
 Store the canonical suffix in one private file named `tailnet-name` inside a local Kustomize directory (don't commit it). The file contains only the full suffix (e.g. `<tailnet>.ts.net`) **without a trailing newline**. Both CoreDNS and the runtime ConfigMap for the optional Console Photos link and Executor browser origin read that file:
@@ -147,7 +147,7 @@ configMapGenerator:
       - tailnet-name
 ```
 
-Apply only that ConfigMap with `kubectl apply -k <private-config-directory>`. Roll out Console and Executor (if deployed) after changing the value; environment variables do not update in existing pods. Without the ConfigMap, Console's owner-only Photos link still derives the suffix from the canonical request hostname. Executor requires the ConfigMap.
+Apply only that ConfigMap with `KUBECONFIG=~/kubeconfig-homelab kubectl apply -k <private-config-directory>`. Roll out Console and Executor (if deployed) after changing the value; environment variables do not update in existing pods. Without the ConfigMap, Console's owner-only Photos link still derives the suffix from the canonical request hostname. Executor requires the ConfigMap.
 
 ### Optional internal DNS
 
