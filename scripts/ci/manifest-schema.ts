@@ -148,13 +148,15 @@ const Protocol = Schema.Literals(["TCP", "UDP", "SCTP"]);
 const Service = resource("v1", "Service", {
   spec: Struct({
     clusterIP: optional(String),
-    ports: List(
-      Struct({
-        name: String,
-        port: Int,
-        protocol: optional(Protocol),
-        targetPort: optional(NamedPort),
-      })
+    ports: optional(
+      List(
+        Struct({
+          name: String,
+          port: Int,
+          protocol: optional(Protocol),
+          targetPort: optional(NamedPort),
+        })
+      )
     ),
     selector: StringMap,
     type: optional(String),
@@ -266,6 +268,63 @@ const RoleBinding = resource(rbacApi, "RoleBinding", {
   subjects: Subjects,
 });
 
+const admissionApi = "admissionregistration.k8s.io/v1";
+const NamedExpression = Struct({ expression: String, name: String });
+const AdmissionMatchResources = Struct({
+  objectSelector: optional(NetworkSelector),
+  resourceRules: optional(
+    List(
+      Struct({
+        apiGroups: Strings,
+        apiVersions: Strings,
+        operations: List(
+          Schema.Literals(["CREATE", "UPDATE", "DELETE", "CONNECT", "*"])
+        ),
+        resources: Strings,
+      })
+    )
+  ),
+});
+const ValidatingAdmissionPolicy = resource(
+  admissionApi,
+  "ValidatingAdmissionPolicy",
+  {
+    spec: Struct({
+      failurePolicy: Schema.Literals(["Fail", "Ignore"]),
+      matchConditions: optional(List(NamedExpression)),
+      matchConstraints: AdmissionMatchResources,
+      paramKind: optional(Struct({ apiVersion: String, kind: String })),
+      validations: List(Struct({ expression: String, message: String })),
+      variables: optional(List(NamedExpression)),
+    }),
+  }
+);
+const ValidatingAdmissionPolicyBinding = resource(
+  admissionApi,
+  "ValidatingAdmissionPolicyBinding",
+  {
+    spec: Struct({
+      matchResources: optional(AdmissionMatchResources),
+      paramRef: optional(
+        Struct({
+          name: String,
+          namespace: optional(String),
+          parameterNotFoundAction: Schema.Literals(["Allow", "Deny"]),
+        })
+      ),
+      policyName: String,
+      validationActions: List(Schema.Literals(["Deny", "Warn", "Audit"])),
+    }),
+  }
+);
+const PriorityClass = resource("scheduling.k8s.io/v1", "PriorityClass", {
+  description: optional(String),
+  preemptionPolicy: optional(
+    Schema.Literals(["Never", "PreemptLowerPriority"])
+  ),
+  value: Int,
+});
+
 const probeTiming = {
   failureThreshold: optional(Int),
   periodSeconds: optional(Int),
@@ -279,7 +338,7 @@ const Probe = Schema.Union([
   Struct({ ...probeTiming, tcpSocket: Struct({ port: NamedPort }) }),
 ]);
 const Env = Schema.Union([
-  Struct({ name: String, value: String }),
+  Struct({ name: String, value: optional(String) }),
   Struct({
     name: String,
     valueFrom: Schema.Union([
@@ -297,10 +356,19 @@ const Resources = Struct({
   limits: optional(StringMap),
   requests: optional(StringMap),
 });
+const EnvSourceRef = Struct({ name: String, optional: optional(Boolean) });
 const Container = Struct({
   args: optional(Strings),
   command: optional(Strings),
   env: optional(List(Env)),
+  envFrom: optional(
+    List(
+      Schema.Union([
+        Struct({ configMapRef: EnvSourceRef }),
+        Struct({ secretRef: EnvSourceRef }),
+      ])
+    )
+  ),
   image: String,
   imagePullPolicy: optional(String),
   livenessProbe: optional(Probe),
@@ -359,7 +427,16 @@ const PodSpec = Struct({
   ),
   serviceAccountName: optional(String),
   terminationGracePeriodSeconds: optional(Int),
-  tolerations: optional(List(Struct({ effect: String, key: String }))),
+  tolerations: optional(
+    List(
+      Struct({
+        effect: String,
+        key: String,
+        operator: optional(Schema.Literals(["Equal", "Exists"])),
+        tolerationSeconds: optional(Int),
+      })
+    )
+  ),
   volumes: optional(
     List(
       Schema.Union([
@@ -387,6 +464,20 @@ const PodSpec = Struct({
         }),
         Struct({
           name: String,
+          projected: Struct({
+            sources: List(
+              Struct({
+                secret: Struct({
+                  items: List(Struct({ key: String, path: String })),
+                  name: String,
+                  optional: optional(Boolean),
+                }),
+              })
+            ),
+          }),
+        }),
+        Struct({
+          name: String,
           secret: Struct({
             defaultMode: optional(Int),
             items: optional(List(Struct({ key: String, path: String }))),
@@ -402,7 +493,7 @@ const PodTemplate = Struct({ metadata: PodMetadata, spec: PodSpec });
 const workloadFields = { selector: Selector, template: PodTemplate };
 const Deployment = resource("apps/v1", "Deployment", {
   spec: Struct({
-    replicas: Int,
+    replicas: optional(Int),
     strategy: optional(Struct({ type: Literal("Recreate") })),
     ...workloadFields,
   }),
@@ -427,6 +518,7 @@ const CronJob = resource("batch/v1", "CronJob", {
     ),
     failedJobsHistoryLimit: optional(Int),
     jobTemplate: Struct({
+      metadata: optional(PodMetadata),
       spec: Struct({
         activeDeadlineSeconds: optional(Int),
         backoffLimit: optional(Int),
@@ -513,6 +605,9 @@ const Manifest = Schema.Union([
   Role,
   ClusterRoleBinding,
   RoleBinding,
+  ValidatingAdmissionPolicy,
+  ValidatingAdmissionPolicyBinding,
+  PriorityClass,
   Deployment,
   StatefulSet,
   DaemonSet,

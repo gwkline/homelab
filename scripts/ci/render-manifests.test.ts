@@ -1,7 +1,9 @@
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -14,7 +16,23 @@ import { Effect } from "effect";
 
 import { manifests as postgres } from "../../deploy/postgres/manifests.ts";
 import type { ManifestBundle } from "./manifest-schema.ts";
-import { renderBase, renderManifests } from "./render-manifests.ts";
+import { bases, renderBase, renderManifests } from "./render-manifests.ts";
+
+it("registers every non-vendored deploy base for drift checks", () => {
+  const deployDir = path.join(import.meta.dirname, "../../deploy");
+  const vendored = new Set(["cnpg", "eso"]);
+  const managed = readdirSync(deployDir, { withFileTypes: true })
+    .filter(
+      (entry) =>
+        entry.isDirectory() &&
+        !vendored.has(entry.name) &&
+        existsSync(path.join(deployDir, entry.name, "base"))
+    )
+    .map((entry) => entry.name)
+    .toSorted();
+
+  expect(Object.keys(bases).toSorted()).toStrictEqual(managed);
+});
 
 it.live("committed YAML matches the typed manifests", () =>
   Effect.gen(function* verifyCommittedYaml() {

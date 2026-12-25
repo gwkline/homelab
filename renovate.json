@@ -53,6 +53,19 @@
     },
     {
       "customType": "regex",
+      "description": "Digest-only egress canary image: its Node tag is recorded in a comment",
+      "managerFilePatterns": [
+        "/^deploy/policies/base/egress-canary\\.yaml$/",
+        "/^deploy/policies/manifests\\.ts$/"
+      ],
+      "datasourceTemplate": "docker",
+      "matchStrings": [
+        "image: (?<depName>docker\\.io/library/node)@(?<currentDigest>sha256:[0-9a-f]{64}) # (?<currentValue>[^\\s]+)",
+        "// renovate: datasource=docker currentValue=(?<currentValue>[^\\s]+)\\nexport const canaryNodeImage =\\s*\"(?<depName>docker\\.io/library/node)@(?<currentDigest>sha256:[0-9a-f]{64})\";"
+      ]
+    },
+    {
+      "customType": "regex",
       "description": "Kured image override stores its tag and digest in separate fields",
       "managerFilePatterns": ["/^deploy/kured/base/kustomization\\.yaml$/"],
       "datasourceTemplate": "docker",
@@ -181,6 +194,22 @@
       "matchDatasources": ["docker"],
       "matchPackageNames": ["ghcr.io/ggml-org/llama.cpp"],
       "groupName": "chat model image"
+    },
+    {
+      "description": "Egress canary Node image: use the custom manager that also tracks the tag comment",
+      "matchManagers": ["kubernetes"],
+      "matchFileNames": ["deploy/policies/base/egress-canary.yaml"],
+      "enabled": false
+    },
+    {
+      "description": "Egress canary Node image: update the committed YAML and typed builder together",
+      "matchManagers": ["custom.regex"],
+      "matchPackageNames": ["docker.io/library/node"],
+      "matchFileNames": [
+        "deploy/policies/base/egress-canary.yaml",
+        "deploy/policies/manifests.ts"
+      ],
+      "groupName": "egress canary Node image"
     },
     {
       "description": "Kured: the image override moves with the typed builder and vendored release",

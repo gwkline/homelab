@@ -7,14 +7,18 @@ import { parseAllDocuments, stringify } from "yaml";
 
 import { manifests as chatModel } from "../../deploy/chat-model/manifests.ts";
 import { manifests as cloudbeaver } from "../../deploy/cloudbeaver/manifests.ts";
+import { manifests as consoleManifests } from "../../deploy/console/manifests.ts";
 import { manifests as deployer } from "../../deploy/deployer/manifests.ts";
 import { manifests as emailClassifier } from "../../deploy/email-classifier/manifests.ts";
 import { manifests as emailTriage } from "../../deploy/email-triage/manifests.ts";
 import { manifests as executor } from "../../deploy/executor/manifests.ts";
+import { manifests as factory } from "../../deploy/factory/manifests.ts";
 import { manifests as githubTokens } from "../../deploy/github-tokens/manifests.ts";
 import { manifests as grafana } from "../../deploy/grafana/manifests.ts";
 import { manifests as headlamp } from "../../deploy/headlamp/manifests.ts";
+import { manifests as hermes } from "../../deploy/hermes/manifests.ts";
 import { manifests as imagePolicy } from "../../deploy/image-policy/manifests.ts";
+import { manifests as knowledge } from "../../deploy/knowledge/manifests.ts";
 import { manifests as kured } from "../../deploy/kured/manifests.ts";
 import { manifests as loki } from "../../deploy/loki/manifests.ts";
 import { manifests as namespaces } from "../../deploy/namespaces/manifests.ts";
@@ -22,6 +26,7 @@ import { manifests as nasBackup } from "../../deploy/nas-backup/manifests.ts";
 import { manifests as operatorPolicies } from "../../deploy/operator-policies/manifests.ts";
 import { manifests as panelStorage } from "../../deploy/panel-storage/manifests.ts";
 import { manifests as photos } from "../../deploy/photos/manifests.ts";
+import { manifests as policies } from "../../deploy/policies/manifests.ts";
 import { manifests as postgres } from "../../deploy/postgres/manifests.ts";
 import { manifests as retainedSecrets } from "../../deploy/retained-secrets/manifests.ts";
 import { manifests as t3codeDesktop } from "../../deploy/t3code-desktop/manifests.ts";
@@ -35,17 +40,21 @@ import { isMain, setExitCode } from "./gate-cli.ts";
 import { ManifestDocuments } from "./manifest-schema.ts";
 import type { ManifestBundle } from "./manifest-schema.ts";
 
-const bases = {
+export const bases = {
   "chat-model": chatModel,
   cloudbeaver,
+  console: consoleManifests,
   deployer,
   "email-classifier": emailClassifier,
   "email-triage": emailTriage,
   executor,
+  factory,
   "github-tokens": githubTokens,
   grafana,
   headlamp,
+  hermes,
   "image-policy": imagePolicy,
+  knowledge,
   kured,
   loki,
   namespaces,
@@ -53,6 +62,7 @@ const bases = {
   "operator-policies": operatorPolicies,
   "panel-storage": panelStorage,
   photos,
+  policies,
   postgres,
   "retained-secrets": retainedSecrets,
   t3code,
