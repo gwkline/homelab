@@ -121,7 +121,6 @@ it("lets the PostgreSQL instances reach the B2 HTTPS endpoint without opening pr
 it.each([
   { targetTime: "2026-12-23T03:00:00.123456Z" },
   { targetLSN: "A/90000001" },
-  { targetName: "before-migration" },
 ])(
   "uses the archive only as a restore source for an isolated Cluster at %o",
   (target) => {
@@ -144,6 +143,26 @@ it.each([
   }
 );
 
+it("sets the Barman backupID for a named restore point", () => {
+  const backupId = "20261223T025500";
+  const targetName = "before-migration";
+  const target = { backupId, targetName };
+  const expected = { backupID: backupId, targetName };
+  expect(validateRecoveryTarget(target)).toStrictEqual(expected);
+  expect(
+    buildRecoveryCluster("pg-pitr-drill", target).spec.bootstrap.recovery
+      .recoveryTarget
+  ).toStrictEqual(expected);
+});
+
+it("rejects named restore points without a Barman backup ID", () => {
+  const target = { targetName: "before-migration" };
+  expect(() => validateRecoveryTarget(target)).toThrow(/require.*backupId/u);
+  expect(() => buildRecoveryCluster("pg-pitr-drill", target)).toThrow(
+    /require.*backupId/u
+  );
+});
+
 it.each([
   null,
   {},
@@ -156,6 +175,8 @@ it.each([
   { targetName: 123 },
   { targetName: " " },
   { targetName: "é".repeat(32) },
+  { backupId: " ", targetName: "before-migration" },
+  { backupId: "20261223T025500", targetLSN: "1/0" },
 ])("rejects invalid, empty or conflicting recovery targets: %o", (target) => {
   expect(() => validateRecoveryTarget(target)).toThrow();
 });

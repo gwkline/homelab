@@ -4,10 +4,11 @@ import { gunzipSync } from "node:zlib";
 import { manifests } from "../../../deploy/postgres/manifests.ts";
 
 const [source] = manifests["cluster.yaml"];
-const targetKeys = ["targetTime", "targetLSN", "targetName"] as const;
 const lsnLogBytes = 2n ** 32n;
-type TargetKey = (typeof targetKeys)[number];
-type RecoveryTarget = { [K in TargetKey]: Record<K, string> }[TargetKey];
+type RecoveryTarget =
+  | { targetTime: string }
+  | { targetLSN: string }
+  | { backupID: string; targetName: string };
 
 const utcMicros = (value: string): bigint => {
   const groups =
@@ -45,11 +46,15 @@ export const validateRecoveryTarget = (input: unknown): RecoveryTarget => {
       "Specify exactly one of targetTime, targetLSN or targetName"
     );
   }
-  const [key, ...rest] = Object.keys(input);
+  const keys = Object.keys(input);
+  const [key, ...rest] = keys.filter((field) => field !== "backupId");
   if (!key || rest.length !== 0) {
     throw new Error(
       "Specify exactly one of targetTime, targetLSN or targetName"
     );
+  }
+  if (key !== "targetName" && keys.includes("backupId")) {
+    throw new Error("Specify backupId only with targetName");
   }
   const value: unknown = Reflect.get(input, key);
   if (typeof value !== "string") {
@@ -74,7 +79,13 @@ export const validateRecoveryTarget = (input: unknown): RecoveryTarget => {
           "Expected a nonempty PostgreSQL restore point name of at most 63 bytes"
         );
       }
-      return { targetName: value };
+      const backupID: unknown = Object.hasOwn(input, "backupId")
+        ? Reflect.get(input, "backupId")
+        : null;
+      if (typeof backupID !== "string" || !backupID.trim()) {
+        throw new Error("Named restore points require the Barman backupId");
+      }
+      return { backupID, targetName: value };
     }
     default: {
       throw new Error(
@@ -261,15 +272,22 @@ export const verifyArchiveContinuity = ({
 };
 
 if (import.meta.main) {
-  const [name, key, value, ...rest] = process.argv.slice(2);
+  const [name, key, value, backupId, ...rest] = process.argv.slice(2);
   try {
     if (!name || !key || !value || rest.length > 0) {
       throw new Error(
-        "Usage: node tools/postgres-ops/src/pitr-drill.ts NAME targetTime|targetLSN|targetName VALUE"
+        "Usage: node tools/postgres-ops/src/pitr-drill.ts NAME targetTime|targetLSN VALUE or NAME targetName VALUE BACKUP_ID"
       );
     }
     console.log(
-      JSON.stringify(buildRecoveryCluster(name, { [key]: value }), null, 2)
+      JSON.stringify(
+        buildRecoveryCluster(name, {
+          [key]: value,
+          ...(backupId !== undefined && { backupId }),
+        }),
+        null,
+        2
+      )
     );
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
