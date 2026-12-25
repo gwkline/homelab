@@ -1,5 +1,11 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -157,5 +163,73 @@ it(
       images: [a, b],
       warning: "Base diff unavailable; rebuilding all images\n",
     });
+  }
+);
+
+it(
+  "image CLI preserves JSON stdout and appends only selected GitHub outputs",
+  { timeout: 30_000 },
+  (t) => {
+    const cwd = mkdtempSync(path.join(tmpdir(), "image-scope-"));
+    t.onTestFinished(() => rmSync(cwd, { force: true, recursive: true }));
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd, encoding: "utf-8" });
+    git("init", "--quiet");
+    mkdirSync(path.join(cwd, "apps", "example"), { recursive: true });
+    writeFileSync(
+      path.join(cwd, "apps", "example", "Dockerfile"),
+      "FROM scratch\n"
+    );
+    git("add", "apps");
+    const commit = (message: string) =>
+      git(
+        "-c",
+        "user.name=Image Scope Test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "--quiet",
+        "-m",
+        message
+      );
+    commit("image");
+    const base = git("rev-parse", "HEAD").trim();
+    const script = path.join(import.meta.dirname, "image-scope.ts");
+    const output = path.join(cwd, "github-output");
+    const env = { ...process.env, GITHUB_OUTPUT: output };
+    const run = (...args: string[]) =>
+      execFileSync(process.execPath, [script, ...args], {
+        cwd,
+        encoding: "utf-8",
+        env,
+      });
+    writeFileSync(output, "previous=value\n");
+    const all = '[{"dir":"apps/example","name":"example"}]';
+    expect(run()).toBe(`${all}\n`);
+    expect(readFileSync(output, "utf-8")).toBe("previous=value\n");
+    expect(run("--github-output", base)).toBe("[]\n");
+    expect(readFileSync(output, "utf-8")).toBe("previous=value\nimages=[]\n");
+    writeFileSync(path.join(cwd, "renovate.json"), "{}\n");
+    git("add", "renovate.json");
+    commit("renovate");
+    expect(run("--github-output", base)).toBe("[]\n");
+    expect(run("--github-output", "")).toBe(`${all}\n`);
+    expect(run("--github-output", "0".repeat(40))).toBe(`${all}\n`);
+    expect(readFileSync(output, "utf-8")).toBe(
+      `previous=value\nimages=[]\nimages=[]\nrenovate=true\nimages=${all}\nrenovate=true\nimages=${all}\nrenovate=true\n`
+    );
+    const missingOutput = spawnSync(
+      process.execPath,
+      [script, "--github-output"],
+      {
+        cwd,
+        encoding: "utf-8",
+        env: { ...env, GITHUB_OUTPUT: "" },
+      }
+    );
+    expect(missingOutput.status).toBe(1);
+    expect(missingOutput.stdout + missingOutput.stderr).toMatch(
+      /GITHUB_OUTPUT is required/u
+    );
   }
 );
