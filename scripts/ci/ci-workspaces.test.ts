@@ -106,15 +106,21 @@ it.live(
       for (const base of [
         "chat-model",
         "deployer",
+        "email-classifier",
         "email-triage",
         "executor",
         "grafana",
         "image-policy",
+        "loki",
         "nas-backup",
         "operator-policies",
+        "photos",
+        "t3code",
         "t3code-desktop",
         "tailscale",
+        "victoriametrics",
         "work-docker-vm",
+        "work-t3code",
         "work-t3code-desktop",
       ]) {
         for (const file of ["base/kustomization.yaml", "manifests.ts"]) {
