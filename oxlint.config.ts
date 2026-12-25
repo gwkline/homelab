@@ -31,10 +31,7 @@ export default {
     {
       // Sequential-by-design loops (rate limits, leases, ordered upserts) and
       // Promise wrappers around callback-style node:http / node:net.
-      files: [
-        "apps/factory/collector/*.ts",
-        "apps/knowledge/server/ingest/worker.ts",
-      ],
+      files: ["apps/knowledge/server/ingest/worker.ts"],
       rules: {
         "no-await-in-loop": "off",
         "promise/avoid-new": "off",

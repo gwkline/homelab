@@ -26,19 +26,12 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
     "@homelab/victoriametrics",
   ],
   "apps/console/web": ["@homelab/api", "@homelab/design", "@homelab/domain"],
-  "apps/factory": [
-    "@homelab/factory-core",
-    "@homelab/domain",
-    "@homelab/github",
-    "@homelab/process",
-  ],
   "apps/knowledge": ["@homelab/domain", "@homelab/pg", "@homelab/process"],
   "apps/knowledge-embedder": ["@homelab/domain"],
   "packages/api": ["@homelab/domain"],
   "packages/config": [],
   "packages/design": ["@homelab/domain", "@homelab/api"],
   "packages/domain": [],
-  "packages/factory-core": ["@homelab/domain", "@homelab/github"],
   // The fixtures package is a test and dev boundary, not a runtime
   // one: its servers exist to be exercised by the real clients, so it
   // may depend on them in its tests. No client depends on fixtures, so

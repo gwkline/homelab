@@ -1,4 +1,4 @@
-# Alloy pushes; Grafana and Console query. Nothing else reaches Loki,
+# Alloy pushes; Console queries. Nothing else reaches Loki,
 # which runs without auth. kubectl port-forward enters through the kubelet and
 # still works.
 apiVersion: networking.k8s.io/v1
@@ -16,9 +16,6 @@ spec:
         - podSelector:
             matchLabels:
               app: alloy
-        - podSelector:
-            matchLabels:
-              app: grafana
         - podSelector:
             matchLabels:
               app: console

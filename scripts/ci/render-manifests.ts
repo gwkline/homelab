@@ -7,16 +7,12 @@ import { Document, isScalar, parseAllDocuments, visit } from "yaml";
 import type { Scalar } from "yaml";
 
 import { manifests as chatModel } from "../../deploy/chat-model/manifests.ts";
-import { manifests as cloudbeaver } from "../../deploy/cloudbeaver/manifests.ts";
 import { manifests as consoleManifests } from "../../deploy/console/manifests.ts";
 import { manifests as deployer } from "../../deploy/deployer/manifests.ts";
 import { manifests as emailClassifier } from "../../deploy/email-classifier/manifests.ts";
 import { manifests as emailTriage } from "../../deploy/email-triage/manifests.ts";
 import { manifests as executor } from "../../deploy/executor/manifests.ts";
-import { manifests as factory } from "../../deploy/factory/manifests.ts";
 import { manifests as githubTokens } from "../../deploy/github-tokens/manifests.ts";
-import { manifests as grafana } from "../../deploy/grafana/manifests.ts";
-import { manifests as headlamp } from "../../deploy/headlamp/manifests.ts";
 import { manifests as hermes } from "../../deploy/hermes/manifests.ts";
 import { manifests as imagePolicy } from "../../deploy/image-policy/manifests.ts";
 import { manifests as knowledge } from "../../deploy/knowledge/manifests.ts";
@@ -47,16 +43,12 @@ import type { ManifestBundle } from "./manifest-schema.ts";
 
 export const bases = {
   "chat-model": chatModel,
-  cloudbeaver,
   console: consoleManifests,
   deployer,
   "email-classifier": emailClassifier,
   "email-triage": emailTriage,
   executor,
-  factory,
   "github-tokens": githubTokens,
-  grafana,
-  headlamp,
   hermes,
   "image-policy": imagePolicy,
   knowledge,

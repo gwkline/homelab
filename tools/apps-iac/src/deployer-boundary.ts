@@ -7,13 +7,6 @@ type TargetKinds = Partial<Record<Base, readonly string[]>>;
 // Preserve the order used by the deployer's diff and rollout reporting.
 // oxlint-disable-next-line sort-keys
 export const deployerTargets = {
-  "deploy/factory/base": [
-    "ConfigMap",
-    "CronJob",
-    "ExternalSecret",
-    "NetworkPolicy",
-    "ServiceAccount",
-  ],
   "deploy/hermes/base": ["StatefulSet"],
   "deploy/knowledge/base": ["Deployment", "NetworkPolicy"],
   "deploy/console/base": ["Deployment"],

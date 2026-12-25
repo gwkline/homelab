@@ -489,8 +489,6 @@ jobs:
           sparse-checkout: |
             /apps/*/Dockerfile
             /apps/*/Dockerfile.dockerignore
-            /apps/factory/*/Dockerfile
-            /apps/factory/*/Dockerfile.dockerignore
             /images/*/Dockerfile
             /images/*/Dockerfile.dockerignore
             /scripts/ci/image-scope.ts
@@ -500,7 +498,6 @@ jobs:
             /package-lock.json
             /tsconfig.check.json
             /apps/*/package.json
-            /apps/factory/*/package.json
             /deploy/*/package.json
             /models/*/package.json
             /packages/*/package.json
@@ -597,14 +594,6 @@ jobs:
           context: .
           file: ${{ matrix.image.dir }}/Dockerfile
           cache-from: type=registry,ref=ghcr.io/${{ github.repository }}/${{ matrix.image.name }}:buildcache
-          load: ${{ matrix.image.name == 'factory/worker' }}
-          tags: ${{ matrix.image.name == 'factory/worker' && 'factory-worker-smoke' || '' }}
-
-      # Every advertised coding CLI answers, non-root holds, pinned skills
-      # match their sha.
-      - name: Smoke test factory/worker image
-        if: matrix.image.name == 'factory/worker'
-        run: docker run --pull=never --rm --entrypoint /usr/local/bin/smoke-test factory-worker-smoke
 
   # Main only. Builds while the checks run and pushes by digest with no tag,
   # so nothing resolves to the image until `publish` passes the checks. This
@@ -649,10 +638,7 @@ jobs:
         with:
           context: .
           file: ${{ matrix.image.dir }}/Dockerfile
-          # Export the smoke image in parallel with the registry push. The
-          # registry exporter must be last so its digest is returned.
           outputs: |
-            ${{ matrix.image.name == 'factory/worker' && 'type=docker,name=factory-worker-smoke' || '' }}
             type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           labels: ${{ steps.meta.outputs.labels }}
           sbom: generator=${{ env.SBOM_GENERATOR }}
@@ -660,11 +646,7 @@ jobs:
           cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache
           # These images spent 32–68s exporting max caches. Keep their
           # runtime layers, not every intermediate build layer.
-          cache-to: type=registry,ref=${{ env.IMAGE }}:buildcache,mode=${{ contains(fromJSON('["factory/worker","factory/security","hermes","t3code"]'), matrix.image.name) && 'min' || 'max' }},image-manifest=true,oci-mediatypes=true
-
-      - name: Smoke test factory/worker image
-        if: matrix.image.name == 'factory/worker'
-        run: docker run --pull=never --rm --entrypoint /usr/local/bin/smoke-test factory-worker-smoke
+          cache-to: type=registry,ref=${{ env.IMAGE }}:buildcache,mode=${{ contains(fromJSON('["hermes","t3code"]'), matrix.image.name) && 'min' || 'max' }},image-manifest=true,oci-mediatypes=true
 
       # Matrix jobs cannot hand outputs to their counterparts, so each digest
       # travels as an artifact. A failed build or smoke test uploads none.

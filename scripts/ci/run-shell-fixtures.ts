@@ -18,7 +18,7 @@ import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 
-const DISCOVERY_PARENT_DIRS = ["apps", "apps/factory", "deploy"] as const;
+const DISCOVERY_PARENT_DIRS = ["apps", "deploy"] as const;
 
 export interface FixtureRunResult {
   readonly exitCode: number;

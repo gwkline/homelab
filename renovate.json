@@ -94,15 +94,6 @@
       "matchStrings": [
         "chart `external-secrets` (?<currentValue>\\d+\\.\\d+\\.\\d+)"
       ]
-    },
-    {
-      "customType": "regex",
-      "description": "P-Stack plugin tree pinned to a cursor/plugins commit",
-      "managerFilePatterns": ["/^apps/factory/worker/Dockerfile$/"],
-      "datasourceTemplate": "git-refs",
-      "depNameTemplate": "https://github.com/cursor/plugins",
-      "currentValueTemplate": "main",
-      "matchStrings": ["ARG PSTACK_REF=(?<currentDigest>[0-9a-f]{40})"]
     }
   ],
   "packageRules": [
@@ -124,15 +115,12 @@
       "groupName": "build tools",
       "matchManagers": ["custom.regex"],
       "matchPackageNames": [
-        "!dbeaver/cloudbeaver",
         "!docker.io/valkey/valkey",
         "!ghcr.io/ggml-org/llama.cpp",
-        "!ghcr.io/headlamp-k8s/headlamp",
         "!ghcr.io/immich-app/immich-server",
         "!ghcr.io/immich-app/postgres",
         "!ghcr.io/usefulsoftwareco/executor-selfhost",
         "!grafana/alloy",
-        "!grafana/grafana",
         "!grafana/loki",
         "!docker.io/restic/restic",
         "!python",

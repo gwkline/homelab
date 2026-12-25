@@ -28,7 +28,7 @@ interface Resource {
   readonly spec?: object;
 }
 
-it("mounts the current canary bundle in both isolated CronJobs", () => {
+it("mounts the current canary bundle in the isolated work CronJob", () => {
   const rendered = execFileSync(
     "kubectl",
     ["kustomize", "deploy/policies/base"],
@@ -45,7 +45,6 @@ it("mounts the current canary bundle in both isolated CronJobs", () => {
       resource.kind === "CronJob" && resource.metadata.name === "egress-canary"
   );
   expect(jobs.map((job) => job.metadata.namespace).toSorted()).toEqual([
-    "sandbox",
     "work",
   ]);
   const {

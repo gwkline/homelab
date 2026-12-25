@@ -703,7 +703,7 @@ export const runManifestSmoke = (
           kube,
           env.SMOKE_JOB_WAIT || "180s",
           env.SMOKE_DEPLOY_WAIT || "300s",
-          env.SMOKE_WAIT_DEPLOY || "kube-state-metrics,headlamp"
+          env.SMOKE_WAIT_DEPLOY || "kube-state-metrics"
         );
         yield* reportPrivateImages(kube);
         yield* Console.log(

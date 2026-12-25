@@ -312,7 +312,6 @@ const registerScenarios = () => {
               /main @ 5555555: newest e2e run in_progress/u
             );
             assert.match(ts.stdout, /deploying 3333333/u);
-            assert.match(ts.stdout, /factory\/worker:sha-1111111 -> sha256:/u);
             assert.match(ts.stdout, /\/worker:sha-3333333 -> sha256:/u);
             assert.doesNotMatch(ts.trace, /skip:latest|"gh"/u);
             assert.match(

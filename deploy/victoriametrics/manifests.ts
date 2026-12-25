@@ -195,7 +195,7 @@ export const manifests = {
       apiVersion: "networking.k8s.io/v1",
       kind: "NetworkPolicy",
       metadata: {
-        name: "allow-grafana-to-victoriametrics",
+        name: "allow-console-to-victoriametrics",
         namespace: "agents",
       },
       spec: {
@@ -205,7 +205,7 @@ export const manifests = {
               {
                 podSelector: {
                   matchLabels: {
-                    app: "grafana",
+                    app: "console",
                   },
                 },
               },

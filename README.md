@@ -10,16 +10,13 @@ Agents:
 - **work-t3code**: the same image in the isolated `work` namespace. It has a work-scoped token and public-internet-only egress.
 - **hermes**: Nous Research's persistent agent, reached through its messaging gateway. It has read-only cluster access.
 
-Software factory (`deploy/factory`): a collector admits open GitHub issues labelled `factory` as Runs; only collaborators can apply that label. The orchestrator turns each Run into a tested draft PR, and the reviewer squash-merges it once CI is green. The medic repairs red factory PRs, the sweeper keeps them from stranding, the reclaimer requeues failed issues, and a security sweep runs every 6 hours. See [ADR-003](docs/adr/adr-003-factory-github-ledger.md).
-
 Knowledge (`deploy/knowledge`): one image, two Deployments over Postgres. `knowledge-ingest` runs a queue and an extract → chunk → embed → upsert worker. `knowledge-retrieval` serves cited search: BM25 only until an embedding model is configured, then hybrid BM25 + vector. See [ADR-002](docs/adr/adr-002-knowledge-retrieval-architecture.md).
 
 Platform:
 
 - **console**: the read-only homelab console at `https://console.<tailnet>.ts.net`. Panel retirement and the manual live cutover are documented in [docs/console/panel-retirement.md](docs/console/panel-retirement.md).
-- **headlamp** (read-only Kubernetes UI), **cloudbeaver** (SQL client) and **grafana**: tailnet UIs.
 - **postgres**: a CloudNativePG cluster holding the knowledge base.
-- **loki** and **victoriametrics**: 30 days of logs and metrics, read by Grafana.
+- **loki** and **victoriametrics**: 30 days of logs and metrics, read by Console.
 - **deployer**: continuous delivery for this repo's images (see below).
 
 `deploy/executor`, an MCP tool gateway, is not deployed.
@@ -46,11 +43,11 @@ Source security model reviewed on 2026-12-13 against `main`. Last read-only live
 - **Exposure:** every UI is a Tailscale Ingress, whose proxy runs unprivileged in userspace. No Service is a LoadBalancer or NodePort, and no pod uses a host port.
 - **Network policy:**
   - Ingress is default-deny in every namespace that runs pods except `kube-system` and `tailscale`, whose proxies take direct WireGuard from tailnet peers. Each workload admits only its named callers.
-  - Egress from `sandbox` and `work` is public-internet only: no Kubernetes API, LAN, tailnet or cloud metadata. The factory orchestrator alone adds the API server and knowledge retrieval. `agents` allows DNS, in-cluster services and the public internet, and workloads holding credentials for internal targets get a narrower allowlist ([docs/egress-policy.md](docs/egress-policy.md)).
+  - Egress from `sandbox` and `work` is public-internet only: no Kubernetes API, LAN, tailnet or cloud metadata. `agents` allows DNS, in-cluster services and the public internet, and workloads holding credentials for internal targets get a narrower allowlist ([docs/egress-policy.md](docs/egress-policy.md)).
 - **Kubernetes API access is the exception and is narrowly scoped:**
-  - the factory orchestrator creates Jobs in `sandbox` and reads worker pod logs to collect the patch; it has no exec grant. Console is read-only.
+  - Console is read-only.
   - deployer applies the kinds its targets need in `agents`, `sandbox` and `work`, and writes no RBAC.
-  - hermes, t3code, headlamp, alloy, victoriametrics and kube-state-metrics only read, and none of them can read Secrets.
+  - hermes, t3code, alloy, victoriametrics and kube-state-metrics only read, and none of them can read Secrets.
   - The operators hold the rights their upstream manifests grant.
 
   Each grant lives beside its workload in `deploy/<component>/base`. The `default` ServiceAccounts in `agents`, `sandbox`, `work` and `database` mount no token, so only pods that call the API carry one.

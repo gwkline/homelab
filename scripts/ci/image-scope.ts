@@ -221,7 +221,7 @@ const imageScope = Effect.fnUntraced(function* imageScope(
     : null;
   const fs = yield* FileSystem.FileSystem;
   const dockerfiles = yield* fs.glob(
-    ["apps/*/Dockerfile", "apps/factory/*/Dockerfile", "images/*/Dockerfile"],
+    ["apps/*/Dockerfile", "images/*/Dockerfile"],
     { root: cwd }
   );
   const images = yield* Effect.forEach(dockerfiles.toSorted(), (path) =>

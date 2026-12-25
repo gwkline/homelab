@@ -8,7 +8,7 @@ import { ChildProcess } from "effect/process";
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 import { expect } from "vitest";
 
-import { runFixtureCommand } from "../../factory/test-fixture-process.ts";
+import { runFixtureCommand } from "../test-fixture-process.ts";
 
 const repo = fileURLToPath(new URL("../../../", import.meta.url));
 const builder = "tools/resource-guard/build.ts";

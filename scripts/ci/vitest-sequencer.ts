@@ -8,9 +8,6 @@ import type { TestSpecification } from "vitest/node";
 // suites, so it takes less of the list. Only shard 2 has the classifier's
 // Python dependencies in a full run.
 export const slowFiles = [
-  { file: "apps/factory/orchestrator/tests/runtime.test.ts", shard: 1 },
-  { file: "apps/factory/security/tests/entrypoint.test.ts", shard: 2 },
-  { file: "packages/domain/tests/factory-reclaimer.test.ts", shard: 2 },
   { file: "deploy/email-classifier/src/gpu-proxy.test.ts", shard: 2 },
   { file: "tools/workspace/tests/run-job.test.ts", shard: 2 },
   { file: "models/gavin-voice/tests/reporters.test.ts", shard: 2 },

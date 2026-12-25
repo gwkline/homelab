@@ -13,9 +13,6 @@ export default defineConfig({
         },
       },
       "apps/email-triage",
-      "apps/factory/medic",
-      "apps/factory/reviewer",
-      "apps/factory/security",
       "apps/hermes/vitest.config.ts",
       "deploy/email-classifier",
       "deploy/image-policy",
@@ -33,16 +30,6 @@ export default defineConfig({
       "packages/victoriametrics",
       "models/gavin-voice",
       "apps/console/vitest.config.ts",
-      "apps/factory/orchestrator",
-      {
-        test: {
-          include: [
-            "apps/factory/worker/tests/context-eval.test.ts",
-            "apps/factory/worker/tests/prepare.test.ts",
-          ],
-          name: "factory-worker",
-        },
-      },
       {
         test: {
           include: ["apps/shared/tests/*.test.ts"],

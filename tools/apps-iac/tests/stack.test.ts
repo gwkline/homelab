@@ -41,13 +41,6 @@ const byId = (objects: readonly KubeObject[]) =>
 
 const expectedDeployerTargets = {
   "deploy/console/base": ["Deployment"],
-  "deploy/factory/base": [
-    "ConfigMap",
-    "CronJob",
-    "ExternalSecret",
-    "NetworkPolicy",
-    "ServiceAccount",
-  ],
   "deploy/hermes/base": ["StatefulSet"],
   "deploy/knowledge/base": ["Deployment", "NetworkPolicy"],
   "deploy/t3code-desktop/base": ["StatefulSet"],
@@ -201,7 +194,9 @@ layer(Live, { timeout: "60 seconds" })("app stack manifests", (test) => {
     "selects only the requested kinds within the configured deployer boundary",
     () =>
       Effect.gen(function* filterKinds() {
-        const onlyKinds = ["Role", "RoleBinding", "CronJob"];
+        // CronJob was a deployer-target kind while the factory's CronJobs
+        // existed; the remaining target bases differentiate on StatefulSet.
+        const onlyKinds = ["Role", "RoleBinding", "StatefulSet"];
         const normal = (yield* renderApps()).flat();
         const optIn = (yield* renderApps({
           includeDeployerTargets: true,

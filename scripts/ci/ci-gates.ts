@@ -123,22 +123,9 @@ const required = new Map([
 const tsFixturesJob = "typescript-fixtures";
 const knowledgePostgresJob = "knowledge-postgres";
 const tsFixturesName = "TypeScript fixture tests";
-const workerJobFixture = "apps/factory/orchestrator/tests/worker-job.test.ts";
-const workerJobRunner =
-  "node_modules/.bin/vitest run --project factory-orchestrator";
-const migratedVitestFixtures = [
-  [workerJobRunner, "apps/factory/orchestrator/tests/tick-cli.test.ts"],
-  [
-    "node_modules/.bin/vitest run --project factory-worker --project shared",
-    "apps/factory/worker/tests/context-eval.test.ts",
-    "apps/factory/worker/tests/prepare.test.ts",
-    "apps/shared/tests/work-resource-guard.test.ts",
-  ],
-] as const;
-const nodeFixtureFiles = [
-  "apps/factory/worker/tests/brief-validation.test.ts",
-  "apps/factory/worker/tests/entrypoint.test.ts",
-];
+const sharedFixture = "apps/shared/tests/work-resource-guard.test.ts";
+const sharedFixtureRunner = "node_modules/.bin/vitest run --project shared";
+const migratedVitestFixtures = [[sharedFixtureRunner, sharedFixture]] as const;
 const vitestFixtureSuites = [
   "deploy/image-policy",
   "deploy/policies",
@@ -152,19 +139,6 @@ const vitestFixtureSuites = [
 
 const tsFixtureCommandProblems = (commands: readonly string[]) => {
   const problems = [];
-  if (
-    !commands.some((line) => {
-      const command = line.trim();
-      return (
-        command.startsWith(`${workerJobRunner} `) &&
-        command.split(/\s+/u).includes(workerJobFixture)
-      );
-    })
-  ) {
-    problems.push(
-      `${tsFixturesJob}: TypeScript fixtures must run ${workerJobFixture} with Vitest`
-    );
-  }
   for (const [runner, ...fixtures] of migratedVitestFixtures) {
     const args = new Set(
       commands.flatMap((line) => {
@@ -180,19 +154,6 @@ const tsFixtureCommandProblems = (commands: readonly string[]) => {
           `${tsFixturesJob}: TypeScript fixtures must run ${fixture} with Vitest`
         );
       }
-    }
-  }
-  const nodeArgs = new Set(
-    commands.flatMap((line) => {
-      const [command, flag, ...args] = line.trim().split(/\s+/u);
-      return command === "node" && flag === "--test" ? args : [];
-    })
-  );
-  for (const fixture of nodeFixtureFiles) {
-    if (!nodeArgs.has(fixture)) {
-      problems.push(
-        `${tsFixturesJob}: TypeScript fixtures must run node --test ${fixture}`
-      );
     }
   }
   const words = new Set(commands.flatMap((command) => command.split(/\s+/u)));
@@ -1190,9 +1151,6 @@ const scopeFixtures: readonly [
       typescriptFixtures: true,
       workspaces: [
         "apps/console",
-        "apps/factory/medic",
-        "apps/factory/orchestrator",
-        "apps/factory/reviewer",
         "apps/knowledge",
         "packages/api",
         "packages/domain",
@@ -1208,11 +1166,7 @@ const scopeFixtures: readonly [
     {
       console: true,
       typescriptFixtures: true,
-      workspaces: [
-        "apps/console",
-        "apps/factory/github-app",
-        "packages/fixtures",
-      ],
+      workspaces: ["apps/console", "packages/fixtures"],
     },
   ],
   [["packages/unknown/src/index.ts"], unknownPackageScope],
@@ -1324,10 +1278,6 @@ const scopeFixtures: readonly [
       typescriptFixtures: true,
       workspaces: [
         "apps/console",
-        "apps/factory/medic",
-        "apps/factory/orchestrator",
-        "apps/factory/reviewer",
-        "apps/factory/security",
         "apps/hermes",
         "apps/knowledge",
         "deploy/deployer",
@@ -1368,40 +1318,6 @@ const scopeFixtures: readonly [
   [
     ["apps/knowledge-embedder/src/app.ts"],
     { console: false, workspaces: ["apps/knowledge-embedder"] },
-  ],
-  [
-    ["apps/factory/github-app/token-service.ts"],
-    {
-      console: false,
-      workspaces: ["apps/factory/collector", "apps/factory/github-app"],
-    },
-  ],
-  [
-    ["apps/factory/lib/labels.json"],
-    {
-      console: false,
-      shellFixtures: false,
-      typescriptFixtures: true,
-      workspaces: [
-        "apps/factory/collector",
-        "apps/factory/orchestrator",
-        "apps/factory/reviewer",
-        "packages/domain",
-      ],
-    },
-  ],
-  [
-    ["deploy/factory/base/profile-code-pr.yaml"],
-    {
-      photos: true,
-      shellFixtures: false,
-      typescriptFixtures: true,
-      workspaces: ["apps/factory/orchestrator"],
-    },
-  ],
-  [
-    ["apps/factory/worker/lifecycle.ts"],
-    { shellFixtures: false, typescriptFixtures: true },
   ],
   [
     ["apps/console/web/src/shell.ts"],
@@ -1546,10 +1462,6 @@ const checkWorkflowFixtures = (
           [path, `TypeScript fixtures must run ${path} with Vitest`] as const
       )
     ),
-    [
-      workerJobFixture,
-      `TypeScript fixtures must run ${workerJobFixture} with Vitest`,
-    ],
     [fixtureSuite, `TypeScript fixtures must include ${fixtureSuite}`],
   ] as const) {
     const commands = tsFixtureCommands.map((command) =>
@@ -1740,12 +1652,12 @@ const checkWorkflowFixtures = (
     "sparse checkout"
   );
   sparse["sparse-checkout"] = String(sparse["sparse-checkout"]).replace(
-    "/apps/factory/*/package.json",
+    "/apps/*/package.json",
     ""
   );
   fixtures.push([
     missingScopeManifest,
-    "changes sparse checkout must include apps/factory/github-app/package.json",
+    "changes sparse checkout must include apps/console/package.json",
   ]);
   const stagePush = (copy: Workflow) =>
     needed(
@@ -1854,11 +1766,11 @@ const checkWorkflowFixtures = (
 };
 
 const checkRuntimeFixtures = (e2e: Workflow) => {
-  const workerJobWithOptions = tsFixtureCommands.map((command) =>
-    command.replace(workerJobFixture, `--reporter=dot ${workerJobFixture}`)
+  const sharedWithOptions = tsFixtureCommands.map((command) =>
+    command.replace(sharedFixture, `--reporter=dot ${sharedFixture}`)
   );
-  if (tsFixtureCommandProblems(workerJobWithOptions).length) {
-    throw new Error("Worker Job fixture with additional options was rejected");
+  if (tsFixtureCommandProblems(sharedWithOptions).length) {
+    throw new Error("Vitest fixture with additional options was rejected");
   }
   const missingRuntimeDependency = structuredClone(e2e);
   jobOf(missingRuntimeDependency, "e2e").needs = depsOf(

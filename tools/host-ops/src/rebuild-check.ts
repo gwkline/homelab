@@ -40,9 +40,6 @@ const HTTPS_TARGETS: readonly HttpsTarget[] = [
   { ingress: "t3code-0", namespace: "agents", path: "/", required: true },
   { ingress: "console", namespace: "agents", path: "/", required: true },
   { ingress: "work-t3code-0", namespace: "work", path: "/", required: false },
-  { ingress: "grafana", namespace: "agents", path: "/", required: false },
-  { ingress: "headlamp", namespace: "agents", path: "/", required: false },
-  { ingress: "cloudbeaver", namespace: "agents", path: "/", required: false },
   {
     ingress: "knowledge",
     namespace: "agents",
