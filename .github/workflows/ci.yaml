@@ -485,7 +485,8 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
           sparse-checkout-cone-mode: false
-          # Keep the manifestless packages/github directory for scope resolution.
+          # Keep packages/github for scope resolution and workspace bin targets
+          # so npm creates the same bin links in the shared cache as validate.
           sparse-checkout: |
             /apps/*/Dockerfile
             /apps/*/Dockerfile.dockerignore
@@ -503,11 +504,23 @@ jobs:
             /packages/*/package.json
             /scripts/ci/package.json
             /tools/*/package.json
+            /tools/host-ops/src/*-main.ts
             /packages/github/vitest.config.ts
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        id: setup-node
         with:
           node-version: 24
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: node-modules-cache
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+            apps/*/node_modules
+            tools/*/node_modules
+          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-ignore-scripts-${{ hashFiles('package-lock.json', 'package.json', 'packages/*/package.json', 'apps/*/package.json') }}
       - run: npm ci --ignore-scripts --no-audit --no-fund
+        if: steps.node-modules-cache.outputs.cache-hit != 'true'
       - name: Select affected checks
         id: scope
         env:
