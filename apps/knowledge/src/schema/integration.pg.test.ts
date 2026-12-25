@@ -301,7 +301,7 @@ it.effect.skipIf(!hasLiveDb)(
           )
         );
         assert.match(
-          String(isSqlError(wrongVector) ? wrongVector.message : ""),
+          String(isSqlError(wrongVector) ? wrongVector.reason.cause : ""),
           /384/u,
           "the vector(384) typmod must reject foreign dimensions"
         );

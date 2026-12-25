@@ -160,6 +160,21 @@ it("uses the historical defaults and rejects invalid configuration", () => {
   }
 });
 
+it("keeps numeric env spelling and distinguishes bad watermarks", () => {
+  const config = configFromEnv({ WORK_GUARD_START_GIB: " +2_6.5e0 " });
+  assert.equal(config.startBytes, 26.5 * GIB);
+  assert.throws(
+    () => configFromEnv({ WORK_GUARD_START_GIB: "0x1a" }),
+    RangeError,
+    "invalid guard configuration"
+  );
+  assert.throws(
+    () => configFromEnv({ WORK_GUARD_START_GIB: "1e300" }),
+    RangeError,
+    "invalid guard watermarks"
+  );
+});
+
 it(
   "preserves exact argv, environment and exit status",
   withFixture((f) => {

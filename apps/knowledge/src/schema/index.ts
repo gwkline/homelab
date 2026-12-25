@@ -5,8 +5,9 @@ export {
   KNOWLEDGE_SCHEMA_VERSION,
   migrateKnowledgeSchema,
   readKnowledgeSchemaVersion,
+  readSchemaVersionWith,
   splitMigrationStatements,
-} from "./migrations.mts";
+} from "./migrations.ts";
 export type {
   ChunkUpsertInput,
   DocumentIdInput,

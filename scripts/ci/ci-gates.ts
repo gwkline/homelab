@@ -704,7 +704,9 @@ const gateProblems = ({ jobs = {} }: Workflow) => {
   return problems;
 };
 
-const releaseCommand = /cosign\s+(?:sign|attest)\b|imagetools\s+create\b/u;
+const publishCommand = "node scripts/ci/publish.ts";
+const releaseCommand =
+  /cosign\s+(?:sign|attest)\b|imagetools\s+create\b|scripts\/ci\/publish\.ts\b/u;
 
 const releaseOutsidePublishProblems = (jobs: Jobs) => {
   const problems = [];
@@ -725,16 +727,19 @@ const releaseOutsidePublishProblems = (jobs: Jobs) => {
 };
 
 const publishReleaseProblems = (publish: Job | undefined) => {
-  const script = (publish?.steps ?? [])
-    .map((step) => String(step.run ?? ""))
-    .join("\n");
-  const signAt = script.indexOf("cosign sign --yes");
-  const tagAt = script.indexOf("docker buildx imagetools create");
-  const attestAt = script.indexOf("cosign attest --yes --type slsaprovenance1");
-  if (signAt === -1 || tagAt === -1 || signAt >= tagAt || attestAt === -1) {
-    return [
-      "publish must sign staged digests before tagging and attest provenance",
-    ];
+  const steps = (publish?.steps ?? []).filter((step) =>
+    releaseCommand.test(String(step.run))
+  );
+  const [release] = steps;
+  if (
+    steps.length !== 1 ||
+    release?.run !== publishCommand ||
+    Object.hasOwn(release, "if") ||
+    Object.hasOwn(release, "continue-on-error") ||
+    release.env?.IMAGES_JSON !== `\${{ needs.changes.outputs.images }}` ||
+    release.env?.GH_TOKEN !== `\${{ github.token }}`
+  ) {
+    return ["publish must run the staged image release script"];
   }
   return [];
 };
@@ -1743,6 +1748,10 @@ const checkWorkflowFixtures = (
       "stage must not sign, attest or tag",
     ],
     [
+      (copy) => stepsOf(copy, "stage").push({ run: publishCommand }),
+      "stage must not sign, attest or tag",
+    ],
+    [
       (copy) =>
         (jobOf(copy, "publish").needs = depsOf(copy, "publish").filter(
           (job) => job !== "stage"
@@ -1759,15 +1768,14 @@ const checkWorkflowFixtures = (
     ],
     [
       (copy) => {
-        const release = stepOf(copy, "publish", (step) =>
-          String(step.run).includes("cosign sign --yes")
+        const release = stepOf(
+          copy,
+          "publish",
+          (step) => step.run === publishCommand
         );
-        release.run = String(release.run).replace(
-          "cosign sign --yes",
-          "# skipped sign"
-        );
+        release.run = `${publishCommand} --dry-run`;
       },
-      "publish must sign staged digests before tagging and attest provenance",
+      "publish must run the staged image release script",
     ],
     [
       (copy) =>

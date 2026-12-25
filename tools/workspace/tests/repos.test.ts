@@ -50,6 +50,13 @@ const withServices = <A, E>(
     )
   );
 
+it("an empty sync report has no log lines", () => {
+  assert.deepEqual(
+    formatSyncReport({ directory: "/data/repos", results: [] }),
+    []
+  );
+});
+
 it.effect("sync creates the repos directory and clones each missing repo", () =>
   Effect.gen(function* clones() {
     const root = makeRoot();
