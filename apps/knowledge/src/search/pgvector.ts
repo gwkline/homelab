@@ -128,8 +128,8 @@ const decodeAt = <S extends Schema.ConstraintDecoder<unknown>>(
 
 const NonEmptyString = Schema.String.check(Schema.isMinLength(1));
 
-// `count(*)` is bigint: node-postgres and the Effect driver may hand it back
-// as a digit string instead of a number, so both encodings decode here.
+// `count(*)` may arrive as a string from node-postgres or a bigint from the
+// Effect driver. Safe bigints are normalized before decoding.
 const CountValueSchema = Schema.Union([
   Schema.Natural,
   Schema.FiniteFromString,
@@ -319,9 +319,15 @@ const decodeCount = (
   context: string
 ): Effect.Effect<number, PgvectorError> =>
   Effect.gen(function* count() {
+    const normalized =
+      typeof value === "bigint" &&
+      value >= 0n &&
+      value <= BigInt(Number.MAX_SAFE_INTEGER)
+        ? Number(value)
+        : value;
     const parsed = yield* decodeAt(
       CountValueSchema,
-      value,
+      normalized,
       "invalid-count",
       () => `${context} is not a non-negative integer count`
     );

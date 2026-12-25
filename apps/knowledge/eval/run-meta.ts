@@ -2,7 +2,7 @@ import { Process, expectSuccess } from "@homelab/process";
 import { Config, DateTime, Effect } from "effect";
 import * as Schema from "effect/Schema";
 
-import { KNOWLEDGE_SCHEMA_VERSION } from "../src/schema.ts";
+import { KNOWLEDGE_SCHEMA_VERSION } from "../src/schema/index.ts";
 import type { RetrievalConfig } from "./compare.ts";
 import { RetrievalConfigSchema } from "./compare.ts";
 import { DATASET_VERSION } from "./corpus.ts";

@@ -1,0 +1,173 @@
+import { execFile, execFileSync } from "node:child_process";
+import { once } from "node:events";
+import { createServer } from "node:net";
+import { execPath } from "node:process";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+
+import { buildSync } from "esbuild";
+import { expect, it } from "vitest";
+import YAML from "yaml";
+
+const root = fileURLToPath(new URL("../../..", import.meta.url));
+const artifact = fileURLToPath(
+  new URL("../base/egress-canary.mjs", import.meta.url)
+);
+const script = "egress-canary.mjs";
+const run = promisify(execFile);
+const runCanary = (targets: string) =>
+  run(execPath, [artifact], { env: { TARGETS: targets }, timeout: 10_000 });
+
+interface Resource {
+  readonly kind: string;
+  readonly metadata: {
+    readonly name: string;
+    readonly namespace: string;
+  };
+  readonly data?: Readonly<Record<string, string>>;
+  readonly spec?: object;
+}
+
+it("mounts the current canary bundle in both isolated CronJobs", () => {
+  const rendered = execFileSync(
+    "kubectl",
+    ["kustomize", "deploy/policies/base"],
+    {
+      cwd: root,
+      encoding: "utf-8",
+    }
+  );
+  const resources = YAML.parseAllDocuments(rendered).map(
+    (doc) => doc.toJS() as Resource
+  );
+  const jobs = resources.filter(
+    (resource) =>
+      resource.kind === "CronJob" && resource.metadata.name === "egress-canary"
+  );
+  expect(jobs.map((job) => job.metadata.namespace).toSorted()).toEqual([
+    "sandbox",
+    "work",
+  ]);
+  const {
+    outputFiles: [bundle],
+  } = buildSync({
+    absWorkingDir: root,
+    bundle: true,
+    entryPoints: ["tools/egress-smoke/src/canary.ts"],
+    format: "esm",
+    minify: true,
+    platform: "node",
+    target: "node24",
+    write: false,
+  });
+  const labels = { "app.kubernetes.io/name": "egress-canary" };
+  for (const job of jobs) {
+    const configMap = resources.find(
+      (resource) =>
+        resource.kind === "ConfigMap" &&
+        resource.metadata.namespace === job.metadata.namespace &&
+        resource.metadata.name.startsWith("egress-canary-script-")
+    );
+    expect(
+      configMap?.data?.[script],
+      "run npm --prefix tools/egress-smoke run build:canary"
+    ).toBe(bundle?.text);
+    // Client-side apply stores the ConfigMap in an annotation capped at 256 KiB.
+    expect(Buffer.byteLength(JSON.stringify(configMap))).toBeLessThan(
+      256 * 1024
+    );
+    expect(job).toMatchObject({
+      metadata: { labels },
+      spec: {
+        jobTemplate: {
+          metadata: { labels },
+          spec: {
+            template: {
+              metadata: { labels },
+              spec: {
+                automountServiceAccountToken: false,
+                containers: [
+                  {
+                    command: ["node", `/etc/egress-canary/${script}`],
+                    env: [
+                      {
+                        name: "TARGETS",
+                        value: "1.1.1.1:80 10.43.0.1:443 192.168.1.1:80",
+                      },
+                    ],
+                    image: expect.stringMatching(
+                      /^docker\.io\/library\/node@sha256:[\da-f]{64}$/u
+                    ),
+                    securityContext: {
+                      allowPrivilegeEscalation: false,
+                      capabilities: { drop: ["ALL"] },
+                      readOnlyRootFilesystem: true,
+                    },
+                    volumeMounts: [
+                      {
+                        mountPath: "/etc/egress-canary",
+                        name: "script",
+                        readOnly: true,
+                      },
+                    ],
+                  },
+                ],
+                enableServiceLinks: false,
+                securityContext: {
+                  runAsGroup: 65_534,
+                  runAsNonRoot: true,
+                  runAsUser: 65_534,
+                  seccompProfile: { type: "RuntimeDefault" },
+                },
+                volumes: [
+                  {
+                    configMap: { name: configMap?.metadata.name },
+                    name: "script",
+                  },
+                ],
+              },
+            },
+          },
+        },
+        schedule: "*/30 * * * *",
+      },
+    });
+  }
+});
+
+it("fails when a TCP target is reachable and succeeds when it is refused", async () => {
+  const server = createServer((socket) => socket.end());
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  if (address === null || typeof address === "string") {
+    throw new Error("expected a TCP listener");
+  }
+  const target = `127.0.0.1:${address.port}`;
+  try {
+    await expect(runCanary(target)).rejects.toMatchObject({
+      code: 1,
+      stderr: "",
+      stdout: `egress-canary: reachable under default-deny: ${target}\n`,
+    });
+  } finally {
+    const closed = once(server, "close");
+    server.close();
+    await closed;
+  }
+  await expect(runCanary(target)).resolves.toMatchObject({
+    stderr: "",
+    stdout: `egress-canary: blocked ${target}\n`,
+  });
+}, 20_000);
+
+it.each([
+  [" ", "TARGETS must not be empty"],
+  ["127.0.0.1:65536", "invalid TCP target: 127.0.0.1:65536"],
+])("fails on invalid TARGETS %j without probing", async (targets, message) => {
+  await expect(runCanary(targets)).rejects.toMatchObject({
+    code: 1,
+    stderr: `egress-canary: ${message}\n`,
+    stdout: "",
+  });
+});

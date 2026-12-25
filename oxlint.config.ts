@@ -7,6 +7,7 @@ export default {
   ignorePatterns: [
     ...(core.ignorePatterns ?? []),
     "deploy/photos/base/check-media.mjs",
+    "deploy/policies/base/egress-canary.mjs",
     "deploy/work-t3code-desktop/base/work-vm-client.mjs",
   ],
   overrides: [
@@ -32,10 +33,7 @@ export default {
       // Promise wrappers around callback-style node:http / node:net.
       files: [
         "apps/factory/collector/*.ts",
-        "apps/knowledge/src/embedder.ts",
         "apps/knowledge/src/git-source.ts",
-        "apps/knowledge/src/ingest.ts",
-        "apps/knowledge/src/schema.ts",
         "apps/knowledge/server/ingest/worker.ts",
       ],
       rules: {

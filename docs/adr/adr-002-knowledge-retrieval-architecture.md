@@ -2,11 +2,11 @@
 
 **Status:** Implemented, except D4 (not built), D6's embedding provider (none configured, so search is BM25-only) and D14 items 6–7 (deferred) **Deciders:** Gavin Kline
 
-**What shipped (D14 map):** 1 — schema (`src/schema.ts`); 2 — ingest worker (`src/ingest.ts`); 3a/3b — BM25 (`src/bm25.ts`) and pgvector (`src/pgvector.ts`) channels; 4 — HTTP surface (`server/retrieval.ts`); 5 — eval harness against both channels. The service layer landed with the vertical completion: `server/ingest.ts` runs the real pipeline (queue contracts + git-source sync + `processDocumentVersion`) and `server/retrieval.ts` runs the Postgres store + RRF fusion with the sources/sync passthrough. Both are entrypoints of the one `apps/knowledge` package and image, deployed as two Deployments from `deploy/knowledge/base`. Ingest owns the schema: every table is a numbered migration in `src/schema.ts`, applied under an advisory lock, and retrieval only checks the applied version. `/v1/search` fuses with `src/fusion.ts`. Still deferred by design: 6 — lifecycle (tombstone API surfaced; the GC job and re-embed backfill runner are follow-ups), 7 — graph (gated by [ADR-008](adr-008-knowledge-graph-expansion-gate.md)).
+**What shipped (D14 map):** 1 — schema (`src/schema/`); 2 — ingest worker (`src/ingest/`); 3a/3b — BM25 (`src/search/bm25.ts`) and pgvector (`src/search/pgvector.ts`) channels; 4 — HTTP surface (`server/retrieval.ts`); 5 — eval harness against both channels. The service layer landed with the vertical completion: `server/ingest.ts` runs the real pipeline (queue contracts + git-source sync + `processDocumentVersion`) and `server/retrieval.ts` runs the Postgres store + RRF fusion with the sources/sync passthrough. Both are entrypoints of the one `apps/knowledge` package and image, deployed as two Deployments from `deploy/knowledge/base`. Ingest owns the schema: every table is a numbered migration in `src/schema/migrations.ts`, applied under an advisory lock, and retrieval only checks the applied version. `/v1/search` fuses with `src/search/fusion.ts`. Still deferred by design: 6 — lifecycle (tombstone API surfaced; the GC job and re-embed backfill runner are follow-ups), 7 — graph (gated by [ADR-008](adr-008-knowledge-graph-expansion-gate.md)).
 
 ## Context
 
-The homelab needs a personal, self-hosted knowledge base. `apps/knowledge` already ships the fusion contract (`src/fusion.ts`: RRF, k=60, windowSize=100) and the eval harness (`eval/`, thresholds gated in CI), but the two retrieval channels (pg_textsearch BM25, pgvector) could each invent incompatible ingestion and retrieval models. This ADR fixes the schema, retrieval stack, and build order first.
+The homelab needs a personal, self-hosted knowledge base. `apps/knowledge` already ships the fusion contract (`src/search/fusion.ts`: RRF, k=60, windowSize=100) and the eval harness (`eval/`, thresholds gated in CI), but the two retrieval channels (pg_textsearch BM25, pgvector) could each invent incompatible ingestion and retrieval models. This ADR fixes the schema, retrieval stack, and build order first.
 
 Constraints:
 
@@ -86,7 +86,7 @@ A `ingest_job(id, kind, payload jsonb, status, attempts, error, priority, enqueu
 
 Local, deterministic, no paid API: **fastembed ONNX `BAAI/bge-small-en-v1.5`, 384-d, cosine** (pg-raggraph's default scale; pgkg's bge-m3 1024-d is the upgrade path if evals demand it). `chunk.embedding_model` records the producer (pgkg's embedder-generation discipline): queries embed with the model of the chunks being searched, and different models never mix in one index — a model swap is a re-embed backfill job, not an in-place rewrite.
 
-Superseded in part: the in-process fastembed provider was not built. `src/embedder.ts` instead calls an OpenAI-compatible embeddings endpoint (`KNOWLEDGE_EMBEDDING_PROVIDER=openai`), which a local server can provide. None is configured yet ([deploy/knowledge/README.md](../../deploy/knowledge/README.md)). Until one is, ingest stores deterministic placeholder vectors tagged `fake/<dims>`, and retrieval serves every search as BM25, reporting `mode: "bm25"`. Retrieval logs and exports (`knowledge_embedding_model_mismatch_chunks`) any stored vectors whose model differs from the configured one, so a provider switch shows how much needs re-embedding.
+Superseded in part: the in-process fastembed provider was not built. `src/embed/providers.ts` instead calls an OpenAI-compatible embeddings endpoint (`KNOWLEDGE_EMBEDDING_PROVIDER=openai`), which a local server can provide. None is configured yet ([deploy/knowledge/README.md](../../deploy/knowledge/README.md)). Until one is, ingest stores deterministic placeholder vectors tagged `fake/<dims>`, and retrieval serves every search as BM25, reporting `mode: "bm25"`. Retrieval logs and exports (`knowledge_embedding_model_mismatch_chunks`) any stored vectors whose model differs from the configured one, so a provider switch shows how much needs re-embedding.
 
 ### D7. Hybrid retrieval: pg_textsearch + pgvector → RRF
 
@@ -101,7 +101,7 @@ Superseded in part: the in-process fastembed provider was not built. `src/embedd
   ```
   Partial index keeps dead chunks out of the corpus statistics. Top-k uses Block-Max WAND; no phrase queries (documented limitation) — acceptable for chunk-level search.
 - **Vector channel** — pgvector HNSW, also partial: `USING hnsw (embedding vector_cosine_ops) WHERE valid_to IS NULL`, with the namespace predicate supported by a plain index (pre-filter), mindful of pgvector's post-filter recall semantics.
-- **Fusion** — the existing `src/fusion.ts` RRF (k=60, windowSize=100) is unchanged and is the contract both channels feed: ranked chunk-id lists, no raw scores, deterministic tie-breaks. `/v1/search` and the eval run the same function.
+- **Fusion** — the existing `src/search/fusion.ts` RRF (k=60, windowSize=100) is unchanged and is the contract both channels feed: ranked chunk-id lists, no raw scores, deterministic tie-breaks. `/v1/search` and the eval run the same function.
 - **Reranking** — deferred, matching acuity's gating and `apps/knowledge/README.md`: add a cross-encoder only if the harness shows fused retrieval lagging the best single channel on real retriever output.
 
 ### D8. Citations and provenance guarantees

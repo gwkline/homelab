@@ -45,7 +45,7 @@
     },
     {
       "customType": "regex",
-      "description": "Digest-pinned leaf manifest builder images",
+      "description": "Digest-pinned typed manifest builder images",
       "managerFilePatterns": ["/^deploy/[^/]+/manifests\\.ts$/"],
       "matchStrings": [
         "// renovate: datasource=(?<datasource>docker) depName=(?<depName>\\S+)\\n\\s*export const [A-Za-z0-9_]+ =\\s*\\n?\\s*\"\\S+?:(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[0-9a-f]{64})\";"
@@ -112,18 +112,36 @@
       "matchManagers": ["custom.regex"],
       "matchPackageNames": [
         "!dbeaver/cloudbeaver",
-        "!ghcr.io/headlamp-k8s/headlamp"
+        "!ghcr.io/ggml-org/llama.cpp",
+        "!ghcr.io/headlamp-k8s/headlamp",
+        "!ghcr.io/usefulsoftwareco/executor-selfhost",
+        "!grafana/grafana",
+        "!docker.io/restic/restic"
       ],
       "automerge": false
     },
     {
-      "description": "Leaf application images: update the committed YAML and its typed builder in the same PR",
+      "description": "Typed application images: update the committed YAML and its typed builder in the same PR",
       "matchDatasources": ["docker"],
       "matchPackageNames": [
         "dbeaver/cloudbeaver",
-        "ghcr.io/headlamp-k8s/headlamp"
+        "ghcr.io/headlamp-k8s/headlamp",
+        "grafana/grafana",
+        "docker.io/restic/restic"
       ],
       "groupName": "leaf application images"
+    },
+    {
+      "description": "Executor image: update the committed YAML and its typed builder in the same PR",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["ghcr.io/usefulsoftwareco/executor-selfhost"],
+      "groupName": "executor image"
+    },
+    {
+      "description": "Chat model image: update init and server containers and the typed builder in the same PR",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["ghcr.io/ggml-org/llama.cpp"],
+      "groupName": "chat model image"
     },
     {
       "description": "Kured: the image override moves with the typed builder and vendored release",

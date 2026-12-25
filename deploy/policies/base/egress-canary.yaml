@@ -39,38 +39,32 @@ spec:
               type: RuntimeDefault
           containers:
             - name: canary
-              image: busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+              image: docker.io/library/node@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 # 24.22.3-bookworm-slim
               env:
                 # A public IP, the API Service VIP and the LAN gateway; each
                 # accepts connections when reachable.
                 - name: TARGETS
                   value: "1.1.1.1:80 10.43.0.1:443 192.168.1.1:80"
-              command:
-                - sh
-                - -c
-                - |
-                  # Policy applies ~0.5 s after the pod starts; test after it.
-                  sleep 5
-                  open=""
-                  for t in $TARGETS; do
-                    if nc -z -w 3 "${t%:*}" "${t#*:}"; then open="$open $t"; fi
-                  done
-                  if [ -n "$open" ]; then
-                    echo "egress-canary: reachable under default-deny:$open"
-                    exit 1
-                  fi
-                  echo "egress-canary: blocked $TARGETS"
+              command: ["node", "/etc/egress-canary/egress-canary.mjs"]
               resources:
                 requests:
                   cpu: 10m
-                  memory: 16Mi
+                  memory: 64Mi
                 limits:
-                  memory: 32Mi
+                  memory: 128Mi
               securityContext:
                 allowPrivilegeEscalation: false
                 capabilities:
                   drop: ["ALL"]
                 readOnlyRootFilesystem: true
+              volumeMounts:
+                - name: script
+                  mountPath: /etc/egress-canary
+                  readOnly: true
+          volumes:
+            - name: script
+              configMap:
+                name: egress-canary-script
 ---
 apiVersion: batch/v1
 kind: CronJob
@@ -110,35 +104,29 @@ spec:
               type: RuntimeDefault
           containers:
             - name: canary
-              image: busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+              image: docker.io/library/node@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 # 24.22.3-bookworm-slim
               env:
                 # A public IP, the API Service VIP and the LAN gateway; each
                 # accepts connections when reachable.
                 - name: TARGETS
                   value: "1.1.1.1:80 10.43.0.1:443 192.168.1.1:80"
-              command:
-                - sh
-                - -c
-                - |
-                  # Policy applies ~0.5 s after the pod starts; test after it.
-                  sleep 5
-                  open=""
-                  for t in $TARGETS; do
-                    if nc -z -w 3 "${t%:*}" "${t#*:}"; then open="$open $t"; fi
-                  done
-                  if [ -n "$open" ]; then
-                    echo "egress-canary: reachable under default-deny:$open"
-                    exit 1
-                  fi
-                  echo "egress-canary: blocked $TARGETS"
+              command: ["node", "/etc/egress-canary/egress-canary.mjs"]
               resources:
                 requests:
                   cpu: 10m
-                  memory: 16Mi
+                  memory: 64Mi
                 limits:
-                  memory: 32Mi
+                  memory: 128Mi
               securityContext:
                 allowPrivilegeEscalation: false
                 capabilities:
                   drop: ["ALL"]
                 readOnlyRootFilesystem: true
+              volumeMounts:
+                - name: script
+                  mountPath: /etc/egress-canary
+                  readOnly: true
+          volumes:
+            - name: script
+              configMap:
+                name: egress-canary-script

@@ -1,6 +1,6 @@
 /**
  * OpenAI-compatible `/embeddings` surface for the knowledge services. The
- * caller is `src/embedder.ts` in apps/knowledge (`createOpenAICompatibleProvider`),
+ * caller is `src/embed/providers.ts` in apps/knowledge (`createOpenAICompatibleProvider`),
  * so the response contract is exactly what that provider parses: a `data`
  * array with one `embedding` per input, in order. No auth — ingress is
  * NetworkPolicy-gated to the knowledge-ingest and knowledge-retrieval pods,

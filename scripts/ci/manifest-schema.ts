@@ -19,10 +19,16 @@ const Metadata = Struct({
   namespace: optional(String),
 });
 const Selector = Struct({ matchLabels: StringMap });
+const NetworkSelector = Struct({ matchLabels: optional(StringMap) });
 const KeyRef = Struct({
   key: String,
   name: String,
   namespace: optional(String),
+});
+const PodKeyRef = Struct({
+  key: String,
+  name: String,
+  optional: optional(Boolean),
 });
 
 const resource = <
@@ -44,6 +50,16 @@ const resource = <
 const Kustomization = Struct({
   apiVersion: Literal("kustomize.config.k8s.io/v1beta1"),
   components: optional(Strings),
+  configMapGenerator: optional(
+    List(
+      Struct({
+        files: Strings,
+        name: String,
+        namespace: optional(String),
+        options: optional(Struct({ disableNameSuffixHash: Boolean })),
+      })
+    )
+  ),
   images: optional(
     List(
       Struct({
@@ -69,6 +85,7 @@ const Kustomization = Struct({
 const ClaimSpec = Struct({
   accessModes: Strings,
   resources: Struct({ requests: Struct({ storage: String }) }),
+  storageClassName: optional(String),
 });
 const PersistentVolumeClaim = resource("v1", "PersistentVolumeClaim", {
   spec: ClaimSpec,
@@ -77,7 +94,13 @@ const Namespace = resource("v1", "Namespace", {});
 const ServiceAccount = resource("v1", "ServiceAccount", {
   automountServiceAccountToken: optional(Boolean),
 });
-const ConfigMap = resource("v1", "ConfigMap", { data: StringMap });
+const ConfigMap = resource("v1", "ConfigMap", { data: optional(StringMap) });
+const ServiceAccountToken = resource("v1", "Secret", {
+  type: Literal("kubernetes.io/service-account-token"),
+});
+const RuntimeClass = resource("node.k8s.io/v1", "RuntimeClass", {
+  handler: String,
+});
 const Service = resource("v1", "Service", {
   spec: Struct({
     clusterIP: optional(String),
@@ -98,22 +121,27 @@ const Ingress = resource("networking.k8s.io/v1", "Ingress", {
     tls: List(Struct({ hosts: Strings })),
   }),
 });
-const NetworkPeer = Struct({
-  namespaceSelector: optional(Selector),
-  podSelector: optional(Selector),
-});
+const NetworkPeer = Schema.Union([
+  Struct({
+    namespaceSelector: optional(NetworkSelector),
+    podSelector: optional(NetworkSelector),
+  }),
+  Struct({
+    ipBlock: Struct({ cidr: String, except: optional(Strings) }),
+  }),
+]);
 const NetworkPorts = List(
   Struct({ port: NamedPort, protocol: Schema.Literals(["TCP", "UDP", "SCTP"]) })
 );
 const NetworkPolicy = resource("networking.k8s.io/v1", "NetworkPolicy", {
   spec: Struct({
     egress: optional(
-      List(Struct({ ports: NetworkPorts, to: List(NetworkPeer) }))
+      List(Struct({ ports: optional(NetworkPorts), to: List(NetworkPeer) }))
     ),
     ingress: optional(
-      List(Struct({ from: List(NetworkPeer), ports: NetworkPorts }))
+      List(Struct({ from: optional(List(NetworkPeer)), ports: NetworkPorts }))
     ),
-    podSelector: Selector,
+    podSelector: NetworkSelector,
     policyTypes: List(Schema.Literals(["Ingress", "Egress"])),
   }),
 });
@@ -129,9 +157,13 @@ const ExternalSecret = resource("external-secrets.io/v1", "ExternalSecret", {
       name: String,
     }),
     target: Struct({
-      creationPolicy: Schema.Literals(["Owner", "Orphan", "Merge", "None"]),
+      creationPolicy: optional(
+        Schema.Literals(["Owner", "Orphan", "Merge", "None"])
+      ),
       name: String,
-      template: Struct({ data: StringMap, engineVersion: Literal("v2") }),
+      template: optional(
+        Struct({ data: StringMap, engineVersion: Literal("v2") })
+      ),
     }),
   }),
 });
@@ -185,30 +217,39 @@ const RoleBinding = resource(rbacApi, "RoleBinding", {
 const Probe = Struct({
   failureThreshold: optional(Int),
   httpGet: Struct({ path: String, port: NamedPort }),
-  periodSeconds: Int,
+  periodSeconds: optional(Int),
+  timeoutSeconds: optional(Int),
 });
 const Env = Schema.Union([
   Struct({ name: String, value: String }),
   Struct({
     name: String,
     valueFrom: Schema.Union([
-      Struct({ secretKeyRef: KeyRef }),
+      Struct({ configMapKeyRef: PodKeyRef }),
+      Struct({ secretKeyRef: PodKeyRef }),
       Struct({ fieldRef: Struct({ fieldPath: String }) }),
     ]),
   }),
 ]);
+const SecurityProfile = Struct({
+  localhostProfile: optional(String),
+  type: String,
+});
+const Resources = Struct({
+  limits: optional(StringMap),
+  requests: optional(StringMap),
+});
 const Container = Struct({
   args: optional(Strings),
   command: optional(Strings),
   env: optional(List(Env)),
   image: String,
   imagePullPolicy: optional(String),
+  livenessProbe: optional(Probe),
   name: String,
   ports: optional(List(Struct({ containerPort: Int, name: String }))),
   readinessProbe: optional(Probe),
-  resources: optional(
-    Struct({ limits: optional(StringMap), requests: optional(StringMap) })
-  ),
+  resources: optional(Resources),
   securityContext: optional(
     Struct({
       allowPrivilegeEscalation: optional(Boolean),
@@ -232,51 +273,161 @@ const Container = Struct({
     )
   ),
 });
-const PodTemplate = Struct({
-  metadata: Struct({ labels: StringMap }),
-  spec: Struct({
-    automountServiceAccountToken: optional(Boolean),
-    containers: Schema.NonEmptyArray(Container),
-    hostPID: optional(Boolean),
-    restartPolicy: optional(String),
-    securityContext: optional(
-      Struct({
-        fsGroup: optional(Int),
-        fsGroupChangePolicy: optional(String),
-        seccompProfile: Struct({ type: String }),
-      })
-    ),
-    serviceAccountName: optional(String),
-    tolerations: optional(List(Struct({ effect: String, key: String }))),
-    volumes: optional(
-      List(
-        Schema.Union([
-          Struct({ emptyDir: Struct({ sizeLimit: String }), name: String }),
-          Struct({ configMap: Struct({ name: String }), name: String }),
-          Struct({
-            hostPath: Struct({ path: String, type: String }),
-            name: String,
+const PodLabels = Struct({ labels: StringMap });
+const PodSpec = Struct({
+  automountServiceAccountToken: optional(Boolean),
+  containers: Schema.NonEmptyArray(Container),
+  enableServiceLinks: optional(Boolean),
+  hostPID: optional(Boolean),
+  initContainers: optional(Schema.NonEmptyArray(Container)),
+  nodeSelector: optional(StringMap),
+  restartPolicy: optional(String),
+  runtimeClassName: optional(String),
+  securityContext: optional(
+    Struct({
+      appArmorProfile: optional(SecurityProfile),
+      fsGroup: optional(Int),
+      fsGroupChangePolicy: optional(String),
+      runAsGroup: optional(Int),
+      runAsNonRoot: optional(Boolean),
+      runAsUser: optional(Int),
+      seccompProfile: SecurityProfile,
+    })
+  ),
+  serviceAccountName: optional(String),
+  terminationGracePeriodSeconds: optional(Int),
+  tolerations: optional(List(Struct({ effect: String, key: String }))),
+  volumes: optional(
+    List(
+      Schema.Union([
+        Struct({
+          emptyDir: Struct({ sizeLimit: optional(String) }),
+          name: String,
+        }),
+        Struct({
+          configMap: Struct({ defaultMode: optional(Int), name: String }),
+          name: String,
+        }),
+        Struct({
+          hostPath: Struct({ path: String, type: String }),
+          name: String,
+        }),
+        Struct({
+          name: String,
+          persistentVolumeClaim: Struct({
+            claimName: String,
+            readOnly: optional(Boolean),
           }),
-        ])
-      )
-    ),
-  }),
+        }),
+        Struct({
+          name: String,
+          secret: Struct({
+            defaultMode: optional(Int),
+            items: optional(List(Struct({ key: String, path: String }))),
+            optional: optional(Boolean),
+            secretName: String,
+          }),
+        }),
+      ])
+    )
+  ),
 });
+const PodTemplate = Struct({ metadata: PodLabels, spec: PodSpec });
 const workloadFields = { selector: Selector, template: PodTemplate };
 const Deployment = resource("apps/v1", "Deployment", {
-  spec: Struct({ replicas: Int, ...workloadFields }),
+  spec: Struct({
+    replicas: Int,
+    strategy: optional(Struct({ type: Literal("Recreate") })),
+    ...workloadFields,
+  }),
 });
 const StatefulSet = resource("apps/v1", "StatefulSet", {
   spec: Struct({
     replicas: Int,
     serviceName: String,
     ...workloadFields,
-    volumeClaimTemplates: List(Struct({ metadata: Metadata, spec: ClaimSpec })),
+    volumeClaimTemplates: optional(
+      List(Struct({ metadata: Metadata, spec: ClaimSpec }))
+    ),
   }),
 });
 const DaemonSet = resource("apps/v1", "DaemonSet", {
   spec: Struct({ ...workloadFields, updateStrategy: Struct({ type: String }) }),
 });
+const CronJob = resource("batch/v1", "CronJob", {
+  spec: Struct({
+    concurrencyPolicy: optional(
+      Schema.Literals(["Allow", "Forbid", "Replace"])
+    ),
+    failedJobsHistoryLimit: optional(Int),
+    jobTemplate: Struct({
+      spec: Struct({
+        activeDeadlineSeconds: optional(Int),
+        backoffLimit: optional(Int),
+        template: Struct({ metadata: optional(PodLabels), spec: PodSpec }),
+        ttlSecondsAfterFinished: optional(Int),
+      }),
+    }),
+    schedule: String,
+    startingDeadlineSeconds: optional(Int),
+    successfulJobsHistoryLimit: optional(Int),
+    suspend: optional(Boolean),
+  }),
+});
+const cnpgApi = "postgresql.cnpg.io";
+const CnpgCluster = resource(`${cnpgApi}/v1`, "Cluster", {
+  spec: Struct({
+    affinity: Struct({ nodeSelector: StringMap }),
+    bootstrap: Struct({ initdb: Struct({ dataChecksums: Boolean }) }),
+    enableSuperuserAccess: Boolean,
+    imageCatalogRef: Struct({
+      apiGroup: Literal(cnpgApi),
+      kind: Literal("ClusterImageCatalog"),
+      major: Int,
+      name: String,
+    }),
+    instances: Int,
+    managed: Struct({
+      roles: List(
+        Struct({
+          connectionLimit: Int,
+          login: Boolean,
+          name: String,
+          passwordSecret: Struct({ name: String }),
+          superuser: Boolean,
+        })
+      ),
+    }),
+    postgresql: Struct({
+      extensions: List(
+        Struct({ image: optional(Struct({ reference: String })), name: String })
+      ),
+      shared_preload_libraries: Strings,
+    }),
+    priorityClassName: String,
+    resources: Resources,
+    storage: Struct({ size: String, storageClass: String }),
+  }),
+});
+
+const ClusterImagePolicy = resource(
+  "policy.sigstore.dev/v1beta1",
+  "ClusterImagePolicy",
+  {
+    spec: Struct({
+      authorities: List(
+        Struct({
+          ctlog: Struct({ url: String }),
+          keyless: Struct({
+            identities: List(Struct({ issuer: String, subject: String })),
+            url: String,
+          }),
+        })
+      ),
+      images: List(Struct({ glob: String })),
+    }),
+  }
+);
 
 const Manifest = Schema.Union([
   Kustomization,
@@ -284,6 +435,8 @@ const Manifest = Schema.Union([
   Namespace,
   ServiceAccount,
   ConfigMap,
+  ServiceAccountToken,
+  RuntimeClass,
   Service,
   Ingress,
   NetworkPolicy,
@@ -296,11 +449,16 @@ const Manifest = Schema.Union([
   Deployment,
   StatefulSet,
   DaemonSet,
+  CronJob,
+  CnpgCluster,
+  ClusterImagePolicy,
 ]);
 export const ManifestDocuments = Schema.NonEmptyArray(Manifest);
 export type ManifestBundle = Readonly<
   Record<`${string}.yaml`, typeof ManifestDocuments.Type>
 >;
+
+export type CronJobManifest = typeof CronJob.Type;
 
 export const kustomization = (
   fields: Omit<typeof Kustomization.Type, "apiVersion" | "kind" | "components">
@@ -310,6 +468,35 @@ export const kustomization = (
   ...fields,
   components: ["../../components/labels"],
 });
+
+export const dnsEgress = {
+  ports: [
+    { port: 53, protocol: "UDP" },
+    { port: 53, protocol: "TCP" },
+  ],
+  to: [
+    {
+      namespaceSelector: {
+        matchLabels: { "kubernetes.io/metadata.name": "kube-system" },
+      },
+      podSelector: { matchLabels: { "k8s-app": "kube-dns" } },
+    },
+  ],
+} as const;
+
+// Excludes the LAN, cluster, link-local and tailnet ranges.
+export const publicInternet = {
+  ipBlock: {
+    cidr: "0.0.0.0/0",
+    except: [
+      "10.0.0.0/8",
+      "172.16.0.0/12",
+      "192.168.0.0/16",
+      "169.254.0.0/16",
+      "100.64.0.0/10",
+    ],
+  },
+} as const;
 
 export const externalSecret = (
   name: string,
