@@ -8,7 +8,7 @@ No secrets: no secret references anywhere in this base, so there is no row to ad
 
 ## Bootstrap (once per cluster)
 
-From the homelab checkout, use Node 24 with dependencies installed (`npm ci`). Use only a trusted model archive from your own training pipeline; loading a joblib model can execute code.
+From the homelab checkout, use Node 24 with dependencies installed (`bun install --frozen-lockfile`). Use only a trusted model archive from your own training pipeline; loading a joblib model can execute code.
 
 ```sh
 KC=~/kubeconfig-homelab  # name it on every command, per AGENTS.md

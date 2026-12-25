@@ -19,7 +19,7 @@ const images = [
   {
     dir: "apps/a",
     dockerfile: `FROM node
-COPY package.json package-lock.json ./
+COPY package.json bun.lock ./
 COPY --chown=0:0 apps/a/package.json \\
   apps/a/main.ts /app/
 COPY packages/process/src/ /app/process/
@@ -28,7 +28,7 @@ COPY --from=build /out /bin/`,
   {
     dir: "apps/b",
     dockerfile: `FROM node
-COPY package.json package-lock.json ./
+COPY package.json bun.lock ./
 COPY apps/b/ /app/`,
   },
   { dir: "images/c", dockerfile: "FROM scratch" },
@@ -94,27 +94,46 @@ it("CI-only root scripts do not invalidate dependency installs", () => {
   ]);
 });
 
-it("scope v3 workspace-only lock changes to copied manifests, not shared resolutions", () => {
+it("scope workspace-only lock changes to copied manifests, not shared resolutions", () => {
   const before = {
-    lockfileVersion: 3,
-    packages: {
-      "": {},
-      "apps/a": { dependencies: { foo: "1.0.0" } },
-      "node_modules/a": { link: true, resolved: "apps/a" },
-      "node_modules/foo": { version: "1.0.0" },
-    },
+    lockfileVersion: 2,
+    packages: { foo: ["foo@1.0.0"] },
+    workspaces: { "": {}, "apps/a": { dependencies: { foo: "1.0.0" } } },
   };
   const after = {
     ...before,
-    packages: { ...before.packages, "apps/a": { dependencies: {} } },
+    workspaces: { ...before.workspaces, "apps/a": { dependencies: {} } },
   };
-  expect(dirs(["package-lock.json"], before, after)).toStrictEqual(["apps/a"]);
+  const all = ["apps/a", "apps/b"];
+  expect(dirs(["bun.lock"], before, after)).toStrictEqual(["apps/a"]);
   expect(
-    dirs(["package-lock.json"], before, {
+    dirs(["bun.lock"], before, {
       ...after,
-      packages: { ...after.packages, "node_modules/foo": { version: "2.0.0" } },
+      packages: { foo: ["foo@2.0.0"] },
     })
-  ).toStrictEqual(["apps/a", "apps/b"]);
+  ).toStrictEqual(all);
+  expect(
+    dirs(["bun.lock"], before, {
+      ...after,
+      workspaces: { ...after.workspaces, "": { name: "root" } },
+    })
+  ).toStrictEqual(all);
+  expect(
+    dirs(["bun.lock"], before, {
+      ...after,
+      workspaces: { ...after.workspaces, "apps/new": {} },
+    })
+  ).toStrictEqual(all);
+});
+
+it("reads bun.lock with its trailing commas", () => {
+  const lock = (version: string) =>
+    `{"lockfileVersion": 2, "workspaces": {"apps/a": {"version": "${version}",},}, "packages": {},}`;
+  expect(
+    selectImages(images, ["bun.lock"], (ref) =>
+      lock(ref === "base" ? "1" : "2")
+    ).map(({ dir }) => dir)
+  ).toStrictEqual(["apps/a"]);
 });
 
 it("unrecognized context sources stay conservative", () => {

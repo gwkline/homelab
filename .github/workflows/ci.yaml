@@ -20,13 +20,6 @@ concurrency:
 permissions: {}
 
 env:
-  # The onnxruntime-node postinstall downloads a native binary no CI
-  # job ever loads — the embedder's transformers pipeline only runs
-  # under the opt-in model smoke test, and the image skips it too. The
-  # download is pure flake surface (this exact timeout has failed runs
-  # before), so every job's npm ci skips it, the way the embedder's
-  # Dockerfile already does.
-  ONNXRUNTIME_NODE_INSTALL: skip
   # BuildKit runs every build and, in `stage`, holds the push credential.
   # renovate: datasource=docker depName=moby/buildkit
   BUILDKIT_IMAGE: moby/buildkit:v0.35.0@sha256:aa632b921ef07411d2cb77292cd34213d4f7b384001d6fceef1e1f25bf9752bb
@@ -46,20 +39,10 @@ jobs:
           persist-credentials: false
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        id: setup-node
         with:
           node-version: 24
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        id: node-modules-cache
-        with:
-          path: |
-            node_modules
-            packages/*/node_modules
-            apps/*/node_modules
-            tools/*/node_modules
-          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-full-${{ hashFiles('package-lock.json', 'package.json', 'packages/*/package.json', 'apps/*/package.json') }}
-      - run: npm ci --no-audit --no-fund
-        if: steps.node-modules-cache.outputs.cache-hit != 'true'
+      - run: npm ci --prefix .github/bun-cli && echo "$PWD/.github/bun-cli/node_modules/.bin" >> "$GITHUB_PATH"
+      - run: bun install --frozen-lockfile --ignore-scripts
       - name: Select affected workspaces
         id: scope
         env:
@@ -81,8 +64,8 @@ jobs:
           path: |
             apps/**/tsconfig.tsbuildinfo
             packages/*/tsconfig.tsbuildinfo
-          key: tsbuildinfo-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}-${{ github.sha }}
-          restore-keys: tsbuildinfo-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}-
+          key: tsbuildinfo-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}-${{ github.sha }}
+          restore-keys: tsbuildinfo-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}-
       - name: Typecheck (including Console)
         if: steps.scope.outputs.workspaces != '[]'
         env:
@@ -114,20 +97,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        id: setup-node
         with:
           node-version: 24
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        id: node-modules-cache
-        with:
-          path: |
-            node_modules
-            packages/*/node_modules
-            apps/*/node_modules
-            tools/*/node_modules
-          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-full-${{ hashFiles('package-lock.json', 'package.json', 'packages/*/package.json', 'apps/*/package.json') }}
-      - run: npm ci --no-audit --no-fund
-        if: steps.node-modules-cache.outputs.cache-hit != 'true'
+      - run: npm ci --prefix .github/bun-cli && echo "$PWD/.github/bun-cli/node_modules/.bin" >> "$GITHUB_PATH"
+      - run: bun install --frozen-lockfile --ignore-scripts
       - run: npx playwright install --only-shell chromium
       - name: Console Gallery keyboard and axe
         run: npx playwright test --config apps/console/e2e/overview/playwright.config.ts apps/console/e2e/overview/data-primitives.spec.ts apps/console/e2e/overview/primitives-a11y.spec.ts
@@ -144,20 +117,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        id: setup-node
         with:
           node-version: 24
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        id: node-modules-cache
-        with:
-          path: |
-            node_modules
-            packages/*/node_modules
-            apps/*/node_modules
-            tools/*/node_modules
-          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-full-${{ hashFiles('package-lock.json', 'package.json', 'packages/*/package.json', 'apps/*/package.json') }}
-      - run: npm ci --no-audit --no-fund
-        if: steps.node-modules-cache.outputs.cache-hit != 'true'
+      - run: npm ci --prefix .github/bun-cli && echo "$PWD/.github/bun-cli/node_modules/.bin" >> "$GITHUB_PATH"
+      - run: bun install --frozen-lockfile --ignore-scripts
       # The perf checks launch Playwright's default headless Chromium.
       - run: npx playwright install --only-shell chromium
       # apps/console is deliberately not an npm workspace (the
@@ -180,20 +143,10 @@ jobs:
           persist-credentials: false
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        id: setup-node
         with:
           node-version: 24
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        id: node-modules-cache
-        with:
-          path: |
-            node_modules
-            packages/*/node_modules
-            apps/*/node_modules
-            tools/*/node_modules
-          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-full-${{ hashFiles('package-lock.json', 'package.json', 'packages/*/package.json', 'apps/*/package.json') }}
-      - run: npm ci --no-audit --no-fund
-        if: steps.node-modules-cache.outputs.cache-hit != 'true'
+      - run: npm ci --prefix .github/bun-cli && echo "$PWD/.github/bun-cli/node_modules/.bin" >> "$GITHUB_PATH"
+      - run: bun install --frozen-lockfile --ignore-scripts
       - name: Select affected workspaces
         id: scope
         env:
@@ -226,20 +179,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        id: setup-node
         with:
           node-version: 24
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        id: node-modules-cache
-        with:
-          path: |
-            node_modules
-            packages/*/node_modules
-            apps/*/node_modules
-            tools/*/node_modules
-          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-full-${{ hashFiles('package-lock.json', 'package.json', 'packages/*/package.json', 'apps/*/package.json') }}
-      - run: npm ci --no-audit --no-fund
-        if: steps.node-modules-cache.outputs.cache-hit != 'true'
+      - run: npm ci --prefix .github/bun-cli && echo "$PWD/.github/bun-cli/node_modules/.bin" >> "$GITHUB_PATH"
+      - run: bun install --frozen-lockfile --ignore-scripts
       - name: Install classifier proxy test dependencies
         run: |
           python3 -m venv "$RUNNER_TEMP/classifier-test"
@@ -264,7 +207,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      # The image pull overlaps Node setup and the dependency restore, so this
+      # The image pull overlaps Node setup and the dependency install, so this
       # is shell: the repository's scripts have no dependencies yet.
       - name: Start Postgres with pgvector and pg_textsearch in the background
         run: |
@@ -278,20 +221,10 @@ jobs:
             echo "$status" > "$RUNNER_TEMP/knowledge-pg.status"
           ) </dev/null > "$RUNNER_TEMP/knowledge-pg.log" 2>&1 &
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        id: setup-node
         with:
           node-version: 24
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        id: node-modules-cache
-        with:
-          path: |
-            node_modules
-            packages/*/node_modules
-            apps/*/node_modules
-            tools/*/node_modules
-          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-full-${{ hashFiles('package-lock.json', 'package.json', 'packages/*/package.json', 'apps/*/package.json') }}
-      - run: npm ci --no-audit --no-fund
-        if: steps.node-modules-cache.outputs.cache-hit != 'true'
+      - run: npm ci --prefix .github/bun-cli && echo "$PWD/.github/bun-cli/node_modules/.bin" >> "$GITHUB_PATH"
+      - run: bun install --frozen-lockfile --ignore-scripts
       - name: Wait for Postgres readiness
         run: node scripts/ci/knowledge-pg.ts
       - name: Knowledge suites against Postgres
@@ -312,21 +245,11 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        id: setup-node
         with:
           node-version: 24
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        id: node-modules-cache
-        with:
-          path: |
-            node_modules
-            packages/*/node_modules
-            apps/*/node_modules
-            tools/*/node_modules
-          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-ignore-scripts-${{ hashFiles('package-lock.json', 'package.json', 'packages/*/package.json', 'apps/*/package.json') }}
+      - run: npm ci --prefix .github/bun-cli && echo "$PWD/.github/bun-cli/node_modules/.bin" >> "$GITHUB_PATH"
       # verify.sh includes TypeScript-backed boundary fixtures.
-      - run: npm ci --ignore-scripts --no-audit --no-fund
-        if: steps.node-modules-cache.outputs.cache-hit != 'true'
+      - run: bun install --frozen-lockfile --ignore-scripts
       - name: Install pinned linters
         run: |
           node tools/fetch-pinned/src/main.ts install ci-tools --bindir "$RUNNER_TEMP/bin"
@@ -355,20 +278,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        id: setup-node
         with:
           node-version: 24
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        id: node-modules-cache
-        with:
-          path: |
-            node_modules
-            packages/*/node_modules
-            apps/*/node_modules
-            tools/*/node_modules
-          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-ignore-scripts-${{ hashFiles('package-lock.json', 'package.json', 'packages/*/package.json', 'apps/*/package.json') }}
-      - run: npm ci --ignore-scripts --no-audit --no-fund
-        if: steps.node-modules-cache.outputs.cache-hit != 'true'
+      - run: npm ci --prefix .github/bun-cli && echo "$PWD/.github/bun-cli/node_modules/.bin" >> "$GITHUB_PATH"
+      - run: bun install --frozen-lockfile --ignore-scripts
       - name: Install pinned tools for render fixtures
         run: |
           node tools/fetch-pinned/src/main.ts install ci-tools --bindir "$RUNNER_TEMP/bin"
@@ -390,20 +303,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        id: setup-node
         with:
           node-version: 24
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        id: node-modules-cache
-        with:
-          path: |
-            node_modules
-            packages/*/node_modules
-            apps/*/node_modules
-            tools/*/node_modules
-          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-ignore-scripts-${{ hashFiles('package-lock.json', 'package.json', 'packages/*/package.json', 'apps/*/package.json') }}
-      - run: npm ci --ignore-scripts --no-audit --no-fund
-        if: steps.node-modules-cache.outputs.cache-hit != 'true'
+      - run: npm ci --prefix .github/bun-cli && echo "$PWD/.github/bun-cli/node_modules/.bin" >> "$GITHUB_PATH"
+      - run: bun install --frozen-lockfile --ignore-scripts
       - name: Install pinned tools for render fixtures
         run: |
           node tools/fetch-pinned/src/main.ts install ci-tools --bindir "$RUNNER_TEMP/bin"
@@ -425,7 +328,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
-      - run: npm ci --workspace apps/photos --omit=dev --ignore-scripts --no-audit --no-fund
+      - run: npm ci --prefix .github/bun-cli && echo "$PWD/.github/bun-cli/node_modules/.bin" >> "$GITHUB_PATH"
+      - run: bun install --frozen-lockfile --ignore-scripts --production --filter ./apps/photos
       - name: Exercise Photos sharing in disposable containers
         timeout-minutes: 12
         run: node deploy/photos/tests/runtime.ts
@@ -442,21 +346,11 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        id: setup-node
         with:
           node-version: 24
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        id: node-modules-cache
-        with:
-          path: |
-            node_modules
-            packages/*/node_modules
-            apps/*/node_modules
-            tools/*/node_modules
-          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-ignore-scripts-${{ hashFiles('package-lock.json', 'package.json', 'packages/*/package.json', 'apps/*/package.json') }}
+      - run: npm ci --prefix .github/bun-cli && echo "$PWD/.github/bun-cli/node_modules/.bin" >> "$GITHUB_PATH"
       # Manifest fixtures import the lockfile-pinned YAML parser.
-      - run: npm ci --ignore-scripts --no-audit --no-fund
-        if: steps.node-modules-cache.outputs.cache-hit != 'true'
+      - run: bun install --frozen-lockfile --ignore-scripts
       - name: Install pinned linters
         run: |
           node tools/fetch-pinned/src/main.ts install ci-tools --bindir "$RUNNER_TEMP/bin"
@@ -494,18 +388,19 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
           sparse-checkout-cone-mode: false
-          # Keep packages/github for scope resolution and workspace bin targets
-          # so npm creates the same bin links in the shared cache as validate.
+          # packages/github is here for scope resolution.
           sparse-checkout: |
             /apps/*/Dockerfile
             /apps/*/Dockerfile.dockerignore
             /images/*/Dockerfile
             /images/*/Dockerfile.dockerignore
+            /.github/bun-cli/package*.json
             /scripts/ci/image-scope.ts
             /scripts/ci/ci-workspaces.ts
             /scripts/ci/gate-cli.ts
             /package.json
-            /package-lock.json
+            /bun.lock
+            /bunfig.toml
             /tsconfig.check.json
             /apps/*/package.json
             /deploy/*/package.json
@@ -516,20 +411,10 @@ jobs:
             /tools/host-ops/src/*-main.ts
             /packages/github/vitest.config.ts
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        id: setup-node
         with:
           node-version: 24
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        id: node-modules-cache
-        with:
-          path: |
-            node_modules
-            packages/*/node_modules
-            apps/*/node_modules
-            tools/*/node_modules
-          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-ignore-scripts-${{ hashFiles('package-lock.json', 'package.json', 'packages/*/package.json', 'apps/*/package.json') }}
-      - run: npm ci --ignore-scripts --no-audit --no-fund
-        if: steps.node-modules-cache.outputs.cache-hit != 'true'
+      - run: npm ci --prefix .github/bun-cli && echo "$PWD/.github/bun-cli/node_modules/.bin" >> "$GITHUB_PATH"
+      - run: bun install --frozen-lockfile --ignore-scripts
       - name: Select affected checks
         id: scope
         env:
@@ -739,20 +624,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        id: setup-node
         with:
           node-version: 24
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        id: node-modules-cache
-        with:
-          path: |
-            node_modules
-            packages/*/node_modules
-            apps/*/node_modules
-            tools/*/node_modules
-          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-full-${{ hashFiles('package-lock.json', 'package.json', 'packages/*/package.json', 'apps/*/package.json') }}
-      - run: npm ci --no-audit --no-fund
-        if: steps.node-modules-cache.outputs.cache-hit != 'true'
+      - run: npm ci --prefix .github/bun-cli && echo "$PWD/.github/bun-cli/node_modules/.bin" >> "$GITHUB_PATH"
+      - run: bun install --frozen-lockfile --ignore-scripts
 
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:

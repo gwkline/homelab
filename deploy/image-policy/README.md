@@ -8,10 +8,10 @@ The webhook only intercepts namespaces labeled `policy.sigstore.dev/include: "tr
 
 To update an existing installation, run `kubectl --kubeconfig ~/kubeconfig-homelab apply -k deploy/image-policy/base` from the repo root on up-to-date `main`. Apply the policy before moving image publishing to `release.yaml`; no controller reinstall is needed.
 
-Install the controller before `clusters/home`, which applies the policy. Prepare the image-policy tools on the operator laptop before recovery: use Node.js 24 from a trusted package source (or verify the official release against its signed checksums) and build the standalone launchers from this checkout's committed `package-lock.json`:
+Install the controller before `clusters/home`, which applies the policy. Prepare the image-policy tools on the operator laptop before recovery: use Node.js 24 from a trusted package source (or verify the official release against its signed checksums) and build the standalone launchers from this checkout's committed `bun.lock` with the Bun version in `package.json`:
 
 ```sh
-npm ci
+bun install --frozen-lockfile
 npm run build -w @homelab/image-policy
 ```
 

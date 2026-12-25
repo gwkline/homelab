@@ -365,6 +365,7 @@ const EXCLUDED_LOCKFILES = [
   "mix.lock",
   "npm-shrinkwrap.json",
   "package-lock.json",
+  "bun.lock",
   "Package.resolved",
   "packages.lock.json",
   "Paket.lock",

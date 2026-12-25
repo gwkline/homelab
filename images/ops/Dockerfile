@@ -1,10 +1,17 @@
+FROM oven/bun:1.5.0-slim@sha256:87bb0c95059d336a4f0eeb75385e4035a6027e7323ac0d91587c2fa83e44123d AS bun
+
 FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS deployer
 WORKDIR /src
-COPY package.json package-lock.json tsconfig.base.json ./
+COPY package.json bun.lock bunfig.toml tsconfig.base.json ./
 COPY packages/process/package.json packages/process/
 COPY tools/apps-iac/package.json tools/apps-iac/
-RUN ONNXRUNTIME_NODE_INSTALL=skip npm ci --include-workspace-root --workspace packages/process --workspace tools/apps-iac --no-audit --no-fund \
-    && npm cache clean --force
+# Bun needs the manifest of every workspace these depend on, directly or not.
+COPY tools/bootstrap-iac/package.json tools/bootstrap-iac/
+COPY tools/host-ops/package.json tools/host-ops/
+COPY deploy/image-policy/package.json deploy/image-policy/
+RUN --mount=type=bind,from=bun,source=/usr/local/bin/bun,target=/usr/local/bin/bun \
+  --mount=type=cache,target=/root/.bun/install/cache \
+  bun install --frozen-lockfile --ignore-scripts --filter ./ --filter ./packages/process --filter ./tools/apps-iac
 COPY packages/process/ packages/process/
 COPY tools/apps-iac/ tools/apps-iac/
 COPY deploy/deployer/src/ deploy/deployer/src/
@@ -15,8 +22,11 @@ COPY tools/workspace/src/ tools/workspace/src/
 RUN ./node_modules/.bin/esbuild tools/workspace/src/run-job.ts \
     --bundle --platform=node --target=node24 --format=esm --banner:js='#!/usr/bin/env node' --outfile=/run-job
 COPY tools/fetch-pinned/src/ tools/fetch-pinned/src/
-RUN ./node_modules/.bin/esbuild tools/fetch-pinned/src/main.ts --bundle --platform=node --target=node24 --format=esm --outfile=/fetch-pinned.mjs \
-    && npm prune --omit=dev --workspace packages/process --workspace tools/apps-iac --ignore-scripts --no-audit --no-fund
+RUN --mount=type=bind,from=bun,source=/usr/local/bin/bun,target=/usr/local/bin/bun \
+  --mount=type=cache,target=/root/.bun/install/cache \
+  ./node_modules/.bin/esbuild tools/fetch-pinned/src/main.ts --bundle --platform=node --target=node24 --format=esm --outfile=/fetch-pinned.mjs \
+    && rm -rf node_modules packages/process/node_modules tools/apps-iac/node_modules \
+    && bun install --frozen-lockfile --ignore-scripts --production --filter ./ --filter ./packages/process --filter ./tools/apps-iac
 
 # Utility image: the deployer CronJob and one-off Jobs (tools/new-job/src/main.ts,
 # tools/egress-smoke). Shell tools, kubectl, and node/npm for the probe
