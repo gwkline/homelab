@@ -43,6 +43,7 @@ env:
 jobs:
   changes:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read
       actions: read
@@ -225,6 +226,7 @@ jobs:
       - bootstrap-iac
       - apps-iac
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Require triggered E2E checks
         run: |
