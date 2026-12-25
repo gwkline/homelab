@@ -1,6 +1,6 @@
 # knowledge-embedder
 
-OpenAI-compatible `/embeddings` sidecar that turns on the knowledge base's vector search channel: `apps/knowledge`'s `KNOWLEDGE_EMBEDDING_PROVIDER=openai` points both knowledge services at it, and queries and chunks embed in-process with **BAAI/bge-small-en-v1.5** (384-d, fp32 ONNX via `@huggingface/transformers`). The model — the one `apps/knowledge`'s schema was designed around (`src/pgvector.ts`) — is baked into the image at a pinned revision, so no personal text ever leaves the cluster and a rollout cannot silently change the model. ADR-002 D6/D10: one model generation per index, and a model swap is a re-embed, not an in-place rewrite.
+OpenAI-compatible `/embeddings` sidecar that turns on the knowledge base's vector search channel: `apps/knowledge`'s `KNOWLEDGE_EMBEDDING_PROVIDER=openai` points both knowledge services at it, and queries and chunks embed in-process with **BAAI/bge-small-en-v1.5** (384-d, fp32 ONNX via `@huggingface/transformers`). The model — the one `apps/knowledge`'s schema was designed around (`src/search/pgvector.ts`) — is baked into the image at a pinned revision, so no personal text ever leaves the cluster and a rollout cannot silently change the model. ADR-002 D6/D10: one model generation per index, and a model swap is a re-embed, not an in-place rewrite.
 
 ## Endpoints
 

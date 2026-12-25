@@ -4,7 +4,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-import { parseAnchors } from "../src/pgvector.ts";
+import { Effect } from "effect";
+
 import {
   buildChunkReactivateCurrent,
   buildChunkSupersede,
@@ -23,6 +24,7 @@ import {
   readKnowledgeSchemaVersion,
 } from "../src/schema.ts";
 import type { ChunkUpsertInput } from "../src/schema.ts";
+import { parseAnchors } from "../src/search/pgvector.ts";
 import type { PgClient } from "../src/shared/pg-transaction.ts";
 import { fakePool } from "./fake-pool.ts";
 import { ensurePublicExtensions } from "./live-fixtures.ts";
@@ -743,9 +745,10 @@ test(
         "SELECT anchors FROM chunks WHERE chunk_id = $1",
         ["k56-c2"]
       );
-      assert.deepEqual(parseAnchors(anchorRow.rows[0]?.["anchors"], "k56-c2"), [
-        { type: "heading", value: "Setup" },
-      ]);
+      assert.deepEqual(
+        Effect.runSync(parseAnchors(anchorRow.rows[0]?.["anchors"], "k56-c2")),
+        [{ type: "heading", value: "Setup" }]
+      );
 
       // --- Referential + identity invariants ------------------------------
       await assert.rejects(

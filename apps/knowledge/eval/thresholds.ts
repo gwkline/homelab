@@ -1,16 +1,25 @@
+import * as Schema from "effect/Schema";
+
 import type { ComparisonReport, CorpusReport } from "./compare.ts";
 import { corpusStrategyReport, strategyReport } from "./compare.ts";
 
-export interface StrategyThresholds {
-  recallAtK: number;
-  mrrAtK: number;
-  noAnswerCorrectRate: number;
-}
+export const StrategyThresholdsSchema = Schema.Struct({
+  mrrAtK: Schema.mutableKey(Schema.Number),
+  noAnswerCorrectRate: Schema.mutableKey(Schema.Number),
+  recallAtK: Schema.mutableKey(Schema.Number),
+});
+export type StrategyThresholds = typeof StrategyThresholdsSchema.Type;
 
-export interface EvalThresholds {
-  corpus: StrategyThresholds;
-  fixtures: { mrrAtK: number; recallAtK: number };
-}
+export const EvalThresholdsSchema = Schema.Struct({
+  corpus: Schema.mutableKey(StrategyThresholdsSchema),
+  fixtures: Schema.mutableKey(
+    Schema.Struct({
+      mrrAtK: Schema.mutableKey(Schema.Number),
+      recallAtK: Schema.mutableKey(Schema.Number),
+    })
+  ),
+});
+export type EvalThresholds = typeof EvalThresholdsSchema.Type;
 
 /**
  * Floors for the fused strategy, pinned at the current deterministic outcome so
@@ -22,17 +31,21 @@ export const EVAL_THRESHOLDS: EvalThresholds = {
   fixtures: { mrrAtK: 0.8, recallAtK: 0.8 },
 };
 
-export interface ThresholdFailure {
-  scope: string;
-  check: string;
-  actual: number;
-  required: number;
-}
+export const ThresholdFailureSchema = Schema.Struct({
+  actual: Schema.mutableKey(Schema.Number),
+  check: Schema.mutableKey(Schema.String),
+  required: Schema.mutableKey(Schema.Number),
+  scope: Schema.mutableKey(Schema.String),
+});
+export type ThresholdFailure = typeof ThresholdFailureSchema.Type;
 
-export interface ThresholdResult {
-  passed: boolean;
-  failures: ThresholdFailure[];
-}
+export const ThresholdResultSchema = Schema.Struct({
+  failures: Schema.mutableKey(
+    Schema.mutable(Schema.Array(ThresholdFailureSchema))
+  ),
+  passed: Schema.mutableKey(Schema.Boolean),
+});
+export type ThresholdResult = typeof ThresholdResultSchema.Type;
 
 /** Fused must also not trail either single channel on corpus recall. */
 export const evaluateThresholds = (

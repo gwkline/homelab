@@ -29,15 +29,13 @@ The deployer writes no RBAC. Writing Roles needs `escalate`/`bind`, which would 
 
 - **The deployer itself** (both CronJobs and their RBAC): `kubectl apply -k deploy/deployer/base`.
 - **Grafana alert provisioning**: `kubectl apply -k deploy/grafana/base`.
-- **Roles and RoleBindings in a target base**, such as the factory's:
+- **Roles and RoleBindings in the app stack**, including the factory's: run from the repo root with Node 24 after `npm ci`. This selects those kinds across the stack, not just one base.
 
   ```sh
-  kubectl kustomize deploy/factory/base |
-    yq eval 'select(.kind == "Role" or .kind == "RoleBinding")' - |
-    kubectl apply -f -
+  KUBECONFIG=~/kubeconfig-homelab APPS_ONLY_KINDS=Role,RoleBinding npm run deploy -w @homelab/apps-iac
   ```
 
-- **Anything else in a target base the deployer doesn't own** (Services, PVCs, ClusterRoles): the base, or `kubectl apply -k clusters/home`. That apply resets homelab images to `:latest` until the next pass pins them again.
+- **Anything else in a target base the deployer doesn't own** (Services, PVCs, ClusterRoles): apply the base, or use the same [app stack command](../../tools/apps-iac/README.md) with the relevant kinds. Leave `APPS_INCLUDE_DEPLOYER_TARGETS` unset to avoid overwriting deployer-owned objects.
 
 For the Effect cutover, save the prior `kubectl kustomize deploy/deployer/base` render (including its script ConfigMap) and record the actual ops image digest used by each CronJob's last successful pod. Suspend both CronJobs and let existing Jobs finish. Once the cutover's `ci` and `e2e` are green on `main`, apply `deploy/deployer/base` from that revision and restore the prior suspension settings. Leave the old script ConfigMap in place until the cutover is verified and you no longer need it for rollback; a normal apply does not prune it.
 

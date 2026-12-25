@@ -8,6 +8,16 @@ resources:
   - work-docker-egress.yaml
   - egress-canary.yaml
 
+configMapGenerator:
+  - name: egress-canary-script
+    namespace: sandbox
+    files:
+      - egress-canary.mjs
+  - name: egress-canary-script
+    namespace: work
+    files:
+      - egress-canary.mjs
+
 components:
   - ../../components/labels
   - ../../../clusters/home/node

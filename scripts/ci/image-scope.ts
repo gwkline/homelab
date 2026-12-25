@@ -1,6 +1,9 @@
-import { execFileSync } from "node:child_process";
-import { existsSync, globSync, readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
+
+import { NodeRuntime, NodeServices } from "@effect/platform-node";
+import { Console, Data, Effect, FileSystem, Schema } from "effect";
+
+import { isMain, runCommand } from "./gate-cli.ts";
 
 interface Image {
   customIgnore?: boolean;
@@ -8,7 +11,7 @@ interface Image {
   dockerfile: string;
 }
 
-type ReadAt = (ref: "base" | "head", path: string) => string;
+type ReadAt = (ref: "base" | "head", path: string) => string | undefined;
 type Manifest = Record<string, unknown> & { scripts?: Record<string, string> };
 type Lock = Record<string, unknown> & {
   lockfileVersion?: number;
@@ -17,6 +20,9 @@ type Lock = Record<string, unknown> & {
 
 const rootManifest = "package.json";
 const lockfile = "package-lock.json";
+const imageSelection = Schema.fromJsonString(
+  Schema.Array(Schema.Struct({ dir: Schema.String, name: Schema.String }))
+);
 const ciScript =
   /^(?:test|lint|lint:fix|format|format:check|typecheck)$|^test:/u;
 // Keep exclusions in sync with the root .dockerignore.
@@ -124,10 +130,12 @@ const compare = <T, R>(
 ): R | null => {
   if (paths.includes(path)) {
     try {
-      return compareJson(
-        JSON.parse(readAt("base", path)) as T,
-        JSON.parse(readAt("head", path)) as T
-      );
+      const before = readAt("base", path);
+      const after = readAt("head", path);
+      if (before === undefined || after === undefined) {
+        return null;
+      }
+      return compareJson(JSON.parse(before) as T, JSON.parse(after) as T);
     } catch {
       return null;
     }
@@ -187,15 +195,14 @@ export const selectImages = (
   });
 };
 
-const git = (...args: string[]) =>
-  execFileSync("git", args, { encoding: "utf-8" });
-
-if (import.meta.main) {
-  const [base] = process.argv.slice(2);
-  let paths: string[] | null = null;
-  if (base) {
-    try {
-      paths = git(
+const imageScope = Effect.fnUntraced(function* imageScope(
+  cwd: string,
+  base: string | undefined,
+  outputPath?: string
+) {
+  const git = (...args: string[]) => runCommand("git", args, { cwd });
+  const paths = base
+    ? yield* git(
         "diff",
         "--no-renames",
         "--name-only",
@@ -203,26 +210,90 @@ if (import.meta.main) {
         base,
         "HEAD",
         "--"
+      ).pipe(
+        Effect.map((output) => output.split("\0").filter(Boolean)),
+        Effect.catch(() =>
+          Console.warn("Base diff unavailable; rebuilding all images").pipe(
+            Effect.as(null)
+          )
+        )
       )
-        .split("\0")
-        .filter(Boolean);
-    } catch {
-      console.warn("Base diff unavailable; rebuilding all images");
+    : null;
+  const fs = yield* FileSystem.FileSystem;
+  const dockerfiles = yield* fs.glob(
+    ["apps/*/Dockerfile", "apps/factory/*/Dockerfile", "images/*/Dockerfile"],
+    { root: cwd }
+  );
+  const images = yield* Effect.forEach(dockerfiles.toSorted(), (path) =>
+    Effect.all({
+      customIgnore: fs.exists(`${cwd}/${path}.dockerignore`),
+      dir: Effect.succeed(path.slice(0, -"/Dockerfile".length)),
+      dockerfile: fs.readFileString(`${cwd}/${path}`),
+    })
+  );
+  const manifests = new Map<string, string>();
+  if (base && paths && !paths.includes(".dockerignore")) {
+    for (const path of [rootManifest, lockfile]) {
+      if (!paths.includes(path)) {
+        continue;
+      }
+      const before = yield* Effect.result(git("show", `${base}:${path}`));
+      if (before._tag === "Failure") {
+        continue;
+      }
+      const after = yield* Effect.result(git("show", `HEAD:${path}`));
+      if (after._tag === "Success") {
+        manifests.set(`base:${path}`, before.success);
+        manifests.set(`head:${path}`, after.success);
+      }
     }
   }
-  const images = globSync([
-    "apps/*/Dockerfile",
-    "apps/factory/*/Dockerfile",
-    "images/*/Dockerfile",
-  ])
-    .toSorted()
-    .map((path) => ({
-      customIgnore: existsSync(`${path}.dockerignore`),
-      dir: path.slice(0, -"/Dockerfile".length),
-      dockerfile: readFileSync(path, "utf-8"),
-    }));
   const selected = selectImages(images, paths, (ref, path) =>
-    git("show", `${ref === "base" ? base : "HEAD"}:${path}`)
+    manifests.get(`${ref}:${path}`)
   ).map(({ dir }) => ({ dir, name: dir.replace(/^(?:apps|images)\//u, "") }));
-  console.log(JSON.stringify(selected));
+  const json = yield* Schema.encodeEffect(imageSelection)(selected);
+  yield* Console.log(json);
+  if (outputPath !== undefined) {
+    const renovate =
+      !base ||
+      (yield* Effect.result(
+        git("diff", "--quiet", base, "HEAD", "--", "renovate.json")
+      ))._tag === "Failure";
+    yield* fs.writeFileString(
+      outputPath,
+      `images=${json}\n${renovate ? "renovate=true\n" : ""}`,
+      { flag: "a" }
+    );
+  }
+});
+
+class MissingImageScopeOutput extends Data.TaggedError(
+  "MissingImageScopeOutput"
+)<{
+  readonly message: string;
+}> {}
+
+const main = Effect.fnUntraced(function* main(
+  cwd: string,
+  args: readonly string[],
+  outputPath: string | undefined
+) {
+  const [command, base] = args;
+  if (command === "--github-output") {
+    if (!outputPath) {
+      return yield* new MissingImageScopeOutput({
+        message: "GITHUB_OUTPUT is required",
+      });
+    }
+    return yield* imageScope(cwd, base, outputPath);
+  }
+  return yield* imageScope(cwd, command);
+});
+
+if (isMain(import.meta.url)) {
+  NodeRuntime.runMain(
+    main(process.cwd(), process.argv.slice(2), process.env.GITHUB_OUTPUT).pipe(
+      Effect.provide(NodeServices.layer)
+    )
+  );
 }
