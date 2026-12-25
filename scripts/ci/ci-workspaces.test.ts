@@ -13,13 +13,16 @@ import path from "node:path";
 import { NodeServices } from "@effect/platform-node";
 import { expect, it } from "@effect/vitest";
 import { Effect } from "effect";
+import { onTestFinished } from "vitest";
 
 import {
+  fixtureSuiteInputs,
   loadWorkspaceScope,
   resolveBaseCommit,
   runWorkspaceGate,
   selectE2eChecks,
 } from "./ci-workspaces.ts";
+import { typescriptFixtureSuites } from "./lanes.ts";
 
 const repo = path.join(import.meta.dirname, "../..");
 const forbidden = () => Effect.die("unexpected subprocess");
@@ -219,10 +222,13 @@ it.live("E2E scope retries changes since the last successful main push", () =>
       "HEAD",
     ]);
     assert.equal(calls.slice(2).length, allE2e.length);
-    assert.deepEqual(calls[4]?.slice(-3), [
+    assert.deepEqual(calls[4]?.slice(-6), [
       "tools/apps-iac",
       "deploy/*/base/**",
       "clusters/home",
+      "package.json",
+      "bun.lock",
+      "bunfig.toml",
     ]);
     for (const diff of calls.slice(2)) {
       assert.deepEqual(diff.slice(0, 7), [
@@ -257,6 +263,22 @@ it.live(
         assert.deepEqual(yield* selectE2eChecks(env, diff), allE2e, changed);
       }
     })
+);
+
+it.live("dependency-only changes select every suite", () =>
+  Effect.gen(function* verify() {
+    const env = {
+      GITHUB_EVENT_NAME: "pull_request",
+      PR_BASE: "a".repeat(40),
+    };
+    for (const changed of ["package.json", "bun.lock", "bunfig.toml"]) {
+      const diff = (_command: string, args: string[]) =>
+        args[0] === "diff" && args.includes(changed)
+          ? Effect.fail("changed")
+          : Effect.succeed("");
+      assert.deepEqual(yield* selectE2eChecks(env, diff), allE2e, changed);
+    }
+  })
 );
 
 it.live(
@@ -334,6 +356,7 @@ it.live(
           "photos=true",
           "photos_runtime=true",
           "typescript_fixtures=true",
+          "fixture_suites=all",
           "shell_fixtures=true",
           "unit_tests_shard_2=true",
           "deployer=true",
@@ -404,19 +427,23 @@ it.live(
   }
 );
 
-it(
-  "workspace shard one flushes native results in command order and skips Vitest on failure",
+it.each([
+  ["1/2", 7],
+  ["1/2", 0],
+  ["2/2", 0],
+] as const)(
+  "workspace shard %s builds both bundles before Vitest (build exit %i)",
   { timeout: 30_000 },
-  (t) => {
+  (shard, exitCode) => {
     const cwd = mkdtempSync(path.join(tmpdir(), "ci-workspaces-shard-"));
-    t.onTestFinished(() => rmSync(cwd, { force: true, recursive: true }));
+    onTestFinished(() => rmSync(cwd, { force: true, recursive: true }));
     writeFileSync(
       path.join(cwd, "npm"),
       [
         "#!/bin/sh",
         'printf "out: %s\\n" "$*"',
         'printf "err: %s\\n" "$*" >&2',
-        'if [ "$3" = "apps/knowledge" ]; then exit 7; fi',
+        'if [ "$4" = "apps/knowledge" ]; then exit "$BUILD_EXIT"; fi',
         "",
       ].join("\n"),
       { mode: 0o755 }
@@ -430,22 +457,89 @@ it(
         encoding: "utf-8",
         env: {
           ...process.env,
-          CI_VITEST_SHARD: "1/2",
+          BUILD_EXIT: String(exitCode),
+          CI_VITEST_SHARD: shard,
           CI_WORKSPACES: "all",
           PATH: cwd,
         },
       }
     );
-    expect(child.status).toBe(7);
-    expect(child.stderr).toBe("");
+    expect(child.status).toBe(exitCode);
+    expect(child.stderr).toBe(
+      exitCode === 0 ? `err: exec -- vitest run --shard=${shard}\n` : ""
+    );
     expect(
       child.stdout.split("\n").filter((line) => line.startsWith("> npm "))
     ).toStrictEqual([
-      "> npm run test:ci-scripts",
-      "> npm test -w apps/knowledge",
-      "> npm test -w apps/knowledge-embedder",
+      "> npm run build -w apps/knowledge",
+      "> npm run build -w apps/knowledge-embedder",
     ]);
-    expect(child.stdout).toMatch(/^err: test -w apps\/knowledge$/mu);
-    expect(child.stdout).not.toMatch(/vitest/u);
+    expect(child.stdout).toMatch(/^err: run build -w apps\/knowledge$/mu);
+    if (exitCode === 0) {
+      expect(child.stdout).toMatch(
+        new RegExp(`^out: exec -- vitest run --shard=${shard}$`, "mu")
+      );
+    } else {
+      expect(child.stdout).not.toMatch(/vitest/u);
+    }
   }
+);
+
+it.live("TypeScript fixture suites follow what each one reads", () =>
+  Effect.gen(function* verify() {
+    const { selectFixtureSuites } = yield* loadWorkspaceScope(repo);
+    expect(Object.keys(fixtureSuiteInputs).toSorted()).toStrictEqual(
+      [...typescriptFixtureSuites].toSorted()
+    );
+    expect(selectFixtureSuites(["tools/t3code/tests/cli.test.ts"])).toBe(
+      "tools/t3code"
+    );
+    expect(selectFixtureSuites(["tools/workspace/src/run-job.ts"])).toBe(
+      "tools/t3code,tools/workspace"
+    );
+    expect(selectFixtureSuites(["tools/postgres-ops/src/backup.ts"])).toBe(
+      "tools/postgres-ops"
+    );
+    // Unrelated files do not widen the selection.
+    expect(
+      selectFixtureSuites(["README.md", "tools/t3code/package.json"])
+    ).toBe("tools/t3code");
+    expect(selectFixtureSuites(["deploy/tailscale/base/acl.yaml"])).toBe(
+      "deploy/policies,deploy/tailscale,tools/apps-iac"
+    );
+    for (const paths of [
+      null,
+      [".github/workflows/ci.yaml"],
+      ["bun.lock"],
+      ["vitest.config.ts"],
+      ["scripts/ci/lanes.ts"],
+      ["scripts/ci/fixtures.vitest.config.ts"],
+      ["tools/fetch-pinned/src/main.ts"],
+      ["packages/unknown/src/index.ts"],
+      // A fixture input that no suite lists.
+      ["tools/t3code/src/cli.ts", "packages/domain/src/index.ts"],
+    ]) {
+      expect(selectFixtureSuites(paths)).toBe("all");
+    }
+  }).pipe(Effect.provide(NodeServices.layer))
+);
+
+it.live("every narrow fixture suite input starts the TypeScript job", () =>
+  Effect.gen(function* verify() {
+    const { scopeForPaths, selectFixtureSuites } =
+      yield* loadWorkspaceScope(repo);
+    for (const input of [
+      ...Object.values(fixtureSuiteInputs)
+        .flat()
+        // Whole trees: only some of their files start the job.
+        .filter((root) => root !== "clusters" && root !== "deploy"),
+      "scripts/ci/vitest-sequencer.ts",
+    ]) {
+      expect(scopeForPaths([input]).typescriptFixtures, input).toBeTruthy();
+    }
+    expect(selectFixtureSuites(["tools/egress-smoke/src/canary.ts"])).toBe(
+      "deploy/policies"
+    );
+    expect(selectFixtureSuites(["scripts/ci/vitest-sequencer.ts"])).toBe("all");
+  }).pipe(Effect.provide(NodeServices.layer))
 );

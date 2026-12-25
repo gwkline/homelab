@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 
 import { afterEach, it as test } from "@effect/vitest";
+import { Effect, Layer } from "effect";
 
+import { Embedder, embedError } from "../src/embed.ts";
+import type { EmbedderService } from "../src/embed.ts";
 import type { Logger } from "../src/log.ts";
 import { openApp } from "./app-fixture.ts";
 
@@ -15,8 +18,8 @@ const logger: Logger = {
 
 const dims = 4;
 
-const fakeEmbed = (inputs: string[]): Promise<number[][]> =>
-  Promise.resolve(
+const fakeEmbed: EmbedderService["embed"] = (inputs) =>
+  Effect.succeed(
     inputs.map((input, index) => {
       const seed = input.length + index;
       return Array.from({ length: dims }, (_, i) => (seed + i) / 100);
@@ -29,15 +32,17 @@ afterEach(async () => {
   await Promise.all(disposals.splice(0).map((dispose) => dispose()));
 });
 
-const buildApp = (overrides: Partial<Parameters<typeof openApp>[0]> = {}) => {
-  const app = openApp({
-    embed: fakeEmbed,
-    isReady: () => true,
+const buildApp = (overrides: Partial<EmbedderService> = {}) => {
+  const app = openApp(
     logger,
-    maxBatch: 3,
-    model: "BAAI/bge-small-en-v1.5",
-    ...overrides,
-  });
+    Layer.succeed(Embedder)({
+      awaitReady: Effect.void,
+      embed: fakeEmbed,
+      isReady: Effect.succeed(true),
+      ...overrides,
+    }),
+    { maxBatch: 3 }
+  );
   disposals.push(app.dispose);
   return app;
 };
@@ -86,19 +91,23 @@ test("a single string input is accepted like the OpenAI API does", async () => {
 });
 
 test("readiness gates /readyz", async () => {
-  const app = buildApp({ isReady: () => false });
+  const app = buildApp({ isReady: Effect.succeed(false) });
   const notReady = await app.request("/readyz");
   assert.equal(notReady.status, 503);
   assert.equal(
     ((await notReady.json()) as { status: string }).status,
     "loading"
   );
-  const ready = await buildApp({ isReady: () => true }).request("/readyz");
+  const ready = await buildApp({ isReady: Effect.succeed(true) }).request(
+    "/readyz"
+  );
   assert.equal(ready.status, 200);
 });
 
 test("/healthz answers unconditionally", async () => {
-  const res = await buildApp({ isReady: () => false }).request("/healthz");
+  const res = await buildApp({ isReady: Effect.succeed(false) }).request(
+    "/healthz"
+  );
   assert.equal(res.status, 200);
 });
 
@@ -158,7 +167,7 @@ test("batches beyond maxBatch are refused before inference", async () => {
 
 test("an embed failure is a stable 500 without internals", async () => {
   const app = buildApp({
-    embed: () => Promise.reject(new Error("secret ONNX detail")),
+    embed: () => Effect.fail(embedError("inference", "secret ONNX detail")),
   });
   const res = await post(
     app,

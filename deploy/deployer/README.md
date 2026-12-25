@@ -23,6 +23,8 @@ A failed pass fails its Job. The Job log says which step failed.
 
 CI pushes each image by digest and tags it `sha-<short>` only after signing it, so a run that fails midway leaves no tag on an unsigned image.
 
+The deployer does not query a release workflow. When publishing moves out of CI, the split must preserve the same-commit `sha-<short>` tags and ensure successful publication (including provenance) before a commit with changed images becomes eligible for deployment. Today the `ci` workflow supplies that guarantee by waiting on `publish`. If the split makes it possible for CI and E2E to both go green before publishing completes, the deployer can select the new manifests with older image tags; the split must preserve the publication gate before removing it from CI.
+
 ## Applied by hand
 
 The deployer writes no RBAC. Writing Roles needs `escalate`/`bind`, which would make it admin of `sandbox`. After merging a change to any of these, a cluster admin applies it:

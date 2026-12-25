@@ -28,7 +28,7 @@ There is one database instance, so operand changes interrupt the knowledge servi
 
 ## Verify
 
-From the repo root with Node 24 and the repo dependencies installed (`npm ci`), run:
+From the repo root with Node 24 and the repo dependencies installed (`bun install --frozen-lockfile`), run:
 
 ```sh
 ./tools/postgres-ops/src/smoke.ts seed
@@ -46,7 +46,7 @@ From the repo root with Node 24 and the repo dependencies installed (`npm ci`), 
 
 `CronJob/pg-restore-drill` (05:00 UTC daily, also available in Console) downloads and verifies the latest B2 snapshot, rejects missing or stale dumps, restores the dump into an isolated Postgres server over a Unix socket, and queries the restored documents and ingest queue. The drill has no local backup PVC or production SQL credentials; scratch data is deleted with the pod. Keep its pgvector and pg_textsearch pins aligned with the ClusterImageCatalog and Cluster. The backup and drill are monitored by [VictoriaMetrics](../victoriametrics/README.md#backup-health). Logical dumps do not provide WAL/PITR or capture global roles.
 
-From the repo root with Node 24, `kubectl`, `diff`, and dependencies installed (`npm ci`), run:
+From the repo root with Node 24, `kubectl`, `diff`, and dependencies installed (`bun install --frozen-lockfile`), run:
 
 ```sh
 KUBECONFIG=~/kubeconfig-homelab node tools/postgres-ops/src/backup-verify.ts
@@ -56,7 +56,7 @@ This runs one backup now, restores the newest dump into a new scratch database, 
 
 Run it after first deploy, after each operand bump, and whenever the backup path is touched. For deterministic row-count parity, quiet the ingest writer first with `KUBECONFIG=~/kubeconfig-homelab kubectl -n agents scale deploy knowledge-ingest --replicas=0`. Restore it afterward with `KUBECONFIG=~/kubeconfig-homelab kubectl -n agents scale deploy knowledge-ingest --replicas=1`. A live ingest that lands rows between the dump and the count can produce a churn false-fail (seen live once; the paused run passed clean twice).
 
-This is v1: same-disk copies only. Off-node/offsite base backups and WAL archiving (PITR) are open on #53; the remaining PVCs are open on #358. Until #53 lands, the dump protects against logical disasters (bad migration, dropped objects, operator error), not against the disk or the node.
+The manual parity test uses the local copy; the scheduled drill tests recovery without it. Offsite physical base backups and WAL archiving for point-in-time recovery remain open on #53.
 
 ## Isolation
 
@@ -70,4 +70,4 @@ The operator's PodDisruptionBudget `pg-primary-primary` (minAvailable 1) blocks 
 
 ## Scaling
 
-Extra instances add availability only on distinct hardware, and local-path data does not follow a reschedule. Nightly dumps (`base/backup.yaml`) stay on the same disk; WAL archiving would need an egress rule in `allow-instance-egress`.
+Extra instances add availability only on distinct hardware, and local-path data does not follow a reschedule. Nightly logical dumps are copied offsite, but WAL archiving would need an egress rule in `allow-instance-egress`.

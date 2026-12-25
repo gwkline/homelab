@@ -433,6 +433,7 @@ it("defaults exclude vendored, generated, lockfiles, binaries, and secrets", () 
   // Binary payloads are excluded later, at assessment time.
   for (const excluded of [
     "package-lock.json",
+    "bun.lock",
     "yarn.lock",
     "Cargo.lock",
     "node_modules/x.js",

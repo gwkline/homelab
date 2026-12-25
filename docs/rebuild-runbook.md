@@ -33,10 +33,12 @@ Upgrading k3s/Tailscale: [runbook-server-cluster.md](runbook-server-cluster.md#u
 
 Run from the repo root with `KUBECONFIG` pointing at the new cluster. `node tools/host-ops/src/recovery-drill-main.ts` runs steps 3.2–3.8 and times each (section 4).
 
+Dependencies install with the Bun version in the root `package.json`; without Bun, use `npx --yes bun@1.5.0` in place of `bun` ([CONTRIBUTING.md](../CONTRIBUTING.md#before-opening-a-pr)).
+
 For a new cluster, [the bootstrap stack](../tools/bootstrap-iac/README.md) does the operator installs in 3.2, 3.4, 3.5 and 3.7 in one command. It needs kubectl and helm:
 
 ```sh
-npm ci
+bun install --frozen-lockfile
 npm run deploy -w @homelab/bootstrap-iac
 ```
 
@@ -102,7 +104,7 @@ kubectl -n cnpg-system rollout status deploy/cnpg-controller-manager
 From the repo root with Node 24, the new cluster's `KUBECONFIG`, and `APPS_ONLY_KINDS` unset:
 
 ```sh
-npm ci   # skip if already run for the bootstrap stack
+bun install --frozen-lockfile   # skip if already run for the bootstrap stack
 APPS_INCLUDE_DEPLOYER_TARGETS=true npm run deploy -w @homelab/apps-iac
 ```
 
@@ -158,7 +160,7 @@ Outside the core set; once applied, the deployer keeps its Deployments and Netwo
 kubectl apply -k deploy/knowledge/base    # needs 1Password knowledge-db / knowledge-api-token
 ```
 
-Then prove Postgres from the repo root with Node 24 and the repo dependencies installed (`npm ci`):
+Then prove Postgres from the repo root with Node 24 and the repo dependencies installed (`bun install --frozen-lockfile`):
 
 ```sh
 ./tools/postgres-ops/src/smoke.ts seed &&

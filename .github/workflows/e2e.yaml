@@ -24,7 +24,8 @@ on:
       - packages/telemetry/**
       - packages/victoriametrics/**
       - package.json
-      - package-lock.json
+      - bun.lock
+      - bunfig.toml
       - tsconfig.base.json
       - oxfmt.config.ts
       - .dockerignore
@@ -37,12 +38,10 @@ concurrency:
 
 permissions: {}
 
-env:
-  ONNXRUNTIME_NODE_INSTALL: skip
-
 jobs:
   changes:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read
       actions: read
@@ -60,7 +59,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
-      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm ci --prefix .github/bun-cli && echo "$PWD/.github/bun-cli/node_modules/.bin" >> "$GITHUB_PATH"
+      - run: bun install --frozen-lockfile --ignore-scripts
       - id: diff
         env:
           GH_TOKEN: ${{ github.token }}
@@ -83,8 +83,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
-          cache: npm
-      - run: npm ci --no-audit --no-fund
+      - run: npm ci --prefix .github/bun-cli && echo "$PWD/.github/bun-cli/node_modules/.bin" >> "$GITHUB_PATH"
+      - run: bun install --frozen-lockfile --ignore-scripts
       - run: npx playwright install chromium
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
@@ -114,9 +114,10 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
+      - run: npm ci --prefix .github/bun-cli && echo "$PWD/.github/bun-cli/node_modules/.bin" >> "$GITHUB_PATH"
       # The walk regenerates the seed and formats it with the repo's
       # own oxfmt — the tooling needs node_modules like every other job.
-      - run: npm ci --no-audit --no-fund
+      - run: bun install --frozen-lockfile --ignore-scripts
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           cluster_name: console-e2e
@@ -149,8 +150,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
-          cache: npm
-      - run: npm ci --no-audit --no-fund
+      - run: npm ci --prefix .github/bun-cli && echo "$PWD/.github/bun-cli/node_modules/.bin" >> "$GITHUB_PATH"
+      - run: bun install --frozen-lockfile --ignore-scripts
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           cluster_name: manifest-smoke
@@ -178,8 +179,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
-          cache: npm
-      - run: npm ci --no-audit --no-fund
+      - run: npm ci --prefix .github/bun-cli && echo "$PWD/.github/bun-cli/node_modules/.bin" >> "$GITHUB_PATH"
+      - run: bun install --frozen-lockfile --ignore-scripts
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           install_only: true
@@ -205,8 +206,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
-          cache: npm
-      - run: npm ci --no-audit --no-fund
+      - run: npm ci --prefix .github/bun-cli && echo "$PWD/.github/bun-cli/node_modules/.bin" >> "$GITHUB_PATH"
+      - run: bun install --frozen-lockfile --ignore-scripts
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           install_only: true
@@ -225,6 +226,7 @@ jobs:
       - bootstrap-iac
       - apps-iac
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Require triggered E2E checks
         run: |

@@ -10,7 +10,7 @@ const FAKE_DOCKER = `#!/bin/sh
 printf '%s\\n' "$*" >> "$DOCKER_LOG"
 case "$*" in *"$FAIL_ON"*) exit 1 ;; esac
 case "$1" in
-  create) wc -l < "$DOCKER_LOG" | sed 's/^ */id/' ;;
+  create) echo "id$$" ;;
   inspect) echo true ;;
   exec)
     case "$*" in
@@ -72,6 +72,17 @@ it.live(
       assert.match(
         calls.find((call) => call.includes("pg_restore")) ?? "",
         /^exec -i \S+ sh -c umask 077; cat > \/tmp\/db\.dump && pg_restore -U postgres --jobs=2 --exit-on-error -d immich \/tmp\/db\.dump$/u
+      );
+      assert.strictEqual(
+        count(
+          calls,
+          /^create .* ghcr\.io\/immich-app\/postgres:\S+ postgres -c config_file=\/etc\/postgresql\/postgresql\.conf -c fsync=off -c synchronous_commit=off -c full_page_writes=off$/u
+        ),
+        2
+      );
+      assert.strictEqual(
+        count(calls, /^exec \S+ pg_dump -U postgres -Fc -Z 0 immich$/u),
+        1
       );
       assert.strictEqual(count(calls, /^create /u), 6);
       assert.strictEqual(count(calls, /^rm -fv /u), 6);
