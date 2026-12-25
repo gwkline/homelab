@@ -25,6 +25,7 @@ export const sources = {
   files: {
     priorityClasses: "deploy/policies/base/priorityclasses.yaml",
     proxyClasses: "deploy/tailscale/proxyclass.yaml",
+    proxyGroup: "deploy/tailscale/proxygroup.yaml",
     tailscaleNamespace: "deploy/tailscale/base/namespace.yaml",
   },
   kustomizations: {
@@ -169,19 +170,23 @@ export const bootstrap = (cluster: Cluster) =>
       values: tailscaleValues,
       version: TS_CHART_VERSION,
     });
-    const proxyClassCrd = yield* waitFor(
+    const tailscaleCrds = yield* waitFor(
       "tailscale-crds",
       after(cluster, tailscale.releaseName, tailscale.objects),
-      [established("proxyclasses.tailscale.com")],
+      [established("proxyclasses.tailscale.com", "proxygroups.tailscale.com")],
       TS_CHART_VERSION
     );
     const proxyClasses = yield* apply(
-      after(cluster, proxyClassCrd.ready),
+      after(cluster, tailscaleCrds.ready),
       yield* manifestFile(sources.files.proxyClasses)
+    );
+    const proxyGroup = yield* apply(
+      after(cluster, proxyClasses),
+      yield* manifestFile(sources.files.proxyGroup)
     );
 
     yield* apply(
-      after(cluster, proxyClasses),
+      after(cluster, proxyGroup),
       yield* kustomize(sources.kustomizations.operatorPolicies)
     );
   }).pipe(

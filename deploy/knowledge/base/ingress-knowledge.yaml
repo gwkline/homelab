@@ -5,6 +5,7 @@ metadata:
   name: knowledge
   namespace: agents
   annotations:
+    tailscale.com/proxy-group: homelab-ingress
     tailscale.com/tags: tag:k8s-operator
 spec:
   ingressClassName: tailscale

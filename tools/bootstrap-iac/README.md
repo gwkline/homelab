@@ -1,6 +1,6 @@
 # Operator bootstrap stack
 
-An [Alchemy v2](https://v2.alchemy.run) stack for the operators a new cluster needs before [the core set](../../docs/rebuild-runbook.md): PriorityClasses, External Secrets Operator, policy-controller with its webhook hardening, CloudNativePG, the Tailscale operator with its ProxyClasses, and the operator NetworkPolicies. It applies the same kustomize bases, values files and chart versions as the runbook's commands, and waits where they wait.
+An [Alchemy v2](https://v2.alchemy.run) stack for the operators a new cluster needs before [the core set](../../docs/rebuild-runbook.md): PriorityClasses, External Secrets Operator, policy-controller with its webhook hardening, CloudNativePG, the Tailscale operator with its ProxyClasses and ingress ProxyGroup, and the operator NetworkPolicies. The ProxyGroup can start serving once the core set syncs the OAuth secret and the [tailnet policy is configured](../../deploy/tailscale/README.md#tailnet-policy-for-ha-ingress).
 
 With Node 24, kubectl and helm installed, after `npm ci`:
 

@@ -47,7 +47,10 @@ export const manifests = {
       apiVersion: "networking.k8s.io/v1",
       kind: "Ingress",
       metadata: {
-        annotations: { "tailscale.com/tags": "tag:k8s-operator" },
+        annotations: {
+          "tailscale.com/proxy-group": "homelab-ingress",
+          "tailscale.com/tags": "tag:k8s-operator",
+        },
         ...metadata,
       },
       spec: {

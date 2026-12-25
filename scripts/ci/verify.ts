@@ -748,7 +748,7 @@ const checkKustomize = Effect.fn("verify.kustomize")(function* checkKustomize(
 
   const exposureRes = yield* tools.exec(
     "./node_modules/.bin/vitest",
-    ["run", "--root", "deploy/tailscale", "tests/exposure.test.ts"],
+    ["run", "--root", "deploy/tailscale", "tests"],
     { cwd: ctx.root }
   );
   pushOutput(log, exposureRes.output);
