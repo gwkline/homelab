@@ -74,6 +74,38 @@ spec:
                   name: restic-password
                   readOnly: true
           initContainers:
+            - command:
+                - node
+                - /etc/immich/check-media.mjs
+                - /volume
+              env:
+                - name: PHOTOS_VOLUME_ID
+                  valueFrom:
+                    configMapKeyRef:
+                      key: id
+                      name: photos-volume
+              image: ghcr.io/immich-app/immich-server:v4.0.0@sha256:88829492f94adbfd74200408039fb0be870ebeff1c374976a55a8bfdc7f90ed0
+              name: check-media
+              resources:
+                limits:
+                  cpu: 250m
+                  memory: 128Mi
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+                readOnlyRootFilesystem: true
+              volumeMounts:
+                - mountPath: /volume
+                  name: media
+                  readOnly: true
+                - mountPath: /etc/immich
+                  name: settings
+                  readOnly: true
             - args:
                 - >
                   umask 027
@@ -143,6 +175,9 @@ spec:
             - name: restic-password
               secret:
                 secretName: photos-backup-restic
+            - configMap:
+                name: photos-settings
+              name: settings
   schedule: 15 2 * * *
   startingDeadlineSeconds: 21600
   successfulJobsHistoryLimit: 2

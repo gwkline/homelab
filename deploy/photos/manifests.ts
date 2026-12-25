@@ -95,6 +95,31 @@ const backupContainerSecurity = {
   readOnlyRootFilesystem: true,
 } as const;
 
+const checkMedia = {
+  command: ["node", "/etc/immich/check-media.mjs", "/volume"],
+  env: [
+    {
+      name: "PHOTOS_VOLUME_ID",
+      valueFrom: { configMapKeyRef: { key: "id", name: "photos-volume" } },
+    },
+  ],
+  image: immichServerImage,
+  name: "check-media",
+  resources: {
+    limits: { cpu: "250m", memory: "128Mi" },
+    requests: { cpu: "10m", memory: "32Mi" },
+  },
+  securityContext: backupContainerSecurity,
+  volumeMounts: [
+    { mountPath: "/volume", name: "media", readOnly: true },
+    { mountPath: "/etc/immich", name: "settings", readOnly: true },
+  ],
+} as const;
+const settingsVolume = {
+  configMap: { name: "photos-settings" },
+  name: "settings",
+};
+
 const backupContainer = (
   name: string,
   image: string,
@@ -207,6 +232,7 @@ export const manifests = {
         ),
       ],
       [
+        checkMedia,
         backupContainer(
           "dump-db",
           immichPostgresImage,
@@ -229,6 +255,7 @@ export const manifests = {
         { emptyDir: { sizeLimit: "8Gi" }, name: "staging" },
         { emptyDir: { sizeLimit: "4Gi" }, name: "tmp" },
         passwordVolume,
+        settingsVolume,
       ]
     ),
     photoBackupJob(
@@ -677,53 +704,7 @@ export const manifests = {
               },
             ],
             enableServiceLinks: false,
-            initContainers: [
-              {
-                command: ["node", "/etc/immich/check-media.mjs", "/volume"],
-                env: [
-                  {
-                    name: "PHOTOS_VOLUME_ID",
-                    valueFrom: {
-                      configMapKeyRef: {
-                        key: "id",
-                        name: "photos-volume",
-                      },
-                    },
-                  },
-                ],
-                image: immichServerImage,
-                name: "check-media",
-                resources: {
-                  limits: {
-                    cpu: "250m",
-                    memory: "128Mi",
-                  },
-                  requests: {
-                    cpu: "10m",
-                    memory: "32Mi",
-                  },
-                },
-                securityContext: {
-                  allowPrivilegeEscalation: false,
-                  capabilities: {
-                    drop: ["ALL"],
-                  },
-                  readOnlyRootFilesystem: true,
-                },
-                volumeMounts: [
-                  {
-                    mountPath: "/volume",
-                    name: "media",
-                    readOnly: true,
-                  },
-                  {
-                    mountPath: "/etc/immich",
-                    name: "settings",
-                    readOnly: true,
-                  },
-                ],
-              },
-            ],
+            initContainers: [checkMedia],
             securityContext: {
               runAsGroup: 1000,
               runAsNonRoot: true,
@@ -746,12 +727,7 @@ export const manifests = {
                 },
                 name: "scratch",
               },
-              {
-                configMap: {
-                  name: "photos-settings",
-                },
-                name: "settings",
-              },
+              settingsVolume,
             ],
           },
         },

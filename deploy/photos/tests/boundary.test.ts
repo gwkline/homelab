@@ -265,9 +265,15 @@ it("keeps backup suspended until activation and restores only from offsite scrat
     assert.isArray(pod.initContainers);
     assert.isArray(pod.containers);
     assert.isArray(pod.volumes);
-    const init = asRecord(exactlyOne(pod.initContainers));
-    const main = asRecord(exactlyOne(pod.containers));
     const backup = name === "photos-backup";
+    const init = asRecord(
+      exactlyOne(
+        pod.initContainers.filter(
+          (container) => asRecord(container).name !== "check-media"
+        )
+      )
+    );
+    const main = asRecord(exactlyOne(pod.containers));
     const restic = backup ? main : init;
     const postgres = backup ? init : main;
     assert.include(restic, {
@@ -327,6 +333,31 @@ it("keeps backup suspended until activation and restores only from offsite scrat
       assert.include(pgScript, "Restored Photos database has no public tables");
     }
   }
+});
+
+it("requires the same media identity guard before Photos backup and startup", () => {
+  const server = exactlyOne(
+    byKind(input.base, "Deployment").filter(
+      (resource) => resource.metadata.name === "immich-server"
+    )
+  );
+  const backup = exactlyOne(
+    byKind(input.base, "CronJob").filter(
+      (resource) => resource.metadata.name === "photos-backup"
+    )
+  );
+  const job = asRecord(asRecord(asRecord(backup.spec).jobTemplate).spec);
+  const pod = asRecord(asRecord(job.template).spec);
+  const serverPod = asRecord(asRecord(asRecord(server.spec).template).spec);
+  assert.isArray(serverPod.initContainers);
+  assert.isArray(pod.initContainers);
+  assert.deepEqual(pod.initContainers[0], exactlyOne(serverPod.initContainers));
+  assert.include(asRecord(pod.initContainers[1]), { name: "dump-db" });
+  assert.isArray(pod.volumes);
+  assert.deepInclude(pod.volumes, {
+    configMap: { name: settingsOf(input.base).metadata.name },
+    name: "settings",
+  });
 });
 
 it("keeps workloads dormant, pinned, restricted and tied to their private storage", () => {
