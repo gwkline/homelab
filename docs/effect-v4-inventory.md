@@ -50,9 +50,9 @@ Accounting for every in-scope file before the rebuild (see the draft PR descript
 | --- | --- | --- | --- |
 | `collector/*` (TS, ~700) | issue admission, ETag polling, retry/backoff, token narrowing | collector.test.ts (321), github-client.test.ts (336) | port first (already TS; lowest risk) |
 | `github-app/token-service.ts`, `mint.ts` | installation tokens, cache, CLI | token-service.test.ts (376) | port |
-| `packages/domain/src/factory-helpers.ts` | markers, check classification, verify command, protected paths | factory-helpers.test.mjs, factory-policy.test.mjs | shared Effect library; marker strings byte-identical |
+| `packages/domain/src/factory-helpers.ts` | markers, check classification, verify command, protected paths | factory-helpers.test.ts, factory-policy.test.ts | shared Effect library; marker strings byte-identical |
 | `orchestrator/tick.ts` | the tick: reclaim, claim, spawn worker Job, watch, publish | tick.test.ts, tick-cli.test.ts, runtime.test.ts, worker-job.test.ts | Effect tick; git, kubectl and gh through Process |
-| `orchestrator/reclaimer.ts` | requeue/park failed issues | factory-reclaimer.test.mjs | Effect runtime; shell launcher retained |
+| `orchestrator/reclaimer.ts` | requeue/park failed issues | factory-reclaimer-plan.test.ts, factory-reclaimer.test.ts | Effect runtime; shell launcher retained |
 | `orchestrator/knowledge-context.ts` (shell launcher retained) | brief knowledge context, fail-open | knowledge-context.test.ts | active |
 | `orchestrator/worker-job.ts` | RunProfile → Job manifest | worker-job.test.ts | Effect Schema → manifest builder |
 | `reviewer/run-reviewer.sh` | verdict comments, auto-merge | review.test.sh (see tests/reviewer) | port |

@@ -5,9 +5,10 @@ import {
   classifyChecksJson,
   factoryMarkerBody,
 } from "../src/factory-helpers.ts";
+import type { FactoryMarkerBodyInput } from "../src/factory-helpers.ts";
 
 it("formats run marker bytes, including optional rows and final newline", () => {
-  const cases = [
+  const cases: FactoryMarkerBodyInput[] = [
     {
       extraMarkdown: "## report\n\nraw | markdown",
       issue: 27,
@@ -102,7 +103,7 @@ it("formats run marker bytes, including optional rows and final newline", () => 
 });
 
 it("preserves check classification precedence and malformed-input behavior", () => {
-  const cases = [
+  const cases: [string, string][] = [
     ["", "pending"],
     ["not-json", "pending"],
     ["{}", "pending"],

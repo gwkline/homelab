@@ -336,6 +336,7 @@ export const loadWorkspaceScope = Effect.fnUntraced(
         "deploy/policies",
         "deploy/t3code-desktop",
         "deploy/tailscale",
+        "deploy/tsconfig.render-tests.json",
         "deploy/work-docker-vm",
         "deploy/work-t3code",
         "deploy/work-t3code-desktop",

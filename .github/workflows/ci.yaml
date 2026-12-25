@@ -356,7 +356,9 @@ jobs:
       - name: TypeScript fixture tests
         run: node scripts/ci/lanes.ts typescript-fixtures
       - name: Node render fixture tests
-        run: node --test deploy/eso/tests/render.test.mjs deploy/work-t3code-desktop/tests/render.test.mjs
+        run: |
+          node_modules/.bin/effect-tsgo tsc -p deploy/tsconfig.render-tests.json
+          node --test deploy/eso/tests/render.test.ts deploy/work-t3code-desktop/tests/render.test.ts
       - name: GHCR retention fixtures
         run: npm --prefix tools/ghcr-retention test
 
