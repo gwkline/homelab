@@ -107,7 +107,13 @@ it.live(
         "chat-model",
         "deployer",
         "email-triage",
+        "executor",
+        "grafana",
+        "image-policy",
+        "nas-backup",
         "operator-policies",
+        "t3code-desktop",
+        "tailscale",
         "work-docker-vm",
         "work-t3code-desktop",
       ]) {

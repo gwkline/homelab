@@ -7,23 +7,89 @@ import YAML from "yaml";
 
 import { deployerTargets } from "../../../tools/apps-iac/src/deployer-boundary.ts";
 
-const render = (path) =>
-  YAML.parseAllDocuments(
-    execFileSync("kubectl", ["kustomize", path], { encoding: "utf-8" })
-  ).map((doc) => doc.toJS());
+interface ClaimSpec {
+  resources: { requests: { storage: string } };
+}
 
-const object = (docs, kind, name) => {
+interface PodSpec {
+  nodeSelector: Record<string, string>;
+  automountServiceAccountToken: boolean;
+  securityContext: {
+    seccompProfile: { type: string; localhostProfile?: string };
+    appArmorProfile: { localhostProfile: string };
+  };
+  containers: {
+    securityContext: {
+      allowPrivilegeEscalation: boolean;
+      capabilities: { drop: string[] };
+    };
+    resources: { limits: { memory: string; "ephemeral-storage": string } };
+    env: {
+      name: string;
+      value?: string;
+      valueFrom?: { configMapKeyRef: { name: string } };
+    }[];
+    volumeMounts: { mountPath: string }[];
+  }[];
+  volumes: {
+    name: string;
+    persistentVolumeClaim?: { claimName: string };
+    hostPath?: unknown;
+    configMap?: { defaultMode: number };
+  }[];
+}
+
+interface ManifestFields {
+  ConfigMap: { data: Record<string, string> };
+  NetworkPolicy: {
+    spec: { egress: { to: { ipBlock?: { cidr: string } }[] }[] };
+  };
+  PersistentVolumeClaim: { spec: ClaimSpec };
+  Role: {
+    rules: { resources: string[]; resourceNames?: string[]; verbs: string[] }[];
+  };
+  StatefulSet: {
+    spec: {
+      template: { spec: PodSpec };
+      volumeClaimTemplates: { metadata: { name: string }; spec: ClaimSpec }[];
+    };
+  };
+}
+
+type Manifest = {
+  [Kind in keyof ManifestFields]: ManifestFields[Kind] & {
+    kind: Kind;
+    metadata: { name: string; namespace?: string };
+  };
+}[keyof ManifestFields];
+type ManifestOf<K extends Manifest["kind"]> = Extract<Manifest, { kind: K }>;
+
+const parse = (text: string) =>
+  YAML.parseAllDocuments(text).map((doc) => doc.toJS() as Manifest);
+
+const render = (path: string) =>
+  parse(execFileSync("kubectl", ["kustomize", path], { encoding: "utf-8" }));
+
+const object = <K extends keyof ManifestFields>(
+  docs: readonly Manifest[],
+  kind: K,
+  name: string
+) => {
   const found = docs.filter(
-    (doc) => doc.kind === kind && doc.metadata.name === name
+    (doc): doc is ManifestOf<K> =>
+      doc.kind === kind && doc.metadata.name === name
   );
   assert.equal(found.length, 1, `${kind}/${name} must be unique`);
-  return found[0];
+  const [match] = found;
+  assert.ok(match);
+  return match;
 };
 
 const work = render("deploy/work-t3code-desktop/base");
 const instance = object(work, "StatefulSet", "work-t3code-desktop");
 const pod = instance.spec.template.spec;
 const [container] = pod.containers;
+assert.ok(container);
 const env = Object.fromEntries(
   container.env.map((entry) => [entry.name, entry])
 );
@@ -35,24 +101,25 @@ assert.deepEqual(container.securityContext.capabilities.drop, ["ALL"]);
 assert.equal(container.resources.limits.memory, "38Gi");
 assert.equal(container.resources.limits["ephemeral-storage"], "16Gi");
 assert.equal(
-  env.DOCKER_VM_HOST.valueFrom.configMapKeyRef.name,
+  env.DOCKER_VM_HOST?.valueFrom?.configMapKeyRef.name,
   "work-docker-desktop-endpoint"
 );
-assert.equal(env.DOCKER_HOST.value, "tcp://$(DOCKER_VM_HOST):2376");
-assert.equal(env.DOCKER_TLS_VERIFY.value, "1");
+assert.equal(env.DOCKER_HOST?.value, "tcp://$(DOCKER_VM_HOST):2376");
+assert.equal(env.DOCKER_TLS_VERIFY?.value, "1");
 assert.equal(
-  env.DOCKER_CERT_PATH.value,
+  env.DOCKER_CERT_PATH?.value,
   "/home/node/.t3/tools/work-desktop-vm/tls"
 );
-assert.equal(env.WORK_RESOURCE_GUARD.value, "1");
-assert.equal(env.WORK_GUARD_START_GIB.value, "25");
-assert.equal(env.WORK_GUARD_STOP_GIB.value, "20");
+assert.equal(env.WORK_RESOURCE_GUARD?.value, "1");
+assert.equal(env.WORK_GUARD_START_GIB?.value, "25");
+assert.equal(env.WORK_GUARD_STOP_GIB?.value, "20");
 assert.equal(
-  pod.volumes.find((v) => v.name === "data").persistentVolumeClaim.claimName,
+  pod.volumes.find((v) => v.name === "data")?.persistentVolumeClaim?.claimName,
   "data-work-t3code-desktop"
 );
 assert.equal(
-  pod.volumes.find((v) => v.name === "t3state").persistentVolumeClaim.claimName,
+  pod.volumes.find((v) => v.name === "t3state")?.persistentVolumeClaim
+    ?.claimName,
   "t3state-work-t3code-desktop"
 );
 assert.equal(
@@ -60,7 +127,7 @@ assert.equal(
   false
 );
 assert.equal(
-  pod.volumes.find((v) => v.name === "work-vm-cli").configMap.defaultMode,
+  pod.volumes.find((v) => v.name === "work-vm-cli")?.configMap?.defaultMode,
   365
 );
 assert.deepEqual(
@@ -97,7 +164,7 @@ const { outputFiles } = buildSync({
 });
 assert.ok(Buffer.byteLength(workVmBundle) < 1024 * 1024);
 assert.ok(
-  outputFiles[0].text === workVmBundle,
+  outputFiles[0]?.text === workVmBundle,
   "work-vm bundle is stale; run npm run build:work-vm-configmap -w @homelab/work-docker-vm"
 );
 assert.equal(
@@ -116,12 +183,12 @@ const personal = object(
   "t3code-desktop"
 );
 assert.equal(
-  personal.spec.template.spec.containers[0].resources.limits.memory,
+  personal.spec.template.spec.containers[0]?.resources.limits.memory,
   "18Gi"
 );
-assert.equal(personal.spec.volumeClaimTemplates[0].metadata.name, "data");
+assert.equal(personal.spec.volumeClaimTemplates[0]?.metadata.name, "data");
 assert.equal(
-  personal.spec.volumeClaimTemplates[0].spec.resources.requests.storage,
+  personal.spec.volumeClaimTemplates[0]?.spec.resources.requests.storage,
   "250Gi"
 );
 assert.equal(
@@ -134,16 +201,17 @@ assert.equal(
 );
 const policies = render("deploy/policies/base");
 const apiPolicy = object(policies, "NetworkPolicy", "agents-egress-kube-api");
-assert.equal(apiPolicy.spec.egress[0].to[1].ipBlock.cidr, "192.168.1.5/32");
-const rbac = YAML.parseAllDocuments(
-  readFileSync("deploy/deployer/base/rbac.yaml", "utf-8")
-).map((doc) => doc.toJS());
+assert.equal(apiPolicy.spec.egress[0]?.to[1]?.ipBlock?.cidr, "192.168.1.5/32");
+const rbac = parse(readFileSync("deploy/deployer/base/rbac.yaml", "utf-8"));
 const workRole = rbac.find(
-  (doc) => doc.kind === "Role" && doc.metadata.namespace === "work"
+  (doc): doc is ManifestOf<"Role"> =>
+    doc.kind === "Role" && doc.metadata.namespace === "work"
 );
+assert.ok(workRole);
 const configRule = workRole.rules.find((rule) =>
   rule.resources.includes("configmaps")
 );
+assert.ok(configRule);
 assert.deepEqual(configRule.resourceNames, [
   "work-docker-desktop-endpoint",
   "work-desktop-vm-cli",

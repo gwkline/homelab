@@ -14,7 +14,9 @@ RUN ./node_modules/.bin/esbuild deploy/deployer/src/deploy.ts deploy/deployer/sr
 COPY tools/workspace/src/ tools/workspace/src/
 RUN ./node_modules/.bin/esbuild tools/workspace/src/run-job.ts \
     --bundle --platform=node --target=node24 --format=esm --banner:js='#!/usr/bin/env node' --outfile=/run-job
-RUN npm prune --omit=dev --workspace packages/process --workspace tools/apps-iac --ignore-scripts --no-audit --no-fund
+COPY tools/fetch-pinned/src/ tools/fetch-pinned/src/
+RUN ./node_modules/.bin/esbuild tools/fetch-pinned/src/main.ts --bundle --platform=node --target=node24 --format=esm --outfile=/fetch-pinned.mjs \
+    && npm prune --omit=dev --workspace packages/process --workspace tools/apps-iac --ignore-scripts --no-audit --no-fund
 
 # Utility image: the deployer CronJob and one-off Jobs (tools/new-job/src/main.ts,
 # tools/egress-smoke). Shell tools, kubectl, and node/npm for the probe
@@ -23,8 +25,8 @@ FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0
 
 RUN apk add --no-cache ca-certificates curl git jq nodejs npm
 
-COPY apps/shared/install-kubectl.sh /usr/local/lib/install-kubectl.sh
-RUN sh /usr/local/lib/install-kubectl.sh
+RUN --mount=type=bind,from=deployer,source=/fetch-pinned.mjs,target=/tmp/fetch-pinned.mjs \
+  node --use-env-proxy --use-system-ca /tmp/fetch-pinned.mjs install kubectl
 
 COPY --from=deployer --chmod=755 /run-job /usr/local/bin/run-job
 COPY --from=deployer /out/ /usr/local/lib/deployer/

@@ -7,12 +7,99 @@ import { fileURLToPath } from "node:url";
 
 import YAML from "yaml";
 
+interface Manifest {
+  kind: string;
+  metadata: {
+    name: string;
+    namespace?: string;
+    labels: Record<string, string>;
+  };
+}
+
+interface Deployment extends Manifest {
+  kind: "Deployment";
+  spec: {
+    template: {
+      spec: {
+        securityContext?: unknown;
+        hostNetwork: boolean;
+        automountServiceAccountToken: boolean;
+        priorityClassName?: string;
+        containers: {
+          image: string;
+          securityContext: unknown;
+          resources: {
+            requests: { memory: string };
+            limits: { memory: string };
+          };
+        }[];
+      };
+    };
+  };
+}
+
+interface Store {
+  apiVersion: string;
+  spec: {
+    conditions: unknown;
+    provider: { onepasswordSDK: { cache: { maxSize: number } } };
+  };
+}
+
+interface StoreCrd extends Manifest {
+  kind: "CustomResourceDefinition";
+  spec: {
+    versions: {
+      name: string;
+      served: boolean;
+      schema: {
+        openAPIV3Schema: {
+          properties: {
+            spec: {
+              properties: {
+                provider: {
+                  properties: {
+                    onepasswordSDK: {
+                      properties: {
+                        cache: {
+                          type: string;
+                          properties: {
+                            ttl: { type: string };
+                            maxSize: { type: string; minimum: number };
+                          };
+                        };
+                      };
+                    };
+                  };
+                };
+              };
+            };
+          };
+        };
+      };
+    }[];
+  };
+}
+
 const root = fileURLToPath(new URL("../../../", import.meta.url));
-const read = (path) => readFileSync(`${root}${path}`, "utf-8");
-const parse = (text) => YAML.parseAllDocuments(text).map((doc) => doc.toJSON());
+const read = (path: string) => readFileSync(`${root}${path}`, "utf-8");
+const parse = (text: string) =>
+  YAML.parseAllDocuments(text).map((doc) => doc.toJSON() as Manifest);
+const isDeployment = (doc: Manifest): doc is Deployment =>
+  doc.kind === "Deployment";
+const isStoreCrd = (doc: Manifest): doc is StoreCrd =>
+  doc.kind === "CustomResourceDefinition";
 const documents = parse(read("deploy/eso/base/eso.yaml"));
-const values = YAML.parse(read("deploy/eso/values.yaml"));
-const store = YAML.parse(read("deploy/github-tokens/base/secretstore.yaml"));
+const values = YAML.parse(read("deploy/eso/values.yaml")) as {
+  scopedRBAC: boolean;
+  scopedNamespace: string;
+  "bitwarden-sdk-server": { enabled: boolean };
+  genericTargets: { enabled: boolean };
+  vault: { enableTokenCache: boolean };
+};
+const store = YAML.parse(
+  read("deploy/github-tokens/base/secretstore.yaml")
+) as Store;
 const image =
   "ghcr.io/external-secrets/external-secrets:v2.15.0@sha256:6888f243e5f8f7592c6d7fae2a5547c9e33531441b47b53807b9093b25a00e31";
 const context = {
@@ -23,16 +110,17 @@ const context = {
   runAsUser: 1000,
   seccompProfile: { type: "RuntimeDefault" },
 };
-const deployments = documents.filter((doc) => doc.kind === "Deployment");
-const canonical = (value) => {
+const deployments = documents.filter(isDeployment);
+const canonical = (value: unknown): unknown => {
   if (Array.isArray(value)) {
     return value.map(canonical);
   }
   if (value && typeof value === "object") {
+    const fields = value as Record<string, unknown>;
     return Object.fromEntries(
-      Object.keys(value)
+      Object.keys(fields)
         .toSorted()
-        .map((key) => [key, canonical(value[key])])
+        .map((key) => [key, canonical(fields[key])])
     );
   }
   return value;
@@ -49,6 +137,7 @@ test("three pinned controllers retain security contexts and chart resource bound
     assert.equal(pod.automountServiceAccountToken, true);
     assert.equal(pod.containers.length, 1);
     const [container] = pod.containers;
+    assert.ok(container);
     assert.equal(container.image, image);
     assert.deepEqual(container.securityContext, context);
     const main = doc.metadata.name === "external-secrets";
@@ -116,14 +205,14 @@ test("bounded SDK cache conforms to served CRD without widening authority", () =
     },
   ]);
   for (const name of ["clustersecretstores", "secretstores"]) {
-    const crd = documents.find(
-      (doc) =>
-        doc.kind === "CustomResourceDefinition" &&
-        doc.metadata.name === `${name}.external-secrets.io`
-    );
+    const crd = documents
+      .filter(isStoreCrd)
+      .find((doc) => doc.metadata.name === `${name}.external-secrets.io`);
+    assert.ok(crd, `missing CRD for ${name}`);
     const version = crd.spec.versions.find(
       (entry) => entry.name === store.apiVersion.split("/")[1]
     );
+    assert.ok(version, `no served version matching ${store.apiVersion}`);
     assert.equal(version.served, true);
     const schema =
       version.schema.openAPIV3Schema.properties.spec.properties.provider
@@ -145,15 +234,17 @@ test("kustomize retains effective memory bounds and platform priority", () => {
       maxBuffer: 16 * 1024 * 1024,
     })
   );
-  const controllers = effective.filter((doc) => doc.kind === "Deployment");
+  const controllers = effective.filter(isDeployment);
   assert.equal(controllers.length, 3);
   for (const doc of controllers) {
     const pod = doc.spec.template.spec;
+    const [container] = pod.containers;
+    assert.ok(container);
     assert.equal(pod.priorityClassName, "homelab-platform");
-    assert.deepEqual(pod.containers[0].securityContext, context);
+    assert.deepEqual(container.securityContext, context);
     if (doc.metadata.name === "external-secrets") {
-      assert.equal(pod.containers[0].resources.requests.memory, "128Mi");
-      assert.equal(pod.containers[0].resources.limits.memory, "768Mi");
+      assert.equal(container.resources.requests.memory, "128Mi");
+      assert.equal(container.resources.limits.memory, "768Mi");
     }
   }
 });
@@ -166,10 +257,12 @@ test(
       "set ESO_CHART_ARCHIVE to the verified 2.15.0 archive",
   },
   () => {
+    const archive = process.env.ESO_CHART_ARCHIVE;
+    assert.ok(archive);
     const args = [
       "template",
       "external-secrets",
-      process.env.ESO_CHART_ARCHIVE,
+      archive,
       "--namespace",
       "external-secrets",
       "--kube-version",

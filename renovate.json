@@ -30,9 +30,9 @@
       "description": "Versions recorded under a `# renovate: datasource=… depName=…` comment: shell and Dockerfile assignments (`NAME=v`, `ARG NAME=v`, `NAME=\"${NAME:-v}\"`), workflow env values, and image refs with a digest",
       "managerFilePatterns": [
         "/(^|/)Dockerfile$/",
-        "/^apps/shared/install-[^/]+\\.sh$/",
         "/^bootstrap/[^/]+\\.sh$/",
         "/^scripts/[^/]+\\.sh$/",
+        "/^tools/fetch-pinned/src/pins\\.ts$/",
         "/^tools/host-ops/src/versions\\.ts$/",
         "/^\\.github/workflows/[^/]+\\.ya?ml$/"
       ],
@@ -113,7 +113,10 @@
       "matchPackageNames": [
         "!dbeaver/cloudbeaver",
         "!ghcr.io/ggml-org/llama.cpp",
-        "!ghcr.io/headlamp-k8s/headlamp"
+        "!ghcr.io/headlamp-k8s/headlamp",
+        "!ghcr.io/usefulsoftwareco/executor-selfhost",
+        "!grafana/grafana",
+        "!docker.io/restic/restic"
       ],
       "automerge": false
     },
@@ -122,9 +125,17 @@
       "matchDatasources": ["docker"],
       "matchPackageNames": [
         "dbeaver/cloudbeaver",
-        "ghcr.io/headlamp-k8s/headlamp"
+        "ghcr.io/headlamp-k8s/headlamp",
+        "grafana/grafana",
+        "docker.io/restic/restic"
       ],
       "groupName": "leaf application images"
+    },
+    {
+      "description": "Executor image: update the committed YAML and its typed builder in the same PR",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["ghcr.io/usefulsoftwareco/executor-selfhost"],
+      "groupName": "executor image"
     },
     {
       "description": "Chat model image: update init and server containers and the typed builder in the same PR",

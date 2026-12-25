@@ -53,6 +53,7 @@ export default defineConfig({
       "tools/bootstrap-iac",
       "tools/egress-smoke",
       "tools/failover-drill",
+      "tools/fetch-pinned",
       "tools/host-ops",
       "tools/new-job/vitest.config.ts",
       "tools/workspace",
