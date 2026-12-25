@@ -35,9 +35,10 @@ const settings = Config.all({
   model: Config.String("KNOWLEDGE_EMBEDDER_MODEL").pipe(
     Config.withDefault(defaults.model)
   ),
-  modelDir: Config.String("KNOWLEDGE_EMBEDDER_MODEL_DIR").pipe(
-    Config.withDefault(defaults.modelDir)
-  ),
+  modelDir: Config.schema(
+    Schema.NonEmptyString,
+    "KNOWLEDGE_EMBEDDER_MODEL_DIR"
+  ).pipe(Config.withDefault(defaults.modelDir)),
   // Kubernetes sets KNOWLEDGE_EMBEDDER_PORT to the Service's tcp:// URL.
   port: positiveInt("PORT", defaults.port),
   // Match the pod's CPU quota rather than ONNX Runtime's host CPU count.

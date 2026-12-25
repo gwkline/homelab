@@ -10,6 +10,7 @@ import {
   Cause,
   Clock,
   Config,
+  ConfigProvider,
   Context,
   Effect,
   Exit,
@@ -61,7 +62,10 @@ const server = Layer.unwrap(
   )
 ).pipe(
   Layer.provideMerge(EmbedderLive),
-  Layer.provideMerge(EmbedderConfigLive)
+  Layer.provideMerge(EmbedderConfigLive),
+  Layer.provide(
+    ConfigProvider.layer(ConfigProvider.fromEnv({ preserveEmptyStrings: true }))
+  )
 );
 
 const program = Effect.scoped(

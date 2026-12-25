@@ -11,7 +11,11 @@ const readConfig = (env: Record<string, string>) =>
   EmbedderConfig.pipe(
     Effect.provide(
       EmbedderConfigLive.pipe(
-        Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord(env)))
+        Layer.provide(
+          ConfigProvider.layer(
+            ConfigProvider.fromEnv({ env, preserveEmptyStrings: true })
+          )
+        )
       )
     )
   );
@@ -35,6 +39,17 @@ it.effect(
         threads: 4,
       });
     })
+);
+
+it.effect("defaults an unset model directory but rejects an empty one", () =>
+  Effect.gen(function* checkModelDirectory() {
+    const config = yield* readConfig({});
+    assert.equal(config.modelDir, "/app/model");
+    const error = yield* Effect.flip(
+      readConfig({ KNOWLEDGE_EMBEDDER_MODEL_DIR: "" })
+    );
+    assert.match(error.message, /KNOWLEDGE_EMBEDDER_MODEL_DIR/u);
+  })
 );
 
 it.effect("rejects invalid integer configuration", () =>
