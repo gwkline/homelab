@@ -28,9 +28,8 @@ export interface FakeKnowledge {
   readonly port: number;
 }
 
-const authorizationOf = (
-  value: string | string[] | undefined
-): string | null => (typeof value === "string" ? value : null);
+const authorizationOf = (value: string | string[] | undefined): string | null =>
+  typeof value === "string" ? value : null;
 
 // An in-process knowledge API: real sockets, real headers, exact routes.
 // The tests assert what arrived on the wire, never what the client meant.
