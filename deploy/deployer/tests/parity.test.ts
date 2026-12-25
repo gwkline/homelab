@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import type { ExecFileException } from "node:child_process";
+import type { ExecException } from "node:child_process";
 import { execFile } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
@@ -128,20 +128,18 @@ const setupCli = (tmp: string, kind: "deploy" | "rollback") => {
       },
       timeout: 30_000,
     })
-      .then(
-        ({ stdout, stderr }) => ({ status: 0, stdout, stderr }),
-        (error: ExecFileException & { stdout: string; stderr: string }) => {
-          assert.equal(error.signal ?? null, null);
-          if (typeof error.code !== "number") {
-            throw error;
-          }
-          return {
-            status: error.code,
-            stdout: error.stdout,
-            stderr: error.stderr,
-          };
+      .then(({ stdout, stderr }) => ({ status: 0, stdout, stderr }))
+      .catch((error: ExecException & { stdout: string; stderr: string }) => {
+        assert.equal(error.signal ?? null, null);
+        if (typeof error.code !== "number") {
+          throw error;
         }
-      )
+        return {
+          status: error.code,
+          stdout: error.stdout,
+          stderr: error.stderr,
+        };
+      })
       .then((result) => ({
         ...result,
         trace: readFileSync(traceFile, "utf-8").replaceAll(tmp, "<tmp>"),

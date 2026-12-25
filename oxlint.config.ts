@@ -1,5 +1,3 @@
-// Ultracite core preset plus the few exceptions below; everything else is
-// exactly as Ultracite ships it (error severity, no warnings).
 import core from "ultracite/oxlint/core";
 
 export default {
@@ -10,6 +8,7 @@ export default {
     "deploy/policies/base/egress-canary.mjs",
     "deploy/work-t3code-desktop/base/work-vm-client.mjs",
   ],
+  options: { ...core.options, typeAware: true },
   overrides: [
     ...(core.overrides ?? []),
     {
@@ -41,6 +40,11 @@ export default {
       // FNV-1a hashing is bitwise by definition.
       files: ["apps/knowledge/eval/rank.ts"],
       rules: { "no-bitwise": "off" },
+    },
+    {
+      // Annotation order is part of the deployer's render parity fixtures.
+      files: ["deploy/deployer/src/shared.ts"],
+      rules: { "sort-keys": "off" },
     },
     {
       // Specimen files for the anti-slop gate: each one deliberately
@@ -114,4 +118,55 @@ export default {
       },
     },
   ],
+  rules: {
+    ...core.rules,
+    // Boundary and Effect checks cover the repo's conventions for unknown
+    // values and Effect control flow. Keep type-aware promise checks on.
+    "typescript/consistent-return": "off",
+    "typescript/dot-notation": "off",
+    "typescript/no-base-to-string": "off",
+    "typescript/no-confusing-void-expression": "off",
+    "typescript/no-duplicate-type-constituents": "off",
+    "typescript/no-floating-promises": [
+      "error",
+      {
+        allowForKnownSafeCalls: [
+          {
+            from: "package",
+            name: ["describe", "it", "test"],
+            package: "node:test",
+          },
+        ],
+      },
+    ],
+    "typescript/no-misused-spread": "off",
+    "typescript/no-redundant-type-constituents": "off",
+    "typescript/no-unnecessary-boolean-literal-compare": "off",
+    "typescript/no-unnecessary-template-expression": "off",
+    "typescript/no-unnecessary-type-arguments": "off",
+    "typescript/no-unnecessary-type-assertion": "off",
+    "typescript/no-unnecessary-type-conversion": "off",
+    "typescript/no-unsafe-argument": "off",
+    "typescript/no-unsafe-assignment": "off",
+    "typescript/no-unsafe-call": "off",
+    "typescript/no-unsafe-member-access": "off",
+    "typescript/no-unsafe-return": "off",
+    "typescript/no-unsafe-type-assertion": "off",
+    "typescript/non-nullable-type-assertion-style": "off",
+    "typescript/prefer-nullish-coalescing": "off",
+    "typescript/prefer-regexp-exec": "off",
+    "typescript/promise-function-async": "off",
+    "typescript/require-array-sort-compare": "off",
+    "typescript/restrict-template-expressions": "off",
+    "typescript/return-await": "off",
+    "typescript/strict-boolean-expressions": "off",
+    "typescript/strict-void-return": "off",
+    "typescript/switch-exhaustiveness-check": [
+      "error",
+      { considerDefaultExhaustiveForUnions: true },
+    ],
+    "typescript/unbound-method": "off",
+    "typescript/use-unknown-in-catch-callback-variable": "off",
+    "unicorn/consistent-function-scoping": "off",
+  },
 };

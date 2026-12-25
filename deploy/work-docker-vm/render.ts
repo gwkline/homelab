@@ -234,13 +234,11 @@ ${config.sources
   if (!config.ssh_port) {
     return `#cloud-config\n${json(user)}`;
   }
-  if (
-    !(
-      config.ssh_host_private_key &&
-      config.ssh_host_public_key &&
-      config.ssh_public_key
-    )
-  ) {
+  if (!(
+    config.ssh_host_private_key &&
+    config.ssh_host_public_key &&
+    config.ssh_public_key
+  )) {
     return yield* Effect.fail(hostError("missing desktop SSH identity"));
   }
   const privateKey = yield* fs.readFileString(config.ssh_host_private_key);

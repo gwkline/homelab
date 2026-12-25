@@ -67,7 +67,7 @@ jobs:
         run: node scripts/ci/ci-workspaces.ts scope
       - name: Verify required Console gates
         run: node scripts/ci/ci-gates.ts
-      # ultracite, then knip on the active application workspaces.
+      # Oxlint and the anti-slop gate, then knip on active workspaces.
       - name: Lint (including Console)
         run: npm run lint
       - name: Format check

@@ -155,10 +155,7 @@ const byColumn: Record<
   status: (machine) => statusOf(machine),
 };
 
-const compareValues = (
-  left: string | number,
-  right: string | number
-): number =>
+const compareValues = (left: string | number, right: string | number): number =>
   typeof left === "number" && typeof right === "number"
     ? left - right
     : Order.String(String(left), String(right));

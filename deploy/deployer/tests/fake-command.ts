@@ -615,7 +615,7 @@ if (import.meta.main) {
   if (tool === undefined || !scenario || !trace) {
     throw new Error("fixture environment is required");
   }
-  const result = await fakeCommand(tool, args, scenario, trace, () =>
+  const result = fakeCommand(tool, args, scenario, trace, () =>
     readFileSync(0, "utf-8")
   );
   process.stdout.write(result.stdout);
