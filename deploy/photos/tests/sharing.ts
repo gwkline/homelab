@@ -147,12 +147,12 @@ const original = (token: string, path: string) =>
 const preview = (
   token: string,
   path: string,
-  remaining = 30
+  remaining = 150
 ): ReturnType<typeof original> =>
   Effect.gen(function* previewProgram() {
     const response = yield* send("GET", path, token).pipe(timeout);
     if (response.status === 404 && remaining > 0) {
-      yield* Effect.sleep("1 second");
+      yield* Effect.sleep("200 millis");
       return yield* preview(token, path, remaining - 1);
     }
     if (
@@ -459,10 +459,16 @@ const restoredLibraries = Effect.fnUntraced(function* restoredLibraries(
   admin: string
 ) {
   const expected = yield* readExpected;
-  const a = yield* member("A", { expected: expected.a });
-  yield* signOutOtherDevices(admin);
-  yield* signOutOtherDevices(a.token);
-  const b = yield* replaceDevice(expected.b);
+  const [a, b] = yield* Effect.all(
+    [
+      member("A", { expected: expected.a }).pipe(
+        Effect.tap(({ token }) => signOutOtherDevices(token))
+      ),
+      replaceDevice(expected.b),
+      signOutOtherDevices(admin),
+    ],
+    { concurrency: "unbounded" }
+  );
   const path = `albums/${expected.albumId}`;
   yield* verifyAlbum(a, b, expected.albumId);
   const saved = yield* download(b, a.shared);
