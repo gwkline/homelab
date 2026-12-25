@@ -701,6 +701,7 @@ export const createMemoryPipelineSink = (
         if (
           doc.namespace === namespace &&
           doc.source === GIT_SOURCE_KIND &&
+          doc.url !== null &&
           !tombstonedIds.has(doc.documentId)
         ) {
           live.add(doc.externalId);

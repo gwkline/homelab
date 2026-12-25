@@ -222,20 +222,19 @@ ON CONFLICT (source_key) DO UPDATE SET
 FROM document d
 WHERE d.namespace = $1
   AND d.source = $2
+  AND d.url IS NOT NULL
   AND d.deleted_at IS NULL
-  AND (
-    EXISTS (
-      SELECT 1 FROM ingest_document idoc
-      WHERE idoc.namespace = d.namespace
-        AND idoc.source_id = $3
-        AND idoc.external_id = d.external_id
-    )
-    OR NOT EXISTS (
-      SELECT 1 FROM ingest_document idoc
+  AND COALESCE(
+    (
+      SELECT idoc.source_id
+      FROM ingest_document idoc
       WHERE idoc.namespace = d.namespace
         AND idoc.external_id = d.external_id
-    )
-  )
+      ORDER BY idoc.published_at DESC, idoc.document_id DESC
+      LIMIT 1
+    ),
+    $3
+  ) = $3
 ORDER BY d.external_id ASC`,
       [decodedNamespace.success, GIT_SOURCE_KIND, decodedSourceId.success]
     );

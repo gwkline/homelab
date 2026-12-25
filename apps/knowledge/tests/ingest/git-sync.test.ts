@@ -359,7 +359,7 @@ it("fresh-manifest replay through the adapter tombstones orphan docs and spares 
     }
   };
 
-  // Seed a non-git document in the same namespace to verify it is untouched.
+  // Seed a non-git document and an inline upload (url: null) in the same namespace to verify neither is tombstoned.
   await sink.processDocumentVersion({
     content: "External doc body.",
     documentId: "url-doc-1",
@@ -370,6 +370,17 @@ it("fresh-manifest replay through the adapter tombstones orphan docs and spares 
     title: "External",
     url: "https://example.invalid/doc",
     versionId: "url-doc-1-v1",
+  });
+  await sink.processDocumentVersion({
+    content: "Inline uploaded body.",
+    documentId: "inline-doc-1",
+    externalId: "docs/inline-upload.md",
+    format: "markdown",
+    namespace: "homelab-docs",
+    source: "git",
+    title: "Inline",
+    url: null,
+    versionId: "inline-doc-1-v1",
   });
 
   const first = await syncGitSourceDocuments({
