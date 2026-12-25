@@ -36,6 +36,8 @@ export interface SqlLayerOptions {
 const tlsFromUrl = (url: string): ConnectionOptions | null => {
   const params = URL.parse(url)?.searchParams;
   const mode = params?.get("sslmode") ?? null;
+  const ssl = params?.get("ssl");
+  const sslEnabled = ssl === "true" || ssl === "1";
   const fileAt = (name: string): string | undefined => {
     const path = params?.get(name);
     return path ? readFileSync(path, "utf-8") : undefined;
@@ -49,7 +51,7 @@ const tlsFromUrl = (url: string): ConnectionOptions | null => {
     ...(key === undefined ? {} : { key }),
   };
   return mode === "disable" ||
-    (mode === null && Object.keys(files).length === 0)
+    (mode === null && !sslEnabled && Object.keys(files).length === 0)
     ? null
     : files;
 };

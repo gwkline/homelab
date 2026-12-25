@@ -39,13 +39,19 @@ const certificate = Effect.acquireRelease(
     Effect.sync(() => rmSync(directory, { force: true, recursive: true }))
 );
 
-/** Accepts TLS as Postgres does, and counts the clients that trusted it. */
+/** Accepts Postgres TLS requests and counts the clients that trusted it. */
 const tlsServer = (files: { cert: string; key: string }) =>
   Effect.acquireRelease(
     Effect.promise(async () => {
+      const requests = { count: 0 };
       const trusted = { count: 0 };
       const server = createServer((socket) => {
-        socket.once("data", () => {
+        socket.once("data", (packet) => {
+          if (packet.length !== 8 || packet.readUInt32BE(4) !== 80877103) {
+            socket.destroy();
+            return;
+          }
+          requests.count += 1;
           socket.write("S");
           const secure = new TLSSocket(socket, {
             cert: readFileSync(files.cert),
@@ -61,7 +67,7 @@ const tlsServer = (files: { cert: string; key: string }) =>
       });
       server.listen(0, "127.0.0.1");
       await once(server, "listening");
-      return { server, trusted };
+      return { requests, server, trusted };
     }),
     ({ server }) => Effect.sync(() => server.close())
   );
@@ -93,5 +99,24 @@ it.live("the CA named by sslrootcert verifies the server", () =>
 
     yield* connect(`${base}&sslrootcert=${encodeURIComponent(files.cert)}`);
     assert.isAbove(trusted.count, 0);
+  })
+);
+
+it.live("URL ssl flags request TLS unless sslmode overrides them", () =>
+  Effect.gen(function* verify() {
+    const files = yield* certificate;
+    const { requests, server } = yield* tlsServer(files);
+    const address = server.address();
+    assert.ok(address !== null && typeof address === "object");
+    const base = `postgresql://u:p@localhost:${address.port}/db`;
+    for (const query of ["ssl=false", "ssl=0", "ssl=true&sslmode=disable"]) {
+      yield* connect(`${base}?${query}`);
+      assert.equal(requests.count, 0, query);
+    }
+    for (const query of ["ssl=true", "ssl=1", "ssl=0&sslmode=verify-full"]) {
+      const before = requests.count;
+      yield* connect(`${base}?${query}`);
+      assert.isAbove(requests.count, before, query);
+    }
   })
 );
