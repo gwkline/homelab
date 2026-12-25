@@ -222,10 +222,13 @@ it.live("E2E scope retries changes since the last successful main push", () =>
       "HEAD",
     ]);
     assert.equal(calls.slice(2).length, allE2e.length);
-    assert.deepEqual(calls[4]?.slice(-3), [
+    assert.deepEqual(calls[4]?.slice(-6), [
       "tools/apps-iac",
       "deploy/*/base/**",
       "clusters/home",
+      "package.json",
+      "bun.lock",
+      "bunfig.toml",
     ]);
     for (const diff of calls.slice(2)) {
       assert.deepEqual(diff.slice(0, 7), [
@@ -260,6 +263,22 @@ it.live(
         assert.deepEqual(yield* selectE2eChecks(env, diff), allE2e, changed);
       }
     })
+);
+
+it.live("dependency-only changes select every suite", () =>
+  Effect.gen(function* verify() {
+    const env = {
+      GITHUB_EVENT_NAME: "pull_request",
+      PR_BASE: "a".repeat(40),
+    };
+    for (const changed of ["package.json", "bun.lock", "bunfig.toml"]) {
+      const diff = (_command: string, args: string[]) =>
+        args[0] === "diff" && args.includes(changed)
+          ? Effect.fail("changed")
+          : Effect.succeed("");
+      assert.deepEqual(yield* selectE2eChecks(env, diff), allE2e, changed);
+    }
+  })
 );
 
 it.live(

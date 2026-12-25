@@ -666,7 +666,17 @@ const e2eInputs = [
       "tsconfig.base.json",
     ],
   ],
-  ["apps_iac", ["tools/apps-iac", "deploy/*/base/**", "clusters/home"]],
+  [
+    "apps_iac",
+    [
+      "tools/apps-iac",
+      "deploy/*/base/**",
+      "clusters/home",
+      "package.json",
+      "bun.lock",
+      "bunfig.toml",
+    ],
+  ],
   ["console_e2e", [...consoleE2eInputs, "packages/process", "oxfmt.config.ts"]],
   [
     "console_runtime_e2e",
