@@ -451,6 +451,9 @@ const validateProblems = (workflow: Workflow) => {
   if (verify?.env?.VERIFY_DEPLOYER !== `\${{ steps.scope.outputs.deployer }}`) {
     problems.push("validate must pass the deployer scope to verify.sh");
   }
+  if (verify?.env?.VERIFY_HISTORY_SCAN !== "true") {
+    problems.push("validate must run the git history secret scan in verify.sh");
+  }
   if (
     job?.["continue-on-error"] ||
     steps.some(
@@ -1479,6 +1482,23 @@ const baseFixtures: readonly [
   ],
 ];
 
+const verifyEnvFixtures = (workflow: Workflow) =>
+  (
+    [
+      ["VERIFY_DEPLOYER", "validate must pass the deployer scope"],
+      ["VERIFY_HISTORY_SCAN", "validate must run the git history secret scan"],
+    ] as const
+  ).map(([name, expected]): [Workflow, string] => {
+    const copy = structuredClone(workflow);
+    const verify = stepOf(
+      copy,
+      "validate",
+      (step) => step.run === "./scripts/verify.sh"
+    );
+    delete verify.env?.[name];
+    return [copy, expected];
+  });
+
 const checkWorkflowFixtures = (
   workflow: Workflow,
   workspaces: readonly string[],
@@ -1551,21 +1571,13 @@ const checkWorkflowFixtures = (
     "console-perf",
     (step) => step.run === "npx playwright install --only-shell chromium"
   ).run = "npx playwright install --no-shell chromium";
-  fixtures.push([
-    missingHeadlessShell,
-    "Console production gate must run after scoped Chromium installation in console-perf, not check",
-  ]);
-  const missingDeployerScope = structuredClone(workflow);
-  const deployerScope = stepOf(
-    missingDeployerScope,
-    "validate",
-    (step) => step.run === "./scripts/verify.sh"
+  fixtures.push(
+    [
+      missingHeadlessShell,
+      "Console production gate must run after scoped Chromium installation in console-perf, not check",
+    ],
+    ...verifyEnvFixtures(workflow)
   );
-  delete deployerScope.env?.VERIFY_DEPLOYER;
-  fixtures.push([
-    missingDeployerScope,
-    "validate must pass the deployer scope",
-  ]);
   for (const [name, flag] of Object.entries(optionalScopes)) {
     const unscoped = structuredClone(workflow);
     delete jobOf(unscoped, name).if;
