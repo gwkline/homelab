@@ -1,38 +1,44 @@
+import { Array as Arr, Option, String as Str } from "effect";
+
 // SKILL.md carries YAML frontmatter native harnesses read; cursor and codex
 // need the body with the frontmatter removed and the description copied out.
 const FENCE = /^---[ \t\r]*$/u;
 
-export const stripFrontmatter = (text: string): string => {
-  const lines = text.split("\n");
-  if (!FENCE.test(lines[0] ?? "")) {
-    return text;
-  }
-  let index = 1;
-  while (index < lines.length && !FENCE.test(lines[index] ?? "")) {
-    index += 1;
-  }
-  if (index >= lines.length) {
-    return "";
-  }
-  const body = lines.slice(index + 1).join("\n");
-  return body === "" || body.endsWith("\n") ? body : `${body}\n`;
+const afterOpeningFence = (text: string): Option.Option<readonly string[]> => {
+  const lines = Str.split(text, "\n");
+  return FENCE.test(Arr.headNonEmpty(lines))
+    ? Option.some(Arr.tailNonEmpty(lines))
+    : Option.none();
 };
+
+export const stripFrontmatter = (text: string): string =>
+  afterOpeningFence(text).pipe(
+    Option.match({
+      onNone: () => text,
+      onSome: (lines) =>
+        Arr.findFirstIndex(lines, (line) => FENCE.test(line)).pipe(
+          Option.map((index) => {
+            const body = Arr.join(Arr.drop(lines, index + 1), "\n");
+            return body === "" || body.endsWith("\n") ? body : `${body}\n`;
+          }),
+          Option.getOrElse(() => "")
+        ),
+    })
+  );
 
 // The shell tool read only a frontmatter line that began with the field
 // name; a nested or indented match was ignored. Keeping that rule avoids
 // picking a description from an unrelated block.
 export const frontmatterField = (text: string, field: string): string => {
-  const lines = text.split("\n");
-  if (!FENCE.test(lines[0] ?? "")) {
-    return "";
-  }
-  for (const line of lines.slice(1)) {
-    if (FENCE.test(line)) {
-      return "";
-    }
-    if (line.startsWith(`${field}:`)) {
-      return line.slice(field.length + 1).replace(/^[ \t]*/u, "");
-    }
-  }
-  return "";
+  const prefix = `${field}:`;
+  return afterOpeningFence(text).pipe(
+    Option.flatMap(
+      Arr.findFirst(
+        (line: string) => FENCE.test(line) || line.startsWith(prefix)
+      )
+    ),
+    Option.filter(Str.startsWith(prefix)),
+    Option.map((line) => line.slice(prefix.length).replace(/^[ \t]*/u, "")),
+    Option.getOrElse(() => "")
+  );
 };
