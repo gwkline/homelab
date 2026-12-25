@@ -38,8 +38,11 @@ defaultSettings:
   # Allow planned single-node maintenance/kured drains when volumes are stopped.
   nodeDrainPolicy: allow-if-replica-is-stopped
   # Reserve 30% of the shared node root filesystem for OS, k3s, images, and logs.
+  # Thin-provisioned over-provisioning (200%, Longhorn's default) lets all
+  # stateful PVCs schedule on 60 GB node disks while storageMinimalAvailablePercentage
+  # prevents the host filesystem from filling up.
   storageMinimalAvailablePercentage: 15
-  storageOverProvisioningPercentage: 100
+  storageOverProvisioningPercentage: 200
   storageReservedPercentageForDefaultDisk: 30
   autoCleanupSystemGeneratedSnapshot: true
   orphanResourceAutoDeletion: "replica-data;instance"
@@ -57,8 +60,11 @@ longhornManager:
 longhornGlobalManager:
   replicas: 2
   priorityClass: homelab-platform
+  # Disabled while the cluster may temporarily run on a single node: a PDB with
+  # maxUnavailable: 1 blocks single-node kured drains when no second node can
+  # schedule the replacement pod.
   podDisruptionBudget:
-    enabled: true
+    enabled: false
     minAvailable: ""
     maxUnavailable: 1
 

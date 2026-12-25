@@ -331,6 +331,17 @@ it("configures Longhorn for 2-replica failover with single-node degradation tole
   expect(values).toContain(
     "nodeDownPodDeletionPolicy: delete-both-statefulset-and-deployment-pod"
   );
+  expect(values).toContain("storageOverProvisioningPercentage: 200");
+  expect(values).toContain("enabled: false");
+
+  const [defaultDeny, internalPolicy, webhookPolicy] = longhorn["netpol.yaml"];
+  expect(defaultDeny.metadata.name).toBe("default-deny-ingress");
+  expect(internalPolicy.metadata.name).toBe("allow-longhorn-internal");
+  expect(webhookPolicy.metadata.name).toBe("allow-longhorn-webhooks");
+  expect(webhookPolicy.spec.ingress[0]?.ports).toStrictEqual([
+    { port: 9501, protocol: "TCP" },
+    { port: 9502, protocol: "TCP" },
+  ]);
 });
 
 it("wires hermes and t3code failover readiness without changing existing PVC StorageClasses", () => {
