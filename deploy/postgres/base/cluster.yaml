@@ -15,6 +15,8 @@ spec:
   enableSuperuserAccess: false
 
   postgresql:
+    parameters:
+      statement_timeout: 5s
     # pg_textsearch requires preload; not a CNPG-managed library.
     shared_preload_libraries:
       - pg_textsearch

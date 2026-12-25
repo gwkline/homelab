@@ -13,7 +13,6 @@ spec:
       ignore_startup_parameters: statement_timeout
       max_client_conn: "200"
       max_prepared_statements: "100"
-      query_timeout: "30"
     poolMode: transaction
   template:
     spec:
@@ -61,7 +60,6 @@ spec:
       ignore_startup_parameters: statement_timeout
       max_client_conn: "200"
       max_prepared_statements: "100"
-      query_timeout: "30"
     poolMode: transaction
   template:
     spec:

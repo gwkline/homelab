@@ -565,6 +565,7 @@ const CnpgCluster = resource(`${cnpgApi}/v1`, "Cluster", {
       extensions: List(
         Struct({ image: optional(Struct({ reference: String })), name: String })
       ),
+      parameters: optional(StringMap),
       shared_preload_libraries: Strings,
       synchronous: optional(
         Struct({
