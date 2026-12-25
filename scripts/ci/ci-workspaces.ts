@@ -45,6 +45,7 @@ const shared = [
   "scripts/ci/ci-gates.ts",
   "scripts/ci/ci-workspaces.ts",
   "scripts/ci/gate-cli.ts",
+  "scripts/ci/install-bun.sh",
   "tsconfig.base.json",
 ];
 // Workspaces that import a package without listing it in a package.json
@@ -172,6 +173,7 @@ const knowledgePostgresInputs = [
   ".npmrc",
   ".github/workflows/ci.yaml",
   "scripts/ci/ci-gates.ts",
+  "scripts/ci/install-bun.sh",
   "scripts/ci/knowledge-pg.ts",
 ];
 const fixtureTools = ["tools/fetch-pinned"];
@@ -623,6 +625,7 @@ const sharedE2eInputs = [
   ".github/workflows/e2e.yaml",
   "scripts/ci/ci-workspaces.ts",
   "scripts/ci/gate-cli.ts",
+  "scripts/ci/install-bun.sh",
 ];
 const consoleE2eInputs = [
   "apps/console",

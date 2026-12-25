@@ -218,16 +218,14 @@ const workspaceOutput = `\${{ steps.scope.outputs.workspaces }}`;
 const setupNode = "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020";
 // The repository's Actions allowlist excludes oven-sh/setup-bun, so Bun comes
 // from its own npm lockfile.
-const installBun =
-  'npm ci --prefix .github/bun-cli && echo "$PWD/.github/bun-cli/node_modules/.bin" >> "$GITHUB_PATH"';
+const installBun = "./scripts/ci/install-bun.sh";
 const workspaceScope = "steps.scope.outputs.workspaces != '[]'";
 const frozenInstall = "bun install --frozen-lockfile --ignore-scripts";
 const installFor = (job: string) =>
   job === "photos-runtime-smoke"
     ? `${frozenInstall} --production --filter ./apps/photos`
     : frozenInstall;
-const installsDependencies =
-  /\b(?:bun install|bun ci|npm ci(?! --prefix \.github\/bun-cli)|npm install)\b/u;
+const installsDependencies = /\b(?:bun install|bun ci|npm ci|npm install)\b/u;
 const optionalScopes = {
   "console-gallery": "console",
   "console-perf": "console",
@@ -778,6 +776,7 @@ const scopeInputsFor = (workspaces: readonly string[]) => [
   "scripts/ci/ci-workspaces.ts",
   "scripts/ci/gate-cli.ts",
   "scripts/ci/image-scope.ts",
+  "scripts/ci/install-bun.sh",
   checkConfig,
   "packages/github/vitest.config.ts",
   ...workspaces.map((directory) => `${directory}/package.json`),
@@ -933,6 +932,15 @@ const rootManifest = Schema.fromJsonString(
 const bunCliManifest = Schema.fromJsonString(
   Schema.Struct({ dependencies: Schema.Struct({ bun: Schema.String }) })
 );
+const bunCliLock = Schema.fromJsonString(
+  Schema.Struct({
+    packages: Schema.Struct({
+      "node_modules/@oven/bun-linux-x64": Schema.Struct({
+        version: Schema.String,
+      }),
+    }),
+  })
+);
 // CI installs the bun-cli pin, which must be the exact Bun that writes bun.lock.
 export const packageManagerProblems = (
   manifest: { readonly packageManager?: string | undefined },
@@ -945,6 +953,12 @@ export const packageManagerProblems = (
     ? []
     : [".github/bun-cli/package.json must pin the packageManager version"];
 };
+
+// install-bun.sh reads only the lockfile, so nothing else catches a stale one.
+export const lockedBunProblems = (locked: string, ciVersion: string) =>
+  locked === ciVersion
+    ? []
+    : [".github/bun-cli/package-lock.json must lock the package.json version"];
 
 const homeRenderProblems = (
   bases: readonly string[],
@@ -1824,6 +1838,11 @@ export const checkCiGates = Effect.fnUntraced(function* checkCiGates(
       nodePath.join(repo, ".github/bun-cli/package.json")
     )
   );
+  const bunLock = yield* Schema.decodeEffect(bunCliLock)(
+    yield* fs.readFileString(
+      nodePath.join(repo, ".github/bun-cli/package-lock.json")
+    )
+  );
   const problems = [
     ...jobTimeoutProblems(ciPath, workflow),
     ...jobTimeoutProblems(e2ePath, e2e),
@@ -1832,6 +1851,10 @@ export const checkCiGates = Effect.fnUntraced(function* checkCiGates(
     ...runtimeGateProblems(e2e),
     ...homeRenderProblems(homeRenderBases, directories),
     ...packageManagerProblems(manifest, bunCli.dependencies.bun),
+    ...lockedBunProblems(
+      bunLock.packages["node_modules/@oven/bun-linux-x64"].version,
+      bunCli.dependencies.bun
+    ),
   ];
   if (problems.length > 0) {
     return problems;
