@@ -36,7 +36,6 @@ it.effect(
           classic: { base: "" },
           current: { base: "" },
           email: { base: "https://classifier.example.test" },
-          feedbackPath: "",
         },
         send
       );

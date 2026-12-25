@@ -11,21 +11,23 @@ import {
   ActionActor,
   ActionCaller,
   ActionRpcs,
-  FeedbackAuditRpcs,
+  ModelFeedbackRpcs,
 } from "@homelab/api/actions";
 import type { AuditEntry } from "@homelab/api/actions";
-import { Clock, Config, Effect, Layer, Semaphore } from "effect";
+import { Clock, Config, Effect, Layer } from "effect";
 import { FetchHttpClient, HttpRouter, HttpServerResponse } from "effect/http";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 
 import { appendActionAudit, listActionAudit } from "./action-audit.ts";
 import { actionFailure, kubeTransport } from "./action-kube-transport.ts";
 import { mutate } from "./action-kube.ts";
+import { withActionLease } from "./action-lease.ts";
 import { withoutFrameHeaders } from "./action-serialization.ts";
 import { callerAuth, tailnetCallerFrom } from "./auth/caller.ts";
 import { getDeployerStatus } from "./deployer-action-kube.ts";
 import { hermesActions } from "./hermes-actions.ts";
 import { hermesRuns } from "./hermes-runs.ts";
+import { storeEmailFeedback } from "./model-feedback-store.ts";
 import { getBackupStatus, getPvcStatus } from "./storage-action-kube.ts";
 
 export const actionCallerLayer = Layer.effect(
@@ -55,8 +57,6 @@ const handlers = ActionRpcs.toLayer(
   Effect.gen(function* () {
     const send = yield* kubeTransport;
     const hermes = yield* hermesRuns;
-    const deployerActions = yield* Semaphore.make(1);
-    const storageActions = yield* Semaphore.make(1);
     const actors = yield* operatorActors;
 
     return {
@@ -99,10 +99,14 @@ const handlers = ActionRpcs.toLayer(
           action._tag === "PauseDeployer" ||
           action._tag === "ResumeDeployer" ||
           action._tag === "RollbackApp";
-        const permit = deployer ? deployerActions : storageActions;
         const result = yield* Effect.result(
           deployer || isStorageAction(action)
-            ? permit.withPermit(mutation)
+            ? withActionLease(
+                send,
+                deployer ? "deployer" : "storage",
+                entry.id,
+                mutation
+              )
             : mutation
         );
         const failurePhase =
@@ -136,24 +140,18 @@ const handlers = ActionRpcs.toLayer(
   Layer.provide(NodeFileSystem.layer)
 );
 
-const feedbackAudit = FeedbackAuditRpcs.toLayer(
+const modelFeedback = ModelFeedbackRpcs.toLayer(
   Effect.gen(function* () {
     const send = yield* kubeTransport;
     const actors = yield* operatorActors;
     return {
-      RecordEmailFeedback: Effect.fnUntraced(function* (entry) {
+      StoreEmailFeedback: Effect.fnUntraced(function* (entry) {
         const actor = yield* ActionActor;
         if (!actors.has(actor)) {
           return yield* actionFailure("forbidden");
         }
-        yield* appendActionAudit(send, {
-          ...entry,
-          action: "FlagEmailFeedback",
-          actor,
-          at: new Date(yield* Clock.currentTimeMillis).toISOString(),
-        });
-        return true as const;
-      }),
+        return yield* storeEmailFeedback(send, actor, entry);
+      }, Effect.uninterruptible),
     };
   })
 ).pipe(
@@ -181,11 +179,11 @@ export const actionExecutor = HttpRouter.serve(
     ),
     RpcServer.layerHttp({
       disableTracing: true,
-      group: FeedbackAuditRpcs,
-      path: "/rpc/actions/feedback-audit",
+      group: ModelFeedbackRpcs,
+      path: "/rpc/actions/model-feedback",
       protocol: "http",
     }).pipe(
-      Layer.provide(feedbackAudit),
+      Layer.provide(modelFeedback),
       Layer.provide(actionCallerLayer),
       Layer.provide(
         Layer.succeed(RpcSerialization.RpcSerialization, actionSerialization)

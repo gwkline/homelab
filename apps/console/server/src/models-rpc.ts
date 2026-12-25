@@ -20,8 +20,8 @@ export const modelsLive = Layer.merge(
 
 const handlers = ModelsRpcs.toLayer(
   Effect.gen(function* () {
-    const { classify, generate, list, saveFeedback } = yield* ModelInference;
-    const { audit, isOperator } = yield* ModelFeedbackOperator;
+    const { classify, generate, list } = yield* ModelInference;
+    const { enabled, isOperator, save } = yield* ModelFeedbackOperator;
     const predictions = new WeakMap<
       Rpc.ServerClient,
       Pick<typeof EmailPrediction.Type, "label" | "model_version">
@@ -46,6 +46,7 @@ const handlers = ModelsRpcs.toLayer(
           Effect.map(([registry, feedbackAllowed]) => ({
             ...registry,
             feedbackAllowed,
+            feedbackEnabled: enabled,
           }))
         ),
       SaveEmailFeedback: Effect.fnUntraced(function* (
@@ -62,22 +63,11 @@ const handlers = ModelsRpcs.toLayer(
         ) {
           return "invalid" as const;
         }
-        const record = {
-          correctLabel: feedback.correctLabel,
+        return yield* save(headers, {
+          ...feedback,
           id: randomUUID(),
           modelVersion: prediction.model_version,
-        };
-        if (!(yield* audit(headers, { ...record, phase: "requested" }))) {
-          return "audit-unavailable" as const;
-        }
-        const status = yield* saveFeedback(feedback);
-        const recorded = yield* audit(headers, {
-          ...record,
-          phase: status === "saved" ? "succeeded" : "failed",
         });
-        return status === "saved" && !recorded
-          ? ("saved-unaudited" as const)
-          : status;
       }, Effect.uninterruptible),
     };
   })

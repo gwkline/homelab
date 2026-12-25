@@ -437,6 +437,16 @@ const PodSpec = Struct({
       })
     )
   ),
+  topologySpreadConstraints: optional(
+    List(
+      Struct({
+        labelSelector: Selector,
+        maxSkew: Int,
+        topologyKey: String,
+        whenUnsatisfiable: Schema.Literals(["DoNotSchedule", "ScheduleAnyway"]),
+      })
+    )
+  ),
   volumes: optional(
     List(
       Schema.Union([
@@ -498,6 +508,10 @@ const Deployment = resource("apps/v1", "Deployment", {
     ...workloadFields,
   }),
 });
+const PodDisruptionBudget = resource("policy/v1", "PodDisruptionBudget", {
+  spec: Struct({ maxUnavailable: Int, selector: Selector }),
+});
+const Lease = resource("coordination.k8s.io/v1", "Lease", {});
 const StatefulSet = resource("apps/v1", "StatefulSet", {
   spec: Struct({
     replicas: Int,
@@ -609,6 +623,8 @@ const Manifest = Schema.Union([
   ValidatingAdmissionPolicyBinding,
   PriorityClass,
   Deployment,
+  PodDisruptionBudget,
+  Lease,
   StatefulSet,
   DaemonSet,
   CronJob,
