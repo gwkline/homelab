@@ -1,6 +1,7 @@
 import { performance } from "node:perf_hooks";
 
 import { Effect } from "effect";
+import * as Schema from "effect/Schema";
 
 import {
   DEFAULT_RRF_K,
@@ -17,6 +18,7 @@ import type { EvalQuery } from "./fixtures.ts";
 import {
   citationAccuracyAtK,
   meanMetricSet,
+  MetricSetSchema,
   metricsFor,
   noAnswerCorrectness,
 } from "./metrics.ts";
@@ -27,18 +29,25 @@ import { buildBm25Index, channelScores, topIdsAboveThreshold } from "./rank.ts";
 export const EVAL_K = 5;
 
 export const STRATEGIES = ["bm25-only", "vector-only", "fused"] as const;
-export type StrategyName = (typeof STRATEGIES)[number];
+export const StrategyNameSchema = Schema.Literals(STRATEGIES);
+export type StrategyName = typeof StrategyNameSchema.Type;
 
 /** Retrieval configuration recorded with every run so runs stay comparable. */
-export interface RetrievalConfig {
-  k: number;
-  rrfK: number;
-  windowSize: number;
-  abstainBelow: { bm25: number; vector: number };
+export const RetrievalConfigSchema = Schema.Struct({
+  abstainBelow: Schema.mutableKey(
+    Schema.Struct({
+      bm25: Schema.mutableKey(Schema.Number),
+      vector: Schema.mutableKey(Schema.Number),
+    })
+  ),
+  k: Schema.mutableKey(Schema.Number),
+  rrfK: Schema.mutableKey(Schema.Number),
+  vectorCandidateCount: Schema.mutableKey(Schema.Number),
   /** HNSW `ef_search` for the vector channel. */
-  vectorEfSearch: number;
-  vectorCandidateCount: number;
-}
+  vectorEfSearch: Schema.mutableKey(Schema.Number),
+  windowSize: Schema.mutableKey(Schema.Number),
+});
+export type RetrievalConfig = typeof RetrievalConfigSchema.Type;
 
 export const DEFAULT_RETRIEVAL_CONFIG: RetrievalConfig = {
   // bm25 floor 0: any real term evidence counts. vector floor 0.2: tuned
@@ -73,16 +82,22 @@ export const topKFor = (
     .map((candidate) => candidate.chunkId);
 };
 
-export interface StrategyReport {
-  strategy: StrategyName;
-  perQuery: Record<string, MetricSet>;
-  aggregate: MetricSet;
-}
+export const StrategyReportSchema = Schema.Struct({
+  aggregate: Schema.mutableKey(MetricSetSchema),
+  perQuery: Schema.mutableKey(
+    Schema.Record(Schema.String, Schema.mutableKey(MetricSetSchema))
+  ),
+  strategy: Schema.mutableKey(StrategyNameSchema),
+});
+export type StrategyReport = typeof StrategyReportSchema.Type;
 
-export interface ComparisonReport {
-  k: number;
-  strategies: StrategyReport[];
-}
+export const ComparisonReportSchema = Schema.Struct({
+  k: Schema.mutableKey(Schema.Number),
+  strategies: Schema.mutableKey(
+    Schema.mutable(Schema.Array(StrategyReportSchema))
+  ),
+});
+export type ComparisonReport = typeof ComparisonReportSchema.Type;
 
 /** Compare BM25-only, vector-only, and fused retrieval over the fixtures. */
 export const compareChannels = (
@@ -157,30 +172,42 @@ export const corpusTopKFor = (
     .map((candidate) => candidate.chunkId);
 };
 
-export interface CorpusQueryResult {
-  queryId: string;
-  returned: string[];
-  abstained: boolean;
-  metrics: MetricSet;
-  citationAccuracy: number;
-  latencyMs: number;
-}
+const CorpusQueryResultSchema = Schema.Struct({
+  abstained: Schema.mutableKey(Schema.Boolean),
+  citationAccuracy: Schema.mutableKey(Schema.Number),
+  latencyMs: Schema.mutableKey(Schema.Number),
+  metrics: Schema.mutableKey(MetricSetSchema),
+  queryId: Schema.mutableKey(Schema.String),
+  returned: Schema.mutableKey(Schema.mutable(Schema.Array(Schema.String))),
+});
+export type CorpusQueryResult = typeof CorpusQueryResultSchema.Type;
 
-export interface CorpusStrategyReport {
-  strategy: StrategyName;
+export const CorpusStrategyReportSchema = Schema.Struct({
   /** Averaged over answerable queries only. */
-  aggregate: MetricSet;
-  citationAccuracy: number;
-  noAnswerCorrectRate: number;
-  latencyMs: { mean: number; max: number };
-  perQuery: Record<string, CorpusQueryResult>;
-}
+  aggregate: Schema.mutableKey(MetricSetSchema),
+  citationAccuracy: Schema.mutableKey(Schema.Number),
+  latencyMs: Schema.mutableKey(
+    Schema.Struct({
+      max: Schema.mutableKey(Schema.Number),
+      mean: Schema.mutableKey(Schema.Number),
+    })
+  ),
+  noAnswerCorrectRate: Schema.mutableKey(Schema.Number),
+  perQuery: Schema.mutableKey(
+    Schema.Record(Schema.String, Schema.mutableKey(CorpusQueryResultSchema))
+  ),
+  strategy: Schema.mutableKey(StrategyNameSchema),
+});
+export type CorpusStrategyReport = typeof CorpusStrategyReportSchema.Type;
 
-export interface CorpusReport {
-  k: number;
-  retrievalConfig: RetrievalConfig;
-  strategies: CorpusStrategyReport[];
-}
+export const CorpusReportSchema = Schema.Struct({
+  k: Schema.mutableKey(Schema.Number),
+  retrievalConfig: Schema.mutableKey(RetrievalConfigSchema),
+  strategies: Schema.mutableKey(
+    Schema.mutable(Schema.Array(CorpusStrategyReportSchema))
+  ),
+});
+export type CorpusReport = typeof CorpusReportSchema.Type;
 
 const mean = (values: number[]): number =>
   values.length === 0

@@ -319,8 +319,18 @@ const describeHttpError = (error: unknown): string => {
   return "request failed";
 };
 
-// The [log] lines of a tools/call result: content[0].text holds the
-// console.log lines prefixed with "[log] ".
+const parseObject = (text: string): JsonObject | null => {
+  try {
+    const obj: unknown = JSON.parse(text);
+    return isRecord(obj) ? obj : null;
+  } catch {
+    return null;
+  }
+};
+
+// The logged objects of a tools/call result. v2's execute answers one JSON
+// envelope in content[0].text, {status, execution: {ok, logs, error}}, with
+// one logs entry per console.log call; other text is the console output.
 const logsFromResult = (
   result: JsonObject,
   code: string
@@ -337,7 +347,26 @@ const logsFromResult = (
         `executor: empty result for call: ${code.slice(0, 80)}`
       );
     }
-    const logs = extractLogs(text);
+    const outcome = parseObject(text);
+    let logs: readonly JsonObject[];
+    if (typeof outcome?.status === "string") {
+      const { execution } = outcome;
+      if (!isRecord(execution)) {
+        return yield* failure(`executor: execution ${outcome.status}`);
+      }
+      if (execution.ok !== true) {
+        const error = isRecord(execution.error) ? execution.error : {};
+        return yield* failure(
+          `executor: execution failed: ${String(error.message).slice(0, 160)}`
+        );
+      }
+      const entries = Array.isArray(execution.logs) ? execution.logs : [];
+      logs = entries
+        .map((entry) => parseObject(String(entry)))
+        .filter(isRecord);
+    } else {
+      logs = extractLogs(text);
+    }
     if (logs.length === 0) {
       return yield* failure(`executor: no [log] output: ${text.slice(-300)}`);
     }
@@ -361,178 +390,188 @@ const scanBatchModifyLogs = (
     return yield* failure("batchModify: no result object");
   });
 
+// A connected MCP session against the Executor: raw tools/call plus the
+// sandbox-code runner that parses what the code logged.
+export const connectExecutor = Effect.gen(function* connect() {
+  const url = yield* Config.String("EXECUTOR_URL").pipe(
+    Config.withDefault(DEFAULT_EXECUTOR_URL)
+  );
+  const envToken = yield* Config.option(Config.String("EXECUTOR_TOKEN"));
+  const home = yield* Config.String("HOME").pipe(Config.withDefault(""));
+  const fs = yield* FileSystem.FileSystem;
+  const http = yield* HttpClient.HttpClient;
+
+  const session: Session = { calls: 0, sessionId: null, token: "" };
+
+  // Raw JSON-RPC exchange: returns the body text and content type and
+  // records any Mcp-Session-Id the server hands back. Never decodes
+  // the body — notifications/initialized answers with an empty 202.
+  const rpc = (
+    method: string,
+    params?: unknown
+  ): Effect.Effect<
+    { contentType: string; raw: string; sessionId: string | null },
+    TriageError
+  > =>
+    Effect.gen(function* call() {
+      const payload: JsonObject = { id: 1, jsonrpc: "2.0", method };
+      if (params !== undefined) {
+        payload.params = params;
+      }
+      const headers: Record<string, string> = {
+        accept: "application/json, text/event-stream",
+        authorization: `Bearer ${session.token}`,
+        "content-type": "application/json",
+      };
+      if (session.sessionId !== null) {
+        headers["mcp-session-id"] = session.sessionId;
+      }
+      const base = HttpClientRequest.make("POST")(url).pipe(
+        HttpClientRequest.setHeaders(headers)
+      );
+      const request = yield* HttpClientRequest.bodyJson(base, payload).pipe(
+        Effect.mapError(() => failure("executor: request encode failed"))
+      );
+      const response = yield* http.execute(request).pipe(
+        Effect.timeout(`${CALL_TIMEOUT_SECONDS} seconds`),
+        Effect.mapError((error) => {
+          const message =
+            error._tag === "TimeoutError"
+              ? `executor ${method} timed out after ${CALL_TIMEOUT_SECONDS}s`
+              : `executor ${method} ${describeHttpError(error)}`;
+          return failure(message);
+        })
+      );
+      const raw = yield* response.text.pipe(
+        Effect.mapError(() => failure(`executor ${method}: body read failed`))
+      );
+      const contentType = Option.getOrElse(
+        Headers.get(response.headers, "content-type"),
+        () => ""
+      );
+      const sessionId = Option.getOrUndefined(
+        Headers.get(response.headers, "mcp-session-id")
+      );
+      return { contentType, raw, sessionId: sessionId ?? null };
+    });
+
+  // MCP handshake: initialize, capture the Mcp-Session-Id header and
+  // echo it on later calls; then notifications/initialized (empty 202
+  // body — never JSON-decoded).
+  const handshake = Effect.fnUntraced(function* handshake() {
+    session.sessionId = null;
+    const init = yield* rpc("initialize", {
+      capabilities: {},
+      clientInfo: { name: "email-triage", version: "1.0" },
+      protocolVersion: "2025-06-18",
+    });
+    parseRpcResult(init.raw, init.contentType);
+    if (init.sessionId !== null) {
+      session.sessionId = init.sessionId;
+    }
+    yield* rpc("notifications/initialized");
+  });
+
+  // tools/call with session rotation: long-lived MCP sessions degrade,
+  // so rotate to a fresh handshake every 20 calls.
+  const callRaw = (
+    name: string,
+    args: JsonObject
+  ): Effect.Effect<JsonObject, TriageError> =>
+    Effect.gen(function* toolsCall() {
+      session.calls += 1;
+      if (session.calls % ROTATE_EVERY_CALLS === 0) {
+        yield* handshake();
+      }
+      const answer = yield* rpc("tools/call", { arguments: args, name });
+      return parseRpcResult(answer.raw, answer.contentType);
+    });
+
+  // Execute TS; fail on any {error: ...} result object the code logged
+  // (a batch/ids payload or an ok result never is one).
+  const runCode = (
+    code: string
+  ): Effect.Effect<readonly JsonObject[], TriageError> =>
+    callRaw("execute", { code }).pipe(
+      Effect.flatMap((result) => logsFromResult(result, code)),
+      Effect.flatMap((logs) => {
+        for (const obj of logs) {
+          if (
+            "error" in obj &&
+            !("batch" in obj) &&
+            !("ids" in obj) &&
+            !("ok" in obj)
+          ) {
+            return Effect.fail(failure(String(obj.error).slice(0, 160)));
+          }
+        }
+        return Effect.succeed(logs);
+      })
+    );
+
+  // Connect: try every candidate token until one handshakes; the
+  // bearer is never printed.
+  const readOptional = (path: string): Effect.Effect<string | null> =>
+    fs.exists(path).pipe(
+      Effect.orElseSucceed(() => false),
+      Effect.flatMap((exists) =>
+        exists
+          ? fs.readFileString(path).pipe(Effect.orElseSucceed(() => null))
+          : Effect.succeed(null)
+      )
+    );
+  const defaultConfig = yield* readOptional(`${home}/.hermes/config.yaml`);
+  const profileConfig = yield* readOptional(
+    `${home}/.hermes/profiles/homelab/config.yaml`
+  );
+  const candidates = executorTokenCandidates(
+    envToken._tag === "Some" ? envToken.value : undefined,
+    defaultConfig,
+    profileConfig
+  );
+  if (candidates.length === 0) {
+    return yield* failure(
+      "no executor token found in env or config.yaml files"
+    );
+  }
+  let lastFailure = "";
+  for (const token of candidates) {
+    session.token = token;
+    const connected = yield* Effect.exit(handshake());
+    if (Exit.isSuccess(connected)) {
+      break;
+    }
+    const squashed = Cause.squash(connected.cause);
+    lastFailure =
+      squashed instanceof TriageError
+        ? squashed.message.slice(0, 100)
+        : "handshake failed";
+    if (candidates.indexOf(token) === candidates.length - 1) {
+      return yield* failure(
+        `executor unreachable with ${candidates.length} token(s) ` +
+          `(${lastFailure})`
+      );
+    }
+  }
+
+  return { callRaw, runCode };
+});
+
+export const findBatch = (
+  logs: readonly JsonObject[]
+): readonly JsonObject[] => {
+  for (const obj of logs) {
+    if (Array.isArray(obj.batch)) {
+      return obj.batch.filter(isRecord);
+    }
+  }
+  return [];
+};
+
 export const ExecutorGmail = Layer.effect(
   GmailTransport,
   Effect.gen(function* buildExecutorTransport() {
-    const url = yield* Config.String("EXECUTOR_URL").pipe(
-      Config.withDefault(DEFAULT_EXECUTOR_URL)
-    );
-    const envToken = yield* Config.option(Config.String("EXECUTOR_TOKEN"));
-    const home = yield* Config.String("HOME").pipe(Config.withDefault(""));
-    const fs = yield* FileSystem.FileSystem;
-    const http = yield* HttpClient.HttpClient;
-
-    const session: Session = { calls: 0, sessionId: null, token: "" };
-
-    // Raw JSON-RPC exchange: returns the body text and content type and
-    // records any Mcp-Session-Id the server hands back. Never decodes
-    // the body — notifications/initialized answers with an empty 202.
-    const rpc = (
-      method: string,
-      params?: unknown
-    ): Effect.Effect<
-      { contentType: string; raw: string; sessionId: string | null },
-      TriageError
-    > =>
-      Effect.gen(function* call() {
-        const payload: JsonObject = { id: 1, jsonrpc: "2.0", method };
-        if (params !== undefined) {
-          payload.params = params;
-        }
-        const headers: Record<string, string> = {
-          accept: "application/json, text/event-stream",
-          authorization: `Bearer ${session.token}`,
-          "content-type": "application/json",
-        };
-        if (session.sessionId !== null) {
-          headers["mcp-session-id"] = session.sessionId;
-        }
-        const base = HttpClientRequest.make("POST")(url).pipe(
-          HttpClientRequest.setHeaders(headers)
-        );
-        const request = yield* HttpClientRequest.bodyJson(base, payload).pipe(
-          Effect.mapError(() => failure("executor: request encode failed"))
-        );
-        const response = yield* http.execute(request).pipe(
-          Effect.timeout(`${CALL_TIMEOUT_SECONDS} seconds`),
-          Effect.mapError((error) => {
-            const message =
-              error._tag === "TimeoutError"
-                ? `executor ${method} timed out after ${CALL_TIMEOUT_SECONDS}s`
-                : `executor ${method} ${describeHttpError(error)}`;
-            return failure(message);
-          })
-        );
-        const raw = yield* response.text.pipe(
-          Effect.mapError(() => failure(`executor ${method}: body read failed`))
-        );
-        const contentType = Option.getOrElse(
-          Headers.get(response.headers, "content-type"),
-          () => ""
-        );
-        const sessionId = Option.getOrUndefined(
-          Headers.get(response.headers, "mcp-session-id")
-        );
-        return { contentType, raw, sessionId: sessionId ?? null };
-      });
-
-    // MCP handshake: initialize, capture the Mcp-Session-Id header and
-    // echo it on later calls; then notifications/initialized (empty 202
-    // body — never JSON-decoded).
-    const handshake = Effect.fnUntraced(function* handshake() {
-      session.sessionId = null;
-      const init = yield* rpc("initialize", {
-        capabilities: {},
-        clientInfo: { name: "email-triage", version: "1.0" },
-        protocolVersion: "2025-06-18",
-      });
-      parseRpcResult(init.raw, init.contentType);
-      if (init.sessionId !== null) {
-        session.sessionId = init.sessionId;
-      }
-      yield* rpc("notifications/initialized");
-    });
-
-    // tools/call with session rotation: long-lived MCP sessions degrade,
-    // so rotate to a fresh handshake every 20 calls.
-    const callRaw = (
-      name: string,
-      args: JsonObject
-    ): Effect.Effect<JsonObject, TriageError> =>
-      Effect.gen(function* toolsCall() {
-        session.calls += 1;
-        if (session.calls % ROTATE_EVERY_CALLS === 0) {
-          yield* handshake();
-        }
-        const answer = yield* rpc("tools/call", { arguments: args, name });
-        return parseRpcResult(answer.raw, answer.contentType);
-      });
-
-    // Execute TS; fail on any {error: ...} result object the code logged
-    // (a batch/ids payload or an ok result never is one).
-    const runCode = (
-      code: string
-    ): Effect.Effect<readonly JsonObject[], TriageError> =>
-      callRaw("execute", { code }).pipe(
-        Effect.flatMap((result) => logsFromResult(result, code)),
-        Effect.flatMap((logs) => {
-          for (const obj of logs) {
-            if (
-              "error" in obj &&
-              !("batch" in obj) &&
-              !("ids" in obj) &&
-              !("ok" in obj)
-            ) {
-              return Effect.fail(failure(String(obj.error).slice(0, 160)));
-            }
-          }
-          return Effect.succeed(logs);
-        })
-      );
-
-    // Connect: try every candidate token until one handshakes; the
-    // bearer is never printed.
-    const readOptional = (path: string): Effect.Effect<string | null> =>
-      fs.exists(path).pipe(
-        Effect.orElseSucceed(() => false),
-        Effect.flatMap((exists) =>
-          exists
-            ? fs.readFileString(path).pipe(Effect.orElseSucceed(() => null))
-            : Effect.succeed(null)
-        )
-      );
-    const defaultConfig = yield* readOptional(`${home}/.hermes/config.yaml`);
-    const profileConfig = yield* readOptional(
-      `${home}/.hermes/profiles/homelab/config.yaml`
-    );
-    const candidates = executorTokenCandidates(
-      envToken._tag === "Some" ? envToken.value : undefined,
-      defaultConfig,
-      profileConfig
-    );
-    if (candidates.length === 0) {
-      return yield* failure(
-        "no executor token found in env or config.yaml files"
-      );
-    }
-    let lastFailure = "";
-    for (const token of candidates) {
-      session.token = token;
-      const connected = yield* Effect.exit(handshake());
-      if (Exit.isSuccess(connected)) {
-        break;
-      }
-      const squashed = Cause.squash(connected.cause);
-      lastFailure =
-        squashed instanceof TriageError
-          ? squashed.message.slice(0, 100)
-          : "handshake failed";
-      if (candidates.indexOf(token) === candidates.length - 1) {
-        return yield* failure(
-          `executor unreachable with ${candidates.length} token(s) ` +
-            `(${lastFailure})`
-        );
-      }
-    }
-
-    const findBatch = (logs: readonly JsonObject[]): readonly JsonObject[] => {
-      for (const obj of logs) {
-        if (Array.isArray(obj.batch)) {
-          return obj.batch.filter(isRecord);
-        }
-      }
-      return [];
-    };
+    const { callRaw, runCode } = yield* connectExecutor;
 
     const service: GmailTransportService = {
       // ONE modify removing INBOX from the plan's threads, through the
