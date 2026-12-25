@@ -13,7 +13,8 @@ const spaceRun = new RegExp(`${pythonSpace}+`, "gu");
 export const stripStart = (text: string) => text.replace(leadingSpace, "");
 export const strip = (text: string) =>
   stripStart(text).replace(trailingSpace, "");
-export const normalize = (text: string) => strip(text).replace(spaceRun, " ");
+export const normalize = (text: string) =>
+  strip(text).replaceAll(spaceRun, " ");
 
 class InvalidUtf8 extends Data.TaggedError("InvalidUtf8")<{
   message: string;

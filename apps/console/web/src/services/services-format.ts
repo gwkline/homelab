@@ -86,10 +86,7 @@ export const missingServiceText = (
   return "This service is not currently observed.";
 };
 
-export const serviceNeedsRetry = (
-  watch: ServicesWatch | null,
-  state: string
-) =>
+export const serviceNeedsRetry = (watch: ServicesWatch | null, state: string) =>
   watch === null
     ? state === "down" || state === "denied"
     : state === "down" || watch.servicesStatus !== "live";
