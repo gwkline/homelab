@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { createPgPool } from "../src/pg-pool.ts";
+import { createPgPool } from "../src/shared/pg-pool.ts";
 
 test("the pool carries its limits and survives an idle client's error", async () => {
   const errors: Error[] = [];

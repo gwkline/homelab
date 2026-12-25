@@ -17,12 +17,12 @@ import type { GitSourceManifest } from "../../src/git-source.ts";
 import { GitSourceManifestSchema } from "../../src/git/sync.ts";
 import { processDocumentVersion } from "../../src/ingest.ts";
 import type { DocumentIngestOutcome } from "../../src/ingest.ts";
-import type { PgPool } from "../../src/pg-client.ts";
-import { withTransaction } from "../../src/pg-client.ts";
 import {
   buildChunkSupersede,
   buildDocumentTombstone,
 } from "../../src/schema.ts";
+import type { PgPool } from "../../src/shared/pg-transaction.ts";
+import { withTransaction } from "../../src/shared/pg-transaction.ts";
 import type { GitManifestStore } from "./git-sync.ts";
 import type {
   PipelineDocument,

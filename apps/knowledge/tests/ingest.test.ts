@@ -22,8 +22,8 @@ import {
   processDocumentVersion,
 } from "../src/ingest.ts";
 import type { ChunkUpsertRow, IngestDocumentVersion } from "../src/ingest.ts";
-import type { PgClient, PgPool } from "../src/pg-client.ts";
 import { EMBEDDING_DIMENSIONS } from "../src/pgvector.ts";
+import type { PgClient, PgPool } from "../src/shared/pg-transaction.ts";
 import { fakePool } from "./fake-pool.ts";
 import type { FakePool } from "./fake-pool.ts";
 

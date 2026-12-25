@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { PgClient, PgPool } from "../src/pg-client.ts";
 import {
   buildBackfillCountQuery,
   buildEfSearchStatement,
@@ -24,6 +23,7 @@ import {
   withPgvectorClientFromEnv,
 } from "../src/pgvector.ts";
 import { migrateKnowledgeSchema } from "../src/schema.ts";
+import type { PgClient, PgPool } from "../src/shared/pg-transaction.ts";
 import { fakePool } from "./fake-pool.ts";
 import type { FakePool } from "./fake-pool.ts";
 import { insertChunkFixtures } from "./live-fixtures.ts";

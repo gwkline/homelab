@@ -1,5 +1,9 @@
-import assert from "node:assert/strict";
-import { test } from "node:test";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { expect, it } from "@effect/vitest";
 
 import { selectImages } from "./image-scope.ts";
 
@@ -29,44 +33,39 @@ const dirs = (paths: string[] | null, before?: unknown, after?: unknown) =>
     (ref: string) => JSON.stringify(ref === "base" ? before : after) ?? ""
   ).map(({ dir }) => dir);
 
-test("image scope follows context inputs rather than Dockerfile directories", () => {
-  assert.deepEqual(dirs(["apps/a/tsconfig.json", "apps/b/main.test.ts"]), []);
-  assert.deepEqual(dirs(["apps/a/main.ts"]), ["apps/a"]);
-  assert.deepEqual(dirs(["packages/process/src/live.ts"]), ["apps/a"]);
-  assert.deepEqual(dirs(["apps/b/new-module.ts"]), ["apps/b"]);
-  assert.deepEqual(dirs(["images/c/Dockerfile"]), ["images/c"]);
-  assert.deepEqual(dirs(["apps/b/Dockerfile.dockerignore"]), ["apps/b"]);
-  assert.deepEqual(
-    dirs([".dockerignore"]),
-    images.map(({ dir }) => dir)
+it("image scope follows context inputs rather than Dockerfile directories", () => {
+  expect(dirs(["apps/a/tsconfig.json", "apps/b/main.test.ts"])).toStrictEqual(
+    []
   );
-  assert.deepEqual(
-    dirs(null),
-    images.map(({ dir }) => dir)
-  );
+  expect(dirs(["apps/a/main.ts"])).toStrictEqual(["apps/a"]);
+  expect(dirs(["packages/process/src/live.ts"])).toStrictEqual(["apps/a"]);
+  expect(dirs(["apps/b/new-module.ts"])).toStrictEqual(["apps/b"]);
+  expect(dirs(["images/c/Dockerfile"])).toStrictEqual(["images/c"]);
+  expect(dirs(["apps/b/Dockerfile.dockerignore"])).toStrictEqual(["apps/b"]);
+  expect(dirs([".dockerignore"])).toStrictEqual(images.map(({ dir }) => dir));
+  expect(dirs(null)).toStrictEqual(images.map(({ dir }) => dir));
 });
 
-test("CI-only root scripts do not invalidate dependency installs", () => {
+it("CI-only root scripts do not invalidate dependency installs", () => {
   const before = { dependencies: { foo: "1.0.0" }, scripts: { test: "old" } };
   const after = {
     ...before,
     scripts: { test: "new", "test:ci": "node --test" },
   };
-  assert.deepEqual(dirs(["package.json"], before, after), []);
-  assert.deepEqual(
+  expect(dirs(["package.json"], before, after)).toStrictEqual([]);
+  expect(
     dirs(["package.json"], before, {
       ...after,
       dependencies: { foo: "2.0.0" },
-    }),
-    ["apps/a", "apps/b"]
-  );
-  assert.deepEqual(dirs(["package.json"], undefined, after), [
+    })
+  ).toStrictEqual(["apps/a", "apps/b"]);
+  expect(dirs(["package.json"], undefined, after)).toStrictEqual([
     "apps/a",
     "apps/b",
   ]);
 });
 
-test("scope v3 workspace-only lock changes to copied manifests, not shared resolutions", () => {
+it("scope v3 workspace-only lock changes to copied manifests, not shared resolutions", () => {
   const before = {
     lockfileVersion: 3,
     packages: {
@@ -80,17 +79,16 @@ test("scope v3 workspace-only lock changes to copied manifests, not shared resol
     ...before,
     packages: { ...before.packages, "apps/a": { dependencies: {} } },
   };
-  assert.deepEqual(dirs(["package-lock.json"], before, after), ["apps/a"]);
-  assert.deepEqual(
+  expect(dirs(["package-lock.json"], before, after)).toStrictEqual(["apps/a"]);
+  expect(
     dirs(["package-lock.json"], before, {
       ...after,
       packages: { ...after.packages, "node_modules/foo": { version: "2.0.0" } },
-    }),
-    ["apps/a", "apps/b"]
-  );
+    })
+  ).toStrictEqual(["apps/a", "apps/b"]);
 });
 
-test("unrecognized context sources stay conservative", () => {
+it("unrecognized context sources stay conservative", () => {
   const wildcard = {
     dir: "apps/wildcard",
     dockerfile: "COPY packages/* /app/",
@@ -99,8 +97,65 @@ test("unrecognized context sources stay conservative", () => {
     dir: "apps/bind",
     dockerfile: "RUN --mount=type=bind,source=data,target=/data cat /data",
   };
-  assert.deepEqual(
-    selectImages([wildcard, bind], ["data"], () => ""),
-    [wildcard, bind]
-  );
+  expect(selectImages([wildcard, bind], ["data"], () => "")).toStrictEqual([
+    wildcard,
+    bind,
+  ]);
 });
+
+it(
+  "image scope CLI selects changed inputs, handles an empty diff and falls back when Git fails",
+  { timeout: 30_000 },
+  (t) => {
+    const cwd = mkdtempSync(path.join(tmpdir(), "image-scope-test-"));
+    t.onTestFinished(() => rmSync(cwd, { force: true, recursive: true }));
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd, stdio: "pipe" });
+    const commit = (message: string) =>
+      git(
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.test",
+        "commit",
+        "-qm",
+        message
+      );
+    git("init", "-q");
+    for (const dir of ["apps/a", "images/b"]) {
+      mkdirSync(path.join(cwd, dir), { recursive: true });
+      writeFileSync(
+        path.join(cwd, dir, "Dockerfile"),
+        `COPY ${dir}/input /app/`
+      );
+      writeFileSync(path.join(cwd, dir, "input"), "before");
+    }
+    git("add", "apps/a", "images/b");
+    commit("base");
+    writeFileSync(path.join(cwd, "apps/a/input"), "after");
+    git("add", "apps/a/input");
+    commit("change");
+
+    const run = (base: string) => {
+      const child = spawnSync(
+        process.execPath,
+        [path.join(import.meta.dirname, "image-scope.ts"), base],
+        { cwd, encoding: "utf-8" }
+      );
+      expect(child.status, child.stderr).toBe(0);
+      return {
+        images: JSON.parse(child.stdout) as unknown,
+        warning: child.stderr,
+      };
+    };
+    const a = { dir: "apps/a", name: "a" };
+    const b = { dir: "images/b", name: "b" };
+    expect(run("HEAD~1")).toStrictEqual({ images: [a], warning: "" });
+    expect(run("HEAD")).toStrictEqual({ images: [], warning: "" });
+    expect(run("")).toStrictEqual({ images: [a, b], warning: "" });
+    expect(run("missing-ref")).toStrictEqual({
+      images: [a, b],
+      warning: "Base diff unavailable; rebuilding all images\n",
+    });
+  }
+);
