@@ -340,8 +340,8 @@ jobs:
       - run: ./scripts/verify.sh
         env:
           VERIFY_DEPLOYER: ${{ steps.scope.outputs.deployer }}
-      - name: Secret scan (git history, first-parent mainline)
-        run: gitleaks git --log-opts=--first-parent --config .gitleaks.toml --redact
+          # Secret scan of the first-parent mainline, beside the other checks.
+          VERIFY_HISTORY_SCAN: "true"
 
   typescript-fixtures:
     needs: [changes]
