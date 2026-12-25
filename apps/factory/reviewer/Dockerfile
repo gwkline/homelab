@@ -1,14 +1,20 @@
 # Factory reviewer: GitHub-as-ledger poller, no model API.
+FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS fetch-pinned-build
+WORKDIR /src
+COPY package.json package-lock.json ./
+COPY packages/process/package.json packages/process/
+RUN npm ci -w packages/process --include-workspace-root --ignore-scripts --no-audit --no-fund
+COPY tools/fetch-pinned/src/ tools/fetch-pinned/src/
+RUN ./node_modules/.bin/esbuild tools/fetch-pinned/src/main.ts --bundle --platform=node --target=node24 --format=esm --outfile=/fetch-pinned.mjs
+
 FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
       ca-certificates curl jq git python3 openssh-client \
   && rm -rf /var/lib/apt/lists/*
 
-COPY apps/shared/install-gh.sh /usr/local/lib/install-gh.sh
-RUN sh /usr/local/lib/install-gh.sh
-COPY apps/shared/install-kubectl.sh /usr/local/lib/install-kubectl.sh
-RUN sh /usr/local/lib/install-kubectl.sh
+RUN --mount=type=bind,from=fetch-pinned-build,source=/fetch-pinned.mjs,target=/tmp/fetch-pinned.mjs \
+  node --use-env-proxy --use-system-ca /tmp/fetch-pinned.mjs install gh kubectl
 
 WORKDIR /app
 COPY package.json package-lock.json ./

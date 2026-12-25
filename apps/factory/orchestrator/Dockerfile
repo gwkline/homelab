@@ -10,6 +10,8 @@ COPY packages/process/src/ packages/process/src/
 COPY apps/factory/orchestrator/reclaimer.ts apps/factory/orchestrator/
 RUN ./node_modules/.bin/esbuild apps/factory/orchestrator/reclaimer.ts \
   --bundle --platform=node --target=node24 --format=esm --outfile=/reclaimer.mjs
+COPY tools/fetch-pinned/src/ tools/fetch-pinned/src/
+RUN ./node_modules/.bin/esbuild tools/fetch-pinned/src/main.ts --bundle --platform=node --target=node24 --format=esm --outfile=/fetch-pinned.mjs
 
 FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54
 RUN apt-get update \
@@ -18,10 +20,8 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/*
 RUN ln -s /usr/bin/git /usr/local/bin/git
 
-COPY apps/shared/install-kubectl.sh /usr/local/lib/install-kubectl.sh
-RUN sh /usr/local/lib/install-kubectl.sh
-COPY apps/shared/install-gh.sh /usr/local/lib/install-gh.sh
-RUN sh /usr/local/lib/install-gh.sh
+RUN --mount=type=bind,from=reclaimer-build,source=/fetch-pinned.mjs,target=/tmp/fetch-pinned.mjs \
+  node --use-env-proxy --use-system-ca /tmp/fetch-pinned.mjs install kubectl gh
 
 # Shared Factory lifecycle labels.
 COPY apps/factory/lib/labels.json /usr/local/lib/factory/
