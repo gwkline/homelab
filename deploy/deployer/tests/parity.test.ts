@@ -396,6 +396,42 @@ for (const [scenario, expected] of [
   });
 }
 
+for (const [scenario, skipped, reason] of [
+  ["stalled-crashloop", false, ""],
+  ["stalled-insufficient", false, ""],
+  ["stalled-node-notready", true, "node(s) not ready"],
+  ["stalled-volume-affinity", true, "volume node affinity conflict"],
+] as const) {
+  test(
+    `deployer dead-node rollout skip: ${scenario}`,
+    { timeout: 30_000 },
+    (t) => {
+      const tmp = mkdtempSync(path.join(tmpdir(), "deployer-stalled-"));
+      t.after(() => rmSync(tmp, { recursive: true, force: true }));
+      return runInProcess(tmp, scenario, "deploy", t.signal).then(
+        ({ status, stderr, stdout, trace }) => {
+          assert.match(trace, /"get","pods","-l","app=app","-o","json"/u);
+          if (skipped) {
+            assert.equal(status, 0, stderr);
+            assert.ok(
+              stdout.includes(
+                `skip agents/deployment/app: pods Pending on ${reason}; continuing without the rollout wait\n`
+              ),
+              stdout
+            );
+            assert.doesNotMatch(trace, /"rollout"/u);
+            assert.doesNotMatch(trace, /"patch","deployment\/app"/u);
+          } else {
+            assert.equal(status, 1, stderr);
+            assert.match(trace, /"rollout","status","deployment\/app"/u);
+            assert.ok(stderr.includes("fixture: rollout failed"), stderr);
+          }
+        }
+      );
+    }
+  );
+}
+
 for (const [scenario, time, expected] of [
   ["desktop-window-closed", "2026-01-01T07:59:59Z", "not submitted"],
   ["desktop-window-open", "2026-01-01T08:00:00Z", "applied"],
