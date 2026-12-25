@@ -118,12 +118,14 @@ const program = Effect.gen(function* verifyRuntime() {
     quiet(["network", "create", "--internal", network]),
     () => Effect.ignore(quiet(["network", "rm", network]))
   );
-  // Newest first, so the server goes before the services it depends on.
   const containers: string[] = [];
+  const servers: string[] = [];
   const removeStack = Effect.suspend(() =>
-    Effect.forEach(containers.splice(0), (id) => quiet(["rm", "-fv", id]), {
-      discard: true,
-    })
+    Effect.forEach(
+      [...servers.splice(0), ...containers.splice(0)],
+      (id) => quiet(["rm", "-fv", id]),
+      { discard: true }
+    )
   );
   yield* Effect.addFinalizer(() => Effect.ignore(removeStack));
   const work = yield* fs.makeTempDirectoryScoped();
@@ -142,7 +144,15 @@ const program = Effect.gen(function* verifyRuntime() {
   const postgresPull = yield* pull(postgres);
   const valkeyPull = yield* pull(valkey);
 
-  const create = (args: readonly string[]) =>
+  const cards = path.join(work, "cards");
+  const generateCards = yield* run([pilot, "create", cards], {
+    command: process.execPath,
+  }).pipe(
+    Effect.andThen(run(["-R", "a+rX", cards], { command: "chmod" })),
+    Effect.forkScoped
+  );
+
+  const create = (args: readonly string[], cleanup = containers) =>
     Effect.uninterruptible(
       run(
         [
@@ -160,7 +170,7 @@ const program = Effect.gen(function* verifyRuntime() {
           ...args,
         ],
         { stdout: "capture" }
-      ).pipe(Effect.tap((id) => Effect.sync(() => containers.unshift(id))))
+      ).pipe(Effect.tap((id) => Effect.sync(() => cleanup.unshift(id))))
     );
   const ready = (id: string, name: string, probe: string) =>
     Effect.gen(function* readyProgram() {
@@ -230,6 +240,15 @@ const program = Effect.gen(function* verifyRuntime() {
       "-e",
       "PGDATA=/var/lib/postgresql/19/docker",
       postgres,
+      "postgres",
+      "-c",
+      "config_file=/etc/postgresql/postgresql.conf",
+      "-c",
+      "fsync=off",
+      "-c",
+      "synchronous_commit=off",
+      "-c",
+      "full_page_writes=off",
     ]);
     yield* quiet(["start", db]);
     yield* ready(
@@ -256,7 +275,7 @@ const program = Effect.gen(function* verifyRuntime() {
   const policy = (db: string, name: string) =>
     run(["exec", db, ...psql("immich_app"), "-f", `/tmp/sql/${name}.sql`]);
 
-  const services = Effect.gen(function* servicesProgram() {
+  const startValkey = Effect.gen(function* startValkeyProgram() {
     yield* Fiber.join(valkeyPull);
     const cache = yield* create([
       "--network-alias",
@@ -280,66 +299,82 @@ const program = Effect.gen(function* verifyRuntime() {
     yield* run(["cp", acl, `${cache}:/tmp/users.acl`]);
     yield* quiet(["start", cache]);
     yield* ready(cache, "Valkey", "valkey-cli ping 2>&1 | grep -q NOAUTH");
+  });
 
+  const prepareImmich = Effect.gen(function* prepareImmichProgram() {
     yield* Fiber.join(immichPull);
-    const server = yield* create([
-      "-v",
-      "/data",
-      "--tmpfs",
-      "/cache:rw,uid=1000,gid=1000",
-      "-e",
-      "DB_HOSTNAME=immich-db",
-      "-e",
-      "DB_DATABASE_NAME=immich",
-      "-e",
-      "DB_USERNAME=immich_app",
-      "-e",
-      "DB_VECTOR_EXTENSION=vectorchord",
-      "-e",
-      "DB_PASSWORD",
-      "-e",
-      "REDIS_HOSTNAME=immich-cache",
-      "-e",
-      "REDIS_PASSWORD",
-      "-e",
-      "IMMICH_CONFIG_FILE=/tmp/config.json",
-      immich,
-    ]);
-    yield* run([
-      "cp",
-      path.join(photos, "base/config.json"),
-      `${server}:/tmp/config.json`,
-    ]);
-    yield* run(["cp", smoke, `${server}:/tmp/`]);
-    yield* run([
-      "cp",
-      effectPackage,
-      `${server}:/tmp/smoke/node_modules/effect`,
-    ]);
-    // Keep the anonymous media volume through the restart, as with a bound claim.
-    yield* run([
-      "run",
-      "--rm",
-      "--network",
-      "none",
-      "--volumes-from",
-      server,
-      "--user",
-      "0",
-      "--cap-drop",
-      "ALL",
-      "--cap-add",
-      "CHOWN",
-      "--security-opt",
-      "no-new-privileges",
-      "--entrypoint",
-      "chown",
-      immich,
-      "1000:1000",
-      "/data",
-    ]);
+    const server = yield* create(
+      [
+        "-v",
+        "/data",
+        "--tmpfs",
+        "/cache:rw,uid=1000,gid=1000",
+        "-e",
+        "DB_HOSTNAME=immich-db",
+        "-e",
+        "DB_DATABASE_NAME=immich",
+        "-e",
+        "DB_USERNAME=immich_app",
+        "-e",
+        "DB_VECTOR_EXTENSION=vectorchord",
+        "-e",
+        "DB_PASSWORD",
+        "-e",
+        "REDIS_HOSTNAME=immich-cache",
+        "-e",
+        "REDIS_PASSWORD",
+        "-e",
+        "IMMICH_CONFIG_FILE=/tmp/config.json",
+        immich,
+      ],
+      servers
+    );
+    yield* Effect.all(
+      [
+        run([
+          "cp",
+          path.join(photos, "base/config.json"),
+          `${server}:/tmp/config.json`,
+        ]),
+        run(["cp", smoke, `${server}:/tmp/`]).pipe(
+          Effect.andThen(
+            run([
+              "cp",
+              effectPackage,
+              `${server}:/tmp/smoke/node_modules/effect`,
+            ])
+          )
+        ),
+        // Keep the anonymous media volume through the restart, as with a bound claim.
+        run([
+          "run",
+          "--rm",
+          "--network",
+          "none",
+          "--volumes-from",
+          server,
+          "--user",
+          "0",
+          "--cap-drop",
+          "ALL",
+          "--cap-add",
+          "CHOWN",
+          "--security-opt",
+          "no-new-privileges",
+          "--entrypoint",
+          "chown",
+          immich,
+          "1000:1000",
+          "/data",
+        ]),
+      ],
+      { concurrency: "unbounded", discard: true }
+    );
     return server;
   });
+  const services = Effect.all([prepareImmich, startValkey], {
+    concurrency: "unbounded",
+  }).pipe(Effect.map(([server]) => server));
 
   const exercise = (server: string, phase: string) =>
     Effect.gen(function* exerciseProgram() {
@@ -389,19 +424,25 @@ const program = Effect.gen(function* verifyRuntime() {
       ],
       options
     );
-  yield* Fiber.join(postgresPull);
-  const db = yield* database;
-  yield* run(["exec", "-i", db, ...psql("postgres"), "-v", "ON_ERROR_STOP=1"], {
-    stdin: EXTENSIONS_SQL,
+  const prepareDatabase = Effect.gen(function* prepareDatabaseProgram() {
+    yield* Fiber.join(postgresPull);
+    const db = yield* database;
+    yield* run(
+      ["exec", "-i", db, ...psql("postgres"), "-v", "ON_ERROR_STOP=1"],
+      {
+        stdin: EXTENSIONS_SQL,
+      }
+    );
+    return db;
   });
-  const server = yield* services;
+  const [db, server] = yield* Effect.all([prepareDatabase, services], {
+    concurrency: "unbounded",
+  });
   yield* exercise(server, "control");
   yield* quiet(["stop", server]);
   yield* policy(db, "disable-links");
   // Copy only synthetic cards. docker cp assigns root ownership in the container.
-  const cards = path.join(work, "cards");
-  yield* run([pilot, "create", cards], { command: process.execPath });
-  yield* run(["-R", "a+rX", cards], { command: "chmod" });
+  yield* Fiber.join(generateCards);
   yield* run(["cp", cards, `${server}:/tmp/`]);
   yield* exercise(server, "restricted");
   yield* policy(db, "check-links");
@@ -411,11 +452,19 @@ const program = Effect.gen(function* verifyRuntime() {
   const dump = path.join(work, "db.dump");
   const archive = path.join(work, "media.tar");
   yield* quiet(["stop", server]);
-  yield* run(["cp", `${server}:/tmp/expected.json`, expected]);
-  yield* run(["exec", db, "pg_dump", "-U", "postgres", "-Fc", "immich"], {
-    stdout: { file: dump },
-  });
-  yield* media(server, ["-cf", "-", "."], { stdout: { file: archive } });
+  yield* Effect.all(
+    [
+      run(["cp", `${server}:/tmp/expected.json`, expected]),
+      run(
+        ["exec", db, "pg_dump", "-U", "postgres", "-Fc", "-Z", "0", "immich"],
+        {
+          stdout: { file: dump },
+        }
+      ),
+      media(server, ["-cf", "-", "."], { stdout: { file: archive } }),
+    ],
+    { concurrency: "unbounded", discard: true }
+  );
   yield* removeStack;
 
   // Restore ownership and privileges from the dump. Never reapply the link
@@ -434,9 +483,14 @@ const program = Effect.gen(function* verifyRuntime() {
   );
   yield* policy(restoredDb, "check-links");
   const restored = yield* services;
-  yield* media(restored, ["-xf", "-"], { stdin: fs.stream(archive) });
-  yield* run(["cp", cards, `${restored}:/tmp/`]);
-  yield* run(["cp", expected, `${restored}:/tmp/expected.json`]);
+  yield* Effect.all(
+    [
+      media(restored, ["-xf", "-"], { stdin: fs.stream(archive) }),
+      run(["cp", cards, `${restored}:/tmp/`]),
+      run(["cp", expected, `${restored}:/tmp/expected.json`]),
+    ],
+    { concurrency: "unbounded", discard: true }
+  );
   yield* exercise(restored, "restored");
   yield* policy(restoredDb, "check-links");
   yield* Effect.sync(() => {
