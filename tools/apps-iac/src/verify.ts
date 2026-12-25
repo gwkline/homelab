@@ -92,6 +92,7 @@ export const verify = Effect.fnUntraced(function* verify(
         ALCHEMY_TELEMETRY_DISABLED: "1",
         APPS_IMAGE_DIGESTS: undefined,
         APPS_INCLUDE_DEPLOYER_TARGETS: "true",
+        APPS_ONLY_KINDS: undefined,
         BOOTSTRAP_LOCAL_CLUSTER: cluster,
       },
       keep: env["BOOTSTRAP_KEEP"] === "1",
