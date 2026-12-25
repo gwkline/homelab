@@ -24,3 +24,19 @@ The [deployer](../../deploy/deployer) uses this workspace's typed rendering and 
 `npm run verify -w @homelab/apps-iac` needs Docker, kind, kubectl and Helm. It bootstraps a disposable Kind cluster, deploys this stack with `APPS_INCLUDE_DEPLOYER_TARGETS=true`, checks that every object exists and passes a server-side dry-run, deploys again with fresh state and deletes the cluster. Kind has no GPU, NAS or node host paths, so no rollout is checked. `BOOTSTRAP_KEEP=1` keeps the cluster.
 
 Run the render and deployer-boundary tests with `npm test -w @homelab/apps-iac`. They need kubectl but no Kubernetes cluster.
+
+## Deployer PostgresState spike
+
+With Node 24, Docker, Kind and kubectl, after `npm ci`:
+
+```sh
+npm run verify:deployer-pg -w @homelab/apps-iac
+```
+
+The script creates a uniquely named Kind cluster with a scratch kubeconfig and starts an ephemeral PostgreSQL 17 Pod and Service. The host runs the deployer's real `reconcileManifests` against Kind, using a loopback-only port-forward on a random port. The fixture database uses trust authentication, has no persistent volume and is not configured from the environment. The script removes the forward and cluster when it exits.
+
+- **Persistence and ownership:** A Deployment seeded via SSA as `deployer` keeps its UID, moves to `alchemy` ownership and loses its legacy managedFields entry. The resource is recorded in Postgres. Repeating the same reconcile with a fresh local state directory leaves the workload generation and saved resource unchanged.
+- **Lock contention:** A separate SQL session takes the advisory lock for `homelab-deployer/regular`. A competing reconcile fails with the state-lock error without changing the Deployment or its state row. The next pass succeeds after the lock is released.
+- **Rollback:** The spike dry-runs and applies a prior template as `alchemy` with force-conflicts, matching the rollback worker's SSA semantics. This changes live intent without changing the Postgres row. With the same desired inputs, the normal Alchemy plan treats the saved inputs as up to date and leaves the rollback in place; changing desired inputs triggers SSA again and updates the row. A Kubernetes diff alone is therefore not enough to make a persistent-state plan reapply unchanged inputs.
+
+This does not change the running deployer's local-state default. The probe uses a zero-replica Deployment and does not run the CronJobs, validate ServiceAccount permissions or check rollout history, request handling or pod health. Before adopting persistent state, decide how resuming sync should reconcile live rollback drift and how the legacy-only subset should interact with full-stage state. The state lock serializes store users for a stack/stage; it does not protect out-of-band SSA such as the rollback worker. A CNPG rollout still needs a dedicated database and scoped role with the required state-table DDL/DML rights, TLS and secret delivery, a session-capable connection pool, and a migration and recovery plan. The spike exercises first-use schema creation and contention, not a lost database session or failover.
