@@ -11,6 +11,7 @@ on:
       - "scripts/ci/manifest-smoke*.ts"
       - scripts/ci/ci-workspaces.ts
       - scripts/ci/gate-cli.ts
+      - scripts/ci/install-bun.sh
       - tools/bootstrap-iac/**
       - tools/apps-iac/**
       - tools/host-ops/src/versions.ts
@@ -59,7 +60,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
-      - run: npm ci --prefix .github/bun-cli && echo "$PWD/.github/bun-cli/node_modules/.bin" >> "$GITHUB_PATH"
+      - run: ./scripts/ci/install-bun.sh
       - run: bun install --frozen-lockfile --ignore-scripts
       - id: diff
         env:
@@ -83,7 +84,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
-      - run: npm ci --prefix .github/bun-cli && echo "$PWD/.github/bun-cli/node_modules/.bin" >> "$GITHUB_PATH"
+      - run: ./scripts/ci/install-bun.sh
       - run: bun install --frozen-lockfile --ignore-scripts
       - run: npx playwright install chromium
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
@@ -114,7 +115,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
-      - run: npm ci --prefix .github/bun-cli && echo "$PWD/.github/bun-cli/node_modules/.bin" >> "$GITHUB_PATH"
+      - run: ./scripts/ci/install-bun.sh
       # The walk regenerates the seed and formats it with the repo's
       # own oxfmt — the tooling needs node_modules like every other job.
       - run: bun install --frozen-lockfile --ignore-scripts
@@ -150,7 +151,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
-      - run: npm ci --prefix .github/bun-cli && echo "$PWD/.github/bun-cli/node_modules/.bin" >> "$GITHUB_PATH"
+      - run: ./scripts/ci/install-bun.sh
       - run: bun install --frozen-lockfile --ignore-scripts
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
@@ -179,7 +180,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
-      - run: npm ci --prefix .github/bun-cli && echo "$PWD/.github/bun-cli/node_modules/.bin" >> "$GITHUB_PATH"
+      - run: ./scripts/ci/install-bun.sh
       - run: bun install --frozen-lockfile --ignore-scripts
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
@@ -206,7 +207,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
-      - run: npm ci --prefix .github/bun-cli && echo "$PWD/.github/bun-cli/node_modules/.bin" >> "$GITHUB_PATH"
+      - run: ./scripts/ci/install-bun.sh
       - run: bun install --frozen-lockfile --ignore-scripts
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:

@@ -5,6 +5,7 @@ import { Effect } from "effect";
 import {
   checkCiGates,
   jobTimeoutProblems,
+  lockedBunProblems,
   packageManagerProblems,
   parseWorkflow,
   workflowProblems,
@@ -38,6 +39,11 @@ it("the package manager must be an exactly pinned Bun that CI installs", () => {
   expect(
     packageManagerProblems({ packageManager: "bun@1.5.0" }, "1.5.1")
   ).toHaveLength(1);
+});
+
+it("the Bun CLI lockfile must lock the pinned version", () => {
+  expect(lockedBunProblems("1.5.0", "1.5.0")).toStrictEqual([]);
+  expect(lockedBunProblems("1.5.0", "1.5.1")).toHaveLength(1);
 });
 
 it("no timeout problems are reported for an empty jobs map", () => {
