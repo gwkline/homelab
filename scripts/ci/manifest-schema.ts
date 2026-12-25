@@ -511,6 +511,16 @@ const StatefulSet = resource("apps/v1", "StatefulSet", {
 const DaemonSet = resource("apps/v1", "DaemonSet", {
   spec: Struct({ ...workloadFields, updateStrategy: Struct({ type: String }) }),
 });
+const PodDisruptionBudget = resource("policy/v1", "PodDisruptionBudget", {
+  spec: Struct({
+    maxUnavailable: NamedPort,
+    selector: Selector,
+    unhealthyPodEvictionPolicy: Schema.Literals([
+      "IfHealthyBudget",
+      "AlwaysAllow",
+    ]),
+  }),
+});
 const CronJob = resource("batch/v1", "CronJob", {
   spec: Struct({
     concurrencyPolicy: optional(
@@ -611,6 +621,7 @@ const Manifest = Schema.Union([
   Deployment,
   StatefulSet,
   DaemonSet,
+  PodDisruptionBudget,
   CronJob,
   CnpgCluster,
   ClusterImagePolicy,
