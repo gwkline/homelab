@@ -3,10 +3,8 @@ import { Data, Schema } from "effect";
 // The retrieval boundary's shapes. Every value that crosses a store edge is a
 // `Schema`: the memory and Postgres backends decode against these same
 // definitions, so an impossible field is an issue at the edge instead of an
-// odd record in a result. The method signatures stay promise-shaped because
-// the current Hono app and its tests share this one interface; the backends
-// hold the Effect/Schema decoding behind their adapters, and the rebuilt app
-// switches to the Effect error channel with KN-23.
+// odd record in a result. The Promise interface supports callers outside the
+// Effect runtime; the HTTP app can also use the typed Effect search method.
 
 // The channels the service can serve. A value outside this set has no ranker.
 export const RetrievalModeSchema = Schema.Literals([

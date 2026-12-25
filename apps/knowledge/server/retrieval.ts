@@ -1,14 +1,13 @@
-import { once } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { serve } from "@hono/node-server";
 import { Effect, ManagedRuntime } from "effect";
 import { FetchHttpClient } from "effect/http";
 
 import { embeddingProviderFromEnv } from "../src/embed/providers.ts";
 import { createJsonLogger } from "../src/shared/log.ts";
+import { SHUTDOWN_DEADLINE_MS, startHttpServer } from "./http-server.ts";
 import { sqlLayer, sqlQuery } from "./postgres.ts";
-import { createApp } from "./retrieval/app.ts";
+import { retrievalRoutes } from "./retrieval/app.ts";
 import { configFromEnv } from "./retrieval/config.ts";
 import {
   MemoryStore,
@@ -20,9 +19,6 @@ import { PgRetrievalStore } from "./retrieval/pg-store.ts";
 const logger = createJsonLogger();
 
 const EMBEDDING_CHECK_RETRY_MS = 10_000;
-
-// Kubernetes sends SIGKILL 30s after SIGTERM.
-const SHUTDOWN_DEADLINE_MS = 25_000;
 
 /** Logs once whether stored vectors match the query model, after ingest migrates. */
 const reportEmbeddingModels = async (
@@ -98,10 +94,10 @@ try {
     store = pgStore;
     logger.info("store ready", { backend: "postgres" });
   }
-  const app = createApp({ config, logger, store });
-  const server = serve({ fetch: app.fetch, port: config.port }, (info) => {
-    logger.info("listening", { port: info.port });
-  });
+  const closeServer = await Effect.runPromise(
+    startHttpServer(retrievalRoutes({ config, logger, store }), config.port)
+  );
+  logger.info("listening", { port: config.port });
   let stopping = false;
   const shutdown = async (signal: string): Promise<void> => {
     if (stopping) {
@@ -111,9 +107,7 @@ try {
     logger.info("shutdown", { signal });
     setTimeout(() => process.exit(1), SHUTDOWN_DEADLINE_MS).unref();
     try {
-      server.close();
-      await once(server, "close");
-      await app.dispose();
+      await Effect.runPromise(closeServer);
       await sql?.dispose();
       process.exit(0);
     } catch (error) {
