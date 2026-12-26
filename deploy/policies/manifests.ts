@@ -496,6 +496,7 @@ export const manifests = {
                 "cloudbeaver",
                 "console-actions",
                 "executor",
+                "executor-backup",
                 "grafana",
                 "headlamp",
                 "hermes",

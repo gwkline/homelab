@@ -101,7 +101,18 @@ export const syncGitSourceDocuments = async (
       "git-sync: source has no repository URL to sync"
     );
   }
+  const { listLiveDocuments } = deps.sink;
   const gitSourceStore: GitSourceStore = {
+    ...(listLiveDocuments === undefined
+      ? {}
+      : {
+          listLiveExternalIds: (namespace) =>
+            Effect.tryPromise({
+              catch: storeFailure,
+              try: () =>
+                listLiveDocuments.call(deps.sink, namespace, deps.sourceId),
+            }),
+        }),
     loadManifest: (sourceKey) =>
       Effect.tryPromise({
         catch: storeFailure,

@@ -24,14 +24,16 @@ export const network = (config: Config, vmUid: number, proxyUid: number) => {
     config.ssh_port === 2222
       ? "   ip daddr @work_pod tcp sport 2222 ct direction reply ct state established accept\n"
       : "";
-  return `table inet work_docker {
+  return `add table inet work_docker
+delete table inet work_docker
+table inet work_docker {
  set work_pod { type ipv4_addr; flags timeout; timeout 15s; }
  set bridge_ports { type inet_service; elements = { ${bridges} }; }
  set private4 { type ipv4_addr; flags interval; elements = { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.0.2.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/4, 240.0.0.0/4 }; }
  set local4 { type ipv4_addr; elements = { ${local} }; }
  chain input { type filter hook input priority -10; policy accept;
-   tcp dport { ${ingressPorts} } ip saddr @work_pod accept
-   tcp dport { ${ingressPorts} } drop
+   ip daddr ${config.address} tcp dport { ${ingressPorts} } ip saddr @work_pod accept
+   ip daddr ${config.address} tcp dport { ${ingressPorts} } drop
  }
  chain output { type filter hook output priority -10; policy accept;
    ip daddr 127.0.0.1 tcp dport @bridge_ports meta skuid != ${proxyUid} reject
@@ -234,13 +236,11 @@ ${config.sources
   if (!config.ssh_port) {
     return `#cloud-config\n${json(user)}`;
   }
-  if (
-    !(
-      config.ssh_host_private_key &&
-      config.ssh_host_public_key &&
-      config.ssh_public_key
-    )
-  ) {
+  if (!(
+    config.ssh_host_private_key &&
+    config.ssh_host_public_key &&
+    config.ssh_public_key
+  )) {
     return yield* Effect.fail(hostError("missing desktop SSH identity"));
   }
   const privateKey = yield* fs.readFileString(config.ssh_host_private_key);

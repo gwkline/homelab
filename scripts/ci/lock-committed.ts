@@ -53,10 +53,14 @@ const checkWorktree = Effect.fnUntraced(function* checkWorktree(root: string) {
     return invalidLock;
   }
   const install = yield* Effect.result(
-    runCommand("npm", ["ci", "--dry-run", "--no-audit", "--no-fund"], {
-      cwd: worktree,
-      quiet: true,
-    })
+    runCommand(
+      "bun",
+      ["install", "--frozen-lockfile", "--ignore-scripts", "--dry-run"],
+      {
+        cwd: worktree,
+        quiet: true,
+      }
+    )
   );
   return install._tag === "Failure" ? invalidLock : undefined;
 }, Effect.scoped);

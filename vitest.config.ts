@@ -14,6 +14,8 @@ export default defineConfig({
       },
       "apps/email-triage",
       "apps/hermes/vitest.config.ts",
+      "apps/knowledge",
+      "apps/knowledge-embedder",
       "deploy/email-classifier",
       "deploy/image-policy",
       "deploy/work-docker-vm",

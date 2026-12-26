@@ -60,6 +60,8 @@ git clone https://github.com/<github-user>/homelab.git && cd homelab
 
 `sudo k3s kubectl get nodes` on the server shows every node Ready within ~60 s.
 
+For tailnet host access, use `ssh <user>@<node-tailnet-name>` and complete the browser authentication prompt if the Tailscale SSH policy is in check mode. Tailscale SSH handles tailnet port 22; LAN port 22 still uses the host's OpenSSH server. The Work Docker VM firewall manages only its own listener and process traffic, not either host SSH path. If LAN SSH times out, check the node's current LAN address and DHCP reservation before changing firewall policy.
+
 ## 4. kubectl from the laptop
 
 ```sh
@@ -126,7 +128,7 @@ PVC data on the dead node is gone (local-path). Repos re-clone; unpushed agent w
 
 ### Measure failover on an existing cluster
 
-Use the failover drill with `kubectl` and Node.js 24 from a machine **outside** the failure domain. Run `npm ci` from the repository root first. This is not `tools/host-ops/src/recovery-drill-main.ts`, which times a rebuild on a new cluster.
+Use the failover drill with `kubectl` and Node.js 24 from a machine **outside** the failure domain. Run `bun install --frozen-lockfile` from the repository root first. This is not `tools/host-ops/src/recovery-drill-main.ts`, which times a rebuild on a new cluster.
 
 ```sh
 CANARY_URL=https://canary.example/health  # replace with the approved canary URL

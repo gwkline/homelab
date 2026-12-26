@@ -12,6 +12,7 @@ resources:
   - deployment-knowledge-ingest.yaml
   - deployment-knowledge-retrieval.yaml
   - deployment-knowledge-embedder.yaml
+  - pdb-knowledge.yaml
   - service-knowledge-ingest.yaml
   - service-knowledge-embedder.yaml
   - ingress-knowledge.yaml

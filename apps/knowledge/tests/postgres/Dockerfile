@@ -6,4 +6,5 @@ FROM ghcr.io/gwkline/homelab/pg-textsearch@sha256:8076cc6902d6ebadbd66419988bd06
 FROM pgvector/pgvector:0.8.7-pg18-trixie@sha256:ab49524d18df7200b74ac9a475e1db6297fc1eb57da4c214c63d10ecc4b754fa
 COPY --from=ext /lib/pg_textsearch.so /usr/lib/postgresql/18/lib/
 COPY --from=ext /share/extension/ /usr/share/postgresql/18/extension/
-CMD ["postgres", "-c", "shared_preload_libraries=pg_textsearch"]
+# The data is disposable, so nothing waits for it to reach disk.
+CMD ["postgres", "-c", "shared_preload_libraries=pg_textsearch", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off"]

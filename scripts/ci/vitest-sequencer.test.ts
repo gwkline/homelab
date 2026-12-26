@@ -50,10 +50,23 @@ it("the two shards partition the files, with the classifier tests in shard 2", a
   }
 });
 
-it("slow files start first, longest first", async () => {
+it("slow files start first in priority order", async () => {
   // oxlint-disable-next-line unicorn/no-array-sort -- Vitest API, not Array#sort
   const sorted = ids(await sequencer(1).sort(specs));
   expect(sorted.slice(0, slowFiles.length)).toStrictEqual(
     slowFiles.map(({ file }) => file)
+  );
+});
+
+it("starts the expensive fixture on each shard ahead of unpinned files", async () => {
+  const first = sequencer(1);
+  const second = sequencer(2);
+  // oxlint-disable-next-line unicorn/no-array-sort -- Vitest API, not Array#sort
+  expect(ids(await first.sort(await first.shard(specs)))[0]).toBe(
+    "tools/apps-iac/tests/stack.test.ts"
+  );
+  // oxlint-disable-next-line unicorn/no-array-sort -- Vitest API, not Array#sort
+  expect(ids(await second.sort(await second.shard(specs)))[0]).toBe(
+    "apps/shared/tests/work-resource-guard.test.ts"
   );
 });

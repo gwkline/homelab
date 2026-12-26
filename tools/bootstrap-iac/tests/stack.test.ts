@@ -1,10 +1,11 @@
 import { NodeServices } from "@effect/platform-node";
-import { assert, expect, layer } from "@effect/vitest";
+import { assert, expect, it, layer } from "@effect/vitest";
+import { Process } from "@homelab/process";
 import { ProcessLive } from "@homelab/process/live";
-import { Effect, Layer } from "effect";
+import { Context, Effect, Layer } from "effect";
 
 import { deployerTargets } from "../../apps-iac/src/deployer-boundary.ts";
-import { helmCommand } from "../src/actions.ts";
+import { helmCommand, waitForCrds } from "../src/actions.ts";
 import {
   foundations,
   fromCaller,
@@ -15,8 +16,6 @@ import {
 } from "../src/objects.ts";
 import type { KubeObject } from "../src/objects.ts";
 import { sources } from "../src/stack.ts";
-
-const Live = Layer.provide(ProcessLive, NodeServices.layer);
 
 const stackObjects = Effect.gen(function* stackObjects() {
   const files = yield* Effect.forEach(Object.values(sources.files), (path) =>
@@ -29,6 +28,14 @@ const stackObjects = Effect.gen(function* stackObjects() {
   return [...files, ...bases].flat();
 });
 
+const StackObjects = Context.Service<{
+  readonly render: typeof stackObjects;
+}>("bootstrap-iac/test/StackObjects");
+const Live = Layer.effect(
+  StackObjects,
+  Effect.map(Effect.cached(stackObjects), (render) => ({ render }))
+).pipe(Layer.provideMerge(Layer.provide(ProcessLive, NodeServices.layer)));
+
 // Rendering the kustomize bases outlasts the 5s default on a loaded runner.
 const RENDER_TIMEOUT = 60_000;
 
@@ -40,7 +47,8 @@ layer(Live, { timeout: "60 seconds" })("bootstrap stack objects", (test) => {
     "gives every object its own resource id",
     () =>
       Effect.gen(function* uniqueIds() {
-        const ids = (yield* stackObjects).map(objectId);
+        const { render } = yield* StackObjects;
+        const ids = (yield* render).map(objectId);
         expect(ids.length).toBeGreaterThan(50);
         expect(new Set(ids).size).toBe(ids.length);
       }),
@@ -55,7 +63,8 @@ layer(Live, { timeout: "60 seconds" })("bootstrap stack objects", (test) => {
         expect(targets).toContain("deploy/console/base");
         const deployed = yield* Effect.forEach(targets, kustomize);
         const owned = new Set(deployed.flat().map(identity));
-        const shared = (yield* stackObjects)
+        const { render } = yield* StackObjects;
+        const shared = (yield* render)
           .map(identity)
           .filter((id) => owned.has(id));
         expect(shared).toEqual([]);
@@ -114,3 +123,107 @@ metadata: { name: things.example.com }
     })
   );
 });
+
+it.live(
+  "polls CRDs until Established and narrows subsequent queries to pending ones",
+  () =>
+    Effect.gen(function* pollsUntilEstablished() {
+      const calls: (readonly string[])[] = [];
+      const responses = [
+        [
+          "a.example.com=",
+          "b.example.com=False",
+          "c.example.com=True",
+          "",
+        ].join("\n"),
+        ["a.example.com=True", "b.example.com=True", ""].join("\n"),
+      ];
+      const fakeProcess = Layer.succeed(Process, {
+        run: (spec) =>
+          Effect.sync(() => {
+            calls.push(spec.args);
+            return {
+              command: spec.command,
+              exitCode: 0,
+              stderr: "",
+              stdout: responses[calls.length - 1] ?? "",
+            };
+          }),
+      });
+      const result = yield* waitForCrds({
+        crds: ["a.example.com", "b.example.com", "c.example.com"],
+        kubeconfig: "/tmp/kc",
+        pollIntervalMs: 1,
+        timeoutMs: 5000,
+      }).pipe(Effect.provide(fakeProcess));
+      expect(result).toEqual({ ready: true });
+      expect(calls).toHaveLength(2);
+      expect(calls[0]?.slice(0, 7)).toEqual([
+        "--kubeconfig",
+        "/tmp/kc",
+        "get",
+        "crd",
+        "a.example.com",
+        "b.example.com",
+        "c.example.com",
+      ]);
+      expect(calls[1]?.slice(0, 6)).toEqual([
+        "--kubeconfig",
+        "/tmp/kc",
+        "get",
+        "crd",
+        "a.example.com",
+        "b.example.com",
+      ]);
+    })
+);
+
+it.live(
+  "fails waitForCrds with BootstrapError naming unestablished CRDs on timeout",
+  () =>
+    Effect.gen(function* timesOutOnPendingCrd() {
+      const fakeProcess = Layer.succeed(Process, {
+        run: (spec) =>
+          Effect.succeed({
+            command: spec.command,
+            exitCode: 0,
+            stderr: "",
+            stdout: "proxyclasses.tailscale.com=\n",
+          }),
+      });
+      const error = yield* waitForCrds({
+        crds: ["proxyclasses.tailscale.com"],
+        kubeconfig: "/tmp/kc",
+        pollIntervalMs: 5,
+        timeoutMs: 25,
+      }).pipe(Effect.provide(fakeProcess), Effect.flip);
+      expect(error._tag).toBe("BootstrapError");
+      expect(error.message).toContain("proxyclasses.tailscale.com");
+    })
+);
+
+it.live("fails waitForCrds immediately when kubectl exits non-zero", () =>
+  Effect.gen(function* failsOnKubectlExit() {
+    let calls = 0;
+    const fakeProcess = Layer.succeed(Process, {
+      run: (spec) =>
+        Effect.sync(() => {
+          calls += 1;
+          return {
+            command: spec.command,
+            exitCode: 1,
+            stderr: "connection refused",
+            stdout: "",
+          };
+        }),
+    });
+    const error = yield* waitForCrds({
+      crds: ["proxyclasses.tailscale.com"],
+      kubeconfig: "/tmp/kc",
+      pollIntervalMs: 5,
+      timeoutMs: 5000,
+    }).pipe(Effect.provide(fakeProcess), Effect.flip);
+    expect(error._tag).toBe("ProcessError");
+    expect(calls).toBe(1);
+  })
+);
