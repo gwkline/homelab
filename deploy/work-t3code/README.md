@@ -27,6 +27,10 @@ Part of `clusters/home`; the deployer keeps the StatefulSet on the latest image.
 
 `/data` and `/home/node/.t3` use separate pre-bound local claims on the mounted SSD at `/srv/work-docker/work-t3code/{data,t3state}`. Both PVs have `Retain`. The declared 60/40 GiB capacities are scheduling metadata, not filesystem quotas. The guard measures the actual `/data` backing filesystem, including VM growth on that same SSD; its 22/25/20 GiB watermarks are unchanged. Original claims and original data stay on root as rollback copies: copying them does **not** free root space. Neither work volume is included in personal backups.
 
+### Capacity contract (measured 2026-12-25)
+
+The guard's watermarks are a runtime backstop, not a capacity plan — placement must do this arithmetic first. Measured standing need on this SSD: work-t3code state ≈ 48.5 GiB (repos 14 + agent-state 11 + worktrees 14 + userdata/tools/cache ≈ 9.5) + the work docker VM image 30 GiB + the 25 GiB launch watermark ≈ **104 GiB minimum**, plus growth headroom for worktrees and the VM disk — a comfortable home is ≥ 150 GiB. One-off task artifacts (`astra-sweep-*`, `tenx-lab`, `sol-govbids-lock`; ≈ 18.5 GiB at measurement) are the reclaim buffer and may only be removed via the T3-worktree preservation rules (PR state, uncommitted work, activity checks). Rule of thumb: never place a t3code instance whose state + docker VM exceeds ~70 GiB on a disk that cannot hold state + VM + watermark + growth.
+
 ### Copy-and-switch maintenance
 
 Use an isolated checkout of merged, green main. Do not change a live PV's source or patch StatefulSet `volumeClaimTemplates`: both are immutable. Do not prune either old claim.
