@@ -11,16 +11,14 @@ TAG ?= v1
 PORT ?= 8933
 COMMIT ?= 0
 COMMIT_FLAG := $(if $(filter 1 true yes,$(COMMIT)),--commit,)
+ALLOW_REMOTE_JUDGE ?= 0
+JUDGE_FLAG := $(if $(filter 1 true yes,$(ALLOW_REMOTE_JUDGE)),--allow-remote-judge,)
 
-.PHONY: setup bootstrap-key extract build leak-check data eval-baseline train eval merge serve serve-adapter
+.PHONY: setup extract build leak-check data eval-baseline train eval merge serve serve-adapter
 
 ## Create the (gitignored, outside-repo) venv and download the 4-bit base model.
 setup:
 	bash "$(MAKEFILE_DIR)scripts/setup_env.sh"
-
-## One-time on Gavin's Mac: extract the opencode-go judge key into a mode-600 local file.
-bootstrap-key:
-	bash "$(MAKEFILE_DIR)scripts/bootstrap_judge_key.sh"
 
 ## Extract GitHub PR reviews/comments (via gh) and local ADRs + commits (via git).
 extract:
@@ -41,20 +39,20 @@ data:
 	$(MAKE) -f "$(MAKEFILE_DIR)Makefile" build
 	$(MAKE) -f "$(MAKEFILE_DIR)Makefile" leak-check
 
-## Run the pre-training base-model eval on the frozen holdout.
+## Run the pre-training base-model eval on the frozen holdout (strictly local/offline by default).
 eval-baseline:
 	GAVIN_REVIEW_LOCAL="$(GAVIN_REVIEW_LOCAL)" "$(PY)" "$(MAKEFILE_DIR)evals/eval.py" \
-	    --base-model "$(BASE_MODEL)" --base-only --tag baseline $(COMMIT_FLAG)
+	    --base-model "$(BASE_MODEL)" --base-only --tag baseline $(COMMIT_FLAG) $(JUDGE_FLAG)
 
 ## Train the LoRA adapter (renders configs/lora_config.template.yaml).
 train:
 	GAVIN_REVIEW_LOCAL="$(GAVIN_REVIEW_LOCAL)" BASE_MODEL="$(BASE_MODEL)" \
 	    ADAPTER="$(ADAPTER)" bash "$(MAKEFILE_DIR)scripts/train.sh"
 
-## Run the standing eval harness comparing fine-tuned adapter against base model.
+## Run the standing eval harness comparing fine-tuned adapter against base model (strictly local/offline by default).
 eval:
 	GAVIN_REVIEW_LOCAL="$(GAVIN_REVIEW_LOCAL)" "$(PY)" "$(MAKEFILE_DIR)evals/eval.py" \
-	    --base-model "$(BASE_MODEL)" --adapter "$(ADAPTER)" --tag "$(TAG)" $(COMMIT_FLAG)
+	    --base-model "$(BASE_MODEL)" --adapter "$(ADAPTER)" --tag "$(TAG)" $(COMMIT_FLAG) $(JUDGE_FLAG)
 
 ## Fuse base + adapter into a standalone model on disk (never committed).
 merge:

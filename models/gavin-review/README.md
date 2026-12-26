@@ -16,7 +16,6 @@ models/gavin-review/
 │   └── lora_config.template.yaml      ← M3 36 GB MLX LoRA config template
 ├── scripts/
 │   ├── setup_env.sh                   ← uv venv (Python 3.12, mlx-lm) + 4-bit base model download
-│   ├── bootstrap_judge_key.sh         ← opencode-go judge key (Gavin's Mac only, mode 600)
 │   ├── corpus-io.ts                   ← shared $GAVIN_REVIEW_LOCAL path + UTF-8/JSONL helpers
 │   ├── extract-reviews.ts             ← GitHub PR inline comments + top-level reviews via gh
 │   ├── extract-git.ts                 ← local git ADRs + substantive commits
@@ -24,12 +23,14 @@ models/gavin-review/
 │   ├── leak-check.ts                  ← pre-train twin-leak + holdout sha256 gate
 │   └── train.sh                       ← render config template → mlx_lm.lora
 ├── evals/
-│   ├── eval.py                        ← standing harness (baseline + adapter + perplexity + judge)
-│   ├── judge.py                       ← glm-5.3 engineering-taste judge via opencode-go
+│   ├── eval.py                        ← standing harness (offline by default; opt-in remote judge)
+│   ├── judge.py                       ← opt-in glm-5.3 engineering-taste judge via OpenCode
 │   └── results/                       ← aggregate-only baseline JSONs (never sample text)
 └── tests/
     ├── extractors.test.ts             ← unit tests for PR review, ADR, and git commit extraction
-    └── corpus-pipeline.test.ts        ← unit tests for corpus builder, frozen holdout, and leak gate
+    ├── corpus-pipeline.test.ts        ← unit tests for corpus builder, frozen holdout, and leak gate
+    ├── eval-privacy.test.ts           ← Vitest runner for offline-default / opt-in judge privacy tests
+    └── test_eval_privacy.py           ← Python unit tests proving zero HTTP calls by default
 ```
 
 Everything heavy or personal is written to `$GAVIN_REVIEW_LOCAL` (default `/Users/gkline/git-dev/gavin-review-local`): `corpus/`, `data/`, `checkpoints/`, `samples/`, `evals/`, `models/`, `logs/`, `config/`, and `venv/`.
@@ -60,12 +61,21 @@ Everything heavy or personal is written to `$GAVIN_REVIEW_LOCAL` (default `/User
 
 ## Eval harness
 
-- `make eval-baseline` runs `evals/eval.py --base-only --tag baseline` against the frozen holdout before training so you have a base-model score to beat.
-- `make eval TAG=v1` scores the fine-tuned adapter against the base model on:
+All default eval commands are **strictly local and offline** — no holdout exemplars or generated samples leave your machine, even if `OPENCODE_GO_API_KEY` is present in your shell environment.
+
+- `make eval-baseline` runs `evals/eval.py --base-only --tag baseline` locally against the frozen holdout before training so you have a base-model score to beat.
+- `make eval TAG=v1` scores the fine-tuned adapter against the base model locally on:
   1. **Perplexity** on held-out real reviews, ADRs, and commits (lower = closer to Gavin's register)
   2. **Format & directness hygiene** (average/median length, code-block rate, bullet rate, and AI-hedge rate — catching generic filler like "Great job!" or "Overall looks good")
-  3. **LLM judge** (`glm-5.3` via `opencode-go`, 1–5 against 3 real exemplars per channel; skipped gracefully with `--no-judge` or if `OPENCODE_GO_API_KEY` is unset)
-- Pass `--commit` to write an aggregate-only JSON (`evals/results/baseline-<tag>.json`) into the repo — metrics and counts only, never sample text.
+- Pass `COMMIT=1` (or `--commit`) to write an aggregate-only JSON (`evals/results/baseline-<tag>.json`) into the repo — metrics and counts only, never sample text.
+
+### Opt-in remote LLM judge
+
+Remote LLM-as-a-judge scoring is **off by default** and requires an explicit opt-in flag (`--allow-remote-judge` on `evals/eval.py`, or `ALLOW_REMOTE_JUDGE=1` on `make eval` / `make eval-baseline`):
+
+- **Provider & endpoint:** OpenCode (`https://opencode.ai/zen/go/v1/chat/completions`), model `glm-5.3` by default (overridable via `JUDGE_MODEL`).
+- **Data sent when opted in:** up to 3 real holdout exemplar responses per channel (`review`, `adr`, `commit`, truncated to 1200 chars each) and up to 8 generated candidate responses per channel (truncated to 1800 chars each), along with the channel name and scoring rubric.
+- **Credentials:** supply `OPENCODE_GO_API_KEY` explicitly in the process environment or via 1Password CLI injection (e.g. `op run -- make eval TAG=v1 ALLOW_REMOTE_JUDGE=1`). No credential file is ever read from or written to the repo or `$GAVIN_REVIEW_LOCAL`.
 
 ## Quickstart (on Gavin's MacBook)
 

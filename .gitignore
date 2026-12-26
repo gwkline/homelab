@@ -54,7 +54,6 @@ models/gavin-review/evals/holdout.jsonl
 models/gavin-review/evals/holdout.sha256
 models/gavin-review/evals/leak-check.json
 models/gavin-review/evals/results-*/
-models/gavin-review/.judge_env
 
 # Python bytecode never belongs in commits (v1 accidentally tracked five
 # .pyc files; untracked in the v2 PR).

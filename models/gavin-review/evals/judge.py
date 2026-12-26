@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
-"""LLM-judge for gavin-review evals, via opencode-go/glm-5.3.
+"""Opt-in remote LLM judge for gavin-review evals, via OpenCode (opencode.ai / glm-5.3).
 
 Rates 1-5 how closely a candidate code review, ADR decision, or commit rationale
 matches Gavin's engineering taste and direct review register against real
 exemplars from the same channel.
 
-Auth: reads OPENCODE_GO_API_KEY from the environment. On Gavin's Mac,
-`scripts/bootstrap_judge_key.sh` extracts it from the local agent process
-env into $GAVIN_REVIEW_LOCAL/config/.judge_env (mode 600, never committed);
-eval.py sources that file first.
+Privacy: this module is NEVER called by default. It runs only when the caller
+explicitly passes --allow-remote-judge to eval.py (or ALLOW_REMOTE_JUDGE=1 to
+Make). When enabled, it sends up to 3 holdout exemplars per channel (truncated
+to 1200 chars each) and generated candidate responses (truncated to 1800 chars
+each) to https://opencode.ai/zen/go/v1/chat/completions.
+
+Auth: reads OPENCODE_GO_API_KEY directly from the process environment (e.g.
+injected per command via 1Password CLI `op run` or an explicit env var). No
+credential file is read from or written to disk.
 """
 import json
 import os
@@ -59,7 +64,7 @@ def judge(
     if not key:
         return {
             "score": None,
-            "why": "OPENCODE_GO_API_KEY not set; run scripts/bootstrap_judge_key.sh",
+            "why": "OPENCODE_GO_API_KEY not set in process environment",
         }
     ex_block = "\n\n".join(
         f"REAL EXAMPLE {i + 1}:\n{e[:1200]}" for i, e in enumerate(exemplars[:3])

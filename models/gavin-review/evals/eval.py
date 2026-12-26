@@ -17,7 +17,9 @@ What it does:
        - perplexity (mean NLL) on held-out real responses
        - format & directness stats (avg/median chars, code block rate, bullet
          rate, generic AI hedge rate)
-       - LLM judge (glm-5.3 via opencode-go, 1-5 vs 3 real exemplars/channel)
+       - OPTIONAL remote LLM judge (OFF by default; requires explicit
+         --allow-remote-judge opt-in and OPENCODE_GO_API_KEY in the process
+         environment)
   4. Writes results.json, generations.json, and report.md under
      $GAVIN_REVIEW_LOCAL/evals/results-<tag>/ (outside the repo).
      With --commit, writes an AGGREGATE-ONLY baseline JSON into
@@ -198,7 +200,7 @@ def run_judge(all_gens, exemplars, n_per_channel=N_JUDGE):
     return scores, whys
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--adapter", default=str(LOCAL / "checkpoints/adapter_v1"))
     ap.add_argument(
@@ -217,9 +219,13 @@ def main():
         help="skip the base-model pass when comparing re-trains against a recorded baseline",
     )
     ap.add_argument(
-        "--no-judge",
+        "--allow-remote-judge",
         action="store_true",
-        help="skip the LLM judge pass (perplexity + format hygiene only)",
+        help=(
+            "OPT-IN: upload up to 3 holdout exemplars/channel and generated "
+            "candidates to OpenCode (opencode.ai) for LLM judge scoring; "
+            "requires OPENCODE_GO_API_KEY in the process environment"
+        ),
     )
     ap.add_argument("--holdout", default="holdout")
     ap.add_argument(
@@ -227,14 +233,14 @@ def main():
         action="store_true",
         help="write aggregate-only baseline json into evals/results/",
     )
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
-    judge_env = LOCAL / "config" / ".judge_env"
-    if judge_env.exists() and not os.environ.get("OPENCODE_GO_API_KEY"):
-        for line in judge_env.read_text(encoding="utf-8").splitlines():
-            if "=" in line:
-                k, v = line.split("=", 1)
-                os.environ[k] = v
+    if args.allow_remote_judge and not os.environ.get("OPENCODE_GO_API_KEY"):
+        ap.error(
+            "--allow-remote-judge requires OPENCODE_GO_API_KEY in the process "
+            "environment (for example via 1Password CLI 'op run' or an explicit "
+            "env var)"
+        )
 
     entries = load_holdout(args.holdout)
     with_real = [e for e in entries if e.get("real")]
@@ -281,13 +287,13 @@ def main():
     }
 
     judge_scores, judge_whys = {}, {}
-    if not args.no_judge and os.environ.get("OPENCODE_GO_API_KEY"):
-        print("[4/4] LLM judge (glm-5.3)")
+    if args.allow_remote_judge:
+        print("[4/4] LLM judge (opt-in remote: OpenCode / glm-5.3)")
         exemplars = {ch: [e["real"] for e in es[:3]] for ch, es in by_ch.items()}
         payload = {"base": base_gens} if args.base_only else {"base": base_gens, "ft": ft_gens}
         judge_scores, judge_whys = run_judge(payload, exemplars)
     else:
-        print("[4/4] LLM judge skipped (--no-judge or OPENCODE_GO_API_KEY unset)")
+        print("[4/4] LLM judge skipped (local/offline default; pass --allow-remote-judge to opt in)")
 
     results = {
         "tag": args.tag,
@@ -296,6 +302,7 @@ def main():
         "adapter": None if args.base_only else str(args.adapter),
         "base_model": args.base_model,
         "timestamp": datetime.datetime.now().isoformat(timespec="seconds"),
+        "remote_judge_enabled": bool(args.allow_remote_judge),
         "judge_rubric": (
             f"1-5 engineering taste & review register vs 3 real exemplars/channel, "
             f"glm-5.3; n={N_JUDGE} candidates/channel"
