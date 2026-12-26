@@ -560,17 +560,16 @@ const StatefulSet = resource("apps/v1", "StatefulSet", {
 const DaemonSet = resource("apps/v1", "DaemonSet", {
   spec: Struct({ ...workloadFields, updateStrategy: Struct({ type: String }) }),
 });
-const disruptionBudgetFields = {
-  selector: Selector,
-  unhealthyPodEvictionPolicy: optional(
-    Schema.Literals(["IfHealthyBudget", "AlwaysAllow"])
-  ),
-};
 const PodDisruptionBudget = resource("policy/v1", "PodDisruptionBudget", {
-  spec: Schema.Union([
-    Struct({ maxUnavailable: NamedPort, ...disruptionBudgetFields }),
-    Struct({ minAvailable: NamedPort, ...disruptionBudgetFields }),
-  ]),
+  spec: Struct({
+    maxUnavailable: optional(NamedPort),
+    minAvailable: optional(NamedPort),
+    selector: Selector,
+    unhealthyPodEvictionPolicy: Schema.Literals([
+      "IfHealthyBudget",
+      "AlwaysAllow",
+    ]),
+  }),
 });
 const CronJob = resource("batch/v1", "CronJob", {
   spec: Struct({

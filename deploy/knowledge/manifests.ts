@@ -1106,6 +1106,7 @@ export const manifests = {
       spec: {
         maxUnavailable: 1,
         selector: { matchLabels: { app: "knowledge-embedder" } },
+        unhealthyPodEvictionPolicy: "AlwaysAllow",
       },
     },
     {
@@ -1118,6 +1119,7 @@ export const manifests = {
       spec: {
         maxUnavailable: 1,
         selector: { matchLabels: { app: "knowledge-retrieval" } },
+        unhealthyPodEvictionPolicy: "AlwaysAllow",
       },
     },
   ],

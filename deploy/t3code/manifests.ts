@@ -170,6 +170,7 @@ https://github.com/gwkline/launchpad.git
             app: "t3code",
           },
         },
+        unhealthyPodEvictionPolicy: "AlwaysAllow",
       },
     },
   ],

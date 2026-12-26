@@ -373,6 +373,7 @@ Forbidden — that is correct behavior, not a bug to work around.
             app: "hermes",
           },
         },
+        unhealthyPodEvictionPolicy: "AlwaysAllow",
       },
     },
   ],

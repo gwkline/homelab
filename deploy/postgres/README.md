@@ -60,10 +60,6 @@ When enabled, the in-tree CNPG Barman Cloud configuration continuously archives 
 
 `base/backup.yaml`: `CronJob/pg-backup` (02:30 UTC daily) dumps the `knowledge` database in custom format to the dedicated `pg-backup` PVC (5Gi budget). The job prunes dumps older than 14 days while keeping at least the newest 14, and prints `backup ok <file> sha256:<digest> <size>` on success. Credentials are the owner-role Secret; TLS is `verify-full` against `pg-primary-ca`. The dump image is the operand pin from `cluster-image-catalog.yaml` — bump the two together.
 
-`CronJob/pg-backup` also uploads each completed logical dump to the independent restic repository `b2:gwkline-homelab-nas:/restic-postgres` before reporting success. It initializes that repository on first use and retains 30 daily and eight weekly recovery points. The ExternalSecrets reuse the existing `backblaze-b2` and `restic-nas-password` 1Password items.
-
-`CronJob/pg-restore-drill` (05:00 UTC daily, also available in Console) downloads and verifies the latest B2 snapshot, rejects missing or stale dumps, restores the dump into an isolated Postgres server over a Unix socket, and queries the restored documents and ingest queue. The drill has no local backup PVC or production SQL credentials; scratch data is deleted with the pod. Keep its pgvector and pg_textsearch pins aligned with the ClusterImageCatalog and Cluster. The backup and drill are monitored by [VictoriaMetrics](../victoriametrics/README.md#backup-health). Logical dumps do not provide WAL/PITR or capture global roles.
-
 From the repo root with Node 24, `kubectl`, `diff`, and dependencies installed (`bun install --frozen-lockfile`), run:
 
 ```sh
@@ -72,11 +68,9 @@ KUBECONFIG=~/kubeconfig-homelab node tools/postgres-ops/src/backup-verify.ts
 
 This runs one backup now, restores the newest dump into a new scratch database, compares every table's row count (plus the smoke indexes, when seeded), then drops the scratch database. The optional environment overrides are `PG_NS` (default `database`), `PG_CLUSTER` (`pg-primary`), `PG_DATABASE` (`knowledge`, the comparison source), and `RESTORE_DB` (`knowledge_restore_test`). The verifier refuses to overwrite an existing database. If a previous run left one behind, check that it is an abandoned scratch database before removing it, or choose a different `RESTORE_DB`.
 
-The verifier looks up the current CNPG primary before each direct SQL command, including cleanup. If a switchover interrupts a command, wait for the new primary to become ready before retrying.
-
 Run it after first deploy, after each operand bump, and whenever the backup path is touched. For deterministic row-count parity, quiet the ingest writer first with `KUBECONFIG=~/kubeconfig-homelab kubectl -n agents scale deploy knowledge-ingest --replicas=0`. Restore it afterward with `KUBECONFIG=~/kubeconfig-homelab kubectl -n agents scale deploy knowledge-ingest --replicas=1`. A live ingest that lands rows between the dump and the count can produce a churn false-fail (seen live once; the paused run passed clean twice).
 
-The manual parity test uses the node-local copy; the scheduled drill tests recovery from the separate restic repository without it. Verify both backup creation and a restore before relying on either offsite path. Keep the logical dumps for convenient restores alongside physical backups and point-in-time recovery.
+The dump PVC is node-local and is not an off-node backup. Keep these logical dumps for convenient restores even after enabling off-node protection. Do not count the B2 copy as usable until both archival and a restore have been verified.
 
 ### Plugin migration alternative
 

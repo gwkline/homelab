@@ -44,6 +44,7 @@ spec:
   selector:
     matchLabels:
       cnpg.io/poolerName: pg-primary-pooler-rw
+  unhealthyPodEvictionPolicy: AlwaysAllow
 ---
 apiVersion: postgresql.cnpg.io/v1
 kind: Pooler
@@ -91,3 +92,4 @@ spec:
   selector:
     matchLabels:
       cnpg.io/poolerName: pg-primary-pooler-ro
+  unhealthyPodEvictionPolicy: AlwaysAllow

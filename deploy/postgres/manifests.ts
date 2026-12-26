@@ -337,7 +337,11 @@ const pooler = (type: "rw" | "ro") => {
       apiVersion: "policy/v1",
       kind: "PodDisruptionBudget",
       metadata,
-      spec: { minAvailable: 1, selector },
+      spec: {
+        minAvailable: 1,
+        selector,
+        unhealthyPodEvictionPolicy: "AlwaysAllow",
+      },
     },
   ] as const;
 };

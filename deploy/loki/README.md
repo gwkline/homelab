@@ -1,8 +1,6 @@
 # Loki
 
-Cluster logs, kept for 30 days: well past the 24-hour TTL on sandbox Jobs, so finished runs stay debuggable after `kubectl logs` stops working. Loki runs single-binary on a 10Gi PVC. Two Grafana Alloy peers exclude the `photos` namespace and read the remaining pods' logs through the API (`pods/log`; no hostPath, no privilege). [Console](../../docs/console/log-search.md) queries Loki over its ClusterIP.
-
-Alloy clusters the pod-log source so a healthy peer ring assigns each target to one collector. The pods prefer separate nodes but can share one. Each ordinal's PVC holds its log positions and write-ahead log across pod restarts. A surviving peer takes over targets, but the ring does not share offsets: ownership changes or partitions can replay lines, and a permanently lost PVC can lose unshipped logs. The WAL only buffers a bounded time window; it is not a Loki backup.
+Cluster logs, kept for 30 days: well past the 24-hour TTL on sandbox Jobs, so finished runs stay debuggable after `kubectl logs` stops working. Loki runs single-binary on a 10Gi PVC. One Grafana Alloy replica excludes the `photos` namespace in discovery and reads the remaining pods' logs through the API (`pods/log`; no hostPath, no privilege) and pushes them to Loki. [Console](../../docs/console/log-search.md) queries it. Loki is ClusterIP-only.
 
 ## Apply
 
@@ -12,8 +10,6 @@ kubectl apply -k deploy/loki/base
 ```
 
 Apply both bases by hand after merge; the workload deployer does not sync Loki or its backup resources. Apply the shared policies first so the backup pod is excluded from broad agents egress.
-
-When replacing the old single Alloy Deployment, first scale `deployment/alloy` to zero and wait for its pod to terminate, then apply the base and delete the old Deployment. The controllers can coexist under Kubernetes, but running both would double-tail the same targets. Check that both StatefulSet peers are joined before testing a peer restart.
 
 ## Labels
 
