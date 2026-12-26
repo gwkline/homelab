@@ -1189,7 +1189,10 @@ const scopeFixtures: readonly [
   ],
   [
     ["packages/pg/src/live.ts"],
-    { knowledgePostgres: true, workspaces: ["apps/knowledge", "packages/pg"] },
+    {
+      knowledgePostgres: true,
+      workspaces: ["apps/knowledge", "models/factory", "packages/pg"],
+    },
   ],
   [["packages/config/src/index.ts"], { workspaces: ["packages/config"] }],
   [

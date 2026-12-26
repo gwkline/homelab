@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
@@ -145,6 +146,9 @@ const template = `def template:
 const RevisionAnnotation = "deployer.homelab/revision";
 const HistoryAnnotation = "deployer.homelab/history";
 const IntentAnnotation = "deployer.homelab/intent";
+const HashAnnotation = "deployer.homelab/hash";
+const SyncedRevisionAnnotation = "deployer.homelab/synced-revision";
+const SyncedHashAnnotation = "deployer.homelab/synced-hash";
 const decodeObject = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.JsonObject)
 );
@@ -178,6 +182,11 @@ const decorateWorkload = Effect.fnUntraced(function* decorateWorkload(
     metadata: intentMetadata,
     spec: intentSpec,
   });
+  // A rollback applies the stored intent, which carries no hash, so the next
+  // sync sees a mismatch and stamps its own revision again.
+  const hash = createHash("sha256")
+    .update(yield* encodeObject(yield* decodeJsonObject(object)))
+    .digest("hex");
   return {
     ...object,
     metadata: {
@@ -186,10 +195,92 @@ const decorateWorkload = Effect.fnUntraced(function* decorateWorkload(
         ...existing,
         [RevisionAnnotation]: revision,
         [IntentAnnotation]: intent,
+        [HashAnnotation]: hash,
       },
     },
   };
 });
+
+const liveWorkload = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      metadata: Schema.Struct({
+        annotations: Schema.optionalKey(
+          Schema.Record(Schema.String, Schema.String)
+        ),
+        generation: Schema.optionalKey(Schema.Int),
+      }),
+      spec: Schema.optionalKey(
+        Schema.Struct({ replicas: Schema.optionalKey(Schema.Int) })
+      ),
+      status: Schema.optionalKey(
+        Schema.Struct({
+          availableReplicas: Schema.optionalKey(Schema.Int),
+          currentRevision: Schema.optionalKey(Schema.String),
+          observedGeneration: Schema.optionalKey(Schema.Int),
+          readyReplicas: Schema.optionalKey(Schema.Int),
+          replicas: Schema.optionalKey(Schema.Int),
+          updateRevision: Schema.optionalKey(Schema.String),
+          updatedReplicas: Schema.optionalKey(Schema.Int),
+        })
+      ),
+    })
+  )
+);
+
+const stringAnnotations = Schema.decodeUnknownOption(
+  Schema.Record(Schema.String, Schema.String)
+);
+const annotationsOf = (object: KubeObject) => {
+  const decoded = stringAnnotations(object.metadata.annotations);
+  return decoded._tag === "Some" ? decoded.value : undefined;
+};
+
+export const revisionOf = (object: KubeObject) =>
+  annotationsOf(object)?.[RevisionAnnotation] ?? "";
+
+/** Keeps the live revision on a workload whose desired manifest is unchanged. */
+export const keepRevision = (object: KubeObject, live: string): KubeObject => {
+  const current = liveWorkload(live);
+  const desired = annotationsOf(object);
+  if (current._tag === "None" || !desired) {
+    return object;
+  }
+  const annotationsNow = current.value.metadata.annotations;
+  const revision = annotationsNow?.[RevisionAnnotation];
+  return revision && annotationsNow[HashAnnotation] === desired[HashAnnotation]
+    ? {
+        ...object,
+        metadata: {
+          ...object.metadata,
+          annotations: { ...desired, [RevisionAnnotation]: revision },
+        },
+      }
+    : object;
+};
+
+/**
+ * True when this revision and manifest were already confirmed and every replica
+ * still runs. A rebuilt image changes the manifest without a new revision.
+ */
+export const settled = (revision: string, live: string) => {
+  const current = liveWorkload(live);
+  if (current._tag === "None") {
+    return false;
+  }
+  const { metadata, spec, status } = current.value;
+  const replicas = spec?.replicas ?? 1;
+  return (
+    metadata.annotations?.[SyncedRevisionAnnotation] === revision &&
+    metadata.annotations[SyncedHashAnnotation] ===
+      metadata.annotations[HashAnnotation] &&
+    status?.observedGeneration === metadata.generation &&
+    (status?.replicas ?? 0) === replicas &&
+    (status?.updatedReplicas ?? 0) === replicas &&
+    (status?.readyReplicas ?? 0) === replicas &&
+    status?.currentRevision === status?.updateRevision
+  );
+};
 
 export const deployerObjects = Effect.fnUntraced(function* deployerObjects(
   revision: string,
@@ -231,7 +322,16 @@ export const goodRolloutPatch = Effect.fnUntraced(
     const history = yield* decodeObject(existing[HistoryAnnotation] ?? "{}");
     const good = yield* decodeOptionalObject(history.good ?? null);
     const pod = yield* rolloutTemplate(yield* decodeJsonObject(workload.spec));
-    const next = isDeepStrictEqual(good?.template ?? null, pod)
+    const unchanged = isDeepStrictEqual(good?.template ?? null, pod);
+    const hash = existing[HashAnnotation];
+    if (
+      unchanged &&
+      existing[SyncedRevisionAnnotation] === revision &&
+      existing[SyncedHashAnnotation] === hash
+    ) {
+      return { exitCode: 0, stderr: "", stdout: "" };
+    }
+    const next = unchanged
       ? history
       : {
           // oxlint-disable-next-line sort-keys -- Keep the stored history annotation's serialization stable.
@@ -246,6 +346,8 @@ export const goodRolloutPatch = Effect.fnUntraced(
         annotations: {
           [HistoryAnnotation]: encodedHistory,
           "deployer.homelab/synced-at": at,
+          [SyncedRevisionAnnotation]: revision,
+          ...(hash ? { [SyncedHashAnnotation]: hash } : {}),
         },
       },
     });

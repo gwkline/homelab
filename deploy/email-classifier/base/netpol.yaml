@@ -1,5 +1,5 @@
-# Default-deny ingress in email-agent; only same-namespace callers (the
-# service's own clients) reach the API.
+# Default-deny ingress in email-agent; cross-namespace API callers need
+# an explicit allow.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -21,10 +21,8 @@ spec:
     - from:
         - podSelector: {}
 ---
-# The tailnet front door (ingress.yaml): only the Tailscale Ingress proxy's
-# namespace may reach the API from outside email-agent. Mac-side automation
-# (the 8:01 AM briefing) calls https://email-classifier.<tailnet>.ts.net;
-# everything else keeps hitting the ClusterIP Service from inside the cluster.
+# The tailnet front door (ingress.yaml) admits the Tailscale Ingress proxy
+# for Mac-side automation. In-cluster callers use the ClusterIP Service.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -62,6 +60,27 @@ spec:
           podSelector:
             matchLabels:
               app: console
+      ports:
+        - { protocol: TCP, port: 8080 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-email-triage-to-email-classifier
+  namespace: email-agent
+spec:
+  podSelector:
+    matchLabels:
+      app: email-classifier
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: agents
+          podSelector:
+            matchLabels:
+              app: email-triage
       ports:
         - { protocol: TCP, port: 8080 }
 ---

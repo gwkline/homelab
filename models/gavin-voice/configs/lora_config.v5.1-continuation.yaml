@@ -14,8 +14,8 @@
 # recovered text voice can keep the email gain. Iteration counter restarts
 # (mlx-lm resume semantics; see logs/train_v41.log), so the run's own
 # val/save cadence is 40/80/120 with val-best promoted per discipline.
-model: /Users/gkline/git-dev/gavin-voice-local/models/Qwen2.5-7B-Instruct-4bit
-data: /Users/gkline/git-dev/gavin-voice-local/data
+model: ./models/Qwen2.5-7B-Instruct-4bit
+data: ./data
 fine_tune_type: lora
 num_layers: 16
 batch_size: 2

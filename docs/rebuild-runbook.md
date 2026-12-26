@@ -137,7 +137,7 @@ kubectl -n kube-system rollout status deployment/coredns --timeout=120s
 kubectl -n kube-system get deployment/coredns
 ```
 
-Use this opt-in only on a clean rebuild, not against an active deployer: without it the stack skips deployer-owned objects, but with it the stack can overwrite their pinned images. After the rebuild, the deployer checks for updates to homelab images every 3 minutes. The automated recovery drill still uses the legacy render for its timed workloads stage.
+Use this opt-in only on a clean rebuild, not against an active deployer: without it the stack skips deployer-owned objects, but with it the stack can overwrite their pinned images. After the rebuild, the deployer checks for updates to homelab images every minute. The automated recovery drill still uses the legacy render for its timed workloads stage.
 
 ### 3.7 Tailscale operator
 

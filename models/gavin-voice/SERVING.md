@@ -50,7 +50,7 @@ The voice is unconditional — no "write like Gavin" system prompt. The channel 
 ```sh
 curl -s http://127.0.0.1:8931/v1/chat/completions \
   -H 'Content-Type: application/json' \
-  -d '{"messages": [{"role": "user", "content": "Text Grace that I'\''m running 15 min late."}]}' \
+  -d '{"messages": [{"role": "user", "content": "Text a friend that I'\''m running 15 min late."}]}' \
   | jq -r '.choices[0].message.content'
 ```
 
@@ -60,13 +60,7 @@ Other channels, same shape: `"Reply to this email thread: \"Re: …\"` (email), 
 
 ## Smoke tests
 
-2026-11-19, adapter_v3-valbest = iter-200 on corpus v3 (#533), against the fused fp16 model on `127.0.0.1:8931` — full transcript in `$GAVIN_VOICE_LOCAL/samples/serving-smoke-v3.md`:
-
-| channel | prompt | generation (truncated) |
-| --- | --- | --- |
-| text | `Text Grace that I'm running 15 min late.` | `Oh no! I am so sorry! I will be there in 15 minutes!` |
-| email (subject-only) | `Reply to this email thread: "Re: Homelab cluster maintenance window"` | `I think we should probably wait until the 13th to do this. I don't want to do it on the 12th because I have a meeting that day.` |
-| email (thread-aware, the #533 serving shape) | `Reply to this email thread: "Re: Komera fundraising check-in"` + quoted incoming | `Hi Cristianna, thanks for the update! I'm going to try to get some more donations in the next week or so. Thanks!` |
+The 2026-11-19 smoke covered text and both subject-only and thread-aware email against the fused keeper on `127.0.0.1:8931`. The private transcript is in `$GAVIN_VOICE_LOCAL/samples/serving-smoke-v3.md`.
 
 Re-verified 2026-11-19 at the v5 serving swap (keeper re-served from base + adapter to free the fp16 merge): offline generation AND the live endpoint, both canonical channels clean — HTTP 200, no `+`-prefix artifacts, no degenerate loops (transcript: `$GAVIN_VOICE_LOCAL/samples/serving-smoke-v5-swap.json`). The v1 `+1000…` defect (#521) remains gone; factual grounding still comes from the prompt. _(Correction 2026-11-21: the live-endpoint leg of that smoke hit the adapter-map trap above — it exercised the raw base. The keeper voice is now verified live with the correct request form; see the two-voice readbacks below.)_
 
@@ -94,14 +88,7 @@ make serve-archive          # archive voice,   127.0.0.1:8932
 
 Both endpoints up, health 200, `model` field omitted so the CLI adapters bind; full transcript incl. the trap-form control in `$GAVIN_VOICE_LOCAL/samples/serving-smoke-two-voices.json`. All gens: no `+`-prefix artifacts, no degenerate loops.
 
-| endpoint | prompt | generation (truncated) |
-| --- | --- | --- |
-| 8931 keeper | `Text Grace that I'm running 15 min late.` | `Oh no! I am so sorry! I will be there in 15 minutes!` |
-| 8931 keeper | `Reply to this email thread: "Re: lunch this week"` | `I m in!` |
-| 8932 archive (era-tagged) | `It's 2017. Reply to this text from Mike: "yo you around this weekend?"` | `I think I m home` |
-| 8932 archive (era-tagged) | `Reply to this 2016 email thread: "Re: catching up soon"` | `I think I can make it!` |
-| 8932 archive (untagged mode) | `Text the group that practice is moved to 7pm.` | `I think we should move practice to 7pm` |
-| 8931 keeper, **trap form** (model id passed) | `Text Grace that I'm running 15 min late.` | `Of course! Here's a graceful way to inform someone…` (raw base — the adapter-map miss) |
+The readback covered keeper text and email, archive text and email with year tags, an untagged archive control, and a request with the `model` field set to demonstrate the base-model fallback.
 
 ## Two-register request convention (2026-11-21, #557 disposition)
 
@@ -112,12 +99,12 @@ The user's stated preference — "On the voice, I actually think I prefer the ol
 | **current** (default) | `127.0.0.1:8931` | `adapter_v3-valbest` (keeper) | any prompt — no era tag |
 | **classic** (the old voice) | `127.0.0.1:8932` | `adapter_v5-valbest` (archive) | **year tag in the user turn** |
 
-Worked examples per channel — correct request form, `model` field omitted:
+Example request shapes — omit the `model` field:
 
 | channel | current — 8931, untagged | classic — 8932, year-tagged |
 | --- | --- | --- |
-| text | `Text Grace that I'm running 15 min late.` → `Oh no! I am so sorry! I will be there in 15 minutes!` | `It's 2017. Reply to this text from Mike: "yo you around this weekend?"` → `I think I m home` |
-| email | `Reply to this email thread: "Re: lunch this week"` → `I m in!` | **the old email voice:** `Reply to this 2016 email thread: "Re: catching up soon"` → `I think I can make it!` |
+| text | `Text a friend that I'm running 15 minutes late.` | `It's 2017. Reply: "Can you make practice tonight?"` |
+| email | `Reply to this email thread: "Re: lunch this week"` | `Reply to this 2016 email thread: "Re: catching up soon"` |
 | blog | `Write a blog post about: "…"` | `It's 2017. Write a blog post about: "…"` — see the blog note below |
 
 Precision notes (each is a measured behavior, not a guess):

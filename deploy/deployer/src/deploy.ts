@@ -22,12 +22,17 @@ import {
   ExitCode,
   fail,
   goodRolloutPatch,
+  keepRevision,
   out,
   report,
+  revisionOf,
   runMain,
+  settled,
   spawn,
   stripNewlines,
 } from "./shared.ts";
+import { passState, remoteHead, skipPass, writePassState } from "./state.ts";
+import type { PassState } from "./state.ts";
 
 const repo = "gwkline/homelab";
 const depth = 100;
@@ -106,7 +111,10 @@ const http = HttpClient.HttpClient.pipe(
   Effect.map(HttpClient.filterStatus((status) => status < 400))
 );
 
-const readRuns = Effect.fnUntraced(function* readRuns(workflow: "ci" | "e2e") {
+const readRuns = Effect.fnUntraced(function* readRuns(
+  workflow: "ci" | "e2e",
+  pass: PassState
+) {
   const client = yield* http;
   const label = workflow.toUpperCase();
   const body = yield* client
@@ -114,6 +122,16 @@ const readRuns = Effect.fnUntraced(function* readRuns(workflow: "ci" | "e2e") {
       `https://api.github.com/repos/${repo}/actions/workflows/${workflow}.yaml/runs?branch=main&per_page=100`
     )
     .pipe(
+      Effect.tap((response) =>
+        Effect.sync(() => {
+          const remaining = response.headers["x-ratelimit-remaining"];
+          const reset = response.headers["x-ratelimit-reset"];
+          if (remaining && reset) {
+            pass.remaining = Number(remaining);
+            pass.reset = Number(reset);
+          }
+        })
+      ),
       Effect.flatMap((response) => response.text),
       Effect.catch(() =>
         fail(`cannot read ${label} runs from the GitHub API; applying nothing`)
@@ -149,17 +167,44 @@ const workflowState = (
   return latest.status === "completed" ? latest.conclusion : latest.status;
 };
 
+const withLiveRevision = Effect.fnUntraced(function* withLiveRevision(
+  object: KubeObject,
+  cwd: string
+) {
+  if (object.kind !== "Deployment" && object.kind !== "StatefulSet") {
+    return object;
+  }
+  const live = yield* check(
+    yield* command(
+      "kubectl",
+      [
+        "-n",
+        object.metadata.namespace ?? "default",
+        "get",
+        "--ignore-not-found",
+        `${object.kind.toLowerCase()}/${object.metadata.name}`,
+        "-o",
+        "json",
+      ],
+      { cwd }
+    )
+  );
+  return keepRevision(object, live);
+});
+
 const workloads = (objects: readonly KubeObject[]) =>
-  objects.flatMap(({ kind, metadata }) =>
-    kind === "Deployment" || kind === "StatefulSet"
+  objects.flatMap((object) => {
+    const { kind, metadata } = object;
+    return kind === "Deployment" || kind === "StatefulSet"
       ? [
           {
             name: `${kind.toLowerCase()}/${metadata.name}`,
             ns: metadata.namespace ?? "",
+            revision: revisionOf(object),
           },
         ]
-      : []
-  );
+      : [];
+  });
 
 const workloadCondition = Schema.Struct({
   message: Schema.optional(Schema.String),
@@ -184,11 +229,30 @@ const stalledDeployment = Schema.decodeUnknownEffect(
     })
   )
 );
+const stalledStatefulSet = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      kind: Schema.Literal("StatefulSet"),
+      spec: Schema.Struct({
+        selector: Schema.Struct({
+          matchLabels: Schema.optional(
+            Schema.Record(Schema.String, Schema.String)
+          ),
+        }),
+      }),
+    })
+  )
+);
 const stalledPods = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
     Schema.Struct({
       items: Schema.Array(
         Schema.Struct({
+          metadata: Schema.optional(
+            Schema.Struct({
+              deletionTimestamp: Schema.optional(Schema.String),
+            })
+          ),
           status: Schema.Struct({
             conditions: Schema.optional(Schema.Array(workloadCondition)),
             phase: Schema.optional(Schema.String),
@@ -214,72 +278,85 @@ const deadNodeReason = (message: string) => {
   return "";
 };
 
-// A rollout the cluster itself has given up on (ProgressDeadlineExceeded)
-// whose pods are all still Pending and Unschedulable on a dead node cannot
-// finish until the node returns; waiting would just time out and fail the
-// whole pass. Returns the scheduling reason to skip with, or "" to keep
-// waiting.
+type StalledPod = Effect.Success<
+  ReturnType<typeof stalledPods>
+>["items"][number];
+
+const evicted = ({ metadata, status }: StalledPod, now: number) =>
+  Date.parse(metadata?.deletionTimestamp ?? "") < now &&
+  (status.conditions ?? []).some(
+    ({ reason, status: state, type }) =>
+      type === "DisruptionTarget" &&
+      state === "True" &&
+      reason === "DeletionByTaintManager"
+  );
+
+const unschedulableReason = (pods: readonly StalledPod[]) => {
+  const reasons = pods
+    .filter(({ status }) => status.phase === "Pending")
+    .flatMap(({ status }) => status.conditions ?? [])
+    .filter(
+      ({ reason, status, type }) =>
+        type === "PodScheduled" &&
+        status === "False" &&
+        reason === "Unschedulable"
+    )
+    .map(({ message }) => deadNodeReason(message ?? ""));
+  return reasons.find((reason) => reason !== "") ?? "";
+};
+
+// A rollout the cluster itself has given up on cannot finish until a dead node
+// returns; waiting would just time out and fail the whole pass. That is a
+// Deployment past its progress deadline with pods that cannot be scheduled, or
+// a StatefulSet whose evicted pod is overdue for deletion because no kubelet
+// is left to confirm it. Returns the reason to skip with, or "" to keep waiting.
 const skippedRolloutReason = Effect.fnUntraced(function* skippedRolloutReason(
   ns: string,
   snapshot: string,
   cwd: string
 ) {
-  const decoded = yield* Effect.result(stalledDeployment(snapshot));
-  if (decoded._tag === "Failure") {
-    return "";
+  const deployment = yield* Effect.result(stalledDeployment(snapshot));
+  const stateful = stalledStatefulSet(snapshot);
+  let matchLabels: Readonly<Record<string, string>> | undefined;
+  if (deployment._tag === "Success") {
+    const { spec, status } = deployment.success;
+    const deadlineExceeded = (status.conditions ?? []).some(
+      ({ reason, status: state, type }) =>
+        type === "Progressing" &&
+        state === "False" &&
+        reason === "ProgressDeadlineExceeded"
+    );
+    matchLabels = deadlineExceeded ? spec.selector.matchLabels : undefined;
+  } else if (stateful._tag === "Some") {
+    ({ matchLabels } = stateful.value.spec.selector);
   }
-  const { spec, status } = decoded.success;
-  const deadlineExceeded = (status.conditions ?? []).some(
-    ({ reason, status: state, type }) =>
-      type === "Progressing" &&
-      state === "False" &&
-      reason === "ProgressDeadlineExceeded"
-  );
-  const selector = Object.entries(spec.selector.matchLabels ?? {})
+  const selector = Object.entries(matchLabels ?? {})
     .map(([key, value]) => `${key}=${value}`)
     .join(",");
-  if (!deadlineExceeded || selector === "") {
+  if (selector === "") {
     return "";
   }
-  const pods = yield* report(
-    yield* command(
-      "kubectl",
-      ["-n", ns, "get", "pods", "-l", selector, "-o", "json"],
-      {
-        cwd,
-      }
-    )
+  const pods = yield* command(
+    "kubectl",
+    ["-n", ns, "get", "pods", "-l", selector, "-o", "json"],
+    { cwd }
   );
   if (pods.exitCode !== 0) {
+    yield* report(pods);
     return "";
   }
   const listed = yield* Effect.result(stalledPods(pods.stdout));
   if (listed._tag === "Failure") {
     return "";
   }
-  for (const { status: podStatus } of listed.success.items) {
-    if (podStatus.phase !== "Pending") {
-      continue;
-    }
-    for (const {
-      message,
-      reason,
-      status: state,
-      type,
-    } of podStatus.conditions ?? []) {
-      if (
-        type === "PodScheduled" &&
-        state === "False" &&
-        reason === "Unschedulable"
-      ) {
-        const deadNode = deadNodeReason(message ?? "");
-        if (deadNode !== "") {
-          return deadNode;
-        }
-      }
-    }
+  if (stateful._tag === "Some") {
+    const now = DateTime.toEpochMillis(yield* DateTime.now);
+    return listed.success.items.some((pod) => evicted(pod, now))
+      ? "pod stuck Terminating on an unreachable node"
+      : "";
   }
-  return "";
+  const deadNode = unschedulableReason(listed.success.items);
+  return deadNode === "" ? "" : `pods Pending on ${deadNode}`;
 });
 
 const ghcrToken = Effect.fnUntraced(function* ghcrToken(image: string) {
@@ -353,7 +430,7 @@ const ghcrDigest = Effect.fnUntraced(function* ghcrDigest(
 const syncWorkload = Effect.fnUntraced(function* syncWorkload(
   ns: string,
   name: string,
-  sha: string,
+  revision: string,
   cwd: string
 ) {
   const args = ["-n", ns];
@@ -367,10 +444,13 @@ const syncWorkload = Effect.fnUntraced(function* syncWorkload(
   });
   const live = yield* check(yield* command("kubectl", get, { cwd }));
   const snapshot = yield* identity(live);
+  if (settled(revision, live)) {
+    return true;
+  }
   const skipReason = yield* skippedRolloutReason(ns, live, cwd);
   if (skipReason !== "") {
     yield* out(
-      `skip ${ns}/${name}: pods Pending on ${skipReason}; continuing without the rollout wait\n`
+      `skip ${ns}/${name}: ${skipReason}; continuing without the rollout wait\n`
     );
     return "skipped";
   }
@@ -394,8 +474,11 @@ const syncWorkload = Effect.fnUntraced(function* syncWorkload(
     }
     const at = DateTime.formatIso(yield* DateTime.now).replace(/\.\d+Z$/u, "Z");
     const patch = stripNewlines(
-      yield* check(yield* goodRolloutPatch(sha, at, current))
+      yield* check(yield* goodRolloutPatch(revision, at, current))
     );
+    if (patch === "") {
+      return true;
+    }
     const result = yield* spawn(
       "kubectl",
       [...args, "patch", name, "--type=merge", "-p", patch],
@@ -435,10 +518,12 @@ const applyBatch = Effect.fnUntraced(function* applyBatch(
 
   const pinned = path.join(work, "pinned.json");
   const digests = yield* Schema.decodeEffect(ImageDigests)(pins);
-  const manifests = yield* deployerObjects(
+  const decorated = yield* deployerObjects(
     sha,
     yield* pinDeployerImages(objects, digests)
   );
+  const keepLive = (object: KubeObject) => withLiveRevision(object, cwd);
+  const manifests = yield* Effect.all(decorated.map(keepLive));
   yield* fs.writeFileString(
     pinned,
     yield* encodePinned({ apiVersion: "v1", items: manifests, kind: "List" })
@@ -468,7 +553,7 @@ const applyBatch = Effect.fnUntraced(function* applyBatch(
   return workloads(manifests);
 });
 
-export const deployProgram = (work = "/tmp/deployer") =>
+const fullPass = (work: string, pass: PassState) =>
   Effect.gen(function* deploy() {
     const fs = yield* FileSystem;
     yield* fs.remove(work, { force: true, recursive: true });
@@ -494,8 +579,8 @@ export const deployProgram = (work = "/tmp/deployer") =>
         )
       )
     );
-    const ci = yield* readRuns("ci");
-    const e2e = yield* readRuns("e2e");
+    const ci = yield* readRuns("ci", pass);
+    const e2e = yield* readRuns("e2e", pass);
     const green = new Set(
       ci
         .filter(({ conclusion }) => conclusion === "success")
@@ -591,8 +676,8 @@ export const deployProgram = (work = "/tmp/deployer") =>
 
     const results = yield* Effect.forEach(
       pending,
-      ({ name, ns }) =>
-        syncWorkload(ns, name, sha, cwd).pipe(
+      ({ name, ns, revision }) =>
+        syncWorkload(ns, name, revision, cwd).pipe(
           Effect.catch((error) =>
             error instanceof ExitCode
               ? Effect.succeed(false)
@@ -607,6 +692,34 @@ export const deployProgram = (work = "/tmp/deployer") =>
     if (results.includes(false)) {
       return yield* Effect.fail(new ExitCode(1));
     }
+    pass.status = sha === head && head === pass.head ? "done" : "pending";
+  });
+
+export const deployProgram = (work = "/tmp/deployer") =>
+  Effect.gen(function* guardedDeploy() {
+    const head = yield* remoteHead;
+    const { previous, rollback } = yield* passState;
+    const now = yield* DateTime.now;
+    if (previous && skipPass(previous, head, rollback, now)) {
+      yield* out(
+        `main @ ${short(head)}: last check ${previous.status}; not due again yet\n`
+      );
+      // A skipped pass must not read as a recovery of the failed one.
+      return previous.status === "failed"
+        ? yield* Effect.fail(new ExitCode(1))
+        : undefined;
+    }
+    const at = DateTime.formatIso(now);
+    const pass: PassState = {
+      ...previous,
+      checked: at,
+      head,
+      rollback,
+      seen: previous?.head === head ? previous.seen : at,
+      status: "failed",
+    };
+    yield* writePassState(pass);
+    yield* fullPass(work, pass).pipe(Effect.ensuring(writePassState(pass)));
   });
 
 runMain(

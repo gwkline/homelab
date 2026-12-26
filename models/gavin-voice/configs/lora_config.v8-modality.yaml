@@ -35,8 +35,8 @@
 # Val-best discipline unchanged: promote the VAL-BEST checkpoint, never
 # the endpoint. 280 iters covers both measured val optima (v3 corpus 200,
 # v5-family corpora 280).
-model: /Users/gkline/git-dev/gavin-voice-local/models/Qwen2.5-7B-Instruct-4bit
-data: /Users/gkline/git-dev/gavin-voice-local/data
+model: ./models/Qwen2.5-7B-Instruct-4bit
+data: ./data
 fine_tune_type: lora
 num_layers: 16
 batch_size: 2

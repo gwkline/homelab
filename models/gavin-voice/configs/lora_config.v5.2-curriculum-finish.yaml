@@ -25,8 +25,8 @@
 # what made the v4/v5.1 full-blend continuations trade bars against each
 # other. 120 iters (GPU window); +40 more via resume only if val is still
 # improving.
-model: /Users/gkline/git-dev/gavin-voice-local/models/Qwen2.5-7B-Instruct-4bit
-data: /Users/gkline/git-dev/gavin-voice-local/data-finish
+model: ./models/Qwen2.5-7B-Instruct-4bit
+data: ./data-finish
 fine_tune_type: lora
 num_layers: 16
 batch_size: 2
