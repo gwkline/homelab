@@ -21,7 +21,11 @@ import {
   ChunkFormatSchema,
 } from "../../src/chunk/index.ts";
 import type { ChunkFormat } from "../../src/chunk/index.ts";
-import { classifyContent, GIT_SOURCE_KIND } from "../../src/git/sync.ts";
+import {
+  canonicalSourceUrl,
+  classifyContent,
+  GIT_SOURCE_KIND,
+} from "../../src/git/sync.ts";
 import type { GitLiveDocument } from "../../src/git/sync.ts";
 import type { Logger } from "../../src/shared/log.ts";
 import { readGitHubBlob } from "./git-fetch.ts";
@@ -29,6 +33,7 @@ import { syncGitSourceDocuments } from "./git-sync.ts";
 import type { GitManifestStore } from "./git-sync.ts";
 import {
   DEFAULT_SOURCE_URL_PREFIXES,
+  githubSyncRepositoryUrl,
   isAllowedSourceUrl,
   sourceUrlPrefixesFromEnv,
 } from "./source-url.ts";
@@ -171,6 +176,7 @@ export const pipelineConfigFromEnv = (
 
 /** The normalized document the sink ingests. */
 export interface PipelineDocument {
+  commit?: string | null;
   content: string;
   documentId: string;
   externalId: string;
@@ -209,6 +215,7 @@ export interface PipelineSink {
 export interface PipelineDeps {
   config?: PipelineConfig;
   fetchImpl?: typeof fetch;
+  gitReadBlob?: typeof readGitHubBlob;
   /** Injectable git sync for tests; default is the real clone/fetch sync. */
   gitSync?: Parameters<typeof syncGitSourceDocuments>[0]["gitSync"];
   logger?: Logger;
@@ -391,6 +398,20 @@ interface IngestResult {
   documentsIngested: number;
 }
 
+const githubDocumentUrl = (
+  url: string | null,
+  commit: string | null,
+  path: string
+): Effect.Effect<string | null, PipelineError> =>
+  url !== null &&
+  /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/?$/iu.test(url) &&
+  commit !== null &&
+  /^[a-f0-9]{7,64}$/iu.test(commit)
+    ? canonicalSourceUrl(url.replace(/\/$/u, ""), commit, path).pipe(
+        Effect.mapError((cause) => asPipelineError("fetch", cause))
+      )
+    : Effect.succeed(url);
+
 export const createPipelineHandler = (deps: PipelineDeps): JobHandler => {
   const config = decodeConfig(
     deps.config ?? {
@@ -400,6 +421,7 @@ export const createPipelineHandler = (deps: PipelineDeps): JobHandler => {
     }
   );
   const fetchImpl = deps.fetchImpl ?? fetch;
+  const gitReadBlob = deps.gitReadBlob ?? readGitHubBlob;
   const log = deps.logger;
   const allowedUrl = (
     url: string,
@@ -469,7 +491,9 @@ export const createPipelineHandler = (deps: PipelineDeps): JobHandler => {
         job.payload.documentVersion,
         job.jobId
       );
+      const commit = provenanceString(payload, "commitSha");
       const doc: PipelineDocument = {
+        commit,
         content: payload.content,
         documentId: payload.documentId,
         externalId: payload.externalId,
@@ -502,7 +526,7 @@ export const createPipelineHandler = (deps: PipelineDeps): JobHandler => {
         tags: [],
         title: payload.title ?? null,
         version: {
-          commit: provenanceString(payload, "commitSha"),
+          commit,
           versionId: payload.versionId,
         },
       });
@@ -524,6 +548,7 @@ export const createPipelineHandler = (deps: PipelineDeps): JobHandler => {
       let documentId: string;
       let resolvedUrl: string | null = source.url;
       if (source.kind === "github") {
+        const path = source.path ?? payload.externalId;
         const repositoryUrl =
           source.url ??
           (source.repo === null ? null : `https://github.com/${source.repo}`);
@@ -534,17 +559,21 @@ export const createPipelineHandler = (deps: PipelineDeps): JobHandler => {
         const blob = yield* Effect.tryPromise({
           catch: (cause) => asPipelineError("fetch", cause),
           try: () =>
-            readGitHubBlob({
+            gitReadBlob({
               maxBlobBytes: config.maxContentBytes,
               namespace: payload.namespace,
-              path: source.path ?? payload.externalId,
+              path,
               ref: source.ref ?? "main",
               repo: null,
               repositoryUrl: checkedUrl,
             }),
         });
         ({ documentId, text: content } = blob);
-        resolvedUrl = checkedUrl;
+        resolvedUrl = yield* githubDocumentUrl(
+          checkedUrl,
+          payload.version.commit,
+          path
+        );
       } else if (source.kind === "url" || source.kind === "web") {
         const { url } = source;
         if (url === null) {
@@ -572,6 +601,7 @@ export const createPipelineHandler = (deps: PipelineDeps): JobHandler => {
         });
       }
       const doc: PipelineDocument = {
+        commit: payload.version.commit,
         content,
         documentId,
         externalId: payload.externalId,
@@ -609,8 +639,11 @@ export const createPipelineHandler = (deps: PipelineDeps): JobHandler => {
         }
         return { chunksIngested: 0, documentsIngested: 0 };
       }
+      const repositoryUrl = githubSyncRepositoryUrl(source);
       const checkedUrl =
-        source.url === null ? null : yield* allowedUrl(source.url, job.jobId);
+        repositoryUrl === null
+          ? null
+          : yield* allowedUrl(repositoryUrl, job.jobId);
       const report = yield* Effect.tryPromise({
         catch: (cause) =>
           new PipelineError({

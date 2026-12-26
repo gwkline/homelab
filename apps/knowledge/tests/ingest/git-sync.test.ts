@@ -17,6 +17,7 @@ import type { PipelineSink } from "../../server/ingest/pipeline-worker.ts";
 import type { IngestStore } from "../../server/ingest/store.ts";
 import { documentIdFor } from "../../src/git/sync.ts";
 import type { GitSourceDocument, GitSyncReport } from "../../src/git/sync.ts";
+import { makeIngestInput } from "./helpers.ts";
 
 const git = (cwd: string, args: string[]): string =>
   execFileSync("git", args, { cwd, encoding: "utf-8", stdio: "pipe" });
@@ -118,6 +119,18 @@ const firstClaimedJob = async (store: IngestStore) => {
   return job;
 };
 
+const registeredStore = async () => {
+  const store = createMemoryIngestStore();
+  const { job } = await store.enqueueIngest(makeIngestInput());
+  const workerId = "register-source";
+  await store.claim({ limit: 1, workerId });
+  await store.complete(workerId, job.jobId, {
+    chunksIngested: 0,
+    documentsIngested: 0,
+  });
+  return store;
+};
+
 it("unknown manifest keys load empty and saved manifests round-trip per key", async () => {
   const manifests = createMemoryManifestStore();
   assert.deepEqual(await manifests.loadManifest("git-missing"), {
@@ -160,7 +173,7 @@ it("a source without a repository URL fails before any git work", async () => {
 it("injected sync bridges documents onto the queue and tombstones onto the sink", async () => {
   const manifests = createMemoryManifestStore();
   const sink = recordingSink();
-  const store = createMemoryIngestStore();
+  const store = await registeredStore();
   const seen: { config: unknown; manifest: unknown }[] = [];
 
   const result = await syncGitSourceDocuments({
@@ -241,7 +254,7 @@ it("the default sync clones a local repository and follows changes across runs",
   onTestFinished(fixture.cleanup);
   const manifests = createMemoryManifestStore();
   const sink = recordingSink();
-  const store = createMemoryIngestStore();
+  const store = await registeredStore();
   const config = {
     namespace: "homelab-docs",
     ref: "main",
@@ -332,7 +345,7 @@ it("fresh-manifest replay through the adapter tombstones orphan docs and spares 
 
   const manifests = createMemoryManifestStore();
   const sink = createMemoryPipelineSink();
-  const store = createMemoryIngestStore();
+  const store = await registeredStore();
   const config = {
     namespace: "homelab-docs",
     ref: "main",
@@ -468,7 +481,7 @@ it("fresh-manifest replay preserves `this` binding on class-based PipelineSink i
     manifests: createMemoryManifestStore(),
     sink,
     sourceId: "homelab-docs",
-    store: createMemoryIngestStore(),
+    store: await registeredStore(),
   });
   assert.equal(result.added, 1);
   assert.equal(result.deleted, 1);

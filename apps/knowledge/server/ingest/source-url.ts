@@ -91,3 +91,17 @@ export const isAllowedSourceUrl = (
 /** GitHub `owner/name`, the only shape a `repo` field may take. */
 export const GITHUB_REPO_PATTERN =
   /^[A-Za-z0-9][A-Za-z0-9-]*\/(?!\.{1,2}$)[\w.-]{1,100}$/u;
+
+export const githubSyncRepositoryUrl = (source: {
+  readonly repo: string | null;
+  readonly url: string | null;
+}): string | null => {
+  const url = source.url?.trim();
+  if (url) {
+    return url;
+  }
+  const repo = source.repo?.trim();
+  return repo && GITHUB_REPO_PATTERN.test(repo)
+    ? `https://github.com/${repo}.git`
+    : null;
+};

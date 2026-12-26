@@ -1,8 +1,16 @@
 import process from "node:process";
 
 switch (process.argv[2]) {
+  case "backfill": {
+    await import("./backfill.ts");
+    break;
+  }
   case "ingest": {
     await import("./ingest.ts");
+    break;
+  }
+  case "reconcile": {
+    await import("./reconcile.ts");
     break;
   }
   case "retrieval": {
@@ -10,7 +18,7 @@ switch (process.argv[2]) {
     break;
   }
   default: {
-    console.error("Usage: knowledge <ingest|retrieval>");
+    console.error("Usage: knowledge <backfill|ingest|reconcile|retrieval>");
     process.exitCode = 1;
   }
 }

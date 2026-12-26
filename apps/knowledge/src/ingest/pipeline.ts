@@ -194,6 +194,7 @@ const persistVersion = (
         if (claimedRow === undefined) {
           inserted = yield* runSchemaStatement(
             buildDocumentVersionInsert({
+              commit: document.commit ?? null,
               contentHash,
               documentId: storedDocumentId,
               id: document.versionId,
@@ -214,6 +215,7 @@ const persistVersion = (
           inserted = claimedByAnotherVersion
             ? yield* runSchemaStatement(
                 buildDocumentVersionInsertGenerated({
+                  commit: document.commit ?? null,
                   contentHash,
                   documentId: storedDocumentId,
                   version: documentVersion,

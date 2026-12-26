@@ -407,7 +407,13 @@ it.effect("document version insert appends history idempotently", () =>
         version: 2,
       })
     );
-    assert.deepEqual(built.params, ["doc-1:v2", "doc-1", 2, sha256("v2")]);
+    assert.deepEqual(built.params, [
+      "doc-1:v2",
+      "doc-1",
+      2,
+      sha256("v2"),
+      null,
+    ]);
     assert.ok(
       built.text.includes("ON CONFLICT (document_id, version) DO NOTHING")
     );
@@ -438,18 +444,25 @@ it.effect(
     Effect.gen(function* run() {
       const built = yield* compile(
         buildDocumentVersionInsertGenerated({
+          commit: "b".repeat(40),
           contentHash: sha256("v2"),
           documentId: "doc-1",
           version: 2,
         })
       );
-      assert.deepEqual(built.params, ["doc-1", 2, sha256("v2")]);
+      assert.deepEqual(built.params, [
+        "doc-1",
+        2,
+        sha256("v2"),
+        "b".repeat(40),
+      ]);
       assert.ok(built.text.includes("RETURNING id"));
       assert.ok(
         built.text.includes("ON CONFLICT (document_id, version) DO NOTHING")
       );
       assert.deepEqual(
         documentVersionInsertGeneratedQuery({
+          commit: "b".repeat(40),
           contentHash: sha256("v2"),
           documentId: "doc-1",
           version: 2,
@@ -706,11 +719,15 @@ it.effect(
       );
 
       const presentFake = fakePostgres(
-        ledgerResponder({ applied: [1, 2, 3], present: true, version: 3 })
+        ledgerResponder({
+          applied: KNOWLEDGE_MIGRATIONS.map((migration) => migration.id),
+          present: true,
+          version: KNOWLEDGE_SCHEMA_VERSION,
+        })
       );
       const after = yield* readKnowledgeSchemaVersion.pipe(
         Effect.provide(fakeLayer(presentFake))
       );
-      assert.equal(after, 3);
+      assert.equal(after, KNOWLEDGE_SCHEMA_VERSION);
     })
 );

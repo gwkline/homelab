@@ -89,7 +89,7 @@ export const ingestVersionIdFor = (document: {
   readonly version: number;
 }): string => `${document.documentId}-v${document.version}`;
 
-/** `provenance` is ignored by the worker but kept on the job row for audit. */
+/** The worker uses the commit for citations; the remaining provenance records the Git lineage. */
 export const toIngestJobPayload = (
   document: GitSourceDocument
 ): GitIngestPayload => ({
