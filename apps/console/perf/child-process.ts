@@ -1,3 +1,5 @@
+import path from "node:path";
+
 import { Deferred, Effect, Fiber, Stream } from "effect";
 import type { Duration } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -7,17 +9,23 @@ import { failPerf, PerfError } from "./errors.ts";
 const LISTENING = /istening on http:\/\/\[::\]:(?<port>\d+)/u;
 const STOP_GRACE = "12 seconds";
 
+const productionExecutable = path.resolve(
+  import.meta.dirname,
+  "../server/dist/console-server"
+);
+
 /**
- * A Node server owned by the current scope. The child receives exactly `env`,
+ * A server owned by the current scope. The child receives exactly `env`,
  * and closing the scope sends SIGTERM, then SIGKILL after the grace period.
  */
 export const spawnServer = Effect.fnUntraced(function* spawnServer(
   args: readonly string[],
-  env: Record<string, string>
+  env: Record<string, string>,
+  executable = process.execPath
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const handle = yield* spawner.spawn(
-    ChildProcess.make(process.execPath, args, {
+    ChildProcess.make(executable, args, {
       env,
       extendEnv: false,
       forceKillAfter: STOP_GRACE,
@@ -73,3 +81,6 @@ export const spawnServer = Effect.fnUntraced(function* spawnServer(
         ),
   };
 });
+
+export const spawnProductionServer = (env: Record<string, string>) =>
+  spawnServer([], env, productionExecutable);
