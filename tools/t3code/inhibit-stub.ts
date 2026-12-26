@@ -151,8 +151,10 @@ export const inhibit = (
 // Only run when this file is the program. Importing it for its decision logic
 // in a test must not hold a lock or spawn anything.
 if (
-  process.argv[1] &&
-  pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url
+  import.meta.main === true ||
+  (process.argv[1] &&
+    !process.argv[1].startsWith("/$bunfs/") &&
+    pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url)
 ) {
   NodeRuntime.runMain(
     inhibit(process.argv.slice(2)).pipe(Effect.provide(NodeServices.layer))
