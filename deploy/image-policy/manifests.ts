@@ -19,6 +19,11 @@ export const manifests = {
                   subject:
                     "https://github.com/gwkline/homelab/.github/workflows/ci.yaml@refs/heads/main",
                 },
+                {
+                  issuer: "https://token.actions.githubusercontent.com",
+                  subject:
+                    "https://github.com/gwkline/homelab/.github/workflows/release.yaml@refs/heads/main",
+                },
               ],
               url: "https://fulcio.sigstore.dev",
             },

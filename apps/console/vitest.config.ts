@@ -12,5 +12,7 @@ export default defineConfig({
       "e2e/runtime/context.test.ts",
       "perf/**/*.test.ts",
     ],
+    // Most of an isolated run is re-importing effect for each file.
+    isolate: false,
   },
 });

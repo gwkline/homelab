@@ -8,7 +8,12 @@ import * as Output from "alchemy/Output";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import { Effect } from "effect";
 
-import { HardenImagePolicy, HelmUpgrade, Kubectl } from "./actions.ts";
+import {
+  HardenImagePolicy,
+  HelmUpgrade,
+  Kubectl,
+  WaitForCrds,
+} from "./actions.ts";
 import {
   digest,
   foundations,
@@ -61,13 +66,6 @@ const waitFor = (
   revision: unknown
 ) => Kubectl(id, { commands, connection: cluster, revision });
 
-const established = (...crds: string[]) => [
-  "wait",
-  "--for=condition=Established",
-  "--timeout=180s",
-  ...crds.map((name) => `crd/${name}`),
-];
-
 const rollout = (namespace: string, deployment: string) => [
   "-n",
   namespace,
@@ -92,12 +90,11 @@ const operator = (
     const crds = first
       .filter(({ kind }) => kind === "CustomResourceDefinition")
       .map(({ metadata }) => metadata.name);
-    const registered = yield* waitFor(
-      `${name}-crds`,
-      after(cluster, founded),
-      [established(...crds)],
-      digest(first)
-    );
+    const registered = yield* WaitForCrds(`${name}-crds`, {
+      connection: after(cluster, founded),
+      crds,
+      revision: digest(first),
+    });
     const applied = yield* apply(after(cluster, registered.ready), rest);
     return yield* waitFor(
       `${name}-ready`,
@@ -187,12 +184,11 @@ export const bootstrap = (cluster: Cluster) =>
       values: tailscaleValues,
       version: TS_CHART_VERSION,
     });
-    const proxyClassCrd = yield* waitFor(
-      "tailscale-crds",
-      after(cluster, tailscale.releaseName, tailscale.objects),
-      [established("proxyclasses.tailscale.com")],
-      TS_CHART_VERSION
-    );
+    const proxyClassCrd = yield* WaitForCrds("tailscale-crds", {
+      connection: after(cluster, tailscale.releaseName, tailscale.objects),
+      crds: ["proxyclasses.tailscale.com"],
+      revision: TS_CHART_VERSION,
+    });
     const proxyClasses = yield* apply(
       after(cluster, proxyClassCrd.ready),
       yield* manifestFile(sources.files.proxyClasses)

@@ -2,15 +2,19 @@
 # services, serving BAAI/bge-small-en-v1.5 (384-d, fp32 ONNX) in-process.
 # The model is baked in at a pinned revision, so the pod needs no egress and
 # a rollout cannot change the model without changing this file.
+FROM oven/bun:1.5.0-slim@sha256:87bb0c95059d336a4f0eeb75385e4035a6027e7323ac0d91587c2fa83e44123d AS bun
+
 FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS build
 WORKDIR /src
-COPY package.json package-lock.json ./
+COPY package.json bun.lock bunfig.toml ./
 COPY apps/knowledge-embedder/package.json apps/knowledge-embedder/
-# onnxruntime-node's postinstall pulls the CUDA execution-provider
-# libraries from NuGet by default — dead weight in a CPU-only sidecar,
-# and a network dependency that once 301'd mid-build. The npm package
-# already bundles the CPU binding for every platform; skip the download.
-RUN ONNXRUNTIME_NODE_INSTALL=skip npm ci -w apps/knowledge-embedder --no-audit --no-fund
+# --ignore-scripts keeps onnxruntime-node's postinstall from pulling the CUDA
+# execution-provider libraries from NuGet: dead weight in a CPU-only sidecar,
+# and a network dependency that once 301'd mid-build. The npm package already
+# bundles the CPU binding for every platform.
+RUN --mount=type=bind,from=bun,source=/usr/local/bin/bun,target=/usr/local/bin/bun \
+  --mount=type=cache,target=/root/.bun/install/cache \
+  bun install --frozen-lockfile --ignore-scripts --filter ./apps/knowledge-embedder
 COPY apps/knowledge-embedder/ apps/knowledge-embedder/
 RUN npm run build -w apps/knowledge-embedder
 
@@ -34,10 +38,11 @@ ENV NODE_ENV=production
 # @huggingface/transformers is the one package the bundle cannot inline: its
 # native onnxruntime binding is resolved at runtime. Everything else the
 # server imports (including Effect's Node HTTP server) is bundled by esbuild.
-COPY package.json package-lock.json ./
+COPY package.json bun.lock bunfig.toml ./
 COPY apps/knowledge-embedder/package.json apps/knowledge-embedder/
-RUN ONNXRUNTIME_NODE_INSTALL=skip npm ci -w apps/knowledge-embedder --omit=dev --no-audit --no-fund \
-  && npm cache clean --force \
+RUN --mount=type=bind,from=bun,source=/usr/local/bin/bun,target=/usr/local/bin/bun \
+  --mount=type=cache,target=/root/.bun/install/cache \
+  bun install --frozen-lockfile --ignore-scripts --production --filter ./apps/knowledge-embedder \
   # effect is declared as a dependency because the build type-checks against
   # it and esbuild inlines it, but no runtime import reaches the package:
   # shipping its ~88 MiB tree would be dead weight.

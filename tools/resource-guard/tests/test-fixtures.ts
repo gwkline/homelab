@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import {
   existsSync,
@@ -84,10 +84,16 @@ export const fixture = () => {
   };
   const children: ChildProcess[] = [];
   const pids: string[] = [];
-  const launch = (file: string, args: readonly string[], envOverride = env) => {
+  const launch = (
+    file: string,
+    args: readonly string[],
+    envOverride = env,
+    timeout?: number
+  ) => {
     const child = spawn(file, args, {
       env: envOverride,
       stdio: ["ignore", "pipe", "pipe"],
+      ...(timeout === undefined ? {} : { timeout }),
     });
     children.push(child);
     let stdout = "";
@@ -114,11 +120,7 @@ export const fixture = () => {
     envOverride = env,
     tool = "npm"
   ) =>
-    spawnSync(cliPath, cliArgs(command, mode, tool), {
-      env: envOverride,
-      encoding: "utf-8",
-      timeout: 7000,
-    });
+    launch(cliPath, cliArgs(command, mode, tool), envOverride, 7000).finished;
   const start = (command: readonly string[], mode = "build") =>
     launch(cliPath, cliArgs(command, mode));
   const inject = (

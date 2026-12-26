@@ -82,14 +82,12 @@ export const freeBytes = Effect.fnUntraced(function* freeBytes(file: string) {
     file,
   ]);
   const [available, fragment] = text.split(":");
-  if (
-    !(
-      available &&
-      fragment &&
-      /^\d+$/u.test(available) &&
-      /^[1-9]\d*$/u.test(fragment)
-    )
-  ) {
+  if (!(
+    available &&
+    fragment &&
+    /^\d+$/u.test(available) &&
+    /^[1-9]\d*$/u.test(fragment)
+  )) {
     return yield* Effect.fail(hostError("filesystem headroom unavailable"));
   }
   return Number(available) * Number(fragment);

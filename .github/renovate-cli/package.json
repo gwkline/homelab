@@ -1,0 +1,7 @@
+{
+  "name": "homelab-renovate-cli",
+  "private": true,
+  "dependencies": {
+    "renovate": "44.239.1"
+  }
+}
