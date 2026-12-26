@@ -10,8 +10,8 @@ COPY tools/host-ops/package.json tools/host-ops/
 COPY deploy/image-policy/package.json deploy/image-policy/
 RUN --mount=type=cache,target=/root/.bun/install/cache \
   bun install --frozen-lockfile --ignore-scripts --filter ./ --filter ./packages/process --filter ./tools/apps-iac
-COPY packages/process/ packages/process/
-COPY tools/apps-iac/ tools/apps-iac/
+COPY packages/process/src/ packages/process/src/
+COPY tools/apps-iac/src/deployer.ts tools/apps-iac/src/deployer-boundary.ts tools/apps-iac/src/objects.ts tools/apps-iac/src/
 COPY deploy/deployer/src/ deploy/deployer/src/
 COPY tools/workspace/src/ tools/workspace/src/
 COPY tools/fetch-pinned/src/ tools/fetch-pinned/src/
@@ -20,11 +20,16 @@ RUN case "$TARGETARCH" in \
       amd64) target=bun-linux-x64-musl ;; \
       arm64) target=bun-linux-arm64-musl ;; \
       *) echo "Unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
-    esac \
-    && bun images/ops/compile-deploy.mjs "$target" \
-    && bun build --compile --target="$target" deploy/deployer/src/rollback.ts --outfile=/out/rollback \
-    && bun build --compile --target="$target" tools/workspace/src/run-job.ts --outfile=/out/run-job \
-    && bun build --compile --target="$target" tools/fetch-pinned/src/main.ts --outfile=/out/fetch-pinned
+    esac; \
+    bun images/ops/compile-deploy.mjs "$target" & deploy_pid=$!; \
+    bun build --compile --target="$target" deploy/deployer/src/rollback.ts --outfile=/out/rollback & rollback_pid=$!; \
+    bun build --compile --target="$target" tools/workspace/src/run-job.ts --outfile=/out/run-job & run_job_pid=$!; \
+    bun build --compile --target="$target" tools/fetch-pinned/src/main.ts --outfile=/out/fetch-pinned & fetch_pinned_pid=$!; \
+    status=0; \
+    for pid in "$deploy_pid" "$rollback_pid" "$run_job_pid" "$fetch_pinned_pid"; do \
+      wait "$pid" || status=$?; \
+    done; \
+    exit "$status"
 
 # Utility image: the deployer CronJob and one-off Jobs (tools/new-job/src/main.ts,
 # tools/egress-smoke). Shell tools, kubectl, and node/npm for the probe

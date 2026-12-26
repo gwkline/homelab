@@ -584,9 +584,9 @@ jobs:
           sbom: generator=${{ env.SBOM_GENERATOR }}
           provenance: mode=max
           cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache
-          # These images spent 32–68s exporting max caches. Keep their
+          # These images spent 29–68s exporting max caches. Keep their
           # runtime layers, not every intermediate build layer.
-          cache-to: type=registry,ref=${{ env.IMAGE }}:buildcache,mode=${{ contains(fromJSON('["hermes","t3code"]'), matrix.image.name) && 'min' || 'max' }},image-manifest=true,oci-mediatypes=true
+          cache-to: type=registry,ref=${{ env.IMAGE }}:buildcache,mode=${{ contains(fromJSON('["hermes","t3code","ops"]'), matrix.image.name) && 'min' || 'max' }},image-manifest=true,oci-mediatypes=true
 
       # Matrix jobs cannot hand outputs to their counterparts, so each digest
       # travels as an artifact. A failed build or smoke test uploads none.
