@@ -1239,7 +1239,22 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
               },
               {
                 ipBlock: {
-                  cidr: "192.168.1.2/32",
+                  cidr: "127.0.0.2/32",
+                },
+              },
+              {
+                ipBlock: {
+                  cidr: "127.0.0.3/32",
+                },
+              },
+              {
+                ipBlock: {
+                  cidr: "127.0.0.4/32",
+                },
+              },
+              {
+                ipBlock: {
+                  cidr: "127.0.0.5/32",
                 },
               },
             ],
@@ -1691,7 +1706,22 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
               },
               {
                 ipBlock: {
-                  cidr: "192.168.1.2/32",
+                  cidr: "127.0.0.2/32",
+                },
+              },
+              {
+                ipBlock: {
+                  cidr: "127.0.0.3/32",
+                },
+              },
+              {
+                ipBlock: {
+                  cidr: "127.0.0.4/32",
+                },
+              },
+              {
+                ipBlock: {
+                  cidr: "127.0.0.5/32",
                 },
               },
             ],

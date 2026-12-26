@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { constants, realpathSync } from "node:fs";
 import { access, stat } from "node:fs/promises";
+import { isIPv4 } from "node:net";
 import { availableParallelism } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -567,27 +568,18 @@ const discoverKustomizeDirs = Effect.fnUntraced(function* discoverKustomizeDirs(
   return found;
 });
 
-const extractConsoleApiCidr = (
-  docs: readonly K8sObject[]
-): string | undefined => {
-  const policy = docs.find(
-    (doc) =>
-      doc.kind === "NetworkPolicy" && doc.metadata?.name === "console-kube-api"
-  );
-  const egressList = Array.isArray(policy?.spec?.egress)
+const extractApiCidrs = (policy: K8sObject): readonly unknown[] => {
+  const egressList = Array.isArray(policy.spec?.egress)
     ? policy.spec.egress
     : [];
   const firstEgress = Predicate.isObject(egressList[0])
     ? (egressList[0] as Record<string, unknown>)
     : {};
   const toList = Array.isArray(firstEgress.to) ? firstEgress.to : [];
-  const secondTo = Predicate.isObject(toList[1])
-    ? (toList[1] as Record<string, unknown>)
-    : {};
-  const ipBlock = Predicate.isObject(secondTo.ipBlock)
-    ? (secondTo.ipBlock as Record<string, unknown>)
-    : {};
-  return typeof ipBlock.cidr === "string" ? ipBlock.cidr : undefined;
+  return toList.map((peer: unknown) => {
+    const ipBlock = Predicate.isObject(peer) && peer.ipBlock;
+    return Predicate.isObject(ipBlock) ? ipBlock.cidr : undefined;
+  });
 };
 
 const checkRenderedReferences = Effect.fnUntraced(
@@ -630,6 +622,7 @@ const checkNodeIpReplacement = Effect.fnUntraced(
   function* checkNodeIpReplacement(
     ctx: VerifyContext,
     homeYaml: string | undefined,
+    homeDocs: readonly K8sObject[],
     consoleTrialDocs: readonly K8sObject[],
     log: string[]
   ) {
@@ -663,13 +656,39 @@ const checkNodeIpReplacement = Effect.fnUntraced(
       catch: (err) => fail(`cannot parse node.yaml: ${String(err)}`),
       try: () => parseRenderedYaml(nodeYaml),
     });
-    const nodeIp =
-      typeof nodeDocs[0]?.data?.ip === "string" ? nodeDocs[0].data.ip : "";
-    const consoleApiCidr = extractConsoleApiCidr(consoleTrialDocs);
-    if (!nodeIp || consoleApiCidr !== `${nodeIp}/32`) {
+    const endpoints = ["ip", "server-2", "server-3", "api-vip"].map(
+      (key) => nodeDocs[0]?.data?.[key]
+    );
+    if (!endpoints.every((ip) => typeof ip === "string" && isIPv4(ip))) {
       return yield* fail(
-        "Console trial API egress does not match the home node IP"
+        "node.yaml must specify IPv4 addresses for all API destinations"
       );
+    }
+    const expected = ["10.43.0.1/32", ...endpoints.map((ip) => `${ip}/32`)];
+    for (const [scope, docs] of [
+      ["home", homeDocs],
+      ["Console trial", consoleTrialDocs],
+    ] as const) {
+      const policies = docs.filter(
+        (doc) =>
+          doc.kind === "NetworkPolicy" &&
+          doc.metadata?.labels?.["homelab.gwkline.io/kube-api-egress"] ===
+            "true"
+      );
+      if (policies.length === 0) {
+        return yield* fail(`${scope} has no Kubernetes API egress policies`);
+      }
+      for (const policy of policies) {
+        const actual = extractApiCidrs(policy);
+        if (
+          actual.length !== expected.length ||
+          !expected.every((cidr, i) => actual[i] === cidr)
+        ) {
+          return yield* fail(
+            `${scope} API egress policy ${policy.metadata?.name} does not match node.yaml`
+          );
+        }
+      }
     }
   }
 );
@@ -722,6 +741,7 @@ const checkKustomize = Effect.fn("verify.kustomize")(function* checkKustomize(
   yield* checkNodeIpReplacement(
     ctx,
     renders.find((r) => r.dir === "clusters/home")?.yaml,
+    docsByDir.get("clusters/home") ?? [],
     docsByDir.get("deploy/console/trial") ?? [],
     log
   );

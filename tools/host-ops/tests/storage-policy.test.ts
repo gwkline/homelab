@@ -38,6 +38,9 @@ const VALID_K3S_AGENT_TOP_LEVEL_KEYS = new Set([
 const VALID_K3S_SERVER_ONLY_KEYS = new Set([
   "disable",
   "secrets-encryption",
+  "etcd-snapshot-compress",
+  "etcd-snapshot-retention",
+  "etcd-snapshot-schedule-cron",
   "kube-apiserver-arg",
   "kube-controller-manager-arg",
   "kube-scheduler-arg",
@@ -180,10 +183,16 @@ describe("NodeStoragePolicy", () => {
       new Set([
         "disable",
         "secrets-encryption",
+        "etcd-snapshot-compress",
+        "etcd-snapshot-retention",
+        "etcd-snapshot-schedule-cron",
         "kube-apiserver-arg",
         "kube-controller-manager-arg",
       ])
     );
+    expect(serverCfg["etcd-snapshot-compress"]).toBe(true);
+    expect(serverCfg["etcd-snapshot-retention"]).toBe(8);
+    expect(serverCfg["etcd-snapshot-schedule-cron"]).toBe("0 */6 * * *");
     for (const key of Object.keys(serverCfg)) {
       expect(VALID_K3S_SERVER_ONLY_KEYS.has(key)).toBe(true);
     }

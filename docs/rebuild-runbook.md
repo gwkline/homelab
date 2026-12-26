@@ -2,7 +2,7 @@
 
 From a Ready k3s server to the full platform, using only this repo and the credentials below. First-time hardware, OS, and k3s setup is [runbook-server-cluster.md](runbook-server-cluster.md).
 
-**Target: fast recovery, not HA.** One k3s server (agent nodes optional) with node-bound local-path PVCs. Nothing is backed up: PVC state is recreated empty.
+**Target: rebuild from scratch.** One embedded-etcd server is sufficient for the drill. For three-server HA, a stable API VIP, and an agent, follow the [server cluster runbook](runbook-server-cluster.md). This drill recreates local-path PVCs empty; etcd snapshots protect cluster metadata, not PVC contents. For existing data, use the documented restore procedure rather than this blank-cluster rebuild.
 
 ## 1. Inputs
 
@@ -52,9 +52,9 @@ git clone https://github.com/gwkline/homelab.git && cd homelab
 ./bootstrap/bootstrap.sh server
 ```
 
-Fetch the kubeconfig to the driver ([runbook-server-cluster.md](runbook-server-cluster.md) step 4) and confirm `kubectl get nodes` is Ready. Join agent nodes now or later.
+Fetch the kubeconfig to the driver ([runbook-server-cluster.md](runbook-server-cluster.md) step 4) and confirm `kubectl get nodes` is Ready. For a standalone rebuild use the server's tailnet address. For the HA build, follow the server runbook to join the two additional servers, bring up the VIP, and enroll the agent.
 
-The server must come back on the address in `clusters/home/node/node.yaml` (its DHCP reservation). Otherwise update that file before the core set, or the API allowances in the NetworkPolicies point at the old address: `kubectl get endpointslices -n default -l kubernetes.io/service-name=kubernetes` shows the live one. `node tools/host-ops/src/rebuild-check-main.ts` (3.8) compares them.
+Set `ip`, `server-2`, `server-3`, and `api-vip` in `clusters/home/node/node.yaml` before applying the core set. For a standalone rebuild, repeat the server's DHCP reservation if HA addresses are not allocated. Leave `cni-ip` unchanged. The rebuild check (3.8) verifies the rendered policies cover all live API EndpointSlice addresses. After the core set, [roll out CoreDNS HA](runbook-server-cluster.md#apply-coredns-ha); for HA builds then [verify etcd quorum and VIP failover](runbook-server-cluster.md#verify-ha).
 
 ### 3.2 External Secrets Operator
 
@@ -113,6 +113,14 @@ APPS_INCLUDE_DEPLOYER_TARGETS=true npm run deploy -w @homelab/apps-iac
 
 The [app manifest stack](../tools/apps-iac/README.md) applies namespaces, policies, the ClusterImagePolicy, the ClusterSecretStore and ExternalSecrets, Postgres, the metrics and logging stack (VictoriaMetrics, Loki, Grafana), and the core workloads in dependency order. The opt-in also adds the Knowledge base. Preview with `APPS_INCLUDE_DEPLOYER_TARGETS=true npm run plan -w @homelab/apps-iac`.
 
+Restart the k3s-created CoreDNS Deployment so the admission policy sets it to two replicas. Confirm the rollout and replica count; if the first rollout still has one replica, wait for the binding to be observed and repeat the restart.
+
+```sh
+kubectl -n kube-system rollout restart deployment/coredns
+kubectl -n kube-system rollout status deployment/coredns --timeout=120s
+kubectl -n kube-system get deployment/coredns
+```
+
 Use this opt-in only on a clean rebuild, not against an active deployer: without it the stack skips deployer-owned objects, but with it the stack can overwrite their pinned images. After the rebuild, the deployer checks for updates to homelab images every 3 minutes. The automated recovery drill still uses the legacy render for its timed workloads stage.
 
 ### 3.7 Tailscale operator
@@ -147,7 +155,7 @@ It fails on any of these:
 - an unreachable API server;
 - a `kubectl diff` error, or drift;
 - a node under pressure or off the pinned k3s version;
-- an API endpoint that isn't the node IP in `clusters/home/node/node.yaml`;
+- a live API endpoint not covered by a server address in the rendered NetworkPolicies;
 - a Deployment or StatefulSet not ready;
 - policy-controller unavailable;
 - a secret store or ExternalSecret not Ready;

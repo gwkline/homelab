@@ -1,0 +1,56 @@
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+replacements:
+  - source:
+      kind: ConfigMap
+      name: homelab-node
+      fieldPath: data.ip
+    targets:
+      - select:
+          kind: NetworkPolicy
+          labelSelector: homelab.gwkline.io/kube-api-egress=true
+        fieldPaths:
+          - spec.egress.0.to.1.ipBlock.cidr
+        options:
+          delimiter: /
+          index: 0
+  - source:
+      kind: ConfigMap
+      name: homelab-node
+      fieldPath: data.server-2
+    targets:
+      - select:
+          kind: NetworkPolicy
+          labelSelector: homelab.gwkline.io/kube-api-egress=true
+        fieldPaths:
+          - spec.egress.0.to.2.ipBlock.cidr
+        options:
+          delimiter: /
+          index: 0
+  - source:
+      kind: ConfigMap
+      name: homelab-node
+      fieldPath: data.server-3
+    targets:
+      - select:
+          kind: NetworkPolicy
+          labelSelector: homelab.gwkline.io/kube-api-egress=true
+        fieldPaths:
+          - spec.egress.0.to.3.ipBlock.cidr
+        options:
+          delimiter: /
+          index: 0
+  - source:
+      kind: ConfigMap
+      name: homelab-node
+      fieldPath: data.api-vip
+    targets:
+      - select:
+          kind: NetworkPolicy
+          labelSelector: homelab.gwkline.io/kube-api-egress=true
+        fieldPaths:
+          - spec.egress.0.to.4.ipBlock.cidr
+        options:
+          delimiter: /
+          index: 0

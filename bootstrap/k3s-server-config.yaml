@@ -14,6 +14,10 @@ disable:
 # the `k3s secrets-encrypt` steps in docs/runbook-server-cluster.md as well.
 secrets-encryption: true
 
+etcd-snapshot-schedule-cron: "0 */6 * * *"
+etcd-snapshot-retention: 8
+etcd-snapshot-compress: true
+
 kube-apiserver-arg:
   - audit-policy-file=/etc/rancher/k3s/audit-policy.yaml
   - audit-log-path=/var/lib/rancher/k3s/server/logs/audit.log

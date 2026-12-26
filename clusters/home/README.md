@@ -11,4 +11,4 @@ Before the first apply on a fresh cluster: the server-side/helm operators whose 
 
 Outside the core set: knowledge (`deploy/knowledge/base`), Ask's GPU chat model ([deploy/chat-model](../../deploy/chat-model/README.md)) and the operator namespaces' NetworkPolicies (`deploy/operator-policies/base`), applied individually. `deploy/executor` is not deployed.
 
-`node/` holds the server's IP, which kustomize writes into the NetworkPolicies that allow the Kubernetes API ([docs/egress-policy.md](../../docs/egress-policy.md)).
+`node/` holds the control-plane server addresses and LAN API VIP, which kustomize writes into the NetworkPolicies that allow the Kubernetes API ([docs/egress-policy.md](../../docs/egress-policy.md)).
