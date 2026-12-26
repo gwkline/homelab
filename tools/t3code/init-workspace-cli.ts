@@ -55,7 +55,10 @@ const superviseWork = Effect.gen(function* installGuard() {
     return;
   }
   if (process.env.WORK_GUARD_SUPERVISED !== "1") {
-    const [, entrypoint, ...args] = process.argv;
+    const [, script, ...args] = process.argv;
+    const entrypoint = script?.startsWith("/$bunfs/")
+      ? process.execPath
+      : script;
     const { execve } = process;
     if (!entrypoint || !execve) {
       return yield* new GuardStartupError({
@@ -96,11 +99,10 @@ const serve = Effect.fnUntraced(function* serveWorkspace(
   ) {
     yield* spawner
       .spawn(
-        ChildProcess.make(
-          process.execPath,
-          ["/usr/local/lib/docker-port-client.mjs"],
-          { ...inherited, forceKillAfter: "2 seconds" }
-        )
+        ChildProcess.make("/usr/local/lib/docker-port-client", [], {
+          ...inherited,
+          forceKillAfter: "2 seconds",
+        })
       )
       .pipe(
         Effect.asVoid,
@@ -181,8 +183,10 @@ const main = Effect.gen(function* run() {
 }).pipe(Effect.scoped, Effect.provide(services));
 
 if (
-  process.argv[1] &&
-  pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url
+  import.meta.main === true ||
+  (process.argv[1] &&
+    !process.argv[1].startsWith("/$bunfs/") &&
+    pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url)
 ) {
   runMain(main, {
     disableErrorReporting: true,

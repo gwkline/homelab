@@ -120,6 +120,7 @@ export const manifests = {
       kind: "Ingress",
       metadata: {
         annotations: {
+          "tailscale.com/proxy-group": "homelab-ingress",
           "tailscale.com/tags": "tag:k8s-operator",
         },
         name: "work-t3code-0",
