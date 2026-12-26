@@ -1,5 +1,9 @@
 import { kustomization } from "../../scripts/ci/manifest-schema.ts";
 import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
+import {
+  observabilityBackup,
+  observabilityFailover,
+} from "../../scripts/ci/observability-backup.ts";
 
 // renovate: datasource=docker depName=registry.k8s.io/kube-state-metrics/kube-state-metrics
 export const kubeStateMetricsImage =
@@ -10,6 +14,12 @@ export const victoriaMetricsImage =
   "victoriametrics/victoria-metrics:v1.156.0@sha256:da8a90ac0912f16589be2b96a6441a2fca4bca415c83783d972d92e3b5b66970";
 
 export const manifests = {
+  ...observabilityBackup({
+    collector: "kube-state-metrics",
+    name: "victoriametrics",
+    schedule: "57 3 * * *",
+    user: 1000,
+  }),
   "kube-state-metrics.yaml": [
     {
       apiVersion: "v1",
@@ -83,6 +93,7 @@ export const manifests = {
             },
           },
           spec: {
+            ...observabilityFailover,
             automountServiceAccountToken: true,
             containers: [
               {
@@ -187,6 +198,10 @@ export const manifests = {
         "kube-state-metrics.yaml",
         "rbac.yaml",
         "netpol.yaml",
+        "pdb.yaml",
+        "backup-cronjob.yaml",
+        "backup-secrets.yaml",
+        "backup-netpol.yaml",
       ],
     }),
   ],
@@ -449,6 +464,7 @@ scrape_configs:
             },
           },
           spec: {
+            ...observabilityFailover,
             automountServiceAccountToken: true,
             containers: [
               {
@@ -457,6 +473,7 @@ scrape_configs:
                   "-retentionPeriod=30d",
                   "-promscrape.config=/etc/vm/promscrape.yml",
                   "-storage.minFreeDiskSpaceBytes=15GB",
+                  "-snapshotsMaxAge=48h",
                 ],
                 image: victoriaMetricsImage,
                 livenessProbe: {
