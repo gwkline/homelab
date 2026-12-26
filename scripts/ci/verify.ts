@@ -320,7 +320,9 @@ const checkTypeScriptGates = Effect.fnUntraced(function* checkTypeScriptGates(
     return yield* fail("lockfile completeness gate");
   }
   if (tsSlopRes === null) {
-    log.push("  SKIP: anti-slop gate (run npm ci; the check job runs it too)");
+    log.push(
+      "  SKIP: anti-slop gate (run bun install; the check job runs it too)"
+    );
   } else {
     pushOutput(log, tsSlopRes.output);
     if (tsSlopRes.exitCode !== 0) {

@@ -96,7 +96,7 @@ it("unknown fixture lane sets are rejected", () =>
       Effect.provide(NodeServices.layer),
       Effect.runPromise
     ),
-    /Expected typescript-fixtures or shell-fixtures/u
+    /Expected typescript-fixtures, photos-fixtures or shell-fixtures/u
   ));
 
 const commandsFor = (...suites: FixtureSuite[]) =>

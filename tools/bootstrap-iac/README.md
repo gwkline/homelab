@@ -2,7 +2,7 @@
 
 An [Alchemy v2](https://v2.alchemy.run) stack for the operators a new cluster needs before [the core set](../../docs/rebuild-runbook.md): PriorityClasses, External Secrets Operator, policy-controller with its webhook hardening, CloudNativePG, the Tailscale operator with its ProxyClasses, and the operator NetworkPolicies. It applies the same kustomize bases, values files and chart versions as the runbook's commands, and waits where they wait.
 
-With Node 24, kubectl and helm installed, after `npm ci`:
+With Node 24, kubectl and helm installed, after `bun install --frozen-lockfile`:
 
 ```sh
 KUBECONFIG=~/kubeconfig-homelab npm run plan -w @homelab/bootstrap-iac

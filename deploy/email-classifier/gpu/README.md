@@ -10,7 +10,7 @@ Use the NVIDIA driver appropriate for the host and confirm actual PyTorch CUDA c
 
 The checked-in systemd unit documents the current host paths and verified NAS UUID; adapt them to a different host/volume before installing. It requires the NAS to be mounted, validates its UUID, binds only loopback, and refuses to start without CUDA. The persistence drop-in keeps NVIDIA's persistence daemon running; after switching live from nouveau, ensure UVM and the character nodes exist and survive an idle interval. Enable the service and test `/readyz`, a synthetic `/predict`, and a restart before exposing its route. Add `tailscale serve --bg --https=8443 http://127.0.0.1:18080` without removing other existing Serve ports. Verify the HTTPS certificate and that the endpoint is available only under the tailnet's ACL.
 
-From the homelab checkout with Node 24 and dependencies installed (`npm ci`), create the route with the operator's homelab kubeconfig:
+From the homelab checkout with Node 24 and dependencies installed (`bun install --frozen-lockfile`), create the route with the operator's homelab kubeconfig:
 
     KUBECONFIG="$HOME/kubeconfig-homelab" node deploy/email-classifier/src/configure-route-main.ts --address <TAILNET_IPV4> --hostname <HOSTNAME.ts.net>
 
