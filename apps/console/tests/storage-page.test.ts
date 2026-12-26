@@ -239,6 +239,27 @@ it("keeps the full machine capacity when a volume filter hides a separate disk",
   );
 });
 
+it("does not infer shared-disk usage when every claim is missing that reading", () => {
+  const volumes = ["a", "b"].map((claim): StorageVolume => {
+    const entry = volume("agents", claim, ["node-a"]);
+    return {
+      ...entry,
+      observations: entry.observations.map((reading) => ({
+        ...reading,
+        used: { _tag: "missing" },
+      })),
+    };
+  });
+  const shared = analyzeSharedDisks(volumes, "node-a");
+  assert.equal(shared.groups.length, 1);
+  assert.deepEqual(summarizeMachineVolumes(volumes, "node-a", shared), {
+    available: 400,
+    capacity: 1000,
+    percent: undefined,
+    used: undefined,
+  });
+});
+
 it("keeps missing or invalid readings unknown instead of inventing free space", () => {
   const a = volume("agents", "a", ["node-a"]);
   const incomplete: StorageVolume = {

@@ -96,12 +96,17 @@ const sum = (total: number | undefined, value: number | undefined) =>
 
 const hasDistinctUsage = (
   disk: ReturnType<typeof analyzeSharedDisks>["groups"][number],
-  shared: ReturnType<typeof analyzeSharedDisks>
+  shared: ReturnType<typeof analyzeSharedDisks>,
+  capacity: number
 ) => {
   const clusters = new Set(
-    disk.volumes.map((member) => {
+    disk.volumes.flatMap((member) => {
+      const used = validBytes(observationOf(member, disk.node)?.used, capacity);
+      if (used === undefined) {
+        return [];
+      }
       const key = volumeKey(member);
-      return shared.duplicateUsageByVolume.get(key)?.id ?? key;
+      return [shared.duplicateUsageByVolume.get(key)?.id ?? key];
     })
   );
   return clusters.size > 1;
@@ -157,7 +162,7 @@ export const summarizeMachineVolumes = (
       disk &&
       diskCapacity !== undefined &&
       diskAvailable !== undefined &&
-      hasDistinctUsage(disk, shared)
+      hasDistinctUsage(disk, shared, diskCapacity)
     ) {
       diskUsed = diskCapacity - diskAvailable;
     }
