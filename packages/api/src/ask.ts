@@ -26,9 +26,25 @@ export const AskModelOption = Schema.Struct({
 });
 export type AskModelOption = typeof AskModelOption.Type;
 
+// A failed model-list probe is not necessarily an inference outage; some
+// OpenAI-compatible servers do not implement model discovery.
+export const AskBackendStatus = Schema.Literals([
+  "listed",
+  "unreachable",
+  "rejected",
+  "unsupported",
+  "invalid",
+  "error",
+  "unconfigured",
+]);
+export type AskBackendStatus = typeof AskBackendStatus.Type;
+
 export const AskModelsResult = Schema.Struct({
+  // Optional during rolling upgrades: an older replica does not report this.
+  homelabStatus: Schema.optional(AskBackendStatus),
   macConfigured: Schema.Boolean,
   macOnline: Schema.Boolean,
+  macStatus: Schema.optional(AskBackendStatus),
   models: Schema.Array(AskModelOption),
 });
 export type AskModelsResult = typeof AskModelsResult.Type;

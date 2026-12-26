@@ -178,7 +178,9 @@ offlineTest(
     await draft.fill(question);
     await draft.press("Enter");
     const conversation = page.getByRole("log");
-    await expect(conversation).toContainText("No answer came back.");
+    await expect(conversation).toContainText(
+      "The selected chat model didn’t return an answer."
+    );
     await page.screenshot({
       path: testInfo.outputPath("voice-unreachable.png"),
     });

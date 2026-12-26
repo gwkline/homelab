@@ -9,37 +9,18 @@ import { Html } from "effect/ui/html";
 import { ActionControls } from "../action-controls.ts";
 import type { Reading } from "../data/reading.ts";
 import { readQuery } from "../data/reading.ts";
+import {
+  AskAvailability,
+  modelInventory,
+  selectedStatus,
+} from "./ask-availability.ts";
 import { AskHomelab, AskServices } from "./ask-command.ts";
-import { AskComposer, messages, modelKey } from "./ask-composer.ts";
+import { AskComposer, messages } from "./ask-composer.ts";
 import { AskModelStatus } from "./ask-model-status.ts";
 import { AskModels } from "./ask-models.ts";
 import { AskThread, exchange } from "./ask-thread.ts";
 
 import "./ask.css";
-
-const modelInventory = (
-  inventory: Reading<AskModelsResult>,
-  selection: string | null
-) => {
-  const macOnline =
-    inventory.state === "live" && inventory.data?.macOnline === true;
-  const models = (inventory.data?.models ?? []).filter(
-    ({ source }) => source !== "mac" || macOnline
-  );
-  const selected =
-    models.find((option) => modelKey(option) === selection) ?? models[0];
-  return { models, selected };
-};
-
-const macStatus = ({ data, state }: Reading<AskModelsResult>) => {
-  if (!data?.macConfigured) {
-    return null;
-  }
-  if (state === "down") {
-    return "Mac status unknown";
-  }
-  return data.macOnline ? "Mac online" : "Mac offline";
-};
 
 const prompts = [
   "Which machines need attention?",
@@ -85,6 +66,11 @@ const modelStatus = (inventory: Reading<AskModelsResult>) => {
     ? "Loading chat models…"
     : "No chat models are available.";
 };
+
+const isUnconfigured = (
+  result: AskResult | null | undefined,
+  status: string | null
+) => result?._tag === "unconfigured" || status === "unconfigured";
 
 const sendDisabled = (
   pending: AskResult | null | undefined,
@@ -203,13 +189,15 @@ const Page = Html.component({
   view: (h, model) => {
     const last = model.exchanges.at(-1)?.result;
     const status = readQuery(h.queries.status);
-    const unconfigured =
-      last?._tag === "unconfigured" || status.data === "unconfigured";
+    const unconfigured = isUnconfigured(last, status.data);
     const configured = status.data === "configured" && !unconfigured;
     const inventory = readQuery(h.queries.models);
     const { models, selected } = modelInventory(inventory, model.selection);
-    const statusLabel =
-      selected?.source === "voice" ? selected.label : macStatus(inventory);
+    const statusLabel = selectedStatus(
+      selected?.source,
+      selected?.label,
+      inventory
+    );
     const available = selected !== undefined;
     const submit = (retry: boolean, prompt?: string) =>
       messages.Submit({
@@ -228,15 +216,18 @@ const Page = Html.component({
           ]
         : prompts;
     return h.div.class("ask-page").children(
-      PageHeader(h, {
-        status:
-          statusLabel &&
-          h.span
-            .attr("role", "status")
-            .class("ask-mac-status")
-            .children(statusLabel),
-        title: "Chat",
-      }),
+      h.div.children(
+        PageHeader(h, {
+          status:
+            statusLabel &&
+            h.span
+              .attr("role", "status")
+              .class("ask-mac-status")
+              .children(statusLabel),
+          title: "Chat",
+        }),
+        AskAvailability(h, inventory, selected?.source)
+      ),
       h.div.class("ask-scroll").children(
         configured &&
           model.exchanges.length === 0 &&
