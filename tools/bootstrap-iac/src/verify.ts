@@ -83,6 +83,7 @@ const check = Effect.fnUntraced(function* check(cluster: KindCluster) {
   for (const [namespace, name] of [
     ["external-secrets", "external-secrets"],
     ["external-secrets", "external-secrets-webhook"],
+    ["external-secrets", "external-secrets-cert-controller"],
     ["cosign-system", "policy-controller-webhook"],
     ["cnpg-system", "cnpg-controller-manager"],
   ] as const) {

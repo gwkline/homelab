@@ -1,4 +1,9 @@
 webhook:
+  replicaCount: 2
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 0
+    maxUnavailable: 1
   # Image admission must remain available while noncritical work is evicted.
   priorityClass: system-cluster-critical
   failurePolicy: Fail
@@ -23,3 +28,11 @@ commonTolerations:
   - key: node.kubernetes.io/disk-pressure
     operator: Exists
     effect: NoSchedule
+  - key: node.kubernetes.io/not-ready
+    operator: Exists
+    effect: NoExecute
+    tolerationSeconds: 30
+  - key: node.kubernetes.io/unreachable
+    operator: Exists
+    effect: NoExecute
+    tolerationSeconds: 30

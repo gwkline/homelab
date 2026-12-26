@@ -11,7 +11,7 @@ export const manifests = {
         namespace: "agents",
       },
       spec: {
-        replicas: 1,
+        replicas: 2,
         selector: {
           matchLabels: {
             app: "knowledge-embedder",
@@ -84,6 +84,28 @@ export const manifests = {
                 type: "RuntimeDefault",
               },
             },
+            tolerations: [
+              {
+                effect: "NoExecute",
+                key: "node.kubernetes.io/not-ready",
+                operator: "Exists",
+                tolerationSeconds: 30,
+              },
+              {
+                effect: "NoExecute",
+                key: "node.kubernetes.io/unreachable",
+                operator: "Exists",
+                tolerationSeconds: 30,
+              },
+            ],
+            topologySpreadConstraints: [
+              {
+                labelSelector: { matchLabels: { app: "knowledge-embedder" } },
+                maxSkew: 1,
+                topologyKey: "kubernetes.io/hostname",
+                whenUnsatisfiable: "ScheduleAnyway",
+              },
+            ],
             volumes: [
               {
                 emptyDir: {
@@ -276,7 +298,7 @@ export const manifests = {
         namespace: "agents",
       },
       spec: {
-        replicas: 1,
+        replicas: 2,
         selector: {
           matchLabels: {
             app: "knowledge-retrieval",
@@ -302,6 +324,10 @@ export const manifests = {
                         name: "knowledge-db",
                       },
                     },
+                  },
+                  {
+                    name: "KNOWLEDGE_PG_POOL_MAX",
+                    value: "5",
                   },
                   {
                     name: "KNOWLEDGE_RETRIEVAL_TOKEN_FILE",
@@ -398,6 +424,28 @@ export const manifests = {
                 type: "RuntimeDefault",
               },
             },
+            tolerations: [
+              {
+                effect: "NoExecute",
+                key: "node.kubernetes.io/not-ready",
+                operator: "Exists",
+                tolerationSeconds: 30,
+              },
+              {
+                effect: "NoExecute",
+                key: "node.kubernetes.io/unreachable",
+                operator: "Exists",
+                tolerationSeconds: 30,
+              },
+            ],
+            topologySpreadConstraints: [
+              {
+                labelSelector: { matchLabels: { app: "knowledge-retrieval" } },
+                maxSkew: 1,
+                topologyKey: "kubernetes.io/hostname",
+                whenUnsatisfiable: "ScheduleAnyway",
+              },
+            ],
             volumes: [
               {
                 name: "knowledge-token",
@@ -464,7 +512,7 @@ export const manifests = {
           template: {
             data: {
               databaseUrl:
-                "postgresql://{{ .username | trim }}:{{ .password | trim }}@pg-primary-rw.database.svc:5432/knowledge",
+                "postgresql://{{ .username | trim }}:{{ .password | trim }}@pg-primary-pooler-rw.database.svc:5432/knowledge",
               password: "{{ .password | trim }}",
               username: "{{ .username | trim }}",
             },
@@ -586,6 +634,7 @@ export const manifests = {
         "deployment-knowledge-ingest.yaml",
         "deployment-knowledge-retrieval.yaml",
         "deployment-knowledge-embedder.yaml",
+        "pdb-knowledge.yaml",
         "service-knowledge-ingest.yaml",
         "service-knowledge-embedder.yaml",
         "ingress-knowledge.yaml",
@@ -855,6 +904,19 @@ export const manifests = {
                 podSelector: {
                   matchLabels: {
                     "cnpg.io/cluster": "pg-primary",
+                    "cnpg.io/podRole": "instance",
+                  },
+                },
+              },
+              {
+                namespaceSelector: {
+                  matchLabels: {
+                    "kubernetes.io/metadata.name": "database",
+                  },
+                },
+                podSelector: {
+                  matchLabels: {
+                    "cnpg.io/poolerName": "pg-primary-pooler-rw",
                   },
                 },
               },
@@ -955,6 +1017,19 @@ export const manifests = {
                 podSelector: {
                   matchLabels: {
                     "cnpg.io/cluster": "pg-primary",
+                    "cnpg.io/podRole": "instance",
+                  },
+                },
+              },
+              {
+                namespaceSelector: {
+                  matchLabels: {
+                    "kubernetes.io/metadata.name": "database",
+                  },
+                },
+                podSelector: {
+                  matchLabels: {
+                    "cnpg.io/poolerName": "pg-primary-pooler-rw",
                   },
                 },
               },
@@ -1006,6 +1081,32 @@ export const manifests = {
           },
         },
         policyTypes: ["Egress"],
+      },
+    },
+  ],
+  "pdb-knowledge.yaml": [
+    {
+      apiVersion: "policy/v1",
+      kind: "PodDisruptionBudget",
+      metadata: {
+        name: "knowledge-embedder",
+        namespace: "agents",
+      },
+      spec: {
+        maxUnavailable: 1,
+        selector: { matchLabels: { app: "knowledge-embedder" } },
+      },
+    },
+    {
+      apiVersion: "policy/v1",
+      kind: "PodDisruptionBudget",
+      metadata: {
+        name: "knowledge-retrieval",
+        namespace: "agents",
+      },
+      spec: {
+        maxUnavailable: 1,
+        selector: { matchLabels: { app: "knowledge-retrieval" } },
       },
     },
   ],

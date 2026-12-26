@@ -1,7 +1,4 @@
-# v1 backup coverage (audit 2026-11-19 A1, #358): nightly pg_dump of the
-# knowledge database, custom format, to a dedicated PVC on the same disk as
-# the data it protects. Offsite base backups + WAL archiving stay open on
-# #53; the remaining PVCs (hermes home, t3code state) stay open on #358.
+# Nightly pg_dump to a dedicated node-local PVC. This is not an off-node backup.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -49,6 +46,7 @@ spec:
           podSelector:
             matchLabels:
               cnpg.io/cluster: pg-primary
+              cnpg.io/podRole: instance
       ports:
         - { protocol: TCP, port: 5432 }
 ---
