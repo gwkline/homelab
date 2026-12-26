@@ -1253,6 +1253,16 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
                     value: "true",
                   },
                   {
+                    name: "CONSOLE_TAILNET_NAME",
+                    valueFrom: {
+                      configMapKeyRef: {
+                        key: "tailnet-name",
+                        name: "tailnet-env",
+                        optional: true,
+                      },
+                    },
+                  },
+                  {
                     name: "CONSOLE_ACTION_EXECUTOR",
                     value:
                       "http://console-actions.agents.svc.cluster.local:8789/rpc/actions",
@@ -1571,9 +1581,8 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
                 },
                 podSelector: {
                   matchLabels: {
-                    "tailscale.com/parent-resource": "console",
-                    "tailscale.com/parent-resource-ns": "agents",
-                    "tailscale.com/parent-resource-type": "ingress",
+                    "tailscale.com/parent-resource": "homelab-ingress",
+                    "tailscale.com/parent-resource-type": "proxygroup",
                   },
                 },
               },
@@ -1995,7 +2004,7 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
       kind: "Ingress",
       metadata: {
         annotations: {
-          "tailscale.com/proxy-class": "homelab-console",
+          "tailscale.com/proxy-group": "homelab-ingress",
           "tailscale.com/tags": "tag:k8s-operator",
         },
         name: "console",
