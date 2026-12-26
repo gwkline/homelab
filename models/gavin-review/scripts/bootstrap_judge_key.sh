@@ -13,6 +13,7 @@ if [ -z "$WORKER_PID" ]; then
   echo "no running agent worker process found; set OPENCODE_GO_API_KEY manually" >&2
   exit 1
 fi
+umask 077
 mkdir -p "$(dirname "$OUT")"
 ps eww "$WORKER_PID" | tr ' ' '\n' | grep -m1 '^OPENCODE_GO_API_KEY=' > "$OUT"
 chmod 600 "$OUT"
