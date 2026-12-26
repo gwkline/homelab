@@ -102,7 +102,7 @@ With `--commit`, an aggregate-only baseline (`evals/results/baseline-<tag>.json`
 
 ### Regenerate aggregate reports
 
-From the repository root, use Node 24 and the root `npm ci` install. Set `GAVIN_VOICE_LOCAL` to the existing local eval directory (the scorecard defaults to `/Users/gkline/git-dev/gavin-voice-local`).
+From the repository root, use Node 24 and the root `bun install --frozen-lockfile` install. Set `GAVIN_VOICE_LOCAL` to the existing local eval directory (the scorecard defaults to `/Users/gkline/git-dev/gavin-voice-local`).
 
 ```sh
 node models/gavin-voice/scripts/scorecard.ts --tag v2 --baseline v1
@@ -115,7 +115,7 @@ The scorecard compares two `results.json` files and writes `scorecard.md` next t
 
 ## Rebuild / re-train from scratch
 
-Install the corpus tooling with Node.js 24 and `npm ci` at the repository root before running the commands below from `models/gavin-voice`.
+Install the corpus tooling with Node.js 24 and `bun install --frozen-lockfile` at the repository root before running the commands below from `models/gavin-voice`.
 
 ```sh
 make setup                       # venv + base model

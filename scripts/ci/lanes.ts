@@ -57,6 +57,24 @@ const installStorageTools: Command = [
   "{ command -v setfacl && command -v setfattr && command -v rsync; } >/dev/null || sudo apt-get install -y acl attr rsync || { sudo apt-get update && sudo apt-get install -y acl attr rsync; }",
 ];
 
+const ensurePostgres: Command = [
+  "sh",
+  "-ec",
+  `check_postgres() (
+    if ! command -v initdb >/dev/null && pg_bin="$(pg_config --bindir)"; then
+      export PATH="$pg_bin:$PATH"
+    fi
+    for tool in initdb pg_ctl psql; do "$tool" --version || exit; done
+  )
+  if check_postgres >/dev/null 2>&1; then
+    check_postgres
+  else
+    sudo apt-get update
+    sudo apt-get install -y postgresql
+    check_postgres
+  fi`,
+];
+
 export const typescriptLanes = (
   selected: ReadonlySet<FixtureSuite> = new Set(typescriptFixtureSuites)
 ): Lane[] => {
@@ -166,6 +184,39 @@ export const typescriptLanes = (
 };
 
 export const fixtureLanes = {
+  "photos-fixtures": [
+    {
+      commands: [["npm", "test", "-w", "apps/photos"]],
+      name: "Photos TypeScript fixtures",
+    },
+    {
+      commands: [
+        ensurePostgres,
+        [
+          "node_modules/.bin/effect-tsgo",
+          "tsc",
+          "-p",
+          "deploy/photos/tests",
+          "--noEmit",
+        ],
+        ["node", "--test", "deploy/photos/tests/link-policy.test.ts"],
+      ],
+      name: "Photos link policy fixture",
+    },
+    {
+      commands: [
+        [
+          "node_modules/.bin/vitest",
+          "run",
+          "--root",
+          "deploy/photos",
+          "--exclude",
+          "**/link-policy.test.ts",
+        ],
+      ],
+      name: "Photos boundary fixtures",
+    },
+  ],
   "shell-fixtures": [
     {
       commands: [
@@ -277,11 +328,12 @@ export const runFixtureLanes = (set?: string, selection?: string) => {
       Effect.flatMap((selected) => runLanes(typescriptLanes(selected)))
     );
   }
-  return set === "shell-fixtures"
+  return set === "shell-fixtures" || set === "photos-fixtures"
     ? runLanes(fixtureLanes[set])
     : Effect.fail(
         new UnknownLaneSet({
-          message: "Expected typescript-fixtures or shell-fixtures",
+          message:
+            "Expected typescript-fixtures, photos-fixtures or shell-fixtures",
         })
       );
 };

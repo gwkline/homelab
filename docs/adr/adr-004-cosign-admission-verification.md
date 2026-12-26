@@ -30,7 +30,12 @@ policy-controller, installed out of band by Helm like tailscale-operator: `helm 
 
 ### D2. Trusted identity
 
-One `ClusterImagePolicy` (`homelab-images`) matches glob `ghcr.io/gwkline/homelab/**` and accepts exactly one authority: keyless Fulcio + Rekor with identity `issuer: https://token.actions.githubusercontent.com`, `subject: https://github.com/gwkline/homelab/.github/workflows/ci.yaml@refs/heads/main` — the OIDC `sub` claim of this repo's CI workflow on `main`, which is the only workflow that signs. Any other identity (another repo's workflow, a personal key, no signature) fails. If a second signing workflow is ever added, its `sub` must be appended to the identities list in a reviewed diff.
+One `ClusterImagePolicy` (`homelab-images`) matches glob `ghcr.io/gwkline/homelab/**` and accepts one keyless Fulcio + Rekor authority. The issuer is `https://token.actions.githubusercontent.com` for both allowed certificate subjects:
+
+- `https://github.com/gwkline/homelab/.github/workflows/ci.yaml@refs/heads/main`
+- `https://github.com/gwkline/homelab/.github/workflows/release.yaml@refs/heads/main`
+
+Apply the policy before moving publishing to the release workflow. The CI identity stays trusted so existing signed images remain admissible. Other workflows, repositories, refs, personal keys, and unsigned images do not satisfy the policy.
 
 ### D3. Third-party images: explicitly out of scope
 

@@ -2,8 +2,10 @@
 
 ## Before opening a PR
 
+[Bun](https://bun.sh) 1.5.0, the version in `package.json`'s `packageManager`, installs dependencies; Node 24 runs the code and `npm run` runs the scripts. Without Bun on the machine, `npx --yes bun@1.5.0 install --frozen-lockfile` does the same install. Change dependencies with `bun add` or by editing a `package.json` and running `bun install`, then commit `bun.lock`. No dependency's install script runs (`trustedDependencies` is empty). The pinned Renovate CLI under `.github/renovate-cli/` keeps its own npm lockfile.
+
 ```sh
-npm ci                 # one install for every app (npm workspaces)
+bun install --frozen-lockfile   # one install for every app (workspaces)
 npm run lint && npm run format:check && npm run typecheck && npm test
 ./scripts/verify.sh    # shell/Dockerfile/workflow lint, manifest builds and references, gitleaks
 ```
@@ -12,9 +14,9 @@ CI runs the same checks, plus the knowledge suites against a real Postgres, the 
 
 Oxlint uses the `tsrs-lint` backend bundled with `tsrs` for type-aware lint rules. Oxfmt checks formatting separately. Typechecking still runs `effect-tsgo` to enforce Effect-specific diagnostics that `tsrs` does not report.
 
-With Node 24, Docker, kind and kubectl installed, run the manifest smoke locally with `node scripts/ci/manifest-smoke.ts` after `npm ci`. Set `SMOKE_KEEP=1` to keep a cluster the script creates for inspection. Use `SMOKE_REUSE=1` only with an explicitly selected disposable kubeconfig: the smoke submits manifests and runs a Job in that context.
+With Node 24, Docker, kind and kubectl installed, run the manifest smoke locally with `node scripts/ci/manifest-smoke.ts` after `bun install --frozen-lockfile`. Set `SMOKE_KEEP=1` to keep a cluster the script creates for inspection. Use `SMOKE_REUSE=1` only with an explicitly selected disposable kubeconfig: the smoke submits manifests and runs a Job in that context.
 
-For TypeScript fixtures not already covered by `npm test` or another required CI step, use the `typescript-fixtures` lanes in `scripts/ci/lanes.ts`. Add standalone `node:test` files to the explicit `node --test` command and to `nodeFixtureFiles` in `scripts/ci/ci-gates.ts`. Vitest discovers tests under each registered suite root using its Vitest config if it has one; add new suite roots to the lanes and to `vitestFixtureSuites` in `scripts/ci/ci-gates.ts`. Run the same commands locally from the repo root after `npm ci` with Node 24. Keep any shell predecessor running in CI until its replacement is covered there.
+For TypeScript fixtures not already covered by `npm test` or another required CI step, use the `typescript-fixtures` lanes in `scripts/ci/lanes.ts`. Add standalone `node:test` files to the explicit `node --test` command and to `nodeFixtureFiles` in `scripts/ci/ci-gates.ts`. Vitest discovers tests under each registered suite root using its Vitest config if it has one; add new suite roots to the lanes and to `vitestFixtureSuites` in `scripts/ci/ci-gates.ts`. Run the same commands locally from the repo root after `bun install --frozen-lockfile` with Node 24. Keep any shell predecessor running in CI until its replacement is covered there.
 
 The parked suites in `tools/egress-smoke` and `tools/skills` are not registered yet: their existing failures must be resolved in their respective migration PRs before adding them to required CI.
 
