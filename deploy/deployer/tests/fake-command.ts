@@ -17,7 +17,7 @@ class FixtureExitError extends Error {
 }
 
 const normalize = (text: string) =>
-  text.replaceAll(/\b20\d\d-\d\d-\d\dT\d\d:\d\d:\d\dZ\b/gu, "<time>");
+  text.replaceAll(/\b20\d\d-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z\b/gu, "<time>");
 
 const sha = "3".repeat(40);
 const old = "1".repeat(40);
@@ -281,7 +281,11 @@ interface FixtureCondition {
 }
 
 interface FixturePod {
-  readonly metadata: { readonly name: string; readonly namespace: string };
+  readonly metadata: {
+    readonly deletionTimestamp?: string;
+    readonly name: string;
+    readonly namespace: string;
+  };
   readonly status: {
     readonly conditions?: readonly FixtureCondition[];
     readonly phase?: string;
@@ -306,7 +310,27 @@ const pendingPod = (message: string): FixturePod => ({
 // Pods matching a ProgressDeadlineExceeded deployment's selector: only the
 // dead-node volume affinity and NotReady-node messages may be skipped; the
 // crash-looping (scheduled) and CPU-starved pods must keep the full wait.
+const terminatingPod = (reason: string, deletionTimestamp: string) => ({
+  metadata: { deletionTimestamp, name: "app-0", namespace: "agents" },
+  status: {
+    conditions: [
+      { reason, status: "True", type: "DisruptionTarget" },
+      { status: "False", type: "Ready" },
+    ],
+    phase: "Running",
+  },
+});
+
 const stalledPods: Record<string, readonly FixturePod[]> = {
+  "stalled-stateful-evicting": [
+    terminatingPod("DeletionByTaintManager", "2999-01-01T00:00:00Z"),
+  ],
+  "stalled-stateful-preempted": [
+    terminatingPod("PreemptionByScheduler", "2020-01-01T00:00:00Z"),
+  ],
+  "stalled-stateful-terminating": [
+    terminatingPod("DeletionByTaintManager", "2020-01-01T00:00:00Z"),
+  ],
   "stalled-crashloop": [
     {
       metadata: { name: "app-1", namespace: "agents" },
@@ -440,6 +464,10 @@ export const fakeCommand = (
           mkdirSync(args.at(-1) ?? "", { recursive: true });
           break;
         }
+        case "ls-remote": {
+          stdout(`${commits[0]}\trefs/heads/main\n`);
+          break;
+        }
         case "rev-list": {
           stdout(`${commits.join("\n")}\n`);
           break;
@@ -533,7 +561,25 @@ export const fakeCommand = (
           break;
         }
         case "get": {
-          if (resource === "configmap") {
+          if (resource === "--ignore-not-found") {
+            break;
+          }
+          if (resource === "configmap" && scenario.startsWith("pass-")) {
+            json({
+              data: { outcome: "{}" },
+              metadata: {
+                annotations: {
+                  "deployer.homelab/pass": JSON.stringify({
+                    checked: "2026-01-01T12:00:00Z",
+                    head: commits[0],
+                    rollback: "{}",
+                    seen: "2026-01-01T11:00:00Z",
+                    status: scenario === "pass-failed" ? "failed" : "done",
+                  }),
+                },
+              },
+            });
+          } else if (resource === "configmap") {
             const app = {
               namespace: "agents",
               name: scenario === "rollback-ineligible" ? "console" : "app",
@@ -613,6 +659,9 @@ export const fakeCommand = (
           } else if (scenario.startsWith("stalled-")) {
             json({
               ...live,
+              kind: scenario.startsWith("stalled-stateful-")
+                ? "StatefulSet"
+                : live.kind,
               spec: {
                 ...live.spec,
                 selector: { matchLabels: { app: "app" } },
@@ -668,6 +717,10 @@ export const fakeCommand = (
           break;
         }
         case "patch": {
+          if (resource === "configmap" && args.includes("agents")) {
+            stdout("fixture: patched configmap\n");
+            break;
+          }
           if (scenario === "patch-denied") {
             stop(1, "Error from server (Forbidden): fixture\n");
           }
