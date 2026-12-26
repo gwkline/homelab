@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "bun build --compile --aot --minify-syntax server/main.ts --outfile dist/knowledge",
+    "build": "if command -v bun >/dev/null 2>&1; then set -- bun; else set -- npx --yes bun@1.5.0; fi; \"$@\" build --compile --aot --minify-syntax server/main.ts --outfile dist/knowledge",
     "test": "npm run build && vitest run --no-isolate",
     "eval": "node --experimental-strip-types eval/run-eval.ts",
     "typecheck": "tsc -p . --noEmit"

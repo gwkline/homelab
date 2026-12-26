@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "bun build --compile --aot --minify-syntax --compile-autoload-package-json --external=@huggingface/transformers server.ts --outfile dist/knowledge-embedder",
+    "build": "if command -v bun >/dev/null 2>&1; then set -- bun; else set -- npx --yes bun@1.5.0; fi; \"$@\" build --compile --aot --minify-syntax --compile-autoload-package-json --external=@huggingface/transformers server.ts --outfile dist/knowledge-embedder",
     "test": "npm run build && vitest run tests",
     "typecheck": "tsc -p . --noEmit"
   },
