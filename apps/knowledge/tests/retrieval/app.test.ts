@@ -15,8 +15,7 @@ import type {
   SearchOptions,
 } from "../../server/retrieval/store.ts";
 
-// The retrieval app as an Effect HttpApi. These assertions pin the wire
-// behaviour the Hono app had: the error envelope, bearer scoping over the
+// These assertions pin the wire behavior: the error envelope, bearer scoping over the
 // whole `/v1` surface, validation codes, the passthrough guard, and the
 // operational endpoints. The search itself is the same fused store the
 // existing api.test.ts drives.

@@ -6,7 +6,7 @@ Use disposable accounts and synthetic media until every preflight check passes. 
 
 - Complete the [deployment checks](../deploy/photos/README.md#before-activation), including missing storage, log exclusions and private administrator setup. Confirm phone alerts with Console unavailable. Verify access to recovery credentials from a second device without depending on the original phone or Apple login.
 - Use two separate non-admin accounts, A and B, in separate browser profiles. Complete the [family access matrix](family-cloud-plan.md#3-establish-the-family-boundary) on home Wi-Fi and again over cellular. Prove a successful Photos connection before counting any denials. Check that unauthenticated visitors cannot register or view media. Stop if the public sharing controls or access boundaries fail.
-- Generate a fresh set in an unused local folder outside any library or sync service. Use Node.js 24 and run `npm ci` from the repository root first. Keep the same checkout for the comparison. No network credentials are needed for either command.
+- Generate a fresh set in an unused local folder outside any library or sync service. Use Node.js 24 and run `bun install --frozen-lockfile` from the repository root first. Keep the same checkout for the comparison. No network credentials are needed for either command.
 
 ```sh
 node apps/photos/src/pilot.ts create "$NEW_FIXTURES"

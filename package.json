@@ -24,20 +24,15 @@
     "format": "oxfmt .",
     "format:check": "oxfmt --check .",
     "typecheck": "effect-tsgo tsc -b --incremental tsconfig.check.json",
-    "test": "npm test -w apps/knowledge -w apps/knowledge-embedder -w apps/photos -w tools/t3code && vitest run",
+    "test": "npm run build -w apps/knowledge -w apps/knowledge-embedder && npm test -w apps/photos -w tools/t3code && vitest run",
     "test:ci-scripts": "vitest run --project ci-scripts",
     "test:manifest-smoke": "vitest run --project ci-scripts scripts/ci/manifest-smoke.test.ts"
-  },
-  "dependencies": {
-    "@effect/opentelemetry": "4.2.1"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
     "@effect/platform-node": "4.2.1",
     "@effect/tsgo": "0.74.2",
     "@effect/vitest": "4.2.1",
-    "@fontsource-variable/inter": "5.2.8",
-    "@fontsource/jetbrains-mono": "5.2.8",
     "@types/node": "26.6.6",
     "effect": "4.2.1",
     "esbuild": "0.28.2",
@@ -52,5 +47,7 @@
     "vite": "8.3.8",
     "vitest": "5.1.2",
     "yaml": "2.9.1"
-  }
+  },
+  "packageManager": "bun@1.5.0",
+  "trustedDependencies": []
 }

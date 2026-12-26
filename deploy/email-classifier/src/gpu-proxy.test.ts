@@ -400,16 +400,27 @@ describe("tailnet GPU failover", () => {
   });
 
   it("aborts the GPU request and falls back after three seconds", async () => {
-    let signal: AbortSignal | undefined;
-    gpu.mockImplementation((options) => {
-      signal = options.signal ?? undefined;
-      return { end: vi.fn(), once: vi.fn() } as unknown as ClientRequest;
-    });
-    const res = await post(openApp());
-    expect(await res.json()).toEqual(cpu);
-    expect(signal?.aborted).toBe(true);
-    expect(log).toHaveBeenCalledExactlyOnceWith(
-      "GPU classifier unavailable (TimeoutError); using CPU"
-    );
-  }, 10_000);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const started = Promise.withResolvers<AbortSignal | undefined>();
+      gpu.mockImplementation((options) => {
+        started.resolve(options.signal ?? undefined);
+        return { end: vi.fn(), once: vi.fn() } as unknown as ClientRequest;
+      });
+      const response = post(openApp());
+      const signal = await started.promise;
+      await vi.advanceTimersByTimeAsync(2999);
+      expect(signal?.aborted).toBe(false);
+      expect(worker).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      const result = await response;
+      expect(await result.json()).toEqual(cpu);
+      expect(signal?.aborted).toBe(true);
+      expect(log).toHaveBeenCalledExactlyOnceWith(
+        "GPU classifier unavailable (TimeoutError); using CPU"
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
