@@ -1,0 +1,93 @@
+apiVersion: postgresql.cnpg.io/v1
+kind: Pooler
+metadata:
+  name: pg-primary-pooler-rw
+  namespace: database
+spec:
+  cluster:
+    name: pg-primary
+  instances: 2
+  pgbouncer:
+    parameters:
+      default_pool_size: "10"
+      ignore_startup_parameters: statement_timeout
+      max_client_conn: "200"
+      max_prepared_statements: "100"
+    poolMode: transaction
+  template:
+    spec:
+      containers:
+        - name: pgbouncer
+          resources:
+            limits:
+              memory: 256Mi
+            requests:
+              cpu: 50m
+              memory: 64Mi
+      priorityClassName: homelab-platform
+      topologySpreadConstraints:
+        - labelSelector:
+            matchLabels:
+              cnpg.io/poolerName: pg-primary-pooler-rw
+          maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+  type: rw
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: pg-primary-pooler-rw
+  namespace: database
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      cnpg.io/poolerName: pg-primary-pooler-rw
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Pooler
+metadata:
+  name: pg-primary-pooler-ro
+  namespace: database
+spec:
+  cluster:
+    name: pg-primary
+  instances: 2
+  pgbouncer:
+    parameters:
+      default_pool_size: "10"
+      ignore_startup_parameters: statement_timeout
+      max_client_conn: "200"
+      max_prepared_statements: "100"
+    poolMode: transaction
+  template:
+    spec:
+      containers:
+        - name: pgbouncer
+          resources:
+            limits:
+              memory: 256Mi
+            requests:
+              cpu: 50m
+              memory: 64Mi
+      priorityClassName: homelab-platform
+      topologySpreadConstraints:
+        - labelSelector:
+            matchLabels:
+              cnpg.io/poolerName: pg-primary-pooler-ro
+          maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+  type: ro
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: pg-primary-pooler-ro
+  namespace: database
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      cnpg.io/poolerName: pg-primary-pooler-ro

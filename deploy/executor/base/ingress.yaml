@@ -1,14 +1,12 @@
 # https://executor.<tailnet>.ts.net (TLS terminated by the Tailscale
-# Ingress): web UI + /mcp for Mac-side and other tailnet clients. Replaces
-# the v1 executor-tailnet LoadBalancer Service, whose proxy needed
-# privileged containers the tailscale namespace rejects
-# (deploy/tailscale/README.md).
+# Ingress): web UI + /mcp for Mac-side and other tailnet clients.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: executor
   namespace: agents
   annotations:
+    tailscale.com/proxy-group: homelab-ingress
     tailscale.com/tags: tag:k8s-operator
 spec:
   ingressClassName: tailscale

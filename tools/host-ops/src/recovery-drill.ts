@@ -464,7 +464,13 @@ export const runRecoveryDrill = (
           PROXY_TIMEOUT_MS
         );
         yield* runKubectlChecked(
-          ["apply", "-f", "deploy/tailscale/proxyclass.yaml"],
+          [
+            "apply",
+            "-f",
+            "deploy/tailscale/proxyclass.yaml",
+            "-f",
+            "deploy/tailscale/proxygroup.yaml",
+          ],
           repoRoot
         );
         yield* runKubectlChecked(
