@@ -103,12 +103,12 @@ test("the Apps tile opens only the apps to check", async ({
   await expect(page).toHaveURL(/attention%3Donly/u);
   await expect(page.locator("#main")).toContainText("knowledge-ingest");
   await expect(page.locator("#main")).toContainText("knowledge-embedder");
-  const apps = page.getByRole("list", { name: "Apps", exact: true });
+  const apps = page.getByRole("list", { exact: true, name: "Apps" });
   await expect(
-    apps.getByRole("link", { name: "crashy", exact: true })
+    apps.getByRole("link", { exact: true, name: "crashy" })
   ).toBeVisible();
   await expect(
-    apps.getByRole("link", { name: "Hermes", exact: true })
+    apps.getByRole("link", { exact: true, name: "Hermes" })
   ).toHaveCount(0);
   await page
     .getByRole("button", { name: "Remove filter Status Needs attention" })
