@@ -4,7 +4,6 @@ import { Command, Component, Router } from "effect/ui";
 import { readQuery, readStream } from "../data/reading.ts";
 import { AppRoute } from "../registry/routes.ts";
 import { BackupStatusPanel } from "./backup-status.ts";
-import { MachinePressure } from "./machine-pressure.ts";
 import { StorageQueries } from "./queries.ts";
 import { StorageCollection, StorageStatus } from "./storage-collection.ts";
 import { StorageFilters } from "./storage-filters.ts";
@@ -237,18 +236,16 @@ const StoragePage = StoragePageDef.make({
               (at) => StorageMessage.HoveredHistory({ at })
             )
           : null,
-        snapshot === null
-          ? null
-          : MachinePressure(h, {
-              range: route.search.range ?? "24h",
-              snapshot,
-              trends: trendReading.state === "down" ? null : trends,
-            }),
         h.children.localDisk({
           fallback: () =>
             h.p.attr("role", "status").children("Loading host storage status…"),
         }),
         h.h2.attrs({ id: "storage-volumes" }).children("Application volumes"),
+        h.p
+          .class("storage-freshness")
+          .children(
+            "Space reported by app volumes, not total machine storage. Several can share one physical disk."
+          ),
         StorageFilters(h, route, snapshot),
         snapshot === null
           ? null

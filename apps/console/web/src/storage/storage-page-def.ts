@@ -143,7 +143,7 @@ export const utilizationOf = (
 
 export const observationOf = (
   volume: StorageVolume,
-  node?: string
+  node?: string | null
 ): StorageObservation | undefined => {
   const observations =
     node === undefined
@@ -187,7 +187,7 @@ export const changeOf = (
 export const fastestChangeOf = (
   volume: StorageVolume,
   trends: readonly StorageTrendSeries[],
-  node?: string
+  node?: string | null
 ):
   | { readonly series: StorageTrendSeries; readonly change: StorageChange }
   | undefined =>
@@ -208,7 +208,7 @@ const numericOf = (
   volume: StorageVolume,
   column: StorageSort,
   trends: readonly StorageTrendSeries[],
-  node?: string
+  node?: string | null
 ): number | string | undefined => {
   const observation = observationOf(volume, node);
   if (column === "claim") {
@@ -240,7 +240,7 @@ export const sortVolumes = (
   column: StorageSort,
   direction: "asc" | "desc",
   trends: readonly StorageTrendSeries[] = [],
-  node?: string
+  node?: string | null
 ): readonly StorageVolume[] =>
   [...volumes].toSorted((a, b) => {
     const left = numericOf(a, column, trends, node);

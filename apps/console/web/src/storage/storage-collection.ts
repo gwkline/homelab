@@ -2,6 +2,11 @@ import type { StorageSnapshot, StorageTrends } from "@homelab/api/storage";
 
 import { localTimestamp } from "../data/time.ts";
 import type { AppRoute } from "../registry/routes.ts";
+import { MachineCapacityHeader } from "./machine-capacity-header.ts";
+import {
+  groupVolumesByMachine,
+  summarizeMachineVolumes,
+} from "./machine-volumes.ts";
 import { analyzeSharedDisks, volumeKey } from "./shared-disk.ts";
 import { trendMessageOf } from "./storage-format.ts";
 import {
@@ -108,21 +113,24 @@ export const StorageCollection = Page.fragment(
       dir,
       trends?.series,
       route.search.node
+    ).toSorted(
+      (a, b) =>
+        Number(b.observations.some(({ node }) => node !== null)) -
+        Number(a.observations.some(({ node }) => node !== null))
     );
     const size = pageSizeOf(route.search.pageSize);
     const pageCount = pageCountOf(ordered.length, size);
     const page = Math.min(pageNumberOf(route.search.page), pageCount);
     const visible = ordered.slice((page - 1) * size, page * size);
-    const { byVolume: sharedDisks, duplicateUsageByVolume } =
-      analyzeSharedDisks(snapshot.volumes, route.search.node);
-    const sharedCount = visible.filter((volume) =>
-      sharedDisks.has(volumeKey(volume))
-    ).length;
+    const groups = groupVolumesByMachine(visible, route.search.node);
+    const matchingByMachine = new Map(
+      groupVolumesByMachine(filtered, route.search.node)
+    );
     const columns = [
       ["utilization", "Closest to full"],
       ["growth", `${route.search.range ?? "24h"} growth`],
       ["used", "Used"],
-      ["available", "Available"],
+      ["available", "Free"],
       ["capacity", "Capacity"],
       ["namespace", "Namespace"],
       ["claim", "Volume name"],
@@ -161,27 +169,58 @@ export const StorageCollection = Page.fragment(
           .on("click", StorageMessage.PickedSort({ column: sort }))
           .children(dir === "asc" ? "Ascending ↑" : "Descending ↓")
       ),
-      sharedCount === 0
-        ? null
-        : h.p
-            .class("storage-freshness")
-            .children(
-              `${sharedCount} ${sharedCount === 1 ? "volume reports" : "volumes report"} shared disk capacity. These readings aren't additive.`
-            ),
       filtered.length === 0
         ? h.p
             .attrs({ role: "status" })
             .children("No volumes match these filters.")
-        : VolumeRows(h, {
-            duplicateUsageByVolume,
-            machines,
-            range: route.search.range ?? "24h",
-            selectedClaim: route.search.claim,
-            selectedNamespace: route.search.namespace,
-            selectedNode: route.search.node,
-            sharedDisks,
-            trends: trends?.series ?? [],
-            volumes: visible,
+        : groups.map(([node, volumes], index) => {
+            const name = node ?? "Unassigned";
+            const titleId = `storage-machine-${index}`;
+            const shared = analyzeSharedDisks(
+              node === null ? [] : snapshot.volumes,
+              node ?? undefined
+            );
+            const matching = matchingByMachine.get(node) ?? volumes;
+            const summary =
+              node === null
+                ? undefined
+                : summarizeMachineVolumes(matching, node, shared);
+            const sharedCount = matching.filter((volume) =>
+              shared.byVolume.has(volumeKey(volume))
+            ).length;
+            return h.section
+              .key(JSON.stringify(node))
+              .class("storage-machine")
+              .attrs({ "aria-labelledby": titleId })
+              .children(
+                MachineCapacityHeader(h, {
+                  canOpenMachine: node !== null && machines.has(node),
+                  name,
+                  node,
+                  sharedCount,
+                  summary,
+                  titleId,
+                  volumeCount: matching.length,
+                }),
+                VolumeRows(h, {
+                  duplicateUsageByVolume: shared.duplicateUsageByVolume,
+                  machineName: name,
+                  node,
+                  range: route.search.range ?? "24h",
+                  selectedClaim: route.search.claim,
+                  selectedNamespace: route.search.namespace,
+                  selectedNode: route.search.node,
+                  sharedDisks: shared.byVolume,
+                  trends: trends?.series ?? [],
+                  volumes: sortVolumes(
+                    volumes,
+                    sort,
+                    dir,
+                    trends?.series,
+                    node
+                  ),
+                })
+              );
           }),
       h.div.class("storage-pagination").children(
         h.label.class("storage-page-size").children(

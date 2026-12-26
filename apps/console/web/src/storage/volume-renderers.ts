@@ -4,7 +4,6 @@ import type {
   StorageVolume,
 } from "@homelab/api/storage";
 
-import { AppRoute } from "../registry/routes.ts";
 import { formatBytes } from "./storage-format.ts";
 import { fastestChangeOf, StoragePageDef } from "./storage-page-def.ts";
 import { volumeLink } from "./volume-link.ts";
@@ -15,8 +14,7 @@ export const Growth = Page.fragment(
   (
     h,
     props: {
-      readonly machines: ReadonlySet<string>;
-      readonly node: string | undefined;
+      readonly node: string | null;
       readonly range: StorageRange;
       readonly trends: readonly StorageTrendSeries[];
       readonly volume: StorageVolume;
@@ -42,13 +40,7 @@ export const Growth = Page.fragment(
         ? " · percent unavailable (zero baseline)"
         : ` · ${change.percent > 0 ? "+" : ""}${change.percent.toFixed(1)}%`;
     const sampleTimes = `${new Date(change.firstAt).toISOString()} to ${new Date(change.lastAt).toISOString()}`;
-    const multiple =
-      props.node === undefined && props.volume.observations.length > 1;
-    const label = `${sign}${formatBytes(Math.abs(change.bytes))}${percent}${multiple ? ` · ${series.node ?? "Unknown machine"}` : ""}`;
-    const machine =
-      series.node !== null && props.machines.has(series.node)
-        ? series.node
-        : undefined;
+    const label = `${sign}${formatBytes(Math.abs(change.bytes))}${percent}`;
     const scopeHref = volumeLink(
       h.props.route,
       props.volume,
@@ -64,39 +56,7 @@ export const Growth = Page.fragment(
             "aria-label": `${label} over ${props.range}, samples ${sampleTimes}, ${series.node ?? "unknown machine"}`,
             href: scopeHref,
           })
-          .children(label),
-        !multiple || machine === undefined
-          ? null
-          : [
-              " · ",
-              h.a
-                .attrs({
-                  href: AppRoute.Machine.href({ params: { name: machine } }),
-                })
-                .children("Machine"),
-            ]
+          .children(label)
       );
-  }
-);
-
-export const NodeLabel = Page.fragment(
-  (
-    h,
-    props: {
-      readonly machine: string | undefined;
-      readonly nodes: readonly string[];
-    }
-  ) => {
-    if (props.machine !== undefined) {
-      return h.a
-        .attrs({
-          href: AppRoute.Machine.href({ params: { name: props.machine } }),
-        })
-        .children(props.machine);
-    }
-    if (props.nodes.length > 1) {
-      return `Multiple observed nodes (${props.nodes.length}) · not summed`;
-    }
-    return props.nodes[0] ?? "Node unavailable";
   }
 );

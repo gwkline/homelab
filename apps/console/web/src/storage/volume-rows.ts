@@ -9,13 +9,12 @@ import type { SharedDisk } from "./shared-disk.ts";
 import { volumeKey } from "./shared-disk.ts";
 import { observedAtOf, utilizationLabel, valueOf } from "./storage-format.ts";
 import {
-  fastestChangeOf,
   observationOf,
   StoragePageDef,
   utilizationOf,
 } from "./storage-page-def.ts";
 import { volumeLink } from "./volume-link.ts";
-import { Growth, NodeLabel } from "./volume-renderers.ts";
+import { Growth } from "./volume-renderers.ts";
 
 const Page = StoragePageDef;
 export const VolumeRows = Page.fragment(
@@ -23,7 +22,8 @@ export const VolumeRows = Page.fragment(
     h,
     props: {
       readonly duplicateUsageByVolume: ReadonlyMap<string, unknown>;
-      readonly machines: ReadonlySet<string>;
+      readonly machineName: string;
+      readonly node: string | null;
       readonly range: StorageRange;
       readonly selectedClaim: string | undefined;
       readonly selectedNamespace: string | undefined;
@@ -34,31 +34,12 @@ export const VolumeRows = Page.fragment(
     }
   ) => {
     const cellsFor = (volume: StorageVolume) => {
-      const observation = observationOf(volume, props.selectedNode);
-      const nodes = [
-        ...new Set(
-          volume.observations.flatMap(({ node }) =>
-            node === null ? [] : [node]
-          )
-        ),
-      ];
-      const displayNodes =
-        props.selectedNode === undefined ? nodes : [props.selectedNode];
-      const machine =
-        displayNodes.length === 1 && props.machines.has(displayNodes[0] ?? "")
-          ? displayNodes[0]
-          : undefined;
-      const fastest = fastestChangeOf(volume, props.trends, props.selectedNode);
-      const href = volumeLink(
-        h.props.route,
-        volume,
-        props.selectedNode ?? fastest?.series.node ?? undefined
-      );
+      const observation = observationOf(volume, props.node);
+      const href = volumeLink(h.props.route, volume, props.node ?? undefined);
       const selected =
         props.selectedNamespace === volume.namespace &&
         props.selectedClaim === volume.claim &&
-        (props.selectedNode === undefined ||
-          nodes.includes(props.selectedNode));
+        (props.selectedNode === undefined || props.node === props.selectedNode);
       const key = volumeKey(volume);
       const sharedLabel = () =>
         h.span.class("storage-shared-disk").children("Shared disk");
@@ -67,9 +48,11 @@ export const VolumeRows = Page.fragment(
           valueOf(observation?.capacity ?? { _tag: "missing" }, "capacity"),
           props.sharedDisks.has(key) ? sharedLabel() : null,
         ],
+        free: valueOf(
+          observation?.available ?? { _tag: "missing" },
+          "free space"
+        ),
         href,
-        machine,
-        nodes: displayNodes,
         observation,
         selected,
         used: [
@@ -79,7 +62,7 @@ export const VolumeRows = Page.fragment(
       };
     };
     const desktop = props.volumes.map((volume) => {
-      const { capacity, href, machine, nodes, observation, selected, used } =
+      const { capacity, free, href, observation, selected, used } =
         cellsFor(volume);
       const percent =
         observation === undefined ? undefined : utilizationOf(observation);
@@ -98,16 +81,8 @@ export const VolumeRows = Page.fragment(
               })
               .children("Namespace")
           ),
-          h.td.children(NodeLabel(h, { machine, nodes })),
+          h.td.class("storage-number", "storage-free").children(free),
           h.td.class("storage-number").children(used),
-          h.td
-            .class("storage-number")
-            .children(
-              valueOf(
-                observation?.available ?? { _tag: "missing" },
-                "available"
-              )
-            ),
           h.td.class("storage-number").children(capacity),
           h.td.children(
             h.div.class("storage-utilization").children(
@@ -123,8 +98,7 @@ export const VolumeRows = Page.fragment(
           ),
           h.td.children(
             Growth(h, {
-              machines: props.machines,
-              node: props.selectedNode,
+              node: props.node,
               range: props.range,
               trends: props.trends,
               volume,
@@ -138,7 +112,7 @@ export const VolumeRows = Page.fragment(
         );
     });
     const mobile = props.volumes.map((volume) => {
-      const { capacity, href, machine, nodes, observation, selected, used } =
+      const { capacity, free, href, observation, selected, used } =
         cellsFor(volume);
       const percent =
         observation === undefined ? undefined : utilizationOf(observation);
@@ -147,7 +121,7 @@ export const VolumeRows = Page.fragment(
         .class("storage-card")
         .attrs({ "aria-current": selected ? "true" : undefined })
         .children(
-          h.h2.children(
+          h.h4.children(
             h.a.attrs({ href }).children(`${volume.namespace}/${volume.claim}`)
           ),
           h.p.class("storage-card-scope").children(
@@ -159,9 +133,6 @@ export const VolumeRows = Page.fragment(
               })
               .children(`Namespace: ${volume.namespace}`)
           ),
-          h.p
-            .class("storage-card-node")
-            .children(NodeLabel(h, { machine, nodes })),
           h.div.class("storage-utilization").children(
             percent === undefined
               ? null
@@ -173,22 +144,16 @@ export const VolumeRows = Page.fragment(
             h.span.children(utilizationLabel(observation))
           ),
           h.dl.children(
+            h.dt.children("Free"),
+            h.dd.class("storage-free").children(free),
             h.dt.children("Used"),
             h.dd.children(used),
-            h.dt.children("Available"),
-            h.dd.children(
-              valueOf(
-                observation?.available ?? { _tag: "missing" },
-                "available"
-              )
-            ),
             h.dt.children("Capacity"),
             h.dd.children(capacity),
             h.dt.children(`Change · ${props.range}`),
             h.dd.children(
               Growth(h, {
-                machines: props.machines,
-                node: props.selectedNode,
+                node: props.node,
                 range: props.range,
                 trends: props.trends,
                 volume,
@@ -202,31 +167,39 @@ export const VolumeRows = Page.fragment(
         );
     });
     return [
-      h.div.class("storage-table-wrap").children(
-        // ui-table: The desktop measurement grid shares its observation and selection with phone cards.
-        h.table
-          .class("storage-table")
-          .attrs({ "aria-label": "Application volumes" })
-          .children(
-            h.thead.children(
-              h.tr.children(
-                ...(
-                  [
-                    "Volume",
-                    "Machine",
-                    "Used",
-                    "Available",
-                    "Capacity",
-                    "% used",
-                    `Change · ${props.range}`,
-                    "Sample time",
-                  ] as const
-                ).map((label) => h.th.attrs({ scope: "col" }).children(label))
-              )
-            ),
-            h.tbody.children(desktop)
-          )
-      ),
+      h.div
+        .class("storage-table-wrap")
+        .attrs({
+          "aria-label": `Volume readings for ${props.machineName}`,
+          role: "region",
+          tabindex: "0",
+        })
+        .children(
+          // ui-table: The desktop measurement grid shares its observation and selection with phone cards.
+          h.table
+            .class("storage-table")
+            .attrs({
+              "aria-label": `Application volumes on ${props.machineName}`,
+            })
+            .children(
+              h.thead.children(
+                h.tr.children(
+                  ...(
+                    [
+                      "Volume",
+                      "Free",
+                      "Used",
+                      "Capacity",
+                      "% used",
+                      `Change · ${props.range}`,
+                      "Sample time",
+                    ] as const
+                  ).map((label) => h.th.attrs({ scope: "col" }).children(label))
+                )
+              ),
+              h.tbody.children(desktop)
+            )
+        ),
       h.div.class("storage-mobile").children(mobile),
     ];
   }
