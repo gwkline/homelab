@@ -99,6 +99,10 @@ it.effect("pages, searches and filters the library", () =>
       found.items.map((item) => item.name),
       ["beach-morning-1.jpg"]
     );
+    // Wildcard characters in a name are searched for, not expanded.
+    for (const wildcard of ["_", "%25", "beach_morning", "%5C"]) {
+      assert.strictEqual((yield* list(`?q=${wildcard}`)).items.length, 0);
+    }
     const favorites = yield* list("?favorite=true");
     assert.isTrue(favorites.items.every((item) => item.favorite));
     const members = yield* list(`?album=${album}`);

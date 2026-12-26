@@ -84,6 +84,17 @@ const picture = (index: number) => {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 900" width="1200" height="900"><rect width="1200" height="900" fill="hsl(${hue},55%,62%)"/><circle cx="900" cy="230" r="110" fill="hsl(${(hue + 40) % 360},80%,82%)"/><path d="M0 720 330 390l240 250 190-170 440 430H0z" fill="hsl(${(hue + 200) % 360},35%,32%)"/><text x="60" y="110" font-family="sans-serif" font-size="72" fill="#111">Fixture ${index + 1}</text></svg>`;
 };
 
+// Immich's ILIKE: % and _ are wildcards unless a backslash precedes them.
+const nameMatches = (name: string, like = "") => {
+  const pattern = (like.match(/\\.|./gu) ?? []).map((token) => {
+    if (token === "%") {
+      return ".*";
+    }
+    return token === "_" ? "." : RegExp.escape(token.slice(-1));
+  });
+  return new RegExp(pattern.join(""), "iu").test(name);
+};
+
 type Body = Effect.Success<ReturnType<typeof decodeFixtureBody>>;
 
 const json = (body: unknown, status = 200) => Response.json(body, { status });
@@ -96,12 +107,11 @@ const fixtureClient = () => {
   const search = (body: Body) => {
     const { albumIds, isFavorite, originalFileName } = body.filter ?? {};
     const members = albumIds && albumMembers.get(albumIds.any[0] ?? "");
-    const needle = originalFileName?.like.toLowerCase() ?? "";
     const found = assets.filter(
       (asset) =>
         (!albumIds || members?.includes(asset.id)) &&
         (!isFavorite || asset.isFavorite === isFavorite.eq) &&
-        asset.originalFileName.toLowerCase().includes(needle)
+        nameMatches(asset.originalFileName, originalFileName?.like)
     );
     const from = Number(body.cursor ?? 0);
     const items = found.slice(from, from + (body.size ?? assets.length));

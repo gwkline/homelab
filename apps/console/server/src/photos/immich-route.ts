@@ -51,9 +51,12 @@ const albums = (immich: ImmichConnection) =>
 
 // The structured search shape: Immich pages only this one by cursor, rejects
 // it when mixed with the older flat fields, and includes trash unless told not.
+// Immich matches names with ILIKE, where these would otherwise be wildcards.
+const literal = (text: string) => text.replaceAll(/[\\%_]/gu, "\\$&");
+
 const searchFilter = (query: typeof AssetQuery.Type) => ({
   trashedAt: { eq: null },
-  ...(query.q ? { originalFileName: { like: query.q } } : {}),
+  ...(query.q ? { originalFileName: { like: literal(query.q) } } : {}),
   ...(query.favorite ? { isFavorite: { eq: true } } : {}),
   // An album shows all of its members; elsewhere archived and hidden
   // items stay out, as they do in Immich's own timeline.
