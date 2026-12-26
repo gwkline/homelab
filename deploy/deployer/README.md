@@ -1,6 +1,6 @@
 # deployer
 
-Continuous delivery for this repo's workloads. A CronJob in `agents` runs [the Effect deployer](src/deploy.ts) every minute. The checked-in CronJobs run standalone Bun executables from the pinned [ops image](../../images/ops/Dockerfile): `/usr/local/lib/deployer/deploy` and `/usr/local/lib/deployer/rollback`.
+Continuous delivery for this repo's workloads. A CronJob in `agents` runs [the Effect deployer](src/deploy.ts) every 3 minutes. The checked-in CronJobs run standalone Bun executables from the pinned [ops image](../../images/ops/Dockerfile): `/usr/local/lib/deployer/deploy` and `/usr/local/lib/deployer/rollback`.
 
 ## Each pass
 
@@ -8,8 +8,8 @@ A tick starts with `git ls-remote`, which does not count against the GitHub API 
 
 | Last check of this HEAD | Next full pass |
 | --- | --- |
-| Deployed HEAD successfully | after 10 minutes, to revert live drift and catch the desktop window |
-| Failed, or HEAD was not yet deployable | every minute for HEAD's first 10 minutes, then every 3 |
+| Deployed HEAD successfully | at the first tick after 10 minutes, to revert live drift and catch the desktop window |
+| Failed, or HEAD was not yet deployable | every tick |
 
 Each full pass makes two anonymous API calls, out of 60 per hour per source IP. Once GitHub reports 30 or fewer left, full passes are at least 3 minutes apart. A tick that is not due exits without writing anything, and its Job fails if the last full pass did. To force a full pass, remove the record: `kubectl -n agents annotate configmap deployer-rollback deployer.homelab/pass-`.
 

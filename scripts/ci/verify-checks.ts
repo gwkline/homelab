@@ -540,7 +540,7 @@ export const checkDeployerCadence = (docs: readonly K8sObject[]): boolean => {
     const spec = asRecord(doc.spec);
     const jobSpec = asRecord(asRecord(spec.jobTemplate).spec);
     return (
-      spec.schedule === "* * * * *" &&
+      spec.schedule === "*/3 * * * *" &&
       spec.concurrencyPolicy === "Forbid" &&
       spec.startingDeadlineSeconds === 20 &&
       jobSpec.activeDeadlineSeconds === 210

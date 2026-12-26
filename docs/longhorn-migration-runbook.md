@@ -36,7 +36,7 @@ Confirm:
 
 ### 1.1 Suspend deployer, quiesce, and copy
 
-Suspend `cronjob/deployer` before scaling down so its reconciliation pass does not scale `hermes` back to 1 mid-copy:
+Suspend `cronjob/deployer` before scaling down so its 3-minute reconciliation pass does not scale `hermes` back to 1 mid-copy:
 
 ```sh
 KUBECONFIG=~/kubeconfig-homelab kubectl -n agents patch cronjob/deployer -p '{"spec":{"suspend":true}}'

@@ -50,7 +50,7 @@ export const manifests = {
             ttlSecondsAfterFinished: 3600,
           },
         },
-        schedule: "* * * * *",
+        schedule: "*/3 * * * *",
         startingDeadlineSeconds: 20,
         successfulJobsHistoryLimit: 1,
       },

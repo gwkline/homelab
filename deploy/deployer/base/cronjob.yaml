@@ -5,7 +5,7 @@ metadata:
   name: deployer
   namespace: agents
 spec:
-  schedule: "* * * * *"
+  schedule: "*/3 * * * *"
   startingDeadlineSeconds: 20
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 1

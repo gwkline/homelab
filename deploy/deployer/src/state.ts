@@ -101,7 +101,7 @@ export const writePassState = Effect.fnUntraced(
 
 // GitHub allows this address 60 anonymous calls an hour and a full pass makes
 // two, so an unchanged HEAD is rechecked only as often as it can matter.
-// Intervals sit just under a whole number of one-minute ticks.
+// Intervals sit just under a whole minute so a slightly early tick still counts.
 const settledSeconds = 590;
 const slowSeconds = 170;
 const youngHeadSeconds = 600;
