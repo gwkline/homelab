@@ -53,9 +53,7 @@ export const ingestTriageLog = Effect.fn("ModelFactory.ingestTriageLog")(
         modelVersion: row.model_version === "" ? null : row.model_version,
         predicted: row.predicted,
         predictedAt,
-        respondScore:
-          row.p_respond ??
-          (row.predicted === "respond" ? row.confidence : null),
+        respondScore: row.p_respond ?? null,
         senderDomain: senderDomain(row.from),
         taskId: "email-classifier",
       });

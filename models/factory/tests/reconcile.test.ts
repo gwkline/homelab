@@ -11,6 +11,7 @@ import {
   newestTriagePredictions,
   reconcileTriage,
   respondRecallSamples,
+  triageDrift,
 } from "../src/reconcile.ts";
 import type { InboxObservation } from "../src/reconcile.ts";
 import type { Prediction } from "../src/records.ts";
@@ -288,10 +289,62 @@ it.effect(
         {
           messageId: "reply",
           predictedAt,
-          respondScore: 0.91,
+          respondScore: null,
           senderDomain: "example.net",
         },
       ]);
       expect(rows[0]).not.toHaveProperty("subject");
     }).pipe(Effect.provide(InMemoryOutcomeStore))
+);
+
+it.effect("uses only explicit respond probabilities to tune recall", () =>
+  Effect.gen(function* testThresholdCoverage() {
+    const row = {
+      confidence: 0.91,
+      from: "alice@example.net",
+      model_version: "v1",
+      ts: "2026-05-01T12:00:00Z",
+    };
+    const payload = [
+      { ...row, message_id: "legacy-hit", predicted: "respond" },
+      { ...row, message_id: "legacy-miss", predicted: "archive" },
+      {
+        ...row,
+        message_id: "scored-hit",
+        p_respond: 0.8,
+        predicted: "respond",
+      },
+      {
+        ...row,
+        message_id: "scored-miss",
+        p_respond: 0.2,
+        predicted: "archive",
+      },
+    ]
+      .map((entry) => JSON.stringify(entry))
+      .join("\n");
+    expect(yield* ingestTriageLog(payload)).toBe(4);
+    const store = yield* OutcomeStore;
+    const predictedAt = Date.UTC(2026, 4, 1, 12);
+    const rows = yield* store.listPredictions("email-classifier", {
+      from: predictedAt,
+      through: predictedAt,
+    });
+    expect(
+      rows
+        .filter(({ messageId }) => messageId.startsWith("legacy-"))
+        .map(({ respondScore }) => respondScore)
+    ).toEqual([null, null]);
+    const report = triageDrift(
+      rows.map((entry) => ({
+        actual: "respond",
+        observedAt: predictedAt + day,
+        prediction: entry,
+      })),
+      [0.5]
+    );
+    expect(report.respondThresholds).toMatchObject([
+      { missingScores: 2, recall: 0.5, scored: 2, threshold: 0.5 },
+    ]);
+  }).pipe(Effect.provide(InMemoryOutcomeStore))
 );
