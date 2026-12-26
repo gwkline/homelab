@@ -98,6 +98,46 @@ test("Smaller volumes remain reachable by keyboard on narrow screens", async ({
   await expect(map.getByRole("link")).toHaveCount(3);
 });
 
+test("Closing history returns focus to the machine row that opened it", async ({
+  console,
+  page,
+}) => {
+  const extra = {
+    claim: "multi-machine",
+    namespace: "agents",
+    observations: ["agent-1", "server"].map((node) => ({
+      available: observedGiB(12),
+      capacity: observedGiB(16),
+      growthBytes24h: { _tag: "missing" },
+      lastObservedAt: { _tag: "missing" },
+      node,
+      used: observedGiB(node === "server" ? 4 : 3),
+    })),
+  };
+  await page.routeWebSocket("**/rpc", (socket) => {
+    const upstream = socket.connectToServer();
+    upstream.onMessage((frame) =>
+      socket.send(
+        typeof frame === "string"
+          ? frame.replaceAll(
+              '"volumes":[{',
+              `"volumes":[${JSON.stringify(extra)},{`
+            )
+          : frame
+      )
+    );
+  });
+  await page.setViewportSize({ height: 900, width: 1280 });
+  await page.goto(`${console.url}/storage`);
+  const rowLink = page
+    .getByRole("table", { name: "Application volumes on server" })
+    .getByRole("link", { name: "agents/multi-machine" });
+  await rowLink.press("Enter");
+  await expect(page).toHaveURL(/node=server/u);
+  await page.getByRole("button", { name: "Close detail" }).click();
+  await expect(rowLink).toBeFocused();
+});
+
 test("growth map compares increases and preserves scope through volume history", async ({
   console,
   page,
@@ -180,18 +220,17 @@ test("Storage groups duplicate usage without hiding distinct volume usage", asyn
   ).toBeVisible();
   await expect(map.getByRole("link", { name: /cache-data/u })).toBeVisible();
   await expect(map.getByRole("link", { name: /cache-shared/u })).toBeVisible();
-  await expect(page.getByText("+ 1 sharing disk", { exact: true })).toHaveCount(
-    1
-  );
   await expect(
-    page.getByText("+ 2 sharing disk", { exact: true })
+    page.getByText(
+      "2 volumes report shared disk capacity. Each estimated disk is counted once."
+    )
   ).toBeVisible();
   await expect(
     page.getByText(
-      "5 volumes report shared disk capacity. These readings aren't additive."
+      "3 volumes report shared disk capacity. Each estimated disk is counted once."
     )
   ).toBeVisible();
-  const table = page.getByRole("table", { name: "Application volumes" });
+  const table = page.getByRole("table", { name: /^Application volumes on /u });
   await expect(
     table
       .getByRole("row", { name: /console-data/u })
@@ -229,7 +268,9 @@ test("Storage groups duplicate usage without hiding distinct volume usage", asyn
     .locator(".storage-card")
     .filter({ hasText: "agents/console-data" });
   await expect(card.getByText("Shared disk", { exact: true })).toHaveCount(2);
-  await expect(table).toBeHidden();
+  await expect(
+    page.locator(".storage-machine .storage-table-wrap").first()
+  ).toBeHidden();
   await page.screenshot({
     fullPage: true,
     path: testInfo.outputPath("shared-disk-mobile.png"),

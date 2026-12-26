@@ -130,13 +130,18 @@ test("Storage shows backup evidence, capacity estimates and audited operator con
   await submit("Trigger backup now");
   await submit("Run restore drill");
   await expect(panel.getByText("Backup is recent")).toBeVisible();
-  await expect(panel.getByText("Passed ·")).toBeVisible();
+  await expect(panel.getByText("Passed", { exact: true })).toBeVisible();
+  await panel.getByText("Backup details", { exact: true }).click();
+  await expect(
+    panel.getByText(/Knowledge database backup schedule:/u)
+  ).toBeVisible();
+  await panel.getByText("Backup details", { exact: true }).click();
   await page.screenshot({
     animations: "disabled",
     path: info.outputPath("backup-status.png"),
   });
 
-  const table = page.getByRole("table", { name: "Application volumes" });
+  const table = page.getByRole("table", { name: /^Application volumes on /u });
   await table.getByRole("link", { name: "database/pg-backup" }).click();
   const detail = page.getByRole("region", { name: "database/pg-backup" });
   await expect(detail.getByText(/512\.0 MiB\/day/u)).toBeVisible();
@@ -191,7 +196,7 @@ test("Backup volume controls remain reachable without current filesystem reading
 }, info) => {
   const actions = await installActionFixture(page);
   await page.goto(`${console.url}/storage`);
-  const table = page.getByRole("table", { name: "Application volumes" });
+  const table = page.getByRole("table", { name: /^Application volumes on /u });
   await expect(
     table.getByRole("link", { name: "database/pg-primary" })
   ).toBeVisible();

@@ -143,7 +143,7 @@ export const utilizationOf = (
 
 export const observationOf = (
   volume: StorageVolume,
-  node?: string
+  node?: string | null
 ): StorageObservation | undefined => {
   const observations =
     node === undefined
@@ -187,7 +187,7 @@ export const changeOf = (
 export const fastestChangeOf = (
   volume: StorageVolume,
   trends: readonly StorageTrendSeries[],
-  node?: string
+  node?: string | null
 ):
   | { readonly series: StorageTrendSeries; readonly change: StorageChange }
   | undefined =>
@@ -204,11 +204,11 @@ export const fastestChangeOf = (
     })
     .toSorted((a, b) => b.change.bytes - a.change.bytes)[0];
 
-const numericOf = (
+export const volumeSortValueOf = (
   volume: StorageVolume,
   column: StorageSort,
   trends: readonly StorageTrendSeries[],
-  node?: string
+  node?: string | null
 ): number | string | undefined => {
   const observation = observationOf(volume, node);
   if (column === "claim") {
@@ -240,23 +240,28 @@ export const sortVolumes = (
   column: StorageSort,
   direction: "asc" | "desc",
   trends: readonly StorageTrendSeries[] = [],
-  node?: string
+  node?: string | null
 ): readonly StorageVolume[] =>
   [...volumes].toSorted((a, b) => {
-    const left = numericOf(a, column, trends, node);
-    const right = numericOf(b, column, trends, node);
-    if (left === undefined) {
-      return right === undefined ? 0 : 1;
-    }
-    if (right === undefined) {
-      return -1;
-    }
-    const order =
-      typeof left === "string" && typeof right === "string"
-        ? left.localeCompare(right)
-        : Number(left) - Number(right);
-    return direction === "asc" ? order : -order;
+    const left = volumeSortValueOf(a, column, trends, node);
+    const right = volumeSortValueOf(b, column, trends, node);
+    return compareVolumeSortValues(left, right, direction);
   });
+
+export const compareVolumeSortValues = (
+  left: number | string | undefined,
+  right: number | string | undefined,
+  direction: "asc" | "desc"
+) => {
+  if (left === undefined || right === undefined) {
+    return Number(left === undefined) - Number(right === undefined);
+  }
+  const order =
+    typeof left === "string" && typeof right === "string"
+      ? left.localeCompare(right)
+      : Number(left) - Number(right);
+  return direction === "asc" ? order : -order;
+};
 
 export const filterVolumes = (
   volumes: readonly StorageVolume[],
@@ -281,19 +286,3 @@ export const filterVolumes = (
     );
   });
 };
-
-export const pageNumberOf = (raw?: string): number => {
-  if (raw === undefined || !/^[1-9]\d*$/u.test(raw)) {
-    return 1;
-  }
-  const value = Number(raw);
-  return Number.isSafeInteger(value) ? value : 1;
-};
-
-export const pageSizeOf = (raw?: string): number =>
-  raw === "10" || raw === "25" || raw === "50" || raw === "100"
-    ? Number(raw)
-    : 25;
-
-export const pageCountOf = (count: number, size: number): number =>
-  Math.ceil(count / size) >= 1 ? Math.ceil(count / size) : 1;

@@ -7,7 +7,8 @@ import { AppRoute } from "../registry/routes.ts";
 export const volumeLink = (
   route: AppRoute,
   volume: Pick<StorageVolume, "claim" | "namespace">,
-  node?: string
+  node?: string,
+  returnTo?: "volume-row"
 ) => {
   const search = route._tag === "Storage" ? route.search : {};
   return AppRoute.Storage.href({
@@ -18,6 +19,7 @@ export const volumeLink = (
       claim: volume.claim,
       namespace: volume.namespace,
       node,
+      returnTo,
     },
   });
 };

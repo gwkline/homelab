@@ -7,6 +7,26 @@ import { expect } from "playwright/test";
 
 import { test } from "../parity/harness.ts";
 
+test("Closing history finds the growth tile after its machine changes", async ({
+  console,
+  page,
+}) => {
+  await page.goto(
+    `${console.url}/storage?map=growth&range=6h&namespace=agents&claim=console-data&node=agent-1`
+  );
+  const tile = page
+    .getByRole("region", { name: "Space by app volume" })
+    .getByRole("link", { name: /console-data/u });
+  await expect(
+    page.getByRole("status").filter({
+      hasText: /Change in space used over 6h|Some changes are unavailable/u,
+    })
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Close detail" }).click();
+  await expect(tile).toHaveAttribute("href", /node=server/u);
+  await expect(tile).toBeFocused();
+});
+
 const saveShot = async (page: Page, testInfo: TestInfo, name: string) => {
   const target = testInfo.outputPath(name);
   const directory = path.dirname(target);
@@ -41,12 +61,15 @@ test("Storage navigation, URL state, responsive views, themes and accessibility"
     page.getByText(/Several can share one physical disk/u)
   ).toBeVisible();
   await expect(
-    page.getByRole("heading", { name: "Fullest volume by machine" })
+    page
+      .getByRole("region", { exact: true, name: "server" })
+      .getByRole("heading", { name: "server" })
   ).toBeVisible();
-  await expect(page.getByRole("progressbar").first()).toHaveAttribute(
-    "aria-label",
-    "server, agents/console-data: 53.1 percent used"
-  );
+  const machine = page.getByRole("region", { exact: true, name: "server" });
+  await expect(
+    machine.getByRole("progressbar", { name: /^server:/u })
+  ).toBeVisible();
+  await expect(machine.getByText(/GiB free/u)).toBeVisible();
   await expect(
     page.getByText("Host storage isn't connected", { exact: true })
   ).toBeVisible();
@@ -62,8 +85,14 @@ test("Storage navigation, URL state, responsive views, themes and accessibility"
     page.getByText(/Physical SSD identity is unsupported/u)
   ).toBeVisible();
   const table = page.getByRole("table", {
-    name: "Application volumes",
+    name: /^Application volumes on /u,
   });
+  await expect(
+    machine.getByRole("columnheader", { exact: true, name: "Free" })
+  ).toBeVisible();
+  await expect(
+    machine.getByRole("columnheader", { exact: true, name: "Machine" })
+  ).toHaveCount(0);
   await expect(
     table.getByRole("link", { name: "agents/console-data" })
   ).toBeVisible();
@@ -125,8 +154,10 @@ test("Storage navigation, URL state, responsive views, themes and accessibility"
   await expectAccessible(page);
   await saveShot(page, testInfo, "storage-desktop-dark.png");
   await page.setViewportSize({ height: 844, width: 390 });
-  await expect(page.locator(".storage-mobile")).toBeVisible();
-  await expect(page.locator(".storage-table-wrap")).toBeHidden();
+  await expect(page.locator(".storage-mobile").first()).toBeVisible();
+  await expect(
+    page.locator(".storage-machine .storage-table-wrap").first()
+  ).toBeHidden();
   await expectAccessible(page);
   await saveShot(page, testInfo, "storage-mobile-dark.png");
 

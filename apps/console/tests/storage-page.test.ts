@@ -2,6 +2,13 @@ import type { StorageTrendSeries, StorageVolume } from "@homelab/api/storage";
 import { assert, it } from "vitest";
 
 import {
+  groupVolumesByMachine,
+  machineCapacityOf,
+  paginateMachineVolumes,
+  summarizeMachineVolumes,
+} from "../web/src/storage/machine-volumes.ts";
+import { analyzeSharedDisks } from "../web/src/storage/shared-disk.ts";
+import {
   historySummary,
   trendMessageOf,
 } from "../web/src/storage/storage-format.ts";
@@ -14,7 +21,7 @@ import {
 const volume = (
   namespace: string,
   claim: string,
-  nodes: readonly string[]
+  nodes: readonly (string | null)[]
 ): StorageVolume => ({
   namespace,
   claim,
@@ -64,6 +71,163 @@ it("keeps duplicate claim names namespaced and node scoped", () => {
     sortVolumes([database, agents], "growth", "desc", trends, "node-b"),
     [agents, database]
   );
+});
+
+it("groups volumes on each observed machine and leaves unassigned volumes last", () => {
+  const mobile = volume("agents", "data", ["node-b", "node-a", "node-a"]);
+  const unassigned = volume("agents", "unknown", [null]);
+  const unobserved = volume("agents", "missing", []);
+  const volumes = [unassigned, mobile, unobserved];
+
+  assert.deepEqual(groupVolumesByMachine(volumes), [
+    ["node-a", [mobile]],
+    ["node-b", [mobile]],
+    [null, [unassigned, unobserved]],
+  ]);
+  assert.deepEqual(groupVolumesByMachine(volumes, "node-b"), [
+    ["node-b", [mobile]],
+  ]);
+  assert.deepEqual(groupVolumesByMachine([], "node-a"), []);
+});
+
+it("paginates machine rows, including each assignment of a multi-machine volume", () => {
+  const a = volume("agents", "a", ["node-a", "node-b"]);
+  const b = volume("agents", "b", ["node-a"]);
+  const unassigned = volume("agents", "unassigned", []);
+  const groups = groupVolumesByMachine([unassigned, b, a]);
+  const settings = { dir: "asc", size: 2, sort: "claim", trends: [] } as const;
+  assert.deepEqual(paginateMachineVolumes(groups, { ...settings, page: 1 }), {
+    end: 2,
+    page: 1,
+    pageCount: 2,
+    start: 1,
+    total: 4,
+    visible: [
+      ["node-a", [a]],
+      ["node-b", [a]],
+    ],
+  });
+  assert.deepEqual(paginateMachineVolumes(groups, { ...settings, page: 2 }), {
+    end: 4,
+    page: 2,
+    pageCount: 2,
+    start: 3,
+    total: 4,
+    visible: [
+      ["node-a", [b]],
+      [null, [unassigned]],
+    ],
+  });
+  assert.deepEqual(paginateMachineVolumes([], { ...settings, page: 3 }), {
+    end: 0,
+    page: 1,
+    pageCount: 1,
+    start: 0,
+    total: 0,
+    visible: [],
+  });
+});
+
+it("puts fuller machine rows on earlier pages without reordering machine headings", () => {
+  const balanced = volume("agents", "balanced", ["node-a", "node-b"]);
+  const fuller: StorageVolume = {
+    ...balanced,
+    claim: "fuller",
+    observations: balanced.observations.map((reading) => ({
+      ...reading,
+      used: { _tag: "observed", value: reading.node === "node-b" ? 950 : 300 },
+    })),
+  };
+  const groups = groupVolumesByMachine([balanced, fuller]);
+  const settings = {
+    dir: "desc",
+    page: 1,
+    sort: "utilization",
+    trends: [],
+  } as const;
+  assert.deepEqual(
+    paginateMachineVolumes(groups, { ...settings, size: 1 }).visible,
+    [["node-b", [fuller]]]
+  );
+  assert.deepEqual(
+    paginateMachineVolumes(groups, { ...settings, size: 2 }).visible,
+    [
+      ["node-a", [balanced]],
+      ["node-b", [fuller]],
+    ]
+  );
+});
+
+it("uses disk occupancy when claims on a shared disk report distinct usage", () => {
+  const a = volume("agents", "a", ["node-a"]);
+  const b: StorageVolume = {
+    ...a,
+    claim: "b",
+    observations: a.observations.map((observation) => ({
+      ...observation,
+      available: { _tag: "observed", value: 250 },
+      used: { _tag: "observed", value: 150 },
+    })),
+  };
+  const volumes = [a, b];
+  const shared = analyzeSharedDisks(volumes, "node-a");
+  assert.equal(shared.groups.length, 1);
+  assert.deepEqual(summarizeMachineVolumes(volumes, "node-a", shared), {
+    available: 250,
+    capacity: 1000,
+    percent: 75,
+    used: 750,
+  });
+});
+
+it("keeps the full machine capacity when a volume filter hides a separate disk", () => {
+  const visible = volume("agents", "visible", ["node-a"]);
+  const hidden: StorageVolume = {
+    ...visible,
+    claim: "hidden",
+    observations: visible.observations.map((observation) => ({
+      ...observation,
+      available: { _tag: "observed", value: 500 },
+      capacity: { _tag: "observed", value: 1500 },
+      used: { _tag: "observed", value: 1000 },
+    })),
+  };
+  const unrelated = volume("agents", "other-machine", ["node-b"]);
+  const snapshot = [visible, hidden, unrelated];
+  const matching = filterVolumes(snapshot, "visible");
+  const node = groupVolumesByMachine(matching)[0]?.[0];
+  assert(node === "node-a");
+  assert.deepEqual(matching, [visible]);
+  assert.deepEqual(
+    machineCapacityOf(snapshot, node, analyzeSharedDisks(snapshot, node)),
+    {
+      available: 900,
+      capacity: 2500,
+      percent: 64,
+      used: 1600,
+    }
+  );
+});
+
+it("does not infer shared-disk usage when every claim is missing that reading", () => {
+  const volumes = ["a", "b"].map((claim): StorageVolume => {
+    const entry = volume("agents", claim, ["node-a"]);
+    return {
+      ...entry,
+      observations: entry.observations.map((reading) => ({
+        ...reading,
+        used: { _tag: "missing" },
+      })),
+    };
+  });
+  const shared = analyzeSharedDisks(volumes, "node-a");
+  assert.equal(shared.groups.length, 1);
+  assert.deepEqual(summarizeMachineVolumes(volumes, "node-a", shared), {
+    available: 400,
+    capacity: 1000,
+    percent: undefined,
+    used: undefined,
+  });
 });
 
 it("sorts unavailable growth after observed change without inventing zero", () => {
