@@ -21,15 +21,21 @@ test("Events timeline filters and links to current Pod issues", async ({
     .filter({ hasText: "35 reports" });
   await expect(backoff).toHaveCount(1);
   await expect(backoff.getByText("35 reports")).toBeVisible();
-  await backoff.getByText("Details").click();
   await expect(backoff.getByRole("link", { name: "crashy" })).toHaveAttribute(
     "href",
     "/pods/sandbox/crashy"
   );
+  await backoff.getByText("Details").click();
+  const inspector = page.getByRole("region", { name: "Retry delayed" });
   await expect(
-    backoff.getByRole("link", { name: "Current instance issues" })
+    inspector.getByRole("link", { name: "Open instance" })
+  ).toHaveAttribute("href", "/pods/sandbox/crashy");
+  await expect(
+    inspector.getByRole("link", { name: "Current instance issues" })
   ).toHaveAttribute("href", /\/issues\?filter=crashy&namespace=sandbox/u);
-  await backoff.getByRole("link", { name: "Current instance issues" }).click();
+  await inspector
+    .getByRole("link", { name: "Current instance issues" })
+    .click();
   await expect(page).toHaveURL(/\/issues\?filter=crashy&namespace=sandbox/u);
   await page.locator(".issues-row").filter({ hasText: "crashy" }).click();
   await page
@@ -185,4 +191,50 @@ test("reconnecting activity keeps the last observed rows visible", async ({
     page.getByText(/Reconnecting · showing the last update/u)
   ).toBeVisible();
   await expect(page.locator(".events-card")).toHaveCount(5);
+});
+
+test("Activity drill-down supports severity segments, object chips, and inspector URL state", async ({
+  console,
+  page,
+}, testInfo) => {
+  await page.goto(`${console.url}/events`);
+  const severity = page.getByRole("group", { name: "Filter by severity" });
+  await severity.getByRole("button", { name: /Warnings/u }).click();
+  await expect(page).toHaveURL(/type=Warning/u);
+  await expect(page.locator(".events-card")).toHaveCount(4);
+  await severity.getByRole("button", { name: /All/u }).click();
+  await expect(page.locator(".events-card")).toHaveCount(5);
+
+  const objects = page.getByRole("group", { name: "Filter by object" });
+  const podChip = objects.getByRole("button", { name: /Instance\s+crashy/u });
+  await expect(podChip).toBeVisible();
+  await podChip.click();
+  await expect(page).toHaveURL(/involved=Pod%2Fcrashy/u);
+  await expect(page.locator(".events-card")).toHaveCount(2);
+
+  const detailsBtn = page
+    .locator(".events-card")
+    .filter({ hasText: "35 reports" })
+    .getByRole("button", { name: /Details for/u });
+  await detailsBtn.click();
+  await expect(page).toHaveURL(/selected=/u);
+  const inspector = page.getByRole("region", { name: "Retry delayed" });
+  await expect(inspector).toBeVisible();
+  await expect(inspector.getByText("BackOff", { exact: true })).toBeVisible();
+  await expect(
+    inspector.getByRole("heading", { name: /Other activity for crashy/u })
+  ).toBeVisible();
+
+  const inspectorShot = testInfo.outputPath("events-inspector-1280.png");
+  mkdirSync(path.dirname(inspectorShot), { mode: 0o700, recursive: true });
+  await page.screenshot({ fullPage: true, path: inspectorShot });
+  chmodSync(inspectorShot, 0o600);
+
+  await page.reload();
+  await expect(inspector).toBeVisible();
+  await inspector
+    .getByRole("button", { name: /Back to list|Close Retry delayed/u })
+    .click();
+  await expect(page).not.toHaveURL(/selected=/u);
+  await expect(detailsBtn).toBeFocused();
 });
