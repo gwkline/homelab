@@ -158,6 +158,7 @@ const Service = resource("v1", "Service", {
         })
       )
     ),
+    publishNotReadyAddresses: optional(Boolean),
     selector: StringMap,
     type: optional(String),
   }),
@@ -489,6 +490,13 @@ const PodSpec = Struct({
           name: String,
         }),
         Struct({
+          image: Struct({
+            pullPolicy: Literal("IfNotPresent"),
+            reference: String,
+          }),
+          name: String,
+        }),
+        Struct({
           name: String,
           persistentVolumeClaim: Struct({
             claimName: String,
@@ -540,6 +548,7 @@ const StatefulSet = resource("apps/v1", "StatefulSet", {
         whenScaled: optional(Schema.Literals(["Delete", "Retain"])),
       })
     ),
+    podManagementPolicy: optional(Literal("Parallel")),
     replicas: Int,
     serviceName: String,
     ...workloadFields,
@@ -767,7 +776,6 @@ const Manifest = Schema.Union([
   MutatingAdmissionPolicyBinding,
   PriorityClass,
   Deployment,
-  PodDisruptionBudget,
   Lease,
   StatefulSet,
   DaemonSet,

@@ -2,7 +2,7 @@
 
 From a Ready k3s server to the full platform, using only this repo and the credentials below. First-time hardware, OS, and k3s setup is [runbook-server-cluster.md](runbook-server-cluster.md).
 
-**Target: rebuild from scratch.** One embedded-etcd server is sufficient for the drill. For three-server HA, a stable API VIP, and an agent, follow the [server cluster runbook](runbook-server-cluster.md). This drill recreates local-path PVCs empty; etcd snapshots protect cluster metadata, not PVC contents. For existing data, use the documented restore procedure rather than this blank-cluster rebuild.
+**Target: rebuild from scratch.** One embedded-etcd server is sufficient for the drill. For three-server HA, a stable API VIP, and an agent, follow the [server cluster runbook](runbook-server-cluster.md). This drill recreates local-path PVCs empty; etcd snapshots protect cluster metadata, not PVC contents. For existing data, consult the [backup and restore inventory](backup-restore-inventory.md) for independent copies, restore procedures, and known gaps.
 
 ## 1. Inputs
 
@@ -14,7 +14,7 @@ Only documented sources; anything else you need is a drill finding (section 6).
 | `kubectl` and `helm` on the driver | same, step 4 |
 | Audited Node.js 24 and prebuilt, lockfile-backed image-policy launchers on the driver laptop only | [Image admission setup](../deploy/image-policy/README.md#apply); prepare before the post-bootstrap drill |
 | `OP_SERVICE_ACCOUNT_TOKEN` | 1Password; read-only on vault `homelab`. Entered via env or stdin only |
-| Everything else (GitHub tokens and App, Tailscale OAuth, model key, Postgres role passwords, Grafana, Console, CloudBeaver and knowledge credentials) | synced from vault `homelab` by ESO. Every item in [secrets-inventory.md](secrets-inventory.md) must exist before 3.6, or its ExternalSecret stays not Ready and 3.8 fails |
+| Everything else (GitHub tokens and App, Tailscale OAuth, model key, Postgres role passwords, Console and knowledge credentials) | synced from vault `homelab` by ESO. Every item in [secrets-inventory.md](secrets-inventory.md) must exist before 3.6, or its ExternalSecret stays not Ready and 3.8 fails |
 
 ## 2. Pinned versions
 
@@ -127,7 +127,7 @@ bun install --frozen-lockfile   # skip if already run for the bootstrap stack
 APPS_INCLUDE_DEPLOYER_TARGETS=true npm run deploy -w @homelab/apps-iac
 ```
 
-The [app manifest stack](../tools/apps-iac/README.md) applies namespaces, policies, the ClusterImagePolicy, the ClusterSecretStore and ExternalSecrets, Postgres, the metrics and logging stack (VictoriaMetrics, Loki, Grafana), and the core workloads in dependency order. The opt-in also adds the Knowledge base. Preview with `APPS_INCLUDE_DEPLOYER_TARGETS=true npm run plan -w @homelab/apps-iac`.
+The [app manifest stack](../tools/apps-iac/README.md) applies namespaces, policies, the ClusterImagePolicy, the ClusterSecretStore and ExternalSecrets, Postgres, the metrics and logging stack (VictoriaMetrics, Loki), and the core workloads in dependency order. The opt-in also adds the Knowledge base. Preview with `APPS_INCLUDE_DEPLOYER_TARGETS=true npm run plan -w @homelab/apps-iac`.
 
 Restart the k3s-created CoreDNS Deployment so the admission policy sets it to two replicas. Confirm the rollout and replica count; if the first rollout still has one replica, wait for the binding to be observed and repeat the restart.
 

@@ -103,7 +103,7 @@ it.live(
         ["photos", "photos"]
       );
       const policies = all.filter(({ kind }) => kind === "NetworkPolicy");
-      assert.lengthOf(policies, 5);
+      assert.lengthOf(policies, 8);
       const proxy = exactlyOne(
         policies.filter(
           ({ metadata }) => metadata.name === "photos-proxy-to-server"

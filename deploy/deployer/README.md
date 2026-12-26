@@ -19,7 +19,7 @@ The Console's Apps detail shows each workload's applied Git revision and its las
 
 ## Alerts
 
-A failed pass fails its Job. The Grafana rule `CronJob has not succeeded in two intervals` (`deploy/grafana/base/provisioning/alerting/rules.yaml`) warns about 16 minutes after the deployer's last success: two 3-minute intervals plus 10 minutes pending. Missed ticks do not extend the threshold, and suspension suppresses the warning. The Job log says which step failed.
+A failed pass fails its Job. The Job log says which step failed.
 
 CI pushes each image by digest and tags it `sha-<short>` only after signing it, so a run that fails midway leaves no tag on an unsigned image.
 
@@ -30,7 +30,7 @@ The deployer does not query a release workflow. When publishing moves out of CI,
 The deployer writes no RBAC. Writing Roles needs `escalate`/`bind`, which would make it admin of `sandbox`. After merging a change to any of these, a cluster admin applies it:
 
 - **The deployer itself** (both CronJobs and their RBAC): `kubectl apply -k deploy/deployer/base`.
-- **Grafana alert provisioning**: `kubectl apply -k deploy/grafana/base`.
+- **Backup alert provisioning**: `kubectl apply -k deploy/victoriametrics/base`.
 - **Roles and RoleBindings in the app stack**, including the factory's: run from the repo root with Node 24 after `npm ci`. This selects those kinds across the stack, not just one base.
 
   ```sh
