@@ -23,23 +23,29 @@ export const returnToVolume = (
       return;
     }
     const links = page.querySelectorAll<HTMLAnchorElement>("a[href]");
-    const matching = [...links].filter((link) => {
+    const matching = [...links].flatMap((link) => {
       const url = new URL(link.href);
-      return (
-        url.pathname === location.pathname &&
-        url.searchParams.get("claim") === claim &&
-        url.searchParams.get("namespace") === namespace &&
-        url.searchParams.get("node") === (node ?? null)
-      );
+      if (
+        url.pathname !== location.pathname ||
+        url.searchParams.get("claim") !== claim ||
+        url.searchParams.get("namespace") !== namespace
+      ) {
+        return [];
+      }
+      return [
+        {
+          exact: url.searchParams.get("node") === (node ?? null),
+          link,
+          row: preferRow && link.closest(".storage-machine") !== null,
+        },
+      ];
     });
-    const ordered = preferRow
-      ? matching.toSorted(
-          (a, b) =>
-            Number(b.closest(".storage-machine") !== null) -
-            Number(a.closest(".storage-machine") !== null)
-        )
-      : matching;
-    for (const link of ordered) {
+    const ordered = matching.toSorted(
+      (a, b) =>
+        Number(b.exact) - Number(a.exact) ||
+        Number(b.row && b.exact) - Number(a.row && a.exact)
+    );
+    for (const { link } of ordered) {
       const group = link.closest<HTMLDetailsElement>("details.space-more");
       if (group) {
         group.open = true;
