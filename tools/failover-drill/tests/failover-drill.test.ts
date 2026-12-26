@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { expect, it } from "@effect/vitest";
 import { Process } from "@homelab/process";
 import type { CommandSpec } from "@homelab/process/command";
-import { Effect, Fiber, Ref, Schema } from "effect";
+import { Effect, Fiber, Layer, Ref, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { build } from "esbuild";
 import { afterAll, beforeAll, vi } from "vitest";
@@ -291,6 +291,112 @@ it.effect(
 );
 
 it.effect(
+  "reports node-affine local-path RWO storage alongside a claimless Deployment",
+  () =>
+    Effect.gen(function* storageCensus() {
+      const local = {
+        accessModes: ["ReadWriteOnce"],
+        storageClassName: "local-path",
+      };
+      const nodeAffinity = {
+        required: {
+          nodeSelectorTerms: [
+            {
+              matchExpressions: [
+                {
+                  key: "kubernetes.io/hostname",
+                  operator: "In",
+                  values: ["worker"],
+                },
+              ],
+            },
+          ],
+        },
+      };
+      const fixtures = new Map([
+        [
+          "deployments,statefulsets",
+          items(
+            {
+              kind: "StatefulSet",
+              metadata: { name: "database", namespace: "test" },
+              spec: { replicas: 1 },
+            },
+            {
+              kind: "Deployment",
+              metadata: { name: "web", namespace: "test" },
+              spec: { replicas: 2 },
+            }
+          ),
+        ],
+        [
+          "storageclasses",
+          items({
+            metadata: { name: "local-path" },
+            provisioner: "rancher.io/local-path",
+          }),
+        ],
+        [
+          "persistentvolumeclaims",
+          items({
+            metadata: { name: "data-database-0", namespace: "test" },
+            spec: { ...local, volumeName: "database-volume" },
+          }),
+        ],
+        [
+          "persistentvolumes",
+          items({
+            metadata: { name: "database-volume" },
+            spec: { ...local, nodeAffinity },
+          }),
+        ],
+      ]);
+      const record = yield* census("fixture").pipe(
+        Effect.provideService(Process, {
+          run: ({ args }) =>
+            Effect.succeed(fixtures.get(args[4] ?? "") ?? items()),
+        })
+      );
+      expect(record.workloads).toEqual([
+        {
+          kind: "StatefulSet",
+          name: "database",
+          namespace: "test",
+          readyReplicas: 0,
+          replicas: 1,
+        },
+        {
+          kind: "Deployment",
+          name: "web",
+          namespace: "test",
+          readyReplicas: 0,
+          replicas: 2,
+        },
+      ]);
+      expect(record.pvcs).toEqual([
+        {
+          ...local,
+          name: "data-database-0",
+          namespace: "test",
+          volumeName: "database-volume",
+        },
+      ]);
+      expect(record.pvs).toEqual([
+        { ...local, name: "database-volume", namespace: null, nodeAffinity },
+      ]);
+      expect(record.storageClasses).toEqual([
+        {
+          name: "local-path",
+          namespace: null,
+          provisioner: "rancher.io/local-path",
+          default: false,
+          volumeBindingMode: null,
+        },
+      ]);
+    })
+);
+
+it.effect(
   "distinguishes server Forbidden, transport failures and invalid output without leaking them",
   () =>
     Effect.gen(function* kubectlErrors() {
@@ -350,7 +456,15 @@ const recorder = () => {
 
 const drillFixture = (
   mode: "pod" | "node",
-  scenario: "normal" | "forbidden" | "withdraw" | "late" | "error"
+  scenario:
+    | "normal"
+    | "forbidden"
+    | "withdraw"
+    | "late"
+    | "error"
+    | "rescheduled"
+    | "stranded",
+  http?: Layer.Layer<HttpProbe>
 ) => {
   const output = recorder();
   const calls: CommandSpec[] = [];
@@ -374,6 +488,12 @@ const drillFixture = (
       podReads += 1;
       if (podReads === 1) {
         return Effect.succeed(items(pod("old", "worker")));
+      }
+      if (
+        scenario === "stranded" ||
+        (scenario === "rescheduled" && podReads < 6)
+      ) {
+        return Effect.succeed(items(pod("old", "worker", true)));
       }
       return Effect.succeed(
         scenario === "error"
@@ -419,16 +539,112 @@ const drillFixture = (
       output.write
     ).pipe(
       Effect.provideService(Process, { run }),
-      Effect.provideService(HttpProbe, {
-        check: () =>
-          Effect.sync(() => {
-            httpChecks += 1;
-            return true;
-          }),
-      })
+      Effect.provide(
+        http ??
+          Layer.succeed(HttpProbe, {
+            check: () =>
+              Effect.sync(() => {
+                httpChecks += 1;
+                return true;
+              }),
+          })
+      )
     ),
   };
 };
+
+it.effect(
+  "records the pod-kill outage window from HTTP 503 until sustained recovery",
+  () =>
+    Effect.gen(function* podKillOutage() {
+      const fixture = drillFixture("pod", "normal", HttpProbe.layer);
+      const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(() => {
+        const status = fixture.calls.some(({ args }) => args[3] === "delete")
+          ? 503
+          : 200;
+        return Promise.resolve(new Response("canary", { status }));
+      });
+      try {
+        const fiber = yield* Effect.forkScoped(fixture.program);
+        yield* TestClock.adjust("2 seconds");
+        expect(
+          fixture.records
+            .filter(({ event, ok }) => event === "http_probe" && ok === false)
+            .map(({ elapsedSeconds }) => elapsedSeconds)
+        ).toEqual([1, 2]);
+        fetch.mockImplementation(() =>
+          Promise.resolve(new Response("canary", { status: 200 }))
+        );
+        yield* TestClock.adjust("5 seconds");
+        yield* Fiber.join(fiber);
+        const recovery = fixture.records.find(
+          ({ event }) => event === "http_sustained_success"
+        );
+        expect(recovery).toMatchObject({
+          consecutiveSamples: 3,
+          elapsedSeconds: 5,
+          firstSuccessAt: "1970-01-01T00:00:03.000Z",
+        });
+        expect(fixture.records.at(-1)).toMatchObject({ event: "complete" });
+      } finally {
+        fetch.mockRestore();
+      }
+    }).pipe(Effect.scoped)
+);
+
+it.effect(
+  "waits through node loss before recording the replacement on another node",
+  () =>
+    Effect.gen(function* delayedRescheduling() {
+      const fixture = drillFixture("node", "rescheduled");
+      const fiber = yield* Effect.forkScoped(fixture.program);
+      yield* TestClock.adjust("3 seconds");
+      expect(fixture.records.map(({ event }) => event)).toContain(
+        "node_noexecute_unreachable"
+      );
+      expect(fixture.records.map(({ event }) => event)).not.toContain(
+        "new_pod_seen"
+      );
+      yield* TestClock.adjust("6 seconds");
+      yield* Fiber.join(fiber);
+      expect(
+        fixture.records.find(({ event }) => event === "new_pod_scheduled")
+      ).toMatchObject({
+        elapsedSeconds: 4,
+        node: "other",
+      });
+      expect(fixture.records.at(-1)).toMatchObject({ event: "complete" });
+      expect(fixture.calls.every(({ args }) => args[3] !== "delete")).toBe(
+        true
+      );
+    }).pipe(Effect.scoped)
+);
+
+it.effect(
+  "times out and stops probing when the lost node's pod never moves",
+  () =>
+    Effect.gen(function* strandedPod() {
+      const fixture = drillFixture("node", "stranded");
+      const fiber = yield* Effect.forkScoped(fixture.program.pipe(Effect.flip));
+      yield* TestClock.adjust("10 seconds");
+      expect(yield* Fiber.join(fiber)).toMatchObject({
+        message: "drill timed out; inspect the recorded milestones",
+      });
+      expect(fixture.records.at(-1)).toMatchObject({
+        event: "timeout",
+        elapsedSeconds: 10,
+      });
+      expect(fixture.records.map(({ event }) => event)).not.toContain(
+        "new_pod_seen"
+      );
+      expect(fixture.records.map(({ event }) => event)).not.toContain(
+        "complete"
+      );
+      const checks = fixture.checks();
+      yield* TestClock.adjust("5 seconds");
+      expect(fixture.checks()).toBe(checks);
+    }).pipe(Effect.scoped)
+);
 
 for (const mode of ["pod", "node"] as const) {
   for (const scenario of ["normal", "forbidden"] as const) {

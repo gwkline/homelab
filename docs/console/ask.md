@@ -26,6 +26,32 @@ Use only a trusted endpoint authorized to receive private prompts, excerpts from
 
 The private Hermes API also exposes an OpenAI-compatible chat route, but it runs the Hermes agent with its configured tools. It is reserved for the Console action executor, not a read-only inference backend for Ask.
 
+### MacBook setup (oMLX + Tailscale Serve)
+
+On the Mac, install [oMLX](https://github.com/jundot/omlx) and put a local MLX model in `~/models`. Start oMLX on loopback and publish it with private Tailscale Serve (not Funnel). Choose an unused HTTPS port so you don't replace an existing Serve listener.
+
+```sh
+omlx serve --model-dir "$HOME/models" --host 127.0.0.1 --port 8000
+# In another terminal:
+tailscale serve --bg --https=8443 http://127.0.0.1:8000
+curl -fsS http://127.0.0.1:8000/v1/models | jq -r '.data[].id'
+```
+
+Use the HTTPS origin printed by Serve and a model ID from that list. Before rollout, [permit Console's outbound path](../../deploy/console/README.md#optional-macbook-chat-backend) and confirm the same private origin's `/v1/models` responds from that path. The Mac must be awake and connected for its models to show up.
+
+Once the deployed Console references `console-ask-mac`, an operator can create the optional ConfigMap and restart Console using the homelab kubeconfig. Replace the example origin and model ID with the actual values. Leave `CONSOLE_ASK_MAC_MODELS` unset to rely on discovery.
+
+```sh
+MAC_ORIGIN='https://replace-with-serve-hostname:8443'
+kubectl --kubeconfig "$HOME/kubeconfig-homelab" -n agents create configmap console-ask-mac \
+  --from-literal=CONSOLE_ASK_MAC_URL="$MAC_ORIGIN/v1/chat/completions" \
+  --from-literal=CONSOLE_ASK_MAC_MODEL=Qwen3-30B-A3B-4bit
+kubectl --kubeconfig "$HOME/kubeconfig-homelab" -n agents rollout restart deploy/console
+kubectl --kubeconfig "$HOME/kubeconfig-homelab" -n agents rollout status deploy/console
+```
+
+Open **Chat**, pick a **Mac MLX** model and try a short prompt. The **Homelab** model is still available.
+
 ## What to try locally
 
 | Hardware | Starting model | What to expect |
@@ -34,6 +60,7 @@ The private Hermes API also exposes an OpenAI-compatible chat route, but it runs
 | Same GPU, prioritizing speed | [Liquid AI LFM3 1.7B](https://ollama.com/library/lfm3) | A newer, very small text model (about 1.1 GB at Q4). Try it for simple questions; compare it with a larger model on questions that need several sources. |
 | Same GPU, willing to wait | [Qwen3.5 9B Q4_K_M](https://ollama.com/library/qwen3.5:9b-q4_K_M) or [Gemma 4 E4B Q4_K_M](https://ollama.com/library/gemma4:e4b-it-q4_K_M) | Tight on 8 GB. Reduce context or allow CPU offload if the runtime can't keep the model on the GPU. Check `ollama ps` rather than assuming the whole model fits. |
 | Apple Silicon Mac, 16–24 GB unified memory | [Qwen3.5 9B MLX 4-bit](https://huggingface.co/mlx-community/Qwen3.5-9B-4bit) | A smaller starting point. Use the exact ID or alias reported by the Mac server. |
+| Apple Silicon M3 MacBook, 36 GB unified memory | [Qwen3 30B-A3B MLX 4-bit](https://huggingface.co/mlx-community/Qwen3-30B-A3B-4bit) or [Qwen3 14B MLX 4-bit](https://huggingface.co/mlx-community/Qwen3-14B-4bit) | Try the larger mixture-of-experts model first for quality. Start with a short context and use 14B if Gavin Voice or other apps need more memory. |
 | Apple Silicon Mac, roughly 48 GB or more unified memory | [Qwen4 35B-A3B MLX 4-bit, text-only](https://huggingface.co/mlx-community/Qwen4-35B-A3B-4bit-text) | [Qwen4 is available](https://huggingface.co/Qwen/Qwen4-35B-A3B), but this conversion alone used about 32 GB in the model card's short test and requires a compatible runtime. Three billion active parameters does not mean three billion parameters in memory. Not an 8 GB GPU model. |
 
 For Ollama, start with `ollama pull qwen3.5:4b`, set that as `CONSOLE_ASK_MODEL`, and point Console to the Ollama host's private port 11434 at `/v1/chat/completions`. If the GPU host has ample system RAM and speed isn't important, [Qwen3.8 27B Q4](https://ollama.com/library/qwen3.8:27b) is a newer offload experiment (about 18 GB of weights, plus runtime overhead); it won't fit entirely in VRAM.

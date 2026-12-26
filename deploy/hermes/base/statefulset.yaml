@@ -4,8 +4,11 @@ metadata:
   name: hermes
   namespace: agents
 spec:
-  serviceName: hermes-headless
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
   replicas: 1
+  serviceName: hermes-headless
   selector:
     matchLabels:
       app: hermes
@@ -14,28 +17,116 @@ spec:
       labels:
         app: hermes
     spec:
-      serviceAccountName: hermes
       automountServiceAccountToken: true
-      securityContext:
-        seccompProfile:
-          type: RuntimeDefault
-        fsGroup: 1000
-        fsGroupChangePolicy: OnRootMismatch
-      terminationGracePeriodSeconds: 60
-      initContainers:
-        # Installs the allowlisted skills at the pinned ref. Always exits 0:
-        # on failure the gateway starts on stale skills.
-        - name: skills-sync
+      containers:
+        - env:
+            - name: API_SERVER_HOST
+              value: 0.0.0.0
+            - name: API_SERVER_KEY
+              valueFrom:
+                secretKeyRef:
+                  key: token
+                  name: hermes-console-api
+                  optional: true
+            - name: HOME
+              value: /data/home
+            - name: GITHUB_TOKEN_FILE
+              value: /secrets/token
+            - name: GH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  key: token
+                  name: github-token
+            - name: GITHUB_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  key: token
+                  name: github-token
+            - name: WORKSPACE_REPOS
+              valueFrom:
+                configMapKeyRef:
+                  key: repos
+                  name: hermes-workspaces
+            - name: HERMES_COMMAND
+              valueFrom:
+                configMapKeyRef:
+                  key: command
+                  name: hermes-workspaces
+                  optional: true
+            - name: EXECUTOR_MCP_URL
+              valueFrom:
+                configMapKeyRef:
+                  key: mcp-url
+                  name: hermes-executor
+            - name: EXECUTOR_CLIENT_ID
+              valueFrom:
+                configMapKeyRef:
+                  key: client-id
+                  name: hermes-executor
+            - name: EXECUTOR_CLIENT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  key: token
+                  name: executor-client
+                  optional: true
+            - name: OPENROUTER_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  key: OPENROUTER_API_KEY
+                  name: hermes-openrouter
+                  optional: true
+            - name: TELEGRAM_BOT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  key: TELEGRAM_BOT_TOKEN
+                  name: hermes-telegram
+                  optional: true
+            - name: DISCORD_BOT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  key: DISCORD_BOT_TOKEN
+                  name: hermes-discord
+                  optional: true
           image: ghcr.io/gwkline/homelab/hermes:latest
-          command:
+          name: hermes
+          ports:
+            - containerPort: 8642
+              name: api
+          resources:
+            limits:
+              ephemeral-storage: 4Gi
+              memory: 4Gi
+            requests:
+              cpu: 500m
+              ephemeral-storage: 256Mi
+              memory: 1Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            runAsNonRoot: true
+            runAsUser: 1000
+          volumeMounts:
+            - mountPath: /data
+              name: data
+            - mountPath: /data/guide
+              name: guide
+              readOnly: true
+            - mountPath: /secrets
+              name: github-token
+              readOnly: true
+      initContainers:
+        - command:
             - sh
             - -c
-            - |
+            - >
               if node /usr/local/lib/skills-sync/main.mjs sync; then
                 echo "[skills-sync] OK"
               else
                 echo "[skills-sync] FAILED (degraded) — see ${HERMES_HOME}/skills-sync/status.json; pod continues on stale skills" >&2
               fi
+
               exit 0
           env:
             - name: HOME
@@ -47,144 +138,64 @@ spec:
             - name: SKILLS_REF
               valueFrom:
                 configMapKeyRef:
-                  name: hermes-skills-sync
                   key: ref
+                  name: hermes-skills-sync
             - name: SKILLS_ALLOWLIST
               valueFrom:
                 configMapKeyRef:
-                  name: hermes-skills-sync
                   key: allowlist
+                  name: hermes-skills-sync
             - name: SKILLS_TARGET
               value: /data/hermes/skills-generated
             - name: SKILLS_STATUS_FILE
               value: /data/hermes/skills-sync/status.json
             - name: SKILLS_LINK_DIRS
               value: /data/hermes/skills
-          securityContext:
-            runAsNonRoot: true
-            runAsUser: 1000
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: ["ALL"]
-          volumeMounts:
-            - name: data
-              mountPath: /data
-            - name: github-token
-              mountPath: /secrets
-              readOnly: true
-      containers:
-        - name: hermes
           image: ghcr.io/gwkline/homelab/hermes:latest
+          name: skills-sync
           securityContext:
-            runAsNonRoot: true
-            runAsUser: 1000
             allowPrivilegeEscalation: false
             capabilities:
-              drop: ["ALL"]
-          ports:
-            - name: api
-              containerPort: 8642
-          env:
-            - name: API_SERVER_HOST
-              value: "0.0.0.0"
-            - name: API_SERVER_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: hermes-console-api
-                  key: token
-                  optional: true
-            # On the PVC so CLI logins (.claude, .codex) survive rollouts.
-            - name: HOME
-              value: /data/home
-            - name: GITHUB_TOKEN_FILE
-              value: /secrets/token
-            - name: GH_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: github-token
-                  key: token
-            - name: GITHUB_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: github-token
-                  key: token
-            - name: WORKSPACE_REPOS
-              valueFrom:
-                configMapKeyRef:
-                  name: hermes-workspaces
-                  key: repos
-            - name: HERMES_COMMAND
-              valueFrom:
-                configMapKeyRef:
-                  name: hermes-workspaces
-                  key: command
-                  optional: true
-            - name: EXECUTOR_MCP_URL
-              valueFrom:
-                configMapKeyRef:
-                  name: hermes-executor
-                  key: mcp-url
-            - name: EXECUTOR_CLIENT_ID
-              valueFrom:
-                configMapKeyRef:
-                  name: hermes-executor
-                  key: client-id
-            - name: EXECUTOR_CLIENT_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: executor-client
-                  key: token
-                  optional: true
-            # Model/platform credentials (deploy/hermes/base/credentials.yaml);
-            # optional so a missing 1Password item degrades instead of blocking boot.
-            - name: OPENROUTER_API_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: hermes-openrouter
-                  key: OPENROUTER_API_KEY
-                  optional: true
-            - name: TELEGRAM_BOT_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: hermes-telegram
-                  key: TELEGRAM_BOT_TOKEN
-                  optional: true
-            - name: DISCORD_BOT_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: hermes-discord
-                  key: DISCORD_BOT_TOKEN
-                  optional: true
+              drop:
+                - ALL
+            runAsNonRoot: true
+            runAsUser: 1000
           volumeMounts:
-            - name: data
-              mountPath: /data
-            - name: guide
-              mountPath: /data/guide
+            - mountPath: /data
+              name: data
+            - mountPath: /secrets
+              name: github-token
               readOnly: true
-            - name: github-token
-              mountPath: /secrets
-              readOnly: true
-          resources:
-            requests:
-              cpu: "500m"
-              memory: 1Gi
-              ephemeral-storage: 256Mi
-            limits:
-              memory: 4Gi
-              ephemeral-storage: 4Gi
+      securityContext:
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      serviceAccountName: hermes
+      terminationGracePeriodSeconds: 60
+      tolerations:
+        - effect: NoExecute
+          key: node.kubernetes.io/not-ready
+          operator: Exists
+          tolerationSeconds: 30
+        - effect: NoExecute
+          key: node.kubernetes.io/unreachable
+          operator: Exists
+          tolerationSeconds: 30
       volumes:
         - name: github-token
           secret:
-            secretName: github-token
             optional: true
-        - name: guide
-          configMap:
+            secretName: github-token
+        - configMap:
             name: hermes-cluster-guide
+          name: guide
   volumeClaimTemplates:
     - metadata:
         name: data
       spec:
-        accessModes: ["ReadWriteOnce"]
+        accessModes:
+          - ReadWriteOnce
         resources:
           requests:
             storage: 20Gi

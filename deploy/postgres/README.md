@@ -13,6 +13,8 @@ Database pods prefer different nodes; each pooler has two replicas with soft hos
 
 ## Apply
 
+**Do not apply the PITR-enabled Postgres base (including via `clusters/home`) on the current operand.** Complete the [PITR activation prerequisites](../../docs/runbook-postgres-pitr.md#before-enabling) first.
+
 Part of `clusters/home`. The deployer does not apply the Postgres base or Knowledge's ExternalSecret. From the merged revision, apply Postgres first and wait for the instances and poolers before switching Knowledge:
 
 ```sh
@@ -52,6 +54,10 @@ From the repo root with Node 24 and the repo dependencies installed (`bun instal
 
 ## Backups
 
+When enabled, the in-tree CNPG Barman Cloud configuration continuously archives WAL to Backblaze B2, takes a base backup immediately and then daily at 03:00 UTC, and keeps a 14-day recovery window. `prefer-standby` uses the primary when no standby is available.
+
+**Live PITR is not enabled on the pinned `minimal-trixie` operand.** It lacks the `barman-cloud-wal-archive`, `barman-cloud-backup` and `barman-cloud-restore` commands. An in-tree rollout needs an operand proven to include them, using the coordinated operand/extension upgrade above. A `postgresql-standard-trixie` candidate must be checked explicitly: the matching `18.7-202611122305-standard-trixie` tag also lacks them. Alternatively install `plugin-barman-cloud` with cert-manager and migrate these manifests to its `ObjectStore` and plugin backup method; installing the plugin alone does not activate this in-tree configuration. See the [PITR runbook](../../docs/runbook-postgres-pitr.md) to activate, verify and recover.
+
 `base/backup.yaml`: `CronJob/pg-backup` (02:30 UTC daily) dumps the `knowledge` database in custom format to the dedicated `pg-backup` PVC (5Gi budget). The job prunes dumps older than 14 days while keeping at least the newest 14, and prints `backup ok <file> sha256:<digest> <size>` on success. Credentials are the owner-role Secret; TLS is `verify-full` against `pg-primary-ca`. The dump image is the operand pin from `cluster-image-catalog.yaml` — bump the two together.
 
 From the repo root with Node 24, `kubectl`, `diff`, and dependencies installed (`bun install --frozen-lockfile`), run:
@@ -64,16 +70,15 @@ This runs one backup now, restores the newest dump into a new scratch database, 
 
 Run it after first deploy, after each operand bump, and whenever the backup path is touched. For deterministic row-count parity, quiet the ingest writer first with `KUBECONFIG=~/kubeconfig-homelab kubectl -n agents scale deploy knowledge-ingest --replicas=0`. Restore it afterward with `KUBECONFIG=~/kubeconfig-homelab kubectl -n agents scale deploy knowledge-ingest --replicas=1`. A live ingest that lands rows between the dump and the count can produce a churn false-fail (seen live once; the paused run passed clean twice).
 
-The dump PVC is node-local and is not an off-node backup. Keep these logical dumps for convenient restores even after enabling off-node protection.
+The dump PVC is node-local and is not an off-node backup. Keep these logical dumps for convenient restores even after enabling off-node protection. Do not count the B2 copy as usable until both archival and a restore have been verified.
 
-### Enable off-node backups
+### Plugin migration alternative
 
-Off-node base backups and WAL archiving (for point-in-time recovery) are not enabled in the home base. With CNPG 1.30.2, use the [Barman Cloud plugin](https://cloudnative-pg.io/plugin-barman-cloud/docs/usage/) rather than the deprecated in-tree `barmanObjectStore`. Enable it through a follow-up Git change after provisioning:
+On CNPG 1.30.2, the [Barman Cloud plugin](https://cloudnative-pg.io/plugin-barman-cloud/docs/usage/) is the supported migration path from the deprecated in-tree `barmanObjectStore`. Enable it through a follow-up Git change:
 
-1. Install a compatible Barman Cloud plugin and its `ObjectStore` CRD. Create a private S3-compatible bucket outside this cluster's failure domain, with a dedicated prefix for `pg-primary` and credentials scoped to that prefix (list, read, write and delete for retention).
-2. Store the credentials in a 1Password item in the `homelab` vault. Record the contract in [the secrets inventory](../../docs/secrets-inventory.md) before adding an ExternalSecret using `ClusterSecretStore/onepassword` in `database`. Have it create `pg-primary-object-store` with keys `ACCESS_KEY_ID` and `ACCESS_SECRET_KEY`; don't put credential values in manifests.
-3. Add an `ObjectStore` in `database` named `pg-primary-backup`. Set `spec.configuration.destinationPath` to the bucket and prefix, `endpointURL` if needed, and `s3Credentials.accessKeyId` and `secretAccessKey` to the Secret keys above. Set the object's `spec.retentionPolicy` for the intended recovery window.
-4. Add the following to the Cluster spec and create a daily `ScheduledBackup` with `spec.cluster.name: pg-primary`, `spec.method: plugin`, and `spec.pluginConfiguration.name: barman-cloud.cloudnative-pg.io`:
+1. Install cert-manager, a compatible Barman Cloud plugin, and its `ObjectStore` CRD. Provision B2 and sync the `pg-backup-b2` credential described in the runbook.
+2. Add an `ObjectStore` in `database` named `pg-primary-backup`. Move the existing `barmanObjectStore` configuration to `spec.configuration`, and set the object's `spec.retentionPolicy: 14d`.
+3. Remove the in-tree backup block, add the following to the Cluster spec, and switch the daily `ScheduledBackup` to `spec.method: plugin` with `spec.pluginConfiguration.name: barman-cloud.cloudnative-pg.io`. Update the recovery manifest to use the plugin as well:
 
    ```yaml
    plugins:
@@ -83,7 +88,7 @@ Off-node base backups and WAL archiving (for point-in-time recovery) are not ena
          barmanObjectName: pg-primary-backup
    ```
 
-5. Before enabling archiving, extend `allow-instance-egress` to permit the instance pods (including the Barman sidecar) to reach the object-store endpoint on TCP 443. Scope the rule to the endpoint's pod selectors or published destination CIDRs; Kubernetes NetworkPolicy does not match DNS names. After enabling, check WAL uploads and a completed base backup, then restore to a separate Cluster before relying on it.
+4. Verify the Barman sidecar can reach the object store via `allow-instance-egress`. If narrowing the rule, use published destination CIDRs; Kubernetes NetworkPolicy does not match DNS names. After enabling, check WAL uploads and a completed base backup, then restore to a separate Cluster before relying on it.
 
 ## Isolation
 
@@ -95,3 +100,7 @@ Off-node base backups and WAL archiving (for point-in-time recovery) are not ena
 ## Node drains
 
 Check placement, replication health and disruption budgets before draining a node. If it hosts the primary, switch over to a healthy replica on a different node first. If every replica or every pod in a pooler deployment is on the node being drained, the disruption budgets can block the drain; do not bypass them as a routine step. When only one node is available, plan for downtime rather than treating the colocated replicas as HA.
+
+## Scaling
+
+PITR does not require a standby or a second node. `allow-instance-egress` allows public HTTPS from database instance pods for B2 without allowing the private, LAN or tailnet ranges. Offsite recovery still needs enough storage for fresh local-path PVCs.

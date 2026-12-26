@@ -22,7 +22,14 @@ const backup = () => [
   ok("backup ok\n"),
   ok("pg-image:18"),
 ];
-const createRestore = () => [ok(), ok(), ok(), ok()];
+const sqlOn = (pod: string, ...results: readonly CommandResult[]) =>
+  results.flatMap((result) => [ok(`${pod}\n`), result]);
+const sql = (...results: readonly CommandResult[]) =>
+  sqlOn("pg-primary-2", ...results);
+const createRestore = (pod = "pg-primary-2") => [
+  ...sqlOn(pod, ok(), ok(), ok()),
+  ok(),
+];
 const completeRestore = () => [ok("True"), ok("restore done\n")];
 
 const run = Effect.fnUntraced(function* run(
@@ -75,7 +82,11 @@ it.live(
     Effect.gen(function* refuseExistingDatabase() {
       const result = yield* run([
         ...backup(),
-        { ...ok(), exitCode: 1, stderr: "ERROR: database already exists\n" },
+        ...sql({
+          ...ok(),
+          exitCode: 1,
+          stderr: "ERROR: database already exists\n",
+        }),
       ]);
       expect(result.exit._tag).toBe("Failure");
       expect(result.stderr).toContain("database already exists");
@@ -91,20 +102,23 @@ it.live(
 );
 
 it.live(
-  "creates a restore Job with the backup image and cleans up on success",
+  "uses the completed Job's named PostgreSQL container image and cleans up on success",
   () =>
     Effect.gen(function* checkSuccessfulRestore() {
       const result = yield* run(
         [
           ...backup(),
-          ...createRestore(),
+          ...createRestore("test-pg-3"),
           ...completeRestore(),
-          ok("public.docs\n"),
-          ok("public.docs\n"),
-          ok("public.docs|2\n"),
-          ok("public.docs|2\n"),
+          ...sqlOn(
+            "test-pg-3",
+            ok("public.docs\n"),
+            ok("public.docs\n"),
+            ok("public.docs|2\n"),
+            ok("public.docs|2\n")
+          ),
           ok(),
-          ok(),
+          ...sqlOn("test-pg-2", ok()),
         ],
         {
           PG_CLUSTER: "test-pg",
@@ -117,6 +131,13 @@ it.live(
       expect(result.stdout).toBe(
         "--- backup job log ---\nbackup ok\n--- restore job log ---\nrestore done\n--- source row counts ---\npublic.docs|2\nPASS: backup run + restore test into scratch succeeded\n"
       );
+      expect(result.calls[4]?.args.slice(-5)).toEqual([
+        "get",
+        "job",
+        expect.stringMatching(/^pg-backup-verify-\d+$/u),
+        "-o",
+        'jsonpath={.spec.template.spec.initContainers[?(@.name=="pg-backup")].image}{.spec.template.spec.containers[?(@.name=="pg-backup")].image}',
+      ]);
       const job = result.calls.find(({ stdin }) => stdin !== undefined);
       expect(job?.args.slice(-3)).toEqual(["create", "-f", "-"]);
       const manifest = yield* Schema.decodeEffect(
@@ -152,12 +173,24 @@ it.live(
           },
         },
       });
-      expect(
-        result.calls.some(
-          ({ args }) => args.includes("source") && args.includes("test-pg-1")
-        )
-      ).toBe(true);
-      expect(result.calls.at(-2)?.args.slice(-4)).toEqual([
+      expect(result.calls[5]?.args).toEqual([
+        "-n",
+        "test-db",
+        "--request-timeout=30s",
+        "get",
+        "pods",
+        "-l",
+        "cnpg.io/cluster=test-pg,cnpg.io/instanceRole=primary",
+        "-o",
+        expect.stringContaining(".metadata.name"),
+      ]);
+      const execs = result.calls.filter(({ args }) => args[2] === "exec");
+      expect(execs.slice(0, -1).map(({ args }) => args[3])).toEqual(
+        Array.from({ length: 7 }, () => "test-pg-3")
+      );
+      expect(execs.some(({ args }) => args.includes("source"))).toBe(true);
+      expect(execs.at(-1)?.args[3]).toBe("test-pg-2");
+      expect(result.calls.at(-3)?.args.slice(-4)).toEqual([
         "delete",
         "job",
         expect.stringMatching(/^pg-restore-verify-\d+$/u),
@@ -167,6 +200,36 @@ it.live(
         'DROP DATABASE IF EXISTS "scratch" WITH (FORCE);'
       );
     })
+);
+
+it.live("falls back to the legacy primary label when needed", () =>
+  Effect.gen(function* checkLegacyPrimary() {
+    const result = yield* run([
+      ...backup(),
+      ok(),
+      ok("pg-primary-3\n"),
+      { ...ok(), exitCode: 1, stderr: "ERROR: database already exists\n" },
+    ]);
+    expect(result.exit._tag).toBe("Failure");
+    expect(result.calls[5]?.args).toContain(
+      "cnpg.io/cluster=pg-primary,cnpg.io/instanceRole=primary"
+    );
+    expect(result.calls[6]?.args).toContain(
+      "cnpg.io/cluster=pg-primary,role=primary"
+    );
+    expect(result.calls[7]?.args.slice(2, 4)).toEqual(["exec", "pg-primary-3"]);
+  })
+);
+
+it.live.each([
+  { state: "missing", results: [ok(), ok()] },
+  { state: "ambiguous", results: [ok("pg-primary-2\npg-primary-3\n")] },
+])("does not execute SQL when the primary is $state", ({ results }) =>
+  Effect.gen(function* rejectAmbiguousPrimary() {
+    const result = yield* run([...backup(), ...results]);
+    expect(result.exit._tag).toBe("Failure");
+    expect(result.calls.some(({ args }) => args[2] === "exec")).toBe(false);
+  })
 );
 
 it.live(
@@ -180,12 +243,12 @@ it.live(
         ok("True"),
         ok("restore log\n"),
         ok(),
-        ok(),
+        ...sql(ok()),
       ]);
       expect(result.exit._tag).toBe("Failure");
       expect(result.stdout).toContain("restore log\n");
       expect(result.stdout).not.toContain("PASS");
-      expect(result.calls.at(-2)?.args).toContain("delete");
+      expect(result.calls.at(-3)?.args).toContain("delete");
       expect(result.calls.at(-1)?.args.at(-1)).toBe(
         'DROP DATABASE IF EXISTS "knowledge_restore_test" WITH (FORCE);'
       );
@@ -198,9 +261,7 @@ it.live(
     Effect.gen(function* checkFailedExtensionSetup() {
       const result = yield* run([
         ...backup(),
-        ok(),
-        { ...ok(), exitCode: 1 },
-        ok(),
+        ...sql(ok(), { ...ok(), exitCode: 1 }, ok()),
       ]);
       expect(result.exit._tag).toBe("Failure");
       expect(result.calls.some(({ stdin }) => stdin !== undefined)).toBe(false);
@@ -221,17 +282,19 @@ it.live.each([
         ...backup(),
         ...createRestore(),
         ...completeRestore(),
-        ok("public.docs\n"),
-        ok(restoredTables),
-        ok("public.docs|2\n"),
-        ok(restoredCounts),
+        ...sql(
+          ok("public.docs\n"),
+          ok(restoredTables),
+          ok("public.docs|2\n"),
+          ok(restoredCounts)
+        ),
         ok(),
-        ok(),
+        ...sql(ok()),
       ]);
       expect(result.exit._tag).toBe("Failure");
       expect(result.stdout).toContain(diff);
       expect(result.stdout).not.toContain("PASS");
-      expect(result.calls.at(-2)?.args).toContain("delete");
+      expect(result.calls.at(-3)?.args).toContain("delete");
       expect(result.calls.at(-1)?.args.at(-1)).toBe(
         'DROP DATABASE IF EXISTS "knowledge_restore_test" WITH (FORCE);'
       );

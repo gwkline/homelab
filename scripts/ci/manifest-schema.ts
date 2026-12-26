@@ -158,6 +158,7 @@ const Service = resource("v1", "Service", {
         })
       )
     ),
+    publishNotReadyAddresses: optional(Boolean),
     selector: StringMap,
     type: optional(String),
   }),
@@ -489,6 +490,13 @@ const PodSpec = Struct({
           name: String,
         }),
         Struct({
+          image: Struct({
+            pullPolicy: Literal("IfNotPresent"),
+            reference: String,
+          }),
+          name: String,
+        }),
+        Struct({
           name: String,
           persistentVolumeClaim: Struct({
             claimName: String,
@@ -531,15 +539,16 @@ const Deployment = resource("apps/v1", "Deployment", {
     ...workloadFields,
   }),
 });
-const PodDisruptionBudget = resource("policy/v1", "PodDisruptionBudget", {
-  spec: Schema.Union([
-    Struct({ maxUnavailable: Int, selector: Selector }),
-    Struct({ minAvailable: Schema.Union([Int, String]), selector: Selector }),
-  ]),
-});
 const Lease = resource("coordination.k8s.io/v1", "Lease", {});
 const StatefulSet = resource("apps/v1", "StatefulSet", {
   spec: Struct({
+    persistentVolumeClaimRetentionPolicy: optional(
+      Struct({
+        whenDeleted: optional(Schema.Literals(["Delete", "Retain"])),
+        whenScaled: optional(Schema.Literals(["Delete", "Retain"])),
+      })
+    ),
+    podManagementPolicy: optional(Literal("Parallel")),
     replicas: Int,
     serviceName: String,
     ...workloadFields,
@@ -550,6 +559,17 @@ const StatefulSet = resource("apps/v1", "StatefulSet", {
 });
 const DaemonSet = resource("apps/v1", "DaemonSet", {
   spec: Struct({ ...workloadFields, updateStrategy: Struct({ type: String }) }),
+});
+const PodDisruptionBudget = resource("policy/v1", "PodDisruptionBudget", {
+  spec: Struct({
+    maxUnavailable: optional(NamedPort),
+    minAvailable: optional(NamedPort),
+    selector: Selector,
+    unhealthyPodEvictionPolicy: Schema.Literals([
+      "IfHealthyBudget",
+      "AlwaysAllow",
+    ]),
+  }),
 });
 const CronJob = resource("batch/v1", "CronJob", {
   spec: Struct({
@@ -573,6 +593,7 @@ const CronJob = resource("batch/v1", "CronJob", {
   }),
 });
 const cnpgApi = "postgresql.cnpg.io";
+const CnpgSecretKeyRef = Struct({ key: String, name: String });
 const CnpgCluster = resource(`${cnpgApi}/v1`, "Cluster", {
   spec: Struct({
     affinity: Struct({
@@ -581,6 +602,21 @@ const CnpgCluster = resource(`${cnpgApi}/v1`, "Cluster", {
       podAntiAffinityType: optional(Schema.Literals(["preferred", "required"])),
       topologyKey: optional(String),
     }),
+    backup: optional(
+      Struct({
+        barmanObjectStore: Struct({
+          data: optional(Struct({ compression: String, jobs: Int })),
+          destinationPath: String,
+          endpointURL: String,
+          s3Credentials: Struct({
+            accessKeyId: CnpgSecretKeyRef,
+            secretAccessKey: CnpgSecretKeyRef,
+          }),
+          wal: optional(Struct({ compression: String, maxParallel: Int })),
+        }),
+        retentionPolicy: String,
+      })
+    ),
     bootstrap: Struct({ initdb: Struct({ dataChecksums: Boolean }) }),
     enableSuperuserAccess: Boolean,
     imageCatalogRef: Struct({
@@ -618,6 +654,17 @@ const CnpgCluster = resource(`${cnpgApi}/v1`, "Cluster", {
     priorityClassName: String,
     resources: Resources,
     storage: Struct({ size: String, storageClass: String }),
+  }),
+});
+
+const CnpgScheduledBackup = resource(`${cnpgApi}/v1`, "ScheduledBackup", {
+  spec: Struct({
+    backupOwnerReference: Schema.Literals(["none", "self", "cluster"]),
+    cluster: Struct({ name: String }),
+    immediate: Boolean,
+    method: Literal("barmanObjectStore"),
+    schedule: String,
+    target: Schema.Literals(["primary", "prefer-standby"]),
   }),
 });
 
@@ -671,10 +718,44 @@ const ClusterImagePolicy = resource(
   }
 );
 
+const StorageClass = resource("storage.k8s.io/v1", "StorageClass", {
+  allowVolumeExpansion: optional(Boolean),
+  parameters: optional(StringMap),
+  provisioner: String,
+  reclaimPolicy: optional(Schema.Literals(["Delete", "Retain"])),
+  volumeBindingMode: optional(
+    Schema.Literals(["Immediate", "WaitForFirstConsumer"])
+  ),
+});
+
+const LonghornRecurringJob = resource("longhorn.io/v1beta2", "RecurringJob", {
+  spec: Struct({
+    concurrency: Int,
+    cron: String,
+    groups: optional(Strings),
+    labels: optional(StringMap),
+    name: String,
+    parameters: optional(StringMap),
+    retain: Int,
+    task: Schema.Literals([
+      "backup",
+      "backup-force-create",
+      "filesystem-trim",
+      "snapshot",
+      "snapshot-cleanup",
+      "snapshot-delete",
+      "snapshot-force-create",
+      "system-backup",
+    ]),
+  }),
+});
+
 const Manifest = Schema.Union([
   Kustomization,
   PersistentVolume,
   PersistentVolumeClaim,
+  StorageClass,
+  LonghornRecurringJob,
   Namespace,
   ServiceAccount,
   ConfigMap,
@@ -695,12 +776,13 @@ const Manifest = Schema.Union([
   MutatingAdmissionPolicyBinding,
   PriorityClass,
   Deployment,
-  PodDisruptionBudget,
   Lease,
   StatefulSet,
   DaemonSet,
+  PodDisruptionBudget,
   CronJob,
   CnpgCluster,
+  CnpgScheduledBackup,
   CnpgPooler,
   ClusterImagePolicy,
 ]);

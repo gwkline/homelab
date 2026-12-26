@@ -32,7 +32,11 @@ const disruptionBudget = (app: "console" | "console-actions") =>
     apiVersion: "policy/v1",
     kind: "PodDisruptionBudget",
     metadata: { name: app, namespace: "agents" },
-    spec: { maxUnavailable: 1, selector: { matchLabels: { app } } },
+    spec: {
+      maxUnavailable: 1,
+      selector: { matchLabels: { app } },
+      unhealthyPodEvictionPolicy: "AlwaysAllow",
+    },
   }) as const;
 
 export const manifests = {
@@ -1441,6 +1445,12 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
                   {
                     configMapRef: {
                       name: "console-voice-endpoints",
+                      optional: true,
+                    },
+                  },
+                  {
+                    configMapRef: {
+                      name: "console-ask-mac",
                       optional: true,
                     },
                   },

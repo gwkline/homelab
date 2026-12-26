@@ -14,12 +14,15 @@ import { NodeServices } from "@effect/platform-node";
 import { expect, it } from "@effect/vitest";
 import { Effect } from "effect";
 
+import { manifests as hermes } from "../../deploy/hermes/manifests.ts";
+import { manifests as longhorn } from "../../deploy/longhorn/manifests.ts";
 import {
   canaryNodeImage,
   canaryNodeTag,
   manifests as policies,
 } from "../../deploy/policies/manifests.ts";
 import { manifests as postgres } from "../../deploy/postgres/manifests.ts";
+import { manifests as t3code } from "../../deploy/t3code/manifests.ts";
 import type { ManifestBundle } from "./manifest-schema.ts";
 import { bases, renderBase, renderManifests } from "./render-manifests.ts";
 
@@ -207,6 +210,7 @@ it.live(
       expect(yield* render("check")).toStrictEqual([
         `${base}/backup.yaml: missing YAML file`,
         `${base}/cluster.yaml: missing YAML file`,
+        `${base}/pitr.yaml: missing YAML file`,
         `${base}/pooler.yaml: missing YAML file`,
       ]);
       expect(yield* render("write")).toStrictEqual([]);
@@ -292,3 +296,86 @@ spec:
     }).pipe(Effect.provide(NodeServices.layer));
   }
 );
+
+it("configures Longhorn for 2-replica failover with single-node degradation tolerance", () => {
+  const [sc] = longhorn["storageclass.yaml"];
+  expect(sc.kind).toBe("StorageClass");
+  expect(sc.metadata.name).toBe("longhorn-replicated");
+  expect(sc.metadata.annotations).toStrictEqual({
+    "storageclass.kubernetes.io/is-default-class": "false",
+  });
+  expect(sc.reclaimPolicy).toBe("Retain");
+  expect(sc.volumeBindingMode).toBe("WaitForFirstConsumer");
+  expect(sc.parameters).toMatchObject({
+    dataLocality: "best-effort",
+    numberOfReplicas: "2",
+    replicaAutoBalance: "best-effort",
+  });
+
+  const jobs = longhorn["recurring-jobs.yaml"];
+  expect(jobs.map((job) => job.spec.task)).toStrictEqual([
+    "snapshot",
+    "backup",
+    "filesystem-trim",
+  ]);
+  for (const job of jobs) {
+    expect(job.spec.groups).toContain("homelab-stateful");
+  }
+
+  const values = readFileSync(
+    path.join(import.meta.dirname, "../../deploy/longhorn/values.yaml"),
+    "utf-8"
+  );
+  expect(values).toContain("defaultClass: false");
+  expect(values).toContain("defaultReplicaCount: 2");
+  expect(values).toContain("replicaSoftAntiAffinity: true");
+  expect(values).toContain("allowVolumeCreationWithDegradedAvailability: true");
+  expect(values).toContain(
+    "nodeDownPodDeletionPolicy: delete-both-statefulset-and-deployment-pod"
+  );
+  expect(values).toContain("storageOverProvisioningPercentage: 200");
+  expect(values).toContain("enabled: false");
+
+  const [defaultDeny, internalPolicy, webhookPolicy] = longhorn["netpol.yaml"];
+  expect(defaultDeny.metadata.name).toBe("default-deny-ingress");
+  expect(internalPolicy.metadata.name).toBe("allow-longhorn-internal");
+  expect(webhookPolicy.metadata.name).toBe("allow-longhorn-webhooks");
+  expect(webhookPolicy.spec.ingress[0]?.ports).toStrictEqual([
+    { port: 9501, protocol: "TCP" },
+    { port: 9502, protocol: "TCP" },
+  ]);
+});
+
+it("wires hermes and t3code failover readiness without changing existing PVC StorageClasses", () => {
+  for (const bundle of [hermes, t3code]) {
+    const [pdb] = bundle["pdb.yaml"];
+    expect(pdb.kind).toBe("PodDisruptionBudget");
+    expect(pdb.spec.maxUnavailable).toBe(1);
+
+    const [sts] = bundle["statefulset.yaml"];
+    expect(sts.spec.persistentVolumeClaimRetentionPolicy).toStrictEqual({
+      whenDeleted: "Retain",
+      whenScaled: "Retain",
+    });
+    expect(sts.spec.template.spec.tolerations).toStrictEqual([
+      {
+        effect: "NoExecute",
+        key: "node.kubernetes.io/not-ready",
+        operator: "Exists",
+        tolerationSeconds: 30,
+      },
+      {
+        effect: "NoExecute",
+        key: "node.kubernetes.io/unreachable",
+        operator: "Exists",
+        tolerationSeconds: 30,
+      },
+    ]);
+    for (const template of sts.spec.volumeClaimTemplates) {
+      expect("storageClassName" in template.spec).toBe(false);
+    }
+  }
+
+  const [t3state] = t3code["t3state-pvc.yaml"];
+  expect("storageClassName" in t3state.spec).toBe(false);
+});

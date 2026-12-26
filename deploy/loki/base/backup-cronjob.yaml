@@ -1,0 +1,104 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  labels:
+    app: loki-backup
+  name: loki-backup
+  namespace: agents
+spec:
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 10800
+      backoffLimit: 2
+      template:
+        metadata:
+          labels:
+            app: loki-backup
+        spec:
+          automountServiceAccountToken: false
+          containers:
+            - args:
+                - >
+                  set -eu
+
+                  restic init 2>/dev/null || true
+
+                  restic backup --host loki --limit-upload 4000 --stdin-from-command --stdin-filename data.tar -- tar -cf - -C "/data" --exclude=./lost+found .
+
+                  restic forget --host loki --keep-within 90d --prune
+              command:
+                - /bin/sh
+                - -c
+              env:
+                - name: B2_ACCOUNT_ID
+                  valueFrom:
+                    secretKeyRef:
+                      key: keyID
+                      name: loki-backup-b2
+                - name: B2_ACCOUNT_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      key: appKey
+                      name: loki-backup-b2
+                - name: RESTIC_REPOSITORY
+                  value: b2:gwkline-homelab-nas:/restic-loki
+                - name: RESTIC_PASSWORD_FILE
+                  value: /etc/restic/password
+                - name: RESTIC_CACHE_DIR
+                  value: /cache
+              image: docker.io/restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a
+              name: restic
+              resources:
+                limits:
+                  cpu: "2"
+                  memory: 1Gi
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+                readOnlyRootFilesystem: true
+              volumeMounts:
+                - mountPath: /cache
+                  name: cache
+                - mountPath: /data
+                  name: data
+                  readOnly: true
+                - mountPath: /etc/restic
+                  name: restic-password
+                  readOnly: true
+                - mountPath: /tmp
+                  name: tmp
+          restartPolicy: Never
+          securityContext:
+            fsGroup: 10001
+            fsGroupChangePolicy: OnRootMismatch
+            runAsGroup: 10001
+            runAsNonRoot: true
+            runAsUser: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          volumes:
+            - emptyDir:
+                sizeLimit: 1Gi
+              name: cache
+            - name: data
+              persistentVolumeClaim:
+                claimName: data-loki-0
+                readOnly: true
+            - name: restic-password
+              secret:
+                items:
+                  - key: password
+                    path: password
+                secretName: loki-backup-restic
+            - emptyDir: {}
+              name: tmp
+  schedule: 37 3 * * *
+  startingDeadlineSeconds: 60
+  successfulJobsHistoryLimit: 3

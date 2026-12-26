@@ -21,6 +21,8 @@ The [inactive Photos credential manifests](../deploy/photos/credentials.yaml) ar
 | `photos-db-bootstrap` (`password`) | photos | `photos-db-bootstrap` | PostgreSQL bootstrap only |
 | `photos-server` (`database-password`, `cache-password`) | photos | `photos-server` | Immich application role and Valkey login |
 | `photos-cache` (`users.acl`) | photos | `photos-cache` | Valkey ACL file with the default user's password hash corresponding to the server credential |
+| `photos-backup-b2` (`keyID`, `appKey`, `repository`) | photos | `photos-backup-b2` | Photos backup and restore drill; key scoped to the dedicated B2 bucket |
+| `photos-backup-restic` (`password`) | photos | `photos-backup-restic` | Photos backup and restore drill repository password |
 
 ## Synced from 1Password (ExternalSecret)
 
@@ -35,6 +37,7 @@ The [inactive Photos credential manifests](../deploy/photos/credentials.yaml) ar
 | `work-depot-token` (`token`) | work | `work-depot-token` → `token` | work-t3code (`DEPOT_TOKEN`) | Optional |
 | `knowledge-db` (`username`, `password`, `databaseUrl`) | agents | `knowledge-db` → `username`, `password` | knowledge-ingest, knowledge-retrieval | Same item as `pg-primary-knowledge-owner` |
 | `pg-primary-knowledge-owner` (basic-auth) | database | `knowledge-db` → `username`, `password` | CNPG managed role `knowledge_owner`, `pg-backup` CronJob (pg_dump) | CNPG applies a changed password to the role; restart the knowledge Deployments after rotating. The backup CronJob reads it fresh on each run |
+| `pg-backup-b2` (`keyID`, `appKey`) | database | `pg-backup-b2` → `keyID`, `appKey` | `pg-primary` CNPG Barman Cloud WAL archiving and base backups | B2 application key scoped to `gwkline-homelab-pg-pitr` |
 | `knowledge-api-token` (`token`) | agents, sandbox | `knowledge-api-token` → `token` | knowledge services | Admin bearer: every knowledge route, including ingest (`openssl rand -base64 32`) |
 | `knowledge-search-token` (`token`) | agents | `knowledge-search-token` → `token` | knowledge-retrieval and Console (optional) | Corpus-scoped bearer for search, source listing, GitHub source sync and job lookup; no raw ingest or version publishing (`openssl rand -base64 32`). Restart knowledge-retrieval and Console after creating or rotating |
 | `panel-auth` (`users`, `tokens`) | agents | `panel-auth` → `users`, `tokens` | retired Panel; retained pending manual live cutover | Preserve the existing Secret during source retirement. Do not remove it until operators verify no external caller still depends on it. |
@@ -47,19 +50,41 @@ The [inactive Photos credential manifests](../deploy/photos/credentials.yaml) ar
 | `operator-oauth` (`client_id`, `client_secret`) | tailscale | `tailscale-operator-oauth` → `client_id`, `client_secret` | tailscale-operator | OAuth client created with `tag:k8s-operator`; rotation in `deploy/tailscale/README.md` |
 | `executor-pat` (`token`) | agents | `executor-pat` → `credential` | Executor MCP consumers: hermes Mac clients, the email-triage CronJob, homelab agent tooling | Org-scoped Executor personal access token (Bearer on `https://executor.<tailnet>/mcp`). Rotate only from the dashboard (Account settings → Tokens) then update the vault item; ESO picks it up on the next sync |
 | `executor-oauth` (`google-client-id`, `google-client-secret`, `github-client-id`, `github-client-secret`) | agents | `executor-oauth` → same-named fields | executor (EXECUTOR_OAUTH_* env) | Operator OAuth clients for app connect flows (one Google client covers Gmail/Calendar/Drive/YouTube; one GitHub client). Rotate in the provider consoles, then update the vault item. The Spotify client is registered per-app in the executor dashboard (stored in its encrypted data), not here |
-| `nas-backup-b2` (`keyID`, `appKey`) | backup | `backblaze-b2` → `keyID`, `appKey` | nas-backup CronJobs (restic B2 backend); executor-backup CronJob via the agents-ns copy below | Bucket-scoped B2 application key (`gwkline-homelab-nas` only). Account carries a 300 GB/day storage cap with 75%/100% alerts |
-| `nas-backup-restic` (`password`) | backup | `restic-nas-password` → `password` | nas-backup CronJobs (repo encryption key); executor-backup CronJob via the agents-ns copy below | Random 32+ chars. Loss makes both offsite copies (NAS and executor) unrecoverable; it exists only in 1Password |
-| `executor-backup-b2` (`keyID`, `appKey`) | agents | `backblaze-b2` → `keyID`, `appKey` | executor-backup CronJob (restic B2 backend) | agents-ns copy of the `backblaze-b2` item — the same bucket-scoped key as `nas-backup-b2`; no new credential minted |
-| `executor-backup-restic` (`password`) | agents | `restic-nas-password` → `password` | executor-backup CronJob (repo encryption key) | agents-ns copy of the `restic-nas-password` item — the same key as `nas-backup-restic`, so one item loss loses both repos |
+| `nas-backup-b2` (`keyID`, `appKey`) | backup | `backblaze-b2` → `keyID`, `appKey` | nas-backup CronJobs (restic B2 backend); other backup consumers use the copies below | Bucket-scoped B2 application key (`gwkline-homelab-nas` only). Account carries a 300 GB/day storage cap with 75%/100% alerts |
+| `nas-backup-restic` (`password`) | backup | `restic-nas-password` → `password` | nas-backup CronJobs (repo encryption key); other backup consumers use the copies below | Random 32+ chars. Loss makes all repositories sharing this item unrecoverable; it exists only in 1Password |
+| `executor-backup-b2` (`keyID`, `appKey`) | agents | `backblaze-b2` → `keyID`, `appKey` | executor-backup CronJob (restic B2 backend) | Agents-ns copy of the `backblaze-b2` item; no new credential minted |
+| `executor-backup-restic` (`password`) | agents | `restic-nas-password` → `password` | executor-backup CronJob (repo encryption key) | Agents-ns copy of the `restic-nas-password` item; no new credential minted |
+| `pg-offsite-b2` (`keyID`, `appKey`) | database | `backblaze-b2` → `keyID`, `appKey` | PostgreSQL backup and restore drill | Reuses the existing bucket key; PostgreSQL uses its own restic repository prefix |
+| `pg-offsite-restic` (`password`) | database | `restic-nas-password` → `password` | PostgreSQL backup and restore drill | Reuses the existing restic password |
+| `pvc-backup-b2` (`keyID`, `appKey`) | agents | `backblaze-b2` → `keyID`, `appKey` | PVC backups and repository verification | Reuses the existing bucket key with a separate repository prefix |
+| `pvc-backup-restic` (`password`) | agents | `restic-nas-password` → `password` | PVC backups and repository verification | Reuses the existing restic password |
+| `work-backup-b2` (`keyID`, `appKey`, `repository`) | work | `work-backup-b2` → same fields | Work PVC backups and Work VM disk restore drill | Provision only after destination approval. Use a separate bucket-scoped key and full restic B2 repository URL; never use the personal NAS bucket. Provision matching host-only values separately |
+| `work-backup-restic` (`password`) | work | `work-backup-restic` → `password` | Work PVC backups and Work VM disk restore drill | Separate random restic password; never reuse the personal key. Provision the same password in the host-only file |
+| `loki-backup-b2` (`keyID`, `appKey`) | agents | `backblaze-b2` → `keyID`, `appKey` | loki-backup CronJob (restic B2 backend) | Same bucket-scoped key as `nas-backup-b2` |
+| `loki-backup-restic` (`password`) | agents | `restic-nas-password` → `password` | loki-backup CronJob (repo encryption key) | Same password as `nas-backup-restic` |
+| `victoriametrics-backup-b2` (`keyID`, `appKey`) | agents | `backblaze-b2` → `keyID`, `appKey` | victoriametrics-backup CronJob (restic B2 backend) | Same bucket-scoped key as `nas-backup-b2` |
+| `victoriametrics-backup-restic` (`password`) | agents | `restic-nas-password` → `password` | victoriametrics-backup CronJob (repo encryption key) | Same password as `nas-backup-restic` |
 | `gmail-oauth` (`client_id`, `client_secret`, `refresh_token`) | email-agent | `gmail-oauth` → `client_id`, `client_secret`, `refresh_token` | email-triage CronJob (planned; apps/email-triage) | Gmail OAuth client for the in-cluster `oauth` transport: refresh-token grant against `oauth2.googleapis.com`, `gmail.modify` only. The Mac-side runs use the executor transport and never read this secret. No manifest references it yet — this row lands first per the inventory contract; the deploy PR adds the ExternalSecret and the CronJob together |
+| `longhorn-backup-b2` (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_ENDPOINTS`) | longhorn-system | `longhorn-backup-b2` → `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_ENDPOINTS` | Longhorn `defaultBackupStore` (planned; `deploy/longhorn/README.md`) | Bucket-scoped Backblaze B2 S3 key (`gwkline-homelab-longhorn`). No manifest references it yet — enabling offsite backups adds `longhorn-system` to `ClusterSecretStore/onepassword`'s `spec.conditions` and adds an `ExternalSecret` in `deploy/longhorn/manifests.ts` |
 
 ## Created by hand
 
 | Secret (keys) | Namespace | How | Notes |
 | --- | --- | --- | --- |
+| `pvc-backup-b2` (`keyID`, `appKey`) | email-agent | Deliver from `backblaze-b2` or a bucket-scoped key restricted to the classifier repository prefix | Refresh the Secret after rotating the key. The shared External Secrets store does not serve this namespace |
+| `pvc-backup-restic` (`password`) | email-agent | Deliver from `restic-nas-password` or store a separate repository password in 1Password and deliver it through the same protected path | Must match the initialized classifier repository. Do not put values in command arguments or Git |
 | `onepassword-service-account` (`token`) | external-secrets | `node tools/host-ops/src/onepassword-sa-main.ts` (env, stdin, or hidden prompt; server-side apply) | The bootstrap secret. Rotation: `deploy/eso/README.md` |
 | `work-docker-client` (`ca.pem`, `cert.pem`, `key.pem`, `ports.json`) | work | Generated work-only Docker service CA; private files to server-side apply | Guest-root Docker/API and authenticated fixed guest-service ports only. Read-only work mount; no personal consumer. CA signing key stays in a root-only host authority directory outside guest/pod. This generated service authority is manually managed, not an ESO placeholder |
 | `executor-auth` (`api-key`, `encryption-key`) | agents | `npm exec -- executor-auth-secret` (one-time, idempotent-guarded; plain `kubectl create`, no last-applied annotation) | Headless key material supplied at boot, never saved by the app: EXECUTOR_ENCRYPTION_KEY encrypts stored OAuth credentials on the /app/data PVC — never rotate in place, a new key makes stored credentials undecryptable. MCP consumer auth is separate (browser OAuth or a dashboard-minted personal access token). If migrated to 1Password, item values must match exactly (ESO's first sync would overwrite the Secret) |
+
+## Host-only Work VM backup files
+
+Provision these files separately on the designated backup host, root-owned with mode `0600`. Do not put them in Git, Kubernetes, or the disk backup. See [Work VM backup setup](../deploy/work-docker-vm/README.md#offsite-disk-backup-and-restore).
+
+| File | Source | Consumer |
+| --- | --- | --- |
+| `/etc/work-docker-vm/backup.env` | `work-backup-b2` → `B2_ACCOUNT_ID` (from `keyID`), `B2_ACCOUNT_KEY` (from `appKey`), `RESTIC_REPOSITORY` (from `repository`) | `work-docker-backup.service`; approved Work repository only, never the personal NAS bucket |
+| `/etc/work-docker-vm/restic-password` | `work-backup-restic` → `password` | Host restic via `RESTIC_PASSWORD_FILE`; must match the password used by the cluster drill |
 
 ## Referenced but not provided
 

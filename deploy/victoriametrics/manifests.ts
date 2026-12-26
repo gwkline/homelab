@@ -1,5 +1,10 @@
 import { kustomization } from "../../scripts/ci/manifest-schema.ts";
 import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
+import {
+  observabilityBackup,
+  observabilityFailover,
+} from "../../scripts/ci/observability-backup.ts";
+import { pvcBackupClaims, workVmDrillName } from "../nas-backup/pvc-backups.ts";
 
 // renovate: datasource=docker depName=registry.k8s.io/kube-state-metrics/kube-state-metrics
 export const kubeStateMetricsImage =
@@ -9,7 +14,159 @@ export const kubeStateMetricsImage =
 export const victoriaMetricsImage =
   "victoriametrics/victoria-metrics:v1.156.0@sha256:da8a90ac0912f16589be2b96a6441a2fca4bca415c83783d972d92e3b5b66970";
 
+// renovate: datasource=docker depName=victoriametrics/vmalert
+export const vmAlertImage =
+  "victoriametrics/vmalert:v1.156.0@sha256:4fea7d1a888d4db4ff18804434ef0f3ca8eb6482e289c50d32001c2db218287c";
+
+const metricsUrl = "http://victoriametrics.agents.svc:8428";
+const backupAlertApp = { app: "backup-alerts" };
+const backupSchedules = [
+  ["database", "pg-backup", 36 * 3600],
+  ["database", "pg-restore-drill", 36 * 3600],
+  ["backup", "nas-backup", 8 * 86_400],
+  ["backup", "nas-restore-drill", 8 * 86_400],
+  ["backup", "nas-backup-verify", 35 * 86_400],
+  ["work", workVmDrillName, 36 * 3600],
+  ...Object.entries(pvcBackupClaims).flatMap(([namespace, claims]) => [
+    ...claims.map(
+      (claim) => [namespace, `pvc-backup-${claim}`, 36 * 3600] as const
+    ),
+    [namespace, "pvc-backup-verify", 8 * 86_400] as const,
+  ]),
+] as const;
+const photosBackupSchedules = [
+  ["photos", "photos-backup", 36 * 3600],
+  ["photos", "photos-restore-drill", 8 * 86_400],
+] as const;
+const backupNamespaces = [...new Set(backupSchedules.map(([ns]) => ns))].join(
+  "|"
+);
+const backupJobs = [
+  ...new Set(
+    [...backupSchedules, ...photosBackupSchedules].map(([, name]) => name)
+  ),
+].join("|");
+const photosBackupFilter = `{namespace="photos",cronjob=~"${photosBackupSchedules
+  .map(([, name]) => name)
+  .join("|")}"}`;
+const activeSchedule = (selector: string) =>
+  `kube_cronjob_spec_suspend${selector} == 0`;
+const scheduleStale = (
+  [namespace, cronjob, maxAge]: readonly [string, string, number],
+  optIn = false
+) => {
+  const schedule = `{namespace="${namespace}",cronjob="${cronjob}"}`;
+  const overdue = `time() - (
+            kube_cronjob_status_last_successful_time${schedule}
+            or on (namespace, cronjob) kube_cronjob_created${schedule}
+          ) > ${maxAge}`;
+  const expr = optIn
+    ? `(${overdue})
+          and on (namespace, cronjob) (${activeSchedule(schedule)})`
+    : `${overdue}
+          or absent(kube_cronjob_created${schedule})`;
+  return `      - alert: BackupScheduleStale
+        expr: >-
+          ${expr}
+        for: 15m
+        annotations:
+          summary: "${namespace}/${cronjob} is ${optIn ? "overdue" : "missing or overdue"}"`;
+};
+
+const backupRules = `groups:
+  - name: backup-resilience
+    interval: 1m
+    rules:
+${backupSchedules.map((schedule) => scheduleStale(schedule)).join("\n")}
+${photosBackupSchedules.map((schedule) => scheduleStale(schedule, true)).join("\n")}
+      - alert: LatestBackupJobFailed
+        expr: >-
+          max by (namespace, cronjob) (
+            label_replace(
+              (kube_job_created and on (namespace, job_name) (kube_job_failed{condition="true"} == 1))
+              * on (namespace, job_name) group_left (owner_name)
+              kube_job_owner{owner_kind="CronJob",owner_is_controller="true",owner_name=~"${backupJobs}"},
+              "cronjob", "$1", "owner_name", "(.*)"
+            )
+          ) > on (namespace, cronjob) (
+            kube_cronjob_status_last_successful_time{namespace=~"${backupNamespaces}"}
+            or on (namespace, cronjob) kube_cronjob_created{namespace=~"${backupNamespaces}"}
+            or (
+              (
+                kube_cronjob_status_last_successful_time${photosBackupFilter}
+                or on (namespace, cronjob) kube_cronjob_created${photosBackupFilter}
+              )
+              and on (namespace, cronjob) (${activeSchedule(photosBackupFilter)})
+            )
+          )
+        annotations:
+          summary: "{{ $labels.namespace }}/{{ $labels.cronjob }} failed since its last success"
+`;
+
 export const manifests = {
+  "backup-alerts.yaml": [
+    {
+      apiVersion: "v1",
+      data: { "backup.yaml": backupRules },
+      kind: "ConfigMap",
+      metadata: { name: "backup-alert-rules", namespace: "agents" },
+    },
+    {
+      apiVersion: "apps/v1",
+      kind: "Deployment",
+      metadata: { name: "backup-alerts", namespace: "agents" },
+      spec: {
+        replicas: 1,
+        selector: { matchLabels: backupAlertApp },
+        strategy: { type: "Recreate" },
+        template: {
+          metadata: { labels: backupAlertApp },
+          spec: {
+            automountServiceAccountToken: false,
+            containers: [
+              {
+                args: [
+                  "-rule=/rules/backup.yaml",
+                  "-configCheckInterval=1m",
+                  `-datasource.url=${metricsUrl}`,
+                  `-remoteRead.url=${metricsUrl}`,
+                  `-remoteWrite.url=${metricsUrl}`,
+                  "-notifier.blackhole",
+                ],
+                image: vmAlertImage,
+                name: "vmalert",
+                resources: {
+                  limits: { memory: "128Mi" },
+                  requests: { cpu: "10m", memory: "32Mi" },
+                },
+                securityContext: {
+                  allowPrivilegeEscalation: false,
+                  capabilities: { drop: ["ALL"] },
+                  readOnlyRootFilesystem: true,
+                  runAsGroup: 65_534,
+                  runAsNonRoot: true,
+                  runAsUser: 65_534,
+                },
+                volumeMounts: [
+                  { mountPath: "/rules", name: "rules", readOnly: true },
+                ],
+              },
+            ],
+            securityContext: { seccompProfile: { type: "RuntimeDefault" } },
+            volumes: [
+              { configMap: { name: "backup-alert-rules" }, name: "rules" },
+            ],
+          },
+        },
+      },
+    },
+  ],
+  ...observabilityBackup({
+    collector: "kube-state-metrics",
+    name: "victoriametrics",
+    schedule: "57 3 * * *",
+    user: 1000,
+  }),
   "kube-state-metrics.yaml": [
     {
       apiVersion: "v1",
@@ -83,6 +240,7 @@ export const manifests = {
             },
           },
           spec: {
+            ...observabilityFailover,
             automountServiceAccountToken: true,
             containers: [
               {
@@ -185,12 +343,35 @@ export const manifests = {
       resources: [
         "victoriametrics.yaml",
         "kube-state-metrics.yaml",
+        "backup-alerts.yaml",
         "rbac.yaml",
         "netpol.yaml",
+        "pdb.yaml",
+        "backup-cronjob.yaml",
+        "backup-secrets.yaml",
+        "backup-netpol.yaml",
       ],
     }),
   ],
   "netpol.yaml": [
+    {
+      apiVersion: "networking.k8s.io/v1",
+      kind: "NetworkPolicy",
+      metadata: {
+        name: "allow-backup-alerts-to-victoriametrics",
+        namespace: "agents",
+      },
+      spec: {
+        ingress: [
+          {
+            from: [{ podSelector: { matchLabels: backupAlertApp } }],
+            ports: [{ port: 8428, protocol: "TCP" }],
+          },
+        ],
+        podSelector: { matchLabels: { app: "victoriametrics" } },
+        policyTypes: ["Ingress"],
+      },
+    },
     {
       apiVersion: "networking.k8s.io/v1",
       kind: "NetworkPolicy",
@@ -449,6 +630,7 @@ scrape_configs:
             },
           },
           spec: {
+            ...observabilityFailover,
             automountServiceAccountToken: true,
             containers: [
               {
@@ -457,6 +639,7 @@ scrape_configs:
                   "-retentionPeriod=30d",
                   "-promscrape.config=/etc/vm/promscrape.yml",
                   "-storage.minFreeDiskSpaceBytes=15GB",
+                  "-snapshotsMaxAge=48h",
                 ],
                 image: victoriaMetricsImage,
                 livenessProbe: {

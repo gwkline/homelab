@@ -4,9 +4,11 @@ metadata:
   name: t3code
   namespace: agents
 spec:
-  serviceName: t3code-headless
-  # Keep at 1: t3state is a single standalone RWO claim (t3state-pvc.yaml).
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
   replicas: 1
+  serviceName: t3code-headless
   selector:
     matchLabels:
       app: t3code
@@ -15,53 +17,32 @@ spec:
       labels:
         app: t3code
     spec:
-      serviceAccountName: t3code-readonly
       automountServiceAccountToken: true
-      securityContext:
-        seccompProfile:
-          type: RuntimeDefault
-        fsGroup: 1000
-        fsGroupChangePolicy: OnRootMismatch
-      terminationGracePeriodSeconds: 60
       containers:
-        - name: t3code
-          image: ghcr.io/gwkline/homelab/t3code:latest
-          securityContext:
-            runAsNonRoot: true
-            runAsUser: 1000
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: ["ALL"]
-          ports:
-            - containerPort: 3773
-              name: http
-          env:
+        - env:
             - name: GITHUB_TOKEN_FILE
               value: /secrets/token
             - name: WORKSPACE_REPOS
               valueFrom:
                 configMapKeyRef:
-                  name: t3code-workspaces
                   key: repos
+                  name: t3code-workspaces
             - name: EXECUTOR_MCP_URL
               valueFrom:
                 configMapKeyRef:
-                  name: t3code-executor
                   key: mcp-url
+                  name: t3code-executor
             - name: EXECUTOR_CLIENT_ID
               valueFrom:
                 configMapKeyRef:
-                  name: t3code-executor
                   key: client-id
+                  name: t3code-executor
             - name: EXECUTOR_CLIENT_TOKEN
               valueFrom:
                 secretKeyRef:
-                  name: executor-client
                   key: token
+                  name: executor-client
                   optional: true
-            # Redirect large tool caches onto the t3state PVC so they persist
-            # across restarts instead of growing container overlayfs toward the
-            # 8Gi ephemeral-storage eviction limit or redownloading every deploy.
             - name: PLAYWRIGHT_BROWSERS_PATH
               value: /home/node/.t3/tools/playwright
             - name: XDG_CACHE_HOME
@@ -70,42 +51,51 @@ spec:
               value: /home/node/.t3/cache/npm
             - name: UV_CACHE_DIR
               value: /home/node/.t3/cache/uv
-          volumeMounts:
-            - name: data
-              mountPath: /data
-            - name: t3state
-              mountPath: /home/node/.t3
-            - name: github-token
-              mountPath: /secrets
-              readOnly: true
+          image: ghcr.io/gwkline/homelab/t3code:latest
+          name: t3code
+          ports:
+            - containerPort: 3773
+              name: http
           resources:
+            limits:
+              ephemeral-storage: 8Gi
+              memory: 6Gi
             requests:
               cpu: "1"
-              memory: 2Gi
               ephemeral-storage: 1Gi
-            limits:
-              memory: 6Gi
-              ephemeral-storage: 8Gi
+              memory: 2Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            runAsNonRoot: true
+            runAsUser: 1000
           startupProbe:
+            failureThreshold: 30
+            periodSeconds: 10
             httpGet:
               path: /
               port: http
-            failureThreshold: 30
-            periodSeconds: 10
+          volumeMounts:
+            - mountPath: /data
+              name: data
+            - mountPath: /home/node/.t3
+              name: t3state
+            - mountPath: /secrets
+              name: github-token
+              readOnly: true
       initContainers:
-        # Installs the allowlisted skills at the pinned ref. Always exits 0:
-        # on failure the pod starts on stale skills.
-        - name: skills-sync
-          image: ghcr.io/gwkline/homelab/t3code:latest
-          command:
+        - command:
             - sh
             - -c
-            - |
+            - >
               if node /usr/local/lib/skills-sync/main.mjs sync; then
                 echo "[skills-sync] OK"
               else
                 echo "[skills-sync] FAILED (degraded) — see ${SKILLS_STATUS_FILE}; pod continues on stale skills" >&2
               fi
+
               exit 0
           env:
             - name: HOME
@@ -115,47 +105,62 @@ spec:
             - name: SKILLS_REF
               valueFrom:
                 configMapKeyRef:
-                  name: t3code-skills-sync
                   key: ref
+                  name: t3code-skills-sync
             - name: SKILLS_ALLOWLIST
               valueFrom:
                 configMapKeyRef:
-                  name: t3code-skills-sync
                   key: allowlist
+                  name: t3code-skills-sync
             - name: SKILLS_TARGET
               value: /data/skills-generated
             - name: SKILLS_STATUS_FILE
               value: /data/skills-sync/status.json
+          image: ghcr.io/gwkline/homelab/t3code:latest
+          name: skills-sync
           securityContext:
-            runAsNonRoot: true
-            runAsUser: 1000
             allowPrivilegeEscalation: false
             capabilities:
-              drop: ["ALL"]
+              drop:
+                - ALL
+            runAsNonRoot: true
+            runAsUser: 1000
           volumeMounts:
-            - name: data
-              mountPath: /data
-            - name: github-token
-              mountPath: /secrets
+            - mountPath: /data
+              name: data
+            - mountPath: /secrets
+              name: github-token
               readOnly: true
+      securityContext:
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      serviceAccountName: t3code-readonly
+      terminationGracePeriodSeconds: 60
+      tolerations:
+        - effect: NoExecute
+          key: node.kubernetes.io/not-ready
+          operator: Exists
+          tolerationSeconds: 30
+        - effect: NoExecute
+          key: node.kubernetes.io/unreachable
+          operator: Exists
+          tolerationSeconds: 30
       volumes:
         - name: github-token
           secret:
-            secretName: github-token
             optional: true
-        # Standalone claim: volumeClaimTemplates are immutable, so a volume
-        # added to the existing StatefulSet has to be one. local-path can't
-        # resize it either way.
+            secretName: github-token
         - name: t3state
           persistentVolumeClaim:
             claimName: t3state-t3code-0
   volumeClaimTemplates:
-    # Repo clones (they re-clone) and the agent CLIs' saved state: logins,
-    # config and the OpenCode database. Losing it logs every CLI out.
     - metadata:
         name: data
       spec:
-        accessModes: ["ReadWriteOnce"]
+        accessModes:
+          - ReadWriteOnce
         resources:
           requests:
             storage: 20Gi

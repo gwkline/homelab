@@ -1,0 +1,17 @@
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  annotations:
+    storageclass.kubernetes.io/is-default-class: "false"
+  name: longhorn-replicated
+allowVolumeExpansion: true
+parameters:
+  dataLocality: best-effort
+  fsType: ext4
+  numberOfReplicas: "2"
+  recurringJobSelector: '[{"name":"homelab-stateful","isGroup":true}]'
+  replicaAutoBalance: best-effort
+  staleReplicaTimeout: "30"
+provisioner: driver.longhorn.io
+reclaimPolicy: Retain
+volumeBindingMode: WaitForFirstConsumer

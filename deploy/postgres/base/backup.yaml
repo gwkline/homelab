@@ -1,45 +1,128 @@
-# Nightly pg_dump to a dedicated node-local PVC. This is not an off-node backup.
-apiVersion: v1
-kind: PersistentVolumeClaim
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
 metadata:
-  name: pg-backup
+  name: pg-offsite-b2
   namespace: database
 spec:
-  accessModes: [ReadWriteOnce]
-  resources:
-    requests:
-      # A budget, not a ceiling: local-path does not enforce it (ADR-005 D3).
-      # Retention in the CronJob keeps actual usage far below this.
-      storage: 5Gi
-  storageClassName: local-path
+  data:
+    - remoteRef:
+        key: backblaze-b2/keyID
+      secretKey: keyID
+    - remoteRef:
+        key: backblaze-b2/appKey
+      secretKey: appKey
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: onepassword
+  target:
+    creationPolicy: Owner
+    name: pg-offsite-b2
+    template:
+      data:
+        keyID: "{{ .keyID | trim }}"
+        appKey: "{{ .appKey | trim }}"
+      engineVersion: v2
 ---
-# The backup pod reaches only DNS and the SQL port. The peer is explicit
-# (not an empty same-namespace selector): kube-router needed minutes to
-# program the rules for the first pod carrying a new label, and explicit
-# labeled peers are the shape every other SQL client uses. Ingress needs no
-# change: allow-sql-clients admits this pod by label.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: pg-offsite-restic
+  namespace: database
+spec:
+  data:
+    - remoteRef:
+        key: restic-nas-password/password
+      secretKey: password
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: onepassword
+  target:
+    creationPolicy: Owner
+    name: pg-offsite-restic
+    template:
+      data:
+        password: "{{ .password | trim }}"
+      engineVersion: v2
+---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: allow-backup-egress
+  name: allow-pg-offsite-egress
   namespace: database
 spec:
-  podSelector:
-    matchLabels:
-      app: pg-backup
-  policyTypes: [Egress]
   egress:
-    - to:
+    - ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+      to:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: kube-system
           podSelector:
             matchLabels:
               k8s-app: kube-dns
-      ports:
-        - { protocol: UDP, port: 53 }
-        - { protocol: TCP, port: 53 }
-    - to:
+    - ports:
+        - port: 443
+          protocol: TCP
+      to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+              - 100.64.0.0/10
+  podSelector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values:
+          - pg-backup
+          - pg-restore-drill
+  policyTypes:
+    - Egress
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: pg-backup
+  namespace: database
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 5Gi
+  storageClassName: local-path
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-backup-egress
+  namespace: database
+spec:
+  egress:
+    - ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+    - ports:
+        - port: 5432
+          protocol: TCP
+      to:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: database
@@ -47,8 +130,11 @@ spec:
             matchLabels:
               cnpg.io/cluster: pg-primary
               cnpg.io/podRole: instance
-      ports:
-        - { protocol: TCP, port: 5432 }
+  podSelector:
+    matchLabels:
+      app: pg-backup
+  policyTypes:
+    - Egress
 ---
 apiVersion: batch/v1
 kind: CronJob
@@ -56,79 +142,77 @@ metadata:
   name: pg-backup
   namespace: database
 spec:
-  schedule: "30 2 * * *"
   concurrencyPolicy: Forbid
-  successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3
   jobTemplate:
     spec:
+      activeDeadlineSeconds: 7200
       backoffLimit: 2
-      ttlSecondsAfterFinished: 604800
       template:
         metadata:
           labels:
             app: pg-backup
         spec:
           automountServiceAccountToken: false
-          restartPolicy: Never
-          securityContext:
-            runAsNonRoot: true
-            runAsUser: 26
-            runAsGroup: 26
-            fsGroup: 26
-            seccompProfile:
-              type: RuntimeDefault
           containers:
-            - name: pg-backup
-              # The operand pin from base/cluster-image-catalog.yaml: pg_dump
-              # major must match the server. Bump the two together.
-              image: ghcr.io/cloudnative-pg/postgresql:18.7-202611122305-minimal-trixie@sha256:b98ae0b74a12f20ccff32219be0e33fdd35c7e2e8e73c8bff9173f1128e167d1
-              securityContext:
-                allowPrivilegeEscalation: false
-                capabilities:
-                  drop: [ALL]
-                readOnlyRootFilesystem: true
+            - args:
+                - |
+                  if ! restic cat config >/dev/null; then
+                    restic init
+                  fi
+                  restic --retry-lock=15m backup --host pg-primary --stdin --stdin-filename knowledge.dump < "$(cat /tmp/completed-dump)"
+                  restic --retry-lock=15m forget --keep-daily 30 --keep-weekly 8 --prune
+              command:
+                - /bin/sh
+                - -eu
+                - -c
+              env:
+                - name: B2_ACCOUNT_ID
+                  valueFrom:
+                    secretKeyRef:
+                      key: keyID
+                      name: pg-offsite-b2
+                - name: B2_ACCOUNT_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      key: appKey
+                      name: pg-offsite-b2
+                - name: RESTIC_REPOSITORY
+                  value: b2:gwkline-homelab-nas:/restic-postgres
+                - name: RESTIC_PASSWORD_FILE
+                  value: /etc/restic/password
+                - name: RESTIC_CACHE_DIR
+                  value: /tmp/restic-cache
+              image: docker.io/restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a
+              name: upload
               resources:
+                limits:
+                  memory: 512Mi
                 requests:
                   cpu: 100m
                   memory: 128Mi
-                limits:
-                  memory: 512Mi
-              env:
-                - name: PGHOST
-                  value: pg-primary-rw.database.svc
-                - name: PGDATABASE
-                  value: knowledge
-                - name: PGUSER
-                  valueFrom:
-                    secretKeyRef:
-                      name: pg-primary-knowledge-owner
-                      key: username
-                - name: PGPASSWORD
-                  valueFrom:
-                    secretKeyRef:
-                      name: pg-primary-knowledge-owner
-                      key: password
-                - name: PGSSLMODE
-                  value: verify-full
-                - name: PGSSLROOTCERT
-                  value: /certs/ca.crt
-                - name: RETENTION_DAYS
-                  value: "14"
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+                readOnlyRootFilesystem: true
               volumeMounts:
-                - name: backup
-                  mountPath: /backup
-                - name: ca
-                  mountPath: /certs
+                - mountPath: /tmp
+                  name: tmp
+                - mountPath: /etc/restic
+                  name: restic-password
                   readOnly: true
-                - name: tmp
-                  mountPath: /tmp
-              command: ["/bin/sh", "-eu", "-c"]
-              args:
+                - mountPath: /backup
+                  name: backup
+                  readOnly: true
+          initContainers:
+            - args:
                 - |
                   set -eu
                   ts="$(date -u +%Y%m%d%H%M%S)"
                   out="/backup/knowledge-$ts.dump"
+                  trap 'rm -f "$out.tmp"' EXIT
                   # A fresh pod can out-run kube-router's policy sync and get
                   # its first connection attempt REJECTed; retry the connect
                   # phase instead of failing the night's backup.
@@ -143,86 +227,229 @@ spec:
                   # A dump that cannot be read back is not a backup.
                   pg_restore --list "$out.tmp" >/dev/null
                   mv "$out.tmp" "$out"
+                  printf '%s\n' "$out" > /tmp/completed-dump
                   echo "backup ok $out sha256:$(sha256sum "$out" | cut -d' ' -f1) $(du -h "$out" | cut -f1)"
                   keep=$((RETENTION_DAYS + 1))
                   ls -1t /backup/knowledge-*.dump | tail -n +"$keep" | while read -r old; do
                     find "$old" -type f -mtime +"$RETENTION_DAYS" -delete
                   done
                   echo "kept $(ls -1 /backup/knowledge-*.dump | wc -l) dump(s)"
+              command:
+                - /bin/sh
+                - -eu
+                - -c
+              env:
+                - name: PGHOST
+                  value: pg-primary-rw.database.svc
+                - name: PGDATABASE
+                  value: knowledge
+                - name: PGUSER
+                  valueFrom:
+                    secretKeyRef:
+                      key: username
+                      name: pg-primary-knowledge-owner
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      key: password
+                      name: pg-primary-knowledge-owner
+                - name: PGSSLMODE
+                  value: verify-full
+                - name: PGSSLROOTCERT
+                  value: /certs/ca.crt
+                - name: PGCONNECT_TIMEOUT
+                  value: "10"
+                - name: RETENTION_DAYS
+                  value: "14"
+              image: ghcr.io/cloudnative-pg/postgresql:18.7-202611122305-minimal-trixie@sha256:b98ae0b74a12f20ccff32219be0e33fdd35c7e2e8e73c8bff9173f1128e167d1
+              name: pg-backup
+              resources:
+                limits:
+                  memory: 512Mi
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+                readOnlyRootFilesystem: true
+              volumeMounts:
+                - mountPath: /backup
+                  name: backup
+                - mountPath: /certs
+                  name: ca
+                  readOnly: true
+                - mountPath: /tmp
+                  name: tmp
+          restartPolicy: Never
+          securityContext:
+            fsGroup: 26
+            runAsGroup: 26
+            runAsNonRoot: true
+            runAsUser: 26
+            seccompProfile:
+              type: RuntimeDefault
           volumes:
             - name: backup
               persistentVolumeClaim:
                 claimName: pg-backup
             - name: ca
               secret:
+                defaultMode: 256
                 secretName: pg-primary-ca
-                defaultMode: 0400
-            - name: tmp
-              emptyDir: {}
+            - name: restic-password
+              secret:
+                secretName: pg-offsite-restic
+            - emptyDir: {}
+              name: tmp
+      ttlSecondsAfterFinished: 604800
+  schedule: 30 2 * * *
+  successfulJobsHistoryLimit: 3
 ---
-# Console copies these suspended schedules' templates. Admission compares
-# each requested Job with its live template before allowing creation.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
   name: pg-restore-drill
   namespace: database
 spec:
-  schedule: "0 0 * * *"
-  suspend: true
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 3
   jobTemplate:
     spec:
-      activeDeadlineSeconds: 900
+      activeDeadlineSeconds: 3600
       backoffLimit: 0
-      ttlSecondsAfterFinished: 2592000
       template:
+        metadata:
+          labels:
+            app: pg-restore-drill
         spec:
           automountServiceAccountToken: false
-          restartPolicy: Never
-          securityContext:
-            runAsNonRoot: true
-            runAsUser: 26
-            runAsGroup: 26
-            fsGroup: 26
-            seccompProfile:
-              type: RuntimeDefault
           containers:
-            - name: verify-dump
+            - args:
+                - |
+                  latest=/tmp/offsite/knowledge.dump
+                  [ -s "$latest" ] || { echo "No completed offsite backup dump found"; exit 1; }
+                  [ -z "$(find "$latest" -mmin +2160 -print)" ] || { echo "Latest backup is over 36 hours old"; exit 1; }
+
+                  export PGHOST=/tmp/socket PGUSER=postgres
+                  unset PGPORT
+                  mkdir -m 700 "$PGHOST"
+                  initdb --pgdata=/tmp/restore --auth=trust --username="$PGUSER" >/dev/null
+                  cat >> /tmp/restore/postgresql.conf <<'CONF'
+                  listen_addresses = ''
+                  unix_socket_directories = '/tmp/socket'
+                  extension_control_path = '$system:/extensions/pgvector/share:/extensions/pg-textsearch/share'
+                  dynamic_library_path = '$libdir:/extensions/pgvector/lib:/extensions/pg-textsearch/lib'
+                  shared_preload_libraries = 'pg_textsearch'
+                  shared_buffers = '32MB'
+                  CONF
+                  trap 'pg_ctl --pgdata=/tmp/restore --mode=immediate --wait stop >/dev/null || true' EXIT
+                  pg_ctl --pgdata=/tmp/restore --log=/tmp/restore.log --wait start || { tail -n 30 /tmp/restore.log >&2; exit 1; }
+                  createdb knowledge_restore
+                  pg_restore --exit-on-error --no-owner --no-privileges --dbname=knowledge_restore "$latest"
+                  psql --no-psqlrc --dbname=knowledge_restore --set=ON_ERROR_STOP=1 --command='SELECT count(*) FROM public.document_version; SELECT count(*) FROM public.ingest_job;'
+                  echo "Scratch database restore succeeded for $latest"
+              command:
+                - /bin/sh
+                - -eu
+                - -c
               image: ghcr.io/cloudnative-pg/postgresql:18.7-202611122305-minimal-trixie@sha256:b98ae0b74a12f20ccff32219be0e33fdd35c7e2e8e73c8bff9173f1128e167d1
+              name: restore-dump
+              resources:
+                limits:
+                  memory: 512Mi
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
               securityContext:
                 allowPrivilegeEscalation: false
                 capabilities:
-                  drop: [ALL]
+                  drop:
+                    - ALL
                 readOnlyRootFilesystem: true
-              resources:
-                requests: { cpu: 100m, memory: 128Mi }
-                limits: { memory: 512Mi }
               volumeMounts:
-                - { name: backup, mountPath: /backup, readOnly: true }
-                - { name: tmp, mountPath: /tmp }
-              command: ["/bin/sh", "-eu", "-c"]
-              args:
+                - mountPath: /tmp
+                  name: tmp
+                - mountPath: /extensions/pgvector
+                  name: pgvector
+                  readOnly: true
+                - mountPath: /extensions/pg-textsearch
+                  name: pg-textsearch
+                  readOnly: true
+          initContainers:
+            - args:
                 - |
-                  export LC_ALL=C
-                  latest=""
-                  for dump in /backup/knowledge-*.dump; do
-                    [ -f "$dump" ] && [ ! -L "$dump" ] || continue
-                    stamp=${dump#/backup/knowledge-}
-                    stamp=${stamp%.dump}
-                    case "$stamp" in *[!0-9]*) continue ;; esac
-                    [ "${#stamp}" -eq 14 ] || continue
-                    latest=$dump
-                  done
-                  [ -n "$latest" ] || { echo "No completed backup dump found"; exit 1; }
-                  pg_restore --list "$latest" >/dev/null
-                  sha256sum -- "$latest"
+                  restic --retry-lock=15m restore latest --host pg-primary --verify --target /tmp/offsite
+              command:
+                - /bin/sh
+                - -eu
+                - -c
+              env:
+                - name: B2_ACCOUNT_ID
+                  valueFrom:
+                    secretKeyRef:
+                      key: keyID
+                      name: pg-offsite-b2
+                - name: B2_ACCOUNT_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      key: appKey
+                      name: pg-offsite-b2
+                - name: RESTIC_REPOSITORY
+                  value: b2:gwkline-homelab-nas:/restic-postgres
+                - name: RESTIC_PASSWORD_FILE
+                  value: /etc/restic/password
+                - name: RESTIC_CACHE_DIR
+                  value: /tmp/restic-cache
+              image: docker.io/restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a
+              name: download
+              resources:
+                limits:
+                  memory: 512Mi
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+                readOnlyRootFilesystem: true
+              volumeMounts:
+                - mountPath: /tmp
+                  name: tmp
+                - mountPath: /etc/restic
+                  name: restic-password
+                  readOnly: true
+          restartPolicy: Never
+          securityContext:
+            fsGroup: 26
+            runAsGroup: 26
+            runAsNonRoot: true
+            runAsUser: 26
+            seccompProfile:
+              type: RuntimeDefault
           volumes:
-            - name: backup
-              persistentVolumeClaim:
-                claimName: pg-backup
-                readOnly: true
-            - name: tmp
-              emptyDir: {}
+            - emptyDir:
+                sizeLimit: 25Gi
+              name: tmp
+            - image:
+                pullPolicy: IfNotPresent
+                reference: ghcr.io/cloudnative-pg/pgvector:0.8.7-202611122352-18-trixie@sha256:969f10190a34052c88492d5632ce3e49c042b59553ed363427235abdf93457d2
+              name: pgvector
+            - image:
+                pullPolicy: IfNotPresent
+                reference: ghcr.io/gwkline/homelab/pg-textsearch@sha256:8076cc6902d6ebadbd66419988bd0612a3ca93ed0601eb6a5edd21857bca2790
+              name: pg-textsearch
+            - name: restic-password
+              secret:
+                secretName: pg-offsite-restic
+      ttlSecondsAfterFinished: 2592000
+  schedule: 0 5 * * *
+  startingDeadlineSeconds: 7200
+  successfulJobsHistoryLimit: 3
 ---
 apiVersion: batch/v1
 kind: CronJob
@@ -230,42 +457,15 @@ metadata:
   name: pg-backup-cleanup
   namespace: database
 spec:
-  schedule: "0 0 * * *"
-  suspend: true
   jobTemplate:
     spec:
       activeDeadlineSeconds: 300
       backoffLimit: 0
-      ttlSecondsAfterFinished: 604800
       template:
         spec:
           automountServiceAccountToken: false
-          restartPolicy: Never
-          securityContext:
-            runAsNonRoot: true
-            runAsUser: 26
-            runAsGroup: 26
-            fsGroup: 26
-            seccompProfile:
-              type: RuntimeDefault
           containers:
-            - name: prune-old-dumps
-              image: ghcr.io/cloudnative-pg/postgresql:18.7-202611122305-minimal-trixie@sha256:b98ae0b74a12f20ccff32219be0e33fdd35c7e2e8e73c8bff9173f1128e167d1
-              env:
-                - name: RETENTION_DAYS
-                  value: "14"
-              securityContext:
-                allowPrivilegeEscalation: false
-                capabilities:
-                  drop: [ALL]
-                readOnlyRootFilesystem: true
-              resources:
-                requests: { cpu: 100m, memory: 128Mi }
-                limits: { memory: 512Mi }
-              volumeMounts:
-                - { name: backup, mountPath: /backup }
-              command: ["/bin/sh", "-eu", "-c"]
-              args:
+            - args:
                 - |
                   export LC_ALL=C
                   set --
@@ -287,7 +487,42 @@ spec:
                     shift
                   done
                   echo "Pruned $removed old completed dump(s)"
+              command:
+                - /bin/sh
+                - -eu
+                - -c
+              env:
+                - name: RETENTION_DAYS
+                  value: "14"
+              image: ghcr.io/cloudnative-pg/postgresql:18.7-202611122305-minimal-trixie@sha256:b98ae0b74a12f20ccff32219be0e33fdd35c7e2e8e73c8bff9173f1128e167d1
+              name: prune-old-dumps
+              resources:
+                limits:
+                  memory: 512Mi
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+                readOnlyRootFilesystem: true
+              volumeMounts:
+                - mountPath: /backup
+                  name: backup
+          restartPolicy: Never
+          securityContext:
+            fsGroup: 26
+            runAsGroup: 26
+            runAsNonRoot: true
+            runAsUser: 26
+            seccompProfile:
+              type: RuntimeDefault
           volumes:
             - name: backup
               persistentVolumeClaim:
                 claimName: pg-backup
+      ttlSecondsAfterFinished: 604800
+  schedule: 0 0 * * *
+  suspend: true

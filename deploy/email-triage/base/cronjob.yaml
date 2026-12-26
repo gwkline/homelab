@@ -32,7 +32,10 @@ spec:
           containers:
             - name: triage
               # CI-built self-hosted image (house pattern: :latest + Always).
-              image: ghcr.io/gwkline/homelab/email-triage:latest
+              # House rule: digest-pin the signed publish (the publish job
+              # signs and tags :latest + :sha-<short>; agents-ns sigstore
+              # policy rejects unsigned staging digests).
+              image: ghcr.io/gwkline/homelab/email-triage:latest@sha256:18031dd17bdd5a9873b641ce582ee9634e73f9c3442df267f78d9bc9380bfc02
               imagePullPolicy: Always
               securityContext:
                 runAsNonRoot: true

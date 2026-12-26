@@ -9,12 +9,12 @@ metadata:
 spec:
   schedule: "30 3 * * 1"
   concurrencyPolicy: Forbid
-  startingDeadlineSeconds: 60
+  startingDeadlineSeconds: 21600
   successfulJobsHistoryLimit: 4
   failedJobsHistoryLimit: 4
   jobTemplate:
     spec:
-      activeDeadlineSeconds: 21600
+      activeDeadlineSeconds: 86400
       backoffLimit: 2
       template:
         metadata:
@@ -28,6 +28,7 @@ spec:
           nodeSelector:
             kubernetes.io/hostname: gkline-desktop
           securityContext:
+            fsGroup: 1000
             runAsNonRoot: true
             runAsUser: 1000
             seccompProfile:
@@ -104,7 +105,7 @@ metadata:
 spec:
   schedule: "0 4 2 * *"
   concurrencyPolicy: Forbid
-  startingDeadlineSeconds: 60
+  startingDeadlineSeconds: 21600
   successfulJobsHistoryLimit: 4
   failedJobsHistoryLimit: 4
   jobTemplate:
@@ -118,9 +119,8 @@ spec:
         spec:
           automountServiceAccountToken: false
           restartPolicy: Never
-          nodeSelector:
-            kubernetes.io/hostname: gkline-desktop
           securityContext:
+            fsGroup: 1000
             runAsNonRoot: true
             runAsUser: 1000
             seccompProfile:
@@ -157,8 +157,8 @@ spec:
               args:
                 - |
                   set -eu
-                  restic check --read-data-subset=2G --verbose=1
-                  restic prune --verbose=1
+                  restic --retry-lock=30m check --read-data-subset=2G --verbose=1
+                  restic --retry-lock=30m prune --verbose=1
               volumeMounts:
                 - { name: cache, mountPath: /cache }
                 - { name: tmp, mountPath: /tmp }
@@ -178,3 +178,112 @@ spec:
                 secretName: nas-backup-restic
                 items:
                   - { key: password, path: password }
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: nas-restore-drill
+  namespace: backup
+spec:
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 4
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 3600
+      backoffLimit: 2
+      template:
+        metadata:
+          labels:
+            app: nas-backup
+        spec:
+          automountServiceAccountToken: false
+          containers:
+            - args:
+                - |
+                  set -eu
+                  export LC_ALL=C
+                  sample_dir="/nas/files/mac-apple-rescue-2026-12-19/raw-local/Windows-archive/Photos"
+                  restic --retry-lock=30m ls --long --recursive latest "$sample_dir" > /tmp/snapshot.list
+                  snapshot="$(awk 'NR == 1 && $1 == "snapshot" && $2 ~ /^[a-f0-9]+$/ { print $2 }' /tmp/snapshot.list)"
+                  sample="$(awk -v dir="$sample_dir/" '
+                            /^-/ && $4 ~ /^[0-9]+$/ && $4 > 0 && $4 <= 8388608 {
+                              start = index($0, " " dir)
+                              if (start == 0) next
+                              path = substr($0, start + 1)
+                              if (path ~ /^[a-zA-Z0-9_. \/-]+$/) { print path; exit }
+                            }
+                          ' /tmp/snapshot.list)"
+                  [ -n "$snapshot" ] && [ -n "$sample" ] || { echo "Snapshot contains no eligible NAS sample file"; exit 1; }
+                  restic --retry-lock=30m restore "$snapshot" --include "$sample" --verify --target /verify
+                  [ -s "/verify$sample" ] || { echo "NAS sample was not restored"; exit 1; }
+                  echo "NAS snapshot $snapshot sample successfully restored and verified"
+              command:
+                - /bin/sh
+                - -c
+              env:
+                - name: B2_ACCOUNT_ID
+                  valueFrom:
+                    secretKeyRef:
+                      key: keyID
+                      name: nas-backup-b2
+                - name: B2_ACCOUNT_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      key: appKey
+                      name: nas-backup-b2
+                - name: RESTIC_REPOSITORY
+                  value: b2:gwkline-homelab-nas:/restic-nas
+                - name: RESTIC_PASSWORD_FILE
+                  value: /etc/restic/password
+                - name: RESTIC_CACHE_DIR
+                  value: /cache
+              image: docker.io/restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a
+              name: restic
+              resources:
+                limits:
+                  cpu: "2"
+                  memory: 1Gi
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+                readOnlyRootFilesystem: true
+              volumeMounts:
+                - mountPath: /cache
+                  name: cache
+                - mountPath: /tmp
+                  name: tmp
+                - mountPath: /etc/restic
+                  name: restic-password
+                  readOnly: true
+                - mountPath: /verify
+                  name: verify
+          restartPolicy: Never
+          securityContext:
+            fsGroup: 1000
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          volumes:
+            - emptyDir:
+                sizeLimit: 4Gi
+              name: cache
+            - emptyDir: {}
+              name: tmp
+            - name: restic-password
+              secret:
+                items:
+                  - key: password
+                    path: password
+                secretName: nas-backup-restic
+            - emptyDir:
+                sizeLimit: 64Mi
+              name: verify
+  schedule: 30 3 * * 4
+  startingDeadlineSeconds: 21600
+  successfulJobsHistoryLimit: 4

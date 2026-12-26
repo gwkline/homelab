@@ -14,7 +14,7 @@ beforeEach(() => {
   writeFileSync(path.join(dir, "psql"), "#!/bin/sh\nexit 0\n", { mode: 0o700 });
   writeFileSync(
     path.join(dir, "pg_restore"),
-    '#!/bin/sh\nprintf "pg_restore %s\\n" "$@"\n',
+    '#!/bin/sh\nprintf "pg_restore %s\\n" "$@"\n[ "${FAIL_RESTORE:-}" != yes ]\n',
     { mode: 0o700 }
   );
 });
@@ -23,13 +23,14 @@ afterEach(() => {
   rmSync(dir, { force: true, recursive: true });
 });
 
-const runRestore = () =>
+const runRestore = (env: Record<string, string> = {}) =>
   spawnSync("/bin/sh", ["-eu", "-c", restoreScript, "pg-restore", dir], {
     encoding: "utf-8",
     env: {
       ...process.env,
       PATH: `${dir}:${process.env.PATH}`,
       TARGET_DB: "scratch",
+      ...env,
     },
   });
 
@@ -55,4 +56,14 @@ it("refuses to restore if no completed dump exists", () => {
   expect(result.status).toBe(1);
   expect(result.stdout).toBe("");
   expect(result.stderr).toBe("no knowledge dump found\n");
+});
+
+it("does not report success when pg_restore fails in the scratch database", () => {
+  const completed = path.join(dir, "knowledge-a.dump");
+  writeFileSync(completed, "");
+  const result = runRestore({ FAIL_RESTORE: "yes" });
+  expect(result.status).toBe(1);
+  expect(result.stdout).toContain("pg_restore --dbname=scratch\n");
+  expect(result.stdout).toContain(`pg_restore ${completed}\n`);
+  expect(result.stdout).not.toContain("restore done");
 });

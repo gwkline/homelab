@@ -2,6 +2,14 @@
   "name": "homelab-renovate-cli",
   "private": true,
   "dependencies": {
-    "renovate": "44.239.1"
+    "renovate": "45.49.12"
+  },
+  "overrides": {
+    "@yarnpkg/core": {
+      "tar": "^8.0.2"
+    },
+    "cacache": {
+      "glob": "^14.0.6"
+    }
   }
 }

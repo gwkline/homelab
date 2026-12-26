@@ -35,7 +35,9 @@ spec:
           - knowledge-embedder
           - knowledge-ingest
           - knowledge-retrieval
+          - loki-backup
           - t3code
+          - victoriametrics-backup
   policyTypes: [Egress]
   egress:
     - to:

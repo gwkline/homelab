@@ -1,0 +1,1922 @@
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: pvc-backup-b2
+  namespace: agents
+spec:
+  data:
+    - remoteRef:
+        key: backblaze-b2/keyID
+      secretKey: keyID
+    - remoteRef:
+        key: backblaze-b2/appKey
+      secretKey: appKey
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: onepassword
+  target:
+    creationPolicy: Owner
+    name: pvc-backup-b2
+    template:
+      data:
+        keyID: "{{ .keyID | trim }}"
+        appKey: "{{ .appKey | trim }}"
+      engineVersion: v2
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: pvc-backup-restic
+  namespace: agents
+spec:
+  data:
+    - remoteRef:
+        key: restic-nas-password/password
+      secretKey: password
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: onepassword
+  target:
+    creationPolicy: Owner
+    name: pvc-backup-restic
+    template:
+      data:
+        password: "{{ .password | trim }}"
+      engineVersion: v2
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-pvc-backup-egress
+  namespace: agents
+spec:
+  egress:
+    - ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+    - ports:
+        - port: 443
+          protocol: TCP
+      to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+              - 100.64.0.0/10
+  podSelector:
+    matchLabels:
+      app: pvc-backup
+  policyTypes:
+    - Egress
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: pvc-backup-data-hermes-0
+  namespace: agents
+spec:
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 43200
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app: pvc-backup
+        spec:
+          automountServiceAccountToken: false
+          containers:
+            - args:
+                - >-
+                  restic --retry-lock=30m backup --host "$CLAIM" /source --limit-upload 4000
+
+                  restic --retry-lock=30m forget --host "$CLAIM" --keep-daily 14 --keep-weekly 8
+              command:
+                - /bin/sh
+                - -eu
+                - -c
+              env:
+                - name: B2_ACCOUNT_ID
+                  valueFrom:
+                    secretKeyRef:
+                      key: keyID
+                      name: pvc-backup-b2
+                - name: B2_ACCOUNT_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      key: appKey
+                      name: pvc-backup-b2
+                - name: RESTIC_REPOSITORY
+                  value: b2:gwkline-homelab-nas:/restic-pvc-agents
+                - name: RESTIC_PASSWORD_FILE
+                  value: /etc/restic/password
+                - name: RESTIC_CACHE_DIR
+                  value: /tmp/cache
+                - name: CLAIM
+                  value: data-hermes-0
+              image: docker.io/restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a
+              name: restic
+              resources:
+                limits:
+                  memory: 2Gi
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+                readOnlyRootFilesystem: true
+              volumeMounts:
+                - mountPath: /etc/restic
+                  name: password
+                  readOnly: true
+                - mountPath: /tmp
+                  name: tmp
+                - mountPath: /source
+                  name: source
+                  readOnly: true
+          restartPolicy: Never
+          securityContext:
+            fsGroup: 1000
+            runAsGroup: 1000
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          volumes:
+            - name: password
+              secret:
+                secretName: pvc-backup-restic
+            - emptyDir:
+                sizeLimit: 8Gi
+              name: tmp
+            - name: source
+              persistentVolumeClaim:
+                claimName: data-hermes-0
+                readOnly: true
+      ttlSecondsAfterFinished: 1209600
+  schedule: 0 1 * * *
+  startingDeadlineSeconds: 14400
+  successfulJobsHistoryLimit: 2
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: pvc-backup-data-t3code-0
+  namespace: agents
+spec:
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 43200
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app: pvc-backup
+        spec:
+          automountServiceAccountToken: false
+          containers:
+            - args:
+                - >-
+                  restic --retry-lock=30m backup --host "$CLAIM" /source --limit-upload 4000
+
+                  restic --retry-lock=30m forget --host "$CLAIM" --keep-daily 14 --keep-weekly 8
+              command:
+                - /bin/sh
+                - -eu
+                - -c
+              env:
+                - name: B2_ACCOUNT_ID
+                  valueFrom:
+                    secretKeyRef:
+                      key: keyID
+                      name: pvc-backup-b2
+                - name: B2_ACCOUNT_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      key: appKey
+                      name: pvc-backup-b2
+                - name: RESTIC_REPOSITORY
+                  value: b2:gwkline-homelab-nas:/restic-pvc-agents
+                - name: RESTIC_PASSWORD_FILE
+                  value: /etc/restic/password
+                - name: RESTIC_CACHE_DIR
+                  value: /tmp/cache
+                - name: CLAIM
+                  value: data-t3code-0
+              image: docker.io/restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a
+              name: restic
+              resources:
+                limits:
+                  memory: 2Gi
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+                readOnlyRootFilesystem: true
+              volumeMounts:
+                - mountPath: /etc/restic
+                  name: password
+                  readOnly: true
+                - mountPath: /tmp
+                  name: tmp
+                - mountPath: /source
+                  name: source
+                  readOnly: true
+          restartPolicy: Never
+          securityContext:
+            fsGroup: 1000
+            runAsGroup: 1000
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          volumes:
+            - name: password
+              secret:
+                secretName: pvc-backup-restic
+            - emptyDir:
+                sizeLimit: 8Gi
+              name: tmp
+            - name: source
+              persistentVolumeClaim:
+                claimName: data-t3code-0
+                readOnly: true
+      ttlSecondsAfterFinished: 1209600
+  schedule: 7 1 * * *
+  startingDeadlineSeconds: 14400
+  successfulJobsHistoryLimit: 2
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: pvc-backup-t3state-t3code-0
+  namespace: agents
+spec:
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 43200
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app: pvc-backup
+        spec:
+          automountServiceAccountToken: false
+          containers:
+            - args:
+                - >-
+                  restic --retry-lock=30m backup --host "$CLAIM" /source --limit-upload 4000
+
+                  restic --retry-lock=30m forget --host "$CLAIM" --keep-daily 14 --keep-weekly 8
+              command:
+                - /bin/sh
+                - -eu
+                - -c
+              env:
+                - name: B2_ACCOUNT_ID
+                  valueFrom:
+                    secretKeyRef:
+                      key: keyID
+                      name: pvc-backup-b2
+                - name: B2_ACCOUNT_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      key: appKey
+                      name: pvc-backup-b2
+                - name: RESTIC_REPOSITORY
+                  value: b2:gwkline-homelab-nas:/restic-pvc-agents
+                - name: RESTIC_PASSWORD_FILE
+                  value: /etc/restic/password
+                - name: RESTIC_CACHE_DIR
+                  value: /tmp/cache
+                - name: CLAIM
+                  value: t3state-t3code-0
+              image: docker.io/restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a
+              name: restic
+              resources:
+                limits:
+                  memory: 2Gi
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+                readOnlyRootFilesystem: true
+              volumeMounts:
+                - mountPath: /etc/restic
+                  name: password
+                  readOnly: true
+                - mountPath: /tmp
+                  name: tmp
+                - mountPath: /source
+                  name: source
+                  readOnly: true
+          restartPolicy: Never
+          securityContext:
+            fsGroup: 1000
+            runAsGroup: 1000
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          volumes:
+            - name: password
+              secret:
+                secretName: pvc-backup-restic
+            - emptyDir:
+                sizeLimit: 8Gi
+              name: tmp
+            - name: source
+              persistentVolumeClaim:
+                claimName: t3state-t3code-0
+                readOnly: true
+      ttlSecondsAfterFinished: 1209600
+  schedule: 14 1 * * *
+  startingDeadlineSeconds: 14400
+  successfulJobsHistoryLimit: 2
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: pvc-backup-data-t3code-desktop-0
+  namespace: agents
+spec:
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 43200
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app: pvc-backup
+        spec:
+          automountServiceAccountToken: false
+          containers:
+            - args:
+                - >-
+                  restic --retry-lock=30m backup --host "$CLAIM" /source --limit-upload 4000
+
+                  restic --retry-lock=30m forget --host "$CLAIM" --keep-daily 14 --keep-weekly 8
+              command:
+                - /bin/sh
+                - -eu
+                - -c
+              env:
+                - name: B2_ACCOUNT_ID
+                  valueFrom:
+                    secretKeyRef:
+                      key: keyID
+                      name: pvc-backup-b2
+                - name: B2_ACCOUNT_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      key: appKey
+                      name: pvc-backup-b2
+                - name: RESTIC_REPOSITORY
+                  value: b2:gwkline-homelab-nas:/restic-pvc-agents
+                - name: RESTIC_PASSWORD_FILE
+                  value: /etc/restic/password
+                - name: RESTIC_CACHE_DIR
+                  value: /tmp/cache
+                - name: CLAIM
+                  value: data-t3code-desktop-0
+              image: docker.io/restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a
+              name: restic
+              resources:
+                limits:
+                  memory: 2Gi
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+                readOnlyRootFilesystem: true
+              volumeMounts:
+                - mountPath: /etc/restic
+                  name: password
+                  readOnly: true
+                - mountPath: /tmp
+                  name: tmp
+                - mountPath: /source
+                  name: source
+                  readOnly: true
+          restartPolicy: Never
+          securityContext:
+            fsGroup: 1000
+            runAsGroup: 1000
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          volumes:
+            - name: password
+              secret:
+                secretName: pvc-backup-restic
+            - emptyDir:
+                sizeLimit: 8Gi
+              name: tmp
+            - name: source
+              persistentVolumeClaim:
+                claimName: data-t3code-desktop-0
+                readOnly: true
+      ttlSecondsAfterFinished: 1209600
+  schedule: 21 1 * * *
+  startingDeadlineSeconds: 14400
+  successfulJobsHistoryLimit: 2
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: pvc-backup-t3state-t3code-desktop
+  namespace: agents
+spec:
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 43200
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app: pvc-backup
+        spec:
+          automountServiceAccountToken: false
+          containers:
+            - args:
+                - >-
+                  restic --retry-lock=30m backup --host "$CLAIM" /source --limit-upload 4000
+
+                  restic --retry-lock=30m forget --host "$CLAIM" --keep-daily 14 --keep-weekly 8
+              command:
+                - /bin/sh
+                - -eu
+                - -c
+              env:
+                - name: B2_ACCOUNT_ID
+                  valueFrom:
+                    secretKeyRef:
+                      key: keyID
+                      name: pvc-backup-b2
+                - name: B2_ACCOUNT_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      key: appKey
+                      name: pvc-backup-b2
+                - name: RESTIC_REPOSITORY
+                  value: b2:gwkline-homelab-nas:/restic-pvc-agents
+                - name: RESTIC_PASSWORD_FILE
+                  value: /etc/restic/password
+                - name: RESTIC_CACHE_DIR
+                  value: /tmp/cache
+                - name: CLAIM
+                  value: t3state-t3code-desktop
+              image: docker.io/restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a
+              name: restic
+              resources:
+                limits:
+                  memory: 2Gi
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+                readOnlyRootFilesystem: true
+              volumeMounts:
+                - mountPath: /etc/restic
+                  name: password
+                  readOnly: true
+                - mountPath: /tmp
+                  name: tmp
+                - mountPath: /source
+                  name: source
+                  readOnly: true
+          restartPolicy: Never
+          securityContext:
+            fsGroup: 1000
+            runAsGroup: 1000
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          volumes:
+            - name: password
+              secret:
+                secretName: pvc-backup-restic
+            - emptyDir:
+                sizeLimit: 8Gi
+              name: tmp
+            - name: source
+              persistentVolumeClaim:
+                claimName: t3state-t3code-desktop
+                readOnly: true
+      ttlSecondsAfterFinished: 1209600
+  schedule: 28 1 * * *
+  startingDeadlineSeconds: 14400
+  successfulJobsHistoryLimit: 2
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: pvc-backup-console-model-feedback
+  namespace: agents
+spec:
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 43200
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app: pvc-backup
+        spec:
+          automountServiceAccountToken: false
+          containers:
+            - args:
+                - >-
+                  restic --retry-lock=30m backup --host "$CLAIM" /source --limit-upload 4000
+
+                  restic --retry-lock=30m forget --host "$CLAIM" --keep-daily 14 --keep-weekly 8
+              command:
+                - /bin/sh
+                - -eu
+                - -c
+              env:
+                - name: B2_ACCOUNT_ID
+                  valueFrom:
+                    secretKeyRef:
+                      key: keyID
+                      name: pvc-backup-b2
+                - name: B2_ACCOUNT_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      key: appKey
+                      name: pvc-backup-b2
+                - name: RESTIC_REPOSITORY
+                  value: b2:gwkline-homelab-nas:/restic-pvc-agents
+                - name: RESTIC_PASSWORD_FILE
+                  value: /etc/restic/password
+                - name: RESTIC_CACHE_DIR
+                  value: /tmp/cache
+                - name: CLAIM
+                  value: console-model-feedback
+              image: docker.io/restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a
+              name: restic
+              resources:
+                limits:
+                  memory: 2Gi
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+                readOnlyRootFilesystem: true
+              volumeMounts:
+                - mountPath: /etc/restic
+                  name: password
+                  readOnly: true
+                - mountPath: /tmp
+                  name: tmp
+                - mountPath: /source
+                  name: source
+                  readOnly: true
+          restartPolicy: Never
+          securityContext:
+            fsGroup: 1000
+            runAsGroup: 1000
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          volumes:
+            - name: password
+              secret:
+                secretName: pvc-backup-restic
+            - emptyDir:
+                sizeLimit: 8Gi
+              name: tmp
+            - name: source
+              persistentVolumeClaim:
+                claimName: console-model-feedback
+                readOnly: true
+      ttlSecondsAfterFinished: 1209600
+  schedule: 35 1 * * *
+  startingDeadlineSeconds: 14400
+  successfulJobsHistoryLimit: 2
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: pvc-backup-panel-stats
+  namespace: agents
+spec:
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 43200
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app: pvc-backup
+        spec:
+          automountServiceAccountToken: false
+          containers:
+            - args:
+                - >-
+                  restic --retry-lock=30m backup --host "$CLAIM" /source --limit-upload 4000
+
+                  restic --retry-lock=30m forget --host "$CLAIM" --keep-daily 14 --keep-weekly 8
+              command:
+                - /bin/sh
+                - -eu
+                - -c
+              env:
+                - name: B2_ACCOUNT_ID
+                  valueFrom:
+                    secretKeyRef:
+                      key: keyID
+                      name: pvc-backup-b2
+                - name: B2_ACCOUNT_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      key: appKey
+                      name: pvc-backup-b2
+                - name: RESTIC_REPOSITORY
+                  value: b2:gwkline-homelab-nas:/restic-pvc-agents
+                - name: RESTIC_PASSWORD_FILE
+                  value: /etc/restic/password
+                - name: RESTIC_CACHE_DIR
+                  value: /tmp/cache
+                - name: CLAIM
+                  value: panel-stats
+              image: docker.io/restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a
+              name: restic
+              resources:
+                limits:
+                  memory: 2Gi
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+                readOnlyRootFilesystem: true
+              volumeMounts:
+                - mountPath: /etc/restic
+                  name: password
+                  readOnly: true
+                - mountPath: /tmp
+                  name: tmp
+                - mountPath: /source
+                  name: source
+                  readOnly: true
+          restartPolicy: Never
+          securityContext:
+            fsGroup: 1000
+            runAsGroup: 1000
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          volumes:
+            - name: password
+              secret:
+                secretName: pvc-backup-restic
+            - emptyDir:
+                sizeLimit: 8Gi
+              name: tmp
+            - name: source
+              persistentVolumeClaim:
+                claimName: panel-stats
+                readOnly: true
+      ttlSecondsAfterFinished: 1209600
+  schedule: 42 1 * * *
+  startingDeadlineSeconds: 14400
+  successfulJobsHistoryLimit: 2
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: pvc-backup-verify
+  namespace: agents
+spec:
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 43200
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app: pvc-backup
+        spec:
+          automountServiceAccountToken: false
+          containers:
+            - args:
+                - >-
+                  week="$(date +%V)"
+
+                  restic --retry-lock=30m check --read-data-subset="$(( (1$week - 100) % 4 + 1 ))/4"
+
+                  restic --retry-lock=30m prune --max-repack-size 2G
+              command:
+                - /bin/sh
+                - -eu
+                - -c
+              env:
+                - name: B2_ACCOUNT_ID
+                  valueFrom:
+                    secretKeyRef:
+                      key: keyID
+                      name: pvc-backup-b2
+                - name: B2_ACCOUNT_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      key: appKey
+                      name: pvc-backup-b2
+                - name: RESTIC_REPOSITORY
+                  value: b2:gwkline-homelab-nas:/restic-pvc-agents
+                - name: RESTIC_PASSWORD_FILE
+                  value: /etc/restic/password
+                - name: RESTIC_CACHE_DIR
+                  value: /tmp/cache
+              image: docker.io/restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a
+              name: restic
+              resources:
+                limits:
+                  memory: 2Gi
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+                readOnlyRootFilesystem: true
+              volumeMounts:
+                - mountPath: /etc/restic
+                  name: password
+                  readOnly: true
+                - mountPath: /tmp
+                  name: tmp
+          restartPolicy: Never
+          securityContext:
+            fsGroup: 1000
+            runAsGroup: 1000
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          volumes:
+            - name: password
+              secret:
+                secretName: pvc-backup-restic
+            - emptyDir:
+                sizeLimit: 8Gi
+              name: tmp
+      ttlSecondsAfterFinished: 1209600
+  schedule: 0 16 * * 6
+  startingDeadlineSeconds: 14400
+  successfulJobsHistoryLimit: 2
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-pvc-backup-egress
+  namespace: email-agent
+spec:
+  egress:
+    - ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+    - ports:
+        - port: 443
+          protocol: TCP
+      to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+              - 100.64.0.0/10
+  podSelector:
+    matchLabels:
+      app: pvc-backup
+  policyTypes:
+    - Egress
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: pvc-backup-email-classifier-state
+  namespace: email-agent
+spec:
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 43200
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app: pvc-backup
+        spec:
+          automountServiceAccountToken: false
+          containers:
+            - args:
+                - >-
+                  restic --retry-lock=30m backup --host "$CLAIM" /source --limit-upload 4000
+
+                  restic --retry-lock=30m forget --host "$CLAIM" --keep-daily 14 --keep-weekly 8
+              command:
+                - /bin/sh
+                - -eu
+                - -c
+              env:
+                - name: B2_ACCOUNT_ID
+                  valueFrom:
+                    secretKeyRef:
+                      key: keyID
+                      name: pvc-backup-b2
+                - name: B2_ACCOUNT_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      key: appKey
+                      name: pvc-backup-b2
+                - name: RESTIC_REPOSITORY
+                  value: b2:gwkline-homelab-nas:/restic-pvc-email-agent
+                - name: RESTIC_PASSWORD_FILE
+                  value: /etc/restic/password
+                - name: RESTIC_CACHE_DIR
+                  value: /tmp/cache
+                - name: CLAIM
+                  value: email-classifier-state
+              image: docker.io/restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a
+              name: restic
+              resources:
+                limits:
+                  memory: 2Gi
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+                readOnlyRootFilesystem: true
+              volumeMounts:
+                - mountPath: /etc/restic
+                  name: password
+                  readOnly: true
+                - mountPath: /tmp
+                  name: tmp
+                - mountPath: /source
+                  name: source
+                  readOnly: true
+          restartPolicy: Never
+          securityContext:
+            fsGroup: 1000
+            runAsGroup: 1000
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          volumes:
+            - name: password
+              secret:
+                secretName: pvc-backup-restic
+            - emptyDir:
+                sizeLimit: 8Gi
+              name: tmp
+            - name: source
+              persistentVolumeClaim:
+                claimName: email-classifier-state
+                readOnly: true
+      ttlSecondsAfterFinished: 1209600
+  schedule: 0 1 * * *
+  startingDeadlineSeconds: 14400
+  successfulJobsHistoryLimit: 2
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: pvc-backup-email-classifier-neural
+  namespace: email-agent
+spec:
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 43200
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app: pvc-backup
+        spec:
+          automountServiceAccountToken: false
+          containers:
+            - args:
+                - >-
+                  restic --retry-lock=30m backup --host "$CLAIM" /source --limit-upload 4000
+
+                  restic --retry-lock=30m forget --host "$CLAIM" --keep-daily 14 --keep-weekly 8
+              command:
+                - /bin/sh
+                - -eu
+                - -c
+              env:
+                - name: B2_ACCOUNT_ID
+                  valueFrom:
+                    secretKeyRef:
+                      key: keyID
+                      name: pvc-backup-b2
+                - name: B2_ACCOUNT_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      key: appKey
+                      name: pvc-backup-b2
+                - name: RESTIC_REPOSITORY
+                  value: b2:gwkline-homelab-nas:/restic-pvc-email-agent
+                - name: RESTIC_PASSWORD_FILE
+                  value: /etc/restic/password
+                - name: RESTIC_CACHE_DIR
+                  value: /tmp/cache
+                - name: CLAIM
+                  value: email-classifier-neural
+              image: docker.io/restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a
+              name: restic
+              resources:
+                limits:
+                  memory: 2Gi
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+                readOnlyRootFilesystem: true
+              volumeMounts:
+                - mountPath: /etc/restic
+                  name: password
+                  readOnly: true
+                - mountPath: /tmp
+                  name: tmp
+                - mountPath: /source
+                  name: source
+                  readOnly: true
+          restartPolicy: Never
+          securityContext:
+            fsGroup: 1000
+            runAsGroup: 1000
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          volumes:
+            - name: password
+              secret:
+                secretName: pvc-backup-restic
+            - emptyDir:
+                sizeLimit: 8Gi
+              name: tmp
+            - name: source
+              persistentVolumeClaim:
+                claimName: email-classifier-neural
+                readOnly: true
+      ttlSecondsAfterFinished: 1209600
+  schedule: 7 1 * * *
+  startingDeadlineSeconds: 14400
+  successfulJobsHistoryLimit: 2
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: pvc-backup-verify
+  namespace: email-agent
+spec:
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 43200
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app: pvc-backup
+        spec:
+          automountServiceAccountToken: false
+          containers:
+            - args:
+                - >-
+                  week="$(date +%V)"
+
+                  restic --retry-lock=30m check --read-data-subset="$(( (1$week - 100) % 4 + 1 ))/4"
+
+                  restic --retry-lock=30m prune --max-repack-size 2G
+              command:
+                - /bin/sh
+                - -eu
+                - -c
+              env:
+                - name: B2_ACCOUNT_ID
+                  valueFrom:
+                    secretKeyRef:
+                      key: keyID
+                      name: pvc-backup-b2
+                - name: B2_ACCOUNT_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      key: appKey
+                      name: pvc-backup-b2
+                - name: RESTIC_REPOSITORY
+                  value: b2:gwkline-homelab-nas:/restic-pvc-email-agent
+                - name: RESTIC_PASSWORD_FILE
+                  value: /etc/restic/password
+                - name: RESTIC_CACHE_DIR
+                  value: /tmp/cache
+              image: docker.io/restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a
+              name: restic
+              resources:
+                limits:
+                  memory: 2Gi
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+                readOnlyRootFilesystem: true
+              volumeMounts:
+                - mountPath: /etc/restic
+                  name: password
+                  readOnly: true
+                - mountPath: /tmp
+                  name: tmp
+          restartPolicy: Never
+          securityContext:
+            fsGroup: 1000
+            runAsGroup: 1000
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          volumes:
+            - name: password
+              secret:
+                secretName: pvc-backup-restic
+            - emptyDir:
+                sizeLimit: 8Gi
+              name: tmp
+      ttlSecondsAfterFinished: 1209600
+  schedule: 0 16 * * 6
+  startingDeadlineSeconds: 14400
+  successfulJobsHistoryLimit: 2
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: work-backup-b2
+  namespace: work
+spec:
+  data:
+    - remoteRef:
+        key: work-backup-b2/keyID
+      secretKey: keyID
+    - remoteRef:
+        key: work-backup-b2/appKey
+      secretKey: appKey
+    - remoteRef:
+        key: work-backup-b2/repository
+      secretKey: repository
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: onepassword
+  target:
+    creationPolicy: Owner
+    name: work-backup-b2
+    template:
+      data:
+        keyID: "{{ .keyID | trim }}"
+        appKey: "{{ .appKey | trim }}"
+        repository: "{{ .repository | trim }}"
+      engineVersion: v2
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: work-backup-restic
+  namespace: work
+spec:
+  data:
+    - remoteRef:
+        key: work-backup-restic/password
+      secretKey: password
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: onepassword
+  target:
+    creationPolicy: Owner
+    name: work-backup-restic
+    template:
+      data:
+        password: "{{ .password | trim }}"
+      engineVersion: v2
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-pvc-backup-egress
+  namespace: work
+spec:
+  egress:
+    - ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+    - ports:
+        - port: 443
+          protocol: TCP
+      to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+              - 100.64.0.0/10
+  podSelector:
+    matchLabels:
+      app: pvc-backup
+  policyTypes:
+    - Egress
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: pvc-backup-data-work-t3code-ssd
+  namespace: work
+spec:
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 43200
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app: pvc-backup
+        spec:
+          automountServiceAccountToken: false
+          containers:
+            - args:
+                - >-
+                  restic --retry-lock=30m backup --host "$CLAIM" /source --limit-upload 4000
+
+                  restic --retry-lock=30m forget --host "$CLAIM" --keep-daily 14 --keep-weekly 8
+              command:
+                - /bin/sh
+                - -eu
+                - -c
+              env:
+                - name: B2_ACCOUNT_ID
+                  valueFrom:
+                    secretKeyRef:
+                      key: keyID
+                      name: work-backup-b2
+                - name: B2_ACCOUNT_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      key: appKey
+                      name: work-backup-b2
+                - name: RESTIC_REPOSITORY
+                  valueFrom:
+                    secretKeyRef:
+                      key: repository
+                      name: work-backup-b2
+                - name: RESTIC_PASSWORD_FILE
+                  value: /etc/restic/password
+                - name: RESTIC_CACHE_DIR
+                  value: /tmp/cache
+                - name: CLAIM
+                  value: data-work-t3code-ssd
+              image: docker.io/restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a
+              name: restic
+              resources:
+                limits:
+                  memory: 2Gi
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+                readOnlyRootFilesystem: true
+              volumeMounts:
+                - mountPath: /etc/restic
+                  name: password
+                  readOnly: true
+                - mountPath: /tmp
+                  name: tmp
+                - mountPath: /source
+                  name: source
+                  readOnly: true
+          restartPolicy: Never
+          securityContext:
+            fsGroup: 1000
+            runAsGroup: 1000
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          volumes:
+            - name: password
+              secret:
+                secretName: work-backup-restic
+            - emptyDir:
+                sizeLimit: 8Gi
+              name: tmp
+            - name: source
+              persistentVolumeClaim:
+                claimName: data-work-t3code-ssd
+                readOnly: true
+      ttlSecondsAfterFinished: 1209600
+  schedule: 0 1 * * *
+  startingDeadlineSeconds: 14400
+  successfulJobsHistoryLimit: 2
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: pvc-backup-t3state-work-t3code-ssd
+  namespace: work
+spec:
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 43200
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app: pvc-backup
+        spec:
+          automountServiceAccountToken: false
+          containers:
+            - args:
+                - >-
+                  restic --retry-lock=30m backup --host "$CLAIM" /source --limit-upload 4000
+
+                  restic --retry-lock=30m forget --host "$CLAIM" --keep-daily 14 --keep-weekly 8
+              command:
+                - /bin/sh
+                - -eu
+                - -c
+              env:
+                - name: B2_ACCOUNT_ID
+                  valueFrom:
+                    secretKeyRef:
+                      key: keyID
+                      name: work-backup-b2
+                - name: B2_ACCOUNT_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      key: appKey
+                      name: work-backup-b2
+                - name: RESTIC_REPOSITORY
+                  valueFrom:
+                    secretKeyRef:
+                      key: repository
+                      name: work-backup-b2
+                - name: RESTIC_PASSWORD_FILE
+                  value: /etc/restic/password
+                - name: RESTIC_CACHE_DIR
+                  value: /tmp/cache
+                - name: CLAIM
+                  value: t3state-work-t3code-ssd
+              image: docker.io/restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a
+              name: restic
+              resources:
+                limits:
+                  memory: 2Gi
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+                readOnlyRootFilesystem: true
+              volumeMounts:
+                - mountPath: /etc/restic
+                  name: password
+                  readOnly: true
+                - mountPath: /tmp
+                  name: tmp
+                - mountPath: /source
+                  name: source
+                  readOnly: true
+          restartPolicy: Never
+          securityContext:
+            fsGroup: 1000
+            runAsGroup: 1000
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          volumes:
+            - name: password
+              secret:
+                secretName: work-backup-restic
+            - emptyDir:
+                sizeLimit: 8Gi
+              name: tmp
+            - name: source
+              persistentVolumeClaim:
+                claimName: t3state-work-t3code-ssd
+                readOnly: true
+      ttlSecondsAfterFinished: 1209600
+  schedule: 7 1 * * *
+  startingDeadlineSeconds: 14400
+  successfulJobsHistoryLimit: 2
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: pvc-backup-t3state-work-t3code-0
+  namespace: work
+spec:
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 43200
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app: pvc-backup
+        spec:
+          automountServiceAccountToken: false
+          containers:
+            - args:
+                - >-
+                  restic --retry-lock=30m backup --host "$CLAIM" /source --limit-upload 4000
+
+                  restic --retry-lock=30m forget --host "$CLAIM" --keep-daily 14 --keep-weekly 8
+              command:
+                - /bin/sh
+                - -eu
+                - -c
+              env:
+                - name: B2_ACCOUNT_ID
+                  valueFrom:
+                    secretKeyRef:
+                      key: keyID
+                      name: work-backup-b2
+                - name: B2_ACCOUNT_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      key: appKey
+                      name: work-backup-b2
+                - name: RESTIC_REPOSITORY
+                  valueFrom:
+                    secretKeyRef:
+                      key: repository
+                      name: work-backup-b2
+                - name: RESTIC_PASSWORD_FILE
+                  value: /etc/restic/password
+                - name: RESTIC_CACHE_DIR
+                  value: /tmp/cache
+                - name: CLAIM
+                  value: t3state-work-t3code-0
+              image: docker.io/restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a
+              name: restic
+              resources:
+                limits:
+                  memory: 2Gi
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+                readOnlyRootFilesystem: true
+              volumeMounts:
+                - mountPath: /etc/restic
+                  name: password
+                  readOnly: true
+                - mountPath: /tmp
+                  name: tmp
+                - mountPath: /source
+                  name: source
+                  readOnly: true
+          restartPolicy: Never
+          securityContext:
+            fsGroup: 1000
+            runAsGroup: 1000
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          volumes:
+            - name: password
+              secret:
+                secretName: work-backup-restic
+            - emptyDir:
+                sizeLimit: 8Gi
+              name: tmp
+            - name: source
+              persistentVolumeClaim:
+                claimName: t3state-work-t3code-0
+                readOnly: true
+      ttlSecondsAfterFinished: 1209600
+  schedule: 14 1 * * *
+  startingDeadlineSeconds: 14400
+  successfulJobsHistoryLimit: 2
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: pvc-backup-data-work-t3code-desktop
+  namespace: work
+spec:
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 43200
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app: pvc-backup
+        spec:
+          automountServiceAccountToken: false
+          containers:
+            - args:
+                - >-
+                  restic --retry-lock=30m backup --host "$CLAIM" /source --limit-upload 4000
+
+                  restic --retry-lock=30m forget --host "$CLAIM" --keep-daily 14 --keep-weekly 8
+              command:
+                - /bin/sh
+                - -eu
+                - -c
+              env:
+                - name: B2_ACCOUNT_ID
+                  valueFrom:
+                    secretKeyRef:
+                      key: keyID
+                      name: work-backup-b2
+                - name: B2_ACCOUNT_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      key: appKey
+                      name: work-backup-b2
+                - name: RESTIC_REPOSITORY
+                  valueFrom:
+                    secretKeyRef:
+                      key: repository
+                      name: work-backup-b2
+                - name: RESTIC_PASSWORD_FILE
+                  value: /etc/restic/password
+                - name: RESTIC_CACHE_DIR
+                  value: /tmp/cache
+                - name: CLAIM
+                  value: data-work-t3code-desktop
+              image: docker.io/restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a
+              name: restic
+              resources:
+                limits:
+                  memory: 2Gi
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+                readOnlyRootFilesystem: true
+              volumeMounts:
+                - mountPath: /etc/restic
+                  name: password
+                  readOnly: true
+                - mountPath: /tmp
+                  name: tmp
+                - mountPath: /source
+                  name: source
+                  readOnly: true
+          restartPolicy: Never
+          securityContext:
+            fsGroup: 1000
+            runAsGroup: 1000
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          volumes:
+            - name: password
+              secret:
+                secretName: work-backup-restic
+            - emptyDir:
+                sizeLimit: 8Gi
+              name: tmp
+            - name: source
+              persistentVolumeClaim:
+                claimName: data-work-t3code-desktop
+                readOnly: true
+      ttlSecondsAfterFinished: 1209600
+  schedule: 21 1 * * *
+  startingDeadlineSeconds: 14400
+  successfulJobsHistoryLimit: 2
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: pvc-backup-t3state-work-t3code-desktop
+  namespace: work
+spec:
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 43200
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app: pvc-backup
+        spec:
+          automountServiceAccountToken: false
+          containers:
+            - args:
+                - >-
+                  restic --retry-lock=30m backup --host "$CLAIM" /source --limit-upload 4000
+
+                  restic --retry-lock=30m forget --host "$CLAIM" --keep-daily 14 --keep-weekly 8
+              command:
+                - /bin/sh
+                - -eu
+                - -c
+              env:
+                - name: B2_ACCOUNT_ID
+                  valueFrom:
+                    secretKeyRef:
+                      key: keyID
+                      name: work-backup-b2
+                - name: B2_ACCOUNT_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      key: appKey
+                      name: work-backup-b2
+                - name: RESTIC_REPOSITORY
+                  valueFrom:
+                    secretKeyRef:
+                      key: repository
+                      name: work-backup-b2
+                - name: RESTIC_PASSWORD_FILE
+                  value: /etc/restic/password
+                - name: RESTIC_CACHE_DIR
+                  value: /tmp/cache
+                - name: CLAIM
+                  value: t3state-work-t3code-desktop
+              image: docker.io/restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a
+              name: restic
+              resources:
+                limits:
+                  memory: 2Gi
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+                readOnlyRootFilesystem: true
+              volumeMounts:
+                - mountPath: /etc/restic
+                  name: password
+                  readOnly: true
+                - mountPath: /tmp
+                  name: tmp
+                - mountPath: /source
+                  name: source
+                  readOnly: true
+          restartPolicy: Never
+          securityContext:
+            fsGroup: 1000
+            runAsGroup: 1000
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          volumes:
+            - name: password
+              secret:
+                secretName: work-backup-restic
+            - emptyDir:
+                sizeLimit: 8Gi
+              name: tmp
+            - name: source
+              persistentVolumeClaim:
+                claimName: t3state-work-t3code-desktop
+                readOnly: true
+      ttlSecondsAfterFinished: 1209600
+  schedule: 28 1 * * *
+  startingDeadlineSeconds: 14400
+  successfulJobsHistoryLimit: 2
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: pvc-backup-verify
+  namespace: work
+spec:
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 43200
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app: pvc-backup
+        spec:
+          automountServiceAccountToken: false
+          containers:
+            - args:
+                - >-
+                  week="$(date +%V)"
+
+                  restic --retry-lock=30m check --read-data-subset="$(( (1$week - 100) % 4 + 1 ))/4"
+
+                  restic --retry-lock=30m prune --max-repack-size 2G
+              command:
+                - /bin/sh
+                - -eu
+                - -c
+              env:
+                - name: B2_ACCOUNT_ID
+                  valueFrom:
+                    secretKeyRef:
+                      key: keyID
+                      name: work-backup-b2
+                - name: B2_ACCOUNT_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      key: appKey
+                      name: work-backup-b2
+                - name: RESTIC_REPOSITORY
+                  valueFrom:
+                    secretKeyRef:
+                      key: repository
+                      name: work-backup-b2
+                - name: RESTIC_PASSWORD_FILE
+                  value: /etc/restic/password
+                - name: RESTIC_CACHE_DIR
+                  value: /tmp/cache
+              image: docker.io/restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a
+              name: restic
+              resources:
+                limits:
+                  memory: 2Gi
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+                readOnlyRootFilesystem: true
+              volumeMounts:
+                - mountPath: /etc/restic
+                  name: password
+                  readOnly: true
+                - mountPath: /tmp
+                  name: tmp
+          restartPolicy: Never
+          securityContext:
+            fsGroup: 1000
+            runAsGroup: 1000
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          volumes:
+            - name: password
+              secret:
+                secretName: work-backup-restic
+            - emptyDir:
+                sizeLimit: 8Gi
+              name: tmp
+      ttlSecondsAfterFinished: 1209600
+  schedule: 0 16 * * 6
+  startingDeadlineSeconds: 14400
+  successfulJobsHistoryLimit: 2
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: work-vm-restore-drill
+  namespace: work
+spec:
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 43200
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app: pvc-backup
+        spec:
+          automountServiceAccountToken: false
+          containers:
+            - args:
+                - >-
+                  snapshots="$(restic --retry-lock=30m snapshots --json --host work-docker-vm --latest 1)"
+
+                  snapshot="$(printf "%s\n" "$snapshots" | jq -ec '.[0] // error("no Work VM snapshot")')"
+
+                  id="$(printf "%s\n" "$snapshot" | jq -er .id)"
+
+                  timestamp="$(printf "%s\n" "$snapshot" | jq -er '.time | sub("\\.[0-9]+"; "") | fromdateiso8601')"
+
+                  age="$(($(date -u +%s) - timestamp))"
+
+                  if [ "$age" -lt 0 ] || [ "$age" -ge 129600 ]; then echo "Work VM snapshot is not fresh (<36 hours)" >&2; exit 1; fi
+
+                  image="$(printf "%s\n" "$snapshot" | jq -er '.paths | if length == 1 then .[0] | select(endswith("/backup-staging/work-docker-vm.qcow2")) else empty end')"
+
+                  restic --retry-lock=30m check --read-data-subset=1/4
+
+                  set -o pipefail
+
+                  status=0; restic --no-lock dump "$id" "$image" | head -c 512 > /verify/header || status=$?
+
+                  case "$status" in 0|141) ;; *) exit "$status";; esac
+
+                  test "$(wc -c < /verify/header)" -eq 512
+
+                  test "$(od -An -t x1 -N 4 /verify/header | tr -d '[:space:]')" = 514649fb
+
+                  echo "Work VM snapshot and QCOW2 header verified"
+              command:
+                - /bin/sh
+                - -eu
+                - -c
+              env:
+                - name: B2_ACCOUNT_ID
+                  valueFrom:
+                    secretKeyRef:
+                      key: keyID
+                      name: work-backup-b2
+                - name: B2_ACCOUNT_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      key: appKey
+                      name: work-backup-b2
+                - name: RESTIC_REPOSITORY
+                  valueFrom:
+                    secretKeyRef:
+                      key: repository
+                      name: work-backup-b2
+                - name: RESTIC_PASSWORD_FILE
+                  value: /etc/restic/password
+                - name: RESTIC_CACHE_DIR
+                  value: /tmp/cache
+              image: docker.io/restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a
+              name: restic
+              resources:
+                limits:
+                  memory: 2Gi
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+                readOnlyRootFilesystem: true
+              volumeMounts:
+                - mountPath: /etc/restic
+                  name: password
+                  readOnly: true
+                - mountPath: /tmp
+                  name: tmp
+                - mountPath: /verify
+                  name: verify
+          restartPolicy: Never
+          securityContext:
+            fsGroup: 1000
+            runAsGroup: 1000
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          volumes:
+            - name: password
+              secret:
+                secretName: work-backup-restic
+            - emptyDir:
+                sizeLimit: 8Gi
+              name: tmp
+            - emptyDir:
+                sizeLimit: 1Mi
+              name: verify
+      ttlSecondsAfterFinished: 1209600
+  schedule: 30 4 * * *
+  startingDeadlineSeconds: 21600
+  successfulJobsHistoryLimit: 2

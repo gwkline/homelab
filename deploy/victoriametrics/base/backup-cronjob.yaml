@@ -1,0 +1,124 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  labels:
+    app: victoriametrics-backup
+  name: victoriametrics-backup
+  namespace: agents
+spec:
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 10800
+      backoffLimit: 2
+      template:
+        metadata:
+          labels:
+            app: victoriametrics-backup
+        spec:
+          automountServiceAccountToken: false
+          containers:
+            - args:
+                - >
+                  set -eu
+
+                  api=http://victoriametrics.agents.svc:8428/snapshot
+
+                  response=$(wget -qO- -T 60 --post-data="" "$api/create")
+
+                  snapshot=$(printf "%s" "$response" | jq -er 'select(.status == "ok") | .snapshot | select(test("^[0-9A-Za-z-]+$"))')
+
+                  cleanup() {
+                    status=$?
+                    if ! response=$(wget -qO- -T 60 --post-data="" "$api/delete?snapshot=$snapshot") ||
+                       ! printf "%s" "$response" | jq -e '.status == "ok"' >/dev/null; then
+                      echo "Could not delete VictoriaMetrics snapshot $snapshot" >&2
+                      exit 1
+                    fi
+                    exit "$status"
+                  }
+
+                  trap cleanup EXIT
+
+                  trap 'exit 1' HUP INT TERM
+
+                  restic init 2>/dev/null || true
+
+                  restic backup --host victoriametrics --limit-upload 4000 --stdin-from-command --stdin-filename data.tar -- tar -chf - -C "/data/snapshots/$snapshot" .
+
+                  restic forget --host victoriametrics --keep-within 90d --prune
+              command:
+                - /bin/sh
+                - -c
+              env:
+                - name: B2_ACCOUNT_ID
+                  valueFrom:
+                    secretKeyRef:
+                      key: keyID
+                      name: victoriametrics-backup-b2
+                - name: B2_ACCOUNT_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      key: appKey
+                      name: victoriametrics-backup-b2
+                - name: RESTIC_REPOSITORY
+                  value: b2:gwkline-homelab-nas:/restic-victoriametrics
+                - name: RESTIC_PASSWORD_FILE
+                  value: /etc/restic/password
+                - name: RESTIC_CACHE_DIR
+                  value: /cache
+              image: docker.io/restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a
+              name: restic
+              resources:
+                limits:
+                  cpu: "2"
+                  memory: 1Gi
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+                readOnlyRootFilesystem: true
+              volumeMounts:
+                - mountPath: /cache
+                  name: cache
+                - mountPath: /data
+                  name: data
+                  readOnly: true
+                - mountPath: /etc/restic
+                  name: restic-password
+                  readOnly: true
+                - mountPath: /tmp
+                  name: tmp
+          restartPolicy: Never
+          securityContext:
+            fsGroup: 1000
+            fsGroupChangePolicy: OnRootMismatch
+            runAsGroup: 1000
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          volumes:
+            - emptyDir:
+                sizeLimit: 1Gi
+              name: cache
+            - name: data
+              persistentVolumeClaim:
+                claimName: data-victoriametrics-0
+                readOnly: true
+            - name: restic-password
+              secret:
+                items:
+                  - key: password
+                    path: password
+                secretName: victoriametrics-backup-restic
+            - emptyDir: {}
+              name: tmp
+  schedule: 57 3 * * *
+  startingDeadlineSeconds: 60
+  successfulJobsHistoryLimit: 3

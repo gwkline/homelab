@@ -1,0 +1,11 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: hermes
+  namespace: agents
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: hermes
+  unhealthyPodEvictionPolicy: AlwaysAllow

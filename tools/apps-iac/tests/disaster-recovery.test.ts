@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import {
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
@@ -40,41 +41,57 @@ const resource = (objects: readonly KubeObject[], id: string) => {
   assert.isDefined(object, id);
   return object;
 };
-const jobContainer = Schema.decodeUnknownSync(
+const scriptContainer = Schema.Struct({
+  name: Schema.String,
+  args: Schema.Tuple([Schema.String]),
+  command: Schema.NonEmptyArray(Schema.String),
+  env: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        name: Schema.String,
+        value: Schema.optionalKey(Schema.String),
+        valueFrom: Schema.optionalKey(Schema.Unknown),
+      })
+    )
+  ),
+});
+const podSpec = Schema.decodeUnknownSync(
   Schema.Struct({
     jobTemplate: Schema.Struct({
       spec: Schema.Struct({
         template: Schema.Struct({
           spec: Schema.Struct({
-            containers: Schema.Tuple([
-              Schema.Struct({
-                args: Schema.Tuple([Schema.String]),
-                command: Schema.NonEmptyArray(Schema.String),
-                env: Schema.optionalKey(
-                  Schema.Array(
-                    Schema.Struct({
-                      name: Schema.String,
-                      value: Schema.optionalKey(Schema.String),
-                      valueFrom: Schema.optionalKey(Schema.Unknown),
-                    })
-                  )
-                ),
-              }),
-            ]),
+            containers: Schema.Array(scriptContainer),
+            initContainers: Schema.optionalKey(Schema.Array(scriptContainer)),
+            volumes: Schema.Array(Schema.Unknown),
           }),
         }),
       }),
     }),
   })
 );
-const containerFor = (job: KubeObject) =>
-  jobContainer(job.spec).jobTemplate.spec.template.spec.containers[0];
+const podFor = (job: KubeObject) =>
+  podSpec(job.spec).jobTemplate.spec.template.spec;
+const containerFor = (job: KubeObject, name: string) => {
+  const { containers, initContainers = [] } = podFor(job);
+  const container = [...initContainers, ...containers].find(
+    (item) => item.name === name
+  );
+  assert.isDefined(container, name);
+  return container;
+};
 
-const runJob = (job: KubeObject, directory: string, fixture: string) => {
-  const { args, command } = containerFor(job);
+const runContainer = (
+  job: KubeObject,
+  name: string,
+  directory: string,
+  fixture: string
+) => {
+  const { args, command } = containerFor(job, name);
   expect(command).toEqual(["/bin/sh", "-eu", "-c"]);
-  // Substitute only the mounted volume path and external PostgreSQL commands.
-  const script = args[0].replaceAll("/backup/", "./");
+  const script = args[0]
+    .replaceAll("/backup/", "./backup/")
+    .replaceAll("/tmp/", "./tmp/");
   const result = spawnSync(
     command[0],
     [...command.slice(1), `${fixture}\n${script}`],
@@ -96,7 +113,41 @@ pg_dump() {
   [ "$1" = --format=custom ] || return 2
   case "$2" in --file=*) printf '%s\n' "$archive" > "\${2#--file=}" ;; *) return 2 ;; esac
 }
-pg_restore() { [ "$1" = --list ] && [ "$(cat "$2")" = fixture-archive ]; }
+pg_restore() {
+  case "$*" in
+    "--list "*) [ "$(cat "$2")" = fixture-archive ] ;;
+    "--exit-on-error --no-owner --no-privileges --dbname=knowledge_restore "*)
+      [ -f ./tmp/database ] && [ "$(cat "$5")" = fixture-archive ] &&
+        cp "$5" ./tmp/restored ;;
+    *) return 2 ;;
+  esac
+}
+initdb() { mkdir "\${1#--pgdata=}"; }
+pg_ctl() { :; }
+createdb() { [ "$1" = knowledge_restore ] && touch ./tmp/database; }
+psql() {
+  [ "$*" = "--no-psqlrc --dbname=knowledge_restore --set=ON_ERROR_STOP=1 --command=SELECT count(*) FROM public.document_version; SELECT count(*) FROM public.ingest_job;" ] &&
+    [ "$(cat ./tmp/restored)" = fixture-archive ]
+}
+`;
+
+const fakeRestic = `
+repository=../repository
+restic() {
+  case "$*" in
+    'cat config') [ -d "$repository" ] ;;
+    init) mkdir "$repository" ;;
+    '--retry-lock=15m backup --host pg-primary --stdin --stdin-filename knowledge.dump')
+      cat > "$repository/knowledge.dump" ;;
+    '--retry-lock=15m forget --keep-daily 30 --keep-weekly 8 --prune')
+      [ -s "$repository/knowledge.dump" ] ;;
+    '--retry-lock=15m restore latest --host pg-primary --verify --target '*)
+      [ -s "$repository/knowledge.dump" ] || return 1
+      mkdir -p "$8"
+      cp "$repository/knowledge.dump" "$8/knowledge.dump" ;;
+    *) return 2 ;;
+  esac
+}
 `;
 
 layer(Live, { timeout: "60 seconds" })(
@@ -143,7 +194,7 @@ layer(Live, { timeout: "60 seconds" })(
     );
 
     test.effect(
-      "shares the backup claim while giving the manual restore drill read-only access",
+      "keeps a local backup claim but runs the scheduled restore drill from offsite",
       () =>
         Effect.gen(function* () {
           const objects = (yield* renderApps(options)).flat();
@@ -158,13 +209,9 @@ layer(Live, { timeout: "60 seconds" })(
             concurrencyPolicy: "Forbid",
             jobTemplate: { spec: { backoffLimit: 2 } },
           });
-          for (const [id, readOnly] of [
-            [backup, false],
-            [cleanup, false],
-            [drill, true],
-          ] as const) {
+          for (const id of [backup, cleanup]) {
             const job = resource(objects, id);
-            if (id !== backup) {
+            if (id === cleanup) {
               expect(job.spec).toMatchObject({
                 suspend: true,
                 jobTemplate: {
@@ -186,17 +233,15 @@ layer(Live, { timeout: "60 seconds" })(
                           name: "backup",
                           persistentVolumeClaim: {
                             claimName: "pg-backup",
-                            ...(readOnly && { readOnly: true }),
                           },
                         },
                       ]),
-                      containers: [
+                      [id === backup ? "initContainers" : "containers"]: [
                         expect.objectContaining({
                           volumeMounts: expect.arrayContaining([
                             {
                               name: "backup",
                               mountPath: "/backup",
-                              ...(readOnly && { readOnly: true }),
                             },
                           ]),
                         }),
@@ -207,12 +252,73 @@ layer(Live, { timeout: "60 seconds" })(
               },
             });
           }
+          const backupJob = resource(objects, backup);
+          expect(backupJob.spec).toMatchObject({
+            jobTemplate: {
+              spec: {
+                template: {
+                  spec: {
+                    containers: [
+                      expect.objectContaining({
+                        name: "upload",
+                        volumeMounts: expect.arrayContaining([
+                          {
+                            name: "backup",
+                            mountPath: "/backup",
+                            readOnly: true,
+                          },
+                        ]),
+                      }),
+                    ],
+                  },
+                },
+              },
+            },
+          });
+          const restoreJob = resource(objects, drill);
+          expect(restoreJob.spec).toMatchObject({
+            concurrencyPolicy: "Forbid",
+            schedule: "0 5 * * *",
+            jobTemplate: {
+              spec: {
+                activeDeadlineSeconds: expect.any(Number),
+                backoffLimit: 0,
+                template: { spec: { restartPolicy: "Never" } },
+              },
+            },
+          });
+          expect(restoreJob.spec).not.toMatchObject({ suspend: true });
+          const restorePod = podFor(restoreJob);
+          expect(restorePod.volumes).not.toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                persistentVolumeClaim: expect.anything(),
+              }),
+            ])
+          );
+          expect(restorePod.initContainers?.map(({ name }) => name)).toEqual([
+            "download",
+          ]);
+          expect(restorePod.containers.map(({ name }) => name)).toEqual([
+            "restore-dump",
+          ]);
+          expect(containerFor(restoreJob, "restore-dump").env).toBeUndefined();
+          const repository = (job: KubeObject, name: string) =>
+            containerFor(job, name).env?.find(
+              (item) => item.name === "RESTIC_REPOSITORY"
+            );
+          expect(repository(backupJob, "upload")?.value).toMatch(
+            /^b2:[^\s]+$/u
+          );
+          expect(repository(restoreJob, "download")).toEqual(
+            repository(backupJob, "upload")
+          );
         }),
       60_000
     );
 
     test.effect(
-      "publishes a readable backup for a fresh drill, but not a corrupt dump",
+      "restores an offsite backup into fresh scratch storage without the source claim",
       () =>
         Effect.gen(function* () {
           const objects = (yield* renderApps(options)).flat();
@@ -222,37 +328,86 @@ layer(Live, { timeout: "60 seconds" })(
             path.join(tmpdir(), "alchemy-pg-drill-")
           );
           const dump = "knowledge-20261230123059.dump";
+          const writer = path.join(directory, "writer");
+          const reader = path.join(directory, "reader");
+          const claimDir = path.join(writer, "backup");
+          const repository = path.join(directory, "repository");
+          const snapshot = path.join(repository, "knowledge.dump");
           try {
+            mkdirSync(claimDir, { recursive: true });
+            mkdirSync(path.join(writer, "tmp"));
+            mkdirSync(path.join(reader, "tmp"), { recursive: true });
             writeFileSync(
-              path.join(directory, "knowledge-20261231123059.dump.tmp"),
+              path.join(claimDir, "knowledge-20261231123059.dump.tmp"),
               "fixture-archive"
             );
-            const empty = runJob(restoreJob, directory, fakePg);
-            expect(empty.status).toBe(1);
-            expect(empty.stdout).toContain("No completed backup dump found");
             expect(
-              runJob(backupJob, directory, `${fakePg}\narchive=fixture-archive`)
-                .status
-            ).toBe(0);
-            expect(runJob(restoreJob, directory, fakePg)).toMatchObject({
-              status: 0,
-              stdout: expect.stringContaining(dump),
-            });
-            expect(readFileSync(path.join(directory, dump), "utf-8")).toBe(
-              "fixture-archive\n"
-            );
-            expect(readdirSync(directory)).not.toContain(`${dump}.tmp`);
-            expect(
-              runJob(backupJob, directory, `${fakePg}\narchive=corrupt`).status
+              runContainer(restoreJob, "download", reader, fakeRestic).status
             ).toBe(1);
-            expect(readFileSync(path.join(directory, dump), "utf-8")).toBe(
+            const empty = runContainer(
+              restoreJob,
+              "restore-dump",
+              reader,
+              fakePg
+            );
+            expect(empty.status).toBe(1);
+            expect(empty.stdout).toContain(
+              "No completed offsite backup dump found"
+            );
+            expect(
+              runContainer(
+                backupJob,
+                "pg-backup",
+                writer,
+                `${fakePg}\narchive=fixture-archive`
+              ).status
+            ).toBe(0);
+            expect(readFileSync(path.join(claimDir, dump), "utf-8")).toBe(
               "fixture-archive\n"
             );
-            writeFileSync(
-              path.join(directory, "knowledge-20261231123059.dump"),
-              "corrupt"
+            expect(readdirSync(claimDir)).not.toContain(`${dump}.tmp`);
+            expect(
+              runContainer(backupJob, "upload", writer, fakeRestic).status
+            ).toBe(0);
+            expect(
+              runContainer(
+                backupJob,
+                "pg-backup",
+                writer,
+                `${fakePg}\narchive=corrupt`
+              ).status
+            ).toBe(1);
+            expect(readFileSync(path.join(claimDir, dump), "utf-8")).toBe(
+              "fixture-archive\n"
             );
-            const corrupt = runJob(restoreJob, directory, fakePg);
+            rmSync(writer, { recursive: true });
+            expect(readFileSync(snapshot, "utf-8")).toBe("fixture-archive\n");
+            expect(
+              runContainer(restoreJob, "download", reader, fakeRestic).status
+            ).toBe(0);
+            expect(
+              runContainer(restoreJob, "restore-dump", reader, fakePg)
+            ).toMatchObject({
+              status: 0,
+              stdout: expect.stringContaining(
+                "Scratch database restore succeeded"
+              ),
+            });
+            expect(
+              readFileSync(path.join(reader, "tmp/restored"), "utf-8")
+            ).toBe("fixture-archive\n");
+            rmSync(path.join(reader, "tmp"), { recursive: true });
+            mkdirSync(path.join(reader, "tmp"));
+            writeFileSync(snapshot, "corrupt");
+            expect(
+              runContainer(restoreJob, "download", reader, fakeRestic).status
+            ).toBe(0);
+            const corrupt = runContainer(
+              restoreJob,
+              "restore-dump",
+              reader,
+              fakePg
+            );
             expect(corrupt.status).toBe(1);
             expect(corrupt.stdout).toBe("");
           } finally {
@@ -267,13 +422,19 @@ layer(Live, { timeout: "60 seconds" })(
       () =>
         Effect.gen(function* () {
           const objects = (yield* renderApps(options)).flat();
-          const writer = containerFor(resource(objects, nas));
-          const reader = containerFor(resource(objects, nasVerify));
+          const writer = containerFor(resource(objects, nas), "restic");
+          const verifyJob = resource(objects, nasVerify);
+          const reader = containerFor(verifyJob, "restic");
           expect(writer.args[0]).toMatch(
             /set -eu[\s\S]*restic backup \/nas[\s\S]*restic forget/u
           );
           expect(reader.args[0]).toMatch(
-            /set -eu\s+restic check --read-data-subset=\S+[^\n]*\nrestic prune/u
+            /set -eu\s+restic --retry-lock=30m check --read-data-subset=\S+[^\n]*\nrestic --retry-lock=30m prune/u
+          );
+          expect(podFor(verifyJob).volumes).not.toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({ hostPath: expect.anything() }),
+            ])
           );
           for (const [name, source] of [
             [
