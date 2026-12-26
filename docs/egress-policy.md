@@ -34,7 +34,7 @@ The canary runs the bundled Effect TCP check from a ConfigMap in the work namesp
 
 A sandbox pod must reach DNS, GitHub (git, codeload, API), a package registry, and a model API.
 
-From the repository root, use Node.js 24, run `npm ci`, and have `kubectl` on your PATH. Select the cluster explicitly:
+From the repository root, use Node.js 24, run `bun install --frozen-lockfile`, and have `kubectl` on your PATH. Select the cluster explicitly:
 
 ```sh
 KUBECONFIG="$HOME/kubeconfig-homelab" npm --prefix tools/egress-smoke run launch

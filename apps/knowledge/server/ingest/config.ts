@@ -283,8 +283,7 @@ export const ingestConfigFromEnv = (
 ): Effect.Effect<IngestConfig, IngestConfigError> =>
   Effect.suspend(() => Effect.fromResult(buildIngestConfig(env)));
 
-// The synchronous loader the current Hono entrypoint calls. It keeps the old
-// throw-until-replaced contract; new code uses ingestConfigFromEnv.
+// Synchronous adapter for callers outside the Effect runtime.
 export const configFromEnv = (
   env: Record<string, string | undefined>
 ): IngestConfig => {

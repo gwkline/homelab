@@ -28,6 +28,7 @@ spec:
           - cloudbeaver
           - console-actions
           - executor
+          - executor-backup
           - grafana
           - headlamp
           - hermes

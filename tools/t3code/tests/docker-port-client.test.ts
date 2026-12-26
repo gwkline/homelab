@@ -207,16 +207,20 @@ it("relays only on loopback, recovers across attempts, requires the configured C
   writeFileSync(file("ports.json"), JSON.stringify([port]));
   const { child, exit } = launch();
   try {
+    // Node's startup of the wrapper can outlast poll's 1s default on a busy runner.
     await expect
-      .poll(async () => {
-        try {
-          const local = await connect(port);
-          await closed(local);
-          return "closed";
-        } catch {
-          return "not ready";
-        }
-      })
+      .poll(
+        async () => {
+          try {
+            const local = await connect(port);
+            await closed(local);
+            return "closed";
+          } catch {
+            return "not ready";
+          }
+        },
+        { timeout: 5000 }
+      )
       .toBe("closed");
     await expect(connect(port, "127.0.0.2")).rejects.toMatchObject({
       code: "ECONNREFUSED",

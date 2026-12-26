@@ -9,8 +9,24 @@ import { assert } from "vitest";
 const FAKE_DOCKER = `#!/bin/sh
 printf '%s\\n' "$*" >> "$DOCKER_LOG"
 case "$*" in *"$FAIL_ON"*) exit 1 ;; esac
+if [ -n "$PULL_FAILURE" ]; then
+  case "$*" in
+    "image inspect ghcr.io/immich-app/immich-server:"*) exit 1 ;;
+    "pull -q ghcr.io/immich-app/immich-server:"*)
+      case "$PULL_FAILURE" in
+        permanent)
+          echo "error from registry: manifest unknown" >&2
+          exit 1 ;;
+        transient-once)
+          if [ -f "$DOCKER_LOG.retried" ]; then exit 0; fi
+          touch "$DOCKER_LOG.retried" ;;
+      esac
+      echo "error from registry: retry-after: 414.967µs, allowed: 44000/minute" >&2
+      exit 1 ;;
+  esac
+fi
 case "$1" in
-  create) wc -l < "$DOCKER_LOG" | sed 's/^ */id/' ;;
+  create) echo "created id$$" >> "$DOCKER_LOG"; echo "id$$" ;;
   inspect) echo true ;;
   exec)
     case "$*" in
@@ -23,7 +39,7 @@ case "$1" in
 esac
 `;
 
-const verify = (failOn: string) =>
+const verify = (failOn: string, pullFailure = "") =>
   Effect.gen(function* runRuntime() {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -40,6 +56,9 @@ const verify = (failOn: string) =>
             DOCKER_LOG: log,
             FAIL_ON: failOn,
             PATH: `${root}:${process.env.PATH}`,
+            PHOTOS_PREFETCH_DIR: root,
+            PHOTOS_PULL_RETRY_BASE_MS: "10",
+            PULL_FAILURE: pullFailure,
           },
           extendEnv: true,
         }
@@ -56,6 +75,56 @@ const verify = (failOn: string) =>
 const count = (calls: readonly string[], pattern: RegExp) =>
   calls.filter((call) => pattern.test(call)).length;
 
+const assertCleanedUp = (calls: readonly string[]) => {
+  const ids = (prefix: string) =>
+    calls
+      .filter((call) => call.startsWith(prefix))
+      .map((call) => call.slice(prefix.length))
+      .toSorted();
+  assert.deepStrictEqual(ids("rm -fv "), ids("created "));
+  assert.match(calls.at(-1) ?? "", /^network rm /u);
+};
+
+const immichPull = /^pull -q ghcr\.io\/immich-app\/immich-server:/u;
+
+it.live(
+  "retries a transient image pull failure and runs the smoke test",
+  () =>
+    Effect.gen(function* retriesPull() {
+      const { calls, code, output } = yield* verify(
+        "never-matches",
+        "transient-once"
+      );
+      assert.strictEqual(code, 0, output);
+      assert.strictEqual(count(calls, immichPull), 2);
+      assert.match(output, /Fresh Photos stack verified/u);
+      assertCleanedUp(calls);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  30_000
+);
+
+for (const [failure, attempts, diagnostic] of [
+  ["transient", 4, /retry-after: 414\.967µs, allowed: 44000\/minute/u],
+  ["permanent", 1, /manifest unknown/u],
+] as const) {
+  it.live(
+    `cleans up after a ${failure} image pull failure (${attempts} attempts)`,
+    () =>
+      Effect.gen(function* pullFails() {
+        const { calls, code, output } = yield* verify("never-matches", failure);
+        assert.strictEqual(code, 1, output);
+        assert.strictEqual(count(calls, immichPull), attempts);
+        assert.match(
+          output,
+          /docker pull ghcr\.io\/immich-app\/immich-server:\S+ exited with code 1:/u
+        );
+        assert.match(output, diagnostic);
+        assertCleanedUp(calls);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    30_000
+  );
+}
+
 it.live(
   "backs up, restores into a fresh stack and removes everything",
   () =>
@@ -63,6 +132,10 @@ it.live(
       const { calls, code, output } = yield* verify("never-matches");
       assert.strictEqual(code, 0, output);
       assert.match(output, /Fresh Photos stack verified/u);
+      assert.match(
+        output,
+        /Photos runtime timings: .*restored sharing=\d+\.\d+s/u
+      );
       assert.deepStrictEqual(
         calls
           .filter((call) => call.includes("/tmp/smoke/sharing.ts"))
@@ -72,6 +145,17 @@ it.live(
       assert.match(
         calls.find((call) => call.includes("pg_restore")) ?? "",
         /^exec -i \S+ sh -c umask 077; cat > \/tmp\/db\.dump && pg_restore -U postgres --jobs=2 --exit-on-error -d immich \/tmp\/db\.dump$/u
+      );
+      assert.strictEqual(
+        count(
+          calls,
+          /^create .* ghcr\.io\/immich-app\/postgres:\S+ postgres -c config_file=\/etc\/postgresql\/postgresql\.conf -c fsync=off -c synchronous_commit=off -c full_page_writes=off$/u
+        ),
+        2
+      );
+      assert.strictEqual(
+        count(calls, /^exec \S+ pg_dump -U postgres -Fc -Z 0 immich$/u),
+        1
       );
       assert.strictEqual(count(calls, /^create /u), 6);
       assert.strictEqual(count(calls, /^rm -fv /u), 6);
@@ -107,8 +191,7 @@ for (const [name, failOn] of [
           count(calls, /^exec .* \/tmp\/smoke\/sharing\.ts restored$/u),
           0
         );
-        assert.strictEqual(count(calls, /^rm -fv /u), 4);
-        assert.match(calls.at(-1) ?? "", /^network rm /u);
+        assertCleanedUp(calls);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     30_000
   );
