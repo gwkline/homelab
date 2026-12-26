@@ -4,7 +4,7 @@ An [Alchemy v2](https://v2.alchemy.run) stack for the [home core set](../../docs
 
 The [typed Postgres manifests](../../deploy/postgres/manifests.ts) define the Cluster, backup PVC and the backup file's CronJobs and NetworkPolicy. The apps stack uses those bodies with Kustomize labels; `render-manifests` checks their committed YAML for drift. The CNPG operator remains in [bootstrap-iac](../bootstrap-iac).
 
-With Node 24 and kubectl installed, after `npm ci`:
+With Node 24 and kubectl installed, after `bun install --frozen-lockfile`:
 
 ```sh
 KUBECONFIG=~/kubeconfig-homelab npm run plan -w @homelab/apps-iac
@@ -27,7 +27,7 @@ Run the render and deployer-boundary tests with `npm test -w @homelab/apps-iac`.
 
 ## Deployer PostgresState spike
 
-With Node 24, Docker, Kind and kubectl, after `npm ci`:
+With Node 24, Docker, Kind and kubectl, after `bun install --frozen-lockfile`:
 
 ```sh
 npm run verify:deployer-pg -w @homelab/apps-iac

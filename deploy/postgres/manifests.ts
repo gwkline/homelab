@@ -7,6 +7,8 @@ const namespace = "database";
 const clusterName = "pg-primary";
 const backupName = "pg-backup";
 const ownerSecret = `${clusterName}-knowledge-owner`;
+const priorityClassName = "homelab-platform";
+const hostnameTopology = "kubernetes.io/hostname";
 
 // Match the operand pin in base/cluster-image-catalog.yaml.
 // renovate: datasource=docker depName=ghcr.io/cloudnative-pg/postgresql
@@ -151,7 +153,9 @@ const cluster = {
   metadata: { name: clusterName, namespace },
   spec: {
     affinity: {
-      nodeSelector: { "node-role.kubernetes.io/control-plane": "true" },
+      enablePodAntiAffinity: true,
+      podAntiAffinityType: "preferred",
+      topologyKey: hostnameTopology,
     },
     backup: {
       barmanObjectStore: {
@@ -174,11 +178,11 @@ const cluster = {
       major: 18,
       name: "postgresql-minimal-trixie",
     },
-    instances: 1,
+    instances: 3,
     managed: {
       roles: [
         {
-          connectionLimit: 20,
+          connectionLimit: 40,
           login: true,
           name: "knowledge_owner",
           passwordSecret: { name: ownerSecret },
@@ -197,9 +201,11 @@ const cluster = {
           name: "pg-textsearch",
         },
       ],
+      parameters: { statement_timeout: "5s" },
       shared_preload_libraries: ["pg_textsearch"],
+      synchronous: { dataDurability: "preferred", method: "any", number: 1 },
     },
-    priorityClassName: "homelab-platform",
+    priorityClassName,
     resources: {
       limits: { memory: "2Gi" },
       requests: { cpu: "250m", memory: "1Gi" },
@@ -207,6 +213,61 @@ const cluster = {
     storage: { size: "20Gi", storageClass: "local-path" },
   },
 } as const;
+
+const pooler = (type: "rw" | "ro") => {
+  const name = `${clusterName}-pooler-${type}`;
+  const metadata = { name, namespace };
+  const selector = { matchLabels: { "cnpg.io/poolerName": name } };
+  return [
+    {
+      apiVersion: "postgresql.cnpg.io/v1",
+      kind: "Pooler",
+      metadata,
+      spec: {
+        cluster: { name: clusterName },
+        instances: 2,
+        pgbouncer: {
+          parameters: {
+            default_pool_size: "10",
+            ignore_startup_parameters: "statement_timeout",
+            max_client_conn: "200",
+            max_prepared_statements: "100",
+          },
+          poolMode: "transaction",
+        },
+        template: {
+          spec: {
+            containers: [
+              {
+                name: "pgbouncer",
+                resources: {
+                  limits: { memory: "256Mi" },
+                  requests: { cpu: "50m", memory: "64Mi" },
+                },
+              },
+            ],
+            priorityClassName,
+            topologySpreadConstraints: [
+              {
+                labelSelector: selector,
+                maxSkew: 1,
+                topologyKey: hostnameTopology,
+                whenUnsatisfiable: "ScheduleAnyway",
+              },
+            ],
+          },
+        },
+        type,
+      },
+    },
+    {
+      apiVersion: "policy/v1",
+      kind: "PodDisruptionBudget",
+      metadata,
+      spec: { minAvailable: 1, selector },
+    },
+  ] as const;
+};
 
 export const manifests = {
   "backup.yaml": [
@@ -248,7 +309,10 @@ export const manifests = {
                   matchLabels: { "kubernetes.io/metadata.name": namespace },
                 },
                 podSelector: {
-                  matchLabels: { "cnpg.io/cluster": clusterName },
+                  matchLabels: {
+                    "cnpg.io/cluster": clusterName,
+                    "cnpg.io/podRole": "instance",
+                  },
                 },
               },
             ],
@@ -364,4 +428,5 @@ export const manifests = {
       },
     },
   ],
+  "pooler.yaml": [...pooler("rw"), ...pooler("ro")],
 } satisfies ManifestBundle;

@@ -437,6 +437,16 @@ const PodSpec = Struct({
       })
     )
   ),
+  topologySpreadConstraints: optional(
+    List(
+      Struct({
+        labelSelector: Selector,
+        maxSkew: Int,
+        topologyKey: String,
+        whenUnsatisfiable: Schema.Literals(["DoNotSchedule", "ScheduleAnyway"]),
+      })
+    )
+  ),
   volumes: optional(
     List(
       Schema.Union([
@@ -498,6 +508,12 @@ const Deployment = resource("apps/v1", "Deployment", {
     ...workloadFields,
   }),
 });
+const PodDisruptionBudget = resource("policy/v1", "PodDisruptionBudget", {
+  spec: Schema.Union([
+    Struct({ maxUnavailable: Int, selector: Selector }),
+    Struct({ minAvailable: Schema.Union([Int, String]), selector: Selector }),
+  ]),
+});
 const StatefulSet = resource("apps/v1", "StatefulSet", {
   spec: Struct({
     replicas: Int,
@@ -536,7 +552,12 @@ const cnpgApi = "postgresql.cnpg.io";
 const CnpgSecretKeyRef = Struct({ key: String, name: String });
 const CnpgCluster = resource(`${cnpgApi}/v1`, "Cluster", {
   spec: Struct({
-    affinity: Struct({ nodeSelector: StringMap }),
+    affinity: Struct({
+      enablePodAntiAffinity: optional(Boolean),
+      nodeSelector: optional(StringMap),
+      podAntiAffinityType: optional(Schema.Literals(["preferred", "required"])),
+      topologyKey: optional(String),
+    }),
     backup: optional(
       Struct({
         barmanObjectStore: Struct({
@@ -576,7 +597,15 @@ const CnpgCluster = resource(`${cnpgApi}/v1`, "Cluster", {
       extensions: List(
         Struct({ image: optional(Struct({ reference: String })), name: String })
       ),
+      parameters: optional(StringMap),
       shared_preload_libraries: Strings,
+      synchronous: optional(
+        Struct({
+          dataDurability: Schema.Literals(["required", "preferred"]),
+          method: Schema.Literals(["any", "first"]),
+          number: Int,
+        })
+      ),
     }),
     priorityClassName: String,
     resources: Resources,
@@ -592,6 +621,37 @@ const CnpgScheduledBackup = resource(`${cnpgApi}/v1`, "ScheduledBackup", {
     method: Literal("barmanObjectStore"),
     schedule: String,
     target: Schema.Literals(["primary", "prefer-standby"]),
+  }),
+});
+
+const CnpgPooler = resource(`${cnpgApi}/v1`, "Pooler", {
+  spec: Struct({
+    cluster: Struct({ name: String }),
+    instances: Int,
+    pgbouncer: Struct({
+      parameters: StringMap,
+      poolMode: Schema.Literals(["session", "transaction", "statement"]),
+    }),
+    template: Struct({
+      spec: Struct({
+        containers: Schema.NonEmptyArray(
+          Struct({ name: String, resources: Resources })
+        ),
+        priorityClassName: String,
+        topologySpreadConstraints: List(
+          Struct({
+            labelSelector: Selector,
+            maxSkew: Int,
+            topologyKey: String,
+            whenUnsatisfiable: Schema.Literals([
+              "DoNotSchedule",
+              "ScheduleAnyway",
+            ]),
+          })
+        ),
+      }),
+    }),
+    type: Schema.Literals(["rw", "ro", "r"]),
   }),
 });
 
@@ -636,11 +696,13 @@ const Manifest = Schema.Union([
   ValidatingAdmissionPolicyBinding,
   PriorityClass,
   Deployment,
+  PodDisruptionBudget,
   StatefulSet,
   DaemonSet,
   CronJob,
   CnpgCluster,
   CnpgScheduledBackup,
+  CnpgPooler,
   ClusterImagePolicy,
 ]);
 export const ManifestDocuments = Schema.NonEmptyArray(Manifest);

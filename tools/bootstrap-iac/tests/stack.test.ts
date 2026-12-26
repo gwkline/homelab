@@ -1,10 +1,11 @@
 import { NodeServices } from "@effect/platform-node";
-import { assert, expect, layer } from "@effect/vitest";
+import { assert, expect, it, layer } from "@effect/vitest";
+import { Process } from "@homelab/process";
 import { ProcessLive } from "@homelab/process/live";
 import { Context, Effect, Layer } from "effect";
 
 import { deployerTargets } from "../../apps-iac/src/deployer-boundary.ts";
-import { helmCommand } from "../src/actions.ts";
+import { helmCommand, waitForCrds } from "../src/actions.ts";
 import {
   foundations,
   fromCaller,
@@ -50,6 +51,59 @@ layer(Live, { timeout: "60 seconds" })("bootstrap stack objects", (test) => {
         const ids = (yield* render).map(objectId);
         expect(ids.length).toBeGreaterThan(50);
         expect(new Set(ids).size).toBe(ids.length);
+      }),
+    RENDER_TIMEOUT
+  );
+
+  test.effect(
+    "renders two CNPG replicas with leader election, soft spread, and one allowed disruption",
+    () =>
+      Effect.gen(function* cnpgHa() {
+        const objects = yield* kustomize(sources.kustomizations.cnpg);
+        const manager = (kind: string) =>
+          objects.find(
+            (object) =>
+              object.kind === kind &&
+              object.metadata.namespace === "cnpg-system" &&
+              object.metadata.name === "cnpg-controller-manager"
+          );
+        const deployment = manager("Deployment");
+        const selector = {
+          matchLabels: { "app.kubernetes.io/name": "cloudnative-pg" },
+        };
+        expect(deployment?.["spec"]).toMatchObject({
+          replicas: 2,
+          selector,
+          template: {
+            spec: {
+              containers: expect.arrayContaining([
+                expect.objectContaining({
+                  args: expect.arrayContaining(["--leader-elect"]),
+                  name: "manager",
+                }),
+              ]),
+              tolerations: ["not-ready", "unreachable"].map((taint) => ({
+                effect: "NoExecute",
+                key: `node.kubernetes.io/${taint}`,
+                operator: "Exists",
+                tolerationSeconds: 30,
+              })),
+              topologySpreadConstraints: [
+                {
+                  labelSelector: selector,
+                  matchLabelKeys: ["pod-template-hash"],
+                  maxSkew: 1,
+                  topologyKey: "kubernetes.io/hostname",
+                  whenUnsatisfiable: "ScheduleAnyway",
+                },
+              ],
+            },
+          },
+        });
+        expect(manager("PodDisruptionBudget")?.["spec"]).toEqual({
+          maxUnavailable: 1,
+          selector,
+        });
       }),
     RENDER_TIMEOUT
   );
@@ -122,3 +176,107 @@ metadata: { name: things.example.com }
     })
   );
 });
+
+it.live(
+  "polls CRDs until Established and narrows subsequent queries to pending ones",
+  () =>
+    Effect.gen(function* pollsUntilEstablished() {
+      const calls: (readonly string[])[] = [];
+      const responses = [
+        [
+          "a.example.com=",
+          "b.example.com=False",
+          "c.example.com=True",
+          "",
+        ].join("\n"),
+        ["a.example.com=True", "b.example.com=True", ""].join("\n"),
+      ];
+      const fakeProcess = Layer.succeed(Process, {
+        run: (spec) =>
+          Effect.sync(() => {
+            calls.push(spec.args);
+            return {
+              command: spec.command,
+              exitCode: 0,
+              stderr: "",
+              stdout: responses[calls.length - 1] ?? "",
+            };
+          }),
+      });
+      const result = yield* waitForCrds({
+        crds: ["a.example.com", "b.example.com", "c.example.com"],
+        kubeconfig: "/tmp/kc",
+        pollIntervalMs: 1,
+        timeoutMs: 5000,
+      }).pipe(Effect.provide(fakeProcess));
+      expect(result).toEqual({ ready: true });
+      expect(calls).toHaveLength(2);
+      expect(calls[0]?.slice(0, 7)).toEqual([
+        "--kubeconfig",
+        "/tmp/kc",
+        "get",
+        "crd",
+        "a.example.com",
+        "b.example.com",
+        "c.example.com",
+      ]);
+      expect(calls[1]?.slice(0, 6)).toEqual([
+        "--kubeconfig",
+        "/tmp/kc",
+        "get",
+        "crd",
+        "a.example.com",
+        "b.example.com",
+      ]);
+    })
+);
+
+it.live(
+  "fails waitForCrds with BootstrapError naming unestablished CRDs on timeout",
+  () =>
+    Effect.gen(function* timesOutOnPendingCrd() {
+      const fakeProcess = Layer.succeed(Process, {
+        run: (spec) =>
+          Effect.succeed({
+            command: spec.command,
+            exitCode: 0,
+            stderr: "",
+            stdout: "proxyclasses.tailscale.com=\n",
+          }),
+      });
+      const error = yield* waitForCrds({
+        crds: ["proxyclasses.tailscale.com"],
+        kubeconfig: "/tmp/kc",
+        pollIntervalMs: 5,
+        timeoutMs: 25,
+      }).pipe(Effect.provide(fakeProcess), Effect.flip);
+      expect(error._tag).toBe("BootstrapError");
+      expect(error.message).toContain("proxyclasses.tailscale.com");
+    })
+);
+
+it.live("fails waitForCrds immediately when kubectl exits non-zero", () =>
+  Effect.gen(function* failsOnKubectlExit() {
+    let calls = 0;
+    const fakeProcess = Layer.succeed(Process, {
+      run: (spec) =>
+        Effect.sync(() => {
+          calls += 1;
+          return {
+            command: spec.command,
+            exitCode: 1,
+            stderr: "connection refused",
+            stdout: "",
+          };
+        }),
+    });
+    const error = yield* waitForCrds({
+      crds: ["proxyclasses.tailscale.com"],
+      kubeconfig: "/tmp/kc",
+      pollIntervalMs: 5,
+      timeoutMs: 5000,
+    }).pipe(Effect.provide(fakeProcess), Effect.flip);
+    expect(error._tag).toBe("ProcessError");
+    expect(calls).toBe(1);
+  })
+);

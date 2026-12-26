@@ -40,10 +40,12 @@ const shared = [
   ".github/workflows/ci.yaml",
   ".npmrc",
   "package.json",
-  "package-lock.json",
+  "bun.lock",
+  "bunfig.toml",
   "scripts/ci/ci-gates.ts",
   "scripts/ci/ci-workspaces.ts",
   "scripts/ci/gate-cli.ts",
+  "scripts/ci/install-bun.sh",
   "tsconfig.base.json",
 ];
 // Workspaces that import a package without listing it in a package.json
@@ -166,10 +168,12 @@ const knowledgePostgresInputs = [
   "packages/pg",
   "packages/process",
   "package.json",
-  "package-lock.json",
+  "bun.lock",
+  "bunfig.toml",
   ".npmrc",
   ".github/workflows/ci.yaml",
   "scripts/ci/ci-gates.ts",
+  "scripts/ci/install-bun.sh",
   "scripts/ci/knowledge-pg.ts",
 ];
 const fixtureTools = ["tools/fetch-pinned"];
@@ -354,6 +358,7 @@ export const loadWorkspaceScope = Effect.fnUntraced(
         "apps/photos",
         "deploy/photos",
         "packages/process",
+        "scripts/ci/lanes.ts",
         "vitest.config.ts",
       ]),
       // The smoke test runs containers and renders nothing.
@@ -621,6 +626,7 @@ const sharedE2eInputs = [
   ".github/workflows/e2e.yaml",
   "scripts/ci/ci-workspaces.ts",
   "scripts/ci/gate-cli.ts",
+  "scripts/ci/install-bun.sh",
 ];
 const consoleE2eInputs = [
   "apps/console",
@@ -628,7 +634,8 @@ const consoleE2eInputs = [
   "packages/k8s",
   "packages/design",
   "package.json",
-  "package-lock.json",
+  "bun.lock",
+  "bunfig.toml",
   "tsconfig.base.json",
 ];
 const e2eInputs = [
@@ -640,7 +647,8 @@ const e2eInputs = [
       "scripts/ci/manifest-smoke*.ts",
       "packages/process",
       "package.json",
-      "package-lock.json",
+      "bun.lock",
+      "bunfig.toml",
     ],
   ],
   [
@@ -657,11 +665,22 @@ const e2eInputs = [
       "deploy/tailscale",
       "packages/process",
       "package.json",
-      "package-lock.json",
+      "bun.lock",
+      "bunfig.toml",
       "tsconfig.base.json",
     ],
   ],
-  ["apps_iac", ["tools/apps-iac", "deploy/*/base/**", "clusters/home"]],
+  [
+    "apps_iac",
+    [
+      "tools/apps-iac",
+      "deploy/*/base/**",
+      "clusters/home",
+      "package.json",
+      "bun.lock",
+      "bunfig.toml",
+    ],
+  ],
   ["console_e2e", [...consoleE2eInputs, "packages/process", "oxfmt.config.ts"]],
   [
     "console_runtime_e2e",

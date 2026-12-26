@@ -9,6 +9,7 @@ labels:
 resources:
   - cluster-image-catalog.yaml
   - cluster.yaml
+  - pooler.yaml
   - owner-secrets.yaml
   - databases.yaml
   - netpol.yaml

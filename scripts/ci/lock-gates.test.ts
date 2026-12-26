@@ -20,7 +20,7 @@ const fixture = (t: Pick<TestContext, "onTestFinished">) => {
     writeFileSync(target, JSON.stringify(contents));
   };
   write("package.json", { workspaces: ["packages/*", "missing/*"] });
-  write("package-lock.json", { packages: {} });
+  write("bun.lock", { workspaces: {} });
   return { root, write };
 };
 
@@ -53,8 +53,8 @@ it.live(
         },
       });
       write("packages/b/package.json", {});
-      write("package-lock.json", {
-        packages: {
+      write("bun.lock", {
+        workspaces: {
           "packages/a": {
             dependencies: { present: "1", withoutManifest: "1" },
           },
@@ -64,9 +64,9 @@ it.live(
         failures: [
           "packages/a: export . points at ./entry.ts, which does not exist",
           "packages/a: export ./conditional must map to one file path",
-          "packages/a: dependencies withoutLock is missing from package-lock.json — run npm install",
-          "packages/a: lockfile lists withoutManifest under dependencies but package.json does not — run npm install",
-          "packages/b: no lockfile entry — run npm install",
+          "packages/a: dependencies withoutLock is missing from bun.lock — run bun install",
+          "packages/a: lockfile lists withoutManifest under dependencies but package.json does not — run bun install",
+          "packages/b: no lockfile entry — run bun install",
         ],
         workspaceCount: 2,
       });
@@ -76,8 +76,8 @@ it.live(
         dependencies: { present: "2" },
         exports: { ".": "./entry.ts" },
       });
-      write("package-lock.json", {
-        packages: {
+      write("bun.lock", {
+        workspaces: {
           "packages/a": { dependencies: { present: "1" } },
           "packages/b": {},
         },
@@ -92,11 +92,11 @@ it.live(
 
 it.live("lock sync fails on an unreadable lockfile", (t) => {
   const { root } = fixture(t);
-  rmSync(path.join(root, "package-lock.json"));
+  rmSync(path.join(root, "bun.lock"));
   return Effect.gen(function* verifyMissingLock() {
     expect(yield* Effect.flip(checkSync(root))).toHaveProperty(
       "message",
-      expect.stringMatching(/package-lock\.json/u)
+      expect.stringMatching(/bun\.lock/u)
     );
   });
 });
@@ -131,9 +131,9 @@ it.live(
       write("packages/a/package.json", { name: "a", version: "1.0.0" });
       git("add", "packages/a/package.json");
       git("commit", "-qm", "add workspace without updating lock");
-      write("package-lock.json", {
-        lockfileVersion: 3,
-        packages: { "packages/a": { version: "1.0.0" } },
+      write("bun.lock", {
+        lockfileVersion: 2,
+        workspaces: { "packages/a": { version: "1.0.0" } },
       });
       expect(yield* check).toBe(1);
       expect(

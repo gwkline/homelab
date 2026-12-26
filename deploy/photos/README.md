@@ -5,7 +5,7 @@ This base is an offline staging target for [the family pilot](../../docs/family-
 Run the base, home, Console report trial and Tailnet boundary fixtures from the repository root with kubectl and Node.js 24.
 
 ```sh
-npm ci
+bun install --frozen-lockfile
 node_modules/.bin/vitest run --root deploy/photos --exclude '**/link-policy.test.ts'
 ```
 
@@ -44,7 +44,7 @@ psql -X -f deploy/photos/sql/check-links.sql
 3. Restart the isolated instance and rerun the read-only check. Confirm attempts to create both album and individual public links fail. Confirm a previously revoked link cannot return a preview or original from a fresh session. Use the [two-account drill](../../docs/photos-pilot.md) to test private assets and invited contributions. Check application and database logging for accidental disclosure using only synthetic inputs. Stop on any discrepancy.
 4. Repeat after every upgrade, restart and restore before allowing traffic. If the schema or behavior changes, keep access closed and reassess the control. To abandon the experiment, discard the disposable database or restore its isolated pre-test snapshot. Do not expose a restored copy until the checks pass.
 
-After `npm ci`, run `node --test deploy/photos/tests/link-policy.test.ts` as a non-root user with PostgreSQL server tools to exercise the SQL against disposable tables. The test skips when the tools are unavailable. It tests permission behavior only; it does not run Immich or verify the deployed schema.
+After `bun install --frozen-lockfile`, run `node --test deploy/photos/tests/link-policy.test.ts` as a non-root user with PostgreSQL server tools to exercise the SQL against disposable tables. The test skips when the tools are unavailable. It tests permission behavior only; it does not run Immich or verify the deployed schema.
 
 ## Private proxy trial
 

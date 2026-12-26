@@ -15,8 +15,11 @@ const base = new URL("../../../deploy/postgres/base/", import.meta.url);
 const read = (name: string) => readFileSync(new URL(name, base), "utf-8");
 const metadata = { name: "pg-primary", namespace: "database" };
 const affinity = {
-  nodeSelector: { "node-role.kubernetes.io/control-plane": "true" },
+  enablePodAntiAffinity: true,
+  podAntiAffinityType: "preferred",
+  topologyKey: "kubernetes.io/hostname",
 };
+const synchronous = { dataDurability: "preferred", method: "any", number: 1 };
 const barmanObjectStore = {
   data: { compression: "gzip", jobs: 2 },
   destinationPath: "s3://gwkline-homelab-pg-pitr/",
@@ -28,17 +31,19 @@ const barmanObjectStore = {
   wal: { compression: "gzip", maxParallel: 2 },
 };
 
-it("wires B2 archiving, the daily base backup and the ESO credential into the single-node base", () => {
-  expect(parse(read("cluster.yaml"))).toMatchObject({
+it("wires B2 archiving and scheduled backups without requiring multiple nodes", () => {
+  const cluster: unknown = parse(read("cluster.yaml"));
+  expect(cluster).toMatchObject({
     apiVersion: "postgresql.cnpg.io/v1",
     kind: "Cluster",
     metadata,
     spec: {
-      affinity,
       backup: { barmanObjectStore, retentionPolicy: "14d" },
-      instances: 1,
+      instances: 3,
+      postgresql: { synchronous },
     },
   });
+  expect(cluster).toHaveProperty("spec.affinity", affinity);
   expect(parse(read("pitr.yaml"))).toMatchObject({
     apiVersion: "postgresql.cnpg.io/v1",
     kind: "ScheduledBackup",
@@ -111,7 +116,12 @@ it("lets the PostgreSQL instances reach the B2 HTTPS endpoint without opening pr
             ],
           },
         ]),
-        podSelector: { matchLabels: { "cnpg.io/cluster": metadata.name } },
+        podSelector: {
+          matchLabels: {
+            "cnpg.io/cluster": metadata.name,
+            "cnpg.io/podRole": "instance",
+          },
+        },
         policyTypes: ["Egress"],
       }),
     })
@@ -130,14 +140,15 @@ it.each([
       kind: "Cluster",
       metadata: { name: "pg-pitr-drill", namespace: "database" },
       spec: {
-        affinity,
         bootstrap: {
           recovery: { recoveryTarget: target, source: "pg-primary" },
         },
         externalClusters: [{ barmanObjectStore, name: "pg-primary" }],
-        instances: 1,
+        instances: 3,
+        postgresql: { synchronous },
       },
     });
+    expect(cluster.spec.affinity).toStrictEqual(affinity);
     expect(cluster.spec).not.toHaveProperty("backup");
     expect(cluster.spec.bootstrap).not.toHaveProperty("initdb");
   }

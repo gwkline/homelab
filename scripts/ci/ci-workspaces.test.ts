@@ -95,6 +95,29 @@ it.live(
     }).pipe(Effect.provide(NodeServices.layer))
 );
 
+it.live("Photos scopes image policy changes only when home renders them", () =>
+  Effect.gen(function* verify() {
+    const { scopeForPaths } = yield* loadWorkspaceScope(repo);
+    const nonRendered = [
+      "deploy/image-policy/manifests.ts",
+      "deploy/image-policy/README.md",
+      "deploy/deployer/README.md",
+      "docs/adr/adr-004-cosign-admission-verification.md",
+    ];
+    expect(scopeForPaths(nonRendered)).toMatchObject({
+      photos: false,
+      typescriptFixtures: true,
+    });
+    expect(
+      scopeForPaths([
+        ...nonRendered,
+        "deploy/image-policy/base/clusterimagepolicy.yaml",
+      ])
+    ).toMatchObject({ photos: true, typescriptFixtures: true });
+    expect(scopeForPaths(["scripts/ci/lanes.ts"]).photos).toBe(true);
+  }).pipe(Effect.provide(NodeServices.layer))
+);
+
 it.live(
   "each new typed manifest base selects drift tests for builder-only and YAML-only changes",
   () =>
@@ -222,10 +245,13 @@ it.live("E2E scope retries changes since the last successful main push", () =>
       "HEAD",
     ]);
     assert.equal(calls.slice(2).length, allE2e.length);
-    assert.deepEqual(calls[4]?.slice(-3), [
+    assert.deepEqual(calls[4]?.slice(-6), [
       "tools/apps-iac",
       "deploy/*/base/**",
       "clusters/home",
+      "package.json",
+      "bun.lock",
+      "bunfig.toml",
     ]);
     for (const diff of calls.slice(2)) {
       assert.deepEqual(diff.slice(0, 7), [
@@ -260,6 +286,22 @@ it.live(
         assert.deepEqual(yield* selectE2eChecks(env, diff), allE2e, changed);
       }
     })
+);
+
+it.live("dependency-only changes select every suite", () =>
+  Effect.gen(function* verify() {
+    const env = {
+      GITHUB_EVENT_NAME: "pull_request",
+      PR_BASE: "a".repeat(40),
+    };
+    for (const changed of ["package.json", "bun.lock", "bunfig.toml"]) {
+      const diff = (_command: string, args: string[]) =>
+        args[0] === "diff" && args.includes(changed)
+          ? Effect.fail("changed")
+          : Effect.succeed("");
+      assert.deepEqual(yield* selectE2eChecks(env, diff), allE2e, changed);
+    }
+  })
 );
 
 it.live(
@@ -491,7 +533,7 @@ it.live("TypeScript fixture suites follow what each one reads", () =>
     for (const paths of [
       null,
       [".github/workflows/ci.yaml"],
-      ["package-lock.json"],
+      ["bun.lock"],
       ["vitest.config.ts"],
       ["scripts/ci/lanes.ts"],
       ["scripts/ci/fixtures.vitest.config.ts"],
