@@ -11,7 +11,6 @@ const config = {
   classic: { base: "https://classic.example.test" },
   current: { base: "https://current.example.test" },
   email: { base: "http://classifier.example.test" },
-  feedbackPath: "/private/feedback.jsonl",
 };
 
 it("validates the full voice prompt as both a question and a history turn", () => {
@@ -72,62 +71,38 @@ it.effect(
     })
 );
 
-it.effect(
-  "classifies against the configured service without persisting email text",
-  () =>
-    Effect.gen(function* () {
-      const send = vi.fn<typeof fetch>(() =>
-        Promise.resolve(
-          Response.json({
-            inference_device: "cuda:0",
-            label: "respond",
-            latency_ms: 4.2,
-            model_version: "v4",
-            probabilities: { archive: 0.1, "mark-read": 0.1, respond: 0.8 },
-          })
-        )
-      );
-      const append = vi.fn(() => Promise.resolve());
-      const models = makeModelInference(config, send, append);
-      const email = {
-        from: "sender@example.test",
-        snippet: "Private content",
-        subject: "Test",
-      };
-      expect(yield* models.classify(email)).toMatchObject({
-        _tag: "available",
-        prediction: { inference_device: "cuda:0", latency_ms: 4.2 },
-      });
-      expect(send).toHaveBeenCalledWith(
-        new URL("/predict", config.email.base),
-        expect.objectContaining({
-          body: json(email),
-          method: "POST",
-          redirect: "error",
+it.effect("sends the email to the configured classifier", () =>
+  Effect.gen(function* () {
+    const send = vi.fn<typeof fetch>(() =>
+      Promise.resolve(
+        Response.json({
+          inference_device: "cuda:0",
+          label: "respond",
+          latency_ms: 4.2,
+          model_version: "v4",
+          probabilities: { archive: 0.1, "mark-read": 0.1, respond: 0.8 },
         })
-      );
-      expect(append).not.toHaveBeenCalled();
-      expect(
-        yield* models.saveFeedback({
-          correctLabel: "respond",
-          email,
-          predictedLabel: "respond",
-        })
-      ).toBe("invalid");
-      expect(append).not.toHaveBeenCalled();
-      expect(
-        yield* models.saveFeedback({
-          correctLabel: "archive",
-          email,
-          predictedLabel: "respond",
-        })
-      ).toBe("saved");
-      expect(append).toHaveBeenCalledWith(
-        config.feedbackPath,
-        `${json({ ...email, label: "archive", predicted_label: "respond" })}\n`,
-        { encoding: "utf-8", mode: 0o600 }
-      );
-    })
+      )
+    );
+    const models = makeModelInference(config, send);
+    const email = {
+      from: "sender@example.test",
+      snippet: "Private content",
+      subject: "Test",
+    };
+    expect(yield* models.classify(email)).toMatchObject({
+      _tag: "available",
+      prediction: { inference_device: "cuda:0", latency_ms: 4.2 },
+    });
+    expect(send).toHaveBeenCalledWith(
+      new URL("/predict", config.email.base),
+      expect.objectContaining({
+        body: json(email),
+        method: "POST",
+        redirect: "error",
+      })
+    );
+  })
 );
 
 it.effect(
@@ -185,7 +160,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const models = makeModelInference(
-        { ...config, classic: { base: "" }, feedbackPath: "" },
+        { ...config, classic: { base: "" } },
         () =>
           Promise.resolve(
             new Response("private upstream output", { status: 503 })
@@ -196,7 +171,6 @@ it.effect(
           { health: "unreachable", id: "email-classifier" },
           { health: "unreachable", id: "gavin-voice" },
         ],
-        feedbackEnabled: false,
       });
       expect(
         yield* models.generate({

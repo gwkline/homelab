@@ -59,3 +59,33 @@ describe("Console External Secrets RBAC", () => {
     );
   });
 });
+
+describe("Console HA RBAC", () => {
+  it("limits Lease writes to the two pre-created action guards", () => {
+    const rbac = readFileSync(
+      new URL("../../../deploy/console/base/action-rbac.yaml", import.meta.url),
+      "utf-8"
+    );
+    assert.include(
+      rbac,
+      "apiGroups: [coordination.k8s.io]\n    resources: [leases]\n    resourceNames: [console-actions-deployer, console-actions-storage]\n    verbs: [get, update]"
+    );
+    assert.lengthOf(rbac.match(/resources: \[leases\]/gu) ?? [], 1);
+    assert.notInclude(manifest, "coordination.k8s.io");
+  });
+
+  it("keeps record storage append-only and on the executor's existing role", () => {
+    const rbac = readFileSync(
+      new URL("../../../deploy/console/base/action-rbac.yaml", import.meta.url),
+      "utf-8"
+    );
+    assert.include(
+      rbac,
+      'name: console-actions-audit\n  namespace: console-audit\nrules:\n  - apiGroups: [""]\n    resources: [configmaps]\n    verbs: [create, list]'
+    );
+    assert.include(
+      rbac,
+      'name: console-knowledge-audit\n  namespace: console-audit\nrules:\n  - apiGroups: [""]\n    resources: [configmaps]\n    verbs: [create]'
+    );
+  });
+});
