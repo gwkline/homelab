@@ -50,8 +50,8 @@
 # data/valid.jsonl = v8's valid BYTE-IDENTICAL (1,954 rows). Leak checks
 # 13/13 PASS on the installed build; primary holdout sha 14013551…
 # byte-identical (file untouched).
-model: /Users/gkline/git-dev/gavin-voice-local/models/Qwen2.5-7B-Instruct-4bit
-data: /Users/gkline/git-dev/gavin-voice-local/data
+model: ./models/Qwen2.5-7B-Instruct-4bit
+data: ./data
 fine_tune_type: lora
 num_layers: 16
 batch_size: 2

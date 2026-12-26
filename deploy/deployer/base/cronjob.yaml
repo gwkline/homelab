@@ -5,7 +5,7 @@ metadata:
   name: deployer
   namespace: agents
 spec:
-  schedule: "*/3 * * * *"
+  schedule: "* * * * *"
   startingDeadlineSeconds: 20
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 1
@@ -29,7 +29,7 @@ spec:
             seccompProfile: { type: RuntimeDefault }
           containers:
             - name: deployer
-              image: ghcr.io/gwkline/homelab/ops@sha256:abbcd8ce2f4cf040a2361f23522e0ffbf229186db252b90af39356fde8257a40
+              image: ghcr.io/gwkline/homelab/ops@sha256:9e2f3fdfb533913a998815baa40baaf3d13615f8c9200dcee1360a18811bb1d3
               command: ["/usr/local/lib/deployer/deploy"]
               resources:
                 requests: { cpu: 50m, memory: 64Mi }

@@ -2,7 +2,7 @@ import { kustomization } from "../../scripts/ci/manifest-schema.ts";
 import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
 
 const opsImage =
-  "ghcr.io/gwkline/homelab/ops@sha256:abbcd8ce2f4cf040a2361f23522e0ffbf229186db252b90af39356fde8257a40";
+  "ghcr.io/gwkline/homelab/ops@sha256:9e2f3fdfb533913a998815baa40baaf3d13615f8c9200dcee1360a18811bb1d3";
 
 export const manifests = {
   "cronjob.yaml": [
@@ -50,7 +50,7 @@ export const manifests = {
             ttlSecondsAfterFinished: 3600,
           },
         },
-        schedule: "*/3 * * * *",
+        schedule: "* * * * *",
         startingDeadlineSeconds: 20,
         successfulJobsHistoryLimit: 1,
       },

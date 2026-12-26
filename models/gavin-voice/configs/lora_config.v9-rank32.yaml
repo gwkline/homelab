@@ -37,8 +37,8 @@
 # data/train-v8-20261121.jsonl / valid-v8-… (sha 95229b04… / 42eb3501…).
 # Leak checks 13/13 PASS on the restored files; primary holdout sha
 # 14013551… byte-identical.
-model: /Users/gkline/git-dev/gavin-voice-local/models/Qwen2.5-7B-Instruct-4bit
-data: /Users/gkline/git-dev/gavin-voice-local/data
+model: ./models/Qwen2.5-7B-Instruct-4bit
+data: ./data
 fine_tune_type: lora
 num_layers: 16
 batch_size: 2
