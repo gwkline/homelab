@@ -1,13 +1,97 @@
 .storage-page {
   gap: var(--s4);
 }
-.storage-pressure {
-  display: grid;
-  gap: var(--s3);
-  padding: var(--s4);
+.storage-backup,
+.storage-machine {
+  min-width: 0;
   border: var(--hairline) solid var(--border);
-  border-radius: var(--r-sm);
+  border-radius: var(--r-lg);
   background: var(--surface);
+}
+.storage-backup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+  padding: var(--s2) var(--s3);
+  font-size: var(--text-sm);
+}
+.storage-backup-heading,
+.storage-backup-evidence,
+.storage-backup-controls,
+.storage-machine-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s3);
+}
+.storage-page .storage-backup h2 {
+  font-size: var(--text-md);
+}
+.storage-backup-evidence,
+.storage-backup-evidence dd,
+.storage-backup-notice,
+.storage-machine-header h3,
+.storage-machine-note {
+  margin: 0;
+}
+.storage-backup-evidence dt,
+.storage-backup-details,
+.storage-machine-heading > span,
+.storage-machine-capacity > span,
+.storage-machine-note {
+  color: var(--fg-muted);
+}
+.storage-backup-controls > div > .dialog-actions {
+  flex-wrap: wrap;
+  justify-content: start;
+  padding: 0;
+  border: 0;
+}
+.storage-backup :is(a, summary),
+.storage-machine-heading a {
+  color: var(--accent);
+}
+.storage-backup summary {
+  cursor: pointer;
+}
+.storage-backup-details[open],
+.storage-backup-notice {
+  flex-basis: 100%;
+}
+.storage-backup-details p {
+  margin: var(--s1) 0 0;
+}
+.storage-machine-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--s2) var(--s4);
+  padding: var(--s3) var(--s4);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.storage-machine-header h3 {
+  font-size: var(--text-lg);
+}
+.storage-machine-capacity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s1) var(--s3);
+  justify-content: end;
+  font-variant-numeric: tabular-nums;
+}
+.storage-machine-capacity strong {
+  font-size: var(--text-lg);
+}
+.storage-machine-capacity progress {
+  width: 100%;
+  height: var(--s2);
+  accent-color: var(--accent);
+}
+.storage-machine-note {
+  grid-column: 1 / -1;
 }
 .storage-pressure-row {
   display: grid;
@@ -15,54 +99,19 @@
   align-items: center;
   gap: var(--s2) var(--s4);
 }
-.storage-pressure-heading {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: start;
-  justify-content: space-between;
-  gap: var(--s2) var(--s4);
-}
-.storage-pressure-heading > div {
-  flex: 1 1 20rem;
-  min-width: 0;
-}
-.storage-pressure-heading h2,
-.storage-pressure-heading p,
-.storage-pressure-row p {
-  margin: 0;
-}
-.storage-pressure-heading p,
-.storage-pressure-heading > span,
-.storage-pressure-row p {
-  color: var(--fg-muted);
-  font-size: var(--text-sm);
-}
 .storage-pressure-row {
   padding-top: var(--s3);
   border-top: var(--hairline) solid var(--border);
-}
-.storage-pressure-label {
-  display: grid;
-  gap: var(--s1);
-  min-width: 0;
-}
-.storage-pressure-label a {
-  overflow-wrap: anywhere;
-  color: var(--accent);
-}
-.storage-pressure-row p strong {
-  color: var(--fg);
-  font-variant-numeric: tabular-nums;
 }
 .storage-pressure-row progress {
   width: 100%;
   accent-color: var(--accent);
 }
-.storage-pressure-percent {
-  font-variant-numeric: tabular-nums;
-}
 .storage-pressure-row p {
   grid-column: 1 / -1;
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
 }
 .storage-local-disk {
   border-top: var(--hairline) solid var(--border);
@@ -175,6 +224,16 @@
   border-radius: var(--r-sm);
   background: var(--surface);
 }
+.storage-machine > .storage-table-wrap {
+  border: 0;
+  border-top: var(--hairline) solid var(--border);
+  border-radius: 0;
+  background: transparent;
+}
+.storage-machine > .storage-table-wrap:focus-visible {
+  outline: var(--hairline) solid var(--accent);
+  outline-offset: calc(-1 * var(--hairline));
+}
 .storage-table {
   width: 100%;
   border-collapse: collapse;
@@ -231,17 +290,23 @@
   height: 0.55rem;
   accent-color: var(--accent);
 }
-.storage-utilization progress::-webkit-progress-bar {
+.storage-utilization progress::-webkit-progress-bar,
+.storage-machine-capacity progress::-webkit-progress-bar {
   border-radius: var(--r-full);
   background: var(--surface-muted);
 }
-.storage-utilization progress::-webkit-progress-value {
+.storage-utilization progress::-webkit-progress-value,
+.storage-machine-capacity progress::-webkit-progress-value {
   border-radius: var(--r-full);
   background: var(--accent);
 }
-.storage-utilization progress::-moz-progress-bar {
+.storage-utilization progress::-moz-progress-bar,
+.storage-machine-capacity progress::-moz-progress-bar {
   border-radius: var(--r-full);
   background: var(--accent);
+}
+.storage-free {
+  font-weight: var(--weight-semibold);
 }
 .storage-muted {
   color: var(--fg-muted);
@@ -321,30 +386,24 @@
     grid-column: 1 / -1;
     grid-row: 2;
   }
-  .storage-pressure-row p {
-    grid-column: 1 / -1;
-  }
-  .storage-results > .storage-table-wrap {
+  .storage-machine > .storage-table-wrap {
     display: none;
   }
   .storage-mobile {
     display: grid;
-    gap: var(--s3);
   }
   .storage-card {
     min-width: 0;
     padding: var(--s3);
-    border: var(--hairline) solid var(--border);
-    border-radius: var(--r-sm);
-    background: var(--surface);
+    border-top: var(--hairline) solid var(--border);
   }
-  .storage-card h2 {
+  .storage-card h4 {
     margin: 0 0 var(--s1);
     font-size: var(--text-md);
     overflow-wrap: anywhere;
   }
-  .storage-card-node {
-    margin: 0 0 var(--s3);
+  .storage-card-scope {
+    margin: 0 0 var(--s2);
     color: var(--fg-muted);
     font-size: var(--text-sm);
     overflow-wrap: anywhere;
@@ -376,8 +435,16 @@
 @media (prefers-reduced-motion: no-preference) {
   .storage-card,
   .storage-detail,
-  .storage-results > .storage-table-wrap {
+  .storage-machine > .storage-table-wrap {
     transition: border-color 120ms ease-out;
+  }
+}
+@media (max-width: 42rem) {
+  .storage-machine-header {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .storage-machine-capacity {
+    justify-content: start;
   }
 }
 .storage-page,

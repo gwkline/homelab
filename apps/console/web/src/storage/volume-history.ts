@@ -165,7 +165,7 @@ export const VolumeHistory = Page.fragment(
         ? observationOf(volume, node)
         : undefined;
     const close = () => {
-      returnToVolume(namespace, claim);
+      returnToVolume(namespace, claim, node, h.props.route);
       return StorageMessage.ClearSelection();
     };
     const selected = AsyncResult.match(h.queries.history, {
