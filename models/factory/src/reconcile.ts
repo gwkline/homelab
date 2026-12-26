@@ -104,7 +104,7 @@ export class InboxHistory extends Context.Service<
 export const newestTriagePredictions = (
   predictions: readonly Prediction[]
 ): readonly Prediction[] => {
-  const byMessage = new Map<string, Prediction>();
+  const byArtifactAndMessage = new Map<string, Prediction>();
   for (const prediction of predictions) {
     if (
       prediction.taskId !== "email-classifier" ||
@@ -112,17 +112,18 @@ export const newestTriagePredictions = (
     ) {
       continue;
     }
-    const existing = byMessage.get(prediction.messageId);
+    const key = JSON.stringify([prediction.artifactId, prediction.messageId]);
+    const existing = byArtifactAndMessage.get(key);
     if (
       existing === undefined ||
       prediction.predictedAt > existing.predictedAt ||
       (prediction.predictedAt === existing.predictedAt &&
         prediction.id > existing.id)
     ) {
-      byMessage.set(prediction.messageId, prediction);
+      byArtifactAndMessage.set(key, prediction);
     }
   }
-  return [...byMessage.values()].toSorted(
+  return [...byArtifactAndMessage.values()].toSorted(
     (a, b) => a.predictedAt - b.predictedAt || a.id.localeCompare(b.id)
   );
 };

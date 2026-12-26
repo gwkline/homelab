@@ -8,6 +8,7 @@ import {
   InboxHistoryError,
   deriveTriageLabel,
   ingestTriageLog,
+  newestTriagePredictions,
   reconcileTriage,
   respondRecallSamples,
 } from "../src/reconcile.ts";
@@ -89,6 +90,38 @@ const prediction = (
   predictedAt: day,
   predicted,
   respondScore,
+});
+
+it("keeps the newest prediction per artifact and preserves cross-artifact baseline pairs", () => {
+  const previous = prediction("previous", "archive", 0.2, "shared-message");
+  const candidate = {
+    ...previous,
+    artifactId: "candidate",
+    id: "candidate-new",
+    predictedAt: day + 2,
+  };
+  const incumbent = {
+    ...previous,
+    artifactId: "incumbent",
+    id: "incumbent-new",
+    predictedAt: day + 1,
+  };
+  const latestUnlinked = {
+    ...previous,
+    id: "unlinked-new",
+    predictedAt: day + 3,
+  };
+
+  expect(
+    newestTriagePredictions([
+      candidate,
+      previous,
+      incumbent,
+      { ...incumbent, id: "incumbent-old", predictedAt: day },
+      { ...candidate, id: "candidate-old", predictedAt: day },
+      latestUnlinked,
+    ])
+  ).toEqual([incumbent, candidate, latestUnlinked]);
 });
 
 it.effect(
