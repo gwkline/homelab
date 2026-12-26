@@ -163,6 +163,22 @@ it.skipIf(!hasLiveDb)(
         );
         assert.deepEqual(state, { ledger: 1, live_chunks: 0, manifests: 0 });
         await assert.rejects(store.deleteSource(sourceId), SourceNotFoundError);
+        await assert.rejects(
+          store.enqueueDocumentVersion(
+            {
+              content,
+              documentId: "fixture-doc",
+              externalId: input.externalId,
+              namespace,
+              source: "git",
+              versionId: input.version.versionId,
+            },
+            sourceId,
+            { requireRegisteredSource: true }
+          ),
+          SourceNotFoundError
+        );
+        assert.equal(await store.getSource(sourceId), null);
         assert.equal(await store.getJob(finished.job.jobId), null);
         assert.equal((await store.enqueueIngest(input)).duplicate, false);
         await persist();

@@ -435,6 +435,32 @@ it("github source_sync enqueues document-version jobs and tombstones deletions",
   assert.equal(sync2Done?.documentsIngested, 0, "unchanged blobs dedupe");
 });
 
+it("a running source_sync cannot queue documents after source deletion", async () => {
+  const { deps, manifests, store } = rig();
+  const input = makeIngestInput();
+  const { sourceId } = input.source;
+  await store.enqueueIngest(input);
+  await store.enqueueSourceSync(sourceId);
+  await runWorkerCycle(
+    deps({
+      gitSync: async (gitSourceStore) => {
+        await store.deleteSource(sourceId);
+        await Effect.runPromise(
+          gitSourceStore.upsertDocument(gitDocument("docs/runbook.md"))
+        );
+        return fakeReport({ added: 1 });
+      },
+    })
+  );
+  assert.equal(await store.getSource(sourceId), null);
+  assert.equal(manifests.manifests.size, 0);
+  const jobs = await store.claim({ limit: 5, workerId: "child-test" });
+  assert.equal(
+    jobs.some((job) => job.kind === "document-version"),
+    false
+  );
+});
+
 it("non-git source_sync is a clean no-op in phase one", async () => {
   const { deps, sink, store } = rig();
   await store.enqueueIngest(urlIngestInput());

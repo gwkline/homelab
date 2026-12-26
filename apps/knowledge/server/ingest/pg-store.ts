@@ -509,7 +509,8 @@ export class PgIngestStore implements IngestStore {
 
   async enqueueDocumentVersion(
     payload: DocumentVersionPayload,
-    sourceId: string
+    sourceId: string,
+    options: { requireRegisteredSource?: boolean } = {}
   ): Promise<EnqueueResult> {
     const decodedPayload = decode(
       DocumentVersionPayloadSchema,
@@ -527,15 +528,17 @@ export class PgIngestStore implements IngestStore {
     const version = decodedPayload.success;
     const id = decodedId.success;
     // Register a minimal source row if absent so the source list shows counts.
-    await runQuery(this.query, SOURCE_INSERT_IF_MISSING_SQL, [
-      id,
-      version.source === "git" ? "github" : "url",
-      version.namespace,
-      null,
-      provenanceRef(version.provenance),
-      version.url ?? null,
-      version.externalId,
-    ]);
+    if (!options.requireRegisteredSource) {
+      await runQuery(this.query, SOURCE_INSERT_IF_MISSING_SQL, [
+        id,
+        version.source === "git" ? "github" : "url",
+        version.namespace,
+        null,
+        provenanceRef(version.provenance),
+        version.url ?? null,
+        version.externalId,
+      ]);
+    }
     return await this.enqueueJob({
       idempotencyKey: deriveDocumentVersionKey(version),
       jobId: documentVersionJobId(version),
@@ -545,6 +548,7 @@ export class PgIngestStore implements IngestStore {
         documentVersion: { ...version },
         kind: "document-version",
       }),
+      requireRegisteredSource: options.requireRegisteredSource ?? false,
       sourceId: id,
     });
   }
@@ -556,6 +560,7 @@ export class PgIngestStore implements IngestStore {
     kind: JobKind;
     namespace: string;
     payload: (jobId: string) => JobPayload;
+    requireRegisteredSource?: boolean;
     sourceId: string;
   }): Promise<EnqueueResult> {
     const maxAttempts = this.maxAttempts();
@@ -572,9 +577,13 @@ export class PgIngestStore implements IngestStore {
       JSON.stringify(input.payload(jobId)),
       0,
       maxAttempts.success,
+      input.requireRegisteredSource ?? false,
     ]);
     const [row] = rows;
     if (row === undefined) {
+      if (input.requireRegisteredSource) {
+        throw new SourceNotFoundError(`unknown source: ${input.sourceId}`);
+      }
       throw new StoreUnavailableError({
         message: `ingest job insert returned no row for idempotency key ${JSON.stringify(
           input.idempotencyKey

@@ -296,7 +296,8 @@ export interface IngestStore {
    */
   enqueueDocumentVersion: (
     payload: DocumentVersionPayload,
-    sourceId: string
+    sourceId: string,
+    options?: { requireRegisteredSource?: boolean }
   ) => Promise<EnqueueResult>;
   /** Read one registered source; null when the source id is unknown. */
   getSource: (

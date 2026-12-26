@@ -234,12 +234,20 @@ export const HEARTBEAT_SQL = `UPDATE ${INGEST_TABLE} SET heartbeat_at = now()
 WHERE id = ANY($1::text[]) AND worker_id = $2 AND status = 'running'`;
 
 /** Idempotent enqueue: a duplicate key returns the existing job instead of erroring. */
-export const ENQUEUE_JOB_SQL = `WITH ins AS (
+export const ENQUEUE_JOB_SQL = `WITH source_gate AS (
+  SELECT 1 WHERE NOT $9::boolean
+  UNION ALL
+  SELECT 1 FROM (
+    SELECT source_id FROM ${SOURCE_TABLE} WHERE $9 AND source_id = $4 AND namespace = $5
+    FOR KEY SHARE
+  ) registered
+), ins AS (
   INSERT INTO ${INGEST_TABLE}
     (id, kind, idempotency_key, source_id, namespace, payload, priority, max_attempts)
-  VALUES (CASE WHEN EXISTS (
+  SELECT CASE WHEN EXISTS (
     SELECT 1 FROM ${INGEST_TABLE} j WHERE j.id = $1 AND j.idempotency_key = 'retired_' || j.id
-  ) THEN gen_random_uuid()::text ELSE $1 END, $2, $3, $4, $5, $6::jsonb, $7, $8)
+  ) THEN gen_random_uuid()::text ELSE $1 END, $2, $3, $4, $5, $6::jsonb, $7, $8
+  FROM source_gate
   ON CONFLICT (idempotency_key) DO NOTHING
   RETURNING id, kind, status, source_id, namespace, idempotency_key,
             attempts, max_attempts, priority, error, result, payload,
@@ -252,6 +260,7 @@ SELECT j.id, j.kind, j.status, j.source_id, j.namespace, j.idempotency_key,
        j.enqueued_at, j.started_at, j.finished_at, TRUE AS duplicate
 FROM ${INGEST_TABLE} j
 WHERE j.idempotency_key = $3
+  AND EXISTS (SELECT 1 FROM source_gate)
   AND NOT EXISTS (SELECT 1 FROM ins)`;
 
 /** Upsert the source registry entry for an ingest request's source. */

@@ -377,9 +377,18 @@ export const createMemoryIngestStore = (
 
     enqueueDocumentVersion(
       payload: DocumentVersionPayload,
-      sourceId: string
+      sourceId: string,
+      options: { requireRegisteredSource?: boolean } = {}
     ): Promise<EnqueueResult> {
       const decoded = decodeDocumentVersion(payload);
+      if (
+        options.requireRegisteredSource &&
+        sources.get(sourceId)?.namespace !== decoded.namespace
+      ) {
+        return Promise.reject(
+          new SourceNotFoundError(`unknown source: ${sourceId}`)
+        );
+      }
       const idempotencyKey = deriveDocumentVersionKey(decoded);
       for (const row of jobs.values()) {
         if (row.idempotencyKey === idempotencyKey) {
