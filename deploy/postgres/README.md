@@ -40,7 +40,7 @@ A primary switchover can still briefly interrupt Knowledge during a rolling upda
 
 ## Verify
 
-From the repo root with Node 24 and the repo dependencies installed (`npm ci`), run:
+From the repo root with Node 24 and the repo dependencies installed (`bun install --frozen-lockfile`), run:
 
 ```sh
 ./tools/postgres-ops/src/smoke.ts seed
@@ -54,7 +54,7 @@ From the repo root with Node 24 and the repo dependencies installed (`npm ci`), 
 
 `base/backup.yaml`: `CronJob/pg-backup` (02:30 UTC daily) dumps the `knowledge` database in custom format to the dedicated `pg-backup` PVC (5Gi budget). The job prunes dumps older than 14 days while keeping at least the newest 14, and prints `backup ok <file> sha256:<digest> <size>` on success. Credentials are the owner-role Secret; TLS is `verify-full` against `pg-primary-ca`. The dump image is the operand pin from `cluster-image-catalog.yaml` — bump the two together.
 
-From the repo root with Node 24, `kubectl`, `diff`, and dependencies installed (`npm ci`), run:
+From the repo root with Node 24, `kubectl`, `diff`, and dependencies installed (`bun install --frozen-lockfile`), run:
 
 ```sh
 KUBECONFIG=~/kubeconfig-homelab node tools/postgres-ops/src/backup-verify.ts

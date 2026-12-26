@@ -137,7 +137,8 @@ const PROTECTED_PATH_PREFIXES = [
 const PROTECTED_FILES = new Set([
   "apps/hermes/package.json",
   "package.json",
-  "package-lock.json",
+  "bun.lock",
+  "bunfig.toml",
   "renovate.json",
 ]);
 

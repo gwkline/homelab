@@ -1,19 +1,22 @@
 import { NodeServices } from "@effect/platform-node";
 import { layer as nodeFileSystem } from "@effect/platform-node/NodeFileSystem";
-import { expect, it } from "@effect/vitest";
+import { expect, layer } from "@effect/vitest";
 import { ProcessLive } from "@homelab/process/live";
 import { Effect, Layer, Schema } from "effect";
 
 import { fakeSpawner } from "../../bootstrap-iac/tests/fake-spawner.ts";
 import { renderApps } from "../src/stack.ts";
 import { verify } from "../src/verify.ts";
+import { PrewarmedKustomizeCache } from "./kustomize-cache.ts";
 
 const RENDER_TIMEOUT = 60_000;
 const decodeList = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ items: Schema.Array(Schema.Unknown) }))
 );
-const Kustomize = ProcessLive.pipe(Layer.provide(NodeServices.layer));
-const Render = Layer.provideMerge(ProcessLive, NodeServices.layer);
+const Render = PrewarmedKustomizeCache.pipe(
+  Layer.provide(ProcessLive),
+  Layer.provideMerge(NodeServices.layer)
+);
 
 const npm = (action: string, stage: string) =>
   `npm exec -- alchemy ${action} --config alchemy.run.ts --stage ${stage}-123 --yes --no-input`;
@@ -41,54 +44,52 @@ const run = (fails: (call: string) => boolean = () => false) =>
     const exit = yield* verify(
       { APPS_IMAGE_DIGESTS: "{}", APPS_ONLY_KINDS: "Role" },
       123
-    ).pipe(
-      Effect.provide([spawner, nodeFileSystem]),
-      Effect.provide(Kustomize),
-      Effect.exit
-    );
+    ).pipe(Effect.provide([spawner, nodeFileSystem]), Effect.exit);
     return { calls, exit, inputs };
   });
 
-it.effect(
-  "applies every object, then redeploys with fresh state",
-  () =>
-    Effect.gen(function* () {
-      const { calls, exit, inputs } = yield* run();
-      expect(exit._tag).toBe("Success");
-      expect(calls).toEqual([
-        npm("deploy", "verify"),
-        npm("deploy --force", "verify"),
-        get,
-        dryRun,
-        npm("deploy --force", "redeploy"),
-        get,
-        dryRun,
-        npm("destroy", "verify"),
-        npm("destroy", "redeploy"),
-        npm("destroy", "verify"),
-      ]);
-      const expected = (yield* renderApps({
-        includeDeployerTargets: true,
-      }).pipe(Effect.provide(Render))).flat();
-      for (const input of inputs) {
-        expect((yield* decodeList(input)).items).toEqual(expected);
-      }
-    }),
-  RENDER_TIMEOUT
-);
+layer(Render, { timeout: "60 seconds" })("apps IaC verification", (test) => {
+  test.effect(
+    "applies every object, then redeploys with fresh state",
+    () =>
+      Effect.gen(function* () {
+        const { calls, exit, inputs } = yield* run();
+        expect(exit._tag).toBe("Success");
+        expect(calls).toEqual([
+          npm("deploy", "verify"),
+          npm("deploy --force", "verify"),
+          get,
+          dryRun,
+          npm("deploy --force", "redeploy"),
+          get,
+          dryRun,
+          npm("destroy", "verify"),
+          npm("destroy", "redeploy"),
+          npm("destroy", "verify"),
+        ]);
+        const expected = (yield* renderApps({
+          includeDeployerTargets: true,
+        })).flat();
+        for (const input of inputs) {
+          expect((yield* decodeList(input)).items).toEqual(expected);
+        }
+      }),
+    RENDER_TIMEOUT
+  );
 
-it.effect(
-  "fails on a missing object and still destroys what it deployed",
-  () =>
-    Effect.gen(function* () {
-      const { calls, exit } = yield* run((call) => call === get);
-      expect(exit._tag).toBe("Failure");
-      expect(calls).not.toContain(npm("deploy --force", "redeploy"));
-      expect(calls.slice(-3)).toEqual([
-        "kubectl get pods -A",
-        npm("destroy", "verify"),
-        npm("destroy", "verify"),
-      ]);
-    }),
-  RENDER_TIMEOUT
-);
+  test.effect(
+    "fails on a missing object and still destroys what it deployed",
+    () =>
+      Effect.gen(function* () {
+        const { calls, exit } = yield* run((call) => call === get);
+        expect(exit._tag).toBe("Failure");
+        expect(calls).not.toContain(npm("deploy --force", "redeploy"));
+        expect(calls.slice(-3)).toEqual([
+          "kubectl get pods -A",
+          npm("destroy", "verify"),
+          npm("destroy", "verify"),
+        ]);
+      }),
+    RENDER_TIMEOUT
+  );
+});

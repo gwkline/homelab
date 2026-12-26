@@ -183,16 +183,14 @@ it.live("the service-account token is re-read on every connection", () =>
     );
 
     // First connection: the original token.
-    const first = yield* takeSync(queue, "first sync never arrived");
-    void first;
+    yield* takeSync(queue, "first sync never arrived");
 
     // The projected token file rotates; the next connection must carry
     // the new value without a restart.
     writeFileSync(tokenFile, "token-two");
     api.lists.push({ status: 200, body: listBody(["server"], "2") });
     api.watches.push([]);
-    const second = yield* takeSync(queue, "second sync never arrived");
-    void second;
+    yield* takeSync(queue, "second sync never arrived");
 
     yield* Fiber.interrupt(drain);
     // Each session makes two requests (list, watch); the second

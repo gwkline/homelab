@@ -4,7 +4,7 @@ The raw data comes from Gavin's mailbox through Executor's Gmail app (read-only 
 
 ## `export-gmail.ts`
 
-A Node CLI for the stride-sampled archive and for threads by id, over the same Executor v2 MCP transport as `apps/email-triage` (`EXECUTOR_URL`, `EXECUTOR_TOKEN` or the token in `~/.hermes/config.yaml`; see [its README](../../../apps/email-triage/README.md#gmail-transports)). Run from the repo root after `npm ci`:
+A Node CLI for the stride-sampled archive and for threads by id, over the same Executor v2 MCP transport as `apps/email-triage` (`EXECUTOR_URL`, `EXECUTOR_TOKEN` or the token in `~/.hermes/config.yaml`; see [its README](../../../apps/email-triage/README.md#gmail-transports)). Run from the repo root after `bun install --frozen-lockfile`:
 
 ```sh
 export_gmail="node --experimental-strip-types models/email-classifier/fetch/export-gmail.ts"

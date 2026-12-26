@@ -19,13 +19,18 @@ interface Manifest {
 interface Deployment extends Manifest {
   kind: "Deployment";
   spec: {
+    replicas: number;
+    selector: unknown;
     template: {
       spec: {
+        topologySpreadConstraints?: unknown;
+        tolerations?: unknown;
         securityContext?: unknown;
         hostNetwork: boolean;
         automountServiceAccountToken: boolean;
         priorityClassName?: string;
         containers: {
+          args: string[];
           image: string;
           securityContext: unknown;
           resources: {
@@ -35,6 +40,15 @@ interface Deployment extends Manifest {
         }[];
       };
     };
+  };
+}
+
+interface DisruptionBudget extends Manifest {
+  kind: "PodDisruptionBudget";
+  spec: {
+    maxUnavailable: number;
+    minAvailable?: number;
+    selector: unknown;
   };
 }
 
@@ -87,10 +101,13 @@ const parse = (text: string) =>
   YAML.parseAllDocuments(text).map((doc) => doc.toJSON() as Manifest);
 const isDeployment = (doc: Manifest): doc is Deployment =>
   doc.kind === "Deployment";
+const isDisruptionBudget = (doc: Manifest): doc is DisruptionBudget =>
+  doc.kind === "PodDisruptionBudget";
 const isStoreCrd = (doc: Manifest): doc is StoreCrd =>
   doc.kind === "CustomResourceDefinition";
 const documents = parse(read("deploy/eso/base/eso.yaml"));
 const values = YAML.parse(read("deploy/eso/values.yaml")) as {
+  leaderElect: boolean;
   scopedRBAC: boolean;
   scopedNamespace: string;
   "bitwarden-sdk-server": { enabled: boolean };
@@ -127,7 +144,7 @@ const canonical = (value: unknown): unknown => {
 };
 
 test("three pinned controllers retain security contexts and chart resource bounds", () => {
-  assert.equal(documents.length, 44);
+  assert.equal(documents.length, 47);
   assert.equal(deployments.length, 3);
   for (const doc of deployments) {
     assert.equal(doc.metadata.namespace, "external-secrets");
@@ -144,6 +161,46 @@ test("three pinned controllers retain security contexts and chart resource bound
     assert.deepEqual(container.resources, {
       requests: { cpu: "10m", memory: main ? "64Mi" : "32Mi" },
       limits: { cpu: main ? "500m" : "200m", memory: main ? "256Mi" : "128Mi" },
+    });
+  }
+});
+
+test("all three deployments tolerate node failure and spread without requiring a second node", () => {
+  assert.equal(values.leaderElect, true);
+  const budgets = documents.filter(isDisruptionBudget);
+  assert.equal(budgets.length, 3);
+  for (const { metadata, spec } of deployments) {
+    assert.equal(spec.replicas, 2, metadata.name);
+    assert.deepEqual(spec.template.spec.topologySpreadConstraints, [
+      {
+        labelSelector: spec.selector,
+        matchLabelKeys: ["pod-template-hash"],
+        maxSkew: 1,
+        topologyKey: "kubernetes.io/hostname",
+        whenUnsatisfiable: "ScheduleAnyway",
+      },
+    ]);
+    assert.deepEqual(
+      spec.template.spec.tolerations,
+      ["not-ready", "unreachable"].map((taint) => ({
+        key: `node.kubernetes.io/${taint}`,
+        operator: "Exists",
+        effect: "NoExecute",
+        tolerationSeconds: 30,
+      }))
+    );
+    const elected = spec.template.spec.containers.some(({ args }) =>
+      args.includes("--enable-leader-election=true")
+    );
+    assert.equal(elected, metadata.name !== "external-secrets-webhook");
+    const budget = budgets.find(
+      (doc) =>
+        doc.metadata.namespace === metadata.namespace &&
+        doc.metadata.name === `${metadata.name}-pdb`
+    );
+    assert.deepEqual(budget?.spec, {
+      maxUnavailable: 1,
+      selector: spec.selector,
     });
   }
 });

@@ -1,15 +1,17 @@
 # Image admission policy
 
-Sigstore policy-controller admits a `ghcr.io/gwkline/homelab/**` image only if it carries a keyless cosign signature from this repo's `ci.yaml` workflow on `main`. Third-party images match no policy and are admitted; their digest pin is the guarantee. See [ADR-004](../../docs/adr/adr-004-cosign-admission-verification.md).
+Sigstore policy-controller admits a `ghcr.io/gwkline/homelab/**` image only if it carries a keyless cosign signature from this repo's `ci.yaml` or `release.yaml` workflow on `main`. Third-party images match no policy and are admitted; their digest pin is the guarantee. See [ADR-004](../../docs/adr/adr-004-cosign-admission-verification.md).
 
 The webhook only intercepts namespaces labeled `policy.sigstore.dev/include: "true"` (`agents`, `sandbox`, `work`; see `deploy/namespaces`). It resolves tags to digests at admission and verifies the signature on the digest.
 
 ## Apply
 
-Install the controller before `clusters/home`, which applies the policy. Prepare the image-policy tools on the operator laptop before recovery: use Node.js 24 from a trusted package source (or verify the official release against its signed checksums) and build the standalone launchers from this checkout's committed `package-lock.json`:
+To update an existing installation, run `kubectl --kubeconfig ~/kubeconfig-homelab apply -k deploy/image-policy/base` from the repo root on up-to-date `main`. Apply the policy before moving image publishing to `release.yaml`; no controller reinstall is needed.
+
+Install the controller before `clusters/home`, which applies the policy. Prepare the image-policy tools on the operator laptop before recovery: use Node.js 24 from a trusted package source (or verify the official release against its signed checksums) and build the standalone launchers from this checkout's committed `bun.lock` with the Bun version in `package.json`:
 
 ```sh
-npm ci
+bun install --frozen-lockfile
 npm run build -w @homelab/image-policy
 ```
 
@@ -22,11 +24,13 @@ helm repo add sigstore https://sigstore.github.io/helm-charts
 helm --kubeconfig ~/kubeconfig-homelab upgrade --install policy-controller sigstore/policy-controller \
   --version 0.10.8 -n cosign-system --create-namespace \
   --values deploy/image-policy/values.yaml
+kubectl --kubeconfig ~/kubeconfig-homelab -n cosign-system patch deployment/policy-controller-webhook \
+  --type=merge --patch-file deploy/image-policy/webhook-spread.yaml
 node deploy/image-policy/dist/harden-main.mjs --kubeconfig ~/kubeconfig-homelab
 kubectl --kubeconfig ~/kubeconfig-homelab -n cosign-system rollout status deploy/policy-controller-webhook
 ```
 
-Keep these values and run the helper on every upgrade. With Helm 4, add `--server-side=false`: the webhook controller owns its namespace selector, so server-side Helm upgrades conflict with that live field. Helm 3 does not need this flag. Do not force field ownership or add another writable home volume—the chart already supplies one, and extra entries duplicate the same mount.
+Reapply the spread patch and run the helper on every upgrade. The chart configures two replicas, their tolerations, and the disruption budget, but does not expose `topologySpreadConstraints`. The patch prefers separate hosts without blocking scheduling on a single available node. With Helm 4, add `--server-side=false`: the webhook controller owns its namespace selector, so server-side Helm upgrades conflict with that live field. Helm 3 does not need this flag. Do not force field ownership or add another writable home volume—the chart already supplies one, and extra entries duplicate the same mount.
 
 The controller has cluster-critical priority and a disk-pressure toleration so image admission can recover while ordinary work is blocked. The helper adds a status-only exclusion to the workload mutating webhook, preserving its image rules, namespace selector, and `failurePolicy: Fail`. Kubernetes status updates cannot change workload image specifications; sending them to an unavailable image webhook strands dead pods behind stale Ready flags. The predicate handles ordinary requests that omit `subResource`, and still routes CREATE, spec UPDATE, and ephemeral-container image changes through the existing image checks. The helper verifies the exact live target after applying.
 

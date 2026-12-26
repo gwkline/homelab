@@ -2,7 +2,14 @@ import { NodeServices } from "@effect/platform-node";
 import { expect, it } from "@effect/vitest";
 import { Effect } from "effect";
 
-import { checkCiGates, parseWorkflow, workflowProblems } from "./ci-gates.ts";
+import {
+  checkCiGates,
+  jobTimeoutProblems,
+  lockedBunProblems,
+  packageManagerProblems,
+  parseWorkflow,
+  workflowProblems,
+} from "./ci-gates.ts";
 
 it.live(
   "the repository workflows satisfy the gate and its regression fixtures",
@@ -21,6 +28,62 @@ it("an empty jobs map reports missing required gates", () => {
   expect(problems).toContain("missing required step: Lint (including Console)");
   expect(problems).toContain("ci must depend on unit-tests");
 });
+
+it("the package manager must be an exactly pinned Bun that CI installs", () => {
+  expect(
+    packageManagerProblems({ packageManager: "bun@1.5.0" }, "1.5.0")
+  ).toStrictEqual([]);
+  for (const packageManager of [undefined, "bun@latest", "npm@10.8.3"]) {
+    expect(packageManagerProblems({ packageManager }, "1.5.0")).toHaveLength(1);
+  }
+  expect(
+    packageManagerProblems({ packageManager: "bun@1.5.0" }, "1.5.1")
+  ).toHaveLength(1);
+});
+
+it("the Bun CLI lockfile must lock the pinned version", () => {
+  expect(lockedBunProblems("1.5.0", "1.5.0")).toStrictEqual([]);
+  expect(lockedBunProblems("1.5.0", "1.5.1")).toHaveLength(1);
+});
+
+it("no timeout problems are reported for an empty jobs map", () => {
+  expect(jobTimeoutProblems("ci.yaml", { jobs: {} })).toStrictEqual([]);
+});
+
+it.live("every job must set an explicit bounded integer timeout", () =>
+  Effect.gen(function* verifyJobTimeouts() {
+    const file = ".github/workflows/e2e.yaml";
+    const workflow = yield* parseWorkflow(
+      file,
+      `jobs:
+  minimum: { timeout-minutes: 1 }
+  maximum: { timeout-minutes: 60 }
+  missing: {}
+  zero: { timeout-minutes: 0 }
+  negative: { timeout-minutes: -1 }
+  fractional: { timeout-minutes: 1.5 }
+  too-long: { timeout-minutes: 61 }
+  quoted: { timeout-minutes: "15" }
+  expression: { timeout-minutes: "\${{ matrix.timeout }}" }
+  unset: { timeout-minutes: null }`
+    );
+    expect(jobTimeoutProblems(file, workflow)).toStrictEqual(
+      [
+        "missing",
+        "zero",
+        "negative",
+        "fractional",
+        "too-long",
+        "quoted",
+        "expression",
+        "unset",
+      ].map(
+        (job) =>
+          `${file}: ${job} must set timeout-minutes to an integer from 1 to 60`
+      )
+    );
+  })
+);
 
 it.live("workflow parsing rejects invalid YAML", () =>
   Effect.gen(function* verifyInvalidYaml() {

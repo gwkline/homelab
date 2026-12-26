@@ -9,6 +9,7 @@ const checks = [
   "get priorityclass homelab-platform homelab-batch",
   "-n external-secrets rollout status deploy/external-secrets --timeout=180s",
   "-n external-secrets rollout status deploy/external-secrets-webhook --timeout=180s",
+  "-n external-secrets rollout status deploy/external-secrets-cert-controller --timeout=180s",
   "-n cosign-system rollout status deploy/policy-controller-webhook --timeout=180s",
   "-n cnpg-system rollout status deploy/cnpg-controller-manager --timeout=180s",
   "get mutatingwebhookconfiguration policy.sigstore.dev -o jsonpath={.webhooks[*].matchConditions[*].name}",

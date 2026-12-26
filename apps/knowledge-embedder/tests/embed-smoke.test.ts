@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 
 import { it } from "@effect/vitest";
-import { Effect, Schema } from "effect";
+import { Context, Effect, Layer, Schema } from "effect";
 
-import { createEmbed, makeEmbedder } from "../src/embed.ts";
+import { EmbedderConfigTest } from "../src/config.ts";
+import { Embedder, EmbedderLive } from "../src/embed.ts";
 import type { Logger } from "../src/log.ts";
 import { openApp } from "./app-fixture.ts";
 
@@ -58,7 +59,8 @@ testEffect(
   "smoke: the scoped embedder embeds, normalizes, and truncates at 512 tokens",
   () =>
     Effect.gen(function* runEmbedderSmoke() {
-      const embedder = yield* makeEmbedder({ modelDir: modelDir ?? "" });
+      const embedder = yield* Embedder;
+      yield* embedder.awaitReady;
       const batch = yield* embedder.embed([
         "A man is eating food.",
         "A person is consuming a meal.",
@@ -87,18 +89,24 @@ testEffect(
         similarity > 0.999,
         `inputs past the token limit must truncate identically, got ${similarity}`
       );
-    }),
+    }).pipe(
+      Effect.provide(
+        EmbedderLive.pipe(
+          Layer.provide(EmbedderConfigTest({ modelDir: modelDir ?? "" }))
+        )
+      )
+    ),
   60_000
 );
 
 test("smoke: the HTTP surface serves /healthz, /readyz, and /embeddings", async () => {
-  const app = openApp({
-    embed: await createEmbed(modelDir ?? ""),
-    isReady: () => true,
+  const app = openApp(
     logger,
-    maxBatch: 3,
-    model: MODEL,
-  });
+    EmbedderLive.pipe(
+      Layer.tap((services) => Context.get(services, Embedder).awaitReady)
+    ),
+    { maxBatch: 3, model: MODEL, modelDir: modelDir ?? "" }
+  );
   try {
     assert.equal((await app.request("/healthz")).status, 200);
     assert.equal((await app.request("/readyz")).status, 200);
