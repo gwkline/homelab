@@ -21,6 +21,13 @@ test("uptime links only to observed fixture apps and keeps keyboard focus in his
   const retrieval = page.getByRole("group", {
     name: "agents/knowledge-retrieval daily history (UTC)",
   });
+  const retrievalDetails = page.getByRole("button", {
+    name: "Knowledge Retrieval details",
+  });
+  await expect(retrieval).toHaveCount(0);
+  await retrievalDetails.focus();
+  await retrievalDetails.press("Enter");
+  await expect(retrievalDetails).toHaveAttribute("aria-expanded", "true");
   const days = retrieval.getByRole("button");
   await expect(days).toHaveCount(30);
   await days.last().focus();
@@ -41,8 +48,12 @@ test("uptime links only to observed fixture apps and keeps keyboard focus in his
   expect(scrolled).toBe(false);
   await days.first().press("End");
   await expect(days.last()).toBeFocused();
+  await retrievalDetails.click();
+  await expect(retrieval).toHaveCount(0);
+  await expect(retrievalDetails).toBeFocused();
 
   const checkApp = async (name: string) => {
+    await page.getByRole("button", { name: `${name} details` }).click();
     await page.getByRole("link", { name: `View ${name} in Apps` }).click();
     await expect(
       page.getByRole("heading", { exact: true, name })
@@ -63,6 +74,8 @@ test("uptime links only to observed fixture apps and keeps keyboard focus in his
   await expect(summary.getByText("Outage", { exact: true })).toBeVisible();
   await expect(summary).toContainText("3 of 5");
   await expect(daemon.getByText("Outage", { exact: true })).toBeVisible();
+  await page.getByText("Filter", { exact: true }).click();
+  await daemon.getByRole("button", { name: "Node Exporter details" }).click();
   await expect(daemon.getByRole("link")).toHaveCount(0);
   await checkApp("VictoriaMetrics");
   await page.reload();
@@ -83,6 +96,7 @@ test("uptime links only to observed fixture apps and keeps keyboard focus in his
     .getByRole("button", { name: "Remove filter Infrastructure Shown" })
     .click();
   await expect(page.getByText("No matching services.")).toBeVisible();
+  await page.getByText("Filter", { exact: true }).click();
   await expect(infrastructure).not.toBeChecked();
   await infrastructure.click();
   await expect(daemon).toBeVisible();
@@ -90,6 +104,31 @@ test("uptime links only to observed fixture apps and keeps keyboard focus in his
     .getByRole("button", { exact: true, name: "Clear filters" })
     .click();
   await expect(search).toHaveValue("");
+  await page.getByText("Filter", { exact: true }).click();
   await expect(infrastructure).not.toBeChecked();
   await expect(daemon).toHaveCount(0);
+});
+
+test("uptime keeps sort in the URL and shows details for the selected window", async ({
+  console,
+  page,
+}) => {
+  await page.goto(`${console.url}/uptime`);
+  const sort = page.getByRole("combobox", { name: "Sort services" });
+  await sort.selectOption("name");
+  await expect(page).toHaveURL(/sort=name/u);
+  const names = page.locator(".uptime-service").getByRole("heading");
+  await expect(names.first()).toHaveText("Hermes");
+  await page.reload();
+  await expect(sort).toHaveValue("name");
+  await page
+    .getByRole("button", { name: "Knowledge Retrieval details" })
+    .click();
+  await page.getByRole("button", { name: "7 days" }).click();
+  await expect(page).toHaveURL(/days=7/u);
+  await expect(sort).toHaveValue("name");
+  const history = page.getByRole("group", {
+    name: "agents/knowledge-retrieval daily history (UTC)",
+  });
+  await expect(history.getByRole("button")).toHaveCount(7);
 });

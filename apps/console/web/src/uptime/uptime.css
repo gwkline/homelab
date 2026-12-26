@@ -1,13 +1,13 @@
 .uptime-content,
-.uptime-services,
-.uptime-list {
+.uptime-services {
   display: grid;
   gap: var(--s4);
   min-inline-size: 0;
 }
 
 .uptime-window,
-.uptime-legend > div {
+.uptime-legend,
+.uptime-summary {
   display: flex;
   flex-wrap: wrap;
   gap: var(--s2);
@@ -18,12 +18,104 @@
   border-color: var(--accent-border);
 }
 
-.uptime-content .stat-tile-label {
-  white-space: normal;
+.uptime-summary {
+  align-items: baseline;
+  gap: var(--s2) var(--s4);
+  padding: var(--s2) var(--s3);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-md);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
 }
 
-.uptime-legend,
-.uptime-service-head,
+.uptime-summary strong {
+  color: var(--fg);
+}
+
+.uptime-sort {
+  min-block-size: var(--s10);
+  padding-inline: var(--s2);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--text-sm);
+}
+
+.uptime-sort:focus-visible {
+  outline: var(--r-sm) solid var(--ring);
+  outline-offset: var(--r-xs);
+}
+
+.uptime-collection {
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  --uptime-columns: minmax(0, 1fr) minmax(8rem, 0.6fr) minmax(8rem, 1fr)
+    minmax(4rem, max-content) var(--s8);
+}
+
+.uptime-list {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.uptime-service {
+  min-inline-size: 0;
+  border-block-start: var(--hairline) solid var(--border);
+}
+
+.uptime-row {
+  display: grid;
+  grid-template-columns: var(--uptime-columns);
+  align-items: center;
+  gap: var(--s3);
+  min-inline-size: 0;
+  padding: var(--s2) var(--s3);
+  font-size: var(--text-sm);
+}
+
+.uptime-collection-head {
+  min-block-size: var(--s10);
+  color: var(--muted);
+}
+
+.uptime-collection-head h2,
+.uptime-name {
+  margin: 0;
+  color: var(--fg);
+  font-size: inherit;
+  font-weight: 600;
+}
+
+.uptime-value {
+  text-align: end;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.uptime-expand {
+  inline-size: var(--s8);
+  padding-inline: 0;
+}
+
+.uptime-details {
+  display: grid;
+  gap: var(--s2);
+  padding: var(--s3);
+  border-block-start: var(--hairline) solid var(--border);
+  background: var(--fill-1);
+  font-size: var(--text-sm);
+}
+
+.uptime-service:last-child .uptime-details {
+  border-end-start-radius: var(--r-lg);
+  border-end-end-radius: var(--r-lg);
+}
+
 .uptime-inspection {
   display: flex;
   align-items: baseline;
@@ -32,50 +124,18 @@
   gap: var(--s2) var(--s4);
 }
 
-.uptime-legend h2,
-.uptime-service h3 {
-  margin: 0;
-  font-size: var(--text-lg);
-}
-
-.uptime-list {
-  padding: 0;
-  margin: var(--s3) 0 0;
-  list-style: none;
-}
-
-.uptime-service {
-  min-inline-size: 0;
-  padding: var(--s4);
-  border: var(--hairline) solid var(--border);
-  border-radius: var(--r-xl);
-  background: var(--surface);
-}
-
-.uptime-service-head {
-  justify-content: flex-start;
-  overflow-wrap: anywhere;
-}
-
-.uptime-service-head > div:first-child {
-  flex: 1 1 auto;
-}
-
-.uptime-numbers {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: var(--s1) var(--s3);
-  font-size: var(--text-sm);
-  font-variant-numeric: tabular-nums;
-}
-
-.uptime-history {
+.uptime-history,
+.uptime-preview {
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
-  gap: var(--r-sm);
-  margin-block-start: var(--s3);
+  gap: var(--r-xs);
+}
+
+.uptime-preview span {
+  block-size: var(--s2);
+  border-radius: var(--r-xs);
+  background: var(--fill-3);
 }
 
 .uptime-day {
@@ -88,13 +148,17 @@
   cursor: pointer;
 }
 
+.uptime-preview [data-day-state="operational"] {
+  background: color-mix(in oklab, var(--ok) 55%, var(--surface));
+}
+
 .uptime-day[data-day-state="operational"] {
   background: var(--ok);
 }
-.uptime-day[data-day-state="degraded"] {
+.uptime-service [data-day-state="degraded"] {
   background: var(--warn);
 }
-.uptime-day[data-day-state="outage"] {
+.uptime-service [data-day-state="outage"] {
   background: var(--danger);
 }
 
@@ -111,15 +175,32 @@
 .uptime-axis {
   display: flex;
   justify-content: space-between;
-  margin-block-start: var(--s1);
   font-size: var(--text-xs);
 }
 
-.uptime-inspection {
-  margin-block-start: var(--s2);
-  padding-block-start: var(--s2);
-  border-block-start: var(--hairline) solid var(--border);
-  font-size: var(--text-sm);
+@container (max-width: 36rem) {
+  .uptime-collection {
+    --uptime-columns: minmax(0, 1fr) minmax(4rem, max-content) var(--s8);
+  }
+
+  .uptime-row {
+    gap: var(--s1) var(--s2);
+  }
+
+  .uptime-collection-head .uptime-status,
+  .uptime-preview-label {
+    display: none;
+  }
+
+  .uptime-row .uptime-status {
+    grid-column: 1;
+    grid-row: 2;
+  }
+
+  .uptime-preview {
+    grid-column: 2 / -1;
+    grid-row: 2;
+  }
 }
 
 .uptime-filter {
