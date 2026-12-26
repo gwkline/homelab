@@ -50,11 +50,11 @@ export const AppDeployerStatus = WorkloadsPageDef.fragment(
         : null,
       h.dl.children(
         h.div.children(
-          h.dt.children("Current revision"),
+          h.dt.children("Last changed in"),
           h.dd.children(h.code.children(app.revision))
         ),
         h.div.children(
-          h.dt.children("Last successful sync"),
+          h.dt.children("Last rollout confirmed"),
           h.dd.children(
             app.syncedAt === null
               ? "Not recorded"
