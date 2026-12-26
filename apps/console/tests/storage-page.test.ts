@@ -192,7 +192,7 @@ it("keeps the full machine capacity when a volume filter hides a separate disk",
   const unrelated = volume("agents", "other-machine", ["node-b"]);
   const snapshot = [visible, hidden, unrelated];
   const matching = filterVolumes(snapshot, "visible");
-  const [[node]] = groupVolumesByMachine(matching);
+  const node = groupVolumesByMachine(matching)[0]?.[0];
   assert.isString(node);
   assert.deepEqual(matching, [visible]);
   assert.deepEqual(
