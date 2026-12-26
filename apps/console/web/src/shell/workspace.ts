@@ -13,6 +13,7 @@ import {
   focusMobileMenuToggle,
   MobileMenuToggle,
 } from "./sidebar.ts";
+import { workspaceLayoutOf, workspaceLayouts } from "./workspace-state.ts";
 
 type Message = typeof AppMessage.Type;
 
@@ -49,23 +50,6 @@ const openMobileMenu = afterScheduledFocus(
   AppMessage.ToggleMobileMenu
 );
 
-const FullChatToggle = (h: Html.H<Message>, fullChat: boolean) =>
-  h.button
-    .class(
-      "button",
-      "button-secondary",
-      "button-sm",
-      "workspace-toggle",
-      "workspace-toggle-wide"
-    )
-    .attrs({
-      "aria-controls": "main",
-      "aria-expanded": fullChat ? "false" : "true",
-      type: "button",
-    })
-    .on("click", () => AppMessage.ToggleFullChat())
-    .children(fullChat ? "Show Console panel" : "Full-page chat");
-
 export const WorkspaceHeader = <R>(
   h: Html.H<Message>,
   model: {
@@ -77,29 +61,28 @@ export const WorkspaceHeader = <R>(
   openPalette: () => Message,
   statusbar: Input<Message, R>
 ) =>
-  h.div.class("console-header").children(
+  h.header.class("console-header").children(
     MobileMenuToggle(h, {
       expanded: model.mobileMenuOpen,
       onClose: closeMobileMenu,
       onOpen: openMobileMenu,
     }),
-    h.button
-      .class(
-        "button",
-        "button-secondary",
-        "button-sm",
-        "workspace-toggle",
-        "workspace-toggle-wide"
-      )
-      .attrs({
-        "aria-controls": "workspace-chat",
-        "aria-expanded": model.chatOpen ? "true" : "false",
-        "aria-label": model.chatOpen ? "Hide chat" : "Show chat",
-        type: "button",
-      })
-      .on("click", () => AppMessage.ToggleChat())
-      .children(Icon(h, { name: "messageSquare" }), "Chat"),
-    model.chatOpen ? FullChatToggle(h, model.fullChat) : null,
+    h.div
+      .class("workspace-layout")
+      .attrs({ "aria-label": "Workspace layout", role: "group" })
+      .children(
+        ...workspaceLayouts.map((layout) =>
+          h.button
+            .class("button", "button-sm", "button-secondary")
+            .attrs({
+              "aria-controls": "workspace-chat main",
+              "aria-pressed": `${layout === workspaceLayoutOf(model.chatOpen, model.fullChat)}`,
+              type: "button",
+            })
+            .on("click", () => AppMessage.SelectWorkspaceLayout({ layout }))
+            .children(layout)
+        )
+      ),
     h.button
       .class(
         "button",

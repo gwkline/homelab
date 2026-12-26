@@ -10,7 +10,8 @@ import {
   panelLocationOf,
   panelRouteOf,
   sameRoute,
-  toggleFullChat,
+  selectWorkspaceLayout,
+  workspaceLayoutOf,
 } from "../web/src/shell/workspace-state.ts";
 
 it("opens Chat from both the current and legacy deep links", () => {
@@ -19,18 +20,25 @@ it("opens Chat from both the current and legacy deep links", () => {
   expect(isChatRoute(AppRoute.Ask({}))).toBe(true);
 });
 
-it("opens Chat across viewport sizes and restores the Console panel on exit", () => {
-  const expanded = toggleFullChat(false);
-  expect(expanded).toEqual({
+it("selects each workspace layout directly", () => {
+  expect(selectWorkspaceLayout("Chat")).toEqual({
     chatOpen: true,
     fullChat: true,
     narrowChat: true,
   });
-  expect(toggleFullChat(expanded.fullChat)).toEqual({
+  expect(selectWorkspaceLayout("Split")).toEqual({
     chatOpen: true,
     fullChat: false,
     narrowChat: false,
   });
+  expect(selectWorkspaceLayout("Panel")).toEqual({
+    chatOpen: false,
+    fullChat: false,
+    narrowChat: false,
+  });
+  expect(workspaceLayoutOf(true, true)).toBe("Chat");
+  expect(workspaceLayoutOf(true, false)).toBe("Split");
+  expect(workspaceLayoutOf(false, false)).toBe("Panel");
 });
 
 it("compares decoded routes and leaves the panel location unchanged for fragments and Chat links", () => {

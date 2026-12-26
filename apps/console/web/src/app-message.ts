@@ -3,6 +3,7 @@ import { Schema } from "effect";
 import { UiSchema } from "effect/ui";
 
 import { AppRoute } from "./registry/routes.ts";
+import { workspaceLayouts } from "./shell/workspace-state.ts";
 
 export const AppMessage = UiSchema.TaggedEnum({
   ActionDismissed: {},
@@ -16,8 +17,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   PalettePick: { route: AppRoute },
   PaletteQuery: { value: Schema.String },
   PanelOpened: {},
-  ToggleChat: {},
-  ToggleFullChat: {},
+  SelectWorkspaceLayout: { layout: Schema.Literals(workspaceLayouts) },
   ToggleMobileMenu: {},
   ToggleWorkspace: {},
 });

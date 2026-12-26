@@ -12,6 +12,7 @@ export const AskTurn = Schema.Struct({
 
 const AskEvidence = Schema.Struct({
   href: Schema.String,
+  kind: Schema.optional(Schema.Literal("knowledge")),
   label: Schema.String,
   summary: Schema.String,
 });

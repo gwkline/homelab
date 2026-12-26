@@ -12,7 +12,7 @@ test("pod collection navigation, namespaced identity, filters, sort and reload",
 }) => {
   await page.goto(console.url);
   await page.getByRole("link", { name: "Pods" }).click();
-  await page.getByRole("button", { name: "Hide chat" }).click();
+  await page.getByRole("button", { exact: true, name: "Panel" }).click();
   await expect(page).not.toHaveURL(/filter=|namespace=/u);
   await expect(page.getByRole("heading", { name: "Pods" })).toBeVisible();
   await expect(page.getByRole("table", { name: "Pods" })).toBeVisible();
@@ -35,7 +35,7 @@ test("pod collection navigation, namespaced identity, filters, sort and reload",
   await expect(
     page.getByRole("row", { name: /panel.*sandbox/u })
   ).toContainText("Waiting for a machine");
-  await page.getByText("Filters", { exact: true }).click();
+  await page.getByText("Filter", { exact: true }).click();
   await page.getByRole("button", { name: "Sort by restarts" }).focus();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/sort=restarts/u);
@@ -46,16 +46,16 @@ test("pod collection navigation, namespaced identity, filters, sort and reload",
   await page.getByRole("textbox", { name: "Search pods" }).fill("builder");
   await expect(page).toHaveURL(/filter=builder/u);
   await expect(page).toHaveURL(/namespace=sandbox/u);
-  await expect(page.locator(".collection-toolbar-active")).toContainText(
-    "Search: builder"
-  );
-  await expect(page.locator(".collection-toolbar-active")).toContainText(
-    "Namespace: sandbox"
-  );
+  await expect(
+    page.getByRole("button", { name: "Edit filter Search builder" })
+  ).toHaveText("builder");
+  await expect(
+    page.getByRole("button", { name: "Edit filter Namespace sandbox" })
+  ).toHaveText("sandbox");
   await expect(page.getByRole("row", { name: /builder-7/u })).toBeVisible();
   await expect(page.getByRole("row", { name: /panel/u })).toHaveCount(0);
   await page.reload();
-  await page.getByRole("button", { name: "Hide chat" }).click();
+  await page.getByRole("button", { exact: true, name: "Panel" }).click();
   await expect(page.getByRole("row", { name: /builder-7/u })).toBeVisible();
   await page.goBack();
   await expect(page).toHaveURL(/namespace=sandbox/u);

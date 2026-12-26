@@ -6,8 +6,7 @@ test("the Knowledge fixture can return no matches", async ({
   console,
   page,
 }) => {
-  await page.goto(console.url);
-  await page.getByRole("link", { exact: true, name: "Knowledge" }).click();
+  await page.goto(`${console.url}/knowledge`);
   await expect(page).toHaveURL(/\/knowledge$/u);
   const query = page.getByRole("searchbox");
   await query.fill("fixture baseline");

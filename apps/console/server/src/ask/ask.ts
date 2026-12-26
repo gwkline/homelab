@@ -6,7 +6,7 @@ import { KnowledgeSearchService } from "../knowledge/knowledge-search.ts";
 import { LogSearchService } from "../logs/log-search.ts";
 import { MachinesState } from "../machines-state.ts";
 import { ModelInference } from "../model-inference.ts";
-import { gatherEvidence } from "./ask-evidence.ts";
+import { gatherEvidence, searchKnowledgeEvidence } from "./ask-evidence.ts";
 import { AskModel } from "./model.ts";
 
 const greeting =
@@ -47,6 +47,14 @@ const isCasualTurn = (query: string, history: AskInput["history"]) => {
   return previous === undefined || casualKind(previous.text) === "casual";
 };
 
+const modelEvidence = (
+  evidence: readonly {
+    readonly id: string;
+    readonly label: string;
+    readonly summary: string;
+  }[]
+) => evidence.map(({ id, label, summary }) => ({ id, label, summary }));
+
 export const askHandlers = AskRpcs.toLayer(
   Effect.gen(function* () {
     const model = yield* AskModel;
@@ -78,24 +86,39 @@ export const askHandlers = AskRpcs.toLayer(
               }
             : { _tag: "unavailable" };
         }
-        const { coverage, evidence, proposals } = isCasualTurn(query, history)
-          ? { coverage: [], evidence: [], proposals: [] }
+        const context = isCasualTurn(query, history)
+          ? {
+              canSearchKnowledge: false,
+              coverage: [],
+              evidence: [],
+              proposals: [],
+            }
           : yield* gatherEvidence(query, history, {
               knowledgeSearch,
               logSearch,
               state,
             });
+        const { canSearchKnowledge, proposals } = context;
+        let { coverage, evidence } = context;
+        const searchKnowledge = Effect.fnUntraced(function* (terms: string) {
+          const result = yield* searchKnowledgeEvidence(terms, knowledgeSearch);
+          coverage = coverage.map((item) =>
+            item.startsWith("Knowledge:") ? result.coverage : item
+          );
+          evidence = [
+            ...result.evidence,
+            ...evidence.filter(({ kind }) => kind !== "knowledge"),
+          ];
+          return { coverage, evidence: modelEvidence(evidence) };
+        });
         const answered = yield* model.ask(
           {
             coverage,
-            evidence: evidence.map(({ id, label, summary }) => ({
-              id,
-              label,
-              summary,
-            })),
+            evidence: modelEvidence(evidence),
             history,
             proposals: proposals.map(({ id, target }) => ({ id, target })),
             question: query,
+            ...(canSearchKnowledge ? { searchKnowledge } : {}),
           },
           source === undefined
             ? { model: input.model }

@@ -224,6 +224,57 @@ it.effect("grounds acknowledgments that follow a homelab question", () => {
 });
 
 it.effect(
+  "searches runbooks from Chat and reports denied refinement without citing old hits",
+  () => {
+    const { ask, handlers, knowledge, source } = setup();
+    return Effect.gen(function* () {
+      const client = yield* RpcTest.makeClient(AskRpcs);
+      const question = "Search runbooks for backup recovery";
+      const found = yield* client.AskHomelab({ history: [], question });
+      expect(knowledge).toHaveBeenLastCalledWith({
+        mode: "hybrid",
+        query: "backup recovery",
+        topK: 5,
+      });
+      expect(found).toMatchObject({
+        _tag: "answered",
+        coverage: expect.arrayContaining(["Knowledge: 1 matching source"]),
+        evidence: [source],
+      });
+
+      ask.mockImplementationOnce((input) =>
+        Effect.gen(function* () {
+          knowledge.mockReturnValueOnce(Effect.succeed({ _tag: "denied" }));
+          const context = yield* (
+            input.searchKnowledge?.("restore from backup") ??
+            Effect.succeed(null)
+          );
+          expect(context?.coverage).toContain("Knowledge: access denied");
+          expect(context?.evidence).not.toEqual(
+            expect.arrayContaining([expect.objectContaining({ id: "doc-1" })])
+          );
+          return {
+            model: "test-model",
+            reply: {
+              answer: "Knowledge access was denied.",
+              citations: ["doc-1"],
+              proposal: null,
+            },
+            source: "homelab" as const,
+          };
+        })
+      );
+      const denied = yield* client.AskHomelab({ history: [], question });
+      expect(denied).toMatchObject({
+        _tag: "answered",
+        coverage: expect.arrayContaining(["Knowledge: access denied"]),
+        evidence: [],
+      });
+    }).pipe(Effect.provide(handlers), Effect.scoped);
+  }
+);
+
+it.effect(
   "returns unavailable for a blank turn or a failed casual reply",
   () => {
     const { ask, handlers, knowledge, logs, machines, pods } = setup();

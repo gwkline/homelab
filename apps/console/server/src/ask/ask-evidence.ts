@@ -15,6 +15,7 @@ import type { MachinesState } from "../machines-state.ts";
 interface Evidence {
   readonly href: string;
   readonly id: string;
+  readonly kind?: "knowledge";
   readonly label: string;
   readonly summary: string;
 }
@@ -142,19 +143,21 @@ const clusterEvidence = (
 const percent = (value: number | undefined) =>
   value === undefined ? "unknown" : `${Math.round(value)}%`;
 
-const sourceEvidence = (
-  knowledge: KnowledgeSearchResult,
-  logs: LogSearchResult | null
-): readonly Evidence[] => [
-  ...(knowledge._tag === "available"
+const documentEvidence = (
+  knowledge: KnowledgeSearchResult
+): readonly Evidence[] =>
+  knowledge._tag === "available"
     ? knowledge.response.hits.slice(0, 5).map((hit, index) => ({
         href: hit.sourceHref ?? "/knowledge",
         id: `doc-${index + 1}`,
+        kind: "knowledge",
         label: hit.title,
         summary: hit.text.slice(0, 1200),
       }))
-    : []),
-  ...(logs?._tag === "available"
+    : [];
+
+const logEvidence = (logs: LogSearchResult | null): readonly Evidence[] =>
+  logs?._tag === "available"
     ? logs.entries.slice(0, 5).map((entry, index) => {
         const dateTime = new Date(Number(entry.at.slice(0, -6))).toISOString();
         return {
@@ -164,8 +167,39 @@ const sourceEvidence = (
           summary: `${dateTime} · ${entry.line}`,
         };
       })
-    : []),
-];
+    : [];
+
+const knowledgeCoverage = (result: KnowledgeSearchResult): string => {
+  if (result._tag === "available") {
+    const count = result.response.hits.length;
+    return count === 0
+      ? "Knowledge: no matching docs or runbooks"
+      : `Knowledge: ${count} matching ${count === 1 ? "source" : "sources"}`;
+  }
+  const status = {
+    denied: "access denied",
+    idle: "not searched",
+    unavailable: "search unavailable",
+    unconfigured: "search is not configured",
+  };
+  return `Knowledge: ${status[result._tag]}`;
+};
+
+export const searchKnowledgeEvidence = Effect.fnUntraced(function* (
+  query: string,
+  search: KnowledgeSearchService["Service"]
+) {
+  const result = yield* search({
+    mode: "hybrid",
+    query: query.slice(0, 500),
+    topK: 5,
+  });
+  return {
+    available: result._tag === "available",
+    coverage: knowledgeCoverage(result),
+    evidence: documentEvidence(result),
+  };
+});
 
 const watchStatus = (watch?: Pick<PodsWatch, "lastUpdatedAt" | "status">) =>
   watch?.lastUpdatedAt
@@ -191,15 +225,17 @@ export const gatherEvidence = Effect.fnUntraced(function* (
     `${query} ${recentQuestion}`.toLowerCase().match(/[a-z0-9-]+/gu)
   );
   const searchLogs = /\blogs?\b/iu.test(query);
+  const topic = query
+    .replace(
+      /^(?:find|search)\s+(?:the\s+)?(?:docs|runbooks|knowledge)\s+(?:for|about)\s+/iu,
+      ""
+    )
+    .trim();
   const [machines, podsResult, knowledge, logs] = yield* Effect.all(
     [
       state.machines,
       Stream.runHead(state.allPodChanges),
-      knowledgeSearch({
-        mode: "hybrid",
-        query: query.slice(0, 500),
-        topK: 5,
-      }),
+      searchKnowledgeEvidence(topic || query, knowledgeSearch),
       searchLogs
         ? logSearch({ namespace: "", query: "", service: "" })
         : Effect.succeed(null),
@@ -214,15 +250,21 @@ export const gatherEvidence = Effect.fnUntraced(function* (
       /\b(?:actions?|fix|next|delete)\b/iu.test(query)
   );
   const evidence = [
-    ...sourceEvidence(knowledge, logs),
+    ...knowledge.evidence,
+    ...logEvidence(logs),
     ...clusterEvidence(machines, pods, selected, terms),
   ];
   const coverage = [
-    `Knowledge: ${knowledge._tag === "available" ? `${knowledge.response.hits.length} search matches` : knowledge._tag}`,
+    knowledge.coverage,
     `Machines: ${watchStatus(machines)}`,
     `Pods: ${watchStatus(pods)}`,
     `Metrics: ${machines.usageLastUpdatedAt ? `${machines.usageUnavailable ? "stale" : "last observed"} ${machines.usageLastUpdatedAt}` : "no readings"}`,
     `Logs: ${logs?._tag === "available" ? `${logs.entries.length} recent lines in agents/sandbox (last hour)` : (logs?._tag ?? "not searched; ask about logs to include them")}`,
   ];
-  return { coverage, evidence, proposals };
+  return {
+    canSearchKnowledge: knowledge.available,
+    coverage,
+    evidence,
+    proposals,
+  };
 });

@@ -53,7 +53,7 @@ test("uptime links only to observed fixture apps and keeps keyboard focus in his
   await checkApp("Knowledge Embedder");
   await checkApp("Knowledge Ingest");
   await checkApp("Hermes");
-  await page.getByText("Filters", { exact: true }).click();
+  await page.getByText("Filter", { exact: true }).click();
   const infrastructure = page.getByRole("checkbox", {
     name: "Show infrastructure",
   });

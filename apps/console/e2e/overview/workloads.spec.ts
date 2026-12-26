@@ -9,7 +9,7 @@ test("observed workload groups filter, scope, sort and link to scoped member pod
 }) => {
   await page.goto(`${console.url}/workloads`);
   await expect(page.getByRole("heading", { name: "Apps" })).toBeVisible();
-  await page.getByText("Filters", { exact: true }).click();
+  await page.getByText("Filter", { exact: true }).click();
   await expect(
     page.getByRole("list", { exact: true, name: "Apps" })
   ).toBeVisible();
@@ -213,7 +213,7 @@ test("Apps hides infrastructure unless opted in and keeps readable and technical
   });
   await expect(embedder).toBeVisible();
   await expect(metrics).toHaveCount(0);
-  await page.getByText("Filters", { exact: true }).click();
+  await page.getByText("Filter", { exact: true }).click();
   const infrastructure = page.getByRole("checkbox", {
     name: "Show infrastructure",
   });

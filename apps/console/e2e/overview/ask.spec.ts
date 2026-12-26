@@ -13,6 +13,10 @@ test("the composer wraps, expands manually and supports keyboard sending", async
   const send = page.getByRole("button", { name: "Send message" });
   const composer = page.locator(".ask-composer");
   await expect(send).toBeDisabled();
+  await expect(composer).toHaveAttribute("data-expanded", "");
+  await page
+    .getByRole("button", { name: "Use automatic composer size" })
+    .click();
   await expect(composer).not.toHaveAttribute("data-wrapped", "");
   await input.fill(
     "A longer message that should wrap even without an explicit newline."
@@ -107,20 +111,23 @@ test("Ask submits a starter prompt immediately without clearing a draft", async 
   const draft = "What about the pods?";
   await input.fill(draft);
   await page
-    .getByRole("button", { name: "Which machines need attention?" })
+    .getByRole("button", { name: "What needs attention right now?" })
     .click();
   const conversation = page.getByRole("log");
   await expect(
-    conversation.getByText("Which machines need attention?", { exact: true })
+    conversation.getByText("What needs attention right now?", { exact: true })
   ).toBeVisible();
   await expect(conversation).toContainText("4 of 5 machines report ready.");
   await expect(
-    page.getByRole("button", { name: "Which machines need attention?" })
+    page.getByRole("button", { name: "What needs attention right now?" })
   ).toHaveCount(0);
   await expect(input).toHaveValue(draft);
   await input.press("Enter");
   await expect(conversation.getByText(draft, { exact: true })).toBeVisible();
   await expect(input).toHaveValue("");
+  await expect(
+    page.getByRole("button", { name: "Use automatic composer size" })
+  ).toHaveAttribute("aria-pressed", "true");
 });
 
 test("Ask grounds fixture answers and opens the existing confirmation without executing", async ({
@@ -165,6 +172,12 @@ test("Ask grounds fixture answers and opens the existing confirmation without ex
   await expect(
     page.getByRole("link", { name: "Knowledge search integration" })
   ).toBeVisible();
+  await expect(page.locator(".ask-source-type").first()).toHaveText(
+    "· Knowledge"
+  );
+  await expect(page.getByRole("log")).toContainText(
+    "Knowledge: 2 matching sources"
+  );
   await expect(
     page.getByRole("link", { exact: true, name: "Machine usage" })
   ).toBeVisible();

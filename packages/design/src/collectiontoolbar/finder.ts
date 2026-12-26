@@ -18,17 +18,24 @@ const describe = (control: HTMLElement) =>
 const choices = (root: HTMLElement, term: string) => {
   const matches: { label: string; pick: () => void }[] = [];
   const properties = new Set<string>();
+  const match = (value: string) => value.toLowerCase().includes(term);
   for (const control of controlsOf(root)) {
+    if (control.disabled) {
+      continue;
+    }
     const property = describe(control);
     const field = control.dataset.filter;
-    const match = (value: string) => value.toLowerCase().includes(term);
     if (!properties.has(property) && (match(property) || match(field ?? ""))) {
       properties.add(property);
       matches.push({ label: property, pick: () => control.focus() });
     }
-    if (control instanceof HTMLSelectElement) {
+    if (term && control instanceof HTMLSelectElement) {
       for (const option of control.options) {
-        if (!option.disabled && option.value && match(option.label)) {
+        if (
+          !option.matches(":disabled") &&
+          option.value &&
+          match(`${property} ${option.label}`)
+        ) {
           matches.push({
             label: `${property} · ${option.label}`,
             pick: () => {
@@ -40,6 +47,7 @@ const choices = (root: HTMLElement, term: string) => {
         }
       }
     } else if (
+      term &&
       control instanceof HTMLButtonElement &&
       match(control.textContent)
     ) {
@@ -80,11 +88,79 @@ const bindResultKeys = (input: HTMLInputElement, hits: HTMLElement) => {
   });
 };
 
-const bindFinder = (root: HTMLElement) => {
+const bindChipEditors = (
+  root: HTMLElement,
+  edit: (chip: HTMLElement) => void
+) => {
+  root.addEventListener("click", (event) => {
+    const chip =
+      event.target instanceof Element
+        ? event.target.closest<HTMLElement>("[data-edit]")
+        : null;
+    if (!chip) {
+      return;
+    }
+    const id = chip.dataset.edit;
+    if (id === "search" || id === "filter") {
+      root.querySelector<HTMLInputElement>(".search-field input")?.select();
+      return;
+    }
+    edit(chip);
+  });
+};
+
+const bindDismissal = (
+  root: HTMLElement,
+  disclosure: HTMLDetailsElement,
+  signal: AbortSignal,
+  returnTo: (panel: HTMLDetailsElement) => HTMLElement | null
+) => {
+  root.ownerDocument.addEventListener(
+    "pointerdown",
+    ({ target }) => {
+      if (
+        disclosure.open &&
+        target instanceof Element &&
+        !disclosure.contains(target) &&
+        !root.contains(target.closest("[data-edit]"))
+      ) {
+        disclosure.open = false;
+      }
+    },
+    { signal }
+  );
+  root.addEventListener("keydown", (event) => {
+    const panel =
+      event.target instanceof Element ? event.target.closest("details") : null;
+    if (event.key === "Escape" && panel?.open) {
+      event.preventDefault();
+      panel.open = false;
+      returnTo(panel)?.focus();
+    }
+  });
+};
+
+const bindFinder = (root: HTMLElement, signal: AbortSignal) => {
   const input = root.querySelector<HTMLInputElement>(".filter-finder");
   const hits = root.querySelector<HTMLElement>(".filter-hits");
   const disclosure =
     root.querySelector<HTMLDetailsElement>(".filter-disclosure");
+  let editTrigger: HTMLElement | null = null;
+  bindChipEditors(root, (chip) => {
+    if (!(input && disclosure)) {
+      return;
+    }
+    disclosure.open = true;
+    const controls = [...controlsOf(root)].filter(
+      (control) => control.dataset.filter === chip.dataset.edit
+    );
+    const target =
+      controls.find(
+        (control) => control.getAttribute("aria-pressed") === "true"
+      ) ?? controls[0];
+    editTrigger = chip;
+    (target ?? input).focus();
+  });
   if (!(input && hits && disclosure)) {
     return;
   }
@@ -92,15 +168,14 @@ const bindFinder = (root: HTMLElement) => {
     input.value = "";
     hits.replaceChildren();
   };
-  input.addEventListener("input", () => {
+  const render = () => {
     const term = input.value.trim().toLowerCase();
     hits.replaceChildren();
-    if (!term) {
-      return;
-    }
     const results = choices(root, term);
     if (results.length === 0) {
-      hits.textContent = "No matching filters or values";
+      hits.textContent = term
+        ? "No matching filters or values"
+        : "No filters available";
     }
     for (const result of results) {
       const button = document.createElement("button");
@@ -112,61 +187,39 @@ const bindFinder = (root: HTMLElement) => {
       });
       hits.append(button);
     }
-  });
+  };
+  input.addEventListener("input", render);
   bindResultKeys(input, hits);
+  const trigger = disclosure.querySelector("summary");
   disclosure.addEventListener("toggle", () => {
-    if (
-      disclosure.open &&
-      document.activeElement === disclosure.querySelector("summary")
-    ) {
-      input.focus();
-    } else if (!disclosure.open) {
+    if (disclosure.open) {
+      render();
+      if (document.activeElement === trigger) {
+        input.focus();
+      }
+    } else {
       reset();
+      editTrigger = null;
     }
   });
-  root.addEventListener("keydown", (event) => {
-    const panel =
-      event.target instanceof Element ? event.target.closest("details") : null;
-    if (event.key === "Escape" && panel?.open) {
-      event.preventDefault();
-      panel.open = false;
-      panel.querySelector("summary")?.focus();
-    }
-  });
+  bindDismissal(root, disclosure, signal, (panel) =>
+    panel === disclosure && editTrigger?.isConnected
+      ? editTrigger
+      : panel.querySelector("summary")
+  );
 };
 
 export const FilterFinder = Mount.make(
   "FilterFinder",
   {},
   (root: HTMLElement) =>
-    Effect.sync(() => {
-      bindFinder(root);
-      root.addEventListener("click", (event) => {
-        const chip =
-          event.target instanceof Element
-            ? event.target.closest<HTMLElement>("[data-edit]")
-            : null;
-        if (!chip) {
-          return;
-        }
-        const id = chip.dataset.edit;
-        if (id === "search" || id === "filter") {
-          root.querySelector<HTMLInputElement>(".search-field input")?.select();
-          return;
-        }
-        const disclosure =
-          root.querySelector<HTMLDetailsElement>(".filter-disclosure");
-        if (disclosure) {
-          disclosure.open = true;
-        }
-        const controls = [...controlsOf(root)].filter(
-          (control) => control.dataset.filter === id
-        );
-        const target =
-          controls.find(
-            (control) => control.getAttribute("aria-pressed") === "true"
-          ) ?? controls[0];
-        target?.focus();
-      });
-    }).pipe(Effect.as(Component.noop))
+    Effect.acquireRelease(
+      Effect.sync(() => new AbortController()),
+      (controller) => Effect.sync(() => controller.abort())
+    ).pipe(
+      Effect.tap((controller) =>
+        Effect.sync(() => bindFinder(root, controller.signal))
+      ),
+      Effect.as(Component.noop)
+    )
 );

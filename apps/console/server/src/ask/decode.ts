@@ -7,6 +7,11 @@ const ModelReply = Schema.Struct({
 });
 export type ModelReply = typeof ModelReply.Type;
 
+const SearchCall = Schema.Struct({
+  query: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(500)),
+  tool: Schema.Literal("search_knowledge"),
+});
+
 const Envelope = Schema.Struct({
   choices: Schema.Array(
     Schema.Struct({ message: Schema.Struct({ content: Schema.String }) })
@@ -17,7 +22,7 @@ const decodeEnvelope = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Envelope)
 );
 const decodeReply = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(ModelReply)
+  Schema.fromJsonString(Schema.Union([ModelReply, SearchCall]))
 );
 
 export const decodeModelReply = (text: string) =>
