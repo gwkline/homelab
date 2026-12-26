@@ -273,6 +273,70 @@ export const withFixtureReconciler = (
       })
   );
 
+interface FixtureCondition {
+  readonly message?: string;
+  readonly reason?: string;
+  readonly status: string;
+  readonly type: string;
+}
+
+interface FixturePod {
+  readonly metadata: { readonly name: string; readonly namespace: string };
+  readonly status: {
+    readonly conditions?: readonly FixtureCondition[];
+    readonly phase?: string;
+  };
+}
+
+const pendingPod = (message: string): FixturePod => ({
+  metadata: { name: "app-1", namespace: "agents" },
+  status: {
+    conditions: [
+      {
+        message,
+        reason: "Unschedulable",
+        status: "False",
+        type: "PodScheduled",
+      },
+    ],
+    phase: "Pending",
+  },
+});
+
+// Pods matching a ProgressDeadlineExceeded deployment's selector: only the
+// dead-node volume affinity and NotReady-node messages may be skipped; the
+// crash-looping (scheduled) and CPU-starved pods must keep the full wait.
+const stalledPods: Record<string, readonly FixturePod[]> = {
+  "stalled-crashloop": [
+    {
+      metadata: { name: "app-1", namespace: "agents" },
+      status: {
+        conditions: [
+          {
+            message: "back-off 5m0s restarting failed container=app",
+            reason: "CrashLoopBackOff",
+            status: "False",
+            type: "Ready",
+          },
+          { status: "True", type: "PodScheduled" },
+        ],
+        phase: "Running",
+      },
+    },
+  ],
+  "stalled-insufficient": [
+    pendingPod("0/3 nodes are available: 3 Insufficient cpu."),
+  ],
+  "stalled-node-notready": [
+    pendingPod("0/3 nodes are available: 3 node(s) were not ready."),
+  ],
+  "stalled-volume-affinity": [
+    pendingPod(
+      "0/6 nodes are available: 1 node(s) had volume node affinity conflict, 5 node(s) didn't match Pod's node affinity/selector."
+    ),
+  ],
+};
+
 // oxlint-disable-next-line complexity -- The fixture dispatches tool calls for all parity scenarios.
 export const fakeCommand = (
   tool: string,
@@ -505,19 +569,25 @@ export const fakeCommand = (
             });
           } else if (resource === "pods") {
             json({
-              items: [
-                {
-                  metadata: {
-                    name: "app-0",
-                    uid: "pod-uid",
-                    resourceVersion: "9",
-                    labels: { "controller-revision-hash": "bad" },
-                    ownerReferences: [
-                      { controller: true, kind: "StatefulSet", uid: "app-uid" },
-                    ],
-                  },
-                },
-              ],
+              items: scenario.startsWith("stalled-")
+                ? (stalledPods[scenario] ?? [])
+                : [
+                    {
+                      metadata: {
+                        name: "app-0",
+                        uid: "pod-uid",
+                        resourceVersion: "9",
+                        labels: { "controller-revision-hash": "bad" },
+                        ownerReferences: [
+                          {
+                            controller: true,
+                            kind: "StatefulSet",
+                            uid: "app-uid",
+                          },
+                        ],
+                      },
+                    },
+                  ],
             });
           } else if (scenario === "stale-generation" && foundGet > 0) {
             json({ ...live, metadata: { ...live.metadata, generation: 50 } });
@@ -539,6 +609,25 @@ export const fakeCommand = (
             json({
               ...live,
               metadata: { ...live.metadata, uid: "replacement" },
+            });
+          } else if (scenario.startsWith("stalled-")) {
+            json({
+              ...live,
+              spec: {
+                ...live.spec,
+                selector: { matchLabels: { app: "app" } },
+              },
+              status: {
+                conditions: [
+                  { status: "False", type: "Available" },
+                  {
+                    message: 'ReplicaSet "app-1" has timed out progressing.',
+                    reason: "ProgressDeadlineExceeded",
+                    status: "False",
+                    type: "Progressing",
+                  },
+                ],
+              },
             });
           } else if (scenario.startsWith("desktop-")) {
             json(
@@ -569,7 +658,10 @@ export const fakeCommand = (
           break;
         }
         case "rollout": {
-          if (scenario === "rollout-failed") {
+          if (
+            scenario === "rollout-failed" ||
+            scenario.startsWith("stalled-")
+          ) {
             stop(1, "fixture: rollout failed\n");
           }
           stdout("fixture: rolled out\n");
@@ -615,7 +707,7 @@ if (import.meta.main) {
   if (tool === undefined || !scenario || !trace) {
     throw new Error("fixture environment is required");
   }
-  const result = await fakeCommand(tool, args, scenario, trace, () =>
+  const result = fakeCommand(tool, args, scenario, trace, () =>
     readFileSync(0, "utf-8")
   );
   process.stdout.write(result.stdout);

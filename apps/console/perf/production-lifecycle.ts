@@ -1,23 +1,19 @@
 import { connect } from "node:net";
 import os from "node:os";
 import path from "node:path";
-// Process-level reliability checks against the bundled production entry.
+// Process-level reliability checks against the standalone production server.
 import { inspect } from "node:util";
 
 import { Config, Console, Effect, FileSystem } from "effect";
 import { HttpClient } from "effect/http";
 
 import { BUDGETS } from "./budgets.ts";
-import { spawnServer } from "./child-process.ts";
+import { spawnProductionServer } from "./child-process.ts";
 import { failPerf } from "./errors.ts";
 import type { PerfError } from "./errors.ts";
 import { socketsClosed, upstream } from "./production-upstream.ts";
 import { record } from "./report.ts";
 
-export const ENTRY = path.resolve(
-  import.meta.dirname,
-  "../server/dist/main.mjs"
-);
 const WEB = path.resolve(import.meta.dirname, "../web/dist");
 const LOGIN = "perf@local";
 const samples = 5;
@@ -66,7 +62,7 @@ export const boot = Effect.fnUntraced(function* boot({
     VICTORIA_METRICS_BASE: `http://127.0.0.1:${fake.port}`,
   });
   const started = performance.now();
-  const server = yield* spawnServer([ENTRY], env);
+  const server = yield* spawnProductionServer(env);
   const port = yield* Effect.gen(function* waitUntilReady() {
     const listening = yield* server.listening;
     // The listener can precede route readiness.

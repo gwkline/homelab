@@ -49,7 +49,7 @@ T3 Code and factory workers use the claude/codex/opencode adapters with the pod'
 To try the generic installer from the repository root with Node 24, use the public fixture and a temporary state and home directory:
 
 ```sh
-npm ci
+bun install --frozen-lockfile
 node tools/personal-skills/src/main.ts manifest examples/personal-skills-fixture
 demo="$(mktemp -d)"
 HOME="$demo/home" HERMES_HOME="$demo/hermes" SKILLS_STATE_DIR="$demo/state" \

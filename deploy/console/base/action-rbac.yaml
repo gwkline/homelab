@@ -142,6 +142,10 @@ rules:
     resources: [configmaps]
     resourceNames: [deployer-rollback]
     verbs: [get, patch]
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    resourceNames: [console-actions-deployer, console-actions-storage]
+    verbs: [get, update]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

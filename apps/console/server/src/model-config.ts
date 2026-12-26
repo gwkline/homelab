@@ -10,7 +10,6 @@ export interface ModelConfig {
   readonly classic: Endpoint;
   readonly current: Endpoint;
   readonly email: Endpoint;
-  readonly feedbackPath: string;
 }
 
 const setting = (name: string) =>
@@ -28,5 +27,4 @@ export const modelConfig = Effect.all({
     version: setting("CONSOLE_MODELS_VOICE_CURRENT_VERSION"),
   }),
   email: Effect.all({ base: setting("CONSOLE_MODELS_EMAIL_URL") }),
-  feedbackPath: setting("CONSOLE_MODELS_FEEDBACK_PATH"),
 });

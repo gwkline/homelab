@@ -68,6 +68,13 @@ it("links only to the reserved Photos name on an enabled Console tailnet", () =>
   expect(immichHref(photosTailnet(true, `${host}:443`))).toBe(
     `https://photos.${suffix}/`
   );
+  expect(immichHref(photosTailnet(true, host, suffix))).toBe(
+    `https://photos.${suffix}/`
+  );
+  expect(
+    photosTailnet(true, host, ["other", "ts", "net"].join("."))
+  ).toBeNull();
+  expect(photosTailnet(true, host, "invalid.internal")).toBeNull();
   for (const invalid of [
     undefined,
     `${host}.example.org`,

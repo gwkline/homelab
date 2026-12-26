@@ -40,10 +40,12 @@ const shared = [
   ".github/workflows/ci.yaml",
   ".npmrc",
   "package.json",
-  "package-lock.json",
+  "bun.lock",
+  "bunfig.toml",
   "scripts/ci/ci-gates.ts",
   "scripts/ci/ci-workspaces.ts",
   "scripts/ci/gate-cli.ts",
+  "scripts/ci/install-bun.sh",
   "tsconfig.base.json",
 ];
 // Workspaces that import a package without listing it in a package.json
@@ -166,10 +168,12 @@ const knowledgePostgresInputs = [
   "packages/pg",
   "packages/process",
   "package.json",
-  "package-lock.json",
+  "bun.lock",
+  "bunfig.toml",
   ".npmrc",
   ".github/workflows/ci.yaml",
   "scripts/ci/ci-gates.ts",
+  "scripts/ci/install-bun.sh",
   "scripts/ci/knowledge-pg.ts",
 ];
 const fixtureTools = ["tools/fetch-pinned"];
@@ -198,6 +202,69 @@ export const homeRenderBases = [
   "work-t3code",
   "work-t3code-desktop",
 ].map((app) => `deploy/${app}/base`);
+const renderedManifests = ["clusters", "deploy"];
+// What each suite in lanes.ts reads. A TypeScript fixture input that no suite
+// lists runs them all.
+export const fixtureSuiteInputs: Readonly<Record<string, readonly string[]>> = {
+  "apps/shared": [
+    "apps/shared",
+    "tools/build-shims",
+    "tools/host-ops",
+    "tools/new-job",
+    "tools/resource-guard",
+  ],
+  "deploy/image-policy": ["deploy/image-policy", "packages/process"],
+  "deploy/policies": [
+    ...renderedManifests,
+    "packages/process",
+    "tools/apps-iac",
+    "tools/egress-smoke",
+  ],
+  "deploy/t3code-desktop/node-profiles": ["deploy/t3code-desktop"],
+  "deploy/tailscale": [
+    ...renderedManifests,
+    "packages/process",
+    "scripts/ci/verify-checks.ts",
+  ],
+  "deploy/work-t3code": ["deploy/work-t3code", "scripts/ci/manifest-schema.ts"],
+  render: [
+    "clusters",
+    "deploy/components",
+    "deploy/deployer",
+    "deploy/eso",
+    "deploy/github-tokens",
+    "deploy/policies",
+    "deploy/postgres",
+    "deploy/t3code-desktop",
+    "deploy/tsconfig.render-tests.json",
+    "deploy/work-docker-vm",
+    "deploy/work-t3code-desktop",
+    "packages/process",
+    "scripts/ci/manifest-schema.ts",
+    "tools/apps-iac",
+  ],
+  "tools/apps-iac": [
+    ...renderedManifests,
+    "packages/process",
+    "tools/apps-iac",
+    "tools/bootstrap-iac",
+  ],
+  "tools/ghcr-retention": [
+    "packages/github",
+    "packages/process",
+    "tools/ghcr-retention",
+  ],
+  "tools/new-job": ["packages/process", "tools/new-job"],
+  "tools/postgres-ops": ["packages/process", "tools/postgres-ops"],
+  "tools/skills": ["tools/skills"],
+  "tools/t3code": ["packages/process", "tools/t3code", "tools/workspace"],
+  "tools/workspace": ["packages/process", "tools/workspace"],
+};
+const allFixtureSuiteInputs = [
+  ...fixtureTools,
+  "scripts/ci/fixtures.vitest.config.ts",
+  "scripts/ci/lanes.ts",
+];
 const shellFixturePath = /^(?:apps\/|deploy\/)[^/]+\/tests\/[^/]+\.test\.sh$/u;
 const manifestDriftInputs = [
   "chat-model",
@@ -293,6 +360,7 @@ export const loadWorkspaceScope = Effect.fnUntraced(
         "apps/photos",
         "deploy/photos",
         "packages/process",
+        "scripts/ci/lanes.ts",
         "vitest.config.ts",
       ]),
       // The smoke test runs containers and renders nothing.
@@ -309,7 +377,13 @@ export const loadWorkspaceScope = Effect.fnUntraced(
       typescriptFixtures: withPackageDeps([
         ...fixtureTools,
         ...renderInputs,
+        "scripts/ci/fixtures.vitest.config.ts",
         "scripts/ci/lanes.ts",
+        "scripts/ci/vitest-sequencer.ts",
+        // A suite's selection is unreachable unless its inputs start the job.
+        ...Object.values(fixtureSuiteInputs)
+          .flat()
+          .filter((input) => !renderedManifests.includes(input)),
         "apps/shared",
         "deploy/deployer",
         "deploy/eso",
@@ -401,7 +475,32 @@ export const loadWorkspaceScope = Effect.fnUntraced(
       };
     };
 
-    return { scopeForPaths, workspaces };
+    const suiteRoots = Object.entries(fixtureSuiteInputs).map(
+      ([suite, roots]) =>
+        [suite, [...collectTransitive(roots, manifestDependencies)]] as const
+    );
+    const selectFixtureSuites = (paths: readonly string[] | null) => {
+      if (
+        paths === null ||
+        touches(paths, shared) ||
+        touches(paths, fullWorkspaceInputs) ||
+        touches(paths, allFixtureSuiteInputs) ||
+        paths.some(isUnknownPackagePath)
+      ) {
+        return "all";
+      }
+      const uncovered = paths.some(
+        (path) =>
+          touches([path], fixtureInputs.typescriptFixtures) &&
+          !suiteRoots.some(([, roots]) => touches([path], roots))
+      );
+      const suites = suiteRoots
+        .filter(([, roots]) => touches(paths, roots))
+        .map(([suite]) => suite);
+      return uncovered || suites.length === 0 ? "all" : suites.join(",");
+    };
+
+    return { scopeForPaths, selectFixtureSuites, workspaces };
   }
 );
 
@@ -529,6 +628,7 @@ const sharedE2eInputs = [
   ".github/workflows/e2e.yaml",
   "scripts/ci/ci-workspaces.ts",
   "scripts/ci/gate-cli.ts",
+  "scripts/ci/install-bun.sh",
 ];
 const consoleE2eInputs = [
   "apps/console",
@@ -536,7 +636,8 @@ const consoleE2eInputs = [
   "packages/k8s",
   "packages/design",
   "package.json",
-  "package-lock.json",
+  "bun.lock",
+  "bunfig.toml",
   "tsconfig.base.json",
 ];
 const e2eInputs = [
@@ -548,7 +649,8 @@ const e2eInputs = [
       "scripts/ci/manifest-smoke*.ts",
       "packages/process",
       "package.json",
-      "package-lock.json",
+      "bun.lock",
+      "bunfig.toml",
     ],
   ],
   [
@@ -565,11 +667,22 @@ const e2eInputs = [
       "deploy/tailscale",
       "packages/process",
       "package.json",
-      "package-lock.json",
+      "bun.lock",
+      "bunfig.toml",
       "tsconfig.base.json",
     ],
   ],
-  ["apps_iac", ["tools/apps-iac", "deploy/*/base/**", "clusters/home"]],
+  [
+    "apps_iac",
+    [
+      "tools/apps-iac",
+      "deploy/*/base/**",
+      "clusters/home",
+      "package.json",
+      "bun.lock",
+      "bunfig.toml",
+    ],
+  ],
   ["console_e2e", [...consoleE2eInputs, "packages/process", "oxfmt.config.ts"]],
   [
     "console_runtime_e2e",
@@ -710,29 +823,28 @@ const captureNpm = Effect.fnUntraced(function* captureNpm(
   );
 }, Effect.scoped);
 
-const nativePrelude = [
-  ["run", "test:ci-scripts"],
-  ["test", "-w", "apps/knowledge"],
-  ["test", "-w", "apps/knowledge-embedder"],
+const testBundleBuilds = [
+  ["run", "build", "-w", "apps/knowledge"],
+  ["run", "build", "-w", "apps/knowledge-embedder"],
 ];
 
-const writePrelude = (text: string): Effect.Effect<void> =>
+const writeBuildLogs = (text: string): Effect.Effect<void> =>
   Effect.callback((resume) => {
     process.stdout.write(text, () => resume(Effect.void));
   });
 
-const runNativePrelude = Effect.fnUntraced(function* runNativePrelude(
+const buildTestBundles = Effect.fnUntraced(function* buildTestBundles(
   options: NpmOptions
 ) {
   const results = yield* Effect.forEach(
-    nativePrelude,
+    testBundleBuilds,
     (args) => Effect.result(captureNpm(options, args)),
     { concurrency: "unbounded" }
   );
   let code = 0;
   const log: string[] = [];
   for (const [index, result] of results.entries()) {
-    log.push(`\n> npm ${nativePrelude[index]?.join(" ")}\n`);
+    log.push(`\n> npm ${testBundleBuilds[index]?.join(" ")}\n`);
     if (result._tag === "Failure") {
       log.push(`${String(result.failure)}\n`);
       code ||= 1;
@@ -747,7 +859,7 @@ const runNativePrelude = Effect.fnUntraced(function* runNativePrelude(
       code ||= status.code;
     }
   }
-  yield* writePrelude(log.join(""));
+  yield* writeBuildLogs(log.join(""));
   if (code !== 0) {
     return yield* new NpmExit({ code });
   }
@@ -765,19 +877,8 @@ const runFullTests = Effect.fnUntraced(function* runFullTests(
       message: "Invalid CI_VITEST_SHARD",
     });
   }
-  if (shard === "1/2") {
-    yield* runNativePrelude(options);
-  }
-  yield* npm(
-    options,
-    "exec",
-    "--",
-    "vitest",
-    "run",
-    "--project",
-    "!ci-scripts",
-    `--shard=${shard}`
-  );
+  yield* buildTestBundles(options);
+  yield* npm(options, "exec", "--", "vitest", "run", `--shard=${shard}`);
 });
 
 const selectionSchema = Schema.fromJsonString(Schema.Array(Schema.String));
@@ -863,7 +964,8 @@ const runScoped = Effect.fnUntraced(function* runScoped(
 const formatScope = (
   base: string | null,
   scope: WorkspaceScope,
-  selection: string
+  selection: string,
+  fixtureSuites: string
 ) =>
   [
     `base=${base ?? ""}`,
@@ -873,6 +975,7 @@ const formatScope = (
     `photos=${scope.photos}`,
     `photos_runtime=${scope.photosRuntime}`,
     `typescript_fixtures=${scope.typescriptFixtures}`,
+    `fixture_suites=${fixtureSuites}`,
     `shell_fixtures=${scope.shellFixtures}`,
     `unit_tests_shard_2=${scope.workspaces === "all"}`,
     `deployer=${scope.deployer}`,
@@ -894,16 +997,23 @@ export const runWorkspaceGate = Effect.fnUntraced(function* runWorkspaceGate(
       checks.map((flag) => `${flag}=true`).join("\n")
     );
   }
-  const { scopeForPaths, workspaces } = yield* loadWorkspaceScope(repo);
+  const { scopeForPaths, selectFixtureSuites, workspaces } =
+    yield* loadWorkspaceScope(repo);
   if (operation === "scope") {
     const base = yield* resolveBaseCommit(env, exec);
-    const scope = scopeForPaths(yield* changedPaths(base, exec));
+    const paths = yield* changedPaths(base, exec);
+    const scope = scopeForPaths(paths);
     const selection =
       scope.workspaces === "all" ? "all" : encodeSelection(scope.workspaces);
     yield* Console.log(
       `Workspace checks: ${selection}; Console browser and build: ${scope.console}`
     );
-    const output = formatScope(base, scope, selection);
+    const output = formatScope(
+      base,
+      scope,
+      selection,
+      selectFixtureSuites(paths)
+    );
     yield* Console.log(output);
     yield* appendScopeOutput(env, output);
   } else if (operation === "test" || operation === "typecheck") {

@@ -27,6 +27,8 @@ KUBECONFIG=~/kubeconfig-homelab kubectl apply --server-side -f deploy/github-tok
 
 ## Verify
 
+The reconciler, webhook, and cert controller each run two replicas with soft hostname spread; the chart's `leaderElect` value enables election for both reconcilers (the webhook serves from both replicas).
+
 ```sh
 KUBECONFIG=~/kubeconfig-homelab kubectl get clustersecretstore onepassword
 KUBECONFIG=~/kubeconfig-homelab kubectl get externalsecret -A

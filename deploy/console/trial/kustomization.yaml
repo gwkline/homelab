@@ -3,6 +3,7 @@ kind: Kustomization
 
 # Explicit private trial entry point. Replace the sentinel with the signed
 # image digest approved for the cluster before applying this overlay.
+# Inherit replica counts, soft hostname spread and disruption budgets.
 resources:
   - ../base
 

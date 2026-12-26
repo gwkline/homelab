@@ -3,7 +3,7 @@ import { hardenLive } from "@homelab/image-policy/src/harden.ts";
 import { expectSuccess, Process } from "@homelab/process";
 import { ProcessLive } from "@homelab/process/live";
 import * as Alchemy from "alchemy";
-import { Effect, Schema } from "effect";
+import { Duration, Effect, Schema } from "effect";
 import { ChildProcess } from "effect/process";
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 
@@ -50,6 +50,98 @@ export const Kubectl = Alchemy.Action(
           .pipe(Effect.flatMap(expectSuccess));
       }
       return { ready: true };
+    }).pipe(Effect.provide(ProcessLive))
+);
+
+// Freshly server-side-applied CRDs briefly have status.conditions: null before
+// the CRD controller initializes them. `kubectl wait --for=condition=Established`
+// exits 1 with an unstructured accessor error on null conditions, whereas
+// go-template `range` treats nil as empty.
+const CRD_ESTABLISHED_TEMPLATE =
+  '{{if .items}}{{range .items}}{{.metadata.name}}={{range .status.conditions}}{{if eq .type "Established"}}{{.status}}{{end}}{{end}}{{"\\n"}}{{end}}{{else}}{{.metadata.name}}={{range .status.conditions}}{{if eq .type "Established"}}{{.status}}{{end}}{{end}}{{"\\n"}}{{end}}';
+
+const DEFAULT_CRD_WAIT_TIMEOUT_MS = 180_000;
+const DEFAULT_CRD_POLL_INTERVAL_MS = 250;
+
+const parseCrdStatuses = (stdout: string): ReadonlyMap<string, string> => {
+  const statuses = new Map<string, string>();
+  for (const line of stdout.split("\n")) {
+    const trimmed = line.trim();
+    if (trimmed.length === 0) {
+      continue;
+    }
+    const separator = trimmed.indexOf("=");
+    if (separator === -1) {
+      continue;
+    }
+    statuses.set(trimmed.slice(0, separator), trimmed.slice(separator + 1));
+  }
+  return statuses;
+};
+
+export const waitForCrds = Effect.fnUntraced(function* waitForCrds({
+  crds,
+  kubeconfig,
+  pollIntervalMs = DEFAULT_CRD_POLL_INTERVAL_MS,
+  timeoutMs = DEFAULT_CRD_WAIT_TIMEOUT_MS,
+}: {
+  readonly kubeconfig: string;
+  readonly crds: readonly string[];
+  readonly pollIntervalMs?: number;
+  readonly timeoutMs?: number;
+}) {
+  if (crds.length === 0) {
+    return { ready: true };
+  }
+  const process = yield* Process;
+  let pending: readonly string[] = crds;
+  const poll = Effect.gen(function* pollCrds() {
+    while (pending.length > 0) {
+      const result = yield* process
+        .run({
+          args: [
+            "--kubeconfig",
+            kubeconfig,
+            "get",
+            "crd",
+            ...pending,
+            "-o",
+            `go-template=${CRD_ESTABLISHED_TEMPLATE}`,
+          ],
+          command: "kubectl",
+          timeoutMs: 30_000,
+        })
+        .pipe(Effect.flatMap(expectSuccess));
+      const statuses = parseCrdStatuses(result.stdout);
+      pending = pending.filter((name) => statuses.get(name) !== "True");
+      if (pending.length > 0) {
+        yield* Effect.sleep(Duration.millis(pollIntervalMs));
+      }
+    }
+    return { ready: true };
+  });
+  const outcome = yield* Effect.timeoutOption(poll, Duration.millis(timeoutMs));
+  if (outcome._tag === "None") {
+    return yield* new BootstrapError({
+      message: `CRDs did not become Established within ${timeoutMs}ms: ${pending.join(", ")}`,
+    });
+  }
+  return outcome.value;
+});
+
+interface WaitForCrdsInput {
+  readonly connection: Kubernetes.Connection;
+  readonly crds: readonly string[];
+  // Anything that should re-run the action when it changes.
+  readonly revision: unknown;
+}
+
+export const WaitForCrds = Alchemy.Action(
+  "Homelab.WaitForCrds",
+  ({ connection, crds }: WaitForCrdsInput) =>
+    Effect.gen(function* runWaitForCrds() {
+      const kubeconfig = yield* kubeconfigOf(connection);
+      return yield* waitForCrds({ crds, kubeconfig });
     }).pipe(Effect.provide(ProcessLive))
 );
 

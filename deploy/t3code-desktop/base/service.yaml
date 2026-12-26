@@ -52,6 +52,7 @@ metadata:
   name: t3code-desktop-0
   namespace: agents
   annotations:
+    tailscale.com/proxy-group: homelab-ingress
     tailscale.com/tags: tag:k8s-operator
   labels:
     app.kubernetes.io/managed-by: kustomize

@@ -103,6 +103,8 @@ vrrp_instance K3S_API {
 
 Start it with `sudo systemctl enable --now keepalived`. Keepalived advertises the address only on a server with a ready local API, without relying on a Kubernetes Lease. Verify only one server owns the VIP (`ip -4 addr show` on each). If VRRP is blocked, fix the LAN before relying on the VIP; never make all three advertise it independently. This is a LAN endpoint: a remote client needs a trusted route to that LAN or a separate tailnet endpoint. Never forward port 6443 from the internet.
 
+For tailnet host access, use `ssh <user>@<node-tailnet-name>` and complete the browser authentication prompt if the Tailscale SSH policy is in check mode. Tailscale SSH handles tailnet port 22; LAN port 22 still uses the host's OpenSSH server. The Work Docker VM firewall manages only its own listener and process traffic, not either host SSH path. If LAN SSH times out, check the node's current LAN address and DHCP reservation before changing firewall policy.
+
 ## 4. kubectl from the laptop
 
 ```sh
@@ -221,7 +223,7 @@ This reconstitutes membership around the surviving datastore. If that data is un
 
 ### Measure failover on an existing cluster
 
-Use the failover drill with `kubectl` and Node.js 24 from a machine **outside** the failure domain. Run `npm ci` from the repository root first. This is not `tools/host-ops/src/recovery-drill-main.ts`, which times a rebuild on a new cluster.
+Use the failover drill with `kubectl` and Node.js 24 from a machine **outside** the failure domain. Run `bun install --frozen-lockfile` from the repository root first. This is not `tools/host-ops/src/recovery-drill-main.ts`, which times a rebuild on a new cluster.
 
 ```sh
 CANARY_URL=https://canary.example/health  # replace with the approved canary URL

@@ -78,9 +78,7 @@ export const renderMetricsEffect = (
     return render(vectorSearch, decoded);
   });
 
-// The current Hono app and its tests render synchronously from a value the
-// store already typed. This adapter keeps the old signature until the rebuilt
-// app switches to renderMetricsEffect.
+// Synchronous rendering for a report the store already validated.
 export const renderMetrics = (
   vectorSearch: boolean,
   report: StoredEmbeddingReport | null

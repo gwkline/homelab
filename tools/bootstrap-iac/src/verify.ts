@@ -83,6 +83,7 @@ const check = Effect.fnUntraced(function* check(cluster: KindCluster) {
   for (const [namespace, name] of [
     ["external-secrets", "external-secrets"],
     ["external-secrets", "external-secrets-webhook"],
+    ["external-secrets", "external-secrets-cert-controller"],
     ["cosign-system", "policy-controller-webhook"],
     ["cnpg-system", "cnpg-controller-manager"],
   ] as const) {
@@ -113,7 +114,8 @@ const check = Effect.fnUntraced(function* check(cluster: KindCluster) {
   }
   yield* refuteForcedWebhooks(cluster);
   yield* kubectl(["-n", "tailscale", "get", "deploy/operator"]);
-  yield* kubectl(["get", "proxyclass", "homelab", "homelab-console"]);
+  yield* kubectl(["get", "proxyclass", "homelab", "homelab-ingress"]);
+  yield* kubectl(["get", "proxygroup", "homelab-ingress"]);
   for (const namespace of [
     "external-secrets",
     "cnpg-system",

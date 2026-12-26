@@ -122,7 +122,7 @@ export const checkTask = Effect.fnUntraced(function* checkTask(
         failures.push("oxfmt: formatting issues in the task's files");
       }
     }
-    const lint = yield* run("npx", ["ultracite", "check"]).pipe(
+    const lint = yield* run("npx", ["oxlint", "."]).pipe(
       Effect.andThen(run("node", [path.join(cwd, "scripts/ci/ts-slop.ts")])),
       Effect.result
     );

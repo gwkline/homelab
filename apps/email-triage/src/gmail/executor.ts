@@ -611,12 +611,10 @@ export const ExecutorGmail = Layer.effect(
           const structured = isRecord(result.result)
             ? result.result.structuredContent
             : undefined;
-          if (
-            !(
-              isRecord(structured) &&
-              structured.status === "waiting_for_interaction"
-            )
-          ) {
+          if (!(
+            isRecord(structured) &&
+            structured.status === "waiting_for_interaction"
+          )) {
             // no pause (org PATs auto-approve app writes) — scan the
             // logs directly
             const logs = yield* logsFromResult(result, code);

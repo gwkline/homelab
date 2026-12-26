@@ -8,14 +8,21 @@ import * as Output from "alchemy/Output";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import { Effect } from "effect";
 
-import { HardenImagePolicy, HelmUpgrade, Kubectl } from "./actions.ts";
+import {
+  HardenImagePolicy,
+  HelmUpgrade,
+  Kubectl,
+  WaitForCrds,
+} from "./actions.ts";
 import {
   digest,
   foundations,
   kustomize,
   manifestFile,
   objectId,
+  readText,
   readValues,
+  repoRoot,
 } from "./objects.ts";
 import type { KubeObject } from "./objects.ts";
 
@@ -25,6 +32,7 @@ export const sources = {
   files: {
     priorityClasses: "deploy/policies/base/priorityclasses.yaml",
     proxyClasses: "deploy/tailscale/proxyclass.yaml",
+    proxyGroup: "deploy/tailscale/proxygroup.yaml",
     tailscaleNamespace: "deploy/tailscale/base/namespace.yaml",
   },
   kustomizations: {
@@ -59,13 +67,6 @@ const waitFor = (
   revision: unknown
 ) => Kubectl(id, { commands, connection: cluster, revision });
 
-const established = (...crds: string[]) => [
-  "wait",
-  "--for=condition=Established",
-  "--timeout=180s",
-  ...crds.map((name) => `crd/${name}`),
-];
-
 const rollout = (namespace: string, deployment: string) => [
   "-n",
   namespace,
@@ -90,12 +91,11 @@ const operator = (
     const crds = first
       .filter(({ kind }) => kind === "CustomResourceDefinition")
       .map(({ metadata }) => metadata.name);
-    const registered = yield* waitFor(
-      `${name}-crds`,
-      after(cluster, founded),
-      [established(...crds)],
-      digest(first)
-    );
+    const registered = yield* WaitForCrds(`${name}-crds`, {
+      connection: after(cluster, founded),
+      crds,
+      revision: digest(first),
+    });
     const applied = yield* apply(after(cluster, registered.ready), rest);
     return yield* waitFor(
       `${name}-ready`,
@@ -118,9 +118,14 @@ export const bootstrap = (cluster: Cluster) =>
       after(cluster, priorityClasses),
       yield* kustomize(sources.kustomizations.eso),
       "external-secrets",
-      ["external-secrets-webhook", "external-secrets"]
+      [
+        "external-secrets-webhook",
+        "external-secrets-cert-controller",
+        "external-secrets",
+      ]
     );
 
+    const policySpread = "deploy/image-policy/webhook-spread.yaml";
     const policyRevision = [
       POLICY_CHART_VERSION,
       readValues("deploy/image-policy/values.yaml"),
@@ -137,8 +142,19 @@ export const bootstrap = (cluster: Cluster) =>
     const policyReady = yield* waitFor(
       "policy-controller-ready",
       after(cluster, policyController.ready),
-      [rollout("cosign-system", "policy-controller-webhook")],
-      policyRevision
+      [
+        [
+          "-n",
+          "cosign-system",
+          "patch",
+          "deployment/policy-controller-webhook",
+          "--type=merge",
+          "--patch-file",
+          `${repoRoot}${policySpread}`,
+        ],
+        rollout("cosign-system", "policy-controller-webhook"),
+      ],
+      [policyRevision, readText(policySpread)]
     );
     const hardened = yield* HardenImagePolicy({
       connection: after(cluster, policyReady.ready),
@@ -169,19 +185,22 @@ export const bootstrap = (cluster: Cluster) =>
       values: tailscaleValues,
       version: TS_CHART_VERSION,
     });
-    const proxyClassCrd = yield* waitFor(
-      "tailscale-crds",
-      after(cluster, tailscale.releaseName, tailscale.objects),
-      [established("proxyclasses.tailscale.com")],
-      TS_CHART_VERSION
-    );
+    const tailscaleCrds = yield* WaitForCrds("tailscale-crds", {
+      connection: after(cluster, tailscale.releaseName, tailscale.objects),
+      crds: ["proxyclasses.tailscale.com", "proxygroups.tailscale.com"],
+      revision: TS_CHART_VERSION,
+    });
     const proxyClasses = yield* apply(
-      after(cluster, proxyClassCrd.ready),
+      after(cluster, tailscaleCrds.ready),
       yield* manifestFile(sources.files.proxyClasses)
+    );
+    const proxyGroup = yield* apply(
+      after(cluster, proxyClasses),
+      yield* manifestFile(sources.files.proxyGroup)
     );
 
     yield* apply(
-      after(cluster, proxyClasses),
+      after(cluster, proxyGroup),
       yield* kustomize(sources.kustomizations.operatorPolicies)
     );
   }).pipe(

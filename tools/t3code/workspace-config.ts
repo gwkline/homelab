@@ -55,7 +55,7 @@ export const linkSkills = Effect.fnUntraced(function* attachSkills(
     .exitCode(
       ChildProcess.make(
         process.env.SKILLS_SYNC_NODE ||
-          ((yield* isType(fs, node, "File")) ? node : process.execPath),
+          ((yield* isType(fs, node, "File")) ? node : "node"),
         [
           process.env.SKILLS_SYNC_BIN || bin,
           "attach",

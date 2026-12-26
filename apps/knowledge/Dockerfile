@@ -1,33 +1,30 @@
-# Knowledge services, one image: dist/ingest.js (queue, worker, git sync;
-# port 3100) and dist/retrieval.js (hybrid search; port 3000). Each Deployment
-# picks its entrypoint with `command`.
-FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS build
+FROM oven/bun:1.5.0-slim@sha256:87bb0c95059d336a4f0eeb75385e4035a6027e7323ac0d91587c2fa83e44123d AS build
 WORKDIR /src
-COPY package.json package-lock.json ./
+COPY package.json bun.lock bunfig.toml ./
 COPY apps/knowledge/package.json apps/knowledge/
 # The build bundles the TS source of @homelab/domain, @homelab/pg and
 # @homelab/process (the ingest entry's git plumbing runs its child
-# processes through it), so each manifest must exist for npm ci's
-# workspace resolution and each package's source for esbuild.
+# processes through it), so each manifest must exist for Bun's
+# workspace resolution and each package's source for compilation.
 COPY packages/domain/package.json packages/domain/
 COPY packages/pg/package.json packages/pg/
 COPY packages/process/package.json packages/process/
-RUN npm ci -w apps/knowledge --no-audit --no-fund
+RUN --mount=type=cache,target=/root/.bun/install/cache \
+  bun install --frozen-lockfile --ignore-scripts --filter ./apps/knowledge
 COPY apps/knowledge/ apps/knowledge/
 COPY packages/domain/ packages/domain/
 COPY packages/pg/ packages/pg/
 COPY packages/process/ packages/process/
-RUN npm run build -w apps/knowledge
+RUN bun --cwd apps/knowledge run build
 
-FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
 WORKDIR /app
 # git: ingest clones knowledge sources; ca-certificates serves https.
 RUN apt-get update \
   && apt-get install -y --no-install-recommends git ca-certificates \
   && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production
-# The bundles include all npm runtime dependencies.
-COPY --from=build --chown=1000:1000 --chmod=0555 /src/apps/knowledge/dist ./dist
-USER node
+COPY --from=build --chmod=0555 /src/apps/knowledge/dist/knowledge /usr/local/bin/knowledge
+USER 1000:1000
 EXPOSE 3000 3100
-CMD ["node", "dist/retrieval.js"]
+CMD ["/usr/local/bin/knowledge", "retrieval"]

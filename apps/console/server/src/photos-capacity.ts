@@ -97,12 +97,22 @@ export const readCapacity = (file: string, limit = 1024) =>
 const privateHeaders = { "cache-control": "private, no-store" };
 
 // The reserved Photos name is meaningful only on Console's own tailnet.
-export const photosTailnet = (enabled: boolean, host: string | undefined) =>
-  enabled
-    ? (/^console\.(?<label>[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\.ts\.net(?::443)?$/u.exec(
-        host ?? ""
-      )?.groups?.label ?? null)
+export const photosTailnet = (
+  enabled: boolean,
+  host: string | undefined,
+  tailnetName = ""
+) => {
+  if (!enabled) {
+    return null;
+  }
+  const label =
+    /^console\.(?<label>[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\.ts\.net(?::443)?$/u.exec(
+      host ?? ""
+    )?.groups?.label;
+  return label && (!tailnetName || tailnetName === `${label}.ts.net`)
+    ? label
     : null;
+};
 
 export const capacityResponse = (
   auth: CallerAuth,
@@ -110,7 +120,8 @@ export const capacityResponse = (
   headers: Headers.Headers,
   source: Effect.Effect<string | null>,
   recovery: Effect.Effect<string | null>,
-  linkEnabled = false
+  linkEnabled = false,
+  tailnetName = ""
 ) =>
   Effect.gen(function* () {
     if (!(yield* isPhotosOwner(auth, headers, owner))) {
@@ -123,7 +134,7 @@ export const capacityResponse = (
       {
         ...capacityFrom(raw, now),
         recovery: recoveryFrom(report, now),
-        tailnet: photosTailnet(linkEnabled, headers.host),
+        tailnet: photosTailnet(linkEnabled, headers.host, tailnetName),
       },
       {
         headers: privateHeaders,
@@ -140,6 +151,9 @@ export const photosCapacityRoute = Layer.unwrap(
     const linkEnabled = yield* Config.String("CONSOLE_PHOTOS_LINK").pipe(
       Config.withDefault("false")
     );
+    const tailnetName = yield* Config.String("CONSOLE_TAILNET_NAME").pipe(
+      Config.withDefault("")
+    );
     return HttpRouter.use((router) =>
       router.add("GET", "/api/photos/capacity", (request) =>
         capacityResponse(
@@ -148,7 +162,8 @@ export const photosCapacityRoute = Layer.unwrap(
           request.headers,
           readCapacity("/run/photos-evidence/disk/disk.json"),
           readCapacity("/run/photos-evidence/recovery/recovery.json", 8192),
-          linkEnabled === "true"
+          linkEnabled === "true",
+          tailnetName
         )
       )
     );

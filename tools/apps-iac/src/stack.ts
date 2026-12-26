@@ -47,12 +47,24 @@ export const renderApps = Effect.fnUntraced(function* renderApps({
   );
 });
 
+const isServiceAccountTokenSecret = (object: KubeObject) =>
+  object.kind === "Secret" &&
+  object["type"] === "kubernetes.io/service-account-token";
+
 export const applyBatches = (modules: readonly (readonly KubeObject[])[]) => {
   const batches = modules.map(foundations);
   const namespaces = batches.flatMap(({ first }) => first);
-  return [namespaces, ...batches.map(({ rest }) => rest)].filter(
-    (batch) => batch.length > 0
+  const serviceAccountTokens = batches.flatMap(({ rest }) =>
+    rest.filter(isServiceAccountTokenSecret)
   );
+  // The token controller deletes Secrets whose ServiceAccounts do not exist.
+  return [
+    namespaces,
+    ...batches.map(({ rest }) =>
+      rest.filter((object) => !isServiceAccountTokenSecret(object))
+    ),
+    serviceAccountTokens,
+  ].filter((batch) => batch.length > 0);
 };
 
 type Cluster = Kubernetes.Connection | Output.Output<Kubernetes.Connection>;

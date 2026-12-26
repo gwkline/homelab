@@ -8,6 +8,15 @@ Eligibility is decided **entirely** by the guard (`src/guard.ts`): only rows sco
 
 ## Running
 
+The CronJob image runs a standalone executable compiled with Bun. To build and run it locally with the repo's pinned Bun version:
+
+```sh
+bun run --cwd apps/email-triage build
+apps/email-triage/dist/email-triage [--dry-run]
+```
+
+You can also run the TypeScript source for local development:
+
 ```sh
 node --experimental-strip-types apps/email-triage/src/main.ts [--dry-run]
 ```

@@ -161,6 +161,127 @@ const workloads = (objects: readonly KubeObject[]) =>
       : []
   );
 
+const workloadCondition = Schema.Struct({
+  message: Schema.optional(Schema.String),
+  reason: Schema.optional(Schema.String),
+  status: Schema.String,
+  type: Schema.String,
+});
+const stalledDeployment = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      kind: Schema.Literal("Deployment"),
+      spec: Schema.Struct({
+        selector: Schema.Struct({
+          matchLabels: Schema.optional(
+            Schema.Record(Schema.String, Schema.String)
+          ),
+        }),
+      }),
+      status: Schema.Struct({
+        conditions: Schema.optional(Schema.Array(workloadCondition)),
+      }),
+    })
+  )
+);
+const stalledPods = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      items: Schema.Array(
+        Schema.Struct({
+          status: Schema.Struct({
+            conditions: Schema.optional(Schema.Array(workloadCondition)),
+            phase: Schema.optional(Schema.String),
+          }),
+        })
+      ),
+    })
+  )
+);
+
+// The scheduler message for a pod that can never be placed while its
+// local-path PersistentVolume stays bound to a node that is down, or for a
+// cluster whose only matching nodes are NotReady. Any other Pending cause —
+// a slow image pull, an unready-but-scheduled pod in a crash loop — keeps
+// the full rollout wait below.
+const deadNodeReason = (message: string) => {
+  if (/volume node affinity conflict/u.test(message)) {
+    return "volume node affinity conflict";
+  }
+  if (/\bnot[ -]?ready\b/u.test(message)) {
+    return "node(s) not ready";
+  }
+  return "";
+};
+
+// A rollout the cluster itself has given up on (ProgressDeadlineExceeded)
+// whose pods are all still Pending and Unschedulable on a dead node cannot
+// finish until the node returns; waiting would just time out and fail the
+// whole pass. Returns the scheduling reason to skip with, or "" to keep
+// waiting.
+const skippedRolloutReason = Effect.fnUntraced(function* skippedRolloutReason(
+  ns: string,
+  snapshot: string,
+  cwd: string
+) {
+  const decoded = yield* Effect.result(stalledDeployment(snapshot));
+  if (decoded._tag === "Failure") {
+    return "";
+  }
+  const { spec, status } = decoded.success;
+  const deadlineExceeded = (status.conditions ?? []).some(
+    ({ reason, status: state, type }) =>
+      type === "Progressing" &&
+      state === "False" &&
+      reason === "ProgressDeadlineExceeded"
+  );
+  const selector = Object.entries(spec.selector.matchLabels ?? {})
+    .map(([key, value]) => `${key}=${value}`)
+    .join(",");
+  if (!deadlineExceeded || selector === "") {
+    return "";
+  }
+  const pods = yield* report(
+    yield* command(
+      "kubectl",
+      ["-n", ns, "get", "pods", "-l", selector, "-o", "json"],
+      {
+        cwd,
+      }
+    )
+  );
+  if (pods.exitCode !== 0) {
+    return "";
+  }
+  const listed = yield* Effect.result(stalledPods(pods.stdout));
+  if (listed._tag === "Failure") {
+    return "";
+  }
+  for (const { status: podStatus } of listed.success.items) {
+    if (podStatus.phase !== "Pending") {
+      continue;
+    }
+    for (const {
+      message,
+      reason,
+      status: state,
+      type,
+    } of podStatus.conditions ?? []) {
+      if (
+        type === "PodScheduled" &&
+        state === "False" &&
+        reason === "Unschedulable"
+      ) {
+        const deadNode = deadNodeReason(message ?? "");
+        if (deadNode !== "") {
+          return deadNode;
+        }
+      }
+    }
+  }
+  return "";
+});
+
 const ghcrToken = Effect.fnUntraced(function* ghcrToken(image: string) {
   const client = yield* http;
   return yield* client
@@ -244,9 +365,15 @@ const syncWorkload = Effect.fnUntraced(function* syncWorkload(
     }
     return decoded.success.metadata;
   });
-  const snapshot = yield* identity(
-    yield* check(yield* command("kubectl", get, { cwd }))
-  );
+  const live = yield* check(yield* command("kubectl", get, { cwd }));
+  const snapshot = yield* identity(live);
+  const skipReason = yield* skippedRolloutReason(ns, live, cwd);
+  if (skipReason !== "") {
+    yield* out(
+      `skip ${ns}/${name}: pods Pending on ${skipReason}; continuing without the rollout wait\n`
+    );
+    return "skipped";
+  }
   yield* check(
     yield* command(
       "kubectl",
@@ -487,5 +614,6 @@ runMain(
   Effect.suspend(() => deployProgram()).pipe(
     Effect.provide(FetchHttpClient.layer),
     Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" })
-  )
+  ),
+  import.meta.main
 );

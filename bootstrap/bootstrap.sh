@@ -95,8 +95,10 @@ if need_node24; then
 fi
 
 if [ ! -d "$REPO_DIR/node_modules/effect" ]; then
+  # renovate: datasource=npm depName=bun
+  BUN_VERSION=1.5.0
   echo "==> installing workspace dependencies"
-  (cd "$REPO_DIR" && ONNXRUNTIME_NODE_INSTALL=skip npm ci --ignore-scripts --no-audit --no-fund)
+  (cd "$REPO_DIR" && npx --yes "bun@$BUN_VERSION" install --frozen-lockfile --ignore-scripts)
 fi
 
 exec node "$REPO_DIR/tools/host-ops/src/bootstrap-main.ts" "$@"

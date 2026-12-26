@@ -7,9 +7,9 @@ import { inspect } from "node:util";
 import { Console, Effect, FileSystem } from "effect";
 import { HttpClient } from "effect/http";
 
-import { spawnServer } from "./child-process.ts";
+import { spawnProductionServer } from "./child-process.ts";
 import { failPerf, PerfError } from "./errors.ts";
-import { boot, ENTRY, productionEnv } from "./production-lifecycle.ts";
+import { boot, productionEnv } from "./production-lifecycle.ts";
 
 const listenOn = (port: number) =>
   Effect.callback<number, PerfError>((resume) => {
@@ -34,7 +34,7 @@ const expectEarlyFailure = Effect.fnUntraced(function* expectEarlyFailure(
   env: Record<string, string>,
   port: number
 ) {
-  const server = yield* spawnServer([ENTRY], yield* productionEnv(env));
+  const server = yield* spawnProductionServer(yield* productionEnv(env));
   const status = yield* server.exitStatus.pipe(
     Effect.timeoutOrElse({
       duration: "5 seconds",

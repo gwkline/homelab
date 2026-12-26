@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "build": "bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig src/main.ts --outfile dist/email-triage",
     "start": "node --experimental-strip-types src/main.ts",
     "test": "vitest run",
     "typecheck": "effect-tsgo tsc -p . --noEmit"

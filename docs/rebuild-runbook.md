@@ -33,10 +33,12 @@ Upgrading k3s/Tailscale: [runbook-server-cluster.md](runbook-server-cluster.md#u
 
 Run from the repo root with `KUBECONFIG` pointing at the new cluster. `node tools/host-ops/src/recovery-drill-main.ts` runs steps 3.2–3.8 and times each (section 4).
 
+Dependencies install with the Bun version in the root `package.json`; without Bun, use `npx --yes bun@1.5.0` in place of `bun` ([CONTRIBUTING.md](../CONTRIBUTING.md#before-opening-a-pr)).
+
 For a new cluster, [the bootstrap stack](../tools/bootstrap-iac/README.md) does the operator installs in 3.2, 3.4, 3.5 and 3.7 in one command. It needs kubectl and helm:
 
 ```sh
-npm ci
+bun install --frozen-lockfile
 npm run deploy -w @homelab/bootstrap-iac
 ```
 
@@ -64,6 +66,7 @@ kubectl apply --server-side -k deploy/eso/base
 kubectl wait --for=condition=Established \
   crd/externalsecrets.external-secrets.io crd/clustersecretstores.external-secrets.io
 kubectl -n external-secrets rollout status deploy/external-secrets-webhook
+kubectl -n external-secrets rollout status deploy/external-secrets-cert-controller
 kubectl -n external-secrets rollout status deploy/external-secrets
 ```
 
@@ -85,6 +88,8 @@ helm repo add sigstore https://sigstore.github.io/helm-charts
 helm upgrade --install policy-controller sigstore/policy-controller \
   --version 0.10.8 -n cosign-system --create-namespace \
   --values deploy/image-policy/values.yaml
+kubectl -n cosign-system patch deployment/policy-controller-webhook \
+  --type=merge --patch-file deploy/image-policy/webhook-spread.yaml
 node deploy/image-policy/dist/harden-main.mjs --kubeconfig "$KUBECONFIG"
 kubectl -n cosign-system rollout status deploy/policy-controller-webhook
 ```
@@ -102,7 +107,7 @@ kubectl -n cnpg-system rollout status deploy/cnpg-controller-manager
 From the repo root with Node 24, the new cluster's `KUBECONFIG`, and `APPS_ONLY_KINDS` unset:
 
 ```sh
-npm ci   # skip if already run for the bootstrap stack
+bun install --frozen-lockfile   # skip if already run for the bootstrap stack
 APPS_INCLUDE_DEPLOYER_TARGETS=true npm run deploy -w @homelab/apps-iac
 ```
 
@@ -120,14 +125,16 @@ Use this opt-in only on a clean rebuild, not against an active deployer: without
 
 ### 3.7 Tailscale operator
 
-After the core set, which syncs Secret `operator-oauth`. OAuth values are never passed to helm:
+After the core set, which syncs Secret `operator-oauth`. Complete the [tailnet policy and OAuth prerequisites](../deploy/tailscale/README.md#tailnet-policy-for-ha-ingress) first. OAuth values are never passed to helm:
 
 ```sh
 helm repo add tailscale https://pkgs.tailscale.com/helmcharts
 helm upgrade --install tailscale-operator tailscale/tailscale-operator \
   --version 1.104.7 -n tailscale --create-namespace \
   -f deploy/tailscale/values.yaml
-kubectl apply -f deploy/tailscale/proxyclass.yaml   # default ProxyClass; proxies wait for it
+kubectl apply -f deploy/tailscale/proxyclass.yaml
+kubectl apply -f deploy/tailscale/proxygroup.yaml
+kubectl wait --for=condition=ProxyGroupAvailable proxygroup/homelab-ingress --timeout=180s
 kubectl get ingress -A   # every UI gets <host>.<tailnet>.ts.net
 ```
 
@@ -166,7 +173,7 @@ Outside the core set; once applied, the deployer keeps its Deployments and Netwo
 kubectl apply -k deploy/knowledge/base    # needs 1Password knowledge-db / knowledge-api-token
 ```
 
-Then prove Postgres from the repo root with Node 24 and the repo dependencies installed (`npm ci`):
+Then prove Postgres from the repo root with Node 24 and the repo dependencies installed (`bun install --frozen-lockfile`):
 
 ```sh
 ./tools/postgres-ops/src/smoke.ts seed &&
@@ -180,7 +187,7 @@ Ask's chat model is also outside the core set. Set up the GPU on `gkline-desktop
 kubectl apply -k deploy/chat-model/base
 ```
 
-`deploy/executor` is not deployed: its tailnet Service is still a LoadBalancer, whose privileged proxy the `tailscale` namespace rejects ([deploy/tailscale/README.md](../deploy/tailscale/README.md#how-exposure-works)).
+`deploy/executor` is optional and not deployed by the core set. Follow its [deployment prerequisites](../deploy/executor/README.md#prerequisites) before enabling it.
 
 ### 3.10 Recreated state
 

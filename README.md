@@ -37,10 +37,10 @@ Long-lived credentials live in 1Password, and External Secrets syncs them into t
 
 ## Security model
 
-Source security model reviewed on 2026-12-13 against `main`. Last read-only live-cluster verification: 2026-11-13; this change did not access the cluster.
+Source security model reviewed on 2026-12-25. Last read-only live-cluster verification: 2026-11-13; the HA ingress change was reviewed offline.
 
-- **Pod Security:** every namespace has an enforce level. `agents`, `sandbox`, `work`, `database` and `default` enforce `restricted`. The operator namespaces (`external-secrets`, `cnpg-system`, `cosign-system`, `tailscale`) enforce `baseline`, and only `kube-system` is `privileged`. No container outside `kube-system` is privileged, adds a capability or mounts a hostPath, so no pod gets a Docker socket.
-- **Exposure:** every UI is a Tailscale Ingress, whose proxy runs unprivileged in userspace. No Service is a LoadBalancer or NodePort, and no pod uses a host port.
+- **Pod Security:** every namespace has an enforce level. `agents`, `sandbox`, `work`, `database` and `default` enforce `restricted`. The operator namespaces `external-secrets`, `cnpg-system` and `cosign-system` enforce `baseline`. Only `kube-system` and `tailscale` use the `privileged` profile; the latter is reserved for the Tailscale operator and its proxies.
+- **Exposure:** Console and apps use [Tailscale HA Ingress](deploy/tailscale/README.md); the shared ProxyGroup requires kernel-mode proxies. The standalone Photos trial keeps its own proxy and tag. App backends are ClusterIP Services, not LoadBalancers or NodePorts.
 - **Network policy:**
   - Ingress is default-deny in every namespace that runs pods except `kube-system` and `tailscale`, whose proxies take direct WireGuard from tailnet peers. Each workload admits only its named callers.
   - Egress from `sandbox` and `work` is public-internet only: no Kubernetes API, LAN, tailnet or cloud metadata. `agents` allows DNS, in-cluster services and the public internet, and workloads holding credentials for internal targets get a narrower allowlist ([docs/egress-policy.md](docs/egress-policy.md)).
@@ -60,7 +60,7 @@ Source security model reviewed on 2026-12-13 against `main`. Last read-only live
 ```sh
 kubectl apply -k clusters/home                  # converge the core set
 node tools/host-ops/src/rebuild-check-main.ts   # drift + health sweep
-node tools/new-job/src/main.ts my-task 'npm ci && npm test' # one-off sandbox Job, run in a clone of this repo
+node tools/new-job/src/main.ts my-task 'npx --yes bun@1.5.0 install --frozen-lockfile && npm test' # one-off sandbox Job, run in a clone of this repo
 ./scripts/verify.sh                             # local checks before a PR
 ```
 

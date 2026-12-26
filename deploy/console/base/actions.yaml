@@ -1,3 +1,15 @@
+apiVersion: coordination.k8s.io/v1
+kind: Lease
+metadata:
+  name: console-actions-deployer
+  namespace: agents
+---
+apiVersion: coordination.k8s.io/v1
+kind: Lease
+metadata:
+  name: console-actions-storage
+  namespace: agents
+---
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -17,6 +29,7 @@ metadata:
   name: console-actions
   namespace: agents
 spec:
+  replicas: 2
   selector:
     matchLabels:
       app: console-actions
@@ -26,6 +39,22 @@ spec:
         app: console-actions
     spec:
       serviceAccountName: console-actions
+      tolerations:
+        - effect: NoExecute
+          key: node.kubernetes.io/not-ready
+          operator: Exists
+          tolerationSeconds: 30
+        - effect: NoExecute
+          key: node.kubernetes.io/unreachable
+          operator: Exists
+          tolerationSeconds: 30
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: console-actions
       automountServiceAccountToken: true
       securityContext:
         runAsNonRoot: true
@@ -86,6 +115,17 @@ spec:
             items:
               - key: users
                 path: users
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: console-actions
+  namespace: agents
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: console-actions
 ---
 apiVersion: v1
 kind: Service
