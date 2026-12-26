@@ -1,0 +1,6 @@
+{$INTERNAL_DOMAIN}:53 {
+    bind {$DNS_LISTEN_IP}
+    errors
+    rewrite name suffix .{$INTERNAL_DOMAIN}. .{$TAILNET_NAME}. answer auto
+    forward . 100.100.100.100
+}

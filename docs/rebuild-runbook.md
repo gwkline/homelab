@@ -117,14 +117,16 @@ Use this opt-in only on a clean rebuild, not against an active deployer: without
 
 ### 3.7 Tailscale operator
 
-After the core set, which syncs Secret `operator-oauth`. OAuth values are never passed to helm:
+After the core set, which syncs Secret `operator-oauth`. Complete the [tailnet policy and OAuth prerequisites](../deploy/tailscale/README.md#tailnet-policy-for-ha-ingress) first. OAuth values are never passed to helm:
 
 ```sh
 helm repo add tailscale https://pkgs.tailscale.com/helmcharts
 helm upgrade --install tailscale-operator tailscale/tailscale-operator \
   --version 1.104.7 -n tailscale --create-namespace \
   -f deploy/tailscale/values.yaml
-kubectl apply -f deploy/tailscale/proxyclass.yaml   # default ProxyClass; proxies wait for it
+kubectl apply -f deploy/tailscale/proxyclass.yaml
+kubectl apply -f deploy/tailscale/proxygroup.yaml
+kubectl wait --for=condition=ProxyGroupAvailable proxygroup/homelab-ingress --timeout=180s
 kubectl get ingress -A   # every UI gets <host>.<tailnet>.ts.net
 ```
 
@@ -177,7 +179,7 @@ Ask's chat model is also outside the core set. Set up the GPU on `gkline-desktop
 kubectl apply -k deploy/chat-model/base
 ```
 
-`deploy/executor` is not deployed: its tailnet Service is still a LoadBalancer, whose privileged proxy the `tailscale` namespace rejects ([deploy/tailscale/README.md](../deploy/tailscale/README.md#how-exposure-works)).
+`deploy/executor` is optional and not deployed by the core set. Follow its [deployment prerequisites](../deploy/executor/README.md#prerequisites) before enabling it.
 
 ### 3.10 Recreated state
 

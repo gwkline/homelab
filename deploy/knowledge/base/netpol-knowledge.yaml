@@ -136,6 +136,13 @@ spec:
           podSelector:
             matchLabels:
               cnpg.io/cluster: pg-primary
+              cnpg.io/podRole: instance
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: database
+          podSelector:
+            matchLabels:
+              cnpg.io/poolerName: pg-primary-pooler-rw
       ports:
         - { protocol: TCP, port: 5432 }
     - to:
@@ -180,6 +187,13 @@ spec:
           podSelector:
             matchLabels:
               cnpg.io/cluster: pg-primary
+              cnpg.io/podRole: instance
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: database
+          podSelector:
+            matchLabels:
+              cnpg.io/poolerName: pg-primary-pooler-rw
       ports:
         - { protocol: TCP, port: 5432 }
     # The embedding sidecar (KNOWLEDGE_EMBEDDING_BASE_URL); cluster-internal,
