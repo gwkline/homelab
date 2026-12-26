@@ -1,4 +1,4 @@
-import type { AskModelOption } from "@homelab/api/ask";
+import type { AskBackendStatus, AskModelOption } from "@homelab/api/ask";
 import { Effect, Redacted, Schema } from "effect";
 
 export interface BackendConfig {
@@ -32,6 +32,21 @@ const cleanIds = (ids: readonly string[]) => [
   ...new Set(ids.map((id) => id.trim()).filter((id) => id !== "")),
 ];
 
+interface Discovery {
+  readonly ids: readonly string[];
+  readonly status: AskBackendStatus;
+}
+
+const discoveryFailure = (status: number): AskBackendStatus => {
+  if (status === 401 || status === 403) {
+    return "rejected";
+  }
+  if (status === 404 || status === 405 || status === 501) {
+    return "unsupported";
+  }
+  return "error";
+};
+
 export const makeBackend = (
   config: BackendConfig,
   source: AskModelOption["source"],
@@ -48,7 +63,7 @@ export const makeBackend = (
   discovery.pathname = chatSuffix.test(url.pathname)
     ? url.pathname.replace(chatSuffix, "/models")
     : "/v1/models";
-  const discover = Effect.acquireUseRelease(
+  const probe: Effect.Effect<Discovery> = Effect.acquireUseRelease(
     Effect.sync(() => new AbortController()),
     (controller) =>
       Effect.gen(function* () {
@@ -60,50 +75,63 @@ export const makeBackend = (
               redirect: "error",
               signal: controller.signal,
             }),
-        });
+        }).pipe(Effect.orElseSucceed(() => null));
+        if (response === null) {
+          return { ids: [], status: "unreachable" as const };
+        }
         if (!response.ok) {
           yield* Effect.tryPromise({
             catch: () => "model listing response could not be closed",
             try: () => response.body?.cancel() ?? Promise.resolve(),
-          });
-          return null;
+          }).pipe(Effect.ignore);
+          return { ids: [], status: discoveryFailure(response.status) };
         }
         const body = yield* Effect.tryPromise({
           catch: () => "model listing response could not be read",
           try: () => response.text(),
-        });
-        const { data } = yield* modelList(body);
-        return cleanIds(data.map(({ id }) => id));
+        }).pipe(Effect.orElseSucceed(() => null));
+        if (body === null) {
+          return { ids: [], status: "invalid" as const };
+        }
+        const decoded = yield* modelList(body).pipe(
+          Effect.orElseSucceed(() => null)
+        );
+        return decoded === null
+          ? { ids: [], status: "invalid" as const }
+          : {
+              ids: cleanIds(decoded.data.map(({ id }) => id)),
+              status: "listed" as const,
+            };
       }),
     (controller) => Effect.sync(() => controller.abort())
   ).pipe(
     Effect.timeoutOrElse({
       duration: "1500 millis",
-      orElse: () => Effect.succeed(null),
-    }),
-    Effect.orElseSucceed(() => null)
+      orElse: () => Effect.succeed({ ids: [], status: "unreachable" as const }),
+    })
   );
-  return { config, discover, ids, model, source };
+  const discover = probe.pipe(
+    Effect.map((result) => (result.status === "listed" ? result.ids : null))
+  );
+  return { config, discover, ids, model, probe, source };
 };
 
 export const listBackend = (backend: ReturnType<typeof makeBackend>) =>
   Effect.gen(function* () {
     if (!backend) {
-      return { models: [], online: false };
+      return { models: [], online: false, status: "unconfigured" as const };
     }
-    const discovered = yield* backend.discover;
-    const online = discovered !== null;
-    const ids = [...new Set([...backend.ids, ...(discovered ?? [])])];
+    const { ids: discovered, status } = yield* backend.probe;
+    const online = status === "listed";
+    const ids = [...new Set([...backend.ids, ...discovered])];
     const label = backend.source === "mac" ? "Mac MLX" : "Homelab";
     return {
-      models:
-        backend.source === "homelab" || online
-          ? ids.map((id) => ({
-              id,
-              label: `${id} · ${label}`,
-              source: backend.source,
-            }))
-          : [],
+      models: ids.map((id) => ({
+        id,
+        label: `${id} · ${label}`,
+        source: backend.source,
+      })),
       online,
+      status,
     };
   });
