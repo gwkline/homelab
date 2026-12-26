@@ -170,6 +170,7 @@ it.skipIf(!hasLiveDb)(
               documentId: "fixture-doc",
               externalId: input.externalId,
               namespace,
+              provenance: null,
               source: "git",
               versionId: input.version.versionId,
             },

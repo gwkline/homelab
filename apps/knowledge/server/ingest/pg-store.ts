@@ -643,8 +643,9 @@ export class PgIngestStore implements IngestStore {
     const repositoryUrl =
       source.kind === "github" ? githubSyncRepositoryUrl(source) : null;
     const resolved =
-      repositoryUrl !== null
-        ? await Effect.runPromise(
+      repositoryUrl === null
+        ? null
+        : await Effect.runPromise(
             Effect.result(
               resolveGitSourceConfig({
                 namespace: source.namespace,
@@ -652,8 +653,7 @@ export class PgIngestStore implements IngestStore {
                 repositoryUrl,
               })
             )
-          )
-        : null;
+          );
     const manifestKey =
       resolved !== null && Result.isSuccess(resolved)
         ? deriveSourceKey(resolved.success)

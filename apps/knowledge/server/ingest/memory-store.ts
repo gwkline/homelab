@@ -378,11 +378,11 @@ export const createMemoryIngestStore = (
     enqueueDocumentVersion(
       payload: DocumentVersionPayload,
       sourceId: string,
-      options: { requireRegisteredSource?: boolean } = {}
+      enqueueOptions: { requireRegisteredSource?: boolean } = {}
     ): Promise<EnqueueResult> {
       const decoded = decodeDocumentVersion(payload);
       if (
-        options.requireRegisteredSource &&
+        enqueueOptions.requireRegisteredSource &&
         sources.get(sourceId)?.namespace !== decoded.namespace
       ) {
         return Promise.reject(

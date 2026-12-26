@@ -8,6 +8,7 @@ import { Effect } from "effect";
 import { createMemoryManifestStore } from "../../server/ingest/git-sync.ts";
 import { createMemoryIngestStore } from "../../server/ingest/memory-store.ts";
 import type {
+  PipelineDeps,
   PipelineDocument,
   PipelineSink,
 } from "../../server/ingest/pipeline-worker.ts";
@@ -18,7 +19,6 @@ import {
   parseDocumentVersionPayload,
   sha256Hex,
 } from "../../server/ingest/pipeline-worker.ts";
-import type { PipelineDeps } from "../../server/ingest/pipeline-worker.ts";
 import type {
   IngestRequestInput,
   IngestStore,
@@ -540,7 +540,8 @@ it.each([null, ""])(
     );
 
     assert.equal(cycle.completed, 1);
-    assert.equal((await store.getJob(job.jobId))?.status, "succeeded");
+    const done = await store.getJob(job.jobId);
+    assert.equal(done?.status, "succeeded");
   }
 );
 
