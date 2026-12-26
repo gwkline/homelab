@@ -22,7 +22,7 @@ export const manifests = {
               spec: {
                 containers: [
                   {
-                    command: ["/usr/local/lib/deployer/deploy"],
+                    command: ["node", "/usr/local/lib/deployer/deploy.mjs"],
                     image: opsImage,
                     name: "deployer",
                     resources: {
@@ -213,7 +213,7 @@ export const manifests = {
               spec: {
                 containers: [
                   {
-                    command: ["/usr/local/lib/deployer/rollback"],
+                    command: ["node", "/usr/local/lib/deployer/rollback.mjs"],
                     image: opsImage,
                     name: "rollback",
                     resources: {
