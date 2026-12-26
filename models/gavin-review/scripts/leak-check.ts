@@ -151,6 +151,11 @@ export const auditCorpus = Effect.fnUntraced(function* auditCorpus(
       expected: expectedSha,
       pass: Boolean(expectedSha) && actualSha === expectedSha,
     },
+    non_empty_splits: {
+      pass: train.length > 0 && valid.length > 0,
+      train: train.length,
+      valid: valid.length,
+    },
   };
 
   const pass = Object.values(checks).every((entry) => entry.pass);

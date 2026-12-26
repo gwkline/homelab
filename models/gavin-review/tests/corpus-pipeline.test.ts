@@ -221,3 +221,51 @@ test("parseJsonl preserves Unicode line separators inside JSON strings", () => {
     })
   );
 });
+
+test("buildCorpus rejects corpus with fewer than 2 trainable items and leak-check rejects empty valid split", () => {
+  writeFileSync(
+    path.join(root, "corpus/reviews_raw.jsonl"),
+    `${JSON.stringify({
+      body: "Single review item that cannot fill both train and valid splits cleanly.",
+      channel: "review",
+      context: "@@ -1 +1 @@\n+const x = 1;",
+      created_at: "2026-11-15T10:00:00Z",
+      file_path: "src/x.ts",
+      kind: "inline_comment",
+      pr_title: "",
+      repo: "gwkline/homelab",
+      source_id: "https://github.com/gwkline/homelab/pull/1#discussion_r1",
+      state: "COMMENTED",
+    })}\n`
+  );
+
+  return Effect.runPromise(
+    Effect.gen(function* runEmptySplitCheck() {
+      const err = yield* Effect.flip(buildCorpus(root));
+      expect(err._tag).toBe("EmptyCorpusError");
+
+      // Also verify auditCorpus fails if valid.jsonl is emptied.
+      writeFileSync(
+        path.join(root, "data/train.jsonl"),
+        formatJsonl([
+          {
+            messages: [
+              { content: "Prompt", role: "user" },
+              { content: "Response", role: "assistant" },
+            ],
+          },
+        ])
+      );
+      writeFileSync(path.join(root, "data/valid.jsonl"), "");
+
+      const code = yield* auditCorpus(root);
+      expect(code).toBe(1);
+      const report = readJsonFile(path.join(root, "evals/leak-check.json")) as {
+        checks: { non_empty_splits: { pass: boolean } };
+        overall: string;
+      };
+      expect(report.overall).toBe("FAIL");
+      expect(report.checks.non_empty_splits.pass).toBe(false);
+    }).pipe(Effect.provide(NodeServices.layer))
+  );
+});

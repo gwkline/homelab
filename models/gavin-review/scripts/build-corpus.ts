@@ -376,10 +376,19 @@ export const buildCorpus = Effect.fnUntraced(function* buildCorpus(
     )
   );
 
-  const validItemCount =
-    orderedTrainable.length >= 2
-      ? Math.max(1, Math.round(orderedTrainable.length * VALID_FRACTION))
-      : 0;
+  if (orderedTrainable.length < 2) {
+    return yield* new EmptyCorpusError({
+      message: `Need at least 2 non-holdout corpus items to build train/valid splits (found ${orderedTrainable.length}).`,
+    });
+  }
+
+  const validItemCount = Math.max(
+    1,
+    Math.min(
+      orderedTrainable.length - 1,
+      Math.round(orderedTrainable.length * VALID_FRACTION)
+    )
+  );
   const validItems = orderedTrainable.slice(0, validItemCount);
   const trainItems = orderedTrainable.slice(validItemCount);
 
