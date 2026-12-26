@@ -67,7 +67,7 @@ const RowActions = (
   }
   const draft = t3CodePromptLink(model.prompt);
   const composer = `app-thread-${encodeURIComponent(identity(group))}`;
-  const expanded = model.composer === composer;
+  const expanded = model.composerOpen && model.composer === composer;
   return h.div
     .class("apps-row-tools")
     .children(

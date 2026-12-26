@@ -54,6 +54,7 @@ const statusSummaryOf = (
 const WorkloadsPage = Page.make({
   init: ({ props }) => ({
     composer: null,
+    composerOpen: false,
     hermesOpen: props.route._tag === "Hermes",
     hermesVisited: props.route._tag === "Hermes",
     panelPrompt: "",
@@ -86,10 +87,11 @@ const WorkloadsPage = Page.make({
       $.evolve(panel ? { panelPrompt: value } : { prompt: value }),
     T3CodeToggled: ($) => $.evolve({ t3codeOpen: !$.model.t3codeOpen }),
     ThreadToggled: ($, { composer }) =>
-      $.evolve({
-        composer: $.model.composer === composer ? null : composer,
-        prompt: "",
-      }),
+      $.evolve(
+        $.model.composer === composer
+          ? { composerOpen: !$.model.composerOpen }
+          : { composer, composerOpen: true, prompt: "" }
+      ),
   },
   // slop: Route-scoped workload summaries and controls share one response state.
   view: (h, model) => {

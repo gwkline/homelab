@@ -137,6 +137,12 @@ test("starts a draft inline and keeps runtime tools available after filtering", 
   );
   await thread.click();
   await expect(prompt).toBeHidden();
+  await thread.click();
+  await expect(prompt).toHaveValue("Review #5");
+  await expect(launch).toHaveAttribute(
+    "href",
+    `https://${host}/new?prompt=Review+%235`
+  );
 
   await page
     .getByRole("textbox", { name: "Search workloads" })

@@ -73,6 +73,7 @@ export const WorkloadsMessage = UiSchema.TaggedEnum({
 
 const WorkloadsModel = Schema.Struct({
   composer: Schema.NullOr(Schema.String),
+  composerOpen: Schema.Boolean,
   hermesOpen: Schema.Boolean,
   hermesVisited: Schema.Boolean,
   panelPrompt: Schema.String,
