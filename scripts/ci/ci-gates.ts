@@ -401,7 +401,9 @@ const slopSkipProblems = (workflow: Workflow, verify: Step | undefined) => {
     (step) => step.name === "Lint (including Console)"
   );
   return verify?.env?.VERIFY_TS_SLOP === "false" &&
-    (lint?.run !== "npm run lint" || Object.hasOwn(lint, "if"))
+    (lint?.run !== "npm run lint" ||
+      Object.hasOwn(lint, "if") ||
+      Object.hasOwn(lint, "continue-on-error"))
     ? ["validate may skip anti-slop only while check lints always"]
     : [];
 };
@@ -1511,12 +1513,14 @@ const verifyEnvFixtures = (workflow: Workflow) =>
     return [copy, expected];
   });
 
-const unlintedSlopFixture = (workflow: Workflow): [Workflow, string] => {
-  const copy = structuredClone(workflow);
-  stepOf(copy, "check", (step) => step.name === "Lint (including Console)").if =
-    "false";
-  return [copy, "validate may skip anti-slop only while check lints always"];
-};
+const unlintedSlopFixtures = (workflow: Workflow) =>
+  (["if", "continue-on-error"] as const).map((field): [Workflow, string] => {
+    const copy = structuredClone(workflow);
+    stepOf(copy, "check", (step) => step.name === "Lint (including Console)")[
+      field
+    ] = true;
+    return [copy, "validate may skip anti-slop only while check lints always"];
+  });
 
 const checkWorkflowFixtures = (
   workflow: Workflow,
@@ -1596,7 +1600,7 @@ const checkWorkflowFixtures = (
       "Console production gate must run after scoped Chromium installation in console-perf, not check",
     ],
     ...verifyEnvFixtures(workflow),
-    unlintedSlopFixture(workflow)
+    ...unlintedSlopFixtures(workflow)
   );
   for (const [name, flag] of Object.entries(optionalScopes)) {
     const unscoped = structuredClone(workflow);
