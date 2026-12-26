@@ -10,9 +10,9 @@ import type { StorageSort } from "./storage-page-def.ts";
 import {
   compareVolumeSortValues,
   observationOf,
-  pageCountOf,
   volumeSortValueOf,
 } from "./storage-page-def.ts";
+import { pageCountOf } from "./storage-pagination.ts";
 
 export const groupVolumesByMachine = (
   volumes: readonly StorageVolume[],

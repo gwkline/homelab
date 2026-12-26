@@ -162,21 +162,6 @@ test("growth map compares increases and preserves scope through volume history",
   await expect(largest).toContainText("68.0 GiB");
 });
 
-test("Closing history finds the growth tile after its machine changes", async ({
-  console,
-  page,
-}) => {
-  await page.goto(
-    `${console.url}/storage?map=growth&range=6h&namespace=agents&claim=console-data&node=agent-1`
-  );
-  await page.getByRole("button", { name: "Close detail" }).click();
-  const tile = page
-    .getByRole("region", { name: "Space by app volume" })
-    .getByRole("link", { name: /console-data/u });
-  await expect(tile).toHaveAttribute("href", /node=server/u);
-  await expect(tile).toBeFocused();
-});
-
 test("Storage groups duplicate usage without hiding distinct volume usage", async ({
   console,
   page,

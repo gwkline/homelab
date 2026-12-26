@@ -7,6 +7,26 @@ import { expect } from "playwright/test";
 
 import { test } from "../parity/harness.ts";
 
+test("Closing history finds the growth tile after its machine changes", async ({
+  console,
+  page,
+}) => {
+  await page.goto(
+    `${console.url}/storage?map=growth&range=6h&namespace=agents&claim=console-data&node=agent-1`
+  );
+  const tile = page
+    .getByRole("region", { name: "Space by app volume" })
+    .getByRole("link", { name: /console-data/u });
+  await expect(
+    page.getByRole("status").filter({
+      hasText: /Change in space used over 6h|Some changes are unavailable/u,
+    })
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Close detail" }).click();
+  await expect(tile).toHaveAttribute("href", /node=server/u);
+  await expect(tile).toBeFocused();
+});
+
 const saveShot = async (page: Page, testInfo: TestInfo, name: string) => {
   const target = testInfo.outputPath(name);
   const directory = path.dirname(target);

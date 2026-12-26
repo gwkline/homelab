@@ -12,11 +12,10 @@ import { analyzeSharedDisks, volumeKey } from "./shared-disk.ts";
 import { trendMessageOf } from "./storage-format.ts";
 import {
   filterVolumes,
-  pageNumberOf,
-  pageSizeOf,
   StorageMessage,
   StoragePageDef,
 } from "./storage-page-def.ts";
+import { pageNumberOf, pageSizeOf } from "./storage-pagination.ts";
 import { VolumeRows } from "./volume-rows.ts";
 
 const Page = StoragePageDef;
