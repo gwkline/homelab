@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from build_corpus import (APPLE_EPOCH, email_user_prompts, norm_text,  # noqa: E402
                            parse_mail_date, strip_subject, text_user_prompts)
 
-D = os.environ.get("GAVIN_VOICE_LOCAL", "/Users/gkline/git-dev/gavin-voice-local")
+D = os.environ.get("GAVIN_VOICE_LOCAL", os.path.expanduser("~/git-dev/gavin-voice-local"))
 SUBJ_RE = re.compile(r'(?:email thread|email with the subject):\s*"([^"]+)"')
 
 emails = [json.loads(l) for l in open(f"{D}/corpus/email.jsonl")]

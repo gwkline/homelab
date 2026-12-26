@@ -1,10 +1,10 @@
 #!/bin/bash
 # gavin-voice environment setup: dedicated venv + 4-bit base model download.
 # Everything lands under $GAVIN_VOICE_LOCAL (outside the repo, gitignored by
-# design — the repo clone only carries code + adapter).
+# design — adapters are kept locally with the other training artifacts).
 set -euo pipefail
 
-GAVIN_VOICE_LOCAL="${GAVIN_VOICE_LOCAL:-/Users/gkline/git-dev/gavin-voice-local}"
+GAVIN_VOICE_LOCAL="${GAVIN_VOICE_LOCAL:-$HOME/git-dev/gavin-voice-local}"
 BASE_MODEL="${BASE_MODEL:-mlx-community/Qwen2.5-7B-Instruct-4bit}"
 
 mkdir -p "$GAVIN_VOICE_LOCAL"/{corpus,data,checkpoints,samples,evals,models,logs,config}

@@ -22,7 +22,7 @@ import re
 
 random.seed(42)
 
-D = os.environ.get("GAVIN_VOICE_LOCAL", "/Users/gkline/git-dev/gavin-voice-local")
+D = os.environ.get("GAVIN_VOICE_LOCAL", os.path.expanduser("~/git-dev/gavin-voice-local"))
 SRC = f"{D}/data/external/alpaca-cleaned/alpaca_data_cleaned.json"
 OUT = f"{D}/data/instructions.jsonl"
 

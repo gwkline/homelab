@@ -37,7 +37,7 @@ import time
 import urllib.error
 import urllib.request
 
-D = os.environ.get("GAVIN_VOICE_LOCAL", "/Users/gkline/git-dev/gavin-voice-local")
+D = os.environ.get("GAVIN_VOICE_LOCAL", os.path.expanduser("~/git-dev/gavin-voice-local"))
 BATCH_DIR = f"{D}/corpus/email_batches"
 IDS_PATH = f"{BATCH_DIR}/all_sent_ids_v4.json"
 LOG = open(f"{D}/logs/gmail_drain_v4.log", "a", buffering=1)

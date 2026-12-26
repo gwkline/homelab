@@ -16,7 +16,7 @@ import sqlite3
 import sys
 
 OUT = os.path.join(os.environ.get("GAVIN_VOICE_LOCAL",
-                                  "/Users/gkline/git-dev/gavin-voice-local"),
+                                  os.path.expanduser("~/git-dev/gavin-voice-local")),
                    "corpus", "texts_raw.jsonl")
 DB = os.path.expanduser("~/Library/Messages/chat.db")
 # Apple epoch: 2001-01-01 UTC; dates are nanoseconds. v1-v3 used a 2.5-year

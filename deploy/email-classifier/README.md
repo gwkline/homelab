@@ -39,7 +39,7 @@ Run `npx vitest run deploy/email-classifier` with a Python venv on `PATH` and `p
 
 ## Tailnet front door (Mac-side briefing)
 
-`base/ingress.yaml` exposes the same Service through the Tailscale Ingress (`ingressClassName: tailscale`, TLS terminated at the proxy) as `https://email-classifier.<tailnet>.ts.net` — the same pattern as the headlamp and knowledge front doors. The netpol admits only the proxy's namespace.
+`base/ingress.yaml` exposes the same Service through the Tailscale Ingress (`ingressClassName: tailscale`, TLS terminated at the proxy) as `https://email-classifier.<tailnet>.ts.net` — the same pattern as the headlamp and knowledge front doors. Ingress policies admit same-namespace callers, the Tailscale proxy, and the Console and email-triage pods in `agents`. Email triage calls the ClusterIP Service on port 80; the policy admits TCP 8080, the Service's pod target port.
 
 This is the front door the 8:01 AM email-briefing cron (Mac-side, delivered via photon) uses to score the morning's unread mail: it POSTs each message's `from` / `subject` / `snippet` to `/predict` and renders the predicted action suggestion-only in the briefing. The classifier never archives, marks, sends or deletes anything — it labels the briefing; acting on mail stays with the cron's existing suggestion/confirmation flow.
 

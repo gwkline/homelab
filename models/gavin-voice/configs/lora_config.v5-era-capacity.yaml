@@ -22,8 +22,8 @@
 # straight lr-1e-5 run. Promote the VAL-BEST checkpoint, never the endpoint.
 # GPU hygiene: launched only after checking sibling t_c3cb3569's heartbeats
 # (their neural run starts ~15:15; this run is sized to finish first).
-model: /Users/gkline/git-dev/gavin-voice-local/models/Qwen2.5-7B-Instruct-4bit
-data: /Users/gkline/git-dev/gavin-voice-local/data
+model: ./models/Qwen2.5-7B-Instruct-4bit
+data: ./data
 fine_tune_type: lora
 num_layers: 16
 batch_size: 2

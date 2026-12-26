@@ -30,8 +30,10 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-LOCAL = Path(os.environ.get("GAVIN_VOICE_LOCAL", "/Users/gkline/git-dev/gavin-voice-local"))
+LOCAL = Path(os.environ.get("GAVIN_VOICE_LOCAL", os.path.expanduser("~/git-dev/gavin-voice-local")))
 REPO_DIR = Path(__file__).resolve().parent.parent  # models/gavin-voice/
+DEFAULT_BASE_MODEL = LOCAL / "models/Qwen2.5-7B-Instruct-4bit"
+BASELINE = REPO_DIR / "evals/results/baseline-v1clean.json"
 
 MAX_TOKENS = {"email": 256, "text": 72, "blog": 420}
 GEN_PER_CHANNEL = {"email": 8, "text": 10, "blog": 2}
@@ -173,7 +175,7 @@ def run_judge(all_gens, exemplars, n_per_channel=N_JUDGE):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--adapter", default=str(LOCAL / "checkpoints/adapter_v1"))
-    ap.add_argument("--base-model", default=str(LOCAL / "models/Qwen2.5-7B-Instruct-4bit"))
+    ap.add_argument("--base-model", default=str(DEFAULT_BASE_MODEL))
     ap.add_argument("--tag", default="v1")
     ap.add_argument("--skip-base", action="store_true",
                     help="skip the base-model comparison pass; reuse the "
@@ -185,6 +187,11 @@ def main():
     ap.add_argument("--commit", action="store_true",
                     help="write aggregate-only baseline json into the repo")
     args = ap.parse_args()
+    baseline = None
+    if args.skip_base:
+        if args.holdout != "holdout" or Path(args.base_model).resolve() != DEFAULT_BASE_MODEL.resolve():
+            ap.error("--skip-base requires the default model and primary holdout; rerun without --skip-base")
+        baseline = json.loads(BASELINE.read_text())
 
     judge_env = LOCAL / "config" / ".judge_env"
     if judge_env.exists() and not os.environ.get("OPENCODE_GO_API_KEY"):
@@ -216,23 +223,22 @@ def main():
                                        for e in by_ch.get(ch, [])[:n]])
     del model
 
-    print("[2/4] generating with base model (comparison)")
-    if not args.skip_base:
+    if baseline is None:
+        print("[2/4] generating with base model (comparison)")
         model, tok = load_model(args.base_model)
         base_gens = run_gen_pass(model, tok, gen_entries)
         ppl_base = run_ppl_pass(model, tok, [e for ch, n in PPL_PER_CHANNEL.items()
                                               for e in by_ch.get(ch, [])[:n]])
         del model
     else:
-        # --skip-base: reuse the base scores recorded for the frozen holdout
-        # in baseline-v1.json (same base model, same split) instead of
-        # regenerating them — halves eval wall-clock on re-trains.
-        base_gens, ppl_base = [], {}
+        print(f"[2/4] reusing base scores from {BASELINE.name}")
+        base_gens, ppl_base = [], baseline["perplexity"]["base"]
 
     print("[3/4] length/format stats")
     real_by_ch = {ch: [e["real"] for e in es] for ch, es in by_ch.items()}
     fmt = {ch: {"real": fmt_stats(real_by_ch.get(ch, [])),
-                "base": fmt_stats([g["gen"] for g in base_gens if g["channel"] == ch]),
+                "base": (baseline["length_format"][ch]["base"] if baseline is not None
+                         else fmt_stats([g["gen"] for g in base_gens if g["channel"] == ch])),
                 "ft": fmt_stats([g["gen"] for g in ft_gens if g["channel"] == ch])}
            for ch in GEN_PER_CHANNEL}
 
@@ -240,6 +246,8 @@ def main():
     exemplars = {ch: [e["real"] for e in es[:3]] for ch, es in by_ch.items()}
     judge_scores, judge_whys = run_judge({"base": base_gens, "ft": ft_gens},
                                          exemplars)
+    if baseline is not None:
+        judge_scores["base"] = baseline["judge"]["base"]
 
     results = {
         "tag": args.tag,
@@ -257,6 +265,8 @@ def main():
                               "perplexity": sum(min(n, len(by_ch.get(ch, [])))
                                                 for ch, n in PPL_PER_CHANNEL.items())},
     }
+    if baseline is not None:
+        results["base_baseline"] = BASELINE.name
     outdir = LOCAL / "evals" / f"results-{args.tag}"
     outdir.mkdir(parents=True, exist_ok=True)
     (outdir / "results.json").write_text(json.dumps(results, indent=2))
@@ -266,9 +276,11 @@ def main():
 
     # ---------------- report.md (durable; includes full sample text) ------
     lines = [f"# gavin-voice eval — {args.tag}", "",
-             f"adapter: `{args.adapter}`", f"timestamp: {results['timestamp']}", "",
-             "## Judge scores (1-5, glm-5.3, higher = more like Gavin)", "",
-             "| channel | base | fine-tuned |", "|---|---|---|"]
+             f"adapter: `{args.adapter}`", f"timestamp: {results['timestamp']}", ""]
+    if baseline is not None:
+        lines += [f"Base scores: historical aggregates from `{BASELINE.name}`; base samples were not regenerated.", ""]
+    lines += ["## Judge scores (1-5, glm-5.3, higher = more like Gavin)", "",
+              "| channel | base | fine-tuned |", "|---|---|---|"]
     for ch in GEN_PER_CHANNEL:
         b = judge_scores.get("base", {}).get(ch, "-")
         f_ = judge_scores.get("ft", {}).get(ch, "-")
@@ -291,12 +303,13 @@ def main():
         bg = next((x["gen"] for x in base_gens if x["prompt"] == g["prompt"]), "")
         lines += [f"### [{g['channel']}] {g['prompt'][:120]}", "",
                   f"**real:** {g.get('real') or '(task-style prompt, no real counterpart)'}", "",
-                  f"**base:** {bg[:600]}", "", f"**fine-tuned:** {g['gen'][:600]}", "", "---", ""]
+                  f"**base:** {'(not regenerated)' if baseline is not None else bg[:600]}",
+                  "", f"**fine-tuned:** {g['gen'][:600]}", "", "---", ""]
     (outdir / "report.md").write_text("\n".join(lines))
 
     if args.commit:
         baseline = {k: v for k, v in results.items()
-                    if k in ("tag", "timestamp", "judge", "perplexity",
+                    if k in ("tag", "timestamp", "base_baseline", "judge", "perplexity",
                              "length_format", "prompts_evaluated")}
         bdir = Path(__file__).resolve().parent / "results"
         bdir.mkdir(exist_ok=True)

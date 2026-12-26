@@ -12,8 +12,8 @@
 # GPU hygiene: launch only when no sibling training is active (t_c3cb3569's
 # neural window); the 8931 server (~6 GB) can keep serving during training —
 # measure the footprint at iter 10 before committing to the full schedule.
-model: /Users/gkline/git-dev/gavin-voice-local/models/Qwen2.5-14B-Instruct-4bit
-data: /Users/gkline/git-dev/gavin-voice-local/data
+model: ./models/Qwen2.5-14B-Instruct-4bit
+data: ./data
 fine_tune_type: lora
 num_layers: 16
 batch_size: 2
