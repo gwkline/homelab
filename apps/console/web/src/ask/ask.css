@@ -19,6 +19,17 @@
   margin-inline: auto;
 }
 
+.ask-availability {
+  margin-block-start: var(--s2);
+  padding: var(--s3);
+  border: var(--hairline) solid var(--warn);
+  border-radius: var(--r-md);
+  background: var(--warn-surface);
+  color: var(--fg);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
 .ask-scroll {
   display: flex;
   flex-direction: column;

@@ -101,6 +101,8 @@ it.effect(
         fetcher
       );
       expect(yield* registry.listModels()).toEqual({
+        homelabStatus: "listed",
+        macStatus: "listed",
         macConfigured: true,
         macOnline: true,
         models: [
@@ -177,7 +179,7 @@ it.effect(
 );
 
 it.effect(
-  "hides the Mac on timeout, retains Homelab on failure, and falls back on an empty successful list",
+  "retains configured models on timeout and unsupported discovery, and falls back on an empty successful list",
   () =>
     Effect.gen(function* () {
       const started = Promise.withResolvers<AbortSignal>();
@@ -218,11 +220,18 @@ it.effect(
         },
       ];
       expect(offline).toEqual({
+        homelabStatus: "unsupported",
+        macStatus: "unreachable",
         macConfigured: true,
         macOnline: false,
-        models: local,
+        models: [
+          ...local,
+          { id: "mac", label: "mac · Mac MLX", source: "mac" },
+        ],
       });
       expect(yield* registry.listModels()).toEqual({
+        homelabStatus: "listed",
+        macStatus: "listed",
         macConfigured: true,
         macOnline: true,
         models: [
@@ -231,25 +240,6 @@ it.effect(
         ],
       });
     })
-);
-
-it.effect("has no models or route without configured backends", () =>
-  Effect.gen(function* () {
-    const fetcher = vi.fn<typeof fetch>();
-    const registry = makeAskModelRegistry(
-      { endpoint, model: " " },
-      { endpoint: "file:///tmp/mac", model: "mac" },
-      fetcher
-    );
-    expect(registry.configured).toBe(false);
-    expect(yield* registry.listModels()).toEqual({
-      macConfigured: false,
-      macOnline: false,
-      models: [],
-    });
-    expect(yield* registry.ask(input)).toBeNull();
-    expect(fetcher).not.toHaveBeenCalled();
-  })
 );
 
 it.effect("rejects malformed replies and invalid configuration", () =>

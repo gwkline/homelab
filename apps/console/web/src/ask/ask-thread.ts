@@ -51,7 +51,9 @@ const reply = <M>(h: Html.H<M>, result: AskResult | null) => {
       );
   }
   if (result._tag === "unavailable") {
-    return h.p.children("No answer came back.");
+    return h.p.children(
+      "The selected chat model didn’t return an answer. It may be unreachable, rejected the request, or returned an invalid response. Try again."
+    );
   }
   return result._tag === "answered" ? answer(h, result) : null;
 };
