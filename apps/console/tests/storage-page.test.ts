@@ -193,7 +193,7 @@ it("keeps the full machine capacity when a volume filter hides a separate disk",
   const snapshot = [visible, hidden, unrelated];
   const matching = filterVolumes(snapshot, "visible");
   const node = groupVolumesByMachine(matching)[0]?.[0];
-  assert.isString(node);
+  assert(node === "node-a");
   assert.deepEqual(matching, [visible]);
   assert.deepEqual(
     machineCapacityOf(snapshot, node, analyzeSharedDisks(snapshot, node)),
