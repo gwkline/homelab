@@ -2,17 +2,17 @@
 
 Hybrid retrieval library for the homelab knowledge base: ingest sources into Postgres, rank chunks with BM25 and pgvector, and fuse the two rankings into one deterministic list of cited chunks. It ends at ranked chunks; there is no answer generation.
 
-The two services live here too, built into one image (`Dockerfile`) with one bundle per entrypoint; each Deployment picks its own (see `deploy/knowledge/README.md`):
+The two services compile to one Bun executable (`dist/knowledge`) in one image. Each Deployment selects its subcommand, `ingest` or `retrieval` (see `deploy/knowledge/README.md`):
 
 - **`server/ingest.ts`** (`server/ingest/`) runs the durable queue: `source_sync` jobs call `src/git/`, and `document-version` jobs call `processDocumentVersion`. `document-version` jobs come from git syncs or from `POST /v1/ingest/version`, which accepts inline content and derives the same document identity a git sync would have.
 - **`server/retrieval.ts`** (`server/retrieval/`) serves `POST /v1/search` using the channel queries here and RRF fusion. Without `DATABASE_URL` it falls back to an in-memory store.
 
-Shared HTTP, auth, logging and store errors are in `src/`. The bundles inline everything except `pg`, the one runtime dependency in `package.json`.
+Shared HTTP, auth, logging and store errors are in `src/`. The executable embeds the JavaScript dependencies; ingest also uses the image's `git` CLI.
 
 ## Run
 
 ```sh
-npm test -w apps/knowledge       # builds both bundles, then every suite (offline)
+npm test -w apps/knowledge       # compiles the executable, then runs the suites
 npm run typecheck -w apps/knowledge
 npm run eval -w apps/knowledge   # retrieval eval; --json, --subset, --out run.json
 ```
