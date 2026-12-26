@@ -10,6 +10,7 @@ import type {
 } from "@homelab/pg/fake";
 import { layer } from "@homelab/pg/live";
 import { Effect, ManagedRuntime } from "effect";
+import { SqlClient } from "effect/sql";
 import { assert } from "vitest";
 
 import { resolveEmbeddingWorkerConfig } from "../../src/embed/engine.ts";
@@ -33,6 +34,15 @@ const responder =
   ({ parameters, text }: FakeQuery) => {
     if (failOn !== undefined && text.includes(failOn)) {
       return { _tag: "error", code: "XX000", message: `${failOn} failed` };
+    }
+    if (text.startsWith("SELECT d.id, d.external_id")) {
+      return rows(
+        ["id", "external_id"],
+        [
+          ["doc-a", "docs/a.md"],
+          ["doc-b", "docs/b.md"],
+        ]
+      );
     }
     if (text.includes("ON CONFLICT (namespace, source, external_id)")) {
       return rows(["id", "version"], [[parameters[0] ?? "", "1"]]);
@@ -72,6 +82,7 @@ const sinkOver = (failOn?: string) =>
             connection.queries().map((query) => query.text.split(/\s/u)[0])
           )
           .filter((statements) => statements.length > 0),
+      queries: () => connections.flatMap((connection) => connection.queries()),
       sink: new PgKnowledgeSink(runtime, { config }),
     };
   });
@@ -161,6 +172,43 @@ it.live("manifest reads and writes are single statements", () =>
   })
 );
 
+it.live("listLiveDocuments queries git live documents for one source", () =>
+  Effect.gen(function* liveDocs() {
+    const { queries, sink } = yield* sinkOver();
+    const liveDocuments = yield* Effect.promise(() =>
+      sink.listLiveDocuments("homelab-docs", "source-a")
+    );
+    assert.deepEqual(liveDocuments, [
+      { documentId: "doc-a", externalId: "docs/a.md" },
+      { documentId: "doc-b", externalId: "docs/b.md" },
+    ]);
+    const [query] = queries();
+    assert.ok(query);
+    assert.deepEqual(query.parameters, ["homelab-docs", "git", "source-a"]);
+    assert.match(
+      query.text,
+      /d\.url IS NOT NULL OR latest\.commit_ref IS NOT NULL/u
+    );
+    assert.match(query.text, /ORDER BY idoc\.published_at DESC/u);
+
+    const emptyNsError = yield* Effect.flip(
+      Effect.tryPromise({
+        catch: String,
+        try: () => sink.listLiveDocuments("", "source-a"),
+      })
+    );
+    assert.match(emptyNsError, /namespace/u);
+
+    const emptySourceError = yield* Effect.flip(
+      Effect.tryPromise({
+        catch: String,
+        try: () => sink.listLiveDocuments("homelab-docs", ""),
+      })
+    );
+    assert.match(emptySourceError, /source id/u);
+  })
+);
+
 const databaseUrl = process.env["DATABASE_URL"] ?? "";
 
 it.live.skipIf(databaseUrl === "")(
@@ -205,6 +253,197 @@ it.live.skipIf(databaseUrl === "")(
       assert.deepEqual(
         yield* Effect.promise(() => sink.loadManifest(id)),
         manifest
+      );
+
+      // Verify live document listing isolates source_id, latest publisher, skips tombstones, inline uploads, and non-git docs.
+      const ns = `ns-${randomUUID().slice(0, 12)}`;
+      const sourceA = `src-a-${id}`;
+      const sourceB = `src-b-${id}`;
+      const liveA = {
+        ...doc,
+        documentId: `${id}-a`,
+        externalId: "docs/live-a.md",
+        namespace: ns,
+        source: "git",
+        url: "https://github.com/example/a/blob/main/docs/live-a.md",
+        versionId: `${id}-a-v1`,
+      };
+      const tombA = {
+        ...doc,
+        documentId: `${id}-tomb`,
+        externalId: "docs/tomb-a.md",
+        namespace: ns,
+        source: "git",
+        url: "https://github.com/example/a/blob/main/docs/tomb-a.md",
+        versionId: `${id}-tomb-v1`,
+      };
+      const inlineUploadA = {
+        ...doc,
+        documentId: `${id}-inline`,
+        externalId: "docs/inline-upload.md",
+        namespace: ns,
+        source: "git",
+        url: null,
+        versionId: `${id}-inline-v1`,
+      };
+      const sharedPath = {
+        ...doc,
+        documentId: `${id}-shared`,
+        externalId: "docs/shared.md",
+        namespace: ns,
+        source: "git",
+        url: "https://github.com/example/b/blob/main/docs/shared.md",
+        versionId: `${id}-shared-v2`,
+      };
+      const liveB = {
+        ...doc,
+        documentId: `${id}-b`,
+        externalId: "docs/live-b.md",
+        namespace: ns,
+        source: "git",
+        url: "https://github.com/example/b/blob/main/docs/live-b.md",
+        versionId: `${id}-b-v1`,
+      };
+      const nonGit = {
+        ...doc,
+        documentId: `${id}-url`,
+        externalId: "https://example.invalid/page",
+        namespace: ns,
+        source: "url",
+        url: "https://example.invalid/page",
+        versionId: `${id}-url-v1`,
+      };
+      const unledgered = {
+        ...doc,
+        documentId: `${id}-unledgered`,
+        externalId: "docs/unledgered.md",
+        namespace: ns,
+        source: "git",
+        url: "https://github.com/example/a/blob/main/docs/unledgered.md",
+        versionId: `${id}-unledgered-v1`,
+      };
+      for (const entry of [
+        liveA,
+        tombA,
+        inlineUploadA,
+        sharedPath,
+        liveB,
+        nonGit,
+        unledgered,
+      ]) {
+        yield* Effect.promise(() => sink.processDocumentVersion(entry));
+      }
+      yield* Effect.promise(() => sink.tombstoneDocument(tombA.documentId));
+
+      yield* Effect.promise(() =>
+        runtime.runPromise(
+          SqlClient.SqlClient.pipe(
+            Effect.flatMap((client) =>
+              Effect.all([
+                client.unsafe(
+                  `INSERT INTO ingest_document
+  (document_id, namespace, source_id, external_id, version_id, content_hash, provenance)
+VALUES ($1, $2, $3, $4, $5, $6, '{}'::jsonb)`,
+                  [
+                    `${id}-ledger-a`,
+                    ns,
+                    sourceA,
+                    liveA.externalId,
+                    liveA.versionId,
+                    "a".repeat(64),
+                  ]
+                ),
+                client.unsafe(
+                  `INSERT INTO ingest_document
+  (document_id, namespace, source_id, external_id, version_id, content_hash, provenance)
+VALUES ($1, $2, $3, $4, $5, $6, '{}'::jsonb)`,
+                  [
+                    `${id}-ledger-inline`,
+                    ns,
+                    sourceA,
+                    inlineUploadA.externalId,
+                    inlineUploadA.versionId,
+                    "a".repeat(64),
+                  ]
+                ),
+                client.unsafe(
+                  `INSERT INTO ingest_document
+  (document_id, namespace, source_id, external_id, version_id, content_hash, provenance, published_at)
+VALUES ($1, $2, $3, $4, $5, $6, '{}'::jsonb, '2026-01-01T00:00:00Z'::timestamptz)`,
+                  [
+                    `${id}-ledger-shared-a`,
+                    ns,
+                    sourceA,
+                    sharedPath.externalId,
+                    `${id}-shared-v1`,
+                    "a".repeat(64),
+                  ]
+                ),
+                client.unsafe(
+                  `INSERT INTO ingest_document
+  (document_id, namespace, source_id, external_id, version_id, content_hash, provenance, published_at)
+VALUES ($1, $2, $3, $4, $5, $6, '{}'::jsonb, '2026-01-02T00:00:00Z'::timestamptz)`,
+                  [
+                    `${id}-ledger-shared-b`,
+                    ns,
+                    sourceB,
+                    sharedPath.externalId,
+                    sharedPath.versionId,
+                    "b".repeat(64),
+                  ]
+                ),
+                client.unsafe(
+                  `INSERT INTO ingest_document
+  (document_id, namespace, source_id, external_id, version_id, content_hash, provenance)
+VALUES ($1, $2, $3, $4, $5, $6, '{}'::jsonb)`,
+                  [
+                    `${id}-ledger-tomb`,
+                    ns,
+                    sourceA,
+                    tombA.externalId,
+                    tombA.versionId,
+                    "a".repeat(64),
+                  ]
+                ),
+                client.unsafe(
+                  `INSERT INTO ingest_document
+  (document_id, namespace, source_id, external_id, version_id, content_hash, provenance)
+VALUES ($1, $2, $3, $4, $5, $6, '{}'::jsonb)`,
+                  [
+                    `${id}-ledger-b`,
+                    ns,
+                    sourceB,
+                    liveB.externalId,
+                    liveB.versionId,
+                    "a".repeat(64),
+                  ]
+                ),
+              ])
+            )
+          )
+        )
+      );
+
+      assert.deepEqual(
+        yield* Effect.promise(() => sink.listLiveDocuments(ns, sourceA)),
+        [
+          { documentId: liveA.documentId, externalId: "docs/live-a.md" },
+          {
+            documentId: unledgered.documentId,
+            externalId: "docs/unledgered.md",
+          },
+        ]
+      );
+      assert.deepEqual(
+        yield* Effect.promise(() => sink.listLiveDocuments(ns, sourceB)),
+        [
+          { documentId: liveB.documentId, externalId: "docs/live-b.md" },
+          { documentId: sharedPath.documentId, externalId: "docs/shared.md" },
+          {
+            documentId: unledgered.documentId,
+            externalId: "docs/unledgered.md",
+          },
+        ]
       );
     })
 );

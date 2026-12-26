@@ -21,7 +21,8 @@ import {
   ChunkFormatSchema,
 } from "../../src/chunk/index.ts";
 import type { ChunkFormat } from "../../src/chunk/index.ts";
-import { classifyContent } from "../../src/git/sync.ts";
+import { classifyContent, GIT_SOURCE_KIND } from "../../src/git/sync.ts";
+import type { GitLiveDocument } from "../../src/git/sync.ts";
 import type { Logger } from "../../src/shared/log.ts";
 import { readGitHubBlob } from "./git-fetch.ts";
 import { syncGitSourceDocuments } from "./git-sync.ts";
@@ -194,6 +195,11 @@ export type PipelineSinkOutcome = typeof PipelineSinkOutcomeSchema.Type;
  * serving immediately; hard delete is a separate GC job (ADR-002 D10).
  */
 export interface PipelineSink {
+  /** Live git documents for a source, consulted on fresh-manifest replays. */
+  listLiveDocuments?: (
+    namespace: string,
+    sourceId: string
+  ) => Promise<readonly (string | GitLiveDocument)[]>;
   processDocumentVersion: (
     doc: PipelineDocument
   ) => Promise<PipelineSinkOutcome>;
@@ -516,6 +522,7 @@ export const createPipelineHandler = (deps: PipelineDeps): JobHandler => {
       const { source } = payload;
       let content: string;
       let documentId: string;
+      let resolvedUrl: string | null = source.url;
       if (source.kind === "github") {
         const repositoryUrl =
           source.url ??
@@ -537,6 +544,7 @@ export const createPipelineHandler = (deps: PipelineDeps): JobHandler => {
             }),
         });
         ({ documentId, text: content } = blob);
+        resolvedUrl = checkedUrl;
       } else if (source.kind === "url" || source.kind === "web") {
         const { url } = source;
         if (url === null) {
@@ -571,7 +579,7 @@ export const createPipelineHandler = (deps: PipelineDeps): JobHandler => {
         namespace: payload.namespace,
         source: source.kind === "github" ? "git" : "url",
         title: payload.title,
-        url: source.url,
+        url: resolvedUrl,
         versionId: payload.version.versionId,
       };
       return yield* ingest(doc, job, payload);
@@ -687,12 +695,37 @@ export const createMemoryPipelineSink = (
 } => {
   const documents = new Map<string, PipelineDocument>();
   const tombstoned: string[] = [];
+  const tombstonedIds = new Set<string>();
   return {
     documents,
+    listLiveDocuments: (namespace) => {
+      const live = new Map<string, GitLiveDocument>();
+      for (const doc of documents.values()) {
+        if (
+          doc.namespace === namespace &&
+          doc.source === GIT_SOURCE_KIND &&
+          doc.url !== null &&
+          !tombstonedIds.has(doc.documentId)
+        ) {
+          live.set(doc.documentId, {
+            documentId: doc.documentId,
+            externalId: doc.externalId,
+          });
+        }
+      }
+      return Promise.resolve(
+        [...live.values()].toSorted((a, b) =>
+          a.externalId === b.externalId
+            ? a.documentId.localeCompare(b.documentId)
+            : a.externalId.localeCompare(b.externalId)
+        )
+      );
+    },
     processDocumentVersion: (doc) => {
       const key = `${doc.namespace}|${doc.source}|${doc.externalId}|${doc.versionId}`;
       const existed = documents.has(key);
       documents.set(key, doc);
+      tombstonedIds.delete(doc.documentId);
       if (existed) {
         return Promise.resolve({ chunks: 0, status: "ok" });
       }
@@ -712,6 +745,7 @@ export const createMemoryPipelineSink = (
     },
     tombstoneDocument: (documentId) => {
       tombstoned.push(documentId);
+      tombstonedIds.add(documentId);
       return Promise.resolve();
     },
     tombstoned,

@@ -193,6 +193,7 @@ const fixtureLaneCommands = (job: keyof typeof fixtureLanes) =>
     lane.commands.map((command) => command.join(" "))
   );
 const tsFixtureCommands = fixtureLaneCommands(tsFixturesJob);
+const photosFixtureStep = "node scripts/ci/lanes.ts photos-fixtures";
 
 const tsFixtureProblems = (step: Step | undefined) => {
   const problems = tsFixtureCommandProblems(tsFixtureCommands);
@@ -218,16 +219,14 @@ const workspaceOutput = `\${{ steps.scope.outputs.workspaces }}`;
 const setupNode = "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020";
 // The repository's Actions allowlist excludes oven-sh/setup-bun, so Bun comes
 // from its own npm lockfile.
-const installBun =
-  'npm ci --prefix .github/bun-cli && echo "$PWD/.github/bun-cli/node_modules/.bin" >> "$GITHUB_PATH"';
+const installBun = "./scripts/ci/install-bun.sh";
 const workspaceScope = "steps.scope.outputs.workspaces != '[]'";
 const frozenInstall = "bun install --frozen-lockfile --ignore-scripts";
 const installFor = (job: string) =>
   job === "photos-runtime-smoke"
     ? `${frozenInstall} --production --filter ./apps/photos`
     : frozenInstall;
-const installsDependencies =
-  /\b(?:bun install|bun ci|npm ci(?! --prefix \.github\/bun-cli)|npm install)\b/u;
+const installsDependencies = /\b(?:bun install|bun ci|npm ci|npm install)\b/u;
 const optionalScopes = {
   "console-gallery": "console",
   "console-perf": "console",
@@ -251,8 +250,10 @@ const installPinnedTools =
 const fixtureCommands: Readonly<Record<string, readonly string[]>> = {
   [knowledgePostgresJob]: ["npm test -w apps/knowledge"],
   "photos-fixtures": [
+    "npm test -w apps/photos",
+    "node_modules/.bin/effect-tsgo tsc -p deploy/photos/tests --noEmit",
     "node --test deploy/photos/tests/link-policy.test.ts",
-    "node_modules/.bin/vitest run --root deploy/photos --exclude '**/link-policy.test.ts'",
+    "node_modules/.bin/vitest run --root deploy/photos --exclude **/link-policy.test.ts",
   ],
   "shell-fixtures": [
     "npm --prefix tools/skills run build",
@@ -371,7 +372,7 @@ const fixtureDependencyProblems = (
     (step) => step.name === tsFixturesName
   );
   for (const [name, command] of [
-    ["photos-fixtures", "npm test -w apps/photos"],
+    ["photos-fixtures", photosFixtureStep],
     ["photos-runtime-smoke", "node deploy/photos/tests/runtime.ts"],
   ] as const) {
     problems.push(
@@ -778,6 +779,7 @@ const scopeInputsFor = (workspaces: readonly string[]) => [
   "scripts/ci/ci-workspaces.ts",
   "scripts/ci/gate-cli.ts",
   "scripts/ci/image-scope.ts",
+  "scripts/ci/install-bun.sh",
   checkConfig,
   "packages/github/vitest.config.ts",
   ...workspaces.map((directory) => `${directory}/package.json`),
@@ -849,7 +851,9 @@ const optionalStepProblems = (jobName: string, steps: readonly Step[]) => {
   }
   const commands = steps.flatMap((step) => step.run?.split("\n") ?? []);
   if (
-    (jobName === tsFixturesJob || jobName === "shell-fixtures") &&
+    (jobName === tsFixturesJob ||
+      jobName === "shell-fixtures" ||
+      jobName === "photos-fixtures") &&
     commands.includes(`node scripts/ci/lanes.ts ${jobName}`)
   ) {
     commands.push(...fixtureLaneCommands(jobName));
@@ -933,6 +937,15 @@ const rootManifest = Schema.fromJsonString(
 const bunCliManifest = Schema.fromJsonString(
   Schema.Struct({ dependencies: Schema.Struct({ bun: Schema.String }) })
 );
+const bunCliLock = Schema.fromJsonString(
+  Schema.Struct({
+    packages: Schema.Struct({
+      "node_modules/@oven/bun-linux-x64": Schema.Struct({
+        version: Schema.String,
+      }),
+    }),
+  })
+);
 // CI installs the bun-cli pin, which must be the exact Bun that writes bun.lock.
 export const packageManagerProblems = (
   manifest: { readonly packageManager?: string | undefined },
@@ -945,6 +958,12 @@ export const packageManagerProblems = (
     ? []
     : [".github/bun-cli/package.json must pin the packageManager version"];
 };
+
+// install-bun.sh reads only the lockfile, so nothing else catches a stale one.
+export const lockedBunProblems = (locked: string, ciVersion: string) =>
+  locked === ciVersion
+    ? []
+    : [".github/bun-cli/package-lock.json must lock the package.json version"];
 
 const homeRenderProblems = (
   bases: readonly string[],
@@ -1245,6 +1264,7 @@ const scopeFixtures: readonly [
   [
     ["scripts/ci/lanes.ts"],
     {
+      photos: true,
       shellFixtures: true,
       typescriptFixtures: true,
       workspaces: ["scripts/ci"],
@@ -1592,6 +1612,33 @@ const checkWorkflowFixtures = (
     fullSmokeInstall,
     "photos-runtime-smoke must install dependencies before node deploy/photos/tests/runtime.ts",
   ]);
+  const missingPhotosRunner = structuredClone(workflow);
+  stepOf(
+    missingPhotosRunner,
+    "photos-fixtures",
+    (step) => step.run === photosFixtureStep
+  ).run = "npm test -w apps/photos";
+  fixtures.push([
+    missingPhotosRunner,
+    `photos-fixtures must install dependencies before ${photosFixtureStep}`,
+  ]);
+  const earlyPhotosRunner = structuredClone(workflow);
+  const photosSteps = stepsOf(earlyPhotosRunner, "photos-fixtures");
+  const photosRunnerIndex = photosSteps.findIndex(
+    (step) => step.run === photosFixtureStep
+  );
+  const photosToolsIndex = photosSteps.findIndex((step) =>
+    String(step.run).includes(installPinnedTools)
+  );
+  photosSteps.splice(
+    photosToolsIndex,
+    0,
+    ...photosSteps.splice(photosRunnerIndex, 1)
+  );
+  fixtures.push([
+    earlyPhotosRunner,
+    `photos-fixtures must install pinned tools after bun install and before ${photosFixtureStep}`,
+  ]);
   const install = (steps: Step[]) =>
     needed(
       steps.find((step) => step.run === frozenInstall),
@@ -1824,6 +1871,11 @@ export const checkCiGates = Effect.fnUntraced(function* checkCiGates(
       nodePath.join(repo, ".github/bun-cli/package.json")
     )
   );
+  const bunLock = yield* Schema.decodeEffect(bunCliLock)(
+    yield* fs.readFileString(
+      nodePath.join(repo, ".github/bun-cli/package-lock.json")
+    )
+  );
   const problems = [
     ...jobTimeoutProblems(ciPath, workflow),
     ...jobTimeoutProblems(e2ePath, e2e),
@@ -1832,6 +1884,10 @@ export const checkCiGates = Effect.fnUntraced(function* checkCiGates(
     ...runtimeGateProblems(e2e),
     ...homeRenderProblems(homeRenderBases, directories),
     ...packageManagerProblems(manifest, bunCli.dependencies.bun),
+    ...lockedBunProblems(
+      bunLock.packages["node_modules/@oven/bun-linux-x64"].version,
+      bunCli.dependencies.bun
+    ),
   ];
   if (problems.length > 0) {
     return problems;

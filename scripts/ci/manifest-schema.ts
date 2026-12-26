@@ -444,7 +444,7 @@ const PodSpec = Struct({
         labelSelector: Selector,
         maxSkew: Int,
         topologyKey: String,
-        whenUnsatisfiable: Literal("ScheduleAnyway"),
+        whenUnsatisfiable: Schema.Literals(["DoNotSchedule", "ScheduleAnyway"]),
       })
     )
   ),
@@ -515,6 +515,9 @@ const Deployment = resource("apps/v1", "Deployment", {
     strategy: optional(Struct({ type: Literal("Recreate") })),
     ...workloadFields,
   }),
+});
+const PodDisruptionBudget = resource("policy/v1", "PodDisruptionBudget", {
+  spec: Struct({ maxUnavailable: Int, selector: Selector }),
 });
 const StatefulSet = resource("apps/v1", "StatefulSet", {
   spec: Struct({
@@ -628,6 +631,7 @@ const Manifest = Schema.Union([
   ValidatingAdmissionPolicyBinding,
   PriorityClass,
   Deployment,
+  PodDisruptionBudget,
   StatefulSet,
   DaemonSet,
   CronJob,
