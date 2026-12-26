@@ -7,6 +7,8 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { buildSync } from "esbuild";
 import { assert, beforeAll } from "vitest";
 
+import { RESTIC_IMAGE } from "../../nas-backup/manifests.ts";
+import { immichPostgresImage } from "../manifests.ts";
 import type { Resource } from "./fixtures.ts";
 import {
   asRecord,
@@ -28,6 +30,8 @@ const credentialKeys: Readonly<Record<string, readonly string[]>> = {
   "photos-db-bootstrap": ["password"],
   "photos-server": ["database-password", "cache-password"],
   "photos-cache": ["users.acl"],
+  "photos-backup-b2": ["keyID", "appKey", "repository"],
+  "photos-backup-restic": ["password"],
 };
 const store = "onepassword-photos";
 const byKind = (resources: readonly Resource[], kind: string) =>
@@ -61,7 +65,10 @@ it("keeps the dedicated credential store and secrets out of base and home", () =
   }
   assert.sameMembers(
     credentials.map((resource) => resource.kind),
-    ["ClusterSecretStore", "ExternalSecret", "ExternalSecret", "ExternalSecret"]
+    [
+      "ClusterSecretStore",
+      ...Object.keys(credentialKeys).map(() => "ExternalSecret"),
+    ]
   );
   assert.sameMembers(
     credentials.map((resource) => resource.metadata.name),
@@ -201,6 +208,11 @@ it("keeps Photos out of home and limits the base to dormant resource kinds", () 
       "NetworkPolicy",
       "NetworkPolicy",
       "NetworkPolicy",
+      "NetworkPolicy",
+      "NetworkPolicy",
+      "NetworkPolicy",
+      "CronJob",
+      "CronJob",
     ]
   );
   for (const resource of input.base) {
@@ -223,6 +235,137 @@ it("keeps Photos out of home and limits the base to dormant resource kinds", () 
 });
 
 const featureConfig = Schema.decodeUnknownSync(Schema.fromJsonString(record));
+
+it("keeps backup suspended until activation and restores only from offsite scratch data", () => {
+  const jobs = byKind(input.base, "CronJob");
+  for (const [name, schedule] of [
+    ["photos-backup", "15 2 * * *"],
+    ["photos-restore-drill", "30 4 * * 0"],
+  ]) {
+    const job = exactlyOne(
+      jobs.filter((resource) => resource.metadata.name === name)
+    );
+    const spec = asRecord(job.spec);
+    assert.include(spec, {
+      concurrencyPolicy: "Forbid",
+      schedule,
+      startingDeadlineSeconds: 21_600,
+      suspend: true,
+    });
+    const template = asRecord(
+      asRecord(asRecord(spec.jobTemplate).spec).template
+    );
+    assert.deepEqual(asRecord(template.metadata).labels, {
+      "app.kubernetes.io/name": name,
+    });
+    const pod = asRecord(template.spec);
+    assert.isFalse(pod.automountServiceAccountToken);
+    assert.isTrue(asRecord(pod.securityContext).runAsNonRoot);
+    assert.notProperty(pod, "nodeSelector");
+    assert.isArray(pod.initContainers);
+    assert.isArray(pod.containers);
+    assert.isArray(pod.volumes);
+    const backup = name === "photos-backup";
+    const init = asRecord(
+      exactlyOne(
+        pod.initContainers.filter(
+          (container) => asRecord(container).name !== "check-media"
+        )
+      )
+    );
+    const main = asRecord(exactlyOne(pod.containers));
+    const restic = backup ? main : init;
+    const postgres = backup ? init : main;
+    assert.include(restic, {
+      name: backup ? "restic" : "fetch-backup",
+      image: RESTIC_IMAGE,
+    });
+    assert.include(postgres, {
+      name: backup ? "dump-db" : "verify-db",
+      image: immichPostgresImage,
+    });
+    assert.isArray(restic.env);
+    assert.deepInclude(restic.env, {
+      name: "RESTIC_REPOSITORY",
+      valueFrom: {
+        secretKeyRef: { key: "repository", name: "photos-backup-b2" },
+      },
+    });
+    assert.deepInclude(pod.volumes, {
+      name: "restic-password",
+      secret: { secretName: "photos-backup-restic" },
+    });
+    const claims = pod.volumes
+      .map(asRecord)
+      .flatMap((volume) => volume.persistentVolumeClaim ?? []);
+    assert.deepEqual(
+      claims,
+      backup ? [{ claimName: "photos-media", readOnly: true }] : []
+    );
+    const resticScript = String(restic.args);
+    const pgScript = String(postgres.args);
+    assert.include(resticScript, "--host photos");
+    if (backup) {
+      assert.isArray(restic.volumeMounts);
+      assert.deepInclude(restic.volumeMounts, {
+        mountPath: "/media",
+        name: "media",
+        readOnly: true,
+        subPath: "library",
+      });
+      assert.include(resticScript, "--keep-daily 14 --keep-weekly 8 --prune");
+      assert.include(resticScript, "/tmp/backup.json || exit $?");
+      assert.include(resticScript, 'tag --add complete "$snapshot"');
+      assert.include(resticScript, "forget --host photos --tag complete");
+      assert.include(
+        pgScript,
+        "pg_dump --format=custom --no-owner --no-privileges"
+      );
+      assert.include(pgScript, "[ -s /staging/immich.dump ]");
+    } else {
+      assert.notProperty(postgres, "env");
+      assert.notInclude(JSON.stringify(pod), "photos-server");
+      assert.notInclude(JSON.stringify(pod), "photos-db-bootstrap");
+      assert.include(resticScript, String.raw`path !~ /\/\./`);
+      assert.include(
+        resticScript,
+        "snapshots --json --host photos --tag complete"
+      );
+      assert.include(resticScript, "$4 <= 8388608");
+      assert.include(resticScript, "no eligible Photos sample file");
+      assert.include(resticScript, "--verify --target /verify/db");
+      assert.include(resticScript, "--verify --target /verify/media");
+      assert.include(resticScript, "Photos sample was not restored");
+      assert.include(pgScript, "pg_restore --exit-on-error");
+      assert.include(pgScript, "Restored Photos database has no public tables");
+    }
+  }
+});
+
+it("requires the same media identity guard before Photos backup and startup", () => {
+  const server = exactlyOne(
+    byKind(input.base, "Deployment").filter(
+      (resource) => resource.metadata.name === "immich-server"
+    )
+  );
+  const backup = exactlyOne(
+    byKind(input.base, "CronJob").filter(
+      (resource) => resource.metadata.name === "photos-backup"
+    )
+  );
+  const job = asRecord(asRecord(asRecord(backup.spec).jobTemplate).spec);
+  const pod = asRecord(asRecord(job.template).spec);
+  const serverPod = asRecord(asRecord(asRecord(server.spec).template).spec);
+  assert.isArray(serverPod.initContainers);
+  assert.isArray(pod.initContainers);
+  assert.deepEqual(pod.initContainers[0], exactlyOne(serverPod.initContainers));
+  assert.include(asRecord(pod.initContainers[1]), { name: "dump-db" });
+  assert.isArray(pod.volumes);
+  assert.deepInclude(pod.volumes, {
+    configMap: { name: settingsOf(input.base).metadata.name },
+    name: "settings",
+  });
+});
 
 it("keeps workloads dormant, pinned, restricted and tied to their private storage", () => {
   const deployments = byKind(input.base, "Deployment");
@@ -374,6 +517,10 @@ it("exposes only the expected ClusterIP services", () => {
 // NetworkPolicies are additive, so compare the full multiset of grants.
 const assertOnlyDependencyGrants = (base: readonly Resource[]) => {
   const server = selector("immich-server");
+  const backup = { matchLabels: { "app.kubernetes.io/name": "photos-backup" } };
+  const drill = {
+    matchLabels: { "app.kubernetes.io/name": "photos-restore-drill" },
+  };
   const dependencies = ["immich-db", "immich-cache"] as const;
   const tcp = (app: (typeof dependencies)[number]) => [
     { protocol: "TCP", port: ports[app] },
@@ -384,6 +531,27 @@ const assertOnlyDependencyGrants = (base: readonly Resource[]) => {
     },
     podSelector: { matchLabels: { "k8s-app": "kube-dns" } },
   };
+  const dnsRule = {
+    to: [dns],
+    ports: ["UDP", "TCP"].map((protocol) => ({ protocol, port: 53 })),
+  };
+  const publicHttps = {
+    to: [
+      {
+        ipBlock: {
+          cidr: "0.0.0.0/0",
+          except: [
+            "10.0.0.0/8",
+            "172.16.0.0/12",
+            "192.168.0.0/16",
+            "169.254.0.0/16",
+            "100.64.0.0/10",
+          ],
+        },
+      },
+    ],
+    ports: [{ protocol: "TCP", port: 443 }],
+  };
   assert.sameDeepMembers(
     byKind(base, "NetworkPolicy").map((resource) => resource.spec),
     [
@@ -393,6 +561,28 @@ const assertOnlyDependencyGrants = (base: readonly Resource[]) => {
         policyTypes: ["Ingress"],
         ingress: [{ from: [{ podSelector: server }], ports: tcp(app) }],
       })),
+      {
+        podSelector: selector("immich-db"),
+        policyTypes: ["Ingress"],
+        ingress: [{ from: [{ podSelector: backup }], ports: tcp("immich-db") }],
+      },
+      {
+        podSelector: backup,
+        policyTypes: ["Egress"],
+        egress: [
+          {
+            to: [{ podSelector: selector("immich-db") }],
+            ports: tcp("immich-db"),
+          },
+          dnsRule,
+          publicHttps,
+        ],
+      },
+      {
+        podSelector: drill,
+        policyTypes: ["Egress"],
+        egress: [dnsRule, publicHttps],
+      },
       {
         podSelector: server,
         policyTypes: ["Egress"],
@@ -412,7 +602,7 @@ const assertOnlyDependencyGrants = (base: readonly Resource[]) => {
   );
 };
 
-it("only lets the server reach dependencies and CoreDNS", () => {
+it("allows only workload dependencies and the narrow backup egress grants", () => {
   assertOnlyDependencyGrants(input.base);
 });
 

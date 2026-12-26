@@ -1,5 +1,13 @@
-import { dnsEgress, kustomization } from "../../scripts/ci/manifest-schema.ts";
-import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
+import {
+  dnsEgress,
+  kustomization,
+  publicInternet,
+} from "../../scripts/ci/manifest-schema.ts";
+import type {
+  CronJobManifest,
+  ManifestBundle,
+} from "../../scripts/ci/manifest-schema.ts";
+import { RESTIC_IMAGE } from "../nas-backup/manifests.ts";
 
 // renovate: datasource=docker depName=docker.io/valkey/valkey
 export const valkeyImage =
@@ -13,7 +21,284 @@ export const immichServerImage =
 export const immichPostgresImage =
   "ghcr.io/immich-app/postgres:19-vectorchord1.5.0@sha256:a1c18549fff597b92a7b7dbe25aac3f0a284195b2ca49d89a5fb15a1a226e0c3";
 
+const backupName = "photos-backup";
+const drillName = "photos-restore-drill";
+const backupLabels = (name: string) => ({ "app.kubernetes.io/name": name });
+const b2Secret = "photos-backup-b2";
+const passwordSecret = "photos-backup-restic";
+const secretEnv = (name: string, secret: string, key: string) => ({
+  name,
+  valueFrom: { secretKeyRef: { key, name: secret } },
+});
+const publicHttps = {
+  ports: [{ port: 443, protocol: "TCP" }],
+  to: [publicInternet],
+} as const;
+const dbPorts = [{ port: 5432, protocol: "TCP" }] as const;
+const dbSelector = { matchLabels: { app: "immich-db" } };
+
+const dumpScript = `umask 027
+pg_dump --format=custom --no-owner --no-privileges --file=/staging/immich.dump
+[ -s /staging/immich.dump ] || { echo "Photos database dump is empty"; exit 1; }
+chmod 640 /staging/immich.dump
+`;
+
+const uploadScript = `restic --retry-lock=30m backup --json --host photos --limit-upload 4000 /staging/immich.dump /media > /tmp/backup.json || exit $?
+snapshot="$(jq -er 'select(.message_type == "summary") | .snapshot_id | strings | select(test("^[a-f0-9]{64}$"))' /tmp/backup.json)"
+restic --retry-lock=30m tag --add complete "$snapshot"
+restic --retry-lock=30m forget --host photos --tag complete --keep-daily 14 --keep-weekly 8 --prune
+`;
+
+const fetchScript = String.raw`export LC_ALL=C
+snapshots="$(restic --retry-lock=30m snapshots --json --host photos --tag complete --latest 1)"
+snapshot="$(printf '%s\n' "$snapshots" | jq -er '.[0].id // error("No completed Photos snapshot")')"
+restic --retry-lock=30m ls --long --recursive "$snapshot" /media > /tmp/snapshot.list
+sample="$(awk '
+  /^-/ && $4 ~ /^[0-9]+$/ && $4 > 0 && $4 <= 8388608 {
+    start = index($0, " /media/")
+    if (start == 0) next
+    path = substr($0, start + 1)
+    if (path ~ /^[a-zA-Z0-9_. \/-]+$/ && path !~ /\/\./) { print path; exit }
+  }
+' /tmp/snapshot.list)"
+[ -n "$sample" ] || { echo "Snapshot contains no eligible Photos sample file"; exit 1; }
+restic --retry-lock=30m restore "$snapshot" --include /staging/immich.dump --verify --target /verify/db
+[ -s /verify/db/staging/immich.dump ] || { echo "Photos database dump was not restored"; exit 1; }
+restic --retry-lock=30m restore "$snapshot" --include "$sample" --verify --target /verify/media
+[ -s "/verify/media$sample" ] || { echo "Photos sample was not restored"; exit 1; }
+`;
+
+const verifyScript = `dump=/verify/db/staging/immich.dump
+[ -s "$dump" ] || { echo "No completed offsite Photos dump found"; exit 1; }
+export PGHOST=/tmp/socket PGUSER=postgres
+mkdir -m 700 "$PGHOST"
+initdb --pgdata=/tmp/restore --auth=trust --username="$PGUSER" >/dev/null
+cat >> /tmp/restore/postgresql.conf <<'CONF'
+listen_addresses = ''
+unix_socket_directories = '/tmp/socket'
+shared_preload_libraries = 'vchord'
+shared_buffers = '64MB'
+CONF
+trap 'pg_ctl --pgdata=/tmp/restore --mode=immediate --wait stop >/dev/null || true' EXIT
+pg_ctl --pgdata=/tmp/restore --log=/tmp/restore.log --wait start
+createdb immich_restore
+pg_restore --exit-on-error --no-owner --no-privileges --dbname=immich_restore "$dump"
+tables="$(psql --no-psqlrc --dbname=immich_restore --set=ON_ERROR_STOP=1 --tuples-only --no-align --command="SELECT count(*) FROM pg_tables WHERE schemaname = 'public'")"
+[ "$tables" -gt 0 ] || { echo "Restored Photos database has no public tables"; exit 1; }
+echo "Photos database and media sample restore verified"
+`;
+
+type BackupPod =
+  CronJobManifest["spec"]["jobTemplate"]["spec"]["template"]["spec"];
+type BackupContainer = BackupPod["containers"][number];
+
+const backupContainerSecurity = {
+  allowPrivilegeEscalation: false,
+  capabilities: { drop: ["ALL"] },
+  readOnlyRootFilesystem: true,
+} as const;
+
+const checkMedia = {
+  command: ["node", "/etc/immich/check-media.mjs", "/volume"],
+  env: [
+    {
+      name: "PHOTOS_VOLUME_ID",
+      valueFrom: { configMapKeyRef: { key: "id", name: "photos-volume" } },
+    },
+  ],
+  image: immichServerImage,
+  name: "check-media",
+  resources: {
+    limits: { cpu: "250m", memory: "128Mi" },
+    requests: { cpu: "10m", memory: "32Mi" },
+  },
+  securityContext: backupContainerSecurity,
+  volumeMounts: [
+    { mountPath: "/volume", name: "media", readOnly: true },
+    { mountPath: "/etc/immich", name: "settings", readOnly: true },
+  ],
+} as const;
+const settingsVolume = {
+  configMap: { name: "photos-settings" },
+  name: "settings",
+};
+
+const backupContainer = (
+  name: string,
+  image: string,
+  script: string,
+  volumeMounts: NonNullable<BackupContainer["volumeMounts"]>,
+  env?: BackupContainer["env"]
+): BackupContainer => ({
+  args: [script],
+  command: ["/bin/sh", "-eu", "-c"],
+  ...(env && { env }),
+  image,
+  name,
+  resources: {
+    limits: { memory: "2Gi" },
+    requests: { cpu: "100m", memory: "256Mi" },
+  },
+  securityContext: backupContainerSecurity,
+  volumeMounts,
+});
+
+const tmpMount = { mountPath: "/tmp", name: "tmp" };
+const passwordMount = {
+  mountPath: "/etc/restic",
+  name: "restic-password",
+  readOnly: true,
+};
+const passwordVolume = {
+  name: "restic-password",
+  secret: { secretName: passwordSecret },
+};
+const resticEnv = [
+  secretEnv("B2_ACCOUNT_ID", b2Secret, "keyID"),
+  secretEnv("B2_ACCOUNT_KEY", b2Secret, "appKey"),
+  secretEnv("RESTIC_REPOSITORY", b2Secret, "repository"),
+  { name: "RESTIC_PASSWORD_FILE", value: "/etc/restic/password" },
+  { name: "RESTIC_CACHE_DIR", value: "/tmp/restic-cache" },
+];
+
+const photoBackupJob = (
+  name: string,
+  schedule: string,
+  activeDeadlineSeconds: number,
+  containers: BackupPod["containers"],
+  initContainers: NonNullable<BackupPod["initContainers"]>,
+  volumes: NonNullable<BackupPod["volumes"]>
+): CronJobManifest => ({
+  apiVersion: "batch/v1",
+  kind: "CronJob",
+  metadata: { name, namespace: "photos" },
+  spec: {
+    concurrencyPolicy: "Forbid",
+    failedJobsHistoryLimit: 3,
+    jobTemplate: {
+      spec: {
+        activeDeadlineSeconds,
+        backoffLimit: 1,
+        template: {
+          metadata: { labels: backupLabels(name) },
+          spec: {
+            automountServiceAccountToken: false,
+            containers,
+            initContainers,
+            restartPolicy: "Never",
+            securityContext: {
+              fsGroup: 1000,
+              fsGroupChangePolicy: "OnRootMismatch",
+              runAsGroup: 1000,
+              runAsNonRoot: true,
+              runAsUser: 1000,
+              seccompProfile: { type: "RuntimeDefault" },
+            },
+            volumes,
+          },
+        },
+      },
+    },
+    schedule,
+    startingDeadlineSeconds: 21_600,
+    successfulJobsHistoryLimit: 2,
+    suspend: true,
+  },
+});
+
+const stagingMount = { mountPath: "/staging", name: "staging" };
+const verifyDbMount = { mountPath: "/verify/db", name: "verify-db" };
+
 export const manifests = {
+  "backup.yaml": [
+    photoBackupJob(
+      backupName,
+      "15 2 * * *",
+      86_400,
+      [
+        backupContainer(
+          "restic",
+          RESTIC_IMAGE,
+          uploadScript,
+          [
+            {
+              mountPath: "/media",
+              name: "media",
+              readOnly: true,
+              subPath: "library",
+            },
+            { ...stagingMount, readOnly: true },
+            tmpMount,
+            passwordMount,
+          ],
+          resticEnv
+        ),
+      ],
+      [
+        checkMedia,
+        backupContainer(
+          "dump-db",
+          immichPostgresImage,
+          dumpScript,
+          [stagingMount, tmpMount],
+          [
+            { name: "PGHOST", value: "immich-db.photos.svc.cluster.local" },
+            { name: "PGPORT", value: "5432" },
+            { name: "PGDATABASE", value: "immich" },
+            { name: "PGUSER", value: "immich_app" },
+            secretEnv("PGPASSWORD", "photos-server", "database-password"),
+          ]
+        ),
+      ],
+      [
+        {
+          name: "media",
+          persistentVolumeClaim: { claimName: "photos-media", readOnly: true },
+        },
+        { emptyDir: { sizeLimit: "8Gi" }, name: "staging" },
+        { emptyDir: { sizeLimit: "4Gi" }, name: "tmp" },
+        passwordVolume,
+        settingsVolume,
+      ]
+    ),
+    photoBackupJob(
+      drillName,
+      "30 4 * * 0",
+      21_600,
+      [
+        {
+          ...backupContainer("verify-db", immichPostgresImage, verifyScript, [
+            { ...verifyDbMount, readOnly: true },
+            tmpMount,
+          ]),
+          securityContext: {
+            ...backupContainerSecurity,
+            runAsUser: 999,
+          },
+        },
+      ],
+      [
+        backupContainer(
+          "fetch-backup",
+          RESTIC_IMAGE,
+          fetchScript,
+          [
+            verifyDbMount,
+            { mountPath: "/verify/media", name: "verify-media" },
+            tmpMount,
+            passwordMount,
+          ],
+          resticEnv
+        ),
+      ],
+      [
+        { emptyDir: { sizeLimit: "8Gi" }, name: "verify-db" },
+        { emptyDir: { sizeLimit: "64Mi" }, name: "verify-media" },
+        { emptyDir: { sizeLimit: "25Gi" }, name: "tmp" },
+        passwordVolume,
+      ]
+    ),
+  ],
   "kustomization.yaml": [
     kustomization({
       configMapGenerator: [
@@ -28,6 +313,7 @@ export const manifests = {
         "services.yaml",
         "networkpolicy.yaml",
         "workloads.yaml",
+        "backup.yaml",
       ],
     }),
   ],
@@ -189,6 +475,40 @@ export const manifests = {
             app: "immich-cache",
           },
         },
+        policyTypes: ["Ingress"],
+      },
+    },
+    ...[backupName, drillName].map(
+      (name) =>
+        ({
+          apiVersion: "networking.k8s.io/v1",
+          kind: "NetworkPolicy",
+          metadata: { name: `${name}-egress`, namespace: "photos" },
+          spec: {
+            egress: [
+              ...(name === backupName
+                ? [{ ports: dbPorts, to: [{ podSelector: dbSelector }] }]
+                : []),
+              dnsEgress,
+              publicHttps,
+            ],
+            podSelector: { matchLabels: backupLabels(name) },
+            policyTypes: ["Egress"],
+          },
+        }) as const
+    ),
+    {
+      apiVersion: "networking.k8s.io/v1",
+      kind: "NetworkPolicy",
+      metadata: { name: "backup-to-db", namespace: "photos" },
+      spec: {
+        ingress: [
+          {
+            from: [{ podSelector: { matchLabels: backupLabels(backupName) } }],
+            ports: dbPorts,
+          },
+        ],
+        podSelector: dbSelector,
         policyTypes: ["Ingress"],
       },
     },
@@ -387,53 +707,7 @@ export const manifests = {
               },
             ],
             enableServiceLinks: false,
-            initContainers: [
-              {
-                command: ["node", "/etc/immich/check-media.mjs", "/volume"],
-                env: [
-                  {
-                    name: "PHOTOS_VOLUME_ID",
-                    valueFrom: {
-                      configMapKeyRef: {
-                        key: "id",
-                        name: "photos-volume",
-                      },
-                    },
-                  },
-                ],
-                image: immichServerImage,
-                name: "check-media",
-                resources: {
-                  limits: {
-                    cpu: "250m",
-                    memory: "128Mi",
-                  },
-                  requests: {
-                    cpu: "10m",
-                    memory: "32Mi",
-                  },
-                },
-                securityContext: {
-                  allowPrivilegeEscalation: false,
-                  capabilities: {
-                    drop: ["ALL"],
-                  },
-                  readOnlyRootFilesystem: true,
-                },
-                volumeMounts: [
-                  {
-                    mountPath: "/volume",
-                    name: "media",
-                    readOnly: true,
-                  },
-                  {
-                    mountPath: "/etc/immich",
-                    name: "settings",
-                    readOnly: true,
-                  },
-                ],
-              },
-            ],
+            initContainers: [checkMedia],
             securityContext: {
               runAsGroup: 1000,
               runAsNonRoot: true,
@@ -456,12 +730,7 @@ export const manifests = {
                 },
                 name: "scratch",
               },
-              {
-                configMap: {
-                  name: "photos-settings",
-                },
-                name: "settings",
-              },
+              settingsVolume,
             ],
           },
         },
