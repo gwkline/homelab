@@ -5,6 +5,7 @@ import { Effect } from "effect";
 import {
   checkCiGates,
   jobTimeoutProblems,
+  lintScriptProblems,
   lockedBunProblems,
   packageManagerProblems,
   parseWorkflow,
@@ -44,6 +45,13 @@ it("the package manager must be an exactly pinned Bun that CI installs", () => {
 it("the Bun CLI lockfile must lock the pinned version", () => {
   expect(lockedBunProblems("1.5.0", "1.5.0")).toStrictEqual([]);
   expect(lockedBunProblems("1.5.0", "1.5.1")).toHaveLength(1);
+});
+
+it("the lint script must keep the anti-slop gate", () => {
+  expect(
+    lintScriptProblems("oxlint . && node scripts/ci/ts-slop.ts && knip")
+  ).toStrictEqual([]);
+  expect(lintScriptProblems("oxlint . && knip")).toHaveLength(1);
 });
 
 it("no timeout problems are reported for an empty jobs map", () => {
