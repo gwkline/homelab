@@ -1,4 +1,4 @@
-import type { Page } from "playwright/test";
+import type { Locator, Page } from "playwright/test";
 import { expect } from "playwright/test";
 
 import { test } from "../parity/harness.ts";
@@ -30,6 +30,24 @@ const addRuntimeIngress = async (page: Page, name: string, host: string) => {
       )
     );
   });
+};
+
+const expectLaunchToFit = async (link: Locator) => {
+  await expect(link).toBeVisible();
+  await expect
+    .poll(() =>
+      link.evaluate((element) => {
+        const bounds = element.getBoundingClientRect();
+        const actions = element.parentElement?.getBoundingClientRect();
+        return (
+          actions !== undefined &&
+          bounds.left >= actions.left &&
+          bounds.right <= actions.right &&
+          element.scrollWidth <= element.clientWidth
+        );
+      })
+    )
+    .toBe(true);
 };
 
 test("a prompt opens a draft on the selected T3 Code runtime", async ({
@@ -88,7 +106,7 @@ test("a prompt opens a draft on the selected T3 Code runtime", async ({
 test("starts a draft inline and keeps runtime tools available after filtering", async ({
   console,
   page,
-}) => {
+}, testInfo) => {
   const host = "t3code-0.tailtest.example";
   const runtime = {
     created: "2026-01-01T00:00:00Z",
@@ -111,6 +129,7 @@ test("starts a draft inline and keeps runtime tools available after filtering", 
       )
     );
   });
+  await page.setViewportSize({ height: 844, width: 390 });
   await page.goto(`${console.url}/workloads`);
   const row = page
     .getByRole("list", { exact: true, name: "Apps" })
@@ -119,6 +138,9 @@ test("starts a draft inline and keeps runtime tools available after filtering", 
   await expect(
     row.getByRole("link", { name: `Open ${host} (new tab)` })
   ).toHaveAttribute("href", `https://${host}`);
+  await expectLaunchToFit(
+    row.getByRole("link", { name: `Open ${host} (new tab)` })
+  );
   const thread = row.getByRole("button", { name: "New thread" });
   await expect(thread).toHaveAttribute("aria-expanded", "false");
   await thread.click();
@@ -152,7 +174,15 @@ test("starts a draft inline and keeps runtime tools available after filtering", 
   ).toBeVisible();
   await page.getByRole("button", { name: "T3 Code" }).click();
   const tools = page.getByRole("region", { name: "T3 Code" });
-  await expect(
+  await expectLaunchToFit(
     tools.getByRole("link", { name: `Open ${host} (new tab)` })
-  ).toBeVisible();
+  );
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => document.documentElement.scrollWidth === window.innerWidth
+      )
+    )
+    .toBe(true);
+  await tools.screenshot({ path: testInfo.outputPath("runtime-card-390.png") });
 });

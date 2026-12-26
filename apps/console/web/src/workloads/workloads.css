@@ -81,6 +81,12 @@
   align-items: center;
   flex-wrap: wrap;
   gap: var(--s2);
+  min-width: 0;
+}
+.apps-tool-actions > .button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .apps-tool-panels,
 .t3code-panel-content,
@@ -108,7 +114,6 @@
 }
 .apps-row-tools .apps-tool-actions {
   margin-block-start: var(--s1);
-  overflow-wrap: anywhere;
 }
 .app-identity a,
 .app-instances a {
