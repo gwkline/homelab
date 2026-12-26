@@ -38,6 +38,17 @@ models/gavin-voice/data/
 models/gavin-voice/.judge_env
 **/.judge_env
 
+# gavin-review (models/gavin-review): personal corpus + generated data never committed.
+# Raw corpus, samples, eval outputs, venv and checkpoints live in
+# $GAVIN_REVIEW_LOCAL (~/git-dev/gavin-review-local), outside the repo; these
+# entries are defense-in-depth so a stray copy can never land in a commit.
+models/gavin-review/corpus/
+models/gavin-review/samples/
+models/gavin-review/venv/
+models/gavin-review/checkpoints/
+models/gavin-review/data/
+models/gavin-review/.judge_env
+
 # Python bytecode never belongs in commits (v1 accidentally tracked five
 # .pyc files; untracked in the v2 PR).
 __pycache__/

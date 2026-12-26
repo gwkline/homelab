@@ -11,6 +11,7 @@
     { "path": "deploy/email-classifier" },
     { "path": "deploy/image-policy" },
     { "path": "deploy/work-docker-vm" },
+    { "path": "models/gavin-review" },
     { "path": "models/gavin-voice" },
     { "path": "packages/api" },
     { "path": "packages/config" },

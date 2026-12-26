@@ -1,0 +1,31 @@
+# gavin-review LoRA training config template (M3 36 GB MacBook).
+# train.sh renders __GAVIN_REVIEW_LOCAL__ and __BASE_MODEL__ and writes the
+# resolved config to $GAVIN_REVIEW_LOCAL/config/lora_config.yaml.
+#
+# Base: Qwen2.5-Coder-7B-Instruct, 4-bit quantized (mlx-community) — ~4.3 GB
+# resident on M3 36 GB, leaving generous headroom for 1024-token diff + ADR
+# sequences without swapping.
+#
+# Stability recipe (carried forward from models/gavin-voice on the same M3):
+#   - lr 1e-5, scale 16.0, rank 16, num_layers 16
+#   - grad_checkpoint: false (4-bit Qwen2.5 + grad_checkpoint went NaN at iter 40-60)
+#   - batch_size: 2 balances 1024-token sequence memory against wall-clock throughput
+model: __BASE_MODEL__
+data: __GAVIN_REVIEW_LOCAL__/data
+fine_tune_type: lora
+num_layers: 16
+batch_size: 2
+iters: 200
+learning_rate: 1.0e-5
+max_seq_length: 1024
+mask_prompt: true # loss on assistant tokens only
+grad_checkpoint: false # grad-checkpoint + 4-bit base correlated with NaN on M3
+steps_per_report: 10
+steps_per_eval: 40
+val_batches: 25
+save_every: 40 # interrupted runs resume via --resume-adapter-file
+seed: 42
+lora_parameters:
+  rank: 16
+  scale: 16.0
+  dropout: 0.0
