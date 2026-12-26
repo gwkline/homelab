@@ -88,9 +88,6 @@
         "@homelab/process": "0.1.0",
         "effect": "4.2.1",
       },
-      "devDependencies": {
-        "esbuild": "0.28.2",
-      },
     },
     "deploy/image-policy": {
       "name": "@homelab/image-policy",

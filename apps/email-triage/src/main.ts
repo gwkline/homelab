@@ -1,6 +1,4 @@
-// CLI entry: deterministic Gmail triage as a node command.
-//
-//   node --experimental-strip-types apps/email-triage/src/main.ts [--dry-run]
+// CLI entry: deterministic Gmail triage.
 //
 // Exit codes: 0 for a healthy run, a skipped lock, or graceful
 // degradation; 1 for a write/verification/pipeline failure or the
@@ -8,15 +6,9 @@
 //
 // Transport selection: GMAIL_TRANSPORT=executor (the Mac-side
 // production path; default) or oauth (the in-cluster target).
-import { realpathSync } from "node:fs";
-import { pathToFileURL } from "node:url";
-
-import {
-  NodeHttpClient,
-  NodeRuntime,
-  NodeServices,
-} from "@effect/platform-node";
+import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import { Config, Console, Effect, Layer } from "effect";
+import { FetchHttpClient } from "effect/http";
 
 import { ClassifierLive } from "./classifier.ts";
 import { pipelineFailure, TriageError } from "./domain.ts";
@@ -84,16 +76,17 @@ const program = Effect.gen(function* main() {
   // before the merge (mergeAll builds layers in parallel).
   const withSink = ClassifierLive.pipe(Layer.provideMerge(sink));
   const layers = Layer.mergeAll(gmail, withSink).pipe(
-    Layer.provideMerge(NodeHttpClient.layerUndici),
-    Layer.provideMerge(NodeServices.layer)
+    Layer.provideMerge([
+      FetchHttpClient.layer,
+      Layer.succeed(FetchHttpClient.RequestInit, { redirect: "manual" }),
+      NodeServices.layer,
+    ])
   );
 
   return yield* runTriage(options).pipe(Effect.provide(layers));
 });
 
-// Run only when invoked directly (the Docker ENTRYPOINT), never on import.
-const [, invoked] = process.argv;
-if (invoked && pathToFileURL(realpathSync(invoked)).href === import.meta.url) {
+if (import.meta.main) {
   program.pipe(
     Effect.match({
       onFailure: (error) => {
