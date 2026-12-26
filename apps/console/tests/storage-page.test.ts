@@ -3,6 +3,7 @@ import { assert, it } from "vitest";
 
 import {
   groupVolumesByMachine,
+  machineCapacityOf,
   summarizeMachineVolumes,
 } from "../web/src/storage/machine-volumes.ts";
 import { analyzeSharedDisks } from "../web/src/storage/shared-disk.ts";
@@ -138,6 +139,35 @@ it("uses disk occupancy when claims on a shared disk report distinct usage", () 
     percent: 75,
     used: 750,
   });
+});
+
+it("keeps the full machine capacity when a volume filter hides a separate disk", () => {
+  const visible = volume("agents", "visible", ["node-a"]);
+  const hidden: StorageVolume = {
+    ...visible,
+    claim: "hidden",
+    observations: visible.observations.map((observation) => ({
+      ...observation,
+      available: { _tag: "observed", value: 500 },
+      capacity: { _tag: "observed", value: 1500 },
+      used: { _tag: "observed", value: 1000 },
+    })),
+  };
+  const unrelated = volume("agents", "other-machine", ["node-b"]);
+  const snapshot = [visible, hidden, unrelated];
+  const matching = filterVolumes(snapshot, "visible");
+  const [[node]] = groupVolumesByMachine(matching);
+  assert.isString(node);
+  assert.deepEqual(matching, [visible]);
+  assert.deepEqual(
+    machineCapacityOf(snapshot, node, analyzeSharedDisks(snapshot, node)),
+    {
+      available: 900,
+      capacity: 2500,
+      percent: 64,
+      used: 1600,
+    }
+  );
 });
 
 it("keeps missing or invalid readings unknown instead of inventing free space", () => {

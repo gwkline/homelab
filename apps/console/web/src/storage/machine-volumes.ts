@@ -106,3 +106,16 @@ export const summarizeMachineVolumes = (
     used,
   };
 };
+
+export const machineCapacityOf = (
+  snapshotVolumes: readonly StorageVolume[],
+  node: string,
+  shared: ReturnType<typeof analyzeSharedDisks>
+) =>
+  summarizeMachineVolumes(
+    snapshotVolumes.filter(({ observations }) =>
+      observations.some((observation) => observation.node === node)
+    ),
+    node,
+    shared
+  );

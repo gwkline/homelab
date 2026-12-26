@@ -3,10 +3,7 @@ import type { StorageSnapshot, StorageTrends } from "@homelab/api/storage";
 import { localTimestamp } from "../data/time.ts";
 import type { AppRoute } from "../registry/routes.ts";
 import { MachineCapacityHeader } from "./machine-capacity-header.ts";
-import {
-  groupVolumesByMachine,
-  summarizeMachineVolumes,
-} from "./machine-volumes.ts";
+import { groupVolumesByMachine, machineCapacityOf } from "./machine-volumes.ts";
 import { analyzeSharedDisks, volumeKey } from "./shared-disk.ts";
 import { trendMessageOf } from "./storage-format.ts";
 import {
@@ -184,7 +181,7 @@ export const StorageCollection = Page.fragment(
             const summary =
               node === null
                 ? undefined
-                : summarizeMachineVolumes(matching, node, shared);
+                : machineCapacityOf(snapshot.volumes, node, shared);
             const sharedCount = matching.filter((volume) =>
               shared.byVolume.has(volumeKey(volume))
             ).length;
