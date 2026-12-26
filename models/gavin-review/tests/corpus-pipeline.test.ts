@@ -1,4 +1,5 @@
 import {
+  existsSync,
   mkdtempSync,
   mkdirSync,
   readFileSync,
@@ -243,19 +244,11 @@ test("buildCorpus rejects corpus with fewer than 2 trainable items and leak-chec
     Effect.gen(function* runEmptySplitCheck() {
       const err = yield* Effect.flip(buildCorpus(root));
       expect(err._tag).toBe("EmptyCorpusError");
+      expect(existsSync(path.join(root, "evals/holdout.jsonl"))).toBe(false);
 
-      // Also verify auditCorpus fails if valid.jsonl is emptied.
-      writeFileSync(
-        path.join(root, "data/train.jsonl"),
-        formatJsonl([
-          {
-            messages: [
-              { content: "Prompt", role: "user" },
-              { content: "Response", role: "assistant" },
-            ],
-          },
-        ])
-      );
+      // Build a full corpus, then verify auditCorpus fails if valid.jsonl is emptied.
+      writeFixtureCorpus(10);
+      yield* buildCorpus(root);
       writeFileSync(path.join(root, "data/valid.jsonl"), "");
 
       const code = yield* auditCorpus(root);

@@ -310,31 +310,20 @@ export const buildCorpus = Effect.fnUntraced(function* buildCorpus(
     });
   }
 
-  yield* fs.makeDirectory(dataDir, { recursive: true });
-  yield* fs.makeDirectory(evalsDir, { recursive: true });
-
   const holdoutPath = path.join(evalsDir, "holdout.jsonl");
   const holdoutShaPath = path.join(evalsDir, "holdout.sha256");
 
   let holdout: readonly HoldoutEntry[];
   let holdoutFrozen = false;
+  let existingHoldoutBytes: Uint8Array | null = null;
   if (yield* fs.exists(holdoutPath)) {
     holdoutFrozen = true;
     const bytes = yield* fs.readFile(holdoutPath);
+    existingHoldoutBytes = bytes;
     const rawHoldout = yield* decodeText(bytes);
     holdout = yield* parseJsonl(holdoutRowSchema, rawHoldout, holdoutPath);
-    if (!(yield* fs.exists(holdoutShaPath))) {
-      const sha = createHash("sha256").update(bytes).digest("hex");
-      yield* fs.writeFileString(holdoutShaPath, `${sha}\n`);
-    }
   } else {
     holdout = selectHoldout(kept);
-    const serialized = formatJsonl(holdout);
-    yield* fs.writeFileString(holdoutPath, serialized);
-    const sha = createHash("sha256")
-      .update(Buffer.from(serialized, "utf-8"))
-      .digest("hex");
-    yield* fs.writeFileString(holdoutShaPath, `${sha}\n`);
   }
 
   const holdoutSources = new Set(
@@ -380,6 +369,21 @@ export const buildCorpus = Effect.fnUntraced(function* buildCorpus(
     return yield* new EmptyCorpusError({
       message: `Need at least 2 non-holdout corpus items to build train/valid splits (found ${orderedTrainable.length}).`,
     });
+  }
+
+  yield* fs.makeDirectory(dataDir, { recursive: true });
+  yield* fs.makeDirectory(evalsDir, { recursive: true });
+
+  if (existingHoldoutBytes === null) {
+    const serialized = formatJsonl(holdout);
+    yield* fs.writeFileString(holdoutPath, serialized);
+    const sha = createHash("sha256")
+      .update(Buffer.from(serialized, "utf-8"))
+      .digest("hex");
+    yield* fs.writeFileString(holdoutShaPath, `${sha}\n`);
+  } else if (!(yield* fs.exists(holdoutShaPath))) {
+    const sha = createHash("sha256").update(existingHoldoutBytes).digest("hex");
+    yield* fs.writeFileString(holdoutShaPath, `${sha}\n`);
   }
 
   const validItemCount = Math.max(
