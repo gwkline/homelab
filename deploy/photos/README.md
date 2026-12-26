@@ -101,7 +101,7 @@ Before enabling either CronJob, create `photos-backup-b2` (fields `keyID`, `appK
 
 After provisioning the pilot, verify a backup and drill on disposable data before unsuspending the schedules in the reviewed activation manifests. `photos-backup` takes a logical database dump and reads the media library daily at 02:15 UTC; it keeps 14 daily and eight weekly snapshots. It does not quiesce Immich, so a live dump and media walk are not an atomic recovery point. Valkey AOF is not included: drain the queue deliberately or preserve it separately for a consistent recovery point. Keep the independent local copy and follow the [pilot recovery procedure](../../docs/photos-pilot.md) before admitting uploads.
 
-At 04:30 UTC Sunday, `photos-restore-drill` restores the dump and a bounded media sample from the same B2 snapshot. It imports the dump into scratch PostgreSQL over a local socket and checks the restored database. The drill needs no live Photos credentials or source volumes. It may run on another node but does not prove that the full media library, queue or application can be recovered.
+At 04:30 UTC Sunday, `photos-restore-drill` restores the dump and a bounded media sample from the same completed B2 snapshot. Retention also covers untagged partial snapshots without letting them replace complete snapshots in the retention schedule. The drill imports the dump into scratch PostgreSQL over a local socket and checks the restored database. It needs no live Photos credentials or source volumes. It may run on another node but does not prove that the full media library, queue or application can be recovered.
 
 ## Before activation
 

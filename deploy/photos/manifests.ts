@@ -46,7 +46,7 @@ chmod 640 /staging/immich.dump
 const uploadScript = `restic --retry-lock=30m backup --json --host photos --limit-upload 4000 /staging/immich.dump /media > /tmp/backup.json || exit $?
 snapshot="$(jq -er 'select(.message_type == "summary") | .snapshot_id | strings | select(test("^[a-f0-9]{64}$"))' /tmp/backup.json)"
 restic --retry-lock=30m tag --add complete "$snapshot"
-restic --retry-lock=30m forget --host photos --tag complete --keep-daily 14 --keep-weekly 8 --prune
+restic --retry-lock=30m forget --host photos --group-by host,paths,tags --keep-daily 14 --keep-weekly 8 --prune
 `;
 
 const fetchScript = String.raw`export LC_ALL=C

@@ -19,13 +19,18 @@ spec:
           containers:
             - args:
                 - >
-                  restic --retry-lock=30m backup --json --host photos --limit-upload 4000 /staging/immich.dump /media > /tmp/backup.json || exit $?
+                  restic --retry-lock=30m backup --json --host photos
+                  --limit-upload 4000 /staging/immich.dump /media >
+                  /tmp/backup.json || exit $?
 
-                  snapshot="$(jq -er 'select(.message_type == "summary") | .snapshot_id | strings | select(test("^[a-f0-9]{64}$"))' /tmp/backup.json)"
+                  snapshot="$(jq -er 'select(.message_type == "summary") |
+                  .snapshot_id | strings | select(test("^[a-f0-9]{64}$"))'
+                  /tmp/backup.json)"
 
                   restic --retry-lock=30m tag --add complete "$snapshot"
 
-                  restic --retry-lock=30m forget --host photos --tag complete --keep-daily 14 --keep-weekly 8 --prune
+                  restic --retry-lock=30m forget --host photos --group-by
+                  host,paths,tags --keep-daily 14 --keep-weekly 8 --prune
               command:
                 - /bin/sh
                 - -eu
@@ -114,9 +119,11 @@ spec:
                 - >
                   umask 027
 
-                  pg_dump --format=custom --no-owner --no-privileges --file=/staging/immich.dump
+                  pg_dump --format=custom --no-owner --no-privileges
+                  --file=/staging/immich.dump
 
-                  [ -s /staging/immich.dump ] || { echo "Photos database dump is empty"; exit 1; }
+                  [ -s /staging/immich.dump ] || { echo "Photos database dump is
+                  empty"; exit 1; }
 
                   chmod 640 /staging/immich.dump
               command:
@@ -210,13 +217,15 @@ spec:
                 - >
                   dump=/verify/db/staging/immich.dump
 
-                  [ -s "$dump" ] || { echo "No completed offsite Photos dump found"; exit 1; }
+                  [ -s "$dump" ] || { echo "No completed offsite Photos dump
+                  found"; exit 1; }
 
                   export PGHOST=/tmp/socket PGUSER=postgres
 
                   mkdir -m 700 "$PGHOST"
 
-                  initdb --pgdata=/tmp/restore --auth=trust --username="$PGUSER" >/dev/null
+                  initdb --pgdata=/tmp/restore --auth=trust --username="$PGUSER"
+                  >/dev/null
 
                   cat >> /tmp/restore/postgresql.conf <<'CONF'
 
@@ -230,17 +239,24 @@ spec:
 
                   CONF
 
-                  trap 'pg_ctl --pgdata=/tmp/restore --mode=immediate --wait stop >/dev/null || true' EXIT
+                  trap 'pg_ctl --pgdata=/tmp/restore --mode=immediate --wait
+                  stop >/dev/null || true' EXIT
 
-                  pg_ctl --pgdata=/tmp/restore --log=/tmp/restore.log --wait start
+                  pg_ctl --pgdata=/tmp/restore --log=/tmp/restore.log --wait
+                  start
 
                   createdb immich_restore
 
-                  pg_restore --exit-on-error --no-owner --no-privileges --dbname=immich_restore "$dump"
+                  pg_restore --exit-on-error --no-owner --no-privileges
+                  --dbname=immich_restore "$dump"
 
-                  tables="$(psql --no-psqlrc --dbname=immich_restore --set=ON_ERROR_STOP=1 --tuples-only --no-align --command="SELECT count(*) FROM pg_tables WHERE schemaname = 'public'")"
+                  tables="$(psql --no-psqlrc --dbname=immich_restore
+                  --set=ON_ERROR_STOP=1 --tuples-only --no-align
+                  --command="SELECT count(*) FROM pg_tables WHERE schemaname =
+                  'public'")"
 
-                  [ "$tables" -gt 0 ] || { echo "Restored Photos database has no public tables"; exit 1; }
+                  [ "$tables" -gt 0 ] || { echo "Restored Photos database has no
+                  public tables"; exit 1; }
 
                   echo "Photos database and media sample restore verified"
               command:
@@ -273,11 +289,14 @@ spec:
                 - >
                   export LC_ALL=C
 
-                  snapshots="$(restic --retry-lock=30m snapshots --json --host photos --tag complete --latest 1)"
+                  snapshots="$(restic --retry-lock=30m snapshots --json --host
+                  photos --tag complete --latest 1)"
 
-                  snapshot="$(printf '%s\n' "$snapshots" | jq -er '.[0].id // error("No completed Photos snapshot")')"
+                  snapshot="$(printf '%s\n' "$snapshots" | jq -er '.[0].id //
+                  error("No completed Photos snapshot")')"
 
-                  restic --retry-lock=30m ls --long --recursive "$snapshot" /media > /tmp/snapshot.list
+                  restic --retry-lock=30m ls --long --recursive "$snapshot"
+                  /media > /tmp/snapshot.list
 
                   sample="$(awk '
                     /^-/ && $4 ~ /^[0-9]+$/ && $4 > 0 && $4 <= 8388608 {
@@ -288,15 +307,20 @@ spec:
                     }
                   ' /tmp/snapshot.list)"
 
-                  [ -n "$sample" ] || { echo "Snapshot contains no eligible Photos sample file"; exit 1; }
+                  [ -n "$sample" ] || { echo "Snapshot contains no eligible
+                  Photos sample file"; exit 1; }
 
-                  restic --retry-lock=30m restore "$snapshot" --include /staging/immich.dump --verify --target /verify/db
+                  restic --retry-lock=30m restore "$snapshot" --include
+                  /staging/immich.dump --verify --target /verify/db
 
-                  [ -s /verify/db/staging/immich.dump ] || { echo "Photos database dump was not restored"; exit 1; }
+                  [ -s /verify/db/staging/immich.dump ] || { echo "Photos
+                  database dump was not restored"; exit 1; }
 
-                  restic --retry-lock=30m restore "$snapshot" --include "$sample" --verify --target /verify/media
+                  restic --retry-lock=30m restore "$snapshot" --include
+                  "$sample" --verify --target /verify/media
 
-                  [ -s "/verify/media$sample" ] || { echo "Photos sample was not restored"; exit 1; }
+                  [ -s "/verify/media$sample" ] || { echo "Photos sample was not
+                  restored"; exit 1; }
               command:
                 - /bin/sh
                 - -eu

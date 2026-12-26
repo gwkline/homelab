@@ -316,7 +316,10 @@ it("keeps backup suspended until activation and restores only from offsite scrat
       assert.include(resticScript, "--keep-daily 14 --keep-weekly 8 --prune");
       assert.include(resticScript, "/tmp/backup.json || exit $?");
       assert.include(resticScript, 'tag --add complete "$snapshot"');
-      assert.include(resticScript, "forget --host photos --tag complete");
+      assert.include(
+        resticScript,
+        "forget --host photos --group-by host,paths,tags --keep-daily"
+      );
       assert.include(
         pgScript,
         "pg_dump --format=custom --no-owner --no-privileges"
