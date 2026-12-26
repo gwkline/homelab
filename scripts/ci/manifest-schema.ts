@@ -509,7 +509,10 @@ const Deployment = resource("apps/v1", "Deployment", {
   }),
 });
 const PodDisruptionBudget = resource("policy/v1", "PodDisruptionBudget", {
-  spec: Struct({ maxUnavailable: Int, selector: Selector }),
+  spec: Schema.Union([
+    Struct({ maxUnavailable: Int, selector: Selector }),
+    Struct({ minAvailable: Schema.Union([Int, String]), selector: Selector }),
+  ]),
 });
 const StatefulSet = resource("apps/v1", "StatefulSet", {
   spec: Struct({
@@ -625,13 +628,6 @@ const CnpgPooler = resource(`${cnpgApi}/v1`, "Pooler", {
   }),
 });
 
-const PodDisruptionBudget = resource("policy/v1", "PodDisruptionBudget", {
-  spec: Struct({
-    minAvailable: Schema.Union([Int, String]),
-    selector: Selector,
-  }),
-});
-
 const ClusterImagePolicy = resource(
   "policy.sigstore.dev/v1beta1",
   "ClusterImagePolicy",
@@ -679,7 +675,6 @@ const Manifest = Schema.Union([
   CronJob,
   CnpgCluster,
   CnpgPooler,
-  PodDisruptionBudget,
   ClusterImagePolicy,
 ]);
 export const ManifestDocuments = Schema.NonEmptyArray(Manifest);
