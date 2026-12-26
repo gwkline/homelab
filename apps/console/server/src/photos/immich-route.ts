@@ -13,6 +13,7 @@ import { callerAuth, isPhotosOwner } from "../auth/caller.ts";
 import { photosCapacityRoute, photosTailnet } from "../photos-capacity.ts";
 import {
   Album,
+  Me,
   photoAlbum,
   photoAsset,
   SearchResponse,
@@ -65,7 +66,10 @@ const searchFilter = (query: typeof AssetQuery.Type) => ({
     : { visibility: { eq: "timeline" } }),
 });
 
-const assets = (immich: ImmichConnection, query: typeof AssetQuery.Type) =>
+const me = (immich: ImmichConnection) =>
+  readJson(immich, HttpClientRequest.get("/users/me"), Me);
+
+const search = (immich: ImmichConnection, query: typeof AssetQuery.Type) =>
   readJson(
     immich,
     HttpClientRequest.post("/search/metadata").pipe(
@@ -79,10 +83,13 @@ const assets = (immich: ImmichConnection, query: typeof AssetQuery.Type) =>
       })
     ),
     SearchResponse
-  ).pipe(
-    Effect.map(({ assets: page }) =>
+  );
+
+const assets = (immich: ImmichConnection, query: typeof AssetQuery.Type) =>
+  Effect.all([search(immich, query), me(immich)], { concurrency: 2 }).pipe(
+    Effect.map(([{ assets: page }, user]) =>
       reply({
-        items: page.items.map(photoAsset),
+        items: page.items.map((asset) => photoAsset(asset, user)),
         nextCursor: page.nextCursor,
         state: "ready",
       })
@@ -154,7 +161,7 @@ const immichRoutes = Layer.unwrap(
             const state =
               immich === null
                 ? "unconfigured"
-                : yield* albums(immich).pipe(
+                : yield* Effect.all([albums(immich), me(immich)]).pipe(
                     Effect.match({
                       onFailure: (error) =>
                         error.state === "rejected"

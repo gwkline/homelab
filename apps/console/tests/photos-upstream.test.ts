@@ -48,8 +48,12 @@ it.effect("pages Immich by cursor with the structured search only", () =>
         sent += String(chunk);
       });
       incoming.on("end", () => {
-        searches.push(sent);
         response.writeHead(200, { "content-type": "application/json" });
+        if (incoming.url === "/api/users/me") {
+          response.end('{"id":"me"}');
+          return;
+        }
+        searches.push(sent);
         response.end('{"assets":{"items":[],"nextCursor":"more"}}');
       });
     });

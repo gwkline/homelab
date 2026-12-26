@@ -83,6 +83,13 @@ test("browses, views, favorites and searches the library", async ({
   await page.getByRole("link", { name: /Family/u }).click();
   await expect(tiles).toHaveCount(5);
   await expect(page.getByRole("heading", { name: "Family" })).toBeVisible();
+
+  // Someone else's photo in the album cannot be favorited.
+  await page.getByRole("button", { name: /^beach-morning-5\.jpg/u }).click();
+  await expect(viewer).toContainText("Only the person who added this");
+  await expect(viewer.getByRole("button", { name: /favorites$/u })).toHaveCount(
+    0
+  );
 });
 
 for (const width of [390, 1280]) {

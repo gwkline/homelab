@@ -12,6 +12,10 @@ export const fixtureApiKey = "fixture-immich-key";
 export const fixtureId = (kind: "album" | "asset", n: number) =>
   `${kind === "album" ? "a" : "b"}0000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
+const fixtureUser = "c0000000-0000-4000-8000-000000000001";
+// Added to a shared album by someone else, so its owner alone may change it.
+const othersAsset = fixtureId("asset", 5);
+
 const subjects = [
   ["beach-morning", "Lisbon", "Portugal"],
   ["garden-lunch", "Utrecht", "Netherlands"],
@@ -48,6 +52,10 @@ const makeAsset = (index: number) => {
     isFavorite: index % 7 === 0,
     localDateTime: `${day}T10:${minute}:00.000Z`,
     originalFileName: `${subject}-${index + 1}.${video ? "mp4" : "jpg"}`,
+    ownerId:
+      fixtureId("asset", index + 1) === othersAsset
+        ? "c0000000-0000-4000-8000-000000000002"
+        : fixtureUser,
     type: video ? "VIDEO" : "IMAGE",
     width: 1200,
   };
@@ -99,6 +107,17 @@ type Body = Effect.Success<ReturnType<typeof decodeFixtureBody>>;
 
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 
+type FixtureAsset = ReturnType<typeof makeAsset>;
+
+// Immich answers 400 to a change of someone else's asset.
+const update = (asset: FixtureAsset, body: Body) => {
+  if (asset.ownerId !== fixtureUser) {
+    return json({}, 400);
+  }
+  asset.isFavorite = body.isFavorite ?? asset.isFavorite;
+  return json(asset);
+};
+
 // Each layer build gets its own library, so favorites never leak between
 // servers or tests.
 const fixtureClient = () => {
@@ -134,8 +153,7 @@ const fixtureClient = () => {
       return json({}, 404);
     }
     if (method === "PATCH") {
-      asset.isFavorite = body.isFavorite ?? asset.isFavorite;
-      return json(asset);
+      return update(asset, body);
     }
     // The fixture video has no footage: players show their own empty state.
     if (rest === "video/playback") {
@@ -149,6 +167,9 @@ const fixtureClient = () => {
   };
 
   const respond = (method: string, url: URL, body: Body) => {
+    if (url.pathname === "/api/users/me") {
+      return json({ id: fixtureUser });
+    }
     if (url.pathname === "/api/search/metadata") {
       return search(body);
     }

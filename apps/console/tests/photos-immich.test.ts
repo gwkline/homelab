@@ -107,6 +107,10 @@ it.effect("pages, searches and filters the library", () =>
     assert.isTrue(favorites.items.every((item) => item.favorite));
     const members = yield* list(`?album=${album}`);
     assert.strictEqual(members.items.length, 5);
+    assert.deepStrictEqual(
+      members.items.filter((item) => !item.owned).map((item) => item.id),
+      [fixtureId("asset", 5)]
+    );
     const invalid = yield* request(`${api}/assets?album=../users`);
     assert.strictEqual(invalid.status, 400);
   })

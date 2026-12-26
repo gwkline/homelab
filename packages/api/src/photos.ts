@@ -12,6 +12,8 @@ export const PhotoAsset = Schema.Struct({
   height: Schema.NullOr(Schema.Finite),
   id: Schema.String,
   name: Schema.String,
+  // Immich lets only a photo's owner change it, and lists other people's too.
+  owned: Schema.Boolean,
   place: Schema.NullOr(Schema.String),
   sizeBytes: Schema.NullOr(Schema.Finite),
   // Capture time on the camera's own clock, so grouping never shifts days.

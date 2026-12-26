@@ -71,6 +71,9 @@ const Body = (h: Html.H<typeof Message.Type>, state: ViewerState) => {
           role: "alert",
         })
       : null,
+    asset.owned
+      ? null
+      : h.p.children("Only the person who added this can favorite it."),
     asset.description === null ? null : h.p.children(asset.description),
     KeyValueGrid(h, { facts: factsOf(asset), label: "Photo details" })
   );
@@ -79,13 +82,15 @@ const Body = (h: Html.H<typeof Message.Type>, state: ViewerState) => {
 export const Viewer = (h: Html.H<typeof Message.Type>, state: ViewerState) =>
   // Always mounted, so closing returns focus to the photo that opened it.
   Dialog(h, {
-    action: {
-      disabled: state.saving,
-      label: state.asset?.favorite
-        ? "Remove from favorites"
-        : "Add to favorites",
-      onClick: Message.ToggledFavorite(),
-    },
+    action: state.asset?.owned
+      ? {
+          disabled: state.saving,
+          label: state.asset.favorite
+            ? "Remove from favorites"
+            : "Add to favorites",
+          onClick: Message.ToggledFavorite(),
+        }
+      : undefined,
     cancelLabel: "Close",
     children: Body(h, state),
     onClose: () => Message.ClosedViewer(),

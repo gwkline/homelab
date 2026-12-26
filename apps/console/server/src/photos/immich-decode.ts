@@ -26,9 +26,13 @@ const Asset = Schema.Struct({
   isFavorite: Schema.Boolean,
   localDateTime: Schema.String,
   originalFileName: Schema.String,
+  ownerId: Schema.String,
   type: Schema.String,
   width: number,
 });
+
+// The account behind the API key.
+export const Me = Schema.Struct({ id: Schema.String });
 
 export const SearchResponse = Schema.Struct({
   assets: Schema.Struct({
@@ -57,7 +61,10 @@ const assetType = (type: string) => {
   return type === "VIDEO" ? ("video" as const) : ("other" as const);
 };
 
-export const photoAsset = (asset: typeof Asset.Type): PhotoAsset => {
+export const photoAsset = (
+  asset: typeof Asset.Type,
+  me: typeof Me.Type
+): PhotoAsset => {
   const exif = asset.exifInfo;
   return {
     camera: joined([exif?.make, exif?.model], " "),
@@ -75,6 +82,7 @@ export const photoAsset = (asset: typeof Asset.Type): PhotoAsset => {
     height: asset.height ?? null,
     id: asset.id,
     name: asset.originalFileName,
+    owned: asset.ownerId === me.id,
     place: joined([exif?.city, exif?.country], ", "),
     sizeBytes: exif?.fileSizeInByte ?? null,
     takenAt: asset.localDateTime,
