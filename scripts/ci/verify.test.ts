@@ -188,7 +188,7 @@ it("rendered manifest checks catch missing ServiceAccount, profile, overlap, dig
       spec: {
         concurrencyPolicy: "Forbid",
         jobTemplate: { spec: { activeDeadlineSeconds: 210 } },
-        schedule: "*/3 * * * *",
+        schedule: "* * * * *",
         startingDeadlineSeconds: 20,
       },
     },
