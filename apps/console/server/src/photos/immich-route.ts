@@ -71,7 +71,8 @@ const assets = (immich: ImmichConnection, query: typeof AssetQuery.Type) =>
     HttpClientRequest.post("/search/metadata").pipe(
       HttpClientRequest.bodyJsonUnsafe({
         filter: searchFilter(query),
-        orderBy: { direction: "desc", field: "fileCreatedAt" },
+        // The order the grid groups days in, so the viewer steps through it.
+        orderBy: { direction: "desc", field: "localDateTime" },
         size: pageSize,
         withExif: true,
         ...(query.cursor ? { cursor: query.cursor } : {}),

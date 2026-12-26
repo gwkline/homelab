@@ -61,7 +61,7 @@ it.effect("pages Immich by cursor with the structured search only", () =>
     yield* request(
       `${api}/assets?cursor=more&favorite=true&q=beach&album=${album}`
     );
-    const order = '"orderBy":{"direction":"desc","field":"fileCreatedAt"}';
+    const order = '"orderBy":{"direction":"desc","field":"localDateTime"}';
     assert.deepStrictEqual(searches, [
       `{"filter":{"trashedAt":{"eq":null},"visibility":{"eq":"timeline"}},${order},"size":100,"withExif":true}`,
       `{"filter":{"trashedAt":{"eq":null},"originalFileName":{"like":"beach"},"isFavorite":{"eq":true},"albumIds":{"any":["${album}"]}},${order},"size":100,"withExif":true,"cursor":"more"}`,
