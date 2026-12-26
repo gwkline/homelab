@@ -158,6 +158,7 @@ const Service = resource("v1", "Service", {
         })
       )
     ),
+    publishNotReadyAddresses: optional(Boolean),
     selector: StringMap,
     type: optional(String),
   }),
@@ -489,6 +490,13 @@ const PodSpec = Struct({
           name: String,
         }),
         Struct({
+          image: Struct({
+            pullPolicy: Literal("IfNotPresent"),
+            reference: String,
+          }),
+          name: String,
+        }),
+        Struct({
           name: String,
           persistentVolumeClaim: Struct({
             claimName: String,
@@ -540,6 +548,7 @@ const StatefulSet = resource("apps/v1", "StatefulSet", {
         whenScaled: optional(Schema.Literals(["Delete", "Retain"])),
       })
     ),
+    podManagementPolicy: optional(Literal("Parallel")),
     replicas: Int,
     serviceName: String,
     ...workloadFields,
@@ -553,7 +562,8 @@ const DaemonSet = resource("apps/v1", "DaemonSet", {
 });
 const PodDisruptionBudget = resource("policy/v1", "PodDisruptionBudget", {
   spec: Struct({
-    maxUnavailable: NamedPort,
+    maxUnavailable: optional(NamedPort),
+    minAvailable: optional(NamedPort),
     selector: Selector,
     unhealthyPodEvictionPolicy: Schema.Literals([
       "IfHealthyBudget",
@@ -718,14 +728,6 @@ const StorageClass = resource("storage.k8s.io/v1", "StorageClass", {
   ),
 });
 
-const PodDisruptionBudget = resource("policy/v1", "PodDisruptionBudget", {
-  spec: Struct({
-    maxUnavailable: optional(Schema.Union([Int, String])),
-    minAvailable: optional(Schema.Union([Int, String])),
-    selector: Selector,
-  }),
-});
-
 const LonghornRecurringJob = resource("longhorn.io/v1beta2", "RecurringJob", {
   spec: Struct({
     concurrency: Int,
@@ -774,7 +776,6 @@ const Manifest = Schema.Union([
   MutatingAdmissionPolicyBinding,
   PriorityClass,
   Deployment,
-  PodDisruptionBudget,
   Lease,
   StatefulSet,
   DaemonSet,

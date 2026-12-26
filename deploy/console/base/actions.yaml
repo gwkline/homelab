@@ -13,9 +13,9 @@ metadata:
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: console-audit
   labels:
     pod-security.kubernetes.io/enforce: restricted
+  name: console-audit
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -38,6 +38,59 @@ spec:
       labels:
         app: console-actions
     spec:
+      automountServiceAccountToken: true
+      containers:
+        - env:
+            - name: CONSOLE_ACTION_EXECUTOR_ONLY
+              value: "true"
+            - name: CONSOLE_HERMES_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  key: token
+                  name: hermes-console-api
+                  optional: true
+            - name: CONSOLE_ACTION_ACTORS
+              valueFrom:
+                configMapKeyRef:
+                  key: actors
+                  name: console-action-actors
+                  optional: true
+            - name: CONSOLE_AUTH_DIR
+              value: /secrets-console-auth
+            - name: CONSOLE_TRUST_TAILNET_LOGIN
+              value: "true"
+            - name: NODE_EXTRA_CA_CERTS
+              value: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+          image: ghcr.io/gwkline/homelab/console:latest
+          name: console-actions
+          ports:
+            - containerPort: 8789
+              name: http
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          resources:
+            limits:
+              memory: 256Mi
+            requests:
+              cpu: 25m
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - mountPath: /secrets-console-auth
+              name: console-auth
+              readOnly: true
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile:
+          type: RuntimeDefault
       serviceAccountName: console-actions
       tolerations:
         - effect: NoExecute
@@ -49,72 +102,20 @@ spec:
           operator: Exists
           tolerationSeconds: 30
       topologySpreadConstraints:
-        - maxSkew: 1
-          topologyKey: kubernetes.io/hostname
-          whenUnsatisfiable: ScheduleAnyway
-          labelSelector:
+        - labelSelector:
             matchLabels:
               app: console-actions
-      automountServiceAccountToken: true
-      securityContext:
-        runAsNonRoot: true
-        runAsUser: 1000
-        seccompProfile:
-          type: RuntimeDefault
-      containers:
-        - name: console-actions
-          image: ghcr.io/gwkline/homelab/console:latest
-          env:
-            - name: CONSOLE_ACTION_EXECUTOR_ONLY
-              value: "true"
-            - name: CONSOLE_HERMES_API_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: hermes-console-api
-                  key: token
-                  optional: true
-            - name: CONSOLE_ACTION_ACTORS
-              valueFrom:
-                configMapKeyRef:
-                  name: console-action-actors
-                  key: actors
-                  optional: true
-            - name: CONSOLE_AUTH_DIR
-              value: /secrets-console-auth
-            - name: CONSOLE_TRUST_TAILNET_LOGIN
-              value: "true"
-            - name: NODE_EXTRA_CA_CERTS
-              value: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
-          ports:
-            - name: http
-              containerPort: 8789
-          resources:
-            requests:
-              cpu: 25m
-              memory: 64Mi
-            limits:
-              memory: 256Mi
-          securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: [ALL]
-            readOnlyRootFilesystem: true
-          readinessProbe:
-            httpGet:
-              path: /healthz
-              port: http
-          volumeMounts:
-            - name: console-auth
-              mountPath: /secrets-console-auth
-              readOnly: true
+          maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
       volumes:
         - name: console-auth
           secret:
-            secretName: console-auth
-            optional: true
             items:
               - key: users
                 path: users
+            optional: true
+            secretName: console-auth
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget
@@ -126,6 +127,7 @@ spec:
   selector:
     matchLabels:
       app: console-actions
+  unhealthyPodEvictionPolicy: AlwaysAllow
 ---
 apiVersion: v1
 kind: Service
@@ -133,13 +135,13 @@ metadata:
   name: console-actions
   namespace: agents
 spec:
-  type: ClusterIP
-  selector:
-    app: console-actions
   ports:
     - name: http
       port: 8789
       targetPort: http
+  selector:
+    app: console-actions
+  type: ClusterIP
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -147,39 +149,35 @@ metadata:
   name: console-to-actions
   namespace: agents
 spec:
-  podSelector:
-    matchLabels:
-      app: console
-  policyTypes: [Egress]
   egress:
-    - to:
+    - ports:
+        - port: 8789
+          protocol: TCP
+      to:
         - podSelector:
             matchLabels:
               app: console-actions
-      ports:
-        - { protocol: TCP, port: 8789 }
+  podSelector:
+    matchLabels:
+      app: console
+  policyTypes:
+    - Egress
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: console-actions
-  namespace: agents
   labels:
     homelab.gwkline.io/kube-api-egress: "true"
+  name: console-actions
+  namespace: agents
 spec:
-  podSelector:
-    matchLabels:
-      app: console-actions
-  policyTypes: [Ingress, Egress]
-  ingress:
-    - from:
-        - podSelector:
-            matchLabels:
-              app: console
-      ports:
-        - { protocol: TCP, port: 8789 }
   egress:
-    - to:
+    - ports:
+        - port: 443
+          protocol: TCP
+        - port: 6443
+          protocol: TCP
+      to:
         - ipBlock:
             cidr: 10.43.0.1/32
         - ipBlock:
@@ -190,22 +188,36 @@ spec:
             cidr: 127.0.0.4/32
         - ipBlock:
             cidr: 127.0.0.5/32
-      ports:
-        - { protocol: TCP, port: 443 }
-        - { protocol: TCP, port: 6443 }
-    - to:
+    - ports:
+        - port: 8642
+          protocol: TCP
+      to:
         - podSelector:
             matchLabels:
               app: hermes
-      ports:
-        - { protocol: TCP, port: 8642 }
-    - to:
+    - ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+      to:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: kube-system
           podSelector:
             matchLabels:
               k8s-app: kube-dns
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: console
       ports:
-        - { protocol: UDP, port: 53 }
-        - { protocol: TCP, port: 53 }
+        - port: 8789
+          protocol: TCP
+  podSelector:
+    matchLabels:
+      app: console-actions
+  policyTypes:
+    - Ingress
+    - Egress

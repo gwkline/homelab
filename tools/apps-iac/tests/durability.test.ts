@@ -150,10 +150,46 @@ it("requires budgets to select same-namespace pod templates and permit a disrupt
   ]);
 });
 
+it("exempts budgets that select externally managed pods", () => {
+  const external = (budgetName: string): KubeObject => ({
+    apiVersion: "policy/v1",
+    kind: "PodDisruptionBudget",
+    metadata: { name: budgetName, namespace: "kube-system" },
+    spec: {
+      minAvailable: 1,
+      selector: { matchLabels: { "k8s-app": "kube-dns" } },
+    },
+  });
+  expect(disruptionBudgetViolations([external("coredns")])).toEqual([]);
+  expect(
+    disruptionBudgetViolations([external("coredns"), external("coredns-copy")])
+  ).toEqual([
+    "PodDisruptionBudget kube-system/coredns-copy selector matches no pod templates",
+  ]);
+});
+
 it("reports no violations without rendered objects", () => {
   expect(localStorageViolations([])).toEqual([]);
   expect(podSchedulingViolations([])).toEqual([]);
   expect(disruptionBudgetViolations([])).toEqual([]);
+});
+
+it("counts CNPG pooler instances for budgets selecting operator-created pods", () => {
+  const pooler = {
+    apiVersion: "postgresql.cnpg.io/v1",
+    kind: "Pooler",
+    metadata: { name: "web", namespace: "agents" },
+    spec: { instances: 2 },
+  };
+  const selector = { matchLabels: { "cnpg.io/poolerName": "web" } };
+  expect(
+    disruptionBudgetViolations([pooler, budget({ minAvailable: 1 }, selector)])
+  ).toEqual([]);
+  expect(
+    disruptionBudgetViolations([pooler, budget({ minAvailable: 2 }, selector)])
+  ).toEqual([
+    "PodDisruptionBudget agents/web minAvailable 2 leaves no disruptions for 2 replicas",
+  ]);
 });
 
 it.effect(
@@ -167,7 +203,17 @@ it.effect(
       expect(objects.length).toBeGreaterThan(0);
       expect(localStorageViolations(objects)).toEqual([]);
       expect(podSchedulingViolations(objects)).toEqual([]);
-      expect(disruptionBudgetViolations(objects)).toEqual([]);
+      // k3s installs CoreDNS outside Alchemy; use the deployment as mutated by the HA policy.
+      const coreDns = {
+        apiVersion: "apps/v1",
+        kind: "Deployment",
+        metadata: { name: "coredns", namespace: "kube-system" },
+        spec: {
+          replicas: 2,
+          template: { metadata: { labels: { "k8s-app": "kube-dns" } } },
+        },
+      };
+      expect(disruptionBudgetViolations([...objects, coreDns])).toEqual([]);
     }).pipe(
       Effect.provide(Layer.provideMerge(ProcessLive, NodeServices.layer))
     ),

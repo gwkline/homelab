@@ -6,6 +6,7 @@ resources:
   - services.yaml
   - networkpolicy.yaml
   - workloads.yaml
+  - backup.yaml
 
 configMapGenerator:
   - name: photos-settings

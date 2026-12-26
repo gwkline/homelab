@@ -71,6 +71,7 @@ export const manifests = {
       spec: {
         minAvailable: 1,
         selector: { matchLabels: { "k8s-app": "kube-dns" } },
+        unhealthyPodEvictionPolicy: "AlwaysAllow",
       },
     },
   ],

@@ -1,6 +1,6 @@
 # Photos pilot boundary
 
-This base is an offline staging target for [the family pilot](../../docs/family-cloud-plan.md). It stays out of the home cluster and deployer targets. Rendering the base creates no accounts, traffic, storage or credentials. The three Deployments have zero replicas. No public or tailnet entry points exist.
+This base is an offline staging target for [the family pilot](../../docs/family-cloud-plan.md). It stays out of the home cluster and deployer targets. Rendering the base creates no accounts, traffic, storage or credentials. The three Deployments have zero replicas and both backup CronJobs are suspended. No public or tailnet entry points exist.
 
 Run the base, home, Console report trial and Tailnet boundary fixtures from the repository root with kubectl and Node.js 24.
 
@@ -14,7 +14,8 @@ node_modules/.bin/vitest run --root deploy/photos --exclude '**/link-policy.test
 The photos namespace enforces restricted pod security and opts into image verification. The default account disables automatic API token mounting. Keep automatic mounting off in the workload specs too. Restrict who can create pods, services and endpoints here, since a label alone does not authenticate a caller.
 
 - Default deny selects every pod for ingress and egress.
-- Only the server may initiate connections to the database and cache pods in this namespace, on TCP 5432 and 6379 respectively. These match the [Immich connection settings](https://docs.immich.app/install/environment-variables/). Only the server gets CoreDNS access, over UDP and TCP 53.
+- The server may initiate connections to the database and cache pods in this namespace, on TCP 5432 and 6379 respectively. These match the [Immich connection settings](https://docs.immich.app/install/environment-variables/). It also gets CoreDNS access over UDP and TCP 53.
+- The backup pod can reach the database on TCP 5432. Both backup and restore drill pods may reach CoreDNS and public HTTPS for B2. The drill has no access to the live workloads.
 - The server Service on TCP 2283 has no ingress grant. Keep the first administrator registration private. No remote processing endpoint is configured.
 
 [Kubernetes policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/) combine grants. The test checks the entire rendered policy set and the absence of Photos from the home deployment. This does not establish runtime enforcement. DNS queries can leave the cluster through the resolver. Node traffic and privileged administrator access require separate controls.
@@ -87,12 +88,20 @@ The offline test runs the rendered check against disposable directories. It does
 
 [Credential manifests](credentials.yaml) stay outside both the workload base and the home deployment. Zero replicas do not stop External Secrets from syncing credentials. Keep these manifests unapplied until storage isolation and the access review pass.
 
-1. Create a dedicated `photos` vault containing only the three items and exact fields in the [inventory](../../docs/secrets-inventory.md#planned-photos-credentials). Use independent bootstrap and application passwords. Store the Valkey ACL file as a single field with the matching password hash. Preserve its line breaks. Do not copy the shared vault token or add Photos to the shared store.
+1. Create a dedicated `photos` vault containing only the items and exact fields in the [inventory](../../docs/secrets-inventory.md#planned-photos-credentials). Use independent bootstrap and application passwords. Store the Valkey ACL file as a single field with the matching password hash. Preserve its line breaks. Do not copy the shared vault token or add Photos to the shared store.
 2. Give a new 1Password service account read access only to this vault. Provision its bootstrap token separately in `external-secrets` through the approved owner credential path. The shared store bootstrap script targets the existing homelab credential and must not be reused unchanged. Review who can change stores, create ExternalSecrets or launch pods in Photos before enabling sync.
-3. In an isolated trial with the namespace present, check the separate store and all three ExternalSecrets against the installed controller. Confirm the store accepts only Photos and the shared store still rejects Photos. Inspect readiness and synchronization conditions without printing secret data. Confirm the application role cannot perform administrator operations and the cache rejects unauthenticated access.
+3. In an isolated trial with the namespace present, check the separate store and its ExternalSecrets against the installed controller. Confirm the store accepts only Photos and the shared store still rejects Photos. Inspect readiness and synchronization conditions without printing secret data. Confirm the application role cannot perform administrator operations and the cache rejects unauthenticated access.
 4. Test rotation on disposable data. Coordinate password changes at the database and cache with the dependent application settings. Confirm the new credentials work after restart and the previous credentials fail. A successful sync alone does not update an initialized database role. Keep the server stopped on any mismatch.
 
 The offline contract checks the store, field mapping and workload references. It cannot verify actual vault permissions, controller behavior or credentials.
+
+## Offsite backup and restore drill
+
+Before enabling either CronJob, create `photos-backup-b2` (fields `keyID`, `appKey`, `repository`) and `photos-backup-restic` (field `password`) in the dedicated Photos vault. Use a B2 key scoped to the dedicated Photos bucket and set `repository` to its `b2:<bucket>:/<prefix>` URL. Initialize the repository once with `restic init` from a trusted operator session using the same repository, key and password. Pass credentials through the restic environment and a protected password file, not command-line arguments. Apply the separate credential manifests only after the access review.
+
+After provisioning the pilot, verify a backup and drill on disposable data before unsuspending the schedules in the reviewed activation manifests. `photos-backup` takes a logical database dump and reads the media library daily at 02:15 UTC; it keeps 14 daily and eight weekly snapshots. It does not quiesce Immich, so a live dump and media walk are not an atomic recovery point. Valkey AOF is not included: drain the queue deliberately or preserve it separately for a consistent recovery point. Keep the independent local copy and follow the [pilot recovery procedure](../../docs/photos-pilot.md) before admitting uploads.
+
+At 04:30 UTC Sunday, `photos-restore-drill` restores the dump and a bounded media sample from the same completed B2 snapshot. Retention also covers untagged partial snapshots without letting them replace complete snapshots in the retention schedule. The drill imports the dump into scratch PostgreSQL over a local socket and checks the restored database. It needs no live Photos credentials or source volumes. It may run on another node but does not prove that the full media library, queue or application can be recovered.
 
 ## Before activation
 

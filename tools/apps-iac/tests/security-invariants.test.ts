@@ -181,7 +181,6 @@ const pinnedToDesktop = new Set([
   "apps:StatefulSet:agents:t3code-desktop",
   "apps:StatefulSet:work:work-t3code-desktop",
   "batch:CronJob:backup:nas-backup",
-  "batch:CronJob:backup:nas-backup-verify",
 ]);
 const requestExceptions = new Set([
   "apps:DaemonSet:kube-system:kured/kured",

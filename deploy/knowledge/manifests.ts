@@ -134,6 +134,7 @@ export const manifests = {
             app: "knowledge-ingest",
           },
         },
+        strategy: { type: "Recreate" },
         template: {
           metadata: {
             labels: {
@@ -162,6 +163,10 @@ export const manifests = {
                   {
                     name: "KNOWLEDGE_INGEST_TOKEN_FILE",
                     value: "/secrets/token",
+                  },
+                  {
+                    name: "KNOWLEDGE_INGEST_CLAIM_BATCH",
+                    value: "1",
                   },
                   {
                     name: "KNOWLEDGE_EMBEDDING_PROVIDER",
@@ -209,7 +214,7 @@ export const manifests = {
                     path: "/readyz",
                     port: "http",
                   },
-                  periodSeconds: 30,
+                  periodSeconds: 5,
                   timeoutSeconds: 3,
                 },
                 resources: {
@@ -252,6 +257,12 @@ export const manifests = {
                 type: "RuntimeDefault",
               },
             },
+            tolerations: ["not-ready", "unreachable"].map((condition) => ({
+              effect: "NoExecute",
+              key: `node.kubernetes.io/${condition}`,
+              operator: "Exists",
+              tolerationSeconds: 30,
+            })),
             volumes: [
               {
                 name: "knowledge-token",
@@ -1095,6 +1106,7 @@ export const manifests = {
       spec: {
         maxUnavailable: 1,
         selector: { matchLabels: { app: "knowledge-embedder" } },
+        unhealthyPodEvictionPolicy: "AlwaysAllow",
       },
     },
     {
@@ -1107,6 +1119,7 @@ export const manifests = {
       spec: {
         maxUnavailable: 1,
         selector: { matchLabels: { app: "knowledge-retrieval" } },
+        unhealthyPodEvictionPolicy: "AlwaysAllow",
       },
     },
   ],

@@ -24,10 +24,7 @@ export const manifests = {
     {
       apiVersion: "v1",
       data: {
-        "config.alloy": `// Single collector replica discovers pods via the API. Positions
-// live on the data volume (--storage.path flag on the Deployment) so
-// container restarts don't replay old lines.
-discovery.kubernetes "pods" {
+        "config.alloy": `discovery.kubernetes "pods" {
   role = "pod"
 }
 
@@ -88,6 +85,10 @@ discovery.relabel "pods" {
 loki.source.kubernetes "pods" {
   targets    = discovery.relabel.pods.output
   forward_to = [loki.process.redact.receiver]
+
+  clustering {
+    enabled = true
+  }
 }
 
 // Redact credentials at source, before anything lands on disk in Loki.
@@ -128,6 +129,10 @@ loki.write "default" {
   endpoint {
     url = "http://loki.agents.svc:3100/loki/api/v1/push"
   }
+
+  wal {
+    enabled = true
+  }
 }
 `,
       },
@@ -141,19 +146,36 @@ loki.write "default" {
       },
     },
     {
+      apiVersion: "v1",
+      kind: "Service",
+      metadata: {
+        name: "alloy-peers",
+        namespace: "agents",
+      },
+      spec: {
+        clusterIP: "None",
+        ports: [{ name: "http", port: 12_345, targetPort: "http" }],
+        publishNotReadyAddresses: true,
+        selector: { app: "alloy", "app.kubernetes.io/component": "collector" },
+      },
+    },
+    {
       apiVersion: "apps/v1",
-      kind: "Deployment",
+      kind: "StatefulSet",
       metadata: {
         name: "alloy",
         namespace: "agents",
       },
       spec: {
-        replicas: 1,
+        podManagementPolicy: "Parallel",
+        replicas: 2,
         selector: {
           matchLabels: {
             app: "alloy",
+            "app.kubernetes.io/component": "collector",
           },
         },
+        serviceName: "alloy-peers",
         template: {
           metadata: {
             annotations: {
@@ -161,6 +183,7 @@ loki.write "default" {
             },
             labels: {
               app: "alloy",
+              "app.kubernetes.io/component": "collector",
             },
           },
           spec: {
@@ -173,6 +196,11 @@ loki.write "default" {
                   "/etc/alloy/config.alloy",
                   "--storage.path=/var/lib/alloy/data",
                   "--server.http.listen-addr=0.0.0.0:12345",
+                  "--stability.level=experimental",
+                  "--cluster.enabled",
+                  "--cluster.name=homelab-logs",
+                  "--cluster.join-addresses=dns+alloy-peers.agents.svc:12345",
+                  "--cluster.rejoin-interval=15s",
                   "--disable-reporting",
                 ],
                 image: alloyImage,
@@ -236,18 +264,25 @@ loki.write "default" {
               },
             },
             serviceAccountName: "alloy",
+            topologySpreadConstraints: [
+              {
+                labelSelector: {
+                  matchLabels: {
+                    app: "alloy",
+                    "app.kubernetes.io/component": "collector",
+                  },
+                },
+                maxSkew: 1,
+                topologyKey: "kubernetes.io/hostname",
+                whenUnsatisfiable: "ScheduleAnyway",
+              },
+            ],
             volumes: [
               {
                 configMap: {
                   name: "alloy-config",
                 },
                 name: "config",
-              },
-              {
-                emptyDir: {
-                  sizeLimit: "1Gi",
-                },
-                name: "data",
               },
               {
                 emptyDir: {
@@ -258,6 +293,15 @@ loki.write "default" {
             ],
           },
         },
+        volumeClaimTemplates: [
+          {
+            metadata: { name: "data" },
+            spec: {
+              accessModes: ["ReadWriteOnce"],
+              resources: { requests: { storage: "5Gi" } },
+            },
+          },
+        ],
       },
     },
   ],
@@ -539,6 +583,35 @@ analytics:
     },
   ],
   "netpol.yaml": [
+    {
+      apiVersion: "networking.k8s.io/v1",
+      kind: "NetworkPolicy",
+      metadata: { name: "allow-alloy-peers", namespace: "agents" },
+      spec: {
+        ingress: [
+          {
+            from: [
+              {
+                podSelector: {
+                  matchLabels: {
+                    app: "alloy",
+                    "app.kubernetes.io/component": "collector",
+                  },
+                },
+              },
+            ],
+            ports: [{ port: 12_345, protocol: "TCP" }],
+          },
+        ],
+        podSelector: {
+          matchLabels: {
+            app: "alloy",
+            "app.kubernetes.io/component": "collector",
+          },
+        },
+        policyTypes: ["Ingress"],
+      },
+    },
     {
       apiVersion: "networking.k8s.io/v1",
       kind: "NetworkPolicy",
