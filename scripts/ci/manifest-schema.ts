@@ -347,9 +347,6 @@ const MutatingAdmissionPolicyBinding = resource(
   "MutatingAdmissionPolicyBinding",
   { spec: Struct({ policyName: String }) }
 );
-const PodDisruptionBudget = resource("policy/v1", "PodDisruptionBudget", {
-  spec: Struct({ minAvailable: NamedPort, selector: NetworkSelector }),
-});
 
 const probeTiming = {
   failureThreshold: optional(Int),
@@ -696,7 +693,6 @@ const Manifest = Schema.Union([
   ValidatingAdmissionPolicyBinding,
   MutatingAdmissionPolicy,
   MutatingAdmissionPolicyBinding,
-  PodDisruptionBudget,
   PriorityClass,
   Deployment,
   PodDisruptionBudget,
