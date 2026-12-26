@@ -461,6 +461,31 @@ it("a running source_sync cannot queue documents after source deletion", async (
   );
 });
 
+it.each([null, ""])(
+  "github source_sync derives a clone URL for a repo-only registration (%s)",
+  async (url) => {
+    const { deps, store } = rig();
+    const input = makeIngestInput();
+    await store.enqueueIngest({ ...input, source: { ...input.source, url } });
+    const { job } = await store.enqueueSourceSync(input.source.sourceId);
+
+    const cycle = await runWorkerCycle(
+      deps({
+        gitSync: (_gitSourceStore, config) => {
+          assert.equal(
+            config.repositoryUrl,
+            "https://github.com/gwkline/homelab.git"
+          );
+          return Promise.resolve(fakeReport());
+        },
+      })
+    );
+
+    assert.equal(cycle.completed, 1);
+    assert.equal((await store.getJob(job.jobId))?.status, "succeeded");
+  }
+);
+
 it("non-git source_sync is a clean no-op in phase one", async () => {
   const { deps, sink, store } = rig();
   await store.enqueueIngest(urlIngestInput());

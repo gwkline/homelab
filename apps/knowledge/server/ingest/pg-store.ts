@@ -37,6 +37,7 @@ import {
   newJobId,
   newSyncIdempotencyKey,
 } from "./queue.ts";
+import { githubSyncRepositoryUrl } from "./source-url.ts";
 import type {
   ClaimedJob,
   ClaimRequest,
@@ -639,14 +640,16 @@ export class PgIngestStore implements IngestStore {
     ) {
       throw new SourceNotFoundError(`unknown source: ${sourceId}`);
     }
+    const repositoryUrl =
+      source.kind === "github" ? githubSyncRepositoryUrl(source) : null;
     const resolved =
-      source.kind === "github" && source.url !== null
+      repositoryUrl !== null
         ? await Effect.runPromise(
             Effect.result(
               resolveGitSourceConfig({
                 namespace: source.namespace,
                 ref: source.ref ?? "main",
-                repositoryUrl: source.url,
+                repositoryUrl,
               })
             )
           )
@@ -661,6 +664,7 @@ export class PgIngestStore implements IngestStore {
       source.url,
       source.ref,
       manifestKey,
+      source.repo,
     ]);
     if (row === undefined) {
       throw new SourceNotFoundError(`unknown source: ${sourceId}`);

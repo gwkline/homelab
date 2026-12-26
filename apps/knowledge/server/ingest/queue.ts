@@ -286,6 +286,7 @@ export const DELETE_SOURCE_SQL = `WITH removed AS (
   DELETE FROM ${SOURCE_TABLE}
   WHERE source_id = $1 AND namespace = $2
     AND url IS NOT DISTINCT FROM $3 AND ref IS NOT DISTINCT FROM $4
+    AND repo IS NOT DISTINCT FROM $6
   RETURNING source_id, namespace, kind
 ), tombstoned AS (
   UPDATE document d SET deleted_at = now(), updated_at = now()

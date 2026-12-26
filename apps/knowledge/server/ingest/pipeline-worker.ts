@@ -29,6 +29,7 @@ import { syncGitSourceDocuments } from "./git-sync.ts";
 import type { GitManifestStore } from "./git-sync.ts";
 import {
   DEFAULT_SOURCE_URL_PREFIXES,
+  githubSyncRepositoryUrl,
   isAllowedSourceUrl,
   sourceUrlPrefixesFromEnv,
 } from "./source-url.ts";
@@ -613,8 +614,11 @@ export const createPipelineHandler = (deps: PipelineDeps): JobHandler => {
         }
         return { chunksIngested: 0, documentsIngested: 0 };
       }
+      const repositoryUrl = githubSyncRepositoryUrl(source);
       const checkedUrl =
-        source.url === null ? null : yield* allowedUrl(source.url, job.jobId);
+        repositoryUrl === null
+          ? null
+          : yield* allowedUrl(repositoryUrl, job.jobId);
       const report = yield* Effect.tryPromise({
         catch: (cause) =>
           new PipelineError({
