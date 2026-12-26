@@ -6,7 +6,9 @@ root="$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)"
 
 # Fresh blueprint initialization can run before npm maintenance.
 if [ ! -d "$root/node_modules/effect" ] || [ ! -d "$root/node_modules/@effect/platform-node" ]; then
-  (cd "$root" && npm ci --include=dev --ignore-scripts --no-audit --no-fund)
+  # renovate: datasource=npm depName=bun
+  BUN_VERSION=1.5.0
+  (cd "$root" && npx --yes "bun@$BUN_VERSION" install --frozen-lockfile --ignore-scripts)
 fi
 
 exec node "${root}/tools/fetch-pinned/src/main.ts" install ci-tools --bindir "$bindir"

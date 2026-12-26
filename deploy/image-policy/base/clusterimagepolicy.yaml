@@ -1,4 +1,4 @@
-# Homelab images must be signed by CI on main; everything else is unmatched
+# Homelab images must be signed by CI or release on main; everything else is unmatched
 # and admitted. Enforced only in namespaces labeled policy.sigstore.dev/include.
 apiVersion: policy.sigstore.dev/v1beta1
 kind: ClusterImagePolicy
@@ -14,5 +14,7 @@ spec:
           # Extend this list, never widen it, when a new workflow signs.
           - issuer: https://token.actions.githubusercontent.com
             subject: https://github.com/gwkline/homelab/.github/workflows/ci.yaml@refs/heads/main
+          - issuer: https://token.actions.githubusercontent.com
+            subject: https://github.com/gwkline/homelab/.github/workflows/release.yaml@refs/heads/main
       ctlog:
         url: https://rekor.sigstore.dev

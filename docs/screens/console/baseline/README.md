@@ -50,7 +50,7 @@ The notes flag scanning, fit and language problems visible in these fixtures. A 
 Run from the repository root with the locked dependencies and Playwright Chromium installed.
 
 ```sh
-npm ci
+bun install --frozen-lockfile
 npx playwright install chromium --only-shell
 CONSOLE_SHOTS_BASELINE=true npm --prefix apps/console run shots
 ```
