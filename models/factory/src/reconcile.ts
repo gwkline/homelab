@@ -1,0 +1,350 @@
+// oxlint-disable max-classes-per-file -- InboxHistory and its typed error are one adapter contract.
+import { Context, DateTime, Effect, Schema } from "effect";
+
+import { hourMs } from "./eval.ts";
+import type { EvaluationSample } from "./eval.ts";
+import { TriageLabelSchema } from "./records.ts";
+import type { Outcome, Prediction, TimeRange, TriageLabel } from "./records.ts";
+import { EpochMs, NonEmpty, Probability } from "./specs.ts";
+import { OutcomeStore } from "./store.ts";
+
+const isTriageLabel = Schema.is(TriageLabelSchema);
+
+const logRow = Schema.Struct({
+  auto_archive: Schema.optionalKey(Schema.Boolean),
+  confidence: Schema.NullOr(Probability),
+  from: Schema.String,
+  message_id: NonEmpty,
+  model_version: Schema.NullOr(Schema.String),
+  p_respond: Schema.optionalKey(Schema.NullOr(Probability)),
+  predicted: TriageLabelSchema,
+  ts: Schema.DateTimeUtcFromString,
+});
+
+const decodeLogRow = Schema.decodeUnknownEffect(Schema.fromJsonString(logRow));
+const triagePredictionId = (
+  messageId: string,
+  predictedAt: number,
+  modelVersion: string | null
+): string =>
+  JSON.stringify(["email-classifier", messageId, predictedAt, modelVersion]);
+const senderDomain = (from: string): string | null =>
+  /@(?<domain>[\w-]+(?:\.[\w-]+)*)(?:\s*>\s*|\s*)$/u
+    .exec(from)
+    ?.groups?.domain?.toLowerCase() ?? null;
+
+export const ingestTriageLog = Effect.fn("ModelFactory.ingestTriageLog")(
+  function* ingestTriageLog(jsonl: string) {
+    const store = yield* OutcomeStore;
+    const rows = yield* Effect.forEach(
+      jsonl.split(/\r?\n/u).filter((line) => line.trim() !== ""),
+      (line) => decodeLogRow(line)
+    );
+    let inserted = 0;
+    for (const row of rows) {
+      if (row.auto_archive === true) {
+        continue;
+      }
+      const predictedAt = DateTime.toEpochMillis(row.ts);
+      const fresh = yield* store.recordPrediction({
+        artifactId: null,
+        id: triagePredictionId(row.message_id, predictedAt, row.model_version),
+        messageId: row.message_id,
+        modelVersion: row.model_version === "" ? null : row.model_version,
+        predicted: row.predicted,
+        predictedAt,
+        respondScore:
+          row.p_respond ??
+          (row.predicted === "respond" ? row.confidence : null),
+        senderDomain: senderDomain(row.from),
+        taskId: "email-classifier",
+      });
+      inserted += Number(fresh);
+    }
+    return inserted;
+  }
+);
+
+export interface InboxObservation {
+  readonly asOf: number;
+  readonly initialInInbox: boolean;
+  readonly initialRead: boolean;
+  readonly events: readonly InboxEvent[];
+}
+
+type InboxEvent =
+  | {
+      readonly at: number;
+      readonly kind: "reply" | "read" | "unread" | "restore-inbox";
+    }
+  | {
+      readonly at: number;
+      readonly kind: "archive";
+      readonly actor: "human" | "automation" | "unknown";
+    };
+
+// oxlint-disable-next-line unicorn/throw-new-error -- TaggedError is a class factory, not a constructor.
+export class InboxHistoryError extends Schema.TaggedError<InboxHistoryError>()(
+  "InboxHistoryError",
+  {
+    message: Schema.String,
+  }
+) {}
+
+export class InboxHistory extends Context.Service<
+  InboxHistory,
+  {
+    readonly observe: (
+      prediction: Prediction,
+      window: TimeRange
+    ) => Effect.Effect<InboxObservation | null, InboxHistoryError>;
+  }
+>()("homelab/model-factory/InboxHistory") {}
+
+export const newestTriagePredictions = (
+  predictions: readonly Prediction[]
+): readonly Prediction[] => {
+  const byMessage = new Map<string, Prediction>();
+  for (const prediction of predictions) {
+    if (
+      prediction.taskId !== "email-classifier" ||
+      !isTriageLabel(prediction.predicted)
+    ) {
+      continue;
+    }
+    const existing = byMessage.get(prediction.messageId);
+    if (
+      existing === undefined ||
+      prediction.predictedAt > existing.predictedAt ||
+      (prediction.predictedAt === existing.predictedAt &&
+        prediction.id > existing.id)
+    ) {
+      byMessage.set(prediction.messageId, prediction);
+    }
+  }
+  return [...byMessage.values()].toSorted(
+    (a, b) => a.predictedAt - b.predictedAt || a.id.localeCompare(b.id)
+  );
+};
+
+export const deriveTriageLabel = (
+  window: TimeRange,
+  observation: InboxObservation | null
+): TriageLabel | null => {
+  if (observation?.asOf !== window.through) {
+    return null;
+  }
+  let inInbox = observation.initialInInbox;
+  let isRead = observation.initialRead;
+  let humanArchived = false;
+  const events = observation.events
+    .filter(({ at }) => at > window.from && at <= window.through)
+    .toSorted((a, b) => a.at - b.at);
+  for (const event of events) {
+    switch (event.kind) {
+      case "reply": {
+        return "respond";
+      }
+      case "archive": {
+        inInbox = false;
+        humanArchived = event.actor === "human";
+        break;
+      }
+      case "restore-inbox": {
+        inInbox = true;
+        humanArchived = false;
+        break;
+      }
+      case "read": {
+        isRead = true;
+        break;
+      }
+      case "unread": {
+        isRead = false;
+        break;
+      }
+      default: {
+        break;
+      }
+    }
+  }
+  if (humanArchived && !inInbox) {
+    return "archive";
+  }
+  return inInbox && isRead ? "mark-read" : null;
+};
+
+export interface ResolvedPrediction {
+  readonly prediction: Prediction;
+  readonly actual: TriageLabel;
+  readonly observedAt: number;
+}
+
+const rate = (numerator: number, denominator: number): number | null =>
+  denominator === 0 ? null : numerator / denominator;
+
+const measures = (tp: number, fp: number, fn: number) => ({
+  f1: rate(2 * tp, 2 * tp + fp + fn),
+  falseNegative: fn,
+  falsePositive: fp,
+  precision: rate(tp, tp + fp),
+  recall: rate(tp, tp + fn),
+  truePositive: tp,
+});
+
+const perClass = (rows: readonly ResolvedPrediction[]) => {
+  const forLabel = (label: TriageLabel) => {
+    let tp = 0;
+    let fp = 0;
+    let fn = 0;
+    for (const { prediction, actual } of rows) {
+      tp += Number(actual === label && prediction.predicted === label);
+      fp += Number(actual !== label && prediction.predicted === label);
+      fn += Number(actual === label && prediction.predicted !== label);
+    }
+    return measures(tp, fp, fn);
+  };
+  return {
+    archive: forLabel("archive"),
+    "mark-read": forLabel("mark-read"),
+    respond: forLabel("respond"),
+  };
+};
+
+export const triageDrift = (
+  rows: readonly ResolvedPrediction[],
+  thresholds: readonly number[]
+) => {
+  const domains = new Map<string, ResolvedPrediction[]>();
+  const scored: { readonly score: number; readonly actual: TriageLabel }[] = [];
+  for (const row of rows) {
+    const { senderDomain: domain, respondScore: score } = row.prediction;
+    if (domain !== null) {
+      const group = domains.get(domain) ?? [];
+      group.push(row);
+      domains.set(domain, group);
+    }
+    if (score !== null) {
+      scored.push({ actual: row.actual, score });
+    }
+  }
+  const respondThresholds = [...new Set(thresholds)]
+    .toSorted((a, b) => a - b)
+    .map((threshold) => {
+      let tp = 0;
+      let fp = 0;
+      let fn = 0;
+      for (const { score, actual } of scored) {
+        tp += Number(actual === "respond" && score >= threshold);
+        fp += Number(actual !== "respond" && score >= threshold);
+        fn += Number(actual === "respond" && score < threshold);
+      }
+      return {
+        missingScores: rows.length - scored.length,
+        scored: scored.length,
+        threshold,
+        ...measures(tp, fp, fn),
+      };
+    });
+  return {
+    mispredictions: rows.filter(
+      ({ prediction, actual }) => prediction.predicted !== actual
+    ),
+    perClass: perClass(rows),
+    perSenderDomain: Object.fromEntries(
+      [...domains].map(([domain, group]) => [domain, perClass(group)])
+    ),
+    respondThresholds,
+  };
+};
+
+export const respondRecallSamples = (
+  rows: readonly ResolvedPrediction[]
+): readonly EvaluationSample[] =>
+  rows
+    .filter(({ actual }) => actual === "respond")
+    .map(({ prediction, observedAt }) => ({
+      observedAt,
+      scores: { "respond-recall": Number(prediction.predicted === "respond") },
+      source: {
+        artifactId: prediction.artifactId,
+        exposedAt: prediction.predictedAt,
+        kind: "reconciled",
+      },
+      subjectId: prediction.messageId,
+    }));
+
+const ReconcileOptions = Schema.Struct({
+  asOf: EpochMs,
+  from: EpochMs,
+  thresholds: Schema.Array(Probability),
+  windowDays: Schema.Int.check(Schema.isBetween({ maximum: 365, minimum: 1 })),
+}).check(
+  Schema.makeFilter(
+    ({ from, asOf }) =>
+      from <= asOf || "Expected an ordered reconciliation window"
+  )
+);
+
+export const reconcileTriage = Effect.fn("ModelFactory.reconcileTriage")(
+  function* reconcileTriage(input: typeof ReconcileOptions.Type) {
+    const { from, asOf, windowDays, thresholds } =
+      yield* Schema.decodeUnknownEffect(ReconcileOptions)(input);
+    const store = yield* OutcomeStore;
+    const history = yield* InboxHistory;
+    const range = { from, through: asOf };
+    const predictions = newestTriagePredictions(
+      yield* store.listPredictions("email-classifier", range)
+    );
+    const known = new Map(
+      (yield* store.listOutcomes("email-classifier", range, asOf)).map(
+        (outcome) => [outcome.predictionId, outcome]
+      )
+    );
+    const resolved: ResolvedPrediction[] = [];
+    const pending: Prediction[] = [];
+    for (const prediction of predictions) {
+      let outcome: Outcome | undefined = known.get(prediction.id);
+      if (outcome === undefined) {
+        const through = prediction.predictedAt + windowDays * 24 * hourMs;
+        const window = { from: prediction.predictedAt, through };
+        if (through <= asOf) {
+          const observation = yield* history.observe(prediction, window);
+          const label = deriveTriageLabel(window, observation);
+          if (label !== null) {
+            const record = {
+              label,
+              observedAt: through,
+              predictionId: prediction.id,
+            };
+            if (yield* store.recordOutcome(record)) {
+              outcome = record;
+            } else {
+              const persisted = yield* store.listOutcomes(
+                "email-classifier",
+                {
+                  from: prediction.predictedAt,
+                  through: prediction.predictedAt,
+                },
+                asOf
+              );
+              outcome = persisted.find(
+                ({ predictionId }) => predictionId === prediction.id
+              );
+            }
+          }
+        }
+      }
+      if (outcome === undefined || !isTriageLabel(outcome.label)) {
+        pending.push(prediction);
+      } else {
+        resolved.push({
+          actual: outcome.label,
+          observedAt: outcome.observedAt,
+          prediction,
+        });
+      }
+    }
+    return { pending, resolved, ...triageDrift(resolved, thresholds) };
+  }
+);

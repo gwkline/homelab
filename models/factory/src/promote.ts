@@ -1,0 +1,164 @@
+import { Result, Schema } from "effect";
+
+import {
+  compareBaseline,
+  evaluateFrozen,
+  evaluateRolling,
+  hourMs,
+  rollingSamples,
+} from "./eval.ts";
+import type { EvaluationSample } from "./eval.ts";
+import { EpochMs, NonEmpty, Probability, TaskIdSchema } from "./specs.ts";
+import type { TaskSpec } from "./specs.ts";
+
+const Digest = Schema.String.check(Schema.isPattern(/^sha256:[a-f0-9]{64}$/u));
+const GitSha = Schema.String.check(
+  Schema.isPattern(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u)
+);
+const StageSchema = Schema.Literals([
+  "shadow",
+  "canary",
+  "promote",
+  "rollback",
+]);
+
+export const ArtifactRecordSchema = Schema.Struct({
+  artifactId: NonEmpty,
+  createdAt: EpochMs,
+  datasetDigest: Digest,
+  gitSha: GitSha,
+  metrics: Schema.Record(NonEmpty, Probability),
+  modelVersion: NonEmpty,
+  parentArtifactId: Schema.NullOr(NonEmpty),
+  registryNamespace: NonEmpty,
+  specDigest: Digest,
+  stage: StageSchema,
+  stageStartedAt: EpochMs,
+  taskId: TaskIdSchema,
+}).check(
+  Schema.makeFilter(
+    ({ artifactId, parentArtifactId, createdAt, stageStartedAt }) =>
+      (artifactId !== parentArtifactId && createdAt <= stageStartedAt) ||
+      "Invalid artifact lineage or stage timestamp"
+  )
+);
+
+export type ArtifactRecord = typeof ArtifactRecordSchema.Type;
+type Stage = typeof StageSchema.Type;
+
+export const validateLineage = (
+  spec: TaskSpec,
+  artifact: ArtifactRecord,
+  parent: ArtifactRecord | null
+): boolean =>
+  artifact.taskId === spec.id &&
+  artifact.registryNamespace === spec.registry.namespace &&
+  (parent === null
+    ? artifact.parentArtifactId === null
+    : artifact.parentArtifactId === parent.artifactId &&
+      artifact.artifactId !== parent.artifactId &&
+      parent.taskId === artifact.taskId &&
+      parent.registryNamespace === artifact.registryNamespace &&
+      parent.createdAt < artifact.createdAt);
+
+export interface RolloutEvidence {
+  readonly now: number;
+  readonly frozen: readonly EvaluationSample[];
+  readonly candidate: readonly EvaluationSample[];
+  readonly incumbent: {
+    readonly artifact: ArtifactRecord;
+    readonly samples: readonly EvaluationSample[];
+  } | null;
+}
+
+type RolloutFailure =
+  | "invalid-transition"
+  | "invalid-lineage"
+  | "stage-window"
+  | "stage-samples"
+  | "frozen-gates"
+  | "rolling-gates"
+  | "baseline";
+
+export const advanceRollout = (
+  spec: TaskSpec,
+  artifact: ArtifactRecord,
+  to: Stage,
+  evidence: RolloutEvidence
+): Result.Result<ArtifactRecord, RolloutFailure> => {
+  const { now, frozen, candidate, incumbent } = evidence;
+  const from = artifact.stage;
+  if (now < artifact.stageStartedAt || !Number.isSafeInteger(now)) {
+    return Result.fail("stage-window");
+  }
+  if (!validateLineage(spec, artifact, incumbent?.artifact ?? null)) {
+    return Result.fail("invalid-lineage");
+  }
+  if (to === "rollback" && from !== "rollback") {
+    return Result.succeed({ ...artifact, stage: to, stageStartedAt: now });
+  }
+  if (!(
+    (from === "shadow" && to === "canary") ||
+    (from === "canary" && to === "promote")
+  )) {
+    return Result.fail("invalid-transition");
+  }
+
+  const requirement = spec.rollout[from];
+  if (now - artifact.stageStartedAt < requirement.minHours * hourMs) {
+    return Result.fail("stage-window");
+  }
+  const current = rollingSamples(
+    candidate,
+    artifact.stageStartedAt,
+    now
+  ).filter(
+    ({ source }) =>
+      source.kind === "reconciled" &&
+      source.artifactId === artifact.artifactId &&
+      source.exposedAt >= artifact.stageStartedAt
+  );
+  if (
+    new Set(current.map(({ subjectId }) => subjectId)).size <
+    requirement.minSamples
+  ) {
+    return Result.fail("stage-samples");
+  }
+  if (
+    evaluateFrozen(spec, frozen, now).some(({ status }) => status !== "passed")
+  ) {
+    return Result.fail("frozen-gates");
+  }
+  const rolling = evaluateRolling(spec, current, now);
+  if (rolling.some(({ status }) => status !== "passed")) {
+    return Result.fail("rolling-gates");
+  }
+  if (
+    incumbent !== null &&
+    (incumbent.artifact.stage !== "promote" ||
+      !compareBaseline(
+        spec,
+        current,
+        incumbent.samples.filter(
+          ({ source }) =>
+            source.kind === "reconciled" &&
+            source.artifactId === incumbent.artifact.artifactId
+        ),
+        now
+      ).passed)
+  ) {
+    return Result.fail("baseline");
+  }
+
+  const metrics = Object.fromEntries(
+    rolling.flatMap(({ metric, interval }) =>
+      interval === null ? [] : [[metric, interval.estimate]]
+    )
+  );
+  return Result.succeed({
+    ...artifact,
+    metrics,
+    stage: to,
+    stageStartedAt: now,
+  });
+};
