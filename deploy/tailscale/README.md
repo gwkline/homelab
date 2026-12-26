@@ -6,41 +6,97 @@ The [Tailscale Kubernetes operator](https://tailscale.com/kb/1236/kubernetes-ope
 
 | File | Purpose |
 | --- | --- |
-| `base/namespace.yaml` | `tailscale` namespace (operator + its `ts-*` proxy pods) |
+| `base/namespace.yaml` | dedicated `tailscale` namespace for the operator and proxy pods |
 | `base/operator-oauth.yaml` | ExternalSecret (via `ClusterSecretStore` `onepassword`) producing Secret `operator-oauth` |
 | `values.yaml` | pinned helm values for the operator chart: operator and proxy image digests, operator resources, default proxy tag and ProxyClass |
-| `proxyclass.yaml` | ProxyClasses `homelab` (default) and `homelab-console` (Console only). Applied after helm, which installs the CRD |
+| `proxyclass.yaml` | resource limits and priority for standalone (`homelab`) and HA (`homelab-ingress`) proxies |
+| `proxygroup.yaml` | two shared ingress replicas; apply after Helm installs the CRDs |
+| `Corefile` | optional restricted DNS resolver for internal aliases |
 
 ## Install the operator
 
-Prerequisite: External Secrets Operator is running and `ClusterSecretStore` `onepassword` (in `clusters/home`) is Ready.
+Prerequisites: External Secrets Operator is running, `ClusterSecretStore` `onepassword` (in `clusters/home`) is Ready, and the [tailnet policy and OAuth credential](#tailnet-policy-for-ha-ingress) are ready.
 
 ```sh
-kubectl apply -k deploy/tailscale/base # namespace + ExternalSecret -> Secret operator-oauth
+KUBECONFIG=~/kubeconfig-homelab kubectl apply -k deploy/tailscale/base # namespace + ExternalSecret -> Secret operator-oauth
 helm repo add tailscale https://pkgs.tailscale.com/helmcharts
 helm upgrade --install tailscale-operator tailscale/tailscale-operator \
   --version 1.104.7 \
   -n tailscale --create-namespace \
   -f deploy/tailscale/values.yaml
-kubectl apply -f deploy/tailscale/proxyclass.yaml
+KUBECONFIG=~/kubeconfig-homelab kubectl apply -f deploy/tailscale/proxyclass.yaml
+KUBECONFIG=~/kubeconfig-homelab kubectl apply -f deploy/tailscale/proxygroup.yaml
+KUBECONFIG=~/kubeconfig-homelab kubectl wait --for=condition=ProxyGroupAvailable proxygroup/homelab-ingress --timeout=180s
 ```
 
 - OAuth values are never passed to helm. With `oauth.clientId`/`clientSecret` empty, the chart mounts the pre-created Secret `operator-oauth` at `/oauth`.
 - `proxyConfig.defaultTags` sets the operator's `PROXY_TAGS` to `tag:k8s-operator`. Do not set `PROXY_TAGS` via `operatorConfig.extraEnv` — it duplicates the env entry and the release fails.
 - `proxyConfig.defaultProxyClass: homelab` applies to proxies unless their parent selects a different class. The operator creates no proxy until its class exists, so apply `proxyclass.yaml` right after the helm install.
-- The Console Ingress selects `homelab-console`, which keeps the default resource bounds but schedules the proxy StatefulSet on the k3s server. A StatefulSet pod can stay Terminating after a worker disappears, blocking its replacement; keeping the proxy off workers avoids that delay. The Console Deployment can still run on either node and uses 30-second node failure tolerations. On an existing cluster, apply `proxyclass.yaml` before applying the updated Console Ingress. The deployer updates the Console Deployment but does not apply the ProxyClass or Ingress.
+- `homelab-ingress` prefers different nodes by `kubernetes.io/hostname` but can schedule both replicas on one node. One connected proxy can serve traffic; co-locating replicas does not protect against loss of that last node.
+- The pinned operator runs ProxyGroup replicas in kernel mode with a privileged `sysctler` init container and a privileged `tailscale` container. The dedicated `tailscale` namespace enforces the privileged Pod Security profile for this reason; restricted audit/warn and the namespace's default-deny ingress policy stay in place. Do not put application pods there or grant app deployers write access to it.
 - The chart creates the `tailscale` IngressClass by default.
 - `values.yaml` pins the operator and proxy images by digest to the chart's appVersion. Bump the tags and digests with `--version`, then re-run the `helm upgrade`.
 
-1Password item: vault `homelab`, item `tailscale-operator-oauth`, fields `client_id` and `client_secret`. Scopes: Devices/Core + Auth Keys read-or-modify, Routes read. The OAuth client must be created **with** `tag:k8s-operator` (it cannot be added later).
+## Tailnet policy for HA ingress
 
-Tailnet policy: `tagOwners` must own `tag:k8s-operator`, ACLs must let tailnet users reach devices with that tag, and MagicDNS + HTTPS certificates must be enabled.
+In [Trust credentials](https://console.tailscale.com/admin/settings/trust-credentials), use an OAuth client with write access to **General/Services**, **Devices/Core**, and **Keys/Auth Keys**, all with `tag:k8s-operator`. Preserve any existing scopes such as Routes read. Update vault `homelab`, item `tailscale-operator-oauth`, fields `client_id` and `client_secret` if you rotate the client. In [DNS](https://console.tailscale.com/admin/dns) keep MagicDNS and HTTPS certificates enabled.
 
-Rotating the credential: create a new OAuth client with the same tag and scopes, update the 1Password fields, then `kubectl -n tailscale annotate externalsecret operator-oauth external-secrets.io/force-sync="$(date +%s)" --overwrite` and `kubectl -n tailscale rollout restart deploy/operator`. Existing proxies are keyed by hostname and keep working; delete the old client once `node tools/host-ops/src/rebuild-check-main.ts` passes.
+Merge the following entries into [Access controls](https://console.tailscale.com/admin/acls), not over the existing policy. Keep the existing owners of `tag:k8s-operator`. Replace `group:homelab-users` with the existing principals allowed to use these apps; split this grant by destination if work and personal apps have different audiences. Do not add Photos users or broaden wildcard grants.
+
+```json
+{
+  "tagOwners": {
+    "tag:k8s-proxy": ["tag:k8s-operator"]
+  },
+  "autoApprovers": {
+    "services": {
+      "svc:console": ["tag:k8s-proxy"],
+      "svc:email-classifier": ["tag:k8s-proxy"],
+      "svc:knowledge": ["tag:k8s-proxy"],
+      "svc:t3code-0": ["tag:k8s-proxy"],
+      "svc:t3code-desktop-0": ["tag:k8s-proxy"],
+      "svc:work-t3code-0": ["tag:k8s-proxy"],
+      "svc:work-t3code-desktop-0": ["tag:k8s-proxy"]
+    }
+  },
+  "grants": [
+    {
+      "src": ["group:homelab-users"],
+      "dst": [
+        "svc:console",
+        "svc:email-classifier",
+        "svc:knowledge",
+        "svc:t3code-0",
+        "svc:t3code-desktop-0",
+        "svc:work-t3code-0",
+        "svc:work-t3code-desktop-0"
+      ],
+      "ip": ["tcp:443"]
+    }
+  ]
+}
+```
+
+`tag:k8s-proxy` tags the replica devices. The Ingress annotation retains `tag:k8s-operator` as the **Service** tag; the named approval rules do not allow replicas to advertise every service with that tag. If you deploy the optional Executor, add `"svc:executor": ["tag:k8s-proxy"]` to `autoApprovers.services` and grant `tcp:443` to that destination for its intended users. No subnet route auto-approvals are needed.
+
+After replacing OAuth credentials, sync the ExternalSecret (`KUBECONFIG=~/kubeconfig-homelab kubectl -n tailscale annotate externalsecret operator-oauth external-secrets.io/force-sync="$(date +%s)" --overwrite`) and restart `deploy/operator` in `tailscale`. Keep the old credential until service checks pass.
+
+## Cut over existing Ingresses
+
+1. Apply the policy and OAuth changes first. Apply `deploy/tailscale/base` to update namespace admission, then apply the ProxyClass and ProxyGroup and wait for availability as above.
+2. Apply the changed NetworkPolicy and Ingress resources from the merged manifests (the deployer does not apply them). Apply the Console NetworkPolicy with its Ingress; those changes must happen together. Apply Knowledge separately if installed. Budget a brief interruption while the standalone device is removed and the Service is advertised.
+3. In [Services](https://console.tailscale.com/admin/services) check that each service has approved replica hosts. Verify HTTPS using the hostnames from `KUBECONFIG=~/kubeconfig-homelab kubectl get ingress -A` and test a signed-in Console session from a user-owned tailnet device. With two nodes, check `KUBECONFIG=~/kubeconfig-homelab kubectl -n tailscale get pods -l tailscale.com/parent-resource=homelab-ingress -o wide` for placement. On a planned one-node test, verify HTTPS via the remaining replica, then bring the other node back.
+4. Keep the old `homelab-console` ProxyClass until verified.
+
+### Roll back to standalone ingress
+
+1. Keep the operator, OAuth credential, tailnet policy, and ProxyGroup in place for cleanup. For each Ingress being rolled back, delete it **with the `tailscale.com/proxy-group` annotation still present** (for example, `KUBECONFIG=~/kubeconfig-homelab kubectl -n agents delete ingress console --wait=true --timeout=180s`). Removing the annotation first prevents the operator from finding the group and running HA finalization.
+2. In [Services](https://console.tailscale.com/admin/services), confirm the matching `svc:` Service has been withdrawn before recreating the Ingress. If deletion stalls or the Service remains, diagnose the operator and its OAuth permissions; do not strip finalizers or delete the group to unblock it.
+3. Reapply the standalone Ingress from the previous revision, along with the previous Console NetworkPolicy when rolling back Console. Verify that the standalone proxy comes up and HTTPS works. Delete the ProxyGroup only after every HA Ingress referencing it has finalized. Restore the baseline namespace label only after the privileged pods are gone.
 
 ## How exposure works
 
-Every UI is a Tailscale Ingress in front of a ClusterIP Service: console (read-only Machines view), t3code-0, work-t3code-0, grafana, headlamp, cloudbeaver and knowledge. The Ingress proxy terminates HTTPS with a tailnet cert and forwards (websockets included) to the Service, so pod restarts need no proxy changes. Ingress proxies run in userspace and are unprivileged. The tailnet hostname is `spec.tls[0].hosts[0]`.
+Console and the app Ingresses use the same ProxyGroup in front of their respective ClusterIP Services. Each Ingress creates a distinct Tailscale Service. The proxy terminates HTTPS and forwards requests (including WebSockets). The first label is `spec.tls[0].hosts[0]`; Kubernetes Ingress status reports the full MagicDNS hostname.
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -48,7 +104,8 @@ kind: Ingress
 metadata:
   name: my-app
   annotations:
-    tailscale.com/tags: tag:k8s-operator # required by our OAuth client
+    tailscale.com/proxy-group: homelab-ingress
+    tailscale.com/tags: tag:k8s-operator
 spec:
   ingressClassName: tailscale
   defaultBackend:
@@ -60,21 +117,52 @@ spec:
     - hosts: [my-app] # -> https://my-app.<tailnet>.ts.net
 ```
 
-Don't use `type: LoadBalancer` with `loadBalancerClass: tailscale`. Its proxy needs privileged containers (a `sysctler` init container plus a privileged `tailscale` container), which the namespace's baseline Pod Security rejects, and the Service allocates NodePorts. The executor Service is the one left; move it to an Ingress before deploying it.
+Use an Ingress and ClusterIP backend, not a LoadBalancer or NodePort.
 
 `scripts/verify.sh` fails if a tailscale Ingress lacks the tags annotation or a TLS host, or a tailscale LoadBalancer Service lacks the hostname or tags annotation. `node tools/host-ops/src/rebuild-check-main.ts` checks the same on the live cluster and curls each Ingress over HTTPS.
 
 Moving an existing hostname from a LoadBalancer Service to an Ingress: switch the Service to ClusterIP first and wait for its `ts-<name>-*` proxy to disappear (the operator deletes the old device), then create the Ingress. Otherwise the new device registers as `<name>-1`.
 
-Proxy pods carry `tailscale.com/parent-resource=<name>` and `tailscale.com/parent-resource-type=ingress|svc`. App NetworkPolicies admit them by namespace (`kubernetes.io/metadata.name: tailscale`).
-
-Not done: per-UI tags and a ProxyGroup. Per-UI tags need `tagOwners` entries for each tag in the tailnet policy first; the policy is not in this repo. A ProxyGroup of type `ingress` would share one proxy set across all UIs (about 8 × 35Mi today), but it serves them as Tailscale Services, which need their own tailnet-policy approval.
+HA proxy pods carry `tailscale.com/parent-resource=homelab-ingress` and `tailscale.com/parent-resource-type=proxygroup`. Console's NetworkPolicy requires both labels and the `tailscale` namespace.
 
 ## Tailnet DNS suffix
 
-The suffix (e.g. `tailabc1234.ts.net`) is never committed — `scripts/verify.sh` rejects real `*.ts.net` names. The Console reads it from its own Ingress status unless `PANEL_TAILNET_NAME` is set; no runtime ConfigMap is needed for the landing page. Read the full hostname with `kubectl get ingress Console -n agents -o jsonpath='{.status.loadBalancer.ingress[0].hostname}'`, or set `TAILNET_NAME` in the shell.
+To rename the tailnet suffix, change it in the [Tailscale DNS settings](https://console.tailscale.com/admin/dns). Keep bare names in `spec.tls.hosts`; the operator discovers the suffix from the tailnet. Console's app links use the assigned Ingress status. To read Console's current hostname:
 
-The optional, undeployed Executor reads the suffix from ConfigMap `agents/tailnet-env` key `tailnet-name`. Before deploying it, create that runtime config (never commit the value): `kubectl -n agents create configmap tailnet-env --from-literal=tailnet-name=<tailnet>.ts.net`.
+```sh
+KUBECONFIG=~/kubeconfig-homelab kubectl -n agents get ingress console -o jsonpath='{.status.loadBalancer.ingress[0].hostname}'
+```
+
+Store the canonical suffix in one private file named `tailnet-name` inside a local Kustomize directory (don't commit it). The file contains only the full suffix (e.g. `<tailnet>.ts.net`) **without a trailing newline**. Both CoreDNS and the runtime ConfigMap for the optional Console Photos link and Executor browser origin read that file:
+
+```yaml
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: agents
+generatorOptions:
+  disableNameSuffixHash: true
+configMapGenerator:
+  - name: tailnet-env
+    files:
+      - tailnet-name
+```
+
+Apply only that ConfigMap with `KUBECONFIG=~/kubeconfig-homelab kubectl apply -k <private-config-directory>`. Roll out Console and Executor (if deployed) after changing the value; environment variables do not update in existing pods. Without the ConfigMap, Console's owner-only Photos link still derives the suffix from the canonical request hostname. Executor requires the ConfigMap.
+
+### Optional internal DNS
+
+1. Run a dedicated CoreDNS on a tailnet-connected host. Use a host where `dig @100.100.100.100 console.$TAILNET_NAME` resolves after setting the variables below, and where UDP and TCP port 53 on its Tailscale IP are available. This instance serves only the chosen internal suffix; do not replace Kubernetes' cluster resolver.
+
+   ```sh
+   DNS_CONFIG_DIR="$HOME/homelab-dns"
+   export TAILNET_NAME="$(cat "$DNS_CONFIG_DIR/tailnet-name")"
+   export INTERNAL_DOMAIN=home.arpa
+   export DNS_LISTEN_IP='<CoreDNS-host-tailnet-IP>'
+   coredns -conf deploy/tailscale/Corefile
+   ```
+
+2. In [Tailscale DNS](https://console.tailscale.com/admin/dns), add `DNS_LISTEN_IP` as a restricted nameserver for `INTERNAL_DOMAIN`. Grant only the intended clients UDP **and** TCP port 53 to that DNS host; keep the HTTPS service grants above. On a client that accepts Tailscale DNS, verify `dig @<CoreDNS-host-tailnet-IP> console.home.arpa` and `getent hosts console.home.arpa` return the Console service VIP. Change the restricted nameserver entry when you change `INTERNAL_DOMAIN`, and restart CoreDNS after changing either suffix.
+3. DNS aliases do not change SNI, HTTP Host or TLS certificates. Use the canonical `https://console.<tailnet>.ts.net` URL for Console and the equivalent canonical name for each app. To use a custom name in a browser, provide a separately managed HTTPS redirect with a certificate trusted for that name; do not disable TLS verification or put the custom suffix in the Tailscale Ingress. The custom DNS zone does not publish applications or grant access to them.
 
 ## Reserve a private destination for Photos
 
