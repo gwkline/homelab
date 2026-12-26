@@ -2,6 +2,7 @@ import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 
 import { EmailLabel } from "./email-label.ts";
+import { ChangeModelRelease, GetTraining } from "./training.ts";
 
 export { EmailLabel } from "./email-label.ts";
 
@@ -89,6 +90,8 @@ export const FeedbackResult = Schema.Literals([
 ]);
 
 export const ModelsRpcs = RpcGroup.make(
+  GetTraining,
+  ChangeModelRelease,
   Rpc.make("ListModels", {
     success: Schema.Struct({
       cards: Schema.Array(ModelCard),

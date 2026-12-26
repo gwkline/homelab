@@ -23,6 +23,7 @@ import { PodRoute, PodsRoute } from "../pods/pods-route.ts";
 import { ServiceRoute, ServicesRoute } from "../services/services-route.ts";
 import { StorageRoute } from "../storage/storage-route.ts";
 import { T3CodeRoute } from "../t3code/t3code-route.ts";
+import { TrainingRoute } from "../training/training-route.ts";
 import { UptimeRoute } from "../uptime/uptime-route.ts";
 import { WorkloadsRoute } from "../workloads/workloads-route.ts";
 
@@ -51,6 +52,7 @@ export const AppRoute = Route.union({
   Service: ServiceRoute,
   Services: ServicesRoute,
   T3Code: T3CodeRoute,
+  Training: TrainingRoute,
   Uptime: UptimeRoute,
   Photos: PhotosRoute,
   NotFound: Route.make("/*", {}),

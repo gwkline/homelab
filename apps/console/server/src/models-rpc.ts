@@ -12,21 +12,37 @@ import {
   ModelFeedbackOperatorLive,
 } from "./model-feedback-operator.ts";
 import { ModelInference, ModelInferenceLive } from "./model-inference.ts";
+import {
+  TrainingSource,
+  TrainingSourceUnconfigured,
+} from "./training-source.ts";
 
-export const modelsLive = Layer.merge(
+export const modelsLive = Layer.mergeAll(
   ModelInferenceLive,
-  ModelFeedbackOperatorLive
+  ModelFeedbackOperatorLive,
+  TrainingSourceUnconfigured
 );
 
 const handlers = ModelsRpcs.toLayer(
   Effect.gen(function* () {
     const { classify, generate, list } = yield* ModelInference;
     const { enabled, isOperator, save } = yield* ModelFeedbackOperator;
+    const training = yield* TrainingSource;
     const predictions = new WeakMap<
       Rpc.ServerClient,
       Pick<typeof EmailPrediction.Type, "label" | "model_version">
     >();
     return {
+      ChangeModelRelease: Effect.fnUntraced(function* (change, { headers }) {
+        const actor = headers["tailscale-user-login"];
+        if (!actor || !(yield* isOperator(headers))) {
+          return "forbidden" as const;
+        }
+        if (!change.confirmation) {
+          return "confirmation-required" as const;
+        }
+        return yield* training.change(actor, change);
+      }, Effect.uninterruptible),
       ClassifyEmail: (email, { client }) =>
         classify(email).pipe(
           Effect.tap((result) =>
@@ -41,6 +57,11 @@ const handlers = ModelsRpcs.toLayer(
           )
         ),
       GenerateVoice: generate,
+      GetTraining: (_, { headers }) =>
+        Effect.all(
+          { data: training.read, releaseAllowed: isOperator(headers) },
+          { concurrency: 2 }
+        ),
       ListModels: (_, { headers }) =>
         Effect.all([list, isOperator(headers)], { concurrency: 2 }).pipe(
           Effect.map(([registry, feedbackAllowed]) => ({
@@ -74,7 +95,10 @@ const handlers = ModelsRpcs.toLayer(
 );
 
 export const modelsRpcLayer = <E>(
-  inference: Layer.Layer<ModelInference | ModelFeedbackOperator, E>
+  inference: Layer.Layer<
+    ModelInference | ModelFeedbackOperator | TrainingSource,
+    E
+  >
 ) =>
   RpcServer.layerHttp({
     disableTracing: true,

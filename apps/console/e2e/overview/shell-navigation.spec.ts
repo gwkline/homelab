@@ -174,6 +174,7 @@ test("drawer is accessible at phone sizes and desktop retains the sidebar", asyn
     "Activity",
     "Issues",
     "Knowledge",
+    "Training",
     "Machines",
     "Network",
     "Pods",

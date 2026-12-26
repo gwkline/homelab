@@ -13,6 +13,7 @@ import {
 } from "./console-action.ts";
 import { EmailLabel } from "./email-label.ts";
 import { EmailFeedback, FeedbackResult } from "./models.ts";
+import { TrainedModel } from "./training.ts";
 
 export { ActionError } from "./action-error.ts";
 export { ActionTarget, ConsoleAction, maxStorageGi } from "./console-action.ts";
@@ -186,9 +187,19 @@ const FeedbackAuditEntry = Schema.Struct({
   actor: Schema.String,
   at: Schema.String,
 });
+const ModelReleaseAuditEntry = Schema.Struct({
+  action: Schema.Literals(["PromoteModel", "RollbackModel"]),
+  actor: Schema.String,
+  at: Schema.String,
+  id: Schema.String,
+  model: TrainedModel,
+  phase: Schema.Literals(["requested", "succeeded", "failed", "unknown"]),
+  version: Schema.String,
+});
 export const AuditEntry = Schema.Union([
   ResourceAuditEntry,
   FeedbackAuditEntry,
+  ModelReleaseAuditEntry,
 ]);
 export type AuditEntry = typeof AuditEntry.Type;
 

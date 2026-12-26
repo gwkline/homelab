@@ -1,7 +1,9 @@
+import type { AuditEntry } from "@homelab/api/actions";
 import { Effect, Layer } from "effect";
 
 import { ModelFeedbackOperator } from "./model-feedback-operator.ts";
 import { makeModelInference, ModelInference } from "./model-inference.ts";
+import { trainingFixture } from "./training-fixture.ts";
 
 const fixtureFetch: typeof fetch = (input) => {
   const url = new URL(String(input));
@@ -47,8 +49,9 @@ const fixtureFetch: typeof fetch = (input) => {
   }
 };
 
-export const modelsFixture = (offline: boolean) =>
-  Layer.merge(
+export const modelsFixture = (offline: boolean, audit: AuditEntry[] = []) =>
+  Layer.mergeAll(
+    trainingFixture(audit),
     Layer.succeed(
       ModelInference,
       makeModelInference(

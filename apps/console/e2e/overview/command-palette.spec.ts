@@ -134,6 +134,7 @@ test("the palette keeps common technical route names searchable", async ({
     ["activity", "Activity"],
     ["knowledge", "Knowledge"],
     ["models", "Chat"],
+    ["labeling", "Training"],
   ]) {
     await input.fill(query);
     await expect(
@@ -214,7 +215,7 @@ test("mobile shell navigation wraps cleanly and keeps its keyboard focus visible
 
   await page.getByRole("button", { name: "Open menu" }).click();
   const links = page.locator(".sidebar-link");
-  await expect(links).toHaveCount(14);
+  await expect(links).toHaveCount(15);
   await expect(
     page
       .locator("#console-navigation")
