@@ -16,11 +16,11 @@ COMMIT_FLAG := $(if $(filter 1 true yes,$(COMMIT)),--commit,)
 
 ## Create the (gitignored, outside-repo) venv and download the 4-bit base model.
 setup:
-	bash $(MAKEFILE_DIR)scripts/setup_env.sh
+	bash "$(MAKEFILE_DIR)scripts/setup_env.sh"
 
 ## One-time on Gavin's Mac: extract the opencode-go judge key into a mode-600 local file.
 bootstrap-key:
-	bash $(MAKEFILE_DIR)scripts/bootstrap_judge_key.sh
+	bash "$(MAKEFILE_DIR)scripts/bootstrap_judge_key.sh"
 
 ## Extract GitHub PR reviews/comments (via gh) and local ADRs + commits (via git).
 extract:
@@ -43,29 +43,29 @@ data:
 
 ## Run the pre-training base-model eval on the frozen holdout.
 eval-baseline:
-	GAVIN_REVIEW_LOCAL="$(GAVIN_REVIEW_LOCAL)" $(PY) $(MAKEFILE_DIR)evals/eval.py \
+	GAVIN_REVIEW_LOCAL="$(GAVIN_REVIEW_LOCAL)" "$(PY)" "$(MAKEFILE_DIR)evals/eval.py" \
 	    --base-model "$(BASE_MODEL)" --base-only --tag baseline $(COMMIT_FLAG)
 
 ## Train the LoRA adapter (renders configs/lora_config.template.yaml).
 train:
 	GAVIN_REVIEW_LOCAL="$(GAVIN_REVIEW_LOCAL)" BASE_MODEL="$(BASE_MODEL)" \
-	    ADAPTER="$(ADAPTER)" bash $(MAKEFILE_DIR)scripts/train.sh
+	    ADAPTER="$(ADAPTER)" bash "$(MAKEFILE_DIR)scripts/train.sh"
 
 ## Run the standing eval harness comparing fine-tuned adapter against base model.
 eval:
-	GAVIN_REVIEW_LOCAL="$(GAVIN_REVIEW_LOCAL)" $(PY) $(MAKEFILE_DIR)evals/eval.py \
+	GAVIN_REVIEW_LOCAL="$(GAVIN_REVIEW_LOCAL)" "$(PY)" "$(MAKEFILE_DIR)evals/eval.py" \
 	    --base-model "$(BASE_MODEL)" --adapter "$(ADAPTER)" --tag "$(TAG)" $(COMMIT_FLAG)
 
 ## Fuse base + adapter into a standalone model on disk (never committed).
 merge:
-	$(PY) -m mlx_lm fuse --model "$(BASE_MODEL)" \
+	"$(PY)" -m mlx_lm fuse --model "$(BASE_MODEL)" \
 	    --adapter-path "$(ADAPTER)" --save-path "$(MERGED)" --dequantize
 
 ## Serve the merged model as a local OpenAI-compatible API.
 serve:
-	$(PY) -m mlx_lm.server --model "$(MERGED)" --host 127.0.0.1 --port "$(PORT)"
+	"$(PY)" -m mlx_lm.server --model "$(MERGED)" --host 127.0.0.1 --port "$(PORT)"
 
 ## Serve base + adapter directly without writing a fused fp16 copy on disk.
 serve-adapter:
-	$(PY) -m mlx_lm.server --model "$(BASE_MODEL)" --adapter-path "$(ADAPTER)" \
+	"$(PY)" -m mlx_lm.server --model "$(BASE_MODEL)" --adapter-path "$(ADAPTER)" \
 	    --host 127.0.0.1 --port "$(PORT)"
