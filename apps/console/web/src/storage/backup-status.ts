@@ -1,6 +1,6 @@
 import { backupStorage } from "@homelab/api/action-policy";
 import type { BackupStatus } from "@homelab/api/actions";
-import { Status } from "@homelab/design/Status";
+import { StatusBadge } from "@homelab/design/Status";
 
 import { readQuery } from "../data/reading.ts";
 import { localTimestamp } from "../data/time.ts";
@@ -30,12 +30,26 @@ export const BackupStatusPanel = StoragePageDef.fragment((h) => {
     ? "Backup status unavailable. Showing the last known status."
     : "Backup status unavailable.";
   return h.section
-    .class("storage-pressure")
+    .class("storage-backup")
     .attrs({ "aria-labelledby": "backup-status-title" })
     .children(
-      h.h2.attr("id", "backup-status-title").children("Backup & restore drill"),
+      h.div
+        .class("storage-backup-heading")
+        .children(
+          h.h2
+            .attr("id", "backup-status-title")
+            .children("Backup & restore drill"),
+          data
+            ? StatusBadge(
+                h,
+                data.freshness === "overdue" ? "warn" : "neutral",
+                freshnessText[data.freshness]
+              )
+            : null
+        ),
       state === "down" || !data
         ? h.p
+            .class("storage-backup-notice")
             .attr("role", "status")
             .children(
               state === "connecting" ? "Loading backup status…" : unavailable
@@ -43,34 +57,33 @@ export const BackupStatusPanel = StoragePageDef.fragment((h) => {
         : null,
       data
         ? h.dl
-            .class("storage-evidence")
+            .class("storage-backup-evidence")
             .children(
               h.div.children(
-                h.dt.children("Knowledge database backup"),
+                h.dt.children("Last successful backup"),
                 h.dd.children(
-                  Status(
-                    h,
-                    data.freshness === "overdue" ? "warn" : "neutral",
-                    freshnessText[data.freshness]
-                  )
-                ),
-                data.lastSuccess
-                  ? h.dd.children(
-                      "Last success: ",
-                      h.time
+                  data.lastSuccess
+                    ? h.time
                         .attr("datetime", data.lastSuccess)
                         .children(localTimestamp(data.lastSuccess))
-                    )
-                  : null
+                    : "Not recorded"
+                )
               ),
               h.div.children(
                 h.dt.children("Last restore drill"),
                 h.dd.children(
                   data.lastDrill
                     ? [
-                        data.lastDrill.outcome === "succeeded"
-                          ? "Passed · "
-                          : "Failed · ",
+                        StatusBadge(
+                          h,
+                          data.lastDrill.outcome === "succeeded"
+                            ? "ok"
+                            : "danger",
+                          data.lastDrill.outcome === "succeeded"
+                            ? "Passed"
+                            : "Failed"
+                        ),
+                        " · ",
                         h.time
                           .attr("datetime", data.lastDrill.at)
                           .children(localTimestamp(data.lastDrill.at)),
@@ -80,9 +93,14 @@ export const BackupStatusPanel = StoragePageDef.fragment((h) => {
               )
             )
         : null,
-      active ? h.p.attr("role", "status").children(active) : null,
-      h.children.backupActions(),
-      h.p.children(
+      active
+        ? h.p
+            .class("storage-backup-notice")
+            .attr("role", "status")
+            .children(active)
+        : null,
+      h.div.class("storage-backup-controls").children(
+        h.children.backupActions(),
         h.a
           .attr(
             "href",
@@ -94,14 +112,16 @@ export const BackupStatusPanel = StoragePageDef.fragment((h) => {
           .children("View backup volume")
       ),
       data
-        ? h.details.children(
-            h.summary.children("Backup details"),
-            h.p.children(
-              "Schedule: ",
-              h.code.children(data.schedule),
-              ". The drill reads a dump without restoring a database."
+        ? h.details
+            .class("storage-backup-details")
+            .children(
+              h.summary.children("Backup details"),
+              h.p.children(
+                "Knowledge database backup schedule: ",
+                h.code.children(data.schedule),
+                ". The drill reads a dump without restoring a database."
+              )
             )
-          )
         : null
     );
 });

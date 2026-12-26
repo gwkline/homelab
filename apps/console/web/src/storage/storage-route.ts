@@ -19,6 +19,7 @@ export const StorageRoute = Route.make("/storage", {
     page: Schema.optional(Schema.String),
     pageSize: Schema.optional(Schema.Literals(["10", "25", "50", "100"])),
     range: Schema.optional(Schema.Literals(["1h", "6h", "24h", "7d"])),
+    returnTo: Schema.optional(Schema.Literal("volume-row")),
     sort: Schema.optional(
       Schema.Literals([
         "claim",
