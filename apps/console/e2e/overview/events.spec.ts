@@ -223,7 +223,7 @@ test("Activity drill-down supports severity segments, object chips, and inspecto
   await expect(inspector.getByText("BackOff", { exact: true })).toBeVisible();
   await expect(
     inspector.getByRole("heading", { name: /Other activity for crashy/u })
-  ).toBeVisible();
+  ).toHaveCount(0);
 
   const inspectorShot = testInfo.outputPath("events-inspector-1280.png");
   mkdirSync(path.dirname(inspectorShot), { mode: 0o700, recursive: true });

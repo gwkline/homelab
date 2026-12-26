@@ -14,10 +14,16 @@ import {
 import { EventsPageDef } from "./events-page-def.ts";
 import { reasonLabel } from "./reason-label.ts";
 
-const sameSubject = (a: TimelineEvent, b: TimelineEvent) =>
-  a.involvedKind === b.involvedKind &&
-  a.involvedName === b.involvedName &&
-  a.involvedNamespace === b.involvedNamespace;
+const sameSubject = (a: TimelineEvent, b: TimelineEvent) => {
+  if (a.involvedUid !== null && b.involvedUid !== null) {
+    return a.involvedUid === b.involvedUid;
+  }
+  return (
+    a.involvedKind === b.involvedKind &&
+    a.involvedName === b.involvedName &&
+    a.involvedNamespace === b.involvedNamespace
+  );
+};
 
 const openLabel = (event: TimelineEvent) => {
   const kind = subjectLabel(event.involvedKind);
