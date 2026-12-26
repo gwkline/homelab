@@ -1519,6 +1519,12 @@ const unlintedSlopFixtures = (workflow: Workflow) =>
     stepOf(copy, "check", (step) => step.name === "Lint (including Console)")[
       field
     ] = true;
+    const verify = stepOf(
+      copy,
+      "validate",
+      (step) => step.run === "./scripts/verify.sh"
+    );
+    verify.env = { ...verify.env, VERIFY_TS_SLOP: "false" };
     return [copy, "validate may skip anti-slop only while check lints always"];
   });
 
