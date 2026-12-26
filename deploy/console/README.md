@@ -1,10 +1,10 @@
 # Console model inference
 
-Console proxies inference server-side. Browser requests use the Console's existing same-origin, allowlisted tailnet login. The browser never receives model endpoint addresses. Console does not log or store inference inputs or outputs.
+Console proxies inference server-side. Browser requests use the Console's existing same-origin, allowlisted tailnet login. The browser never receives model endpoint addresses. Console does not log or store inference inputs or outputs unless an operator explicitly saves a corrected email example through console-actions.
 
 ## Deployment
 
-Manually apply the Console and email-classifier bases (or `clusters/home`) with the homelab kubeconfig: the new feedback PVC and cross-namespace policies are not applied by the image deployer. Roll out the email-classifier code ConfigMap so its readiness endpoint can report the loaded model's version and device.
+Manually apply the Console and email-classifier bases (or `clusters/home`) with the homelab kubeconfig. The image deployer does not apply the Console Leases, PodDisruptionBudgets, RBAC, admission bindings or cross-namespace policies. Apply those resources before rolling out the new image. On both the home and trial overlays, Console and console-actions each prefer to spread two replicas across hosts, but both replicas can schedule on one available node. Roll out the email-classifier code ConfigMap so its readiness endpoint can report the loaded model's version and device.
 
 Gavin Voice stays **Not configured** until its Mac's two loopback MLX listeners are published by an operator on private, HTTPS tailnet origins. Scope the tailnet access rule to Console, ensure the cluster can route to the peer, and allow Console egress to only the designated peer IP and port. Do not expose the listeners publicly or enable logging of request/response bodies on the proxy. The Mac-local adapter setup is documented in [Serving](../../models/gavin-voice/SERVING.md).
 
@@ -26,12 +26,17 @@ To enable agent bearer access, provision `console-tool-auth/tokens` in 1Password
 
 ## Corrected examples
 
-The existing `SaveEmailFeedback` RPC appends corrected examples to `/model-feedback/console-feedback.jsonl` on the private Console PVC. To use previously saved feedback on the next v4 neural run, copy the file directly into the private training home (where `EMAIL_CLASSIFIER_HOME` points), not the git checkout:
+Before rolling out from the PVC-backed version, export its existing `/model-feedback/console-feedback.jsonl` from a pod that still mounts it into the private training home. Keep the old claim until the export is verified; the new Console pods do not mount it.
+
+`SaveEmailFeedback` now saves corrected examples as immutable ConfigMaps in `console-audit` via console-actions. These records contain private email text. Restrict namespace read and backup access accordingly. To export the new examples in order into the private training home (where `EMAIL_CLASSIFIER_HOME` points), not the git checkout:
 
 ```sh
 umask 077
-kubectl --kubeconfig "$HOME/kubeconfig-homelab" -n agents exec deploy/console -- \
-  cat /model-feedback/console-feedback.jsonl > "$EMAIL_CLASSIFIER_HOME/data/console-feedback.jsonl"
+set -o pipefail
+kubectl --kubeconfig "$HOME/kubeconfig-homelab" -n console-audit get configmaps \
+  -l homelab.gwkline.io/model-feedback=true -o json \
+  | jq -r '.items | sort_by(.metadata.creationTimestamp, .metadata.name)[] | .data.example' \
+  > "$EMAIL_CLASSIFIER_HOME/data/console-feedback-cluster.jsonl"
 ```
 
-The v4 trainer's `prep` step reads that file (or the path set in `EMAIL_CLASSIFIER_FEEDBACK`) into the fitting rows, not its validation or held-out datasets. Repeated identical examples use the latest correction.
+Read the export with `EMAIL_CLASSIFIER_FEEDBACK`, or concatenate the one-time PVC export followed by the cluster export into `$EMAIL_CLASSIFIER_HOME/data/console-feedback.jsonl`. The v4 trainer's `prep` step uses these examples for fitting, not validation or held-out datasets. For repeated identical examples the trainer keeps the last row.

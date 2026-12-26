@@ -1,8 +1,89 @@
 import { kustomization } from "../../scripts/ci/manifest-schema.ts";
 import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
 
+const haScheduling = (app: "console" | "console-actions") =>
+  ({
+    tolerations: [
+      {
+        effect: "NoExecute",
+        key: "node.kubernetes.io/not-ready",
+        operator: "Exists",
+        tolerationSeconds: 30,
+      },
+      {
+        effect: "NoExecute",
+        key: "node.kubernetes.io/unreachable",
+        operator: "Exists",
+        tolerationSeconds: 30,
+      },
+    ],
+    topologySpreadConstraints: [
+      {
+        labelSelector: { matchLabels: { app } },
+        maxSkew: 1,
+        topologyKey: "kubernetes.io/hostname",
+        whenUnsatisfiable: "ScheduleAnyway",
+      },
+    ],
+  }) as const;
+
+const disruptionBudget = (app: "console" | "console-actions") =>
+  ({
+    apiVersion: "policy/v1",
+    kind: "PodDisruptionBudget",
+    metadata: { name: app, namespace: "agents" },
+    spec: { maxUnavailable: 1, selector: { matchLabels: { app } } },
+  }) as const;
+
 export const manifests = {
   "action-admission.yaml": [
+    {
+      apiVersion: "admissionregistration.k8s.io/v1",
+      kind: "ValidatingAdmissionPolicy",
+      metadata: { name: "console-action-records" },
+      spec: {
+        failurePolicy: "Fail",
+        matchConditions: [
+          {
+            expression:
+              "request.namespace == 'console-audit' && request.userInfo.username in ['system:serviceaccount:agents:console-actions', 'system:serviceaccount:agents:console']",
+            name: "console-record-writers",
+          },
+        ],
+        matchConstraints: {
+          resourceRules: [
+            {
+              apiGroups: [""],
+              apiVersions: ["v1"],
+              operations: ["CREATE"],
+              resources: ["configmaps"],
+            },
+          ],
+        },
+        validations: [
+          {
+            expression: `object.?immutable.orValue(false) && !has(object.binaryData) && !has(object.metadata.ownerReferences) && !has(object.metadata.finalizers) &&
+has(object.metadata.labels) && size(object.metadata.labels) == 1 && has(object.data) && size(object.data) == 1 &&
+((object.metadata.labels[?'homelab.gwkline.io/console-audit'].orValue('') == 'true' && 'entry' in object.data) ||
+ (request.userInfo.username == 'system:serviceaccount:agents:console-actions' &&
+  object.metadata.labels[?'homelab.gwkline.io/model-feedback'].orValue('') == 'true' &&
+  object.metadata.name.matches('^model-feedback-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$') &&
+  'example' in object.data))`,
+            message:
+              "Console record writers may only append immutable audit entries or executor-owned model feedback.",
+          },
+        ],
+      },
+    },
+    {
+      apiVersion: "admissionregistration.k8s.io/v1",
+      kind: "ValidatingAdmissionPolicyBinding",
+      metadata: { name: "console-action-records" },
+      spec: {
+        policyName: "console-action-records",
+        validationActions: ["Deny"],
+      },
+    },
     {
       apiVersion: "admissionregistration.k8s.io/v1",
       kind: "ValidatingAdmissionPolicy",
@@ -719,6 +800,15 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
           resources: ["configmaps"],
           verbs: ["get", "patch"],
         },
+        {
+          apiGroups: ["coordination.k8s.io"],
+          resourceNames: [
+            "console-actions-deployer",
+            "console-actions-storage",
+          ],
+          resources: ["leases"],
+          verbs: ["get", "update"],
+        },
       ],
     },
     {
@@ -904,6 +994,16 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
   ],
   "actions.yaml": [
     {
+      apiVersion: "coordination.k8s.io/v1",
+      kind: "Lease",
+      metadata: { name: "console-actions-deployer", namespace: "agents" },
+    },
+    {
+      apiVersion: "coordination.k8s.io/v1",
+      kind: "Lease",
+      metadata: { name: "console-actions-storage", namespace: "agents" },
+    },
+    {
       apiVersion: "v1",
       kind: "Namespace",
       metadata: {
@@ -929,6 +1029,7 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
         namespace: "agents",
       },
       spec: {
+        replicas: 2,
         selector: {
           matchLabels: {
             app: "console-actions",
@@ -1030,6 +1131,7 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
               },
             },
             serviceAccountName: "console-actions",
+            ...haScheduling("console-actions"),
             volumes: [
               {
                 name: "console-auth",
@@ -1049,6 +1151,7 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
         },
       },
     },
+    disruptionBudget("console-actions"),
     {
       apiVersion: "v1",
       kind: "Service",
@@ -1222,7 +1325,7 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
         namespace: "agents",
       },
       spec: {
-        replicas: 1,
+        replicas: 2,
         selector: {
           matchLabels: {
             app: "console",
@@ -1309,10 +1412,6 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
                       "http://email-classifier.email-agent.svc.cluster.local",
                   },
                   {
-                    name: "CONSOLE_MODELS_FEEDBACK_PATH",
-                    value: "/model-feedback/console-feedback.jsonl",
-                  },
-                  {
                     name: "CONSOLE_KNOWLEDGE_API_TOKEN",
                     valueFrom: {
                       secretKeyRef: {
@@ -1378,10 +1477,6 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
                 },
                 volumeMounts: [
                   {
-                    mountPath: "/model-feedback",
-                    name: "model-feedback",
-                  },
-                  {
                     mountPath: "/secrets-console-auth",
                     name: "console-auth",
                     readOnly: true,
@@ -1399,27 +1494,8 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
               },
             },
             serviceAccountName: "console",
-            tolerations: [
-              {
-                effect: "NoExecute",
-                key: "node.kubernetes.io/not-ready",
-                operator: "Exists",
-                tolerationSeconds: 30,
-              },
-              {
-                effect: "NoExecute",
-                key: "node.kubernetes.io/unreachable",
-                operator: "Exists",
-                tolerationSeconds: 30,
-              },
-            ],
+            ...haScheduling("console"),
             volumes: [
-              {
-                name: "model-feedback",
-                persistentVolumeClaim: {
-                  claimName: "console-model-feedback",
-                },
-              },
               {
                 name: "console-auth",
                 projected: {
@@ -1534,32 +1610,13 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
         "deployment.yaml",
         "service.yaml",
         "networkpolicy.yaml",
-        "model-feedback-pvc.yaml",
+        "pdb.yaml",
         "externalsecret.yaml",
         "actions.yaml",
         "action-rbac.yaml",
         "action-admission.yaml",
       ],
     }),
-  ],
-  "model-feedback-pvc.yaml": [
-    {
-      apiVersion: "v1",
-      kind: "PersistentVolumeClaim",
-      metadata: {
-        name: "console-model-feedback",
-        namespace: "agents",
-      },
-      spec: {
-        accessModes: ["ReadWriteOnce"],
-        resources: {
-          requests: {
-            storage: "1Gi",
-          },
-        },
-        storageClassName: "local-path",
-      },
-    },
   ],
   "networkpolicy.yaml": [
     {
@@ -1855,6 +1912,7 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
       },
     },
   ],
+  "pdb.yaml": [disruptionBudget("console")],
   "rbac.yaml": [
     {
       apiVersion: "v1",

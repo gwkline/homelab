@@ -64,22 +64,24 @@ export const modelsFixture = (offline: boolean) =>
             version: "v3 keeper",
           },
           email: { base: "https://classifier.example.test" },
-          feedbackPath: "/fixture/no-disk-write",
         },
         offline
           ? (input, init) =>
               new URL(String(input)).hostname === "current.example.test"
                 ? Promise.resolve(new Response(null, { status: 503 }))
                 : fixtureFetch(input, init)
-          : fixtureFetch,
-        () => Promise.resolve()
+          : fixtureFetch
       )
     ),
     Layer.succeed(ModelFeedbackOperator, {
-      audit: (_, entry) => Effect.succeed(entry.modelVersion === "fixture-v4"),
+      enabled: true,
       isOperator: (headers) =>
         Effect.succeed(
           headers["tailscale-user-login"] === "fixture@example.test"
+        ),
+      save: (_, entry) =>
+        Effect.succeed(
+          entry.modelVersion === "fixture-v4" ? "saved" : "invalid"
         ),
     })
   );

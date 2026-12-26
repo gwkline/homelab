@@ -514,6 +514,7 @@ const PodDisruptionBudget = resource("policy/v1", "PodDisruptionBudget", {
     Struct({ minAvailable: Schema.Union([Int, String]), selector: Selector }),
   ]),
 });
+const Lease = resource("coordination.k8s.io/v1", "Lease", {});
 const StatefulSet = resource("apps/v1", "StatefulSet", {
   spec: Struct({
     replicas: Int,
@@ -670,6 +671,7 @@ const Manifest = Schema.Union([
   PriorityClass,
   Deployment,
   PodDisruptionBudget,
+  Lease,
   StatefulSet,
   DaemonSet,
   CronJob,
