@@ -63,14 +63,13 @@ it.effect(
 );
 
 it.skipIf(process.platform !== "linux")(
-  "bundled storage CLI rejects root, a wrong mount identity and a negative batch",
+  "compiled storage CLI rejects root, a wrong mount identity and a negative batch",
   ({ annotate }) => {
-    const cli = fileURLToPath(new URL("../dist/storage.mjs", import.meta.url));
+    const cli = fileURLToPath(new URL("../dist/storage", import.meta.url));
     const check = (mount: string, incoming = "0") =>
       spawnSync(
-        process.execPath,
+        cli,
         [
-          cli,
           mount,
           expected.replaceAll("-", "").toUpperCase(),
           "--incoming-gb",

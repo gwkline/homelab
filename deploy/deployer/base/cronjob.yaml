@@ -30,7 +30,7 @@ spec:
           containers:
             - name: deployer
               image: ghcr.io/gwkline/homelab/ops@sha256:2c19803de861a709c8647a1f726e32979ce91f7df5ca9ff9dab66545d3d58f8d
-              command: ["node", "/usr/local/lib/deployer/deploy.mjs"]
+              command: ["/usr/local/lib/deployer/deploy"]
               resources:
                 requests: { cpu: 50m, memory: 64Mi }
                 limits: { memory: 256Mi }
