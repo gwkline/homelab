@@ -45,7 +45,7 @@ KNOWLEDGE_EMBEDDER_MODEL_DIR="$PWD/model" npm test -w apps/knowledge-embedder
 
 ## Image notes
 
-`node_modules` is stripped to what the node entry point imports: the non-linux `onnxruntime-node` binaries and the browser WASM runtime (`onnxruntime-web`) are removed after `npm ci` (~350 MiB). `sharp` stays — `@huggingface/transformers` statically imports it. The image lands around 350 MiB; a pod idles near 450 MiB RSS, so the Deployment requests 256 MiB and caps at 768 MiB.
+`node_modules` is stripped to what the node entry point imports: the non-linux `onnxruntime-node` binaries and the browser WASM runtime (`onnxruntime-web`) are removed after `bun install` (~350 MiB). `sharp` stays — `@huggingface/transformers` statically imports it. The image lands around 350 MiB; a pod idles near 450 MiB RSS, so the Deployment requests 256 MiB and caps at 768 MiB.
 
 ## Deploy
 

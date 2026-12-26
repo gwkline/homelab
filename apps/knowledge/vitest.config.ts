@@ -4,5 +4,7 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   test: {
     include: ["{server,src,tests}/**/*.test.ts"],
+    // Most of an isolated run is re-importing effect for each file.
+    isolate: false,
   },
 });

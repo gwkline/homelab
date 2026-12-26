@@ -60,7 +60,7 @@ Source security model reviewed on 2026-12-13 against `main`. Last read-only live
 ```sh
 kubectl apply -k clusters/home                  # converge the core set
 node tools/host-ops/src/rebuild-check-main.ts   # drift + health sweep
-node tools/new-job/src/main.ts my-task 'npm ci && npm test' # one-off sandbox Job, run in a clone of this repo
+node tools/new-job/src/main.ts my-task 'npx --yes bun@1.5.0 install --frozen-lockfile && npm test' # one-off sandbox Job, run in a clone of this repo
 ./scripts/verify.sh                             # local checks before a PR
 ```
 
