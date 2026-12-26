@@ -509,7 +509,10 @@ const Deployment = resource("apps/v1", "Deployment", {
   }),
 });
 const PodDisruptionBudget = resource("policy/v1", "PodDisruptionBudget", {
-  spec: Struct({ maxUnavailable: Int, selector: Selector }),
+  spec: Schema.Union([
+    Struct({ maxUnavailable: Int, selector: Selector }),
+    Struct({ minAvailable: Schema.Union([Int, String]), selector: Selector }),
+  ]),
 });
 const Lease = resource("coordination.k8s.io/v1", "Lease", {});
 const StatefulSet = resource("apps/v1", "StatefulSet", {
@@ -549,7 +552,12 @@ const CronJob = resource("batch/v1", "CronJob", {
 const cnpgApi = "postgresql.cnpg.io";
 const CnpgCluster = resource(`${cnpgApi}/v1`, "Cluster", {
   spec: Struct({
-    affinity: Struct({ nodeSelector: StringMap }),
+    affinity: Struct({
+      enablePodAntiAffinity: optional(Boolean),
+      nodeSelector: optional(StringMap),
+      podAntiAffinityType: optional(Schema.Literals(["preferred", "required"])),
+      topologyKey: optional(String),
+    }),
     bootstrap: Struct({ initdb: Struct({ dataChecksums: Boolean }) }),
     enableSuperuserAccess: Boolean,
     imageCatalogRef: Struct({
@@ -574,11 +582,50 @@ const CnpgCluster = resource(`${cnpgApi}/v1`, "Cluster", {
       extensions: List(
         Struct({ image: optional(Struct({ reference: String })), name: String })
       ),
+      parameters: optional(StringMap),
       shared_preload_libraries: Strings,
+      synchronous: optional(
+        Struct({
+          dataDurability: Schema.Literals(["required", "preferred"]),
+          method: Schema.Literals(["any", "first"]),
+          number: Int,
+        })
+      ),
     }),
     priorityClassName: String,
     resources: Resources,
     storage: Struct({ size: String, storageClass: String }),
+  }),
+});
+
+const CnpgPooler = resource(`${cnpgApi}/v1`, "Pooler", {
+  spec: Struct({
+    cluster: Struct({ name: String }),
+    instances: Int,
+    pgbouncer: Struct({
+      parameters: StringMap,
+      poolMode: Schema.Literals(["session", "transaction", "statement"]),
+    }),
+    template: Struct({
+      spec: Struct({
+        containers: Schema.NonEmptyArray(
+          Struct({ name: String, resources: Resources })
+        ),
+        priorityClassName: String,
+        topologySpreadConstraints: List(
+          Struct({
+            labelSelector: Selector,
+            maxSkew: Int,
+            topologyKey: String,
+            whenUnsatisfiable: Schema.Literals([
+              "DoNotSchedule",
+              "ScheduleAnyway",
+            ]),
+          })
+        ),
+      }),
+    }),
+    type: Schema.Literals(["rw", "ro", "r"]),
   }),
 });
 
@@ -629,6 +676,7 @@ const Manifest = Schema.Union([
   DaemonSet,
   CronJob,
   CnpgCluster,
+  CnpgPooler,
   ClusterImagePolicy,
 ]);
 export const ManifestDocuments = Schema.NonEmptyArray(Manifest);
@@ -712,7 +760,10 @@ export const tailnetIngress = (
   apiVersion: "networking.k8s.io/v1",
   kind: "Ingress",
   metadata: {
-    annotations: { "tailscale.com/tags": "tag:k8s-operator" },
+    annotations: {
+      "tailscale.com/proxy-group": "homelab-ingress",
+      "tailscale.com/tags": "tag:k8s-operator",
+    },
     name,
     namespace,
   },

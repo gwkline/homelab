@@ -2,10 +2,11 @@
 
 Self-hosted [Executor v2](https://github.com/UsefulSoftwareCo/executor) (pinned `2.0.0-beta.107`): the MCP/tool gateway that holds the Gmail, Google Calendar and Linear OAuth connections for hermes, t3code and Mac-side consumers. One container serves the API, MCP endpoint, app runtime, dashboard and an embedded PGlite database on the `/app/data` volume.
 
-The v1 component here was never deployed: its `executor-tailnet` LoadBalancer Service needs a proxy with privileged containers, which the `tailscale` namespace rejects. v2 exposes through the standard Tailscale Ingress instead (the [email-classifier pattern](../email-classifier/base/ingress.yaml)).
+The v1 component was never deployed. v2 uses the shared [Tailscale HA Ingress](../tailscale/README.md#how-exposure-works) in front of a ClusterIP backend.
 
 ## Prerequisites
 
+- The shared ingress ProxyGroup is available and the tailnet policy includes the optional `svc:executor` entries ([tailnet policy](../tailscale/README.md#tailnet-policy-for-ha-ingress)).
 - Secret `executor-auth` (keys `api-key`, `encryption-key`) — one-time, from a machine with kubectl access to the cluster:
   ```sh
   npm exec -- executor-auth-secret

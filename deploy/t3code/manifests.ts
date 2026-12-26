@@ -269,6 +269,7 @@ https://github.com/gwkline/launchpad.git
       kind: "Ingress",
       metadata: {
         annotations: {
+          "tailscale.com/proxy-group": "homelab-ingress",
           "tailscale.com/tags": "tag:k8s-operator",
         },
         name: "t3code-0",

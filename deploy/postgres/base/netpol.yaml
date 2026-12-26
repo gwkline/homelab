@@ -7,7 +7,7 @@ spec:
   podSelector: {}
   policyTypes: [Ingress, Egress]
 ---
-# CNPG operator: instance manager status API (8000) and metrics (9187).
+# Instance manager status API (8000) and metrics (9187).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -17,6 +17,7 @@ spec:
   podSelector:
     matchLabels:
       cnpg.io/cluster: pg-primary
+      cnpg.io/podRole: instance
   policyTypes: [Ingress]
   ingress:
     - from:
@@ -26,10 +27,17 @@ spec:
       ports:
         - { protocol: TCP, port: 8000 }
         - { protocol: TCP, port: 9187 }
+    - from:
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: pg-primary
+              cnpg.io/podRole: instance
+      ports:
+        - { protocol: TCP, port: 8000 }
 ---
 # Named SQL clients in agents, plus same-namespace peers for replication, plus
 # the in-namespace backup job. A new client is added here and gets its own
-# egress rule to pg-primary.
+# egress rule to the endpoint it uses.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -39,6 +47,7 @@ spec:
   podSelector:
     matchLabels:
       cnpg.io/cluster: pg-primary
+      cnpg.io/podRole: instance
   policyTypes: [Ingress]
   ingress:
     - from:
@@ -57,8 +66,9 @@ spec:
       ports:
         - { protocol: TCP, port: 5432 }
 ---
-# Instance egress: DNS and peers for replication. The Kubernetes API comes
-# from pg-primary-kube-api in deploy/policies/base/kube-api-egress.yaml.
+# Instance egress: DNS and peers for replication and instance-manager status.
+# The Kubernetes API comes from pg-primary-kube-api in
+# deploy/policies/base/kube-api-egress.yaml for both instances and poolers.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -68,6 +78,7 @@ spec:
   podSelector:
     matchLabels:
       cnpg.io/cluster: pg-primary
+      cnpg.io/podRole: instance
   policyTypes: [Egress]
   egress:
     - to:
@@ -81,6 +92,70 @@ spec:
         - { protocol: UDP, port: 53 }
         - { protocol: TCP, port: 53 }
     - to:
-        - podSelector: {}
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: pg-primary
+              cnpg.io/podRole: instance
+      ports:
+        - { protocol: TCP, port: 5432 }
+        - { protocol: TCP, port: 8000 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-pooler-ingress
+  namespace: database
+spec:
+  podSelector:
+    matchExpressions:
+      - key: cnpg.io/poolerName
+        operator: Exists
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cnpg-system
+      ports:
+        - { protocol: TCP, port: 9127 }
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: agents
+          podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values: [knowledge-ingest, knowledge-retrieval]
+      ports:
+        - { protocol: TCP, port: 5432 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-pooler-egress
+  namespace: database
+spec:
+  podSelector:
+    matchExpressions:
+      - key: cnpg.io/poolerName
+        operator: Exists
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: pg-primary
+              cnpg.io/podRole: instance
       ports:
         - { protocol: TCP, port: 5432 }

@@ -239,30 +239,24 @@ export const runRecoveryDrill = (
           ],
           repoRoot
         );
-        yield* runKubectlChecked(
-          [
-            "-n",
-            "external-secrets",
-            "rollout",
-            "status",
-            "deploy/external-secrets-webhook",
-            `--timeout=${POD_TIMEOUT}`,
-          ],
-          repoRoot,
-          POD_TIMEOUT_MS
-        );
-        yield* runKubectlChecked(
-          [
-            "-n",
-            "external-secrets",
-            "rollout",
-            "status",
-            "deploy/external-secrets",
-            `--timeout=${POD_TIMEOUT}`,
-          ],
-          repoRoot,
-          POD_TIMEOUT_MS
-        );
+        for (const deployment of [
+          "external-secrets-webhook",
+          "external-secrets-cert-controller",
+          "external-secrets",
+        ]) {
+          yield* runKubectlChecked(
+            [
+              "-n",
+              "external-secrets",
+              "rollout",
+              "status",
+              `deploy/${deployment}`,
+              `--timeout=${POD_TIMEOUT}`,
+            ],
+            repoRoot,
+            POD_TIMEOUT_MS
+          );
+        }
       })
     );
 
@@ -324,6 +318,19 @@ export const runRecoveryDrill = (
               expectHostSuccess(r, "helm upgrade policy-controller")
             )
           );
+        yield* runKubectlChecked(
+          [
+            "-n",
+            "cosign-system",
+            "patch",
+            "deployment/policy-controller-webhook",
+            "--type=merge",
+            "--patch-file",
+            "deploy/image-policy/webhook-spread.yaml",
+          ],
+          repoRoot,
+          PROXY_TIMEOUT_MS
+        );
         yield* hostExec
           .run({
             args: [hardenBundle, "--kubeconfig", kubeconfig],
@@ -457,7 +464,13 @@ export const runRecoveryDrill = (
           PROXY_TIMEOUT_MS
         );
         yield* runKubectlChecked(
-          ["apply", "-f", "deploy/tailscale/proxyclass.yaml"],
+          [
+            "apply",
+            "-f",
+            "deploy/tailscale/proxyclass.yaml",
+            "-f",
+            "deploy/tailscale/proxygroup.yaml",
+          ],
           repoRoot
         );
         yield* runKubectlChecked(
