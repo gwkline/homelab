@@ -8,3 +8,4 @@ spec:
   selector:
     matchLabels:
       app: hermes
+  unhealthyPodEvictionPolicy: AlwaysAllow

@@ -61,3 +61,4 @@ spec:
   selector:
     matchLabels:
       k8s-app: kube-dns
+  unhealthyPodEvictionPolicy: AlwaysAllow
