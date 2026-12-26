@@ -985,6 +985,8 @@ export const packageManagerProblems = (
 
 // CI's `validate` leaves the anti-slop gate to `check`, which runs this script.
 export const lintScriptProblems = (lint: string) =>
+  // `||` or `;` anywhere in the chain can swallow its failure.
+  !/\|\||;/u.test(lint) &&
   lint
     .split("&&")
     .some((command) => command.trim() === "node scripts/ci/ts-slop.ts")

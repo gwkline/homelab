@@ -58,6 +58,8 @@ it("the lint script must keep the anti-slop gate", () => {
   for (const lint of [
     "oxlint . && knip",
     "oxlint . && node scripts/ci/ts-slop.ts || true",
+    "oxlint . && node scripts/ci/ts-slop.ts && knip || true",
+    "oxlint . && node scripts/ci/ts-slop.ts && knip; true",
   ]) {
     expect(lintScriptProblems(lint)).toHaveLength(1);
   }
