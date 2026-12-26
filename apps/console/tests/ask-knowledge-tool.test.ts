@@ -1,8 +1,18 @@
 import { it } from "@effect/vitest";
-import { Effect, Schema } from "effect";
+import { AskRpcs } from "@homelab/api/ask";
+import { KubernetesFake } from "@homelab/k8s/fake";
+import { VictoriaMetricsFake } from "@homelab/victoriametrics/fake";
+import { Effect, Layer, Schema } from "effect";
+import { RpcTest } from "effect/rpc";
 import { assert, expect, vi } from "vitest";
 
+import { askHandlers } from "../server/src/ask/ask.ts";
 import { makeAskModel } from "../server/src/ask/model-request.ts";
+import { AskModel } from "../server/src/ask/model.ts";
+import { KnowledgeSearchFixture } from "../server/src/knowledge/knowledge-search-fixture.ts";
+import { LogSearchFixture } from "../server/src/logs/log-search-fixture.ts";
+import { MachinesState } from "../server/src/machines-state.ts";
+import { modelsFixture } from "../server/src/models-fixture.ts";
 
 const endpoint = "https://chat.test/v1/chat/completions";
 const current = {
@@ -22,6 +32,64 @@ const decodeBody = Schema.decodeUnknownEffect(
 );
 const decodeContext = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Unknown)
+);
+
+it.effect(
+  "keeps original citations when Knowledge refinement finds no hits",
+  () => {
+    const model = Layer.succeed(AskModel, {
+      ask: (request) =>
+        Effect.gen(function* () {
+          assert(request.searchKnowledge);
+          const refined = yield* request.searchKnowledge("fixture-no-matches");
+          expect(refined.evidence).toEqual(request.evidence);
+          expect(refined.coverage).toContain("Knowledge: 2 matching sources");
+          return {
+            model: "fixture-model",
+            reply: {
+              answer: "See the original document.",
+              citations: ["doc-1"],
+              proposal: null,
+            },
+            source: "homelab" as const,
+          };
+        }),
+      configured: true,
+      listModels: () =>
+        Effect.succeed({ macConfigured: false, macOnline: false, models: [] }),
+    });
+    return Effect.gen(function* () {
+      const client = yield* RpcTest.makeClient(AskRpcs);
+      const result = yield* client.AskHomelab({
+        history: [],
+        question: "Find docs about the Console",
+      });
+      expect(result).toMatchObject({
+        _tag: "answered",
+        coverage: expect.arrayContaining(["Knowledge: 2 matching sources"]),
+        evidence: [
+          { kind: "knowledge", label: "Knowledge search integration" },
+        ],
+      });
+    }).pipe(
+      Effect.provide(
+        askHandlers.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              model,
+              KnowledgeSearchFixture("available"),
+              LogSearchFixture,
+              MachinesState.layer.pipe(
+                Layer.provide(Layer.merge(KubernetesFake, VictoriaMetricsFake))
+              ),
+              modelsFixture(false)
+            )
+          )
+        )
+      ),
+      Effect.scoped
+    );
+  }
 );
 
 it.effect("runs one Knowledge tool call and answers with its results", () =>

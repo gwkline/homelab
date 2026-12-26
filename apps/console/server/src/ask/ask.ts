@@ -102,6 +102,9 @@ export const askHandlers = AskRpcs.toLayer(
         let { coverage, evidence } = context;
         const searchKnowledge = Effect.fnUntraced(function* (terms: string) {
           const result = yield* searchKnowledgeEvidence(terms, knowledgeSearch);
+          if (result.available && result.evidence.length === 0) {
+            return { coverage, evidence: modelEvidence(evidence) };
+          }
           coverage = coverage.map((item) =>
             item.startsWith("Knowledge:") ? result.coverage : item
           );
