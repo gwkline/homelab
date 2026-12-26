@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "esbuild server/ingest.ts server/retrieval.ts --bundle --platform=node --format=esm --outdir=dist --banner:js=\"import { createRequire as bundleCreateRequire } from 'node:module'; const require = bundleCreateRequire(import.meta.url);\"",
+    "build": "bun build --compile --aot --minify-syntax server/main.ts --outfile dist/knowledge",
     "test": "npm run build && vitest run --no-isolate",
     "eval": "node --experimental-strip-types eval/run-eval.ts",
     "typecheck": "tsc -p . --noEmit"
@@ -20,7 +20,6 @@
     "@homelab/domain": "0.1.0",
     "@types/node": "26.6.6",
     "effect": "4.2.1",
-    "esbuild": "0.28.2",
     "typescript": "7.0.2"
   }
 }

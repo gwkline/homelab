@@ -144,7 +144,7 @@ export const manifests = {
             automountServiceAccountToken: false,
             containers: [
               {
-                command: ["node", "dist/ingest.js"],
+                command: ["/usr/local/bin/knowledge", "ingest"],
                 env: [
                   {
                     name: "KNOWLEDGE_INGEST_DATABASE_URL",
@@ -314,7 +314,7 @@ export const manifests = {
             automountServiceAccountToken: false,
             containers: [
               {
-                command: ["node", "dist/retrieval.js"],
+                command: ["/usr/local/bin/knowledge", "retrieval"],
                 env: [
                   {
                     name: "KNOWLEDGE_RETRIEVAL_DATABASE_URL",
