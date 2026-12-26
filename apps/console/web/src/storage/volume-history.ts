@@ -165,13 +165,7 @@ export const VolumeHistory = Page.fragment(
         ? observationOf(volume, node)
         : undefined;
     const close = () => {
-      const route = h.props.route;
-      returnToVolume(
-        namespace,
-        claim,
-        node,
-        route._tag === "Storage" && route.search.returnTo === "volume-row"
-      );
+      returnToVolume(namespace, claim, node, h.props.route);
       return StorageMessage.ClearSelection();
     };
     const selected = AsyncResult.match(h.queries.history, {

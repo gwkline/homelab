@@ -101,6 +101,27 @@ const hasDistinctUsage = (
   return clusters.size > 1;
 };
 
+const diskUsageOf = (
+  members: readonly StorageVolume[],
+  node: string,
+  capacity: number | undefined
+) => {
+  let available: number | undefined;
+  let used: number | undefined;
+  for (const member of members) {
+    const reading = observationOf(member, node);
+    const free = validBytes(reading?.available, capacity);
+    const occupied = validBytes(reading?.used, capacity);
+    if (free !== undefined) {
+      available = Math.min(available ?? free, free);
+    }
+    if (occupied !== undefined) {
+      used = Math.max(used ?? occupied, occupied);
+    }
+  }
+  return { available, used };
+};
+
 export const summarizeMachineVolumes = (
   volumes: readonly StorageVolume[],
   node: string,
@@ -120,19 +141,12 @@ export const summarizeMachineVolumes = (
     }
     const observation = observationOf(volume, node);
     const diskCapacity = validBytes(observation?.capacity);
-    let diskAvailable: number | undefined;
-    let diskUsed: number | undefined;
-    for (const member of disk?.volumes ?? [volume]) {
-      const reading = observationOf(member, node);
-      const free = validBytes(reading?.available, diskCapacity);
-      const occupied = validBytes(reading?.used, diskCapacity);
-      if (free !== undefined) {
-        diskAvailable = Math.min(diskAvailable ?? free, free);
-      }
-      if (occupied !== undefined) {
-        diskUsed = Math.max(diskUsed ?? occupied, occupied);
-      }
-    }
+    const { available: diskAvailable, used: maxUsed } = diskUsageOf(
+      disk?.volumes ?? [volume],
+      node,
+      diskCapacity
+    );
+    let diskUsed = maxUsed;
     if (
       disk &&
       diskCapacity !== undefined &&

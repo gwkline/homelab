@@ -1,6 +1,8 @@
 import { Effect } from "effect";
 import { Component, Mount } from "effect/ui";
 
+import type { AppRoute } from "../registry/routes.ts";
+
 export const focusVolume = Mount.make("FocusVolume", {}, (node: HTMLElement) =>
   Effect.sync(() => node.focus()).pipe(Effect.as(Component.noop))
 );
@@ -11,8 +13,10 @@ export const returnToVolume = (
   namespace: string,
   claim: string,
   node: string | undefined,
-  preferRow: boolean
+  route: AppRoute
 ) => {
+  const preferRow =
+    route._tag === "Storage" && route.search.returnTo === "volume-row";
   requestAnimationFrame(() => {
     const page = document.querySelector<HTMLElement>(".storage-page");
     if (!page || page.querySelector("#storage-detail-title")) {
