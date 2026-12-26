@@ -34,6 +34,7 @@ for (const [path, query, property] of [
     await expect(page.locator("[data-filter]:focus")).toHaveCount(1);
     await page.keyboard.press("Escape");
     await expect(finder).toBeHidden();
+    await expect(edit).toBeFocused();
     await page.getByRole("button", { name: "Clear filters" }).click();
     await expect(edit).toHaveCount(0);
     if (query.includes("sort")) {
@@ -53,11 +54,14 @@ test("find a property and choose a value with the keyboard", async ({
   page,
 }, testInfo) => {
   await page.goto(`${console.url}/pods?sort=name`);
-  await page.getByText("Filters", { exact: true }).click();
+  await page.getByText("Filter", { exact: true }).click();
   const finder = page.getByRole("searchbox", {
     name: "Find a filter or value",
   });
   await expect(finder).toBeFocused();
+  await expect(page.locator(".filter-hits button").first()).toHaveText(
+    "Namespace"
+  );
   await finder.fill("a");
   const matches = page.locator(".filter-hits button");
   await finder.press("ArrowDown");
@@ -80,6 +84,13 @@ test("find a property and choose a value with the keyboard", async ({
   await finder.fill("sandbox");
   await finder.press("Enter");
   await expect(page).toHaveURL(/namespace=sandbox/u);
+  const chip = page
+    .locator(".collection-filter-chip")
+    .filter({ hasText: "Namespace" });
+  await expect(chip.locator(".filter-property")).toHaveText("Namespace");
+  await expect(chip.locator(".filter-operator")).toHaveText("is");
+  await expect(chip.locator(".filter-edit")).toHaveText("sandbox");
+  await expect(page.locator(".collection-toolbar-count")).toHaveText("1");
   await finder.fill("no-such-choice");
   await expect(page.getByText("No matching filters or values")).toBeVisible();
   await finder.press("Escape");
@@ -98,6 +109,44 @@ test("find a property and choose a value with the keyboard", async ({
     .click();
   await finder.fill("agent");
   await page.screenshot({ path: testInfo.outputPath("finder.png") });
+});
+
+test("tabbing out of the filter closes it without moving focus", async ({
+  console,
+  page,
+}) => {
+  await page.goto(`${console.url}/pods?namespace=sandbox`);
+  const edit = page.getByRole("button", {
+    name: "Edit filter Namespace sandbox",
+  });
+  const finder = page.getByRole("searchbox", {
+    name: "Find a filter or value",
+  });
+  await edit.press("Enter");
+  const namespace = page.getByRole("combobox", { name: "Namespace" });
+  await expect(namespace).toBeFocused();
+  await expect(finder).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(finder).toBeHidden();
+  await expect(page.getByText("Saved views", { exact: true })).toBeFocused();
+});
+
+test("clicking a checkbox label keeps the filter open", async ({
+  console,
+  page,
+}) => {
+  await page.goto(`${console.url}/workloads`);
+  await page.getByText("Filter", { exact: true }).click();
+  const finder = page.getByRole("searchbox", {
+    name: "Find a filter or value",
+  });
+  const labels = page.locator(".collection-toolbar-panel label");
+  await expect(finder).toBeFocused();
+  await labels.filter({ hasText: "Show infrastructure" }).click();
+  await expect(
+    page.getByRole("checkbox", { name: "Show infrastructure" })
+  ).toBeChecked();
+  await expect(finder).toBeVisible();
 });
 
 test("object identity survives changing another filter and long names wrap", async ({

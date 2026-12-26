@@ -30,7 +30,7 @@ import {
   panelRouteOf,
   sameRoute,
   showIssuesInNav,
-  toggleFullChat,
+  selectWorkspaceLayout,
 } from "./shell/workspace-state.ts";
 import {
   ChatWorkspace,
@@ -206,9 +206,8 @@ const AppNoDeps = AppDef.make({
       $.evolve({ paletteHighlight: 0, paletteQuery: value }),
     PanelOpened: ($) =>
       $.evolve({ fullChat: false, mobileMenuOpen: false, narrowChat: false }),
-    ToggleChat: ($) =>
-      $.evolve({ chatOpen: !$.model.chatOpen, fullChat: false }),
-    ToggleFullChat: ($) => $.evolve(toggleFullChat($.model.fullChat)),
+    SelectWorkspaceLayout: ($, { layout }) =>
+      $.evolve(selectWorkspaceLayout(layout)),
     ToggleMobileMenu: ($) =>
       $.evolve({ mobileMenuOpen: !$.model.mobileMenuOpen }),
     ToggleWorkspace: ($) =>

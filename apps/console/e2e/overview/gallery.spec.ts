@@ -53,7 +53,7 @@ for (const width of [320, 390, 1280]) {
     await page.setViewportSize({ height: 900, width });
     await page.goto(`${console.url}/gallery`);
     if (width >= 1280) {
-      await page.getByRole("button", { name: "Hide chat" }).click();
+      await page.getByRole("button", { exact: true, name: "Panel" }).click();
     }
     const layouts = page.getByRole("region", { name: "Page layouts" });
     await expect(layouts.locator(".page-layout")).toHaveCount(5);
@@ -68,7 +68,9 @@ for (const width of [320, 390, 1280]) {
     await search.fill("missing");
     await expect(layouts.getByText("No matching apps")).toBeVisible();
     await search.fill("knowledge");
-    await expect(layouts.getByText("Scaled to zero")).toBeVisible();
+    await expect(
+      layouts.locator(".status", { hasText: "Scaled to zero" })
+    ).toBeVisible();
     await search.fill("");
     const trigger = layouts.getByRole("button", {
       name: "knowledge-embedder-7c8d9e0f2",

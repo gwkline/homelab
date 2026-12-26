@@ -23,9 +23,10 @@ import { AskThread, exchange } from "./ask-thread.ts";
 import "./ask.css";
 
 const prompts = [
-  "Which machines need attention?",
-  "What do the logs say about crashy?",
-  "Summarize pod health",
+  "What needs attention right now?",
+  "Find runbooks for backup recovery",
+  "Which apps have recent errors or restarts?",
+  "How much storage and memory is free?",
 ];
 
 const followQuestion = Mount.make(
@@ -128,7 +129,7 @@ const Page = Html.component({
     status: { args: () => ({}), query: AskModelStatus },
   },
 }).make({
-  init: () => ({ draft: "", exchanges: [], expanded: false, selection: null }),
+  init: () => ({ draft: "", exchanges: [], expanded: true, selection: null }),
   update: {
     DraftChanged: ($, { value }) =>
       $.evolve({ draft: value.slice(0, maxAskText) }),
@@ -173,7 +174,6 @@ const Page = Html.component({
           ...(retry ? exchanges.slice(0, -1) : exchanges),
           { question, result: null },
         ],
-        expanded: retry || prompt !== undefined ? $.model.expanded : false,
       }).run(
         AskHomelab.make({ history, model, question, source }).pipe(
           Command.match({

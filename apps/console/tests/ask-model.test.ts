@@ -3,7 +3,8 @@ import { Effect, Fiber, Redacted, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { assert, expect, vi } from "vitest";
 
-import { makeAskModel, makeAskModelRegistry } from "../server/src/ask/model.ts";
+import { makeAskModel } from "../server/src/ask/model-request.ts";
+import { makeAskModelRegistry } from "../server/src/ask/model.ts";
 
 const current = {
   coverage: ["Metrics: no readings"],

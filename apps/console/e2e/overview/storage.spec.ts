@@ -122,7 +122,7 @@ test("Storage navigation, URL state, responsive views, themes and accessibility"
   await expect(page.getByText("No volumes match these filters.")).toBeVisible();
   await expect(page).toHaveURL(/filter=not-a-claim/u);
   await page.getByRole("textbox", { name: "Filter volumes" }).fill("");
-  await page.getByText("Filters", { exact: true }).click();
+  await page.getByText("Filter", { exact: true }).click();
   await page.getByLabel("Node scope").selectOption("agent-1");
   await expect(page).toHaveURL(/node=agent-1/u);
   await expect(

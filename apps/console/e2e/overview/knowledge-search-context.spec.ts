@@ -37,7 +37,7 @@ test("Knowledge search has no overflow and passes axe across themes and widths",
       }));
       expect(size.body).toBeLessThanOrEqual(size.viewport);
       if (width === 1280) {
-        await page.getByRole("button", { name: "Hide chat" }).click();
+        await page.getByRole("button", { exact: true, name: "Panel" }).click();
         const table = await page
           .locator(".knowledge-source-wide .table-viewport")
           .evaluate((element) => ({

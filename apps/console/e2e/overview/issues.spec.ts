@@ -27,7 +27,7 @@ test("Pod issues navigation, route filters, reload and Pod detail links", async 
   await expect(page).toHaveURL(/reason=restarting/u);
   await expect(page.locator(".issues-row")).toHaveCount(1);
   await page.getByRole("button", { name: "Clear filters" }).click();
-  await page.getByText("Filters", { exact: true }).click();
+  await page.getByText("Filter", { exact: true }).click();
   await page
     .getByRole("combobox", { name: "Namespace" })
     .selectOption("sandbox");

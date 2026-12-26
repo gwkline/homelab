@@ -20,18 +20,18 @@ const statusOf = (
   reading: Reading<unknown>
 ): { data: StatusKind; word: string } => {
   if (reading.state === "live") {
-    return { data: "ok", word: "live" };
+    return { data: "ok", word: "Live" };
   }
   if (reading.state === "reconnecting") {
-    return { data: "warn", word: "reconnecting" };
+    return { data: "warn", word: "Reconnecting" };
   }
   if (reading.state === "denied") {
-    return { data: "danger", word: "no access" };
+    return { data: "danger", word: "No access" };
   }
   if (reading.state === "down") {
-    return { data: "danger", word: "offline" };
+    return { data: "danger", word: "Offline" };
   }
-  return { data: "info", word: "connecting…" };
+  return { data: "info", word: "Connecting" };
 };
 
 const clockOf = (iso: string | null): string | null =>
@@ -57,20 +57,31 @@ export const ShellStatusbar = Html.component({
     const reading = readStream(h.queries.machines);
     const status = statusOf(reading);
     const asOf = clockOf(reading.asOf);
-    return h.header
-      .attrs({ "aria-label": "Machine feed status" })
+    const timeLabel = reading.state === "live" ? "Updated" : "Last known";
+    const timestamp = asOf === null ? null : `${timeLabel} ${asOf}`;
+    return h.div
+      .attrs({ "aria-label": "Machine feed status", role: "group" })
       .class("statusbar")
       .children(
         h.div.class("statusbar-inner").children(
           h.span
             .class("connection-label")
+            .attrs({
+              role: "status",
+              title:
+                timestamp === null ? undefined : `Machine feed · ${timestamp}`,
+            })
             .children(
-              h.span.children("Machine feed"),
-              Status(h, status.data, status.word)
+              h.span.class("sr-only").children("Machine feed: "),
+              Status(h, status.data, status.word),
+              timestamp === null
+                ? null
+                : h.span
+                    .class(
+                      reading.state === "live" ? "sr-only" : "status-last-known"
+                    )
+                    .children(` ${timestamp}`)
             ),
-          asOf === null
-            ? null
-            : h.span.class("status-asof").children(`as of ${asOf}`),
           h.div.class("statusbar-actions").children(
             h.button
               .attrs({

@@ -25,9 +25,9 @@ test("Chat keeps its draft through panel navigation", async ({
   await expect(main.getByRole("heading", { name: "T3 Code" })).toBeVisible();
   await expect(chat.getByRole("group", { name: "Chat views" })).toHaveCount(0);
   await expect(draft).toHaveValue("Which machines need attention?");
-  await page.getByRole("button", { name: "Hide chat" }).click();
+  await page.getByRole("button", { exact: true, name: "Panel" }).click();
   await expect(chat).toBeHidden();
-  await page.getByRole("button", { name: "Show chat" }).click();
+  await page.getByRole("button", { exact: true, name: "Split" }).click();
   await expect(draft).toHaveValue("Which machines need attention?");
   await page.screenshot({
     path: testInfo.outputPath("chat-split-desktop.png"),
@@ -59,8 +59,8 @@ test("Chat preserves panel history, scroll, and URL filters", async ({
   await panel.evaluate((node) => node.scrollTo(0, 200));
   const top = await panel.evaluate((node) => node.scrollTop);
   expect(top).toBeGreaterThan(0);
-  await page.getByRole("button", { name: "Hide chat" }).click();
-  await page.getByRole("button", { name: "Show chat" }).click();
+  await page.getByRole("button", { exact: true, name: "Panel" }).click();
+  await page.getByRole("button", { exact: true, name: "Split" }).click();
   await expect(page).toHaveURL(console.url);
   await expect.poll(() => panel.evaluate((node) => node.scrollTop)).toBe(top);
   await page.getByRole("link", { exact: true, name: "Machines" }).click();
@@ -173,7 +173,6 @@ test("drawer is accessible at phone sizes and desktop retains the sidebar", asyn
     "Automations",
     "Activity",
     "Issues",
-    "Knowledge",
     "Training",
     "Machines",
     "Network",
@@ -280,7 +279,9 @@ test("machine feed stays separate from search across header breakpoints", async 
   await page.goto(console.url);
   const feed = page.locator(".connection-label");
   await expect(feed).toContainText("Machine feed");
-  await expect(feed).toContainText("live");
+  await expect(feed).toContainText("Live");
+  await expect(feed).toHaveAttribute("title", /Updated /u);
+  await expect(feed.locator(".status-last-known")).toHaveCount(0);
   // oxlint-disable no-await-in-loop -- resize the same header around each breakpoint.
   for (const width of [320, 390, 720, 721, 896, 897, 1280, 1920]) {
     await page.setViewportSize({ height: 820, width });

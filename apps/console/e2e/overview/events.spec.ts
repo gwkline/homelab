@@ -40,7 +40,7 @@ test("Events timeline filters and links to current Pod issues", async ({
   );
   await expect(page.locator(".events-card")).toHaveCount(1);
   await page.goto(`${console.url}/events`);
-  await page.getByText("Filters", { exact: true }).click();
+  await page.getByText("Filter", { exact: true }).click();
 
   await page
     .getByRole("combobox", { name: "Event type" })

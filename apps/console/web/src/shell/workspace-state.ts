@@ -7,10 +7,20 @@ import { AppRoute } from "../registry/routes.ts";
 export const isChatRoute = (route: { readonly _tag: string }) =>
   route._tag === "Ask" || route._tag === "Models";
 
-export const toggleFullChat = (fullChat: boolean) => ({
-  chatOpen: true,
-  fullChat: !fullChat,
-  narrowChat: !fullChat,
+export const workspaceLayouts = ["Panel", "Split", "Chat"] as const;
+export type WorkspaceLayout = (typeof workspaceLayouts)[number];
+
+export const workspaceLayoutOf = (chatOpen: boolean, fullChat: boolean) => {
+  if (fullChat) {
+    return "Chat";
+  }
+  return chatOpen ? "Split" : "Panel";
+};
+
+export const selectWorkspaceLayout = (layout: WorkspaceLayout) => ({
+  chatOpen: layout !== "Panel",
+  fullChat: layout === "Chat",
+  narrowChat: layout === "Chat",
 });
 
 export const sameRoute = (left: AppRoute, right: AppRoute) =>
