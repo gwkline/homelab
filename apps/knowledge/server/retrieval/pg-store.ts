@@ -8,9 +8,9 @@
  * knowledge-ingest owns the schema. Until it has applied
  * `KNOWLEDGE_SCHEMA_VERSION`, search and readiness fail as unavailable.
  *
- * `source.sourceId` is the version-independent `document.id`;
- * `provenance.ingestionEventId` is the cited `document_version.id`. `tags`
- * are always empty and `version.commit` is null: the schema stores neither.
+ * GitHub citations identify their repository; other sources use `document.id`.
+ * `provenance.ingestionEventId` and `version.commit` come from the cited
+ * `document_version`. Tags are not stored.
  */
 
 import { Effect, Schema } from "effect";
@@ -43,6 +43,7 @@ import type {
   RetrievalStore,
   SearchOptions,
   SourceKind,
+  SourceRef,
 } from "./store.ts";
 import { RetrievalStoreError, StoreUnavailableError } from "./store.ts";
 
@@ -67,6 +68,7 @@ const TimestampSchema = Schema.Union([Schema.Date, Schema.String]);
 const MetadataRowSchema = Schema.Struct({
   anchors: Schema.Unknown,
   chunk_id: Schema.NonEmptyString,
+  commit_sha: Schema.NullOr(Schema.String),
   created_at: TimestampSchema,
   document_id: Schema.NonEmptyString,
   external_id: Schema.NonEmptyString,
@@ -78,6 +80,39 @@ const MetadataRowSchema = Schema.Struct({
   valid_to: Schema.NullOr(TimestampSchema),
   version_row_id: Schema.NonEmptyString,
 });
+
+const githubBlobPattern =
+  /^https:\/\/github\.com\/(?<sourceId>[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/blob\/(?<urlCommit>[a-fA-F0-9]{7,64})\/(?<urlPath>.+)$/u;
+
+const citationSource = (row: typeof MetadataRowSchema.Type): SourceRef => {
+  if (row.source === "git" && row.url !== null && row.commit_sha !== null) {
+    const { sourceId, urlCommit, urlPath } =
+      githubBlobPattern.exec(row.url)?.groups ?? {};
+    const encodedPath = row.external_id
+      .split("/")
+      .map(encodeURIComponent)
+      .join("/");
+    if (
+      sourceId !== undefined &&
+      /^[a-f0-9]{7,64}$/iu.test(row.commit_sha) &&
+      (row.valid_to !== null || urlCommit === row.commit_sha) &&
+      (urlPath === encodedPath || urlPath === row.external_id)
+    ) {
+      return {
+        kind: "github",
+        path: row.external_id,
+        sourceId,
+        url: `https://github.com/${sourceId}/blob/${row.commit_sha}/${encodedPath}`,
+      };
+    }
+  }
+  return {
+    kind: contractSourceKind(row.source),
+    path: row.external_id,
+    sourceId: row.document_id,
+    url: row.url,
+  };
+};
 
 const decodeMetadata = Schema.decodeUnknownSync(
   Schema.Array(MetadataRowSchema)
@@ -116,13 +151,15 @@ const buildMetadataQuery = (
   params: [chunkIds, sourceIds],
   text: `SELECT c.chunk_id, c.document_id, c.namespace, c.text, c.anchors,
        c.valid_to, d.title, d.url, d.source, d.external_id,
-       v.id AS version_row_id, v.created_at
+       v.id AS version_row_id, v.created_at, v.commit_sha
 FROM chunks c
 JOIN document d ON d.id = c.document_id
 JOIN document_version v ON v.id = c.version_id
 WHERE c.chunk_id = ANY($1::text[])
   AND d.deleted_at IS NULL
-  AND (cardinality($2::text[]) = 0 OR d.id = ANY($2))`,
+  AND (cardinality($2::text[]) = 0 OR d.id = ANY($2)
+       OR (d.source = 'git' AND d.url LIKE 'https://github.com/%'
+           AND (split_part(d.url, '/', 4) || '/' || split_part(d.url, '/', 5)) = ANY($2)))`,
 });
 
 export class PgRetrievalStore implements RetrievalStore {
@@ -218,15 +255,24 @@ export class PgRetrievalStore implements RetrievalStore {
         this.query(metadataQuery.text, metadataQuery.params)
       );
       const rows = decodeMetadata(metadata);
+      const { sourceIds } = options.filters;
       const byChunkId = new Map<string, ChunkRecord>();
       for (const [index, row] of rows.entries()) {
+        const source = citationSource(row);
+        if (
+          sourceIds.length > 0 &&
+          !sourceIds.includes(source.sourceId) &&
+          !sourceIds.includes(row.document_id)
+        ) {
+          continue;
+        }
         const context = `pg-store: citation row ${index}`;
         const anchors = Effect.runSync(
           parseAnchors(row.anchors, `${context} (${row.chunk_id})`)
         );
         const createdAt = iso(row.created_at);
         const version: DocumentVersion = {
-          commit: null,
+          commit: row.commit_sha,
           createdAt,
           status: row.valid_to === null ? "current" : "superseded",
           versionId: row.version_row_id,
@@ -241,12 +287,7 @@ export class PgRetrievalStore implements RetrievalStore {
             ingestedAt: createdAt,
             ingestionEventId: row.version_row_id,
           },
-          source: {
-            kind: contractSourceKind(row.source),
-            path: row.external_id,
-            sourceId: row.document_id,
-            url: row.url,
-          },
+          source,
           tags: [],
           text: row.text,
           title:

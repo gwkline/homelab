@@ -269,6 +269,46 @@ export const SOURCE_BY_ID_SQL = `SELECT source_id, kind, namespace, repo, ref, u
 FROM ${SOURCE_TABLE}
 WHERE source_id = $1`;
 
+// One writable statement: a namespace mismatch changes nothing, and readers
+// cannot see the source disappear before its citations are tombstoned.
+export const DELETE_SOURCE_SQL = `WITH removed AS (
+  DELETE FROM ${SOURCE_TABLE}
+  WHERE source_id = $1 AND namespace = $2
+    AND url IS NOT DISTINCT FROM $3 AND ref IS NOT DISTINCT FROM $4
+  RETURNING source_id, namespace, kind
+), tombstoned AS (
+  UPDATE document d SET deleted_at = now(), updated_at = now()
+  FROM removed s
+  WHERE d.namespace = s.namespace AND d.deleted_at IS NULL
+    AND (d.source = s.kind OR (s.kind = 'github' AND d.source = 'git')
+      OR (s.kind = 'web' AND d.source = 'url'))
+    AND s.source_id = (
+      SELECT i.source_id FROM ${DOCUMENT_TABLE} i
+      WHERE i.namespace = d.namespace AND i.external_id = d.external_id
+        AND i.content_hash = d.content_hash
+      ORDER BY i.published_at DESC, i.document_id DESC
+      LIMIT 1
+    )
+  RETURNING d.id
+), superseded AS (
+  UPDATE chunks c SET valid_to = now()
+  FROM tombstoned d WHERE c.document_id = d.id AND c.valid_to IS NULL
+), manifests AS (
+  DELETE FROM ${MANIFEST_TABLE} WHERE source_key = $5 AND EXISTS (SELECT 1 FROM removed)
+), ledger AS (
+  DELETE FROM ${DOCUMENT_TABLE} i USING removed s
+  WHERE i.source_id = s.source_id AND i.namespace = s.namespace
+), retired AS (
+  UPDATE ${INGEST_TABLE} j
+  SET status = 'dead', error = 'source deleted', finished_at = now(),
+    payload = payload #- '{documentVersion,content}'
+  FROM removed s
+  WHERE j.source_id = s.source_id AND j.namespace = s.namespace
+    AND j.status IN ('pending', 'retryable')
+)
+SELECT source_id, (SELECT count(*)::int FROM tombstoned) AS documents_tombstoned
+FROM removed`;
+
 /** Register a source row only when absent (never overwrites a richer row). */
 export const SOURCE_INSERT_IF_MISSING_SQL = `INSERT INTO ${SOURCE_TABLE}
   (source_id, kind, namespace, repo, ref, url, path)

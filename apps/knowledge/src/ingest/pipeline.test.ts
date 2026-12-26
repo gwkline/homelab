@@ -195,6 +195,7 @@ it("document-version jobs run chunk → embed → upsert and publish the ledger"
   assert.equal(sink.calls[0]?.content, "# Runbook\n\nRestart the node.");
   assert.equal(sink.calls[0]?.format, "markdown");
   assert.equal(sink.calls[0]?.source, "git");
+  assert.equal(sink.calls[0]?.commit, "abc123");
   // The ledger records the version (citation commit + event id provenance).
   const sources = await store.listSources();
   assert.equal(sources[0]?.documentCount, 1);
@@ -661,6 +662,7 @@ it.live("ingest: happy path writes the document model before chunks", () =>
     );
 
     const [begin, namespace, document, lookup, version] = stub.fake.queries();
+    assert.ok(version);
     assert.equal(begin?.text, "BEGIN");
     assert.equal(stub.fake.queries().at(-1)?.text, "COMMIT");
     assert.match(namespace?.text ?? "", /^INSERT INTO knowledge_namespace/u);
@@ -672,7 +674,7 @@ it.live("ingest: happy path writes the document model before chunks", () =>
       lookup?.text ?? "",
       /^SELECT id, document_id, version FROM document_version/u
     );
-    assert.match(version?.text ?? "", /^INSERT INTO document_version/u);
+    assert.match(version.text, /^INSERT INTO document_version/u);
     assert.match(
       stub.fake.queries().at(-2)?.text ?? "",
       /^UPDATE chunks\s+SET valid_to = now\(\)/u
@@ -688,10 +690,11 @@ it.live("ingest: happy path writes the document model before chunks", () =>
     ]);
     assert.equal(document?.parameters[6], sha256Content(PARAGRAPHS));
     assert.deepEqual(lookup?.parameters, ["v7"]);
-    assert.equal(version?.parameters[0], "v7");
-    assert.equal(version?.parameters[1], "doc-1");
-    assert.equal(version?.parameters[3], sha256Content(PARAGRAPHS));
-    assert.equal(version?.parameters.length, 4);
+    assert.equal(version.parameters[0], "v7");
+    assert.equal(version.parameters[1], "doc-1");
+    assert.equal(version.parameters[3], sha256Content(PARAGRAPHS));
+    assert.equal(version.parameters.length, 5);
+    assert.equal(version.parameters[4], null);
   })
 );
 
@@ -853,7 +856,7 @@ it.live(
         },
       ]);
       const outcome = yield* runIngest(
-        ingestDoc(),
+        ingestDoc({ commit: "a".repeat(40) }),
         yield* ingestConfig({ maxChars: 60 }),
         stub
       );
@@ -872,6 +875,7 @@ it.live(
         );
       assert.equal(generated?.parameters[0], "doc-1");
       assert.equal(generated?.parameters[2], sha256Content(PARAGRAPHS));
+      assert.equal(generated?.parameters[3], "a".repeat(40));
       for (const index of chunkUpsertIndices(stub.fake)) {
         const row = stub.fake.queries()[index]?.parameters ?? [];
         assert.equal(row[2], "v-generated");

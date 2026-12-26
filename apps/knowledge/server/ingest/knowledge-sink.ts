@@ -77,6 +77,7 @@ const withServerReason = <E>(error: E): E | Error =>
     : error;
 
 const PipelineDocumentSchema = Schema.Struct({
+  commit: Schema.optionalKey(Schema.NullOr(Schema.String)),
   content: Schema.String,
   documentId: Schema.NonEmptyString,
   externalId: Schema.NonEmptyString,

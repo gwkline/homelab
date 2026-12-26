@@ -1,0 +1,59 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: knowledge-reconcile
+  namespace: agents
+spec:
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 600
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app: knowledge-reconcile
+        spec:
+          automountServiceAccountToken: false
+          containers:
+            - command:
+                - /usr/local/bin/knowledge
+                - reconcile
+              env:
+                - name: KNOWLEDGE_INGEST_BASE_URL
+                  value: http://knowledge-ingest.agents.svc.cluster.local:3100
+                - name: KNOWLEDGE_INGEST_TOKEN_FILE
+                  value: /secrets/token
+              image: ghcr.io/gwkline/homelab/knowledge:latest
+              imagePullPolicy: Always
+              name: knowledge-reconcile
+              resources:
+                limits:
+                  memory: 128Mi
+                requests:
+                  cpu: 25m
+                  memory: 32Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+                readOnlyRootFilesystem: true
+              volumeMounts:
+                - mountPath: /secrets
+                  name: knowledge-token
+                  readOnly: true
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          volumes:
+            - name: knowledge-token
+              secret:
+                secretName: knowledge-api-token
+  schedule: "*/30 * * * *"
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 1

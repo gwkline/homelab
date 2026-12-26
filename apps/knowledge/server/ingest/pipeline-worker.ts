@@ -171,6 +171,7 @@ export const pipelineConfigFromEnv = (
 
 /** The normalized document the sink ingests. */
 export interface PipelineDocument {
+  commit?: string | null;
   content: string;
   documentId: string;
   externalId: string;
@@ -469,7 +470,9 @@ export const createPipelineHandler = (deps: PipelineDeps): JobHandler => {
         job.payload.documentVersion,
         job.jobId
       );
+      const commit = provenanceString(payload, "commitSha");
       const doc: PipelineDocument = {
+        commit,
         content: payload.content,
         documentId: payload.documentId,
         externalId: payload.externalId,
@@ -502,7 +505,7 @@ export const createPipelineHandler = (deps: PipelineDeps): JobHandler => {
         tags: [],
         title: payload.title ?? null,
         version: {
-          commit: provenanceString(payload, "commitSha"),
+          commit,
           versionId: payload.versionId,
         },
       });
@@ -572,6 +575,7 @@ export const createPipelineHandler = (deps: PipelineDeps): JobHandler => {
         });
       }
       const doc: PipelineDocument = {
+        commit: payload.version.commit,
         content,
         documentId,
         externalId: payload.externalId,

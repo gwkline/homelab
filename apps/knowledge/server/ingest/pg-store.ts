@@ -10,11 +10,13 @@
 import { Data, Effect, Result, Schema } from "effect";
 import { isSqlError } from "effect/sql/SqlError";
 
+import { deriveSourceKey, resolveGitSourceConfig } from "../../src/git/sync.ts";
 import type { SqlQuery } from "../postgres.ts";
 import {
   ACTIVE_SYNC_JOB_SQL,
   CLAIM_SQL,
   COMPLETE_SQL,
+  DELETE_SOURCE_SQL,
   ENQUEUE_JOB_SQL,
   FAIL_SQL,
   HEARTBEAT_SQL,
@@ -38,6 +40,7 @@ import {
 import type {
   ClaimedJob,
   ClaimRequest,
+  DeleteSourceResult,
   DocumentPayload,
   DocumentVersionPayload,
   EnqueueResult,
@@ -56,6 +59,7 @@ import {
   DocumentJobPayloadSchema,
   DocumentPayloadSchema,
   DocumentVersionPayloadSchema,
+  DeleteSourceResultSchema,
   IngestRequestInputSchema,
   JobKindSchema,
   JobOutcomeSchema,
@@ -613,6 +617,59 @@ export class PgIngestStore implements IngestStore {
       ...toSourceInput(decoded.success),
       namespace: decoded.success.namespace,
     };
+  }
+
+  async deleteSource(
+    sourceId: string,
+    namespace?: string
+  ): Promise<DeleteSourceResult> {
+    const source = await this.getSource(sourceId);
+    if (
+      source === null ||
+      (namespace !== undefined && namespace !== source.namespace)
+    ) {
+      throw new SourceNotFoundError(`unknown source: ${sourceId}`);
+    }
+    const resolved =
+      source.kind === "github" && source.url !== null
+        ? await Effect.runPromise(
+            Effect.result(
+              resolveGitSourceConfig({
+                namespace: source.namespace,
+                ref: source.ref ?? "main",
+                repositoryUrl: source.url,
+              })
+            )
+          )
+        : null;
+    const manifestKey =
+      resolved !== null && Result.isSuccess(resolved)
+        ? deriveSourceKey(resolved.success)
+        : null;
+    const [row] = await runQuery(this.query, DELETE_SOURCE_SQL, [
+      sourceId,
+      source.namespace,
+      source.url,
+      source.ref,
+      manifestKey,
+    ]);
+    if (row === undefined) {
+      throw new SourceNotFoundError(`unknown source: ${sourceId}`);
+    }
+    const result = decode(
+      DeleteSourceResultSchema,
+      {
+        deleted: true,
+        documentsTombstoned: row["documents_tombstoned"],
+        sourceId: row["source_id"],
+      },
+      "row",
+      "source deletion"
+    );
+    if (Result.isFailure(result)) {
+      throw result.failure;
+    }
+    return result.success;
   }
 
   async listSources(namespace?: string): Promise<SourceStatus[]> {

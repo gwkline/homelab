@@ -12,6 +12,7 @@ import {
 import type {
   ClaimedJob,
   ClaimRequest,
+  DeleteSourceResult,
   DocumentPayload,
   DocumentVersionPayload,
   EnqueueResult,
@@ -329,6 +330,47 @@ export const createMemoryIngestStore = (
       dropContent(row);
       row.workerId = null;
       return Promise.resolve(true);
+    },
+
+    deleteSource(
+      sourceId: string,
+      namespace?: string
+    ): Promise<DeleteSourceResult> {
+      const source = sources.get(sourceId);
+      if (
+        source === undefined ||
+        (namespace !== undefined && namespace !== source.namespace)
+      ) {
+        return Promise.reject(
+          new SourceNotFoundError(`unknown source: ${sourceId}`)
+        );
+      }
+      const tombstoned = new Set<string>();
+      for (const [key, doc] of documents) {
+        if (doc.namespace === source.namespace && doc.sourceId === sourceId) {
+          tombstoned.add(doc.externalId);
+          documents.delete(key);
+        }
+      }
+      const finishedAt = now();
+      for (const row of jobs.values()) {
+        if (
+          row.sourceId === sourceId &&
+          row.namespace === source.namespace &&
+          (row.status === "pending" || row.status === "retryable")
+        ) {
+          row.status = "dead";
+          row.error = "source deleted";
+          row.finishedAt = finishedAt;
+          dropContent(row);
+        }
+      }
+      sources.delete(sourceId);
+      return Promise.resolve({
+        deleted: true,
+        documentsTombstoned: tombstoned.size,
+        sourceId,
+      });
     },
 
     enqueueDocumentVersion(

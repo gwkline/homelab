@@ -252,6 +252,13 @@ export class SourceNotFoundError extends Data.TaggedError(
   }
 }
 
+export const DeleteSourceResultSchema = Schema.Struct({
+  deleted: Schema.Literal(true),
+  documentsTombstoned: Schema.Natural,
+  sourceId: Schema.NonEmptyString,
+});
+export type DeleteSourceResult = typeof DeleteSourceResultSchema.Type;
+
 export interface IngestStore {
   readonly backend: "memory" | "postgres";
   /**
@@ -296,6 +303,10 @@ export interface IngestStore {
     sourceId: string
   ) => Promise<(IngestSourceInput & { namespace: string }) | null>;
   getJob: (jobId: string) => Promise<IngestJobRecord | null>;
+  deleteSource: (
+    sourceId: string,
+    namespace?: string
+  ) => Promise<DeleteSourceResult>;
   listSources: (namespace?: string) => Promise<SourceStatus[]>;
   /**
    * Publish a version keyed by (namespace, source_id, external_id, version_id).

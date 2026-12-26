@@ -60,9 +60,15 @@ RETURNING id, version`,
 export const documentVersionInsertQuery = (
   input: DocumentVersionInput
 ): SchemaQuery => ({
-  params: [input.id, input.documentId, input.version, input.contentHash],
-  text: `INSERT INTO document_version (id, document_id, version, content_hash)
-VALUES ($1, $2, $3, $4)
+  params: [
+    input.id,
+    input.documentId,
+    input.version,
+    input.contentHash,
+    input.commit ?? null,
+  ],
+  text: `INSERT INTO document_version (id, document_id, version, content_hash, commit_sha)
+VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT (document_id, version) DO NOTHING
 RETURNING id`,
 });
@@ -74,9 +80,14 @@ RETURNING id`,
 export const documentVersionInsertGeneratedQuery = (
   input: DocumentVersionGeneratedInput
 ): SchemaQuery => ({
-  params: [input.documentId, input.version, input.contentHash],
-  text: `INSERT INTO document_version (document_id, version, content_hash)
-VALUES ($1, $2, $3)
+  params: [
+    input.documentId,
+    input.version,
+    input.contentHash,
+    input.commit ?? null,
+  ],
+  text: `INSERT INTO document_version (document_id, version, content_hash, commit_sha)
+VALUES ($1, $2, $3, $4)
 ON CONFLICT (document_id, version) DO NOTHING
 RETURNING id`,
 });
