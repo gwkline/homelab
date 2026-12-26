@@ -4,6 +4,7 @@ import { assert, it } from "vitest";
 import {
   groupVolumesByMachine,
   machineCapacityOf,
+  paginateMachineVolumes,
   summarizeMachineVolumes,
 } from "../web/src/storage/machine-volumes.ts";
 import { analyzeSharedDisks } from "../web/src/storage/shared-disk.ts";
@@ -116,6 +117,41 @@ it("counts shared disk readings once and adds separately reported capacity", () 
     capacity: 1000,
     percent: 60,
     used: 600,
+  });
+});
+
+it("paginates machine rows, including each assignment of a multi-machine volume", () => {
+  const a = volume("agents", "a", ["node-a", "node-b"]);
+  const b = volume("agents", "b", ["node-a"]);
+  const unassigned = volume("agents", "unassigned", []);
+  const groups = groupVolumesByMachine([unassigned, b, a]);
+  const settings = { dir: "asc", size: 2, sort: "claim", trends: [] } as const;
+  assert.deepEqual(paginateMachineVolumes(groups, { ...settings, page: 1 }), {
+    end: 2,
+    page: 1,
+    pageCount: 2,
+    start: 1,
+    total: 4,
+    visible: [["node-a", [a, b]]],
+  });
+  assert.deepEqual(paginateMachineVolumes(groups, { ...settings, page: 2 }), {
+    end: 4,
+    page: 2,
+    pageCount: 2,
+    start: 3,
+    total: 4,
+    visible: [
+      ["node-b", [a]],
+      [null, [unassigned]],
+    ],
+  });
+  assert.deepEqual(paginateMachineVolumes([], { ...settings, page: 3 }), {
+    end: 0,
+    page: 1,
+    pageCount: 1,
+    start: 0,
+    total: 0,
+    visible: [],
   });
 });
 

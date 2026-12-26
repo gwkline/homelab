@@ -1,8 +1,13 @@
-import type { StorageValue, StorageVolume } from "@homelab/api/storage";
+import type {
+  StorageTrendSeries,
+  StorageValue,
+  StorageVolume,
+} from "@homelab/api/storage";
 
 import type { analyzeSharedDisks } from "./shared-disk.ts";
 import { volumeKey } from "./shared-disk.ts";
-import { observationOf } from "./storage-page-def.ts";
+import type { StorageSort } from "./storage-page-def.ts";
+import { observationOf, pageCountOf, sortVolumes } from "./storage-page-def.ts";
 
 export const groupVolumesByMachine = (
   volumes: readonly StorageVolume[],
@@ -37,6 +42,48 @@ const validBytes = (value: StorageValue | undefined, limit = Infinity) =>
   value?._tag === "observed" && value.value >= 0 && value.value <= limit
     ? value.value
     : undefined;
+
+export const paginateMachineVolumes = (
+  groups: ReturnType<typeof groupVolumesByMachine>,
+  settings: {
+    readonly size: number;
+    readonly page: number;
+    readonly sort: StorageSort;
+    readonly dir: "asc" | "desc";
+    readonly trends: readonly StorageTrendSeries[];
+  }
+) => {
+  const { size, sort, dir, trends } = settings;
+  const total = groups.reduce(
+    (count, [, volumes]) => count + volumes.length,
+    0
+  );
+  const pageCount = pageCountOf(total, size);
+  const page = Math.min(settings.page, pageCount);
+  const start = (page - 1) * size;
+  const end = Math.min(start + size, total);
+  let offset = 0;
+  const visible: (readonly [string | null, readonly StorageVolume[]])[] = [];
+  for (const [node, volumes] of groups) {
+    const next = offset + volumes.length;
+    if (offset < end && next > start) {
+      const ordered = sortVolumes(volumes, sort, dir, trends, node);
+      visible.push([
+        node,
+        ordered.slice(Math.max(0, start - offset), end - offset),
+      ]);
+    }
+    offset = next;
+  }
+  return {
+    end,
+    page,
+    pageCount,
+    start: total === 0 ? 0 : start + 1,
+    total,
+    visible,
+  };
+};
 
 const sum = (total: number | undefined, value: number | undefined) =>
   total === undefined || value === undefined ? undefined : total + value;
