@@ -7,35 +7,43 @@ import { EventsPageDef } from "./events-page-def.ts";
 
 export const ActionAudit = EventsPageDef.fragment((h) => {
   const audit = readQuery(h.queries.audit);
+  if (audit.state === "down") {
+    return h.p
+      .class("audit-status")
+      .attr("role", "status")
+      .children("Action audit is unavailable.");
+  }
+  if (audit.data === null) {
+    return null;
+  }
+  if (audit.data.length === 0) {
+    return null;
+  }
   return h.section
-    .class("events-list")
+    .attrs({ "aria-label": "Console action audit" })
+    .class("audit-panel")
     .children(
-      h.h2.children("Console action audit"),
-      audit.state === "down"
-        ? h.p.attr("role", "status").children("Action audit is unavailable.")
-        : null,
-      audit.data === null && audit.state !== "down"
-        ? h.p.attr("role", "status").children("Loading action audit…")
-        : null,
-      audit.data?.length === 0
-        ? h.p.children("No Console actions recorded.")
-        : null,
-      audit.data?.length
-        ? h.ol.children(
-            audit.data.map((entry) =>
-              h.li
-                .key(`${entry.id}/${entry.phase}`)
-                .children(
-                  h.time
-                    .attr("datetime", entry.at)
-                    .children(localTimestamp(entry.at)),
-                  ` · ${entry.actor} · `,
-                  details(entry),
-                  ` · ${entry.phase}`
-                )
+      h.div
+        .class("audit-header")
+        .children(
+          h.h2.children("Console action audit"),
+          h.span.class("audit-count").children(String(audit.data.length))
+        ),
+      h.ol.class("audit-list").children(
+        audit.data.map((entry) =>
+          h.li
+            .key(`${entry.id}/${entry.phase}`)
+            .class("audit-item")
+            .children(
+              h.time
+                .attr("datetime", entry.at)
+                .children(localTimestamp(entry.at)),
+              ` · ${entry.actor} · `,
+              details(entry),
+              ` · ${entry.phase}`
             )
-          )
-        : null
+        )
+      )
     );
 });
 

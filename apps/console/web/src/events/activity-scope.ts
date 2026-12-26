@@ -1,6 +1,18 @@
+import type { TimelineEvent } from "@homelab/api/events";
+
 import type { AppRoute } from "../registry/routes.ts";
 
 type Search = Extract<AppRoute, { _tag: "Events" }>["search"];
+
+export interface SubjectSummary {
+  readonly count: number;
+  readonly involved: string;
+  readonly kind: string;
+  readonly name: string;
+  readonly namespace: string | null;
+  readonly reports: number;
+  readonly warnings: number;
+}
 
 const subjects: Readonly<Record<string, string>> = {
   CronJob: "Schedule",
@@ -44,4 +56,35 @@ export const activityScope = (search: Search) => {
       ? [{ id: "objectUid", label: "Object UID", value: objectUid }]
       : []),
   ];
+};
+
+export const summarizeSubjects = (
+  events: readonly TimelineEvent[]
+): readonly SubjectSummary[] => {
+  const byKey = new Map<string, SubjectSummary>();
+  for (const event of events) {
+    const involved = `${event.involvedKind}/${event.involvedName}`;
+    const key = `${involved}@${event.involvedNamespace ?? "_cluster"}`;
+    const prev = byKey.get(key);
+    const warnings = (prev?.warnings ?? 0) + (event.type === "Warning" ? 1 : 0);
+    const reports = (prev?.reports ?? 0) + (event.count ?? 1);
+    byKey.set(key, {
+      count: (prev?.count ?? 0) + 1,
+      involved,
+      kind: event.involvedKind,
+      name: event.involvedName,
+      namespace: event.involvedNamespace,
+      reports,
+      warnings,
+    });
+  }
+  return [...byKey.values()]
+    .toSorted(
+      (a, b) =>
+        b.warnings - a.warnings ||
+        b.reports - a.reports ||
+        b.count - a.count ||
+        a.name.localeCompare(b.name)
+    )
+    .slice(0, 5);
 };

@@ -8,9 +8,11 @@ export const EventsRoute = Route.make("/events", {
     filter: Schema.optional(Schema.String),
     interval: Schema.optional(Schema.String),
     involved: Schema.optional(Schema.String),
+    kind: Schema.optional(Schema.String),
     namespace: Schema.optional(Schema.String),
     objectNamespace: Schema.optional(Schema.String),
     objectUid: Schema.optional(Schema.String),
+    selected: Schema.optional(Schema.String),
     type: Schema.optional(Schema.Literals(["Warning", "Normal"])),
   },
 });

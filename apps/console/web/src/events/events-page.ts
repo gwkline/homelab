@@ -1,6 +1,5 @@
-// slop: the event timeline keeps its typed filter projection and card navigation together.
 import type { EventsWatch } from "@homelab/api/events";
-import { CollectionToolbar } from "@homelab/design/CollectionToolbar";
+import { EmptyState } from "@homelab/design/EmptyState";
 import { PageHeader } from "@homelab/design/PageHeader";
 import { PageLayout } from "@homelab/design/PageLayout";
 import { Layer } from "effect";
@@ -10,11 +9,12 @@ import { readStream } from "../data/reading.ts";
 import { AuditQueries } from "../list-action-audit.ts";
 import { AppRoute } from "../registry/routes.ts";
 import { ActionAudit } from "./action-audit.ts";
-import { activityScope } from "./activity-scope.ts";
 import { ActivityStrip } from "./activity-strip.ts";
 import { withinInterval } from "./activity-window.ts";
-import { eventCard, matchesActivity } from "./event-card.ts";
+import { EventCard, matchesActivity } from "./event-card.ts";
+import { EventInspector } from "./event-inspector.ts";
 import { EventsClientLive } from "./events-client.ts";
+import { EventsFilters } from "./events-filters.ts";
 import { EventsPageDef } from "./events-page-def.ts";
 import { WatchEvents } from "./queries.ts";
 
@@ -32,6 +32,7 @@ const statusText = (watch: EventsWatch) => {
 };
 const routeFilter = (route: AppRoute) =>
   route._tag === "Events" ? route.search : {};
+
 const eventsFor = (
   watch: EventsWatch,
   search: ReturnType<typeof routeFilter>
@@ -39,6 +40,7 @@ const eventsFor = (
   watch.events.filter(
     (event) =>
       (search.type === undefined || event.type === search.type) &&
+      (search.kind === undefined || event.involvedKind === search.kind) &&
       (search.namespace === undefined ||
         event.namespace === search.namespace) &&
       (search.objectNamespace === undefined ||
@@ -51,179 +53,108 @@ const eventsFor = (
           .includes(search.involved.toLocaleLowerCase())) &&
       (search.filter === undefined || matchesActivity(event, search.filter))
   );
-// slop: the event view combines five independent, URL-scoped filter dimensions.
+
 const Events = Page.fragment((h, watch: EventsWatch, route: AppRoute) => {
   const search = routeFilter(route);
   const namespaces = [
     ...new Set(watch.events.map((event) => event.namespace)),
   ].toSorted();
-  const matching = eventsFor(watch, search);
-  const events = withinInterval(matching, search.interval);
-  const scope = activityScope(search);
-  const controls = CollectionToolbar(h, {
-    active: [
-      ...(search.filter
-        ? [{ id: "filter", label: "Search", value: search.filter }]
-        : []),
-      ...(search.namespace
-        ? [{ id: "namespace", label: "Namespace", value: search.namespace }]
-        : []),
-      ...(search.type
-        ? [{ id: "type", label: "Type", value: search.type }]
-        : []),
-      ...scope,
-    ],
-    filters: h.div.class("events-controls").children(
-      h.label.children(
-        h.span.children("Namespace"),
-        h.select
-          .attr("data-filter", "namespace")
-          .attrs({ "aria-label": "Namespace" })
-          .value(search.namespace ?? "")
-          .on("change", ({ value }) => ({
-            _tag: "SearchChanged" as const,
-            namespace: value || undefined,
-          }))
-          .children(
-            h.option.attrs({ value: "" }).children("All namespaces"),
-            ...(search.namespace && !namespaces.includes(search.namespace)
-              ? [
-                  h.option
-                    .attrs({ value: search.namespace })
-                    .children(search.namespace),
-                ]
-              : []),
-            ...namespaces.map((ns) =>
-              h.option.attrs({ value: ns }).children(ns)
-            )
-          )
-      ),
-      h.label.children(
-        h.span.children("Type"),
-        h.select
-          .attr("data-filter", "type")
-          .attrs({ "aria-label": "Event type" })
-          .value(search.type ?? "")
-          .on("change", ({ value }) => ({
-            _tag: "SearchChanged" as const,
-            type: value === "Warning" || value === "Normal" ? value : undefined,
-          }))
-          .children(
-            h.option.attrs({ value: "" }).children("All types"),
-            h.option.attrs({ value: "Warning" }).children("Warnings"),
-            h.option.attrs({ value: "Normal" }).children("Normal")
-          )
-      ),
-      h.label.children(
-        h.span.children("Involved object"),
-        h.input
-          .attrs({
-            "data-filter": "involved",
-            placeholder: "Kind/name",
-            type: "search",
-            value: search.involved ?? "",
-          })
-          .on("input", ({ value }) => ({
-            _tag: "SearchChanged" as const,
-            involved: value || undefined,
-            objectUid: undefined,
-          }))
-      ),
-      ...(["objectNamespace", "objectUid"] as const).map((key) =>
-        search[key] === undefined
-          ? null
-          : h.label.children(
-              h.span.children(
-                key === "objectUid" ? "Object UID" : "Object namespace"
-              ),
-              h.input
-                .attrs({ "data-filter": key, type: "text", value: search[key] })
-                .on("input", ({ value }) => ({
-                  _tag: "SearchChanged" as const,
-                  ...(key === "objectNamespace"
-                    ? { objectUid: undefined }
-                    : {}),
-                  [key]: value || undefined,
-                }))
-            )
-      )
-    ),
-    id: "events-filter",
-    label: "Search Events",
-    onClear: () => ({
-      _tag: "SearchChanged" as const,
-      filter: undefined,
-      interval: undefined,
+  const kinds = [
+    ...new Set(watch.events.map((event) => event.involvedKind)),
+  ].toSorted();
+  const scopeForSeverity = withinInterval(
+    eventsFor(watch, { ...search, type: undefined }),
+    search.interval
+  );
+  const scopeForSubjects = withinInterval(
+    eventsFor(watch, {
+      ...search,
       involved: undefined,
-      namespace: undefined,
       objectNamespace: undefined,
       objectUid: undefined,
-      type: undefined,
     }),
-    onRemove: (id) => {
-      if (id === "filter") {
-        return { _tag: "SearchChanged" as const, filter: undefined };
-      }
-      if (id === "namespace") {
-        return { _tag: "SearchChanged" as const, namespace: undefined };
-      }
-      if (id === "type") {
-        return { _tag: "SearchChanged" as const, type: undefined };
-      }
-      if (id === "involved" && scope.length === 1) {
-        return {
-          _tag: "SearchChanged" as const,
-          involved: undefined,
-          objectNamespace: undefined,
-          objectUid: undefined,
-        };
-      }
-      if (id === "involved") {
-        return { _tag: "SearchChanged" as const, involved: undefined };
-      }
-      return id === "objectUid"
-        ? { _tag: "SearchChanged" as const, objectUid: undefined }
-        : { _tag: "SearchChanged" as const, objectNamespace: undefined };
-    },
-    onSearch: (value) => ({
-      _tag: "SearchChanged" as const,
-      filter: value || undefined,
-    }),
-    placeholder: "Search activity",
-    savedViews: h.children.savedViews(),
-    search: search.filter ?? "",
-  });
+    search.interval
+  );
+  const matching = eventsFor(watch, search);
+  const events = withinInterval(matching, search.interval);
+  const selected = events.find((event) => event.uid === search.selected);
+  const statusPrefix = watch.status === "live" ? "" : `${statusText(watch)} · `;
+
   return PageLayout(h, {
     body: h.div.class("events-stream").children(
       ActionAudit(h),
-      ActivityStrip(h, matching, search.interval),
-      h.p
-        .attrs({ "aria-live": "polite", role: "status" })
-        .class("events-freshness")
-        .children(
-          `${watch.status === "live" ? "" : `${statusText(watch)} · `}${events.length} of ${watch.events.length} events`
-        ),
-      events.length === 0
+      ActivityStrip(h, {
+        allMatching: matching,
+        displayedCount: events.length,
+        scopeForSeverity,
+        scopeForSubjects,
+        search,
+        statusPrefix,
+        totalCount: watch.events.length,
+      }),
+      search.selected && !selected
         ? h.p
+            .class("events-selection-notice")
             .attrs({ role: "status" })
-            .class("events-empty")
-            .children(
+            .children("The selected event is no longer in this view.")
+        : null,
+      events.length === 0
+        ? EmptyState(h, {
+            action:
+              watch.events.length > 0
+                ? {
+                    label: "Clear filters",
+                    onClick: {
+                      _tag: "SearchChanged",
+                      filter: undefined,
+                      interval: undefined,
+                      involved: undefined,
+                      kind: undefined,
+                      namespace: undefined,
+                      objectNamespace: undefined,
+                      objectUid: undefined,
+                      type: undefined,
+                    },
+                  }
+                : undefined,
+            icon: "activity",
+            reason:
               watch.events.length === 0
                 ? "No retained events."
-                : "No events match these filters."
-            )
+                : "No events match these filters.",
+          })
         : h.div
             .class("events-list")
-            .children(events.map((event) => eventCard(h, event)))
+            .children(
+              events.map((event) =>
+                EventCard(h, event, event.uid === selected?.uid)
+              )
+            )
     ),
-    layout: "collection",
+    layout: "inspector",
+    supporting: selected ? EventInspector(h, selected, events) : null,
     title: "Activity",
-    toolbar: controls,
+    toolbar: EventsFilters(h, { kinds, namespaces, search }),
   });
 });
+
 const EventsPage = Page.make({
   init: () => ({}),
   update: {
+    Inspect: ($, { selected }) => {
+      const { route } = $.props;
+      if (route._tag !== "Events") {
+        return $.model;
+      }
+      return $.run(
+        Router.patchSearch(
+          AppRoute,
+          route,
+          { selected },
+          { history: "replace" }
+        ).pipe(Command.asNoop)
+      );
+    },
     SearchChanged: ($, next) => {
       const { route } = $.props;
       if (route._tag !== "Events") {
@@ -233,7 +164,7 @@ const EventsPage = Page.make({
         Router.patchSearch(
           AppRoute,
           route,
-          { ...route.search, ...next },
+          { ...route.search, ...next, selected: undefined },
           { history: "push" }
         ).pipe(Command.asNoop)
       );
@@ -290,6 +221,7 @@ const EventsPage = Page.make({
     );
   },
 });
+
 export const EventsPageLive = EventsPage.pipe(
   Component.provide([
     AuditQueries,
