@@ -28,7 +28,7 @@ import os
 import re
 import sys
 
-LOCAL = os.environ.get("GAVIN_VOICE_LOCAL", "/Users/gkline/git-dev/gavin-voice-local")
+LOCAL = os.environ.get("GAVIN_VOICE_LOCAL", os.path.expanduser("~/git-dev/gavin-voice-local"))
 BASE = f"{LOCAL}/models/Qwen2.5-7B-Instruct-4bit"
 
 # Fixed neutral prompts (channel-conditioned training forms, synthetic).

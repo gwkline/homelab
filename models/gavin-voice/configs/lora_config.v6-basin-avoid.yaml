@@ -31,8 +31,8 @@
 # documented extension is a half-lr (3.5e-6) resume — noting
 # --resume-adapter-file RESTARTS the iteration counter, so the chain's
 # TARGET_ITERS must be set to the resumed schedule.
-model: /Users/gkline/git-dev/gavin-voice-local/models/Qwen2.5-7B-Instruct-4bit
-data: /Users/gkline/git-dev/gavin-voice-local/data
+model: ./models/Qwen2.5-7B-Instruct-4bit
+data: ./data
 fine_tune_type: lora
 num_layers: 16
 batch_size: 2

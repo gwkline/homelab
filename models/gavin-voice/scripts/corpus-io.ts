@@ -1,7 +1,10 @@
+import { homedir } from "node:os";
+import nodePath from "node:path";
+
 import { Config, Data, Effect, FileSystem } from "effect";
 
 export const corpusRoot = Config.String("GAVIN_VOICE_LOCAL").pipe(
-  Config.withDefault("/Users/gkline/git-dev/gavin-voice-local")
+  Config.withDefault(nodePath.join(homedir(), "git-dev", "gavin-voice-local"))
 );
 
 // Python's str.isspace includes the four information separators, but not BOM.

@@ -358,6 +358,46 @@ export const manifests = {
       apiVersion: "networking.k8s.io/v1",
       kind: "NetworkPolicy",
       metadata: {
+        name: "allow-email-triage-to-email-classifier",
+        namespace: "email-agent",
+      },
+      spec: {
+        ingress: [
+          {
+            from: [
+              {
+                namespaceSelector: {
+                  matchLabels: {
+                    "kubernetes.io/metadata.name": "agents",
+                  },
+                },
+                podSelector: {
+                  matchLabels: {
+                    app: "email-triage",
+                  },
+                },
+              },
+            ],
+            ports: [
+              {
+                port: 8080,
+                protocol: "TCP",
+              },
+            ],
+          },
+        ],
+        podSelector: {
+          matchLabels: {
+            app: "email-classifier",
+          },
+        },
+        policyTypes: ["Ingress"],
+      },
+    },
+    {
+      apiVersion: "networking.k8s.io/v1",
+      kind: "NetworkPolicy",
+      metadata: {
         name: "default-deny-egress",
         namespace: "email-agent",
       },
