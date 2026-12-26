@@ -194,6 +194,39 @@ describe("host runtime safety", () => {
     expect(refreshRules()).toBe("flush set inet work_docker work_pod\n");
   });
 
+  it.each([
+    { guestSsh: false, ports: "2376, 2377" },
+    { guestSsh: true, ports: "2376, 2377, 2222" },
+  ])(
+    "leaves host SSH to the host firewall (guest SSH: $guestSsh)",
+    ({ guestSsh, ports }) => {
+      const config = guestSsh ? desktop() : fixture();
+      const address = guestSsh ? "10.42.1.1" : "10.42.0.1";
+      const text = network({ ...config, address }, 900, 901);
+
+      expect(text).toContain(`add table inet work_docker
+delete table inet work_docker
+table inet work_docker {
+ set work_pod { type ipv4_addr; flags timeout; timeout 15s; }`);
+      expect(text)
+        .toContain(` chain input { type filter hook input priority -10; policy accept;
+   ip daddr ${address} tcp dport { ${ports} } ip saddr @work_pod accept
+   ip daddr ${address} tcp dport { ${ports} } drop
+ }
+ chain output { type filter hook output priority -10; policy accept;
+   ip daddr 127.0.0.1 tcp dport @bridge_ports meta skuid != 901 reject
+   meta skuid 901 jump proxy_out
+   meta skuid 900 jump vm_out
+ }`);
+    }
+  );
+
+  it("rejects wildcard binds that would not match the ingress filter", async () => {
+    await expect(
+      run(checked({ ...fixture(), address: "0.0.0.0" }))
+    ).rejects.toThrow("invalid filesystem UUID or IPv4 configuration");
+  });
+
   it("keeps the VM sandbox, budgets and read-only source binds with the new entrypoint", () => {
     const config = fixture();
     const unit = vmUnit(config);

@@ -86,6 +86,7 @@ const checkBudget = Effect.fnUntraced(function* checkBudget(config: Config) {
       config.uuid
     ) ||
     !isIPv4(config.address) ||
+    config.address === "0.0.0.0" ||
     !ipv4Network(config.pod_cidr)
   ) {
     return yield* Effect.fail(
