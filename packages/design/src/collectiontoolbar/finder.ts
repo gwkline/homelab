@@ -129,6 +129,18 @@ const bindDismissal = (
     },
     { signal }
   );
+  disclosure.addEventListener(
+    "focusout",
+    ({ relatedTarget }) => {
+      if (
+        disclosure.open &&
+        !(relatedTarget instanceof Node && disclosure.contains(relatedTarget))
+      ) {
+        disclosure.open = false;
+      }
+    },
+    { signal }
+  );
   root.addEventListener("keydown", (event) => {
     const panel =
       event.target instanceof Element ? event.target.closest("details") : null;

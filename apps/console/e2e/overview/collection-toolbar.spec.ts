@@ -111,6 +111,26 @@ test("find a property and choose a value with the keyboard", async ({
   await page.screenshot({ path: testInfo.outputPath("finder.png") });
 });
 
+test("tabbing out of the filter closes it without moving focus", async ({
+  console,
+  page,
+}) => {
+  await page.goto(`${console.url}/pods?namespace=sandbox`);
+  const edit = page.getByRole("button", {
+    name: "Edit filter Namespace sandbox",
+  });
+  const finder = page.getByRole("searchbox", {
+    name: "Find a filter or value",
+  });
+  await edit.press("Enter");
+  const namespace = page.getByRole("combobox", { name: "Namespace" });
+  await expect(namespace).toBeFocused();
+  await expect(finder).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(finder).toBeHidden();
+  await expect(page.getByText("Saved views", { exact: true })).toBeFocused();
+});
+
 test("object identity survives changing another filter and long names wrap", async ({
   console,
   page,
