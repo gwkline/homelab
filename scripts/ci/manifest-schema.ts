@@ -531,12 +531,6 @@ const Deployment = resource("apps/v1", "Deployment", {
     ...workloadFields,
   }),
 });
-const PodDisruptionBudget = resource("policy/v1", "PodDisruptionBudget", {
-  spec: Schema.Union([
-    Struct({ maxUnavailable: Int, selector: Selector }),
-    Struct({ minAvailable: Schema.Union([Int, String]), selector: Selector }),
-  ]),
-});
 const Lease = resource("coordination.k8s.io/v1", "Lease", {});
 const StatefulSet = resource("apps/v1", "StatefulSet", {
   spec: Struct({
@@ -722,7 +716,6 @@ const Manifest = Schema.Union([
   PersistentVolume,
   PersistentVolumeClaim,
   StorageClass,
-  PodDisruptionBudget,
   LonghornRecurringJob,
   Namespace,
   ServiceAccount,
