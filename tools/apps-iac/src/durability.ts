@@ -11,6 +11,15 @@ const knownDeploymentPins = new Set([
   "agents/chat-model:chat-model-weights",
   "agents/console:console-model-feedback",
 ]);
+// Budgets that intentionally select pods this repo never renders: the
+// k3s-managed CoreDNS deployment and the CNPG operator's pooler
+// deployments. Their selectors and replica counts can only be validated
+// against the live cluster, not the rendered stack.
+const knownExternalBudgets = new Set([
+  "kube-system/coredns",
+  "database/pg-primary-pooler-ro",
+  "database/pg-primary-pooler-rw",
+]);
 
 const fields = (value: unknown): Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
@@ -184,6 +193,9 @@ export const disruptionBudgetViolations = (objects: readonly KubeObject[]) => {
   for (const budget of objects.filter(
     ({ kind }) => kind === "PodDisruptionBudget"
   )) {
+    if (knownExternalBudgets.has(name(budget))) {
+      continue;
+    }
     const spec = fields(budget["spec"]);
     const matches = workloads.filter(
       ({ labels, object }) =>

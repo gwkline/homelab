@@ -8,6 +8,7 @@ spec:
   selector:
     matchLabels:
       app: knowledge-embedder
+  unhealthyPodEvictionPolicy: AlwaysAllow
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget
@@ -19,3 +20,4 @@ spec:
   selector:
     matchLabels:
       app: knowledge-retrieval
+  unhealthyPodEvictionPolicy: AlwaysAllow

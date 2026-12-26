@@ -150,6 +150,24 @@ it("requires budgets to select same-namespace pod templates and permit a disrupt
   ]);
 });
 
+it("exempts budgets that select externally managed pods", () => {
+  const external = (budgetName: string): KubeObject => ({
+    apiVersion: "policy/v1",
+    kind: "PodDisruptionBudget",
+    metadata: { name: budgetName, namespace: "kube-system" },
+    spec: {
+      minAvailable: 1,
+      selector: { matchLabels: { "k8s-app": "kube-dns" } },
+    },
+  });
+  expect(disruptionBudgetViolations([external("coredns")])).toEqual([]);
+  expect(
+    disruptionBudgetViolations([external("coredns"), external("coredns-copy")])
+  ).toEqual([
+    "PodDisruptionBudget kube-system/coredns-copy selector matches no pod templates",
+  ]);
+});
+
 it("reports no violations without rendered objects", () => {
   expect(localStorageViolations([])).toEqual([]);
   expect(podSchedulingViolations([])).toEqual([]);

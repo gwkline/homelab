@@ -553,7 +553,8 @@ const DaemonSet = resource("apps/v1", "DaemonSet", {
 });
 const PodDisruptionBudget = resource("policy/v1", "PodDisruptionBudget", {
   spec: Struct({
-    maxUnavailable: NamedPort,
+    maxUnavailable: optional(NamedPort),
+    minAvailable: optional(NamedPort),
     selector: Selector,
     unhealthyPodEvictionPolicy: Schema.Literals([
       "IfHealthyBudget",
@@ -716,14 +717,6 @@ const StorageClass = resource("storage.k8s.io/v1", "StorageClass", {
   volumeBindingMode: optional(
     Schema.Literals(["Immediate", "WaitForFirstConsumer"])
   ),
-});
-
-const PodDisruptionBudget = resource("policy/v1", "PodDisruptionBudget", {
-  spec: Struct({
-    maxUnavailable: optional(Schema.Union([Int, String])),
-    minAvailable: optional(Schema.Union([Int, String])),
-    selector: Selector,
-  }),
 });
 
 const LonghornRecurringJob = resource("longhorn.io/v1beta2", "RecurringJob", {
