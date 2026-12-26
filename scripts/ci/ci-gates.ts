@@ -985,7 +985,9 @@ export const packageManagerProblems = (
 
 // CI's `validate` leaves the anti-slop gate to `check`, which runs this script.
 export const lintScriptProblems = (lint: string) =>
-  lint.includes("&& node scripts/ci/ts-slop.ts &&")
+  lint
+    .split("&&")
+    .some((command) => command.trim() === "node scripts/ci/ts-slop.ts")
     ? []
     : ["package.json lint must run scripts/ci/ts-slop.ts"];
 

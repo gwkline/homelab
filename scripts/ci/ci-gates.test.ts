@@ -48,10 +48,19 @@ it("the Bun CLI lockfile must lock the pinned version", () => {
 });
 
 it("the lint script must keep the anti-slop gate", () => {
-  expect(
-    lintScriptProblems("oxlint . && node scripts/ci/ts-slop.ts && knip")
-  ).toStrictEqual([]);
-  expect(lintScriptProblems("oxlint . && knip")).toHaveLength(1);
+  for (const lint of [
+    "oxlint . && node scripts/ci/ts-slop.ts && knip",
+    "oxlint . && node scripts/ci/ts-slop.ts",
+    "node scripts/ci/ts-slop.ts && knip",
+  ]) {
+    expect(lintScriptProblems(lint)).toStrictEqual([]);
+  }
+  for (const lint of [
+    "oxlint . && knip",
+    "oxlint . && node scripts/ci/ts-slop.ts || true",
+  ]) {
+    expect(lintScriptProblems(lint)).toHaveLength(1);
+  }
 });
 
 it("no timeout problems are reported for an empty jobs map", () => {
