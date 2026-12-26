@@ -2,7 +2,7 @@ import { kustomization } from "../../scripts/ci/manifest-schema.ts";
 import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
 
 const opsImage =
-  "ghcr.io/gwkline/homelab/ops@sha256:2c19803de861a709c8647a1f726e32979ce91f7df5ca9ff9dab66545d3d58f8d";
+  "ghcr.io/gwkline/homelab/ops@sha256:abbcd8ce2f4cf040a2361f23522e0ffbf229186db252b90af39356fde8257a40";
 
 export const manifests = {
   "cronjob.yaml": [
@@ -22,7 +22,7 @@ export const manifests = {
               spec: {
                 containers: [
                   {
-                    command: ["node", "/usr/local/lib/deployer/deploy.mjs"],
+                    command: ["/usr/local/lib/deployer/deploy"],
                     image: opsImage,
                     name: "deployer",
                     resources: {
@@ -213,7 +213,7 @@ export const manifests = {
               spec: {
                 containers: [
                   {
-                    command: ["node", "/usr/local/lib/deployer/rollback.mjs"],
+                    command: ["/usr/local/lib/deployer/rollback"],
                     image: opsImage,
                     name: "rollback",
                     resources: {
