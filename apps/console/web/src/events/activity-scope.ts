@@ -11,7 +11,6 @@ export interface SubjectSummary {
   readonly name: string;
   readonly namespace: string | null;
   readonly reports: number;
-  readonly uid: string | null;
   readonly warnings: number;
 }
 
@@ -69,10 +68,6 @@ export const summarizeSubjects = (
     const prev = byKey.get(key);
     const warnings = (prev?.warnings ?? 0) + (event.type === "Warning" ? 1 : 0);
     const reports = (prev?.reports ?? 0) + (event.count ?? 1);
-    const uid =
-      prev === undefined || prev.uid === event.involvedUid
-        ? event.involvedUid
-        : null;
     byKey.set(key, {
       count: (prev?.count ?? 0) + 1,
       involved,
@@ -80,7 +75,6 @@ export const summarizeSubjects = (
       name: event.involvedName,
       namespace: event.involvedNamespace,
       reports,
-      uid,
       warnings,
     });
   }

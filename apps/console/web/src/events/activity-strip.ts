@@ -195,7 +195,7 @@ const HotSubjects = EventsPageDef.fragment(
               objectNamespace: isActive
                 ? undefined
                 : (subject.namespace ?? undefined),
-              objectUid: isActive ? undefined : (subject.uid ?? undefined),
+              objectUid: undefined,
             })
             .children(
               qualifier
