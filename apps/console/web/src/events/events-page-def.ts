@@ -11,14 +11,20 @@ export const EventsPageDef = Html.component({
   children: ($) => ({
     savedViews: savedViewsChild(
       $.props.route._tag === "Events" ? "events" : null,
-      $.props.route._tag === "Events" ? $.props.route.search : {}
+      $.props.route._tag === "Events"
+        ? { ...$.props.route.search, selected: undefined }
+        : {}
     ),
   }),
   message: UiSchema.TaggedEnum({
+    Inspect: {
+      selected: Schema.optional(Schema.String),
+    },
     SearchChanged: {
       filter: Schema.optional(Schema.String),
       interval: Schema.optional(Schema.String),
       involved: Schema.optional(Schema.String),
+      kind: Schema.optional(Schema.String),
       namespace: Schema.optional(Schema.String),
       objectNamespace: Schema.optional(Schema.String),
       objectUid: Schema.optional(Schema.String),
