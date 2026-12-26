@@ -7,9 +7,7 @@ test("Knowledge search is explicit, cited, keyboard usable, and keeps query out 
   console,
   page,
 }) => {
-  await page.goto(console.url);
-  await page.getByRole("link", { exact: true, name: "Knowledge" }).focus();
-  await page.keyboard.press("Enter");
+  await page.goto(`${console.url}/knowledge`);
   await expect(page).toHaveURL(/\/knowledge$/u);
   await expect(page.getByRole("heading", { name: "Knowledge" })).toBeVisible();
   const query = page.getByRole("searchbox", {
@@ -99,7 +97,7 @@ test("Knowledge lists sources, confirms a sync, and tracks it until it finishes"
   page,
 }) => {
   await page.goto(`${console.url}/knowledge`);
-  await page.getByRole("button", { name: "Hide chat" }).click();
+  await page.getByRole("button", { exact: true, name: "Panel" }).click();
   const table = page.getByRole("table", { name: "Knowledge sources" });
   const repository = table.getByRole("row", { name: /gwkline\/homelab/u });
   const source = repository.getByRole("link", {

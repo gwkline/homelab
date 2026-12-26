@@ -30,9 +30,12 @@ const answer = <M>(
             `Sources (${result.evidence.length}) and coverage`
           ),
           h.ul.children(
-            result.evidence.map(({ href, label, summary }) =>
+            result.evidence.map(({ href, kind, label, summary }) =>
               h.li.children(
                 h.a.attr("href", href).children(label),
+                kind === "knowledge"
+                  ? h.span.class("ask-source-type").children(" · Knowledge")
+                  : null,
                 h.p.children(summary)
               )
             )

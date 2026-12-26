@@ -34,13 +34,14 @@ test("full-page Chat keeps the draft and restores the Console panel", async ({
   const chat = page.getByRole("region", { name: "Chat workspace" });
   const panel = page.locator("#main");
   const draft = chat.getByRole("textbox", { name: "Your question" });
-  const expand = page.getByRole("button", { name: "Full-page chat" });
-  const restore = page.getByRole("button", { name: "Show Console panel" });
+  const expand = page.getByRole("button", { exact: true, name: "Chat" });
+  const restore = page.getByRole("button", { exact: true, name: "Split" });
+  await expect(restore).toHaveAttribute("aria-pressed", "true");
   await draft.fill("Keep this draft");
   const split = await chat.boundingBox();
   await expand.click();
   await expect(panel).toBeHidden();
-  await expect(restore).toHaveAttribute("aria-expanded", "false");
+  await expect(expand).toHaveAttribute("aria-pressed", "true");
   await expect(
     page.getByRole("link", { name: "Skip to main content" })
   ).toBeHidden();
@@ -51,7 +52,7 @@ test("full-page Chat keeps the draft and restores the Console panel", async ({
 
   await restore.click();
   await expect(panel.getByRole("heading", { name: "Overview" })).toBeVisible();
-  await expect(expand).toHaveAttribute("aria-expanded", "true");
+  await expect(restore).toHaveAttribute("aria-pressed", "true");
   await expect(draft).toHaveValue("Keep this draft");
 
   await expand.click();
@@ -64,7 +65,7 @@ test("full-page Chat keeps the draft and restores the Console panel", async ({
   await expect(panel).toBeHidden();
   await expect(draft).toHaveValue("Keep this draft");
   await page.screenshot({ path: testInfo.outputPath("chat-full-mobile.png") });
-  await restore.click();
+  await page.getByRole("button", { name: "Show Console panel" }).click();
   await expect(panel.getByRole("heading", { name: "Overview" })).toBeVisible();
   await expect(chat).toBeHidden();
   await page.getByRole("button", { name: "Show chat" }).click();

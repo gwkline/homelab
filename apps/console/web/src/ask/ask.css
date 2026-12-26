@@ -95,6 +95,11 @@
   margin: 0;
 }
 
+.ask-source-type {
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+}
+
 .ask-answer {
   margin-block-start: var(--s2);
 }

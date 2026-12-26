@@ -53,7 +53,8 @@ export const CollectionToolbar = <M, R = never>(
               .class("collection-toolbar-disclosure", "filter-disclosure")
               .children(
                 h.summary.children(
-                  "Filters",
+                  h.span.attr("aria-hidden", "true").children("+"),
+                  h.span.children("Filter"),
                   options.active.length === 0
                     ? null
                     : h.span
@@ -90,6 +91,8 @@ export const CollectionToolbar = <M, R = never>(
                   .key(filter.id)
                   .class("collection-filter-chip")
                   .children(
+                    h.span.class("filter-property").children(filter.label),
+                    h.span.class("filter-operator").children("is"),
                     h.button
                       .class("filter-edit")
                       .attrs({
@@ -97,7 +100,7 @@ export const CollectionToolbar = <M, R = never>(
                         "data-edit": filter.id,
                         type: "button",
                       })
-                      .children(`${filter.label}: ${filter.value}`),
+                      .children(filter.value),
                     h.button
                       .attrs({
                         "aria-label": `Remove filter ${filter.label} ${filter.value}`,
@@ -110,9 +113,9 @@ export const CollectionToolbar = <M, R = never>(
               options.onClear === undefined
                 ? null
                 : h.button
-                    .attrs({ type: "button" })
+                    .attrs({ "aria-label": "Clear filters", type: "button" })
                     .class("collection-filter-reset")
                     .on("click", () => options.onClear?.())
-                    .children("Clear filters")
+                    .children("Clear")
             )
     );

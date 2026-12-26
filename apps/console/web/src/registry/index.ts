@@ -7,7 +7,6 @@ import { AskNav } from "../ask/ask-route.ts";
 import { EventsNav } from "../events/events-route.ts";
 import { IssuesNav } from "../issues/issues-route.ts";
 import { JobsNav } from "../jobs/jobs-route.ts";
-import { KnowledgeNav } from "../knowledge/knowledge-route.ts";
 import { MachinesNav } from "../machines/machines-route.ts";
 import type { MachineSavedFilter } from "../machines/saved-filter-decode.ts";
 import { NamespacesNav } from "../namespaces/namespaces-route.ts";
@@ -209,7 +208,6 @@ export const navEntries: readonly NavEntry[] = [
     href: () => AppRoute.Events.href(),
   },
   { ...IssuesNav, href: () => AppRoute.Issues.href() },
-  { ...KnowledgeNav, href: () => AppRoute.Knowledge.href() },
   { ...TrainingNav, href: () => AppRoute.Training.href() },
   {
     ...MachinesNav,

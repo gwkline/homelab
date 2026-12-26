@@ -68,7 +68,7 @@ test("Jobs page shows observed Job Pods and Job/CronJob Events with URL filters 
     page.getByRole("heading", { exact: true, name: "crashy" })
   ).toBeVisible();
   await page.goto(`${console.url}/jobs`);
-  await page.getByText("Filters", { exact: true }).click();
+  await page.getByText("Filter", { exact: true }).click();
   await page
     .getByRole("combobox", { name: "Namespace" })
     .selectOption("sandbox");

@@ -215,7 +215,7 @@ test("mobile shell navigation wraps cleanly and keeps its keyboard focus visible
 
   await page.getByRole("button", { name: "Open menu" }).click();
   const links = page.locator(".sidebar-link");
-  await expect(links).toHaveCount(15);
+  await expect(links).toHaveCount(14);
   await expect(
     page
       .locator("#console-navigation")
@@ -228,7 +228,7 @@ test("mobile shell navigation wraps cleanly and keeps its keyboard focus visible
   ).toHaveCount(0);
   await expect(
     page.getByRole("link", { exact: true, name: "Knowledge" })
-  ).toBeVisible();
+  ).toHaveCount(0);
   const bounds = await links.evaluateAll((items) =>
     items.map((item) => {
       const { height, width, x } = item.getBoundingClientRect();

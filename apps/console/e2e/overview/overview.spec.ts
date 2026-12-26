@@ -15,8 +15,8 @@ test("root opens the live overview and capacity links preserve machine sort", as
     "page"
   );
   await expect(
-    page.locator('header[aria-label="Machine feed status"]')
-  ).toContainText("live");
+    page.getByRole("group", { name: "Machine feed status" })
+  ).toContainText("Live");
   await expect(
     page.getByRole("link", { name: /^Machines \d+ of \d+ ready/u })
   ).toHaveAttribute("href", /readiness=not-ready/u);
@@ -259,4 +259,26 @@ test("machine capacity disclosures and chart ranges work at desktop and mobile w
   await expect(
     page.getByRole("region", { name: /Fullest volume usage/u })
   ).toBeVisible();
+});
+
+test("machine feed shows when the last known update was while reconnecting", async ({
+  console,
+  page,
+}) => {
+  await page.routeWebSocket("**/rpc", (socket) => {
+    const server = socket.connectToServer();
+    server.onMessage((frame) =>
+      socket.send(
+        typeof frame === "string"
+          ? frame.replaceAll('"status":"live"', '"status":"reconnecting"')
+          : frame
+      )
+    );
+  });
+  await page.goto(console.url);
+  const status = page.locator(".connection-label");
+  await expect(status).toContainText("Reconnecting");
+  await expect(status.locator(".status-last-known")).toHaveText(
+    /Last known \d/u
+  );
 });
