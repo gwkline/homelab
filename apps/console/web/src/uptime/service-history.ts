@@ -191,13 +191,16 @@ export const ServiceHistory = (
   const key = serviceKey(service);
   const expanded = expandedService === key;
   const { displayName } = serviceOf(service);
+  const label = service.name.startsWith("ts-")
+    ? `${displayName} · ${service.id}`
+    : displayName;
   const status = statuses[service.currentStatus];
   return h.li
     .key(key)
     .class("uptime-service")
     .children(
       h.div.class("uptime-row").children(
-        h.h3.class("uptime-name").children(displayName),
+        h.h3.class("uptime-name").children(label),
         h.div
           .class("uptime-status")
           .children(StatusDot(h, status.kind, status.label)),
@@ -213,7 +216,7 @@ export const ServiceHistory = (
         h.button
           .attrs({
             "aria-expanded": expanded ? "true" : "false",
-            "aria-label": `${displayName} details`,
+            "aria-label": `${label} details`,
             type: "button",
           })
           .class("button", "button-ghost", "button-sm", "uptime-expand")
@@ -222,6 +225,6 @@ export const ServiceHistory = (
             Icon(h, { name: expanded ? "chevronDown" : "chevronRight" })
           )
       ),
-      expanded ? HistoryDetails(h, service, key, displayName, selection) : null
+      expanded ? HistoryDetails(h, service, key, label, selection) : null
     );
 };
