@@ -298,7 +298,8 @@ const verifyDependencies = (
   job: string,
   steps: readonly Step[],
   check: string,
-  matchesCheck = (step: Step) => step.run === `./scripts/${check}`
+  matchesCheck = (step: Step) => step.run === `./scripts/${check}`,
+  runtime: "node" | "bun" = "node"
 ) => {
   const problems = [];
   const checkIndex = steps.findIndex(matchesCheck);
@@ -308,13 +309,17 @@ const verifyDependencies = (
   const nodeIndex = steps.findIndex(
     (step) => step.uses === setupNode && !Object.hasOwn(step, "if")
   );
-  if (nodeIndex === -1 || steps[nodeIndex]?.with?.["node-version"] !== 24) {
+  const needsNode = runtime === "node";
+  if (
+    needsNode &&
+    (nodeIndex === -1 || steps[nodeIndex]?.with?.["node-version"] !== 24)
+  ) {
     problems.push(`${job} must set up pinned Node 24`);
   }
   if (installIndex === -1 || checkIndex <= installIndex) {
     problems.push(`${job} must install dependencies before ${check}`);
   }
-  if (nodeIndex === -1 || nodeIndex >= installIndex) {
+  if (needsNode && (nodeIndex === -1 || nodeIndex >= installIndex)) {
     problems.push(`${job} must set up Node before installing dependencies`);
   }
   if (
@@ -391,6 +396,18 @@ const fixtureDependencyProblems = (
   ];
 };
 
+const slopSkipProblems = (workflow: Workflow, verify: Step | undefined) => {
+  const lint = workflow.jobs?.check?.steps?.find(
+    (step) => step.name === "Lint (including Console)"
+  );
+  return verify?.env?.VERIFY_TS_SLOP === "false" &&
+    (lint?.run !== "npm run lint" ||
+      Object.hasOwn(lint, "if") ||
+      Object.hasOwn(lint, "continue-on-error"))
+    ? ["validate may skip anti-slop only while check lints always"]
+    : [];
+};
+
 const validateProblems = (workflow: Workflow) => {
   const job = workflow.jobs?.validate;
   const steps = job?.steps ?? [];
@@ -406,6 +423,7 @@ const validateProblems = (workflow: Workflow) => {
   if (verify?.env?.VERIFY_HISTORY_SCAN !== "true") {
     problems.push("validate must run the git history secret scan in verify.sh");
   }
+  problems.push(...slopSkipProblems(workflow, verify));
   if (
     job?.["continue-on-error"] ||
     steps.some((step) => Object.hasOwn(step, "if") || step["continue-on-error"])
@@ -746,16 +764,19 @@ const scopeSelectionProblems = (workflow: Workflow) => {
       problems.push(`${jobName} must request actions: read for main scoping`);
     }
     const steps = job?.steps ?? [];
+    // `changes` delays every later job, so it runs on Bun without Node setup.
+    const runtime = jobName === "changes" ? "bun" : "node";
     const selection = verifyDependencies(
       jobName,
       steps,
       "workspace selection",
-      (step) => step.id === "scope"
+      (step) => step.id === "scope",
+      runtime
     );
     problems.push(...selection.problems);
     const scopeStep = steps[selection.checkIndex];
     if (
-      scopeStep?.run !== "node scripts/ci/ci-workspaces.ts scope" ||
+      scopeStep?.run !== `${runtime} scripts/ci/ci-workspaces.ts scope` ||
       Object.hasOwn(scopeStep, "if") ||
       scopeStep["continue-on-error"] ||
       scopeStep.env?.GH_TOKEN !== `\${{ github.token }}` ||
@@ -805,7 +826,7 @@ const changesScopeProblems = (
   const imageScope = changes?.steps?.find((step) => step.id === "diff");
   if (
     imageScope?.run !==
-      'node scripts/ci/image-scope.ts --github-output "$BASE"' ||
+      'bun scripts/ci/image-scope.ts --github-output "$BASE"' ||
     imageScope.env?.BASE !== `\${{ steps.scope.outputs.base }}` ||
     imageScope.if !== undefined
   ) {
@@ -841,7 +862,7 @@ const optionalStepProblems = (jobName: string, steps: readonly Step[]) => {
     }
     if (
       step.id === "scope" ||
-      step.run === "node scripts/ci/ci-workspaces.ts scope"
+      String(step.run).includes("scripts/ci/ci-workspaces.ts scope")
     ) {
       problems.push(`${jobName} must reuse scope from changes`);
     }
@@ -932,7 +953,10 @@ const scopedJobProblems = (
 };
 
 const rootManifest = Schema.fromJsonString(
-  Schema.Struct({ packageManager: Schema.optional(Schema.String) })
+  Schema.Struct({
+    packageManager: Schema.optional(Schema.String),
+    scripts: Schema.Struct({ lint: Schema.String }),
+  })
 );
 const bunCliManifest = Schema.fromJsonString(
   Schema.Struct({ dependencies: Schema.Struct({ bun: Schema.String }) })
@@ -958,6 +982,16 @@ export const packageManagerProblems = (
     ? []
     : [".github/bun-cli/package.json must pin the packageManager version"];
 };
+
+// CI's `validate` leaves the anti-slop gate to `check`, which runs this script.
+export const lintScriptProblems = (lint: string) =>
+  // `||` or `;` anywhere in the chain can swallow its failure.
+  !/\|\||;/u.test(lint) &&
+  lint
+    .split("&&")
+    .some((command) => command.trim() === "node scripts/ci/ts-slop.ts")
+    ? []
+    : ["package.json lint must run scripts/ci/ts-slop.ts"];
 
 // install-bun.sh reads only the lockfile, so nothing else catches a stale one.
 export const lockedBunProblems = (locked: string, ciVersion: string) =>
@@ -1483,6 +1517,21 @@ const verifyEnvFixtures = (workflow: Workflow) =>
     return [copy, expected];
   });
 
+const unlintedSlopFixtures = (workflow: Workflow) =>
+  (["if", "continue-on-error"] as const).map((field): [Workflow, string] => {
+    const copy = structuredClone(workflow);
+    stepOf(copy, "check", (step) => step.name === "Lint (including Console)")[
+      field
+    ] = true;
+    const verify = stepOf(
+      copy,
+      "validate",
+      (step) => step.run === "./scripts/verify.sh"
+    );
+    verify.env = { ...verify.env, VERIFY_TS_SLOP: "false" };
+    return [copy, "validate may skip anti-slop only while check lints always"];
+  });
+
 const checkWorkflowFixtures = (
   workflow: Workflow,
   workspaces: readonly string[],
@@ -1560,7 +1609,8 @@ const checkWorkflowFixtures = (
       missingHeadlessShell,
       "Console production gate must run after scoped Chromium installation in console-perf, not check",
     ],
-    ...verifyEnvFixtures(workflow)
+    ...verifyEnvFixtures(workflow),
+    ...unlintedSlopFixtures(workflow)
   );
   for (const [name, flag] of Object.entries(optionalScopes)) {
     const unscoped = structuredClone(workflow);
@@ -1884,6 +1934,7 @@ export const checkCiGates = Effect.fnUntraced(function* checkCiGates(
     ...runtimeGateProblems(e2e),
     ...homeRenderProblems(homeRenderBases, directories),
     ...packageManagerProblems(manifest, bunCli.dependencies.bun),
+    ...lintScriptProblems(manifest.scripts.lint),
     ...lockedBunProblems(
       bunLock.packages["node_modules/@oven/bun-linux-x64"].version,
       bunCli.dependencies.bun
