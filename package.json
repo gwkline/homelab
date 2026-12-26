@@ -11,6 +11,7 @@
     "deploy/image-policy",
     "deploy/work-docker-vm",
     "models/factory",
+    "models/gavin-review",
     "models/gavin-voice",
     "packages/*",
     "tools/apps-iac",
