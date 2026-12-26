@@ -1,5 +1,5 @@
 import path from "node:path";
-// Smoke the bundled server locally against synthetic Kubernetes and metrics APIs.
+// Smoke the standalone server locally against synthetic Kubernetes and metrics APIs.
 import { inspect } from "node:util";
 
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
@@ -7,15 +7,11 @@ import { Console, Effect, FileSystem } from "effect";
 
 import { captureAssets, reportAssets } from "./browser-assets.ts";
 import { browser } from "./browser.ts";
-import { spawnServer } from "./child-process.ts";
+import { spawnProductionServer } from "./child-process.ts";
 import { decodeBundleManifest } from "./decode.ts";
 import { failPerf, tryPerfPromise } from "./errors.ts";
 import { upstream } from "./production-upstream.ts";
 
-const SERVER_ENTRY = path.resolve(
-  import.meta.dirname,
-  "../server/dist/main.mjs"
-);
 const WEB_DIST = path.resolve(import.meta.dirname, "../web/dist");
 const LOGIN = "perf@local";
 
@@ -27,7 +23,7 @@ const run = Effect.gen(function* smoke() {
   yield* fs.writeFileString(path.join(authDir, "users"), `perf=${LOGIN}\n`);
   const api = yield* upstream;
   const startupStartedAt = performance.now();
-  const server = yield* spawnServer([SERVER_ENTRY], {
+  const server = yield* spawnProductionServer({
     CONSOLE_AUTH_DIR: authDir,
     CONSOLE_K8S_BASE: `http://127.0.0.1:${api.port}`,
     CONSOLE_PORT: "0",
@@ -129,7 +125,7 @@ const run = Effect.gen(function* smoke() {
       yield* reportAssets("cold /machines", initialAssets);
       yield* reportAssets("first /gallery visit", galleryAssets);
       yield* Console.log(
-        "production smoke: bundled server served authenticated same-origin RPC and synthetic K8s/metrics; Gallery JavaScript stayed lazy until visited"
+        "production smoke: standalone server served authenticated same-origin RPC and synthetic K8s/metrics; Gallery JavaScript stayed lazy until visited"
       );
       yield* tryPerfPromise(() => cdp.detach());
     })
