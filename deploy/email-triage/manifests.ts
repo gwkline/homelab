@@ -47,7 +47,10 @@ export const manifests = {
                       { name: "LOG_SINK", value: "stdout" },
                       { name: "RUNS_DIR", value: "/tmp/email-triage-runs" },
                     ],
-                    image: "ghcr.io/gwkline/homelab/email-triage:latest",
+                    // Digest-pin the signed publish (sigstore policy rejects
+                    // unsigned staging digests; bare :latest never moves).
+                    image:
+                      "ghcr.io/gwkline/homelab/email-triage:latest@sha256:18031dd17bdd5a9873b641ce582ee9634e73f9c3442df267f78d9bc9380bfc02",
                     imagePullPolicy: "Always",
                     name: "triage",
                     resources: {
