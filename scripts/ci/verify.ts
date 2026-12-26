@@ -746,7 +746,7 @@ const checkKustomize = Effect.fn("verify.kustomize")(function* checkKustomize(
       "--root",
       "deploy",
       "policies/tests/console-knowledge.test.ts",
-      "tailscale/tests/exposure.test.ts",
+      "tailscale/tests",
     ],
     { cwd: ctx.root }
   );
