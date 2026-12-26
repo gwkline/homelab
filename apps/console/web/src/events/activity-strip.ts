@@ -145,14 +145,31 @@ const ActivityHistogram = EventsPageDef.fragment(
   }
 );
 
+const subjectQualifier = (
+  subject: SubjectSummary,
+  subjects: readonly SubjectSummary[]
+) => {
+  const sameName = subjects.filter((other) => other.name === subject.name);
+  if (sameName.length <= 1) {
+    return null;
+  }
+  const sameInvolved = sameName.filter(
+    (other) => other.involved === subject.involved
+  );
+  const parts: string[] = [];
+  if (sameName.length > sameInvolved.length) {
+    parts.push(subjectLabel(subject.kind) ?? subject.kind);
+  }
+  if (sameInvolved.length > 1 && subject.namespace !== null) {
+    parts.push(subject.namespace);
+  }
+  return parts.length > 0 ? parts.join(" · ") : null;
+};
+
 const HotSubjects = EventsPageDef.fragment(
   (h, subjects: readonly SubjectSummary[], search: EventsSearch) => {
     if (subjects.length <= 1) {
       return null;
-    }
-    const nameCounts = new Map<string, number>();
-    for (const subject of subjects) {
-      nameCounts.set(subject.name, (nameCounts.get(subject.name) ?? 0) + 1);
     }
     return h.div
       .class("activity-objects")
@@ -164,8 +181,7 @@ const HotSubjects = EventsPageDef.fragment(
             search.involved === subject.involved &&
             (subject.namespace === null ||
               search.objectNamespace === subject.namespace);
-          const duplicateName = (nameCounts.get(subject.name) ?? 0) > 1;
-          const kindText = subjectLabel(subject.kind) ?? subject.kind;
+          const qualifier = subjectQualifier(subject, subjects);
           return h.button
             .key(`${subject.involved}:${subject.namespace ?? ""}`)
             .class("activity-object-chip")
@@ -182,8 +198,8 @@ const HotSubjects = EventsPageDef.fragment(
               objectUid: isActive ? undefined : (subject.uid ?? undefined),
             })
             .children(
-              duplicateName
-                ? h.span.class("activity-object-kind").children(kindText)
+              qualifier
+                ? h.span.class("activity-object-kind").children(qualifier)
                 : null,
               h.span.class("activity-object-name").children(subject.name),
               h.span
