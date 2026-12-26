@@ -80,20 +80,39 @@ it.skipIf(!hasLiveDb)(
           source: { sourceId },
         } = input;
         const { job } = await store.enqueueIngest(input);
-        await runtime.runPromise(
-          processDocumentVersion(
-            {
-              content,
-              documentId: "fixture-doc",
-              externalId: input.externalId,
-              namespace,
-              source: "git",
-              versionId: input.version.versionId,
-            },
-            { config }
-          )
-        );
+        const persist = () =>
+          runtime.runPromise(
+            processDocumentVersion(
+              {
+                content,
+                documentId: "fixture-doc",
+                externalId: input.externalId,
+                namespace,
+                source: "git",
+                versionId: input.version.versionId,
+              },
+              { config }
+            )
+          );
+        await persist();
         await store.publishDocumentVersion(input, 1);
+        const finished = await store.enqueueIngest({
+          ...input,
+          idempotencyKey: "completed-before-deletion",
+        });
+        const workerId = "source-delete-test";
+        await store.claim({ limit: 2, workerId });
+        assert.equal(
+          await store.complete(workerId, finished.job.jobId, {
+            chunksIngested: 1,
+            documentsIngested: 1,
+          }),
+          true
+        );
+        assert.equal(
+          await store.fail(workerId, job.jobId, "try again", 0),
+          "retryable"
+        );
         const key = deriveSourceKey({
           namespace,
           ref: "main",
@@ -135,6 +154,11 @@ it.skipIf(!hasLiveDb)(
         );
         assert.deepEqual(state, { ledger: 0, live_chunks: 0, manifests: 0 });
         await assert.rejects(store.deleteSource(sourceId), SourceNotFoundError);
+        assert.equal(await store.getJob(finished.job.jobId), null);
+        assert.equal((await store.enqueueIngest(input)).duplicate, false);
+        await persist();
+        await store.publishDocumentVersion(input, 1);
+        assert.equal((await search()).bm25.length, 1);
       } finally {
         await runtime.dispose();
       }

@@ -237,7 +237,9 @@ WHERE id = ANY($1::text[]) AND worker_id = $2 AND status = 'running'`;
 export const ENQUEUE_JOB_SQL = `WITH ins AS (
   INSERT INTO ${INGEST_TABLE}
     (id, kind, idempotency_key, source_id, namespace, payload, priority, max_attempts)
-  VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8)
+  VALUES (CASE WHEN EXISTS (
+    SELECT 1 FROM ${INGEST_TABLE} j WHERE j.id = $1 AND j.idempotency_key = 'retired_' || j.id
+  ) THEN gen_random_uuid()::text ELSE $1 END, $2, $3, $4, $5, $6::jsonb, $7, $8)
   ON CONFLICT (idempotency_key) DO NOTHING
   RETURNING id, kind, status, source_id, namespace, idempotency_key,
             attempts, max_attempts, priority, error, result, payload,
@@ -298,9 +300,14 @@ export const DELETE_SOURCE_SQL = `WITH removed AS (
 ), ledger AS (
   DELETE FROM ${DOCUMENT_TABLE} i USING removed s
   WHERE i.source_id = s.source_id AND i.namespace = s.namespace
+), cleared AS (
+  DELETE FROM ${INGEST_TABLE} j USING removed s
+  WHERE j.source_id = s.source_id AND j.namespace = s.namespace
+    AND j.status IN ('succeeded', 'dead')
 ), retired AS (
   UPDATE ${INGEST_TABLE} j
   SET status = 'dead', error = 'source deleted', finished_at = now(),
+    idempotency_key = 'retired_' || j.id,
     payload = payload #- '{documentVersion,content}'
   FROM removed s
   WHERE j.source_id = s.source_id AND j.namespace = s.namespace

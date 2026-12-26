@@ -353,15 +353,17 @@ export const createMemoryIngestStore = (
         }
       }
       const finishedAt = now();
-      for (const row of jobs.values()) {
-        if (
-          row.sourceId === sourceId &&
-          row.namespace === source.namespace &&
-          (row.status === "pending" || row.status === "retryable")
-        ) {
+      for (const [jobId, row] of jobs) {
+        if (row.sourceId !== sourceId || row.namespace !== source.namespace) {
+          continue;
+        }
+        if (row.status === "succeeded" || row.status === "dead") {
+          jobs.delete(jobId);
+        } else if (row.status === "pending" || row.status === "retryable") {
           row.status = "dead";
           row.error = "source deleted";
           row.finishedAt = finishedAt;
+          row.idempotencyKey = `retired_${jobId}`;
           dropContent(row);
         }
       }
@@ -397,9 +399,12 @@ export const createMemoryIngestStore = (
           url: decoded.url ?? null,
         });
       }
+      const jobId = documentVersionJobId(decoded);
       const row = insertJob({
         idempotencyKey,
-        jobId: documentVersionJobId(decoded),
+        ...(jobs.get(jobId)?.idempotencyKey === `retired_${jobId}`
+          ? {}
+          : { jobId }),
         kind: "document-version",
         maxAttempts: defaultMaxAttempts,
         namespace: decoded.namespace,

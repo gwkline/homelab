@@ -52,7 +52,7 @@ ON CONFLICT (namespace, source, external_id) DO UPDATE SET
   url = EXCLUDED.url,
   deleted_at = NULL,
   updated_at = now()
-WHERE document.content_hash IS DISTINCT FROM EXCLUDED.content_hash
+WHERE document.content_hash IS DISTINCT FROM EXCLUDED.content_hash OR document.deleted_at IS NOT NULL
 RETURNING id, version`,
 });
 
