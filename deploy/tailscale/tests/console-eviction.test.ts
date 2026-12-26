@@ -1,4 +1,4 @@
-// Offline contract for Console fast-eviction and dedicated Tailscale ProxyClass.
+// Offline contract for Console fast-eviction and shared Tailscale ingress.
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 
@@ -65,40 +65,32 @@ const EXPECTED_TOLERATIONS = ["not-ready", "unreachable"].map((key) => ({
   tolerationSeconds: 30,
 }));
 
-const CONTROL_PLANE_AFFINITY = {
-  nodeAffinity: {
-    requiredDuringSchedulingIgnoredDuringExecution: {
-      nodeSelectorTerms: [
-        {
-          matchExpressions: [
-            {
-              key: "node-role.kubernetes.io/control-plane",
-              operator: "Exists",
-            },
-          ],
-        },
-      ],
-    },
-  },
+const PROXY_GROUP = "homelab-ingress";
+const PROXY_LABELS = {
+  "tailscale.com/parent-resource": PROXY_GROUP,
+  "tailscale.com/parent-resource-type": "proxygroup",
 };
 
-const consoleProxyClassIngressViolations = (
+const proxyGroupIngressViolations = (
   homeDocs: readonly K8sObject[]
 ): readonly string[] => {
-  const matching = homeDocs.filter(
+  const ingresses = homeDocs.filter(
     (doc) =>
-      doc.kind === "Ingress" &&
-      doc.metadata?.annotations?.["tailscale.com/proxy-class"] ===
-        "homelab-console"
+      doc.kind === "Ingress" && doc.spec?.ingressClassName === "tailscale"
   );
   if (
-    matching.length !== 1 ||
-    matching[0]?.metadata?.namespace !== "agents" ||
-    matching[0]?.metadata?.name !== "console"
+    !ingresses.some(
+      (doc) =>
+        doc.metadata?.namespace === "agents" && doc.metadata?.name === "console"
+    ) ||
+    ingresses.some(
+      (doc) =>
+        doc.metadata?.annotations?.["tailscale.com/proxy-group"] !==
+          PROXY_GROUP ||
+        doc.metadata?.annotations?.["tailscale.com/proxy-class"] !== undefined
+    )
   ) {
-    return [
-      "homelab-console proxy-class must be attached solely to Ingress agents/console",
-    ];
+    return ["All home Tailscale Ingresses must use homelab-ingress"];
   }
   return [];
 };
@@ -107,30 +99,37 @@ const evictionPolicyViolations = (
   proxyClasses: readonly K8sObject[],
   consoleBaseDocs: readonly K8sObject[]
 ): readonly string[] => {
-  const [base, consoleProxy] = proxyClasses;
+  const [base, ingressProxy] = proxyClasses;
   const deployment = consoleBaseDocs.find(
     (doc) => doc.kind === "Deployment" && doc.metadata?.name === "console"
   );
-  if (!(base && consoleProxy && deployment)) {
+  if (!(base && ingressProxy && deployment)) {
     return [
       "Console fast-eviction policy is missing, inconsistent, or changes the default",
     ];
   }
   const basePod = asObject(asObject(asObject(base.spec).statefulSet).pod);
-  const consolePod = asObject(
-    asObject(asObject(consoleProxy.spec).statefulSet).pod
+  const ingressPod = asObject(
+    asObject(asObject(ingressProxy.spec).statefulSet).pod
   );
-  const { affinity, ...proxyWithoutAffinity } = consolePod;
+  const { topologySpreadConstraints, ...proxyWithoutSpread } = ingressPod;
   const deploymentTolerations = asObject(
     asObject(asObject(deployment.spec).template).spec
   ).tolerations;
 
   if (
     base.metadata?.name !== "homelab" ||
-    consoleProxy.metadata?.name !== "homelab-console" ||
+    ingressProxy.metadata?.name !== PROXY_GROUP ||
     Boolean(basePod.tolerations) ||
-    !isDeepStrictEqual(proxyWithoutAffinity, basePod) ||
-    !isDeepStrictEqual(affinity, CONTROL_PLANE_AFFINITY) ||
+    !isDeepStrictEqual(proxyWithoutSpread, basePod) ||
+    !isDeepStrictEqual(topologySpreadConstraints, [
+      {
+        labelSelector: { matchLabels: PROXY_LABELS },
+        maxSkew: 1,
+        topologyKey: "kubernetes.io/hostname",
+        whenUnsatisfiable: "ScheduleAnyway",
+      },
+    ]) ||
     !isDeepStrictEqual(deploymentTolerations, EXPECTED_TOLERATIONS)
   ) {
     return [
@@ -141,12 +140,44 @@ const evictionPolicyViolations = (
 };
 
 it.live(
-  "rendered manifests and ProxyClass satisfy the Console fast-eviction contract",
+  "rendered manifests use the HA ProxyGroup and preserve Console fast eviction",
   () =>
     Effect.gen(function* verifyConsoleEvictionContract() {
       const fs = yield* FileSystem.FileSystem;
       const homeDocs = yield* renderHome;
-      assert.deepEqual(consoleProxyClassIngressViolations(homeDocs), []);
+      assert.deepEqual(proxyGroupIngressViolations(homeDocs), []);
+
+      const [group] = parseYamlDocs(
+        yield* fs.readFileString(
+          `${REPO_ROOT}/deploy/tailscale/proxygroup.yaml`
+        )
+      );
+      assert.equal(group?.kind, "ProxyGroup");
+      assert.equal(group?.metadata?.name, PROXY_GROUP);
+      assert.equal(group?.spec?.type, "ingress");
+      assert.equal(group?.spec?.proxyClass, PROXY_GROUP);
+      assert.isAbove(Number(group?.spec?.replicas), 1);
+      assert.deepEqual(group?.spec?.tags, ["tag:k8s-proxy"]);
+
+      const policy = homeDocs.find(
+        (doc) =>
+          doc.kind === "NetworkPolicy" &&
+          doc.metadata?.namespace === "agents" &&
+          doc.metadata?.name === "allow-tailscale-to-console"
+      );
+      assert.deepEqual(policy?.spec?.ingress, [
+        {
+          from: [
+            {
+              namespaceSelector: {
+                matchLabels: { "kubernetes.io/metadata.name": "tailscale" },
+              },
+              podSelector: { matchLabels: PROXY_LABELS },
+            },
+          ],
+          ports: [{ port: 8788, protocol: "TCP" }],
+        },
+      ]);
 
       const proxyClassYaml = yield* fs.readFileString(
         `${REPO_ROOT}/deploy/tailscale/proxyclass.yaml`
@@ -161,7 +192,7 @@ it.live(
 );
 
 it.live(
-  "rejects missing proxy-class annotations, extra ingresses, and mutated eviction policy",
+  "rejects missing ProxyGroup annotations, stale proxy classes, and mutated eviction policy",
   () =>
     Effect.gen(function* verifyConsoleEvictionRejections() {
       const fs = yield* FileSystem.FileSystem;
@@ -181,9 +212,10 @@ it.live(
             name: "other",
             namespace: "agents",
           },
+          spec: { ingressClassName: "tailscale" },
         },
       ];
-      assert.isNotEmpty(consoleProxyClassIngressViolations(withExtraIngress));
+      assert.isNotEmpty(proxyGroupIngressViolations(withExtraIngress));
 
       const withoutAnnotation = homeDocs.filter(
         (doc) =>
@@ -193,7 +225,7 @@ it.live(
             doc.metadata?.name === "console"
           )
       );
-      assert.isNotEmpty(consoleProxyClassIngressViolations(withoutAnnotation));
+      assert.isNotEmpty(proxyGroupIngressViolations(withoutAnnotation));
 
       const mutatedBase = structuredClone(proxyClasses);
       const basePod = asObject(

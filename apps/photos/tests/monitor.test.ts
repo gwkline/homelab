@@ -302,13 +302,13 @@ it.effect(
 );
 
 it.skipIf(process.platform !== "linux" || process.getuid?.() === 0)(
-  "bundled monitor writes a private snapshot and sanitizes a credential failure unprivileged",
+  "compiled monitor writes a private snapshot and sanitizes a credential failure unprivileged",
   () => {
     const { directory, credential, snapshot, receipt } = stateFixture();
     writeFileSync(credential, "https://invalid.example/private-target");
-    const cli = fileURLToPath(new URL("../dist/monitor.mjs", import.meta.url));
+    const cli = fileURLToPath(new URL("../dist/monitor", import.meta.url));
     const check = (...args: string[]) =>
-      spawnSync(process.execPath, [cli, ...args], {
+      spawnSync(cli, args, {
         encoding: "utf-8",
         env: {
           PATH: process.env.PATH,

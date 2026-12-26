@@ -4,8 +4,9 @@
 # host, ensures Node 24 (SHA-256 verified) and workspace dependencies are
 # present, then hands off all host bootstrap logic to Effect.
 # Usage:
-#   bootstrap.sh server            # control-plane (first node only)
-#   bootstrap.sh agent <server-ip> # join an existing cluster
+#   bootstrap.sh server            # initialize embedded etcd
+#   bootstrap.sh server <server-ip> # join as another control-plane node
+#   bootstrap.sh agent <server-ip>  # join as a worker
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"

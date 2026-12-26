@@ -492,4 +492,4 @@ export const rollbackProgram = Effect.gen(function* rollbackProgram() {
   );
 });
 
-runMain(import.meta.url, rollbackProgram);
+runMain(import.meta.url, rollbackProgram, import.meta.main);

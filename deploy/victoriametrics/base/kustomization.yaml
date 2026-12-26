@@ -12,6 +12,10 @@ resources:
   - backup-alerts.yaml
   - rbac.yaml
   - netpol.yaml
+  - pdb.yaml
+  - backup-cronjob.yaml
+  - backup-secrets.yaml
+  - backup-netpol.yaml
 
 components:
   - ../../components/labels

@@ -1,5 +1,9 @@
 import { kustomization } from "../../scripts/ci/manifest-schema.ts";
 import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
+import {
+  observabilityBackup,
+  observabilityFailover,
+} from "../../scripts/ci/observability-backup.ts";
 import { pvcBackupClaims, workVmDrillName } from "../nas-backup/pvc-backups.ts";
 
 // renovate: datasource=docker depName=registry.k8s.io/kube-state-metrics/kube-state-metrics
@@ -157,6 +161,12 @@ export const manifests = {
       },
     },
   ],
+  ...observabilityBackup({
+    collector: "kube-state-metrics",
+    name: "victoriametrics",
+    schedule: "57 3 * * *",
+    user: 1000,
+  }),
   "kube-state-metrics.yaml": [
     {
       apiVersion: "v1",
@@ -230,6 +240,7 @@ export const manifests = {
             },
           },
           spec: {
+            ...observabilityFailover,
             automountServiceAccountToken: true,
             containers: [
               {
@@ -289,12 +300,6 @@ export const manifests = {
               },
             },
             serviceAccountName: "kube-state-metrics",
-            tolerations: ["not-ready", "unreachable"].map((condition) => ({
-              effect: "NoExecute",
-              key: `node.kubernetes.io/${condition}`,
-              operator: "Exists",
-              tolerationSeconds: 30,
-            })),
           },
         },
       },
@@ -341,6 +346,10 @@ export const manifests = {
         "backup-alerts.yaml",
         "rbac.yaml",
         "netpol.yaml",
+        "pdb.yaml",
+        "backup-cronjob.yaml",
+        "backup-secrets.yaml",
+        "backup-netpol.yaml",
       ],
     }),
   ],
@@ -621,6 +630,7 @@ scrape_configs:
             },
           },
           spec: {
+            ...observabilityFailover,
             automountServiceAccountToken: true,
             containers: [
               {
@@ -629,6 +639,7 @@ scrape_configs:
                   "-retentionPeriod=30d",
                   "-promscrape.config=/etc/vm/promscrape.yml",
                   "-storage.minFreeDiskSpaceBytes=15GB",
+                  "-snapshotsMaxAge=48h",
                 ],
                 image: victoriaMetricsImage,
                 livenessProbe: {

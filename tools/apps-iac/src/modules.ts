@@ -2,7 +2,7 @@ import { fileURLToPath } from "node:url";
 
 import { Data, Effect, FileSystem, Schema } from "effect";
 
-import { kustomize, parseObjects, repoRoot } from "./objects.ts";
+import { kustomize, objectId, parseObjects, repoRoot } from "./objects.ts";
 import type { KubeObject } from "./objects.ts";
 import { postgresModule } from "./postgres.ts";
 
@@ -19,6 +19,7 @@ const base = <Name extends string>(name: Name) =>
 
 export const coreModules = [
   base("namespaces"),
+  base("coredns"),
   base("policies"),
   base("image-policy"),
   base("github-tokens"),
@@ -104,7 +105,17 @@ const dockerEndpoint = Effect.fnUntraced(function* dockerEndpoint(
 const renderManifestModule = Effect.fnUntraced(function* renderManifestModule(
   module: ManifestModule
 ) {
-  const objects = yield* kustomize(module.base);
+  let objects = yield* kustomize(module.base);
+  if (module.base === "deploy/console/base") {
+    // Use the policies with the same cross-base replacements as kubectl.
+    const home = yield* kustomize("clusters/home/base");
+    const policies = new Map(
+      home
+        .filter(({ kind }) => kind === "NetworkPolicy")
+        .map((policy) => [objectId(policy), policy])
+    );
+    objects = objects.map((object) => policies.get(objectId(object)) ?? object);
+  }
   return {
     module,
     // Kustomize excludes the node's local-config ConfigMap from its output.

@@ -1,8 +1,11 @@
+import { existsSync } from "node:fs";
+import path from "node:path";
+
 import { NodeServices } from "@effect/platform-node";
 import { layer as nodeFileSystem } from "@effect/platform-node/NodeFileSystem";
 import { expect, layer } from "@effect/vitest";
 import { ProcessLive } from "@homelab/process/live";
-import { Effect, Layer, Schema } from "effect";
+import { Cause, Effect, Layer, Schema } from "effect";
 
 import { fakeSpawner } from "../../bootstrap-iac/tests/fake-spawner.ts";
 import { renderApps } from "../src/stack.ts";
@@ -28,13 +31,23 @@ const run = (fails: (call: string) => boolean = () => false) =>
   Effect.gen(function* () {
     const calls: string[] = [];
     const inputs: string[] = [];
+    const stages: string[] = [];
+    const kubeconfigs = new Set<string>();
     const spawner = fakeSpawner(({ command, args, options }, input) => {
       const call = [command, ...args].join(" ");
       calls.push(call);
+      if (command === "npm") {
+        const workspace = path.basename(options.cwd ?? "");
+        stages.push(`${workspace}: ${call}`);
+      }
       if (input !== undefined) {
         inputs.push(input);
       }
-      expect(options.env?.["KUBECONFIG"]).toMatch(/apps-iac-.*\/kubeconfig$/u);
+      const kubeconfig = options.env?.["KUBECONFIG"];
+      expect(kubeconfig).toMatch(/apps-iac-.*\/kubeconfig$/u);
+      if (typeof kubeconfig === "string") {
+        kubeconfigs.add(kubeconfig);
+      }
       expect(options.env?.["APPS_INCLUDE_DEPLOYER_TARGETS"]).toBe("true");
       expect(options.env?.["APPS_IMAGE_DIGESTS"]).toBeUndefined();
       expect(options.env?.["APPS_ONLY_KINDS"]).toBeUndefined();
@@ -45,7 +58,10 @@ const run = (fails: (call: string) => boolean = () => false) =>
       { APPS_IMAGE_DIGESTS: "{}", APPS_ONLY_KINDS: "Role" },
       123
     ).pipe(Effect.provide([spawner, nodeFileSystem]), Effect.exit);
-    return { calls, exit, inputs };
+    for (const kubeconfig of kubeconfigs) {
+      expect(existsSync(path.dirname(kubeconfig))).toBe(false);
+    }
+    return { calls, exit, inputs, stages };
   });
 
 layer(Render, { timeout: "60 seconds" })("apps IaC verification", (test) => {
@@ -76,6 +92,80 @@ layer(Render, { timeout: "60 seconds" })("apps IaC verification", (test) => {
       }),
     RENDER_TIMEOUT
   );
+
+  const bootstrapDeploy = npm("deploy", "verify");
+  const appDeploy = npm("deploy --force", "verify");
+  const redeploy = npm("deploy --force", "redeploy");
+  const destroyVerify = npm("destroy", "verify");
+  const destroyRedeploy = npm("destroy", "redeploy");
+  const diagnostics = "kubectl get pods -A";
+
+  for (const { title, failure, calls: expectedCalls, destroyStages } of [
+    {
+      title: "a server-side dry run fails",
+      failure: dryRun,
+      calls: [
+        bootstrapDeploy,
+        appDeploy,
+        get,
+        dryRun,
+        diagnostics,
+        destroyVerify,
+        destroyVerify,
+      ],
+      destroyStages: [
+        `apps-iac: ${destroyVerify}`,
+        `bootstrap-iac: ${destroyVerify}`,
+      ],
+    },
+    {
+      title: "the fresh-state app deploy fails",
+      failure: redeploy,
+      calls: [
+        bootstrapDeploy,
+        appDeploy,
+        get,
+        dryRun,
+        redeploy,
+        diagnostics,
+        destroyVerify,
+        destroyRedeploy,
+        destroyVerify,
+      ],
+      destroyStages: [
+        `apps-iac: ${destroyVerify}`,
+        `apps-iac: ${destroyRedeploy}`,
+        `bootstrap-iac: ${destroyVerify}`,
+      ],
+    },
+    {
+      title: "bootstrap acquisition fails",
+      failure: bootstrapDeploy,
+      calls: [bootstrapDeploy, diagnostics, destroyVerify],
+      destroyStages: [`bootstrap-iac: ${destroyVerify}`],
+    },
+  ]) {
+    test.effect(
+      `preserves the failure and cleans only attempted stages when ${title}`,
+      () =>
+        Effect.gen(function* checkFailureCleanup() {
+          const { calls, exit, stages } = yield* run(
+            (call) => call === failure
+          );
+          expect(exit._tag).toBe("Failure");
+          if (exit._tag === "Failure") {
+            expect(Cause.pretty(exit.cause)).toContain(
+              `${failure} failed (exit 1)`
+            );
+          }
+          expect(calls).toEqual(expectedCalls);
+          expect(
+            stages.filter((stage) => stage.includes(" alchemy destroy "))
+          ).toEqual(destroyStages);
+        }),
+      RENDER_TIMEOUT
+    );
+  }
 
   test.effect(
     "fails on a missing object and still destroys what it deployed",

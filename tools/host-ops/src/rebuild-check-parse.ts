@@ -24,24 +24,15 @@ export const parseRebuildArgs = (
   );
 };
 
-// Extract the second CIDR (the node IP) from the headlamp-kube-api NetworkPolicy
-// rendered by `kubectl kustomize deploy/policies/base`.
-export const extractHeadlampNodeIp = (renderedYaml: string): string => {
-  let inPolicy = false;
-  let cidrCount = 0;
-  for (const line of renderedYaml.split(/\r?\n/u)) {
-    if (line.includes("name: headlamp-kube-api")) {
-      inPolicy = true;
-    }
-    if (inPolicy && line.includes("cidr:")) {
-      cidrCount += 1;
-      if (cidrCount === 2) {
-        const after = line.replace(/^.*cidr:\s*/u, "");
-        return after.replace(/\/.*$/u, "").trim();
-      }
-    }
-  }
-  return "";
+export const extractHeadlampNodeIps = (
+  renderedYaml: string
+): readonly string[] => {
+  const policy = renderedYaml
+    .split(/^---\s*$/mu)
+    .find((doc) => /^\s*name: headlamp-kube-api\s*$/mu.test(doc));
+  return [...(policy?.matchAll(/^\s*cidr: (?<ip>[\d.]+)\/32\s*$/gmu) ?? [])]
+    .slice(1)
+    .map((match) => match.groups?.ip ?? "");
 };
 
 // Filter `kubectl diff` output: keep +/- diff lines except image and generation

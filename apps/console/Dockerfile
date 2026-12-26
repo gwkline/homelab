@@ -20,14 +20,15 @@ COPY packages/k8s/ packages/k8s/
 COPY packages/telemetry/ packages/telemetry/
 COPY packages/victoriametrics/ packages/victoriametrics/
 COPY apps/console/ apps/console/
-RUN npm --prefix apps/console run build
+RUN --mount=type=bind,from=bun,source=/usr/local/bin/bun,target=/usr/local/bin/bun \
+  npm --prefix apps/console run build
 
-FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54
+FROM gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f
 WORKDIR /app
 ENV NODE_ENV=production \
     CONSOLE_WEB_DIST=/app/web
-COPY --from=build /src/apps/console/server/dist/main.mjs ./server.mjs
+COPY --from=build /src/apps/console/server/dist/console-server ./console-server
 COPY --from=build /src/apps/console/web/dist ./web
-USER node
+USER 1000:1000
 EXPOSE 8788
-CMD ["node", "server.mjs"]
+ENTRYPOINT ["/app/console-server"]

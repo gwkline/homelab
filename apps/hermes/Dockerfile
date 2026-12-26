@@ -13,7 +13,8 @@ COPY tools/skills/src/ tools/skills/src/
 RUN npm --prefix tools/skills run build
 COPY tools/workspace/src/ tools/workspace/src/
 COPY apps/hermes/src/ apps/hermes/src/
-RUN ./node_modules/.bin/esbuild apps/hermes/src/main.ts --bundle --platform=node --target=node24 --format=esm --outfile=/run-hermes.mjs
+RUN --mount=type=bind,from=bun,source=/usr/local/bin/bun,target=/usr/local/bin/bun \
+  bun build --compile apps/hermes/src/main.ts --outfile /run-hermes
 COPY tools/fetch-pinned/src/ tools/fetch-pinned/src/
 RUN ./node_modules/.bin/esbuild tools/fetch-pinned/src/main.ts --bundle --platform=node --target=node24 --format=esm --outfile=/fetch-pinned.mjs
 
@@ -32,7 +33,7 @@ RUN --mount=type=bind,from=skills-build,source=/fetch-pinned.mjs,target=/tmp/fet
 
 COPY apps/shared/skills-lib.sh /usr/local/lib/skills-lib.sh
 COPY --from=skills-build --chown=0:0 --chmod=0555 /src/tools/skills/dist/main.mjs /usr/local/lib/skills-sync/main.mjs
-COPY --from=skills-build --chown=0:0 --chmod=0555 /run-hermes.mjs /usr/local/lib/hermes/run-hermes.mjs
+COPY --from=skills-build --chown=0:0 --chmod=0555 /run-hermes /usr/local/lib/hermes/run-hermes
 
 # HERMES_HOME is a PVC, so the entrypoint (not this build) copies the Photon
 # sidecar sources into $HERMES_HOME/photon/sidecar.
@@ -42,4 +43,4 @@ ENV DATA_DIR=/data \
 # The pod's runAsUser, not upstream's hermes user (10000): the PVC is owned
 # by fsGroup 1000.
 USER 1000:1000
-ENTRYPOINT ["/usr/local/lib/skills-sync/node", "--disable-warning=ExperimentalWarning", "/usr/local/lib/hermes/run-hermes.mjs"]
+ENTRYPOINT ["/usr/local/lib/hermes/run-hermes"]

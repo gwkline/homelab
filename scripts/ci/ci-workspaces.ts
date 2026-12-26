@@ -182,6 +182,7 @@ const renderInputs = ["clusters/home", "deploy/components", "deploy/console"];
 // on. The CI gate keeps this list equal to the kustomization.
 export const homeRenderBases = [
   "console",
+  "coredns",
   "deployer",
   "email-classifier",
   "github-tokens",
@@ -267,6 +268,7 @@ const allFixtureSuiteInputs = [
 const shellFixturePath = /^(?:apps\/|deploy\/)[^/]+\/tests\/[^/]+\.test\.sh$/u;
 const manifestDriftInputs = [
   "chat-model",
+  "coredns",
   "deployer",
   "email-classifier",
   "email-triage",

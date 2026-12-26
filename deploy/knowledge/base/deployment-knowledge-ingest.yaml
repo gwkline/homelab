@@ -31,7 +31,7 @@ spec:
       containers:
         - name: knowledge-ingest
           image: ghcr.io/gwkline/homelab/knowledge:latest
-          command: ["node", "dist/ingest.js"]
+          command: ["/usr/local/bin/knowledge", "ingest"]
           env:
             - name: KNOWLEDGE_INGEST_DATABASE_URL
               valueFrom:

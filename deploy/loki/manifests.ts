@@ -1,5 +1,9 @@
 import { kustomization } from "../../scripts/ci/manifest-schema.ts";
 import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
+import {
+  observabilityBackup,
+  observabilityFailover,
+} from "../../scripts/ci/observability-backup.ts";
 
 // renovate: datasource=docker depName=grafana/alloy
 export const alloyImage =
@@ -10,6 +14,12 @@ export const lokiImage =
   "grafana/loki:3.7.10@sha256:b43c257ccfc925d4a50b8717cac61a3b51df8c48d01847936057e5c4075a24a7";
 
 export const manifests = {
+  ...observabilityBackup({
+    collector: "alloy",
+    name: "loki",
+    schedule: "37 3 * * *",
+    user: 10_001,
+  }),
   "alloy.yaml": [
     {
       apiVersion: "v1",
@@ -177,6 +187,7 @@ loki.write "default" {
             },
           },
           spec: {
+            ...observabilityFailover,
             automountServiceAccountToken: true,
             containers: [
               {
@@ -253,12 +264,6 @@ loki.write "default" {
               },
             },
             serviceAccountName: "alloy",
-            tolerations: ["not-ready", "unreachable"].map((condition) => ({
-              effect: "NoExecute",
-              key: `node.kubernetes.io/${condition}`,
-              operator: "Exists",
-              tolerationSeconds: 30,
-            })),
             topologySpreadConstraints: [
               {
                 labelSelector: {
@@ -310,7 +315,16 @@ loki.write "default" {
           },
         },
       ],
-      resources: ["loki.yaml", "alloy.yaml", "rbac.yaml", "netpol.yaml"],
+      resources: [
+        "loki.yaml",
+        "alloy.yaml",
+        "rbac.yaml",
+        "netpol.yaml",
+        "pdb.yaml",
+        "backup-cronjob.yaml",
+        "backup-secrets.yaml",
+        "backup-netpol.yaml",
+      ],
     }),
   ],
   "loki.yaml": [
@@ -452,6 +466,7 @@ analytics:
             },
           },
           spec: {
+            ...observabilityFailover,
             automountServiceAccountToken: false,
             containers: [
               {

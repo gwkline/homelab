@@ -8,7 +8,7 @@
   },
   "scripts": {
     "build": "npm run build:web && npm run build:server",
-    "build:server": "esbuild server/src/main.ts --bundle --platform=node --target=node24 --format=esm --outfile=server/dist/main.mjs --banner:js=\"import { createRequire as __bundleCreateRequire } from 'node:module'; const require = __bundleCreateRequire(import.meta.url);\" && node --check server/dist/main.mjs",
+    "build:server": "bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --outfile=server/dist/console-server server/src/main.ts",
     "build:web": "vite build",
     "dev:server": "node --experimental-strip-types server/src/dev.ts",
     "dev:web": "vite dev",

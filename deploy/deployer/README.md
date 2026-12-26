@@ -1,6 +1,6 @@
 # deployer
 
-Continuous delivery for this repo's workloads. A CronJob in `agents` runs [the Effect deployer](src/deploy.ts) every 3 minutes. The deployer and rollback CronJobs run bundles from the same digest-pinned [ops image](../../images/ops/Dockerfile).
+Continuous delivery for this repo's workloads. A CronJob in `agents` runs [the Effect deployer](src/deploy.ts) every 3 minutes. The checked-in CronJobs run standalone Bun executables from the pinned [ops image](../../images/ops/Dockerfile): `/usr/local/lib/deployer/deploy` and `/usr/local/lib/deployer/rollback`.
 
 ## Each pass
 
@@ -39,7 +39,7 @@ The deployer writes no RBAC. Writing Roles needs `escalate`/`bind`, which would 
 
 - **Anything else in a target base the deployer doesn't own** (Services, PVCs, ClusterRoles): apply the base, or use the same [app stack command](../../tools/apps-iac/README.md) with the relevant kinds. Leave `APPS_INCLUDE_DEPLOYER_TARGETS` unset to avoid overwriting deployer-owned objects.
 
-For the Effect cutover, save the prior `kubectl kustomize deploy/deployer/base` render (including its script ConfigMap) and record the actual ops image digest used by each CronJob's last successful pod. Suspend both CronJobs and let existing Jobs finish. Once the cutover's `ci` and `e2e` are green on `main`, apply `deploy/deployer/base` from that revision and restore the prior suspension settings. Leave the old script ConfigMap in place until the cutover is verified and you no longer need it for rollback; a normal apply does not prune it.
+Before applying the Bun cutover, wait for `ci` and `e2e` to be green on `main`, save the currently applied render, and record the actual ops image digest used by each CronJob's last successful pod. Apply the new image digest and commands together: the old image lacks the Bun executables, and the new image lacks the Node.js bundles. Suspend both CronJobs and let existing Jobs finish before applying the updated base; restore their prior suspension settings afterward.
 
 ## Kill switch
 
@@ -59,7 +59,7 @@ Undo with `"suspend":false`. Resume the deployer first, so a fix merged during t
 
 Revert the commit on `main`. The deployer rolls back once the revert's `ci` and `e2e` are green. `kubectl rollout undo` lasts only until the next pass, unless the deployer is suspended.
 
-To roll back the deployer itself, `git revert <Effect-cutover-commit>` and merge the revert. A revert alone does not update the CronJobs. Suspend both and wait for running Jobs to finish; manually apply the saved prior render (including `deployer-script`), with the old CronJob image references set to the recorded prior ops digest, not `:latest`. Restore the prior suspension settings after verifying both CronJobs point at the restored render and image.
+To roll back the deployer itself, revert the cutover and merge the revert. A revert alone does not update the CronJobs. Suspend both and wait for running Jobs to finish; manually apply the saved prior render with the old CronJob image references set to the recorded prior ops digest, not `:latest`. Restore the prior suspension settings after verifying both CronJobs point at the restored render and image.
 
 Console action operators can pause new runs from **Apps**, wait for any running sync to finish, then choose **Roll back app** on an eligible app's detail. This queues one request at a time in `agents/deployer-rollback`. A separate deployer CronJob checks the queue every minute, including while regular syncs are paused. It verifies the paused schedule, workload identity and previous good revision, then restores the recorded pod template and checks the rollout. It does not restore related objects or replica counts. Apps detail shows the latest request's pending, applied or failed outcome, and **Activity** records the audited request and revision. The Console and its executor are protected from Console actions. Resuming reapplies the latest green revision from `main`.
 

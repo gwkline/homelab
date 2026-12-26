@@ -137,7 +137,22 @@ export const manifests = {
               },
               {
                 ipBlock: {
-                  cidr: "127.0.0.1/32",
+                  cidr: "127.0.0.2/32",
+                },
+              },
+              {
+                ipBlock: {
+                  cidr: "127.0.0.3/32",
+                },
+              },
+              {
+                ipBlock: {
+                  cidr: "127.0.0.4/32",
+                },
+              },
+              {
+                ipBlock: {
+                  cidr: "127.0.0.5/32",
                 },
               },
             ],
@@ -182,7 +197,22 @@ export const manifests = {
               },
               {
                 ipBlock: {
-                  cidr: "127.0.0.1/32",
+                  cidr: "127.0.0.2/32",
+                },
+              },
+              {
+                ipBlock: {
+                  cidr: "127.0.0.3/32",
+                },
+              },
+              {
+                ipBlock: {
+                  cidr: "127.0.0.4/32",
+                },
+              },
+              {
+                ipBlock: {
+                  cidr: "127.0.0.5/32",
                 },
               },
             ],
@@ -227,7 +257,22 @@ export const manifests = {
               },
               {
                 ipBlock: {
-                  cidr: "127.0.0.1/32",
+                  cidr: "127.0.0.2/32",
+                },
+              },
+              {
+                ipBlock: {
+                  cidr: "127.0.0.3/32",
+                },
+              },
+              {
+                ipBlock: {
+                  cidr: "127.0.0.4/32",
+                },
+              },
+              {
+                ipBlock: {
+                  cidr: "127.0.0.5/32",
                 },
               },
             ],
@@ -282,7 +327,22 @@ export const manifests = {
               },
               {
                 ipBlock: {
-                  cidr: "127.0.0.1/32",
+                  cidr: "127.0.0.2/32",
+                },
+              },
+              {
+                ipBlock: {
+                  cidr: "127.0.0.3/32",
+                },
+              },
+              {
+                ipBlock: {
+                  cidr: "127.0.0.4/32",
+                },
+              },
+              {
+                ipBlock: {
+                  cidr: "127.0.0.5/32",
                 },
               },
             ],
@@ -327,7 +387,22 @@ export const manifests = {
               },
               {
                 ipBlock: {
-                  cidr: "127.0.0.1/32",
+                  cidr: "127.0.0.2/32",
+                },
+              },
+              {
+                ipBlock: {
+                  cidr: "127.0.0.3/32",
+                },
+              },
+              {
+                ipBlock: {
+                  cidr: "127.0.0.4/32",
+                },
+              },
+              {
+                ipBlock: {
+                  cidr: "127.0.0.5/32",
                 },
               },
             ],
@@ -372,7 +447,22 @@ export const manifests = {
               },
               {
                 ipBlock: {
-                  cidr: "127.0.0.1/32",
+                  cidr: "127.0.0.2/32",
+                },
+              },
+              {
+                ipBlock: {
+                  cidr: "127.0.0.3/32",
+                },
+              },
+              {
+                ipBlock: {
+                  cidr: "127.0.0.4/32",
+                },
+              },
+              {
+                ipBlock: {
+                  cidr: "127.0.0.5/32",
                 },
               },
             ],
@@ -503,7 +593,9 @@ export const manifests = {
                 "knowledge-embedder",
                 "knowledge-ingest",
                 "knowledge-retrieval",
+                "loki-backup",
                 "t3code",
+                "victoriametrics-backup",
               ],
             },
           ],

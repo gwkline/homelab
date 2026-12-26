@@ -1,7 +1,8 @@
-import { ActionRpcs, FeedbackAuditRpcs } from "@homelab/api/actions";
-import type { FeedbackAuditRecord } from "@homelab/api/actions";
+import { ActionRpcs, ModelFeedbackRpcs } from "@homelab/api/actions";
+import type { ModelFeedbackRecord } from "@homelab/api/actions";
+import type { FeedbackResult } from "@homelab/api/models";
 import { Config, Context, Effect, Layer } from "effect";
-import type { Scope } from "effect";
+import type { Duration, Scope } from "effect";
 import type { Headers } from "effect/http";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { RpcClient, RpcSerialization } from "effect/rpc";
@@ -12,10 +13,11 @@ export class ModelFeedbackOperator extends Context.Service<
   ModelFeedbackOperator,
   {
     readonly isOperator: (headers: Headers.Headers) => Effect.Effect<boolean>;
-    readonly audit: (
+    readonly enabled: boolean;
+    readonly save: (
       headers: Headers.Headers,
-      entry: FeedbackAuditRecord
-    ) => Effect.Effect<boolean>;
+      entry: ModelFeedbackRecord
+    ) => Effect.Effect<typeof FeedbackResult.Type>;
   }
 >()("console/ModelFeedbackOperator") {}
 
@@ -30,7 +32,8 @@ export const ModelFeedbackOperatorLive = Layer.effect(
       function* <A, E>(
         headers: Headers.Headers,
         suffix: string,
-        request: Effect.Effect<A, E, RpcClient.Protocol | Scope.Scope>
+        request: Effect.Effect<A, E, RpcClient.Protocol | Scope.Scope>,
+        timeout: Duration.Input
       ) {
         const login = headers["tailscale-user-login"];
         if (endpoint._tag === "None" || !login) {
@@ -57,24 +60,14 @@ export const ModelFeedbackOperatorLive = Layer.effect(
           Effect.provideService(FetchHttpClient.RequestInit, {
             redirect: "error",
           }),
-          Effect.timeout("3 seconds"),
+          Effect.timeout(timeout),
           Effect.interruptible
         );
       },
       Effect.orElseSucceed(() => null)
     );
     return {
-      audit: (headers, entry) =>
-        call(
-          headers,
-          "/feedback-audit",
-          Effect.gen(function* () {
-            const client = yield* RpcClient.make(FeedbackAuditRpcs, {
-              disableTracing: true,
-            });
-            return yield* client.RecordEmailFeedback(entry);
-          })
-        ).pipe(Effect.map((recorded) => recorded === true)),
+      enabled: endpoint._tag === "Some",
       isOperator: (headers) =>
         call(
           headers,
@@ -84,8 +77,31 @@ export const ModelFeedbackOperatorLive = Layer.effect(
               disableTracing: true,
             });
             return yield* client.CanExecuteActions();
-          })
+          }),
+          "3 seconds"
         ).pipe(Effect.map((allowed) => allowed === true)),
+      save: (headers, entry) =>
+        call(
+          headers,
+          "/model-feedback",
+          Effect.gen(function* () {
+            const client = yield* RpcClient.make(ModelFeedbackRpcs, {
+              disableTracing: true,
+            });
+            return yield* client
+              .StoreEmailFeedback(entry)
+              .pipe(
+                Effect.catch((error) =>
+                  Effect.succeed(
+                    "code" in error && error.code === "forbidden"
+                      ? ("forbidden" as const)
+                      : null
+                  )
+                )
+              );
+          }),
+          "30 seconds"
+        ).pipe(Effect.map((result) => result ?? "unreachable")),
     };
   })
 );

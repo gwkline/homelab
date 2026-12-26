@@ -387,7 +387,13 @@ layer(Live, { timeout: "60 seconds" })("Alchemy deploy invariants", (test) => {
               (total, pooler) => total + Number(spec(pooler).instances),
               0
             );
-          const replicas = workloadReplicas + poolerReplicas;
+          // k3s renders CoreDNS outside Alchemy; the admission policy sets two replicas.
+          const coreDnsReplicas =
+            budget.metadata.namespace === "kube-system" &&
+            matches(selector, dnsPeer.podSelector.matchLabels)
+              ? 2
+              : 0;
+          const replicas = workloadReplicas + poolerReplicas + coreDnsReplicas;
           expect(replicas, id).toBeGreaterThan(0);
           // A voluntary drain must be possible with the declared replica count, not the node count.
           if (minAvailable === undefined) {
