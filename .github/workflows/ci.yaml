@@ -325,6 +325,22 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - name: Prefetch pinned Photos images
+        run: |
+          dir="$RUNNER_TEMP/photos-pull"
+          mkdir -p "$dir"
+          mapfile -t images < <(awk '$1 == "image:" && $2 ~ /^(ghcr\.io\/immich-app\/(immich-server|postgres)|docker\.io\/valkey\/valkey):/ { print $2 }' deploy/photos/base/workloads.yaml | sort -u)
+          test "${#images[@]}" -eq 3
+          for image in "${images[@]}"; do
+            digest="${image##*@sha256:}"
+            [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+            nohup bash -s -- "$image" "$dir/$digest" >"$dir/$digest.log" 2>&1 <<'PREFETCH' &
+          trap 'rm -f "$2"' EXIT
+          printf "%s\n" "$$" > "$2"
+          docker pull -q "$1" </dev/null
+          PREFETCH
+          done
+          echo "PHOTOS_PREFETCH_DIR=$dir" >> "$GITHUB_ENV"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
