@@ -36,7 +36,10 @@ leak-check:
 	GAVIN_REVIEW_LOCAL="$(GAVIN_REVIEW_LOCAL)" node "$(MAKEFILE_DIR)scripts/leak-check.ts"
 
 ## Full data prep pipeline: extract -> build -> leak-check.
-data: extract build leak-check
+data:
+	$(MAKE) -f "$(MAKEFILE_DIR)Makefile" extract
+	$(MAKE) -f "$(MAKEFILE_DIR)Makefile" build
+	$(MAKE) -f "$(MAKEFILE_DIR)Makefile" leak-check
 
 ## Run the pre-training base-model eval on the frozen holdout.
 eval-baseline:
