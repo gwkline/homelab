@@ -66,8 +66,15 @@ const searchFilter = (query: typeof AssetQuery.Type) => ({
     : { visibility: { eq: "timeline" } }),
 });
 
+// Null when the key lacks `user.read`: ownership is then unknown, and Immich
+// itself still refuses a change to someone else's photo.
 const me = (immich: ImmichConnection) =>
-  readJson(immich, HttpClientRequest.get("/users/me"), Me);
+  readJson(immich, HttpClientRequest.get("/users/me"), Me).pipe(
+    Effect.catchIf(
+      (failure) => failure.state === "rejected",
+      () => Effect.succeed(null)
+    )
+  );
 
 const search = (immich: ImmichConnection, query: typeof AssetQuery.Type) =>
   readJson(
@@ -161,7 +168,7 @@ const immichRoutes = Layer.unwrap(
             const state =
               immich === null
                 ? "unconfigured"
-                : yield* Effect.all([albums(immich), me(immich)]).pipe(
+                : yield* albums(immich).pipe(
                     Effect.match({
                       onFailure: (error) =>
                         error.state === "rejected"

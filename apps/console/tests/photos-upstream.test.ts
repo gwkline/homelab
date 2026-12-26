@@ -73,6 +73,31 @@ it.effect("pages Immich by cursor with the structured search only", () =>
   })
 );
 
+it.effect("shows the library to a key that may not read its user", () =>
+  Effect.gen(function* () {
+    const { request } = yield* upstream((incoming, response) => {
+      const forbidden = incoming.url === "/api/users/me";
+      response.writeHead(forbidden ? 403 : 200, {
+        "content-type": "application/json",
+      });
+      if (incoming.url === "/api/albums") {
+        response.end("[]");
+        return;
+      }
+      response.end(
+        '{"assets":{"items":[{"duration":null,"id":"a","isFavorite":false,"localDateTime":"2026-12-20T10:00:00.000Z","originalFileName":"a.jpg","ownerId":"someone","type":"IMAGE","height":1,"width":1}],"nextCursor":null}}'
+      );
+    });
+    const status = yield* request(`${api}/status`);
+    assert.include(yield* body(status), '"state":"ready"');
+    const list = yield* request(`${api}/assets`);
+    assert.strictEqual(list.status, 200);
+    assert.include(yield* body(list), '"owned":true');
+    const albums = yield* request(`${api}/albums`);
+    assert.strictEqual(yield* body(albums), '{"albums":[],"state":"ready"}');
+  })
+);
+
 it.effect("sends the key only upstream and follows no redirect", () =>
   Effect.gen(function* () {
     const seen: [string, IncomingHttpHeaders][] = [];

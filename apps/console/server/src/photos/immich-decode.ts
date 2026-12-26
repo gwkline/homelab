@@ -63,7 +63,7 @@ const assetType = (type: string) => {
 
 export const photoAsset = (
   asset: typeof Asset.Type,
-  me: typeof Me.Type
+  me: typeof Me.Type | null
 ): PhotoAsset => {
   const exif = asset.exifInfo;
   return {
@@ -82,7 +82,7 @@ export const photoAsset = (
     height: asset.height ?? null,
     id: asset.id,
     name: asset.originalFileName,
-    owned: asset.ownerId === me.id,
+    owned: me === null || asset.ownerId === me.id,
     place: joined([exif?.city, exif?.country], ", "),
     sizeBytes: exif?.fileSizeInByte ?? null,
     takenAt: asset.localDateTime,
