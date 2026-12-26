@@ -132,7 +132,10 @@ it("paginates machine rows, including each assignment of a multi-machine volume"
     pageCount: 2,
     start: 1,
     total: 4,
-    visible: [["node-a", [a, b]]],
+    visible: [
+      ["node-a", [a]],
+      ["node-b", [a]],
+    ],
   });
   assert.deepEqual(paginateMachineVolumes(groups, { ...settings, page: 2 }), {
     end: 4,
@@ -141,7 +144,7 @@ it("paginates machine rows, including each assignment of a multi-machine volume"
     start: 3,
     total: 4,
     visible: [
-      ["node-b", [a]],
+      ["node-a", [b]],
       [null, [unassigned]],
     ],
   });
@@ -153,6 +156,36 @@ it("paginates machine rows, including each assignment of a multi-machine volume"
     total: 0,
     visible: [],
   });
+});
+
+it("puts fuller machine rows on earlier pages without reordering machine headings", () => {
+  const balanced = volume("agents", "balanced", ["node-a", "node-b"]);
+  const fuller: StorageVolume = {
+    ...balanced,
+    claim: "fuller",
+    observations: balanced.observations.map((reading) => ({
+      ...reading,
+      used: { _tag: "observed", value: reading.node === "node-b" ? 950 : 300 },
+    })),
+  };
+  const groups = groupVolumesByMachine([balanced, fuller]);
+  const settings = {
+    dir: "desc",
+    page: 1,
+    sort: "utilization",
+    trends: [],
+  } as const;
+  assert.deepEqual(
+    paginateMachineVolumes(groups, { ...settings, size: 1 }).visible,
+    [["node-b", [fuller]]]
+  );
+  assert.deepEqual(
+    paginateMachineVolumes(groups, { ...settings, size: 2 }).visible,
+    [
+      ["node-a", [balanced]],
+      ["node-b", [fuller]],
+    ]
+  );
 });
 
 it("uses disk occupancy when claims on a shared disk report distinct usage", () => {

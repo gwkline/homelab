@@ -7,7 +7,12 @@ import type {
 import type { analyzeSharedDisks } from "./shared-disk.ts";
 import { volumeKey } from "./shared-disk.ts";
 import type { StorageSort } from "./storage-page-def.ts";
-import { observationOf, pageCountOf, sortVolumes } from "./storage-page-def.ts";
+import {
+  compareVolumeSortValues,
+  observationOf,
+  pageCountOf,
+  volumeSortValueOf,
+} from "./storage-page-def.ts";
 
 export const groupVolumesByMachine = (
   volumes: readonly StorageVolume[],
@@ -54,27 +59,28 @@ export const paginateMachineVolumes = (
   }
 ) => {
   const { size, sort, dir, trends } = settings;
-  const total = groups.reduce(
-    (count, [, volumes]) => count + volumes.length,
-    0
+  const rows = groups.flatMap(([node, volumes]) =>
+    volumes.map((volume) => ({
+      node,
+      rank: volumeSortValueOf(volume, sort, trends, node),
+      volume,
+    }))
   );
+  const total = rows.length;
   const pageCount = pageCountOf(total, size);
   const page = Math.min(settings.page, pageCount);
   const start = (page - 1) * size;
   const end = Math.min(start + size, total);
-  let offset = 0;
-  const visible: (readonly [string | null, readonly StorageVolume[]])[] = [];
-  for (const [node, volumes] of groups) {
-    const next = offset + volumes.length;
-    if (offset < end && next > start) {
-      const ordered = sortVolumes(volumes, sort, dir, trends, node);
-      visible.push([
-        node,
-        ordered.slice(Math.max(0, start - offset), end - offset),
-      ]);
-    }
-    offset = next;
-  }
+  const onPage = Map.groupBy(
+    rows
+      .toSorted((a, b) => compareVolumeSortValues(a.rank, b.rank, dir))
+      .slice(start, end),
+    ({ node }) => node
+  );
+  const visible = groups.flatMap(([node]) => {
+    const group = onPage.get(node);
+    return group ? [[node, group.map(({ volume }) => volume)] as const] : [];
+  });
   return {
     end,
     page,
