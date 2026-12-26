@@ -11,6 +11,7 @@ on:
       - "scripts/ci/manifest-smoke*.ts"
       - scripts/ci/ci-workspaces.ts
       - scripts/ci/gate-cli.ts
+      - scripts/ci/install-bun.sh
       - tools/bootstrap-iac/**
       - tools/apps-iac/**
       - tools/host-ops/src/versions.ts
@@ -24,7 +25,8 @@ on:
       - packages/telemetry/**
       - packages/victoriametrics/**
       - package.json
-      - package-lock.json
+      - bun.lock
+      - bunfig.toml
       - tsconfig.base.json
       - oxfmt.config.ts
       - .dockerignore
@@ -36,9 +38,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions: {}
-
-env:
-  ONNXRUNTIME_NODE_INSTALL: skip
 
 jobs:
   changes:
@@ -61,7 +60,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
-      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: ./scripts/ci/install-bun.sh
+      - run: bun install --frozen-lockfile --ignore-scripts
       - id: diff
         env:
           GH_TOKEN: ${{ github.token }}
@@ -84,8 +84,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
-          cache: npm
-      - run: npm ci --no-audit --no-fund
+      - run: ./scripts/ci/install-bun.sh
+      - run: bun install --frozen-lockfile --ignore-scripts
       - run: npx playwright install chromium
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
@@ -115,9 +115,10 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
+      - run: ./scripts/ci/install-bun.sh
       # The walk regenerates the seed and formats it with the repo's
       # own oxfmt — the tooling needs node_modules like every other job.
-      - run: npm ci --no-audit --no-fund
+      - run: bun install --frozen-lockfile --ignore-scripts
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           cluster_name: console-e2e
@@ -150,8 +151,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
-          cache: npm
-      - run: npm ci --no-audit --no-fund
+      - run: ./scripts/ci/install-bun.sh
+      - run: bun install --frozen-lockfile --ignore-scripts
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           cluster_name: manifest-smoke
@@ -179,8 +180,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
-          cache: npm
-      - run: npm ci --no-audit --no-fund
+      - run: ./scripts/ci/install-bun.sh
+      - run: bun install --frozen-lockfile --ignore-scripts
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           install_only: true
@@ -206,8 +207,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
-          cache: npm
-      - run: npm ci --no-audit --no-fund
+      - run: ./scripts/ci/install-bun.sh
+      - run: bun install --frozen-lockfile --ignore-scripts
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           install_only: true

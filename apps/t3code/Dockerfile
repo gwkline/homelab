@@ -1,9 +1,13 @@
+FROM oven/bun:1.5.0-slim@sha256:87bb0c95059d336a4f0eeb75385e4035a6027e7323ac0d91587c2fa83e44123d AS bun
+
 FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS build
 WORKDIR /src
-COPY package.json package-lock.json ./
+COPY package.json bun.lock bunfig.toml ./
 COPY packages/process/package.json packages/process/
 COPY tools/t3code/package.json tools/t3code/
-RUN --mount=type=cache,target=/root/.npm npm ci -w packages/process -w tools/t3code --include-workspace-root --no-audit --no-fund
+RUN --mount=type=bind,from=bun,source=/usr/local/bin/bun,target=/usr/local/bin/bun \
+  --mount=type=cache,target=/root/.bun/install/cache \
+  bun install --frozen-lockfile --ignore-scripts --filter ./ --filter ./packages/process --filter ./tools/t3code
 
 FROM build AS skills-build
 COPY packages/process/ packages/process/

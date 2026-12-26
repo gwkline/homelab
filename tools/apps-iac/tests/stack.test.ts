@@ -108,6 +108,35 @@ it.effect("renders an empty typed module", () =>
   })
 );
 
+it("defers only service-account-token Secrets, even across modules", () => {
+  const account: KubeObject = {
+    apiVersion: "v1",
+    kind: "ServiceAccount",
+    metadata: { name: "example", namespace: "agents" },
+  };
+  const secret: KubeObject = {
+    apiVersion: "v1",
+    kind: "Secret",
+    metadata: { name: "example", namespace: "agents" },
+    type: "Opaque",
+  };
+  const token: KubeObject = {
+    ...secret,
+    metadata: {
+      annotations: { "kubernetes.io/service-account.name": "example" },
+      name: "example-token",
+      namespace: "agents",
+    },
+    type: "kubernetes.io/service-account-token",
+  };
+  expect(applyBatches([[token, secret], [account]])).toEqual([
+    [secret],
+    [account],
+    [token],
+  ]);
+  expect(applyBatches([[token, secret]])).toEqual([[secret], [token]]);
+});
+
 it.effect("propagates typed module errors", () =>
   Effect.gen(function* typedModuleError() {
     const error = new Error("Manifest source failed");
@@ -391,6 +420,27 @@ metadata: { name: app, namespace: later }
         ).toEqual([[namespaceA, namespaceB], [deployment], [service]]);
         expect(applyBatches([])).toEqual([]);
       })
+  );
+
+  test.effect(
+    "puts both rendered work-docker watch-token Secrets after their ServiceAccounts",
+    () =>
+      Effect.gen(function* watchTokenOrder() {
+        const batches = applyBatches(yield* renderApps()).map((batch) =>
+          batch.map(objectId)
+        );
+        for (const name of ["work-docker-watch", "work-docker-desktop-watch"]) {
+          const account = batches.findIndex((batch) =>
+            batch.includes(`:ServiceAccount:agents:${name}`)
+          );
+          const token = batches.findIndex((batch) =>
+            batch.includes(`:Secret:agents:${name}-token`)
+          );
+          expect(account).toBeGreaterThanOrEqual(0);
+          expect(token).toBeGreaterThan(account);
+        }
+      }),
+    RENDER_TIMEOUT
   );
 
   test.effect("accepts only bare repository digest references", () =>
