@@ -49,6 +49,10 @@ describe("bootstrap", () => {
   it.effect("parses server and agent arguments", () =>
     Effect.gen(function* () {
       expect(yield* parseBootstrapArgs(["server"])).toEqual({ role: "server" });
+      expect(yield* parseBootstrapArgs(["server", "10.0.0.5"])).toEqual({
+        role: "server",
+        serverIp: "10.0.0.5",
+      });
       expect(yield* parseBootstrapArgs(["agent", "10.0.0.5"])).toEqual({
         role: "agent",
         serverIp: "10.0.0.5",
@@ -69,9 +73,9 @@ describe("bootstrap", () => {
     });
   });
 
-  it.effect(
-    "bootstraps a server node with verified installers and tailnet SANs",
-    () =>
+  it.effect.each([undefined, "192.168.1.50"])(
+    "bootstraps a server node with verified installers and tailnet SANs (join: %s)",
+    (serverIp) =>
       Effect.gen(function* () {
         const tmp = mkdtempSync(path.join(os.tmpdir(), "bootstrap-test-"));
         try {
@@ -142,6 +146,12 @@ describe("bootstrap", () => {
           const envLayer = Layer.succeed(ConfigProvider.ConfigProvider)(
             ConfigProvider.fromEnv({
               env: {
+                ...(serverIp
+                  ? {
+                      K3S_API_VIP: "192.168.1.50",
+                      K3S_TOKEN: "K10secret::node",
+                    }
+                  : {}),
                 K3S_INSTALLER_SHA256: k3sSha,
                 K3S_VERSION: "v1.36.6+k3s1",
                 TAILSCALE_INSTALLER_SHA256: tsSha,
@@ -151,7 +161,7 @@ describe("bootstrap", () => {
           );
 
           const outcome = yield* runBootstrap(
-            { role: "server" },
+            serverIp ? { role: "server", serverIp } : { role: "server" },
             { euid: 1000, osReleasePath: osRelease, repoRoot: tmp }
           ).pipe(
             Effect.provide(
@@ -204,8 +214,28 @@ describe("bootstrap", () => {
           );
           expect(tailnetInstall?.args).not.toContain("/dev/stdin");
           expect(installedTailnetYaml).toBe(
-            "tls-san:\n  - node1.example.ts.net\n  - 100.64.0.10\n"
+            `tls-san:\n  - node1.example.ts.net\n  - 100.64.0.10\n${serverIp ? "  - 192.168.1.50\n" : ""}`
           );
+          const k3sCall = host.calls.find(
+            (c) => c.command === "sh" && c.args.includes("server")
+          );
+          expect(k3sCall?.args.slice(1)).toEqual(
+            serverIp ? ["server"] : ["server", "--cluster-init"]
+          );
+          expect(k3sCall?.env?.K3S_URL).toBe(
+            serverIp ? `https://${serverIp}:6443` : ""
+          );
+          expect(k3sCall?.secrets?.K3S_TOKEN).toBe(
+            serverIp ? "K10secret::node" : ""
+          );
+          if (serverIp) {
+            expect(outcome.stdout.join("\n")).toContain(serverIp);
+          }
+          expect(
+            host.calls.some((c) =>
+              c.args.includes("/etc/rancher/k3s/audit-policy.yaml")
+            )
+          ).toBe(true);
           expect(
             host.calls.some(
               (c) =>
@@ -253,6 +283,22 @@ describe("bootstrap", () => {
             { euid: 1000, osReleasePath: osRelease, repoRoot: tmp }
           ).pipe(Effect.provide(baseLayer), Effect.flip);
           expect(osErr.message).toContain("unsupported OS");
+          writeFileSync(osRelease, 'ID=ubuntu\nVERSION_ID="24.04"\n');
+          const vipErr = yield* runBootstrap(
+            { role: "server" },
+            { euid: 1000, osReleasePath: osRelease, repoRoot: tmp }
+          ).pipe(
+            Effect.provide(
+              Layer.merge(
+                baseLayer,
+                Layer.succeed(ConfigProvider.ConfigProvider)(
+                  ConfigProvider.fromEnv({ env: { K3S_API_VIP: "not-an-ip" } })
+                )
+              )
+            ),
+            Effect.flip
+          );
+          expect(vipErr.message).toBe("K3S_API_VIP must be an IPv4 address");
         } finally {
           rmSync(tmp, { force: true, recursive: true });
         }

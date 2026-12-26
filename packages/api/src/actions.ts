@@ -12,6 +12,7 @@ import {
   StorageGi,
 } from "./console-action.ts";
 import { EmailLabel } from "./email-label.ts";
+import { EmailFeedback, FeedbackResult } from "./models.ts";
 
 export { ActionError } from "./action-error.ts";
 export { ActionTarget, ConsoleAction, maxStorageGi } from "./console-action.ts";
@@ -169,11 +170,15 @@ const FeedbackAuditFields = {
     Schema.isPattern(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u)
   ),
   modelVersion: Schema.String.check(Schema.isMaxLength(200)),
-  phase: Schema.Literals(["requested", "succeeded", "failed"]),
+  phase: Schema.Literals(["requested", "succeeded", "failed", "unknown"]),
 };
 
-const FeedbackAuditRecord = Schema.Struct(FeedbackAuditFields);
-export type FeedbackAuditRecord = typeof FeedbackAuditRecord.Type;
+const ModelFeedbackRecord = Schema.Struct({
+  ...EmailFeedback.fields,
+  id: FeedbackAuditFields.id,
+  modelVersion: FeedbackAuditFields.modelVersion,
+});
+export type ModelFeedbackRecord = typeof ModelFeedbackRecord.Type;
 
 const FeedbackAuditEntry = Schema.Struct({
   ...FeedbackAuditFields,
@@ -187,11 +192,11 @@ export const AuditEntry = Schema.Union([
 ]);
 export type AuditEntry = typeof AuditEntry.Type;
 
-export const FeedbackAuditRpcs = RpcGroup.make(
-  Rpc.make("RecordEmailFeedback", {
+export const ModelFeedbackRpcs = RpcGroup.make(
+  Rpc.make("StoreEmailFeedback", {
     error: ActionError,
-    payload: FeedbackAuditRecord,
-    success: Schema.Literal(true),
+    payload: ModelFeedbackRecord,
+    success: FeedbackResult,
   }).middleware(ActionCaller)
 );
 

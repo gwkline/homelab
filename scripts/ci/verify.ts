@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { constants, realpathSync } from "node:fs";
 import { access, stat } from "node:fs/promises";
+import { isIPv4 } from "node:net";
 import { availableParallelism } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -320,7 +321,9 @@ const checkTypeScriptGates = Effect.fnUntraced(function* checkTypeScriptGates(
     return yield* fail("lockfile completeness gate");
   }
   if (tsSlopRes === null) {
-    log.push("  SKIP: anti-slop gate (run npm ci; the check job runs it too)");
+    log.push(
+      "  SKIP: anti-slop gate (run bun install; the check job runs it too)"
+    );
   } else {
     pushOutput(log, tsSlopRes.output);
     if (tsSlopRes.exitCode !== 0) {
@@ -565,27 +568,18 @@ const discoverKustomizeDirs = Effect.fnUntraced(function* discoverKustomizeDirs(
   return found;
 });
 
-const extractConsoleApiCidr = (
-  docs: readonly K8sObject[]
-): string | undefined => {
-  const policy = docs.find(
-    (doc) =>
-      doc.kind === "NetworkPolicy" && doc.metadata?.name === "console-kube-api"
-  );
-  const egressList = Array.isArray(policy?.spec?.egress)
+const extractApiCidrs = (policy: K8sObject): readonly unknown[] => {
+  const egressList = Array.isArray(policy.spec?.egress)
     ? policy.spec.egress
     : [];
   const firstEgress = Predicate.isObject(egressList[0])
     ? (egressList[0] as Record<string, unknown>)
     : {};
   const toList = Array.isArray(firstEgress.to) ? firstEgress.to : [];
-  const secondTo = Predicate.isObject(toList[1])
-    ? (toList[1] as Record<string, unknown>)
-    : {};
-  const ipBlock = Predicate.isObject(secondTo.ipBlock)
-    ? (secondTo.ipBlock as Record<string, unknown>)
-    : {};
-  return typeof ipBlock.cidr === "string" ? ipBlock.cidr : undefined;
+  return toList.map((peer: unknown) => {
+    const ipBlock = Predicate.isObject(peer) && peer.ipBlock;
+    return Predicate.isObject(ipBlock) ? ipBlock.cidr : undefined;
+  });
 };
 
 const checkRenderedReferences = Effect.fnUntraced(
@@ -628,6 +622,7 @@ const checkNodeIpReplacement = Effect.fnUntraced(
   function* checkNodeIpReplacement(
     ctx: VerifyContext,
     homeYaml: string | undefined,
+    homeDocs: readonly K8sObject[],
     consoleTrialDocs: readonly K8sObject[],
     log: string[]
   ) {
@@ -661,13 +656,39 @@ const checkNodeIpReplacement = Effect.fnUntraced(
       catch: (err) => fail(`cannot parse node.yaml: ${String(err)}`),
       try: () => parseRenderedYaml(nodeYaml),
     });
-    const nodeIp =
-      typeof nodeDocs[0]?.data?.ip === "string" ? nodeDocs[0].data.ip : "";
-    const consoleApiCidr = extractConsoleApiCidr(consoleTrialDocs);
-    if (!nodeIp || consoleApiCidr !== `${nodeIp}/32`) {
+    const endpoints = ["ip", "server-2", "server-3", "api-vip"].map(
+      (key) => nodeDocs[0]?.data?.[key]
+    );
+    if (!endpoints.every((ip) => typeof ip === "string" && isIPv4(ip))) {
       return yield* fail(
-        "Console trial API egress does not match the home node IP"
+        "node.yaml must specify IPv4 addresses for all API destinations"
       );
+    }
+    const expected = ["10.43.0.1/32", ...endpoints.map((ip) => `${ip}/32`)];
+    for (const [scope, docs] of [
+      ["home", homeDocs],
+      ["Console trial", consoleTrialDocs],
+    ] as const) {
+      const policies = docs.filter(
+        (doc) =>
+          doc.kind === "NetworkPolicy" &&
+          doc.metadata?.labels?.["homelab.gwkline.io/kube-api-egress"] ===
+            "true"
+      );
+      if (policies.length === 0) {
+        return yield* fail(`${scope} has no Kubernetes API egress policies`);
+      }
+      for (const policy of policies) {
+        const actual = extractApiCidrs(policy);
+        if (
+          actual.length !== expected.length ||
+          !expected.every((cidr, i) => actual[i] === cidr)
+        ) {
+          return yield* fail(
+            `${scope} API egress policy ${policy.metadata?.name} does not match node.yaml`
+          );
+        }
+      }
     }
   }
 );
@@ -720,20 +741,10 @@ const checkKustomize = Effect.fn("verify.kustomize")(function* checkKustomize(
   yield* checkNodeIpReplacement(
     ctx,
     renders.find((r) => r.dir === "clusters/home")?.yaml,
+    docsByDir.get("clusters/home") ?? [],
     docsByDir.get("deploy/console/trial") ?? [],
     log
   );
-
-  log.push("==> Console Knowledge access contract");
-  const knowledgeRes = yield* tools.exec(
-    "./node_modules/.bin/vitest",
-    ["run", "--root", "deploy/policies", "tests/console-knowledge.test.ts"],
-    { cwd: ctx.root }
-  );
-  pushOutput(log, knowledgeRes.output);
-  if (knowledgeRes.exitCode !== 0) {
-    return yield* fail("Console Knowledge access contract");
-  }
 
   if (!checkDeployerCadence(allDocs)) {
     return yield* fail("deployer cadence and Job deadlines");
@@ -746,14 +757,24 @@ const checkKustomize = Effect.fn("verify.kustomize")(function* checkKustomize(
     return yield* fail("unexpected tailnet exposure");
   }
 
-  const exposureRes = yield* tools.exec(
+  log.push("==> Console Knowledge access and tailscale exposure contracts");
+  // One Vitest process: a second startup costs more than either suite.
+  const contractRes = yield* tools.exec(
     "./node_modules/.bin/vitest",
-    ["run", "--root", "deploy/tailscale", "tests/exposure.test.ts"],
+    [
+      "run",
+      "--root",
+      "deploy",
+      "policies/tests/console-knowledge.test.ts",
+      "tailscale/tests",
+    ],
     { cwd: ctx.root }
   );
-  pushOutput(log, exposureRes.output);
-  if (exposureRes.exitCode !== 0) {
-    return yield* fail("tailscale exposure tests");
+  pushOutput(log, contractRes.output);
+  if (contractRes.exitCode !== 0) {
+    return yield* fail(
+      "Console Knowledge access or tailscale exposure contract"
+    );
   }
 });
 
@@ -773,9 +794,22 @@ const checkDeployer = Effect.fn("verify.deployer")(function* checkDeployer(
     .filter((name) => name.endsWith(".test.ts"))
     .toSorted(compareAscii)
     .map((name) => `deploy/deployer/tests/${name}`);
-  const res = yield* tools.exec("node", ["--test", ...testFiles], {
-    cwd: ctx.root,
-  });
+  const res = yield* Effect.scoped(
+    Effect.gen(function* runDeployerTests() {
+      // The suites start Node once per faked command, so share compiled code.
+      const cache = yield* fs
+        .makeTempDirectoryScoped({ prefix: "homelab-compile-cache-" })
+        .pipe(
+          Effect.mapError((err) =>
+            fail(`cannot create temp dir: ${err.message}`)
+          )
+        );
+      return yield* tools.exec("node", ["--test", ...testFiles], {
+        cwd: ctx.root,
+        env: { NODE_COMPILE_CACHE: cache },
+      });
+    })
+  );
   pushOutput(log, res.output);
   if (res.exitCode !== 0) {
     return yield* fail("deployer tests");
@@ -923,6 +957,32 @@ const checkGitleaks = Effect.fn("verify.gitleaks")(function* checkGitleaks(
   );
 });
 
+const checkGitHistory = Effect.fn("verify.gitHistory")(
+  function* checkGitHistory(ctx: VerifyContext, log: string[]) {
+    // CI only: it needs full history, and runs beside the other groups.
+    if (ctx.env.VERIFY_HISTORY_SCAN !== "true") {
+      return;
+    }
+    const tools = yield* VerifyTools;
+    log.push("==> secret scan (gitleaks, git history, first-parent mainline)");
+    const res = yield* tools.exec(
+      "gitleaks",
+      [
+        "git",
+        "--log-opts=--first-parent",
+        "--config",
+        ".gitleaks.toml",
+        "--redact",
+      ],
+      { cwd: ctx.root }
+    );
+    pushOutput(log, res.output);
+    if (res.exitCode !== 0) {
+      return yield* fail("secret-looking string in git history");
+    }
+  }
+);
+
 interface GroupOutcome {
   readonly failure: string | null;
   readonly lines: readonly string[];
@@ -989,6 +1049,7 @@ export const runVerify = Effect.fn("runVerify")(function* runVerify(
       runGroup("kustomize", (log) => checkKustomize(ctx, log)),
       runGroup("deployer", (log) => checkDeployer(ctx, log)),
       runGroup("gitleaks", (log) => checkGitleaks(ctx, log)),
+      runGroup("git-history", (log) => checkGitHistory(ctx, log)),
     ],
     { concurrency: "unbounded" }
   );

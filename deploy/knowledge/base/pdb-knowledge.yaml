@@ -1,0 +1,21 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: knowledge-embedder
+  namespace: agents
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: knowledge-embedder
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: knowledge-retrieval
+  namespace: agents
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: knowledge-retrieval

@@ -1,3 +1,4 @@
+import { isIPv4 } from "node:net";
 import path from "node:path";
 
 import { Config, Effect, Schema } from "effect";
@@ -17,7 +18,7 @@ import {
 } from "./versions.ts";
 
 export type BootstrapRequest =
-  | { readonly role: "server" }
+  | { readonly role: "server"; readonly serverIp?: string }
   | { readonly role: "agent"; readonly serverIp: string };
 
 export interface BootstrapOptions {
@@ -46,7 +47,9 @@ export const parseBootstrapArgs = (
     );
   }
   if (role === "server") {
-    return Effect.succeed({ role: "server" });
+    return Effect.succeed(
+      serverIp ? { role: "server", serverIp } : { role: "server" }
+    );
   }
   if (role === "agent") {
     if (serverIp === undefined || serverIp.length === 0) {
@@ -190,6 +193,21 @@ export const runBootstrap = (
     }
 
     const pins = yield* resolvePins;
+    const apiVip =
+      request.role === "server"
+        ? (yield* Config.String("K3S_API_VIP").pipe(
+            Config.withDefault(""),
+            Effect.mapError(() =>
+              hostOpsError("preflight", "cannot read K3S_API_VIP")
+            )
+          )).trim()
+        : "";
+    if (apiVip && !isIPv4(apiVip)) {
+      return yield* hostOpsError(
+        "preflight",
+        "K3S_API_VIP must be an IPv4 address"
+      );
+    }
 
     yield* Effect.scoped(
       Effect.gen(function* bootstrapStepsProgram() {
@@ -462,12 +480,13 @@ export const runBootstrap = (
             );
           }
 
-          stdout.push(`==> API certificate SANs: ${tsName} ${tsIp}`);
+          const sans = apiVip ? [tsName, tsIp, apiVip] : [tsName, tsIp];
+          stdout.push(`==> API certificate SANs: ${sans.join(" ")}`);
           const tailnetTmpPath = path.join(tmpDir, "10-tailnet.yaml");
           yield* fs
             .writeFileString(
               tailnetTmpPath,
-              `tls-san:\n  - ${tsName}\n  - ${tsIp}\n`,
+              `tls-san:\n${sans.map((san) => `  - ${san}\n`).join("")}`,
               { mode: 0o600 }
             )
             .pipe(
@@ -481,74 +500,68 @@ export const runBootstrap = (
             "/etc/rancher/k3s/config.yaml.d/10-tailnet.yaml"
           );
 
-          stdout.push(
-            `==> installing k3s ${pins.k3sVersion} (control-plane)`,
-            `==> fetching installer: ${k3sUrl}`
-          );
-          const k3sScript = yield* fetchVerifiedText(
-            k3sUrl,
-            pins.k3sInstallerSha256
-          );
-          const k3sPath = path.join(tmpDir, "k3s-install.sh");
-          yield* fs
-            .writeFileString(k3sPath, k3sScript, { mode: 0o700 })
-            .pipe(
-              Effect.mapError(() =>
-                hostOpsError("io", "failed writing k3s installer")
-              )
-            );
-          yield* hostExec
-            .run({
-              args: [k3sPath, "server"],
-              command: "sh",
-              env: { INSTALL_K3S_VERSION: pins.k3sVersion },
-            })
-            .pipe(
-              Effect.flatMap((r) => expectHostSuccess(r, "k3s server install"))
-            );
-          stdout.push(
-            "==> kubeconfig: /etc/rancher/k3s/k3s.yaml",
-            "==> node token: /var/lib/rancher/k3s/server/node-token"
-          );
-        } else {
+          stdout.push(`==> installing k3s ${pins.k3sVersion} (control-plane)`);
+        }
+
+        const installEnv = {
+          INSTALL_K3S_VERSION: pins.k3sVersion,
+          K3S_URL: request.serverIp ? `https://${request.serverIp}:6443` : "",
+        };
+        const k3sPath = path.join(tmpDir, "k3s-install.sh");
+        const args = [k3sPath, request.role];
+        let token = "";
+        if (request.serverIp) {
           const envToken = yield* Config.String("K3S_TOKEN").pipe(
             Config.withDefault(""),
             Effect.orElseSucceed(() => "")
           );
           const prompt = yield* SecretPrompt;
-          const token =
+          token =
             envToken.length > 0
               ? envToken
               : yield* prompt.readSecret(
                   "node token (from server: /var/lib/rancher/k3s/server/node-token): "
                 );
-          stdout.push(`==> fetching installer: ${k3sUrl}`);
-          const k3sScript = yield* fetchVerifiedText(
-            k3sUrl,
-            pins.k3sInstallerSha256
-          );
-          const k3sPath = path.join(tmpDir, "k3s-install.sh");
-          yield* fs
-            .writeFileString(k3sPath, k3sScript, { mode: 0o700 })
-            .pipe(
-              Effect.mapError(() =>
-                hostOpsError("io", "failed writing k3s installer")
-              )
+          if (!token) {
+            return yield* hostOpsError(
+              "preflight",
+              "a k3s node token is required to join"
             );
+          }
           stdout.push(`==> joining cluster at ${request.serverIp}`);
-          yield* hostExec
-            .run({
-              args: [k3sPath, "agent"],
-              command: "sh",
-              env: {
-                INSTALL_K3S_VERSION: pins.k3sVersion,
-                K3S_URL: `https://${request.serverIp}:6443`,
-              },
-              secrets: { K3S_TOKEN: token },
-            })
-            .pipe(
-              Effect.flatMap((r) => expectHostSuccess(r, "k3s agent install"))
-            );
+        } else {
+          args.push("--cluster-init");
+        }
+
+        stdout.push(`==> fetching installer: ${k3sUrl}`);
+        const k3sScript = yield* fetchVerifiedText(
+          k3sUrl,
+          pins.k3sInstallerSha256
+        );
+        yield* fs
+          .writeFileString(k3sPath, k3sScript, { mode: 0o700 })
+          .pipe(
+            Effect.mapError(() =>
+              hostOpsError("io", "failed writing k3s installer")
+            )
+          );
+        yield* hostExec
+          .run({
+            args,
+            command: "sh",
+            env: installEnv,
+            secrets: { K3S_TOKEN: token },
+          })
+          .pipe(
+            Effect.flatMap((r) =>
+              expectHostSuccess(r, `k3s ${request.role} install`)
+            )
+          );
+        if (request.role === "server") {
+          stdout.push(
+            "==> kubeconfig: /etc/rancher/k3s/k3s.yaml",
+            "==> node token: /var/lib/rancher/k3s/server/node-token"
+          );
         }
       })
     );

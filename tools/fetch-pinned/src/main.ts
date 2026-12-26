@@ -28,8 +28,9 @@ const cli = Command.make("fetch-pinned").pipe(
 );
 
 if (
-  process.argv[1] &&
-  pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url
+  import.meta.main ??
+  (process.argv[1] &&
+    pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url)
 ) {
   NodeRuntime.runMain(cli);
 }

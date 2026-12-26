@@ -101,7 +101,10 @@ const jobLayer = Layer.provideMerge(
 );
 
 const [, entry] = process.argv;
-if (entry && pathToFileURL(realpathSync(entry)).href === import.meta.url) {
+if (
+  import.meta.main ??
+  (entry && pathToFileURL(realpathSync(entry)).href === import.meta.url)
+) {
   runMain(
     runJob(process.env).pipe(
       Effect.provide(jobLayer),

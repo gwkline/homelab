@@ -7,6 +7,7 @@ kind: Kustomization
 
 resources:
   - ../../../deploy/namespaces/base
+  - ../../../deploy/coredns/base
   - ../../../deploy/policies/base
   - ../../../deploy/image-policy/base
   - ../../../deploy/github-tokens/base
@@ -25,6 +26,9 @@ resources:
   - ../../../deploy/work-t3code/base
   - ../../../deploy/work-t3code-desktop/base
   - ../../../deploy/email-classifier/base
+
+components:
+  - ../node/api-egress
 
 # This target is in a sibling base of policies, so replace after composition.
 # The Docker endpoint takes the node's stable pod-CIDR address, so LAN/DHCP

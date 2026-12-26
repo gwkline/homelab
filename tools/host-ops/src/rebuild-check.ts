@@ -8,7 +8,7 @@ import type { CliOutcome, HostOpsError } from "./errors.ts";
 import { hostOpsError } from "./errors.ts";
 import { HttpProbe } from "./http-probe.ts";
 import {
-  extractHeadlampNodeIp,
+  extractHeadlampNodeIps,
   extractManifestDrift,
   extractRenderedKeys,
   filterOrphanKinds,
@@ -146,13 +146,13 @@ const checkNodes = (rec: CheckRecorder, repoRoot: string) =>
 
 const checkNodeIp = (rec: CheckRecorder, repoRoot: string) =>
   Effect.gen(function* checkNodeIpProgram() {
-    rec.line("== node IP in the repo matches the API endpoint ==");
+    rec.line("== rendered API policy covers every live API endpoint ==");
     const kustomize = yield* runKubectl(
       ["kustomize", "deploy/policies/base"],
       repoRoot
     );
     const rendered =
-      kustomize.exitCode === 0 ? extractHeadlampNodeIp(kustomize.stdout) : "";
+      kustomize.exitCode === 0 ? extractHeadlampNodeIps(kustomize.stdout) : [];
     const liveRes = yield* runKubectl(
       [
         "get",
@@ -168,16 +168,20 @@ const checkNodeIp = (rec: CheckRecorder, repoRoot: string) =>
     );
     if (liveRes.exitCode !== 0) {
       rec.bad("cannot read the kubernetes EndpointSlice");
+      return;
     }
-    const live = liveRes.stdout.trim();
+    const live = liveRes.stdout.trim().split(/\s+/u).filter(Boolean);
+    const missing = live.filter((ip) => !rendered.includes(ip));
     if (rendered.length === 0) {
-      rec.bad("no node IP rendered from deploy/policies/base");
-    } else if (` ${live} `.includes(` ${rendered} `)) {
-      rec.ok(`API endpoint ${rendered} matches clusters/home/node`);
-    } else {
+      rec.bad("no server IPs rendered from deploy/policies/base");
+    } else if (live.length === 0) {
+      rec.bad("the kubernetes EndpointSlice has no addresses");
+    } else if (missing.length > 0) {
       rec.bad(
-        `API endpoint '${live}' != rendered node IP '${rendered}' (update clusters/home/node/node.yaml)`
+        `API endpoints missing from NetworkPolicy: ${missing.join(", ")} (update clusters/home/node/node.yaml)`
       );
+    } else {
+      rec.ok(`API policy allows all live endpoints: ${live.join(", ")}`);
     }
   });
 

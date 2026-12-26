@@ -9,6 +9,12 @@ import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
 export const EXECUTOR_IMAGE =
   "ghcr.io/usefulsoftwareco/executor-selfhost:2.0.0-beta.107@sha256:9ecc3c9f185794ab6673c09cf04694cf780eafb54acc3fc40703c1d8eb41cae0";
 
+// Same digest-pinned restic image as nas-backup, so the offsite backup
+// tooling moves in lockstep.
+// renovate: datasource=docker depName=docker.io/restic/restic
+export const RESTIC_IMAGE =
+  "docker.io/restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a";
+
 const name = "executor";
 const namespace = "agents";
 const app = { app: name };
@@ -16,6 +22,11 @@ const metadata = { name, namespace };
 const port = 4400;
 const servicePort = 8080;
 const httpGet = { path: "/health", port: "http" };
+
+const backupName = "executor-backup";
+const backupApp = { app: backupName };
+const backupB2Secret = "executor-backup-b2";
+const backupResticSecret = "executor-backup-restic";
 
 const secretEnv = (env: string, secret: string, key: string) => ({
   name: env,
@@ -42,12 +53,127 @@ const storedSecret = (
   }) as const;
 
 export const manifests = {
+  "backup-cronjob.yaml": [
+    {
+      apiVersion: "batch/v1",
+      kind: "CronJob",
+      metadata: { labels: backupApp, name: backupName, namespace },
+      spec: {
+        concurrencyPolicy: "Forbid",
+        failedJobsHistoryLimit: 5,
+        jobTemplate: {
+          spec: {
+            activeDeadlineSeconds: 3600,
+            backoffLimit: 2,
+            template: {
+              metadata: { labels: backupApp },
+              spec: {
+                automountServiceAccountToken: false,
+                containers: [
+                  {
+                    args: [
+                      [
+                        "set -eu",
+                        "restic init 2>/dev/null || true",
+                        "# 4000 KiB/s ~= 32 Mbps, the same uplink-politeness cap as",
+                        "# nas-backup, so a first seed cannot starve remote sessions.",
+                        "restic backup /data --limit-upload 4000 --verbose=1",
+                        "# The repo is at most 5 GiB, so unlike nas-backup's monthly",
+                        "# verify/prune split, forgetting with --prune nightly is",
+                        "# free and no unreferenced data is ever stored.",
+                        "restic forget --keep-within 90d --prune --verbose=1",
+                        "",
+                      ].join("\n"),
+                    ],
+                    command: ["/bin/sh", "-c"],
+                    env: [
+                      secretEnv("B2_ACCOUNT_ID", backupB2Secret, "keyID"),
+                      secretEnv("B2_ACCOUNT_KEY", backupB2Secret, "appKey"),
+                      {
+                        name: "RESTIC_REPOSITORY",
+                        value: "b2:gwkline-homelab-nas:/restic-executor",
+                      },
+                      {
+                        name: "RESTIC_PASSWORD_FILE",
+                        value: "/etc/restic/password",
+                      },
+                      { name: "RESTIC_CACHE_DIR", value: "/cache" },
+                    ],
+                    image: RESTIC_IMAGE,
+                    name: "restic",
+                    resources: {
+                      limits: { cpu: "2", memory: "1Gi" },
+                      requests: { cpu: "100m", memory: "256Mi" },
+                    },
+                    securityContext: {
+                      allowPrivilegeEscalation: false,
+                      capabilities: { drop: ["ALL"] },
+                      readOnlyRootFilesystem: true,
+                    },
+                    volumeMounts: [
+                      { mountPath: "/cache", name: "cache" },
+                      { mountPath: "/data", name: "data", readOnly: true },
+                      {
+                        mountPath: "/etc/restic",
+                        name: "restic-password",
+                        readOnly: true,
+                      },
+                      { mountPath: "/tmp", name: "tmp" },
+                    ],
+                  },
+                ],
+                restartPolicy: "Never",
+                securityContext: {
+                  runAsNonRoot: true,
+                  runAsUser: 1000,
+                  seccompProfile: { type: "RuntimeDefault" },
+                },
+                volumes: [
+                  { emptyDir: { sizeLimit: "1Gi" }, name: "cache" },
+                  {
+                    name: "data",
+                    persistentVolumeClaim: {
+                      claimName: "data-executor-0",
+                      readOnly: true,
+                    },
+                  },
+                  {
+                    name: "restic-password",
+                    secret: {
+                      items: [{ key: "password", path: "password" }],
+                      secretName: backupResticSecret,
+                    },
+                  },
+                  { emptyDir: {}, name: "tmp" },
+                ],
+              },
+            },
+          },
+        },
+        schedule: "17 3 * * *",
+        startingDeadlineSeconds: 60,
+        successfulJobsHistoryLimit: 3,
+      },
+    },
+  ],
+  "backup-secrets.yaml": [
+    storedSecret(backupB2Secret, [
+      ["keyID", "backblaze-b2/keyID"],
+      ["appKey", "backblaze-b2/appKey"],
+    ]),
+    storedSecret(backupResticSecret, [
+      ["password", "restic-nas-password/password"],
+    ]),
+  ],
   "ingress.yaml": [
     {
       apiVersion: "networking.k8s.io/v1",
       kind: "Ingress",
       metadata: {
-        annotations: { "tailscale.com/tags": "tag:k8s-operator" },
+        annotations: {
+          "tailscale.com/proxy-group": "homelab-ingress",
+          "tailscale.com/tags": "tag:k8s-operator",
+        },
         ...metadata,
       },
       spec: {
@@ -70,6 +196,8 @@ export const manifests = {
         "ingress.yaml",
         "pat.yaml",
         "oauth-clients.yaml",
+        "backup-cronjob.yaml",
+        "backup-secrets.yaml",
       ],
     }),
   ],
@@ -102,6 +230,19 @@ export const manifests = {
         ],
         podSelector: { matchLabels: app },
         policyTypes: ["Ingress", "Egress"],
+      },
+    },
+    {
+      apiVersion: "networking.k8s.io/v1",
+      kind: "NetworkPolicy",
+      metadata: { name: "executor-backup-egress-public", namespace },
+      spec: {
+        egress: [
+          dnsEgress,
+          { ports: [{ port: 443, protocol: "TCP" }], to: [publicInternet] },
+        ],
+        podSelector: { matchLabels: backupApp },
+        policyTypes: ["Egress"],
       },
     },
   ],

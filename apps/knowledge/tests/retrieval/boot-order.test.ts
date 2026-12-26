@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
+import { once } from "node:events";
 import { createServer } from "node:net";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { it } from "@effect/vitest";
+import { expect } from "vitest";
 
 import { hasLiveDb, queryDatabase, withFreshDatabase } from "./live-db.ts";
 
@@ -17,14 +19,7 @@ import { hasLiveDb, queryDatabase, withFreshDatabase } from "./live-db.ts";
  */
 
 const TOKEN = "boot-order-test-token-0123456789";
-const RETRIEVAL_ENTRY = path.resolve(
-  import.meta.dirname,
-  "../../server/retrieval.ts"
-);
-const INGEST_ENTRY = path.resolve(
-  import.meta.dirname,
-  "../../server/ingest.ts"
-);
+const EXECUTABLE = path.resolve(import.meta.dirname, "../../dist/knowledge");
 
 const freePort = (): Promise<number> =>
   new Promise((resolve, reject) => {
@@ -45,18 +40,15 @@ interface Service {
 }
 
 const startService = async (
-  entry: string,
-  env: Record<string, string>
+  name: "ingest" | "retrieval",
+  env: NodeJS.ProcessEnv,
+  boundPort?: number
 ): Promise<Service> => {
-  const port = await freePort();
-  const child = spawn(
-    process.execPath,
-    ["--experimental-strip-types", "--no-warnings", entry],
-    {
-      env: { ...process.env, ...env, PORT: String(port) },
-      stdio: ["ignore", "pipe", "pipe"],
-    }
-  );
+  const port = boundPort ?? (await freePort());
+  const child = spawn(EXECUTABLE, [name], {
+    env: { ...process.env, ...env, PORT: String(port) },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
   let output = "";
   child.stdout.on("data", (chunk: Buffer) => {
     output += chunk.toString("utf-8");
@@ -132,12 +124,64 @@ const ingestEnv = (url: string): Record<string, string> => ({
   KNOWLEDGE_INGEST_TOKEN: TOKEN,
 });
 
+const memoryEnv = {
+  ...ingestEnv(""),
+  ...retrievalEnv(""),
+  DATABASE_URL: undefined,
+  KNOWLEDGE_INGEST_WORKER: "false",
+  KNOWLEDGE_SEED_FILE: undefined,
+};
+
+for (const name of ["ingest", "retrieval"] as const) {
+  it.concurrent(`${name} serves its OpenAPI document and shuts down cleanly`, async () => {
+    const service = await startService(name, memoryEnv);
+    const closed = once(service.process, "close");
+    try {
+      await waitFor(service, "/healthz", 200);
+      const response = await fetch(`${service.base}/openapi.json`);
+      assert.equal(response.status, 200);
+      const apiPath = name === "ingest" ? "/v1/ingest" : "/v1/search";
+      expect(await response.json()).toMatchObject({
+        paths: { [apiPath]: { post: expect.any(Object) } },
+      });
+
+      const missing = await fetch(`${service.base}/not-a-route`);
+      assert.equal(missing.status, 404);
+    } finally {
+      assert.equal(await stop(service), 0, service.output());
+    }
+    await closed;
+    assert.match(service.output(), /"msg":"listening"/u);
+    assert.match(service.output(), /"msg":"shutdown"[^\n]*"signal":"SIGTERM"/u);
+  }, 35_000);
+
+  it.concurrent(`${name} reports a startup failure if its port is occupied`, async () => {
+    const blocker = createServer().listen(0);
+    try {
+      await once(blocker, "listening");
+      const address = blocker.address();
+      assert.ok(address !== null && typeof address !== "string");
+      const service = await startService(name, memoryEnv, address.port);
+      try {
+        const [code] = await once(service.process, "close");
+        assert.equal(code, 1, service.output());
+        assert.match(service.output(), /"msg":"startup failed"/u);
+        assert.doesNotMatch(service.output(), /"msg":"listening"/u);
+      } finally {
+        service.process.kill();
+      }
+    } finally {
+      blocker.close();
+    }
+  });
+}
+
 it.skipIf(!hasLiveDb)(
   "retrieval first: it waits on an empty database until ingest migrates",
-  { timeout: 120_000 },
+  { concurrent: true, timeout: 120_000 },
   async () => {
     await withFreshDatabase(async (url) => {
-      const retrieval = await startService(RETRIEVAL_ENTRY, retrievalEnv(url));
+      const retrieval = await startService("retrieval", retrievalEnv(url));
       let ingest: Service | null = null;
       try {
         await waitFor(retrieval, "/healthz", 200);
@@ -149,7 +193,7 @@ it.skipIf(!hasLiveDb)(
         );
         assert.equal(tables[0]?.["n"], 0, "retrieval created nothing");
 
-        ingest = await startService(INGEST_ENTRY, ingestEnv(url));
+        ingest = await startService("ingest", ingestEnv(url));
         await waitFor(ingest, "/readyz", 200);
         const served = await search(retrieval);
         assert.equal(served.status, 200);
@@ -167,19 +211,19 @@ it.skipIf(!hasLiveDb)(
 
 it.skipIf(!hasLiveDb)(
   "ingest first, two replicas racing the migration: retrieval serves at once",
-  { timeout: 120_000 },
+  { concurrent: true, timeout: 120_000 },
   async () => {
     await withFreshDatabase(async (url) => {
       const replicas = await Promise.all([
-        startService(INGEST_ENTRY, ingestEnv(url)),
-        startService(INGEST_ENTRY, ingestEnv(url)),
+        startService("ingest", ingestEnv(url)),
+        startService("ingest", ingestEnv(url)),
       ]);
       let retrieval: Service | null = null;
       try {
         await Promise.all(
           replicas.map((replica) => waitFor(replica, "/readyz", 200))
         );
-        retrieval = await startService(RETRIEVAL_ENTRY, retrievalEnv(url));
+        retrieval = await startService("retrieval", retrievalEnv(url));
         await waitFor(retrieval, "/healthz", 200);
         assert.equal((await search(retrieval)).status, 200);
       } finally {
@@ -192,7 +236,7 @@ it.skipIf(!hasLiveDb)(
   }
 );
 
-it(
+it.concurrent(
   "retrieval stays up but NotReady while its database is unreachable",
   {
     timeout: 60_000,
@@ -200,7 +244,7 @@ it(
   async () => {
     const deadPort = await freePort();
     const retrieval = await startService(
-      RETRIEVAL_ENTRY,
+      "retrieval",
       retrievalEnv(
         `postgresql://knowledge:unused@127.0.0.1:${deadPort}/knowledge`
       )
@@ -219,14 +263,14 @@ it(
 
 it.skipIf(!hasLiveDb)(
   "terminated database connections crash neither service",
-  { timeout: 120_000 },
+  { concurrent: true, timeout: 120_000 },
   async () => {
     await withFreshDatabase(async (url) => {
-      const ingest = await startService(INGEST_ENTRY, ingestEnv(url));
+      const ingest = await startService("ingest", ingestEnv(url));
       let retrieval: Service | null = null;
       try {
         await waitFor(ingest, "/readyz", 200);
-        retrieval = await startService(RETRIEVAL_ENTRY, retrievalEnv(url));
+        retrieval = await startService("retrieval", retrievalEnv(url));
         await waitFor(retrieval, "/readyz", 200);
         // Leaves idle clients in both pools, the case that used to crash.
         assert.equal((await search(retrieval)).status, 200);

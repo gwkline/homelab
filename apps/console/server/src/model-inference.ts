@@ -1,15 +1,12 @@
-import { appendFile } from "node:fs/promises";
-
 import type { AskInput } from "@homelab/api/ask";
 import type {
-  EmailFeedback,
   EmailInput,
   ModelCard,
   ModelHealth,
   VoiceInput,
 } from "@homelab/api/models";
 import { EmailPrediction } from "@homelab/api/models";
-import { Context, Effect, Layer, Schema, Semaphore } from "effect";
+import { Context, Effect, Layer, Schema } from "effect";
 
 import type { Endpoint, ModelConfig } from "./model-config.ts";
 import { modelConfig } from "./model-config.ts";
@@ -143,12 +140,7 @@ const voiceModels = [
 const classicPrompt = (text: string) =>
   /^It['’]s \d{4}\./iu.test(text.trimStart()) ? text : `It's 2014. ${text}`;
 
-export const makeModelInference = (
-  config: ModelConfig,
-  send = fetch,
-  append = appendFile
-) => {
-  const feedbackLock = Semaphore.makeUnsafe(1);
+export const makeModelInference = (config: ModelConfig, send = fetch) => {
   const completeVoice = (
     register: "current" | "classic",
     messages: readonly { readonly content: string; readonly role: string }[]
@@ -243,34 +235,8 @@ export const makeModelInference = (
               null,
           },
         ],
-        feedbackEnabled: config.feedbackPath !== "",
       }))
     ),
-    saveFeedback: (feedback: EmailFeedback) => {
-      if (feedback.predictedLabel === feedback.correctLabel) {
-        return Effect.succeed("invalid" as const);
-      }
-      if (config.feedbackPath === "") {
-        return Effect.succeed("unconfigured" as const);
-      }
-      const line = JSON.stringify({
-        ...feedback.email,
-        label: feedback.correctLabel,
-        predicted_label: feedback.predictedLabel,
-      });
-      return Effect.tryPromise({
-        catch: () => "unreachable" as const,
-        try: () =>
-          append(config.feedbackPath, `${line}\n`, {
-            encoding: "utf-8",
-            mode: 0o600,
-          }),
-      }).pipe(
-        feedbackLock.withPermit,
-        Effect.as("saved" as const),
-        Effect.orElseSucceed(() => "unreachable" as const)
-      );
-    },
     voiceOptions: voiceModels.flatMap(({ id, label, register }) =>
       target(config[register].base, "/v1/chat/completions") === null
         ? []

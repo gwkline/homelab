@@ -1,30 +1,29 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createServer } from "node:net";
+import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import { it } from "@effect/vitest";
-import { Effect, Schema } from "effect";
+import { Effect, Layer, Schema } from "effect";
 
-import { createEmbed, makeEmbedder } from "../src/embed.ts";
-import type { Logger } from "../src/log.ts";
-import { openApp } from "./app-fixture.ts";
+import { EmbedderConfigTest } from "../src/config.ts";
+import { Embedder, EmbedderLive } from "../src/embed.ts";
 
 /**
  * Opt-in smoke test against the real model on disk; skipped otherwise:
  *
  *   KNOWLEDGE_EMBEDDER_MODEL_DIR=./model npm test -w apps/knowledge-embedder
  *
- * It drives the two surfaces the image ships exactly as the container runs
- * them: the scoped transformers service in src/embed.ts, and the
- * OpenAI-compatible HTTP app in src/app.ts. Fetch the model with the command
- * in the app README first. CI has no model and stays on the app-level tests.
+ * Fetch the model with the command in the app README first. CI has no model.
  */
 const modelDir = process.env.KNOWLEDGE_EMBEDDER_MODEL_DIR;
+const cwd = path.resolve(import.meta.dirname, "..");
+const executable = path.join(cwd, "dist/knowledge-embedder");
 
 const MODEL = "BAAI/bge-small-en-v1.5";
 const DIMS = 384;
-
-const noop = (): void => {};
-
-const logger: Logger = { error: noop, info: noop, warn: noop };
 
 const cosine = (a: readonly number[], b: readonly number[]): number =>
   a.reduce((sum, value, i) => sum + value * (b[i] ?? 0), 0);
@@ -54,11 +53,27 @@ const EmbedResponse = Schema.Struct({
 const test = it.skipIf(modelDir === undefined);
 const testEffect = it.live.skipIf(modelDir === undefined);
 
+it("the executable rejects invalid configuration before loading the model", async () => {
+  const child = spawn(executable, {
+    cwd,
+    env: { ...process.env, PORT: "invalid" },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  let output = "";
+  child.stdout.setEncoding("utf-8").on("data", (chunk: string) => {
+    output += chunk;
+  });
+  const [code] = await once(child, "close");
+  assert.equal(code, 1, output);
+  assert.match(output, /"msg":"invalid configuration"/u);
+});
+
 testEffect(
   "smoke: the scoped embedder embeds, normalizes, and truncates at 512 tokens",
   () =>
     Effect.gen(function* runEmbedderSmoke() {
-      const embedder = yield* makeEmbedder({ modelDir: modelDir ?? "" });
+      const embedder = yield* Embedder;
+      yield* embedder.awaitReady;
       const batch = yield* embedder.embed([
         "A man is eating food.",
         "A person is consuming a meal.",
@@ -87,23 +102,61 @@ testEffect(
         similarity > 0.999,
         `inputs past the token limit must truncate identically, got ${similarity}`
       );
-    }),
+    }).pipe(
+      Effect.provide(
+        EmbedderLive.pipe(
+          Layer.provide(EmbedderConfigTest({ modelDir: modelDir ?? "" }))
+        )
+      )
+    ),
   60_000
 );
 
-test("smoke: the HTTP surface serves /healthz, /readyz, and /embeddings", async () => {
-  const app = openApp({
-    embed: await createEmbed(modelDir ?? ""),
-    isReady: () => true,
-    logger,
-    maxBatch: 3,
-    model: MODEL,
-  });
-  try {
-    assert.equal((await app.request("/healthz")).status, 200);
-    assert.equal((await app.request("/readyz")).status, 200);
+test("smoke: the executable serves /healthz, /readyz, and /embeddings", async () => {
+  const listener = createServer().listen(0, "127.0.0.1");
+  await once(listener, "listening");
+  const address = listener.address();
+  listener.close();
+  await once(listener, "close");
+  assert.ok(address !== null && typeof address === "object");
 
-    const res = await app.request("/embeddings", {
+  const child = spawn(executable, {
+    cwd,
+    env: {
+      ...process.env,
+      KNOWLEDGE_EMBEDDER_MODEL_DIR: path.resolve(modelDir ?? ""),
+      KNOWLEDGE_EMBEDDER_MAX_BATCH: "3",
+      KNOWLEDGE_EMBEDDER_MODEL: MODEL,
+      PORT: String(address.port),
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const closed = once(child, "close");
+  let output = "";
+  const append = (chunk: string): void => {
+    output += chunk;
+  };
+  for (const stream of [child.stdout, child.stderr]) {
+    stream.setEncoding("utf-8").on("data", append);
+  }
+  const base = `http://127.0.0.1:${address.port}`;
+  const request = (route: string, init?: RequestInit) =>
+    fetch(`${base}${route}`, { ...init, signal: AbortSignal.timeout(5000) });
+
+  try {
+    const deadline = Date.now() + 30_000;
+    let status: number | undefined;
+    while (Date.now() < deadline && child.exitCode === null) {
+      status = (await request("/readyz").catch(() => null))?.status;
+      if (status === 200) {
+        break;
+      }
+      await sleep(100);
+    }
+    assert.equal(status, 200, output);
+    assert.equal((await request("/healthz")).status, 200);
+
+    const res = await request("/embeddings", {
       body: JSON.stringify({
         input: ["alpha", "beta", "gamma"],
         model: MODEL,
@@ -125,6 +178,8 @@ test("smoke: the HTTP surface serves /healthz, /readyz, and /embeddings", async 
     assert.ok(body.usage.prompt_tokens > 0);
     assert.equal(body.usage.prompt_tokens, body.usage.total_tokens);
   } finally {
-    await app.dispose();
+    child.kill("SIGTERM");
+    const [code] = await closed;
+    assert.equal(code, 0, output);
   }
 }, 60_000);

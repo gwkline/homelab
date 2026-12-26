@@ -1,4 +1,4 @@
-# Default ProxyClass for every Ingress proxy (values.yaml
+# Default ProxyClass for standalone proxies (values.yaml
 # proxyConfig.defaultProxyClass): resource bounds, and platform priority like
 # the operator's, since every UI is reached through a proxy. The proxy image is
 # pinned in values.yaml. Applied after the helm install, which ships the CRD;
@@ -22,18 +22,19 @@ spec:
 apiVersion: tailscale.com/v1alpha1
 kind: ProxyClass
 metadata:
-  name: homelab-console
+  name: homelab-ingress
 spec:
   statefulSet:
     pod:
       priorityClassName: homelab-platform
-      affinity:
-        nodeAffinity:
-          requiredDuringSchedulingIgnoredDuringExecution:
-            nodeSelectorTerms:
-              - matchExpressions:
-                  - key: node-role.kubernetes.io/control-plane
-                    operator: Exists
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              tailscale.com/parent-resource: homelab-ingress
+              tailscale.com/parent-resource-type: proxygroup
       tailscaleContainer:
         resources:
           requests:

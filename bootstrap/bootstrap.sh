@@ -4,8 +4,9 @@
 # host, ensures Node 24 (SHA-256 verified) and workspace dependencies are
 # present, then hands off all host bootstrap logic to Effect.
 # Usage:
-#   bootstrap.sh server            # control-plane (first node only)
-#   bootstrap.sh agent <server-ip> # join an existing cluster
+#   bootstrap.sh server            # initialize embedded etcd
+#   bootstrap.sh server <server-ip> # join as another control-plane node
+#   bootstrap.sh agent <server-ip>  # join as a worker
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -94,8 +95,10 @@ if need_node24; then
 fi
 
 if [ ! -d "$REPO_DIR/node_modules/effect" ]; then
+  # renovate: datasource=npm depName=bun
+  BUN_VERSION=1.5.0
   echo "==> installing workspace dependencies"
-  (cd "$REPO_DIR" && ONNXRUNTIME_NODE_INSTALL=skip npm ci --ignore-scripts --no-audit --no-fund)
+  (cd "$REPO_DIR" && npx --yes "bun@$BUN_VERSION" install --frozen-lockfile --ignore-scripts)
 fi
 
 exec node "$REPO_DIR/tools/host-ops/src/bootstrap-main.ts" "$@"

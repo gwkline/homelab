@@ -6,7 +6,7 @@ import { Effect, Layer } from "effect";
 
 import { HttpProbe } from "../src/http-probe.ts";
 import {
-  extractHeadlampNodeIp,
+  extractHeadlampNodeIps,
   extractManifestDrift,
   extractRenderedKeys,
   filterOrphanKinds,
@@ -27,7 +27,7 @@ describe("rebuild-check parsers", () => {
     })
   );
 
-  it("extracts headlamp node IP CIDR", () => {
+  it("extracts headlamp node IP CIDRs without the Service or other policies", () => {
     const yaml = [
       "metadata:",
       "  name: headlamp-kube-api",
@@ -38,8 +38,22 @@ describe("rebuild-check parsers", () => {
       "            cidr: 10.43.0.1/32",
       "        - ipBlock:",
       "            cidr: 192.168.1.42/32",
+      "        - ipBlock:",
+      "            cidr: 192.168.1.43/32",
+      "---",
+      "metadata:",
+      "  name: another-policy",
+      "spec:",
+      "  egress:",
+      "    - to:",
+      "        - ipBlock:",
+      "            cidr: 192.168.1.44/32",
     ].join("\n");
-    expect(extractHeadlampNodeIp(yaml)).toBe("192.168.1.42");
+    expect(extractHeadlampNodeIps(yaml)).toEqual([
+      "192.168.1.42",
+      "192.168.1.43",
+    ]);
+    expect(extractHeadlampNodeIps("")).toEqual([]);
   });
 
   it("filters image and generation lines from kubectl diff output", () => {
@@ -115,7 +129,7 @@ describe("runRebuildCheck", () => {
                 exitCode: 0,
                 stderr: "",
                 stdout:
-                  "name: headlamp-kube-api\ncidr: 10.43.0.1/32\ncidr: 192.168.1.42/32\n",
+                  "name: headlamp-kube-api\ncidr: 10.43.0.1/32\ncidr: 192.168.1.42/32\ncidr: 192.168.1.43/32\n",
               });
             }
             if (joined.includes("get endpointslices")) {
@@ -123,7 +137,7 @@ describe("runRebuildCheck", () => {
                 command: "kubectl",
                 exitCode: 0,
                 stderr: "",
-                stdout: "192.168.1.42",
+                stdout: "192.168.1.42 192.168.1.43",
               });
             }
             if (joined.startsWith("diff -k")) {

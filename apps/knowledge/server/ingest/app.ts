@@ -163,7 +163,6 @@ export interface AppDeps {
 
 export interface IngestApp {
   readonly dispose: () => Promise<void>;
-  readonly fetch: (request: globalThis.Request) => Promise<globalThis.Response>;
   readonly request: (
     path: string,
     init?: RequestInit
@@ -346,7 +345,7 @@ const IngestGroup = HttpApiGroup.make("ingestion").add(
 
 const IngestApi = HttpApi.make("knowledge-ingest").add(IngestGroup);
 
-export const createApp = (deps: AppDeps): IngestApp => {
+export const ingestRoutes = (deps: AppDeps) => {
   const { config, store, logger } = deps;
 
   const getJob = Effect.fnUntraced(function* readJob(
@@ -530,7 +529,7 @@ export const createApp = (deps: AppDeps): IngestApp => {
       .handle("readiness", () => readyResponse(store))
   );
 
-  const Routes = Layer.mergeAll(
+  return Layer.mergeAll(
     HttpApiBuilder.layer(IngestApi, { openapiPath: "/openapi.json" }).pipe(
       Layer.provide(GroupLayer)
     ),
@@ -547,15 +546,16 @@ export const createApp = (deps: AppDeps): IngestApp => {
       )
     )
   );
+};
 
+export const createApp = (deps: AppDeps): IngestApp => {
   const web = HttpRouter.toWebHandler(
-    Routes.pipe(Layer.provide(HttpServer.layerServices)),
+    ingestRoutes(deps).pipe(Layer.provide(HttpServer.layerServices)),
     { disableLogger: true }
   );
 
   return {
     dispose: web.dispose,
-    fetch: web.handler,
     request: (requestPath, init) =>
       web.handler(new Request(new URL(requestPath, "http://localhost"), init)),
   };

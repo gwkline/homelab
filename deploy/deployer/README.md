@@ -1,6 +1,6 @@
 # deployer
 
-Continuous delivery for this repo's workloads. A CronJob in `agents` runs [the Effect deployer](src/deploy.ts) every 3 minutes. The deployer and rollback CronJobs run bundles from the same digest-pinned [ops image](../../images/ops/Dockerfile).
+Continuous delivery for this repo's workloads. A CronJob in `agents` runs [the Effect deployer](src/deploy.ts) every 3 minutes. The checked-in CronJobs run standalone Bun executables from the pinned [ops image](../../images/ops/Dockerfile): `/usr/local/lib/deployer/deploy` and `/usr/local/lib/deployer/rollback`.
 
 ## Each pass
 
@@ -9,7 +9,7 @@ Continuous delivery for this repo's workloads. A CronJob in `agents` runs [the E
 3. **Pin images.** Homelab `:latest` references in workload containers, init containers, and factory profiles become validated `repo@sha256:…` references. The digest comes from the `sha-<short>` tag of the newest commit with green `ci`, at or before the deployed one, that rebuilt the image. This lookup includes commits that E2E blocked from deployment: CI rebuilds an image only when its inputs changed since the last green CI run. `:latest` is never read, because a red run or a re-run can move it.
 4. **Dry run.** `kubectl diff --server-side --field-manager=alchemy --force-conflicts` checks the pinned, decorated batch with server-side dry run before Alchemy changes anything. In particular, policy-controller rejects an unsigned digest. Any error prevents that batch from being applied. If nothing differs, only objects with legacy deployer ownership need reconciliation.
 5. **Reconcile.** Alchemy sends server-side apply patches directly to the Kubernetes API with `fieldManager=alchemy` and `force=true`. After a successful apply, any remaining `deployer` ownership is relinquished with an identity-only apply as that manager. Git-declared fields stay owned by `alchemy`; undeclared fields owned only by the old manager are pruned. Alchemy state is local to the pass under `/tmp/deployer/.alchemy/state`, with separate regular and desktop stages; removed declarations do not delete resources. The pod uses a temporary kubeconfig that references the mounted ServiceAccount token and CA without copying the token.
-6. **Health.** `kubectl rollout status --timeout=150s` runs in parallel on the target Deployments and StatefulSets. One that isn't rolled out and ready fails the Job.
+6. **Health.** `kubectl rollout status --timeout=150s` runs in parallel on the target Deployments and StatefulSets. One that isn't rolled out and ready fails the Job — except a Deployment the cluster has already marked `ProgressDeadlineExceeded` whose matching pods are still Pending and `Unschedulable` on a dead node (a local-path PersistentVolume with `volume node affinity conflict`, or only NotReady nodes matching): the pass logs one `skip <namespace>/<workload>: pods Pending on <reason>` line and continues, leaving the last known-good history untouched. Such a rollout cannot finish until the node returns, so the wait would only time out. Pods that are merely slow — image pulls, crash loops, Pending pods short on CPU — still get the full 150s wait and still fail the Job.
 
 Normal passes take 30–50s. The 210s Job deadline leaves room for a slow rollout without shortening its 150s wait. `Forbid` prevents overlap: if a pass is still running at the next tick, the controller can start that tick up to 20s late once the pass finishes; after that it skips the tick.
 
@@ -22,6 +22,8 @@ The Console's Apps detail shows each workload's applied Git revision and its las
 A failed pass fails its Job. The Grafana rule `CronJob has not succeeded in two intervals` (`deploy/grafana/base/provisioning/alerting/rules.yaml`) warns about 16 minutes after the deployer's last success: two 3-minute intervals plus 10 minutes pending. Missed ticks do not extend the threshold, and suspension suppresses the warning. The Job log says which step failed.
 
 CI pushes each image by digest and tags it `sha-<short>` only after signing it, so a run that fails midway leaves no tag on an unsigned image.
+
+The deployer does not query a release workflow. When publishing moves out of CI, the split must preserve the same-commit `sha-<short>` tags and ensure successful publication (including provenance) before a commit with changed images becomes eligible for deployment. Today the `ci` workflow supplies that guarantee by waiting on `publish`. If the split makes it possible for CI and E2E to both go green before publishing completes, the deployer can select the new manifests with older image tags; the split must preserve the publication gate before removing it from CI.
 
 ## Applied by hand
 
@@ -37,7 +39,7 @@ The deployer writes no RBAC. Writing Roles needs `escalate`/`bind`, which would 
 
 - **Anything else in a target base the deployer doesn't own** (Services, PVCs, ClusterRoles): apply the base, or use the same [app stack command](../../tools/apps-iac/README.md) with the relevant kinds. Leave `APPS_INCLUDE_DEPLOYER_TARGETS` unset to avoid overwriting deployer-owned objects.
 
-For the Effect cutover, save the prior `kubectl kustomize deploy/deployer/base` render (including its script ConfigMap) and record the actual ops image digest used by each CronJob's last successful pod. Suspend both CronJobs and let existing Jobs finish. Once the cutover's `ci` and `e2e` are green on `main`, apply `deploy/deployer/base` from that revision and restore the prior suspension settings. Leave the old script ConfigMap in place until the cutover is verified and you no longer need it for rollback; a normal apply does not prune it.
+Before applying the Bun cutover, wait for `ci` and `e2e` to be green on `main`, save the currently applied render, and record the actual ops image digest used by each CronJob's last successful pod. Apply the new image digest and commands together: the old image lacks the Bun executables, and the new image lacks the Node.js bundles. Suspend both CronJobs and let existing Jobs finish before applying the updated base; restore their prior suspension settings afterward.
 
 ## Kill switch
 
@@ -57,7 +59,7 @@ Undo with `"suspend":false`. Resume the deployer first, so a fix merged during t
 
 Revert the commit on `main`. The deployer rolls back once the revert's `ci` and `e2e` are green. `kubectl rollout undo` lasts only until the next pass, unless the deployer is suspended.
 
-To roll back the deployer itself, `git revert <Effect-cutover-commit>` and merge the revert. A revert alone does not update the CronJobs. Suspend both and wait for running Jobs to finish; manually apply the saved prior render (including `deployer-script`), with the old CronJob image references set to the recorded prior ops digest, not `:latest`. Restore the prior suspension settings after verifying both CronJobs point at the restored render and image.
+To roll back the deployer itself, revert the cutover and merge the revert. A revert alone does not update the CronJobs. Suspend both and wait for running Jobs to finish; manually apply the saved prior render with the old CronJob image references set to the recorded prior ops digest, not `:latest`. Restore the prior suspension settings after verifying both CronJobs point at the restored render and image.
 
 Console action operators can pause new runs from **Apps**, wait for any running sync to finish, then choose **Roll back app** on an eligible app's detail. This queues one request at a time in `agents/deployer-rollback`. A separate deployer CronJob checks the queue every minute, including while regular syncs are paused. It verifies the paused schedule, workload identity and previous good revision, then restores the recorded pod template and checks the rollout. It does not restore related objects or replica counts. Apps detail shows the latest request's pending, applied or failed outcome, and **Activity** records the audited request and revision. The Console and its executor are protected from Console actions. Resuming reapplies the latest green revision from `main`.
 

@@ -1,6 +1,6 @@
 # fetch-pinned
 
-Install pinned binaries from the repository with Node 24 and `npm ci`:
+Install pinned binaries from the repository with Node 24 and `bun install --frozen-lockfile`:
 
 ```sh
 node tools/fetch-pinned/src/main.ts install ci-tools --bindir "$HOME/.local/bin"

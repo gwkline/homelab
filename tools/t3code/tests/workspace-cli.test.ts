@@ -1,8 +1,7 @@
 // @effect-diagnostics asyncFunction:off
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import {
-  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -21,7 +20,6 @@ import { makeProcessFake, makeProcessScript } from "@homelab/process/fake";
 import { Process } from "@homelab/process/process";
 import { Deferred, Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
-import { build } from "esbuild";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
 import {
@@ -35,22 +33,20 @@ const bin = path.join(root, "bin");
 const inhibit = path.join(bin, "systemd-inhibit");
 const entrypoint = path.join(bin, "init-workspace");
 
-beforeAll(async () => {
+beforeAll(() => {
   mkdirSync(bin);
   for (const [source, target] of [
     ["inhibit-stub.ts", inhibit],
     ["init-workspace-cli.ts", entrypoint],
   ] as const) {
-    const outfile = `${target}.mjs`;
-    await build({
-      bundle: true,
-      entryPoints: [fileURLToPath(new URL(`../${source}`, import.meta.url))],
-      format: "esm",
+    const outfile = `${target}-compiled`;
+    execFileSync("bun", [
+      "build",
+      "--compile",
+      fileURLToPath(new URL(`../${source}`, import.meta.url)),
+      "--outfile",
       outfile,
-      platform: "node",
-      target: "node24",
-    });
-    chmodSync(outfile, 0o755);
+    ]);
     symlinkSync(outfile, target);
   }
 });

@@ -90,6 +90,7 @@ const post = (
       servername: peer.hostname,
       signal,
     },
+    // oxlint-disable-next-line typescript/no-misused-promises -- errors reject the outer promise
     async (response) => {
       try {
         resolve(await readResponse(response));

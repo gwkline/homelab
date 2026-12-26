@@ -4,7 +4,7 @@ metadata:
   name: knowledge-retrieval
   namespace: agents
 spec:
-  replicas: 1
+  replicas: 2
   selector:
     matchLabels:
       app: knowledge-retrieval
@@ -14,19 +14,38 @@ spec:
         app: knowledge-retrieval
     spec:
       automountServiceAccountToken: false
+      tolerations:
+        - key: node.kubernetes.io/not-ready
+          operator: Exists
+          effect: NoExecute
+          tolerationSeconds: 30
+        - key: node.kubernetes.io/unreachable
+          operator: Exists
+          effect: NoExecute
+          tolerationSeconds: 30
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: knowledge-retrieval
       securityContext:
         seccompProfile:
           type: RuntimeDefault
       containers:
         - name: knowledge-retrieval
           image: ghcr.io/gwkline/homelab/knowledge:latest
-          command: ["node", "dist/retrieval.js"]
+          command: ["/usr/local/bin/knowledge", "retrieval"]
           env:
             - name: KNOWLEDGE_RETRIEVAL_DATABASE_URL
               valueFrom:
                 secretKeyRef:
                   name: knowledge-db
                   key: databaseUrl
+            # Leave room for a rolling-update surge pod under knowledge_owner's 20-connection limit.
+            - name: KNOWLEDGE_PG_POOL_MAX
+              value: "5"
             - name: KNOWLEDGE_RETRIEVAL_TOKEN_FILE
               value: /secrets/token
             # Read-only token: /v1/search only. Absent until provisioned.

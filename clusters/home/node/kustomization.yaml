@@ -1,28 +1,15 @@
-# Writes the node IP into every NetworkPolicy labelled
-# homelab.gwkline.io/kube-api-egress=true: the first rule's second ipBlock.
-# Include it from exactly one base (deploy/policies/base). Kustomize passes the
-# local-config source up to the parent, so two bases including it collide in
-# clusters/home.
+# Include this source once per render; composing two bases that both include
+# it would create duplicate local-config resources.
 apiVersion: kustomize.config.k8s.io/v1alpha1
 kind: Component
 
 resources:
   - node.yaml
 
+components:
+  - api-egress
+
 replacements:
-  - source:
-      kind: ConfigMap
-      name: homelab-node
-      fieldPath: data.ip
-    targets:
-      - select:
-          kind: NetworkPolicy
-          labelSelector: homelab.gwkline.io/kube-api-egress=true
-        fieldPaths:
-          - spec.egress.0.to.1.ipBlock.cidr
-        options:
-          delimiter: /
-          index: 0
   # The Docker endpoint allowance uses the stable pod-CIDR address, not the
   # DHCP LAN address the API allowances need.
   - source:

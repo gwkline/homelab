@@ -193,7 +193,7 @@ it.live("an invalid builder is diagnosed without writing its YAML", (t) => {
 });
 
 it.live(
-  "Postgres rendering manages the Cluster and backup files without rewriting passthrough YAML",
+  "Postgres rendering manages Cluster, backup and pooler files without rewriting passthrough YAML",
   (t) => {
     const root = mkdtempSync(path.join(tmpdir(), "postgres-manifests-test-"));
     t.onTestFinished(() => rmSync(root, { force: true, recursive: true }));
@@ -210,6 +210,7 @@ it.live(
       expect(yield* render("check")).toStrictEqual([
         `${base}/backup.yaml: missing YAML file`,
         `${base}/cluster.yaml: missing YAML file`,
+        `${base}/pooler.yaml: missing YAML file`,
       ]);
       expect(yield* render("write")).toStrictEqual([]);
       expect(readFileSync(netpol, "utf-8")).toBe(passthrough);

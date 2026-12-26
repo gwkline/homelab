@@ -42,7 +42,12 @@ interface PodSpec {
 interface ManifestFields {
   ConfigMap: { data: Record<string, string> };
   NetworkPolicy: {
-    spec: { egress: { to: { ipBlock?: { cidr: string } }[] }[] };
+    spec: {
+      egress: {
+        ports: { port: number; protocol: string }[];
+        to: { ipBlock?: { cidr: string } }[];
+      }[];
+    };
   };
   PersistentVolumeClaim: { spec: ClaimSpec };
   Role: {
@@ -199,9 +204,38 @@ assert.equal(
   personal.spec.template.spec.securityContext.appArmorProfile.localhostProfile,
   "cri-containerd-t3"
 );
-const policies = render("deploy/policies/base");
-const apiPolicy = object(policies, "NetworkPolicy", "agents-egress-kube-api");
-assert.equal(apiPolicy.spec.egress[0]?.to[1]?.ipBlock?.cidr, "192.168.1.5/32");
+const [nodeAddresses] = parse(
+  readFileSync("clusters/home/node/node.yaml", "utf-8")
+);
+assert.ok(nodeAddresses?.kind === "ConfigMap");
+const apiCidrs = [
+  "10.43.0.1/32",
+  ...["ip", "server-2", "server-3", "api-vip"].map((key) => {
+    const address = nodeAddresses.data[key];
+    assert.ok(address, key);
+    return `${address}/32`;
+  }),
+];
+for (const [overlay, policyNames] of [
+  [
+    "clusters/home",
+    ["agents-egress-kube-api", "console-kube-api", "console-actions"],
+  ],
+  ["deploy/console/trial", ["console-kube-api", "console-actions"]],
+] as const) {
+  const docs = render(overlay);
+  for (const name of policyNames) {
+    const [apiRule] = object(docs, "NetworkPolicy", name).spec.egress;
+    assert.deepEqual(
+      apiRule?.to.map((peer) => peer.ipBlock?.cidr),
+      apiCidrs
+    );
+    assert.deepEqual(apiRule?.ports, [
+      { port: 443, protocol: "TCP" },
+      { port: 6443, protocol: "TCP" },
+    ]);
+  }
+}
 const rbac = parse(readFileSync("deploy/deployer/base/rbac.yaml", "utf-8"));
 const workRole = rbac.find(
   (doc): doc is ManifestOf<"Role"> =>

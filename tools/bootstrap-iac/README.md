@@ -1,8 +1,8 @@
 # Operator bootstrap stack
 
-An [Alchemy v2](https://v2.alchemy.run) stack for the operators a new cluster needs before [the core set](../../docs/rebuild-runbook.md): PriorityClasses, External Secrets Operator, policy-controller with its webhook hardening, CloudNativePG, the Tailscale operator with its ProxyClasses, and the operator NetworkPolicies. It applies the same kustomize bases, values files and chart versions as the runbook's commands, and waits where they wait.
+An [Alchemy v2](https://v2.alchemy.run) stack for the operators a new cluster needs before [the core set](../../docs/rebuild-runbook.md): PriorityClasses, External Secrets Operator, policy-controller with its webhook hardening, CloudNativePG, the Tailscale operator with its ProxyClasses and ingress ProxyGroup, and the operator NetworkPolicies. The ProxyGroup can start serving once the core set syncs the OAuth secret and the [tailnet policy is configured](../../deploy/tailscale/README.md#tailnet-policy-for-ha-ingress).
 
-With Node 24, kubectl and helm installed, after `npm ci`:
+With Node 24, kubectl and helm installed, after `bun install --frozen-lockfile`:
 
 ```sh
 KUBECONFIG=~/kubeconfig-homelab npm run plan -w @homelab/bootstrap-iac
@@ -11,7 +11,7 @@ KUBECONFIG=~/kubeconfig-homelab npm run deploy -w @homelab/bootstrap-iac
 
 `deploy` always forces: state lives in `tools/bootstrap-iac/.alchemy/` on the machine that ran it, and a rebuilt cluster must be applied in full whatever that file remembers.
 
-- **policy-controller is a Helm release,** installed with the runbook's `helm upgrade --install`: its webhook controller owns live fields that a forced server-side apply would take.
+- **policy-controller is a Helm release,** installed with the runbook's `helm upgrade --install` and followed by the same Deployment spread patch and webhook hardening. Its webhook controller owns live fields that a forced server-side apply would take.
 - **Everything else is server-side applied by Alchemy,** the Tailscale chart included, so `helm upgrade` finds no release for it. Upgrade a cluster built this way by changing the pinned version and deploying again.
 - **It has been exercised on empty clusters and on clusters it built,** not on one installed with the runbook's helm commands.
 - **Nothing overlaps [the deployer](../../deploy/deployer/README.md).** A test fails if the stack and a deployer target ever share an object.

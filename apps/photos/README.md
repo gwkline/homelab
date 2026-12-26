@@ -1,6 +1,6 @@
 # Verify exported originals
 
-For inventory, recovery and pilot, use Node.js 24 on macOS or Linux and run `npm ci` once from the repository root. The commands themselves run offline. The remaining storage, monitor, history and publish tools still use Python 3.9+.
+For inventory, recovery and pilot, use Node.js 24 on macOS or Linux and run `bun install --frozen-lockfile` once from the repository root. Those commands run offline. Build the storage and monitor executables with Bun on Linux.
 
 Use a quiet, fully downloaded export of unmodified originals, including paired videos and sidecars. Keep edits separately. Never point at a live Photos library, cloud-sync folder or employer data. Do not sign out, erase devices or remove originals during recovery.
 
@@ -21,15 +21,15 @@ A nonzero `shared_files` count means files in the second folder refer to the sam
 
 ## Check storage on the Linux media host
 
-Before staging a batch, use the dedicated filesystem's absolute mount point and the UUID recorded independently when provisioning it. The check needs Node.js 24, util-linux `findmnt`, GNU `stat` and a filesystem with a standard UUID, such as ext4. Pass the batch in decimal GB rounded up. Use zero for a current headroom check.
+Before staging a batch, use the dedicated filesystem's absolute mount point and the UUID recorded independently when provisioning it. The check needs util-linux `findmnt`, GNU `stat` and a filesystem with a standard UUID, such as ext4. Pass the batch in decimal GB rounded up. Use zero for a current headroom check.
 
 ```sh
-npm ci
+bun install --frozen-lockfile
 npm run build -w apps/photos
-node apps/photos/dist/storage.mjs "$MEDIA_MOUNT" "$EXPECTED_UUID" --incoming-gb 500
+apps/photos/dist/storage "$MEDIA_MOUNT" "$EXPECTED_UUID" --incoming-gb 500
 ```
 
-Build from the repository root or use the installed `/opt/photos-monitor/storage.mjs`. The bundles don't require npm or a checkout on the storage host.
+Build from the repository root on Linux for the storage host's architecture, or use the installed `/opt/photos-monitor/storage`. The executables don't require Bun, Node.js, npm or a checkout on the storage host.
 
 Only exit 0 passes. The check rejects root, missing or unexpected filesystems, read-only mounts and less than 25% available space after allowing 20% overhead on the batch. It never creates a directory. This point-in-time check cannot guarantee future mount availability, distinct physical hardware or user write permissions. Require a dedicated local volume with a mount dependency and test a missing mount before enabling ingestion. Monitor the physical filesystem separately.
 
@@ -56,7 +56,7 @@ node apps/photos/src/recovery.ts verify "$RESTORED" "$PRIVATE_REFERENCE"
 
 ### Record backup attempts and restore drills
 
-Keep a private log on an independent Linux recovery host. Use Node 24 (24.22 or newer) and install dependencies from the repository root with `npm ci` before running these commands. Use a directory accessible only to the operator. Initialize once with a path outside Git and outside the snapshots. Existing SQLite ledgers work without conversion; do not reinitialize them. Keep a separate copy of the log. Never mount the database in Console.
+Keep a private log on an independent Linux recovery host. Use Node 24 (24.22 or newer) and install dependencies from the repository root with `bun install --frozen-lockfile` before running these commands. Use a directory accessible only to the operator. Initialize once with a path outside Git and outside the snapshots. Existing SQLite ledgers work without conversion; do not reinitialize them. Keep a separate copy of the log. Never mount the database in Console.
 
 ```sh
 node apps/photos/src/history.ts "$HISTORY" init
@@ -97,7 +97,7 @@ This file stays on the host. No endpoint or Console mount is enabled. Export onl
 ### Activation checklist
 
 1. Keep the units inactive until the host, mount UUID and protected credential delivery are available. Use a dedicated unprivileged account and group named `photos-monitor`. Allow it to traverse the mount point and read its filesystem identity without granting permission to read originals. Verify that findmnt returns the expected UUID under that account.
-2. Install Node.js 24 at `/usr/bin/node`, util-linux `findmnt` and GNU `stat`. Build from the chosen revision with the commands above. Install `dist/monitor.mjs` and `dist/storage.mjs` under `/opt/photos-monitor`, owned by root and read-only to the service account. Place both units in `/etc/systemd/system`. Set `MEDIA_MOUNT` and `MEDIA_UUID` in a root-owned `/etc/photos-monitor/volume.conf` using the dedicated mount and its independently recorded UUID.
+2. Install util-linux `findmnt` and GNU `stat`. Build from the chosen revision with the commands above. Install `dist/monitor` and `dist/storage` under `/opt/photos-monitor`, owned by root and executable but not writable by the service account. Place both units in `/etc/systemd/system`. Set `MEDIA_MOUNT` and `MEDIA_UUID` in a root-owned `/etc/photos-monitor/volume.conf` using the dedicated mount and its independently recorded UUID.
 3. The [inventory](../../docs/secrets-inventory.md) identifies the existing topic. A protected bridge from External Secrets to the host is not provisioned here. Use a root-only credential file at `/etc/photos-monitor/notify-url` with [systemd LoadCredential](https://man7.org/linux/man-pages/man5/systemd.exec.5.html). Never put the URL in unit arguments, environment variables, logs or Git. Only HTTPS on ntfy.sh with a single 22–64 character topic is supported.
 4. Validate the units with `systemd-analyze verify` on the target. After daemon reload, start the service once and confirm receipt on a subscribed phone over cellular. On a disposable host, exercise a missing mount and recovery while Console is unavailable. Confirm the system disk reading agrees with available blocks on the host. Enable the timer only after the checks pass. Record receipt times privately.
 5. Exit 0 means the checks passed. Exit 1 means a disk needs attention. Exit 2 means reporting failed. A successful HTTP response does not prove the phone received an alert. If the disk is low, pause new imports and investigate growth without deleting originals.

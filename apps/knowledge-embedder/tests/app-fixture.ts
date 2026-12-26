@@ -2,11 +2,22 @@ import { Layer } from "effect";
 import { HttpRouter, HttpServer } from "effect/http";
 
 import { embedderRoutes } from "../src/app.ts";
-import type { EmbedderDeps } from "../src/app.ts";
+import { EmbedderConfigTest } from "../src/config.ts";
+import type { EmbedderConfig, EmbedderSettings } from "../src/config.ts";
+import type { EmbedderService } from "../src/embed.ts";
+import type { Logger } from "../src/log.ts";
 
-export const openApp = (deps: EmbedderDeps) => {
+export const openApp = <E>(
+  logger: Logger,
+  embedder: Layer.Layer<EmbedderService, E, EmbedderConfig>,
+  config: Partial<EmbedderSettings> = {}
+) => {
   const { dispose, handler } = HttpRouter.toWebHandler(
-    embedderRoutes(deps).pipe(Layer.provide(HttpServer.layerServices)),
+    embedderRoutes(logger).pipe(
+      Layer.provide(embedder),
+      Layer.provide(EmbedderConfigTest(config)),
+      Layer.provide(HttpServer.layerServices)
+    ),
     { disableLogger: true }
   );
   return {

@@ -3,6 +3,7 @@ kind: Kustomization
 
 # Explicit private trial entry point. Replace the sentinel with the signed
 # image digest approved for the cluster before applying this overlay.
+# Both Console replicas need storage that supports cross-node read access.
 resources:
   - ../../base
 
