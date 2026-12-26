@@ -42,6 +42,7 @@ export const collection = Page.fragment(
       (group) =>
         matches(group, term, search.namespace) &&
         (search.attention !== "only" ||
+          Boolean(readinessOf(group).attention) ||
           (group.deployment !== undefined &&
             appFinding(group.deployment).length > 0))
     );
