@@ -11,7 +11,9 @@ export const EventsPageDef = Html.component({
   children: ($) => ({
     savedViews: savedViewsChild(
       $.props.route._tag === "Events" ? "events" : null,
-      $.props.route._tag === "Events" ? $.props.route.search : {}
+      $.props.route._tag === "Events"
+        ? { ...$.props.route.search, selected: undefined }
+        : {}
     ),
   }),
   message: UiSchema.TaggedEnum({
