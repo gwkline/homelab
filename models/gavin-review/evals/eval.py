@@ -55,7 +55,7 @@ def load_holdout(name="holdout"):
     path = LOCAL / "evals" / f"{name}.jsonl"
     return [
         json.loads(line)
-        for line in path.read_text(encoding="utf-8").splitlines()
+        for line in path.read_text(encoding="utf-8").split("\n")
         if line.strip()
     ]
 

@@ -10,8 +10,7 @@ export const pythonSpace = String.raw`[\p{White_Space}\u001C-\u001F]`;
 const leadingSpace = new RegExp(`^${pythonSpace}+`, "u");
 const trailingSpace = new RegExp(`${pythonSpace}+$`, "u");
 const spaceRun = new RegExp(`${pythonSpace}+`, "gu");
-// oxlint-disable-next-line no-control-regex
-const jsonLines = /[\n\u000B\u000C\u001C-\u001E\u0085\u2028\u2029]/u;
+const jsonLines = /\r?\n/u;
 
 export const stripStart = (text: string) => text.replace(leadingSpace, "");
 export const strip = (text: string) =>

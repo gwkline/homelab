@@ -9,10 +9,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { NodeServices } from "@effect/platform-node";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import { afterEach, beforeEach, expect, test } from "vitest";
 
 import { buildCorpus, STANDING_TASTE_PROBES } from "../scripts/build-corpus.ts";
+import { formatJsonl, parseJsonl } from "../scripts/corpus-io.ts";
 import { auditCorpus, checkSplits } from "../scripts/leak-check.ts";
 
 let root: string;
@@ -206,4 +207,17 @@ test("checkSplits detects multiline quotes of held-out responses", () => {
 
   expect(result.context_prefix_twin.pass).toBe(false);
   expect(result.context_prefix_twin.hits).toBe(1);
+});
+
+test("parseJsonl preserves Unicode line separators inside JSON strings", () => {
+  const rowSchema = Schema.Struct({ body: Schema.String });
+  const textWithSeparators = "first\u2028second\u2029third";
+  const serialized = formatJsonl([{ body: textWithSeparators }]);
+
+  return Effect.runPromise(
+    Effect.gen(function* runUnicodeJsonl() {
+      const parsed = yield* parseJsonl(rowSchema, serialized, "test.jsonl");
+      expect(parsed).toEqual([{ body: textWithSeparators }]);
+    })
+  );
 });
