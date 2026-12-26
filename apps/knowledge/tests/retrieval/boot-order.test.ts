@@ -19,14 +19,7 @@ import { hasLiveDb, queryDatabase, withFreshDatabase } from "./live-db.ts";
  */
 
 const TOKEN = "boot-order-test-token-0123456789";
-const RETRIEVAL_ENTRY = path.resolve(
-  import.meta.dirname,
-  "../../server/retrieval.ts"
-);
-const INGEST_ENTRY = path.resolve(
-  import.meta.dirname,
-  "../../server/ingest.ts"
-);
+const EXECUTABLE = path.resolve(import.meta.dirname, "../../dist/knowledge");
 
 const freePort = (): Promise<number> =>
   new Promise((resolve, reject) => {
@@ -47,19 +40,15 @@ interface Service {
 }
 
 const startService = async (
-  entry: string,
+  name: "ingest" | "retrieval",
   env: NodeJS.ProcessEnv,
   boundPort?: number
 ): Promise<Service> => {
   const port = boundPort ?? (await freePort());
-  const child = spawn(
-    process.execPath,
-    ["--experimental-strip-types", "--no-warnings", entry],
-    {
-      env: { ...process.env, ...env, PORT: String(port) },
-      stdio: ["ignore", "pipe", "pipe"],
-    }
-  );
+  const child = spawn(EXECUTABLE, [name], {
+    env: { ...process.env, ...env, PORT: String(port) },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
   let output = "";
   child.stdout.on("data", (chunk: Buffer) => {
     output += chunk.toString("utf-8");
@@ -143,11 +132,9 @@ const memoryEnv = {
   KNOWLEDGE_SEED_FILE: undefined,
 };
 
-for (const name of ["ingest", "retrieval"]) {
-  const bundle = path.resolve(import.meta.dirname, `../../dist/${name}.js`);
-
+for (const name of ["ingest", "retrieval"] as const) {
   it.concurrent(`${name} serves its OpenAPI document and shuts down cleanly`, async () => {
-    const service = await startService(bundle, memoryEnv);
+    const service = await startService(name, memoryEnv);
     const closed = once(service.process, "close");
     try {
       await waitFor(service, "/healthz", 200);
@@ -174,7 +161,7 @@ for (const name of ["ingest", "retrieval"]) {
       await once(blocker, "listening");
       const address = blocker.address();
       assert.ok(address !== null && typeof address !== "string");
-      const service = await startService(bundle, memoryEnv, address.port);
+      const service = await startService(name, memoryEnv, address.port);
       try {
         const [code] = await once(service.process, "close");
         assert.equal(code, 1, service.output());
@@ -194,7 +181,7 @@ it.skipIf(!hasLiveDb)(
   { concurrent: true, timeout: 120_000 },
   async () => {
     await withFreshDatabase(async (url) => {
-      const retrieval = await startService(RETRIEVAL_ENTRY, retrievalEnv(url));
+      const retrieval = await startService("retrieval", retrievalEnv(url));
       let ingest: Service | null = null;
       try {
         await waitFor(retrieval, "/healthz", 200);
@@ -206,7 +193,7 @@ it.skipIf(!hasLiveDb)(
         );
         assert.equal(tables[0]?.["n"], 0, "retrieval created nothing");
 
-        ingest = await startService(INGEST_ENTRY, ingestEnv(url));
+        ingest = await startService("ingest", ingestEnv(url));
         await waitFor(ingest, "/readyz", 200);
         const served = await search(retrieval);
         assert.equal(served.status, 200);
@@ -228,15 +215,15 @@ it.skipIf(!hasLiveDb)(
   async () => {
     await withFreshDatabase(async (url) => {
       const replicas = await Promise.all([
-        startService(INGEST_ENTRY, ingestEnv(url)),
-        startService(INGEST_ENTRY, ingestEnv(url)),
+        startService("ingest", ingestEnv(url)),
+        startService("ingest", ingestEnv(url)),
       ]);
       let retrieval: Service | null = null;
       try {
         await Promise.all(
           replicas.map((replica) => waitFor(replica, "/readyz", 200))
         );
-        retrieval = await startService(RETRIEVAL_ENTRY, retrievalEnv(url));
+        retrieval = await startService("retrieval", retrievalEnv(url));
         await waitFor(retrieval, "/healthz", 200);
         assert.equal((await search(retrieval)).status, 200);
       } finally {
@@ -257,7 +244,7 @@ it.concurrent(
   async () => {
     const deadPort = await freePort();
     const retrieval = await startService(
-      RETRIEVAL_ENTRY,
+      "retrieval",
       retrievalEnv(
         `postgresql://knowledge:unused@127.0.0.1:${deadPort}/knowledge`
       )
@@ -279,11 +266,11 @@ it.skipIf(!hasLiveDb)(
   { concurrent: true, timeout: 120_000 },
   async () => {
     await withFreshDatabase(async (url) => {
-      const ingest = await startService(INGEST_ENTRY, ingestEnv(url));
+      const ingest = await startService("ingest", ingestEnv(url));
       let retrieval: Service | null = null;
       try {
         await waitFor(ingest, "/readyz", 200);
-        retrieval = await startService(RETRIEVAL_ENTRY, retrievalEnv(url));
+        retrieval = await startService("retrieval", retrievalEnv(url));
         await waitFor(retrieval, "/readyz", 200);
         // Leaves idle clients in both pools, the case that used to crash.
         assert.equal((await search(retrieval)).status, 200);
