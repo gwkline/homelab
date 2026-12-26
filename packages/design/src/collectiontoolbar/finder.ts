@@ -115,13 +115,16 @@ const bindDismissal = (
   signal: AbortSignal,
   returnTo: (panel: HTMLDetailsElement) => HTMLElement | null
 ) => {
+  let pointerInDisclosure = false;
   root.ownerDocument.addEventListener(
     "pointerdown",
     ({ target }) => {
+      pointerInDisclosure =
+        target instanceof Node && disclosure.contains(target);
       if (
         disclosure.open &&
         target instanceof Element &&
-        !disclosure.contains(target) &&
+        !pointerInDisclosure &&
         !root.contains(target.closest("[data-edit]"))
       ) {
         disclosure.open = false;
@@ -129,12 +132,21 @@ const bindDismissal = (
     },
     { signal }
   );
+  const clearPointer = () => {
+    pointerInDisclosure = false;
+  };
+  root.ownerDocument.addEventListener("pointerup", clearPointer, { signal });
+  root.ownerDocument.addEventListener("pointercancel", clearPointer, {
+    signal,
+  });
   disclosure.addEventListener(
     "focusout",
     ({ relatedTarget }) => {
       if (
         disclosure.open &&
-        !(relatedTarget instanceof Node && disclosure.contains(relatedTarget))
+        !pointerInDisclosure &&
+        relatedTarget instanceof Node &&
+        !disclosure.contains(relatedTarget)
       ) {
         disclosure.open = false;
       }

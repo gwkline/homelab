@@ -131,6 +131,24 @@ test("tabbing out of the filter closes it without moving focus", async ({
   await expect(page.getByText("Saved views", { exact: true })).toBeFocused();
 });
 
+test("clicking a checkbox label keeps the filter open", async ({
+  console,
+  page,
+}) => {
+  await page.goto(`${console.url}/workloads`);
+  await page.getByText("Filter", { exact: true }).click();
+  const finder = page.getByRole("searchbox", {
+    name: "Find a filter or value",
+  });
+  const labels = page.locator(".collection-toolbar-panel label");
+  await expect(finder).toBeFocused();
+  await labels.filter({ hasText: "Show infrastructure" }).click();
+  await expect(
+    page.getByRole("checkbox", { name: "Show infrastructure" })
+  ).toBeChecked();
+  await expect(finder).toBeVisible();
+});
+
 test("object identity survives changing another filter and long names wrap", async ({
   console,
   page,
