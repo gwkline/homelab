@@ -44,7 +44,8 @@ export const Growth = Page.fragment(
     const scopeHref = volumeLink(
       h.props.route,
       props.volume,
-      series.node ?? undefined
+      series.node ?? undefined,
+      "volume-row"
     );
     return h.span
       .attrs({

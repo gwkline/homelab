@@ -48,6 +48,7 @@ const StoragePage = StoragePageDef.make({
               claim: undefined,
               namespace: value || undefined,
               page: undefined,
+              returnTo: undefined,
             }).pipe(Command.asNoop)
           )
         : $.model;
@@ -106,6 +107,7 @@ const StoragePage = StoragePageDef.make({
               claim: undefined,
               namespace: route.search.backNamespace,
               node: route.search.backNode,
+              returnTo: undefined,
             }).pipe(Command.asNoop)
           )
         : $.model;
@@ -142,6 +144,7 @@ const StoragePage = StoragePageDef.make({
               namespace: undefined,
               node: undefined,
               page: undefined,
+              returnTo: undefined,
             }).pipe(Command.asNoop)
           )
         : $.model;

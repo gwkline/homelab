@@ -35,7 +35,12 @@ export const VolumeRows = Page.fragment(
   ) => {
     const cellsFor = (volume: StorageVolume) => {
       const observation = observationOf(volume, props.node);
-      const href = volumeLink(h.props.route, volume, props.node ?? undefined);
+      const href = volumeLink(
+        h.props.route,
+        volume,
+        props.node ?? undefined,
+        "volume-row"
+      );
       const selected =
         props.selectedNamespace === volume.namespace &&
         props.selectedClaim === volume.claim &&

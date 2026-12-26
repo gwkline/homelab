@@ -98,6 +98,46 @@ test("Smaller volumes remain reachable by keyboard on narrow screens", async ({
   await expect(map.getByRole("link")).toHaveCount(3);
 });
 
+test("Closing history returns focus to the machine row that opened it", async ({
+  console,
+  page,
+}) => {
+  const extra = {
+    claim: "multi-machine",
+    namespace: "agents",
+    observations: ["agent-1", "server"].map((node) => ({
+      available: observedGiB(12),
+      capacity: observedGiB(16),
+      growthBytes24h: { _tag: "missing" },
+      lastObservedAt: { _tag: "missing" },
+      node,
+      used: observedGiB(node === "server" ? 4 : 3),
+    })),
+  };
+  await page.routeWebSocket("**/rpc", (socket) => {
+    const upstream = socket.connectToServer();
+    upstream.onMessage((frame) =>
+      socket.send(
+        typeof frame === "string"
+          ? frame.replaceAll(
+              '"volumes":[{',
+              `"volumes":[${JSON.stringify(extra)},{`
+            )
+          : frame
+      )
+    );
+  });
+  await page.setViewportSize({ height: 900, width: 1280 });
+  await page.goto(`${console.url}/storage`);
+  const rowLink = page
+    .getByRole("table", { name: "Application volumes on server" })
+    .getByRole("link", { name: "agents/multi-machine" });
+  await rowLink.press("Enter");
+  await expect(page).toHaveURL(/node=server/u);
+  await page.getByRole("button", { name: "Close detail" }).click();
+  await expect(rowLink).toBeFocused();
+});
+
 test("growth map compares increases and preserves scope through volume history", async ({
   console,
   page,

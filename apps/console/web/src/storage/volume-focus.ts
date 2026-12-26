@@ -7,29 +7,43 @@ export const focusVolume = Mount.make("FocusVolume", {}, (node: HTMLElement) =>
 
 // A refresh can change the size ranking, and a new range changes the URL.
 // Find the volume by identity even if it moved into or out of the group.
-export const returnToVolume = (namespace: string, claim: string) => {
+export const returnToVolume = (
+  namespace: string,
+  claim: string,
+  node: string | undefined,
+  preferRow: boolean
+) => {
   requestAnimationFrame(() => {
     const page = document.querySelector<HTMLElement>(".storage-page");
     if (!page || page.querySelector("#storage-detail-title")) {
       return;
     }
     const links = page.querySelectorAll<HTMLAnchorElement>("a[href]");
-    for (const link of links) {
+    const matching = [...links].filter((link) => {
       const url = new URL(link.href);
-      if (
+      return (
         url.pathname === location.pathname &&
         url.searchParams.get("claim") === claim &&
-        url.searchParams.get("namespace") === namespace
-      ) {
-        const group = link.closest<HTMLDetailsElement>("details.space-more");
-        if (group) {
-          group.open = true;
-        }
-        if (link.getClientRects().length > 0) {
-          link.focus();
-          link.scrollIntoView({ block: "nearest" });
-          return;
-        }
+        url.searchParams.get("namespace") === namespace &&
+        url.searchParams.get("node") === (node ?? null)
+      );
+    });
+    const ordered = preferRow
+      ? matching.toSorted(
+          (a, b) =>
+            Number(b.closest(".storage-machine") !== null) -
+            Number(a.closest(".storage-machine") !== null)
+        )
+      : matching;
+    for (const link of ordered) {
+      const group = link.closest<HTMLDetailsElement>("details.space-more");
+      if (group) {
+        group.open = true;
+      }
+      if (link.getClientRects().length > 0) {
+        link.focus();
+        link.scrollIntoView({ block: "nearest" });
+        return;
       }
     }
     page.closest("main")?.focus();
