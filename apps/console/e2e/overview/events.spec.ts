@@ -232,6 +232,18 @@ test("Activity drill-down supports severity segments, object chips, and inspecto
 
   await page.reload();
   await expect(inspector).toBeVisible();
+  const toggle = page.getByRole("button", { name: /theme/iu });
+  if ((await page.locator(".shell").getAttribute("data-theme")) !== "dark") {
+    await toggle.click();
+  }
+  await page.setViewportSize({ height: 900, width: 390 });
+  const darkInspectorShot = testInfo.outputPath(
+    "events-inspector-dark-390.png"
+  );
+  await page.screenshot({ fullPage: true, path: darkInspectorShot });
+  chmodSync(darkInspectorShot, 0o600);
+  const darkAccessibility = await new AxeBuilder({ page }).analyze();
+  expect(darkAccessibility.violations).toEqual([]);
   await inspector
     .getByRole("button", { name: /Back to list|Close Retry delayed/u })
     .click();

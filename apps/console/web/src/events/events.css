@@ -502,13 +502,15 @@
   gap: var(--s2);
 }
 
-.event-inspector-actions a.button {
+.shell .main .event-inspector-actions a.button,
+.shell .main .event-inspector-actions a.button:visited {
   text-decoration: none;
   min-height: 2rem;
   color: var(--fg);
 }
 
-.event-inspector-actions a.button-primary {
+.shell .main .event-inspector-actions a.button-primary,
+.shell .main .event-inspector-actions a.button-primary:visited {
   color: var(--primary-fg);
 }
 
