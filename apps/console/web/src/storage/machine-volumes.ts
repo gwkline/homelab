@@ -41,6 +41,19 @@ const validBytes = (value: StorageValue | undefined, limit = Infinity) =>
 const sum = (total: number | undefined, value: number | undefined) =>
   total === undefined || value === undefined ? undefined : total + value;
 
+const hasDistinctUsage = (
+  disk: ReturnType<typeof analyzeSharedDisks>["groups"][number],
+  shared: ReturnType<typeof analyzeSharedDisks>
+) => {
+  const clusters = new Set(
+    disk.volumes.map((member) => {
+      const key = volumeKey(member);
+      return shared.duplicateUsageByVolume.get(key)?.id ?? key;
+    })
+  );
+  return clusters.size > 1;
+};
+
 export const summarizeMachineVolumes = (
   volumes: readonly StorageVolume[],
   node: string,
@@ -72,6 +85,14 @@ export const summarizeMachineVolumes = (
       if (occupied !== undefined) {
         diskUsed = Math.max(diskUsed ?? occupied, occupied);
       }
+    }
+    if (
+      disk &&
+      diskCapacity !== undefined &&
+      diskAvailable !== undefined &&
+      hasDistinctUsage(disk, shared)
+    ) {
+      diskUsed = diskCapacity - diskAvailable;
     }
     capacity = sum(capacity, diskCapacity === 0 ? undefined : diskCapacity);
     available = sum(available, diskAvailable);

@@ -118,6 +118,28 @@ it("counts shared disk readings once and adds separately reported capacity", () 
   });
 });
 
+it("uses disk occupancy when claims on a shared disk report distinct usage", () => {
+  const a = volume("agents", "a", ["node-a"]);
+  const b: StorageVolume = {
+    ...a,
+    claim: "b",
+    observations: a.observations.map((observation) => ({
+      ...observation,
+      available: { _tag: "observed", value: 250 },
+      used: { _tag: "observed", value: 150 },
+    })),
+  };
+  const volumes = [a, b];
+  const shared = analyzeSharedDisks(volumes, "node-a");
+  assert.equal(shared.groups.length, 1);
+  assert.deepEqual(summarizeMachineVolumes(volumes, "node-a", shared), {
+    available: 250,
+    capacity: 1000,
+    percent: 75,
+    used: 750,
+  });
+});
+
 it("keeps missing or invalid readings unknown instead of inventing free space", () => {
   const a = volume("agents", "a", ["node-a"]);
   const incomplete: StorageVolume = {
