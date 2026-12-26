@@ -1,0 +1,155 @@
+.training-page,
+.training-stack {
+  display: grid;
+  gap: var(--s4);
+  min-width: 0;
+}
+
+.training-page {
+  gap: var(--s6);
+}
+
+.training-page h2,
+.training-page h3,
+.training-page h4,
+.training-page p {
+  margin: 0;
+}
+
+.training-page section {
+  display: grid;
+  align-content: start;
+  gap: var(--s3);
+  min-width: 0;
+}
+
+.training-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s3);
+}
+
+.training-choice {
+  display: grid;
+  gap: var(--s1);
+}
+
+.training-choice select,
+.training-textarea {
+  padding: var(--s2) var(--s3);
+  color: inherit;
+  background: var(--surface);
+  font: inherit;
+}
+
+.training-textarea {
+  box-sizing: border-box;
+  width: 100%;
+  resize: vertical;
+}
+
+.training-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  gap: var(--s4);
+  min-width: 0;
+}
+
+.training-table {
+  overflow-x: auto;
+}
+
+.training-table table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.training-table caption {
+  padding-bottom: var(--s2);
+  font-weight: 600;
+  text-align: left;
+}
+
+.training-table th,
+.training-table td {
+  padding: var(--s2) var(--s3);
+  border-bottom: 0.0625rem solid var(--border);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.training-loss {
+  display: grid;
+  gap: var(--s2);
+}
+
+.training-chart {
+  width: 100%;
+  max-width: 40rem;
+  border-bottom: 0.0625rem solid var(--border);
+}
+
+.training-line {
+  fill: none;
+  stroke-width: 2;
+}
+
+.training-line-serving {
+  stroke: var(--fg-muted);
+  stroke-dasharray: 6 4;
+}
+
+.training-line-candidate {
+  stroke: var(--accent);
+}
+
+.training-legend {
+  display: flex;
+  gap: var(--s4);
+}
+
+.training-key-serving::before {
+  content: "┄ ";
+  color: var(--fg-muted);
+}
+
+.training-key-candidate::before {
+  content: "━ ";
+  color: var(--accent);
+}
+
+.training-sample {
+  display: grid;
+  gap: var(--s2);
+}
+
+.training-output {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.training-output del,
+.training-output ins {
+  background: var(--surface);
+  font-weight: 700;
+}
+
+.training-queue {
+  display: grid;
+  gap: var(--s3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.training-queue li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding: var(--s3);
+  border: 0.0625rem solid var(--border);
+  overflow-wrap: anywhere;
+}

@@ -134,7 +134,10 @@ const server = consoleServer(
   KnowledgeCorpusFixture(knowledgeFixtureState, audit),
   actionFixtureRoute(audit),
   // slop: the dev entry selects the local fixture availability.
-  modelsFixture(fixtureEnvironment.CONSOLE_FIXTURE_MODELS_OFFLINE === "true"),
+  modelsFixture(
+    fixtureEnvironment.CONSOLE_FIXTURE_MODELS_OFFLINE === "true",
+    audit
+  ),
   fixtureImmich()
 ).pipe(
   clockLayer === undefined

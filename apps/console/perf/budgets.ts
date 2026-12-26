@@ -5,7 +5,7 @@ export const BUDGETS = {
   // Enforced by perf/bundle.ts across every emitted JS chunk, including
   // lazy routes. This aggregate ceiling leaves room for the shipped gallery
   // while the separate startup gzip limit protects the initial import path.
-  bundleRawKib: 1024,
+  bundleRawKib: 1088,
   // Enforced by perf/bundle.ts. Gzip each JavaScript file in the
   // index.html static import closure and sum those compressed sizes.
   initialJavascriptGzipBytes: 200_000,
