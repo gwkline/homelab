@@ -105,10 +105,11 @@ const privateRanges = [
   "169.254.0.0/16",
   "100.64.0.0/10",
 ];
-const webhookPorts = new Map([
-  ["cnpg-system/allow-webhook", 9443],
-  ["cosign-system/allow-webhook", 8443],
-  ["external-secrets/allow-webhook", 10_250],
+const webhookPorts = new Map<string, readonly number[]>([
+  ["cnpg-system/allow-webhook", [9443]],
+  ["cosign-system/allow-webhook", [8443]],
+  ["external-secrets/allow-webhook", [10_250]],
+  ["longhorn-system/allow-longhorn-webhooks", [9501, 9502]],
 ]);
 const transport = (ports: readonly unknown[]) =>
   ports
@@ -502,13 +503,13 @@ layer(Live, { timeout: "60 seconds" })("Alchemy deploy invariants", (test) => {
               expect(list(spec(policy).policyTypes), id).toContain(direction);
               const peers = entries(rule[peerField]);
               if (peers.length === 0) {
-                const port = webhookPorts.get(`${namespace}/${name}`);
-                expect(port !== undefined && direction === "Ingress", id).toBe(
+                const ports = webhookPorts.get(`${namespace}/${name}`);
+                expect(ports !== undefined && direction === "Ingress", id).toBe(
                   true
                 );
-                expect(transport(list(rule.ports)), id).toEqual([
-                  ["TCP", port, undefined],
-                ]);
+                expect(transport(list(rule.ports)), id).toEqual(
+                  (ports ?? []).map((port) => ["TCP", port, undefined])
+                );
                 expect(isEmptySelector(spec(policy).podSelector), id).toBe(
                   false
                 );
