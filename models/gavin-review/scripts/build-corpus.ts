@@ -355,8 +355,9 @@ export const buildCorpus = Effect.fnUntraced(function* buildCorpus(
   const trainable: CorpusItem[] = [];
   for (const item of kept) {
     const normalizedReal = normalize(item.real);
+    const normalizedPrompt = normalize(item.prompt);
     const promptMentionsHoldout =
-      holdoutPrefixes.some((prefix) => item.prompt.includes(prefix)) ||
+      holdoutPrefixes.some((prefix) => normalizedPrompt.includes(prefix)) ||
       [...holdoutSources].some((id) => item.prompt.includes(id));
     if (
       holdoutSources.has(item.source_id) ||

@@ -13,7 +13,7 @@ import { Effect } from "effect";
 import { afterEach, beforeEach, expect, test } from "vitest";
 
 import { buildCorpus, STANDING_TASTE_PROBES } from "../scripts/build-corpus.ts";
-import { auditCorpus } from "../scripts/leak-check.ts";
+import { auditCorpus, checkSplits } from "../scripts/leak-check.ts";
 
 let root: string;
 
@@ -177,4 +177,33 @@ test("leak-check fails when a holdout assistant response or sha256 is tampered w
       expect(report.checks.source_id_twin.pass).toBe(false);
     }).pipe(Effect.provide(NodeServices.layer))
   );
+});
+
+test("checkSplits detects multiline quotes of held-out responses", () => {
+  const result = checkSplits(
+    [
+      {
+        channel: "review",
+        prompt: "Review PR #1",
+        real: "First paragraph of the review.\n\nSecond paragraph explaining the RBAC risk.",
+        source_id: "https://github.com/gwkline/homelab/pull/1#r1",
+      },
+    ],
+    [
+      {
+        messages: [
+          {
+            content:
+              "PR description quotes:\nFirst paragraph of the review.\n\nSecond paragraph explaining the RBAC risk.",
+            role: "user",
+          },
+          { content: "Unrelated follow-up answer.", role: "assistant" },
+        ],
+      },
+    ],
+    []
+  );
+
+  expect(result.context_prefix_twin.pass).toBe(false);
+  expect(result.context_prefix_twin.hits).toBe(1);
 });

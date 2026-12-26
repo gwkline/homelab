@@ -79,13 +79,14 @@ export const checkSplits = (
   for (const example of allExamples) {
     const assistant = normalize(assistantOf(example));
     const user = userOf(example);
+    const normalizedUser = normalize(user);
     if (!assistant) {
       emptyAssistant += 1;
     }
     if (holdoutReals.has(assistant)) {
       assistantTwin += 1;
     }
-    if (holdoutPrefixes.some((prefix) => user.includes(prefix))) {
+    if (holdoutPrefixes.some((prefix) => normalizedUser.includes(prefix))) {
       contextPrefixTwin += 1;
     }
     if ([...holdoutSources].some((id) => user.includes(id))) {
