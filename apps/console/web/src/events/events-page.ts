@@ -62,13 +62,19 @@ const Events = Page.fragment((h, watch: EventsWatch, route: AppRoute) => {
   const kinds = [
     ...new Set(watch.events.map((event) => event.involvedKind)),
   ].toSorted();
-  const scopeForSeverity = eventsFor(watch, { ...search, type: undefined });
-  const scopeForSubjects = eventsFor(watch, {
-    ...search,
-    involved: undefined,
-    objectNamespace: undefined,
-    objectUid: undefined,
-  });
+  const scopeForSeverity = withinInterval(
+    eventsFor(watch, { ...search, type: undefined }),
+    search.interval
+  );
+  const scopeForSubjects = withinInterval(
+    eventsFor(watch, {
+      ...search,
+      involved: undefined,
+      objectNamespace: undefined,
+      objectUid: undefined,
+    }),
+    search.interval
+  );
   const matching = eventsFor(watch, search);
   const events = withinInterval(matching, search.interval);
   const selected = events.find((event) => event.uid === search.selected);
