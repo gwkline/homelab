@@ -738,7 +738,11 @@ export const canonicalSourceUrl = (
     if (host === "bitbucket.org") {
       return `${base}/src/${commitSha}/${filePath}`;
     }
-    return `${base}/blob/${commitSha}/${filePath}`;
+    const webPath =
+      host === "github.com"
+        ? filePath.split("/").map(encodeURIComponent).join("/")
+        : filePath;
+    return `${base}/blob/${commitSha}/${webPath}`;
   });
 
 /** Deterministic RFC-4122-v5-shaped document id: sha1(ns, "git", path). */

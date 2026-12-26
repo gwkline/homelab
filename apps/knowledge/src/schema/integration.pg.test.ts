@@ -511,7 +511,7 @@ it.effect.skipIf(!hasLiveDb)(
 );
 
 it.effect.skipIf(!hasLiveDb)(
-  "integration: adopting a pre-ledger database re-tags fake vectors and clears finished job text",
+  "integration: pre-ledger adoption re-tags vectors, clears job text, and backfills matching commits",
   () =>
     withLive(
       Effect.gen(function* run() {
@@ -551,6 +551,19 @@ it.effect.skipIf(!hasLiveDb)(
            VALUES ('d1-v1', 'd1', 1, $1)`,
           [sha256("a")]
         );
+        const commit = "a".repeat(40);
+        yield* sql.unsafe(
+          `INSERT INTO document_version (id, document_id, version, content_hash)
+           VALUES ('d1-v2', 'd1', 2, $1)`,
+          [sha256("b")]
+        );
+        yield* sql.unsafe(
+          `INSERT INTO ingest_document
+             (document_id, namespace, source_id, external_id, version_id, content_hash, commit_ref, provenance)
+           VALUES ('ledger-v1', 'retag', 'repo', 'a.md', 'd1-v1', $1, $2, '{}'),
+                  ('unrelated-v2', 'other', 'repo', 'a.md', 'd1-v2', $3, $2, '{}')`,
+          [sha256("a"), commit, sha256("b")]
+        );
         const insertChunk = `INSERT INTO chunks
   (chunk_id, document_id, version_id, namespace, text, content_hash, chunker_version, embedding, embedding_model)
 VALUES ($1, 'd1', 'd1-v1', 'retag', $1, $2, 'v1', $3::vector, $4)`;
@@ -579,6 +592,16 @@ VALUES ($1, 'document-version', $1, 's', 'retag', $2::jsonb, $3)`;
         assert.deepEqual(
           yield* migrateKnowledgeSchema,
           KNOWLEDGE_MIGRATIONS.map((migration) => migration.id)
+        );
+        const versions = yield* sql.unsafe<Record<string, unknown>>(
+          "SELECT id, commit_sha FROM document_version ORDER BY version"
+        );
+        assert.deepEqual(
+          versions.map((row) => [row["id"], row["commit_sha"]]),
+          [
+            ["d1-v1", commit],
+            ["d1-v2", null],
+          ]
         );
         const chunks = yield* sql.unsafe<Record<string, unknown>>(
           "SELECT chunk_id, embedding_model FROM chunks ORDER BY chunk_id"

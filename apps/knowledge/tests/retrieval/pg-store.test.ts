@@ -75,6 +75,7 @@ const metadataRow = (
 ): Record<string, unknown> => ({
   anchors: JSON.stringify([{ end: 40, start: 0, type: "offset" }]),
   chunk_id: "chunk-1",
+  commit_sha: null,
   created_at: new Date("2026-10-01T00:00:00Z"),
   document_id: "doc-1",
   external_id: "docs/runbook.md",
@@ -123,6 +124,7 @@ it("bm25-only search: channel query + citation join, mapped candidates", async (
   assert.equal(candidate.chunk.source.kind, "git", "git label maps onto git");
   assert.equal(candidate.chunk.source.sourceId, "doc-1");
   assert.equal(candidate.chunk.source.path, "docs/runbook.md");
+  assert.equal(candidate.chunk.version.commit, null);
   assert.equal(candidate.chunk.version.versionId, "ver-1");
   assert.equal(candidate.chunk.version.status, "current");
   assert.equal(candidate.chunk.provenance.ingestionEventId, "ver-1");
@@ -131,6 +133,48 @@ it("bm25-only search: channel query + citation join, mapped candidates", async (
   const bm25Text = pool.queries[0]?.text;
   assert.match(bm25Text ?? "", /to_bm25query/u);
   assert.match(bm25Text ?? "", /AND "valid_to" IS NULL/u);
+});
+
+it("cites a superseded GitHub chunk at its own commit", async () => {
+  const commit = "a".repeat(40);
+  const pool = rig({
+    metadata: [
+      metadataRow({
+        commit_sha: commit,
+        url: `https://github.com/gwkline/homelab/blob/${"b".repeat(40)}/docs/runbook.md`,
+        valid_to: new Date("2026-10-02T00:00:00Z"),
+      }),
+    ],
+    vector: [
+      {
+        anchors: "[]",
+        chunk_id: "chunk-1",
+        distance: 0.25,
+        document_id: "doc-1",
+        namespace: "default",
+        text: "Restart the postgres primary.",
+        version_id: "ver-1",
+      },
+    ],
+  });
+  const result = await pool.store.search(
+    searchOptions({
+      filters: {
+        includeSuperseded: true,
+        sourceIds: ["gwkline/homelab"],
+        tags: [],
+      },
+      queryEmbedding: Array.from({ length: 384 }, () => 0.1),
+    })
+  );
+  const hit = result.vector[0]?.chunk;
+  assert.equal(hit?.version.commit, commit);
+  assert.deepEqual(hit.source, {
+    kind: "github",
+    path: "docs/runbook.md",
+    sourceId: "gwkline/homelab",
+    url: `https://github.com/gwkline/homelab/blob/${commit}/docs/runbook.md`,
+  });
 });
 
 it("vector search runs when a query embedding is present", async () => {

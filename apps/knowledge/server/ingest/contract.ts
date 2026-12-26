@@ -3,6 +3,8 @@ import { DateTime, Option, Schema } from "effect";
 
 import { GITHUB_REPO_PATTERN } from "./source-url.ts";
 
+export { DeleteSourceResultSchema as DeleteSourceResponseSchema } from "./store.ts";
+
 // Patterns must match the panel's pinned knowledge API.
 
 export const NAMESPACE_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/u;

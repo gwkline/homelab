@@ -8,6 +8,7 @@ import { Effect } from "effect";
 import { createMemoryManifestStore } from "../../server/ingest/git-sync.ts";
 import { createMemoryIngestStore } from "../../server/ingest/memory-store.ts";
 import type {
+  PipelineDeps,
   PipelineDocument,
   PipelineSink,
 } from "../../server/ingest/pipeline-worker.ts";
@@ -78,6 +79,7 @@ const fakeSink = (
 interface Rig {
   deps: (overrides?: {
     fetchImpl?: typeof fetch;
+    gitReadBlob?: PipelineDeps["gitReadBlob"];
     gitSync?: (
       store: GitSourceStore,
       config: GitSourceConfig
@@ -95,6 +97,7 @@ const rig = (chunks = 3): Rig => {
   const deps = (
     overrides: {
       fetchImpl?: typeof fetch;
+      gitReadBlob?: PipelineDeps["gitReadBlob"];
       gitSync?: (
         store: GitSourceStore,
         config: GitSourceConfig
@@ -111,6 +114,9 @@ const rig = (chunks = 3): Rig => {
       ...(overrides.fetchImpl === undefined
         ? {}
         : { fetchImpl: overrides.fetchImpl }),
+      ...(overrides.gitReadBlob === undefined
+        ? {}
+        : { gitReadBlob: overrides.gitReadBlob }),
       ...(overrides.gitSync === undefined
         ? {}
         : { gitSync: overrides.gitSync }),
@@ -179,6 +185,58 @@ const urlIngestInput = (
   ...overrides,
 });
 
+const singleFileCommit = "a".repeat(40);
+const singleFilePath = "docs/Runbook #1.md";
+const singleFileBlobUrl = `https://github.com/gwkline/homelab/blob/${singleFileCommit}/docs/Runbook%20%231.md`;
+
+it.each([
+  {
+    commit: singleFileCommit,
+    expected: singleFileBlobUrl,
+    url: "https://github.com/gwkline/homelab.git/",
+  },
+  {
+    commit: singleFileCommit,
+    expected: singleFileBlobUrl,
+    url: singleFileBlobUrl,
+  },
+  {
+    commit: null,
+    expected: "https://github.com/gwkline/homelab",
+    url: "https://github.com/gwkline/homelab",
+  },
+])(
+  "single-file GitHub ingestion persists the expected citation for $url",
+  async ({ commit, expected, url }) => {
+    const { deps, sink, store } = rig();
+    const content = "# Runbook";
+    const input = makeIngestInput();
+    await store.enqueueIngest({
+      ...input,
+      contentHash: sha256Hex(content),
+      externalId: singleFilePath,
+      source: { ...input.source, path: singleFilePath, url },
+      version: { ...input.version, commit },
+    });
+    const cycle = await runWorkerCycle(
+      deps({
+        gitReadBlob: (request) => {
+          assert.equal(request.path, singleFilePath);
+          return Promise.resolve({
+            commitSha: singleFileCommit,
+            documentId: "doc-1",
+            format: "markdown",
+            text: content,
+          });
+        },
+      })
+    );
+    assert.equal(cycle.completed, 1);
+    assert.equal(sink.calls[0]?.url, expected);
+    assert.equal(sink.calls[0]?.commit, commit);
+  }
+);
+
 it("document-version jobs run chunk → embed → upsert and publish the ledger", async () => {
   const { deps, sink, store } = rig(4);
   const { job } = await store.enqueueDocumentVersion(
@@ -195,6 +253,7 @@ it("document-version jobs run chunk → embed → upsert and publish the ledger"
   assert.equal(sink.calls[0]?.content, "# Runbook\n\nRestart the node.");
   assert.equal(sink.calls[0]?.format, "markdown");
   assert.equal(sink.calls[0]?.source, "git");
+  assert.equal(sink.calls[0]?.commit, "abc123");
   // The ledger records the version (citation commit + event id provenance).
   const sources = await store.listSources();
   assert.equal(sources[0]?.documentCount, 1);
@@ -434,6 +493,58 @@ it("github source_sync enqueues document-version jobs and tombstones deletions",
   assert.equal(sync2Done?.documentsIngested, 0, "unchanged blobs dedupe");
 });
 
+it("a running source_sync cannot queue documents after source deletion", async () => {
+  const { deps, manifests, store } = rig();
+  const input = makeIngestInput();
+  const { sourceId } = input.source;
+  await store.enqueueIngest(input);
+  await store.enqueueSourceSync(sourceId);
+  await runWorkerCycle(
+    deps({
+      gitSync: async (gitSourceStore) => {
+        await store.deleteSource(sourceId);
+        await Effect.runPromise(
+          gitSourceStore.upsertDocument(gitDocument("docs/runbook.md"))
+        );
+        return fakeReport({ added: 1 });
+      },
+    })
+  );
+  assert.equal(await store.getSource(sourceId), null);
+  assert.equal(manifests.manifests.size, 0);
+  const jobs = await store.claim({ limit: 5, workerId: "child-test" });
+  assert.equal(
+    jobs.some((job) => job.kind === "document-version"),
+    false
+  );
+});
+
+it.each([null, ""])(
+  "github source_sync derives a clone URL for a repo-only registration (%s)",
+  async (url) => {
+    const { deps, store } = rig();
+    const input = makeIngestInput();
+    await store.enqueueIngest({ ...input, source: { ...input.source, url } });
+    const { job } = await store.enqueueSourceSync(input.source.sourceId);
+
+    const cycle = await runWorkerCycle(
+      deps({
+        gitSync: (_gitSourceStore, config) => {
+          assert.equal(
+            config.repositoryUrl,
+            "https://github.com/gwkline/homelab.git"
+          );
+          return Promise.resolve(fakeReport());
+        },
+      })
+    );
+
+    assert.equal(cycle.completed, 1);
+    const done = await store.getJob(job.jobId);
+    assert.equal(done?.status, "succeeded");
+  }
+);
+
 it("non-git source_sync is a clean no-op in phase one", async () => {
   const { deps, sink, store } = rig();
   await store.enqueueIngest(urlIngestInput());
@@ -661,6 +772,7 @@ it.live("ingest: happy path writes the document model before chunks", () =>
     );
 
     const [begin, namespace, document, lookup, version] = stub.fake.queries();
+    assert.ok(version);
     assert.equal(begin?.text, "BEGIN");
     assert.equal(stub.fake.queries().at(-1)?.text, "COMMIT");
     assert.match(namespace?.text ?? "", /^INSERT INTO knowledge_namespace/u);
@@ -672,7 +784,7 @@ it.live("ingest: happy path writes the document model before chunks", () =>
       lookup?.text ?? "",
       /^SELECT id, document_id, version FROM document_version/u
     );
-    assert.match(version?.text ?? "", /^INSERT INTO document_version/u);
+    assert.match(version.text, /^INSERT INTO document_version/u);
     assert.match(
       stub.fake.queries().at(-2)?.text ?? "",
       /^UPDATE chunks\s+SET valid_to = now\(\)/u
@@ -688,10 +800,11 @@ it.live("ingest: happy path writes the document model before chunks", () =>
     ]);
     assert.equal(document?.parameters[6], sha256Content(PARAGRAPHS));
     assert.deepEqual(lookup?.parameters, ["v7"]);
-    assert.equal(version?.parameters[0], "v7");
-    assert.equal(version?.parameters[1], "doc-1");
-    assert.equal(version?.parameters[3], sha256Content(PARAGRAPHS));
-    assert.equal(version?.parameters.length, 4);
+    assert.equal(version.parameters[0], "v7");
+    assert.equal(version.parameters[1], "doc-1");
+    assert.equal(version.parameters[3], sha256Content(PARAGRAPHS));
+    assert.equal(version.parameters.length, 5);
+    assert.equal(version.parameters[4], null);
   })
 );
 
@@ -853,7 +966,7 @@ it.live(
         },
       ]);
       const outcome = yield* runIngest(
-        ingestDoc(),
+        ingestDoc({ commit: "a".repeat(40) }),
         yield* ingestConfig({ maxChars: 60 }),
         stub
       );
@@ -872,6 +985,7 @@ it.live(
         );
       assert.equal(generated?.parameters[0], "doc-1");
       assert.equal(generated?.parameters[2], sha256Content(PARAGRAPHS));
+      assert.equal(generated?.parameters[3], "a".repeat(40));
       for (const index of chunkUpsertIndices(stub.fake)) {
         const row = stub.fake.queries()[index]?.parameters ?? [];
         assert.equal(row[2], "v-generated");

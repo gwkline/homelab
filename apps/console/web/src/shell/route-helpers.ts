@@ -14,6 +14,7 @@ export const standalonePages = {
   Photos: "photos",
   Storage: "storage",
   T3Code: "apps",
+  Training: "training",
   Uptime: "uptime",
   Workloads: "apps",
 } as const;

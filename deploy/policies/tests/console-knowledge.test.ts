@@ -63,6 +63,98 @@ const renderKnowledge = Effect.runSync(
   Effect.cached(renderKustomize("deploy/knowledge/base"))
 );
 
+it.live(
+  "reconcile runs every thirty minutes and can reach only DNS and ingest",
+  () =>
+    Effect.gen(function* verifyKnowledgeReconcile() {
+      const docs = yield* renderKnowledge;
+      const find = (kind: string, name: string) =>
+        docs.find(
+          (doc) =>
+            doc.kind === kind &&
+            doc.metadata?.name === name &&
+            doc.metadata.namespace === "agents"
+        );
+      const cron = find("CronJob", "knowledge-reconcile");
+      assert.exists(cron);
+      const spec = asObject(cron?.spec);
+      assert.equal(spec.schedule, "*/30 * * * *");
+      assert.equal(spec.concurrencyPolicy, "Forbid");
+      assert.equal(spec.startingDeadlineSeconds, 300);
+      const job = asObject(asObject(spec.jobTemplate).spec);
+      assert.equal(job.activeDeadlineSeconds, 600);
+      assert.equal(job.backoffLimit, 1);
+      const pod = asObject(job.template);
+      const podSpec = asObject(pod.spec);
+      assert.include(asObject(asObject(pod.metadata).labels), {
+        app: "knowledge-reconcile",
+      });
+      assert.isFalse(podSpec.automountServiceAccountToken);
+      assert.include(asObject(podSpec.securityContext), {
+        runAsNonRoot: true,
+        runAsUser: 1000,
+      });
+      assert.deepEqual(podSpec.volumes, [
+        {
+          name: "knowledge-token",
+          secret: { secretName: "knowledge-api-token" },
+        },
+      ]);
+      const [container, ...others] = asArray(podSpec.containers);
+      assert.deepEqual(others, []);
+      const reconciler = asObject(container);
+      assert.deepEqual(reconciler.command, [
+        "/usr/local/bin/knowledge",
+        "reconcile",
+      ]);
+      assert.isTrue(
+        asObject(reconciler.securityContext).readOnlyRootFilesystem
+      );
+      assert.deepEqual(reconciler.volumeMounts, [
+        { mountPath: "/secrets", name: "knowledge-token", readOnly: true },
+      ]);
+      const peer = (app: string) => ({ podSelector: { matchLabels: { app } } });
+      const ingestPort = { port: 3100, protocol: "TCP" };
+      assert.deepEqual(
+        find("NetworkPolicy", "knowledge-reconcile-egress")?.spec,
+        {
+          egress: [
+            {
+              ports: [
+                { port: 53, protocol: "UDP" },
+                { port: 53, protocol: "TCP" },
+              ],
+              to: [
+                {
+                  namespaceSelector: {
+                    matchLabels: {
+                      "kubernetes.io/metadata.name": "kube-system",
+                    },
+                  },
+                  podSelector: { matchLabels: { "k8s-app": "kube-dns" } },
+                },
+              ],
+            },
+            { ports: [ingestPort], to: [peer("knowledge-ingest")] },
+          ],
+          ...peer("knowledge-reconcile"),
+          policyTypes: ["Egress"],
+        }
+      );
+      const ingest = find("NetworkPolicy", "allow-to-knowledge-ingest")?.spec;
+      assert.deepEqual(
+        ingest?.podSelector,
+        peer("knowledge-ingest").podSelector
+      );
+      assert.deepEqual(ingest?.ingress, [
+        {
+          from: [peer("knowledge-retrieval"), peer("knowledge-reconcile")],
+          ports: [ingestPort],
+        },
+      ]);
+    }).pipe(Effect.provide(liveLayer))
+);
+
 const hasEnv = (
   envList: readonly unknown[],
   predicate: (entry: Record<string, unknown>) => boolean

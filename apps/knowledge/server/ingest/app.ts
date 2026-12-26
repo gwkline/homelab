@@ -21,6 +21,7 @@ import type { Logger } from "../../src/shared/log.ts";
 import type { IngestConfig } from "./config.ts";
 import type { ApiErrorCodeSchema } from "./contract.ts";
 import {
+  DeleteSourceResponseSchema,
   IngestRequestSchema,
   IngestVersionRequestSchema,
   IngestResponseSchema,
@@ -316,6 +317,20 @@ const IngestGroup = HttpApiGroup.make("ingestion").add(
     params: { sourceId: Schema.String },
     success: [IngestAccepted, IngestDuplicate],
   }),
+  HttpApiEndpoint.delete("deleteSource", "/v1/sources/:sourceId", {
+    error: apiErrors,
+    params: { sourceId: Schema.String },
+    success: DeleteSourceResponseSchema,
+  }),
+  HttpApiEndpoint.delete(
+    "deleteCorpusSource",
+    "/v1/corpora/:namespace/sources/:sourceId",
+    {
+      error: apiErrors,
+      params: { namespace: Corpus, sourceId: Schema.String },
+      success: DeleteSourceResponseSchema,
+    }
+  ),
   HttpApiEndpoint.get(
     "getCorpusJob",
     "/v1/corpora/:namespace/sync-jobs/:jobId",
@@ -387,6 +402,21 @@ export const ingestRoutes = (deps: AppDeps) => {
       try: () => store.enqueueSourceSync(sourceId, namespace),
     });
     return yield* jobResponse(job, duplicate ? 200 : 202, duplicate);
+  });
+
+  const deleteSource = Effect.fnUntraced(function* removeSource(
+    request: HttpServerRequest.HttpServerRequest,
+    sourceId: string,
+    namespace?: string
+  ) {
+    yield* authorize(request, config.token);
+    return yield* Effect.tryPromise({
+      catch: (cause) =>
+        cause instanceof SourceNotFoundError
+          ? apiError("not_found", `unknown source ${sourceId}`)
+          : storeFailure(cause, null),
+      try: () => store.deleteSource(sourceId, namespace),
+    });
   });
 
   const GroupLayer = HttpApiBuilder.group(IngestApi, "ingestion", (handlers) =>
@@ -513,6 +543,12 @@ export const ingestRoutes = (deps: AppDeps) => {
         getJob(request, params.jobId)
       )
       .handle("listSources", ({ request }) => listSources(request))
+      .handle("deleteSource", ({ params, request }) =>
+        deleteSource(request, params.sourceId)
+      )
+      .handle("deleteCorpusSource", ({ params, request }) =>
+        deleteSource(request, params.sourceId, params.namespace)
+      )
       .handle("triggerSync", ({ params, request }) =>
         triggerSync(request, params.sourceId)
       )

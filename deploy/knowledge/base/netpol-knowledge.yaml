@@ -1,17 +1,9 @@
-# Both services opt into egress isolation (the agents baseline leaves egress
-# open). Ingest stays cluster-internal; retrieval is also reachable over the
-# tailnet and from factory orchestrators. Both call the knowledge-embedder
-# sidecar, whose ingress below is these two pods only.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: allow-to-knowledge-embedder
   namespace: agents
 spec:
-  podSelector:
-    matchLabels:
-      app: knowledge-embedder
-  policyTypes: [Ingress]
   ingress:
     - from:
         - podSelector:
@@ -21,8 +13,13 @@ spec:
             matchLabels:
               app: knowledge-retrieval
       ports:
-        - protocol: TCP
-          port: 8080
+        - port: 8080
+          protocol: TCP
+  podSelector:
+    matchLabels:
+      app: knowledge-embedder
+  policyTypes:
+    - Ingress
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -30,22 +27,24 @@ metadata:
   name: knowledge-embedder-egress
   namespace: agents
 spec:
-  podSelector:
-    matchLabels:
-      app: knowledge-embedder
-  policyTypes: [Egress]
   egress:
-    # The model is baked into the image; the pod needs DNS and nothing else.
-    - to:
+    - ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+      to:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: kube-system
           podSelector:
             matchLabels:
               k8s-app: kube-dns
-      ports:
-        - { protocol: UDP, port: 53 }
-        - { protocol: TCP, port: 53 }
+  podSelector:
+    matchLabels:
+      app: knowledge-embedder
+  policyTypes:
+    - Egress
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -53,18 +52,14 @@ metadata:
   name: allow-to-knowledge-retrieval
   namespace: agents
 spec:
-  podSelector:
-    matchLabels:
-      app: knowledge-retrieval
-  policyTypes: [Ingress]
   ingress:
     - from:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: tailscale
       ports:
-        - protocol: TCP
-          port: 3000
+        - port: 3000
+          protocol: TCP
     - from:
         - namespaceSelector:
             matchLabels:
@@ -73,8 +68,8 @@ spec:
             matchLabels:
               factory.gwkline.io/component: orchestrator
       ports:
-        - protocol: TCP
-          port: 3000
+        - port: 3000
+          protocol: TCP
     - from:
         - podSelector:
             matchLabels:
@@ -86,8 +81,13 @@ spec:
             matchLabels:
               app: console
       ports:
-        - protocol: TCP
-          port: 3000
+        - port: 3000
+          protocol: TCP
+  podSelector:
+    matchLabels:
+      app: knowledge-retrieval
+  policyTypes:
+    - Ingress
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -95,18 +95,54 @@ metadata:
   name: allow-to-knowledge-ingest
   namespace: agents
 spec:
-  podSelector:
-    matchLabels:
-      app: knowledge-ingest
-  policyTypes: [Ingress]
   ingress:
     - from:
         - podSelector:
             matchLabels:
               app: knowledge-retrieval
+        - podSelector:
+            matchLabels:
+              app: knowledge-reconcile
       ports:
-        - protocol: TCP
-          port: 3100
+        - port: 3100
+          protocol: TCP
+  podSelector:
+    matchLabels:
+      app: knowledge-ingest
+  policyTypes:
+    - Ingress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: knowledge-reconcile-egress
+  namespace: agents
+spec:
+  egress:
+    - ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+    - ports:
+        - port: 3100
+          protocol: TCP
+      to:
+        - podSelector:
+            matchLabels:
+              app: knowledge-ingest
+  podSelector:
+    matchLabels:
+      app: knowledge-reconcile
+  policyTypes:
+    - Egress
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -114,22 +150,23 @@ metadata:
   name: knowledge-retrieval-egress
   namespace: agents
 spec:
-  podSelector:
-    matchLabels:
-      app: knowledge-retrieval
-  policyTypes: [Egress]
   egress:
-    - to:
+    - ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+      to:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: kube-system
           podSelector:
             matchLabels:
               k8s-app: kube-dns
-      ports:
-        - { protocol: UDP, port: 53 }
-        - { protocol: TCP, port: 53 }
-    - to:
+    - ports:
+        - port: 5432
+          protocol: TCP
+      to:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: database
@@ -143,21 +180,25 @@ spec:
           podSelector:
             matchLabels:
               cnpg.io/poolerName: pg-primary-pooler-rw
-      ports:
-        - { protocol: TCP, port: 5432 }
-    - to:
+    - ports:
+        - port: 3100
+          protocol: TCP
+      to:
         - podSelector:
             matchLabels:
               app: knowledge-ingest
-      ports:
-        - { protocol: TCP, port: 3100 }
-    # The embedding sidecar (KNOWLEDGE_EMBEDDING_BASE_URL).
-    - to:
+    - ports:
+        - port: 8080
+          protocol: TCP
+      to:
         - podSelector:
             matchLabels:
               app: knowledge-embedder
-      ports:
-        - { protocol: TCP, port: 8080 }
+  podSelector:
+    matchLabels:
+      app: knowledge-retrieval
+  policyTypes:
+    - Egress
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -165,22 +206,23 @@ metadata:
   name: knowledge-ingest-egress
   namespace: agents
 spec:
-  podSelector:
-    matchLabels:
-      app: knowledge-ingest
-  policyTypes: [Egress]
   egress:
-    - to:
+    - ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+      to:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: kube-system
           podSelector:
             matchLabels:
               k8s-app: kube-dns
-      ports:
-        - { protocol: UDP, port: 53 }
-        - { protocol: TCP, port: 53 }
-    - to:
+    - ports:
+        - port: 5432
+          protocol: TCP
+      to:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: database
@@ -194,18 +236,17 @@ spec:
           podSelector:
             matchLabels:
               cnpg.io/poolerName: pg-primary-pooler-rw
-      ports:
-        - { protocol: TCP, port: 5432 }
-    # The embedding sidecar (KNOWLEDGE_EMBEDDING_BASE_URL); cluster-internal,
-    # so the public-HTTPS rule below does not cover it.
-    - to:
+    - ports:
+        - port: 8080
+          protocol: TCP
+      to:
         - podSelector:
             matchLabels:
               app: knowledge-embedder
-      ports:
-        - { protocol: TCP, port: 8080 }
-    # Public HTTPS (GitHub), private ranges excluded.
-    - to:
+    - ports:
+        - port: 443
+          protocol: TCP
+      to:
         - ipBlock:
             cidr: 0.0.0.0/0
             except:
@@ -214,5 +255,8 @@ spec:
               - 192.168.0.0/16
               - 169.254.0.0/16
               - 100.64.0.0/10
-      ports:
-        - { protocol: TCP, port: 443 }
+  podSelector:
+    matchLabels:
+      app: knowledge-ingest
+  policyTypes:
+    - Egress

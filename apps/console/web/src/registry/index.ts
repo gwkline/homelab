@@ -16,6 +16,7 @@ import { PhotosNav } from "../photos/photos-route.ts";
 import { PodsNav } from "../pods/pods-route.ts";
 import { ServicesNav } from "../services/services-route.ts";
 import { StorageNav } from "../storage/storage-route.ts";
+import { TrainingNav } from "../training/training-route.ts";
 import { UptimeNav } from "../uptime/uptime-route.ts";
 import { WorkloadsNav } from "../workloads/workloads-route.ts";
 import type { NavEntry } from "./page.ts";
@@ -97,6 +98,13 @@ const Photos = Component.lazy("PhotosPage", () =>
   import("../photos/photos-page.ts").then((module) => module.PhotosPageLive)
 );
 
+const Training = Component.lazy("TrainingPage", () =>
+  // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
+  import("../training/training-page.ts").then(
+    (module) => module.TrainingPageLive
+  )
+);
+
 const machineDetail = (route: AppRoute) =>
   route._tag === "Machine" &&
   Component.child(MachineDetailPage, {
@@ -123,6 +131,7 @@ const groupedChildren = (route: AppRoute) => ({
       route._tag === "T3Code" ||
       route._tag === "Hermes") &&
     Component.child(AppsPage, { props: { route } }),
+  training: route._tag === "Training" && Component.child(Training, {}),
 });
 
 // The conversation stays mounted independently of the panel route.
@@ -201,6 +210,7 @@ export const navEntries: readonly NavEntry[] = [
   },
   { ...IssuesNav, href: () => AppRoute.Issues.href() },
   { ...KnowledgeNav, href: () => AppRoute.Knowledge.href() },
+  { ...TrainingNav, href: () => AppRoute.Training.href() },
   {
     ...MachinesNav,
     href: () => AppRoute.Machines.href(),

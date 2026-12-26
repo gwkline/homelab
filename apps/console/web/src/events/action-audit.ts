@@ -30,9 +30,7 @@ export const ActionAudit = EventsPageDef.fragment((h) => {
                     .attr("datetime", entry.at)
                     .children(localTimestamp(entry.at)),
                   ` · ${entry.actor} · `,
-                  entry.action === "FlagEmailFeedback"
-                    ? `${actionLabels[entry.action]} · ${entry.correctLabel} · model ${entry.modelVersion}`
-                    : resourceDetails(entry),
+                  details(entry),
                   ` · ${entry.phase}`
                 )
             )
@@ -41,12 +39,17 @@ export const ActionAudit = EventsPageDef.fragment((h) => {
     );
 });
 
-const resourceDetails = (
-  entry: Exclude<AuditEntry, { action: "FlagEmailFeedback" }>
-) =>
-  [
+const details = (entry: AuditEntry) => {
+  if (entry.action === "FlagEmailFeedback") {
+    return `${actionLabels[entry.action]} · ${entry.correctLabel} · model ${entry.modelVersion}`;
+  }
+  if ("model" in entry) {
+    return `${actionLabels[entry.action]} · ${entry.model} · ${entry.version}`;
+  }
+  return [
     `${actionLabels[entry.action]} · ${entry.target.namespace}/${entry.target.name}`,
     entry.replicas === undefined ? "" : ` (${entry.replicas})`,
     entry.storageGi === undefined ? "" : ` (${entry.storageGi} GiB)`,
     entry.revision === undefined ? "" : ` · revision ${entry.revision}`,
   ].join("");
+};
