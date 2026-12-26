@@ -60,6 +60,8 @@ git clone https://github.com/<github-user>/homelab.git && cd homelab
 
 `sudo k3s kubectl get nodes` on the server shows every node Ready within ~60 s.
 
+For tailnet host access, use `ssh <user>@<node-tailnet-name>` and complete the browser authentication prompt if the Tailscale SSH policy is in check mode. Tailscale SSH handles tailnet port 22; LAN port 22 still uses the host's OpenSSH server. The Work Docker VM firewall manages only its own listener and process traffic, not either host SSH path. If LAN SSH times out, check the node's current LAN address and DHCP reservation before changing firewall policy.
+
 ## 4. kubectl from the laptop
 
 ```sh
