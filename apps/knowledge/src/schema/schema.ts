@@ -57,6 +57,7 @@ export type DocumentUpsertInput = typeof DocumentUpsertSchema.Type;
  * with a fresh id is still a no-op.
  */
 export const DocumentVersionSchema = Schema.Struct({
+  commit: Schema.optionalKey(Schema.NullOr(Schema.String)),
   contentHash: Sha256Hex,
   documentId: OpaqueId,
   id: OpaqueId,
@@ -70,6 +71,7 @@ export type DocumentVersionInput = typeof DocumentVersionSchema.Type;
  * id instead of failing the transaction.
  */
 export const DocumentVersionGeneratedSchema = Schema.Struct({
+  commit: Schema.optionalKey(Schema.NullOr(Schema.String)),
   contentHash: Sha256Hex,
   documentId: OpaqueId,
   version: VersionNumber,
@@ -106,6 +108,7 @@ export const KnowledgeMigrationNameSchema = Schema.Literals([
   "knowledge-core",
   "retag-fake-embeddings",
   "drop-finished-job-content",
+  "document-version-commit",
 ]);
 export type KnowledgeMigrationName = typeof KnowledgeMigrationNameSchema.Type;
 

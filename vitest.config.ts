@@ -33,6 +33,7 @@ export default defineConfig({
       "packages/process",
       "packages/telemetry",
       "packages/victoriametrics",
+      "models/factory",
       "models/gavin-voice",
       "apps/console/vitest.config.ts",
       {

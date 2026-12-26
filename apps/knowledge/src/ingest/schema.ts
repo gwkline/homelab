@@ -28,6 +28,7 @@ export interface IngestLogEntry {
  * plain text.
  */
 export const IngestDocumentVersionSchema = Schema.Struct({
+  commit: Schema.optionalKey(Schema.NullOr(Schema.String)),
   content: Schema.String,
   documentId: Schema.NonEmptyString,
   externalId: Schema.NonEmptyString,

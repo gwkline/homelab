@@ -143,7 +143,10 @@ export const syncGitSourceDocuments = async (
       );
       yield* Effect.tryPromise({
         catch: storeFailure,
-        try: () => deps.store.enqueueDocumentVersion(payload, deps.sourceId),
+        try: () =>
+          deps.store.enqueueDocumentVersion(payload, deps.sourceId, {
+            requireRegisteredSource: true,
+          }),
       });
     }),
   };

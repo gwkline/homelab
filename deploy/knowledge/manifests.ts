@@ -2,6 +2,79 @@ import { kustomization } from "../../scripts/ci/manifest-schema.ts";
 import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
 
 export const manifests = {
+  "cronjob-knowledge-reconcile.yaml": [
+    {
+      apiVersion: "batch/v1",
+      kind: "CronJob",
+      metadata: { name: "knowledge-reconcile", namespace: "agents" },
+      spec: {
+        concurrencyPolicy: "Forbid",
+        failedJobsHistoryLimit: 3,
+        jobTemplate: {
+          spec: {
+            activeDeadlineSeconds: 600,
+            backoffLimit: 1,
+            template: {
+              metadata: { labels: { app: "knowledge-reconcile" } },
+              spec: {
+                automountServiceAccountToken: false,
+                containers: [
+                  {
+                    command: ["/usr/local/bin/knowledge", "reconcile"],
+                    env: [
+                      {
+                        name: "KNOWLEDGE_INGEST_BASE_URL",
+                        value:
+                          "http://knowledge-ingest.agents.svc.cluster.local:3100",
+                      },
+                      {
+                        name: "KNOWLEDGE_INGEST_TOKEN_FILE",
+                        value: "/secrets/token",
+                      },
+                    ],
+                    image: "ghcr.io/gwkline/homelab/knowledge:latest",
+                    imagePullPolicy: "Always",
+                    name: "knowledge-reconcile",
+                    resources: {
+                      limits: { memory: "128Mi" },
+                      requests: { cpu: "25m", memory: "32Mi" },
+                    },
+                    securityContext: {
+                      allowPrivilegeEscalation: false,
+                      capabilities: { drop: ["ALL"] },
+                      readOnlyRootFilesystem: true,
+                    },
+                    volumeMounts: [
+                      {
+                        mountPath: "/secrets",
+                        name: "knowledge-token",
+                        readOnly: true,
+                      },
+                    ],
+                  },
+                ],
+                restartPolicy: "Never",
+                securityContext: {
+                  runAsNonRoot: true,
+                  runAsUser: 1000,
+                  seccompProfile: { type: "RuntimeDefault" },
+                },
+                volumes: [
+                  {
+                    name: "knowledge-token",
+                    secret: { secretName: "knowledge-api-token" },
+                  },
+                ],
+              },
+            },
+          },
+        },
+        schedule: "*/30 * * * *",
+        startingDeadlineSeconds: 300,
+        successfulJobsHistoryLimit: 1,
+      },
+    },
+  ],
   "deployment-knowledge-embedder.yaml": [
     {
       apiVersion: "apps/v1",
@@ -642,6 +715,7 @@ export const manifests = {
       namespace: "agents",
       resources: [
         "externalsecret.yaml",
+        "cronjob-knowledge-reconcile.yaml",
         "deployment-knowledge-ingest.yaml",
         "deployment-knowledge-retrieval.yaml",
         "deployment-knowledge-embedder.yaml",
@@ -846,6 +920,7 @@ export const manifests = {
                   },
                 },
               },
+              { podSelector: { matchLabels: { app: "knowledge-reconcile" } } },
             ],
             ports: [
               {
@@ -861,6 +936,35 @@ export const manifests = {
           },
         },
         policyTypes: ["Ingress"],
+      },
+    },
+    {
+      apiVersion: "networking.k8s.io/v1",
+      kind: "NetworkPolicy",
+      metadata: { name: "knowledge-reconcile-egress", namespace: "agents" },
+      spec: {
+        egress: [
+          {
+            ports: [
+              { port: 53, protocol: "UDP" },
+              { port: 53, protocol: "TCP" },
+            ],
+            to: [
+              {
+                namespaceSelector: {
+                  matchLabels: { "kubernetes.io/metadata.name": "kube-system" },
+                },
+                podSelector: { matchLabels: { "k8s-app": "kube-dns" } },
+              },
+            ],
+          },
+          {
+            ports: [{ port: 3100, protocol: "TCP" }],
+            to: [{ podSelector: { matchLabels: { app: "knowledge-ingest" } } }],
+          },
+        ],
+        podSelector: { matchLabels: { app: "knowledge-reconcile" } },
+        policyTypes: ["Egress"],
       },
     },
     {

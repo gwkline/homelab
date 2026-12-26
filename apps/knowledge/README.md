@@ -62,3 +62,18 @@ DATABASE_URL=postgresql://postgres:knowledge@localhost:5432/knowledge \
 The metrics are Recall@5, MRR@5, precision, citation accuracy, no-answer correctness, and latency. Every run records git SHA, schema version, embedding model, chunker version, and retrieval config.
 
 `eval/thresholds.ts` is a regression gate, and the eval exits non-zero when a floor fails. Raise a floor when retrieval genuinely improves. Never lower one to make a run pass.
+
+### Real BGE + Postgres
+
+`npm run eval` stays offline. The separate `eval:real` command uses 55 curated operator questions and pinned GitHub document summaries (`eval/golden-set.ts`). Start [knowledge-embedder](../knowledge-embedder/README.md) with its pinned BGE model and point the eval at a **disposable** Postgres database with `vector` and `pg_textsearch`; the connection role must be able to apply the Knowledge migrations. Set `KNOWLEDGE_EVAL_DATABASE_URL` (or `DATABASE_URL`) in your environment before running:
+
+```sh
+KNOWLEDGE_EMBEDDING_PROVIDER=openai \
+KNOWLEDGE_EMBEDDING_BASE_URL=http://127.0.0.1:8080 \
+KNOWLEDGE_EMBEDDING_MODEL=BAAI/bge-small-en-v1.5 \
+npm --prefix apps/knowledge run eval:real -- --k 5 --out real-eval.json
+```
+
+The CLI rejects fake providers. It migrates the database, creates a unique eval namespace, ingests historical versions before current ones, and deletes the namespace and its documents afterward, even if a threshold fails. Pass `--keep-namespace` to retain it for inspection. Use `npm --silent --prefix apps/knowledge run eval:real -- --json` for JSON-only stdout; `--out <file>` saves the same full report. A provider error or failing hybrid quality gate exits non-zero.
+
+The report compares hybrid, BM25, and vector ranking overall and by question category, including search latency. Recall counts distinct relevant documents in the top K chunks; MRR uses the first relevant chunk's rank. Citation accuracy checks relevant hits for the expected current commit and canonical GitHub blob URL. A query without relevant hits has no citation to score and counts as a retrieval miss instead. Unanswerable questions score only on whether the eval abstains. The eval abstains if neither enabled channel meets its fixed evidence floor (BM25 score 4 or cosine similarity 0.60). This is an eval policy, not a change to `/v1/search`. The hybrid report is gated; the single-channel reports help diagnose regressions.

@@ -234,10 +234,20 @@ export const HEARTBEAT_SQL = `UPDATE ${INGEST_TABLE} SET heartbeat_at = now()
 WHERE id = ANY($1::text[]) AND worker_id = $2 AND status = 'running'`;
 
 /** Idempotent enqueue: a duplicate key returns the existing job instead of erroring. */
-export const ENQUEUE_JOB_SQL = `WITH ins AS (
+export const ENQUEUE_JOB_SQL = `WITH source_gate AS (
+  SELECT 1 WHERE NOT $9::boolean
+  UNION ALL
+  SELECT 1 FROM (
+    SELECT source_id FROM ${SOURCE_TABLE} WHERE $9 AND source_id = $4 AND namespace = $5
+    FOR KEY SHARE
+  ) registered
+), ins AS (
   INSERT INTO ${INGEST_TABLE}
     (id, kind, idempotency_key, source_id, namespace, payload, priority, max_attempts)
-  VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8)
+  SELECT CASE WHEN EXISTS (
+    SELECT 1 FROM ${INGEST_TABLE} j WHERE j.id = $1 AND j.idempotency_key = 'retired_' || j.id
+  ) THEN gen_random_uuid()::text ELSE $1 END, $2, $3, $4, $5, $6::jsonb, $7, $8
+  FROM source_gate
   ON CONFLICT (idempotency_key) DO NOTHING
   RETURNING id, kind, status, source_id, namespace, idempotency_key,
             attempts, max_attempts, priority, error, result, payload,
@@ -250,6 +260,7 @@ SELECT j.id, j.kind, j.status, j.source_id, j.namespace, j.idempotency_key,
        j.enqueued_at, j.started_at, j.finished_at, TRUE AS duplicate
 FROM ${INGEST_TABLE} j
 WHERE j.idempotency_key = $3
+  AND EXISTS (SELECT 1 FROM source_gate)
   AND NOT EXISTS (SELECT 1 FROM ins)`;
 
 /** Upsert the source registry entry for an ingest request's source. */
@@ -268,6 +279,50 @@ ON CONFLICT (source_id) DO UPDATE SET
 export const SOURCE_BY_ID_SQL = `SELECT source_id, kind, namespace, repo, ref, url, path
 FROM ${SOURCE_TABLE}
 WHERE source_id = $1`;
+
+// One writable statement: a namespace mismatch changes nothing, and readers
+// cannot see the source disappear before its citations are tombstoned.
+export const DELETE_SOURCE_SQL = `WITH removed AS (
+  DELETE FROM ${SOURCE_TABLE}
+  WHERE source_id = $1 AND namespace = $2
+    AND url IS NOT DISTINCT FROM $3 AND ref IS NOT DISTINCT FROM $4
+    AND repo IS NOT DISTINCT FROM $6
+  RETURNING source_id, namespace, kind
+), tombstoned AS (
+  UPDATE document d SET deleted_at = now(), updated_at = now()
+  FROM removed s
+  WHERE d.namespace = s.namespace AND d.deleted_at IS NULL
+    AND (d.source = s.kind OR (s.kind = 'github' AND d.source = 'git')
+      OR (s.kind = 'web' AND d.source = 'url'))
+    AND EXISTS (
+      SELECT 1 FROM ${DOCUMENT_TABLE} i
+      WHERE i.namespace = d.namespace AND i.external_id = d.external_id
+        AND i.source_id = s.source_id AND i.content_hash = d.content_hash
+    )
+  RETURNING d.id
+), superseded AS (
+  UPDATE chunks c SET valid_to = now()
+  FROM tombstoned d WHERE c.document_id = d.id AND c.valid_to IS NULL
+), manifests AS (
+  DELETE FROM ${MANIFEST_TABLE} WHERE source_key = $5 AND EXISTS (SELECT 1 FROM removed)
+), ledger AS (
+  DELETE FROM ${DOCUMENT_TABLE} i USING removed s
+  WHERE i.source_id = s.source_id AND i.namespace = s.namespace
+), cleared AS (
+  DELETE FROM ${INGEST_TABLE} j USING removed s
+  WHERE j.source_id = s.source_id AND j.namespace = s.namespace
+    AND j.status IN ('succeeded', 'dead')
+), retired AS (
+  UPDATE ${INGEST_TABLE} j
+  SET status = 'dead', error = 'source deleted', finished_at = now(),
+    idempotency_key = 'retired_' || j.id,
+    payload = payload #- '{documentVersion,content}'
+  FROM removed s
+  WHERE j.source_id = s.source_id AND j.namespace = s.namespace
+    AND j.status IN ('pending', 'retryable')
+)
+SELECT source_id, (SELECT count(*)::int FROM tombstoned) AS documents_tombstoned
+FROM removed`;
 
 /** Register a source row only when absent (never overwrites a richer row). */
 export const SOURCE_INSERT_IF_MISSING_SQL = `INSERT INTO ${SOURCE_TABLE}

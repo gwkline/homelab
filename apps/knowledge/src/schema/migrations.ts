@@ -189,6 +189,23 @@ WHERE embedding IS NOT NULL AND embedding_model NOT LIKE 'fake/%';`,
     sql: `UPDATE ingest_job SET payload = payload #- '{documentVersion,content}'
 WHERE status IN ('succeeded', 'dead') AND payload ? 'documentVersion';`,
   },
+  {
+    id: 4,
+    name: "document-version-commit",
+    sql: `ALTER TABLE document_version ADD COLUMN IF NOT EXISTS commit_sha TEXT;
+UPDATE document_version AS v
+SET commit_sha = ledger.commit_ref
+FROM document AS d
+JOIN (
+  SELECT DISTINCT ON (namespace, external_id, version_id, content_hash)
+    namespace, external_id, version_id, content_hash, commit_ref
+  FROM ingest_document
+  WHERE commit_ref IS NOT NULL
+  ORDER BY namespace, external_id, version_id, content_hash, published_at DESC, document_id DESC
+) AS ledger ON ledger.namespace = d.namespace AND ledger.external_id = d.external_id
+WHERE d.id = v.document_id AND d.source = 'git' AND v.commit_sha IS NULL
+  AND ledger.version_id = v.id AND ledger.content_hash = v.content_hash;`,
+  },
 ];
 
 /** The schema version this build needs; recorded in eval provenance. */

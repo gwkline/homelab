@@ -32,7 +32,7 @@ import datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from build_corpus import LEAK_PREFIX, TAPBACK, text_is_garbage, norm_text  # noqa: E402
 
-D = os.environ.get("GAVIN_VOICE_LOCAL", "/Users/gkline/git-dev/gavin-voice-local")
+D = os.environ.get("GAVIN_VOICE_LOCAL", os.path.expanduser("~/git-dev/gavin-voice-local"))
 HOLDOUT = f"{D}/evals/holdout.jsonl"
 ARCHIVE = f"{D}/evals/holdout.v1-dirty.jsonl"
 PROOF = f"{D}/evals/holdout-clean-proof.json"

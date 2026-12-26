@@ -399,8 +399,19 @@ for (const [scenario, expected] of [
 for (const [scenario, skipped, reason] of [
   ["stalled-crashloop", false, ""],
   ["stalled-insufficient", false, ""],
-  ["stalled-node-notready", true, "node(s) not ready"],
-  ["stalled-volume-affinity", true, "volume node affinity conflict"],
+  ["stalled-node-notready", true, "pods Pending on node(s) not ready"],
+  [
+    "stalled-volume-affinity",
+    true,
+    "pods Pending on volume node affinity conflict",
+  ],
+  [
+    "stalled-stateful-terminating",
+    true,
+    "pod stuck Terminating on an unreachable node",
+  ],
+  ["stalled-stateful-evicting", false, ""],
+  ["stalled-stateful-preempted", false, ""],
 ] as const) {
   test(
     `deployer dead-node rollout skip: ${scenario}`,
@@ -415,7 +426,7 @@ for (const [scenario, skipped, reason] of [
             assert.equal(status, 0, stderr);
             assert.ok(
               stdout.includes(
-                `skip agents/deployment/app: pods Pending on ${reason}; continuing without the rollout wait\n`
+                `skip agents/deployment/app: ${reason}; continuing without the rollout wait\n`
               ),
               stdout
             );
@@ -430,6 +441,27 @@ for (const [scenario, skipped, reason] of [
       );
     }
   );
+}
+
+for (const [scenario, time, status] of [
+  ["pass-done", "2026-01-01T12:05:00Z", 0],
+  ["pass-failed", "2026-01-01T12:01:00Z", 1],
+] as const) {
+  test(`deployer skips an unchanged HEAD: ${scenario}`, (t) => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "deployer-pass-"));
+    t.after(() => rmSync(tmp, { recursive: true, force: true }));
+    return runInProcess(
+      tmp,
+      scenario,
+      "deploy",
+      t.signal,
+      Date.parse(time)
+    ).then((result) => {
+      assert.equal(result.status, status, result.stderr);
+      assert.match(result.stdout, /not due again yet/u);
+      assert.doesNotMatch(result.trace, /"clone"|"http"|"patch"/u);
+    });
+  });
 }
 
 for (const [scenario, time, expected] of [

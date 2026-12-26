@@ -10,11 +10,13 @@
 import { Data, Effect, Result, Schema } from "effect";
 import { isSqlError } from "effect/sql/SqlError";
 
+import { deriveSourceKey, resolveGitSourceConfig } from "../../src/git/sync.ts";
 import type { SqlQuery } from "../postgres.ts";
 import {
   ACTIVE_SYNC_JOB_SQL,
   CLAIM_SQL,
   COMPLETE_SQL,
+  DELETE_SOURCE_SQL,
   ENQUEUE_JOB_SQL,
   FAIL_SQL,
   HEARTBEAT_SQL,
@@ -35,9 +37,11 @@ import {
   newJobId,
   newSyncIdempotencyKey,
 } from "./queue.ts";
+import { githubSyncRepositoryUrl } from "./source-url.ts";
 import type {
   ClaimedJob,
   ClaimRequest,
+  DeleteSourceResult,
   DocumentPayload,
   DocumentVersionPayload,
   EnqueueResult,
@@ -56,6 +60,7 @@ import {
   DocumentJobPayloadSchema,
   DocumentPayloadSchema,
   DocumentVersionPayloadSchema,
+  DeleteSourceResultSchema,
   IngestRequestInputSchema,
   JobKindSchema,
   JobOutcomeSchema,
@@ -505,7 +510,8 @@ export class PgIngestStore implements IngestStore {
 
   async enqueueDocumentVersion(
     payload: DocumentVersionPayload,
-    sourceId: string
+    sourceId: string,
+    options: { requireRegisteredSource?: boolean } = {}
   ): Promise<EnqueueResult> {
     const decodedPayload = decode(
       DocumentVersionPayloadSchema,
@@ -523,15 +529,17 @@ export class PgIngestStore implements IngestStore {
     const version = decodedPayload.success;
     const id = decodedId.success;
     // Register a minimal source row if absent so the source list shows counts.
-    await runQuery(this.query, SOURCE_INSERT_IF_MISSING_SQL, [
-      id,
-      version.source === "git" ? "github" : "url",
-      version.namespace,
-      null,
-      provenanceRef(version.provenance),
-      version.url ?? null,
-      version.externalId,
-    ]);
+    if (!options.requireRegisteredSource) {
+      await runQuery(this.query, SOURCE_INSERT_IF_MISSING_SQL, [
+        id,
+        version.source === "git" ? "github" : "url",
+        version.namespace,
+        null,
+        provenanceRef(version.provenance),
+        version.url ?? null,
+        version.externalId,
+      ]);
+    }
     return await this.enqueueJob({
       idempotencyKey: deriveDocumentVersionKey(version),
       jobId: documentVersionJobId(version),
@@ -541,6 +549,7 @@ export class PgIngestStore implements IngestStore {
         documentVersion: { ...version },
         kind: "document-version",
       }),
+      requireRegisteredSource: options.requireRegisteredSource ?? false,
       sourceId: id,
     });
   }
@@ -552,6 +561,7 @@ export class PgIngestStore implements IngestStore {
     kind: JobKind;
     namespace: string;
     payload: (jobId: string) => JobPayload;
+    requireRegisteredSource?: boolean;
     sourceId: string;
   }): Promise<EnqueueResult> {
     const maxAttempts = this.maxAttempts();
@@ -568,9 +578,13 @@ export class PgIngestStore implements IngestStore {
       JSON.stringify(input.payload(jobId)),
       0,
       maxAttempts.success,
+      input.requireRegisteredSource ?? false,
     ]);
     const [row] = rows;
     if (row === undefined) {
+      if (input.requireRegisteredSource) {
+        throw new SourceNotFoundError(`unknown source: ${input.sourceId}`);
+      }
       throw new StoreUnavailableError({
         message: `ingest job insert returned no row for idempotency key ${JSON.stringify(
           input.idempotencyKey
@@ -613,6 +627,62 @@ export class PgIngestStore implements IngestStore {
       ...toSourceInput(decoded.success),
       namespace: decoded.success.namespace,
     };
+  }
+
+  async deleteSource(
+    sourceId: string,
+    namespace?: string
+  ): Promise<DeleteSourceResult> {
+    const source = await this.getSource(sourceId);
+    if (
+      source === null ||
+      (namespace !== undefined && namespace !== source.namespace)
+    ) {
+      throw new SourceNotFoundError(`unknown source: ${sourceId}`);
+    }
+    const repositoryUrl =
+      source.kind === "github" ? githubSyncRepositoryUrl(source) : null;
+    const resolved =
+      repositoryUrl === null
+        ? null
+        : await Effect.runPromise(
+            Effect.result(
+              resolveGitSourceConfig({
+                namespace: source.namespace,
+                ref: source.ref ?? "main",
+                repositoryUrl,
+              })
+            )
+          );
+    const manifestKey =
+      resolved !== null && Result.isSuccess(resolved)
+        ? deriveSourceKey(resolved.success)
+        : null;
+    const [row] = await runQuery(this.query, DELETE_SOURCE_SQL, [
+      sourceId,
+      source.namespace,
+      source.url,
+      source.ref,
+      manifestKey,
+      source.repo,
+    ]);
+    if (row === undefined) {
+      throw new SourceNotFoundError(`unknown source: ${sourceId}`);
+    }
+    const result = decode(
+      DeleteSourceResultSchema,
+      {
+        deleted: true,
+        documentsTombstoned: row["documents_tombstoned"],
+        sourceId: row["source_id"],
+      },
+      "row",
+      "source deletion"
+    );
+    if (Result.isFailure(result)) {
+      throw result.failure;
+    }
+    return result.success;
   }
 
   async listSources(namespace?: string): Promise<SourceStatus[]> {
