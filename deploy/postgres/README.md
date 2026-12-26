@@ -66,6 +66,8 @@ KUBECONFIG=~/kubeconfig-homelab node tools/postgres-ops/src/backup-verify.ts
 
 This runs one backup now, restores the newest dump into a new scratch database, compares every table's row count (plus the smoke indexes, when seeded), then drops the scratch database. The optional environment overrides are `PG_NS` (default `database`), `PG_CLUSTER` (`pg-primary`), `PG_DATABASE` (`knowledge`, the comparison source), and `RESTORE_DB` (`knowledge_restore_test`). The verifier refuses to overwrite an existing database. If a previous run left one behind, check that it is an abandoned scratch database before removing it, or choose a different `RESTORE_DB`.
 
+The verifier looks up the current CNPG primary before each direct SQL command, including cleanup. If a switchover interrupts a command, wait for the new primary to become ready before retrying.
+
 Run it after first deploy, after each operand bump, and whenever the backup path is touched. For deterministic row-count parity, quiet the ingest writer first with `KUBECONFIG=~/kubeconfig-homelab kubectl -n agents scale deploy knowledge-ingest --replicas=0`. Restore it afterward with `KUBECONFIG=~/kubeconfig-homelab kubectl -n agents scale deploy knowledge-ingest --replicas=1`. A live ingest that lands rows between the dump and the count can produce a churn false-fail (seen live once; the paused run passed clean twice).
 
 The manual parity test uses the node-local copy; the scheduled drill tests recovery from B2 without it. Keep these logical dumps for convenient restores even after enabling physical backups and point-in-time recovery.

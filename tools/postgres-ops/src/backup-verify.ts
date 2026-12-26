@@ -125,11 +125,33 @@ export const verifyBackup = Effect.fnUntraced(function* verifyBackup(
   });
   const kc = (args: readonly string[], stdin?: string) =>
     kubectl(["--request-timeout=30s", ...args], stdin);
-  const sql = (db: string, statement: string) =>
-    kubectl(
+  const primary = Effect.fnUntraced(function* primary() {
+    for (const roleLabel of ["cnpg.io/instanceRole", "role"]) {
+      const names = (yield* kc([
+        "get",
+        "pods",
+        "-l",
+        `cnpg.io/cluster=${cluster},${roleLabel}=primary`,
+        "-o",
+        'jsonpath={range .items[*]}{.metadata.name}{"\\n"}{end}',
+      ])).trim();
+      if (names.includes("\n")) {
+        return yield* fail(
+          `multiple primary pods found for ${cluster} in ${namespace}`
+        );
+      }
+      if (names !== "") {
+        return names;
+      }
+    }
+    return yield* fail(`no primary pod found for ${cluster} in ${namespace}`);
+  });
+  const sql = Effect.fnUntraced(function* sql(db: string, statement: string) {
+    const pod = yield* primary();
+    return yield* kubectl(
       [
         "exec",
-        `${cluster}-1`,
+        pod,
         "--",
         "psql",
         "-X",
@@ -146,6 +168,7 @@ export const verifyBackup = Effect.fnUntraced(function* verifyBackup(
       undefined,
       600_000
     );
+  });
   const logs = (job: string) =>
     kc(["logs", `job/${job}`]).pipe(
       Effect.tap((text) => Effect.sync(() => output.stdout(text)))
