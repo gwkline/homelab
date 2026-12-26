@@ -126,7 +126,7 @@ const Events = Page.fragment((h, watch: EventsWatch, route: AppRoute) => {
             )
     ),
     layout: "inspector",
-    supporting: selected ? EventInspector(h, selected, watch.events) : null,
+    supporting: selected ? EventInspector(h, selected, events) : null,
     title: "Activity",
     toolbar: EventsFilters(h, { kinds, namespaces, search }),
   });
