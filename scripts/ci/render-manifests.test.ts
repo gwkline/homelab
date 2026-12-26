@@ -207,6 +207,7 @@ it.live(
       expect(yield* render("check")).toStrictEqual([
         `${base}/backup.yaml: missing YAML file`,
         `${base}/cluster.yaml: missing YAML file`,
+        `${base}/pitr.yaml: missing YAML file`,
         `${base}/pooler.yaml: missing YAML file`,
       ]);
       expect(yield* render("write")).toStrictEqual([]);

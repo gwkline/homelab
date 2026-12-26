@@ -8,7 +8,10 @@ export default defineConfig({
     projects: [
       {
         test: {
-          include: ["scripts/ci/*.test.ts"],
+          include: [
+            "scripts/ci/*.test.ts",
+            "tools/postgres-ops/src/pitr-drill.test.ts",
+          ],
           name: "ci-scripts",
         },
       },
