@@ -1,6 +1,6 @@
 # Verify exported originals
 
-For inventory, recovery and pilot, use Node.js 24 on macOS or Linux and run `npm ci` once from the repository root. The commands themselves run offline. The remaining storage, monitor, history and publish tools still use Python 3.9+.
+For inventory, recovery and pilot, use Node.js 24 on macOS or Linux and run `bun install --frozen-lockfile` once from the repository root. The commands themselves run offline. The remaining storage, monitor, history and publish tools still use Python 3.9+.
 
 Use a quiet, fully downloaded export of unmodified originals, including paired videos and sidecars. Keep edits separately. Never point at a live Photos library, cloud-sync folder or employer data. Do not sign out, erase devices or remove originals during recovery.
 
@@ -24,7 +24,7 @@ A nonzero `shared_files` count means files in the second folder refer to the sam
 Before staging a batch, use the dedicated filesystem's absolute mount point and the UUID recorded independently when provisioning it. The check needs Node.js 24, util-linux `findmnt`, GNU `stat` and a filesystem with a standard UUID, such as ext4. Pass the batch in decimal GB rounded up. Use zero for a current headroom check.
 
 ```sh
-npm ci
+bun install --frozen-lockfile
 npm run build -w apps/photos
 node apps/photos/dist/storage.mjs "$MEDIA_MOUNT" "$EXPECTED_UUID" --incoming-gb 500
 ```
@@ -56,7 +56,7 @@ node apps/photos/src/recovery.ts verify "$RESTORED" "$PRIVATE_REFERENCE"
 
 ### Record backup attempts and restore drills
 
-Keep a private log on an independent Linux recovery host. Use Node 24 (24.22 or newer) and install dependencies from the repository root with `npm ci` before running these commands. Use a directory accessible only to the operator. Initialize once with a path outside Git and outside the snapshots. Existing SQLite ledgers work without conversion; do not reinitialize them. Keep a separate copy of the log. Never mount the database in Console.
+Keep a private log on an independent Linux recovery host. Use Node 24 (24.22 or newer) and install dependencies from the repository root with `bun install --frozen-lockfile` before running these commands. Use a directory accessible only to the operator. Initialize once with a path outside Git and outside the snapshots. Existing SQLite ledgers work without conversion; do not reinitialize them. Keep a separate copy of the log. Never mount the database in Console.
 
 ```sh
 node apps/photos/src/history.ts "$HISTORY" init

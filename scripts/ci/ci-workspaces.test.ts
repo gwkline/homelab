@@ -16,11 +16,13 @@ import { Effect } from "effect";
 import { onTestFinished } from "vitest";
 
 import {
+  fixtureSuiteInputs,
   loadWorkspaceScope,
   resolveBaseCommit,
   runWorkspaceGate,
   selectE2eChecks,
 } from "./ci-workspaces.ts";
+import { typescriptFixtureSuites } from "./lanes.ts";
 
 const repo = path.join(import.meta.dirname, "../..");
 const forbidden = () => Effect.die("unexpected subprocess");
@@ -91,6 +93,29 @@ it.live(
       expect(unknown.photos).toBe(true);
       expect(unknown.console).toBe(false);
     }).pipe(Effect.provide(NodeServices.layer))
+);
+
+it.live("Photos scopes image policy changes only when home renders them", () =>
+  Effect.gen(function* verify() {
+    const { scopeForPaths } = yield* loadWorkspaceScope(repo);
+    const nonRendered = [
+      "deploy/image-policy/manifests.ts",
+      "deploy/image-policy/README.md",
+      "deploy/deployer/README.md",
+      "docs/adr/adr-004-cosign-admission-verification.md",
+    ];
+    expect(scopeForPaths(nonRendered)).toMatchObject({
+      photos: false,
+      typescriptFixtures: true,
+    });
+    expect(
+      scopeForPaths([
+        ...nonRendered,
+        "deploy/image-policy/base/clusterimagepolicy.yaml",
+      ])
+    ).toMatchObject({ photos: true, typescriptFixtures: true });
+    expect(scopeForPaths(["scripts/ci/lanes.ts"]).photos).toBe(true);
+  }).pipe(Effect.provide(NodeServices.layer))
 );
 
 it.live(
@@ -220,10 +245,13 @@ it.live("E2E scope retries changes since the last successful main push", () =>
       "HEAD",
     ]);
     assert.equal(calls.slice(2).length, allE2e.length);
-    assert.deepEqual(calls[4]?.slice(-3), [
+    assert.deepEqual(calls[4]?.slice(-6), [
       "tools/apps-iac",
       "deploy/*/base/**",
       "clusters/home",
+      "package.json",
+      "bun.lock",
+      "bunfig.toml",
     ]);
     for (const diff of calls.slice(2)) {
       assert.deepEqual(diff.slice(0, 7), [
@@ -258,6 +286,22 @@ it.live(
         assert.deepEqual(yield* selectE2eChecks(env, diff), allE2e, changed);
       }
     })
+);
+
+it.live("dependency-only changes select every suite", () =>
+  Effect.gen(function* verify() {
+    const env = {
+      GITHUB_EVENT_NAME: "pull_request",
+      PR_BASE: "a".repeat(40),
+    };
+    for (const changed of ["package.json", "bun.lock", "bunfig.toml"]) {
+      const diff = (_command: string, args: string[]) =>
+        args[0] === "diff" && args.includes(changed)
+          ? Effect.fail("changed")
+          : Effect.succeed("");
+      assert.deepEqual(yield* selectE2eChecks(env, diff), allE2e, changed);
+    }
+  })
 );
 
 it.live(
@@ -335,6 +379,7 @@ it.live(
           "photos=true",
           "photos_runtime=true",
           "typescript_fixtures=true",
+          "fixture_suites=all",
           "shell_fixtures=true",
           "unit_tests_shard_2=true",
           "deployer=true",
@@ -461,4 +506,63 @@ it.each([
       expect(child.stdout).not.toMatch(/vitest/u);
     }
   }
+);
+
+it.live("TypeScript fixture suites follow what each one reads", () =>
+  Effect.gen(function* verify() {
+    const { selectFixtureSuites } = yield* loadWorkspaceScope(repo);
+    expect(Object.keys(fixtureSuiteInputs).toSorted()).toStrictEqual(
+      [...typescriptFixtureSuites].toSorted()
+    );
+    expect(selectFixtureSuites(["tools/t3code/tests/cli.test.ts"])).toBe(
+      "tools/t3code"
+    );
+    expect(selectFixtureSuites(["tools/workspace/src/run-job.ts"])).toBe(
+      "tools/t3code,tools/workspace"
+    );
+    expect(selectFixtureSuites(["tools/postgres-ops/src/backup.ts"])).toBe(
+      "tools/postgres-ops"
+    );
+    // Unrelated files do not widen the selection.
+    expect(
+      selectFixtureSuites(["README.md", "tools/t3code/package.json"])
+    ).toBe("tools/t3code");
+    expect(selectFixtureSuites(["deploy/tailscale/base/acl.yaml"])).toBe(
+      "deploy/policies,deploy/tailscale,tools/apps-iac"
+    );
+    for (const paths of [
+      null,
+      [".github/workflows/ci.yaml"],
+      ["bun.lock"],
+      ["vitest.config.ts"],
+      ["scripts/ci/lanes.ts"],
+      ["scripts/ci/fixtures.vitest.config.ts"],
+      ["tools/fetch-pinned/src/main.ts"],
+      ["packages/unknown/src/index.ts"],
+      // A fixture input that no suite lists.
+      ["tools/t3code/src/cli.ts", "packages/domain/src/index.ts"],
+    ]) {
+      expect(selectFixtureSuites(paths)).toBe("all");
+    }
+  }).pipe(Effect.provide(NodeServices.layer))
+);
+
+it.live("every narrow fixture suite input starts the TypeScript job", () =>
+  Effect.gen(function* verify() {
+    const { scopeForPaths, selectFixtureSuites } =
+      yield* loadWorkspaceScope(repo);
+    for (const input of [
+      ...Object.values(fixtureSuiteInputs)
+        .flat()
+        // Whole trees: only some of their files start the job.
+        .filter((root) => root !== "clusters" && root !== "deploy"),
+      "scripts/ci/vitest-sequencer.ts",
+    ]) {
+      expect(scopeForPaths([input]).typescriptFixtures, input).toBeTruthy();
+    }
+    expect(selectFixtureSuites(["tools/egress-smoke/src/canary.ts"])).toBe(
+      "deploy/policies"
+    );
+    expect(selectFixtureSuites(["scripts/ci/vitest-sequencer.ts"])).toBe("all");
+  }).pipe(Effect.provide(NodeServices.layer))
 );
