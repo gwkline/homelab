@@ -365,7 +365,7 @@ layer(Live, { timeout: "60 seconds" })("Alchemy deploy invariants", (test) => {
           const id = objectId(budget);
           const { selector, minAvailable, maxUnavailable } = spec(budget);
           expect(isEmptySelector(selector), id).toBe(false);
-          const replicas = workloads
+          const workloadReplicas = workloads
             .filter(
               ({ object, template }) =>
                 object.metadata.namespace === budget.metadata.namespace &&
@@ -376,6 +376,18 @@ layer(Live, { timeout: "60 seconds" })("Alchemy deploy invariants", (test) => {
               (total, { object }) => total + Number(spec(object).replicas ?? 1),
               0
             );
+          const poolerReplicas = objects
+            .filter(
+              ({ kind, metadata }) =>
+                kind === "Pooler" &&
+                metadata.namespace === budget.metadata.namespace &&
+                matches(selector, { "cnpg.io/poolerName": metadata.name })
+            )
+            .reduce(
+              (total, pooler) => total + Number(spec(pooler).instances),
+              0
+            );
+          const replicas = workloadReplicas + poolerReplicas;
           expect(replicas, id).toBeGreaterThan(0);
           // A voluntary drain must be possible with the declared replica count, not the node count.
           if (minAvailable === undefined) {
@@ -556,9 +568,43 @@ layer(Live, { timeout: "60 seconds" })("Alchemy deploy invariants", (test) => {
               ],
               ports: [{ port: 5432, protocol: "TCP" }],
             },
+            {
+              from: [
+                {
+                  podSelector: {
+                    matchLabels: {
+                      "cnpg.io/cluster": "pg-primary",
+                      "cnpg.io/podRole": "instance",
+                    },
+                  },
+                },
+              ],
+              ports: [{ port: 8000, protocol: "TCP" }],
+            },
+            {
+              from: [{ namespaceSelector: selectNamespace("cnpg-system") }],
+              ports: [{ port: 9127, protocol: "TCP" }],
+            },
+            {
+              from: [
+                {
+                  namespaceSelector: selectNamespace("agents"),
+                  podSelector: {
+                    matchExpressions: [
+                      {
+                        key: "app",
+                        operator: "In",
+                        values: ["knowledge-ingest", "knowledge-retrieval"],
+                      },
+                    ],
+                  },
+                },
+              ],
+              ports: [{ port: 5432, protocol: "TCP" }],
+            },
           ])
         );
-        expect(databaseIngress).toHaveLength(2);
+        expect(databaseIngress).toHaveLength(5);
       }),
     timeout
   );

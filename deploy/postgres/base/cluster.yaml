@@ -1,12 +1,10 @@
-# Single instance on the durable server node: fast recovery, not HA.
 apiVersion: postgresql.cnpg.io/v1
 kind: Cluster
 metadata:
   name: pg-primary
   namespace: database
 spec:
-  # Scale to 3 only with a second failure domain.
-  instances: 1
+  instances: 3
 
   imageCatalogRef:
     apiGroup: postgresql.cnpg.io
@@ -17,9 +15,15 @@ spec:
   enableSuperuserAccess: false
 
   postgresql:
+    parameters:
+      statement_timeout: 5s
     # pg_textsearch requires preload; not a CNPG-managed library.
     shared_preload_libraries:
       - pg_textsearch
+    synchronous:
+      dataDurability: preferred
+      method: any
+      number: 1
     extensions:
       - name: pgvector
       # Mounted as an ImageVolume; ABI must match the operand (PG 18, trixie).
@@ -38,11 +42,10 @@ spec:
 
   priorityClassName: homelab-platform
 
-  # local-path pins data to a node; agent nodes are rebuilt freely, so pin to
-  # the durable server node.
   affinity:
-    nodeSelector:
-      node-role.kubernetes.io/control-plane: "true"
+    enablePodAntiAffinity: true
+    podAntiAffinityType: preferred
+    topologyKey: kubernetes.io/hostname
 
   resources:
     requests:
@@ -58,6 +61,6 @@ spec:
       - name: knowledge_owner
         login: true
         superuser: false
-        connectionLimit: 20
+        connectionLimit: 40
         passwordSecret:
           name: pg-primary-knowledge-owner

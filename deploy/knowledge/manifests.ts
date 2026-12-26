@@ -523,7 +523,7 @@ export const manifests = {
           template: {
             data: {
               databaseUrl:
-                "postgresql://{{ .username | trim }}:{{ .password | trim }}@pg-primary-rw.database.svc:5432/knowledge",
+                "postgresql://{{ .username | trim }}:{{ .password | trim }}@pg-primary-pooler-rw.database.svc:5432/knowledge",
               password: "{{ .password | trim }}",
               username: "{{ .username | trim }}",
             },
@@ -914,6 +914,19 @@ export const manifests = {
                 podSelector: {
                   matchLabels: {
                     "cnpg.io/cluster": "pg-primary",
+                    "cnpg.io/podRole": "instance",
+                  },
+                },
+              },
+              {
+                namespaceSelector: {
+                  matchLabels: {
+                    "kubernetes.io/metadata.name": "database",
+                  },
+                },
+                podSelector: {
+                  matchLabels: {
+                    "cnpg.io/poolerName": "pg-primary-pooler-rw",
                   },
                 },
               },
@@ -1014,6 +1027,19 @@ export const manifests = {
                 podSelector: {
                   matchLabels: {
                     "cnpg.io/cluster": "pg-primary",
+                    "cnpg.io/podRole": "instance",
+                  },
+                },
+              },
+              {
+                namespaceSelector: {
+                  matchLabels: {
+                    "kubernetes.io/metadata.name": "database",
+                  },
+                },
+                podSelector: {
+                  matchLabels: {
+                    "cnpg.io/poolerName": "pg-primary-pooler-rw",
                   },
                 },
               },

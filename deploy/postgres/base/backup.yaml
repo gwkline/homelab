@@ -129,6 +129,7 @@ spec:
           podSelector:
             matchLabels:
               cnpg.io/cluster: pg-primary
+              cnpg.io/podRole: instance
   podSelector:
     matchLabels:
       app: pg-backup
