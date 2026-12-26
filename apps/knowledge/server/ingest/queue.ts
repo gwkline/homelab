@@ -284,12 +284,10 @@ export const DELETE_SOURCE_SQL = `WITH removed AS (
   WHERE d.namespace = s.namespace AND d.deleted_at IS NULL
     AND (d.source = s.kind OR (s.kind = 'github' AND d.source = 'git')
       OR (s.kind = 'web' AND d.source = 'url'))
-    AND s.source_id = (
-      SELECT i.source_id FROM ${DOCUMENT_TABLE} i
+    AND EXISTS (
+      SELECT 1 FROM ${DOCUMENT_TABLE} i
       WHERE i.namespace = d.namespace AND i.external_id = d.external_id
-        AND i.content_hash = d.content_hash
-      ORDER BY i.published_at DESC, i.document_id DESC
-      LIMIT 1
+        AND i.source_id = s.source_id AND i.content_hash = d.content_hash
     )
   RETURNING d.id
 ), superseded AS (

@@ -96,6 +96,15 @@ it.skipIf(!hasLiveDb)(
           );
         await persist();
         await store.publishDocumentVersion(input, 1);
+        const mirror = {
+          ...input,
+          source: {
+            ...input.source,
+            kind: "web" as const,
+            sourceId: "web-mirror",
+          },
+        };
+        await store.publishDocumentVersion(mirror, 1);
         const finished = await store.enqueueIngest({
           ...input,
           idempotencyKey: "completed-before-deletion",
@@ -152,7 +161,7 @@ it.skipIf(!hasLiveDb)(
         (SELECT count(*)::int FROM ingest_document) AS ledger,
         (SELECT count(*)::int FROM git_source_manifest) AS manifests`)
         );
-        assert.deepEqual(state, { ledger: 0, live_chunks: 0, manifests: 0 });
+        assert.deepEqual(state, { ledger: 1, live_chunks: 0, manifests: 0 });
         await assert.rejects(store.deleteSource(sourceId), SourceNotFoundError);
         assert.equal(await store.getJob(finished.job.jobId), null);
         assert.equal((await store.enqueueIngest(input)).duplicate, false);
