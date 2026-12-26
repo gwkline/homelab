@@ -1,0 +1,13 @@
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: pg-primary-barman-daily
+  namespace: database
+spec:
+  backupOwnerReference: cluster
+  cluster:
+    name: pg-primary
+  immediate: true
+  method: barmanObjectStore
+  schedule: 0 0 3 * * *
+  target: prefer-standby

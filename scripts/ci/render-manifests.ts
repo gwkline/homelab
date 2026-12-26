@@ -81,6 +81,7 @@ const postgresPassthrough = [
   "kustomization.yaml",
   "netpol.yaml",
   "owner-secrets.yaml",
+  "pitr-secrets.yaml",
 ];
 
 const policyImageTags = new Map([[canaryNodeImage, canaryNodeTag]]);

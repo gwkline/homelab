@@ -88,6 +88,7 @@ const cronJob = (
 const backupScript = `set -eu
 ts="$(date -u +%Y%m%d%H%M%S)"
 out="/backup/knowledge-$ts.dump"
+trap 'rm -f "$out.tmp"' EXIT
 # A fresh pod can out-run kube-router's policy sync and get
 # its first connection attempt REJECTed; retry the connect
 # phase instead of failing the night's backup.
@@ -156,6 +157,19 @@ const cluster = {
       enablePodAntiAffinity: true,
       podAntiAffinityType: "preferred",
       topologyKey: hostnameTopology,
+    },
+    backup: {
+      barmanObjectStore: {
+        data: { compression: "gzip", jobs: 2 },
+        destinationPath: "s3://gwkline-homelab-pg-pitr/",
+        endpointURL: "https://s3.us-west-004.backblazeb2.com",
+        s3Credentials: {
+          accessKeyId: { key: "keyID", name: "pg-backup-b2" },
+          secretAccessKey: { key: "appKey", name: "pg-backup-b2" },
+        },
+        wal: { compression: "gzip", maxParallel: 2 },
+      },
+      retentionPolicy: "14d",
     },
     bootstrap: { initdb: { dataChecksums: true } },
     enableSuperuserAccess: false,
@@ -400,5 +414,20 @@ export const manifests = {
     }),
   ],
   "cluster.yaml": [cluster],
+  "pitr.yaml": [
+    {
+      apiVersion: "postgresql.cnpg.io/v1",
+      kind: "ScheduledBackup",
+      metadata: { name: "pg-primary-barman-daily", namespace },
+      spec: {
+        backupOwnerReference: "cluster",
+        cluster: { name: clusterName },
+        immediate: true,
+        method: "barmanObjectStore",
+        schedule: "0 0 3 * * *",
+        target: "prefer-standby",
+      },
+    },
+  ],
   "pooler.yaml": [...pooler("rw"), ...pooler("ro")],
 } satisfies ManifestBundle;
