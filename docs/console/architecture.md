@@ -76,6 +76,7 @@ Ports live where the new code lives (`apps/knowledge`, `packages/*`). Shared dom
 - Tests mirror the source path: `src/foo.ts` ↔ `tests/foo.test.ts`.
 - Fakes and fixtures live with their package, never in an app.
 - Entry points are `main.ts` (production), `dev.ts` (fixture mode); shared assembly in `server.ts` beside them.
+- Fixture mode serves an in-memory Immich library on `/photos`. Like the live route it answers only the Photos owner: set `CONSOLE_PHOTOS_OWNER=fixture`.
 
 ## Conventions the gates check
 

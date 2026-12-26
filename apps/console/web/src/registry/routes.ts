@@ -18,6 +18,7 @@ import {
   NamespacesRoute,
 } from "../namespaces/namespaces-route.ts";
 import { OverviewRoute } from "../overview/overview-route.ts";
+import { PhotosRoute } from "../photos/photos-route.ts";
 import { PodRoute, PodsRoute } from "../pods/pods-route.ts";
 import { ServiceRoute, ServicesRoute } from "../services/services-route.ts";
 import { StorageRoute } from "../storage/storage-route.ts";
@@ -51,6 +52,7 @@ export const AppRoute = Route.union({
   Services: ServicesRoute,
   T3Code: T3CodeRoute,
   Uptime: UptimeRoute,
+  Photos: PhotosRoute,
   NotFound: Route.make("/*", {}),
 });
 export type AppRoute = typeof AppRoute.Type;

@@ -1,0 +1,124 @@
+.photos,
+.photos-content,
+.photos-results,
+.photos-days,
+.photos-viewer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s4);
+  min-inline-size: 0;
+}
+
+.photos-content > .workspace-links {
+  display: flex;
+  gap: var(--s4);
+}
+
+.photos-results > .button {
+  justify-self: center;
+}
+
+.photos-filters,
+.photos-steps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+.photos-filters > button[aria-pressed="true"] {
+  background: var(--accent-surface);
+  border-color: var(--accent-border);
+}
+
+.photos-day {
+  margin: 0 0 var(--s2);
+  font-size: var(--text-md);
+}
+
+.photos-grid,
+.photos-albums {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(calc(var(--s12) * 2), 1fr));
+  gap: var(--s2);
+}
+
+.photos-albums {
+  grid-template-columns: repeat(auto-fill, minmax(calc(var(--s12) * 3), 1fr));
+  gap: var(--s4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.photos-grid > .photos-tile {
+  position: relative;
+  display: block;
+  aspect-ratio: 1;
+  padding: 0;
+  overflow: hidden;
+  background: var(--sunken);
+}
+
+.photos-image {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+}
+
+.photos-flag {
+  position: absolute;
+  inset-block-end: var(--s1);
+  inset-inline-start: var(--s1);
+  padding: 0 var(--s1);
+  border-radius: var(--r-sm);
+  background: var(--raised);
+  color: var(--fg);
+  font-size: var(--text-xs);
+}
+
+.photos-flag-favorite {
+  inset-inline: auto var(--s1);
+}
+
+.photos-albums a.photos-album {
+  display: grid;
+  gap: var(--s1);
+  color: var(--fg);
+  text-decoration: none;
+}
+
+.photos-album > .photos-image,
+.photos-album-empty {
+  aspect-ratio: 4 / 3;
+  block-size: auto;
+  border-radius: var(--r-md);
+  background: var(--sunken);
+}
+
+.photos-album-empty {
+  display: grid;
+  place-items: center;
+  color: var(--fg-muted);
+}
+
+.photos-album > span:last-child {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+
+.dialog:has(.photos-viewer) {
+  inline-size: min(100%, calc(var(--s12) * 20));
+  max-block-size: 100%;
+  overflow-y: auto;
+}
+
+.photos-media {
+  inline-size: 100%;
+  max-block-size: 40vh;
+  object-fit: contain;
+  background: var(--sunken);
+  border-radius: var(--r-md);
+}

@@ -29,6 +29,7 @@ import { KnowledgeSearchFixture } from "./knowledge/knowledge-search-fixture.ts"
 import { LocalDiskFixtureSource } from "./local-disk-fixture.ts";
 import { LogSearchFixture } from "./logs/log-search-fixture.ts";
 import { modelsFixture } from "./models-fixture.ts";
+import { fixtureImmich } from "./photos/immich-fixture.ts";
 import { consoleServer } from "./server.ts";
 
 const { env: fixtureEnvironment } = process;
@@ -133,7 +134,8 @@ const server = consoleServer(
   KnowledgeCorpusFixture(knowledgeFixtureState, audit),
   actionFixtureRoute(audit),
   // slop: the dev entry selects the local fixture availability.
-  modelsFixture(fixtureEnvironment.CONSOLE_FIXTURE_MODELS_OFFLINE === "true")
+  modelsFixture(fixtureEnvironment.CONSOLE_FIXTURE_MODELS_OFFLINE === "true"),
+  fixtureImmich()
 ).pipe(
   clockLayer === undefined
     ? (self) => self

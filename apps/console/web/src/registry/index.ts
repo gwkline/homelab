@@ -12,6 +12,7 @@ import { MachinesNav } from "../machines/machines-route.ts";
 import type { MachineSavedFilter } from "../machines/saved-filter-decode.ts";
 import { NamespacesNav } from "../namespaces/namespaces-route.ts";
 import { OverviewNav } from "../overview/overview-route.ts";
+import { PhotosNav } from "../photos/photos-route.ts";
 import { PodsNav } from "../pods/pods-route.ts";
 import { ServicesNav } from "../services/services-route.ts";
 import { StorageNav } from "../storage/storage-route.ts";
@@ -91,6 +92,11 @@ const Uptime = Component.lazy("UptimePage", () =>
   import("../uptime/uptime-page.ts").then((module) => module.UptimePageLive)
 );
 
+const Photos = Component.lazy("PhotosPage", () =>
+  // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
+  import("../photos/photos-page.ts").then((module) => module.PhotosPageLive)
+);
+
 const machineDetail = (route: AppRoute) =>
   route._tag === "Machine" &&
   Component.child(MachineDetailPage, {
@@ -142,6 +148,13 @@ export const childrenOf = (
   overview:
     route._tag === "Overview" &&
     Component.child(OverviewPage, { props: { title: "Overview" } }),
+  photos:
+    route._tag === "Photos" &&
+    Component.child(Photos, {
+      // Each album or view is its own page state; filtering is not.
+      key: route.search.album ?? route.search.view ?? "timeline",
+      props: { route },
+    }),
   pods:
     (route._tag === "Pods" || route._tag === "Pod") &&
     Component.child(Pods, {
@@ -172,6 +185,7 @@ export const navEntries: readonly NavEntry[] = [
   { ...AskNav, href: () => AppRoute.Ask.href() },
   { ...OverviewNav, href: () => AppRoute.Overview.href() },
   { ...UptimeNav, href: () => AppRoute.Uptime.href() },
+  { ...PhotosNav, href: () => AppRoute.Photos.href() },
   {
     ...WorkloadsNav,
     href: () => AppRoute.Workloads.href({ params: { "*": "" } }),

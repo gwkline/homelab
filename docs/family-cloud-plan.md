@@ -55,7 +55,7 @@ The repo uses a shared operator tag for its ingresses. Review the effective tail
 | Second family user | No other private assets, even with a copied direct asset URL |
 | Removed user | Revoke application sessions and network access. Confirm denial from a previously signed-in device. |
 
-Repeat over cellular with home Wi-Fi disabled. Confirm no public ingress or Funnel. Only the photo server should reach the processing endpoint, which receives private previews. Use existing 1Password and External Secrets conventions. Document new secret references before deployment. Keep uploads and private media out of Console, logs and agent tools.
+Repeat over cellular with home Wi-Fi disabled. Confirm no public ingress or Funnel. Only the photo server should reach the processing endpoint, which receives private previews. Use existing 1Password and External Secrets conventions. Document new secret references before deployment. Keep uploads and private media out of logs and agent tools. Console shows private media only to the Photos owner, on `/photos`, and never takes uploads.
 
 ### 4. Prove recovery before bulk import
 
@@ -69,7 +69,7 @@ Follow the [owner runbook](photos-pilot.md) before inviting one relative for a t
 
 **Overview.** Lead with the highest-impact exception and a specific action. Below it, show Photos availability, latest independent backup, last successful restore drill and free space on the actual media volume. Keep compute graphs under Machines. Use a single compact history of backup outcomes with a textual equivalent.
 
-**Photos.** Link directly to Immich. Show aggregate service and ingestion health only. A recent upload proves one upload arrived. Show device coverage as unknown unless a trustworthy source reports it.
+**Photos.** `/photos` lets the Photos owner browse, search and favorite the library behind the Console's Immich API key, through a server-side proxy. Everything else links directly to Immich. Show aggregate service and ingestion health only to anyone else. A recent upload proves one upload arrived. Show device coverage as unknown unless a trustworthy source reports it.
 
 **Recovery.** For each dataset show the newest recoverable point, backup destination, age, last restore proof and next action. Distinguish stale monitoring, failed backup and untested recovery. An unavailable feed cannot produce a healthy state.
 
