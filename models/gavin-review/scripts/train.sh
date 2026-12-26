@@ -9,9 +9,7 @@ BASE_MODEL="${BASE_MODEL:-$GAVIN_REVIEW_LOCAL/models/Qwen2.5-Coder-7B-Instruct-4
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 ADAPTER="${ADAPTER:-$GAVIN_REVIEW_LOCAL/checkpoints/adapter_v1}"
 
-if [ ! -f "$GAVIN_REVIEW_LOCAL/evals/leak-check.json" ]; then
-  echo "warning: $GAVIN_REVIEW_LOCAL/evals/leak-check.json not found — run 'make leak-check' before training" >&2
-fi
+GAVIN_REVIEW_LOCAL="$GAVIN_REVIEW_LOCAL" node "$HERE/scripts/leak-check.ts"
 
 mkdir -p "$GAVIN_REVIEW_LOCAL/config" "$GAVIN_REVIEW_LOCAL/logs" "$ADAPTER"
 sed \
