@@ -18,6 +18,7 @@ import {
   parseDocumentVersionPayload,
   sha256Hex,
 } from "../../server/ingest/pipeline-worker.ts";
+import type { PipelineDeps } from "../../server/ingest/pipeline-worker.ts";
 import type {
   IngestRequestInput,
   IngestStore,
@@ -78,6 +79,7 @@ const fakeSink = (
 interface Rig {
   deps: (overrides?: {
     fetchImpl?: typeof fetch;
+    gitReadBlob?: PipelineDeps["gitReadBlob"];
     gitSync?: (
       store: GitSourceStore,
       config: GitSourceConfig
@@ -95,6 +97,7 @@ const rig = (chunks = 3): Rig => {
   const deps = (
     overrides: {
       fetchImpl?: typeof fetch;
+      gitReadBlob?: PipelineDeps["gitReadBlob"];
       gitSync?: (
         store: GitSourceStore,
         config: GitSourceConfig
@@ -111,6 +114,9 @@ const rig = (chunks = 3): Rig => {
       ...(overrides.fetchImpl === undefined
         ? {}
         : { fetchImpl: overrides.fetchImpl }),
+      ...(overrides.gitReadBlob === undefined
+        ? {}
+        : { gitReadBlob: overrides.gitReadBlob }),
       ...(overrides.gitSync === undefined
         ? {}
         : { gitSync: overrides.gitSync }),
@@ -178,6 +184,58 @@ const urlIngestInput = (
   version: { commit: null, versionId: "v1" },
   ...overrides,
 });
+
+const singleFileCommit = "a".repeat(40);
+const singleFilePath = "docs/Runbook #1.md";
+const singleFileBlobUrl = `https://github.com/gwkline/homelab/blob/${singleFileCommit}/docs/Runbook%20%231.md`;
+
+it.each([
+  {
+    commit: singleFileCommit,
+    expected: singleFileBlobUrl,
+    url: "https://github.com/gwkline/homelab.git/",
+  },
+  {
+    commit: singleFileCommit,
+    expected: singleFileBlobUrl,
+    url: singleFileBlobUrl,
+  },
+  {
+    commit: null,
+    expected: "https://github.com/gwkline/homelab",
+    url: "https://github.com/gwkline/homelab",
+  },
+])(
+  "single-file GitHub ingestion persists the expected citation for $url",
+  async ({ commit, expected, url }) => {
+    const { deps, sink, store } = rig();
+    const content = "# Runbook";
+    const input = makeIngestInput();
+    await store.enqueueIngest({
+      ...input,
+      contentHash: sha256Hex(content),
+      externalId: singleFilePath,
+      source: { ...input.source, path: singleFilePath, url },
+      version: { ...input.version, commit },
+    });
+    const cycle = await runWorkerCycle(
+      deps({
+        gitReadBlob: (request) => {
+          assert.equal(request.path, singleFilePath);
+          return Promise.resolve({
+            commitSha: singleFileCommit,
+            documentId: "doc-1",
+            format: "markdown",
+            text: content,
+          });
+        },
+      })
+    );
+    assert.equal(cycle.completed, 1);
+    assert.equal(sink.calls[0]?.url, expected);
+    assert.equal(sink.calls[0]?.commit, commit);
+  }
+);
 
 it("document-version jobs run chunk → embed → upsert and publish the ledger", async () => {
   const { deps, sink, store } = rig(4);
