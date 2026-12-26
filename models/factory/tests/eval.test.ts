@@ -254,6 +254,16 @@ describe("artifact rollout", () => {
     ).toEqual(Result.fail("invalid-transition"));
   });
 
+  it("does not reuse shadow evidence exposed at the canary transition timestamp", () => {
+    const canary = Result.getOrThrow(
+      advanceRollout(spec, artifact, "canary", evidence)
+    );
+    const later = now + spec.rollout.canary.minHours * hourMs;
+    expect(
+      advanceRollout(spec, canary, "promote", { ...evidence, now: later })
+    ).toEqual(Result.fail("stage-samples"));
+  });
+
   it("fails closed on skipped stages, inadequate windows, stale samples and failed gates", () => {
     expect(advanceRollout(spec, artifact, "promote", evidence)).toEqual(
       Result.fail("invalid-transition")

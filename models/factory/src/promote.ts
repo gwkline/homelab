@@ -116,7 +116,9 @@ export const advanceRollout = (
     ({ source }) =>
       source.kind === "reconciled" &&
       source.artifactId === artifact.artifactId &&
-      source.exposedAt >= artifact.stageStartedAt
+      (from === "canary"
+        ? source.exposedAt > artifact.stageStartedAt
+        : source.exposedAt >= artifact.stageStartedAt)
   );
   if (
     new Set(current.map(({ subjectId }) => subjectId)).size <
