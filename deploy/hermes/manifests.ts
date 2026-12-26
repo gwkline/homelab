@@ -220,6 +220,7 @@ Forbidden — that is correct behavior, not a bug to work around.
         "rbac.yaml",
         "cluster-guide.yaml",
         "skills-sync.yaml",
+        "pdb.yaml",
         "statefulset.yaml",
         "service.yaml",
         "netpol.yaml",
@@ -354,6 +355,24 @@ Forbidden — that is correct behavior, not a bug to work around.
           },
         },
         policyTypes: ["Ingress"],
+      },
+    },
+  ],
+  "pdb.yaml": [
+    {
+      apiVersion: "policy/v1",
+      kind: "PodDisruptionBudget",
+      metadata: {
+        name: "hermes",
+        namespace: "agents",
+      },
+      spec: {
+        maxUnavailable: 1,
+        selector: {
+          matchLabels: {
+            app: "hermes",
+          },
+        },
       },
     },
   ],
@@ -516,6 +535,10 @@ software-development/poteto-mode
         namespace: "agents",
       },
       spec: {
+        persistentVolumeClaimRetentionPolicy: {
+          whenDeleted: "Retain",
+          whenScaled: "Retain",
+        },
         replicas: 1,
         selector: {
           matchLabels: {
@@ -786,6 +809,20 @@ exit 0
             },
             serviceAccountName: "hermes",
             terminationGracePeriodSeconds: 60,
+            tolerations: [
+              {
+                effect: "NoExecute",
+                key: "node.kubernetes.io/not-ready",
+                operator: "Exists",
+                tolerationSeconds: 30,
+              },
+              {
+                effect: "NoExecute",
+                key: "node.kubernetes.io/unreachable",
+                operator: "Exists",
+                tolerationSeconds: 30,
+              },
+            ],
             volumes: [
               {
                 name: "github-token",

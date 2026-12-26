@@ -16,3 +16,6 @@ export const TS_CHART_VERSION = "1.104.7";
 
 // renovate: datasource=helm depName=policy-controller registryUrl=https://sigstore.github.io/helm-charts
 export const POLICY_CHART_VERSION = "0.10.8";
+
+// renovate: datasource=helm depName=longhorn registryUrl=https://charts.longhorn.io
+export const LONGHORN_CHART_VERSION = "1.13.1";
