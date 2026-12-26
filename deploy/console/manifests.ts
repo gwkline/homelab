@@ -128,7 +128,7 @@ has(object.metadata.labels) && size(object.metadata.labels) == 1 && has(object.d
             message: "Console actions cannot change workload templates.",
           },
           {
-            expression: `request.resource.group != 'apps' || ['revision', 'history', 'synced-at', 'rollback-id', 'intent'].all(key,
+            expression: `request.resource.group != 'apps' || ['revision', 'history', 'synced-at', 'synced-revision', 'synced-hash', 'hash', 'rollback-id', 'intent'].all(key,
   object.metadata.?annotations.orValue({})[?'deployer.homelab/' + key] ==
   oldObject.metadata.?annotations.orValue({})[?'deployer.homelab/' + key])`,
             message: "Console actions cannot rewrite deployer history.",

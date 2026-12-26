@@ -89,7 +89,7 @@ from collections import defaultdict
 
 random.seed(42)
 
-D = os.environ.get("GAVIN_VOICE_LOCAL", "/Users/gkline/git-dev/gavin-voice-local")
+D = os.environ.get("GAVIN_VOICE_LOCAL", os.path.expanduser("~/git-dev/gavin-voice-local"))
 CORPUS = f"{D}/corpus"
 DATA = f"{D}/data"
 EVALS = f"{D}/evals"

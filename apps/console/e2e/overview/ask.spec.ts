@@ -46,7 +46,6 @@ test("Ask lists Homelab and Mac models and uses the selected backend", async ({
 }) => {
   await page.goto(`${console.url}/ask`);
   const picker = page.getByRole("combobox", { name: "Chat model" });
-  await expect(page.getByText("Mac online", { exact: true })).toBeVisible();
   await expect(picker).toContainText("Qwen 3 8B · Homelab");
   await picker.click();
   await expect(
@@ -54,6 +53,9 @@ test("Ask lists Homelab and Mac models and uses the selected backend", async ({
   ).toBeVisible();
   await page.getByRole("option", { name: "Qwen 4 35B-A3B · Mac MLX" }).click();
   await expect(picker).toContainText("Qwen 4 35B-A3B · Mac MLX");
+  await expect(
+    page.getByText("Mac model list reachable", { exact: true })
+  ).toBeVisible();
   const input = page.getByRole("textbox", { name: "Your question" });
   await input.fill("Which machines need attention?");
   await input.press("Enter");
@@ -69,7 +71,7 @@ test("Ask lists Homelab and Mac models and uses the selected backend", async ({
   ).toBeVisible();
 });
 
-test("Ask hides Mac models when discovery reports the Mac offline", async ({
+test("Ask keeps configured Mac selectable when model discovery is unsupported", async ({
   console,
   page,
 }) => {
@@ -78,16 +80,22 @@ test("Ask hides Mac models when discovery reports the Mac offline", async ({
     server.onMessage((frame) =>
       socket.send(
         typeof frame === "string"
-          ? frame.replaceAll('"macOnline":true', '"macOnline":false')
+          ? frame
+              .replaceAll('"macOnline":true', '"macOnline":false')
+              .replaceAll('"macStatus":"listed"', '"macStatus":"unsupported"')
           : frame
       )
     );
   });
   await page.goto(`${console.url}/ask`);
-  await expect(page.getByText("Mac offline", { exact: true })).toBeVisible();
   await page.getByRole("combobox", { name: "Chat model" }).click();
-  await expect(page.getByRole("option")).toHaveCount(4);
-  await expect(page.getByRole("option", { name: /Mac MLX/u })).toHaveCount(0);
+  await page.getByRole("option", { name: "Qwen 4 35B-A3B · Mac MLX" }).click();
+  await expect(
+    page.getByText("Mac model list unavailable", { exact: true })
+  ).toBeVisible();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Mac chat status unknown" })
+  ).toBeVisible();
 });
 
 test("Ask submits a starter prompt immediately without clearing a draft", async ({
@@ -264,7 +272,9 @@ test("Ask retries an unanswered question without duplicating it or losing the ne
   await input.fill(question);
   await input.press("Enter");
   const conversation = page.getByRole("log");
-  await expect(conversation).toContainText("No answer came back.");
+  await expect(conversation).toContainText(
+    "The selected chat model didn’t return an answer."
+  );
   await input.fill("What about the pods?");
   await page.getByRole("button", { name: "Retry last question" }).click();
   await expect(conversation).toContainText("4 of 5 machines report ready.");

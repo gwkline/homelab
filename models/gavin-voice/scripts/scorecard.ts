@@ -1,3 +1,6 @@
+import { homedir } from "node:os";
+import path from "node:path";
+
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import { Console, Effect, Predicate } from "effect";
 import { CliOutput, Command, Flag } from "effect/cli";
@@ -255,7 +258,7 @@ const command = Command.make(
   Effect.fnUntraced(function* scorecard({ tag, baseline, baseTag, bars }) {
     const local =
       process.env.GAVIN_VOICE_LOCAL ??
-      "/Users/gkline/git-dev/gavin-voice-local";
+      path.join(homedir(), "git-dev", "gavin-voice-local");
     const resultsDir = (run: string) => `${local}/evals/results-${run}`;
     const dir = resultsDir(tag);
     const current = yield* readReportJson(`${dir}/results.json`);

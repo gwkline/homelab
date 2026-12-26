@@ -190,8 +190,10 @@ export const makeAskModelRegistry = (
         concurrency: 2,
       }).pipe(
         Effect.map(([primary, optional]) => ({
+          homelabStatus: primary.status,
           macConfigured: mac !== null,
           macOnline: optional.online,
+          macStatus: optional.status,
           models: [...primary.models, ...optional.models],
         }))
       ),
@@ -286,8 +288,10 @@ export const AskModelFixture = Layer.succeed(AskModel, {
   configured: true,
   listModels: () =>
     Effect.succeed({
+      homelabStatus: "listed",
       macConfigured: true,
       macOnline: true,
+      macStatus: "listed",
       models: fixtureModels,
     }),
 });

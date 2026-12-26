@@ -2,16 +2,22 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { NodeServices } from "@effect/platform-node";
-import { Effect } from "effect";
+import type { KubeObject } from "@homelab/apps-iac/deployer";
+import { DateTime, Effect } from "effect";
 
 import {
   check,
   confirmedRollbackPatch,
   deployerObjects,
   goodRolloutPatch,
+  keepRevision,
+  revisionOf,
   rollbackManifest,
+  settled,
   statefulRollbackPods,
 } from "../src/shared.ts";
+import { skipPass } from "../src/state.ts";
+import type { PassState } from "../src/state.ts";
 
 const parse = (input: string) => JSON.parse(input);
 const stringify = (input: unknown) => JSON.stringify(input);
@@ -217,4 +223,145 @@ test("StatefulSet rollback only replaces unready pods from the old revision", ()
         "\n"
       );
     }).pipe(Effect.provide(NodeServices.layer))
+  ));
+
+const deployment = (image: string): KubeObject => ({
+  apiVersion: "apps/v1",
+  kind: "Deployment",
+  metadata: { name: "app", namespace: "agents" },
+  spec: { replicas: 1, template: { spec: { containers: [{ image }] } } },
+});
+
+test("an unchanged manifest keeps its revision", () =>
+  Effect.runPromise(
+    Effect.gen(function* keep() {
+      const [first] = yield* deployerObjects("a".repeat(40), [
+        deployment("app:1"),
+      ]);
+      const [same] = yield* deployerObjects("b".repeat(40), [
+        deployment("app:1"),
+      ]);
+      const [changed] = yield* deployerObjects("b".repeat(40), [
+        deployment("app:2"),
+      ]);
+      assert.ok(first && same && changed);
+      const live = stringify(first);
+      assert.equal(revisionOf(keepRevision(same, live)), "a".repeat(40));
+      assert.equal(revisionOf(keepRevision(changed, live)), "b".repeat(40));
+      assert.equal(revisionOf(keepRevision(same, "")), "b".repeat(40));
+    })
+  ));
+
+test("a confirmed revision is settled only while every replica runs", () => {
+  const live = (status: object, hash = "h1") =>
+    stringify({
+      metadata: {
+        annotations: {
+          "deployer.homelab/hash": hash,
+          "deployer.homelab/synced-hash": "h1",
+          "deployer.homelab/synced-revision": "a",
+        },
+        generation: 2,
+      },
+      spec: { replicas: 1 },
+      status,
+    });
+  const ready = {
+    observedGeneration: 2,
+    readyReplicas: 1,
+    replicas: 1,
+    updatedReplicas: 1,
+  };
+  assert.equal(settled("a", live(ready)), true);
+  assert.equal(settled("b", live(ready)), false);
+  assert.equal(settled("a", live(ready, "h2")), false);
+  assert.equal(settled("a", live({ ...ready, readyReplicas: 0 })), false);
+  assert.equal(settled("a", live({ ...ready, observedGeneration: 1 })), false);
+  assert.equal(
+    settled("a", live({ ...ready, currentRevision: "1", updateRevision: "2" })),
+    false
+  );
+});
+
+test("unchanged HEAD is rechecked within the anonymous API budget", () => {
+  const previous: PassState = {
+    checked: "2026-01-01T12:00:00Z",
+    head: "head",
+    rollback: "",
+    seen: "2026-01-01T11:00:00Z",
+    status: "done",
+  };
+  const due = (
+    seconds: number,
+    change: Partial<PassState> = {},
+    head = "head",
+    rollback = ""
+  ) =>
+    !skipPass(
+      { ...previous, ...change },
+      head,
+      rollback,
+      DateTime.makeUnsafe(Date.parse(previous.checked) + seconds * 1000)
+    );
+  assert.equal(due(540), false);
+  assert.equal(due(600), true);
+  assert.equal(due(60, {}, "next"), true);
+  assert.equal(due(60, {}, ""), true);
+  assert.equal(due(60, {}, "head", "rolled back"), true);
+  assert.equal(due(120, { status: "pending" }), false);
+  assert.equal(due(180, { status: "pending" }), true);
+  assert.equal(
+    due(60, { seen: "2026-01-01T11:55:00Z", status: "pending" }),
+    true
+  );
+  const low = {
+    remaining: 10,
+    reset: Date.parse(previous.checked) / 1000 + 900,
+  };
+  assert.equal(due(60, low, "next"), false);
+  assert.equal(due(180, low, "next"), true);
+});
+
+test("a rebuilt image at the same commit is recorded again", () =>
+  Effect.runPromise(
+    Effect.gen(function* rebuilt() {
+      const revision = "a".repeat(40);
+      const confirm = (image: string, annotations: object) =>
+        goodRolloutPatch(
+          revision,
+          "2026-01-01T00:00:00Z",
+          stringify({
+            metadata: { annotations, resourceVersion: "1" },
+            spec: { template: { spec: { containers: [{ image }] } } },
+          })
+        );
+      const first = yield* confirm("app@sha256:1", {
+        "deployer.homelab/hash": "h1",
+        "deployer.homelab/revision": revision,
+      });
+      const synced = {
+        ...parse(first.stdout).metadata.annotations,
+        "deployer.homelab/revision": revision,
+      };
+      const same = yield* confirm("app@sha256:1", {
+        ...synced,
+        "deployer.homelab/hash": "h1",
+      });
+      assert.equal(same.stdout, "");
+      const next = yield* confirm("app@sha256:2", {
+        ...synced,
+        "deployer.homelab/hash": "h2",
+      });
+      const recorded = parse(next.stdout).metadata.annotations;
+      assert.equal(recorded["deployer.homelab/synced-hash"], "h2");
+      const history = parse(recorded["deployer.homelab/history"]);
+      assert.equal(
+        history.good.template.spec.containers[0].image,
+        "app@sha256:2"
+      );
+      assert.equal(
+        history.previous.template.spec.containers[0].image,
+        "app@sha256:1"
+      );
+    })
   ));

@@ -1,0 +1,136 @@
+import { expect } from "playwright/test";
+
+import type { ConsoleServer } from "../parity/fixture-types.ts";
+import { startConsole, test as base } from "../parity/harness.ts";
+
+// A console of its own: the shared one has no Photos owner.
+const test = base.extend<object, { readonly library: ConsoleServer }>({
+  library: [
+    async ({ browserName: _browserName }, use) => {
+      const { env } = process;
+      const previous = env.CONSOLE_PHOTOS_OWNER;
+      env.CONSOLE_PHOTOS_OWNER = "fixture";
+      // The server inherits the environment as it is spawned.
+      const starting = startConsole();
+      if (previous === undefined) {
+        delete env.CONSOLE_PHOTOS_OWNER;
+      } else {
+        env.CONSOLE_PHOTOS_OWNER = previous;
+      }
+      const server = await starting;
+      await use(server);
+      await server.close();
+    },
+    { scope: "worker" },
+  ],
+});
+
+test("browses, views, favorites and searches the library", async ({
+  library,
+  page,
+}) => {
+  await page.goto(`${library.url}/photos`);
+  const tiles = page.locator(".photos-tile");
+  await expect(tiles).toHaveCount(100);
+  await expect(
+    page.getByRole("heading", { name: "Sunday, 20 December 2026" })
+  ).toBeVisible();
+  await expect
+    .poll(() =>
+      page
+        .locator(".photos-image")
+        .first()
+        .evaluate((image: HTMLImageElement) => image.naturalWidth)
+    )
+    .toBeGreaterThan(0);
+  await page.getByRole("button", { name: "Load more" }).click();
+  await expect(tiles).toHaveCount(130);
+
+  const second = page.getByRole("button", { name: /^garden-lunch-2\.jpg/u });
+  await second.click();
+  const viewer = page.getByRole("dialog");
+  await expect(viewer).toHaveAccessibleName("garden-lunch-2.jpg");
+  await expect(viewer).toContainText("Utrecht, Netherlands");
+  await page.keyboard.press("ArrowRight");
+  await expect(viewer).toHaveAccessibleName("mountain-trail-3.mp4");
+  await page.keyboard.press("ArrowLeft");
+  await expect(viewer).toHaveAccessibleName("garden-lunch-2.jpg");
+  await viewer.getByRole("button", { name: "Add to favorites" }).click();
+  await expect(
+    viewer.getByRole("button", { name: "Remove from favorites" })
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(viewer).toBeHidden();
+  await expect(second).toBeFocused();
+
+  await page.getByRole("button", { name: "Favorites only" }).click();
+  await expect(second).toBeVisible();
+  await expect(page).toHaveURL(/favorite=true/u);
+  // Removing the open photo from the filtered list keeps the viewer usable.
+  await second.click();
+  await viewer.getByRole("button", { name: "Remove from favorites" }).click();
+  await expect(second).toHaveCount(0);
+  await expect(viewer).toHaveAccessibleName("garden-lunch-2.jpg");
+  await page.keyboard.press("ArrowRight");
+  await expect(viewer).not.toHaveAccessibleName("garden-lunch-2.jpg");
+  await viewer.getByRole("button", { name: "Close" }).click();
+
+  await page.getByRole("button", { name: "Favorites only" }).click();
+  await page.getByLabel("Search by file name").fill("beach-morning-1.");
+  await expect(tiles).toHaveCount(1);
+
+  await page.getByRole("link", { name: "Albums" }).click();
+  await page.getByRole("link", { name: /Family/u }).click();
+  await expect(tiles).toHaveCount(5);
+  await expect(page.getByRole("heading", { name: "Family" })).toBeVisible();
+
+  // Someone else's photo in the album cannot be favorited.
+  await page.getByRole("button", { name: /^beach-morning-5\.jpg/u }).click();
+  await expect(viewer).toContainText("Only the person who added this");
+  await expect(viewer.getByRole("button", { name: /favorites$/u })).toHaveCount(
+    0
+  );
+});
+
+for (const width of [390, 1280]) {
+  for (const theme of ["light", "dark"]) {
+    test(`Photos library fits in ${theme} at ${width}`, async ({
+      library,
+      page,
+    }, info) => {
+      await page.setViewportSize({ height: 900, width });
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await page.goto(`${library.url}/photos`);
+      const shell = page.locator(".shell");
+      if ((await shell.getAttribute("data-theme")) !== theme) {
+        await page.getByRole("button", { name: /theme/iu }).click();
+      }
+      await expect(shell).toHaveAttribute("data-theme", theme);
+      await expect(page.locator(".photos-tile").first()).toBeVisible();
+      const overflow = () =>
+        page.evaluate(
+          () =>
+            document.documentElement.scrollWidth -
+            document.documentElement.clientWidth
+        );
+      expect(await overflow()).toBeLessThanOrEqual(0);
+      await page.screenshot({ path: info.outputPath("timeline.png") });
+      await page.locator(".photos-tile").first().click();
+      await expect(page.getByRole("dialog")).toContainText("Dimensions");
+      await expect
+        .poll(() =>
+          page
+            .locator("img.photos-media")
+            .evaluate((image: HTMLImageElement) => image.naturalWidth)
+        )
+        .toBeGreaterThan(0);
+      expect(await overflow()).toBeLessThanOrEqual(0);
+      await page.screenshot({ path: info.outputPath("viewer.png") });
+      await page.keyboard.press("Escape");
+      await page.getByRole("link", { name: "Albums" }).click();
+      await expect(page.locator(".photos-album")).toHaveCount(3);
+      expect(await overflow()).toBeLessThanOrEqual(0);
+      await page.screenshot({ path: info.outputPath("albums.png") });
+    });
+  }
+}

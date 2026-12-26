@@ -17,6 +17,7 @@ import {
   FileSystem,
   Layer,
   Predicate,
+  Schema,
   Stream,
 } from "effect";
 import { ChildProcess } from "effect/process";
@@ -46,6 +47,10 @@ export class VerifyFailure extends Data.TaggedError("VerifyFailure")<{
 }> {}
 
 const fail = (message: string): VerifyFailure => new VerifyFailure({ message });
+
+const gitleaksReport = Schema.fromJsonString(
+  Schema.Array(Schema.Struct({ File: Schema.String, RuleID: Schema.String }))
+);
 
 const isExecutable = Effect.fnUntraced(
   function* isExecutable(file: string) {
@@ -297,10 +302,13 @@ const checkTypeScriptGates = Effect.fnUntraced(function* checkTypeScriptGates(
   const tools = yield* VerifyTools;
   const fs = yield* FileSystem.FileSystem;
   log.push("==> TypeScript gates (self-tested)");
-  const hasTsApi = yield* isDirectory(
-    fs,
-    path.join(ctx.root, "node_modules/typescript-api")
-  );
+  const runTsSlop = ctx.env.VERIFY_TS_SLOP !== "false";
+  const hasTsApi =
+    runTsSlop &&
+    (yield* isDirectory(
+      fs,
+      path.join(ctx.root, "node_modules/typescript-api")
+    ));
   const [boundariesRes, lockSyncRes, tsSlopRes] = yield* Effect.all(
     [
       tools.exec("node", ["scripts/ci/boundaries.ts"], { cwd: ctx.root }),
@@ -320,7 +328,9 @@ const checkTypeScriptGates = Effect.fnUntraced(function* checkTypeScriptGates(
   if (lockSyncRes.exitCode !== 0) {
     return yield* fail("lockfile completeness gate");
   }
-  if (tsSlopRes === null) {
+  if (!runTsSlop) {
+    log.push("  SKIP: anti-slop gate (VERIFY_TS_SLOP=false)");
+  } else if (tsSlopRes === null) {
     log.push(
       "  SKIP: anti-slop gate (run bun install; the check job runs it too)"
     );
@@ -767,6 +777,9 @@ const checkKustomize = Effect.fn("verify.kustomize")(function* checkKustomize(
       "deploy",
       "policies/tests/console-knowledge.test.ts",
       "tailscale/tests",
+      // The other check groups need the cores; workers only duplicate imports.
+      "--maxWorkers=1",
+      "--no-isolate",
     ],
     { cwd: ctx.root }
   );
@@ -852,45 +865,62 @@ const checkGitleaks = Effect.fn("verify.gitleaks")(function* checkGitleaks(
         ],
       ];
 
-      const canaryResults = yield* Effect.forEach(
+      yield* Effect.forEach(
         canaries,
         ([rule, token]) =>
-          Effect.gen(function* testCanary() {
-            const file = path.join(canaryDir, rule);
-            yield* fs
-              .writeFileString(file, token)
-              .pipe(
-                Effect.mapError((err) =>
-                  fail(`write canary ${rule}: ${err.message}`)
-                )
-              );
-            const res = yield* tools.exec(
-              "gitleaks",
-              [
-                "dir",
-                "--config",
-                ".gitleaks.toml",
-                "--enable-rule",
-                rule,
-                "--no-banner",
-                "--log-level",
-                "error",
-                "--exit-code",
-                "42",
-                file,
-              ],
-              { cwd: ctx.root }
-            );
-            return { exitCode: res.exitCode, rule };
-          }),
-        { concurrency: "unbounded" }
+          fs
+            .writeFileString(path.join(canaryDir, rule), token)
+            .pipe(
+              Effect.mapError((err) =>
+                fail(`write canary ${rule}: ${err.message}`)
+              )
+            ),
+        { concurrency: "unbounded", discard: true }
       );
 
-      for (const { exitCode, rule } of canaryResults) {
-        if (exitCode !== 42) {
-          return yield* fail(
-            `gitleaks rule ${rule} does not flag its format (exit ${exitCode})`
-          );
+      // One scan for all rules: gitleaks startup costs more than the scan.
+      const report = path.join(work, "canary-report.json");
+      const canaryRes = yield* tools.exec(
+        "gitleaks",
+        [
+          "dir",
+          "--config",
+          ".gitleaks.toml",
+          ...canaries.flatMap(([rule]) => ["--enable-rule", rule]),
+          "--no-banner",
+          "--log-level",
+          "error",
+          "--redact",
+          "--report-format",
+          "json",
+          "--report-path",
+          report,
+          "--exit-code",
+          "42",
+          canaryDir,
+        ],
+        { cwd: ctx.root }
+      );
+      if (canaryRes.exitCode !== 42) {
+        pushOutput(log, canaryRes.output);
+        return yield* fail(
+          `gitleaks canary scan found nothing to flag (exit ${canaryRes.exitCode})`
+        );
+      }
+      const findings = yield* fs.readFileString(report).pipe(
+        Effect.flatMap(Schema.decodeEffect(gitleaksReport)),
+        Effect.mapError((err) =>
+          fail(`cannot read the gitleaks canary report: ${err.message}`)
+        )
+      );
+      const flagged = new Set(
+        findings.map(
+          (finding) => `${path.basename(finding.File)} ${finding.RuleID}`
+        )
+      );
+      for (const [rule] of canaries) {
+        if (!flagged.has(`${rule} ${rule}`)) {
+          return yield* fail(`gitleaks rule ${rule} does not flag its format`);
         }
       }
 

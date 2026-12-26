@@ -10,6 +10,7 @@
     "deploy/email-classifier",
     "deploy/image-policy",
     "deploy/work-docker-vm",
+    "models/factory",
     "models/gavin-review",
     "models/gavin-voice",
     "packages/*",

@@ -1,7 +1,7 @@
 # gavin-voice: a LoRA fine-tune of Qwen2.5-7B-Instruct that speaks in Gavin's
 # voice across channels (email, text, blog), plus a re-runnable eval harness.
 MAKEFILE_DIR := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
-GAVIN_VOICE_LOCAL ?= /Users/gkline/git-dev/gavin-voice-local
+GAVIN_VOICE_LOCAL ?= $(HOME)/git-dev/gavin-voice-local
 PY := $(GAVIN_VOICE_LOCAL)/venv/bin/python
 HF := $(GAVIN_VOICE_LOCAL)/venv/bin/hf
 ADAPTER ?= $(GAVIN_VOICE_LOCAL)/checkpoints/adapter_v3-valbest
@@ -38,7 +38,7 @@ leak-check:
 
 ## Train the LoRA adapter (renders configs/lora_config.template.yaml).
 train:
-	bash $(MAKEFILE_DIR)scripts/train.sh
+	GAVIN_VOICE_LOCAL="$(GAVIN_VOICE_LOCAL)" bash "$(MAKEFILE_DIR)scripts/train.sh"
 
 ## Fuse base + adapter into a standalone model on disk (never committed).
 merge:

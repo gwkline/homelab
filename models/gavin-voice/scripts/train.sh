@@ -4,14 +4,25 @@
 # so a killed run can resume (--resume-adapter-file) or be picked up as-is.
 set -euo pipefail
 
-GAVIN_VOICE_LOCAL="${GAVIN_VOICE_LOCAL:-/Users/gkline/git-dev/gavin-voice-local}"
+GAVIN_VOICE_LOCAL="${GAVIN_VOICE_LOCAL:-$HOME/git-dev/gavin-voice-local}"
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
-ADAPTER="${ADAPTER:-$GAVIN_VOICE_LOCAL/checkpoints/adapter_v1}"
+mkdir -p "$GAVIN_VOICE_LOCAL"/{checkpoints,logs}
+GAVIN_VOICE_LOCAL="$(cd "$GAVIN_VOICE_LOCAL" && pwd)"
 
-mkdir -p "$GAVIN_VOICE_LOCAL/config" "$ADAPTER"
-sed "s|__GAVIN_VOICE_LOCAL__|$GAVIN_VOICE_LOCAL|g" \
-  "$HERE/configs/lora_config.template.yaml" > "$GAVIN_VOICE_LOCAL/config/lora_config.yaml"
+if [ -n "${ADAPTER:-}" ]; then
+  case "$ADAPTER" in
+    /*) ;;
+    *) ADAPTER="$PWD/$ADAPTER" ;;
+  esac
+  mkdir -p "$(dirname "$ADAPTER")"
+  mkdir "$ADAPTER"
+else
+  ADAPTER="$(mktemp -d "$GAVIN_VOICE_LOCAL/checkpoints/adapter_run.XXXXXXXX")"
+fi
 
 cd "$GAVIN_VOICE_LOCAL"
-exec ./venv/bin/mlx_lm.lora -c config/lora_config.yaml --train \
+sed "s|__GAVIN_VOICE_LOCAL__|.|g" \
+  "$HERE/configs/lora_config.template.yaml" > "$ADAPTER/lora_config.yaml"
+printf 'Training output: %s\n' "$ADAPTER"
+exec ./venv/bin/mlx_lm.lora -c "$ADAPTER/lora_config.yaml" --train \
   --adapter-path "$ADAPTER" 2>&1 | tee -a "$GAVIN_VOICE_LOCAL/logs/train.log"

@@ -5,7 +5,7 @@
 # never committed.
 set -euo pipefail
 
-GAVIN_VOICE_LOCAL="${GAVIN_VOICE_LOCAL:-/Users/gkline/git-dev/gavin-voice-local}"
+GAVIN_VOICE_LOCAL="${GAVIN_VOICE_LOCAL:-$HOME/git-dev/gavin-voice-local}"
 OUT="$GAVIN_VOICE_LOCAL/config/.judge_env"
 
 WORKER_PID=$(ps aux | grep -E "python3 -m agent.managed_worker" | grep -v grep | awk '{print $2}' | head -1)

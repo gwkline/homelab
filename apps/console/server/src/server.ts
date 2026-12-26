@@ -42,7 +42,8 @@ import type { LogSearchService } from "./logs/log-search.ts";
 import { MachinesState } from "./machines-state.ts";
 import { modelsLive, modelsRpcLayer } from "./models-rpc.ts";
 import { namespacesRpc } from "./namespaces-rpc.ts";
-import { photosCapacityRoute } from "./photos-capacity.ts";
+import { photosRoutes } from "./photos/immich-route.ts";
+import { ImmichLive } from "./photos/immich-upstream.ts";
 import { PodLogsRpcHandlers } from "./pod-logs-rpc.ts";
 import { toolRoutes } from "./tools-route.ts";
 
@@ -199,12 +200,13 @@ const consoleLayer = (
   askModel: typeof AskModelLive,
   corpus: Layer.Layer<KnowledgeCorpus, Config.ConfigError>,
   actionRoutes: Layer.Layer<never, Config.ConfigError, HttpRouter.HttpRouter>,
-  inference: typeof modelsLive
+  inference: typeof modelsLive,
+  immich: typeof ImmichLive
 ) =>
   Layer.mergeAll(
     healthRoutes(fold),
     actionRoutes,
-    photosCapacityRoute,
+    photosRoutes(immich),
     staticRoutes,
     tailnetHandshakeAuth,
     services,
@@ -254,7 +256,8 @@ export const consoleServer = (
     Config.ConfigError,
     HttpRouter.HttpRouter
   > = actionProxy,
-  inference = modelsLive
+  inference = modelsLive,
+  immich = ImmichLive
 ) =>
   Layer.unwrap(
     Effect.map(port, (listenPort) => {
@@ -278,7 +281,8 @@ export const consoleServer = (
             askModel,
             corpus,
             actionRoutes,
-            inference
+            inference,
+            immich
           )
         ),
         NodeHttpServer.layerServer(createServer, {

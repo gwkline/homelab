@@ -75,6 +75,22 @@ it("image scope follows context inputs rather than Dockerfile directories", () =
   expect(dirs(null)).toStrictEqual(images.map(({ dir }) => dir));
 });
 
+it("ops image scope follows the deployer's compiled inputs", () => {
+  const ops = {
+    dir: "images/ops",
+    dockerfile: readFileSync(
+      new URL("../../images/ops/Dockerfile", import.meta.url),
+      "utf-8"
+    ),
+  };
+  const select = (file: string) => selectImages([ops], [file], () => "");
+
+  expect(select("tools/apps-iac/src/durability.ts")).toStrictEqual([]);
+  expect(select("tools/apps-iac/src/modules.ts")).toStrictEqual([]);
+  expect(select("tools/apps-iac/src/deployer.ts")).toStrictEqual([ops]);
+  expect(select("deploy/deployer/src/deploy.ts")).toStrictEqual([ops]);
+});
+
 it("CI-only root scripts do not invalidate dependency installs", () => {
   const before = { dependencies: { foo: "1.0.0" }, scripts: { test: "old" } };
   const after = {

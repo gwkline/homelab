@@ -1,6 +1,6 @@
 # gavin-voice LoRA training config template.
-# train.sh renders __GAVIN_VOICE_LOCAL__ from $GAVIN_VOICE_LOCAL and writes the
-# resolved config to $GAVIN_VOICE_LOCAL/config/lora_config.yaml.
+# train.sh runs from $GAVIN_VOICE_LOCAL and writes the rendered config next
+# to the checkpoints.
 #
 # Base: Qwen2.5-7B-Instruct, 4-bit quantized (mlx-community) — 7B chosen over
 # the 3-4B class because memory (36 GB) handles it fine; the cost is wall-clock.

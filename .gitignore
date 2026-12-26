@@ -34,6 +34,9 @@ models/gavin-voice/corpus/
 models/gavin-voice/samples/
 models/gavin-voice/venv/
 models/gavin-voice/checkpoints/
+/models/gavin-voice/adapters/
+/models/gavin-voice/**/*.safetensors
+/models/gavin-voice/**/adapter_config.json
 models/gavin-voice/data/
 models/gavin-voice/.judge_env
 **/.judge_env
