@@ -65,6 +65,7 @@ The [inactive Photos credential manifests](../deploy/photos/credentials.yaml) ar
 | `victoriametrics-backup-b2` (`keyID`, `appKey`) | agents | `backblaze-b2` → `keyID`, `appKey` | victoriametrics-backup CronJob (restic B2 backend) | Same bucket-scoped key as `nas-backup-b2` |
 | `victoriametrics-backup-restic` (`password`) | agents | `restic-nas-password` → `password` | victoriametrics-backup CronJob (repo encryption key) | Same password as `nas-backup-restic` |
 | `gmail-oauth` (`client_id`, `client_secret`, `refresh_token`) | email-agent | `gmail-oauth` → `client_id`, `client_secret`, `refresh_token` | email-triage CronJob (planned; apps/email-triage) | Gmail OAuth client for the in-cluster `oauth` transport: refresh-token grant against `oauth2.googleapis.com`, `gmail.modify` only. The Mac-side runs use the executor transport and never read this secret. No manifest references it yet — this row lands first per the inventory contract; the deploy PR adds the ExternalSecret and the CronJob together |
+| `longhorn-backup-b2` (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_ENDPOINTS`) | longhorn-system | `longhorn-backup-b2` → `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_ENDPOINTS` | Longhorn `defaultBackupStore` (planned; `deploy/longhorn/README.md`) | Bucket-scoped Backblaze B2 S3 key (`gwkline-homelab-longhorn`). No manifest references it yet — enabling offsite backups adds `longhorn-system` to `ClusterSecretStore/onepassword`'s `spec.conditions` and adds an `ExternalSecret` in `deploy/longhorn/manifests.ts` |
 
 ## Created by hand
 

@@ -542,6 +542,12 @@ const Deployment = resource("apps/v1", "Deployment", {
 const Lease = resource("coordination.k8s.io/v1", "Lease", {});
 const StatefulSet = resource("apps/v1", "StatefulSet", {
   spec: Struct({
+    persistentVolumeClaimRetentionPolicy: optional(
+      Struct({
+        whenDeleted: optional(Schema.Literals(["Delete", "Retain"])),
+        whenScaled: optional(Schema.Literals(["Delete", "Retain"])),
+      })
+    ),
     podManagementPolicy: optional(Literal("Parallel")),
     replicas: Int,
     serviceName: String,
@@ -713,10 +719,44 @@ const ClusterImagePolicy = resource(
   }
 );
 
+const StorageClass = resource("storage.k8s.io/v1", "StorageClass", {
+  allowVolumeExpansion: optional(Boolean),
+  parameters: optional(StringMap),
+  provisioner: String,
+  reclaimPolicy: optional(Schema.Literals(["Delete", "Retain"])),
+  volumeBindingMode: optional(
+    Schema.Literals(["Immediate", "WaitForFirstConsumer"])
+  ),
+});
+
+const LonghornRecurringJob = resource("longhorn.io/v1beta2", "RecurringJob", {
+  spec: Struct({
+    concurrency: Int,
+    cron: String,
+    groups: optional(Strings),
+    labels: optional(StringMap),
+    name: String,
+    parameters: optional(StringMap),
+    retain: Int,
+    task: Schema.Literals([
+      "backup",
+      "backup-force-create",
+      "filesystem-trim",
+      "snapshot",
+      "snapshot-cleanup",
+      "snapshot-delete",
+      "snapshot-force-create",
+      "system-backup",
+    ]),
+  }),
+});
+
 const Manifest = Schema.Union([
   Kustomization,
   PersistentVolume,
   PersistentVolumeClaim,
+  StorageClass,
+  LonghornRecurringJob,
   Namespace,
   ServiceAccount,
   ConfigMap,

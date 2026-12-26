@@ -27,19 +27,22 @@ const containerSecurity = {
   capabilities: { drop: ["ALL"] },
   readOnlyRootFilesystem: true,
 };
+const JobContainers = Schema.Array(
+  Schema.Struct({
+    args: Schema.Tuple([Schema.String]),
+    command: Schema.Array(Schema.String),
+    name: Schema.String,
+    securityContext: Schema.Unknown,
+    volumeMounts: Schema.Unknown,
+  })
+);
 const JobSpec = Schema.Struct({
   jobTemplate: Schema.Struct({
     spec: Schema.Struct({
       template: Schema.Struct({
         spec: Schema.Struct({
-          containers: Schema.Array(
-            Schema.Struct({
-              args: Schema.Tuple([Schema.String]),
-              command: Schema.Array(Schema.String),
-              securityContext: Schema.Unknown,
-              volumeMounts: Schema.Unknown,
-            })
-          ),
+          containers: JobContainers,
+          initContainers: Schema.optional(JobContainers),
           securityContext: Schema.Unknown,
           volumes: Schema.Unknown,
         }),
@@ -50,6 +53,11 @@ const JobSpec = Schema.Struct({
 
 const jobs = ["pg-backup", "pg-backup-cleanup", "pg-restore-drill"] as const;
 type JobName = (typeof jobs)[number];
+const containerNames = {
+  "pg-backup": "pg-backup",
+  "pg-backup-cleanup": "prune-old-dumps",
+  "pg-restore-drill": "restore-dump",
+} satisfies Record<JobName, string>;
 let objects: readonly KubeObject[];
 let scratch: string;
 
@@ -69,7 +77,9 @@ const job = (name: JobName) => {
     resource("CronJob", name)["spec"]
   );
   const { spec } = jobTemplate.spec.template;
-  const [container] = spec.containers;
+  const container = [...spec.containers, ...(spec.initContainers ?? [])].find(
+    (entry) => entry.name === containerNames[name]
+  );
   assert.isDefined(container);
   return { container, spec };
 };
@@ -99,6 +109,7 @@ const writeStub = (name: string, script: string) =>
 beforeEach(() => {
   scratch = mkdtempSync(path.join(tmpdir(), "alchemy-pg-"));
   mkdirSync(path.join(scratch, "backup"));
+  mkdirSync(path.join(scratch, "tmp", "offsite"), { recursive: true });
   writeFileSync(path.join(scratch, "calls"), "");
   writeStub("date", `echo ${stamp}`);
   writeStub("sleep", 'echo "sleep $*" >> calls');
@@ -119,10 +130,17 @@ echo archive > "$out"`
     "pg_restore",
     `
 echo "pg_restore $*" >> calls
-[ "$1" = --list ]
-[ -s "$2" ]
-[ "\${FAIL_RESTORE:-}" != yes ]`
+[ "\${FAIL_RESTORE:-}" != yes ]
+case "$1" in
+  --list) [ -s "$2" ] ;;
+  --exit-on-error) [ -s "$5" ] ;;
+  *) exit 2 ;;
+esac`
   );
+  writeStub("initdb", 'mkdir "${1#--pgdata=}"');
+  writeStub("pg_ctl", ":");
+  writeStub("createdb", '[ "$1" = knowledge_restore ]');
+  writeStub("psql", ":");
 });
 
 afterEach(() => {
@@ -135,7 +153,12 @@ const run = (name: JobName, env: Record<string, string> = {}) => {
   assert.isDefined(shell);
   return spawnSync(
     shell,
-    [...options, container.args[0].replaceAll("/backup", "./backup")],
+    [
+      ...options,
+      container.args[0]
+        .replaceAll("/backup/", "./backup/")
+        .replaceAll("/tmp/", "./tmp/"),
+    ],
     {
       cwd: scratch,
       encoding: "utf-8",
@@ -164,6 +187,17 @@ it("renders the Postgres cluster, backup claim and constrained maintenance jobs"
     expect(spec.securityContext).toMatchObject({ runAsNonRoot: true });
     expect(container.securityContext).toMatchObject(containerSecurity);
     expect(container.command).toEqual(["/bin/sh", "-eu", "-c"]);
+    if (name === "pg-restore-drill") {
+      expect(container.volumeMounts).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ name: "tmp", mountPath: "/tmp" }),
+        ])
+      );
+      expect(spec.volumes).not.toEqual(
+        expect.arrayContaining([expect.objectContaining({ name: "backup" })])
+      );
+      continue;
+    }
     expect(container.volumeMounts).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ name: "backup", mountPath: "/backup" }),
@@ -208,38 +242,36 @@ it("fails a corrupt backup without leaving a temporary or published dump", () =>
   expect(files()).toEqual([]);
 });
 
-it("checks and hashes the latest completed dump by timestamp, ignoring temporary files and symlinks", () => {
-  const older = "knowledge-20260301000000.dump";
-  dump(older);
-  dump(filename, 2);
-  dump("knowledge-20260501000000.dump.tmp");
-  dump("knowledge-invalid.dump");
-  symlinkSync(
-    older,
-    path.join(scratch, "backup", "knowledge-20260901000000.dump")
-  );
+const offsiteDump = () =>
+  path.join(scratch, "tmp", "offsite", "knowledge.dump");
+
+it("fails the scheduled restore check when the downloaded dump is stale", () => {
+  writeFileSync(offsiteDump(), "archive\n");
+  const stale = Date.now() / 1000 - 2 * 86_400;
+  utimesSync(offsiteDump(), stale, stale);
   const result = run("pg-restore-drill");
-  expect(result.status, result.stderr).toBe(0);
-  expect(calls()).toBe(`pg_restore --list ./backup/${filename}`);
-  expect(result.stdout).toMatch(/^[a-f0-9]{64} {2}/u);
-  expect(result.stdout).toContain(`./backup/${filename}`);
+  expect(result.status).toBe(1);
+  expect(result.stdout).toContain("Latest backup is over 36 hours old");
+  expect(calls()).toBe("");
 });
 
 it("fails the scheduled restore check when no completed dump exists", () => {
   dump(`${filename}.tmp`);
   const result = run("pg-restore-drill");
   expect(result.status).toBe(1);
-  expect(result.stdout).toContain("No completed backup dump found");
+  expect(result.stdout).toContain("No completed offsite backup dump found");
   expect(calls()).toBe("");
 });
 
 it("fails the scheduled restore check if pg_restore rejects the archive", () => {
-  dump(filename);
+  writeFileSync(offsiteDump(), "archive\n");
   const result = run("pg-restore-drill", { FAIL_RESTORE: "yes" });
   expect(result.status).toBe(1);
   expect(result.stdout).toBe("");
-  expect(calls()).toBe(`pg_restore --list ./backup/${filename}`);
-  expect(files()).toEqual([filename]);
+  expect(calls()).toBe(
+    "pg_restore --exit-on-error --no-owner --no-privileges --dbname=knowledge_restore ./tmp/offsite/knowledge.dump"
+  );
+  expect(files()).toEqual([]);
 });
 
 it("prunes expired dumps but keeps recent ones and at least the newest configured count", () => {
@@ -251,10 +283,20 @@ it("prunes expired dumps but keeps recent ones and at least the newest configure
   dump(retained, 30);
   dump(filename);
   dump(`${oldest}.tmp`, 40);
+  dump("knowledge-invalid.dump", 40);
+  const symlink = "knowledge-20260305000000.dump";
+  symlinkSync(oldest, path.join(scratch, "backup", symlink));
   const result = run("pg-backup-cleanup", { RETENTION_DAYS: "2" });
   expect(result.status, result.stderr).toBe(0);
   expect(result.stdout).toBe("Pruned 1 old completed dump(s)\n");
-  expect(files()).toEqual([`${oldest}.tmp`, recent, retained, filename]);
+  expect(files()).toEqual([
+    `${oldest}.tmp`,
+    recent,
+    retained,
+    symlink,
+    filename,
+    "knowledge-invalid.dump",
+  ]);
 });
 
 it("does nothing when cleanup finds no backups", () => {

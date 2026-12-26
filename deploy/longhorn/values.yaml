@@ -1,0 +1,76 @@
+# Longhorn Helm chart 1.13.1 values (tools/host-ops/src/versions.ts).
+# Configured for 2-way synchronous replication across nodes while tolerating
+# temporary single-node operation (degraded availability + soft anti-affinity).
+# local-path remains the cluster default StorageClass so existing PVCs are
+# untouched until explicitly migrated to `longhorn-replicated`.
+
+persistence:
+  defaultClass: false
+  defaultClassReplicaCount: 2
+  defaultDataLocality: best-effort
+  reclaimPolicy: Retain
+  volumeBindingMode: WaitForFirstConsumer
+  recurringJobSelector:
+    enable: true
+    jobList: '[{"name":"homelab-stateful","isGroup":true}]'
+
+csi:
+  attacherReplicaCount: 2
+  provisionerReplicaCount: 2
+  resizerReplicaCount: 2
+  snapshotterReplicaCount: 2
+
+defaultSettings:
+  defaultDataPath: /var/lib/longhorn
+  defaultDataLocality: best-effort
+  defaultReplicaCount: 2
+  # Single-node degradation tolerance: volumes can be created, attached, and
+  # served when only one node is online, then automatically rebuild their
+  # second replica once another node returns.
+  replicaSoftAntiAffinity: true
+  replicaZoneSoftAntiAffinity: true
+  allowVolumeCreationWithDegradedAvailability: true
+  replicaAutoBalance: best-effort
+  # Required for automatic StatefulSet failover: force-deletes a pod stuck in
+  # Terminating on a dead node so the StatefulSet controller reschedules it
+  # onto a surviving node with its replicated volume.
+  nodeDownPodDeletionPolicy: delete-both-statefulset-and-deployment-pod
+  # Allow planned single-node maintenance/kured drains when volumes are stopped.
+  nodeDrainPolicy: allow-if-replica-is-stopped
+  # Reserve 30% of the shared node root filesystem for OS, k3s, images, and logs.
+  # Thin-provisioned over-provisioning (200%, Longhorn's default) lets all
+  # stateful PVCs schedule on 60 GB node disks while storageMinimalAvailablePercentage
+  # prevents the host filesystem from filling up.
+  storageMinimalAvailablePercentage: 15
+  storageOverProvisioningPercentage: 200
+  storageReservedPercentageForDefaultDisk: 30
+  autoCleanupSystemGeneratedSnapshot: true
+  orphanResourceAutoDeletion: "replica-data;instance"
+  priorityClass: homelab-platform
+
+# Offsite S3-compatible backup target (e.g. Backblaze B2). Kept empty until
+# Secret `longhorn-backup-b2` is provisioned in `longhorn-system` (see README).
+defaultBackupStore:
+  backupTarget: ""
+  backupTargetCredentialSecret: ""
+
+longhornManager:
+  priorityClass: homelab-platform
+
+longhornGlobalManager:
+  replicas: 2
+  priorityClass: homelab-platform
+  # Disabled while the cluster may temporarily run on a single node: a PDB with
+  # maxUnavailable: 1 blocks single-node kured drains when no second node can
+  # schedule the replacement pod.
+  podDisruptionBudget:
+    enabled: false
+    minAvailable: ""
+    maxUnavailable: 1
+
+longhornDriver:
+  priorityClass: homelab-platform
+
+longhornUI:
+  replicas: 1
+  priorityClass: homelab-platform

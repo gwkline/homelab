@@ -57,6 +57,7 @@ https://github.com/gwkline/launchpad.git
         "rbac.yaml",
         "netpol.yaml",
         "service.yaml",
+        "pdb.yaml",
         "statefulset.yaml",
       ],
     }),
@@ -151,6 +152,24 @@ https://github.com/gwkline/launchpad.git
           },
         },
         policyTypes: ["Egress"],
+      },
+    },
+  ],
+  "pdb.yaml": [
+    {
+      apiVersion: "policy/v1",
+      kind: "PodDisruptionBudget",
+      metadata: {
+        name: "t3code",
+        namespace: "agents",
+      },
+      spec: {
+        maxUnavailable: 1,
+        selector: {
+          matchLabels: {
+            app: "t3code",
+          },
+        },
       },
     },
   ],
@@ -321,6 +340,10 @@ software-development/poteto-mode
         namespace: "agents",
       },
       spec: {
+        persistentVolumeClaimRetentionPolicy: {
+          whenDeleted: "Retain",
+          whenScaled: "Retain",
+        },
         replicas: 1,
         selector: {
           matchLabels: {
@@ -530,6 +553,20 @@ exit 0
             },
             serviceAccountName: "t3code-readonly",
             terminationGracePeriodSeconds: 60,
+            tolerations: [
+              {
+                effect: "NoExecute",
+                key: "node.kubernetes.io/not-ready",
+                operator: "Exists",
+                tolerationSeconds: 30,
+              },
+              {
+                effect: "NoExecute",
+                key: "node.kubernetes.io/unreachable",
+                operator: "Exists",
+                tolerationSeconds: 30,
+              },
+            ],
             volumes: [
               {
                 name: "github-token",

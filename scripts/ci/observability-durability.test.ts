@@ -169,12 +169,12 @@ describe.each([
   });
 
   test("bounds eviction without changing existing local-path claims", () => {
-    for (const [kind, app] of [
-      ["StatefulSet", name],
-      ["Deployment", collector],
+    for (const [kind, app, replicas] of [
+      ["StatefulSet", name, 1],
+      [vm ? "Deployment" : "StatefulSet", collector, vm ? 1 : 2],
     ] as const) {
       expect(get(docs, kind, app).spec).toMatchObject({
-        replicas: 1,
+        replicas,
         template: {
           spec: { terminationGracePeriodSeconds: 30, tolerations },
         },

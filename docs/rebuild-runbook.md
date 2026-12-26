@@ -102,6 +102,22 @@ kubectl wait --for=condition=Established crd/clusters.postgresql.cnpg.io --timeo
 kubectl -n cnpg-system rollout status deploy/cnpg-controller-manager
 ```
 
+### 3.5.1 Longhorn replicated storage
+
+Requires `open-iscsi` (`iscsid` active) and `nfs-common` on every node (installed by `bootstrap/bootstrap.sh`; see [deploy/longhorn/README.md](../deploy/longhorn/README.md)). Keeps `local-path` as default and adds `StorageClass/longhorn-replicated` (2 replicas, single-node degradation tolerance) plus recurring snapshots/backups:
+
+```sh
+kubectl apply -f deploy/longhorn/base/namespace.yaml
+helm repo add longhorn https://charts.longhorn.io
+helm upgrade --install longhorn longhorn/longhorn \
+  --version 1.13.1 -n longhorn-system \
+  --values deploy/longhorn/values.yaml
+kubectl wait --for=condition=Established crd/recurringjobs.longhorn.io --timeout=180s
+kubectl -n longhorn-system rollout status daemonset/longhorn-manager --timeout=300s
+kubectl -n longhorn-system rollout status deploy/longhorn-driver-deployer --timeout=300s
+kubectl apply -k deploy/longhorn/base
+```
+
 ### 3.6 Core set
 
 From the repo root with Node 24, the new cluster's `KUBECONFIG`, and `APPS_ONLY_KINDS` unset:

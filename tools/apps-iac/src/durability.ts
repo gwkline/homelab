@@ -177,8 +177,29 @@ export const disruptionBudgetViolations = (objects: readonly KubeObject[]) => {
   const violations: string[] = [];
   const workloads = objects.flatMap((object) => {
     const template = podTemplate(object);
+    const spec = fields(object["spec"]);
+    if (
+      object.apiVersion === "postgresql.cnpg.io/v1" &&
+      object.kind === "Pooler"
+    ) {
+      return [
+        {
+          labels: { "cnpg.io/poolerName": object.metadata.name },
+          object,
+          replicas:
+            typeof spec["instances"] === "number" ? spec["instances"] : 1,
+        },
+      ];
+    }
     return template
-      ? [{ labels: fields(fields(template["metadata"])["labels"]), object }]
+      ? [
+          {
+            labels: fields(fields(template["metadata"])["labels"]),
+            object,
+            replicas:
+              typeof spec["replicas"] === "number" ? spec["replicas"] : 1,
+          },
+        ]
       : [];
   });
   for (const budget of objects.filter(
@@ -194,11 +215,10 @@ export const disruptionBudgetViolations = (objects: readonly KubeObject[]) => {
       violations.push(`${ref(budget)} selector matches no pod templates`);
       continue;
     }
-    let replicas = 0;
-    for (const { object } of matches) {
-      const count = fields(object["spec"])["replicas"];
-      replicas += typeof count === "number" ? count : 1;
-    }
+    const replicas = matches.reduce(
+      (count, workload) => count + workload.replicas,
+      0
+    );
     const { minAvailable, maxUnavailable } = spec;
     if (typeof minAvailable === "number" && minAvailable >= replicas) {
       violations.push(

@@ -1,0 +1,41 @@
+apiVersion: longhorn.io/v1beta2
+kind: RecurringJob
+metadata:
+  name: homelab-hourly-snapshot
+  namespace: longhorn-system
+spec:
+  concurrency: 2
+  cron: 15 * * * *
+  groups:
+    - homelab-stateful
+  name: homelab-hourly-snapshot
+  retain: 24
+  task: snapshot
+---
+apiVersion: longhorn.io/v1beta2
+kind: RecurringJob
+metadata:
+  name: homelab-daily-backup
+  namespace: longhorn-system
+spec:
+  concurrency: 1
+  cron: 45 2 * * *
+  groups:
+    - homelab-stateful
+  name: homelab-daily-backup
+  retain: 14
+  task: backup
+---
+apiVersion: longhorn.io/v1beta2
+kind: RecurringJob
+metadata:
+  name: homelab-weekly-trim
+  namespace: longhorn-system
+spec:
+  concurrency: 1
+  cron: 0 5 * * 6
+  groups:
+    - homelab-stateful
+  name: homelab-weekly-trim
+  retain: 0
+  task: filesystem-trim
