@@ -371,12 +371,18 @@ export const deployerExitCode = <A, E, R>(program: Effect.Effect<A, E, R>) =>
 
 export const runMain = <E>(
   url: string,
-  program: Effect.Effect<unknown, E, Process | ChildProcessSpawner | FileSystem>
+  program: Effect.Effect<
+    unknown,
+    E,
+    Process | ChildProcessSpawner | FileSystem
+  >,
+  main?: boolean
 ) => {
-  if (
-    process.argv[1] === undefined ||
-    url !== pathToFileURL(realpathSync(process.argv[1])).href
-  ) {
+  if (!(
+    main ??
+    (process.argv[1] !== undefined &&
+      url === pathToFileURL(realpathSync(process.argv[1])).href)
+  )) {
     return;
   }
   NodeRuntime.runMain(

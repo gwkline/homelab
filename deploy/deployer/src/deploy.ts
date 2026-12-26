@@ -614,5 +614,6 @@ runMain(
   Effect.suspend(() => deployProgram()).pipe(
     Effect.provide(FetchHttpClient.layer),
     Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" })
-  )
+  ),
+  import.meta.main
 );
