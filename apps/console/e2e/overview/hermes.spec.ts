@@ -13,12 +13,20 @@ const fixture = {
   task: "Review network availability",
 };
 
+const deployerStatus = {
+  app: null,
+  queuePending: null,
+  rollback: null,
+  schedule: null,
+};
+
 test("uses the local Hermes fixture without a tailnet identity", async ({
   console,
   page,
 }) => {
   await page.setExtraHTTPHeaders({});
   await page.goto(`${console.url}/hermes`);
+  await expect(page.getByRole("heading", { name: "Apps" })).toBeVisible();
   await expect(page.getByText("Check database backup freshness")).toBeVisible();
   await page
     .getByRole("textbox", { name: "Task prompt" })
@@ -42,6 +50,13 @@ test("lists Hermes runs and confirms new and repeated tasks", async ({
     const requests = route.request().postDataJSON();
     await route.fulfill({
       json: (Array.isArray(requests) ? requests : [requests]).map((request) => {
+        if (request.tag === "GetDeployerStatus") {
+          return {
+            _tag: "Exit",
+            exit: { _tag: "Success", value: deployerStatus },
+            requestId: request.id,
+          };
+        }
         if (request.tag === "StartHermesTask") {
           submissions.push(request.payload);
         }
@@ -56,7 +71,15 @@ test("lists Hermes runs and confirms new and repeated tasks", async ({
       }),
     });
   });
-  await page.goto(`${console.url}/hermes`);
+  await page.goto(`${console.url}/workloads`);
+  const toolbarAction = page.getByRole("button", { name: "Run Hermes task" });
+  const row = page
+    .getByRole("list", { exact: true, name: "Apps" })
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("link", { exact: true, name: "Hermes" }) });
+  await expect(toolbarAction).toHaveAttribute("aria-expanded", "false");
+  await row.getByRole("button", { name: "Run task" }).click();
+  await expect(page.locator("#apps-hermes-panel")).toBeFocused();
   await expect(
     page.getByRole("heading", { exact: true, name: "Hermes" })
   ).toBeVisible();
@@ -69,6 +92,11 @@ test("lists Hermes runs and confirms new and repeated tasks", async ({
     page.getByRole("button", { name: "Review task" })
   ).toBeDisabled();
   await prompt.fill("Summarize workloads by namespace.");
+  await toolbarAction.click();
+  await expect(prompt).toBeHidden();
+  await toolbarAction.click();
+  await expect(prompt).toHaveValue("Summarize workloads by namespace.");
+  await expect(page).toHaveURL(/\/workloads$/u);
   await page.getByRole("button", { name: "Review task" }).click();
   const start = page.getByRole("dialog", { name: "Start task" });
   await expect(

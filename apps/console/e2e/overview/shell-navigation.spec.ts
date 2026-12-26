@@ -18,10 +18,11 @@ test("Chat keeps its draft through panel navigation", async ({
     .getByRole("navigation", { name: "Console" })
     .getByRole("link", { name: "Apps" })
     .click();
-  const apps = main.getByRole("navigation", { name: "Apps views" });
-  await apps.getByRole("link", { name: "Hermes" }).click();
+  await main.getByRole("button", { name: "Run Hermes task" }).click();
   await expect(main.getByRole("heading", { name: "Hermes" })).toBeVisible();
-  await apps.getByRole("link", { name: "T3 Code" }).click();
+  await page.keyboard.press("Control+k");
+  await page.getByRole("combobox", { name: "Search commands" }).fill("T3 Code");
+  await page.getByRole("option", { name: "Apps: T3 Code" }).click();
   await expect(main.getByRole("heading", { name: "T3 Code" })).toBeVisible();
   await expect(chat.getByRole("group", { name: "Chat views" })).toHaveCount(0);
   await expect(draft).toHaveValue("Which machines need attention?");

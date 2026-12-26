@@ -2,7 +2,6 @@ import { CollectionToolbar } from "@homelab/design/CollectionToolbar";
 import { PageLayout } from "@homelab/design/PageLayout";
 
 import { appFinding } from "../overview/overview-health.ts";
-import type { AppRoute } from "../registry/routes.ts";
 import { DeployerSchedule } from "./deployer-status.ts";
 import { readinessOf } from "./readiness.ts";
 import { RetryDeniedWorkloadFeed } from "./workload-detail.ts";
@@ -15,7 +14,8 @@ import {
   workloadService,
 } from "./workloads-model.ts";
 import { WorkloadsPageDef as Page } from "./workloads-page-def.ts";
-import { decodeWorkloadsSearch } from "./workloads-search.ts";
+import type { WorkloadsSearch } from "./workloads-search.ts";
+import type { workloadsTools } from "./workloads-tools.ts";
 
 const sortOf = (value: string) =>
   (
@@ -28,11 +28,11 @@ export const collection = Page.fragment(
   (
     h,
     groups: Group[],
-    route: Extract<AppRoute, { _tag: "Workloads" }>,
+    search: WorkloadsSearch,
     status: string,
-    hasDeniedSource: boolean
+    hasDeniedSource: boolean,
+    tools: ReturnType<typeof workloadsTools>
   ) => {
-    const search = decodeWorkloadsSearch(route.search.state);
     const term = (search.filter ?? "").trim().toLocaleLowerCase();
     const scope =
       search.infra === "all"
@@ -42,6 +42,7 @@ export const collection = Page.fragment(
       (group) =>
         matches(group, term, search.namespace) &&
         (search.attention !== "only" ||
+          Boolean(readinessOf(group).attention) ||
           (group.deployment !== undefined &&
             appFinding(group.deployment).length > 0))
     );
@@ -70,9 +71,11 @@ export const collection = Page.fragment(
       ...new Set(groups.map((group) => group.namespace)),
     ].toSorted();
     return PageLayout(h, {
+      actions: tools.actions,
       body: h.div.children(
+        tools.panels,
         DeployerSchedule(h),
-        WorkloadsList(h, sorted, groups, search),
+        WorkloadsList(h, sorted, groups, search, tools.rowActions),
         h.details
           .class("workloads-scope")
           .children(
@@ -105,13 +108,19 @@ export const collection = Page.fragment(
       toolbar: CollectionToolbar(h, {
         active: [
           ...(search.attention === "only"
-            ? [{ id: "attention", label: "Showing", value: "Apps to check" }]
+            ? [{ id: "attention", label: "Status", value: "Needs attention" }]
             : []),
           ...(search.filter
             ? [{ id: "search", label: "Search", value: search.filter }]
             : []),
           ...(search.namespace
-            ? [{ id: "namespace", label: "Namespace", value: search.namespace }]
+            ? [
+                {
+                  id: "namespace",
+                  label: "Namespace",
+                  value: search.namespace,
+                },
+              ]
             : []),
           ...(search.revisions === "all"
             ? [{ id: "revisions", label: "Revisions", value: "All" }]
@@ -157,6 +166,21 @@ export const collection = Page.fragment(
             )
         ),
         filters: h.div.class("workloads-controls").children(
+          h.label.class("workloads-revisions-toggle").children(
+            // ui-field: Filter chips target the native input by data-filter; checked binds its live state.
+            h.input
+              .attrs({
+                "aria-label": "Needs attention",
+                "data-filter": "attention",
+                type: "checkbox",
+              })
+              .checked(search.attention === "only")
+              .on("change", ({ checked }) => ({
+                _tag: "Changed" as const,
+                attention: checked ? ("only" as const) : undefined,
+              })),
+            "Needs attention"
+          ),
           h.label.children(
             h.span.children("Namespace"),
             h.select

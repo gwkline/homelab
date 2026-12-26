@@ -1,4 +1,5 @@
 import type { Html } from "effect/ui/html";
+import type { Input } from "effect/ui/View";
 
 import { readinessOf } from "./readiness.ts";
 import type { Group } from "./workloads-model.ts";
@@ -37,7 +38,8 @@ export const WorkloadsList = <M>(
   h: Html.H<M>,
   sorted: readonly Group[],
   groups: readonly Group[],
-  search: WorkloadsSearch
+  search: WorkloadsSearch,
+  actionsFor: (group: Group) => Input<M>
 ) =>
   sorted.length === 0
     ? h.p
@@ -69,7 +71,8 @@ export const WorkloadsList = <M>(
                         : `${group.namespace} · ${group.name}`
                     )
                   ),
-                ReadinessLine(h, group)
+                ReadinessLine(h, group),
+                actionsFor(group)
               );
           })
         );

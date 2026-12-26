@@ -9,7 +9,9 @@ test("observed workload groups filter, scope, sort and link to scoped member pod
 }) => {
   await page.goto(`${console.url}/workloads`);
   await expect(page.getByRole("heading", { name: "Apps" })).toBeVisible();
-  await page.getByText("Filter", { exact: true }).click();
+  await expect(
+    page.getByRole("navigation", { name: "Apps views" })
+  ).toHaveCount(0);
   await expect(
     page.getByRole("list", { exact: true, name: "Apps" })
   ).toBeVisible();
@@ -40,6 +42,8 @@ test("observed workload groups filter, scope, sort and link to scoped member pod
   const revisions = page.getByRole("checkbox", {
     name: "Show app revisions",
   });
+  const filter = page.getByText("Filter", { exact: true });
+  await filter.click();
   await revisions.check();
   await expect(page).toHaveURL(/revisions%3Dall/u);
   await expect(
@@ -50,6 +54,7 @@ test("observed workload groups filter, scope, sort and link to scoped member pod
   await page
     .getByRole("button", { name: "Remove filter Revisions All" })
     .click();
+  await filter.click();
   await expect(revisions).not.toBeChecked();
   await revisions.check();
   await expect(
@@ -213,7 +218,8 @@ test("Apps hides infrastructure unless opted in and keeps readable and technical
   });
   await expect(embedder).toBeVisible();
   await expect(metrics).toHaveCount(0);
-  await page.getByText("Filter", { exact: true }).click();
+  const filter = page.getByText("Filter", { exact: true });
+  await filter.click();
   const infrastructure = page.getByRole("checkbox", {
     name: "Show infrastructure",
   });
@@ -233,12 +239,14 @@ test("Apps hides infrastructure unless opted in and keeps readable and technical
     .getByRole("button", { name: "Remove filter Infrastructure Shown" })
     .click();
   await expect(metrics).toHaveCount(0);
+  await filter.click();
   await expect(infrastructure).not.toBeChecked();
   await infrastructure.click();
   await expect(metrics).toBeVisible();
   await page
     .getByRole("button", { exact: true, name: "Clear filters" })
     .click();
+  await filter.click();
   await expect(infrastructure).not.toBeChecked();
   await expect(metrics).toHaveCount(0);
 

@@ -1,7 +1,3 @@
-.workloads-page {
-  display: grid;
-  gap: 1rem;
-}
 .workloads-scope {
   color: var(--fg-muted);
   max-width: 78rem;
@@ -79,6 +75,45 @@
 .app-identity {
   display: grid;
   gap: var(--s1);
+}
+.apps-tool-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  min-width: 0;
+}
+.apps-tool-actions > .button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.apps-tool-panels,
+.t3code-panel-content,
+.apps-row-tools {
+  display: grid;
+  gap: var(--s3);
+}
+.apps-tool-panels:has(> :not([hidden])) {
+  margin-block-end: var(--s4);
+}
+.apps-tool-panel {
+  padding: var(--s4);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-raised);
+  min-width: 0;
+}
+.apps-tool-panel h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+}
+.app-list > li > :is(.apps-row-tools, .apps-tool-actions) {
+  grid-column: 1 / -1;
+}
+.apps-row-tools .apps-tool-actions {
+  margin-block-start: var(--s1);
 }
 .app-identity a,
 .app-instances a {

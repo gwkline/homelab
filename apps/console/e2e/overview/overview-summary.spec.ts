@@ -101,11 +101,17 @@ test("the Apps tile opens only the apps to check", async ({
   await expect(tile).toContainText("2 to check");
   await tile.click();
   await expect(page).toHaveURL(/attention%3Donly/u);
-  await expect(page.locator(".app-result")).toHaveText(/^2 of \d+$/u);
   await expect(page.locator("#main")).toContainText("knowledge-ingest");
   await expect(page.locator("#main")).toContainText("knowledge-embedder");
+  const apps = page.getByRole("list", { exact: true, name: "Apps" });
+  await expect(
+    apps.getByRole("link", { exact: true, name: "crashy" })
+  ).toBeVisible();
+  await expect(
+    apps.getByRole("link", { exact: true, name: "Hermes" })
+  ).toHaveCount(0);
   await page
-    .getByRole("button", { name: /^Remove filter .*Apps to check/u })
+    .getByRole("button", { name: "Remove filter Status Needs attention" })
     .click();
   await expect(page).not.toHaveURL(/attention/u);
 });

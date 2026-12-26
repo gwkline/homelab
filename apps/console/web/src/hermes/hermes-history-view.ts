@@ -116,7 +116,7 @@ export const HermesHistory = <M>(
     .attrs({ "aria-labelledby": "hermes-recent-runs" })
     .class("hermes-history")
     .children(
-      h.h2.attrs({ id: "hermes-recent-runs" }).children("Recent runs"),
+      h.h3.attrs({ id: "hermes-recent-runs" }).children("Recent runs"),
       state === "connecting" &&
         h.p.attrs({ role: "status" }).children("Loading Hermes runs…"),
       state === "down" &&
