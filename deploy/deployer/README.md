@@ -1,6 +1,6 @@
 # deployer
 
-Continuous delivery for this repo's workloads. A CronJob in `agents` runs [the Effect deployer](src/deploy.ts) every 3 minutes. Both CronJobs still run Node.js bundles from their pinned ops image. The [ops Dockerfile](../../images/ops/Dockerfile) builds standalone Bun executables for the next image.
+Continuous delivery for this repo's workloads. A CronJob in `agents` runs [the Effect deployer](src/deploy.ts) every 3 minutes. The checked-in CronJobs run standalone Bun executables from the pinned [ops image](../../images/ops/Dockerfile): `/usr/local/lib/deployer/deploy` and `/usr/local/lib/deployer/rollback`.
 
 ## Each pass
 
@@ -39,7 +39,7 @@ The deployer writes no RBAC. Writing Roles needs `escalate`/`bind`, which would 
 
 - **Anything else in a target base the deployer doesn't own** (Services, PVCs, ClusterRoles): apply the base, or use the same [app stack command](../../tools/apps-iac/README.md) with the relevant kinds. Leave `APPS_INCLUDE_DEPLOYER_TARGETS` unset to avoid overwriting deployer-owned objects.
 
-For the Bun cutover, save the currently applied render and record the actual ops image digest used by each CronJob's last successful pod. Once the new ops image is published and `ci` and `e2e` are green on `main`, update the digest and commands together in `manifests.ts` and both CronJob YAMLs. Use `/usr/local/lib/deployer/deploy` and `/usr/local/lib/deployer/rollback` directly. The old digest lacks those executables, and the new image lacks the Node.js bundles. Suspend both CronJobs and let existing Jobs finish before applying the updated base; restore their prior suspension settings afterward.
+Before applying the Bun cutover, wait for `ci` and `e2e` to be green on `main`, save the currently applied render, and record the actual ops image digest used by each CronJob's last successful pod. Apply the new image digest and commands together: the old image lacks the Bun executables, and the new image lacks the Node.js bundles. Suspend both CronJobs and let existing Jobs finish before applying the updated base; restore their prior suspension settings afterward.
 
 ## Kill switch
 
