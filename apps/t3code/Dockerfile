@@ -19,9 +19,10 @@ FROM build AS t3code-tools
 COPY packages/process/ packages/process/
 COPY tools/workspace/src/ tools/workspace/src/
 COPY tools/t3code/ tools/t3code/
-RUN ./node_modules/.bin/esbuild tools/t3code/init-workspace-cli.ts --bundle --platform=node --target=node24 --format=esm --outfile=/init-workspace.mjs \
-  && ./node_modules/.bin/esbuild tools/t3code/inhibit-stub.ts --bundle --platform=node --target=node24 --format=esm --outfile=/systemd-inhibit.mjs \
-  && ./node_modules/.bin/esbuild tools/t3code/docker-port-client.mjs --bundle --platform=node --target=node24 --format=esm --outfile=/docker-port-client.mjs
+RUN --mount=type=bind,from=bun,source=/usr/local/bin/bun,target=/usr/local/bin/bun \
+  bun build --compile tools/t3code/init-workspace-cli.ts --outfile /init-workspace \
+  && bun build --compile tools/t3code/inhibit-stub.ts --outfile /systemd-inhibit \
+  && bun build --compile tools/t3code/docker-port-client.mjs --outfile /docker-port-client
 COPY tools/fetch-pinned/src/ tools/fetch-pinned/src/
 RUN ./node_modules/.bin/esbuild tools/fetch-pinned/src/main.ts --bundle --platform=node --target=node24 --format=esm --outfile=/fetch-pinned.mjs
 
@@ -123,10 +124,9 @@ COPY apps/shared/skills-lib.sh /usr/local/lib/skills-lib.sh
 COPY --from=skills-build --chown=0:0 --chmod=0555 /src/tools/skills/dist/main.mjs /usr/local/lib/skills-sync/main.mjs
 COPY --from=guard-build /guard/ /usr/local/lib/work-resource-guard/
 COPY apps/shared/work-resource-guard-profile.sh /etc/profile.d/work-resource-guard.sh
-COPY --from=t3code-tools --chmod=0555 /init-workspace.mjs /systemd-inhibit.mjs /usr/local/lib/
-COPY --from=t3code-tools /docker-port-client.mjs /usr/local/lib/
-RUN ln -s /usr/local/lib/init-workspace.mjs /usr/local/bin/init-workspace \
-  && ln -s /usr/local/lib/systemd-inhibit.mjs /usr/local/bin/systemd-inhibit \
+COPY --from=t3code-tools --chmod=0555 /init-workspace /systemd-inhibit /docker-port-client /usr/local/lib/
+RUN ln -s /usr/local/lib/init-workspace /usr/local/bin/init-workspace \
+  && ln -s /usr/local/lib/systemd-inhibit /usr/local/bin/systemd-inhibit \
   && /usr/local/bin/systemd-inhibit --what=sleep /bin/echo inhibit-smoke-ok \
   && ln -s /usr/local/lib/work-resource-guard/launch /usr/local/bin/work-resource-guard \
   && ln -s /usr/local/lib/work-resource-guard/launch /usr/local/bin/install-work-build-shims
