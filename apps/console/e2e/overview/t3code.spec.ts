@@ -1,13 +1,9 @@
+import type { Page } from "playwright/test";
 import { expect } from "playwright/test";
 
 import { test } from "../parity/harness.ts";
 
-test("a prompt opens a draft on the selected T3 Code runtime", async ({
-  console,
-  page,
-}) => {
-  const host = "t3code-desktop-0.tailtest.example";
-  const draft = "Review #5 & report back 🧪\nKeep x+y as written.";
+const addRuntimeIngress = async (page: Page, name: string, host: string) => {
   const runtimeIngress = {
     ingress: {
       backends: [],
@@ -15,7 +11,7 @@ test("a prompt opens a draft on the selected T3 Code runtime", async ({
       hostname: host,
       hosts: [host],
       ingressClass: "tailscale",
-      name: "t3code-desktop-0",
+      name,
       namespace: "agents",
       tags: [],
     },
@@ -34,13 +30,28 @@ test("a prompt opens a draft on the selected T3 Code runtime", async ({
       )
     );
   });
+};
+
+test("a prompt opens a draft on the selected T3 Code runtime", async ({
+  console,
+  page,
+}) => {
+  const host = "t3code-desktop-0.tailtest.example";
+  const draft = "Review #5 & report back 🧪\nKeep x+y as written.";
+  await addRuntimeIngress(page, "t3code-desktop-0", host);
   const context = page.context();
   await context.route(`https://${host}/new?*`, (route) =>
     route.fulfill({ body: "T3 Code fixture destination" })
   );
   await page.goto(`${console.url}/t3code`);
+  await expect(page.getByRole("heading", { name: "Apps" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "T3 Code" })).toHaveAttribute(
+    "aria-expanded",
+    "true"
+  );
+  const tools = page.getByRole("region", { name: "T3 Code" });
   const prompt = page.getByRole("textbox", { name: "New thread prompt" });
-  const launch = page.getByRole("link", {
+  const launch = tools.getByRole("link", {
     name: `Open draft in ${host} (new tab)`,
   });
   await expect(prompt).toBeEditable();
@@ -61,7 +72,7 @@ test("a prompt opens a draft on the selected T3 Code runtime", async ({
   await prompt.fill(draft);
   await expect(prompt).not.toHaveAttribute("aria-invalid");
   await expect(
-    page.getByRole("link", { name: `Open ${host} (new tab)` })
+    tools.getByRole("link", { name: `Open ${host} (new tab)` })
   ).toHaveAttribute("href", `https://${host}`);
   const popupPromise = page.waitForEvent("popup");
   await launch.click();
@@ -72,4 +83,70 @@ test("a prompt opens a draft on the selected T3 Code runtime", async ({
   expect(url.pathname).toBe("/new");
   expect(url.searchParams.get("prompt")).toBe(draft);
   await expect(prompt).toHaveValue(draft);
+});
+
+test("starts a draft inline and keeps runtime tools available after filtering", async ({
+  console,
+  page,
+}) => {
+  const host = "t3code-0.tailtest.example";
+  const runtime = {
+    created: "2026-01-01T00:00:00Z",
+    desiredReplicas: 1,
+    name: "t3code",
+    namespace: "agents",
+    readyReplicas: 1,
+  };
+  await addRuntimeIngress(page, "t3code-0", host);
+  await page.routeWebSocket("**/rpc/workloads", (socket) => {
+    const upstream = socket.connectToServer();
+    upstream.onMessage((frame) =>
+      socket.send(
+        typeof frame === "string"
+          ? frame.replaceAll(
+              '"statefulSets":[{',
+              `"statefulSets":[${JSON.stringify(runtime)},{`
+            )
+          : frame
+      )
+    );
+  });
+  await page.goto(`${console.url}/workloads`);
+  const row = page
+    .getByRole("list", { exact: true, name: "Apps" })
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("link", { exact: true, name: "T3 Code" }) });
+  await expect(
+    row.getByRole("link", { name: `Open ${host} (new tab)` })
+  ).toHaveAttribute("href", `https://${host}`);
+  const thread = row.getByRole("button", { name: "New thread" });
+  await expect(thread).toHaveAttribute("aria-expanded", "false");
+  await thread.click();
+  const prompt = row.getByRole("textbox", { name: "New thread prompt" });
+  const launch = row.getByRole("link", {
+    name: `Open draft in ${host} (new tab)`,
+  });
+  await expect(launch).toHaveCount(0);
+  await prompt.fill("x".repeat(8001));
+  await expect(prompt).toHaveAttribute("aria-invalid", "true");
+  await expect(launch).toHaveCount(0);
+  await prompt.fill("Review #5");
+  await expect(launch).toHaveAttribute(
+    "href",
+    `https://${host}/new?prompt=Review+%235`
+  );
+  await thread.click();
+  await expect(prompt).toBeHidden();
+
+  await page
+    .getByRole("textbox", { name: "Search workloads" })
+    .fill("no such app");
+  await expect(
+    page.getByText("No matching apps. Try clearing a filter.")
+  ).toBeVisible();
+  await page.getByRole("button", { name: "T3 Code" }).click();
+  const tools = page.getByRole("region", { name: "T3 Code" });
+  await expect(
+    tools.getByRole("link", { name: `Open ${host} (new tab)` })
+  ).toBeVisible();
 });

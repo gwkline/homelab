@@ -49,6 +49,36 @@ for (const [path, query, property] of [
   });
 }
 
+test("edits Needs attention in the filter menu without losing the search or sort", async ({
+  console,
+  page,
+}) => {
+  await page.goto(
+    `${console.url}/workloads?state=attention%3Donly%26filter%3Dknowledge%26sort%3Dage`
+  );
+  const edit = page.getByRole("button", {
+    name: "Edit filter Status Needs attention",
+  });
+  await edit.press("Enter");
+  const attention = page.getByRole("checkbox", { name: "Needs attention" });
+  await expect(attention).toBeFocused();
+  await expect(attention).toBeChecked();
+  await attention.press("Space");
+  await expect(edit).toHaveCount(0);
+  await expect(page).not.toHaveURL(/attention/u);
+  await expect(page).toHaveURL(/filter%3Dknowledge%26sort%3Dage/u);
+  await attention.check();
+  await expect(edit).toBeVisible();
+  await expect(page).toHaveURL(/attention%3Donly/u);
+  await page.keyboard.press("Escape");
+  await page
+    .getByRole("button", { name: "Edit filter Search knowledge" })
+    .click();
+  await expect(
+    page.getByRole("textbox", { name: "Search workloads" })
+  ).toBeFocused();
+});
+
 test("find a property and choose a value with the keyboard", async ({
   console,
   page,

@@ -2,7 +2,6 @@ import { HermesTask, maxHermesPrompt } from "@homelab/api/actions";
 import type { ActionError } from "@homelab/api/actions";
 import { Button } from "@homelab/design/Button";
 import { ConfirmDialog } from "@homelab/design/Dialog";
-import { PageLayout } from "@homelab/design/PageLayout";
 import { Schema } from "effect";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
@@ -29,7 +28,7 @@ const Page = Html.component({
     feedback: Schema.NullOr(Schema.String),
     pending: Schema.NullOr(HermesTask),
   }),
-  name: "HermesPage",
+  name: "HermesPanel",
   queries: { runs: { args: () => ({}), query: ListHermesRuns } },
 });
 
@@ -62,7 +61,7 @@ const submissionFailure = (
   }
 };
 
-const HermesPage = Page.make({
+const HermesPanel = Page.make({
   init: () => ({ busy: false, draft: "", feedback: null, pending: null }),
   update: {
     Cancel: ($) => $.evolve({ pending: null }),
@@ -109,13 +108,16 @@ const HermesPage = Page.make({
     const startDisabled = state === "denied" || busy;
     const rerunDisabled = state !== "live" || busy;
     const label = pending?._tag === "Rerun" ? "Re-run task" : "Start task";
-    return PageLayout(h, {
-      body: h.div.class("hermes-control").children(
+    return h.section
+      .class("apps-tool-panel", "hermes-control")
+      .attrs({ "aria-labelledby": "apps-hermes-title" })
+      .children(
+        h.h2.attrs({ id: "apps-hermes-title" }).children("Hermes"),
         h.section
           .attrs({ "aria-labelledby": "hermes-new-task" })
           .class("hermes-compose")
           .children(
-            h.h2.attrs({ id: "hermes-new-task" }).children("New task"),
+            h.h3.attrs({ id: "hermes-new-task" }).children("New task"),
             h.div.class("field").children(
               h.label
                 .attrs({ for: "hermes-prompt" })
@@ -182,13 +184,10 @@ const HermesPage = Page.make({
             open: true,
             title: label,
           })
-      ),
-      layout: "collection",
-      title: "Hermes",
-    });
+      );
   },
 });
 
-export const HermesPageLive = HermesPage.pipe(
+export const HermesPanelLive = HermesPanel.pipe(
   Component.provide(HermesServices)
 );
