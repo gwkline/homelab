@@ -97,10 +97,19 @@ export const photoAlbum = (album: typeof Album.Type): PhotoAlbum => ({
 export const decodeFixtureBody = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
     Schema.Struct({
-      albumIds: Schema.optional(Schema.Array(Schema.String)),
       cursor: Schema.optional(Schema.String),
+      filter: Schema.optional(
+        Schema.Struct({
+          albumIds: Schema.optional(
+            Schema.Struct({ any: Schema.Array(Schema.String) })
+          ),
+          isFavorite: Schema.optional(Schema.Struct({ eq: Schema.Boolean })),
+          originalFileName: Schema.optional(
+            Schema.Struct({ like: Schema.String })
+          ),
+        })
+      ),
       isFavorite: Schema.optional(Schema.Boolean),
-      originalFileName: Schema.optional(Schema.String),
       size: Schema.optional(Schema.Finite),
     })
   )

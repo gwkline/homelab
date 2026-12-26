@@ -49,22 +49,29 @@ const problem = (state: keyof typeof statusOf) =>
 const albums = (immich: ImmichConnection) =>
   readJson(immich, HttpClientRequest.get("/albums"), Schema.Array(Album));
 
+// The structured search shape: Immich pages only this one by cursor, rejects
+// it when mixed with the older flat fields, and includes trash unless told not.
+const searchFilter = (query: typeof AssetQuery.Type) => ({
+  trashedAt: { eq: null },
+  ...(query.q ? { originalFileName: { like: query.q } } : {}),
+  ...(query.favorite ? { isFavorite: { eq: true } } : {}),
+  // An album shows all of its members; elsewhere archived and hidden
+  // items stay out, as they do in Immich's own timeline.
+  ...(query.album
+    ? { albumIds: { any: [query.album] } }
+    : { visibility: { eq: "timeline" } }),
+});
+
 const assets = (immich: ImmichConnection, query: typeof AssetQuery.Type) =>
   readJson(
     immich,
     HttpClientRequest.post("/search/metadata").pipe(
       HttpClientRequest.bodyJsonUnsafe({
-        order: "desc",
+        filter: searchFilter(query),
+        orderBy: { direction: "desc", field: "fileCreatedAt" },
         size: pageSize,
         withExif: true,
         ...(query.cursor ? { cursor: query.cursor } : {}),
-        ...(query.q ? { originalFileName: query.q } : {}),
-        ...(query.favorite ? { isFavorite: true } : {}),
-        // An album shows all of its members; elsewhere archived and hidden
-        // items stay out, as they do in Immich's own timeline.
-        ...(query.album
-          ? { albumIds: [query.album] }
-          : { visibility: "timeline" }),
       })
     ),
     SearchResponse

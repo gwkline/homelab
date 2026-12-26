@@ -94,12 +94,13 @@ const fixtureClient = () => {
   const assets = Array.from({ length: assetCount }, (_, i) => makeAsset(i));
 
   const search = (body: Body) => {
-    const members = body.albumIds && albumMembers.get(body.albumIds[0] ?? "");
-    const needle = body.originalFileName?.toLowerCase() ?? "";
+    const { albumIds, isFavorite, originalFileName } = body.filter ?? {};
+    const members = albumIds && albumMembers.get(albumIds.any[0] ?? "");
+    const needle = originalFileName?.like.toLowerCase() ?? "";
     const found = assets.filter(
       (asset) =>
-        (!body.albumIds || members?.includes(asset.id)) &&
-        (!body.isFavorite || asset.isFavorite) &&
+        (!albumIds || members?.includes(asset.id)) &&
+        (!isFavorite || asset.isFavorite === isFavorite.eq) &&
         asset.originalFileName.toLowerCase().includes(needle)
     );
     const from = Number(body.cursor ?? 0);
