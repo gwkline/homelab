@@ -253,10 +253,14 @@ test("an unchanged manifest keeps its revision", () =>
   ));
 
 test("a confirmed revision is settled only while every replica runs", () => {
-  const live = (status: object, synced = "a") =>
-    JSON.stringify({
+  const live = (status: object, hash = "h1") =>
+    stringify({
       metadata: {
-        annotations: { "deployer.homelab/synced-revision": synced },
+        annotations: {
+          "deployer.homelab/hash": hash,
+          "deployer.homelab/synced-hash": "h1",
+          "deployer.homelab/synced-revision": "a",
+        },
         generation: 2,
       },
       spec: { replicas: 1 },
@@ -270,6 +274,7 @@ test("a confirmed revision is settled only while every replica runs", () => {
   };
   assert.equal(settled("a", live(ready)), true);
   assert.equal(settled("b", live(ready)), false);
+  assert.equal(settled("a", live(ready, "h2")), false);
   assert.equal(settled("a", live({ ...ready, readyReplicas: 0 })), false);
   assert.equal(settled("a", live({ ...ready, observedGeneration: 1 })), false);
   assert.equal(
@@ -316,3 +321,47 @@ test("unchanged HEAD is rechecked within the anonymous API budget", () => {
   assert.equal(due(60, low, "next"), false);
   assert.equal(due(180, low, "next"), true);
 });
+
+test("a rebuilt image at the same commit is recorded again", () =>
+  Effect.runPromise(
+    Effect.gen(function* rebuilt() {
+      const revision = "a".repeat(40);
+      const confirm = (image: string, annotations: object) =>
+        goodRolloutPatch(
+          revision,
+          "2026-01-01T00:00:00Z",
+          stringify({
+            metadata: { annotations, resourceVersion: "1" },
+            spec: { template: { spec: { containers: [{ image }] } } },
+          })
+        );
+      const first = yield* confirm("app@sha256:1", {
+        "deployer.homelab/hash": "h1",
+        "deployer.homelab/revision": revision,
+      });
+      const synced = {
+        ...parse(first.stdout).metadata.annotations,
+        "deployer.homelab/revision": revision,
+      };
+      const same = yield* confirm("app@sha256:1", {
+        ...synced,
+        "deployer.homelab/hash": "h1",
+      });
+      assert.equal(same.stdout, "");
+      const next = yield* confirm("app@sha256:2", {
+        ...synced,
+        "deployer.homelab/hash": "h2",
+      });
+      const recorded = parse(next.stdout).metadata.annotations;
+      assert.equal(recorded["deployer.homelab/synced-hash"], "h2");
+      const history = parse(recorded["deployer.homelab/history"]);
+      assert.equal(
+        history.good.template.spec.containers[0].image,
+        "app@sha256:2"
+      );
+      assert.equal(
+        history.previous.template.spec.containers[0].image,
+        "app@sha256:1"
+      );
+    })
+  ));

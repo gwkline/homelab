@@ -148,6 +148,7 @@ const HistoryAnnotation = "deployer.homelab/history";
 const IntentAnnotation = "deployer.homelab/intent";
 const HashAnnotation = "deployer.homelab/hash";
 const SyncedRevisionAnnotation = "deployer.homelab/synced-revision";
+const SyncedHashAnnotation = "deployer.homelab/synced-hash";
 const decodeObject = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.JsonObject)
 );
@@ -258,7 +259,10 @@ export const keepRevision = (object: KubeObject, live: string): KubeObject => {
     : object;
 };
 
-/** True when this revision was already confirmed and every replica still runs. */
+/**
+ * True when this revision and manifest were already confirmed and every replica
+ * still runs. A rebuilt image changes the manifest without a new revision.
+ */
 export const settled = (revision: string, live: string) => {
   const current = liveWorkload(live);
   if (current._tag === "None") {
@@ -268,6 +272,8 @@ export const settled = (revision: string, live: string) => {
   const replicas = spec?.replicas ?? 1;
   return (
     metadata.annotations?.[SyncedRevisionAnnotation] === revision &&
+    metadata.annotations[SyncedHashAnnotation] ===
+      metadata.annotations[HashAnnotation] &&
     status?.observedGeneration === metadata.generation &&
     (status?.replicas ?? 0) === replicas &&
     (status?.updatedReplicas ?? 0) === replicas &&
@@ -317,7 +323,12 @@ export const goodRolloutPatch = Effect.fnUntraced(
     const good = yield* decodeOptionalObject(history.good ?? null);
     const pod = yield* rolloutTemplate(yield* decodeJsonObject(workload.spec));
     const unchanged = isDeepStrictEqual(good?.template ?? null, pod);
-    if (unchanged && existing[SyncedRevisionAnnotation] === revision) {
+    const hash = existing[HashAnnotation];
+    if (
+      unchanged &&
+      existing[SyncedRevisionAnnotation] === revision &&
+      existing[SyncedHashAnnotation] === hash
+    ) {
       return { exitCode: 0, stderr: "", stdout: "" };
     }
     const next = unchanged
@@ -336,6 +347,7 @@ export const goodRolloutPatch = Effect.fnUntraced(
           [HistoryAnnotation]: encodedHistory,
           "deployer.homelab/synced-at": at,
           [SyncedRevisionAnnotation]: revision,
+          ...(hash ? { [SyncedHashAnnotation]: hash } : {}),
         },
       },
     });
