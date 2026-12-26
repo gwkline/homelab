@@ -10,6 +10,7 @@ export const UptimeFilters = (
   {
     infra,
     q = "",
+    sort,
     status = "",
   }: Extract<AppRoute, { _tag: "Uptime" }>["search"]
 ) => {
@@ -24,6 +25,20 @@ export const UptimeFilters = (
         ? [{ id: "infra", label: "Infrastructure", value: "Shown" }]
         : []),
     ],
+    display: h.select
+      .class("uptime-sort")
+      .attrs({ "aria-label": "Sort services" })
+      .value(sort ?? "")
+      .on("change", ({ value }) =>
+        value === "name" || value === "uptime"
+          ? Message.SelectedSort({ sort: value })
+          : Message.SelectedSort({})
+      )
+      .children(
+        h.option.attrs({ value: "" }).children("Sort: Needs attention"),
+        h.option.attrs({ value: "name" }).children("Service name"),
+        h.option.attrs({ value: "uptime" }).children("Lowest uptime")
+      ),
     filters: h.div.class("uptime-filter").children(
       h.label.class("uptime-filter").children(
         h.span.children("Current status"),
@@ -70,7 +85,7 @@ export const UptimeFilters = (
         : Message.SelectedStatus({ status: "" });
     },
     onSearch: (value) => Message.UpdatedSearch({ value }),
-    placeholder: "Search by service or namespace",
+    placeholder: "Search services…",
     search: q,
   });
 };
