@@ -1,4 +1,5 @@
 import { Machine } from "@homelab/domain/machine";
+import { MachineFleetSnapshot } from "@homelab/domain/machine-fleet";
 import { Pod, PodSummary } from "@homelab/domain/pod";
 import { SeriesPoint } from "@homelab/domain/series";
 import { Schema } from "effect";
@@ -132,6 +133,20 @@ export class MachineHistoryError extends Schema.TaggedError<MachineHistoryError>
   { machine: Schema.String }
 ) {}
 
+export const FleetSnapshotResponse = Schema.Struct({
+  checkedAt: Schema.String,
+  message: Schema.NullOr(Schema.String),
+  snapshot: Schema.NullOr(MachineFleetSnapshot),
+  status: Schema.Literals([
+    "unconfigured",
+    "ok",
+    "stale",
+    "malformed",
+    "unreadable",
+  ]),
+});
+export type FleetSnapshotResponse = typeof FleetSnapshotResponse.Type;
+
 // The panel's machine contract, one RpcGroup shared by server and
 // client. Every stream element replaces the entry value: the server
 // folds Kubernetes and metrics once and pushes whole envelopes.
@@ -158,5 +173,6 @@ export const MachinesRpcs = RpcGroup.make(
     error: MachineHistoryError,
     payload: { machine: Schema.String },
     success: MachineLoad,
-  })
+  }),
+  Rpc.make("GetMachineFleetSnapshot", { success: FleetSnapshotResponse })
 );

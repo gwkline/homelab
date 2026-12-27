@@ -1190,8 +1190,14 @@ const scopeFixtures: readonly [
   [
     ["packages/pg/src/live.ts"],
     {
+      console: true,
       knowledgePostgres: true,
-      workspaces: ["apps/knowledge", "models/factory", "packages/pg"],
+      workspaces: [
+        "apps/console",
+        "apps/knowledge",
+        "models/factory",
+        "packages/pg",
+      ],
     },
   ],
   [["packages/config/src/index.ts"], { workspaces: ["packages/config"] }],
@@ -1204,12 +1210,14 @@ const scopeFixtures: readonly [
       workspaces: [
         "apps/console",
         "apps/knowledge",
+        "deploy/deployer",
         "packages/api",
         "packages/domain",
         "packages/fixtures",
         "packages/k8s",
         "packages/knowledge-client",
         "packages/victoriametrics",
+        "tools/apps-iac",
       ],
     },
   ],

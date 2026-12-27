@@ -1,0 +1,314 @@
+{
+  "schemaVersion": "1",
+  "generatedAt": "2026-12-01T10:00:00Z",
+  "maxAgeSeconds": 315360000,
+  "hosts": [
+    {
+      "id": "server",
+      "declaredRole": "control-plane-server",
+      "actualRole": "control-plane-server",
+      "availability": "always-on",
+      "enrollment": "enrolled",
+      "draining": false,
+      "lastSeenAt": "2026-12-01T09:59:00Z",
+      "modelEligibility": {
+        "status": "ineligible",
+        "reason": "Reserved for control-plane duties."
+      },
+      "compute": {
+        "allocatableCpuCores": 6,
+        "requestedCpuCores": 3.5,
+        "allocatableMemoryBytes": 12884901888,
+        "requestedMemoryBytes": 6442450944,
+        "gpu": {
+          "installed": false,
+          "model": null,
+          "allocatableDevices": 0,
+          "availableVramBytes": "unknown"
+        }
+      },
+      "storage": {
+        "system": {
+          "usedBytes": 17179869184,
+          "capacityBytes": 68719476736,
+          "freeBytes": 51539607552
+        },
+        "scratch": {
+          "usedBytes": "unknown",
+          "capacityBytes": "unknown",
+          "freeBytes": "unknown"
+        },
+        "physicalVolumes": {
+          "usedBytes": "unknown",
+          "capacityBytes": "unknown",
+          "freeBytes": "unknown"
+        },
+        "pvcs": {
+          "usedBytes": 4294967296,
+          "capacityBytes": 8589934592,
+          "freeBytes": 4294967296
+        }
+      },
+      "offlineImpact": {
+        "assessedAt": "2026-12-01T09:58:00Z",
+        "confirmedSurvivors": [],
+        "singleHostOrPinnedOutages": [
+          {
+            "name": "Cluster API",
+            "kind": "service",
+            "reason": "The only voting server is on this host."
+          }
+        ],
+        "capacityBlockers": [],
+        "dependentRoutes": [
+          {
+            "name": "Console",
+            "kind": "route",
+            "reason": "The route needs the cluster API for live updates.",
+            "targetHref": "/uptime"
+          }
+        ],
+        "unknowns": [],
+        "sameHostReplicas": [],
+        "quorumImpact": {
+          "status": "quorum-loss",
+          "summary": "Taking the only voting server offline removes API quorum.",
+          "votingServersRemaining": 0,
+          "votingServersTotal": 1
+        },
+        "maintenanceBlockers": [
+          {
+            "code": "SINGLE_VOTER",
+            "summary": "No second voting server is available.",
+            "observedAt": "2026-12-01T09:57:00Z"
+          }
+        ]
+      }
+    },
+    {
+      "id": "agent-1",
+      "declaredRole": "worker",
+      "actualRole": "worker",
+      "availability": "opportunistic",
+      "enrollment": "enrolled",
+      "draining": false,
+      "lastSeenAt": "2026-12-01T09:59:00Z",
+      "modelEligibility": {
+        "status": "unknown",
+        "reason": "Available GPU memory has not been verified."
+      },
+      "compute": {
+        "allocatableCpuCores": 14,
+        "requestedCpuCores": 4.5,
+        "allocatableMemoryBytes": 30064771072,
+        "requestedMemoryBytes": 8589934592,
+        "gpu": {
+          "installed": true,
+          "model": "Synthetic GPU",
+          "allocatableDevices": 1,
+          "availableVramBytes": "unknown"
+        }
+      },
+      "storage": {
+        "system": {
+          "usedBytes": 34359738368,
+          "capacityBytes": 137438953472,
+          "freeBytes": 103079215104
+        },
+        "scratch": {
+          "usedBytes": 8589934592,
+          "capacityBytes": 34359738368,
+          "freeBytes": 25769803776
+        },
+        "physicalVolumes": {
+          "usedBytes": 21474836480,
+          "capacityBytes": 85899345920,
+          "freeBytes": 64424509440
+        },
+        "pvcs": {
+          "usedBytes": "unknown",
+          "capacityBytes": "unknown",
+          "freeBytes": "unknown"
+        }
+      },
+      "offlineImpact": {
+        "assessedAt": "2026-12-01T09:58:00Z",
+        "confirmedSurvivors": [
+          {
+            "name": "Cluster API",
+            "kind": "service",
+            "reason": "The voting server is on a different host."
+          }
+        ],
+        "singleHostOrPinnedOutages": [
+          {
+            "name": "Build cache",
+            "kind": "storage",
+            "reason": "The local volume does not move with the workload.",
+            "targetHref": "/storage"
+          }
+        ],
+        "capacityBlockers": [
+          {
+            "name": "Model jobs",
+            "kind": "workload",
+            "reason": "No alternative usable GPU capacity has been verified."
+          }
+        ],
+        "dependentRoutes": [],
+        "unknowns": [
+          {
+            "name": "Model job recovery",
+            "kind": "unknown",
+            "reason": "No failover run has verified recovery."
+          }
+        ],
+        "sameHostReplicas": [
+          {
+            "workload": "Build cache",
+            "replicaCount": 2,
+            "detail": "Both replicas are placed on this same host."
+          }
+        ],
+        "quorumImpact": {
+          "status": "single-server-risk",
+          "summary": "This worker is not a voter. The cluster still has just one voting server.",
+          "votingServersRemaining": 1,
+          "votingServersTotal": 1
+        },
+        "maintenanceBlockers": [
+          {
+            "code": "LOCAL_VOLUME_PIN",
+            "summary": "The build cache is pinned to local storage.",
+            "observedAt": "2026-12-01T09:57:00Z"
+          }
+        ]
+      }
+    },
+    {
+      "id": "agent-2",
+      "declaredRole": "control-plane-server",
+      "actualRole": "worker",
+      "availability": "always-on",
+      "enrollment": "enrolled",
+      "draining": false,
+      "lastSeenAt": "2026-12-01T09:59:00Z",
+      "modelEligibility": {
+        "status": "verified",
+        "reason": "Verified for the synthetic CPU model profile."
+      },
+      "compute": {
+        "allocatableCpuCores": "unknown",
+        "requestedCpuCores": "unknown",
+        "allocatableMemoryBytes": "unknown",
+        "requestedMemoryBytes": "unknown",
+        "gpu": {
+          "installed": "unknown",
+          "model": null,
+          "allocatableDevices": "unknown",
+          "availableVramBytes": "unknown"
+        }
+      },
+      "storage": {
+        "system": {
+          "usedBytes": "unknown",
+          "capacityBytes": "unknown",
+          "freeBytes": "unknown"
+        },
+        "scratch": {
+          "usedBytes": "unknown",
+          "capacityBytes": "unknown",
+          "freeBytes": "unknown"
+        },
+        "physicalVolumes": {
+          "usedBytes": "unknown",
+          "capacityBytes": "unknown",
+          "freeBytes": "unknown"
+        },
+        "pvcs": {
+          "usedBytes": "unknown",
+          "capacityBytes": "unknown",
+          "freeBytes": "unknown"
+        }
+      },
+      "offlineImpact": {
+        "assessedAt": "2026-12-01T09:58:00Z",
+        "confirmedSurvivors": [],
+        "singleHostOrPinnedOutages": [],
+        "capacityBlockers": [],
+        "dependentRoutes": [],
+        "unknowns": [],
+        "sameHostReplicas": [],
+        "quorumImpact": {
+          "status": "unknown",
+          "summary": "No voting evidence has been published for this host.",
+          "votingServersRemaining": "unknown",
+          "votingServersTotal": "unknown"
+        },
+        "maintenanceBlockers": []
+      }
+    },
+    {
+      "id": "pending-desktop",
+      "declaredRole": "worker",
+      "actualRole": "unregistered",
+      "availability": "unknown",
+      "enrollment": "pending",
+      "draining": "unknown",
+      "lastSeenAt": null,
+      "modelEligibility": {
+        "status": "unknown"
+      },
+      "compute": {
+        "allocatableCpuCores": "unknown",
+        "requestedCpuCores": "unknown",
+        "allocatableMemoryBytes": "unknown",
+        "requestedMemoryBytes": "unknown",
+        "gpu": {
+          "installed": "unknown",
+          "model": null,
+          "allocatableDevices": "unknown",
+          "availableVramBytes": "unknown"
+        }
+      },
+      "storage": {
+        "system": {
+          "usedBytes": "unknown",
+          "capacityBytes": "unknown",
+          "freeBytes": "unknown"
+        },
+        "scratch": {
+          "usedBytes": "unknown",
+          "capacityBytes": "unknown",
+          "freeBytes": "unknown"
+        },
+        "physicalVolumes": {
+          "usedBytes": "unknown",
+          "capacityBytes": "unknown",
+          "freeBytes": "unknown"
+        },
+        "pvcs": {
+          "usedBytes": "unknown",
+          "capacityBytes": "unknown",
+          "freeBytes": "unknown"
+        }
+      },
+      "offlineImpact": {
+        "assessedAt": "2026-12-01T09:58:00Z",
+        "confirmedSurvivors": [],
+        "singleHostOrPinnedOutages": [],
+        "capacityBlockers": [],
+        "dependentRoutes": [],
+        "unknowns": [],
+        "sameHostReplicas": [],
+        "quorumImpact": {
+          "status": "unknown",
+          "summary": "No voting evidence has been published for this host.",
+          "votingServersRemaining": "unknown",
+          "votingServersTotal": "unknown"
+        },
+        "maintenanceBlockers": []
+      }
+    }
+  ]
+}

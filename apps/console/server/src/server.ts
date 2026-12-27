@@ -47,6 +47,7 @@ import {
   overviewEvidenceRpc,
 } from "./overview-evidence-rpc.ts";
 import type { OverviewEvidenceSource } from "./overview-evidence-rpc.ts";
+import { personalTravelRoutes } from "./personal/travel-route.ts";
 import { photosRoutes } from "./photos/immich-route.ts";
 import { ImmichLive } from "./photos/immich-upstream.ts";
 import { PodLogsRpcHandlers } from "./pod-logs-rpc.ts";
@@ -180,6 +181,7 @@ const consoleLayer = (
     healthRoutes(fold),
     actionRoutes,
     photosRoutes(immich),
+    personalTravelRoutes,
     staticRoutes,
     tailnetHandshakeAuth,
     services,
