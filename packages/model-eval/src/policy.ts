@@ -55,14 +55,14 @@ export const resolveLoopback = (
             try: () => resolve(hostname),
           })
         : [{ address: hostname }];
-    const [first] = addresses;
-    if (!first || !addresses.every(({ address }) => loopback(address))) {
+    const ips = addresses.map(({ address }) => address);
+    if (ips.length === 0 || !ips.every(loopback)) {
       return yield* modelAdapterError("policy-denied");
     }
     return {
+      addresses: ips,
       host: url.host,
       hostname,
-      ip: first.address,
       port: url.port,
       protocol: url.protocol,
     };

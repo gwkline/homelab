@@ -114,6 +114,39 @@ it.live(
     )
 );
 
+it.live(
+  "falls back after a loopback connect failure without retrying HTTP errors",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fixture = yield* httpFixture;
+        const host = `model-fixture.invalid:${fixture.port}`;
+        const adapter = makeOpenAiLoopbackAdapter({
+          baseUrl: `http://${host}`,
+          identity: fixtureIdentity,
+          resolveAddresses: () =>
+            Promise.resolve([
+              { address: "::1" },
+              { address: "127.0.0.1" },
+              { address: "127.0.0.1" },
+            ]),
+        });
+        const result = yield* adapter.generate(
+          syntheticRequest("synthetic: say cobalt")
+        );
+        assert.equal(result.text, "cobalt-asteroid");
+        const unavailable = yield* Effect.flip(
+          adapter.generate(syntheticRequest("synthetic: http-error"))
+        );
+        assert.equal(unavailable.status, 503);
+        assert.lengthOf(fixture.posted, 2);
+        assert.isTrue(
+          fixture.posted.every(({ headers }) => headers.host === host)
+        );
+      })
+    )
+);
+
 it.live("recognizes only IPv6 loopback and mapped 127/8 addresses", () =>
   Effect.gen(function* () {
     for (const ip of [
@@ -126,7 +159,7 @@ it.live("recognizes only IPv6 loopback and mapped 127/8 addresses", () =>
         "http://model-fixture.invalid",
         () => Promise.resolve([{ address: ip }])
       );
-      assert.equal(destination.ip, ip);
+      assert.deepEqual(destination.addresses, [ip]);
     }
     for (const ip of [
       "::",

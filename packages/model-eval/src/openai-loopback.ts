@@ -54,8 +54,13 @@ const WireResponse = Schema.fromJsonString(
 
 type Destination = Effect.Success<ReturnType<typeof resolveLoopback>>;
 
-const post = (destination: Destination, body: string, maxOutputBytes: number) =>
-  Effect.callback<Buffer, ModelAdapterError>((resume, signal) => {
+const post = (
+  destination: Destination,
+  ip: string,
+  body: string,
+  maxOutputBytes: number
+) =>
+  Effect.callback<Buffer | undefined, ModelAdapterError>((resume, signal) => {
     const reject = (error: ModelAdapterError) => resume(Effect.fail(error));
     const networkFailure = () => reject(modelAdapterError("network"));
     const send = destination.protocol === "https:" ? httpsRequest : httpRequest;
@@ -69,7 +74,7 @@ const post = (destination: Destination, body: string, maxOutputBytes: number) =>
           "Content-Type": "application/json",
           Host: destination.host,
         },
-        hostname: destination.ip,
+        hostname: ip,
         method: "POST",
         path: "/v1/chat/completions",
         port: destination.port,
@@ -109,8 +114,30 @@ const post = (destination: Destination, body: string, maxOutputBytes: number) =>
         );
       }
     );
-    request.once("error", networkFailure);
+    request.once("error", (error) => {
+      // Only retry a failed connect, never a request the server may have read.
+      if ("syscall" in error && error.syscall === "connect") {
+        resume(Effect.succeed(undefined));
+      } else {
+        networkFailure();
+      }
+    });
     request.end(body);
+  });
+
+const postLoopback = (
+  destination: Destination,
+  body: string,
+  maxOutputBytes: number
+) =>
+  Effect.gen(function* () {
+    for (const ip of destination.addresses) {
+      const bytes = yield* post(destination, ip, body, maxOutputBytes);
+      if (bytes !== undefined) {
+        return bytes;
+      }
+    }
+    return yield* modelAdapterError("network");
   });
 
 export const makeOpenAiLoopbackAdapter = ({
@@ -142,7 +169,7 @@ export const makeOpenAiLoopbackAdapter = ({
           return yield* modelAdapterError("invalid-request");
         }
         const destination = yield* resolveLoopback(baseUrl, resolveAddresses);
-        const bytes = yield* post(
+        const bytes = yield* postLoopback(
           destination,
           body,
           capabilities.maxOutputBytes
