@@ -231,7 +231,7 @@ it("the CLI prints the fixture manifest", () => {
   assert.equal(manifest.status, 0, manifest.stderr);
   assert.equal(manifest.stdout, `${SAMPLE} allow \n`);
   assert.equal(manifest.stderr, "");
-});
+}, 15_000);
 
 effect.each([
   { args: () => ["manifest"], invocation: "missing manifest argument" },

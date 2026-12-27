@@ -600,6 +600,11 @@ export const manifests = {
                 "write-like-gavin",
               ],
             },
+            {
+              key: "homelab.gwkline.io/ssd-headroom-managed",
+              operator: "NotIn",
+              values: ["true"],
+            },
           ],
         },
         policyTypes: ["Egress"],

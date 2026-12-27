@@ -11,6 +11,7 @@ COPY tools/host-ops/package.json tools/host-ops/
 COPY deploy/image-policy/package.json deploy/image-policy/
 RUN --mount=type=cache,target=/root/.bun/install/cache \
   bun install --frozen-lockfile --ignore-scripts --filter ./ --filter ./packages/process --filter ./tools/apps-iac
+COPY packages/domain/src/ packages/domain/src/
 COPY packages/process/src/ packages/process/src/
 COPY tools/apps-iac/src/deployer.ts tools/apps-iac/src/deployer-boundary.ts tools/apps-iac/src/objects.ts tools/apps-iac/src/
 COPY deploy/deployer/src/ deploy/deployer/src/
