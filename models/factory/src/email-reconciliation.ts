@@ -28,7 +28,7 @@ import type {
   OutcomeCorrection,
   ReconciliationCursor,
 } from "./reconciliation-store.ts";
-import type { Prediction } from "./records.ts";
+import type { Outcome, Prediction } from "./records.ts";
 import {
   evaluateEmailShadow,
   satisfiesAutoArchiveBoundary,
@@ -290,6 +290,7 @@ const applyManualCorrections = (
   corrections: readonly OutcomeCorrection[]
 ) => {
   const consumedCorrectionIds: string[] = [];
+  const correctedOutcomes: Outcome[] = [];
   const resolvedByPredictionId = new Map<string, ResolvedPrediction>();
   let confirmedFromHistory = 0;
   let confirmedFromManualCorrection = 0;
@@ -300,10 +301,16 @@ const applyManualCorrections = (
       resolvedByPredictionId.set(row.prediction.id, row);
       confirmedFromHistory += 1;
     } else {
+      const observedAt = Math.max(row.observedAt, override.correctedAt);
       resolvedByPredictionId.set(row.prediction.id, {
         actual: override.correctLabel,
-        observedAt: Math.max(row.observedAt, override.correctedAt),
+        observedAt,
         prediction: row.prediction,
+      });
+      correctedOutcomes.push({
+        label: override.correctLabel,
+        observedAt,
+        predictionId: row.prediction.id,
       });
       confirmedFromManualCorrection += 1;
       if (override.consumedAt === null) {
@@ -323,6 +330,11 @@ const applyManualCorrections = (
         observedAt: override.correctedAt,
         prediction,
       });
+      correctedOutcomes.push({
+        label: override.correctLabel,
+        observedAt: override.correctedAt,
+        predictionId: prediction.id,
+      });
       confirmedFromManualCorrection += 1;
       if (override.consumedAt === null) {
         consumedCorrectionIds.push(override.id);
@@ -334,6 +346,7 @@ const applyManualCorrections = (
     confirmedFromHistory,
     confirmedFromManualCorrection,
     consumedCorrectionIds,
+    correctedOutcomes,
     finalResolved: [...resolvedByPredictionId.values()],
     stillPending,
   };
@@ -700,6 +713,7 @@ export const runEmailReconciliation = Effect.fn(
       confirmedFromHistory,
       confirmedFromManualCorrection,
       consumedCorrectionIds,
+      correctedOutcomes,
       finalResolved,
       stillPending,
     } = applyManualCorrections(
@@ -809,10 +823,15 @@ export const runEmailReconciliation = Effect.fn(
       } satisfies EmailReconciliationResult;
     }
 
-    // Step 5: Atomic commit boundary — publish aggregate, mark corrections
-    // consumed, record audit, and advance durable cursor ONLY after commit.
+    // Step 5: Atomic commit boundary — persist corrected outcomes, publish
+    // aggregate, mark corrections consumed, record audit, and advance durable
+    // cursor ONLY after commit.
+    const outcomeStore = yield* OutcomeStore;
     const consumedCount = yield* stateStore.withCommitBoundary(
       Effect.gen(function* commitRun() {
+        for (const correctedOutcome of correctedOutcomes) {
+          yield* outcomeStore.overrideOutcome(correctedOutcome);
+        }
         const consumed =
           consumedCorrectionIds.length > 0
             ? yield* stateStore.markCorrectionsConsumed(

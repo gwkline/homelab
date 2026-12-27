@@ -42,6 +42,7 @@ interface OutcomeStoreShape {
     range: TimeRange
   ) => StoreEffect<readonly DraftEdit[]>;
   readonly recordOutcome: (outcome: Outcome) => StoreEffect<boolean>;
+  readonly overrideOutcome: (outcome: Outcome) => StoreEffect<void>;
   readonly listOutcomes: (
     task: TaskId,
     predictionRange: TimeRange,
@@ -127,6 +128,15 @@ export const makePostgresOutcomeStore = Effect.gen(
           ON CONFLICT (id) DO NOTHING RETURNING id`
           ),
           Effect.map((rows) => rows.length === 1)
+        ),
+      overrideOutcome: (outcome) =>
+        encodeOutcome(outcome).pipe(
+          Effect.flatMap(
+            (data) =>
+              sql`INSERT INTO model_outcomes (id, data) VALUES (${outcome.predictionId}, ${data}::jsonb)
+          ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data`
+          ),
+          Effect.asVoid
         ),
       recordOutcome: (outcome) =>
         encodeOutcome(outcome).pipe(
@@ -275,6 +285,18 @@ export const makeInMemoryOutcomeStore = Effect.gen(
             ? [false, state]
             : [true, { ...state, edits: put(state.edits, record.id, record) }]
         );
+      }),
+      overrideOutcome: Effect.fnUntraced(function* overrideOutcome(input) {
+        const record = yield* Schema.decodeUnknownEffect(OutcomeSchema)(input);
+        const { predictions } = yield* Ref.get(ref);
+        yield* ensure(
+          record.predictionId,
+          predictions.has(record.predictionId)
+        );
+        yield* Ref.update(ref, (state) => ({
+          ...state,
+          outcomes: put(state.outcomes, record.predictionId, record),
+        }));
       }),
       recordOutcome: Effect.fnUntraced(function* recordOutcome(input) {
         const record = yield* Schema.decodeUnknownEffect(OutcomeSchema)(input);
