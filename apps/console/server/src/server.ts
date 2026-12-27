@@ -28,6 +28,7 @@ import { externalSecretsRpc } from "./feeds/external-secrets.ts";
 import { jobsRpc } from "./feeds/jobs/jobs-rpc.ts";
 import { servicesRpc } from "./feeds/services/services-rpc.ts";
 import { workloadsRpc } from "./feeds/workloads/workloads-rpc.ts";
+import { healthRoutes } from "./health-routes.ts";
 import { KnowledgeCorpus } from "./knowledge/knowledge-corpus.ts";
 import { knowledgeSearchRpcLayer } from "./knowledge/knowledge-search-server.ts";
 import { KnowledgeSearchLive } from "./knowledge/knowledge-search.ts";
@@ -41,6 +42,11 @@ import type { LogSearchService } from "./logs/log-search.ts";
 import { MachinesState } from "./machines-state.ts";
 import { modelsLive, modelsRpcLayer } from "./models-rpc.ts";
 import { namespacesRpc } from "./namespaces-rpc.ts";
+import {
+  OverviewEvidenceLive,
+  overviewEvidenceRpc,
+} from "./overview-evidence-rpc.ts";
+import type { OverviewEvidenceSource } from "./overview-evidence-rpc.ts";
 import { personalReminderInboxRoutes } from "./personal/reminder-inbox-route.ts";
 import { photosRoutes } from "./photos/immich-route.ts";
 import { ImmichLive } from "./photos/immich-upstream.ts";
@@ -149,37 +155,7 @@ const stateDependencies = (
     Layer.provideMerge(RpcSerialization.layerNdjson)
   );
 
-// Probes answer without an RPC client: liveness says the process answers;
-// readiness says the fold is live and has actually produced state — a
-// fold that never connected, or that died and left ageing data behind,
-// fails the probe instead of answering ok.
-const healthRoutes = (
-  fold: Layer.Layer<MachinesState, Config.ConfigError | KubernetesError>
-) =>
-  HttpRouter.use(
-    Effect.fnUntraced(function* (router) {
-      yield* router.add("GET", "/healthz", HttpServerResponse.text("ok"));
-      yield* router.add(
-        "GET",
-        "/readyz",
-        Effect.flatMap(MachinesState, (state) =>
-          Effect.flatMap(state.machines, (watch) =>
-            Effect.succeed(
-              watch.status === "live" && watch.lastUpdatedAt !== null
-                ? HttpServerResponse.text(
-                    `ok machines=${watch.machines.length}`
-                  )
-                : HttpServerResponse.text(
-                    `fold ${watch.status} lastUpdatedAt=${watch.lastUpdatedAt ?? "never"}`
-                  ).pipe(HttpServerResponse.setStatus(503))
-            )
-          )
-        )
-      );
-    })
-    // The request marker is route-specific, so provide exactly MachinesState.
-  ).pipe(HttpRouter.provideRequest(fold));
-
+// Close dependencies before serve; route markers require the visible output union.
 const consoleLayer = (
   fold: Layer.Layer<MachinesState, Config.ConfigError | KubernetesError>,
   localDiskSource: LocalDiskSource,
@@ -198,7 +174,8 @@ const consoleLayer = (
   corpus: Layer.Layer<KnowledgeCorpus, Config.ConfigError>,
   actionRoutes: Layer.Layer<never, Config.ConfigError, HttpRouter.HttpRouter>,
   inference: typeof modelsLive,
-  immich: typeof ImmichLive
+  immich: typeof ImmichLive,
+  evidence: Layer.Layer<OverviewEvidenceSource, never, FileSystem.FileSystem>
 ) =>
   Layer.mergeAll(
     healthRoutes(fold),
@@ -208,6 +185,11 @@ const consoleLayer = (
     tailnetHandshakeAuth,
     services,
     Layer.mergeAll(consoleRpc, uptimeRpc).pipe(Layer.provide(dependencies)),
+    overviewEvidenceRpc(evidence).pipe(
+      Layer.provide(
+        Layer.mergeAll(NodeFileSystem.layer, RpcSerialization.layerNdjson)
+      )
+    ),
     localDiskRpcRoute(localDiskSource, dependencies),
     RpcServer.layerHttp({
       group: PodLogsRpcs,
@@ -240,6 +222,11 @@ export const consoleServer = (
     Config.ConfigError,
     HttpClient.HttpClient
   >,
+  evidence: Layer.Layer<
+    OverviewEvidenceSource,
+    never,
+    FileSystem.FileSystem
+  > = OverviewEvidenceLive,
   localDiskSource: LocalDiskSource = LocalDiskCollectorSource,
   knowledgeSearch: Layer.Layer<
     KnowledgeSearchService,
@@ -282,7 +269,8 @@ export const consoleServer = (
             corpus,
             actionRoutes,
             inference,
-            immich
+            immich,
+            evidence
           )
         ),
         NodeHttpServer.layerServer(createServer, {
