@@ -1,0 +1,42 @@
+.fleet-notice {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.machine-fleet .panel-body,
+.machine-fleet-grid {
+  display: grid;
+  gap: var(--s3);
+}
+.machine-fleet-grid > * {
+  min-width: 0;
+}
+.machine-fleet :is(h3, p, ul) {
+  margin-block: 0 var(--s2);
+  overflow-wrap: anywhere;
+}
+.machine-fleet h3 {
+  font-size: var(--text-md);
+}
+.machine-fleet .keyvaluegrid-value-text {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.machine-fleet-storage summary {
+  cursor: pointer;
+}
+.machine-fleet-storage[open] summary {
+  margin-block-end: var(--s2);
+}
+.machine-offline-preview [id="machine-offline-assessment"] {
+  margin-block-start: var(--s3);
+}
+.machine-fleet-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s3);
+}
+@media (min-width: 68rem) {
+  .machine-fleet-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
