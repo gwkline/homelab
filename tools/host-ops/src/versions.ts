@@ -19,3 +19,6 @@ export const POLICY_CHART_VERSION = "0.10.8";
 
 // renovate: datasource=helm depName=longhorn registryUrl=https://charts.longhorn.io
 export const LONGHORN_CHART_VERSION = "1.13.1";
+// longhorn-<version>.tgz from the longhorn/charts release; bump with the version.
+export const LONGHORN_CHART_SHA256 =
+  "8f1fce6959cb6fd900213d56a2b9ae39764302bfc26f08df6e81d12c7f834f4d";
