@@ -1,3 +1,4 @@
+import { resolveDeployerKubeconfig } from "@homelab/apps-iac/deployer";
 import { DateTime, Effect, Schema } from "effect";
 
 import { command, err } from "./shared.ts";
@@ -47,27 +48,50 @@ export const remoteHead = command("git", [
   )
 );
 
-export const passState = command("kubectl", [
-  ...configMap,
-  "get",
-  "configmap",
-  "deployer-rollback",
-  "-o",
-  "json",
-  timeout,
-]).pipe(
-  Effect.map(({ exitCode, stdout }) => {
-    const queue = exitCode === 0 ? decodeQueue(stdout) : undefined;
-    const value = queue?._tag === "Some" ? queue.value : undefined;
-    const previous = Schema.decodeUnknownOption(StateJson)(
-      value?.metadata.annotations?.[annotation]
-    );
-    return {
-      previous: previous._tag === "Some" ? previous.value : undefined,
-      rollback: value?.data?.outcome ?? "",
-    };
-  })
-);
+// kubectl does not infer in-cluster credentials for this bookkeeping call.
+// Keep the generated config outside /tmp/deployer, which a full pass removes.
+export const stateKubeOptions = (
+  env: NodeJS.ProcessEnv,
+  resolve: typeof resolveDeployerKubeconfig = resolveDeployerKubeconfig
+) => {
+  if (
+    env.KUBECONFIG ||
+    !env.KUBERNETES_SERVICE_HOST ||
+    !env.KUBERNETES_SERVICE_PORT
+  ) {
+    return Effect.succeed({});
+  }
+  return resolve("/tmp").pipe(
+    Effect.map((config) => ({ env: { KUBECONFIG: config } })),
+    Effect.orElseSucceed(() => ({}))
+  );
+};
+
+export const passState = Effect.gen(function* readPassState() {
+  const options = yield* stateKubeOptions(process.env);
+  const { exitCode, stdout } = yield* command(
+    "kubectl",
+    [
+      ...configMap,
+      "get",
+      "configmap",
+      "deployer-rollback",
+      "-o",
+      "json",
+      timeout,
+    ],
+    options
+  );
+  const queue = exitCode === 0 ? decodeQueue(stdout) : undefined;
+  const value = queue?._tag === "Some" ? queue.value : undefined;
+  const previous = Schema.decodeUnknownOption(StateJson)(
+    value?.metadata.annotations?.[annotation]
+  );
+  return {
+    previous: previous._tag === "Some" ? previous.value : undefined,
+    rollback: value?.data?.outcome ?? "",
+  };
+});
 
 // Losing the record only costs an extra full pass, so a failed write is logged
 // and the sync carries on.
@@ -80,16 +104,21 @@ export const writePassState = Effect.fnUntraced(
         },
       },
     });
-    const result = yield* command("kubectl", [
-      ...configMap,
-      "patch",
-      "configmap",
-      "deployer-rollback",
-      "--type=merge",
-      "-p",
-      patch,
-      timeout,
-    ]);
+    const options = yield* stateKubeOptions(process.env);
+    const result = yield* command(
+      "kubectl",
+      [
+        ...configMap,
+        "patch",
+        "configmap",
+        "deployer-rollback",
+        "--type=merge",
+        "-p",
+        patch,
+        timeout,
+      ],
+      options
+    );
     if (result.exitCode !== 0) {
       yield* err("cannot record this pass; the next one will run in full\n");
     }

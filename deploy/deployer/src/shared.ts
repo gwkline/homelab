@@ -19,7 +19,7 @@ interface Result {
   readonly exitCode: number;
 }
 
-type Options = Pick<CommandSpec, "cwd" | "stdin">;
+type Options = Pick<CommandSpec, "cwd" | "env" | "stdin">;
 
 export class ExitCode {
   readonly code: number;
