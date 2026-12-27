@@ -203,6 +203,7 @@ export const runQuorumGate = (
       )
     );
     report = evaluateQuorumGate(readFixture(request.input), {
+      command: request.command,
       evaluatedAt: request.evaluatedAt,
       expectedDisabled: server.disable,
       expectedK3sVersion: K3S_VERSION,

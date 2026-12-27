@@ -14,6 +14,7 @@ export interface NodeAddresses {
 }
 
 export interface GateSettings {
+  readonly command: "preflight" | "postflight";
   readonly evaluatedAt: string;
   readonly maxAgeHours: number;
   readonly expectedK3sVersion: string;
@@ -454,11 +455,13 @@ const checkSans = ({ evidence }: QuorumGateFixture, add: Add) => {
   }
 };
 
-const checkPostJoin = (
+// Results of the steps that follow the third join. Preflight only warns on them,
+// or it would block the very steps that produce them.
+const postJoinFailures = (
   fixture: QuorumGateFixture,
-  voterIds: readonly string[],
-  add: Add
-) => {
+  voterIds: readonly string[]
+): readonly ReasonCode[] => {
+  const failures: ReasonCode[] = [];
   const { network, dns } = fixture.evidence;
   if (
     network.vipHolders === "unknown" ||
@@ -466,14 +469,15 @@ const checkPostJoin = (
     !voterIds.includes(network.vipHolders[0] ?? "") ||
     network.vipReadyz !== "passed"
   ) {
-    add("VIP_NOT_SERVING");
+    failures.push("VIP_NOT_SERVING");
   }
   if (network.failoverTest !== "passed") {
-    add("FAILOVER_UNTESTED");
+    failures.push("FAILOVER_UNTESTED");
   }
   if (dns === "unknown" || dns.readyReplicas < 2) {
-    add("DNS_NOT_HA");
+    failures.push("DNS_NOT_HA");
   }
+  return failures;
 };
 
 // Voting members as etcd reports them, once the list can be trusted.
@@ -764,11 +768,11 @@ const FIXED_STEPS: Partial<Record<Phase | Path, string>> = {
     "Bring stopped voting members back. Use Recover lost quorum only if they cannot return.",
   "retain-single-server":
     "Keep one server and admit approved newcomers only as workers. This remains a single point of failure.",
-  "three-members-unverified":
-    "Clear the listed reasons, then re-run postflight.",
 };
 
 const BLOCKED_STEPS: Partial<Record<Phase, string>> = {
+  "three-members-unverified":
+    "Clear the listed reasons, then re-run this gate.",
   "single-etcd-member":
     "Keep the first server serving and start no join until every reason is cleared.",
   "standalone-sqlite":
@@ -789,6 +793,9 @@ const nextStep = (
   }
   if (blocked) {
     return BLOCKED_STEPS[phase] ?? "Clear every listed reason.";
+  }
+  if (phase === "three-members-unverified") {
+    return "Finish Keepalived, CoreDNS HA and the failover drill from the runbook, then run postflight.";
   }
   if (phase === "standalone-sqlite") {
     return "A person converts the first server to embedded etcd (runbook: Migrate an existing SQLite server), then re-runs preflight.";
@@ -812,7 +819,6 @@ const checkStage = (
   }
   if (phase === "three-members-unverified") {
     checkEndpoints(fixture, voterIds, add);
-    checkPostJoin(fixture, voterIds, add);
     return;
   }
   if (phase === "single-etcd-member" || phase === "two-member-interim") {
@@ -864,7 +870,18 @@ export const evaluateQuorumGate = (
   checkRecovery(fixture, layout, settings, add);
   checkNetwork(fixture, layout, settings, add);
   checkStage(fixture, phase, voterIds, add);
-  if (phase === "three-members-unverified" && found.size === 0) {
+  const outcomes =
+    phase === "three-members-unverified"
+      ? postJoinFailures(fixture, voterIds)
+      : [];
+  for (const code of outcomes) {
+    (settings.command === "postflight" ? add : warn)(code);
+  }
+  if (
+    phase === "three-members-unverified" &&
+    found.size === 0 &&
+    outcomes.length === 0
+  ) {
     phase = "ha-verified";
   }
   const { dns } = fixture.evidence;

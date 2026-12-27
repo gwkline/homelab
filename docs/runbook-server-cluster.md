@@ -120,7 +120,7 @@ Use `<server>.<tailnet>.ts.net` instead of the VIP only when there's no route to
 
 ## Gate the one-to-three transition
 
-`quorum-gate` reads files you supply and `clusters/home/node/node.yaml`, and prints the phase, reasons, next human step, forbidden actions, read-only checks and rollback. It never contacts a host or runs bootstrap, so its verdict is only as good as the evidence. Run `preflight` before every step that changes a server, and `postflight` after the second join. Exit 0 passes, 3 blocks, 1 means unreadable input and 2 wrong usage.
+`quorum-gate` reads files you supply and `clusters/home/node/node.yaml`, and prints the phase, reasons, next human step, forbidden actions, read-only checks and rollback. It never contacts a host or runs bootstrap, so its verdict is only as good as the evidence. Run `preflight` before every step that changes a server, and `postflight` after the second join. After that join, `preflight` only warns about the VIP, failover and DNS results, because Keepalived, CoreDNS HA and the failover drill produce them; `postflight` requires all three. Do not start the drill while `VIP_NOT_SERVING` is shown. Exit 0 passes, 3 blocks, 1 means unreadable input and 2 wrong usage.
 
 ```sh
 node tools/host-ops/src/quorum-gate-main.ts preflight --fixture tools/host-ops/fixtures/quorum-gate/standalone-baseline.json --now 2026-07-01T13:00:00Z

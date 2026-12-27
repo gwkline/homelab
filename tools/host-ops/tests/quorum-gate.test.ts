@@ -86,6 +86,7 @@ const unhealthy =
 
 interface Case {
   readonly name: string;
+  readonly command?: string;
   readonly change: Change;
   readonly phase: string;
   readonly path: string;
@@ -239,6 +240,7 @@ const cases: readonly Case[] = [
       evidence.network.vipReadyz = "failed";
     },
     name: "failed VIP",
+    command: "postflight",
     path: "operate-three-servers",
     phase: "three-members-unverified",
     reasons: ["VIP_NOT_SERVING"],
@@ -248,6 +250,7 @@ const cases: readonly Case[] = [
       evidence.dns = { readyNodes: 1, readyReplicas: 1 };
     },
     name: "one DNS pod",
+    command: "postflight",
     path: "operate-three-servers",
     phase: "three-members-unverified",
     reasons: ["DNS_NOT_HA"],
@@ -296,6 +299,7 @@ const cases: readonly Case[] = [
       evidence.remoteFallback.offLan = false;
     },
     name: "missing SAN, broad policy, split VIP and LAN-only fallback",
+    command: "postflight",
     path: "operate-three-servers",
     phase: "three-members-unverified",
     reasons: [
@@ -308,20 +312,23 @@ const cases: readonly Case[] = [
 ];
 
 describe("quorum gate", () => {
-  it.each(cases)("$name", ({ change, path: route, phase, reasons }) => {
-    const { report } = run(change);
-    expect(report.phase).toBe(phase);
-    expect(report.path).toBe(route);
-    for (const code of reasons) {
-      expect(codes(report)).toContain(code);
+  it.each(cases)(
+    "$name",
+    ({ change, command, path: route, phase, reasons }) => {
+      const { report } = run(change, { command });
+      expect(report.phase).toBe(phase);
+      expect(report.path).toBe(route);
+      for (const code of reasons) {
+        expect(codes(report)).toContain(code);
+      }
+      if (reasons.length === 0) {
+        expect(report.reasons).toStrictEqual([]);
+      }
+      expect(report.status).toBe(reasons.length === 0 ? "ready" : "blocked");
+      expect(report.nextStep).not.toBe("");
+      expect(report.forbiddenActions.length).toBeGreaterThan(0);
     }
-    if (reasons.length === 0) {
-      expect(report.reasons).toStrictEqual([]);
-    }
-    expect(report.status).toBe(reasons.length === 0 ? "ready" : "blocked");
-    expect(report.nextStep).not.toBe("");
-    expect(report.forbiddenActions.length).toBeGreaterThan(0);
-  });
+  );
 
   it("passes postflight only when HA is verified", () => {
     expect(run(undefined, { command: "postflight" }).exitCode).toBe(0);
@@ -415,6 +422,27 @@ describe("quorum gate", () => {
         expect(check).toContain("KUBECONFIG=~/kubeconfig-homelab kubectl");
       }
     }
+  });
+
+  it("lets preflight proceed to the post-join steps that postflight verifies", () => {
+    const beforeDrill: Change = ({ evidence }) => {
+      evidence.network.failoverTest = "untested";
+      evidence.network.vipHolders = "unknown";
+      evidence.dns = "unknown";
+    };
+    const preflight = run(beforeDrill);
+    expect(preflight.exitCode).toBe(0);
+    expect(preflight.report.phase).toBe("three-members-unverified");
+    expect(
+      preflight.report.warnings.map((item: { code: string }) => item.code)
+    ).toStrictEqual(["VIP_NOT_SERVING", "FAILOVER_UNTESTED", "DNS_NOT_HA"]);
+    const postflight = run(beforeDrill, { command: "postflight" });
+    expect(postflight.exitCode).toBe(3);
+    expect(codes(postflight.report)).toStrictEqual([
+      "DNS_NOT_HA",
+      "FAILOVER_UNTESTED",
+      "VIP_NOT_SERVING",
+    ]);
   });
 
   it("cannot spawn processes, write files or reach the network", () => {
