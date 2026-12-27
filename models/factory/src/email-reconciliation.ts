@@ -454,6 +454,23 @@ export const scopeKeyForSource = (key: string, sourceId: string): string => {
   return segments.includes(sourceId) ? key : `${sourceId}:${key}`;
 };
 
+const scopeOutcomeStoreForSource = (
+  store: OutcomeStore["Service"],
+  sourceId: string
+): OutcomeStore["Service"] => ({
+  ...store,
+  listPredictions: (taskId, window) =>
+    store
+      .listPredictions(taskId, window)
+      .pipe(
+        Effect.map((predictions) =>
+          predictions.filter((prediction) => prediction.sourceId === sourceId)
+        )
+      ),
+  recordPrediction: (prediction) =>
+    store.recordPrediction({ ...prediction, sourceId }),
+});
+
 const resolveParams = (
   config: EmailReconciliationConfig,
   sourceId: string,
@@ -691,6 +708,12 @@ export const runEmailReconciliation = Effect.fn(
     }
   }
 
+  const baseOutcomeStore = yield* OutcomeStore;
+  const scopedOutcomeStore = scopeOutcomeStoreForSource(
+    baseOutcomeStore,
+    admittedSource.sourceId
+  );
+
   const executePipeline = Effect.gen(function* executePipeline() {
     const existingCursor = yield* stateStore.getCursor(
       "email-classifier",
@@ -706,18 +729,24 @@ export const runEmailReconciliation = Effect.fn(
       );
 
     const importedPredictions =
-      batchLength > 0 && !isDryRun ? yield* ingestTriageLog(batchJsonl) : 0;
+      batchLength > 0 && !isDryRun
+        ? yield* ingestTriageLog(batchJsonl).pipe(
+            Effect.provideService(OutcomeStore, scopedOutcomeStore)
+          )
+        : 0;
 
-    // Step 2: Reconcile predictions within [from, now] with retry/backoff.
+    // Step 2: Reconcile predictions within [from, now] with retry/backoff,
+    // strictly scoped to predictions tagged with the admitted sourceId (#993).
     const reconcileReport = yield* retryWithBackoff(
-      isDryRun
+      (isDryRun
         ? loadDryRunReconcile(from, now, maxBatchSize, thresholds)
         : reconcileTriage({
             asOf: now,
             from,
             thresholds,
             windowDays: horizonDays,
-          }),
+          })
+      ).pipe(Effect.provideService(OutcomeStore, scopedOutcomeStore)),
       maxRetries,
       retryBackoffMs
     );

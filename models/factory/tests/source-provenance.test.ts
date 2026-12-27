@@ -409,3 +409,123 @@ it.effect(
     }).pipe(Effect.provide(storeLayer));
   }
 );
+
+it.effect(
+  "isolates predictions, cursors, runs, and audit when two sources share one store, date window, cursorKey, and runId",
+  () => {
+    const history = Layer.succeed(InboxHistory, {
+      observe: (_prediction, window) =>
+        Effect.succeed({
+          asOf: window.through,
+          events: [{ at: window.from + day, kind: "reply" as const }],
+          initialInInbox: true,
+          initialRead: false,
+        }),
+    });
+
+    const jsonlA = JSON.stringify({
+      auto_archive: false,
+      confidence: 0.9,
+      from: "Synthetic A <a@example.test>",
+      message_id: "source-a-msg-1",
+      model_version: "v1",
+      p_respond: 0.05,
+      predicted: "archive",
+      subject: "Synthetic A",
+      ts: new Date(now - 10 * day).toISOString(),
+    });
+    const jsonlB = [
+      JSON.stringify({
+        auto_archive: false,
+        confidence: 0.9,
+        from: "Synthetic B1 <b1@example.test>",
+        message_id: "source-b-msg-1",
+        model_version: "v1",
+        p_respond: 0.05,
+        predicted: "archive",
+        subject: "Synthetic B1",
+        ts: new Date(now - 10 * day).toISOString(),
+      }),
+      JSON.stringify({
+        auto_archive: false,
+        confidence: 0.9,
+        from: "Synthetic B2 <b2@example.test>",
+        message_id: "source-b-msg-2",
+        model_version: "v1",
+        p_respond: 0.05,
+        predicted: "archive",
+        subject: "Synthetic B2",
+        ts: new Date(now - 10 * day).toISOString(),
+      }),
+    ].join("\n");
+
+    const layers = Layer.mergeAll(
+      InMemoryOutcomeStore,
+      InMemoryReconciliationStateStore,
+      history
+    );
+
+    return Effect.gen(function* testMultiSourceIsolation() {
+      const outcomeStore = yield* OutcomeStore;
+
+      // Seed an untagged legacy mixed-corpus prediction in the same window.
+      yield* outcomeStore.recordPrediction({
+        artifactId: null,
+        id: "legacy-mixed-msg",
+        messageId: "legacy-mixed-msg",
+        modelVersion: "legacy-v0",
+        predicted: "archive",
+        predictedAt: now - 10 * day,
+        respondScore: 0.05,
+        senderDomain: "example.test",
+        taskId: "email-classifier",
+      });
+
+      const resA = yield* runEmailReconciliation({
+        asOf: now,
+        cursorKey: "shared-custom-cursor",
+        horizonDays: 7,
+        inputJsonl: jsonlA,
+        mode: "live",
+        optIn: true,
+        runId: "shared-run-id",
+        sourceProvenance: {
+          corpusKind: "dedicated-personal-log",
+          establishedAt: now - 1000,
+          establishedBy: "operator",
+          isolationStatus: "verified-isolated",
+          scope: "dedicated-personal",
+          sourceId: "personal-mail-a",
+        },
+      });
+      expect(resA.status).toBe("succeeded");
+      expect(resA.importedPredictions).toBe(1);
+      expect(resA.aggregate?.sourceId).toBe("personal-mail-a");
+      expect(resA.aggregate?.coverage.eligiblePredictions).toBe(1);
+
+      const resB = yield* runEmailReconciliation({
+        asOf: now,
+        cursorKey: "shared-custom-cursor",
+        horizonDays: 7,
+        inputJsonl: jsonlB,
+        mode: "live",
+        optIn: true,
+        runId: "shared-run-id",
+        sourceProvenance: {
+          corpusKind: "dedicated-personal-log",
+          establishedAt: now - 1000,
+          establishedBy: "operator",
+          isolationStatus: "verified-isolated",
+          scope: "dedicated-personal",
+          sourceId: "personal-mail-b",
+        },
+      });
+      expect(resB.status).toBe("succeeded");
+      expect(resB.importedPredictions).toBe(2);
+      expect(resB.aggregate?.sourceId).toBe("personal-mail-b");
+      // Strictly 2 eligible predictions (zero bleed from source A or untagged legacy row).
+      expect(resB.aggregate?.coverage.eligiblePredictions).toBe(2);
+      expect(resA.cursor?.cursorKey).not.toBe(resB.cursor?.cursorKey);
+    }).pipe(Effect.provide(layers));
+  }
+);

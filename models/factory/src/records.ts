@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 
+import { SourceIdSchema } from "./source-provenance.ts";
 import { EpochMs, NonEmpty, Probability, TaskIdSchema } from "./specs.ts";
 
 export const TriageLabelSchema = Schema.Literals([
@@ -18,6 +19,7 @@ export const PredictionSchema = Schema.Struct({
   predictedAt: EpochMs,
   respondScore: Schema.NullOr(Probability),
   senderDomain: Schema.NullOr(NonEmpty),
+  sourceId: Schema.optionalKey(SourceIdSchema),
   taskId: TaskIdSchema,
 }).check(
   Schema.makeFilter(
