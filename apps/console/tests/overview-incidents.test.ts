@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 
+import { deployFrom } from "../server/src/overview-deploy.ts";
 import {
   redundancyRisks,
   reduceIncidents,
@@ -116,6 +117,22 @@ describe("incident reduction", () => {
       incidents.map((item) => item.name),
       ["agents/elsewhere", "desk"]
     );
+  });
+
+  it("keeps the outage when the deploy pass is green", () => {
+    const deploy = deployFrom([], {
+      metadata: {
+        annotations: {
+          "deployer.homelab/pass": JSON.stringify({
+            checked: "2026-02-10T11:00:00Z",
+            status: "done",
+          }),
+        },
+      },
+    });
+    assert.strictEqual(deploy.outcome, "done");
+    assert.strictEqual(reduceIncidents(outage)[0]?.name, "desk");
+    assert.isNull(deploy.eligible);
   });
 
   it("clears the incident on recovery", () => {
