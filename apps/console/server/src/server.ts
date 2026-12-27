@@ -28,7 +28,7 @@ import { externalSecretsRpc } from "./feeds/external-secrets.ts";
 import { jobsRpc } from "./feeds/jobs/jobs-rpc.ts";
 import { servicesRpc } from "./feeds/services/services-rpc.ts";
 import { workloadsRpc } from "./feeds/workloads/workloads-rpc.ts";
-import { healthRoutes } from "./health-route.ts";
+import { healthRoutes } from "./health-routes.ts";
 import { KnowledgeCorpus } from "./knowledge/knowledge-corpus.ts";
 import { knowledgeSearchRpcLayer } from "./knowledge/knowledge-search-server.ts";
 import { KnowledgeSearchLive } from "./knowledge/knowledge-search.ts";
@@ -42,6 +42,11 @@ import type { LogSearchService } from "./logs/log-search.ts";
 import { MachinesState } from "./machines-state.ts";
 import { modelsLive, modelsRpcLayer } from "./models-rpc.ts";
 import { namespacesRpc } from "./namespaces-rpc.ts";
+import {
+  OverviewEvidenceLive,
+  overviewEvidenceRpc,
+} from "./overview-evidence-rpc.ts";
+import type { OverviewEvidenceSource } from "./overview-evidence-rpc.ts";
 import { personalTravelRoutes } from "./personal/travel-route.ts";
 import { photosRoutes } from "./photos/immich-route.ts";
 import { ImmichLive } from "./photos/immich-upstream.ts";
@@ -169,7 +174,8 @@ const consoleLayer = (
   corpus: Layer.Layer<KnowledgeCorpus, Config.ConfigError>,
   actionRoutes: Layer.Layer<never, Config.ConfigError, HttpRouter.HttpRouter>,
   inference: typeof modelsLive,
-  immich: typeof ImmichLive
+  immich: typeof ImmichLive,
+  evidence: Layer.Layer<OverviewEvidenceSource, never, FileSystem.FileSystem>
 ) =>
   Layer.mergeAll(
     healthRoutes(fold),
@@ -180,6 +186,11 @@ const consoleLayer = (
     tailnetHandshakeAuth,
     services,
     Layer.mergeAll(consoleRpc, uptimeRpc).pipe(Layer.provide(dependencies)),
+    overviewEvidenceRpc(evidence).pipe(
+      Layer.provide(
+        Layer.mergeAll(NodeFileSystem.layer, RpcSerialization.layerNdjson)
+      )
+    ),
     localDiskRpcRoute(localDiskSource, dependencies),
     RpcServer.layerHttp({
       group: PodLogsRpcs,
@@ -211,6 +222,11 @@ export const consoleServer = (
     Config.ConfigError,
     HttpClient.HttpClient
   >,
+  evidence: Layer.Layer<
+    OverviewEvidenceSource,
+    never,
+    FileSystem.FileSystem
+  > = OverviewEvidenceLive,
   localDiskSource: LocalDiskSource = LocalDiskCollectorSource,
   knowledgeSearch: Layer.Layer<
     KnowledgeSearchService,
@@ -253,7 +269,8 @@ export const consoleServer = (
             corpus,
             actionRoutes,
             inference,
-            immich
+            immich,
+            evidence
           )
         ),
         NodeHttpServer.layerServer(createServer, {

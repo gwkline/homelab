@@ -424,14 +424,15 @@ metadata: { name: app, namespace: later }
   );
 
   test.effect(
-    "renders both work-docker watcher ServiceAccounts without static tokens",
+    "renders only the desktop Docker watcher ServiceAccount without static tokens",
     () =>
       Effect.gen(function* watchServiceAccounts() {
         const objects: readonly KubeObject[] = (yield* renderApps()).flat();
         const ids = objects.map(objectId);
-        for (const name of ["work-docker-watch", "work-docker-desktop-watch"]) {
-          expect(ids).toContain(`:ServiceAccount:agents:${name}`);
-        }
+        expect(ids).toContain(
+          ":ServiceAccount:agents:work-docker-desktop-watch"
+        );
+        expect(ids).not.toContain(":ServiceAccount:agents:work-docker-watch");
         expect(
           objects.filter(
             (object) =>
