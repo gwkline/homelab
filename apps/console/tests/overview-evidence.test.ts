@@ -99,6 +99,38 @@ describe("protected datasets", () => {
     assert.strictEqual(named(failed, "Executor")?.backup.state, "failed");
   });
 
+  it("counts a Console-started Job through its action label", () => {
+    const { metadata, status } = job(
+      "database",
+      "pg-restore-drill",
+      "Complete",
+      "2026-02-10T03:00:00Z"
+    );
+    const postgres = named(
+      datasetsFrom(
+        [cron("database", "pg-restore-drill")],
+        [
+          {
+            metadata: {
+              labels: {
+                "homelab.gwkline.io/storage-action": "pg-restore-drill",
+              },
+              name: "pg-restore-drill-abc",
+              namespace: metadata.namespace,
+            },
+            status,
+          },
+        ],
+        now
+      ),
+      "Postgres"
+    );
+    assert.strictEqual(
+      postgres?.restore?.lastSuccessAt,
+      "2026-02-10T03:00:00.000Z"
+    );
+  });
+
   it("is only as fresh as the oldest Work volume", () => {
     const work = named(
       datasetsFrom(

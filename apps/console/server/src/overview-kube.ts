@@ -5,6 +5,7 @@ export const Text = Schema.String;
 export const Strings = Schema.Record(Text, Text);
 export const Metadata = Schema.Struct({
   annotations: optional(Strings),
+  labels: optional(Strings),
   name: Text,
   namespace: optional(Text),
   ownerReferences: optional(

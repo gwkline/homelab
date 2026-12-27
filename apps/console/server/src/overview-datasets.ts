@@ -109,11 +109,13 @@ const millisOf = (value: string | undefined) => {
 
 const runsOf = ({ name, namespace }: Schedule, jobs: JobList) =>
   jobs.flatMap(({ metadata, status }) => {
+    // Console-started Jobs name their schedule in a label, not an owner.
     const owned =
       metadata.namespace === namespace &&
-      metadata.ownerReferences?.some(
-        (owner) => owner.kind === "CronJob" && owner.name === name
-      );
+      (metadata.labels?.["homelab.gwkline.io/storage-action"] === name ||
+        metadata.ownerReferences?.some(
+          (owner) => owner.kind === "CronJob" && owner.name === name
+        ));
     const done = status?.conditions?.find(
       (item) =>
         item.status === "True" &&
