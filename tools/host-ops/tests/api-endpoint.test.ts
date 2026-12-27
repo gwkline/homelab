@@ -1,5 +1,5 @@
 import { execFile as execFileCallback } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, X509Certificate } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import type { RequestListener } from "node:http";
 import { createServer } from "node:https";
@@ -22,11 +22,14 @@ import {
 import { Effect, Schema } from "effect";
 import { stringify } from "yaml";
 
+import { checkEndpointSan } from "../src/api-endpoint.ts";
+
 const execFile = promisify(execFileCallback);
 const main = fileURLToPath(
   new URL("../src/api-endpoint-main.ts", import.meta.url)
 );
 const loopback = "127.0.0.1";
+const peerDns = "peer.example.test";
 const uid = "synthetic-cluster-uid";
 const fixtureToken = "synthetic-fixture-bearer";
 const context = "fixture-homelab";
@@ -82,13 +85,11 @@ const generateCertificates = Effect.gen(function* () {
     "peer.csr"
   );
   for (const [name, san] of [
-    ["peer", loopback],
-    ["wrong", "127.0.0.2"],
+    ["peer", `IP:${loopback},DNS:${peerDns}`],
+    ["wrong", "IP:127.0.0.2"],
   ]) {
     const extFile = path.join(dir, `${name}.ext`);
-    yield* Effect.promise(() =>
-      writeFile(extFile, `subjectAltName=IP:${san}\n`)
-    );
+    yield* Effect.promise(() => writeFile(extFile, `subjectAltName=${san}\n`));
     yield* openssl(
       "x509",
       "-req",
@@ -285,6 +286,11 @@ const smoke = Effect.fnUntraced(function* (
 });
 
 describe("api-endpoint smoke", () => {
+  it("matches a DNS SAN when the lookup name has a trailing dot", () => {
+    const peer = new X509Certificate(cert).toLegacyObject();
+    expect(checkEndpointSan(`${peerDns}.`, peer)).toBeUndefined();
+  });
+
   it.live(
     "checks a loopback SAN and emits a one-invocation command; ignores ambient config",
     Effect.fnUntraced(function* () {

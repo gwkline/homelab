@@ -153,7 +153,7 @@ const checkIdentity = (body: string, expected: string): ProbeStatus => {
   return "trust-error";
 };
 
-const checkEndpointSan = (
+export const checkEndpointSan = (
   host: string,
   peer: PeerCertificate
 ): Error | undefined => {
@@ -162,9 +162,10 @@ const checkEndpointSan = (
     return error;
   }
   const cert = new X509Certificate(peer.raw);
+  const dnsHost = host.endsWith(".") ? host.slice(0, -1) : host;
   const san = isIP(host)
     ? cert.checkIP(host)
-    : cert.checkHost(host, { partialWildcards: false, subject: "never" });
+    : cert.checkHost(dnsHost, { partialWildcards: false, subject: "never" });
   return san ? undefined : new Error("API endpoint requires a matching SAN");
 };
 
