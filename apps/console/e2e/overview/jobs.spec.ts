@@ -84,13 +84,9 @@ test("Jobs page shows observed Job Pods and Job/CronJob Events with URL filters 
     .getByRole("textbox", { name: "Search observed batch activity" })
     .fill("SawActiveJob");
   await expect(page).toHaveURL(/filter=SawActiveJob/u);
-  await expect(
-    page.getByText("No observed activity matches these filters.")
-  ).toBeVisible();
+  await expect(page.getByText("No matching activity.")).toBeVisible();
   await page.reload();
-  await expect(
-    page.getByText("No observed activity matches these filters.")
-  ).toBeVisible();
+  await expect(page.getByText("No matching activity.")).toBeVisible();
 });
 
 test("batch inventory shows reported outcomes and CronJob history by owner UID", async ({

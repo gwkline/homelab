@@ -186,16 +186,12 @@ export const T3CodePromptField = <M>(
       h.p
         .attrs({ id: `${id}-help` })
         .class("muted")
-        .children(
-          "Type a prompt, then choose Open draft on a paired runtime to review and send it in T3 Code. The prompt is part of the link, so leave out secrets."
-        ),
+        .children("Draft links include the prompt. Don’t include secrets."),
       tooLong
         ? h.p
             .attrs({ id: `${id}-error`, role: "alert" })
             .class("field-error")
-            .children(
-              "This prompt is too long for a T3 Code link. Shorten it to open a draft."
-            )
+            .children("Shorten the prompt to open a draft link.")
         : null
     );
 

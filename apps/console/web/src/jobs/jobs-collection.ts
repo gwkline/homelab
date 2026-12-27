@@ -169,9 +169,7 @@ export const JobsCollection = Page.fragment(
       : h.p
           .attrs({ role: "status" })
           .children(
-            groups.length
-              ? "No observed activity matches these filters."
-              : "No activity observed."
+            groups.length ? "No matching activity." : "No activity observed."
           );
     const warned = visible.filter((group) =>
       group.events.some((event) => event.type === "Warning")
@@ -201,7 +199,7 @@ export const JobsCollection = Page.fragment(
                     { preventDefault: true }
                   )
                   .children(
-                    h.h2.children(`Related activity · ${visible.length}`),
+                    h.h2.children("Related activity"),
                     warned ? h.strong.children(`${warned} with warnings`) : null
                   ),
                 activity

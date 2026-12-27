@@ -161,11 +161,7 @@ export const PodDetail = <M>(
             )
         : null,
       watch.availability === "unavailable"
-        ? h.p
-            .attrs({ role: "alert" })
-            .children(
-              "Pod detail is unavailable because the watch has no current pod record."
-            )
+        ? h.p.attrs({ role: "alert" }).children("Pod details are unavailable.")
         : null,
       pod === null || watch.status === "live"
         ? null
