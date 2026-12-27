@@ -3,7 +3,6 @@
 // union lives in routes.ts (the leaf), the children and the nav compose here.
 import { Component } from "effect/ui";
 
-import { AskNav } from "../ask/ask-route.ts";
 import { EventsNav } from "../events/events-route.ts";
 import { IssuesNav } from "../issues/issues-route.ts";
 import { JobsNav } from "../jobs/jobs-route.ts";
@@ -190,7 +189,6 @@ export const childrenOf = (
 // lists itself. Each leaf names its route tag; the href comes from the
 // union member, which is where the router prints paths.
 export const navEntries: readonly NavEntry[] = [
-  { ...AskNav, href: () => AppRoute.Ask.href() },
   { ...OverviewNav, href: () => AppRoute.Overview.href() },
   { ...UptimeNav, href: () => AppRoute.Uptime.href() },
   { ...PhotosNav, href: () => AppRoute.Photos.href() },

@@ -17,7 +17,6 @@ const casualTurns = [
   ["nah I mean bitch", "Got it, you were saying hi."],
   ["bruh I said what up bitch", "Not much! How are you?"],
 ] as const;
-
 const setup = () => {
   const source = {
     href: "/knowledge",
@@ -93,6 +92,7 @@ const setup = () => {
         Layer.succeed(AskModel, {
           ask,
           configured: true,
+          health: () => Effect.die("Unused in handler tests"),
           listModels: () =>
             Effect.succeed({
               macConfigured: false,

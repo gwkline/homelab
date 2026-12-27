@@ -9,8 +9,6 @@ export const modelInventory = (
   inventory: Reading<AskModelsResult>,
   selection: string | null
 ) => {
-  // Discovery is not an inference health check. Keep every configured
-  // backend selectable even if its model-list endpoint does not respond.
   const models = inventory.data?.models ?? [];
   const selected =
     models.find((option) => modelKey(option) === selection) ?? models[0];
@@ -24,9 +22,25 @@ export const macStatus = ({ data, state }: Reading<AskModelsResult>) => {
   if (state === "down") {
     return "Mac status unknown";
   }
-  return data.macOnline
-    ? "Mac model list reachable"
-    : "Mac model list unavailable";
+  switch (data.macHealth) {
+    case "healthy":
+    case "unconfigured": {
+      return null;
+    }
+    case "rejected": {
+      return "Mac inference check rejected";
+    }
+    case "unreachable":
+    case "error":
+    case "invalid": {
+      return "Mac inference unavailable";
+    }
+    default: {
+      return data.macStatus === "listed" || data.macStatus === "unconfigured"
+        ? null
+        : "Mac status unknown";
+    }
+  }
 };
 
 export const selectedStatus = (
@@ -40,9 +54,6 @@ export const selectedStatus = (
   return source === "mac" ? macStatus(inventory) : null;
 };
 
-// Discovery checks /models, not /chat/completions. Keep the configured
-// model selectable: a failed or unsupported discovery call alone cannot
-// establish that inference is down.
 export const availabilityMessage = (
   { data, state }: Reading<AskModelsResult>,
   source: "homelab" | "mac" = "homelab"
@@ -51,31 +62,33 @@ export const availabilityMessage = (
     return "Chat status unknown — Console couldn’t check the model service.";
   }
   const label = source === "mac" ? "Mac" : "Homelab";
-  const status = source === "mac" ? data?.macStatus : data?.homelabStatus;
-  switch (status) {
+  const health = source === "mac" ? data?.macHealth : data?.homelabHealth;
+  switch (health) {
     case "unreachable": {
-      return `${label} chat availability unknown — Console couldn’t reach the model-list endpoint. Inference may still work; try sending a message or retry.`;
+      return `${label} inference unavailable — Console couldn’t reach the chat endpoint.`;
     }
     case "rejected": {
-      return `${label} chat status unknown — the model check was rejected. Check the backend’s credentials.`;
+      return `${label} inference unavailable — the model service rejected the chat check. Check the backend’s credentials.`;
     }
     case "error": {
-      return `${label} chat status unknown — the model service returned an error to the model check.`;
+      return `${label} inference unavailable — the model service returned an error to the chat check.`;
     }
     case "invalid": {
-      return `${label} chat status unknown — the model service returned an invalid model list.`;
+      return `${label} inference unavailable — Console couldn’t verify it because the model service returned an invalid response.`;
     }
-    case "unsupported": {
-      return `${label} chat status unknown — this backend doesn’t support the model-list check. Chat may still work.`;
-    }
-    case "listed":
+    case "healthy":
     case "unconfigured": {
       return null;
     }
     default: {
-      return data === null
-        ? null
-        : `${label} chat status unknown — model discovery status is unavailable.`;
+      const status = source === "mac" ? data?.macStatus : data?.homelabStatus;
+      if (data === null || status === "listed" || status === "unconfigured") {
+        return null;
+      }
+      if (status === "unsupported") {
+        return `${label} chat status unknown — this backend doesn’t support model discovery.`;
+      }
+      return `${label} chat status unknown — no inference check result is available.`;
     }
   }
 };

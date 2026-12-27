@@ -46,8 +46,12 @@ test("full-page Chat keeps the draft and restores the Console panel", async ({
     page.getByRole("link", { name: "Skip to main content" })
   ).toBeHidden();
   await expect(draft).toHaveValue("Keep this draft");
-  const expanded = await chat.boundingBox();
-  expect(expanded?.width).toBeGreaterThan(split?.width ?? 0);
+  await expect
+    .poll(async () => {
+      const box = await chat.boundingBox();
+      return box?.width ?? 0;
+    })
+    .toBeGreaterThan(split?.width ?? 0);
   await page.screenshot({ path: testInfo.outputPath("chat-full-desktop.png") });
 
   await restore.click();

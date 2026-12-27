@@ -20,7 +20,7 @@ import type { RpcSerialization as SerializationService } from "effect/rpc/RpcSer
 
 import { actionProxy } from "./action-proxy.ts";
 import { AskModelLive } from "./ask/model.ts";
-import { askRpc } from "./ask/rpc.ts";
+import { askRoutes } from "./ask/rpc.ts";
 import { contentTypeOf } from "./assets.ts";
 import { tailnetHandshakeAuth } from "./auth/tailnet-handshake.ts";
 import { consoleRpc, uptimeRpc } from "./console-rpc.ts";
@@ -219,8 +219,9 @@ const consoleLayer = (
     }).pipe(Layer.provide(PodLogsRpcHandlers), Layer.provide(dependencies)),
     knowledgeSearchRpcLayer(knowledgeSearch, corpus),
     logSearchRpcLayer(logSearch),
-    askRpc(
-      Layer.mergeAll(fold, knowledgeSearch, logSearch, askModel, inference)
+    askRoutes(
+      askModel,
+      Layer.mergeAll(fold, knowledgeSearch, logSearch, inference)
     ),
     toolRoutes.pipe(Layer.provide(inference)),
     modelsRpcLayer(inference)

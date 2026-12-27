@@ -2,7 +2,7 @@ import { expect } from "playwright/test";
 
 import { test } from "../parity/harness.ts";
 
-test("Chat reports discovery uncertainty without hiding the model", async ({
+test("Chat reports unavailable inference without hiding the model", async ({
   console,
   page,
 }) => {
@@ -12,8 +12,8 @@ test("Chat reports discovery uncertainty without hiding the model", async ({
       socket.send(
         typeof frame === "string"
           ? frame.replaceAll(
-              '"homelabStatus":"listed"',
-              '"homelabStatus":"unreachable"'
+              '"homelabHealth":"healthy"',
+              '"homelabHealth":"unreachable"'
             )
           : frame
       )
@@ -23,7 +23,7 @@ test("Chat reports discovery uncertainty without hiding the model", async ({
   await expect(
     page
       .getByRole("status")
-      .filter({ hasText: "Homelab chat availability unknown" })
+      .filter({ hasText: "Homelab inference unavailable" })
   ).toBeVisible();
   await expect(
     page.getByRole("combobox", { name: "Chat model" })

@@ -21,14 +21,10 @@ export const closeMobileMenu = afterScheduledFocus(
   focusMobileMenuToggle,
   AppMessage.CloseMobileMenu
 );
-const openPanel = afterScheduledFocus(
+export const sidebarNavigate = afterScheduledFocus(
   focusMobileMenuToggle,
   AppMessage.PanelOpened
 );
-export const sidebarNavigate = (href: string) =>
-  href === AppRoute.Ask.href()
-    ? afterScheduledFocus(focusMobileMenuToggle, AppMessage.ChatOpened)()
-    : openPanel();
 
 export const openChatWorkspace = {
   chatOpen: true,
@@ -50,6 +46,12 @@ const openMobileMenu = afterScheduledFocus(
   AppMessage.ToggleMobileMenu
 );
 
+const layoutIcons = {
+  Chat: "messageSquare",
+  Panel: "layoutDashboard",
+  Split: "columns2",
+} as const;
+
 export const WorkspaceHeader = <R>(
   h: Html.H<Message>,
   model: {
@@ -60,8 +62,9 @@ export const WorkspaceHeader = <R>(
   },
   openPalette: () => Message,
   statusbar: Input<Message, R>
-) =>
-  h.header.class("console-header").children(
+) => {
+  const activeLayout = workspaceLayoutOf(model.chatOpen, model.fullChat);
+  return h.header.class("console-header").children(
     MobileMenuToggle(h, {
       expanded: model.mobileMenuOpen,
       onClose: closeMobileMenu,
@@ -69,18 +72,22 @@ export const WorkspaceHeader = <R>(
     }),
     h.div
       .class("workspace-layout")
-      .attrs({ "aria-label": "Workspace layout", role: "group" })
+      .attrs({
+        "aria-label": "Workspace layout",
+        "data-layout": activeLayout,
+        role: "group",
+      })
       .children(
         ...workspaceLayouts.map((layout) =>
           h.button
             .class("button", "button-sm", "button-secondary")
             .attrs({
               "aria-controls": "workspace-chat main",
-              "aria-pressed": `${layout === workspaceLayoutOf(model.chatOpen, model.fullChat)}`,
+              "aria-pressed": `${layout === activeLayout}`,
               type: "button",
             })
             .on("click", () => AppMessage.SelectWorkspaceLayout({ layout }))
-            .children(layout)
+            .children(Icon(h, { name: layoutIcons[layout] }), layout)
         )
       ),
     h.button
@@ -108,6 +115,7 @@ export const WorkspaceHeader = <R>(
     SearchTrigger(h, openPalette),
     statusbar
   );
+};
 
 export const workspaceClasses = (model: {
   readonly chatOpen: boolean;
