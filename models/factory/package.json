@@ -13,6 +13,7 @@
     "./reconciliation-store": "./src/reconciliation-store.ts",
     "./records": "./src/records.ts",
     "./shadow-eval": "./src/shadow-eval.ts",
+    "./source-provenance": "./src/source-provenance.ts",
     "./specs": "./src/specs.ts",
     "./store": "./src/store.ts",
     "./tasks": "./src/tasks.ts"

@@ -171,8 +171,8 @@ export const makePostgresReconciliationStateStore = Effect.gen(
           return rows.length === 1;
         }),
       appendAudit: (entry) =>
-        sql`INSERT INTO model_reconciliation_audit (id, run_id, task_id, at, mode, status, summary, actor)
-        VALUES (${entry.id}, ${entry.runId}, ${entry.taskId}, ${entry.at}, ${entry.mode}, ${entry.status}, ${entry.summary}, ${entry.actor})
+        sql`INSERT INTO model_reconciliation_audit (id, run_id, task_id, source_id, source_scope, at, mode, status, summary, actor)
+        VALUES (${entry.id}, ${entry.runId}, ${entry.taskId}, ${entry.sourceId}, ${entry.sourceScope}, ${entry.at}, ${entry.mode}, ${entry.status}, ${entry.summary}, ${entry.actor})
         ON CONFLICT (id) DO NOTHING RETURNING id`.pipe(
           Effect.map((rows) => rows.length === 1)
         ),
@@ -291,8 +291,8 @@ export const makePostgresReconciliationStateStore = Effect.gen(
           const sanitized = yield* assertSanitizedAggregate(run);
           const data = yield* encodeRun(sanitized);
           const rows = yield* sql`
-            INSERT INTO model_reconciliation_runs (run_id, task_id, completed_at, mode, data)
-            VALUES (${sanitized.runId}, ${sanitized.taskId}, ${sanitized.completedAt}, ${sanitized.mode}, ${data}::jsonb)
+            INSERT INTO model_reconciliation_runs (run_id, task_id, source_id, source_scope, completed_at, mode, data)
+            VALUES (${sanitized.runId}, ${sanitized.taskId}, ${sanitized.sourceId}, ${sanitized.sourceScope}, ${sanitized.completedAt}, ${sanitized.mode}, ${data}::jsonb)
             ON CONFLICT (run_id) DO NOTHING RETURNING run_id`;
           return rows.length === 1;
         }),

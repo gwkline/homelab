@@ -5,6 +5,8 @@ import { HttpBody, HttpClient, HttpClientRequest } from "effect/http";
 import { InboxHistory, InboxHistoryError } from "./reconcile.ts";
 import type { InboxObservation } from "./reconcile.ts";
 import type { Prediction, TimeRange } from "./records.ts";
+import { admitDedicatedPersonalSource } from "./source-provenance.ts";
+import type { SourceProvenance } from "./source-provenance.ts";
 
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const GMAIL_API_BASE = "https://gmail.googleapis.com/gmail/v1/users/me";
@@ -425,6 +427,7 @@ export interface GmailHistoryConfig {
   >;
   readonly knownAutomationArchives?: ReadonlySet<string>;
   readonly maxPages?: number;
+  readonly sourceProvenance?: SourceProvenance | null | undefined;
   readonly startHistoryId: string;
 }
 
@@ -516,6 +519,9 @@ const coverageSpansWindow = (
 
 export const makeGmailInboxHistory = (config: GmailHistoryConfig) =>
   Effect.gen(function* buildGmailInboxHistory() {
+    // Establish dedicated personal-only source provenance BEFORE any transport
+    // enumeration or Gmail API fetch (#993).
+    yield* admitDedicatedPersonalSource(config.sourceProvenance);
     const transport = yield* ReadOnlyMailTransport;
     const maxPages = config.maxPages ?? DEFAULT_MAX_PAGES;
     const automationArchives =

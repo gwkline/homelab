@@ -26,15 +26,28 @@ Provision two separate login roles from 1Password / External Secrets (never comm
 - `model_factory_reconciler`: granted to the reconciliation job user (`SELECT/INSERT/UPDATE/DELETE` on model factory operational tables only; no DDL or superuser).
 - `model_factory_console_reader`: granted to Console's read-only user (`SELECT` only on `model_reconciliation_runs`, `model_reconciliation_audit`, and `model_artifacts_public`; explicitly denied private `model_predictions`, `model_outcomes`, `model_draft_edits`, and `model_outcome_corrections`).
 
-### 2. Deterministic Opt-In Invocation
+### 2. Source-Provenance Admission (#993 Integration Hold) & Deterministic Opt-In Invocation
+
+**Integration hold (#993):** Do not connect a shared account or historical mixed-scope corpus, and do not activate reconciliation based on post-retrieval filtering. Every invocation (dry-run, live, or direct `makeGmailInboxHistory` call) enforces `admitDedicatedPersonalSource` (`src/source-provenance.ts`) **before** any file read, enumeration, Gmail fetch, or log import:
+
+- Requires an explicit opaque non-identifying `sourceId` (`--source-id` / `MODEL_FACTORY_SOURCE_ID`), `scope="dedicated-personal"` (`--source-scope`), `corpusKind="dedicated-personal-log"` (`--source-corpus`), `isolationStatus="verified-isolated"` (`--source-isolation`), and operator attestation (`--source-established-by`, `--source-established-at`).
+- Missing, ambiguous (`unknown`), `shared-account`, `mixed-corpus` / `historical-mixed-corpus`, `post-retrieval-only`, or `unverified` provenance fails immediately with `SourceProvenanceError` and zero fetches or imports.
+- Aggregate runs and audit entries are isolated by `(task_id, source_id)` with `source_scope = 'dedicated-personal'` enforced at both schema and SQL `CHECK` constraint level.
 
 Default invocation is local no-network dry-run:
 
 ```sh
-npm --prefix models/factory run reconcile:email -- --dry-run --print-json
+npm --prefix models/factory run reconcile:email -- \
+  --dry-run --print-json \
+  --source-id personal-mail-v1 \
+  --source-scope dedicated-personal \
+  --source-corpus dedicated-personal-log \
+  --source-isolation verified-isolated \
+  --source-established-by operator \
+  --source-established-at 1700000000000
 ```
 
-Live execution requires explicit opt-in (`--live` and `MODEL_FACTORY_OPT_IN=true`), `DATABASE_URL` using the `model_factory_reconciler` login, and read-only Gmail OAuth credentials (`GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN`, `GMAIL_START_HISTORY_ID`) injected via environment/1Password. Existing triage (`apps/email-triage`) and suspended cluster triage remain unchanged.
+Live execution requires explicit opt-in (`--live` and `MODEL_FACTORY_OPT_IN=true`), `DATABASE_URL` using the `model_factory_reconciler` login, and read-only Gmail OAuth credentials (`GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN`, `GMAIL_START_HISTORY_ID`) for a dedicated personal-only mailbox injected via environment/1Password. Existing triage (`apps/email-triage`) and suspended cluster triage remain unchanged.
 
 ### 3. Bounded Owner-Run Read-Only Smoke Test
 

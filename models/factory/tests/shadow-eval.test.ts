@@ -168,6 +168,8 @@ it("passes paired shadow comparison on matched eligible rows when frozen, rollin
         runId: "shadow-sanitize-1",
         schemaVersion: 1,
         shadowComparison: result.comparison,
+        sourceId: "personal-mail-v1",
+        sourceScope: "dedicated-personal",
         taskId: "email-classifier",
       })
     )

@@ -45,26 +45,33 @@ CREATE INDEX IF NOT EXISTS model_outcome_corrections_unconsumed_idx
     WHERE consumed_at IS NULL;
 
 -- Sanitized aggregate run snapshots published for Console (#972).
--- Never stores raw mail, subjects, snippets, message IDs, sender domains or tokens.
+-- Isolated by dedicated-personal source_id (#993); never stores raw mail,
+-- subjects, snippets, message IDs, sender domains or tokens.
 CREATE TABLE IF NOT EXISTS model_reconciliation_runs (
     run_id text PRIMARY KEY,
     task_id text NOT NULL,
+    source_id text NOT NULL,
+    source_scope text NOT NULL CHECK (source_scope = 'dedicated-personal'),
     completed_at bigint NOT NULL CHECK (completed_at >= 0),
     mode text NOT NULL CHECK (mode IN ('dry-run', 'live')),
     data jsonb NOT NULL,
     CHECK (data->>'runId' IS NOT DISTINCT FROM run_id),
     CHECK (data->>'taskId' IS NOT DISTINCT FROM task_id),
+    CHECK (data->>'sourceId' IS NOT DISTINCT FROM source_id),
+    CHECK (data->>'sourceScope' IS NOT DISTINCT FROM source_scope),
     CHECK ((data->>'completedAt')::bigint IS NOT DISTINCT FROM completed_at)
 );
 
-CREATE INDEX IF NOT EXISTS model_reconciliation_runs_task_time_idx
-    ON model_reconciliation_runs (task_id, completed_at DESC, run_id DESC);
+CREATE INDEX IF NOT EXISTS model_reconciliation_runs_task_source_time_idx
+    ON model_reconciliation_runs (task_id, source_id, completed_at DESC, run_id DESC);
 
 -- Sanitized operational audit log for reconciliation and shadow evaluation runs.
 CREATE TABLE IF NOT EXISTS model_reconciliation_audit (
     id text PRIMARY KEY,
     run_id text NOT NULL,
     task_id text NOT NULL,
+    source_id text NOT NULL,
+    source_scope text NOT NULL CHECK (source_scope = 'dedicated-personal'),
     at bigint NOT NULL CHECK (at >= 0),
     mode text NOT NULL CHECK (mode IN ('dry-run', 'live')),
     status text NOT NULL CHECK (status IN ('succeeded', 'failed', 'skipped-overlap')),
@@ -72,8 +79,8 @@ CREATE TABLE IF NOT EXISTS model_reconciliation_audit (
     actor text NOT NULL
 );
 
-CREATE INDEX IF NOT EXISTS model_reconciliation_audit_task_time_idx
-    ON model_reconciliation_audit (task_id, at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS model_reconciliation_audit_task_source_time_idx
+    ON model_reconciliation_audit (task_id, source_id, at DESC, id DESC);
 
 -- Sanitized view of artifact lineage and stage metadata for Console read-only role.
 CREATE OR REPLACE VIEW model_artifacts_public AS

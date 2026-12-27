@@ -26,6 +26,15 @@ import { InMemoryOutcomeStore, OutcomeStore } from "../src/store.ts";
 const day = 24 * hourMs;
 const now = Date.UTC(2026, 7, 1, 12);
 
+const validProvenance = {
+  corpusKind: "dedicated-personal-log" as const,
+  establishedAt: now - 1000,
+  establishedBy: "operator",
+  isolationStatus: "verified-isolated" as const,
+  scope: "dedicated-personal" as const,
+  sourceId: "personal-mail-v1",
+};
+
 const sampleJsonl = [
   JSON.stringify({
     confidence: 0.95,
@@ -88,6 +97,7 @@ it.effect(
           inputJsonl: sampleJsonl,
           mode: "live",
           optIn: false,
+          sourceProvenance: validProvenance,
         })
       );
       expect(blocked._tag).toBe("Failure");
@@ -97,6 +107,7 @@ it.effect(
         inputJsonl: sampleJsonl,
         mode: "dry-run",
         optIn: false,
+        sourceProvenance: validProvenance,
       });
       expect(dry.status).toBe("succeeded");
       expect(dry.importedPredictions).toBe(0);
@@ -207,6 +218,7 @@ it.effect(
         mode: "live",
         optIn: true,
         runId: "run-1",
+        sourceProvenance: validProvenance,
       });
       expect(first.status).toBe("succeeded");
       expect(first.importedPredictions).toBe(3);
@@ -235,19 +247,16 @@ it.effect(
         mode: "live",
         optIn: true,
         runId: "run-2",
+        sourceProvenance: validProvenance,
       });
       expect(rerun.status).toBe("succeeded");
       expect(rerun.importedPredictions).toBe(0);
       expect(rerun.manualCorrectionsConsumed).toBe(0);
 
       // Overlap protection: when another run holds the lock, new run skips safely.
+      const lockKey = "email-classifier:reconcile:personal-mail-v1";
       expect(
-        yield* stateStore.acquireLock(
-          "email-classifier:reconcile",
-          "other-run",
-          now,
-          60_000
-        )
+        yield* stateStore.acquireLock(lockKey, "other-run", now, 60_000)
       ).toBe(true);
       const overlapped = yield* runEmailReconciliation({
         asOf: now + 1000,
@@ -255,10 +264,11 @@ it.effect(
         mode: "live",
         optIn: true,
         runId: "run-3",
+        sourceProvenance: validProvenance,
       });
       expect(overlapped.status).toBe("skipped-overlap");
       expect(overlapped.aggregate).toBeNull();
-      yield* stateStore.releaseLock("email-classifier:reconcile", "other-run");
+      yield* stateStore.releaseLock(lockKey, "other-run");
 
       // Retention & deletion respect message deletion and cutoff pruning.
       const deleted = yield* stateStore.deleteByMessageId(
@@ -388,6 +398,8 @@ it.effect(
       runId: "pg-run-1",
       schemaVersion: 1 as const,
       shadowComparison: null,
+      sourceId: "personal-mail-v1",
+      sourceScope: "dedicated-personal" as const,
       taskId: "email-classifier" as const,
     };
 
@@ -406,6 +418,8 @@ it.effect(
             { name: "id" },
             { name: "run_id" },
             { name: "task_id" },
+            { name: "source_id" },
+            { name: "source_scope" },
             { name: "at" },
             { name: "mode" },
             { name: "status" },
@@ -417,6 +431,8 @@ it.effect(
               "audit-1",
               "pg-run-1",
               "email-classifier",
+              "personal-mail-v1",
+              "dedicated-personal",
               String(now),
               "live",
               "succeeded",
@@ -468,9 +484,23 @@ it.effect(
   "runs deterministic dry-run CLI and validates migration/role SQL files",
   () =>
     Effect.gen(function* testCliAndSql() {
-      const code = yield* runCli(["--dry-run", "--run-id", "cli-smoke-1"]).pipe(
-        Effect.provide(NodeServices.layer)
-      );
+      const code = yield* runCli([
+        "--dry-run",
+        "--run-id",
+        "cli-smoke-1",
+        "--source-id",
+        "personal-mail-v1",
+        "--source-scope",
+        "dedicated-personal",
+        "--source-corpus",
+        "dedicated-personal-log",
+        "--source-isolation",
+        "verified-isolated",
+        "--source-established-by",
+        "operator",
+        "--source-established-at",
+        String(now),
+      ]).pipe(Effect.provide(NodeServices.layer));
       expect(code).toBe(0);
 
       const migrationSql = readFileSync(

@@ -31,6 +31,11 @@ import {
   PostgresReconciliationStateStore,
   ReconciliationStateStore,
 } from "./reconciliation-store.ts";
+import {
+  admitDedicatedPersonalSource,
+  SourceProvenanceSchema,
+} from "./source-provenance.ts";
+import type { AdmittedPersonalSource } from "./source-provenance.ts";
 import { InMemoryOutcomeStore, PostgresOutcomeStore } from "./store.ts";
 
 const flagValue = (
@@ -51,10 +56,64 @@ const parseOptionalInt = (raw: string | undefined): number | undefined => {
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
+const resolveCliSourceProvenance = (argv: readonly string[]) =>
+  Effect.gen(function* readProvenance() {
+    const sourceId =
+      flagValue(argv, "--source-id") ??
+      (yield* Config.String("MODEL_FACTORY_SOURCE_ID").pipe(
+        Config.withDefault("")
+      ));
+    const scope =
+      flagValue(argv, "--source-scope") ??
+      (yield* Config.String("MODEL_FACTORY_SOURCE_SCOPE").pipe(
+        Config.withDefault("")
+      ));
+    const corpusKind =
+      flagValue(argv, "--source-corpus") ??
+      (yield* Config.String("MODEL_FACTORY_SOURCE_CORPUS").pipe(
+        Config.withDefault("")
+      ));
+    const isolationStatus =
+      flagValue(argv, "--source-isolation") ??
+      (yield* Config.String("MODEL_FACTORY_SOURCE_ISOLATION").pipe(
+        Config.withDefault("")
+      ));
+    const establishedBy =
+      flagValue(argv, "--source-established-by") ??
+      (yield* Config.String("MODEL_FACTORY_SOURCE_ESTABLISHED_BY").pipe(
+        Config.withDefault("")
+      ));
+    const establishedAtRaw =
+      flagValue(argv, "--source-established-at") ??
+      (yield* Config.String("MODEL_FACTORY_SOURCE_ESTABLISHED_AT").pipe(
+        Config.withDefault("")
+      ));
+
+    if (
+      sourceId === "" &&
+      scope === "" &&
+      corpusKind === "" &&
+      isolationStatus === ""
+    ) {
+      return yield* admitDedicatedPersonalSource(null);
+    }
+
+    const decoded = yield* Schema.decodeUnknownEffect(SourceProvenanceSchema)({
+      corpusKind: corpusKind === "" ? "unknown" : corpusKind,
+      establishedAt: parseOptionalInt(establishedAtRaw) ?? 0,
+      establishedBy: establishedBy === "" ? "unset" : establishedBy,
+      isolationStatus: isolationStatus === "" ? "unverified" : isolationStatus,
+      scope: scope === "" ? "unknown" : scope,
+      sourceId,
+    });
+    return yield* admitDedicatedPersonalSource(decoded);
+  });
+
 const buildCliConfig = (
   argv: readonly string[],
   mode: "dry-run" | "live",
   optIn: boolean,
+  sourceProvenance: AdmittedPersonalSource,
   inputPath: string | undefined,
   inputJsonl: string | undefined,
   startHistoryId: string
@@ -70,7 +129,7 @@ const buildCliConfig = (
     explicitCursorKey ??
     (inputPath === undefined
       ? undefined
-      : `email-classifier:input:${createHash("sha256").update(path.resolve(inputPath)).digest("hex").slice(0, 12)}`);
+      : `email-classifier:${sourceProvenance.sourceId}:input:${createHash("sha256").update(path.resolve(inputPath)).digest("hex").slice(0, 12)}`);
   const runId = flagValue(argv, "--run-id");
 
   return {
@@ -86,6 +145,7 @@ const buildCliConfig = (
     mode,
     optIn,
     ...(runId === undefined ? {} : { runId }),
+    sourceProvenance,
   };
 };
 
@@ -120,6 +180,10 @@ export const runCli = (argv: readonly string[]) =>
       });
     }
 
+    // Establish dedicated personal-only source provenance BEFORE reading any
+    // input file or constructing DB/Gmail transports (#993).
+    const admittedSource = yield* resolveCliSourceProvenance(argv);
+
     const inputPath = flagValue(argv, "--input");
     const fs = yield* FileSystem.FileSystem;
     const inputJsonl =
@@ -133,6 +197,7 @@ export const runCli = (argv: readonly string[]) =>
       argv,
       mode,
       optIn,
+      admittedSource,
       inputPath,
       inputJsonl,
       startHistoryId
@@ -168,7 +233,8 @@ export const runCli = (argv: readonly string[]) =>
       const stateStore = yield* ReconciliationStateStore;
       const existing = yield* stateStore.getCursor(
         "email-classifier",
-        config.cursorKey ?? "email-classifier:default"
+        config.cursorKey ??
+          `email-classifier:default:${admittedSource.sourceId}`
       );
       const effectiveStartHistoryId =
         explicitHistoryFlag ?? existing?.gmailHistoryId ?? envHistoryId;
@@ -177,6 +243,7 @@ export const runCli = (argv: readonly string[]) =>
           coveredFrom: config.from ?? Math.max(0, now - 30 * 24 * 3_600_000),
           coveredThrough: now,
         },
+        sourceProvenance: admittedSource,
         startHistoryId: effectiveStartHistoryId,
       });
       return yield* runEmailReconciliation(config, {

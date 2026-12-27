@@ -4,6 +4,8 @@ import { Clock, Context, Effect, Layer, Ref, Schema } from "effect";
 import type { SqlError } from "effect/sql/SqlError";
 
 import type { ArtifactRecord } from "./promote.ts";
+import { SourceIdSchema } from "./source-provenance.ts";
+import type { SourceId } from "./source-provenance.ts";
 import { EpochMs, NonEmpty, Probability } from "./specs.ts";
 
 const Digest = Schema.String.check(Schema.isPattern(/^sha256:[a-f0-9]{64}$/u));
@@ -181,6 +183,8 @@ export const AggregateAuditEntrySchema = Schema.Struct({
   id: NonEmpty,
   mode: Schema.Literals(["dry-run", "live"]),
   runId: NonEmpty,
+  sourceId: SourceIdSchema,
+  sourceScope: Schema.Literal("dedicated-personal"),
   status: Schema.Literals(["succeeded", "failed", "skipped-overlap"]),
   summary: NonEmpty,
   taskId: Schema.Literal("email-classifier"),
@@ -215,6 +219,8 @@ export const EmailAggregateRunRecordSchema = Schema.Struct({
   runId: NonEmpty,
   schemaVersion: Schema.Literal(1),
   shadowComparison: Schema.NullOr(AggregateShadowComparisonSchema),
+  sourceId: SourceIdSchema,
+  sourceScope: Schema.Literal("dedicated-personal"),
   taskId: Schema.Literal("email-classifier"),
 });
 export type EmailAggregateRunRecord = typeof EmailAggregateRunRecordSchema.Type;
@@ -225,6 +231,7 @@ export const EmailAggregateSnapshotSchema = Schema.Struct({
   lastCompletedRun: Schema.NullOr(EmailAggregateRunRecordSchema),
   runs: Schema.Array(EmailAggregateRunRecordSchema),
   schemaVersion: Schema.Literal(1),
+  sourceId: Schema.NullOr(SourceIdSchema),
   taskId: Schema.Literal("email-classifier"),
 });
 export type EmailAggregateSnapshot = typeof EmailAggregateSnapshotSchema.Type;
@@ -341,6 +348,7 @@ export const assertSanitizedAggregate = (
 export interface AggregateReadOptions {
   readonly limit?: number;
   readonly now?: number;
+  readonly sourceId?: SourceId;
   readonly staleAfterMs?: number;
 }
 
@@ -348,12 +356,12 @@ export type AggregateReadError = SqlError | Schema.SchemaError;
 
 export interface AggregateReadStoreShape {
   readonly listAudit: (
-    limit?: number
+    limit?: number,
+    sourceId?: SourceId
   ) => Effect.Effect<readonly AggregateAuditEntry[], AggregateReadError>;
-  readonly readLatestRun: () => Effect.Effect<
-    EmailAggregateRunRecord | null,
-    AggregateReadError
-  >;
+  readonly readLatestRun: (
+    sourceId?: SourceId
+  ) => Effect.Effect<EmailAggregateRunRecord | null, AggregateReadError>;
   readonly readSnapshot: (
     options?: AggregateReadOptions
   ) => Effect.Effect<EmailAggregateSnapshot, AggregateReadError>;
@@ -381,6 +389,8 @@ const decodeAuditRows = Schema.decodeUnknownEffect(
       id: NonEmpty,
       mode: Schema.Literals(["dry-run", "live"]),
       run_id: NonEmpty,
+      source_id: SourceIdSchema,
+      source_scope: Schema.Literal("dedicated-personal"),
       status: Schema.Literals(["succeeded", "failed", "skipped-overlap"]),
       summary: NonEmpty,
       task_id: Schema.Literal("email-classifier"),
@@ -416,22 +426,44 @@ export const makePostgresAggregateReadStore = Effect.gen(
   function* makePostgresAggregateReadStore() {
     const { sql } = yield* Postgres;
 
-    const readRuns = (limit: number) =>
-      sql`SELECT data::text AS data
+    const readRuns = (limit: number, sourceId?: SourceId) =>
+      (sourceId === undefined
+        ? sql`SELECT data::text AS data
       FROM model_reconciliation_runs
       WHERE task_id = ${"email-classifier"}
+        AND source_scope = ${"dedicated-personal"}
       ORDER BY completed_at DESC, run_id DESC
-      LIMIT ${limit}`.pipe(
+      LIMIT ${limit}`
+        : sql`SELECT data::text AS data
+      FROM model_reconciliation_runs
+      WHERE task_id = ${"email-classifier"}
+        AND source_scope = ${"dedicated-personal"}
+        AND source_id = ${sourceId}
+      ORDER BY completed_at DESC, run_id DESC
+      LIMIT ${limit}`
+      ).pipe(
         Effect.flatMap(decodeRunRows),
         Effect.map((rows) => rows.map(({ data }) => data))
       );
 
-    const listAudit = (limit = DEFAULT_AUDIT_LIMIT) =>
-      sql`SELECT id, run_id, task_id, at::text AS at, mode, status, summary, actor
+    const listAudit = (limit?: number, sourceId?: SourceId) => {
+      const effectiveLimit = limit ?? DEFAULT_AUDIT_LIMIT;
+      return (
+        sourceId === undefined
+          ? sql`SELECT id, run_id, task_id, source_id, source_scope, at::text AS at, mode, status, summary, actor
       FROM model_reconciliation_audit
       WHERE task_id = ${"email-classifier"}
+        AND source_scope = ${"dedicated-personal"}
       ORDER BY at DESC, id DESC
-      LIMIT ${limit}`.pipe(
+      LIMIT ${effectiveLimit}`
+          : sql`SELECT id, run_id, task_id, source_id, source_scope, at::text AS at, mode, status, summary, actor
+      FROM model_reconciliation_audit
+      WHERE task_id = ${"email-classifier"}
+        AND source_scope = ${"dedicated-personal"}
+        AND source_id = ${sourceId}
+      ORDER BY at DESC, id DESC
+      LIMIT ${effectiveLimit}`
+      ).pipe(
         Effect.flatMap(decodeAuditRows),
         Effect.map((rows) =>
           rows.map((row): AggregateAuditEntry => ({
@@ -440,24 +472,27 @@ export const makePostgresAggregateReadStore = Effect.gen(
             id: row.id,
             mode: row.mode,
             runId: row.run_id,
+            sourceId: row.source_id,
+            sourceScope: row.source_scope,
             status: row.status,
             summary: row.summary,
             taskId: row.task_id,
           }))
         )
       );
+    };
 
     return AggregateReadStore.of({
       listAudit,
-      readLatestRun: () =>
-        readRuns(1).pipe(Effect.map((runs) => runs[0] ?? null)),
+      readLatestRun: (sourceId) =>
+        readRuns(1, sourceId).pipe(Effect.map((runs) => runs[0] ?? null)),
       readSnapshot: (options = {}) =>
         Effect.gen(function* readSnapshot() {
           const now = options.now ?? (yield* Clock.currentTimeMillis);
           const limit = options.limit ?? DEFAULT_RUN_LIMIT;
           const staleAfterMs = options.staleAfterMs ?? DEFAULT_STALE_AFTER_MS;
-          const runs = yield* readRuns(limit);
-          const audit = yield* listAudit(DEFAULT_AUDIT_LIMIT);
+          const runs = yield* readRuns(limit, options.sourceId);
+          const audit = yield* listAudit(DEFAULT_AUDIT_LIMIT, options.sourceId);
           const lastCompletedRun = runs[0] ?? null;
           return {
             audit,
@@ -470,6 +505,7 @@ export const makePostgresAggregateReadStore = Effect.gen(
             lastCompletedRun,
             runs,
             schemaVersion: 1 as const,
+            sourceId: options.sourceId ?? lastCompletedRun?.sourceId ?? null,
             taskId: "email-classifier" as const,
           };
         }),
@@ -495,23 +531,36 @@ export const makeInMemoryAggregateReadStore = (
       initial ?? { audit: [], runs: [] }
     );
     const service = AggregateReadStore.of({
-      listAudit: (limit = DEFAULT_AUDIT_LIMIT) =>
-        Ref.get(ref).pipe(
+      listAudit: (limit?: number, sourceId?: SourceId) => {
+        const effectiveLimit = limit ?? DEFAULT_AUDIT_LIMIT;
+        return Ref.get(ref).pipe(
           Effect.map(({ audit }) =>
-            [...audit]
+            audit
+              .filter(
+                (entry) =>
+                  entry.sourceScope === "dedicated-personal" &&
+                  (sourceId === undefined || entry.sourceId === sourceId)
+              )
               .toSorted((a, b) => b.at - a.at || b.id.localeCompare(a.id))
-              .slice(0, limit)
+              .slice(0, effectiveLimit)
           )
-        ),
-      readLatestRun: () =>
+        );
+      },
+      readLatestRun: (sourceId) =>
         Ref.get(ref).pipe(
           Effect.map(
             ({ runs }) =>
-              [...runs].toSorted(
-                (a, b) =>
-                  b.completedAt - a.completedAt ||
-                  b.runId.localeCompare(a.runId)
-              )[0] ?? null
+              runs
+                .filter(
+                  (run) =>
+                    run.sourceScope === "dedicated-personal" &&
+                    (sourceId === undefined || run.sourceId === sourceId)
+                )
+                .toSorted(
+                  (a, b) =>
+                    b.completedAt - a.completedAt ||
+                    b.runId.localeCompare(a.runId)
+                )[0] ?? null
           )
         ),
       readSnapshot: (options = {}) =>
@@ -520,13 +569,25 @@ export const makeInMemoryAggregateReadStore = (
           const limit = options.limit ?? DEFAULT_RUN_LIMIT;
           const staleAfterMs = options.staleAfterMs ?? DEFAULT_STALE_AFTER_MS;
           const { audit, runs } = yield* Ref.get(ref);
-          const sortedRuns = [...runs]
+          const sortedRuns = runs
+            .filter(
+              (run) =>
+                run.sourceScope === "dedicated-personal" &&
+                (options.sourceId === undefined ||
+                  run.sourceId === options.sourceId)
+            )
             .toSorted(
               (a, b) =>
                 b.completedAt - a.completedAt || b.runId.localeCompare(a.runId)
             )
             .slice(0, limit);
-          const sortedAudit = [...audit]
+          const sortedAudit = audit
+            .filter(
+              (entry) =>
+                entry.sourceScope === "dedicated-personal" &&
+                (options.sourceId === undefined ||
+                  entry.sourceId === options.sourceId)
+            )
             .toSorted((a, b) => b.at - a.at || b.id.localeCompare(a.id))
             .slice(0, DEFAULT_AUDIT_LIMIT);
           const lastCompletedRun = sortedRuns[0] ?? null;
@@ -541,6 +602,7 @@ export const makeInMemoryAggregateReadStore = (
             lastCompletedRun,
             runs: sortedRuns,
             schemaVersion: 1 as const,
+            sourceId: options.sourceId ?? lastCompletedRun?.sourceId ?? null,
             taskId: "email-classifier" as const,
           };
         }),

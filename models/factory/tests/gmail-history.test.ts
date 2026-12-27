@@ -21,6 +21,15 @@ import type { Prediction } from "../src/records.ts";
 const day = 24 * hourMs;
 const baseWindow = { from: day * 10, through: day * 17 };
 
+const validProvenance = {
+  corpusKind: "dedicated-personal-log" as const,
+  establishedAt: day * 10,
+  establishedBy: "operator",
+  isolationStatus: "verified-isolated" as const,
+  scope: "dedicated-personal" as const,
+  sourceId: "personal-mail-v1",
+};
+
 const makePrediction = (id: string, messageId = id): Prediction => ({
   artifactId: null,
   id,
@@ -135,6 +144,7 @@ it.effect(
       Effect.provide(
         GmailInboxHistoryLive({
           coverage: { coveredFrom: day * 9, coveredThrough: day * 18 },
+          sourceProvenance: validProvenance,
           startHistoryId: "100",
         }).pipe(Layer.provide(transport))
       )
@@ -180,6 +190,7 @@ it.effect(
       const pred = makePrediction("msg-1");
       const staleObs = yield* makeGmailInboxHistory({
         coverage: { coveredFrom: day * 9, coveredThrough: day * 18 },
+        sourceProvenance: validProvenance,
         startHistoryId: "1",
       }).pipe(
         Effect.flatMap((h) => h.observeDetailed(pred, baseWindow)),
@@ -191,6 +202,7 @@ it.effect(
       const incompleteObs = yield* makeGmailInboxHistory({
         coverage: { coveredFrom: day * 9, coveredThrough: day * 18 },
         maxPages: 1,
+        sourceProvenance: validProvenance,
         startHistoryId: "1",
       }).pipe(
         Effect.flatMap((h) => h.observeDetailed(pred, baseWindow)),
@@ -204,6 +216,7 @@ it.effect(
           coveredFrom: day * 11,
           coveredThrough: day * 18,
         },
+        sourceProvenance: validProvenance,
         startHistoryId: "1",
       }).pipe(
         Effect.flatMap((h) => h.observeDetailed(pred, baseWindow)),
@@ -326,6 +339,7 @@ it.effect(
       const adapter = yield* makeGmailInboxHistory({
         coverage: { coveredFrom: day * 9, coveredThrough: day * 18 },
         knownAutomationArchives: new Set(["msg-auto"]),
+        sourceProvenance: validProvenance,
         startHistoryId: "1",
       });
 

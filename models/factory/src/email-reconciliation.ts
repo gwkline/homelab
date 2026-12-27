@@ -37,6 +37,10 @@ import {
   STRICT_RESPOND_THRESHOLD,
   toAggregateGateResults,
 } from "./shadow-eval.ts";
+import {
+  admitDedicatedPersonalSource,
+  SourceProvenanceSchema,
+} from "./source-provenance.ts";
 import { EpochMs, NonEmpty, Probability } from "./specs.ts";
 import type { TaskSpec } from "./specs.ts";
 import { OutcomeStore } from "./store.ts";
@@ -88,6 +92,7 @@ export const EmailReconciliationConfigSchema = Schema.Struct({
     Schema.Int.check(Schema.isBetween({ maximum: 60_000, minimum: 0 }))
   ),
   runId: Schema.optionalKey(NonEmpty),
+  sourceProvenance: Schema.optional(Schema.NullOr(SourceProvenanceSchema)),
   thresholds: Schema.optionalKey(Schema.Array(Probability)),
 });
 export type EmailReconciliationConfig =
@@ -446,13 +451,14 @@ interface ResolvedReconciliationParams {
 
 const resolveParams = (
   config: EmailReconciliationConfig,
+  sourceId: string,
   now: number
 ): ResolvedReconciliationParams => ({
   actor: config.actor ?? "email-reconciler",
-  cursorKey: config.cursorKey ?? DEFAULT_CURSOR_KEY,
+  cursorKey: config.cursorKey ?? `${DEFAULT_CURSOR_KEY}:${sourceId}`,
   from: config.from ?? Math.max(0, now - DEFAULT_LOOKBACK_DAYS * 24 * hourMs),
   horizonDays: config.horizonDays ?? DEFAULT_HORIZON_DAYS,
-  lockKey: config.lockKey ?? DEFAULT_LOCK_KEY,
+  lockKey: config.lockKey ?? `${DEFAULT_LOCK_KEY}:${sourceId}`,
   lockTtlMs: config.lockTtlMs ?? DEFAULT_LOCK_TTL_MS,
   maxBatchSize: config.maxBatchSize ?? DEFAULT_BATCH_SIZE,
   maxRetries: config.maxRetries ?? DEFAULT_MAX_RETRIES,
@@ -605,8 +611,14 @@ export const runEmailReconciliation = Effect.fn(
     });
   }
 
+  // Establish dedicated personal-only source provenance BEFORE any lock,
+  // cursor lookup, log import, Gmail enumeration/fetch, or aggregate storage (#993).
+  const admittedSource = yield* admitDedicatedPersonalSource(
+    config.sourceProvenance
+  );
+
   const now = config.asOf ?? (yield* Clock.currentTimeMillis);
-  const params = resolveParams(config, now);
+  const params = resolveParams(config, admittedSource.sourceId, now);
   if (params.from > params.now) {
     return yield* new ReconciliationConfigError({
       code: "invalid-config",
@@ -651,6 +663,8 @@ export const runEmailReconciliation = Effect.fn(
         id: `audit-${runId}-overlap`,
         mode: config.mode,
         runId,
+        sourceId: admittedSource.sourceId,
+        sourceScope: "dedicated-personal",
         status: "skipped-overlap",
         summary:
           "Skipped reconciliation because another active run holds the lock",
@@ -788,6 +802,8 @@ export const runEmailReconciliation = Effect.fn(
       runId,
       schemaVersion: 1,
       shadowComparison,
+      sourceId: admittedSource.sourceId,
+      sourceScope: "dedicated-personal",
       taskId: "email-classifier",
     };
 
@@ -841,6 +857,8 @@ export const runEmailReconciliation = Effect.fn(
           id: `audit-${runId}`,
           mode: config.mode,
           runId,
+          sourceId: admittedSource.sourceId,
+          sourceScope: "dedicated-personal",
           status: "succeeded",
           summary: `Reconciled ${outcomes.confirmedTotal} confirmed, ${stillPending.length} pending, ${outcomes.proxyAutoArchived} proxy`,
           taskId: "email-classifier",
