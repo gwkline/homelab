@@ -60,14 +60,6 @@ export const manifests = {
     "work-docker-desktop-watch",
     "work-t3code-desktop-0"
   ),
-  "endpoint.yaml": [
-    {
-      apiVersion: "v1",
-      data: { host: "127.0.0.1" },
-      kind: "ConfigMap",
-      metadata: { name: "work-docker-endpoint", namespace },
-    },
-  ],
   "kustomization.yaml": [
     kustomization({
       labels: [
@@ -76,13 +68,7 @@ export const manifests = {
           pairs: { "app.kubernetes.io/name": "work-docker-vm" },
         },
       ],
-      resources: [
-        "endpoint.yaml",
-        "watch-rbac.yaml",
-        "desktop-watch-rbac.yaml",
-        "desktop-egress.yaml",
-      ],
+      resources: ["desktop-watch-rbac.yaml", "desktop-egress.yaml"],
     }),
   ],
-  "watch-rbac.yaml": watchRbac("work-docker-watch", "work-t3code-0"),
 } satisfies ManifestBundle;

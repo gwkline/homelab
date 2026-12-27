@@ -14,7 +14,7 @@ import {
   Stream,
 } from "effect";
 
-import { DESKTOP_POD, GIB, WORK_POD } from "./config.ts";
+import { DESKTOP_POD, GIB } from "./config.ts";
 import type { Config } from "./config.ts";
 import type { HostError } from "./error.ts";
 import { hostError } from "./error.ts";
@@ -227,14 +227,13 @@ const approve = (
   config: Pick<Config, "node" | "pod_cidr" | "pod_name">,
   pod: typeof Pod.Type
 ) => {
-  const name = config.pod_name ?? WORK_POD;
-  const label = name === DESKTOP_POD ? "work-t3code-desktop" : "work-t3code";
   const { metadata, spec, status } = pod;
   const ip = ipv4Number(status.podIP);
   const network = ipv4Network(config.pod_cidr);
   const allowed =
-    metadata.name === name &&
-    metadata.labels.app === label &&
+    config.pod_name === DESKTOP_POD &&
+    metadata.name === DESKTOP_POD &&
+    metadata.labels.app === "work-t3code-desktop" &&
     spec.nodeName === config.node &&
     status.conditions.some(
       (condition) => condition.type === "Ready" && condition.status === "True"
@@ -290,14 +289,16 @@ const readPod = (url: string, ca: Uint8Array, token: string) =>
   }).pipe(Effect.timeout("4 seconds"));
 
 export const watch = Effect.fnUntraced(function* watch(config: Config) {
+  if (config.pod_name !== DESKTOP_POD) {
+    return yield* Effect.fail(hostError("invalid work pod identity"));
+  }
   const fs = yield* FileSystem.FileSystem;
   const ca = yield* fs.readFile(config.watch_ca);
-  const name = config.pod_name ?? WORK_POD;
   const decode = Schema.decodeEffect(Schema.fromJsonString(Pod));
   const lookup = Effect.gen(function* lookup() {
     const token = yield* fs.readFileString(config.watch_token);
     const body = yield* readPod(
-      `${config.watch_api}/api/v1/namespaces/work/pods/${name}`,
+      `${config.watch_api}/api/v1/namespaces/work/pods/${DESKTOP_POD}`,
       ca,
       token.trim()
     );
