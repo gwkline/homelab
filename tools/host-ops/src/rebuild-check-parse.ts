@@ -3,7 +3,7 @@ import { Effect } from "effect";
 import type { HostOpsError } from "./errors.ts";
 import { hostOpsError } from "./errors.ts";
 
-export type RebuildPhase = "cluster" | "manual" | "all";
+export type RebuildPhase = "nodes" | "cluster" | "manual" | "all";
 
 export const parseRebuildArgs = (
   args: readonly string[]
@@ -15,12 +15,18 @@ export const parseRebuildArgs = (
   if (
     args.length === 2 &&
     flag === "--phase" &&
-    (phase === "cluster" || phase === "manual" || phase === "all")
+    (phase === "nodes" ||
+      phase === "cluster" ||
+      phase === "manual" ||
+      phase === "all")
   ) {
     return Effect.succeed(phase);
   }
   return Effect.fail(
-    hostOpsError("usage", "usage: rebuild-check [--phase cluster|manual|all]")
+    hostOpsError(
+      "usage",
+      "usage: rebuild-check [--phase nodes|cluster|manual|all]"
+    )
   );
 };
 

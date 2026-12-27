@@ -103,7 +103,7 @@ PY
 
 ## Updating
 
-- **Gateway or worker code**: merge a PR and wait for CI to publish the signed gateway image when its inputs change. This base is not in the deployer's target list: manually apply `deploy/email-classifier/base` (or `clusters/home`). For gateway-only updates, restart the deployment to pull the new image; worker code changes roll the deployment via the generated ConfigMap hash.
+- **Gateway or worker code**: merge a PR. The [deployer](../deployer/README.md) applies this base's Deployment, NetworkPolicies and ConfigMaps with the gateway image pinned by digest; worker code changes roll the deployment via the generated ConfigMap hash. It does this once its RBAC is applied and its pinned ops image includes this target. The Service, Ingress and PVCs are still applied by hand.
 - **Model (versioned, rollback-safe)**: re-run the training pipeline on the laptop, then ship the new bundle WITHOUT the one-shot populate pod (the venv already exists on the PVC):
 
   ```sh

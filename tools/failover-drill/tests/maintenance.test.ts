@@ -8,6 +8,8 @@ import { expect, it } from "@effect/vitest";
 import { Process } from "@homelab/process";
 import type { CommandSpec } from "@homelab/process/command";
 import { Effect, Schema } from "effect";
+import { build } from "esbuild";
+import { afterAll, beforeAll } from "vitest";
 
 import {
   projectFleet,
@@ -274,8 +276,28 @@ it("requires Ready, uncordoned, recovered workloads and storage before return", 
 const cli = fileURLToPath(
   new URL("../src/maintenance-cli.ts", import.meta.url)
 );
+let bundleDir: string | undefined;
+let bundle: string;
+beforeAll(() => {
+  bundleDir = mkdtempSync(path.join(tmpdir(), "maintenance-cli-bundle-"));
+  bundle = path.join(bundleDir, "maintenance.mjs");
+  return build({
+    bundle: true,
+    entryPoints: [cli],
+    format: "esm",
+    outfile: bundle,
+    platform: "node",
+    target: "node24",
+  });
+});
+afterAll(() => {
+  if (bundleDir !== undefined) {
+    rmSync(bundleDir, { force: true, recursive: true });
+  }
+});
+
 const runCli = (...args: readonly string[]) =>
-  spawnSync(process.execPath, [cli, ...args], {
+  spawnSync(process.execPath, [bundle, ...args], {
     encoding: "utf-8",
     env: { ...process.env, KUBECONFIG: cli },
   });

@@ -587,6 +587,42 @@ const handlePublish = (
     });
   });
 
+const handleBacklogSubmit = (
+  deps: AppDeps,
+  request: HttpServerRequest.HttpServerRequest
+): Effect.Effect<HttpServerResponse.HttpServerResponse> =>
+  Effect.gen(function* handleBacklogSubmitEffect() {
+    const requestId = requestIdFrom(request.headers["x-request-id"]);
+    const raw = yield* request.text.pipe(
+      Effect.match({
+        onFailure: () => null,
+        onSuccess: (value) => value,
+      })
+    );
+    if (raw === null) {
+      return errorResponse(
+        "invalid_request",
+        "request body could not be read",
+        requestId,
+        422
+      );
+    }
+    return yield* passthrough(deps, requestId, {
+      body: raw,
+      method: "POST",
+      path: "/v1/backlog",
+    });
+  });
+
+const handleBacklogList = (
+  deps: AppDeps,
+  request: HttpServerRequest.HttpServerRequest
+) =>
+  passthrough(deps, requestIdFrom(request.headers["x-request-id"]), {
+    method: "GET",
+    path: `/v1/backlog${new URL(request.originalUrl, "http://request.invalid").search}`,
+  });
+
 const handleSources = (
   deps: AppDeps,
   request: HttpServerRequest.HttpServerRequest
@@ -780,6 +816,12 @@ const buildApi = (contract: ReturnType<typeof buildContract>) => {
     "/v1/ingest/version",
     { success: Schema.Unknown }
   );
+  const submitBacklog = HttpApiEndpoint.post("submitBacklog", "/v1/backlog", {
+    success: Schema.Unknown,
+  });
+  const listBacklog = HttpApiEndpoint.get("listBacklog", "/v1/backlog", {
+    success: Schema.Unknown,
+  });
   const health = HttpApiEndpoint.get("health", "/healthz", {
     success: StatusOk,
   });
@@ -789,7 +831,15 @@ const buildApi = (contract: ReturnType<typeof buildContract>) => {
   });
 
   const retrieval = HttpApiGroup.make("retrieval")
-    .add(search, sources, syncSource, syncJob, publishVersion)
+    .add(
+      search,
+      sources,
+      syncSource,
+      syncJob,
+      publishVersion,
+      submitBacklog,
+      listBacklog
+    )
     .middleware(RequestScope);
   const ops = HttpApiGroup.make("ops").add(health, ready, metrics);
   return HttpApi.make("knowledge-retrieval").add(retrieval).add(ops);
@@ -849,6 +899,12 @@ export const retrievalRoutes = (deps: AppDeps) => {
         )
         .handleRaw("publishVersion", ({ request }) =>
           handlePublish(deps, request)
+        )
+        .handleRaw("submitBacklog", ({ request }) =>
+          handleBacklogSubmit(deps, request)
+        )
+        .handle("listBacklog", ({ request }) =>
+          handleBacklogList(deps, request)
         )
     ),
     HttpApiBuilder.group(api, "ops", (groupHandlers) =>

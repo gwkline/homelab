@@ -64,7 +64,7 @@ it("runs the ops image restricted, as the old Job did", () => {
     runAsUser: 1000,
   });
   assert.deepEqual(job.resources, {
-    limits: { memory: "4Gi" },
+    limits: { cpu: "4", memory: "4Gi" },
     requests: { cpu: "500m", memory: "1Gi" },
   });
 });
