@@ -207,7 +207,9 @@ it.effect(
         .mockImplementation(() => Promise.resolve(Response.json({ data: [] })));
       const fetcher: typeof fetch = (url, options) =>
         options?.method === "POST"
-          ? Promise.resolve(new Response(null, { status: 204 }))
+          ? Promise.resolve(
+              Response.json({ choices: [{ message: { content: "pong" } }] })
+            )
           : discover(url, options);
       const registry = yield* makeAskModelRegistry(
         { endpoint, model: "local", models: " other-local, local " },

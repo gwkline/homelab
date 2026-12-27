@@ -17,6 +17,8 @@ const configured = {
   model: "fixture",
 };
 const unconfigured = { endpoint: "", model: "" };
+const completion = () =>
+  Response.json({ choices: [{ message: { content: "pong" } }] });
 
 it.effect(
   "unsupported model discovery does not hide healthy inference or the configured model",
@@ -109,7 +111,7 @@ it.effect(
       const started = Promise.withResolvers<null>();
       const fetcher = vi.fn<typeof fetch>().mockImplementation(() => {
         started.resolve(null);
-        return Promise.resolve(new Response(null, { status: 204 }));
+        return Promise.resolve(completion());
       });
       const env = ConfigProvider.fromEnvRecord({
         CONSOLE_ASK_MODEL: configured.model,
@@ -178,9 +180,7 @@ it.effect(
             )
           );
         })
-        .mockImplementation(() =>
-          Promise.resolve(new Response(null, { status: 204 }))
-        );
+        .mockImplementation(() => Promise.resolve(completion()));
       const registry = yield* makeAskModelRegistry(
         unconfigured,
         configured,
@@ -269,4 +269,22 @@ it.effect.each([true, false])(
         ok,
       });
     }).pipe(Effect.scoped)
+);
+
+it.effect.each([
+  ["204", () => new Response(null, { status: 204 })],
+  ["malformed JSON", () => new Response("<html>Not a model</html>")],
+  ["empty choices", () => Response.json({ choices: [] })],
+  ["missing content", () => Response.json({ choices: [{ message: {} }] })],
+] as const)("reports %s inference responses as invalid", ([, respond]) =>
+  Effect.gen(function* () {
+    const registry = yield* makeAskModelRegistry(configured, unconfigured, () =>
+      Promise.resolve(respond())
+    );
+    expect(yield* registry.health()).toEqual({
+      homelab: "invalid",
+      mac: "unconfigured",
+      ok: false,
+    });
+  })
 );

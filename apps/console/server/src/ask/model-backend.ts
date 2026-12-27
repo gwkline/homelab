@@ -5,6 +5,8 @@ import type {
 } from "@homelab/api/ask";
 import { Effect, Redacted, Schema } from "effect";
 
+import { decodeCompletion } from "./decode.ts";
+
 export interface BackendConfig {
   readonly endpoint: string;
   readonly model: string;
@@ -84,12 +86,21 @@ const checkHealth = (
         if (response === null) {
           return "unreachable" as const;
         }
-        if (response.ok) {
-          return "healthy" as const;
+        if (!response.ok) {
+          return response.status === 401 || response.status === 403
+            ? ("rejected" as const)
+            : ("error" as const);
         }
-        return response.status === 401 || response.status === 403
-          ? ("rejected" as const)
-          : ("error" as const);
+        const completion = yield* Effect.tryPromise({
+          catch: () => "inference health response could not be read",
+          try: () => response.text(),
+        }).pipe(
+          Effect.flatMap(decodeCompletion),
+          Effect.orElseSucceed(() => null)
+        );
+        return completion === null
+          ? ("invalid" as const)
+          : ("healthy" as const);
       }),
     (controller) => Effect.sync(() => controller.abort())
   ).pipe(

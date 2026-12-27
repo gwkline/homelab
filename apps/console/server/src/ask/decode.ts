@@ -25,10 +25,14 @@ const decodeReply = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Union([ModelReply, SearchCall]))
 );
 
+export const decodeCompletion = (text: string) =>
+  decodeEnvelope(text).pipe(
+    Effect.map(({ choices: [choice] }) => choice?.message.content ?? null)
+  );
+
 export const decodeModelReply = (text: string) =>
-  Effect.gen(function* () {
-    const {
-      choices: [choice],
-    } = yield* decodeEnvelope(text);
-    return choice ? yield* decodeReply(choice.message.content) : null;
-  });
+  decodeCompletion(text).pipe(
+    Effect.flatMap((content) =>
+      content === null ? Effect.succeed(null) : decodeReply(content)
+    )
+  );
