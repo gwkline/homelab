@@ -102,6 +102,10 @@ With `--commit`, an aggregate-only baseline (`evals/results/baseline-<tag>.json`
 
 On the primary holdout with the default base model, `--skip-base` reuses the historical judge, perplexity and length/format aggregates from `baseline-v1clean.json` (the cleaned holdout). It does not regenerate the base samples. Omit the flag for a fresh comparison, including on other splits or models.
 
+After successful `make train`, `make eval-sweep` runs the primary eval with `--skip-base --commit` and writes `summary.md` in the private results directory. It compares against the latest other primary baseline and flags judge drops greater than 0.1 or perplexity increases greater than 0.05. By default the tag is the adapter directory name without a leading `adapter_`; set `TAG` explicitly to use a different version, or set `POST_TRAIN_EVAL=0` to train without evaluating. Rerun a sweep with `make eval-sweep TAG=<version> ADAPTER=<path>`.
+
+The summary is printed locally and optionally sent to `GAVIN_VOICE_BRIEFING_WEBHOOK_URL` as JSON with a `text` field or piped to `GAVIN_VOICE_BRIEFING_CMD` on standard input. Only the aggregate comparison is sent; private samples stay under `$GAVIN_VOICE_LOCAL`. The sweep needs the Node 24 workspace dependencies as well as the Python eval environment and judge credentials.
+
 ### Regenerate aggregate reports
 
 From the repository root, use Node 24 and the root `bun install --frozen-lockfile` install. Set `GAVIN_VOICE_LOCAL` to the existing local eval directory (the scorecard defaults to `~/git-dev/gavin-voice-local`).
@@ -130,7 +134,6 @@ make instructions                # alpaca-cleaned download + instruction mix (#5
 #   scripts/build_corpus.py
 make leak-check                  # twin-leak gate — must PASS pre-train
 make train ADAPTER="$GAVIN_VOICE_LOCAL/checkpoints/adapter_candidate"  # use a fresh path
-make eval TAG=candidate ADAPTER="$GAVIN_VOICE_LOCAL/checkpoints/adapter_candidate"
 make merge                       # fused fp16 model for serving
 make serve                       # local OpenAI-compatible endpoint (SERVING.md)
 ```
