@@ -20,7 +20,12 @@ const Pod = struct({
       array(struct({ controller: optional(Schema.Boolean), kind: string }))
     ),
   }),
-  status: optional(struct({ phase: optional(string) })),
+  status: optional(
+    struct({
+      conditions: optional(array(struct({ status: string, type: string }))),
+      phase: optional(string),
+    })
+  ),
 });
 const Selector = struct({
   matchExpressions: optional(
@@ -36,7 +41,12 @@ const Selector = struct({
 });
 const Budget = struct({
   metadata: struct({ generation: int, namespace: string }),
-  spec: struct({ selector: optional(Schema.NullOr(Selector)) }),
+  spec: struct({
+    selector: optional(Schema.NullOr(Selector)),
+    unhealthyPodEvictionPolicy: optional(
+      Schema.Literals(["AlwaysAllow", "IfHealthyBudget"])
+    ),
+  }),
   status: optional(
     struct({ disruptionsAllowed: int, observedGeneration: int })
   ),
@@ -85,6 +95,16 @@ const selects = (
     })
   );
 };
+
+const countsAgainstBudget = (
+  pod: typeof Pod.Type,
+  spec: (typeof Budget.Type)["spec"]
+) =>
+  (spec.unhealthyPodEvictionPolicy !== "AlwaysAllow" ||
+    pod.status?.conditions?.some(
+      ({ status, type }) => type === "Ready" && status === "True"
+    )) &&
+  selects(spec.selector, pod.metadata.labels ?? {});
 
 const readyStatus = (status: string | undefined) => {
   if (status === "True" || status === "False") {
@@ -157,7 +177,7 @@ export const collectKubernetesEvidence = Effect.fnUntraced(
               matchedPodsOnTarget: evictable.filter(
                 (pod) =>
                   metadata.namespace === pod.metadata.namespace &&
-                  selects(spec.selector, pod.metadata.labels ?? {})
+                  countsAgainstBudget(pod, spec)
               ).length,
             })),
             observedAt,

@@ -410,6 +410,57 @@ it("validates explicit target, source, kubeconfig file, and age without using KU
   }
 });
 
+it.effect("exempts only unready pods from AlwaysAllow disruption budgets", () =>
+  Effect.gen(function* readUnhealthyPodPolicy() {
+    const pod = (name: string, status: string) => ({
+      metadata: { labels: { app: name }, namespace: "canary" },
+      status: { conditions: [{ status, type: "Ready" }], phase: "Running" },
+    });
+    const budget = (name: string, policy: string) => ({
+      metadata: { generation: 1, namespace: "canary" },
+      spec: {
+        selector: { matchLabels: { app: name } },
+        unhealthyPodEvictionPolicy: policy,
+      },
+      status: { disruptionsAllowed: 0, observedGeneration: 1 },
+    });
+    const fixtures = new Map<string, readonly unknown[]>([
+      ["nodes", [{ metadata: { name: base.target }, spec: {} }]],
+      ["pods", [pod("ready", "True"), pod("unready", "False")]],
+      [
+        "poddisruptionbudgets.v1.policy",
+        [
+          budget("unready", "AlwaysAllow"),
+          budget("ready", "AlwaysAllow"),
+          budget("unready", "IfHealthyBudget"),
+        ],
+      ],
+    ]);
+    const evidence = yield* collectKubernetesEvidence(
+      "explicit-fixture",
+      base.target,
+      base.phase,
+      observedAt
+    ).pipe(
+      Effect.provideService(Process, {
+        run: ({ args, command }) =>
+          Effect.succeed({
+            command,
+            exitCode: 0,
+            stderr: "",
+            stdout: JSON.stringify({ items: fixtures.get(args[4] ?? "") }),
+          }),
+      })
+    );
+    expect(evidence.disruption?.budgets).toEqual([
+      { disruptionsAllowed: 0, matchedPodsOnTarget: 0 },
+      { disruptionsAllowed: 0, matchedPodsOnTarget: 1 },
+      { disruptionsAllowed: 0, matchedPodsOnTarget: 1 },
+    ]);
+    expect(evidence.node?.remainingWorkloadPods).toBe(2);
+  })
+);
+
 it.effect(
   "reads only scoped Kubernetes resources, respects PDB namespaces and controller generation, and fails closed on incomplete evidence",
   () =>
