@@ -599,7 +599,11 @@ const classify = (
   return classifyMembers(members, serverIds, first.id, candidateIds, add);
 };
 
-const checkJoins = ({ evidence }: QuorumGateFixture, add: Add) => {
+const checkJoins = (
+  { evidence, observed }: QuorumGateFixture,
+  candidateIds: readonly string[],
+  add: Add
+) => {
   const { join, servers } = evidence;
   const members =
     evidence.etcdMembers === "unknown" ? [] : evidence.etcdMembers;
@@ -615,10 +619,17 @@ const checkJoins = ({ evidence }: QuorumGateFixture, add: Add) => {
   ]);
   const failed = new Set([
     ...join.failed,
-    // A lone SQLite server has no member list to appear in.
-    ...(members.length === 0 ? servers.slice(1) : servers)
-      .map((server) => server.id)
-      .filter((id) => !known.has(id)),
+    ...[
+      // A lone SQLite server has no member list to appear in.
+      ...(members.length === 0 ? servers.slice(1) : servers).map(
+        (server) => server.id
+      ),
+      ...observed.hosts
+        .filter(
+          (host) => host.k3s.role === "server" && candidateIds.includes(host.id)
+        )
+        .map((host) => host.id),
+    ].filter((id) => !known.has(id)),
   ]);
   for (const id of failed) {
     add("FAILED_JOIN", id);
@@ -873,7 +884,7 @@ export const evaluateQuorumGate = (
     .filter((member) => !member.learner)
     .map((member) => member.id);
 
-  checkJoins(fixture, add);
+  checkJoins(fixture, layout.candidateIds, add);
   checkHosts(fixture, layout, settings, add);
   checkServers(fixture, layout, settings, add);
   checkRecovery(fixture, layout, settings, add);

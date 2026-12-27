@@ -55,7 +55,15 @@ const run = (
 const codes = (report: { reasons: { code: string }[] }) =>
   report.reasons.map((reason) => reason.code);
 
-const sqliteFirst: Change = ({ evidence }) => {
+const notInstalled = ({ observed }: Fixture, from: number) => {
+  for (const host of observed.hosts.slice(from)) {
+    host.k3s.role = "none";
+  }
+};
+
+const sqliteFirst: Change = (fixture) => {
+  const { evidence } = fixture;
+  notInstalled(fixture, 1);
   evidence.servers = evidence.servers.slice(0, 1);
   evidence.servers[0].datastore = {
     etcdMemberDirectory: "absent",
@@ -67,7 +75,9 @@ const sqliteFirst: Change = ({ evidence }) => {
 
 const joined =
   (count: number): Change =>
-  ({ evidence }) => {
+  (fixture) => {
+    const { evidence } = fixture;
+    notInstalled(fixture, count);
     evidence.servers = evidence.servers.slice(0, count);
     evidence.etcdMembers = evidence.etcdMembers.slice(0, count);
     evidence.network.apiEndpoints = evidence.network.apiEndpoints.slice(
@@ -471,6 +481,18 @@ describe("quorum gate", () => {
     });
     expect(codes(report)).toContain("SERVER_CONFIG_UNSUPPORTED");
     expect(report.status).toBe("blocked");
+  });
+
+  it("treats a candidate already running a k3s server as a failed join", () => {
+    for (const stage of [sqliteFirst, joined(1)]) {
+      const { report } = run((fixture) => {
+        stage(fixture);
+        fixture.observed.hosts[1].k3s.role = "server";
+      });
+      expect(report.reasons).toContainEqual(
+        expect.objectContaining({ code: "FAILED_JOIN", hostId: "server-2" })
+      );
+    }
   });
 
   it("cannot spawn processes, write files or reach the network", () => {
