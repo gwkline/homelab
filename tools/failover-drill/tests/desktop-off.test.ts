@@ -125,7 +125,7 @@ const check = (fixture: Fixture, selection: readonly CoreRoute[] = []) =>
                   return [
                     node("agent-1", "True"),
                     ...(fixture.desktopStatus
-                      ? [node("desktop", fixture.desktopStatus)]
+                      ? [node("gkline-desktop", fixture.desktopStatus)]
                       : []),
                   ];
                 }
@@ -141,7 +141,7 @@ const check = (fixture: Fixture, selection: readonly CoreRoute[] = []) =>
                           proxy(
                             ns,
                             name,
-                            "desktop",
+                            "gkline-desktop",
                             fixture.proxyOnDesktop !== "offline"
                           ),
                         ]
@@ -240,6 +240,17 @@ it.effect.each([
         status: "healthy",
       });
     })
+);
+
+it.effect("does not verify when gkline-desktop is Ready", () =>
+  Effect.gen(function* desktopStillReady() {
+    const { report } = yield* check({ desktopStatus: "True" }, ["executor"]);
+    expect(report).toMatchObject({
+      nodes: { agent1: "ready", desktop: "ready" },
+      routes: [{ healthy: true, route: "executor" }],
+      status: "not-verified",
+    });
+  })
 );
 
 it.effect.each(["offline", "terminating", "both"] as const)(

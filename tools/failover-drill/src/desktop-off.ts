@@ -4,7 +4,7 @@ import { condition, DrillPod, list, Node } from "./census.ts";
 import { DesktopHttps, probes } from "./desktop-https.ts";
 
 const agent = "agent-1";
-const desktop = "desktop";
+const desktop = "gkline-desktop";
 const {
   Array: array,
   optionalKey: optional,
@@ -158,8 +158,11 @@ const routeHost = ({
 };
 
 const proxyNode = (node: string | undefined) => {
-  if (node === agent || node === desktop) {
-    return node;
+  if (node === desktop) {
+    return "desktop";
+  }
+  if (node === agent) {
+    return agent;
   }
   return node ? "other" : "unscheduled";
 };
