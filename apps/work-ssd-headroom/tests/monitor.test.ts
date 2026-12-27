@@ -129,6 +129,37 @@ describe("notification state", () => {
     expect(monitor.publish).toHaveBeenCalledTimes(Number(notified));
   });
 
+  it("reminds on the sixth ten-minute tick even if publishing took time", async () => {
+    let time = now;
+    let state: AlarmState = null;
+    const monitor = {
+      ...fixture(44 * gib),
+      clock: () => time,
+      read: Effect.sync(() => ({ state, version: "42" })),
+    };
+    monitor.publish.mockReturnValue(
+      Effect.sync(() => {
+        time += 5000;
+      })
+    );
+    monitor.save.mockImplementation((value) =>
+      Effect.sync(() => {
+        state = value;
+      })
+    );
+    await Effect.runPromise(run(monitor));
+    expect(state).toEqual(prior("warning", now));
+
+    for (let tick = 1; tick <= 6; tick += 1) {
+      time = now + tick * 600_000;
+      await expect(Effect.runPromise(run(monitor))).resolves.toEqual({
+        notified: tick === 6,
+        status: "warning",
+      });
+    }
+    expect(monitor.publish).toHaveBeenCalledTimes(2);
+  });
+
   it("retains the hysteresis state across an unknown interval", async () => {
     const monitor = fixture(null, prior("critical"));
     await Effect.runPromise(run(monitor));

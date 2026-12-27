@@ -136,7 +136,7 @@ export const run = (monitor: Monitor) =>
     yield* monitor.save(
       {
         lastKnown: current === "unknown" ? (state?.lastKnown ?? null) : current,
-        notifiedAt: monitor.clock(),
+        notifiedAt: now,
         status: current,
       },
       version
