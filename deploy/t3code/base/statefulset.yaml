@@ -51,6 +51,8 @@ spec:
               value: /home/node/.t3/cache/npm
             - name: UV_CACHE_DIR
               value: /home/node/.t3/cache/uv
+            - name: CARGO_HOME
+              value: /home/node/.t3/cache/cargo
           image: ghcr.io/gwkline/homelab/t3code:latest
           name: t3code
           ports:
@@ -69,6 +71,7 @@ spec:
             capabilities:
               drop:
                 - ALL
+            readOnlyRootFilesystem: true
             runAsNonRoot: true
             runAsUser: 1000
           startupProbe:
@@ -80,11 +83,15 @@ spec:
           volumeMounts:
             - mountPath: /data
               name: data
+            - mountPath: /home/node
+              name: home
             - mountPath: /home/node/.t3
               name: t3state
             - mountPath: /secrets
               name: github-token
               readOnly: true
+            - mountPath: /tmp
+              name: tmp
       initContainers:
         - command:
             - sh
@@ -123,6 +130,7 @@ spec:
             capabilities:
               drop:
                 - ALL
+            readOnlyRootFilesystem: true
             runAsNonRoot: true
             runAsUser: 1000
           volumeMounts:
@@ -131,6 +139,8 @@ spec:
             - mountPath: /secrets
               name: github-token
               readOnly: true
+            - mountPath: /tmp
+              name: skills-sync-tmp
       securityContext:
         fsGroup: 1000
         fsGroupChangePolicy: OnRootMismatch
@@ -155,6 +165,13 @@ spec:
         - name: t3state
           persistentVolumeClaim:
             claimName: t3state-t3code-0
+        - emptyDir: {}
+          name: home
+        - emptyDir:
+            sizeLimit: 256Mi
+          name: skills-sync-tmp
+        - emptyDir: {}
+          name: tmp
   volumeClaimTemplates:
     - metadata:
         name: data
