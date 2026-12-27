@@ -64,7 +64,6 @@ it.effect(
       });
     })
 );
-
 it.effect(
   "routes default, configured and discovered models to their own backends",
   () =>
@@ -87,7 +86,7 @@ it.effect(
               })
         )
       );
-      const registry = makeAskModelRegistry(
+      const registry = yield* makeAskModelRegistry(
         {
           apiKey: Redacted.make("local-key"),
           endpoint,
@@ -102,7 +101,9 @@ it.effect(
         fetcher
       );
       expect(yield* registry.listModels()).toEqual({
+        homelabHealth: "healthy",
         homelabStatus: "listed",
+        macHealth: "healthy",
         macStatus: "listed",
         macConfigured: true,
         macOnline: true,
@@ -122,6 +123,7 @@ it.effect(
           { id: "new-mac", label: "new-mac · Mac MLX", source: "mac" },
         ],
       });
+      const callsAfterListing = fetcher.mock.calls.length;
       expect(yield* registry.ask(input)).toEqual({
         model: "default-local",
         reply,
@@ -144,9 +146,9 @@ it.effect(
       expect(
         yield* registry.ask(input, { model: "new-local", source: "mac" })
       ).toBeNull();
-      const posts = fetcher.mock.calls.filter(
-        ([, options]) => options?.method === "POST"
-      );
+      const posts = fetcher.mock.calls
+        .slice(callsAfterListing)
+        .filter(([, options]) => options?.method === "POST");
       expect(posts.map(([url]) => url.toString())).toEqual([
         endpoint,
         endpoint,
@@ -178,14 +180,13 @@ it.effect(
       ]);
     })
 );
-
 it.effect(
   "retains configured models on timeout and unsupported discovery, and falls back on an empty successful list",
   () =>
     Effect.gen(function* () {
       const started = Promise.withResolvers<AbortSignal>();
       const stalled = Promise.withResolvers<Response>();
-      const fetcher = vi
+      const discover = vi
         .fn<typeof fetch>()
         .mockImplementationOnce(() =>
           Promise.resolve(new Response(null, { status: 404 }))
@@ -202,7 +203,12 @@ it.effect(
           return stalled.promise;
         })
         .mockImplementation(() => Promise.resolve(Response.json({ data: [] })));
-      const registry = makeAskModelRegistry(
+      const choices = [{ message: { content: "pong" } }];
+      const fetcher: typeof fetch = (url, options) =>
+        options?.method === "POST"
+          ? Promise.resolve(Response.json({ choices }))
+          : discover(url, options);
+      const registry = yield* makeAskModelRegistry(
         { endpoint, model: "local", models: " other-local, local " },
         { endpoint: macEndpoint, model: "mac" },
         fetcher
@@ -221,7 +227,9 @@ it.effect(
         },
       ];
       expect(offline).toEqual({
+        homelabHealth: "healthy",
         homelabStatus: "unsupported",
+        macHealth: "healthy",
         macStatus: "unreachable",
         macConfigured: true,
         macOnline: false,
@@ -231,7 +239,9 @@ it.effect(
         ],
       });
       expect(yield* registry.listModels()).toEqual({
+        homelabHealth: "healthy",
         homelabStatus: "listed",
+        macHealth: "healthy",
         macStatus: "listed",
         macConfigured: true,
         macOnline: true,
@@ -242,7 +252,6 @@ it.effect(
       });
     })
 );
-
 it.effect("rejects malformed replies and invalid configuration", () =>
   Effect.gen(function* () {
     const fetcher = vi

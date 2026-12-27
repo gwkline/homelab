@@ -113,7 +113,9 @@ export const photosPanel = <M>(
       .class("overview-panel-heading")
       .children(
         status,
-        h.strong.children(`${formatBytes(reading.availableBytes)} free`)
+        h.strong.children(
+          `${formatBytes(reading.availableBytes)} free of ${formatBytes(reading.capacityBytes)}`
+        )
       ),
     h.div
       .class("capacity-track")
@@ -128,11 +130,6 @@ export const photosPanel = <M>(
       : null,
     h.p
       .class("photos-caption")
-      .children(
-        h.span.children(
-          `${Math.round(used)}% used of ${formatBytes(reading.capacityBytes)}`
-        ),
-        h.span.children(`Checked ${checked(reading.observedAt)}`)
-      )
+      .children(h.span.children(`Checked ${checked(reading.observedAt)}`))
   );
 };

@@ -1,5 +1,6 @@
 import type {
   AskInput,
+  AskHealthStatus,
   AskModelOption,
   AskModelsResult,
 } from "@homelab/api/ask";
@@ -15,7 +16,7 @@ import {
 
 import type { ModelReply } from "./decode.ts";
 import type { BackendConfig } from "./model-backend.ts";
-import { listBackend, makeBackend } from "./model-backend.ts";
+import { backendHealth, listBackend, makeBackend } from "./model-backend.ts";
 import type { ModelInput } from "./model-request.ts";
 import { makeAskModel } from "./model-request.ts";
 
@@ -35,6 +36,11 @@ interface Registry {
     selection?: Selection
   ) => Effect.Effect<Answer | null>;
   readonly configured: boolean;
+  readonly health: () => Effect.Effect<{
+    homelab: AskHealthStatus;
+    mac: AskHealthStatus;
+    ok: boolean;
+  }>;
   readonly listModels: () => Effect.Effect<AskModelsResult>;
 }
 
@@ -42,15 +48,16 @@ export class AskModel extends Context.Service<AskModel, Registry>()(
   "console/AskModel"
 ) {}
 
-export const makeAskModelRegistry = (
+export const makeAskModelRegistry = Effect.fnUntraced(function* (
   homelabConfig: BackendConfig,
   macConfig: BackendConfig,
   fetcher: typeof fetch = globalThis.fetch,
   timeout?: Duration.Input
-): Registry => {
-  const homelab = makeBackend(homelabConfig, "homelab", fetcher);
-  const mac = makeBackend(macConfig, "mac", fetcher);
+): Effect.fn.Return<Registry> {
+  const homelab = yield* makeBackend(homelabConfig, "homelab", fetcher);
+  const mac = yield* makeBackend(macConfig, "mac", fetcher);
   const sources = { homelab, mac };
+  const configured = homelab !== null || mac !== null;
   return {
     ask: (input, selection) =>
       Effect.gen(function* () {
@@ -77,21 +84,33 @@ export const makeAskModelRegistry = (
         const reply = ask === null ? null : yield* ask(input);
         return reply ? { model, reply, source: backend.source } : null;
       }),
-    configured: homelab !== null || mac !== null,
+    configured,
+    health: () =>
+      Effect.all([backendHealth(homelab), backendHealth(mac)], {
+        concurrency: 2,
+      }).pipe(
+        Effect.map(([primary, optional]) => ({
+          homelab: primary,
+          mac: optional,
+          ok: !configured || primary === "healthy" || optional === "healthy",
+        }))
+      ),
     listModels: () =>
       Effect.all([listBackend(homelab), listBackend(mac)], {
         concurrency: 2,
       }).pipe(
         Effect.map(([primary, optional]) => ({
+          homelabHealth: primary.health,
           homelabStatus: primary.status,
           macConfigured: mac !== null,
+          macHealth: optional.health,
           macOnline: optional.online,
           macStatus: optional.status,
           models: [...primary.models, ...optional.models],
         }))
       ),
   };
-};
+});
 
 const backendConfig = (url: string, prefix: string, apiKey: string) =>
   Effect.gen(function* () {
@@ -129,12 +148,14 @@ export const AskModelLive = Layer.effect(
       ),
       "CONSOLE_ASK_TIMEOUT_SECONDS"
     ).pipe(Config.withDefault(25));
-    return makeAskModelRegistry(
+    const registry = yield* makeAskModelRegistry(
       homelab,
       mac,
       globalThis.fetch,
       Duration.seconds(timeout)
     );
+    yield* Effect.forkScoped(registry.health(), { startImmediately: true });
+    return registry;
   })
 );
 
@@ -179,10 +200,14 @@ export const AskModelFixture = Layer.succeed(AskModel, {
     );
   },
   configured: true,
+  health: () =>
+    Effect.succeed({ homelab: "healthy", mac: "healthy", ok: true }),
   listModels: () =>
     Effect.succeed({
+      homelabHealth: "healthy",
       homelabStatus: "listed",
       macConfigured: true,
+      macHealth: "healthy",
       macOnline: true,
       macStatus: "listed",
       models: fixtureModels,

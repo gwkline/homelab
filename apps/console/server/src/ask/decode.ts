@@ -26,9 +26,8 @@ const decodeReply = Schema.decodeUnknownEffect(
 );
 
 export const decodeModelReply = (text: string) =>
-  Effect.gen(function* () {
-    const {
-      choices: [choice],
-    } = yield* decodeEnvelope(text);
-    return choice ? yield* decodeReply(choice.message.content) : null;
-  });
+  decodeEnvelope(text).pipe(
+    Effect.flatMap(({ choices: [choice] }) =>
+      choice ? decodeReply(choice.message.content) : Effect.succeed(null)
+    )
+  );

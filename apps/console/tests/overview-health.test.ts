@@ -117,12 +117,15 @@ it("separates feeds still loading from feeds that failed", () => {
   );
 });
 
+it("leaves the coverage line empty when every source answered", () => {
+  expect(healthOf(healthy).coverage).toBe("");
+});
+
 it("counts findings from outside the watched resources", () => {
   expect(
     healthOf(healthy, {
       extra: [
         {
-          action: "Free up space",
           detail: "Pause imports",
           href: "#photos-heading",
           kind: "Photos",

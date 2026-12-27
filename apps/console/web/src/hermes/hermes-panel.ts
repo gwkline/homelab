@@ -84,7 +84,7 @@ const HermesPanel = Page.make({
             onSuccess: () =>
               messages.Finished({
                 accepted: pending._tag === "New",
-                text: "Hermes accepted the task. Look for it in Recent runs.",
+                text: "Hermes accepted the task.",
               }),
           })
         )
@@ -126,7 +126,6 @@ const HermesPanel = Page.make({
               // ui-field: Task prompts support line breaks; TextField is single-line.
               h.textarea
                 .attrs({
-                  "aria-describedby": "hermes-prompt-help",
                   id: "hermes-prompt",
                   maxlength: String(maxHermesPrompt),
                   readonly: busy ? "" : undefined,
@@ -134,13 +133,7 @@ const HermesPanel = Page.make({
                 })
                 .class("field-control", "hermes-prompt")
                 .value(model.draft)
-                .on("input", ({ value }) => messages.DraftChanged({ value })),
-              h.p
-                .attr("id", "hermes-prompt-help")
-                .class("muted")
-                .children(
-                  "Each task runs in a new session. Replies appear in Recent runs."
-                )
+                .on("input", ({ value }) => messages.DraftChanged({ value }))
             ),
             h.div.class("hermes-compose-actions").children(
               Button(h, {

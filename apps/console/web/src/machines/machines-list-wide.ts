@@ -8,8 +8,6 @@ import type { SortColumn } from "./machines-page-def.ts";
 import {
   MachinesMessage,
   MachinesPageDef,
-  ageOf,
-  lastChangeOf,
   statusDataOf,
   statusOf,
 } from "./machines-page-def.ts";
@@ -19,7 +17,6 @@ export const MachinesWideTable = MachinesPageDef.fragment(
   (
     h,
     props: {
-      readonly watch: MachinesWatch;
       readonly usage: ReadonlyMap<string, MachinesWatch["usage"][number]>;
       readonly issues: ReadonlyMap<
         string,
@@ -30,7 +27,7 @@ export const MachinesWideTable = MachinesPageDef.fragment(
       readonly dir: "asc" | "desc";
     }
   ) => {
-    const { watch, usage, issues, rows, sort, dir } = props;
+    const { usage, issues, rows, sort, dir } = props;
     return h.div.class("machines-wide").children(
       DataTable(h, {
         caption: "Machines in this cluster",
@@ -66,46 +63,7 @@ export const MachinesWideTable = MachinesPageDef.fragment(
             rowH.td.children(UsageCell(rowH, machine, usage, issues, "cpu")),
             rowH.td.children(UsageCell(rowH, machine, usage, issues, "memory")),
             rowH.td.children(UsageCell(rowH, machine, usage, issues, "disk")),
-            rowH.td.children(
-              rowH.div.class("machine-capacity-popover-wrap").children(
-                machine.roles.join(", ") || "—",
-                rowH.button
-                  .attrs({
-                    popovertarget: `capacity-${machine.name}`,
-                    type: "button",
-                  })
-                  .class(
-                    "button",
-                    "button-ghost",
-                    "button-sm",
-                    "machine-capacity-trigger"
-                  )
-                  .children("Capacity"),
-                rowH.div
-                  .attrs({ id: `capacity-${machine.name}`, popover: "auto" })
-                  .class("machine-capacity-popover")
-                  .children(
-                    rowH.strong.children(`${machine.name} capacity`),
-                    rowH.p.children(
-                      machine.internalIp
-                        ? `Address · ${machine.internalIp}`
-                        : "Address unavailable"
-                    ),
-                    rowH.p.children(
-                      `Age · ${ageOf(machine.created, watch.lastUpdatedAt)}`
-                    ),
-                    rowH.p.children(
-                      `Last change · ${lastChangeOf(machine, watch.lastUpdatedAt)}`
-                    ),
-                    rowH.p.children(
-                      `CPU: ${machine.cpuCores > 0 ? `${machine.cpuCores} cores` : "Unavailable"}`
-                    ),
-                    rowH.p.children(
-                      `Memory: ${machine.memoryBytes > 0 ? `${(machine.memoryBytes / 1_073_741_824).toFixed(1)} GiB` : "Unavailable"}`
-                    )
-                  )
-              )
-            )
+            rowH.td.children(machine.roles.join(", ") || "—")
           );
         },
         rowKey: (machine) => machine.name,

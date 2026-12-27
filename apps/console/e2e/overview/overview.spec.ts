@@ -224,11 +224,8 @@ test("machine capacity disclosures and chart ranges work at desktop and mobile w
   await page.setViewportSize({ height: 900, width: 1280 });
   await page.goto(`${console.url}/machines`);
   const table = page.getByRole("table", { name: "Machines in this cluster" });
-  const capacityRow = table.getByRole("row", { name: /server/u });
-  await capacityRow.getByRole("button", { name: "Capacity" }).click();
-  await expect(capacityRow.getByText("server capacity")).toBeVisible();
-  await expect(capacityRow.getByText(/CPU: 32 cores/u)).toBeVisible();
-  await expect(capacityRow.getByText(/Memory: 64.0 GiB/u)).toBeVisible();
+  await expect(table.getByRole("row", { name: /server/u })).toBeVisible();
+  await expect(table.getByRole("button", { name: "Capacity" })).toHaveCount(0);
 
   await page.setViewportSize({ height: 900, width: 320 });
   await page.goto(`${console.url}/machines`);

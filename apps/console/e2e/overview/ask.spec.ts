@@ -58,8 +58,8 @@ test("Ask lists Homelab and Mac models and uses the selected backend", async ({
   await page.getByRole("option", { name: "Qwen 4 35B-A3B · Mac MLX" }).click();
   await expect(picker).toContainText("Qwen 4 35B-A3B · Mac MLX");
   await expect(
-    page.getByText("Mac model list reachable", { exact: true })
-  ).toBeVisible();
+    page.getByRole("status").filter({ hasText: /Mac inference/u })
+  ).toHaveCount(0);
   const input = page.getByRole("textbox", { name: "Your question" });
   await input.fill("Which machines need attention?");
   await input.press("Enter");
@@ -75,7 +75,7 @@ test("Ask lists Homelab and Mac models and uses the selected backend", async ({
   ).toBeVisible();
 });
 
-test("Ask keeps configured Mac selectable when model discovery is unsupported", async ({
+test("Ask keeps configured Mac selectable when inference is rejected", async ({
   console,
   page,
 }) => {
@@ -84,9 +84,7 @@ test("Ask keeps configured Mac selectable when model discovery is unsupported", 
     server.onMessage((frame) =>
       socket.send(
         typeof frame === "string"
-          ? frame
-              .replaceAll('"macOnline":true', '"macOnline":false')
-              .replaceAll('"macStatus":"listed"', '"macStatus":"unsupported"')
+          ? frame.replaceAll('"macHealth":"healthy"', '"macHealth":"rejected"')
           : frame
       )
     );
@@ -95,10 +93,10 @@ test("Ask keeps configured Mac selectable when model discovery is unsupported", 
   await page.getByRole("combobox", { name: "Chat model" }).click();
   await page.getByRole("option", { name: "Qwen 4 35B-A3B · Mac MLX" }).click();
   await expect(
-    page.getByText("Mac model list unavailable", { exact: true })
+    page.getByText("Mac inference check rejected", { exact: true })
   ).toBeVisible();
   await expect(
-    page.getByRole("status").filter({ hasText: "Mac chat status unknown" })
+    page.getByRole("status").filter({ hasText: "Mac inference unavailable" })
   ).toBeVisible();
 });
 
@@ -152,8 +150,8 @@ test("Ask grounds fixture answers and opens the existing confirmation without ex
   });
   await page.goto(console.url);
   await page
-    .getByRole("navigation", { name: "Console" })
-    .getByRole("link", { exact: true, name: "Chat" })
+    .getByRole("group", { name: "Workspace layout" })
+    .getByRole("button", { exact: true, name: "Chat" })
     .click();
   await expect(
     page.getByRole("heading", { exact: true, name: "Chat" })
@@ -199,7 +197,7 @@ test("Ask grounds fixture answers and opens the existing confirmation without ex
   expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(
     question
   );
-  await expect(page).toHaveURL(`${console.url}/ask`);
+  await expect(page).toHaveURL(console.url);
   await page.reload();
   await expect(input).toHaveValue("");
   await expect(page.getByText(question, { exact: true })).toHaveCount(0);

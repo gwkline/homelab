@@ -167,7 +167,6 @@ test("drawer is accessible at phone sizes and desktop retains the sidebar", asyn
   }
   const links = nav.locator(".sidebar-link");
   await expect(links).toContainText([
-    "Chat",
     "Overview",
     "Apps",
     "Storage",

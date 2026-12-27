@@ -5,18 +5,6 @@ import { issueSummaryOf, reasonOf } from "./issues-data.ts";
 import type { PodIssue } from "./issues-data.ts";
 import { IssuesPageDef } from "./issues-page-def.ts";
 
-const guidance = {
-  failed: "Check the exit code and reason in diagnostics.",
-  image: "Check activity for download errors and retry attempts.",
-  machine:
-    "Check activity for warnings about assigning this instance to a machine.",
-  readiness:
-    "Open diagnostics to see which containers are still starting or failing readiness checks.",
-  restarting:
-    "Check the previous exit code and reason in diagnostics to see why the container stopped.",
-  startup: "Check activity for configuration or startup errors.",
-};
-
 export const issueId = ({ pod }: PodIssue) =>
   pod.uid ?? `${pod.namespace}/${pod.name}`;
 export const IssueInspector = IssuesPageDef.fragment((h, issue: PodIssue) => {
@@ -48,7 +36,6 @@ export const IssueInspector = IssuesPageDef.fragment((h, issue: PodIssue) => {
   return Inspector(h, {
     body: h.div.class("issue-evidence").children(
       h.strong.children(issueSummaryOf(issue)),
-      h.p.children(guidance[reason]),
       h.div
         .class("issue-actions")
         .children(
