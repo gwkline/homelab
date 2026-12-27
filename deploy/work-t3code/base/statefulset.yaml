@@ -57,6 +57,8 @@ spec:
               value: /home/node/.t3/scratch
             - name: TMPDIR
               value: /home/node/.t3/scratch
+            - name: AGENT_STATE_LOCK
+              value: /data/.agent-state.lock
             # The interface can start while heavier build commands wait.
             - name: WORK_SERVER_START_GIB
               value: "22"

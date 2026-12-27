@@ -23,6 +23,7 @@ it("mounts quota-backed scratch only in the non-desktop work template", () => {
   const container = render("work-t3code");
   expect(container.env).toEqual(
     expect.arrayContaining([
+      { name: "AGENT_STATE_LOCK", value: "/data/.agent-state.lock" },
       { name: "WORK_SCRATCH_DIR", value: "/home/node/.t3/scratch" },
       { name: "TMPDIR", value: "/home/node/.t3/scratch" },
     ])
@@ -42,6 +43,9 @@ it("mounts quota-backed scratch only in the non-desktop work template", () => {
     const unchanged = render(name);
     expect(unchanged.env).not.toContainEqual(
       expect.objectContaining({ name: "WORK_SCRATCH_DIR" })
+    );
+    expect(unchanged.env).not.toContainEqual(
+      expect.objectContaining({ name: "AGENT_STATE_LOCK" })
     );
     expect(unchanged.volumeMounts).not.toContainEqual(
       expect.objectContaining({ mountPath: "/tmp" })

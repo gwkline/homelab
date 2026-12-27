@@ -323,6 +323,10 @@ export const manifests = {
                     value: "/home/node/.t3/scratch",
                   },
                   {
+                    name: "AGENT_STATE_LOCK",
+                    value: "/data/.agent-state.lock",
+                  },
+                  {
                     name: "WORK_SERVER_START_GIB",
                     value: "22",
                   },
