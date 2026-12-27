@@ -6,6 +6,7 @@ import { expect } from "vitest";
 import { OverviewEvidenceFixture } from "../server/src/overview-evidence-fixture.ts";
 import { OverviewEvidenceSource } from "../server/src/overview-evidence-rpc.ts";
 import { reduceOverviewIncidents } from "../web/src/overview/overview-incidents.ts";
+import { notReadyDesktop } from "./overview-machine-reading.fixture.ts";
 
 const now = DateTime.toEpochMillis(DateTime.makeUnsafe("2026-01-02T00:00:00Z"));
 const waiting = { asOf: null, data: null, state: "connecting" } as const;
@@ -19,13 +20,50 @@ const fixture = OverviewEvidenceSource.use(({ read }) => read).pipe(
   Effect.provide(OverviewEvidenceFixture)
 );
 
+it.effect("keeps the normal readiness finding when every route responds", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(now);
+    const evidence = yield* fixture;
+    const view = reduceOverviewIncidents(
+      {
+        ...readings,
+        machines: notReadyDesktop(evidence.provenance.generatedAt),
+      },
+      {
+        ...evidence,
+        connectivity: {
+          ...evidence.connectivity,
+          routes: evidence.connectivity.routes.map((route) => ({
+            ...route,
+            reachable: true,
+          })),
+        },
+      },
+      now
+    );
+    expect(view.incidents.filter(({ kind }) => kind === "Machine")).toEqual([
+      expect.objectContaining({ detail: "Not ready", name: "desktop" }),
+    ]);
+  })
+);
+
 it.effect(
   "groups only proven routes and ranks failures above placement and protection warnings",
   () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(now);
       const evidence = yield* fixture;
-      const { incidents } = reduceOverviewIncidents(readings, evidence, now);
+      const { incidents } = reduceOverviewIncidents(
+        {
+          ...readings,
+          machines: notReadyDesktop(evidence.provenance.generatedAt),
+        },
+        evidence,
+        now
+      );
+      expect(incidents.filter(({ kind }) => kind === "Machine")).toHaveLength(
+        1
+      );
       const desktop = incidents.filter(
         ({ name }) => name === "desktop unreachable"
       );

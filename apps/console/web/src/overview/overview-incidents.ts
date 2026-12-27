@@ -48,26 +48,34 @@ const connectivityIncidents = ({
   placementRisks,
   routes,
 }: OverviewConnectivity) => {
-  const nodes = nodeConditions.filter(({ ready }) => !ready);
   const unreachable = routes.filter(({ reachable }) => !reachable);
-  const nodesWithIncidents = new Set(nodes.map(({ node }) => node));
-  const incidents: OverviewIncident[] = [
-    ...nodes.map(({ node, lastSeenAt, reason }): OverviewIncident => ({
+  const nodes = nodeConditions
+    .filter(({ ready }) => !ready)
+    .map((condition) => ({
+      ...condition,
       affectedRoutes: unreachable.filter(
-        (route) => affectedNode(route) === node
+        (route) => affectedNode(route) === condition.node
       ),
-      detail:
-        reason === "NodeNotReady" || reason === null
-          ? "Node reported not ready"
-          : reason,
-      href: AppRoute.Machine.href({ params: { name: node } }),
-      kind: "Machine",
-      lastSeenAt,
-      name: `${node} unreachable`,
-      severity: "failure",
-    })),
+    }))
+    .filter(({ affectedRoutes }) => affectedRoutes.length > 0);
+  const collapsedNodes = new Set(nodes.map(({ node }) => node));
+  const incidents: OverviewIncident[] = [
+    ...nodes.map(
+      ({ affectedRoutes, node, lastSeenAt, reason }): OverviewIncident => ({
+        affectedRoutes,
+        detail:
+          reason === "NodeNotReady" || reason === null
+            ? "Node reported not ready"
+            : reason,
+        href: AppRoute.Machine.href({ params: { name: node } }),
+        kind: "Machine",
+        lastSeenAt,
+        name: `${node} unreachable`,
+        severity: "failure",
+      })
+    ),
     ...unreachable
-      .filter((route) => !nodesWithIncidents.has(affectedNode(route) ?? ""))
+      .filter((route) => !collapsedNodes.has(affectedNode(route) ?? ""))
       .map((route): OverviewIncident => ({
         detail: "Route unreachable",
         href: null,
@@ -88,7 +96,7 @@ const connectivityIncidents = ({
         severity: "warning",
       })),
   ];
-  return { incidents, nodesWithIncidents };
+  return { collapsedNodes, incidents };
 };
 
 type EvidenceModels = ReturnType<typeof overviewEvidenceModels>;
@@ -205,7 +213,7 @@ export const reduceOverviewIncidents = (
       : null;
   const { apps, health, states, watchSources } = watchEvidence(
     readings,
-    connectivity?.nodesWithIncidents
+    connectivity?.collapsedNodes
   );
   const models = overviewEvidenceModels(evidence, nowMs);
   const incidents = [

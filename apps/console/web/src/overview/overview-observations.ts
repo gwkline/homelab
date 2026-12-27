@@ -50,7 +50,7 @@ const photosState = (photos: PhotosReading) => {
 
 export const watchEvidence = (
   { batch, machines, photos, workloads }: OverviewReadings,
-  nodesWithIncidents: ReadonlySet<string> | undefined
+  collapsedNodes: ReadonlySet<string> | undefined
 ) => {
   const states = {
     apps: sourceState(workloads, workloads.data?.deploymentStatus),
@@ -95,7 +95,7 @@ export const watchEvidence = (
       machines:
         states.machines === "live"
           ? (machines.data?.machines.filter(
-              (machine) => !nodesWithIncidents?.has(machine.name)
+              (machine) => !collapsedNodes?.has(machine.name)
             ) ?? null)
           : null,
     },
