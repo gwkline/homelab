@@ -118,6 +118,8 @@ kubectl get nodes
 
 Use `<server>.<tailnet>.ts.net` instead of the VIP only when there's no route to the LAN; that name targets one server, not the HA address. Bootstrap writes the tailnet SANs and optional LAN VIP to `/etc/rancher/k3s/config.yaml.d/10-tailnet.yaml` on each server. Never add `insecure-skip-tls-verify`. If a SAN is missing, check the host's drop-in and repeat bootstrap with the correct VIP and original init/join invocation.
 
+For an opt-in, read-only check of verified API access off LAN, see [Remote API access](remote-api-access.md). LAN VIP verification alone does not prove off-LAN access survives a server failure.
+
 ## Migrate an existing SQLite server
 
 1. Reserve distinct addresses for the three servers and VIP. Commit and apply the updated API policies with `KUBECONFIG=~/kubeconfig-homelab kubectl apply -k clusters/home` before additional servers become API endpoints. Do not change the first server's identity, k3s version, or data directory during the conversion. Check the secrets-encryption prerequisites below first.
