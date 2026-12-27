@@ -597,6 +597,11 @@ export const manifests = {
                 "victoriametrics-backup",
               ],
             },
+            {
+              key: "homelab.gwkline.io/ssd-headroom-managed",
+              operator: "NotIn",
+              values: ["true"],
+            },
           ],
         },
         policyTypes: ["Egress"],

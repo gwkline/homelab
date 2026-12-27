@@ -78,6 +78,13 @@
         "@effect/vitest": "4.2.1",
       },
     },
+    "apps/work-ssd-headroom": {
+      "name": "@homelab/work-ssd-headroom",
+      "version": "0.1.0",
+      "dependencies": {
+        "effect": "4.2.1",
+      },
+    },
     "deploy/email-classifier": {
       "name": "@homelab/email-classifier-ops",
       "version": "0.1.0",
@@ -501,6 +508,8 @@
     "@homelab/victoriametrics": ["@homelab/victoriametrics@workspace:packages/victoriametrics"],
 
     "@homelab/work-docker-vm": ["@homelab/work-docker-vm@workspace:deploy/work-docker-vm"],
+
+    "@homelab/work-ssd-headroom": ["@homelab/work-ssd-headroom@workspace:apps/work-ssd-headroom"],
 
     "@huggingface/jinja": ["@huggingface/jinja@0.5.13", "", {}, "sha512-jM17MqFily1iyT/1LD3r5w8/CZiyapVB0+7vOw48PfVtzyKsXStmHE4jVTyDAD05Tqv3un1xrS9ILUU1ugQAYQ=="],
 
