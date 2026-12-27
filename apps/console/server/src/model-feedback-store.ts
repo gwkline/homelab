@@ -40,6 +40,7 @@ export const storeEmailFeedback = Effect.fnUntraced(function* (
           ...email,
           label: correctLabel,
           predicted_label: predictedLabel,
+          provenance: { actor, id, modelVersion, source: "console-operator" },
         }),
       },
       immutable: true,
@@ -52,7 +53,7 @@ export const storeEmailFeedback = Effect.fnUntraced(function* (
     send,
     Effect.result
   );
-  if (saved._tag === "Failure") {
+  if (saved._tag === "Failure" && saved.failure.code !== "conflict") {
     yield* audit(
       saved.failure.code === "unknown-outcome" ? "unknown" : "failed"
     ).pipe(Effect.ignore);

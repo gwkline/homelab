@@ -8,7 +8,12 @@ import { Button } from "@homelab/design/Button";
 import { StatusBadge } from "@homelab/design/Status";
 
 import { localTimestamp } from "../data/time.ts";
-import { Diffs, LossChart, Scorecard } from "./training-compare.ts";
+import {
+  AggregateComparison,
+  Diffs,
+  LossChart,
+  Scorecard,
+} from "./training-compare.ts";
 import { Choice, modelNames } from "./training-fields.ts";
 import { Messages } from "./training-state.ts";
 import type { H, State } from "./training-state.ts";
@@ -58,9 +63,21 @@ const changeFor = (
   runId,
 });
 
+const promotionDisabled = (
+  data: Available,
+  model: State,
+  candidate: TrainingRun
+) =>
+  model.releaseBusy ||
+  data.releaseBlockedReason !== undefined ||
+  data.promotionBlockedReason !== undefined ||
+  candidate.gate !== "passed" ||
+  candidate.state !== "completed";
+
 const Release = (h: H, data: Available, model: State, allowed: boolean) => {
   const { candidate, release, runs, serving } = comparison(data, model);
   const previous = runs.find((run) => run.id === release?.previousRunId);
+  const previousId = release?.previousRunId;
   return h.section.attrs({ "aria-labelledby": "training-release" }).children(
     h.h2.attrs({ id: "training-release" }).children("Release"),
     h.p.children(
@@ -72,30 +89,37 @@ const Release = (h: H, data: Available, model: State, allowed: boolean) => {
       ? h.div.class("training-actions").children(
           candidate &&
             Button(h, {
-              disabled:
-                model.releaseBusy ||
-                candidate.gate !== "passed" ||
-                candidate.state !== "completed",
+              disabled: promotionDisabled(data, model, candidate),
               label: `Promote ${candidate.version}`,
               onClick: Messages.Review({
                 change: changeFor("promote", release, candidate.id),
               }),
               variant: "primary",
             }),
-          previous &&
+          previousId &&
             Button(h, {
-              disabled: model.releaseBusy,
-              label: `Roll back to ${previous.version}`,
+              disabled:
+                model.releaseBusy || data.releaseBlockedReason !== undefined,
+              label: `Roll back to ${previous?.version ?? previousId}`,
               onClick: Messages.Review({
-                change: changeFor("rollback", release, previous.id),
+                change: changeFor("rollback", release, previousId),
               }),
               variant: "danger",
             })
         )
+      : null,
+    allowed
+      ? null
       : h.p
           .class("muted")
           .children("Only Console operators can promote or roll back."),
-    candidate && candidate.gate !== "passed"
+    data.releaseBlockedReason
+      ? h.p.class("muted").children(data.releaseBlockedReason)
+      : null,
+    data.promotionBlockedReason
+      ? h.p.class("muted").children(data.promotionBlockedReason)
+      : null,
+    !data.snapshot && candidate && candidate.gate !== "passed"
       ? h.p
           .class("muted")
           .children(
@@ -126,6 +150,14 @@ export const TrainingRuns = (
   allowed: boolean
 ) => {
   const { candidate, others, runs, serving } = comparison(data, model);
+  if (data.snapshot) {
+    return h.div
+      .class("training-stack")
+      .children(
+        AggregateComparison(h, data.snapshot),
+        Release(h, data, { ...model, model: "email-classifier" }, allowed)
+      );
+  }
   return h.div.class("training-stack").children(
     h.div.class("training-actions").children(
       Choice(h, {

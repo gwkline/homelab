@@ -1,11 +1,10 @@
-import type { ReleaseResult } from "@homelab/api/training";
 import { ConfirmDialog } from "@homelab/design/Dialog";
 import { PageLayout } from "@homelab/design/PageLayout";
 import { Layer } from "effect";
 import { Command, Component } from "effect/ui";
 
 import { readQuery } from "../data/reading.ts";
-import { ChangeModelRelease } from "./change-model-release.ts";
+import { ChangeModelRelease, releaseNotices } from "./change-model-release.ts";
 import { ClassifyEmail } from "./classify-email.ts";
 import { GenerateVoice } from "./generate-voice.ts";
 import { GetTraining } from "./get-training.ts";
@@ -22,14 +21,15 @@ import "./training.css";
 
 const emailLimits = { from: 320, snippet: 4000, subject: 500 } as const;
 
-const releaseNotices: Record<ReleaseResult, string> = {
-  applied: "Release change applied.",
-  "confirmation-required": "Confirm the release change before applying it.",
-  conflict: "The serving version changed. Review the current one and retry.",
-  forbidden: "You do not have permission to change releases.",
-  "not-eligible": "That run can’t be released.",
-  unconfigured: "No training run source is connected.",
-};
+const trainingNotices = {
+  empty: "No completed email reconciliation runs yet.",
+  failed: "Email reconciliation did not complete successfully.",
+  pending: "Waiting for email reconciliation to finish.",
+  "permission-denied":
+    "Console does not have permission to read training results.",
+  unconfigured: "No training run source connected.",
+  unreachable: "The training results store cannot be reached.",
+} as const;
 
 const classify = (email: { from: string; snippet: string; subject: string }) =>
   ClassifyEmail.make(email).pipe(
@@ -236,13 +236,20 @@ const Page = TrainingPageDef.make({
         training.data === null && training.state !== "down"
           ? h.p.attrs({ role: "status" }).children("Loading training data…")
           : null,
-        data?._tag === "unconfigured"
-          ? h.p.children("No training run source connected.")
+        data && data._tag !== "available"
+          ? h.p.attrs({ role: "status" }).children(trainingNotices[data._tag])
           : null,
         data?._tag === "available"
-          ? TrainingRuns(h, data, model, training.data?.releaseAllowed === true)
+          ? [
+              TrainingRuns(
+                h,
+                data,
+                model,
+                training.data?.releaseAllowed === true
+              ),
+              data.snapshot ? null : LabelQueue(h, data.queue, model),
+            ]
           : null,
-        data?._tag === "available" ? LabelQueue(h, data.queue, model) : null,
         h.div
           .class("training-columns")
           .children(

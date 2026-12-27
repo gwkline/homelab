@@ -3,6 +3,11 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "exports": {
+    "./promote": "./src/promote.ts",
+    "./store": "./src/store.ts",
+    "./tasks": "./src/tasks.ts"
+  },
   "scripts": {
     "test": "vitest run",
     "typecheck": "effect-tsgo tsc -p . --noEmit"

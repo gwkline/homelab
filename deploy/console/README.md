@@ -52,3 +52,13 @@ kubectl --kubeconfig "$HOME/kubeconfig-homelab" -n console-audit get configmaps 
 ```
 
 Read the export with `EMAIL_CLASSIFIER_FEEDBACK`, or concatenate the one-time PVC export followed by the cluster export into `$EMAIL_CLASSIFIER_HOME/data/console-feedback.jsonl`. The v4 trainer's `prep` step uses these examples for fitting, not validation or held-out datasets. For repeated identical examples the trainer keeps the last row.
+
+## Email Training activation
+
+Training is off unless the optional `console-training` ConfigMap supplies `CONSOLE_TRAINING_ENABLED=true` and the `console-training` Secret supplies `database-url`. Apply the model factory outcome, reconciliation, and role migrations from #971 before enabling. Provision the URL through an approved ExternalSecret using the aggregate-only reader role. Restrict egress to the approved database and classifier readiness endpoint. Run `bash deploy/console/training-smoke.sh` with the read-only URL and `CONSOLE_TRAINING_HEALTH_URL` set; the smoke performs only SELECT and GET.
+
+Release requires separate operator approval. Apply `training-releases.sql` as the database owner, grant the dedicated release role to the Console DB login, and supply the controller URL and release bearer token using the optional ConfigMap and `console-training-release` Secret. Without either setting the page is read-only for releases. `CONSOLE_TRAINING_HEALTH_URL` overrides the default classifier `/readyz` endpoint.
+
+The release URL is an externally provisioned controller, not the classifier gateway. It must accept authenticated POSTs with `expectedVersion` and `targetVersion`, deduplicate by `Idempotency-Key`, resolve only registered immutable email artifacts, return 409 on a version conflict, and serialize switches. A compensating request uses the original key with `-rollback`; it must fence any late original request and restore only the previous verified target, not overwrite an unrelated version. Require HTTPS for the controller outside a loopback synthetic test. Restrict its network policy and credentials to Console. Do not enable releases for a gateway that only supports readiness and prediction.
+
+To disable releases, remove the controller URL/token and revoke the release role. To disable reads too, remove the enable flag and DB URL and revoke the reader login. Roll the Console pods after changing env-backed configuration. Manually apply the reviewed optional ConfigMap/ExternalSecrets and egress policy; image deployment alone does not provision them.

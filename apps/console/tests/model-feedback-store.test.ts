@@ -69,6 +69,12 @@ describe("Model feedback storage", () => {
               ...feedback.email,
               label: "archive",
               predicted_label: "respond",
+              provenance: {
+                actor: "operator",
+                id: feedback.id,
+                modelVersion: feedback.modelVersion,
+                source: "console-operator",
+              },
             }),
           },
           immutable: true,

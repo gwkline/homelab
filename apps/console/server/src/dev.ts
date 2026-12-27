@@ -31,6 +31,7 @@ import { LogSearchFixture } from "./logs/log-search-fixture.ts";
 import { modelsFixture } from "./models-fixture.ts";
 import { fixtureImmich } from "./photos/immich-fixture.ts";
 import { consoleServer } from "./server.ts";
+import { TrainingSourceLive } from "./training-live.ts";
 
 const { env: fixtureEnvironment } = process;
 
@@ -134,9 +135,14 @@ const server = consoleServer(
   KnowledgeCorpusFixture(knowledgeFixtureState, audit),
   actionFixtureRoute(audit),
   // slop: the dev entry selects the local fixture availability.
-  modelsFixture(
-    fixtureEnvironment.CONSOLE_FIXTURE_MODELS_OFFLINE === "true",
-    audit
+  Layer.merge(
+    modelsFixture(
+      fixtureEnvironment.CONSOLE_FIXTURE_MODELS_OFFLINE === "true",
+      audit
+    ),
+    fixtureEnvironment.CONSOLE_TRAINING_ENABLED === "true"
+      ? TrainingSourceLive
+      : Layer.empty
   ),
   fixtureImmich()
 ).pipe(
