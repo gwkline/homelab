@@ -7,6 +7,7 @@
   },
   "type": "module",
   "scripts": {
+    "maintenance": "node src/maintenance-cli.ts",
     "test": "vitest run",
     "typecheck": "effect-tsgo tsc -p . --noEmit"
   },
