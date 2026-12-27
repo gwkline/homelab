@@ -8,6 +8,7 @@ export const syntheticServing = () => {
   let holdSwitch: (() => void) | undefined;
   const state = {
     failReadback: true,
+    unhealthy: false,
     get holdSwitch() {
       return holdSwitch;
     },
@@ -20,6 +21,10 @@ export const syntheticServing = () => {
     response: ServerResponse
   ) => {
     if (request.url === "/readyz") {
+      if (state.unhealthy && state.version === "mock-v2") {
+        response.writeHead(503).end();
+        return;
+      }
       const model_version =
         state.version === "mock-v2" && state.failReadback
           ? "different-v2"
@@ -58,6 +63,7 @@ export const syntheticServing = () => {
       await new Promise<void>((resolve) => {
         holdSwitch = resolve;
       });
+      holdSwitch = undefined;
     }
     if (key.endsWith("-rollback")) {
       compensated.add(key);

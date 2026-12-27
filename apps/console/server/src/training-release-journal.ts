@@ -59,28 +59,34 @@ export const recoverRelease = Effect.fnUntraced(function* (
   return "rolled-back" as const;
 });
 
-const decodeJournal = Schema.decodeUnknownEffect(
-  Schema.Array(Schema.Struct({ from_id: Schema.String }))
-);
-
-export const previousVerified = (
-  sql: Postgres["Service"]["sql"],
-  current: string
-) =>
-  sql`SELECT r.from_id FROM console_training_releases r
-    JOIN model_artifacts_public a ON a.artifact_id = r.from_id
-    WHERE r.result = 'applied' AND r.action = 'promote' AND r.to_id = ${current}
-      AND a.task_id = 'email-classifier' AND a.stage = 'promote'
-    ORDER BY r.at DESC, r.operation_id DESC LIMIT 1`.pipe(
-    Effect.flatMap(decodeJournal),
-    Effect.map((rows) => rows[0]?.from_id ?? null)
-  );
-
 const ServingArtifact = Schema.Struct({
   artifactId: Schema.String.check(Schema.isPattern(/^[\w][\w.-]{0,127}$/u)),
   createdAt: Schema.FiniteFromString,
   modelVersion: Schema.String,
 });
+
+const RollbackArtifact = Schema.Struct({
+  ...ServingArtifact.fields,
+  previousRunId: ServingArtifact.fields.artifactId,
+});
+
+export const journaledRollback = (
+  sql: Postgres["Service"]["sql"],
+  actual: string | null
+) =>
+  sql`SELECT active.artifact_id AS "artifactId", active.created_at::text AS "createdAt",
+      active.model_version AS "modelVersion", previous.artifact_id AS "previousRunId"
+    FROM (SELECT action, from_id, to_id FROM console_training_releases
+          WHERE result = 'applied' ORDER BY at DESC, operation_id DESC LIMIT 1) latest
+    JOIN model_artifacts_public active ON active.artifact_id = latest.to_id
+    JOIN model_artifacts_public previous ON previous.artifact_id = latest.from_id
+    WHERE latest.action = 'promote'
+      AND active.task_id = 'email-classifier' AND active.stage = 'promote'
+      AND previous.task_id = 'email-classifier' AND previous.stage = 'promote'
+      AND (${actual}::text IS NULL OR active.model_version = ${actual}::text)`.pipe(
+    Effect.flatMap(Schema.decodeUnknownEffect(Schema.Array(RollbackArtifact))),
+    Effect.map((rows) => rows[0] ?? null)
+  );
 
 export const verifiedServing = Effect.fnUntraced(function* (
   sql: Postgres["Service"]["sql"],

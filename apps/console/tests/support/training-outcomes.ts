@@ -2,6 +2,51 @@ import type { ReleaseChange } from "@homelab/api/training";
 import { Postgres } from "@homelab/pg/postgres";
 import { Effect, Schema } from "effect";
 
+import { readTrainingAggregate } from "../../server/src/training-aggregate.ts";
+
+export const auditFailure = (sourceId: string, at: number) =>
+  Effect.flatMap(
+    Postgres,
+    ({ sql }) =>
+      sql`INSERT INTO model_reconciliation_audit
+      (id, run_id, task_id, source_id, source_scope, at, mode, status, summary, actor)
+      VALUES (${sourceId}, 'test-run', 'email-classifier', ${sourceId},
+        'dedicated-personal', ${at}, 'live', 'failed', 'synthetic', 'synthetic')`
+  );
+
+export const clearAudit = (sourceId: string) =>
+  Effect.flatMap(
+    Postgres,
+    ({ sql }) =>
+      sql`DELETE FROM model_reconciliation_audit WHERE source_id = ${sourceId}`
+  );
+
+export const otherSourceSnapshot = (now: number) =>
+  Effect.flatMap(Postgres, ({ sql }) =>
+    readTrainingAggregate(sql, now, "other-personal")
+  );
+
+export const rollbackRelease = {
+  releases: [{ previousRunId: "current", servingRunId: "candidate" }],
+};
+
+export const failAppliedCommit = Effect.flatMap(Postgres, ({ sql }) =>
+  Effect.all([
+    sql`CREATE FUNCTION fail_applied_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'synthetic commit failure'; END $$`,
+    sql`CREATE CONSTRAINT TRIGGER fail_applied_commit AFTER UPDATE ON console_training_releases
+      DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.result = 'applied')
+      EXECUTE FUNCTION fail_applied_commit()`,
+  ])
+);
+
+export const restoreAppliedCommit = Effect.flatMap(Postgres, ({ sql }) =>
+  Effect.all([
+    sql`DROP TRIGGER fail_applied_commit ON console_training_releases`,
+    sql`DROP FUNCTION fail_applied_commit()`,
+  ])
+);
+
 export const requestedReleases = Effect.flatMap(
   Postgres,
   ({ sql }) =>

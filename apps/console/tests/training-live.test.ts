@@ -11,18 +11,25 @@ import { expect, it } from "vitest";
 import { TrainingSourceLive } from "../server/src/training-live.ts";
 import { TrainingSource } from "../server/src/training-source.ts";
 import {
+  auditFailure,
   candidateStage,
+  clearAudit,
   encode,
+  failAppliedCommit,
   failRollbackJournal,
+  otherSourceSnapshot,
   pendingPromotion,
   pendingReleaseNotice,
   promote,
   requestedReleases,
+  restoreAppliedCommit,
   restoreRollbackJournal,
   rollback,
+  rollbackRelease,
 } from "./support/training-outcomes.ts";
 import {
   publishTrainingRun,
+  trainingSourceId,
   writeTrainingArtifacts,
 } from "./support/training-run.ts";
 import { syntheticServing } from "./support/training-serving.ts";
@@ -66,7 +73,7 @@ it.skipIf(!database)(
               ConfigProvider.fromEnvRecord({
                 CONSOLE_TRAINING_DATABASE_URL: url,
                 CONSOLE_TRAINING_ENABLED: "true",
-                CONSOLE_TRAINING_HEALTH_URL: `http://127.0.0.1:${address.port}/readyz`,
+                CONSOLE_MODELS_EMAIL_URL: `http://127.0.0.1:${address.port}`,
                 CONSOLE_TRAINING_RELEASE_TOKEN: "synthetic",
                 CONSOLE_TRAINING_RELEASE_URL: `http://127.0.0.1:${address.port}/switch`,
               })
@@ -108,16 +115,24 @@ it.skipIf(!database)(
       await publish(completedAt, 5);
       expect(await production(change())).toBe("not-eligible");
       await publish(completedAt, 65);
+      await db(auditFailure("other-personal", completedAt + 1));
+      expect(await db(otherSourceSnapshot(completedAt + 1))).toMatchObject({
+        audit: { status: "failed" },
+        run: null,
+        sourceId: "other-personal",
+      });
       const result = await production(read);
       expect(result).toMatchObject({
         _tag: "available",
         snapshot: {
           manualCorrectionsConsumed: 2,
-          shadowComparison: { window: { through: completedAt } },
+          shadowComparison: {
+            window: { from: completedAt - 10_000, through: completedAt },
+          },
         },
       });
       expect(encode(result)).not.toMatch(
-        /private-synthetic-subject|\/private\/synthetic/u
+        /private-synthetic-subject|private-synthetic-from|\/private\/synthetic/u
       );
       expect(
         await production(change({ ...promote, confirmation: false }))
@@ -146,6 +161,14 @@ it.skipIf(!database)(
       expect(serving.mutations).toEqual(["mock-v2", "mock-v1"]);
       serving.failReadback = false;
       await publish(completedAt, 65);
+      await db(failAppliedCommit);
+      const failing = production(change());
+      await expect.poll(() => serving.holdSwitch !== undefined).toBe(true);
+      serving.holdSwitch?.();
+      expect(await failing).toBe("rolled-back");
+      expect(serving.version).toBe("mock-v1");
+      expect(await db(candidateStage)).toEqual([{ stage: "canary" }]);
+      await db(restoreAppliedCommit);
       const applying = production(change());
       await expect.poll(() => serving.holdSwitch !== undefined).toBe(true);
       // slop: release the synthetic HTTP barrier even when the assertion fails.
@@ -161,11 +184,32 @@ it.skipIf(!database)(
       expect(await production(change())).toBe("conflict");
       expect(serving.version).toBe("mock-v2");
       expect(await db(candidateStage)).toEqual([{ stage: "promote" }]);
+      expect(await production(read)).toMatchObject(rollbackRelease);
+      serving.unhealthy = true;
+      expect(await production(change())).toBe("serving-unavailable");
       expect(await production(read)).toMatchObject({
-        releases: [{ previousRunId: "current", servingRunId: "candidate" }],
+        promotionBlockedReason:
+          "The classifier did not report a healthy serving version.",
+        ...rollbackRelease,
+      });
+      expect(await production(read)).not.toHaveProperty("releaseBlockedReason");
+      await publish(completedAt - 48 * 60 * 60 * 1000, 65);
+      expect(await production(change())).toBe("stale-evidence");
+      expect(await production(read)).toMatchObject({
+        promotionBlockedReason: "Reconciliation evidence is stale.",
+        ...rollbackRelease,
+      });
+      await publish(completedAt, 65);
+      await db(auditFailure(trainingSourceId, completedAt + 1));
+      expect(await production(change())).toBe("stale-evidence");
+      expect(await production(read)).toMatchObject({
+        promotionBlockedReason:
+          "Email reconciliation did not complete successfully.",
+        ...rollbackRelease,
       });
       expect(await production(change(rollback))).toBe("applied");
       expect(serving.version).toBe("mock-v1");
+      await db(clearAudit(trainingSourceId));
       expect(await production(read)).toMatchObject({
         releases: [{ previousRunId: null, servingRunId: "current" }],
       });
