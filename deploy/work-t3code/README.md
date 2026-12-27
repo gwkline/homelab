@@ -44,6 +44,7 @@ Only non-desktop Work mounts the `scratch` subdirectory of `t3state-work-t3code-
    mount=/srv/work-docker
    scratch=$mount/work-t3code/t3state/scratch
    install -d -o 1000 -g 1000 -m 0700 "$scratch"
+   chmod 00700 "$scratch"
    chattr -p 968 +P "$scratch"
    setquota -P 968 16777216 16777216 131072 131072 "$mount"
    lsattr -pd "$scratch"

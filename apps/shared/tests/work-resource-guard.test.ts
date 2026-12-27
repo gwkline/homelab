@@ -166,7 +166,7 @@ it.live(
           `
         import assert from "node:assert/strict";
         import { spawnSync } from "node:child_process";
-        import { chmodSync, readdirSync } from "node:fs";
+        import { chmodSync, readdirSync, statSync } from "node:fs";
         import { Effect } from "effect";
         import { buildEnvironment } from "./tools/resource-guard/config.ts";
         import { validateScratch } from "./tools/resource-guard/scratch.ts";
@@ -176,11 +176,16 @@ it.live(
           Effect.runPromise(validateScratch(dir, data, alias, capacity));
         await check(scratch);
         assert.deepEqual(readdirSync(scratch), []);
+        chmodSync(scratch, 0o2700);
+        assert.equal(statSync(scratch).mode % 0o10000, 0o2700);
+        await check(scratch);
         await assert.rejects(check(escape + "/tmp"), /work scratch unavailable/);
         await assert.rejects(check(scratch, data), /work scratch unavailable/);
         await assert.rejects(check(scratch, scratch, async () => ({ blocks: 2n, frsize: 4096n })), /work scratch unavailable/);
-        chmodSync(scratch, 0o755);
-        await assert.rejects(check(scratch), /work scratch unavailable/);
+        for (const mode of [0o755, 0o1700, 0o4700]) {
+          chmodSync(scratch, mode);
+          await assert.rejects(check(scratch), /work scratch unavailable/);
+        }
         chmodSync(scratch, 0o700);
 
         const provider = [

@@ -52,6 +52,7 @@ export const validateScratch = (
         directory(alias),
         lstat("/"),
       ]);
+      const mode = info.mode % MODE_BITS;
       if (
         info.dev === root.dev ||
         info.dev !== guarded.dev ||
@@ -59,7 +60,7 @@ export const validateScratch = (
         info.ino !== tmp.ino ||
         info.ino === guarded.ino ||
         info.uid !== process.getuid?.() ||
-        info.mode % MODE_BITS !== 0o700
+        (mode !== 0o700 && mode !== 0o2700)
       ) {
         throw new Error("incorrect work scratch mount or permissions");
       }
