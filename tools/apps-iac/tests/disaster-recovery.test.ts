@@ -11,23 +11,20 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { Providers } from "@alchemy.run/kubernetes";
-import { NodeServices } from "@effect/platform-node";
 import { assert, expect, layer } from "@effect/vitest";
-import { ProcessLive } from "@homelab/process/live";
 import { collection } from "alchemy/Provider";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import { Stack } from "alchemy/Stack";
-import { Effect, Layer, Schema } from "effect";
+import { Effect, Schema } from "effect";
 
 import { objectId } from "../src/objects.ts";
 import type { KubeObject } from "../src/objects.ts";
 import { applyBatches, apps, renderApps } from "../src/stack.ts";
-import { PrewarmedKustomizeCache } from "./kustomize-cache.ts";
+import {
+  RenderFixtures,
+  renderOptions as renderFixtureOptions,
+} from "./kustomize-cache.ts";
 
-const Live = PrewarmedKustomizeCache.pipe(
-  Layer.provide(ProcessLive),
-  Layer.provideMerge(NodeServices.layer)
-);
 const options = { includeDeployerTargets: true, includeExtras: true };
 const postgres = "postgresql.cnpg.io:Cluster:database:pg-primary";
 const claim = ":PersistentVolumeClaim:database:pg-backup";
@@ -150,7 +147,7 @@ restic() {
 }
 `;
 
-layer(Live, { timeout: "60 seconds" })(
+layer(RenderFixtures, renderFixtureOptions)(
   "cold-start disaster recovery",
   (test) => {
     test.effect(
