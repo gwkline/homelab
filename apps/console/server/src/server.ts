@@ -1,4 +1,3 @@
-// Production and fixture entries share one server assembly.
 import { createServer } from "node:http";
 import nodePath from "node:path";
 
@@ -47,9 +46,10 @@ import { photosRoutes } from "./photos/immich-route.ts";
 import { ImmichLive } from "./photos/immich-upstream.ts";
 import { PodLogsRpcHandlers } from "./pod-logs-rpc.ts";
 import { toolRoutes } from "./tools-route.ts";
+// oxfmt-ignore
+import { personalRoutes } from "./personal/personal-route.ts";
 
 const port = Config.Number("CONSOLE_PORT").pipe(Config.withDefault(8788));
-
 // Serve built assets and route misses through the client index.
 const staticRoutes = Layer.unwrap(
   Effect.map(
@@ -108,10 +108,7 @@ const staticRoutes = Layer.unwrap(
       ).pipe(HttpRouter.provideRequest(NodeHttpServer.layerHttpServices))
   )
 );
-// The fold over both boundaries, closed so it only ever provides
-// MachinesState. It is built ONCE per server and passed to both the
-// health routes and the RPC handlers; Layer memoization means one fold
-// instance serves every consumer.
+// Layer memoization lets health routes and RPC handlers share one MachinesState.
 const foldDependencies = (
   kubernetes: Layer.Layer<
     Kubernetes,
@@ -183,7 +180,6 @@ const healthRoutes = (
     // The request marker is route-specific, so provide exactly MachinesState.
   ).pipe(HttpRouter.provideRequest(fold));
 
-// Close dependencies before serve; route markers require the visible output union.
 const consoleLayer = (
   fold: Layer.Layer<MachinesState, Config.ConfigError | KubernetesError>,
   localDiskSource: LocalDiskSource,
@@ -225,11 +221,14 @@ const consoleLayer = (
       Layer.mergeAll(fold, knowledgeSearch, logSearch, inference)
     ),
     toolRoutes.pipe(Layer.provide(inference)),
+    personalRoutes(),
     personalReminderInboxRoutes,
     modelsRpcLayer(inference)
   );
 
-// SIGTERM closes the runtime scope and triggers graceful HTTP shutdown.
+// The whole server. SIGTERM interrupts the launch fiber (NodeRuntime
+// closes the scope); the HTTP layer's finalizer then waits out its
+// grace period, sends WebSocket close frames, and ends connections.
 export const consoleServer = (
   kubernetes: Layer.Layer<
     Kubernetes,
