@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { readFile, rename, rm, writeFile } from "node:fs/promises";
+import { open, readFile, rename, rm, writeFile } from "node:fs/promises";
+import pathUtils from "node:path";
 
 import { Effect, Predicate, Ref, Schema } from "effect";
 
@@ -43,6 +44,34 @@ export const inMemory = Effect.fnUntraced(function* (
 const isMissing = (cause: unknown) =>
   Predicate.hasProperty(cause, "code") && cause.code === "ENOENT";
 
+const isUnsupportedDirectorySync = (cause: unknown) =>
+  Predicate.hasProperty(cause, "code") &&
+  (cause.code === "EINVAL" ||
+    cause.code === "EISDIR" ||
+    cause.code === "EPERM");
+
+const directoryIo = <A>(run: () => Promise<A>) =>
+  Effect.tryPromise({
+    catch: (cause): "unsupported" | "unavailable" =>
+      isUnsupportedDirectorySync(cause) ? "unsupported" : "unavailable",
+    try: run,
+  });
+
+const syncParentDirectory = (path: string) =>
+  Effect.acquireUseRelease(
+    directoryIo(() => open(pathUtils.dirname(path), "r")),
+    (directory) => directoryIo(() => directory.sync()),
+    (directory) => directoryIo(() => directory.close())
+  ).pipe(
+    Effect.matchEffect({
+      onFailure: (reason) =>
+        reason === "unsupported"
+          ? Effect.void
+          : Effect.fail(new TrackerStorageError()),
+      onSuccess: () => Effect.void,
+    })
+  );
+
 const readSnapshot = (path: string, owner: string) =>
   Effect.tryPromise({
     catch: (cause) => (isMissing(cause) ? "missing" : "unavailable"),
@@ -79,6 +108,7 @@ const replaceFile = (path: string, content: string) => {
         try: () => rm(temporary, { force: true }),
       }).pipe(Effect.ignore)
     ),
+    Effect.andThen(syncParentDirectory(path)),
     Effect.uninterruptible
   );
 };
