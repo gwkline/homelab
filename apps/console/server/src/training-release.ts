@@ -223,7 +223,9 @@ export const makeTrainingRelease = Effect.fnUntraced(function* (
       yield* sql`INSERT INTO console_training_releases
         (operation_id, actor, at, action, from_id, to_id, result)
         VALUES (${operationId}, ${actor}, ${now}, ${change.action}, ${current.artifactId}, ${target.artifactId}, 'requested')`.pipe(
-        Effect.updateContext(Context.omit(sql.transactionService))
+        Effect.updateContext((context: Context.Context<never>) =>
+          Context.omit(sql.transactionService)(context)
+        )
       );
       restore = Effect.gen(function* () {
         const reset = yield* serving.switchModel(
