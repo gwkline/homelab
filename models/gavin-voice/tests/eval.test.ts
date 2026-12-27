@@ -6,7 +6,7 @@ import { expect, it } from "vitest";
 const evalScript = fileURLToPath(new URL("../evals/eval.py", import.meta.url));
 
 const harness = `
-import json, os, runpy, sys
+import json, os, runpy, shutil, sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -20,6 +20,14 @@ def run_judge(gens, exemplars):
 with TemporaryDirectory() as directory:
     os.environ["GAVIN_VOICE_LOCAL"] = directory
     sys.argv = sys.argv[1:]
+    if "--commit" in sys.argv:
+        original = Path(sys.argv[0])
+        eval_dir = Path(directory) / "harness/evals"
+        (eval_dir / "results").mkdir(parents=True)
+        shutil.copyfile(original, eval_dir / original.name)
+        shutil.copyfile(original.parent / "results/baseline-v1clean.json",
+                        eval_dir / "results/baseline-v1clean.json")
+        sys.argv[0] = str(eval_dir / original.name)
     main = runpy.run_path(sys.argv[0])["main"]
     loads = []
     main.__globals__.update(
@@ -32,7 +40,8 @@ with TemporaryDirectory() as directory:
         run_judge=run_judge,
     )
     main()
-    out = Path(directory) / "evals/results-v1"
+    tag = sys.argv[sys.argv.index("--tag") + 1] if "--tag" in sys.argv else "v1"
+    out = Path(directory) / f"evals/results-{tag}"
     results = json.loads((out / "results.json").read_text())
     baseline = json.loads(main.__globals__["BASELINE"].read_text())
     generations = json.loads((out / "generations.json").read_text())
@@ -49,6 +58,13 @@ with TemporaryDirectory() as directory:
         assert results["judge"]["base"] == {"text": 4}
         assert results["perplexity"]["base"] == {"text": 2}
         assert generations["base"][0]["gen"] == "base"
+    if "--commit" in sys.argv:
+        committed = json.loads((eval_dir / f"results/baseline-{tag}.json").read_text())
+        assert committed["tag"] == tag
+        assert committed["judge"] == results["judge"]
+        assert committed["perplexity"] == results["perplexity"]
+        assert set(committed) == {"tag", "timestamp", "base_baseline", "judge",
+                                  "perplexity", "length_format", "prompts_evaluated"}
 `;
 
 const evaluate = (...args: string[]) =>
@@ -61,6 +77,13 @@ it.each(["full", "skip-base"])("writes eval scores in %s mode", (mode) => {
   const result = mode === "skip-base" ? evaluate("--skip-base") : evaluate();
   expect(result.error).toBeUndefined();
   expect(result.status, result.stderr).toBe(0);
+});
+
+it("writes a versioned aggregate-only baseline for the sweep", () => {
+  const result = evaluate("--skip-base", "--commit", "--tag", "candidate");
+  expect(result.error).toBeUndefined();
+  expect(result.status, result.stderr).toBe(0);
+  expect(result.stdout).toContain("results/baseline-candidate.json");
 });
 
 it.each([
