@@ -11,6 +11,7 @@ export const standalonePages = {
   Knowledge: "knowledge",
   Logs: "activity",
   Machines: "list",
+  Personal: "personal",
   Photos: "photos",
   Storage: "storage",
   T3Code: "apps",
