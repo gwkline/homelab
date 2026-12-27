@@ -9,6 +9,7 @@ import { VictoriaMetricsLive } from "@homelab/victoriametrics/live";
 import { Config, Effect, Layer, Logger } from "effect";
 
 import { actionExecutor } from "./action-server.ts";
+import { OverviewEvidenceLive } from "./overview-evidence-rpc.ts";
 import { consoleServer } from "./server.ts";
 
 // The production stack: the live boundaries, the telemetry that traces
@@ -28,7 +29,11 @@ NodeRuntime.runMain(
           (executor) =>
             executor
               ? actionExecutor
-              : consoleServer(KubernetesLive, VictoriaMetricsLive)
+              : consoleServer(
+                  KubernetesLive,
+                  VictoriaMetricsLive,
+                  OverviewEvidenceLive
+                )
         )
       ),
       Layer.mergeAll(Logger.layer([Logger.consoleJson]), TelemetryLive)
