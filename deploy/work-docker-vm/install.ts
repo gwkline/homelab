@@ -121,14 +121,8 @@ const checkBudget = Effect.fnUntraced(function* checkBudget(config: Config) {
       hostError("invalid independent filesystem budget")
     );
   }
-  if (
-    config.pod_name !== undefined &&
-    !["work-t3code-0", DESKTOP_POD].includes(config.pod_name)
-  ) {
-    return yield* Effect.fail(hostError("invalid work pod identity"));
-  }
   const reserve = config.host_reserve_gib ?? 0;
-  if (config.pod_name === DESKTOP_POD && (reserve < 35 || reserve > 256)) {
+  if (reserve < 35 || reserve > 256) {
     return yield* Effect.fail(
       hostError("desktop VM requires a bounded host reserve")
     );
@@ -139,7 +133,7 @@ const checkSsh = Effect.fnUntraced(function* checkSsh(config: Config) {
   if (config.ssh_port === undefined || config.ssh_port === null) {
     return;
   }
-  if (config.pod_name !== DESKTOP_POD || config.ssh_port !== 2222) {
+  if (config.ssh_port !== 2222) {
     return yield* Effect.fail(
       hostError("SSH is restricted to the desktop work VM")
     );
@@ -218,6 +212,9 @@ const checkSources = Effect.fnUntraced(function* checkSources(config: Config) {
 });
 
 export const checked = Effect.fnUntraced(function* checked(config: Config) {
+  if (config.pod_name !== DESKTOP_POD) {
+    return yield* Effect.fail(hostError("invalid work pod identity"));
+  }
   yield* checkBudget(config);
   yield* checkSsh(config);
   yield* checkSources(config);
