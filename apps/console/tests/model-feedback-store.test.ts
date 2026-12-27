@@ -22,8 +22,13 @@ const feedback = {
   predictedLabel: "respond",
 } satisfies ModelFeedbackRecord;
 
+const Name = Schema.Struct({
+  metadata: Schema.Struct({ name: Schema.String }),
+});
+
 const feedbackStore = (failAt?: number) => {
   const posts: unknown[] = [];
+  const names = new Set<string>();
   const send: Parameters<typeof storeEmailFeedback>[0] = (request) =>
     Effect.gen(function* () {
       if (request.method === "POST" && request.body._tag === "Uint8Array") {
@@ -38,6 +43,13 @@ const feedbackStore = (failAt?: number) => {
         if (posts.length === failAt) {
           return yield* actionFailure("forbidden");
         }
+        const { metadata } = yield* Schema.decodeUnknownEffect(Name)(item).pipe(
+          Effect.orDie
+        );
+        if (names.has(metadata.name)) {
+          return yield* actionFailure("conflict");
+        }
+        names.add(metadata.name);
       }
       assert.deepEqual(
         UrlParams.getFirst(request.urlParams, "labelSelector"),
@@ -54,6 +66,20 @@ const feedbackStore = (failAt?: number) => {
 };
 
 describe("Model feedback storage", () => {
+  it.effect("retries a failed save and deduplicates the private example", () =>
+    Effect.gen(function* () {
+      const { posts, send } = feedbackStore(2);
+      for (const result of ["unreachable", "saved", "saved"]) {
+        assert.equal(
+          yield* storeEmailFeedback(send, "operator", feedback),
+          result
+        );
+      }
+      assert.deepEqual(posts[1], posts[4]);
+      assert.deepEqual(posts[4], posts[7]);
+    })
+  );
+
   it.effect(
     "keeps immutable corrected examples separate from metadata-only audit",
     () =>
@@ -69,6 +95,12 @@ describe("Model feedback storage", () => {
               ...feedback.email,
               label: "archive",
               predicted_label: "respond",
+              provenance: {
+                actor: "operator",
+                id: feedback.id,
+                modelVersion: feedback.modelVersion,
+                source: "console-operator",
+              },
             }),
           },
           immutable: true,

@@ -78,6 +78,10 @@ Ports live where the new code lives (`apps/knowledge`, `packages/*`). Shared dom
 - Entry points are `main.ts` (production), `dev.ts` (fixture mode); shared assembly in `server.ts` beside them.
 - Fixture mode serves an in-memory Immich library on `/photos`. Like the live route it answers only the Photos owner: set `CONSOLE_PHOTOS_OWNER=fixture`.
 
+## Manual travel page
+
+`/personal-travel.html` is off unless `CONSOLE_PERSONAL_OWNER` names one Console user; unset it to turn the page off again. The server only answers the access check. Trips, references and commitments live in the open tab and are lost on reload or close, so there is nothing to migrate or delete. The variable is not set in deployed values.
+
 ## Conventions the gates check
 
 - Decode with `Schema` at every boundary; `JSON.parse` and `decodeUnknownSync` only inside `decode.ts` boundary helpers.
