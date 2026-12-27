@@ -17,10 +17,11 @@ const render = (name: string) =>
     .find(
       (object) =>
         object?.kind === "StatefulSet" && object.metadata.name === name
-    )?.spec.template.spec.containers[0];
+    )?.spec.template.spec;
 
 it("mounts quota-backed scratch only in the non-desktop work template", () => {
-  const container = render("work-t3code");
+  const pod = render("work-t3code");
+  const [container] = pod.containers;
   expect(container.env).toEqual(
     expect.arrayContaining([
       { name: "AGENT_STATE_LOCK", value: "/data/.agent-state.lock" },
@@ -28,27 +29,35 @@ it("mounts quota-backed scratch only in the non-desktop work template", () => {
       { name: "TMPDIR", value: "/home/node/.t3/scratch" },
     ])
   );
-  expect(container.volumeMounts).toContainEqual({
-    mountPath: "/tmp",
-    name: "t3state",
-    subPath: "scratch",
-  });
+  expect(
+    container.volumeMounts.filter(
+      (mount: { mountPath: string }) => mount.mountPath === "/tmp"
+    )
+  ).toEqual([{ mountPath: "/tmp", name: "t3state", subPath: "scratch" }]);
+  expect(pod.volumes).not.toContainEqual(
+    expect.objectContaining({ name: "tmp" })
+  );
   const [typed] = manifests["statefulset.yaml"];
   expect(container.volumeMounts).toEqual(
     typed.spec.template.spec.containers[0].volumeMounts
   );
   expect(container.env).toEqual(typed.spec.template.spec.containers[0].env);
+  expect(container.resources).toEqual(
+    typed.spec.template.spec.containers[0].resources
+  );
 
   for (const name of ["work-t3code-desktop", "t3code-desktop", "t3code"]) {
-    const unchanged = render(name);
+    const other = render(name);
+    const [unchanged] = other.containers;
     expect(unchanged.env).not.toContainEqual(
       expect.objectContaining({ name: "WORK_SCRATCH_DIR" })
     );
     expect(unchanged.env).not.toContainEqual(
       expect.objectContaining({ name: "AGENT_STATE_LOCK" })
     );
-    expect(unchanged.volumeMounts).not.toContainEqual(
-      expect.objectContaining({ mountPath: "/tmp" })
+    expect(unchanged.volumeMounts).toContainEqual(
+      expect.objectContaining({ mountPath: "/tmp", name: "tmp" })
     );
+    expect(other.volumes).toContainEqual({ emptyDir: {}, name: "tmp" });
   }
 });

@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "smoke:worker": "node --experimental-strip-types src/smoke-cli.ts",
     "test": "vitest run",
     "typecheck": "effect-tsgo tsc -p . --noEmit"
   },
