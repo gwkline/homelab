@@ -110,8 +110,6 @@ Not credentials anyone holds; each controller recreates its own on a rebuild.
 | `webhook-certs` | cosign-system | policy-controller |
 | `operator`, `ts-*` | tailscale | Tailscale operator (node state per proxy) |
 | `sh.helm.release.v1.*` | cosign-system, tailscale | Helm release records |
-| `work-docker-watch-token` | agents | Kubernetes ServiceAccount token controller; `work-docker-watch` can only get named `work/work-t3code-0` metadata. Used only by the host source-set refresher, never mounted in work or the guest |
-| `work-docker-desktop-watch-token` | agents | Kubernetes ServiceAccount token controller; `work-docker-desktop-watch` can only get named `work/work-t3code-desktop-0` metadata. Used only by the desktop host source-set refresher, never mounted in work or the guest |
 
 ## Not Kubernetes Secrets
 
@@ -122,7 +120,7 @@ Not credentials anyone holds; each controller recreates its own on a rebuild.
 | t3code opencode `auth.json` | t3code PVC, entered in a session | User-held; never synced |
 | CLI logins (Claude, Codex) | hermes and t3code PVC homes | Survive rollouts, lost with the PVC |
 
-Out of scope: CI's per-run `GITHUB_TOKEN` and ordinary projected Kubernetes ServiceAccount tokens. The long-lived host-only Docker metadata credential is listed above.
+Out of scope: CI's per-run `GITHUB_TOKEN`, ordinary projected Kubernetes ServiceAccount tokens, and the short-lived [host-only Docker watcher tokens](../deploy/work-docker-vm/README.md#watcher-token-rotation).
 
 ## Re-verify
 
