@@ -47,7 +47,6 @@ const unavailable = new Set([
   "ENETDOWN",
   "EADDRNOTAVAIL",
   "EPIPE",
-  "EPROTO",
 ]);
 
 const requestFailure = (error: unknown, signal: AbortSignal): ProbeFailure => {

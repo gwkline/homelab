@@ -1,6 +1,7 @@
 import { execFile as execFileCallback } from "node:child_process";
 import { createHash, X509Certificate } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer as createHttpServer } from "node:http";
 import type { RequestListener } from "node:http";
 import { createServer } from "node:https";
 import type { ServerOptions } from "node:https";
@@ -389,6 +390,26 @@ describe("api-endpoint smoke", () => {
         endpoints: [{ status: "trust-error" }],
       });
       expect(first.calls).toEqual([]);
+      expect(second.calls).toEqual([]);
+    })
+  );
+
+  it.live(
+    "hard-stops when an HTTPS endpoint serves plain HTTP",
+    Effect.fnUntraced(function* () {
+      const plain = createHttpServer(reply());
+      plain.on("clientError", (_, socket) => {
+        socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+      });
+      const first = yield* listen(plain);
+      const second = yield* endpoint();
+      const result = yield* smoke([first, second.url]);
+      expect(result.code).toBe(1);
+      expect(parseReport(result.stdout)).toMatchObject({
+        endpoints: [{ status: "trust-error", url: first }],
+        status: "trust-error",
+      });
+      expect(result.stdout).not.toContain("selected");
       expect(second.calls).toEqual([]);
     })
   );
