@@ -174,6 +174,41 @@ class RouteRenderError extends Data.TaggedError("RouteRenderError")<{
 const isCoreRoute = (value: string): value is CoreRoute =>
   Object.hasOwn(coreRouteFiles, value);
 
+const decodeKustomizationLabels = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    labels: Schema.optionalKey(
+      Schema.Array(
+        Schema.Struct({ pairs: Schema.Record(Schema.String, Schema.String) })
+      )
+    ),
+  })
+);
+
+const readKustomizationLabels = Effect.fnUntraced(
+  function* readKustomizationLabels(directory: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const source = yield* fs.readFileString(
+      path.join(
+        import.meta.dirname,
+        "../../deploy",
+        directory,
+        "kustomization.yaml"
+      )
+    );
+    const { manifests } = yield* Effect.try({
+      catch: () =>
+        new RouteRenderError({
+          message: `invalid Kustomization YAML: ${directory}`,
+        }),
+      try: () => parseYaml(source),
+    });
+    const { labels } = yield* decodeKustomizationLabels(manifests[0]);
+    return Object.fromEntries(
+      (labels ?? []).flatMap(({ pairs }) => Object.entries(pairs))
+    );
+  }
+);
+
 export const renderCoreRoute = Effect.fnUntraced(function* renderCoreRoute(
   profile: IngressProfile,
   route: CoreRoute
@@ -241,7 +276,17 @@ export const renderCoreRoute = Effect.fnUntraced(function* renderCoreRoute(
           }
     );
   }
-  const decoded = yield* decodeDocuments(documents);
+  const sharedLabels = yield* readKustomizationLabels("components/labels");
+  const baseLabels = yield* readKustomizationLabels(path.join(route, "base"));
+  const decoded = yield* decodeDocuments(
+    documents.map((doc) => ({
+      ...doc,
+      metadata: {
+        ...doc.metadata,
+        labels: { ...doc.metadata.labels, ...sharedLabels, ...baseLabels },
+      },
+    }))
+  );
   return decoded.map((doc) => stringifyManifest(doc)).join("---\n");
 });
 

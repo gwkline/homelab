@@ -13,6 +13,7 @@ import path from "node:path";
 import { NodeServices } from "@effect/platform-node";
 import { expect, it } from "@effect/vitest";
 import { Effect } from "effect";
+import { isMap, parseAllDocuments } from "yaml";
 
 import { manifests as hermes } from "../../deploy/hermes/manifests.ts";
 import { manifests as longhorn } from "../../deploy/longhorn/manifests.ts";
@@ -24,7 +25,12 @@ import {
 import { manifests as postgres } from "../../deploy/postgres/manifests.ts";
 import { manifests as t3code } from "../../deploy/t3code/manifests.ts";
 import type { ManifestBundle } from "./manifest-schema.ts";
-import { bases, renderBase, renderManifests } from "./render-manifests.ts";
+import {
+  bases,
+  renderBase,
+  renderCoreRoute,
+  renderManifests,
+} from "./render-manifests.ts";
 
 it("registers every non-vendored deploy base for drift checks", () => {
   const deployDir = path.join(import.meta.dirname, "../../deploy");
@@ -50,6 +56,34 @@ it.live("committed YAML matches the typed manifests", () =>
     );
     expect(problems).toStrictEqual([]);
   }).pipe(Effect.provide(NodeServices.layer))
+);
+
+it.effect.each(["standalone", "ha"] as const)(
+  "preserves shared and base Kustomize labels on each %s core route resource",
+  (profile) =>
+    Effect.gen(function* verifyCoreRouteLabels() {
+      const routes = [
+        "console",
+        "email-classifier",
+        "executor",
+        "knowledge",
+        "t3code",
+        "work-t3code",
+      ] as const;
+      for (const route of routes) {
+        const yaml = yield* renderCoreRoute(profile, route);
+        const docs = parseAllDocuments(yaml);
+        expect(docs).toHaveLength(route === "console" ? 2 : 1);
+        for (const doc of docs) {
+          const labels = doc.getIn(["metadata", "labels"]);
+          expect(isMap(labels) ? labels.toJSON() : null).toMatchObject({
+            "app.kubernetes.io/managed-by": "kustomize",
+            "app.kubernetes.io/name": route,
+            "app.kubernetes.io/part-of": "homelab",
+          });
+        }
+      }
+    }).pipe(Effect.provide(NodeServices.layer))
 );
 
 it.live("generated egress canary keeps its Renovate image tag comment", (t) => {

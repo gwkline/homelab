@@ -262,7 +262,7 @@ it.effect.each(coreRoutes)(
         assert.isFalse(consolePolicyMatches(standalone, PROXY_LABELS));
         assert.isFalse(consolePolicyMatches(ha.slice(1), PROXY_LABELS));
       }
-    })
+    }).pipe(Effect.provide(liveLayer))
 );
 
 it.live(
