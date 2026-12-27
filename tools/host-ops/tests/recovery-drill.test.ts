@@ -94,11 +94,13 @@ describe("recovery-drill", () => {
       Effect.gen(function* () {
         const nowIso = new Date().toISOString();
         const hostCalls: HostCommandSpec[] = [];
+        const kubectlCalls: string[] = [];
 
         const kubectlFake = Layer.succeed(Process)(
           Process.of({
             run: (spec: CommandSpec): Effect.Effect<CommandResult> => {
               const joined = spec.args.join(" ");
+              kubectlCalls.push(joined);
               if (joined.startsWith("get nodes -o")) {
                 return Effect.succeed({
                   command: "kubectl",
@@ -270,6 +272,9 @@ describe("recovery-drill", () => {
           );
 
           expect(outcome.exitCode).toBe(0);
+          expect(
+            kubectlCalls.indexOf("apply -k deploy/knowledge/base")
+          ).toBeGreaterThan(kubectlCalls.indexOf("apply -k clusters/home"));
           const policyUpgrade = hostCalls.find(
             (c) => c.command === "helm" && c.args.includes("policy-controller")
           );

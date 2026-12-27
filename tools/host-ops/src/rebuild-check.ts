@@ -29,6 +29,12 @@ const EXTRA_BASES = [
 const DEPLOYER_MAX_AGE_SECS = 540;
 const KUBECTL_TIMEOUT_MS = 120_000;
 
+// Never ready on a fresh cluster until a human delivers its model.
+const AWAITS_OPERATOR: Readonly<Record<string, string>> = {
+  "Deployment/email-agent/email-classifier":
+    "needs its model (deploy/email-classifier/README.md)",
+};
+
 interface HttpsTarget {
   readonly ingress: string;
   readonly namespace: string;
@@ -303,46 +309,105 @@ const checkOrphans = (rec: CheckRecorder, repoRoot: string) =>
     }
   });
 
-const checkWorkloadsReady = (rec: CheckRecorder, repoRoot: string) =>
-  Effect.gen(function* checkWorkloadsReadyProgram() {
-    rec.line("== workloads ready ==");
+interface UnreadyWorkload {
+  // Why a human step has to happen first; empty when nothing excuses it.
+  readonly awaits: string;
+  readonly label: string;
+}
+
+const listWorkloads = (repoRoot: string) =>
+  Effect.gen(function* listWorkloadsProgram() {
     const wl = yield* runKubectl(
       [
         "get",
         "deployments,statefulsets",
         "-A",
         "-o",
-        'jsonpath={range .items[*]}{.kind}/{.metadata.namespace}/{.metadata.name} {.spec.replicas} {.status.readyReplicas}{"\\n"}{end}',
+        'jsonpath={range .items[*]}{.kind}/{.metadata.namespace}/{.metadata.name} {.spec.replicas} {.status.readyReplicas}|{.spec.template.spec.nodeSelector.kubernetes\\.io/hostname}{"\\n"}{end}',
       ],
       repoRoot
     );
-    if (wl.exitCode === 0) {
-      const rows = wl.stdout
-        .split(/\r?\n/u)
-        .map((r) => r.trim())
-        .filter((r) => r.length > 0);
-      const notReady: string[] = [];
-      for (const row of rows) {
-        const parts = row.split(/\s+/u);
-        if (parts.length < 2) {
-          continue;
-        }
-        const [name = "", wantRaw = "0", readyRaw = "0"] = parts;
-        const want = Number(wantRaw);
-        const ready = Number(readyRaw);
-        if (ready < want) {
-          notReady.push(`${name} (${ready}/${want})`);
-        }
+    if (wl.exitCode !== 0) {
+      return;
+    }
+    const rows = wl.stdout
+      .split(/\r?\n/u)
+      .map((r) => r.trim())
+      .filter((r) => r.length > 0);
+    const short = rows.flatMap((row) => {
+      const [counts = "", host = ""] = row.split("|");
+      const parts = counts.trim().split(/\s+/u);
+      const [name = "", wantRaw = "0", readyRaw = "0"] = parts;
+      return parts.length >= 2 && Number(readyRaw) < Number(wantRaw)
+        ? [{ host, label: `${name} (${Number(readyRaw)}/${wantRaw})`, name }]
+        : [];
+    });
+
+    let nodes: readonly string[] | undefined;
+    if (short.some(({ host }) => host.length > 0)) {
+      const res = yield* runKubectl(
+        [
+          "get",
+          "nodes",
+          "-o",
+          "jsonpath={.items[*].metadata.labels.kubernetes\\.io/hostname}",
+        ],
+        repoRoot
+      );
+      if (res.exitCode === 0) {
+        nodes = res.stdout.trim().split(/\s+/u);
       }
-      if (notReady.length > 0) {
-        for (const item of notReady) {
-          rec.bad(`${item} not ready`);
-        }
-      } else {
-        rec.ok(`every Deployment and StatefulSet is ready (${rows.length})`);
-      }
-    } else {
+    }
+
+    const notReady: readonly UnreadyWorkload[] = short.map(
+      ({ host, label, name }) => ({
+        awaits:
+          host.length > 0 && nodes !== undefined && !nodes.includes(host)
+            ? `node ${host} has not joined`
+            : (AWAITS_OPERATOR[name] ?? ""),
+        label,
+      })
+    );
+    return { notReady, total: rows.length };
+  });
+
+const checkWorkloadsReady = (rec: CheckRecorder, repoRoot: string) =>
+  Effect.gen(function* checkWorkloadsReadyProgram() {
+    rec.line("== workloads ready ==");
+    const workloads = yield* listWorkloads(repoRoot);
+    if (workloads === undefined) {
       rec.bad("cannot list workloads");
+      return;
+    }
+    const { notReady, total } = workloads;
+    for (const { awaits, label } of notReady) {
+      if (awaits.length > 0) {
+        rec.warn(`${label} not ready: ${awaits}; fails the manual phase`);
+      } else {
+        rec.bad(`${label} not ready`);
+      }
+    }
+    if (notReady.length === 0) {
+      rec.ok(`every Deployment and StatefulSet is ready (${total})`);
+    }
+  });
+
+const checkDeferredWorkloads = (rec: CheckRecorder, repoRoot: string) =>
+  Effect.gen(function* checkDeferredWorkloadsProgram() {
+    rec.line("== workloads waiting on a human step ==");
+    const workloads = yield* listWorkloads(repoRoot);
+    if (workloads === undefined) {
+      rec.bad("cannot list workloads");
+      return;
+    }
+    const deferred = workloads.notReady.filter(
+      ({ awaits }) => awaits.length > 0
+    );
+    for (const { awaits, label } of deferred) {
+      rec.bad(`${label} not ready: ${awaits}`);
+    }
+    if (deferred.length === 0) {
+      rec.ok("none");
     }
   });
 
@@ -670,6 +735,7 @@ export const runRebuildCheck = (
     }
     if (phase === "manual" || phase === "all") {
       yield* checkManual(rec, repoRoot);
+      yield* checkDeferredWorkloads(rec, repoRoot);
     }
 
     rec.line("");

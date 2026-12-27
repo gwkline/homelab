@@ -322,6 +322,16 @@ const terminatingPod = (reason: string, deletionTimestamp: string) => ({
 });
 
 const stalledPods: Record<string, readonly FixturePod[]> = {
+  "stalled-stateful-pinned-absent": [
+    pendingPod(
+      "0/2 nodes are available: 2 node(s) didn't match Pod's node affinity/selector. preemption: 0/2 nodes are available: 2 Preemption is not helpful for scheduling."
+    ),
+  ],
+  "stalled-stateful-pinned-busy": [
+    pendingPod(
+      "0/2 nodes are available: 1 Insufficient cpu, 1 node(s) didn't match Pod's node affinity/selector."
+    ),
+  ],
   "stalled-stateful-evicting": [
     terminatingPod("DeletionByTaintManager", "2999-01-01T00:00:00Z"),
   ],
@@ -665,6 +675,15 @@ export const fakeCommand = (
               spec: {
                 ...live.spec,
                 selector: { matchLabels: { app: "app" } },
+                template: {
+                  ...live.spec.template,
+                  spec: {
+                    ...live.spec.template.spec,
+                    nodeSelector: {
+                      "kubernetes.io/hostname": "gkline-desktop",
+                    },
+                  },
+                },
               },
               status: {
                 conditions: [
