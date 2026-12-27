@@ -75,3 +75,54 @@ describe("Kubernetes Events fold", () => {
     expect(folded.has("apps/event-1000")).toBe(true);
   });
 });
+
+describe("Kubernetes Event projection", () => {
+  it("allows only public fields even when the input carries private details", () => {
+    const base = event({
+      message: "fixture-private-message",
+      reportingComponent: "fixture-private-reporter",
+    });
+    const input = {
+      ...base,
+      involvedObject: {
+        ...base.involvedObject,
+        fieldPath: "fixture-private-field-path",
+      },
+      metadata: { annotations: { detail: "fixture-private-annotation" } },
+      source: { component: "fixture-private-source" },
+      sourceUrl: "https://fixture-private.example.invalid/event",
+    };
+    const projected = projectEvent(input);
+    expect(Object.keys(projected).toSorted()).toEqual([
+      "count",
+      "firstObservedAt",
+      "involvedKind",
+      "involvedName",
+      "involvedNamespace",
+      "involvedUid",
+      "lastObservedAt",
+      "namespace",
+      "reason",
+      "type",
+      "uid",
+    ]);
+    const serialized = JSON.stringify(projected);
+    for (const detail of [
+      input.message,
+      input.reportingComponent,
+      input.involvedObject.fieldPath,
+      input.metadata.annotations.detail,
+      input.source.component,
+      input.sourceUrl,
+    ]) {
+      expect(serialized).not.toContain(detail);
+    }
+  });
+
+  it("caps the projected reason at 120 characters", () => {
+    const prefix = "A".repeat(120);
+    expect(projectEvent(event({ reason: `${prefix}truncated` })).reason).toBe(
+      prefix
+    );
+  });
+});
