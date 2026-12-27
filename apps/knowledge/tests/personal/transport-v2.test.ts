@@ -288,6 +288,7 @@ it.each([
 
 it.each([
   ["malformed JSON", "MalformedResponse"],
+  ["invalid UTF-8", "MalformedResponse"],
   ["wrong version", "MalformedResponse"],
   ["missing fields", "MalformedResponse"],
   ["truncated", "TruncatedResponse"],
@@ -317,6 +318,17 @@ it.each([
       switch (mode) {
         case "malformed JSON": {
           return response.end("{broken");
+        }
+        case "invalid UTF-8": {
+          response.writeHead(200, { "content-type": "application/json" });
+          return response.end(
+            Buffer.from(
+              JSON.stringify(
+                page(3, [{ ...record(3), content: "fixture-\u00ff" }])
+              ),
+              "latin1"
+            )
+          );
         }
         case "wrong version": {
           return json(response, { ...page(3), version: "v1" });

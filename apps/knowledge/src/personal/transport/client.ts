@@ -128,7 +128,10 @@ export const createClient = (
             signal,
           });
           if (response.status === 200) {
-            return { body: await response.text(), status: response.status };
+            return {
+              bytes: await response.arrayBuffer(),
+              status: response.status,
+            };
           }
           void response.body?.cancel().catch(() => null);
           return {
@@ -156,8 +159,12 @@ export const createClient = (
       }
       if (result._tag === "Success") {
         const response = result.success;
-        if ("body" in response && response.body !== undefined) {
-          return response.body;
+        if ("bytes" in response && response.bytes !== undefined) {
+          const bytes = response.bytes;
+          return yield* Effect.try({
+            catch: () => failure("MalformedResponse"),
+            try: () => new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+          });
         }
         const reason = responseFailure(response.status, path === "/v2/session");
         if (reason === "RateLimited") {
