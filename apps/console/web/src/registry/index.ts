@@ -10,6 +10,7 @@ import { MachinesNav } from "../machines/machines-route.ts";
 import type { MachineSavedFilter } from "../machines/saved-filter-decode.ts";
 import { NamespacesNav } from "../namespaces/namespaces-route.ts";
 import { OverviewNav } from "../overview/overview-route.ts";
+import { PersonalNav } from "../personal/personal-route.ts";
 import { PhotosNav } from "../photos/photos-route.ts";
 import { PodsNav } from "../pods/pods-route.ts";
 import { ServicesNav } from "../services/services-route.ts";
@@ -96,6 +97,11 @@ const Photos = Component.lazy("PhotosPage", () =>
   import("../photos/photos-page.ts").then((module) => module.PhotosPageLive)
 );
 
+const Personal = Component.lazy("PersonalPage", () =>
+  // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
+  import("../personal/personal-page.ts").then((module) => module.PersonalPage)
+);
+
 const Training = Component.lazy("TrainingPage", () =>
   // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
   import("../training/training-page.ts").then(
@@ -119,6 +125,9 @@ const machineList = (
 
 const uptimeChild = (route: AppRoute) =>
   route._tag === "Uptime" && Component.child(Uptime, { props: { route } });
+
+const personalChild = (route: AppRoute) =>
+  route._tag === "Personal" && Component.child(Personal, {});
 
 const groupedChildren = (route: AppRoute) => ({
   activity:
@@ -155,6 +164,7 @@ export const childrenOf = (
   overview:
     route._tag === "Overview" &&
     Component.child(OverviewPage, { props: { title: "Overview" } }),
+  personal: personalChild(route),
   photos:
     route._tag === "Photos" &&
     Component.child(Photos, {
@@ -192,6 +202,7 @@ export const navEntries: readonly NavEntry[] = [
   { ...OverviewNav, href: () => AppRoute.Overview.href() },
   { ...UptimeNav, href: () => AppRoute.Uptime.href() },
   { ...PhotosNav, href: () => AppRoute.Photos.href() },
+  { ...PersonalNav, href: () => AppRoute.Personal.href() },
   {
     ...WorkloadsNav,
     href: () => AppRoute.Workloads.href({ params: { "*": "" } }),
