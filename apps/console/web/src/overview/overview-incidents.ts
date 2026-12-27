@@ -49,6 +49,7 @@ export interface IncidentInput {
   readonly workloads: Placement | null;
   readonly ingresses: readonly {
     readonly ingress: { readonly name: string; readonly namespace: string };
+    readonly proxyGroup?: string | undefined;
     readonly routes: readonly { readonly service: string }[];
   }[];
   readonly services: readonly {
@@ -128,22 +129,34 @@ export const redundancyRisks = (
       : [];
   });
 
-// The Tailscale operator names an Ingress proxy pod ts-<ingress>-<suffix>-0.
-const proxyOf = (ingress: string, pods: readonly Pod[]) =>
-  pods.find(
+// The Tailscale operator names an Ingress proxy pod ts-<ingress>-<suffix>-0,
+// and the replicas of a shared ProxyGroup <group>-<ordinal>.
+const proxiesOf = (
+  ingress: string,
+  group: string | undefined,
+  pods: readonly Pod[]
+) => {
+  const prefix = group === undefined ? `ts-${ingress}-` : `${group}-`;
+  const suffix = group === undefined ? /^[a-z0-9]{5}-0$/u : /^\d+$/u;
+  return pods.filter(
     (pod) =>
       pod.namespace === "tailscale" &&
-      pod.name.startsWith(`ts-${ingress}-`) &&
-      /^[a-z0-9]{5}-0$/u.test(pod.name.slice(ingress.length + 4))
+      pod.name.startsWith(prefix) &&
+      suffix.test(pod.name.slice(prefix.length))
   );
+};
 
 const routesOn = (
   node: string,
   down: ReadonlySet<string>,
   input: IncidentInput
 ): readonly AffectedItem[] =>
-  input.ingresses.flatMap(({ ingress, routes }) => {
-    const proxy = proxyOf(ingress.name, input.workloads?.pods ?? []);
+  input.ingresses.flatMap(({ ingress, proxyGroup, routes }) => {
+    const proxies = proxiesOf(
+      ingress.name,
+      proxyGroup,
+      input.workloads?.pods ?? []
+    );
     const backends = input.services
       .filter(
         ({ service }) =>
@@ -153,7 +166,9 @@ const routesOn = (
       .flatMap(({ pods }) => pods);
     const backendDown =
       backends.length > 0 && backends.every((pod) => pod.nodeName === node);
-    const proxyDown = proxy?.nodeName === node;
+    // One surviving replica keeps the route reachable.
+    const proxyDown =
+      proxies.length > 0 && proxies.every((pod) => pod.nodeName === node);
     if (!backendDown && !proxyDown) {
       return [];
     }

@@ -88,6 +88,7 @@ export const Exposure = Schema.Struct({
   ingresses: Schema.Array(
     Schema.Struct({
       ingress: Named,
+      proxyGroup: Schema.optionalKey(Schema.String),
       routes: Schema.Array(Schema.Struct({ service: Schema.String })),
     })
   ),

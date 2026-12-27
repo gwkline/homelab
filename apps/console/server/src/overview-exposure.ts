@@ -58,6 +58,9 @@ export const exposureFrom = (
   }
   const exposed = ingresses.map(({ metadata, spec }) => ({
     ingress: { name: metadata.name, namespace: metadata.namespace ?? "" },
+    ...(metadata.annotations?.["tailscale.com/proxy-group"]
+      ? { proxyGroup: metadata.annotations["tailscale.com/proxy-group"] }
+      : {}),
     routes: [
       spec?.defaultBackend,
       ...(spec?.rules ?? []).flatMap(

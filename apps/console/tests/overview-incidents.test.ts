@@ -101,6 +101,30 @@ describe("incident reduction", () => {
     assert.strictEqual(incidents[0]?.lastSeen, "2026-02-10T10:00:00Z");
   });
 
+  it("strands a shared proxy only when no replica survives elsewhere", () => {
+    const shared = (second: string) =>
+      reduceIncidents({
+        ...outage,
+        ingresses: [
+          {
+            ingress: { name: "web", namespace: "agents" },
+            proxyGroup: "homelab-ingress",
+            routes: [{ service: "web" }],
+          },
+        ],
+        workloads: {
+          deployments: [],
+          pods: [
+            pod("tailscale", "homelab-ingress-0", "desk"),
+            pod("tailscale", "homelab-ingress-1", second),
+          ],
+          replicaSets: [],
+        },
+      })[0]?.affected.map((item) => item.name);
+    assert.deepEqual(shared("desk"), ["agents/web"]);
+    assert.deepEqual(shared("server"), []);
+  });
+
   it("does not blame a machine for a stopped app with no placement", () => {
     const incidents = reduceIncidents(
       input({
