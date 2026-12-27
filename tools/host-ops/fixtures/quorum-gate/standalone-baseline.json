@@ -1,0 +1,115 @@
+{
+  "inventory": {
+    "schemaVersion": "1",
+    "hosts": [
+      {
+        "id": "server-1",
+        "membership": "existing",
+        "state": "enabled",
+        "availability": "always-on",
+        "approvedRoles": ["control-plane-server", "etcd"],
+        "expectedK3sRole": "server"
+      }
+    ]
+  },
+  "observed": {
+    "schemaVersion": "1",
+    "hosts": [
+      {
+        "id": "server-1",
+        "observedAt": "2026-07-01T12:00:00Z",
+        "reachable": true,
+        "timeSync": "synced",
+        "network": {
+          "connectionType": "ethernet",
+          "dhcpReservation": "verified",
+          "nicCount": 1,
+          "defaultRouteCount": 1
+        },
+        "k3s": {
+          "role": "server"
+        }
+      }
+    ]
+  },
+  "evidence": {
+    "schemaVersion": "1",
+    "collectedAt": "2026-07-01T12:00:00Z",
+    "servers": [
+      {
+        "id": "server-1",
+        "access": "ok",
+        "identityRef": "identity-server-1",
+        "clusterCaRef": "cluster-ca",
+        "version": "v1.36.6+k3s1",
+        "ready": true,
+        "dataDir": "default",
+        "datastore": {
+          "etcdMemberDirectory": "absent",
+          "sqliteStateDb": "present",
+          "externalEndpoint": "unset"
+        },
+        "config": {
+          "disable": ["traefik", "servicelb"],
+          "secretsEncryption": true,
+          "clusterCidr": "10.42.0.0/16",
+          "serviceCidr": "10.43.0.0/16",
+          "clusterDns": "10.43.0.10",
+          "clusterDomain": "cluster.local",
+          "flannelBackend": "vxlan",
+          "disableNetworkPolicy": false,
+          "disableKubeProxy": false,
+          "disableCloudController": false,
+          "disableHelmController": false,
+          "egressSelectorMode": "agent",
+          "embeddedRegistry": false
+        },
+        "encryption": {
+          "status": "enabled",
+          "hashesMatch": true
+        },
+        "tlsSans": []
+      }
+    ],
+    "etcdMembers": [],
+    "hardware": [],
+    "join": {
+      "attendedWindow": false,
+      "inProgress": [],
+      "failed": []
+    },
+    "recovery": {
+      "backup": null,
+      "restoreRehearsal": "untested",
+      "volumeBackup": "unknown"
+    },
+    "network": {
+      "serverAddresses": [
+        {
+          "id": "server-1",
+          "address": "192.0.2.11"
+        }
+      ],
+      "vip": "",
+      "vipExclusivity": "unknown",
+      "vipHolders": [],
+      "vipReadyz": "untested",
+      "failoverTest": "untested",
+      "l2": [],
+      "apiEndpoints": ["192.0.2.11"],
+      "appliedPolicyCidrs": [
+        ["10.43.0.1/32", "192.0.2.11/32"],
+        ["10.43.0.1/32", "192.0.2.11/32"]
+      ]
+    },
+    "dns": {
+      "readyReplicas": 1,
+      "readyNodes": 1
+    },
+    "remoteFallback": {
+      "result": "untested",
+      "offLan": "unknown",
+      "testedAt": null
+    }
+  }
+}
