@@ -1,14 +1,11 @@
-# Isolated t3code for work repos: only the work-scoped PAT, no skills-sync,
-# no Executor, no ServiceAccount token, public-internet-only egress.
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
   name: work-t3code
   namespace: work
 spec:
-  serviceName: work-t3code-headless
-  # Both standalone local claims are single-writer; retain the old claims.
   replicas: 1
+  serviceName: work-t3code-headless
   selector:
     matchLabels:
       app: work-t3code
@@ -18,42 +15,23 @@ spec:
         app: work-t3code
     spec:
       automountServiceAccountToken: false
-      securityContext:
-        seccompProfile:
-          type: RuntimeDefault
-        fsGroup: 1000
-        fsGroupChangePolicy: OnRootMismatch
-      terminationGracePeriodSeconds: 60
       containers:
-        - name: work-t3code
-          image: ghcr.io/gwkline/homelab/t3code:latest
-          securityContext:
-            runAsNonRoot: true
-            runAsUser: 1000
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: ["ALL"]
-          ports:
-            - containerPort: 3773
-              name: http
-          env:
+        - env:
             - name: DOCKER_VM_HOST
               valueFrom:
                 configMapKeyRef:
-                  name: work-docker-endpoint
                   key: host
+                  name: work-docker-endpoint
             - name: DOCKER_HOST
               value: tcp://$(DOCKER_VM_HOST):2376
             - name: DOCKER_TLS_VERIFY
               value: "1"
             - name: DOCKER_CERT_PATH
               value: /docker-client
-            # Local-path claim sizes are not quotas; reserve backing-node space.
             - name: WORK_RESOURCE_GUARD
               value: "1"
             - name: WORK_RESOURCE_SCOPE
               value: work
-            # The interface can start while heavier build commands wait.
             - name: WORK_SERVER_START_GIB
               value: "22"
             - name: WORK_GUARD_START_GIB
@@ -66,28 +44,22 @@ spec:
               value: "15"
             - name: GITHUB_TOKEN_FILE
               value: /secrets/token
-            # In the Secret so this public repo has no work identifiers.
-            # Required: fail closed rather than boot an empty workspace.
             - name: WORKSPACE_REPOS
               valueFrom:
                 secretKeyRef:
-                  name: work-github-token
                   key: repos
+                  name: work-github-token
             - name: CLAUDE_CODE_OAUTH_TOKEN
               valueFrom:
                 secretKeyRef:
-                  name: work-claude-oauth
                   key: token
+                  name: work-claude-oauth
             - name: DEPOT_TOKEN
               valueFrom:
                 secretKeyRef:
-                  name: work-depot-token
                   key: token
+                  name: work-depot-token
                   optional: true
-            # Redirect the big tool caches onto the t3state PVC (the guarded
-            # work SSD). Left at their container-layer defaults (HOME/.cache,
-            # ms-playwright, npm/_cacache, uv cache) they grew the ephemeral
-            # layer past its cap and kubelet evicted the pod (2026-12-03).
             - name: PLAYWRIGHT_BROWSERS_PATH
               value: /home/node/.t3/tools/playwright
             - name: XDG_CACHE_HOME
@@ -96,62 +68,76 @@ spec:
               value: /home/node/.t3/cache/npm
             - name: UV_CACHE_DIR
               value: /home/node/.t3/cache/uv
-            # cursor-agent ships in the image via tools/fetch-pinned.
-            # (pinned + sha256-verified). Auth is CURSOR_API_KEY (--api-key also
-            # works). Optional until the key is provisioned: empty means the CLI
-            # stays unauthenticated, the workspace boots fine.
             - name: CURSOR_API_KEY
               valueFrom:
                 secretKeyRef:
-                  name: work-cursor-api-key
                   key: token
+                  name: work-cursor-api-key
                   optional: true
-          volumeMounts:
-            - name: docker-client
-              mountPath: /docker-client
-              readOnly: true
-            - name: data
-              mountPath: /data
-            - name: t3state
-              mountPath: /home/node/.t3
-            - name: work-github-token
-              mountPath: /secrets
-              readOnly: true
+          image: ghcr.io/gwkline/homelab/t3code:latest
+          name: work-t3code
+          ports:
+            - containerPort: 3773
+              name: http
           resources:
+            limits:
+              ephemeral-storage: 26Gi
+              memory: 32Gi
             requests:
               cpu: "1"
-              memory: 4Gi
               ephemeral-storage: 1Gi
-            limits:
-              memory: 32Gi
-              # The writable layer shares the node root, not the work SSD.
-              # Concurrent /tmp builds plus mirrored agent state exceeded 16Gi
-              # even with tool caches on the PVC. Keep a finite ceiling while
-              # isolating scratch writers (see #968).
-              ephemeral-storage: 26Gi
+              memory: 4Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 1000
           startupProbe:
+            failureThreshold: 60
+            periodSeconds: 10
             httpGet:
               path: /
               port: http
-            # 30x10s = 5 min was too tight for a runtime-version bump: the
-            # 0.1.14 rollout (2026-12-06) crash-looped 8 restarts while the
-            # new runtime resumed + migrated the ~60G workspace state past
-            # the window. 60x10s = 10 min lets a migration boot succeed once
-            # instead of churn-and-repay.
-            failureThreshold: 60
-            periodSeconds: 10
+          volumeMounts:
+            - mountPath: /docker-client
+              name: docker-client
+              readOnly: true
+            - mountPath: /data
+              name: data
+            - mountPath: /home/node
+              name: home
+            - mountPath: /home/node/.t3
+              name: t3state
+            - mountPath: /secrets
+              name: work-github-token
+              readOnly: true
+            - mountPath: /tmp
+              name: tmp
+      securityContext:
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 60
       volumes:
         - name: docker-client
           secret:
+            defaultMode: 288
             secretName: work-docker-client
-            defaultMode: 0440
         - name: work-github-token
           secret:
-            secretName: work-github-token
             optional: true
+            secretName: work-github-token
         - name: data
           persistentVolumeClaim:
             claimName: data-work-t3code-ssd
         - name: t3state
           persistentVolumeClaim:
             claimName: t3state-work-t3code-ssd
+        - emptyDir: {}
+          name: home
+        - emptyDir: {}
+          name: tmp
