@@ -19,7 +19,6 @@ const configured = {
 const unconfigured = { endpoint: "", model: "" };
 const completion = () =>
   Response.json({ choices: [{ message: { content: "pong" } }] });
-
 it.effect(
   "unsupported model discovery does not hide healthy inference or the configured model",
   () =>
@@ -241,7 +240,6 @@ it.effect("has no models or route without configured backends", () =>
     expect(fetcher).not.toHaveBeenCalled();
   })
 );
-
 it.effect.each([true, false])(
   "model health route sets status for ok=%s",
   (ok) =>
@@ -270,21 +268,32 @@ it.effect.each([true, false])(
       });
     }).pipe(Effect.scoped)
 );
-
 it.effect.each([
-  ["204", () => new Response(null, { status: 204 })],
-  ["malformed JSON", () => new Response("<html>Not a model</html>")],
-  ["empty choices", () => Response.json({ choices: [] })],
-  ["missing content", () => Response.json({ choices: [{ message: {} }] })],
-] as const)("reports %s inference responses as invalid", ([, respond]) =>
+  ["204", "invalid", new Response(null, { status: 204 })],
+  ["empty body", "invalid", new Response("")],
+  ["malformed JSON", "invalid", new Response("<html>Not a model</html>")],
+  ["empty choices", "invalid", { choices: [] }],
+  ["missing message", "invalid", { choices: [{}] }],
+  ["null message", "invalid", { choices: [{ message: null }] }],
+  ["array message", "invalid", { choices: [{ message: [] }] }],
+  ["missing content", "healthy", { choices: [{ message: {} }] }],
+  ["empty content", "healthy", { choices: [{ message: { content: "" } }] }],
+  [
+    "reasoning",
+    "healthy",
+    { choices: [{ message: { content: null, reasoning_content: "Hi" } }] },
+  ],
+] as const)("reports %s inference responses as %s", ([, health, body]) =>
   Effect.gen(function* () {
     const registry = yield* makeAskModelRegistry(configured, unconfigured, () =>
-      Promise.resolve(respond())
+      Promise.resolve(
+        body instanceof Response ? body.clone() : Response.json(body)
+      )
     );
     expect(yield* registry.health()).toEqual({
-      homelab: "invalid",
+      homelab: health,
       mac: "unconfigured",
-      ok: false,
+      ok: health === "healthy",
     });
   })
 );

@@ -5,8 +5,6 @@ import type {
 } from "@homelab/api/ask";
 import { Effect, Redacted, Schema } from "effect";
 
-import { decodeCompletion } from "./decode.ts";
-
 export interface BackendConfig {
   readonly endpoint: string;
   readonly model: string;
@@ -30,6 +28,19 @@ const modelList = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
     Schema.Struct({
       data: Schema.Array(Schema.Struct({ id: Schema.String })),
+    })
+  )
+);
+const decodeHealthCompletion = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      choices: Schema.NonEmptyArray(
+        Schema.Struct({
+          message: Schema.Struct({
+            content: Schema.optional(Schema.NullOr(Schema.String)),
+          }),
+        })
+      ),
     })
   )
 );
@@ -95,7 +106,7 @@ const checkHealth = (
           catch: () => "inference health response could not be read",
           try: () => response.text(),
         }).pipe(
-          Effect.flatMap(decodeCompletion),
+          Effect.flatMap(decodeHealthCompletion),
           Effect.orElseSucceed(() => null)
         );
         return completion === null
