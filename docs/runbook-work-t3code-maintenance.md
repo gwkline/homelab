@@ -16,22 +16,27 @@ Do this as one operator cutover, **only in an approved maintenance window**. Mer
    ```
 
 2. **Suspend and drain both workers.** Set `spec.suspend: true` on `agents/deployer` and `agents/deployer-rollback` and wait for their existing Jobs to finish. Confirm both schedules are suspended and neither owns an active Job before changing the pins.
-3. **Install and verify classifier RBAC first.** Select and apply only `Role/deployer` and `RoleBinding/deployer` in `email-agent` from [`deploy/deployer/base/rbac.yaml`](../deploy/deployer/base/rbac.yaml). Check that the binding names the `agents/deployer` ServiceAccount. Before applying or resuming the new image, require `yes` for every effective permission below. [#1027](https://github.com/gwkline/homelab/pull/1027) puts the classifier Deployment, NetworkPolicies, and hashed ConfigMap in the regular batch; missing access makes the batch fail its dry run before applying anything. The classifier Service, Ingress, and PVCs stay manually managed.
+3. **Install and verify classifier RBAC first.** Select and apply only `Role/deployer` and `RoleBinding/deployer` in `email-agent` from [`deploy/deployer/base/rbac.yaml`](../deploy/deployer/base/rbac.yaml). Check that the binding names the `agents/deployer` ServiceAccount. Proceed only if all 12 checks return `yes`; on any denial or error, stop and leave both schedules suspended. [#1027](https://github.com/gwkline/homelab/pull/1027) puts the classifier Deployment, NetworkPolicies, and hashed ConfigMap in the regular batch; missing access makes the batch fail its dry run before applying anything. The classifier Service, Ingress, and PVCs stay manually managed.
 
    ```sh
    (
-     for rule in \
-       'deployments.apps get list watch create patch' \
-       'pods list' \
-       'configmaps get create patch' \
-       'networkpolicies.networking.k8s.io get create patch'; do
-       set -- $rule
-       resource=$1; shift
-       for verb do
-         KUBECONFIG=~/kubeconfig-homelab kubectl auth can-i "$verb" "$resource" \
-           --as=system:serviceaccount:agents:deployer -n email-agent || exit 1
-       done
-     done
+     while IFS=' ' read -r resource verb; do
+       KUBECONFIG=~/kubeconfig-homelab kubectl auth can-i "$verb" "$resource" \
+         --as=system:serviceaccount:agents:deployer -n email-agent || exit 1
+     done <<'EOF'
+   deployments.apps get
+   deployments.apps list
+   deployments.apps watch
+   deployments.apps create
+   deployments.apps patch
+   pods list
+   configmaps get
+   configmaps create
+   configmaps patch
+   networkpolicies.networking.k8s.io get
+   networkpolicies.networking.k8s.io create
+   networkpolicies.networking.k8s.io patch
+   EOF
    )
    ```
 
