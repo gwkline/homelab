@@ -22,6 +22,7 @@ interface PodSpec {
     securityContext: {
       allowPrivilegeEscalation: boolean;
       capabilities: { drop: string[] };
+      readOnlyRootFilesystem?: boolean;
     };
     resources: { limits: { memory: string; "ephemeral-storage": string } };
     env: {
@@ -102,6 +103,7 @@ assert.equal(pod.nodeSelector["kubernetes.io/hostname"], "gkline-desktop");
 assert.equal(pod.automountServiceAccountToken, false);
 assert.equal(pod.securityContext.seccompProfile.type, "RuntimeDefault");
 assert.equal(container.securityContext.allowPrivilegeEscalation, false);
+assert.equal(container.securityContext.readOnlyRootFilesystem, true);
 assert.deepEqual(container.securityContext.capabilities.drop, ["ALL"]);
 assert.equal(container.resources.limits.memory, "38Gi");
 assert.equal(container.resources.limits["ephemeral-storage"], "16Gi");
@@ -186,6 +188,11 @@ const personal = object(
   render("deploy/t3code-desktop/base"),
   "StatefulSet",
   "t3code-desktop"
+);
+assert.equal(
+  personal.spec.template.spec.containers[0]?.securityContext
+    .readOnlyRootFilesystem,
+  true
 );
 assert.equal(
   personal.spec.template.spec.containers[0]?.resources.limits.memory,
