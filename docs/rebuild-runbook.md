@@ -31,7 +31,7 @@ Upgrading k3s/Tailscale: [runbook-server-cluster.md](runbook-server-cluster.md#u
 
 ## 3. Procedure
 
-Run from the repo root with `KUBECONFIG` pointing at the new cluster. `node tools/host-ops/src/recovery-drill-main.ts` runs steps 3.2–3.8 and times each (section 4).
+Run from the repo root with `KUBECONFIG` pointing at the new cluster. `node tools/host-ops/src/recovery-drill-main.ts` runs steps 3.2–3.8, plus the knowledge apply from 3.9, and times each (section 4).
 
 Dependencies install with the Bun version in the root `package.json`; without Bun, use `npx --yes bun@1.5.0` in place of `bun` ([CONTRIBUTING.md](../CONTRIBUTING.md#before-opening-a-pr)).
 
@@ -51,6 +51,8 @@ date +%s                                  # DRILL_START, if timing a drill
 git clone https://github.com/gwkline/homelab.git && cd homelab
 ./bootstrap/bootstrap.sh server
 ```
+
+The work T3 volumes are local PVs on `agent-1`, and their pod stays pending without them. Mount the SSD at `/srv/work-docker` ([deploy/work-t3code/README.md](../deploy/work-t3code/README.md#storage)) with directories `work-t3code/data` and `work-t3code/t3state` owned by UID 1000. In a drill VM, name the node `agent-1` and mount a spare disk there with at least 25 GiB free.
 
 Fetch the kubeconfig to the driver ([runbook-server-cluster.md](runbook-server-cluster.md) step 4) and confirm `kubectl get nodes` is Ready. For a standalone rebuild use the server's tailnet address. For the HA build, follow the server runbook to join the two additional servers, bring up the VIP, and enroll the agent.
 
@@ -172,18 +174,20 @@ It fails on any of these:
 - a `kubectl diff` error, or drift;
 - a node under pressure or off the pinned k3s version;
 - a live API endpoint not covered by a server address in the rendered NetworkPolicies;
-- a Deployment or StatefulSet not ready;
+- a Deployment or StatefulSet not ready (except the two cases below);
 - policy-controller unavailable;
-- a secret store or ExternalSecret not Ready;
+- a secret store or ExternalSecret not Ready (the optional `knowledge-search-token` only warns);
 - pg-primary unhealthy;
 - no deployer success in 9 minutes;
 - a tailnet UI not answering HTTPS.
+
+Workloads pinned to a node that has not joined (the `gkline-desktop` ones) and `email-classifier`, which waits for its model, only warn here and fail the manual phase, which also fails any pinned workload that is still not ready after its node joins.
 
 It also lists live objects the repo doesn't define, as a report rather than a failure. After 3.10, `node tools/host-ops/src/rebuild-check-main.ts` (all phases) adds the checks that need the manual steps.
 
 ### 3.9 Knowledge
 
-Outside the core set; once applied, the deployer keeps its Deployments and NetworkPolicies current ([deploy/knowledge/README.md](../deploy/knowledge/README.md)):
+Outside the core set; the deployer keeps its Deployments and NetworkPolicies current ([deploy/knowledge/README.md](../deploy/knowledge/README.md)). Apply it before 3.8 when running by hand: the deployer creates these Deployments on its first pass, which cannot succeed until their secrets sync:
 
 ```sh
 kubectl apply -k deploy/knowledge/base    # needs 1Password knowledge-db / knowledge-api-token
@@ -212,9 +216,11 @@ kubectl apply -k deploy/chat-model/base
 | t3code | pairing URL from `kubectl logs t3code-0 -n agents \| head`; pair from desktop/phone; repos re-clone |
 | hermes | `kubectl exec -it hermes-0 -n agents -- hermes setup --portal`, then `kubectl rollout restart statefulset hermes -n agents`; message it and get a reply |
 | CLI logins (Claude, Codex) | log in again inside hermes/t3code (PVC homes start empty) |
+| Desktop workloads | join `gkline-desktop` as an agent ([runbook-server-cluster.md](runbook-server-cluster.md)) |
+| email-classifier | deliver the model ([deploy/email-classifier/README.md](../deploy/email-classifier/README.md)) |
 | Console | open `https://console.<tailnet>.ts.net` over HTTPS and verify the read-only Machines view. The suffix comes from its Ingress status ([deploy/tailscale/README.md](../deploy/tailscale/README.md#tailnet-dns-suffix)) |
 
-Then `node tools/host-ops/src/rebuild-check-main.ts --phase manual` (the hermes gateway is running).
+Then `node tools/host-ops/src/rebuild-check-main.ts --phase manual` (the hermes gateway is running and nothing is still waiting on these steps).
 
 ## 4. Timed drill
 
@@ -222,7 +228,7 @@ Then `node tools/host-ops/src/rebuild-check-main.ts --phase manual` (the hermes 
 node tools/host-ops/src/recovery-drill-main.ts --from "$DRILL_START"   # prompts for the 1Password token unless OP_SERVICE_ACCOUNT_TOKEN is set
 ```
 
-Runs and times: ESO → namespaces + 1Password token → image policy → CNPG → core set → Tailscale operator and operator-namespace policies → pods ready → tailnet HTTPS → first deployer success → `rebuild-check` (`--phase cluster`), then prints per-stage times and total RTO. Any failed stage fails the drill. It stops at the cluster phase: 3.10 needs a human, so time it separately as the manual phase.
+Runs and times: ESO → namespaces + 1Password token → image policy → CNPG → core set and knowledge → Tailscale operator and operator-namespace policies → pods ready → tailnet HTTPS → first deployer success → `rebuild-check` (`--phase cluster`), then prints per-stage times and total RTO. Any failed stage fails the drill. It stops at the cluster phase: 3.10 needs a human, so time it separately as the manual phase.
 
 ## 5. Drill log
 
