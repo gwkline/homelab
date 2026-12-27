@@ -1,7 +1,3 @@
-# Default-deny ingress in agents, sandbox, and work; workloads declare their
-# own exposure beside their manifests. Egress (docs/egress-policy.md): sandbox
-# and work get DNS plus the public internet only; agents gets DNS, the pod and
-# service CIDRs and the public internet, but no LAN, tailnet or link-local.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -9,17 +5,42 @@ metadata:
   namespace: agents
 spec:
   podSelector: {}
-  policyTypes: [Ingress]
+  policyTypes:
+    - Ingress
 ---
-# Every agents pod without its own, narrower egress policy. Policies are
-# additive, so a workload with a narrower one is listed here to stay out of
-# this baseline: add it to the list when you give a workload an egress policy.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: agents-egress-default
   namespace: agents
 spec:
+  egress:
+    - ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+    - to:
+        - ipBlock:
+            cidr: 10.42.0.0/16
+        - ipBlock:
+            cidr: 10.43.0.0/16
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+              - 100.64.0.0/10
   podSelector:
     matchExpressions:
       - key: app
@@ -38,33 +59,9 @@ spec:
           - loki-backup
           - t3code
           - victoriametrics-backup
-  policyTypes: [Egress]
-  egress:
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-          podSelector:
-            matchLabels:
-              k8s-app: kube-dns
-      ports:
-        - { protocol: UDP, port: 53 }
-        - { protocol: TCP, port: 53 }
-    # In-cluster pods and Services. Postgres and Loki admit clients by label.
-    - to:
-        - ipBlock:
-            cidr: 10.42.0.0/16
-        - ipBlock:
-            cidr: 10.43.0.0/16
-    - to:
-        - ipBlock:
-            cidr: 0.0.0.0/0
-            except:
-              - 10.0.0.0/8
-              - 172.16.0.0/12
-              - 192.168.0.0/16 # node/LAN
-              - 169.254.0.0/16 # link-local metadata
-              - 100.64.0.0/10 # tailnet
+          - write-like-gavin
+  policyTypes:
+    - Egress
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -73,7 +70,8 @@ metadata:
   namespace: sandbox
 spec:
   podSelector: {}
-  policyTypes: [Ingress]
+  policyTypes:
+    - Ingress
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -82,7 +80,8 @@ metadata:
   namespace: work
 spec:
   podSelector: {}
-  policyTypes: [Ingress]
+  policyTypes:
+    - Ingress
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -91,43 +90,46 @@ metadata:
   namespace: work
 spec:
   podSelector: {}
-  policyTypes: [Egress]
+  policyTypes:
+    - Egress
 ---
-# Excludes the egress canary, which must have no egress at all.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: work-egress-public-only
   namespace: work
 spec:
-  podSelector:
-    matchExpressions:
-      - key: app.kubernetes.io/name
-        operator: NotIn
-        values: [egress-canary]
-  policyTypes: [Egress]
   egress:
-    - to:
+    - ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+      to:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: kube-system
           podSelector:
             matchLabels:
               k8s-app: kube-dns
-      ports:
-        - { protocol: UDP, port: 53 }
-        - { protocol: TCP, port: 53 }
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
             except:
-              - 10.0.0.0/8 # LAN + k3s pod/service CIDRs, incl. the API
+              - 10.0.0.0/8
               - 172.16.0.0/12
-              - 192.168.0.0/16 # node/LAN
-              - 169.254.0.0/16 # link-local metadata
-              - 100.64.0.0/10 # tailnet
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+              - 100.64.0.0/10
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: NotIn
+        values:
+          - egress-canary
+  policyTypes:
+    - Egress
 ---
-# Selects every sandbox pod, so a profile without its own netpol fails closed.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -135,47 +137,48 @@ metadata:
   namespace: sandbox
 spec:
   podSelector: {}
-  policyTypes: [Egress]
+  policyTypes:
+    - Egress
 ---
-# Excludes factory pods with their own, stricter netpols: policies are
-# additive, and this baseline would otherwise widen them back to all-public.
-# That is the profile pods (excluded by profile) and the orchestrators, which
-# are labeled by component only. Also excludes the egress canary, which must
-# have no egress at all.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: sandbox-egress-public-only
   namespace: sandbox
 spec:
-  podSelector:
-    matchExpressions:
-      - key: factory.gwkline.io/profile
-        operator: DoesNotExist
-      - key: factory.gwkline.io/component
-        operator: NotIn
-        values: [orchestrator]
-      - key: app.kubernetes.io/name
-        operator: NotIn
-        values: [egress-canary]
-  policyTypes: [Egress]
   egress:
-    - to:
+    - ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+      to:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: kube-system
           podSelector:
             matchLabels:
               k8s-app: kube-dns
-      ports:
-        - { protocol: UDP, port: 53 }
-        - { protocol: TCP, port: 53 }
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
             except:
-              - 10.0.0.0/8 # LAN + k3s pod/service CIDRs, incl. the API
+              - 10.0.0.0/8
               - 172.16.0.0/12
-              - 192.168.0.0/16 # node/LAN
-              - 169.254.0.0/16 # link-local metadata
-              - 100.64.0.0/10 # tailnet
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+              - 100.64.0.0/10
+  podSelector:
+    matchExpressions:
+      - key: factory.gwkline.io/profile
+        operator: DoesNotExist
+      - key: factory.gwkline.io/component
+        operator: NotIn
+        values:
+          - orchestrator
+      - key: app.kubernetes.io/name
+        operator: NotIn
+        values:
+          - egress-canary
+  policyTypes:
+    - Egress

@@ -595,6 +595,7 @@ export const manifests = {
                 "loki-backup",
                 "t3code",
                 "victoriametrics-backup",
+                "write-like-gavin",
               ],
             },
           ],
