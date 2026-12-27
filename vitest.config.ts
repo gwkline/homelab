@@ -29,6 +29,7 @@ export default defineConfig({
       "packages/fixtures",
       "packages/k8s",
       "packages/knowledge-client",
+      "packages/model-eval",
       "packages/personal-tracker",
       "packages/pg",
       "packages/process",

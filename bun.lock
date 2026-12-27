@@ -217,6 +217,16 @@
         "@effect/vitest": "4.2.1",
       },
     },
+    "packages/model-eval": {
+      "name": "@homelab/model-eval",
+      "version": "0.1.0",
+      "dependencies": {
+        "effect": "4.2.1",
+      },
+      "devDependencies": {
+        "@effect/vitest": "4.2.1",
+      },
+    },
     "packages/personal-tracker": {
       "name": "@homelab/personal-tracker",
       "version": "0.1.0",
@@ -313,6 +323,7 @@
       "name": "@homelab/host-ops",
       "version": "0.1.0",
       "bin": {
+        "api-endpoint": "./src/api-endpoint-main.ts",
         "executor-auth-secret": "./src/executor-auth-secret-main.ts",
         "homelab-bootstrap": "./src/bootstrap-main.ts",
         "onepassword-sa": "./src/onepassword-sa-main.ts",
@@ -483,6 +494,8 @@
     "@homelab/k8s": ["@homelab/k8s@workspace:packages/k8s"],
 
     "@homelab/knowledge-client": ["@homelab/knowledge-client@workspace:packages/knowledge-client"],
+
+    "@homelab/model-eval": ["@homelab/model-eval@workspace:packages/model-eval"],
 
     "@homelab/model-factory": ["@homelab/model-factory@workspace:models/factory"],
 

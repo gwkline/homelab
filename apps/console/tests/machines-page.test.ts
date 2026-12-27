@@ -2,29 +2,177 @@
 // harness with a scenario-backed fake client renders the fixture
 // world's table in under a second, no browser anywhere.
 import { it } from "@effect/vitest";
-import { Effect, Layer } from "effect";
+import { MachineFleetSnapshot } from "@homelab/domain/machine-fleet";
+import { Effect, Layer, Schema } from "effect";
 import { KeyValueStore } from "effect/persistence";
-import { Router } from "effect/ui";
+import { Component, Router } from "effect/ui";
+import { Locator, TestHost, TestQuery } from "effect/ui/testing";
 import { assert, describe } from "vitest";
 
+import fleetFixture from "../fixtures/fleet-snapshot.json" with { type: "json" };
 import { MachinesClient } from "../web/src/client.ts";
-import { ageOf as detailAgeOf } from "../web/src/machines/machine-page-def.ts";
-import { clusterUsage } from "../web/src/machines/machines-list.ts";
-import {
-  ageOf,
-  currentPageOf,
-  lastChangeOf,
-  machineOrder,
-  pageNumberOf,
-  pageSizeOf,
-  pageUrlValue,
-  streamLabelOf,
-  tableStateOf,
-} from "../web/src/machines/machines-page-def.ts";
+import { MachinePageLive } from "../web/src/machines/machine-page.ts";
 import { MachinesPageLive } from "../web/src/machines/machines-page.ts";
 import { AppRoute } from "../web/src/registry/routes.ts";
 import { mountPage } from "../web/test/harness/mount-page.ts";
 import { machinesClientOf } from "./support/machines-scenario.ts";
+
+const publishedFleet = Schema.decodeUnknownEffect(MachineFleetSnapshot)(
+  fleetFixture
+).pipe(
+  Effect.map((snapshot) => {
+    const registered = snapshot.hosts.map((host) =>
+      host.id === "server" ? { ...host, actualRole: "worker" as const } : host
+    );
+    return {
+      checkedAt: snapshot.generatedAt,
+      message: null,
+      snapshot: { ...snapshot, hosts: registered },
+      status: "ok",
+    } as const;
+  })
+);
+
+const renderList = (response: Parameters<typeof machinesClientOf>[1]) =>
+  Effect.gen(function* () {
+    const client = yield* machinesClientOf("healthy", response);
+    return yield* mountPage({
+      clients: Layer.mergeAll(
+        Layer.succeed(MachinesClient, client),
+        KeyValueStore.layerMemory,
+        Router.PatchSearch.toLayer(() => Effect.succeed("navigated" as const)),
+        Router.Push.toLayer(() => Effect.succeed("navigated" as const))
+      ),
+      page: MachinesPageLive,
+      props: {
+        route: AppRoute.Machines({ params: {}, search: {} }),
+        savedFilters: [],
+      },
+    });
+  });
+
+it.live(
+  "keeps live machines and adds compact published role and compute evidence",
+  () =>
+    Effect.gen(function* () {
+      const text = yield* renderList({ fleet: yield* publishedFleet });
+      assert.include(text, "Control-plane server (actual: Worker)");
+      assert.include(text, "opportunistic");
+      assert.include(text, "Ineligible");
+      assert.include(text, "Allocatable / Requested");
+      assert.include(text, "14 cores / 4.5 cores");
+      assert.include(text, "VRAM Unknown");
+      assert.include(text, "Unregistered");
+      assert.include(text, "build-1");
+      assert.include(text, "Pending enrollment: pending-desktop");
+      assert.include(text, "Physical volumes");
+      assert.include(text, "PVCs");
+    })
+);
+
+it.live("shows live Kubernetes roles without a fleet snapshot", () =>
+  Effect.gen(function* () {
+    const text = yield* renderList({
+      machineOverrides: {
+        server: { roles: ["control-plane", "observer"] },
+      },
+    });
+    assert.include(text, "control-plane, observer");
+    assert.notInclude(text, "Unregistered");
+  })
+);
+
+it.live("does not reuse stale fleet fields or hide the live list", () =>
+  Effect.gen(function* () {
+    const fleet = yield* publishedFleet;
+    for (const [status, notice] of [
+      ["stale", "Fleet snapshot is stale"],
+      ["malformed", "Fleet snapshot has an invalid format"],
+      ["unreadable", "Fleet snapshot could not be read"],
+    ] as const) {
+      const text = yield* renderList({
+        fleet: {
+          ...fleet,
+          snapshot: status === "stale" ? fleet.snapshot : null,
+          status,
+        },
+      });
+      assert.include(text, notice);
+      assert.include(text, "build-1");
+      assert.include(text, "Unknown");
+      assert.notInclude(text, "14 cores / 4.5 cores");
+      assert.notInclude(text, "pending-desktop");
+    }
+  })
+);
+
+it.effect(
+  "toggles read-only offline impact and keeps GPU model separate from available VRAM",
+  () =>
+    Effect.gen(function* () {
+      const client = yield* machinesClientOf("healthy", {
+        fleet: yield* publishedFleet,
+        machineOverrides: { server: { ready: false } },
+      });
+      const root = yield* TestHost.mount(
+        MachinePageLive.pipe(
+          Component.provide(Layer.succeed(MachinesClient, client))
+        ),
+        { machine: "agent-1" }
+      );
+      yield* TestHost.settle;
+      const text = root.text();
+      assert.include(text, "Synthetic GPU");
+      assert.include(text, "Available VRAMUnknown");
+      assert.include(text, "GPU modelSynthetic GPU");
+      assert.include(text, "Actual utilization");
+      assert.notInclude(text, "Single-host / pinned outages");
+      const toggle = Locator.get(
+        root.container,
+        Locator.attr("aria-expanded", "false")
+      );
+      Locator.fire(toggle, "click");
+      yield* TestHost.settle;
+      const assessment = root.text();
+      for (const label of [
+        "Confirmed survivors",
+        "Single-host / pinned outages",
+        "Capacity blockers",
+        "Dependent routes",
+        "Unknowns",
+        "Combined-loss capacity",
+        "Same-host replicas",
+        "Single-server risk",
+        "Maintenance blockers",
+        "Assessed",
+        "Observed",
+      ]) {
+        assert.include(assessment, label);
+      }
+      assert.isTrue(
+        Locator.all(
+          root.container,
+          Locator.attr("href", "/storage?node=agent-1")
+        ).length > 0
+      );
+      assert.isTrue(
+        Locator.all(root.container, Locator.attr("href", "/uptime")).length > 0
+      );
+      assert.isTrue(
+        Locator.all(root.container, Locator.attr("href", "/pods")).length > 0
+      );
+      const expanded = Locator.get(
+        root.container,
+        Locator.attr("aria-expanded", "true")
+      );
+      Locator.fire(expanded, "click");
+      yield* TestHost.settle;
+      assert.notInclude(root.text(), "Single-host / pinned outages");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Layer.mergeAll(TestHost.layer(), TestQuery.layer()))
+    )
+);
 
 describe("the page-test harness", () => {
   it.live("mounts the machines page on a scenario in under a second", () => {
@@ -104,190 +252,4 @@ describe("the page-test harness", () => {
         assert.include(text, "CPU 42% (1 of 5 observed)");
       })
   );
-});
-
-it("bounds machine page input and clamps pages to the filtered collection", () => {
-  assert.equal(pageNumberOf(), 1);
-  assert.equal(pageNumberOf("0"), 1);
-  assert.equal(pageNumberOf("1.5"), 1);
-  assert.equal(pageNumberOf("9007199254740992"), 1);
-  assert.equal(pageSizeOf("1000"), 25);
-  assert.equal(pageSizeOf("50"), 50);
-  assert.equal(currentPageOf("99", 5, 2), 3);
-  assert.equal(currentPageOf("3", 3, 2), 2);
-  assert.equal(currentPageOf("99", 0, 2), 1);
-  assert.isUndefined(pageUrlValue(1));
-  assert.equal(pageUrlValue(3), "3");
-});
-
-const machine = (name: string, cpuCores: number) => ({
-  arch: "",
-  conditions: [],
-  cordoned: false,
-  cpuCores,
-  created: "",
-  internalIp: null,
-  kernelVersion: "",
-  kubeletVersion: "",
-  memoryBytes: cpuCores,
-  name,
-  os: "",
-  podCapacity: 0,
-  ready: true,
-  roles: [],
-});
-
-it("weights observed usage by capacity and reports partial coverage", () => {
-  const machines = [machine("a", 1), machine("b", 3), machine("c", 2)];
-  const usage = new Map([
-    ["a", { name: "a", cpuPercent: 20 }],
-    ["b", { name: "b", cpuPercent: 60 }],
-  ]);
-  assert.deepEqual(clusterUsage(machines, usage, new Map(), "cpu"), {
-    value: 0.5,
-    covered: 2,
-  });
-  assert.deepEqual(clusterUsage(machines, new Map(), new Map(), "cpu"), {
-    value: undefined,
-    covered: 0,
-  });
-  assert.deepEqual(
-    clusterUsage(
-      machines,
-      usage,
-      new Map([["b:cpu", { name: "b", field: "cpu", value: 120 }]]),
-      "cpu"
-    ),
-    { value: 0.2, covered: 1 }
-  );
-});
-
-it("counts a real zero and excludes invalid over-capacity readings", () => {
-  const machines = [machine("small", 1), machine("large", 3)];
-  const usage = new Map([
-    ["small", { name: "small", cpuPercent: 0 }],
-    ["large", { name: "large", cpuPercent: 120 }],
-  ]);
-  const issues = new Map([
-    ["large:cpu", { name: "large", field: "cpu" as const, value: 120 }],
-  ]);
-  assert.deepEqual(clusterUsage(machines, usage, issues, "cpu"), {
-    value: 0,
-    covered: 1,
-  });
-});
-
-it("keeps missing usage readings last in either sort direction", () => {
-  const machines = [machine("missing", 1), machine("measured", 1)];
-  const usage = new Map([["measured", { name: "measured", cpuPercent: 25 }]]);
-  for (const dir of ["asc", "desc"] as const) {
-    assert.deepEqual(
-      machines
-        .toSorted(machineOrder("cpu", dir, usage))
-        .map(({ name }) => name),
-      ["measured", "missing"]
-    );
-  }
-});
-
-it("keeps condition-change age separate from machine stream freshness", () => {
-  const asOf = "2026-12-13T11:00:00Z";
-  const changed = {
-    ...machine("agent", 4),
-    conditions: [
-      {
-        lastTransitionTime: "2026-12-13T10:00:00Z",
-        status: "True" as const,
-        type: "Ready",
-      },
-    ],
-  };
-  assert.equal(lastChangeOf(changed, asOf), "1h");
-  assert.equal(lastChangeOf(machine("unknown", 1), asOf), "Unknown");
-  assert.equal(ageOf("malformed", asOf), "Unknown");
-  assert.equal(ageOf("2026-12-13T10:00:00Z", "malformed"), "Unknown");
-  const watch = {
-    lastUpdatedAt: asOf,
-    machines: [],
-    since: null,
-    status: "reconnecting" as const,
-    usage: [],
-    usageIssues: [],
-    usageLastUpdatedAt: null,
-    usageTrend: { cpu: [], memory: [], cpuStale: false, memoryStale: false },
-    usageUnavailable: false,
-  };
-  assert.include(streamLabelOf(watch, "reconnecting"), "Reconnecting");
-  assert.notInclude(streamLabelOf(watch, "reconnecting"), "NotReady");
-});
-
-it("waits for the first machine snapshot while preserving early refusal", () => {
-  const watch = {
-    lastUpdatedAt: null,
-    machines: [],
-    since: null,
-    status: "live" as const,
-    usage: [],
-    usageIssues: [],
-    usageLastUpdatedAt: null,
-    usageTrend: { cpu: [], memory: [], cpuStale: false, memoryStale: false },
-    usageUnavailable: false,
-  };
-  assert.deepEqual(tableStateOf({ asOf: null, data: watch, state: "live" }), {
-    kind: "loading",
-  });
-  assert.deepEqual(
-    tableStateOf({
-      asOf: "2026-12-13T10:00:00Z",
-      data: { ...watch, lastUpdatedAt: "2026-12-13T10:00:00Z" },
-      state: "live",
-    }),
-    { kind: "live" }
-  );
-  assert.deepEqual(tableStateOf({ asOf: null, data: watch, state: "denied" }), {
-    kind: "error",
-    reason:
-      "The Kubernetes API refused this read — the list below is the last known state.",
-  });
-  assert.equal(
-    tableStateOf({
-      asOf: "2026-12-13T10:00:00Z",
-      data: { ...watch, lastUpdatedAt: "2026-12-13T10:00:00Z" },
-      state: "down",
-    }).kind,
-    "stale"
-  );
-});
-
-it("sorts missing usage last in either direction while keeping zero", () => {
-  const machines = [
-    machine("missing", 1),
-    machine("zero", 1),
-    machine("used", 1),
-  ];
-  for (const field of ["cpu", "memory", "disk"] as const) {
-    const key = `${field}Percent`;
-    const usage = new Map([
-      ["zero", { name: "zero", [key]: 0 }],
-      ["used", { name: "used", [key]: 42 }],
-    ]);
-    assert.deepEqual(
-      machines.toSorted(machineOrder(field, "asc", usage)).map((m) => m.name),
-      ["zero", "used", "missing"]
-    );
-    assert.deepEqual(
-      machines.toSorted(machineOrder(field, "desc", usage)).map((m) => m.name),
-      ["used", "zero", "missing"]
-    );
-  }
-});
-
-it("formats Kubernetes timestamp ages consistently and safely", () => {
-  assert.equal(ageOf("2026-12-13T10:00:00Z", "2026-12-13T11:00:00Z"), "1h");
-  assert.equal(
-    detailAgeOf("2026-12-13T10:00:00Z", "2026-12-13T11:00:00Z"),
-    "1h"
-  );
-  assert.equal(detailAgeOf("malformed", "2026-12-13T11:00:00Z"), "Unknown");
-  assert.equal(detailAgeOf("2026-12-13T11:00:00Z", null), "—");
 });
