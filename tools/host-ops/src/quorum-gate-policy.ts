@@ -274,6 +274,10 @@ const supportedConfig = (
   config.clusterDomain === "cluster.local" &&
   config.flannelBackend === "vxlan" &&
   config.disableKubeProxy === false &&
+  config.disableCloudController === false &&
+  config.disableHelmController === false &&
+  config.egressSelectorMode === "agent" &&
+  config.embeddedRegistry === false &&
   config.disableNetworkPolicy === false;
 
 const configKey = ({ config }: Server) =>
@@ -287,6 +291,10 @@ const configKey = ({ config }: Server) =>
     config.flannelBackend,
     config.disableKubeProxy,
     config.disableNetworkPolicy,
+    config.disableCloudController,
+    config.disableHelmController,
+    config.egressSelectorMode,
+    config.embeddedRegistry,
   ]);
 
 const checkServers = (

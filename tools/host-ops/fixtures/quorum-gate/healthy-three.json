@@ -104,7 +104,11 @@
           "clusterDomain": "cluster.local",
           "flannelBackend": "vxlan",
           "disableNetworkPolicy": false,
-          "disableKubeProxy": false
+          "disableKubeProxy": false,
+          "disableCloudController": false,
+          "disableHelmController": false,
+          "egressSelectorMode": "agent",
+          "embeddedRegistry": false
         },
         "encryption": {
           "status": "enabled",
@@ -134,7 +138,11 @@
           "clusterDomain": "cluster.local",
           "flannelBackend": "vxlan",
           "disableNetworkPolicy": false,
-          "disableKubeProxy": false
+          "disableKubeProxy": false,
+          "disableCloudController": false,
+          "disableHelmController": false,
+          "egressSelectorMode": "agent",
+          "embeddedRegistry": false
         },
         "encryption": {
           "status": "enabled",
@@ -164,7 +172,11 @@
           "clusterDomain": "cluster.local",
           "flannelBackend": "vxlan",
           "disableNetworkPolicy": false,
-          "disableKubeProxy": false
+          "disableKubeProxy": false,
+          "disableCloudController": false,
+          "disableHelmController": false,
+          "egressSelectorMode": "agent",
+          "embeddedRegistry": false
         },
         "encryption": {
           "status": "enabled",

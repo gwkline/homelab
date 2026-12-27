@@ -132,7 +132,7 @@ For real hardware, keep `--inventory`, `--observed` and `--evidence` JSON files 
 | Evidence | Collect read-only, on an approved session |
 | --- | --- |
 | Datastore | `sudo test -f /var/lib/rancher/k3s/server/db/state.db`, `sudo test -d /var/lib/rancher/k3s/server/db/etcd/member`, and whether `datastore-endpoint` is configured. Node count and roles prove nothing. |
-| Server | `k3s --version`, `sudo k3s secrets-encrypt status`, critical flags from `/etc/rancher/k3s/` and the unit, certificate SANs. `identityRef` and `clusterCaRef` are private aliases you assign after comparing host and public CA identity. |
+| Server | `k3s --version`, `sudo k3s secrets-encrypt status`, critical flags (including the Helm and cloud controller switches, egress selector mode and embedded registry) from `/etc/rancher/k3s/` and the unit, certificate SANs. `identityRef` and `clusterCaRef` are private aliases you assign after comparing host and public CA identity. |
 | Hardware | Always-on approval, wired NIC and reservation, independent boot, SSD suitability and measured etcd WAL fsync p99 (10 ms or less, the [etcd guidance](https://etcd.io/docs/v3.5/faq/#what-does-the-etcd-warning-apply-entries-took-too-long-mean)) under representative load. |
 | Membership | `etcdctl member list` and `endpoint health --cluster` with `--command-timeout=5s` ([Verify HA](#verify-ha)), including learners. |
 | Network | Reserved addresses, VIP excluded from DHCP and unused, same segment with VRRP allowed, `kubernetes` EndpointSlice addresses, the applied CIDRs of every `homelab.gwkline.io/kube-api-egress=true` policy (one list per policy), VIP holder and `/readyz`. |

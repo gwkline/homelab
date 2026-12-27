@@ -459,6 +459,20 @@ describe("quorum gate", () => {
     expect(codes(none.report)).toStrictEqual(["API_POLICY_NOT_NARROW"]);
   });
 
+  it.each([
+    ["disableCloudController", true],
+    ["disableHelmController", true],
+    ["egressSelectorMode", "disabled"],
+    ["embeddedRegistry", true],
+  ])("blocks joins when the first server changes %s", (key, value) => {
+    const { report } = run((fixture) => {
+      joined(1)(fixture);
+      fixture.evidence.servers[0].config[key] = value;
+    });
+    expect(codes(report)).toContain("SERVER_CONFIG_UNSUPPORTED");
+    expect(report.status).toBe("blocked");
+  });
+
   it("cannot spawn processes, write files or reach the network", () => {
     const source = path.resolve(import.meta.dirname, "../src");
     for (const file of readdirSync(source).filter((name) =>
