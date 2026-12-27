@@ -118,6 +118,8 @@ kubectl get nodes
 
 Use `<server>.<tailnet>.ts.net` instead of the VIP only when there's no route to the LAN; that name targets one server, not the HA address. Bootstrap writes the tailnet SANs and optional LAN VIP to `/etc/rancher/k3s/config.yaml.d/10-tailnet.yaml` on each server. Never add `insecure-skip-tls-verify`. If a SAN is missing, check the host's drop-in and repeat bootstrap with the correct VIP and original init/join invocation.
 
+For an opt-in, read-only check of verified API access off LAN, see [Remote API access](remote-api-access.md). LAN VIP verification alone does not prove off-LAN access survives a server failure.
+
 ## Gate the one-to-three transition
 
 `quorum-gate` reads files you supply and `clusters/home/node/node.yaml`, and prints the phase, reasons, next human step, forbidden actions, read-only checks and rollback. It never contacts a host or runs bootstrap, so its verdict is only as good as the evidence. Run `preflight` before every step that changes a server, and `postflight` after the second join. After that join, `preflight` only warns about the VIP, failover and DNS results, because Keepalived, CoreDNS HA and the failover drill produce them; `postflight` requires all three. Do not start the drill while `VIP_NOT_SERVING` is shown. Exit 0 passes, 3 blocks, 1 means unreadable input and 2 wrong usage.
