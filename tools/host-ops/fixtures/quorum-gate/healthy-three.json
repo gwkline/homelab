@@ -1,0 +1,289 @@
+{
+  "inventory": {
+    "schemaVersion": "1",
+    "hosts": [
+      {
+        "id": "server-1",
+        "membership": "existing",
+        "state": "enabled",
+        "availability": "always-on",
+        "approvedRoles": ["control-plane-server", "etcd"],
+        "expectedK3sRole": "server"
+      },
+      {
+        "id": "server-2",
+        "membership": "candidate",
+        "state": "enabled",
+        "availability": "always-on",
+        "approvedRoles": ["control-plane-server", "etcd"],
+        "expectedK3sRole": "server"
+      },
+      {
+        "id": "server-3",
+        "membership": "candidate",
+        "state": "enabled",
+        "availability": "always-on",
+        "approvedRoles": ["control-plane-server", "etcd"],
+        "expectedK3sRole": "server"
+      }
+    ]
+  },
+  "observed": {
+    "schemaVersion": "1",
+    "hosts": [
+      {
+        "id": "server-1",
+        "observedAt": "2026-07-01T12:00:00Z",
+        "reachable": true,
+        "timeSync": "synced",
+        "network": {
+          "connectionType": "ethernet",
+          "dhcpReservation": "verified",
+          "nicCount": 1,
+          "defaultRouteCount": 1
+        },
+        "k3s": {
+          "role": "server"
+        }
+      },
+      {
+        "id": "server-2",
+        "observedAt": "2026-07-01T12:00:00Z",
+        "reachable": true,
+        "timeSync": "synced",
+        "network": {
+          "connectionType": "ethernet",
+          "dhcpReservation": "verified",
+          "nicCount": 1,
+          "defaultRouteCount": 1
+        },
+        "k3s": {
+          "role": "server"
+        }
+      },
+      {
+        "id": "server-3",
+        "observedAt": "2026-07-01T12:00:00Z",
+        "reachable": true,
+        "timeSync": "synced",
+        "network": {
+          "connectionType": "ethernet",
+          "dhcpReservation": "verified",
+          "nicCount": 1,
+          "defaultRouteCount": 1
+        },
+        "k3s": {
+          "role": "server"
+        }
+      }
+    ]
+  },
+  "evidence": {
+    "schemaVersion": "1",
+    "collectedAt": "2026-07-01T12:00:00Z",
+    "servers": [
+      {
+        "id": "server-1",
+        "access": "ok",
+        "identityRef": "identity-server-1",
+        "clusterCaRef": "cluster-ca",
+        "version": "v1.36.6+k3s1",
+        "ready": true,
+        "dataDir": "default",
+        "datastore": {
+          "etcdMemberDirectory": "present",
+          "sqliteStateDb": "absent",
+          "externalEndpoint": "unset"
+        },
+        "config": {
+          "disable": ["traefik", "servicelb"],
+          "secretsEncryption": true,
+          "clusterCidr": "10.42.0.0/16",
+          "serviceCidr": "10.43.0.0/16",
+          "clusterDns": "10.43.0.10",
+          "clusterDomain": "cluster.local",
+          "flannelBackend": "vxlan",
+          "disableNetworkPolicy": false,
+          "disableKubeProxy": false
+        },
+        "encryption": {
+          "status": "enabled",
+          "hashesMatch": true
+        },
+        "tlsSans": ["192.0.2.10"]
+      },
+      {
+        "id": "server-2",
+        "access": "ok",
+        "identityRef": "identity-server-2",
+        "clusterCaRef": "cluster-ca",
+        "version": "v1.36.6+k3s1",
+        "ready": true,
+        "dataDir": "default",
+        "datastore": {
+          "etcdMemberDirectory": "present",
+          "sqliteStateDb": "absent",
+          "externalEndpoint": "unset"
+        },
+        "config": {
+          "disable": ["traefik", "servicelb"],
+          "secretsEncryption": true,
+          "clusterCidr": "10.42.0.0/16",
+          "serviceCidr": "10.43.0.0/16",
+          "clusterDns": "10.43.0.10",
+          "clusterDomain": "cluster.local",
+          "flannelBackend": "vxlan",
+          "disableNetworkPolicy": false,
+          "disableKubeProxy": false
+        },
+        "encryption": {
+          "status": "enabled",
+          "hashesMatch": true
+        },
+        "tlsSans": ["192.0.2.10"]
+      },
+      {
+        "id": "server-3",
+        "access": "ok",
+        "identityRef": "identity-server-3",
+        "clusterCaRef": "cluster-ca",
+        "version": "v1.36.6+k3s1",
+        "ready": true,
+        "dataDir": "default",
+        "datastore": {
+          "etcdMemberDirectory": "present",
+          "sqliteStateDb": "absent",
+          "externalEndpoint": "unset"
+        },
+        "config": {
+          "disable": ["traefik", "servicelb"],
+          "secretsEncryption": true,
+          "clusterCidr": "10.42.0.0/16",
+          "serviceCidr": "10.43.0.0/16",
+          "clusterDns": "10.43.0.10",
+          "clusterDomain": "cluster.local",
+          "flannelBackend": "vxlan",
+          "disableNetworkPolicy": false,
+          "disableKubeProxy": false
+        },
+        "encryption": {
+          "status": "enabled",
+          "hashesMatch": true
+        },
+        "tlsSans": ["192.0.2.10"]
+      }
+    ],
+    "etcdMembers": [
+      {
+        "id": "server-1",
+        "learner": false,
+        "started": true,
+        "healthy": true
+      },
+      {
+        "id": "server-2",
+        "learner": false,
+        "started": true,
+        "healthy": true
+      },
+      {
+        "id": "server-3",
+        "learner": false,
+        "started": true,
+        "healthy": true
+      }
+    ],
+    "hardware": [
+      {
+        "id": "server-2",
+        "independentBoot": "verified",
+        "ssd": "suitable",
+        "walFsyncP99Ms": 4
+      },
+      {
+        "id": "server-3",
+        "independentBoot": "verified",
+        "ssd": "suitable",
+        "walFsyncP99Ms": 4
+      }
+    ],
+    "join": {
+      "attendedWindow": true,
+      "inProgress": [],
+      "failed": []
+    },
+    "recovery": {
+      "backup": {
+        "takenAt": "2026-07-01T12:00:00Z",
+        "serverIdentityRef": "identity-server-1",
+        "offHost": true,
+        "protected": true,
+        "verified": true,
+        "includes": [
+          "datastore",
+          "token",
+          "encryption-config",
+          "k3s-config",
+          "systemd-unit"
+        ]
+      },
+      "restoreRehearsal": "passed",
+      "volumeBackup": "verified"
+    },
+    "network": {
+      "serverAddresses": [
+        {
+          "id": "server-1",
+          "address": "192.0.2.11"
+        },
+        {
+          "id": "server-2",
+          "address": "192.0.2.12"
+        },
+        {
+          "id": "server-3",
+          "address": "192.0.2.13"
+        }
+      ],
+      "vip": "192.0.2.10",
+      "vipExclusivity": "verified",
+      "vipHolders": ["server-1"],
+      "vipReadyz": "passed",
+      "failoverTest": "passed",
+      "l2": [
+        {
+          "id": "server-1",
+          "sameSegment": true,
+          "vrrpAllowed": true
+        },
+        {
+          "id": "server-2",
+          "sameSegment": true,
+          "vrrpAllowed": true
+        },
+        {
+          "id": "server-3",
+          "sameSegment": true,
+          "vrrpAllowed": true
+        }
+      ],
+      "apiEndpoints": ["192.0.2.11", "192.0.2.12", "192.0.2.13"],
+      "appliedPolicyCidrs": [
+        "10.43.0.1/32",
+        "192.0.2.11/32",
+        "192.0.2.12/32",
+        "192.0.2.13/32",
+        "192.0.2.10/32"
+      ]
+    },
+    "dns": {
+      "readyReplicas": 2,
+      "readyNodes": 2
+    },
+    "remoteFallback": {
+      "result": "passed",
+      "offLan": true,
+      "testedAt": "2026-07-01T12:00:00Z"
+    }
+  }
+}
