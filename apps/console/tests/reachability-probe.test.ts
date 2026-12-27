@@ -6,7 +6,11 @@ import { FetchHttpClient, HttpRouter } from "effect/http";
 import { assert } from "vitest";
 
 import { classify, judgeVantage, probe } from "../collector/probe.ts";
-import { AskModelFixture } from "../server/src/ask/model.ts";
+import {
+  AskModel,
+  AskModelFixture,
+  makeAskModelRegistry,
+} from "../server/src/ask/model.ts";
 import { modelHealthRoutes } from "../server/src/ask/rpc.ts";
 
 it("accepts only each route's own answer", () => {
@@ -111,5 +115,38 @@ it.effect("reads both model checks from the real routes", () =>
       const body = yield* Effect.promise(() => response.text());
       assert.equal(classify(id, response.status, "", body), "ok");
     }
+  }).pipe(Effect.scoped)
+);
+
+it.effect("discovers models without ever requesting a completion", () =>
+  Effect.gen(function* () {
+    const methods: string[] = [];
+    const registry = yield* makeAskModelRegistry(
+      {
+        endpoint: "http://models.example.test/v1/chat/completions",
+        model: "fixture",
+        models: "",
+      },
+      { endpoint: "", model: "", models: "" },
+      (_, options) => {
+        methods.push(options?.method ?? "GET");
+        return Promise.resolve(Response.json({ data: [{ id: "fixture" }] }));
+      }
+    );
+    const { handler } = yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        HttpRouter.toWebHandler(
+          modelHealthRoutes(Layer.succeed(AskModel, registry)),
+          { disableLogger: true }
+        )
+      ),
+      (web) => Effect.promise(() => web.dispose())
+    );
+    const response = yield* Effect.promise(() =>
+      handler(new Request("http://localhost/healthz/models/discovery"))
+    );
+    const body = yield* Effect.promise(() => response.text());
+    assert.equal(classify("chat-discovery", response.status, "", body), "ok");
+    assert.deepEqual(methods, ["GET"]);
   }).pipe(Effect.scoped)
 );

@@ -28,10 +28,8 @@ export const modelHealthRoutes = <E>(askModel: Layer.Layer<AskModel, E>) =>
       yield* router.add(
         "GET",
         "/healthz/models/discovery",
-        Effect.flatMap(AskModel, (model) => model.listModels()).pipe(
-          Effect.map(({ homelabStatus }) =>
-            HttpServerResponse.jsonUnsafe({ homelab: homelabStatus })
-          )
+        Effect.flatMap(AskModel, (model) => model.discovery()).pipe(
+          Effect.map((homelab) => HttpServerResponse.jsonUnsafe({ homelab }))
         )
       );
     })

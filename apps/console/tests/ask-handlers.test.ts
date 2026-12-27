@@ -92,13 +92,9 @@ const setup = () => {
         Layer.succeed(AskModel, {
           ask,
           configured: true,
+          discovery: () => Effect.die("Unused in handler tests"),
           health: () => Effect.die("Unused in handler tests"),
-          listModels: () =>
-            Effect.succeed({
-              macConfigured: false,
-              macOnline: false,
-              models: [],
-            }),
+          listModels: () => Effect.die("Unused in handler tests"),
         }),
         Layer.succeed(KnowledgeSearchService, knowledge),
         Layer.succeed(LogSearchService, logs),
