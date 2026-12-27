@@ -495,6 +495,18 @@ describe("quorum gate", () => {
     }
   });
 
+  it.each([
+    ["SQLite", sqliteFirst],
+    ["one voter", joined(1)],
+    ["two voters", joined(2)],
+  ])("explains a blocked postflight on %s", (_, stage) => {
+    const { exitCode, report } = run(stage, { command: "postflight" });
+    expect(exitCode).toBe(3);
+    expect(report.status).toBe("blocked");
+    expect(codes(report)).toStrictEqual(["TRANSITION_INCOMPLETE"]);
+    expect(report.nextStep).toBe(run(stage).report.nextStep);
+  });
+
   it("cannot spawn processes, write files or reach the network", () => {
     const source = path.resolve(import.meta.dirname, "../src");
     for (const file of readdirSync(source).filter((name) =>

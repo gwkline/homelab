@@ -85,6 +85,8 @@ const REASONS = {
   SERVER_NOT_READY: "A server API is not ready.",
   SERVER_SET_UNSUPPORTED:
     "HA needs exactly the existing server plus two server candidates; no other server or fourth voter.",
+  TRANSITION_INCOMPLETE:
+    "Postflight needs three voting members; the transition is not finished.",
   VERSION_MISMATCH: "A server is not on the pinned k3s version.",
   VIP_NOT_EXCLUSIVE: "VIP exclusivity is not verified.",
   VIP_NOT_SERVING:
@@ -909,6 +911,16 @@ export const evaluateQuorumGate = (
     warn("DNS_COLOCATED");
   }
 
+  // Decided first: an unfinished transition is no obstacle to its next step.
+  const obstructed = found.size > 0;
+  if (
+    settings.command === "postflight" &&
+    !obstructed &&
+    phase !== "ha-verified"
+  ) {
+    add("TRANSITION_INCOMPLETE");
+  }
+
   const reasons = [...found.entries()]
     .toSorted(([a], [b]) => a.localeCompare(b, "en"))
     .map(([, reason]) => reason);
@@ -921,7 +933,7 @@ export const evaluateQuorumGate = (
     nextStep: nextStep(
       phase,
       path,
-      blocked,
+      obstructed,
       layout.candidateIds.filter((id) => !voterIds.includes(id))
     ),
     operatorChecks: guidance.checks,
