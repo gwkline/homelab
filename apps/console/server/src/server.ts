@@ -42,6 +42,11 @@ import type { LogSearchService } from "./logs/log-search.ts";
 import { MachinesState } from "./machines-state.ts";
 import { modelsLive, modelsRpcLayer } from "./models-rpc.ts";
 import { namespacesRpc } from "./namespaces-rpc.ts";
+import {
+  OverviewEvidenceLive,
+  overviewEvidenceRpc,
+} from "./overview-evidence-rpc.ts";
+import type { OverviewEvidenceSource } from "./overview-evidence-rpc.ts";
 import { photosRoutes } from "./photos/immich-route.ts";
 import { ImmichLive } from "./photos/immich-upstream.ts";
 import { PodLogsRpcHandlers } from "./pod-logs-rpc.ts";
@@ -151,6 +156,7 @@ const stateDependencies = (
     Layer.provideMerge(RpcSerialization.layerNdjson)
   );
 
+// Close dependencies before serve; route markers require the visible output union.
 const consoleLayer = (
   fold: Layer.Layer<MachinesState, Config.ConfigError | KubernetesError>,
   localDiskSource: LocalDiskSource,
@@ -170,6 +176,7 @@ const consoleLayer = (
   actionRoutes: Layer.Layer<never, Config.ConfigError, HttpRouter.HttpRouter>,
   inference: typeof modelsLive,
   immich: typeof ImmichLive,
+  evidence: Layer.Layer<OverviewEvidenceSource, never, FileSystem.FileSystem>,
   reachability: Layer.Layer<ReachabilityStore, Config.ConfigError>
 ) =>
   Layer.mergeAll(
@@ -181,6 +188,11 @@ const consoleLayer = (
     services,
     Layer.mergeAll(consoleRpc, uptimeRoutes(reachability)).pipe(
       Layer.provide(dependencies)
+    ),
+    overviewEvidenceRpc(evidence).pipe(
+      Layer.provide(
+        Layer.mergeAll(NodeFileSystem.layer, RpcSerialization.layerNdjson)
+      )
     ),
     localDiskRpcRoute(localDiskSource, dependencies),
     RpcServer.layerHttp({
@@ -213,6 +225,11 @@ export const consoleServer = (
     Config.ConfigError,
     HttpClient.HttpClient
   >,
+  evidence: Layer.Layer<
+    OverviewEvidenceSource,
+    never,
+    FileSystem.FileSystem
+  > = OverviewEvidenceLive,
   localDiskSource: LocalDiskSource = LocalDiskCollectorSource,
   knowledgeSearch: Layer.Layer<
     KnowledgeSearchService,
@@ -257,6 +274,7 @@ export const consoleServer = (
             actionRoutes,
             inference,
             immich,
+            evidence,
             reachability
           )
         ),
