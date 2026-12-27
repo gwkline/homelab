@@ -169,6 +169,16 @@ it("refuses missing, revoked, changed and out-of-scope evidence", () => {
   assert.strictEqual(kept && evidenceProblem(after, kept), "revoked-evidence");
 });
 
+it("keeps the evidence version when the expiry is saved unchanged", () => {
+  const saved = apply(proposed, {
+    expiresOn: "2030-09-01",
+    referenceId: "reference-1",
+    type: "ReviseReference",
+  });
+  assert.deepStrictEqual(saved, proposed);
+  apply(saved, decide("Accept"));
+});
+
 it("ticks items off without touching commitments", () => {
   const mark = { done: true, itemId: "item-1", type: "MarkItem" };
   const ticked = apply(proposed, mark);

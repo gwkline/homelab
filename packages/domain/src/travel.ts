@@ -211,6 +211,16 @@ const run = (state: TravelState, input: TravelCommand): Outcome => {
       return addReference(state, input);
     }
     case "ReviseReference": {
+      // Saving the same date is not new evidence; pending proposals stand.
+      const unchanged = state.references.some(
+        (entry) =>
+          entry.id === input.referenceId &&
+          !entry.revoked &&
+          entry.expiresOn === input.expiresOn
+      );
+      if (unchanged) {
+        return Result.succeed(state);
+      }
       return changeReference(state, input.referenceId, (reference) => ({
         ...reference,
         expiresOn: input.expiresOn,
