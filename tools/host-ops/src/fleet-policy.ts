@@ -444,7 +444,11 @@ export const inspectFleet = (
     (host) => host.intent?.membership === "candidate"
   );
   const baselineReady =
-    baseline?.intent?.availability === "always-on" && ready.has(baseline.id);
+    baseline?.intent?.availability === "always-on" &&
+    ready.has(baseline.id) &&
+    baseline.filesystems.every(
+      (fs) => fs.approvedUse !== "etcd-data" || fs.blockers.length === 0
+    );
   const noConflictingServers = hosts.every(
     (host) =>
       host.id === baseline?.id ||

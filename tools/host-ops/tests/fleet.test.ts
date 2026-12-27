@@ -157,6 +157,29 @@ describe("fleet profiles", () => {
     ]);
   });
 
+  it.each([
+    { blocker: "MISSING_MOUNT", mountStatus: "missing" },
+    { blocker: "WRONG_MOUNT", mountStatus: "wrong-mount" },
+  ])(
+    "holds the HA transition when the existing server has $blocker",
+    ({ blocker, mountStatus }) => {
+      const evidence = fixtureInput(ha);
+      const disk = { approvedUse: "etcd-data", filesystemId: "server-disk" };
+      Object.assign(requiredHost(evidence.inventory.hosts[0]), {
+        filesystems: [disk],
+      });
+      Object.assign(requiredHost(evidence.observed.hosts[0]), {
+        filesystems: [
+          { ...disk, freeBytes: 1024, localVolumeTies: [], mountStatus },
+        ],
+      });
+      const report = plan(privateFixture(evidence));
+      expect(report.hosts[0]?.blockers).toContain(blocker);
+      expect(report.quorum.profile).toBe("single-server-risk");
+      expect(report.onboarding.intendedServer.hostIds).toEqual([]);
+    }
+  );
+
   it("never routes an already registered candidate into a registration path or taint", () => {
     const evidence = fixtureInput(ha);
     Object.assign(requiredHost(evidence.observed.hosts[2]), {
