@@ -54,7 +54,7 @@ git clone https://github.com/gwkline/homelab.git && cd homelab
 
 Fetch the kubeconfig to the driver ([runbook-server-cluster.md](runbook-server-cluster.md) step 4) and confirm `kubectl get nodes` is Ready. For a standalone rebuild use the server's tailnet address. For the HA build, follow the server runbook to join the two additional servers, bring up the VIP, and enroll the agent.
 
-Set `ip`, `server-2`, `server-3`, and `api-vip` in `clusters/home/node/node.yaml` before applying the core set. For a standalone rebuild, repeat the server's DHCP reservation if HA addresses are not allocated. Leave `cni-ip` unchanged. The rebuild check (3.8) verifies the rendered policies cover all live API EndpointSlice addresses. After the core set, [roll out CoreDNS HA](runbook-server-cluster.md#apply-coredns-ha); for HA builds then [verify etcd quorum and VIP failover](runbook-server-cluster.md#verify-ha).
+Set `ip`, `server-2`, `server-3`, and `api-vip` in `clusters/home/node/node.yaml` before applying the core set. For a standalone rebuild, repeat the server's DHCP reservation if HA addresses are not allocated. The rebuild check (3.8) verifies the rendered policies cover all live API EndpointSlice addresses. After the core set, [roll out CoreDNS HA](runbook-server-cluster.md#apply-coredns-ha); for HA builds then [verify etcd quorum and VIP failover](runbook-server-cluster.md#verify-ha).
 
 ### 3.2 External Secrets Operator
 
