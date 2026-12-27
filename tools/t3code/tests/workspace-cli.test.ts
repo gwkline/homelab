@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -20,7 +21,7 @@ import { makeProcessFake, makeProcessScript } from "@homelab/process/fake";
 import { Process } from "@homelab/process/process";
 import { Deferred, Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
 import {
   decodeInitEnvironment,
@@ -52,6 +53,47 @@ beforeAll(() => {
 });
 
 afterAll(() => rmSync(root, { force: true, recursive: true }));
+
+it("keeps the executable Git askpass helper out of persistent scratch", async () => {
+  const dir = path.join(root, "askpass");
+  const home = path.join(dir, "home");
+  const scratch = path.join(home, ".t3/scratch");
+  const data = path.join(dir, "data");
+  mkdirSync(scratch, { recursive: true });
+  mkdirSync(data);
+  vi.stubEnv("TMPDIR", scratch);
+  vi.stubEnv("GIT_ASKPASS", "");
+  try {
+    await Effect.runPromise(
+      decodeInitEnvironment({
+        AGENT_STATE_LOCK: path.join(data, ".agent-state.lock"),
+        DATA_DIR: data,
+        GITHUB_TOKEN: "askpass-fixture",
+        HOME: home,
+        WORK_RESOURCE_GUARD: "1",
+        WORK_RESOURCE_SCOPE: "work",
+        WORK_SCRATCH_DIR: scratch,
+      }).pipe(
+        Effect.flatMap((settings) =>
+          initialiseWorkspace(settings, Effect.void)
+        ),
+        Effect.provide([
+          NodeServices.layer,
+          makeProcessFake(makeProcessScript()),
+        ])
+      )
+    );
+    const helper = process.env.GIT_ASKPASS ?? "";
+    expect(path.dirname(path.dirname(helper))).toBe(home);
+    expect(statSync(helper).mode % 0o1000).toBe(0o700);
+    expect(
+      execFileSync(helper, ["Password for fixture:"], { encoding: "utf-8" })
+    ).toBe("askpass-fixture\n");
+    expect(readdirSync(scratch)).toEqual([]);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
 
 it("allows Git clone and pull to exceed the default command timeout", async () => {
   const data = path.join(root, "repo-sync-data");

@@ -60,6 +60,7 @@ const RawEnvironment = Schema.Struct({
 
 export interface InitSettings {
   readonly dataDir: string;
+  readonly gitAskpassDirectory?: string | undefined;
   readonly homeDir: string;
   // The save lock is injectable so a test never has to claim the pod's fixed
   // path; the entrypoint decodes the same default the shell used.
@@ -92,6 +93,12 @@ export const decodeInitEnvironment = (
         : raw.HOME;
     return {
       dataDir: workspace.dataDir,
+      gitAskpassDirectory:
+        environment.WORK_RESOURCE_GUARD === "1" &&
+        environment.WORK_RESOURCE_SCOPE === "work" &&
+        environment.WORK_SCRATCH_DIR
+          ? homeDir
+          : undefined,
       homeDir,
       lockPath: raw.AGENT_STATE_LOCK || DEFAULT_AGENT_STATE_LOCK,
       stateDir: path.join(workspace.dataDir, AGENT_STATE_DIRECTORY),
@@ -236,7 +243,12 @@ export const initialiseWorkspace = <R>(
         GITHUB_TOKEN: reader.value,
       });
     }
-    const auth = yield* setupGitAuth(settings.workspace).pipe(
+    // The home root is container-local even when its .t3 subtree and /tmp
+    // are on the scratch PVC. A helper that embeds a token must not live there.
+    const auth = yield* setupGitAuth(
+      settings.workspace,
+      settings.gitAskpassDirectory
+    ).pipe(
       Effect.mapError(() =>
         initError("workspace", "cannot set up git authentication")
       )

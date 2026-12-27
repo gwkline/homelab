@@ -91,7 +91,8 @@ const resolveToken = (
   });
 
 export const setupGitAuth = (
-  settings: WorkspaceSettings
+  settings: WorkspaceSettings,
+  askpassDirectory?: string
 ): Effect.Effect<
   GitAuthSetup,
   WorkspaceError,
@@ -105,7 +106,10 @@ export const setupGitAuth = (
       return { environment: {} };
     }
     const askpass = yield* fs
-      .makeTempFile({ prefix: "homelab-git-askpass-" })
+      .makeTempFile({
+        directory: askpassDirectory,
+        prefix: "homelab-git-askpass-",
+      })
       .pipe(
         Effect.mapError(() =>
           workspaceError("io", "cannot create the git askpass helper")
