@@ -21,6 +21,11 @@ import { ChildProcess } from "effect/process";
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 
 import {
+  sandboxJobFixtureRbac,
+  sandboxJobProbePassed,
+  sandboxJobProbes,
+} from "../../deploy/policies/sandbox-job-fixtures.ts";
+import {
   canaryProbes,
   canaryYaml,
   permissionProbes,
@@ -511,6 +516,29 @@ const runCanary = Effect.fnUntraced(function* runCanary(
   }
 });
 
+const checkSandboxJobAdmission = Effect.fnUntraced(
+  function* checkSandboxJobAdmission(kube: KubeClient) {
+    yield* kube.read(APPLY, { stdin: sandboxJobFixtureRbac });
+    const jobProbes = yield* sandboxJobProbes.pipe(
+      Effect.mapError(() => fail("could not render sandbox Job fixtures"))
+    );
+    for (const probe of jobProbes) {
+      const result = yield* kube.bestEffort(
+        probe.args,
+        probe.stdin === undefined ? {} : { stdin: probe.stdin }
+      );
+      if (!sandboxJobProbePassed(probe, result)) {
+        return yield* fail(
+          `sandbox Job fixture ${probe.id} returned an unexpected admission result: ${result.stderr.trim() || result.stdout.trim()}`
+        );
+      }
+    }
+    yield* Console.log(
+      `  ok: ${jobProbes.length} sandbox Job admission fixtures`
+    );
+  }
+);
+
 const reportPrivateImages = Effect.fnUntraced(function* reportPrivateImages(
   kube: KubeClient
 ) {
@@ -689,7 +717,16 @@ export const runManifestSmoke = (
         yield* Console.log(
           "  applying the sandbox canary Job (purpose-built smoke fixture)"
         );
-        yield* kube.read(["apply", "-f", "-"], { stdin: canaryYaml });
+        yield* kube.read(
+          [
+            "apply",
+            "-f",
+            "-",
+            "--as=manifest-smoke-operator",
+            "--as-group=system:masters",
+          ],
+          { stdin: canaryYaml }
+        );
 
         yield* Console.log(
           "==> [6/7] ServiceAccount permission probes (kubectl auth can-i)"
@@ -699,6 +736,7 @@ export const runManifestSmoke = (
         }
 
         yield* Console.log("==> [7/7] runtime fixtures");
+        yield* checkSandboxJobAdmission(kube);
         yield* runCanary(
           kube,
           env.SMOKE_JOB_WAIT || "180s",

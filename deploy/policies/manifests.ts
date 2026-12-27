@@ -6,6 +6,7 @@ import type {
 export const canaryNodeTag = "24.22.3-bookworm-slim";
 export const canaryNodeImage =
   "docker.io/library/node@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54";
+const sandboxJobPolicy = "sandbox-job-admission";
 
 // A pod selected only by default-deny-egress must not reach any target.
 const egressCanary = (namespace: string): CronJobManifest => ({
@@ -494,6 +495,7 @@ export const manifests = {
         "networkpolicy.yaml",
         "kube-api-egress.yaml",
         "egress-canary.yaml",
+        "sandbox-job-admission.yaml",
       ],
     },
   ],
@@ -808,6 +810,131 @@ export const manifests = {
       },
       preemptionPolicy: "Never",
       value: -1000,
+    },
+  ],
+  "sandbox-job-admission.yaml": [
+    {
+      apiVersion: "admissionregistration.k8s.io/v1",
+      kind: "ValidatingAdmissionPolicy",
+      metadata: { name: sandboxJobPolicy },
+      spec: {
+        failurePolicy: "Fail",
+        matchConditions: [
+          { expression: "request.namespace == 'sandbox'", name: "sandbox" },
+          {
+            expression: "!('system:masters' in request.userInfo.groups)",
+            name: "not-break-glass",
+          },
+          {
+            expression:
+              "request.operation != 'UPDATE' || object.spec.template != oldObject.spec.template",
+            name: "new-or-changed-template",
+          },
+        ],
+        matchConstraints: {
+          resourceRules: [
+            {
+              apiGroups: ["batch"],
+              apiVersions: ["v1"],
+              operations: ["CREATE", "UPDATE"],
+              resources: ["jobs"],
+            },
+          ],
+        },
+        validations: [
+          {
+            expression: `(!has(variables.pod.hostPID) || !variables.pod.hostPID) &&
+(!has(variables.pod.hostIPC) || !variables.pod.hostIPC) &&
+(!has(variables.pod.hostNetwork) || !variables.pod.hostNetwork)`,
+            message:
+              "Sandbox Jobs cannot use hostPID, hostIPC, or hostNetwork.",
+          },
+          {
+            expression: `variables.containers.all(c, !has(c.ports) ||
+  c.ports.all(p, !has(p.hostPort) || p.hostPort == 0))`,
+            message: "Sandbox Jobs cannot use host ports.",
+          },
+          {
+            expression: `variables.volumes.all(v, has(v.emptyDir) || has(v.configMap) ||
+  has(v.downwardAPI) || has(v.projected) || has(v.secret))`,
+            message:
+              "Sandbox Jobs allow only emptyDir, configMap, downwardAPI, projected, or secret volumes; hostPath is forbidden.",
+          },
+          {
+            expression: `variables.volumes.all(v, !has(v.projected) ||
+  v.projected.sources.all(s, has(s.configMap) || has(s.downwardAPI) || has(s.secret)))`,
+            message:
+              "Sandbox Jobs allow only configMap, downwardAPI, or secret projections; ServiceAccount token projections are forbidden.",
+          },
+          {
+            expression: `variables.containers.all(c, !has(c.volumeMounts) ||
+  c.volumeMounts.all(m, !(m.name in variables.secretVolumes) || (has(m.readOnly) && m.readOnly)))`,
+            message: "Sandbox Jobs must mount secret volumes read-only.",
+          },
+          {
+            expression: `(!has(variables.pod.serviceAccountName) || variables.pod.serviceAccountName in ['', 'default']) &&
+(!has(variables.pod.serviceAccount) || variables.pod.serviceAccount in ['', 'default'])`,
+            message: "Sandbox Jobs can use only the default ServiceAccount.",
+          },
+          {
+            expression:
+              "has(variables.pod.automountServiceAccountToken) && !variables.pod.automountServiceAccountToken",
+            message:
+              "Sandbox Jobs must set automountServiceAccountToken: false.",
+          },
+          {
+            expression: `variables.containers.all(c, !has(c.securityContext) ||
+  ((!has(c.securityContext.privileged) || !c.securityContext.privileged) &&
+   (!has(c.securityContext.allowPrivilegeEscalation) || !c.securityContext.allowPrivilegeEscalation)))`,
+            message:
+              "Sandbox Jobs cannot use privileged mode or allow privilege escalation.",
+          },
+          {
+            expression: `variables.containers.all(c,
+  c.image.matches('^ghcr[.]io/gwkline/homelab/[a-z0-9._/-]+(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$'))`,
+            message:
+              "Sandbox Jobs must use SHA-256 digest-pinned images from ghcr.io/gwkline/homelab/.",
+          },
+          {
+            expression: `variables.containers.all(c, has(c.resources) && has(c.resources.limits) &&
+  'cpu' in c.resources.limits && 'memory' in c.resources.limits &&
+  quantity(c.resources.limits['cpu']).compareTo(quantity('0')) > 0 &&
+  quantity(c.resources.limits['memory']).compareTo(quantity('0')) > 0)`,
+            message:
+              "Sandbox Job containers must set positive CPU and memory limits.",
+          },
+          {
+            expression: `variables.containers.all(c, !has(c.resources) || !has(c.resources.limits) ||
+  (!('cpu' in c.resources.limits) || quantity(c.resources.limits['cpu']).compareTo(quantity('4')) <= 0) &&
+  (!('memory' in c.resources.limits) || quantity(c.resources.limits['memory']).compareTo(quantity('8Gi')) <= 0))`,
+            message:
+              "Sandbox Job container limits cannot exceed 4 CPU or 8 GiB of memory.",
+          },
+        ],
+        variables: [
+          { expression: "object.spec.template.spec", name: "pod" },
+          {
+            expression:
+              "variables.pod.containers + variables.pod.?initContainers.orValue([])",
+            name: "containers",
+          },
+          { expression: "variables.pod.?volumes.orValue([])", name: "volumes" },
+          {
+            expression: `variables.volumes.filter(v, has(v.secret) ||
+  (has(v.projected) && v.projected.sources.exists(s, has(s.secret)))).map(v, v.name)`,
+            name: "secretVolumes",
+          },
+        ],
+      },
+    },
+    {
+      apiVersion: "admissionregistration.k8s.io/v1",
+      kind: "ValidatingAdmissionPolicyBinding",
+      metadata: { name: sandboxJobPolicy },
+      spec: {
+        policyName: sandboxJobPolicy,
+        validationActions: ["Deny"],
+      },
     },
   ],
 } satisfies ManifestBundle;
