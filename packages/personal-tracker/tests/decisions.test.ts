@@ -76,6 +76,37 @@ it.effect(
     )
 );
 
+it.effect("proposes notice on the day it shares with renewal", () =>
+  withStore((store) =>
+    Effect.gen(function* () {
+      const item = yield* store.addItem(manual, {
+        ...common,
+        dedupeKey: "same-day",
+        kind: "renewal",
+        noticeDate: "2028-03-15",
+        renewalDate: "2028-03-15",
+      });
+      const onDate = yield* store.evaluateView(manual, now, "America/New_York");
+      expect(onDate.renewals[0]).toMatchObject({
+        noticeDate: "2028-03-15",
+        renewalDate: "2028-03-15",
+        urgency: "due",
+      });
+      expect(onDate.proposedReminders).toEqual([
+        expect.objectContaining({ itemId: item.id, reason: "renewal_notice" }),
+      ]);
+      const afterDate = yield* store.evaluateView(
+        manual,
+        "2028-03-16T16:00:00Z",
+        "America/New_York"
+      );
+      expect(afterDate.proposedReminders).toEqual([
+        expect.objectContaining({ itemId: item.id, reason: "renewal_due" }),
+      ]);
+    })
+  )
+);
+
 it.effect(
   "separates returns, outstanding refunds and warranties without verifying an overdue refund",
   () =>

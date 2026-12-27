@@ -95,7 +95,7 @@ const renewalDecision = (
   }
   const primary =
     noticeDate === undefined ||
-    (renewalDate !== undefined && renewalDate <= today)
+    (renewalDate !== undefined && renewalDate <= today && noticeDate !== today)
       ? renewal
       : notice;
   return {
