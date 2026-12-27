@@ -1,11 +1,151 @@
 import type { TrainingData, TrainingRun } from "@homelab/api/training";
 
+import { localTimestamp } from "../data/time.ts";
 import type { H } from "./training-state.ts";
 import { Table } from "./training-table.ts";
 import { wordDiff } from "./word-diff.ts";
 import type { DiffPart } from "./word-diff.ts";
 
 type Available = Extract<TrainingData, { _tag: "available" }>;
+
+const share = (rate: number | null) =>
+  rate === null ? "Not reported" : `${(rate * 100).toFixed(1)}%`;
+const time = (at: number) => localTimestamp(new Date(at).toISOString());
+
+export const AggregateComparison = (
+  h: H,
+  snapshot: NonNullable<Available["snapshot"]>
+) => {
+  const {
+    coverage,
+    freshness,
+    gateEvidence,
+    lineage,
+    outcomes,
+    shadowComparison: shadow,
+  } = snapshot;
+  const last = freshness.lastCompletedRunAt;
+  const { denominators } = outcomes;
+  const reduction = (
+    side: typeof outcomes | NonNullable<typeof shadow>["current"]
+  ) =>
+    `${side.inboxReductionCount} / ${side.inboxReductionDenominator} (${share(side.inboxReductionRate)})`;
+  return h.section
+    .attrs({ "aria-labelledby": "training-aggregate" })
+    .class("training-stack")
+    .children(
+      h.h2.attrs({ id: "training-aggregate" }).children("Email outcomes"),
+      freshness.status === "stale"
+        ? h.p
+            .attrs({ role: "status" })
+            .children("Email reconciliation results are stale.")
+        : null,
+      last === null
+        ? null
+        : h.p.children(
+            `Last successful sync: ${time(last)} · ${freshness.horizonDays}-day outcome horizon`
+          ),
+      h.p.children(
+        `Coverage: ${coverage.confirmedCount} of ${snapshot.sampleCount} eligible predictions (${share(coverage.coverageRate)}); ${coverage.pendingCount} pending, ${coverage.proxyCount} proxy outcomes.`
+      ),
+      h.p.children(
+        `Manual corrections consumed: ${snapshot.manualCorrectionsConsumed}`
+      ),
+      Table(
+        h,
+        "Reconciled totals",
+        ["Measure", "Result"],
+        [
+          [
+            "Missed replies",
+            `${outcomes.missedReplies} / ${denominators.actualResponds} confirmed replies`,
+          ],
+          [
+            "False archives",
+            `${outcomes.falseArchives} / ${denominators.autoArchivedProxies} auto-archive proxies`,
+          ],
+          ["Inbox restorations", String(outcomes.inboxRestorations)],
+          ["Inbox reduction", reduction(outcomes)],
+          [
+            "Scored respond predictions",
+            `${denominators.scoredRespondPredictions} / ${denominators.eligiblePredictions}`,
+          ],
+          ["Confirmed outcomes", String(denominators.confirmedOutcomes)],
+        ]
+      ),
+      shadow
+        ? h.div.class("training-stack").children(
+            h.p.children(
+              `Matched window: ${time(shadow.window.from)} – ${time(shadow.window.through)} · ${shadow.matchedEligibleCount} matched predictions`
+            ),
+            Table(
+              h,
+              "Current vs candidate",
+              [
+                "Measure",
+                `Current · ${shadow.current.modelVersion}`,
+                `Candidate · ${shadow.candidate.modelVersion}`,
+              ],
+              [
+                [
+                  "Missed replies",
+                  String(shadow.current.missedReplies),
+                  String(shadow.candidate.missedReplies),
+                ],
+                [
+                  "False archives",
+                  String(shadow.current.falseArchives),
+                  String(shadow.candidate.falseArchives),
+                ],
+                [
+                  "Inbox restorations",
+                  String(shadow.current.inboxRestorations),
+                  String(shadow.candidate.inboxRestorations),
+                ],
+                [
+                  "Inbox reduction",
+                  reduction(shadow.current),
+                  reduction(shadow.candidate),
+                ],
+                [
+                  "Missing scores",
+                  String(shadow.current.missingScores),
+                  String(shadow.candidate.missingScores),
+                ],
+              ]
+            ),
+            h.p.children(
+              `Paired baseline: ${shadow.pairedBaseline.passed ? "passed" : "not passed"} · ${shadow.pairedBaseline.count} pairs · lower bound ${shadow.pairedBaseline.lowerDelta ?? "not reported"} (minimum ${shadow.pairedBaseline.minDelta}).`
+            ),
+            shadow.blockReasons.length
+              ? h.p.children(`Blocked by: ${shadow.blockReasons.join(", ")}.`)
+              : null
+          )
+        : h.p.children(
+            "No current and candidate evaluation on the same window was reported."
+          ),
+      h.p.children("No training loss was reported for reconciliation."),
+      h.details.children(
+        h.summary.children("Artifact lineage and gate evidence"),
+        ...([lineage.current, lineage.candidate] as const).map(
+          (artifact) =>
+            artifact &&
+            h.p
+              .key(artifact.artifactId)
+              .children(
+                `${artifact.modelVersion} (${artifact.stage}): artifact ${artifact.artifactId}; parent ${artifact.parentArtifactId ?? "none"}; dataset ${artifact.datasetDigest}; spec ${artifact.specDigest}; revision ${artifact.gitSha}.`
+              )
+        ),
+        ...[...gateEvidence.frozen, ...gateEvidence.rolling].map((gate) =>
+          h.p
+            .key(`${gate.kind}/${gate.metric}`)
+            .children(
+              `${gate.kind} · ${gate.metric}: ${gate.status} · ${gate.count} samples (minimum ${gate.minSamples}) · lower bound ${gate.interval?.lower ?? "not reported"} (minimum ${gate.minLowerBound}).`
+            )
+        )
+      )
+    );
+};
 
 const verdict = (better: "higher" | "lower", delta: number) => {
   if (delta === 0) {
@@ -42,7 +182,13 @@ export const LossChart = (
   candidate: TrainingRun
 ) => {
   const all = [...serving.loss, ...candidate.loss];
-  if (all.length === 0) {
+  if (
+    all.length === 0 ||
+    serving.lossAvailable === false ||
+    candidate.lossAvailable === false ||
+    serving.loss.length === 0 ||
+    candidate.loss.length === 0
+  ) {
     return h.p.children("No loss history was reported for these runs.");
   }
   const top = Math.max(...all.map((point) => point.validation));

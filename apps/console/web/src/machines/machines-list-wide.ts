@@ -2,8 +2,18 @@ import type { MachinesWatch } from "@homelab/api/machines";
 import { DataTable } from "@homelab/design/DataTable";
 import { Status } from "@homelab/design/Status";
 import type { Machine } from "@homelab/domain/machine";
+import type { MachineFleetHost } from "@homelab/domain/machine-fleet";
 
 import { AppRoute } from "../registry/routes.ts";
+import {
+  availabilityOf,
+  drainingOf,
+  fleetRoleSummary,
+  gpuOf,
+  headroomOf,
+  lastSeenOf,
+  modelEligibilityOf,
+} from "./fleet-evidence.ts";
 import type { SortColumn } from "./machines-page-def.ts";
 import {
   MachinesMessage,
@@ -23,11 +33,12 @@ export const MachinesWideTable = MachinesPageDef.fragment(
         MachinesWatch["usageIssues"][number]
       >;
       readonly rows: readonly Machine[];
+      readonly inventory: ReadonlyMap<string, MachineFleetHost> | undefined;
       readonly sort: SortColumn;
       readonly dir: "asc" | "desc";
     }
   ) => {
-    const { usage, issues, rows, sort, dir } = props;
+    const { usage, issues, rows, sort, dir, inventory } = props;
     return h.div.class("machines-wide").children(
       DataTable(h, {
         caption: "Machines in this cluster",
@@ -42,6 +53,8 @@ export const MachinesWideTable = MachinesPageDef.fragment(
         empty: "No machines match.",
         onSortColumn: (key) => MachinesMessage.PressedSort({ column: key }),
         row: (rowH, { activate, row: machine }) => {
+          const host = inventory?.get(machine.name);
+          const headroom = headroomOf(host);
           const base = rowH.tr
             .key(machine.name)
             .attrs(activate === undefined ? {} : { "data-activate": "" });
@@ -58,12 +71,39 @@ export const MachinesWideTable = MachinesPageDef.fragment(
                 .children(machine.name)
             ),
             rowH.td.children(
-              Status(rowH, statusDataOf(machine), statusOf(machine))
+              Status(rowH, statusDataOf(machine), statusOf(machine)),
+              rowH.span
+                .class("fleet-secondary")
+                .children(`Seen: ${lastSeenOf(host)}`),
+              rowH.span
+                .class("fleet-secondary")
+                .children(`Drain: ${drainingOf(host)}`)
             ),
             rowH.td.children(UsageCell(rowH, machine, usage, issues, "cpu")),
             rowH.td.children(UsageCell(rowH, machine, usage, issues, "memory")),
             rowH.td.children(UsageCell(rowH, machine, usage, issues, "disk")),
-            rowH.td.children(machine.roles.join(", ") || "—")
+            rowH.td.children(
+              fleetRoleSummary(machine, inventory),
+              rowH.span
+                .class("fleet-secondary")
+                .children(
+                  `Availability: ${availabilityOf(host)} · Model: ${modelEligibilityOf(host)}`
+                ),
+              rowH.span
+                .class("fleet-secondary")
+                .children("Allocatable / Requested"),
+              rowH.span
+                .class("fleet-secondary")
+                .children(`CPU: ${headroom.cpu}`),
+              rowH.span
+                .class("fleet-secondary")
+                .children(`Memory: ${headroom.memory}`),
+              rowH.span
+                .class("fleet-secondary")
+                .children(
+                  `GPU: ${gpuOf(host).installed} · VRAM ${gpuOf(host).vram}`
+                )
+            )
           );
         },
         rowKey: (machine) => machine.name,

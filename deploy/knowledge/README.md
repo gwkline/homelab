@@ -2,13 +2,13 @@
 
 Two Deployments in `agents` over the `knowledge` database ([deploy/postgres](../postgres/README.md)), both running the `knowledge` image ([apps/knowledge](../../apps/knowledge/README.md)) with their own entrypoint:
 
-- `knowledge-ingest`: queue API (`/v1/ingest`, `/v1/ingest/version`, `/v1/sources`, `/v1/sync-jobs`) and a worker that fetches git sources or URLs, chunks, embeds, and upserts. Cluster-internal only. `/v1/ingest/version` publishes inline document content directly (the git-free path); the other event kinds still resolve content from their source.
+- `knowledge-ingest`: queue API (`/v1/ingest`, `/v1/ingest/version`, `/v1/backlog`, `/v1/sources`, `/v1/sync-jobs`) and a worker that fetches git sources or URLs, chunks, embeds, and upserts. Cluster-internal only. `/v1/ingest/version` publishes inline document content directly (the git-free path); the other event kinds still resolve content from their source.
 - `knowledge-retrieval`: `POST /v1/search` (BM25 + vector, RRF fusion, cited chunks), plus a passthrough to ingest so clients need one base URL. Exposed at `https://knowledge.<tailnet>`.
 
 ## Prerequisites
 
 - `pg-primary` is healthy with the `knowledge` database.
-- 1Password items `knowledge-db` and `knowledge-api-token` (contracts in `base/externalsecret.yaml`). Optionally `knowledge-search-token`, which allows search, source listing, GitHub source sync, and job lookup in `KNOWLEDGE_RETRIEVAL_SEARCH_NAMESPACE` (`personal` in the home deployment), but not raw ingestion or version publishing. A configured scoped token without a valid namespace fails startup rather than becoming cluster-wide. The `knowledge-db` password must match Secret `database/pg-primary-knowledge-owner`.
+- 1Password items `knowledge-db` and `knowledge-api-token` (contracts in `base/externalsecret.yaml`). Optionally `knowledge-search-token`, which allows search, source listing, GitHub source sync, and job lookup in `KNOWLEDGE_RETRIEVAL_SEARCH_NAMESPACE` (`personal` in the home deployment), but not raw ingestion, version publishing, or the personal backlog. A configured scoped token without a valid namespace fails startup rather than becoming cluster-wide. The `knowledge-db` password must match Secret `database/pg-primary-knowledge-owner`.
 - `github-token` in `agents` (for private git sources).
 
 ## Apply
@@ -39,4 +39,4 @@ Re-embed after a provider outage or model change by running `knowledge backfill`
 
 Remove a registered source with authenticated `DELETE /v1/corpora/<namespace>/sources/<id>`. This removes its registration and sync state and takes its live documents out of default search results.
 
-Both services go NotReady (`/readyz`) while Postgres is unreachable and reconnect on their own. Pool size and statement timeouts are set by `KNOWLEDGE_INGEST_PG_POOL_MAX`, `KNOWLEDGE_INGEST_STATEMENT_TIMEOUT_MS`, `KNOWLEDGE_PG_POOL_MAX`, and `KNOWLEDGE_TIMEOUT_MS` (retrieval's request deadline doubles as its statement timeout). Finished ingest jobs drop their document text, and after `KNOWLEDGE_INGEST_JOB_RETENTION_DAYS` (14) they are deleted, except each source's latest sync and failure.
+Both services go NotReady (`/readyz`) while Postgres is unreachable and reconnect on their own. Pool size and statement timeouts are set by `KNOWLEDGE_INGEST_PG_POOL_MAX`, `KNOWLEDGE_INGEST_STATEMENT_TIMEOUT_MS`, `KNOWLEDGE_PG_POOL_MAX`, and `KNOWLEDGE_TIMEOUT_MS` (retrieval's request deadline doubles as its statement timeout). Finished ingest jobs drop their document text, and after `KNOWLEDGE_INGEST_JOB_RETENTION_DAYS` (14) they are deleted, except each source's latest sync and failure and the `personal` namespace's `document-version` jobs, which are the [backlog](../../apps/knowledge/README.md#personal-backlog) audit trail.

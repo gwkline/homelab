@@ -14,6 +14,8 @@ export const deployerTargets = {
   "deploy/t3code-desktop/base": ["StatefulSet"],
   "deploy/work-t3code/base": ["StatefulSet"],
   "deploy/work-t3code-desktop/base": ["StatefulSet", "ConfigMap"],
+  // The Deployment mounts its API code from a hashed ConfigMap, so both ship.
+  "deploy/email-classifier/base": ["Deployment", "NetworkPolicy", "ConfigMap"],
 } satisfies TargetKinds;
 
 export const isDeployerTarget = (

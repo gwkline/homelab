@@ -19,7 +19,14 @@ import type {
   SourceKind,
 } from "./store.ts";
 
+/** Namespace of the personal backlog; its drained items are kept for audit. */
+export const PERSONAL_NAMESPACE = "personal";
+
 export const INGEST_TABLE = "ingest_job";
+
+/** Backlog rows are never pruned, so deleting their source removes them all,
+ * running ones too: one left behind would answer an identical resubmission. */
+const BACKLOG_JOB = `j.kind = 'document-version' AND j.namespace = '${PERSONAL_NAMESPACE}'`;
 export const SOURCE_TABLE = "ingest_source";
 export const DOCUMENT_TABLE = "ingest_document";
 export const MANIFEST_TABLE = "git_source_manifest";
@@ -218,17 +225,32 @@ RETURNING status`;
 /**
  * Deletes finished jobs older than `$1` days, except each source's latest
  * succeeded and dead job, which the source list reads for its last sync and
- * last error.
+ * last error, and personal backlog items, which are the audit trail.
  */
 export const PRUNE_FINISHED_SQL = `DELETE FROM ${INGEST_TABLE}
 WHERE status IN ('succeeded', 'dead')
   AND finished_at < now() - make_interval(days => $1)
+  AND NOT (kind = 'document-version' AND namespace = '${PERSONAL_NAMESPACE}')
   AND id <> ALL (ARRAY(
     SELECT DISTINCT ON (source_id, status) id FROM ${INGEST_TABLE}
     WHERE status IN ('succeeded', 'dead')
     ORDER BY source_id, status, finished_at DESC NULLS LAST, id
   ))
 RETURNING id`;
+
+/** Personal backlog items, newest first; null filters match everything. */
+export const LIST_BACKLOG_SQL = `SELECT id, source_id, status, attempts, error,
+  enqueued_at, finished_at,
+  payload #>> '{documentVersion,externalId}' AS external_id,
+  payload #>> '{documentVersion,provenance,path}' AS path,
+  payload #>> '{documentVersion,provenance,contentHash}' AS content_hash
+FROM ${INGEST_TABLE}
+WHERE kind = 'document-version' AND namespace = '${PERSONAL_NAMESPACE}'
+  AND ($1::text IS NULL OR source_id = $1)
+  AND ($2::text IS NULL OR payload #>> '{documentVersion,externalId}' = $2)
+  AND ($3::text IS NULL OR status = $3)
+ORDER BY enqueued_at DESC, id DESC
+LIMIT $4`;
 
 export const HEARTBEAT_SQL = `UPDATE ${INGEST_TABLE} SET heartbeat_at = now()
 WHERE id = ANY($1::text[]) AND worker_id = $2 AND status = 'running'`;
@@ -311,7 +333,8 @@ export const DELETE_SOURCE_SQL = `WITH removed AS (
 ), cleared AS (
   DELETE FROM ${INGEST_TABLE} j USING removed s
   WHERE j.source_id = s.source_id AND j.namespace = s.namespace
-    AND j.status IN ('succeeded', 'dead')
+    AND (j.status IN ('succeeded', 'dead')
+      OR ${BACKLOG_JOB})
 ), retired AS (
   UPDATE ${INGEST_TABLE} j
   SET status = 'dead', error = 'source deleted', finished_at = now(),
@@ -319,7 +342,7 @@ export const DELETE_SOURCE_SQL = `WITH removed AS (
     payload = payload #- '{documentVersion,content}'
   FROM removed s
   WHERE j.source_id = s.source_id AND j.namespace = s.namespace
-    AND j.status IN ('pending', 'retryable')
+    AND j.status IN ('pending', 'retryable') AND NOT (${BACKLOG_JOB})
 )
 SELECT source_id, (SELECT count(*)::int FROM tombstoned) AS documents_tombstoned
 FROM removed`;
