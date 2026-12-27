@@ -200,24 +200,6 @@ export const InMemoryWorkerQueue = Layer.effect(
           [...jobs.values()].some((entry) => holdsDevice(entry, id))
         ),
       listQueuedJobs: Effect.map(Ref.get(ref), queuedJobs),
-      requeue: Effect.fnUntraced(function* requeue(lease) {
-        const released = yield* Ref.modify(ref, (jobs) => {
-          const entry = jobs.get(lease.job.id);
-          return matchesLease(entry, lease)
-            ? [
-                true,
-                new Map(jobs).set(lease.job.id, {
-                  ...entry,
-                  status: "queued",
-                  workerId: null,
-                }),
-              ]
-            : [false, jobs];
-        });
-        if (!released) {
-          return yield* missingLease(lease);
-        }
-      }),
       recoverDeviceLease: Effect.fnUntraced(
         function* recoverDeviceLease(id, confirmation) {
           yield* validateRecovery(confirmation);
@@ -237,6 +219,24 @@ export const InMemoryWorkerQueue = Layer.effect(
           });
         }
       ),
+      requeue: Effect.fnUntraced(function* requeue(lease) {
+        const released = yield* Ref.modify(ref, (jobs) => {
+          const entry = jobs.get(lease.job.id);
+          return matchesLease(entry, lease)
+            ? [
+                true,
+                new Map(jobs).set(lease.job.id, {
+                  ...entry,
+                  status: "queued",
+                  workerId: null,
+                }),
+              ]
+            : [false, jobs];
+        });
+        if (!released) {
+          return yield* missingLease(lease);
+        }
+      }),
     });
   })
 );
@@ -323,15 +323,6 @@ export const PostgresWorkerQueue = Layer.effect(
         FROM model_worker_jobs WHERE status = 'queued' ORDER BY enqueued_at, id`,
         decodeJobs
       ).pipe(Effect.map((rows) => rows.map(({ data }) => data))),
-      requeue: Effect.fnUntraced(function* requeue(lease) {
-        const released =
-          yield* sql`UPDATE model_worker_jobs SET status = 'queued', worker_id = NULL
-        WHERE id = ${lease.job.id} AND status = 'leased' AND worker_id = ${deviceId(lease.worker)}
-          AND lease_generation = ${lease.generation}::bigint RETURNING id`;
-        if (released.length !== 1) {
-          return yield* missingLease(lease);
-        }
-      }),
       recoverDeviceLease: Effect.fnUntraced(
         function* recoverDeviceLease(id, confirmation) {
           yield* validateRecovery(confirmation);
@@ -341,6 +332,15 @@ export const PostgresWorkerQueue = Layer.effect(
           return recovered.length === 1;
         }
       ),
+      requeue: Effect.fnUntraced(function* requeue(lease) {
+        const released =
+          yield* sql`UPDATE model_worker_jobs SET status = 'queued', worker_id = NULL
+        WHERE id = ${lease.job.id} AND status = 'leased' AND worker_id = ${deviceId(lease.worker)}
+          AND lease_generation = ${lease.generation}::bigint RETURNING id`;
+        if (released.length !== 1) {
+          return yield* missingLease(lease);
+        }
+      }),
     });
   })
 );

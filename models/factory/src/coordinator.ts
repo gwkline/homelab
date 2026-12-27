@@ -54,6 +54,24 @@ interface DispatchResult<A> {
   readonly result: { readonly lease: WorkerLease; readonly value: A } | null;
 }
 
+const rejectedDispatch = (
+  diagnostics: readonly JobDispatch[],
+  jobId: string,
+  candidate: WorkerDispatch
+): DispatchResult<never> => ({
+  diagnostics: diagnostics.map((job) =>
+    job.jobId === jobId
+      ? {
+          ...job,
+          candidates: job.candidates.map((entry) =>
+            entry.workerId === candidate.workerId ? candidate : entry
+          ),
+        }
+      : job
+  ),
+  result: null,
+});
+
 interface WorkerCoordinatorShape {
   readonly enqueue: (job: WorkerJob) => Effect.Effect<boolean, QueueError>;
   readonly inspectDispatch: Effect.Effect<readonly JobDispatch[], QueueError>;
@@ -182,6 +200,7 @@ export const WorkerCoordinatorLive = Layer.effect(
             "Cannot verify the worker and its device lease; stop the job and confirm serving before recovery",
         });
       }
+      return worker;
     });
 
     const runNextWithDiagnostics: WorkerCoordinatorShape["runNextWithDiagnostics"] =
@@ -207,21 +226,7 @@ export const WorkerCoordinatorLive = Layer.effect(
                         workerId: lease.worker.id,
                       };
                 if (!candidate.eligible) {
-                  return {
-                    diagnostics: diagnostics.map((job) =>
-                      job.jobId === lease.job.id
-                        ? {
-                            ...job,
-                            candidates: job.candidates.map((entry) =>
-                              entry.workerId === candidate.workerId
-                                ? candidate
-                                : entry
-                            ),
-                          }
-                        : job
-                    ),
-                    result: null,
-                  };
+                  return rejectedDispatch(diagnostics, lease.job.id, candidate);
                 }
                 yield* requireHealthyLease(lease);
                 yield* Effect.uninterruptibleMask((restore) =>
@@ -231,7 +236,17 @@ export const WorkerCoordinatorLive = Layer.effect(
                     )
                   )
                 );
-                yield* requireHealthyLease(lease);
+                const ready = yield* requireHealthyLease(lease);
+                if (ready.gpuOccupied) {
+                  return rejectedDispatch(
+                    diagnostics,
+                    lease.job.id,
+                    describeWorker(ready, {
+                      eligible: false,
+                      reasons: ["GPU_OCCUPIED"],
+                    })
+                  );
+                }
                 const value = yield* run(lease);
                 return { diagnostics, result: { lease, value } };
               }),
@@ -253,7 +268,9 @@ export const WorkerCoordinatorLive = Layer.effect(
                 }
                 yield* requireHealthyLease(lease);
                 if (Exit.isSuccess(exit)) {
-                  return yield* queue.finish(lease, "succeeded");
+                  return yield* exit.value.result === null
+                    ? queue.requeue(lease)
+                    : queue.finish(lease, "succeeded");
                 }
                 yield* queue.finish(
                   lease,

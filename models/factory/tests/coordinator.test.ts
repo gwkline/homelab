@@ -330,6 +330,62 @@ it.effect(
 );
 
 it.effect(
+  "does not start a job when the GPU becomes occupied during serving pause",
+  () => {
+    const events: string[] = [];
+    const serving = Layer.effect(
+      ServingController,
+      Effect.gen(function* occupiedDuringPause() {
+        const inventory = yield* WorkerInventory;
+        return ServingController.of({
+          ...pauseResumeLog(events),
+          pause: (id) =>
+            pauseResumeLog(events)
+              .pause(id)
+              .pipe(
+                Effect.andThen(inventory.setGpuOccupied(id, true)),
+                Effect.orDie,
+                Effect.asVoid
+              ),
+        });
+      })
+    ).pipe(Layer.provide(InMemoryWorkerInventory));
+    return Effect.gen(function* testOccupiedGpu() {
+      const coordinator = yield* WorkerCoordinator;
+      const queue = yield* WorkerQueue;
+      const worker = yield* enroll();
+      yield* coordinator.enqueue(mlx);
+      expect(
+        yield* coordinator.runNextWithDiagnostics(() =>
+          Effect.die("unexpected dispatch")
+        )
+      ).toMatchObject({
+        diagnostics: [{ candidates: [{ reasons: ["GPU_OCCUPIED"] }] }],
+        result: null,
+      });
+      expect(events).toEqual([
+        `pause:${worker.physicalDeviceId}`,
+        `resume:${worker.physicalDeviceId}`,
+      ]);
+      expect(yield* queue.isDeviceLeased(worker.physicalDeviceId)).toBe(false);
+      expect(yield* queue.listQueuedJobs).toEqual([mlx]);
+    }).pipe(
+      Effect.provide(
+        WorkerCoordinatorLive.pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(
+              InMemoryWorkerQueue,
+              InMemoryWorkerInventory,
+              serving
+            )
+          )
+        )
+      )
+    );
+  }
+);
+
+it.effect(
   "does not release an offline worker's lease or accept a late finish after recovery",
   () => {
     const events: string[] = [];
