@@ -692,7 +692,7 @@ const PHASE_GUIDANCE: Readonly<
     checks: [
       "etcdctl member list and endpoint health --cluster with --command-timeout=5s.",
       "ip -4 addr show on each server for a single VIP holder.",
-      "kubectl -n kube-system get pods -l k8s-app=kube-dns -o wide",
+      "KUBECONFIG=~/kubeconfig-homelab kubectl -n kube-system get pods -l k8s-app=kube-dns -o wide",
     ],
     forbidden: [
       "Do not switch clients to the VIP or call this HA until postflight passes.",

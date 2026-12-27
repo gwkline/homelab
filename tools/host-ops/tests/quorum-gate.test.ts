@@ -405,6 +405,18 @@ describe("quorum gate", () => {
     }
   });
 
+  it("names the homelab kubeconfig on unverified-cluster checks", () => {
+    const { report } = run(({ evidence }) => {
+      evidence.network.vipReadyz = "failed";
+    });
+    expect(report.phase).toBe("three-members-unverified");
+    for (const check of report.operatorChecks) {
+      if (check.includes("kubectl")) {
+        expect(check).toContain("KUBECONFIG=~/kubeconfig-homelab kubectl");
+      }
+    }
+  });
+
   it("cannot spawn processes, write files or reach the network", () => {
     const source = path.resolve(import.meta.dirname, "../src");
     for (const file of readdirSync(source).filter((name) =>
