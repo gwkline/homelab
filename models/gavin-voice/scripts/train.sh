@@ -24,5 +24,11 @@ cd "$GAVIN_VOICE_LOCAL"
 sed "s|__GAVIN_VOICE_LOCAL__|.|g" \
   "$HERE/configs/lora_config.template.yaml" > "$ADAPTER/lora_config.yaml"
 printf 'Training output: %s\n' "$ADAPTER"
-exec ./venv/bin/mlx_lm.lora -c "$ADAPTER/lora_config.yaml" --train \
+./venv/bin/mlx_lm.lora -c "$ADAPTER/lora_config.yaml" --train \
   --adapter-path "$ADAPTER" 2>&1 | tee -a "$GAVIN_VOICE_LOCAL/logs/train.log"
+
+if [ "${POST_TRAIN_EVAL:-1}" != 0 ]; then
+  name="$(basename "$ADAPTER")"
+  TAG="${TAG:-${name#adapter_}}"
+  make -C "$HERE" eval-sweep GAVIN_VOICE_LOCAL="$GAVIN_VOICE_LOCAL" ADAPTER="$ADAPTER" TAG="$TAG"
+fi

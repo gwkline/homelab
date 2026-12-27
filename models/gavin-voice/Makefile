@@ -8,11 +8,10 @@ ADAPTER ?= $(GAVIN_VOICE_LOCAL)/checkpoints/adapter_v3-valbest
 ARCHIVE_ADAPTER ?= $(GAVIN_VOICE_LOCAL)/checkpoints/adapter_v5-valbest
 BASE_MODEL ?= $(GAVIN_VOICE_LOCAL)/models/Qwen2.5-7B-Instruct-4bit
 MERGED ?= $(GAVIN_VOICE_LOCAL)/models/gavin-voice-merged-v3
-TAG ?= v2
 PORT ?= 8931
 ARCHIVE_PORT ?= 8932
 
-.PHONY: setup bootstrap-key instructions extract-blog leak-check train merge eval serve serve-archive
+.PHONY: setup bootstrap-key instructions extract-blog leak-check train merge eval eval-sweep serve serve-archive
 
 ## Create the (gitignored, outside-repo) venv and download the base model.
 setup:
@@ -38,7 +37,8 @@ leak-check:
 
 ## Train the LoRA adapter (renders configs/lora_config.template.yaml).
 train:
-	GAVIN_VOICE_LOCAL="$(GAVIN_VOICE_LOCAL)" bash "$(MAKEFILE_DIR)scripts/train.sh"
+	GAVIN_VOICE_LOCAL="$(GAVIN_VOICE_LOCAL)" TAG="$(TAG)" POST_TRAIN_EVAL="$(POST_TRAIN_EVAL)" \
+	  bash "$(MAKEFILE_DIR)scripts/train.sh"
 
 ## Fuse base + adapter into a standalone model on disk (never committed).
 merge:
@@ -47,7 +47,16 @@ merge:
 
 ## Run the full eval harness (generations, perplexity, judge) and write reports.
 eval:
-	$(PY) $(MAKEFILE_DIR)evals/eval.py --adapter $(ADAPTER) --tag $(TAG)
+	$(PY) $(MAKEFILE_DIR)evals/eval.py --adapter $(ADAPTER) --tag $(or $(TAG),v2)
+
+## Evaluate the primary holdout and compare the saved aggregates to the latest baseline.
+eval-sweep:
+	@test -n "$(TAG)" || { echo "eval-sweep requires TAG=<adapter version>" >&2; exit 2; }
+	GAVIN_VOICE_LOCAL="$(GAVIN_VOICE_LOCAL)" "$(PY)" "$(MAKEFILE_DIR)evals/eval.py" \
+	  --adapter "$(ADAPTER)" --tag "$(TAG)" --skip-base --commit $(EVAL_ARGS)
+	node "$(MAKEFILE_DIR)scripts/eval-diff.ts" --tag "$(TAG)" \
+	  --results-dir "$(MAKEFILE_DIR)evals/results" \
+	  --out "$(GAVIN_VOICE_LOCAL)/evals/results-$(TAG)/summary.md"
 
 ## Serve the merged model as a local OpenAI-compatible API (see SERVING.md).
 serve:
