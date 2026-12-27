@@ -105,6 +105,7 @@ spec:
             capabilities:
               drop:
                 - ALL
+            readOnlyRootFilesystem: true
             runAsNonRoot: true
             runAsUser: 1000
           volumeMounts:
@@ -116,6 +117,8 @@ spec:
             - mountPath: /secrets
               name: github-token
               readOnly: true
+            - mountPath: /tmp
+              name: tmp
       initContainers:
         - command:
             - sh
@@ -158,6 +161,7 @@ spec:
             capabilities:
               drop:
                 - ALL
+            readOnlyRootFilesystem: true
             runAsNonRoot: true
             runAsUser: 1000
           volumeMounts:
@@ -166,6 +170,8 @@ spec:
             - mountPath: /secrets
               name: github-token
               readOnly: true
+            - mountPath: /tmp
+              name: skills-sync-tmp
       securityContext:
         fsGroup: 1000
         fsGroupChangePolicy: OnRootMismatch
@@ -190,6 +196,11 @@ spec:
         - configMap:
             name: hermes-cluster-guide
           name: guide
+        - emptyDir:
+            sizeLimit: 256Mi
+          name: skills-sync-tmp
+        - emptyDir: {}
+          name: tmp
   volumeClaimTemplates:
     - metadata:
         name: data
