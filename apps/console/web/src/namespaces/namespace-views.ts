@@ -73,11 +73,6 @@ export const NamespaceDetail = <M>(h: Html.H<M>, row: NamespaceRow) => {
         row.pods === 0
           ? h.p.children("No pods observed.")
           : PodActivity(h, row),
-        row.pods
-          ? h.p.children(
-              "Ready counts pods with all containers ready. Pending and failed are separate phase counts."
-            )
-          : null,
         h.a
           .attrs({ href: AppRoute.Pods.href({ search }) })
           .children("Browse pods")

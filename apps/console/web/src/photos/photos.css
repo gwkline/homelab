@@ -91,17 +91,11 @@
 }
 
 .photos-album > .photos-image,
-.photos-album-empty {
+.photos-album-placeholder {
   aspect-ratio: 4 / 3;
   block-size: auto;
   border-radius: var(--r-md);
   background: var(--sunken);
-}
-
-.photos-album-empty {
-  display: grid;
-  place-items: center;
-  color: var(--fg-muted);
 }
 
 .photos-album > span:last-child {

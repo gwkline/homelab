@@ -48,15 +48,7 @@ const ReasonCounts = Page.fragment(
               })
               .children(
                 h.span.children(reasonLabels[reason]),
-                h.strong.children(String(count)),
-                h.span
-                  .class("issue-rail")
-                  .attrs({ "aria-hidden": "true" })
-                  .children(
-                    h.span.style({
-                      width: `${(100 * count) / issues.length}%`,
-                    })
-                  )
+                h.strong.children(String(count))
               );
           })
       );
@@ -133,15 +125,7 @@ const Issues = Page.fragment(
                       )
                   )
                 )
-              ),
-        h.details
-          .class("issues-scope")
-          .children(
-            h.summary.children("About issue signals"),
-            h.p.children(
-              "Each instance appears once under its most specific symptom. Restart counts alone do not mean an instance is failing."
-            )
-          )
+              )
       ),
       layout: "inspector",
       notice: live

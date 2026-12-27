@@ -17,11 +17,6 @@ const generateLabel = (model: State) => {
 export const VoicePlayground = (h: H, model: State) =>
   h.section.attrs({ "aria-labelledby": "training-voice" }).children(
     h.h2.attrs({ id: "training-voice" }).children("Draft in Gavin’s voice"),
-    h.p
-      .class("muted")
-      .children(
-        "Compare the same prompt in both voices. Prompts and drafts aren’t saved."
-      ),
     h.form
       .class("training-stack")
       .on("submit", () => Messages.Generate(), { preventDefault: true })

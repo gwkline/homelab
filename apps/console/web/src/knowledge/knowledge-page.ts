@@ -178,17 +178,20 @@ const Page = KnowledgePageDef.make({
               )
             ),
             model.query === ""
-              ? h.div.class("knowledge-examples").children(
-                  h.span.children("Try"),
-                  ...["Backups", "Network access", "Deployments"].map((value) =>
-                    Button(h, {
-                      label: value,
-                      onClick: { _tag: "DraftChanged", value },
-                      size: "sm",
-                      variant: "ghost",
-                    })
+              ? h.div
+                  .attrs({ "aria-label": "Example searches", role: "group" })
+                  .class("knowledge-examples")
+                  .children(
+                    ...["Backups", "Network access", "Deployments"].map(
+                      (value) =>
+                        Button(h, {
+                          label: value,
+                          onClick: { _tag: "DraftChanged", value },
+                          size: "sm",
+                          variant: "ghost",
+                        })
+                    )
                   )
-                )
               : null
           ),
         h.p
