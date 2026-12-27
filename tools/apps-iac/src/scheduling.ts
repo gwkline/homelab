@@ -3,7 +3,7 @@ import type {
   SchedulingPolicy,
 } from "@homelab/domain/scheduling";
 
-import { entries, fields, namespace, podTemplate } from "./durability.ts";
+import { fields, namespace, podTemplate } from "./durability.ts";
 import type { KubeObject } from "./objects.ts";
 import {
   add,
