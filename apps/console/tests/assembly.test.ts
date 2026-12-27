@@ -167,6 +167,7 @@ describe("the assembled console server", () => {
           for (const path of [
             "/rpc/",
             "/rpc/logs",
+            "/rpc/overview-evidence",
             "/%72pc",
             "/rpc?format=ndjson",
             "//rpc",
@@ -190,6 +191,17 @@ describe("the assembled console server", () => {
                 "tailscale-user-login": "gavin@example.com",
               },
               "/rpc?format=ndjson"
+            ),
+            101
+          );
+          assert.equal(
+            yield* websocketHandshake(
+              48_791,
+              {
+                "sec-fetch-site": "same-origin",
+                "tailscale-user-login": "gavin@example.com",
+              },
+              "/rpc/overview-evidence"
             ),
             101
           );
