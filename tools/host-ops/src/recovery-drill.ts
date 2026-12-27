@@ -390,6 +390,12 @@ export const runRecoveryDrill = (
       "workloads",
       Effect.gen(function* workloadsStage() {
         yield* runKubectlChecked(["apply", "-k", "clusters/home"], repoRoot);
+        // The deployer keeps these Deployments too, so they must have their
+        // secrets before its first pass can succeed.
+        yield* runKubectlChecked(
+          ["apply", "-k", "deploy/knowledge/base"],
+          repoRoot
+        );
         const ghToken = yield* proc
           .run({
             args: [

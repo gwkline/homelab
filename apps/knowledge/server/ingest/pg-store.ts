@@ -21,6 +21,7 @@ import {
   FAIL_SQL,
   HEARTBEAT_SQL,
   JOB_BY_ID_SQL,
+  LIST_BACKLOG_SQL,
   PING_SQL,
   PRUNE_FINISHED_SQL,
   PUBLISH_DOCUMENT_SQL,
@@ -39,6 +40,8 @@ import {
 } from "./queue.ts";
 import { githubSyncRepositoryUrl } from "./source-url.ts";
 import type {
+  BacklogFilter,
+  BacklogItem,
   ClaimedJob,
   ClaimRequest,
   DeleteSourceResult,
@@ -56,6 +59,7 @@ import type {
   SourceStatus,
 } from "./store.ts";
 import {
+  BacklogItemSchema,
   ClaimRequestSchema,
   DocumentJobPayloadSchema,
   DocumentPayloadSchema,
@@ -68,6 +72,7 @@ import {
   JobStateSchema,
   SourceKindSchema,
   SourceNotFoundError,
+  sourceKindForVersion,
   StoreUnavailableError,
 } from "./store.ts";
 
@@ -532,12 +537,12 @@ export class PgIngestStore implements IngestStore {
     if (!options.requireRegisteredSource) {
       await runQuery(this.query, SOURCE_INSERT_IF_MISSING_SQL, [
         id,
-        version.source === "git" ? "github" : "url",
+        sourceKindForVersion(version.source),
         version.namespace,
         null,
         provenanceRef(version.provenance),
         version.url ?? null,
-        version.externalId,
+        version.source === "file" ? null : version.externalId,
       ]);
     }
     return await this.enqueueJob({
@@ -698,6 +703,42 @@ export class PgIngestStore implements IngestStore {
       sources.push(source.success);
     }
     return sources;
+  }
+
+  async listBacklog(filter: BacklogFilter): Promise<BacklogItem[]> {
+    const rows = await runQuery(this.query, LIST_BACKLOG_SQL, [
+      filter.sourceId ?? null,
+      filter.externalId ?? null,
+      filter.status ?? null,
+      filter.limit,
+    ]);
+    return rows.map((row, index) => {
+      const item = decode(
+        BacklogItemSchema,
+        {
+          attempts: row["attempts"],
+          contentHash: row["content_hash"],
+          error: row["error"],
+          externalId: row["path"] ?? row["external_id"],
+          finishedAt:
+            row["finished_at"] === null
+              ? null
+              : new Date(row["finished_at"] as Date | string).toISOString(),
+          jobId: row["id"],
+          sourceId: row["source_id"],
+          status: row["status"],
+          submittedAt: new Date(
+            row["enqueued_at"] as Date | string
+          ).toISOString(),
+        },
+        "row",
+        `backlog row ${index}`
+      );
+      if (Result.isFailure(item)) {
+        throw item.failure;
+      }
+      return item.success;
+    });
   }
 
   async pruneFinished(retentionDays: number): Promise<number> {

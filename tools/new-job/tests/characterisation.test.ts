@@ -13,8 +13,7 @@ import { renderManifest } from "../src/yaml.ts";
 
 const MAIN = path.join(import.meta.dirname, "../src/main.ts");
 
-// Captured verbatim from the retired `scripts/new-job.sh --print smoke-test 'echo hello'`.
-// Pins the rendered Job contract so regressions cannot slip in after removing the shell script.
+// Pins the rendered Job contract, including the sandbox admission requirements.
 const LEGACY_PRINT_GOLDEN = `apiVersion: batch/v1
 kind: Job
 metadata:
@@ -39,7 +38,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: job
-          image: ghcr.io/gwkline/homelab/ops:latest
+          image: ghcr.io/gwkline/homelab/ops@sha256:2b1362230dd7bf2d3d86d4c871d39f5a9b84260fcbd37d91f3e5efe279ca3ee7
           securityContext:
             runAsNonRoot: true
             runAsUser: 1000
@@ -66,6 +65,7 @@ spec:
               cpu: "500m"
               memory: 1Gi
             limits:
+              cpu: "4"
               memory: 4Gi
       volumes:
         - name: data
@@ -102,7 +102,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: job
-          image: ghcr.io/gwkline/homelab/ops:latest
+          image: ghcr.io/gwkline/homelab/ops@sha256:2b1362230dd7bf2d3d86d4c871d39f5a9b84260fcbd37d91f3e5efe279ca3ee7
           securityContext:
             runAsNonRoot: true
             runAsUser: 1000
@@ -129,6 +129,7 @@ spec:
               cpu: "500m"
               memory: 1Gi
             limits:
+              cpu: "4"
               memory: 4Gi
       volumes:
         - name: data
@@ -154,9 +155,12 @@ const invoke = (args: readonly string[]) => {
   };
 };
 
-it("matches the legacy --print golden manifest for the default repo", () => {
+it("matches the --print golden manifest for the default repo", () => {
   assert.equal(DEFAULT_REPO, "gwkline/homelab");
-  assert.equal(OPS_IMAGE, "ghcr.io/gwkline/homelab/ops:latest");
+  assert.equal(
+    OPS_IMAGE,
+    "ghcr.io/gwkline/homelab/ops@sha256:2b1362230dd7bf2d3d86d4c871d39f5a9b84260fcbd37d91f3e5efe279ca3ee7"
+  );
   assert.equal(
     jobCommand(DEFAULT_REPO, "echo hello"),
     "cd /data/repos/homelab || exit 1\necho hello"
@@ -168,7 +172,7 @@ it("matches the legacy --print golden manifest for the default repo", () => {
   assert.deepEqual(parse(result.stdout), parse(LEGACY_PRINT_GOLDEN));
 });
 
-it("matches the legacy --print golden for --repo and multiline commands", () => {
+it("matches the --print golden for --repo and multiline commands", () => {
   const result = invoke([
     "--print",
     "--repo",
