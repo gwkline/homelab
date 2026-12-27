@@ -50,7 +50,6 @@ const diskFindings = (state: string | undefined): Finding[] =>
   state === "pressure"
     ? [
         {
-          action: "Free up space",
           detail: "Less than 25% free · Pause imports",
           href: "#photos-heading",
           kind: "Photos",

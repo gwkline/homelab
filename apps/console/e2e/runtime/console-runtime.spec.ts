@@ -69,13 +69,15 @@ test("tailnet-authenticated browser reads projected Machines and Services", asyn
     name: /kubernetes default ClusterIP/u,
   });
   await expect(kubernetes).toBeVisible();
-  await expect(kubernetes).toContainText("443/TCP");
   await expect(page.locator("body")).not.toContainText(
     /apiVersion|metadata|resourceVersion/u
   );
   await expect(page.locator("body")).not.toContainText(
     /secret data|bearer token/iu
   );
+
+  await page.goto(`${baseUrl}/services/default/kubernetes`);
+  await expect(page.locator(".service-facts").first()).toContainText("443/TCP");
 
   await page.goto(`${baseUrl}/jobs`);
   await expectJobsInventoryState(page, "live", "live");

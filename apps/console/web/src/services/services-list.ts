@@ -7,8 +7,6 @@ import { AppRoute } from "../registry/routes.ts";
 import { ServiceIngressRouteMap } from "./service-ingress-map.ts";
 import { serviceReadiness } from "./service-readiness.ts";
 import {
-  addressText,
-  declaredPorts,
   emptyResultText,
   freshness,
   podStatusLabel,
@@ -120,9 +118,7 @@ export const ServiceList = Page.fragment(
                   .children(column[0]?.toUpperCase() + column.slice(1))
               )
           ),
-          ...["Addresses", "Ports", "Instances"].map((label) =>
-            h.th.attrs({ scope: "col" }).children(label)
-          )
+          h.th.attrs({ scope: "col" }).children("Instances")
         )
       ),
       h.tbody.children(
@@ -146,12 +142,6 @@ export const ServiceList = Page.fragment(
               .attrs({ "data-label": "Namespace" })
               .children(service.namespace),
             h.td.attrs({ "data-label": "Type" }).children(service.type),
-            h.td
-              .attrs({ "data-label": "Addresses" })
-              .children(addressText(service)),
-            h.td
-              .attrs({ "data-label": "Ports" })
-              .children(declaredPorts(service)),
             h.td
               .attrs({ "data-label": "Instances" })
               .children(Status(h, kind, label))

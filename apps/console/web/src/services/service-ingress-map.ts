@@ -124,7 +124,6 @@ const Branch = Page.fragment(
           .children(
             h.li.children(
               h.strong.children(route.path ?? "Default backend"),
-              h.span.children(route.pathType ?? "Default rule"),
               warning && !(service && warning === readiness.label)
                 ? h.strong.class("route-flag").children(warning)
                 : null
@@ -172,7 +171,7 @@ export const ServiceIngressRouteMap = Page.fragment(
                   `${warnings} ${warnings === 1 ? "route needs" : "routes need"} review. `
                 )
             : null,
-          "Configured paths and matching instances. Traffic and public access haven’t been tested."
+          "Traffic and public access haven’t been tested."
         ),
         availability && entries.length > 0
           ? h.p.attrs({ role: "status" }).children(availability)

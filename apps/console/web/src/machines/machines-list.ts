@@ -7,7 +7,6 @@ import { Effect, Schema } from "effect";
 import { Mount } from "effect/ui";
 
 import type { Reading } from "../data/reading.ts";
-import { AppRoute } from "../registry/routes.ts";
 import { MachinesNarrowList } from "./machines-list-narrow.ts";
 import { MachinesWideTable } from "./machines-list-wide.ts";
 import type { SortColumn } from "./machines-page-def.ts";
@@ -137,14 +136,6 @@ export const listBodyFragment = MachinesPageDef.fragment(
               : h.p
                   .class("muted")
                   .children(streamLabelOf(watch, reading.state)),
-            h.p
-              .class("machine-claim-note")
-              .children(
-                "Several volumes can share one disk. ",
-                h.a
-                  .attr("href", AppRoute.Storage.href())
-                  .children("Check host storage")
-              ),
             MachinesNarrowList(h, {
               currentPage,
               filter: view.filter,
@@ -160,7 +151,6 @@ export const listBodyFragment = MachinesPageDef.fragment(
               rows,
               sort: view.sort,
               usage,
-              watch,
             })
           ),
       view.page === canonicalPage
