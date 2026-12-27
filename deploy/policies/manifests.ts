@@ -493,7 +493,6 @@ export const manifests = {
         "priorityclasses.yaml",
         "networkpolicy.yaml",
         "kube-api-egress.yaml",
-        "work-docker-egress.yaml",
         "egress-canary.yaml",
       ],
     },
@@ -809,48 +808,6 @@ export const manifests = {
       },
       preemptionPolicy: "Never",
       value: -1000,
-    },
-  ],
-  "work-docker-egress.yaml": [
-    {
-      apiVersion: "networking.k8s.io/v1",
-      kind: "NetworkPolicy",
-      metadata: {
-        labels: {
-          "homelab.gwkline.io/work-docker-egress": "true",
-        },
-        name: "work-docker-egress",
-        namespace: "work",
-      },
-      spec: {
-        egress: [
-          {
-            ports: [
-              {
-                port: 2376,
-                protocol: "TCP",
-              },
-              {
-                port: 2377,
-                protocol: "TCP",
-              },
-            ],
-            to: [
-              {
-                ipBlock: {
-                  cidr: "127.0.0.1/32",
-                },
-              },
-            ],
-          },
-        ],
-        podSelector: {
-          matchLabels: {
-            app: "work-t3code",
-          },
-        },
-        policyTypes: ["Egress"],
-      },
     },
   ],
 } satisfies ManifestBundle;

@@ -13,14 +13,14 @@ import { Effect, FileSystem, Schema } from "effect";
 import type { Layer } from "effect";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { DESKTOP_POD, GIB } from "../config.ts";
+import { DESKTOP_POD, GIB, readConfig } from "../config.ts";
 import type { Config } from "../config.ts";
 import { checkStoragePaths } from "../desktop-storage.ts";
 // @effect-diagnostics asyncFunction:off
 import { hostError } from "../error.ts";
 import { hostLayer } from "../host.ts";
 import { checked, grantTraversal } from "../install.ts";
-import { appArmorProfile, guest, network, vmUnit } from "../render.ts";
+import { appArmorProfile, guest, json, network, vmUnit } from "../render.ts";
 import {
   approvedPod,
   available,
@@ -28,6 +28,7 @@ import {
   mount,
   refreshRules,
   reset,
+  watch,
 } from "../runtime.ts";
 
 let directory: string;
@@ -50,12 +51,14 @@ const fixture = (): Config => ({
   disk_gib: 32,
   docker_key_sha256: "1".repeat(64),
   docker_version: "5:29.10.0-1~ubuntu.24.04~noble",
+  host_reserve_gib: 35,
   instance_id: "fixture",
   local_ips: ["127.0.0.1", "192.168.1.2"],
   memory_mib: 8192,
   mount: directory,
-  node: "agent-1",
-  pod_cidr: "10.42.0.0/24",
+  node: "gkline-desktop",
+  pod_cidr: "10.42.1.0/24",
+  pod_name: DESKTOP_POD,
   ports: { "18080": 40_000 },
   server_ca: join(directory, "authority/server/ca.pem"),
   server_cert: join(directory, "authority/server/cert.pem"),
@@ -87,10 +90,6 @@ const desktop = (): Config & {
 } => ({
   ...fixture(),
   disk_gib: 64,
-  host_reserve_gib: 35,
-  node: "gkline-desktop",
-  pod_cidr: "10.42.1.0/24",
-  pod_name: DESKTOP_POD,
   ssh_host_private_key: join(directory, "authority/server/hostkey"),
   ssh_host_public_key: join(directory, "authority/server/hostkey.pub"),
   ssh_port: 2222,
@@ -99,11 +98,8 @@ const desktop = (): Config & {
 
 const pod = (config: Config, ip: string) => ({
   metadata: {
-    labels: {
-      app:
-        config.pod_name === DESKTOP_POD ? "work-t3code-desktop" : "work-t3code",
-    },
-    name: config.pod_name ?? "work-t3code-0",
+    labels: { app: "work-t3code-desktop" },
+    name: config.pod_name,
   },
   spec: { automountServiceAccountToken: false, nodeName: config.node },
   status: {
@@ -114,6 +110,40 @@ const pod = (config: Config, ip: string) => ({
 });
 
 describe("host runtime safety", () => {
+  it("requires explicit desktop identity before installation or watching", async () => {
+    const config = desktop();
+    const path = join(directory, "config.json");
+    await writeFile(path, json(config));
+    await expect(run(readConfig(path))).resolves.toEqual({
+      config,
+      text: json(config),
+    });
+    await expect(run(watch(config))).rejects.toThrow(config.watch_ca);
+
+    const retired = {
+      ...pod(config, "10.42.1.7"),
+      metadata: { labels: { app: "work-t3code" }, name: "work-t3code-0" },
+    };
+    for (const name of [undefined, "work-t3code-0"]) {
+      const { pod_name: _podName, ...rest } = config;
+      const invalid = name === undefined ? rest : { ...rest, pod_name: name };
+      await writeFile(path, json(invalid));
+      await expect(run(readConfig(path))).rejects.toThrow(
+        "invalid private VM configuration"
+      );
+      const unchecked = invalid as Config;
+      await expect(run(checked(unchecked))).rejects.toThrow(
+        "invalid work pod identity"
+      );
+      await expect(run(watch(unchecked))).rejects.toThrow(
+        "invalid work pod identity"
+      );
+      expect(approvedPod(unchecked, retired)).toBeUndefined();
+      expect(approvedPod(unchecked, pod(config, "10.42.1.7"))).toBeUndefined();
+    }
+    expect(approvedPod(config, retired)).toBeUndefined();
+  });
+
   it("restricts source exports to matching approved paths without symlink aliases", async () => {
     const config = fixture();
     const [source] = config.sources;
@@ -258,8 +288,8 @@ table inet work_docker {
 
   it("requires exact local ready tokenless Work pod identity", () => {
     const config = fixture();
-    const ready = pod(config, "10.42.0.7");
-    expect(approvedPod(config, ready)).toBe("10.42.0.7");
+    const ready = pod(config, "10.42.1.7");
+    expect(approvedPod(config, ready)).toBe("10.42.1.7");
     for (const override of [
       { metadata: { ...ready.metadata, name: "other-pod" } },
       { spec: { ...ready.spec, hostNetwork: true } },
@@ -283,7 +313,6 @@ table inet work_docker {
       })
     ).toBeUndefined();
     for (const invalid of [
-      { ...config, pod_name: "work-t3code-0" as const },
       { ...config, ssh_port: 22 },
       { ...config, ssh_public_key: `${publicKey}\n${publicKey}` },
       { ...config, host_reserve_gib: 34 },
