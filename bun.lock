@@ -217,6 +217,13 @@
         "@effect/vitest": "4.2.1",
       },
     },
+    "packages/personal-tasks": {
+      "name": "@homelab/personal-tasks",
+      "version": "0.1.0",
+      "dependencies": {
+        "effect": "4.2.1",
+      },
+    },
     "packages/pg": {
       "name": "@homelab/pg",
       "version": "0.1.0",
@@ -474,6 +481,8 @@
     "@homelab/knowledge-client": ["@homelab/knowledge-client@workspace:packages/knowledge-client"],
 
     "@homelab/model-factory": ["@homelab/model-factory@workspace:models/factory"],
+
+    "@homelab/personal-tasks": ["@homelab/personal-tasks@workspace:packages/personal-tasks"],
 
     "@homelab/pg": ["@homelab/pg@workspace:packages/pg"],
 
