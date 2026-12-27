@@ -137,7 +137,7 @@
   cursor: pointer;
 }
 .machines-wide .meter {
-  min-width: 7rem;
+  min-width: 0;
 }
 .machines-wide .meter-value,
 .machines-narrow .meter-value {
@@ -152,6 +152,9 @@
 .machines-wide .data-table :is(td, th) {
   white-space: normal;
   overflow-wrap: anywhere;
+}
+.machines-wide .data-table td {
+  vertical-align: top;
 }
 .machines-narrow .data-table-card-disclosure {
   overflow-wrap: anywhere;
@@ -199,4 +202,15 @@
 }
 .machines-narrow .data-table-card-title {
   overflow-wrap: anywhere;
+}
+.machines-wide .data-table th:nth-child(2) {
+  width: 22%;
+}
+.machines-wide .data-table th:last-child {
+  width: 28%;
+}
+.fleet-secondary {
+  display: block;
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
 }

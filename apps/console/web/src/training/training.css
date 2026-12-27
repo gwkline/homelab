@@ -79,6 +79,12 @@
   white-space: nowrap;
 }
 
+[aria-labelledby="training-aggregate"] .training-table th,
+[aria-labelledby="training-aggregate"] .training-table td {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 .training-loss {
   display: grid;
   gap: var(--s2);

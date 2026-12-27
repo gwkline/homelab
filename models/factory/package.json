@@ -3,6 +3,11 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "exports": {
+    "./promote": "./src/promote.ts",
+    "./store": "./src/store.ts",
+    "./tasks": "./src/tasks.ts"
+  },
   "scripts": {
     "smoke:worker": "node --experimental-strip-types src/smoke-cli.ts",
     "test": "vitest run",

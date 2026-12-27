@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Trip checklist</title>
+    <script>
+      try {
+        const saved = localStorage.getItem("console.theme");
+        document.documentElement.setAttribute(
+          "data-theme",
+          saved === "dark" ? "dark" : "light"
+        );
+      } catch {}
+    </script>
+  </head>
+  <body>
+    <main id="app" class="travel">
+      <p role="status">Checking access…</p>
+    </main>
+    <script type="module" src="/src/personal/travel/main.ts"></script>
+  </body>
+</html>
