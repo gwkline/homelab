@@ -1,0 +1,88 @@
+{
+  "now": "2030-01-01T12:00:00Z",
+  "hosts": [
+    {
+      "name": "node-1",
+      "physicalHost": "machine-1",
+      "online": true,
+      "approved": true,
+      "disks": [
+        {
+          "name": "data",
+          "filesystem": "fs-data",
+          "role": "dedicated",
+          "approved": true,
+          "capacityBytes": 214748364800,
+          "usedBytes": 21474836480,
+          "reservedBytes": 10737418240,
+          "otherCommittedBytes": 0,
+          "measuredAt": "2030-01-01T11:55:00Z"
+        }
+      ]
+    },
+    {
+      "name": "node-2",
+      "physicalHost": "machine-2",
+      "online": true,
+      "approved": true,
+      "disks": [
+        {
+          "name": "data",
+          "filesystem": "fs-data",
+          "role": "dedicated",
+          "approved": true,
+          "capacityBytes": 214748364800,
+          "usedBytes": 21474836480,
+          "reservedBytes": 10737418240,
+          "otherCommittedBytes": 0,
+          "measuredAt": "2030-01-01T11:55:00Z"
+        }
+      ]
+    },
+    {
+      "name": "node-3",
+      "physicalHost": "machine-3",
+      "online": true,
+      "approved": true,
+      "disks": [
+        {
+          "name": "data",
+          "filesystem": "fs-data",
+          "role": "dedicated",
+          "approved": true,
+          "capacityBytes": 214748364800,
+          "usedBytes": 21474836480,
+          "reservedBytes": 10737418240,
+          "otherCommittedBytes": 0,
+          "measuredAt": "2030-01-01T11:55:00Z"
+        }
+      ]
+    }
+  ],
+  "volumes": [
+    {
+      "name": "rehearsal",
+      "namespace": "longhorn-rehearsal",
+      "workload": "application",
+      "sizeBytes": 21474836480,
+      "snapshotBytes": 10737418240,
+      "expansionBytes": 5368709120,
+      "replicas": [
+        {
+          "host": "node-1",
+          "filesystem": "fs-data",
+          "healthy": true,
+          "stale": false,
+          "usedBytes": 8589934592
+        },
+        {
+          "host": "node-2",
+          "filesystem": "fs-data",
+          "healthy": true,
+          "stale": false,
+          "usedBytes": 8589934592
+        }
+      ]
+    }
+  ]
+}
