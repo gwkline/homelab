@@ -237,6 +237,16 @@ it("the CLI queues the same rows as the HTTP path", async () => {
     assert.equal(await runBacklogCli(["add", file], env, io), 1);
     assert.equal(backlogExternalId("./saved/a.md"), "saved/a.md");
     assert.equal(backlogExternalId("../a.md"), "a.md");
+    assert.equal(
+      backlogExternalId(path.join(process.cwd(), "work", "n.md")),
+      path.join("work", "n.md")
+    );
+    assert.equal(backlogExternalId("..drafts/n.md"), "..drafts/n.md");
+    assert.equal(
+      await runBacklogCli(["add", "--source", "manual", file, file], env, io),
+      1
+    );
+    assert.match(lines.at(-1) ?? "", /would both be "clip\.md"/u);
   } finally {
     await rm(directory, { force: true, recursive: true });
     await app.dispose();

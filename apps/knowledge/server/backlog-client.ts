@@ -5,6 +5,7 @@
 
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import process from "node:process";
 import { parseArgs } from "node:util";
 
 const USAGE = `Usage:
@@ -14,10 +15,10 @@ Environment: KNOWLEDGE_INGEST_BASE_URL, and KNOWLEDGE_INGEST_TOKEN or KNOWLEDGE_
 
 /** A relative path keeps its folders; one outside the cwd keeps its name. */
 export const backlogExternalId = (file: string): string => {
-  const normalized = path.normalize(file);
-  return path.isAbsolute(normalized) || normalized.startsWith("..")
-    ? path.basename(normalized)
-    : normalized;
+  const relative = path.relative(process.cwd(), path.resolve(file));
+  return relative === ".." || relative.startsWith(`..${path.sep}`)
+    ? path.basename(relative)
+    : relative;
 };
 
 interface CliIo {
@@ -71,6 +72,12 @@ export const runBacklogCli = async (
     });
     io.print(await response.text());
     return response.ok ? 0 : 1;
+  }
+  const names = files.map(backlogExternalId);
+  const clash = names.find((name, index) => names.indexOf(name) !== index);
+  if (clash !== undefined) {
+    io.print(`two files would both be "${clash}"; run from a shared parent`);
+    return 1;
   }
   let failed = 0;
   // One file at a time, so a large drop neither floods ingest nor reorders.
