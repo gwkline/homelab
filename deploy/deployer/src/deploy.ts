@@ -242,6 +242,12 @@ const stalledDeployment = Schema.decodeUnknownEffect(
     })
   )
 );
+// The scheduler message when every node fails the selector, so the hostname a
+// workload is pinned to has not joined: a rebuild before the desktop enrolls.
+// A pinned node that exists but is full or tainted reads differently.
+const absentNodeMessage =
+  /^0\/(?<nodes>\d+) nodes are available: \k<nodes> node\(s\) didn't match Pod's node affinity\/selector\./u;
+
 const stalledStatefulSet = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
@@ -252,6 +258,15 @@ const stalledStatefulSet = Schema.decodeUnknownOption(
             Schema.Record(Schema.String, Schema.String)
           ),
         }),
+        template: Schema.optional(
+          Schema.Struct({
+            spec: Schema.Struct({
+              nodeSelector: Schema.optional(
+                Schema.Record(Schema.String, Schema.String)
+              ),
+            }),
+          })
+        ),
       }),
     })
   )
@@ -304,8 +319,8 @@ const evicted = ({ metadata, status }: StalledPod, now: number) =>
       reason === "DeletionByTaintManager"
   );
 
-const unschedulableReason = (pods: readonly StalledPod[]) => {
-  const reasons = pods
+const unschedulableMessages = (pods: readonly StalledPod[]) =>
+  pods
     .filter(({ status }) => status.phase === "Pending")
     .flatMap(({ status }) => status.conditions ?? [])
     .filter(
@@ -314,15 +329,18 @@ const unschedulableReason = (pods: readonly StalledPod[]) => {
         status === "False" &&
         reason === "Unschedulable"
     )
-    .map(({ message }) => deadNodeReason(message ?? ""));
-  return reasons.find((reason) => reason !== "") ?? "";
-};
+    .map(({ message }) => message ?? "");
+
+const unschedulableReason = (pods: readonly StalledPod[]) =>
+  unschedulableMessages(pods)
+    .map(deadNodeReason)
+    .find((reason) => reason !== "") ?? "";
 
 // A rollout the cluster itself has given up on cannot finish until a dead node
 // returns; waiting would just time out and fail the whole pass. That is a
 // Deployment past its progress deadline with pods that cannot be scheduled, or
 // a StatefulSet whose evicted pod is overdue for deletion because no kubelet
-// is left to confirm it. Returns the reason to skip with, or "" to keep waiting.
+// is left to confirm it, or whose pinned node is not in the cluster. Returns the reason to skip with, or "" to keep waiting.
 const skippedRolloutReason = Effect.fnUntraced(function* skippedRolloutReason(
   ns: string,
   snapshot: string,
@@ -364,8 +382,18 @@ const skippedRolloutReason = Effect.fnUntraced(function* skippedRolloutReason(
   }
   if (stateful._tag === "Some") {
     const now = DateTime.toEpochMillis(yield* DateTime.now);
-    return listed.success.items.some((pod) => evicted(pod, now))
-      ? "pod stuck Terminating on an unreachable node"
+    if (listed.success.items.some((pod) => evicted(pod, now))) {
+      return "pod stuck Terminating on an unreachable node";
+    }
+    const host =
+      stateful.value.spec.template?.spec.nodeSelector?.[
+        "kubernetes.io/hostname"
+      ];
+    return host !== undefined &&
+      unschedulableMessages(listed.success.items).some((message) =>
+        absentNodeMessage.test(message)
+      )
+      ? `pinned node ${host} is not in the cluster`
       : "";
   }
   const deadNode = unschedulableReason(listed.success.items);

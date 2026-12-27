@@ -99,173 +99,261 @@ describe("rebuild-check parsers", () => {
   });
 });
 
-describe("runRebuildCheck", () => {
-  it.effect("passes on a healthy cluster in cluster+manual phases", () =>
-    Effect.gen(function* () {
-      const nowIso = new Date().toISOString();
-      const kubectlFake = Layer.succeed(Process)(
-        Process.of({
-          run: (spec: CommandSpec): Effect.Effect<CommandResult> => {
-            const joined = spec.args.join(" ");
-            if (joined.includes("--raw=/readyz")) {
-              return Effect.succeed({
-                command: "kubectl",
-                exitCode: 0,
-                stderr: "",
-                stdout: "ok",
-              });
-            }
-            if (joined.startsWith("get nodes")) {
-              return Effect.succeed({
-                command: "kubectl",
-                exitCode: 0,
-                stderr: "",
-                stdout: `node1 ${K3S_VERSION} ,Ready=True,MemoryPressure=False,\n`,
-              });
-            }
-            if (joined === "kustomize deploy/policies/base") {
-              return Effect.succeed({
-                command: "kubectl",
-                exitCode: 0,
-                stderr: "",
-                stdout:
-                  "name: headlamp-kube-api\ncidr: 10.43.0.1/32\ncidr: 192.168.1.42/32\ncidr: 192.168.1.43/32\n",
-              });
-            }
-            if (joined.includes("get endpointslices")) {
-              return Effect.succeed({
-                command: "kubectl",
-                exitCode: 0,
-                stderr: "",
-                stdout: "192.168.1.42 192.168.1.43",
-              });
-            }
-            if (joined.startsWith("diff -k")) {
-              return Effect.succeed({
-                command: "kubectl",
-                exitCode: 0,
-                stderr: "",
-                stdout: "",
-              });
-            }
-            if (joined.startsWith("kustomize")) {
-              return Effect.succeed({
-                command: "kubectl",
-                exitCode: 0,
-                stderr: "",
-                stdout: "",
-              });
-            }
-            if (joined.startsWith("api-resources")) {
-              return Effect.succeed({
-                command: "kubectl",
-                exitCode: 0,
-                stderr: "",
-                stdout: "deployments.apps\n",
-              });
-            }
-            if (joined.startsWith("get deployments,statefulsets -A")) {
-              return Effect.succeed({
-                command: "kubectl",
-                exitCode: 0,
-                stderr: "",
-                stdout: "Deployment/agents/console 1 1\n",
-              });
-            }
-            if (joined.includes("policy-controller-webhook")) {
-              return Effect.succeed({
-                command: "kubectl",
-                exitCode: 0,
-                stderr: "",
-                stdout: "True",
-              });
-            }
-            if (joined.includes("clustersecretstores")) {
-              return Effect.succeed({
-                command: "kubectl",
-                exitCode: 0,
-                stderr: "",
-                stdout: "ClusterSecretStore//onepassword True\n",
-              });
-            }
-            if (joined.includes("externalsecrets")) {
-              return Effect.succeed({
-                command: "kubectl",
-                exitCode: 0,
-                stderr: "",
-                stdout: "ExternalSecret/agents/github-token True\n",
-              });
-            }
-            if (joined.includes("pg-primary")) {
-              return Effect.succeed({
-                command: "kubectl",
-                exitCode: 0,
-                stderr: "",
-                stdout: "Cluster in healthy state|1|1",
-              });
-            }
-            if (joined.includes("cronjob deployer")) {
-              return Effect.succeed({
-                command: "kubectl",
-                exitCode: 0,
-                stderr: "",
-                stdout: nowIso,
-              });
-            }
-            if (
-              joined.startsWith("get ingress ") &&
-              joined.includes("hostname")
-            ) {
-              return Effect.succeed({
-                command: "kubectl",
-                exitCode: 0,
-                stderr: "",
-                stdout: "app.example.ts.net",
-              });
-            }
-            if (joined.includes("PROXY_TAGS")) {
-              return Effect.succeed({
-                command: "kubectl",
-                exitCode: 0,
-                stderr: "",
-                stdout: "tag:k8s-operator",
-              });
-            }
-            if (joined.includes("hermes-0")) {
-              return Effect.succeed({
-                command: "kubectl",
-                exitCode: 0,
-                stderr: "",
-                stdout: "1\n",
-              });
-            }
+const checkCluster = (
+  phase: "all" | "cluster" | "manual",
+  workloads = "Deployment/agents/console 1 1|\n",
+  hostnames = "node1",
+  externalSecrets = "ExternalSecret/agents/github-token True\n"
+) =>
+  Effect.gen(function* checkClusterProgram() {
+    const nowIso = new Date().toISOString();
+    const kubectlFake = Layer.succeed(Process)(
+      Process.of({
+        run: (spec: CommandSpec): Effect.Effect<CommandResult> => {
+          const joined = spec.args.join(" ");
+          if (joined.includes("--raw=/readyz")) {
+            return Effect.succeed({
+              command: "kubectl",
+              exitCode: 0,
+              stderr: "",
+              stdout: "ok",
+            });
+          }
+          if (joined.includes("labels.kubernetes")) {
+            return Effect.succeed({
+              command: "kubectl",
+              exitCode: 0,
+              stderr: "",
+              stdout: hostnames,
+            });
+          }
+          if (joined.startsWith("get nodes")) {
+            return Effect.succeed({
+              command: "kubectl",
+              exitCode: 0,
+              stderr: "",
+              stdout: `node1 ${K3S_VERSION} ,Ready=True,MemoryPressure=False,\n`,
+            });
+          }
+          if (joined === "kustomize deploy/policies/base") {
+            return Effect.succeed({
+              command: "kubectl",
+              exitCode: 0,
+              stderr: "",
+              stdout:
+                "name: headlamp-kube-api\ncidr: 10.43.0.1/32\ncidr: 192.168.1.42/32\ncidr: 192.168.1.43/32\n",
+            });
+          }
+          if (joined.includes("get endpointslices")) {
+            return Effect.succeed({
+              command: "kubectl",
+              exitCode: 0,
+              stderr: "",
+              stdout: "192.168.1.42 192.168.1.43",
+            });
+          }
+          if (joined.startsWith("diff -k")) {
             return Effect.succeed({
               command: "kubectl",
               exitCode: 0,
               stderr: "",
               stdout: "",
             });
-          },
-        })
-      );
+          }
+          if (joined.startsWith("kustomize")) {
+            return Effect.succeed({
+              command: "kubectl",
+              exitCode: 0,
+              stderr: "",
+              stdout: "",
+            });
+          }
+          if (joined.startsWith("api-resources")) {
+            return Effect.succeed({
+              command: "kubectl",
+              exitCode: 0,
+              stderr: "",
+              stdout: "deployments.apps\n",
+            });
+          }
+          if (joined.startsWith("get deployments,statefulsets -A")) {
+            return Effect.succeed({
+              command: "kubectl",
+              exitCode: 0,
+              stderr: "",
+              stdout: workloads,
+            });
+          }
+          if (joined.includes("policy-controller-webhook")) {
+            return Effect.succeed({
+              command: "kubectl",
+              exitCode: 0,
+              stderr: "",
+              stdout: "True",
+            });
+          }
+          if (joined.includes("clustersecretstores")) {
+            return Effect.succeed({
+              command: "kubectl",
+              exitCode: 0,
+              stderr: "",
+              stdout: "ClusterSecretStore//onepassword True\n",
+            });
+          }
+          if (joined.includes("externalsecrets")) {
+            return Effect.succeed({
+              command: "kubectl",
+              exitCode: 0,
+              stderr: "",
+              stdout: externalSecrets,
+            });
+          }
+          if (joined.includes("pg-primary")) {
+            return Effect.succeed({
+              command: "kubectl",
+              exitCode: 0,
+              stderr: "",
+              stdout: "Cluster in healthy state|1|1",
+            });
+          }
+          if (joined.includes("cronjob deployer")) {
+            return Effect.succeed({
+              command: "kubectl",
+              exitCode: 0,
+              stderr: "",
+              stdout: nowIso,
+            });
+          }
+          if (
+            joined.startsWith("get ingress ") &&
+            joined.includes("hostname")
+          ) {
+            return Effect.succeed({
+              command: "kubectl",
+              exitCode: 0,
+              stderr: "",
+              stdout: "app.example.ts.net",
+            });
+          }
+          if (joined.includes("PROXY_TAGS")) {
+            return Effect.succeed({
+              command: "kubectl",
+              exitCode: 0,
+              stderr: "",
+              stdout: "tag:k8s-operator",
+            });
+          }
+          if (joined.includes("hermes-0")) {
+            return Effect.succeed({
+              command: "kubectl",
+              exitCode: 0,
+              stderr: "",
+              stdout: "1\n",
+            });
+          }
+          return Effect.succeed({
+            command: "kubectl",
+            exitCode: 0,
+            stderr: "",
+            stdout: "",
+          });
+        },
+      })
+    );
 
-      const outcome = yield* runRebuildCheck("all", "/tmp").pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            NodeFileSystem.layer,
-            kubectlFake,
-            Layer.succeed(HttpProbe)(
-              HttpProbe.of({
-                fetchText: () => Effect.succeed(""),
-                probeStatus: () => Effect.succeed({ ok: true, status: 200 }),
-              })
-            )
+    return yield* runRebuildCheck(phase, "/tmp").pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          NodeFileSystem.layer,
+          kubectlFake,
+          Layer.succeed(HttpProbe)(
+            HttpProbe.of({
+              fetchText: () => Effect.succeed(""),
+              probeStatus: () => Effect.succeed({ ok: true, status: 200 }),
+            })
           )
         )
-      );
+      )
+    );
+  });
+
+describe("runRebuildCheck", () => {
+  it.effect("passes on a healthy cluster in cluster+manual phases", () =>
+    Effect.gen(function* () {
+      const outcome = yield* checkCluster("all");
 
       expect(outcome.exitCode).toBe(0);
       expect(outcome.stdout.at(-1)).toBe("ALL CHECKS PASS (all)");
+    })
+  );
+
+  const awaiting = [
+    "StatefulSet/agents/t3code-desktop 1 |gkline-desktop",
+    "Deployment/email-agent/email-classifier 1 |",
+    "",
+  ].join("\n");
+
+  it.effect("defers workloads waiting on a human to the manual phase", () =>
+    Effect.gen(function* () {
+      const cluster = yield* checkCluster("cluster", awaiting);
+      expect(cluster.exitCode).toBe(0);
+
+      for (const phase of ["manual", "all"] as const) {
+        const outcome = yield* checkCluster(phase, awaiting);
+        const output = [...outcome.stdout, ...outcome.stderr].join("\n");
+        expect(outcome.exitCode).toBe(1);
+        expect(output).toContain("node gkline-desktop has not joined");
+        expect(output).toContain("needs its model");
+      }
+    })
+  );
+
+  it.effect("fails a pinned workload whose node has joined", () =>
+    Effect.gen(function* () {
+      const outcome = yield* checkCluster(
+        "cluster",
+        awaiting.split("\n")[0],
+        "node1 gkline-desktop"
+      );
+      expect(outcome.exitCode).toBe(1);
+    })
+  );
+
+  it.effect("fails an unready pinned workload after its node joins", () =>
+    Effect.gen(function* () {
+      const outcome = yield* checkCluster(
+        "manual",
+        awaiting.split("\n")[0],
+        "node1 gkline-desktop"
+      );
+      expect(outcome.exitCode).toBe(1);
+    })
+  );
+
+  it.effect("fails any other workload that is not ready", () =>
+    Effect.gen(function* () {
+      const outcome = yield* checkCluster(
+        "cluster",
+        "Deployment/agents/console 1 |\n"
+      );
+      expect(outcome.exitCode).toBe(1);
+    })
+  );
+
+  it.effect("only warns about the optional search token", () =>
+    Effect.gen(function* () {
+      for (const [name, exitCode] of [
+        ["knowledge-search-token", 0],
+        ["knowledge-api-token", 1],
+      ] as const) {
+        const outcome = yield* checkCluster(
+          "cluster",
+          undefined,
+          undefined,
+          `ExternalSecret/agents/${name} False\n`
+        );
+        expect(outcome.exitCode).toBe(exitCode);
+      }
     })
   );
 });

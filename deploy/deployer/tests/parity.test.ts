@@ -412,6 +412,12 @@ for (const [scenario, skipped, reason] of [
   ],
   ["stalled-stateful-evicting", false, ""],
   ["stalled-stateful-preempted", false, ""],
+  [
+    "stalled-stateful-pinned-absent",
+    true,
+    "pinned node gkline-desktop is not in the cluster",
+  ],
+  ["stalled-stateful-pinned-busy", false, ""],
 ] as const) {
   test(
     `deployer dead-node rollout skip: ${scenario}`,

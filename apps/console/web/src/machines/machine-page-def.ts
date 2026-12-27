@@ -12,7 +12,12 @@ import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { instanceStatus } from "../pods/instance-status.ts";
-import { GetMachineLoad, WatchMachinePods, WatchMachines } from "./queries.ts";
+import {
+  GetMachineFleet,
+  GetMachineLoad,
+  WatchMachinePods,
+  WatchMachines,
+} from "./queries.ts";
 
 import "./machine-charts.css";
 
@@ -27,6 +32,7 @@ export const MachineMessage = UiSchema.TaggedEnum({
   },
   PickedRange: { range: Schema.Literals(["1h", "6h", "24h"]) },
   PressedSort: { column: PodSort },
+  ToggledOfflinePreview: {},
 });
 
 export const MachinePageDef = Html.component({
@@ -39,6 +45,7 @@ export const MachinePageDef = Html.component({
         chart: Schema.Literals(["cpu", "memory", "disk"]),
       })
     ),
+    offlinePreview: Schema.Boolean,
     podDir: Schema.optional(Schema.Literals(["asc", "desc"])),
     podSort: Schema.optional(PodSort),
     range: Schema.optional(Schema.Literals(["1h", "6h", "24h"])),
@@ -46,6 +53,7 @@ export const MachinePageDef = Html.component({
   name: "MachinePage",
   props: Schema.Struct({ machine: Schema.String }),
   queries: {
+    fleet: { args: () => ({}), query: GetMachineFleet },
     load: {
       args: ({ props }) => ({ machine: props.machine }),
       query: GetMachineLoad,

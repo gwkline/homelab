@@ -45,6 +45,7 @@ const byId = (objects: readonly KubeObject[]) =>
 
 const expectedDeployerTargets = {
   "deploy/console/base": ["Deployment"],
+  "deploy/email-classifier/base": ["Deployment", "NetworkPolicy", "ConfigMap"],
   "deploy/hermes/base": ["StatefulSet"],
   "deploy/knowledge/base": ["Deployment", "NetworkPolicy"],
   "deploy/t3code-desktop/base": ["StatefulSet"],
@@ -194,6 +195,27 @@ it.effect("parses an optional, comma-separated kind filter", () =>
   })
 );
 
+const RoleRules = Schema.Array(
+  Schema.Struct({
+    apiGroups: Schema.Array(Schema.String),
+    resourceNames: Schema.optionalKey(Schema.Array(Schema.String)),
+    resources: Schema.Array(Schema.String),
+    verbs: Schema.Array(Schema.String),
+  })
+);
+
+const deployerNeeds = ({ apiVersion, kind }: KubeObject) => ({
+  group: apiVersion.includes("/")
+    ? apiVersion.slice(0, apiVersion.indexOf("/"))
+    : "",
+  resource:
+    kind === "NetworkPolicy" ? "networkpolicies" : `${kind.toLowerCase()}s`,
+  verbs:
+    kind === "Deployment" || kind === "StatefulSet"
+      ? ["get", "create", "patch", "list", "watch"]
+      : ["get", "create", "patch"],
+});
+
 layer(Live, { timeout: "60 seconds" })("app stack manifests", (test) => {
   test.effect(
     "registers Postgres with stable identities and retain policy, without the operator",
@@ -324,6 +346,66 @@ layer(Live, { timeout: "60 seconds" })("app stack manifests", (test) => {
               kind === "Secret" && metadata.name === "executor-auth"
           )
         ).toBe(false);
+      }),
+    RENDER_TIMEOUT
+  );
+
+  test.effect(
+    "grants the deployer's ServiceAccount what each targeted object needs",
+    () =>
+      Effect.gen(function* deployerGrants() {
+        const rbac = yield* kustomize("deploy/deployer/base");
+        const grants = yield* Effect.forEach(
+          rbac.filter(({ kind }) => kind === "Role"),
+          (role) =>
+            Schema.decodeUnknownEffect(RoleRules)(role["rules"]).pipe(
+              Effect.map((rules) => ({
+                namespace: role.metadata.namespace,
+                rules,
+              }))
+            )
+        );
+        const bound = new Set(
+          rbac
+            .filter(({ kind }) => kind === "RoleBinding")
+            .map(({ metadata }) => metadata.namespace)
+        );
+        const missing: string[] = [];
+        for (const [base, kinds] of Object.entries(deployerTargets)) {
+          for (const object of yield* kustomize(base)) {
+            if (!kinds.includes(object.kind)) {
+              continue;
+            }
+            const { name, namespace } = object.metadata;
+            const rules = grants
+              .filter((role) => role.namespace === namespace)
+              .flatMap((role) => role.rules);
+            const allows = (group: string, resource: string, verb: string) =>
+              bound.has(namespace) &&
+              rules.some(
+                (rule) =>
+                  rule.apiGroups.includes(group) &&
+                  rule.resources.includes(resource) &&
+                  rule.verbs.includes(verb) &&
+                  (rule.resourceNames?.includes(name) ?? true)
+              );
+            const { group, resource, verbs } = deployerNeeds(object);
+            // A grant by name is for an object an operator creates first.
+            const bootstrapped = rules.some((rule) =>
+              rule.resourceNames?.includes(name)
+            );
+            missing.push(
+              ...verbs
+                .filter((verb) => !(bootstrapped && verb === "create"))
+                .filter((verb) => !allows(group, resource, verb))
+                .map((verb) => `${verb} ${resource} in ${namespace}`)
+            );
+            if (verbs.includes("watch") && !allows("", "pods", "list")) {
+              missing.push(`list pods in ${namespace}`);
+            }
+          }
+        }
+        expect([...new Set(missing)]).toEqual([]);
       }),
     RENDER_TIMEOUT
   );
