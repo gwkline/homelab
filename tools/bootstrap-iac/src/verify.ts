@@ -114,8 +114,18 @@ const check = Effect.fnUntraced(function* check(cluster: KindCluster) {
   }
   yield* refuteForcedWebhooks(cluster);
   yield* kubectl(["-n", "tailscale", "get", "deploy/operator"]);
-  yield* kubectl(["get", "proxyclass", "homelab", "homelab-ingress"]);
-  yield* kubectl(["get", "proxygroup", "homelab-ingress"]);
+  yield* kubectl([
+    "explain",
+    "proxyclass.spec.statefulSet.pod.nodeSelector",
+    "--api-version=tailscale.com/v1alpha1",
+  ]);
+  yield* kubectl([
+    "get",
+    "proxyclass",
+    "homelab",
+    "homelab-core-standalone",
+    "homelab-ingress",
+  ]);
   for (const namespace of [
     "external-secrets",
     "cnpg-system",

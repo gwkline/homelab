@@ -16,8 +16,8 @@ const checks = [
   "get mutatingwebhookconfiguration policy.sigstore.dev -o jsonpath={.metadata.managedFields[*].manager}",
   "get validatingwebhookconfiguration policy.sigstore.dev -o jsonpath={.metadata.managedFields[*].manager}",
   "-n tailscale get deploy/operator",
-  "get proxyclass homelab homelab-ingress",
-  "get proxygroup homelab-ingress",
+  "explain proxyclass.spec.statefulSet.pod.nodeSelector --api-version=tailscale.com/v1alpha1",
+  "get proxyclass homelab homelab-core-standalone homelab-ingress",
   "-n external-secrets get networkpolicy/allow-webhook",
   "-n cnpg-system get networkpolicy/allow-webhook",
   "-n cosign-system get networkpolicy/allow-webhook",
@@ -68,6 +68,33 @@ it.effect("checks the operators before and after adopting by kubeconfig", () =>
       npm("destroy", "verify"),
     ]);
   })
+);
+
+it.effect(
+  "stops before adoption when the ProxyClass CRD lacks nodeSelector",
+  () =>
+    Effect.gen(function* () {
+      const calls: string[] = [];
+      const spawner = fakeSpawner(({ command, args }) => {
+        calls.push([command, ...args].join(" "));
+        if (args.includes("explain")) {
+          return { code: 1, output: "field nodeSelector does not exist" };
+        }
+        return {
+          output: String(args.at(-1)).includes("matchConditions")
+            ? "exclude-status"
+            : "",
+        };
+      });
+      const error = yield* verify({}, 123).pipe(
+        Effect.provide([spawner, nodeFileSystem]),
+        Effect.flip
+      );
+      expect(error.message).toContain(
+        "proxyclass.spec.statefulSet.pod.nodeSelector"
+      );
+      expect(calls).not.toContain(npm("deploy --force", "adopt"));
+    })
 );
 
 it.effect.each([

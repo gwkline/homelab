@@ -96,11 +96,12 @@ it("refuses pod mode without explicit deletion confirmation", () => {
 });
 
 it.each([
-  [["--help"], "{census,pod,node}"],
-  [["-h"], "{census,pod,node}"],
+  [["--help"], "{census,pod,node,desktop-off}"],
+  [["-h"], "{census,pod,node,desktop-off}"],
   [["census", "--help"], "failover-drill census"],
   [["pod", "--help"], "--confirm-delete"],
   [["node", "-h"], "<node> <namespace>"],
+  [["desktop-off", "--help"], "desktop-off [core-app ...]"],
 ] as const)("prints usage without a kubeconfig for %j", (args, usage) => {
   const result = runCli(bundle, "", ...args);
   expect(result.status).toBe(0);

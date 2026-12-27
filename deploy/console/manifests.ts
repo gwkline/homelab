@@ -1,5 +1,9 @@
 import { kustomization } from "../../scripts/ci/manifest-schema.ts";
 import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
+import {
+  consoleIngressProxyLabels,
+  coreIngressAnnotations,
+} from "../tailscale/manifests.ts";
 
 const haScheduling = (app: "console" | "console-actions") =>
   ({
@@ -1662,10 +1666,7 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
                   },
                 },
                 podSelector: {
-                  matchLabels: {
-                    "tailscale.com/parent-resource": "homelab-ingress",
-                    "tailscale.com/parent-resource-type": "proxygroup",
-                  },
+                  matchLabels: consoleIngressProxyLabels("standalone"),
                 },
               },
             ],
@@ -2101,10 +2102,7 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
       apiVersion: "networking.k8s.io/v1",
       kind: "Ingress",
       metadata: {
-        annotations: {
-          "tailscale.com/proxy-group": "homelab-ingress",
-          "tailscale.com/tags": "tag:k8s-operator",
-        },
+        annotations: coreIngressAnnotations,
         name: "console",
         namespace: "agents",
       },

@@ -1,5 +1,6 @@
 import { kustomization } from "../../scripts/ci/manifest-schema.ts";
 import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
+import { coreIngressAnnotations } from "../tailscale/manifests.ts";
 
 export const manifests = {
   "cronjob-knowledge-reconcile.yaml": [
@@ -677,10 +678,7 @@ export const manifests = {
       apiVersion: "networking.k8s.io/v1",
       kind: "Ingress",
       metadata: {
-        annotations: {
-          "tailscale.com/proxy-group": "homelab-ingress",
-          "tailscale.com/tags": "tag:k8s-operator",
-        },
+        annotations: coreIngressAnnotations,
         name: "knowledge",
         namespace: "agents",
       },

@@ -9,13 +9,13 @@ The [Tailscale Kubernetes operator](https://tailscale.com/kb/1236/kubernetes-ope
 | `base/namespace.yaml` | dedicated `tailscale` namespace for the operator and proxy pods |
 | `base/operator-oauth.yaml` | ExternalSecret (via `ClusterSecretStore` `onepassword`) producing Secret `operator-oauth` |
 | `values.yaml` | pinned helm values for the operator chart: operator and proxy image digests, operator resources, default proxy tag and ProxyClass |
-| `proxyclass.yaml` | resource limits and priority for standalone (`homelab`) and HA (`homelab-ingress`) proxies |
-| `proxygroup.yaml` | two shared ingress replicas; apply after Helm installs the CRDs |
+| `proxyclass.yaml` | default (`homelab`), pinned core standalone (`homelab-core-standalone`), and optional HA (`homelab-ingress`) classes |
+| `proxygroup.yaml` | opt-in shared ingress replicas; not applied by standalone bootstrap |
 | `Corefile` | optional restricted DNS resolver for internal aliases |
 
 ## Install the operator
 
-Prerequisites: External Secrets Operator is running, `ClusterSecretStore` `onepassword` (in `clusters/home`) is Ready, and the [tailnet policy and OAuth credential](#tailnet-policy-for-ha-ingress) are ready.
+Prerequisites: External Secrets Operator is running, `ClusterSecretStore` `onepassword` (in `clusters/home`) is Ready, and the existing operator OAuth credential can provision `tag:k8s-operator` devices. Keep MagicDNS and HTTPS certificates enabled and verify access to operator-tagged devices is limited to the intended clients. Standalone does not need Tailscale Services scopes or a ProxyGroup.
 
 ```sh
 KUBECONFIG=~/kubeconfig-homelab kubectl apply -k deploy/tailscale/base # namespace + ExternalSecret -> Secret operator-oauth
@@ -25,8 +25,6 @@ helm upgrade --install tailscale-operator tailscale/tailscale-operator \
   -n tailscale --create-namespace \
   -f deploy/tailscale/values.yaml
 KUBECONFIG=~/kubeconfig-homelab kubectl apply -f deploy/tailscale/proxyclass.yaml
-KUBECONFIG=~/kubeconfig-homelab kubectl apply -f deploy/tailscale/proxygroup.yaml
-KUBECONFIG=~/kubeconfig-homelab kubectl wait --for=condition=ProxyGroupAvailable proxygroup/homelab-ingress --timeout=180s
 ```
 
 - OAuth values are never passed to helm. With `oauth.clientId`/`clientSecret` empty, the chart mounts the pre-created Secret `operator-oauth` at `/oauth`.
@@ -54,9 +52,7 @@ Merge the following entries into [Access controls](https://console.tailscale.com
       "svc:email-classifier": ["tag:k8s-proxy"],
       "svc:knowledge": ["tag:k8s-proxy"],
       "svc:t3code-0": ["tag:k8s-proxy"],
-      "svc:t3code-desktop-0": ["tag:k8s-proxy"],
-      "svc:work-t3code-0": ["tag:k8s-proxy"],
-      "svc:work-t3code-desktop-0": ["tag:k8s-proxy"]
+      "svc:work-t3code-0": ["tag:k8s-proxy"]
     }
   },
   "grants": [
@@ -67,9 +63,7 @@ Merge the following entries into [Access controls](https://console.tailscale.com
         "svc:email-classifier",
         "svc:knowledge",
         "svc:t3code-0",
-        "svc:t3code-desktop-0",
-        "svc:work-t3code-0",
-        "svc:work-t3code-desktop-0"
+        "svc:work-t3code-0"
       ],
       "ip": ["tcp:443"]
     }
@@ -81,22 +75,104 @@ Merge the following entries into [Access controls](https://console.tailscale.com
 
 After replacing OAuth credentials, sync the ExternalSecret (`KUBECONFIG=~/kubeconfig-homelab kubectl -n tailscale annotate externalsecret operator-oauth external-secrets.io/force-sync="$(date +%s)" --overwrite`) and restart `deploy/operator` in `tailscale`. Keep the old credential until service checks pass.
 
-## Cut over existing Ingresses
+## Stage standalone core ingress
 
-1. Apply the policy and OAuth changes first. Apply `deploy/tailscale/base` to update namespace admission, then apply the ProxyClass and ProxyGroup and wait for availability as above.
-2. Apply the changed NetworkPolicy and Ingress resources from the merged manifests (the deployer does not apply them). Apply the Console NetworkPolicy with its Ingress; those changes must happen together. Apply Knowledge separately if installed. Budget a brief interruption while the standalone device is removed and the Service is advertised.
-3. In [Services](https://console.tailscale.com/admin/services) check that each service has approved replica hosts. Verify HTTPS using the hostnames from `KUBECONFIG=~/kubeconfig-homelab kubectl get ingress -A` and test a signed-in Console session from a user-owned tailnet device. With two nodes, check `KUBECONFIG=~/kubeconfig-homelab kubectl -n tailscale get pods -l tailscale.com/parent-resource=homelab-ingress -o wide` for placement. On a planned one-node test, verify HTTPS via the remaining replica, then bring the other node back.
-4. Keep the old `homelab-console` ProxyClass until verified.
+Core routes in the checked-in bases select `homelab-core-standalone`, which puts each operator-managed proxy on `agent-1`. The default `homelab` class and backend scheduling and storage are unchanged. Desktop T3 and Work T3 use the unpinned default proxy class; their backends, the GPU model, Photos, and Docker still depend on desktop. A pinned proxy is not HA, nor are two app replicas on one node.
 
-### Roll back to standalone ingress
+From an operator workstation at the merged revision, check that the API is reachable, `agent-1` is Ready and schedulable, the operator is Ready, and the installed CRD supports the pinned field. Stop on unexpected results.
 
-1. Keep the operator, OAuth credential, tailnet policy, and ProxyGroup in place for cleanup. For each Ingress being rolled back, delete it **with the `tailscale.com/proxy-group` annotation still present** (for example, `KUBECONFIG=~/kubeconfig-homelab kubectl -n agents delete ingress console --wait=true --timeout=180s`). Removing the annotation first prevents the operator from finding the group and running HA finalization.
-2. In [Services](https://console.tailscale.com/admin/services), confirm the matching `svc:` Service has been withdrawn before recreating the Ingress. If deletion stalls or the Service remains, diagnose the operator and its OAuth permissions; do not strip finalizers or delete the group to unblock it.
-3. Reapply the standalone Ingress from the previous revision, along with the previous Console NetworkPolicy when rolling back Console. Verify that the standalone proxy comes up and HTTPS works. Delete the ProxyGroup only after every HA Ingress referencing it has finalized. Restore the baseline namespace label only after the privileged pods are gone.
+```sh
+k() { KUBECONFIG="$HOME/kubeconfig-homelab" kubectl --request-timeout=195s "$@"; }
+k get nodes -L kubernetes.io/hostname
+k -n tailscale rollout status deployment/operator --timeout=180s
+k explain proxyclass.spec.statefulSet.pod.nodeSelector --api-version=tailscale.com/v1alpha1
+k apply --dry-run=server --validate=strict -f deploy/tailscale/proxyclass.yaml
+k diff -f deploy/tailscale/proxyclass.yaml
+# Review: diff exit status 1 means differences. Stop on any other error.
+k apply -f deploy/tailscale/proxyclass.yaml
+k wait --for=condition=ProxyClassReady proxyclass/homelab-core-standalone --timeout=180s
+```
+
+The deployer does not apply these classes, Ingresses or the Console NetworkPolicy. Do not apply the whole home overlay for this change. Stage one installed route at a time in order:
+
+| Render argument | Namespace | Ingress | Backend Service |
+| --- | --- | --- | --- |
+| `executor` | `agents` | `executor` | `executor` |
+| `console` | `agents` | `console` | `console-http` |
+| `t3code` | `agents` | `t3code-0` | `t3code-0` |
+| `work-t3code` | `work` | `work-t3code-0` | `work-t3code-0` |
+| `email-classifier` | `email-agent` | `email-classifier` | `email-classifier` |
+| `knowledge` | `agents` | `knowledge` | `knowledge-retrieval-http` |
+
+Save the route's prior desired Ingress and Console policy (if applicable) from its deployment revision. Note the current assigned hostname privately. Verify backend placement and ready Service endpoints before changing anything. Budget a brief interruption, especially for Console: the rendered Console policy is applied before the Ingress and permits only the selected profile's proxy.
+
+```sh
+app=executor ns=agents ingress=executor service=executor
+profile=standalone
+k -n "$ns" get pods -o wide
+k -n "$ns" get endpointslices -l "kubernetes.io/service-name=$service" -o yaml
+k -n "$ns" get networkpolicies
+route_file=$(mktemp)
+node scripts/ci/render-manifests.ts --profile "$profile" "$app" > "$route_file"
+k apply --dry-run=server --validate=strict -f "$route_file" -o yaml
+k diff -f "$route_file"
+# Review that only the selected proxy annotation remains and tags, TLS host,
+# and backend stay the same. Stop if either result is unexpected.
+k apply -f "$route_file"
+rm -f "$route_file"
+```
+
+Check the applied NetworkPolicy and backend endpoints again and confirm the standalone proxy is Ready on `agent-1`:
+
+```sh
+selector="tailscale.com/parent-resource=$ingress,tailscale.com/parent-resource-type=ingress,tailscale.com/parent-resource-ns=$ns"
+k -n tailscale wait --for=condition=Ready pod -l "$selector" --timeout=180s
+k -n tailscale get pods -l "$selector" -o wide
+k -n "$ns" get endpointslices -l "kubernetes.io/service-name=$service" -o yaml
+host=$(k -n "$ns" get ingress "$ingress" -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')
+```
+
+From an authorized tailnet client, resolve that hostname privately and verify HTTPS without bypassing DNS or certificate validation. For Executor, require `curl -fsS --max-time 15 -o /dev/null "https://$host/health"` to succeed. For non-desktop T3 and Work T3, run `curl -fsS --max-time 15 "https://$host/.well-known/t3/environment" | jq -e 'type == "object"' >/dev/null` with `pipefail`; HTML with status 200 is not healthy. For Console, sign in and confirm the Services view shows a live, connected API feed, not just the HTML shell. For other routes, exercise an authenticated, read-only app operation. Stop on unexpected DNS, auth, placement, endpoint or readiness results. An unreachable Kubernetes API leaves the desktop-off check inconclusive.
+
+If a proxy pod is stuck Terminating on desktop, stop. An operator should consider recovering the stuck pod only after confirming the old node is fenced (powered off or isolated and unable to run or reconnect); NotReady does not prove fencing. Do not patch generated StatefulSets, automate eviction, strip finalizers, delete secrets, PVCs, operator identities or backend pods, or rotate `executor-auth`.
+
+### Verify standalone routes with desktop offline
+
+From a surviving, authorized tailnet client with Node.js 24, `kubectl` and the repo dependencies installed, run:
+
+```sh
+KUBECONFIG=~/kubeconfig-homelab node tools/failover-drill/src/main.ts desktop-off
+```
+
+By default this verifies all six core routes; append route names from the table above to sample only those routes (for example, `desktop-off executor` after migrating Executor). The command lists Nodes, Tailscale Pods, route Ingresses, and backend EndpointSlices. It makes bounded HTTPS requests locally to the assigned MagicDNS names with normal TLS verification and does not follow redirects. Console's `GET /api/tools` requires an authorized Tailscale user recognized by Console; a 403 is not a successful check. The command does not stop or fence desktop, evict pods, write to the cluster, or call a hosted probe.
+
+The JSON result is `healthy` (exit 0) only when desktop is absent or NotReady, `agent-1` is Ready, and each selected route has a Ready proxy on `agent-1`, a ready non-terminating backend endpoint on a Ready node other than desktop, and an expected HTTPS response. The report distinguishes a Terminating or offline proxy on desktop from the absence of a Ready replacement. `not-verified` or `api-error` (exit 1) calls for inspection; `api-unreachable` (exit 3) is inconclusive and does not establish that any route is down. Treat the result as a snapshot, not authorization to remove anything.
+
+## Opt-in HA ingress
+
+Keep standalone unless the installed operator and ProxyGroup CRD support HA and the [policy, approvals and OAuth scopes](#tailnet-policy-for-ha-ingress) have been confirmed. Do not reapply HA to the recovered topology just because the manifests exist.
+
+```sh
+k get crd proxygroups.tailscale.com
+k wait --for=condition=ProxyClassReady proxyclass/homelab-ingress --timeout=180s
+k apply --dry-run=server --validate=strict -f deploy/tailscale/proxygroup.yaml
+k diff -f deploy/tailscale/proxygroup.yaml
+k apply -f deploy/tailscale/proxygroup.yaml
+k wait --for=condition=ProxyGroupAvailable proxygroup/homelab-ingress --timeout=180s
+k -n tailscale get pods -l 'tailscale.com/parent-resource=homelab-ingress,tailscale.com/parent-resource-type=proxygroup' -o wide
+```
+
+Leave standalone routes untouched if a prerequisite fails. Use the same one-route procedure with `profile=ha`; the rendered Ingress selects only `homelab-ingress`, and Console allows only the group's proxy pods. For each route confirm Ready replica hosts, service advertisement and approval in [Services](https://console.tailscale.com/admin/services), backend readiness and authorized HTTPS before proceeding. A shared proxy group does not make any backend HA.
+
+### Roll back one route
+
+For a standalone placement change, server-dry-run, diff and restore only the saved standalone Ingress and matching Console policy. Keep its TLS host, tags and backend. Confirm the original hostname and auth and repeat the placement, readiness and HTTPS checks before moving on.
+
+To roll back HA, keep the operator, OAuth credential, tailnet policy and group for cleanup. Delete only the route's Ingress **with the HA annotation still present** (`k -n "$ns" delete ingress "$ingress" --wait=true --timeout=180s`); removing that annotation first prevents HA finalization. Confirm the corresponding Tailscale Service has withdrawn, then server-dry-run and reapply the standalone Ingress and matching Console policy. Stop and diagnose operator health or OAuth permissions if finalization stalls. Do not strip finalizers or remove the group to unblock cleanup. Recheck DNS and auth for that route before proceeding.
 
 ## How exposure works
 
-Console and the app Ingresses use the same ProxyGroup in front of their respective ClusterIP Services. Each Ingress creates a distinct Tailscale Service. The proxy terminates HTTPS and forwards requests (including WebSockets). The first label is `spec.tls[0].hosts[0]`; Kubernetes Ingress status reports the full MagicDNS hostname.
+Standalone uses one proxy device per Ingress; optional HA advertises one Tailscale Service per Ingress through the shared group. The proxy terminates HTTPS and forwards requests (including WebSockets) to the ClusterIP Service. The first label is `spec.tls[0].hosts[0]`; Kubernetes Ingress status reports the full MagicDNS hostname.
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -104,7 +180,6 @@ kind: Ingress
 metadata:
   name: my-app
   annotations:
-    tailscale.com/proxy-group: homelab-ingress
     tailscale.com/tags: tag:k8s-operator
 spec:
   ingressClassName: tailscale
@@ -123,7 +198,7 @@ Use an Ingress and ClusterIP backend, not a LoadBalancer or NodePort.
 
 Moving an existing hostname from a LoadBalancer Service to an Ingress: switch the Service to ClusterIP first and wait for its `ts-<name>-*` proxy to disappear (the operator deletes the old device), then create the Ingress. Otherwise the new device registers as `<name>-1`.
 
-HA proxy pods carry `tailscale.com/parent-resource=homelab-ingress` and `tailscale.com/parent-resource-type=proxygroup`. Console's NetworkPolicy requires both labels and the `tailscale` namespace.
+Console's NetworkPolicy requires the `tailscale` namespace and the selected proxy parent labels: `console` / `ingress` / `agents` in standalone or `homelab-ingress` / `proxygroup` in HA.
 
 ## Tailnet DNS suffix
 

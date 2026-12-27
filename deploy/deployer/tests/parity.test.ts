@@ -434,6 +434,7 @@ for (const [scenario, skipped, reason] of [
             assert.doesNotMatch(trace, /"patch","deployment\/app"/u);
           } else {
             assert.equal(status, 1, stderr);
+            assert.doesNotMatch(stdout, /continuing without the rollout wait/u);
             assert.match(trace, /"rollout","status","deployment\/app"/u);
             assert.ok(stderr.includes("fixture: rollout failed"), stderr);
           }

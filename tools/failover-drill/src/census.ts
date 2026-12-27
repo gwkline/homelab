@@ -141,6 +141,9 @@ const Volume = struct({
   spec: struct({ ...storage, nodeAffinity: optional(Schema.Unknown) }),
 });
 
+const apiUnreachable =
+  /(?:unable to connect to the server|the connection to the server [^\r\n]+ was refused|connection (?:refused|reset)|no route to host|no such host|i\/o timeout|context deadline exceeded|tls handshake timeout|client\.timeout exceeded)/iu;
+
 export const kubectl = Effect.fnUntraced(function* kubectl<A, I>(
   kubeconfig: string,
   schema: Schema.Codec<A, I>,
@@ -156,11 +159,21 @@ export const kubectl = Effect.fnUntraced(function* kubectl<A, I>(
       timeoutMs: 8000,
       ...(stdin === undefined ? {} : { stdin }),
     })
-    .pipe(Effect.mapError(() => new DrillError({ message })));
+    .pipe(
+      Effect.mapError(({ kind }) =>
+        kind === "timeout" || kind === "spawn"
+          ? new DrillError({ kind: "api-unreachable", message })
+          : new DrillError({ message })
+      )
+    );
   if (result.exitCode !== 0) {
-    return yield* result.stderr.includes("Error from server (Forbidden):")
-      ? new Forbidden({ message })
-      : new DrillError({ message });
+    if (result.stderr.includes("Error from server (Forbidden):")) {
+      return yield* new Forbidden({ message });
+    }
+    if (apiUnreachable.test(result.stderr)) {
+      return yield* new DrillError({ kind: "api-unreachable", message });
+    }
+    return yield* new DrillError({ message });
   }
   return yield* Schema.decodeEffect(Schema.fromJsonString(schema))(
     result.stdout
