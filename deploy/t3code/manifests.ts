@@ -420,6 +420,10 @@ software-development/poteto-mode
                     name: "UV_CACHE_DIR",
                     value: "/home/node/.t3/cache/uv",
                   },
+                  {
+                    name: "CARGO_HOME",
+                    value: "/home/node/.t3/cache/cargo",
+                  },
                 ],
                 image: t3codeImage,
                 name: "t3code",
@@ -445,6 +449,7 @@ software-development/poteto-mode
                   capabilities: {
                     drop: ["ALL"],
                   },
+                  readOnlyRootFilesystem: true,
                   runAsNonRoot: true,
                   runAsUser: 1000,
                 },
@@ -462,6 +467,10 @@ software-development/poteto-mode
                     name: "data",
                   },
                   {
+                    mountPath: "/home/node",
+                    name: "home",
+                  },
+                  {
                     mountPath: "/home/node/.t3",
                     name: "t3state",
                   },
@@ -469,6 +478,10 @@ software-development/poteto-mode
                     mountPath: "/secrets",
                     name: "github-token",
                     readOnly: true,
+                  },
+                  {
+                    mountPath: "/tmp",
+                    name: "tmp",
                   },
                 ],
               },
@@ -529,6 +542,7 @@ exit 0
                   capabilities: {
                     drop: ["ALL"],
                   },
+                  readOnlyRootFilesystem: true,
                   runAsNonRoot: true,
                   runAsUser: 1000,
                 },
@@ -541,6 +555,10 @@ exit 0
                     mountPath: "/secrets",
                     name: "github-token",
                     readOnly: true,
+                  },
+                  {
+                    mountPath: "/tmp",
+                    name: "skills-sync-tmp",
                   },
                 ],
               },
@@ -581,6 +599,20 @@ exit 0
                 persistentVolumeClaim: {
                   claimName: "t3state-t3code-0",
                 },
+              },
+              {
+                emptyDir: {},
+                name: "home",
+              },
+              {
+                emptyDir: {
+                  sizeLimit: "256Mi",
+                },
+                name: "skills-sync-tmp",
+              },
+              {
+                emptyDir: {},
+                name: "tmp",
               },
             ],
           },
