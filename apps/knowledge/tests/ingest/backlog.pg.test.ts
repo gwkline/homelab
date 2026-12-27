@@ -120,6 +120,7 @@ it.skipIf(!hasLiveDb)(
           externalId: "queued.md",
           sourceId: "manual",
         });
+        await store.claim({ limit: 1, workerId: "mid-run" });
         await store.deleteSource("manual", "personal");
         assert.deepEqual(await store.listBacklog({ limit: 10 }), []);
       } finally {

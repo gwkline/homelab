@@ -493,39 +493,29 @@ export const createPipelineHandler = (deps: PipelineDeps): JobHandler => {
         job.payload.documentVersion,
         job.jobId
       );
-      // A retry can outlive a newer submission; applying it would roll the
-      // document back.
       const backlog =
         payload.source === BACKLOG_SOURCE_LABEL &&
         payload.namespace === PERSONAL_NAMESPACE;
-      // Deleting a source leaves its running jobs, so they undo their own
-      // write.
-      const dropIfSourceDeleted = Effect.gen(function* dropDeleted() {
-        const source = yield* Effect.tryPromise({
-          catch: (cause) => asPipelineError("store", cause),
-          try: () => deps.store.getSource(job.sourceId),
-        });
-        if (source !== null) {
-          return false;
-        }
-        yield* Effect.tryPromise({
-          catch: (cause) => asPipelineError("sink", cause),
-          try: () => deps.sink.tombstoneDocument(payload.documentId),
-        });
-        return true;
-      });
-      if (backlog) {
-        if (yield* dropIfSourceDeleted) {
-          return { chunksIngested: 0, documentsIngested: 0 };
-        }
+      // Null when this job may write. A retry can outlive a newer submission,
+      // and a running job can outlive its source, whose deletion removes every
+      // row of the document.
+      const skipped = Effect.gen(function* checkBacklog() {
         const latest = yield* Effect.tryPromise({
           catch: (cause) => asPipelineError("store", cause),
           try: () =>
             latestBacklogItem(deps.store, job.sourceId, payload.externalId),
         });
-        if (latest !== undefined && latest.jobId !== job.jobId) {
-          return { chunksIngested: 0, documentsIngested: 0 };
+        if (latest === undefined) {
+          yield* Effect.tryPromise({
+            catch: (cause) => asPipelineError("sink", cause),
+            try: () => deps.sink.tombstoneDocument(payload.documentId),
+          });
+          return "deleted";
         }
+        return latest.jobId === job.jobId ? null : "replaced";
+      });
+      if (backlog && (yield* skipped) !== null) {
+        return { chunksIngested: 0, documentsIngested: 0 };
       }
       const commit = provenanceString(payload, "commitSha");
       const doc: PipelineDocument = {
@@ -566,7 +556,8 @@ export const createPipelineHandler = (deps: PipelineDeps): JobHandler => {
           versionId: payload.versionId,
         },
       });
-      if (backlog && (yield* dropIfSourceDeleted)) {
+      // Again, for a deletion that landed while this one was writing.
+      if (backlog && (yield* skipped) === "deleted") {
         return { chunksIngested: 0, documentsIngested: 0 };
       }
       return result;

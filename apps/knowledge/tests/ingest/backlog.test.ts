@@ -169,7 +169,7 @@ it("a retry never overwrites a newer submission", async () => {
 });
 
 it("a source deleted while its job runs leaves no searchable document", async () => {
-  const { app, drain, sink, store, submit } = rig();
+  const { app, drain, list, sink, store, submit } = rig();
   const deleting = {
     ...sink,
     processDocumentVersion: async (
@@ -190,6 +190,10 @@ it("a source deleted while its job runs leaves no searchable document", async ()
     );
     const [document] = sink.documents.values();
     assert.deepEqual(sink.tombstoned, [document?.documentId]);
+    assert.deepEqual(await list(), []);
+    assert.equal((await submit("alpha")).status, 202);
+    assert.equal((await drain()).completed, 1);
+    assert.equal(sink.tombstoned.length, 1);
   } finally {
     await app.dispose();
   }

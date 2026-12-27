@@ -24,7 +24,8 @@ export const PERSONAL_NAMESPACE = "personal";
 
 export const INGEST_TABLE = "ingest_job";
 
-/** Backlog rows are never pruned, so deleting their source removes them all. */
+/** Backlog rows are never pruned, so deleting their source removes them all,
+ * running ones too: one left behind would answer an identical resubmission. */
 const BACKLOG_JOB = `j.kind = 'document-version' AND j.namespace = '${PERSONAL_NAMESPACE}'`;
 export const SOURCE_TABLE = "ingest_source";
 export const DOCUMENT_TABLE = "ingest_document";
@@ -333,7 +334,7 @@ export const DELETE_SOURCE_SQL = `WITH removed AS (
   DELETE FROM ${INGEST_TABLE} j USING removed s
   WHERE j.source_id = s.source_id AND j.namespace = s.namespace
     AND (j.status IN ('succeeded', 'dead')
-      OR (${BACKLOG_JOB} AND j.status IN ('pending', 'retryable')))
+      OR ${BACKLOG_JOB})
 ), retired AS (
   UPDATE ${INGEST_TABLE} j
   SET status = 'dead', error = 'source deleted', finished_at = now(),

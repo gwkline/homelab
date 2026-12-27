@@ -364,11 +364,7 @@ export const createMemoryIngestStore = (
         const backlog =
           row.kind === "document-version" &&
           row.namespace === PERSONAL_NAMESPACE;
-        if (
-          row.status === "succeeded" ||
-          row.status === "dead" ||
-          (backlog && row.status !== "running")
-        ) {
+        if (row.status === "succeeded" || row.status === "dead" || backlog) {
           jobs.delete(jobId);
         } else if (row.status === "pending" || row.status === "retryable") {
           row.status = "dead";
