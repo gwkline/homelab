@@ -402,9 +402,13 @@ it("reports a refused loopback connection as an unavailable gateway", async () =
   expect(transport.snapshot().cursor).toBe(0);
 });
 
-it.each([true, false])(
-  "honors Retry-After and the retry cap (recovers: %s)",
-  async (recovers) => {
+it.each([
+  [429, true],
+  [429, false],
+  [503, true],
+] as const)(
+  "honors HTTP %i Retry-After and the retry cap (recovers: %s)",
+  async (status, recovers) => {
     const times: number[] = [];
     const cursors: (number | undefined)[] = [];
     const gateway = await fakeGateway((request, response, { cursor }) => {
@@ -415,7 +419,7 @@ it.each([true, false])(
       cursors.push(cursor);
       if (cursors.length === 1 || !recovers) {
         response.setHeader("retry-after", "1");
-        return json(response, null, 429);
+        return json(response, null, status);
       }
       return json(response, page(1));
     });

@@ -167,9 +167,12 @@ export const createClient = (
           });
         }
         const reason = responseFailure(response.status, path === "/v2/session");
-        if (reason === "RateLimited") {
-          rateLimitedUntil =
-            finished + retryAfterMs(response.retryAfter ?? null, finished);
+        const retryAfter = response.retryAfter ?? null;
+        if (
+          reason === "RateLimited" ||
+          (response.status === 503 && retryAfter !== null)
+        ) {
+          rateLimitedUntil = finished + retryAfterMs(retryAfter, finished);
         }
         if (!retryable(reason) || attempt >= limits.maxRetries) {
           return yield* failure(reason);
