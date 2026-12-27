@@ -339,17 +339,20 @@ const remaining = (
       (key) => {
         const total = count(capacity[key]);
         const used = count(reserved[key] ?? 0);
-        return [
-          key,
-          total === null || used === null ? null : Math.max(0, total - used),
-        ];
+        return [key, total === null || used === null ? null : total - used];
       }
     )
   );
 };
 
-const resourceFit = (headroom: Headroom, request: Resources): Match =>
-  all(
+const overcommitted = (headroom: Headroom) =>
+  Object.values(headroom).some((value) => value !== null && value < 0);
+
+const resourceFit = (headroom: Headroom, request: Resources): Match => {
+  if (overcommitted(headroom)) {
+    return false;
+  }
+  return all(
     Object.entries(request).map(([key, amount]) => {
       const free = Object.hasOwn(headroom, key) ? headroom[key] : null;
       if (amount === 0) {
@@ -358,6 +361,7 @@ const resourceFit = (headroom: Headroom, request: Resources): Match =>
       return free === null || free === undefined ? null : free >= amount;
     })
   );
+};
 
 interface Replica {
   readonly model: Model;
@@ -440,7 +444,9 @@ const search = (
     ? noFit
     : {
         kind: "witness",
-        remainingByHost: Object.fromEntries(headroom),
+        remainingByHost: Object.fromEntries(
+          [...headroom].filter(([, free]) => !overcommitted(free))
+        ),
         replicas: [...chosen]
           .map(([replica, hostId]) => ({
             hostId,

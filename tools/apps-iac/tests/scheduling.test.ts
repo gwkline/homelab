@@ -380,6 +380,34 @@ describe("read-only N-1 capacity", () => {
     });
   });
 
+  it("excludes hosts already overcommitted by a daemon in an unrequested resource", () => {
+    const objects = [
+      deployment("console", 1, { cpu: "1", memory: "0" }),
+      deployment(
+        "monitor",
+        1,
+        { cpu: "0", memory: "100" },
+        {
+          nodeSelector: { [hostname]: server },
+        },
+        "agents",
+        "DaemonSet"
+      ),
+    ];
+    const fullHost = host(server, 4, 99);
+    const report = analyzeClusterCapacity({
+      hosts: [fullHost, host(worker)],
+      objects,
+    });
+    expect(report.current.placement).toMatchObject({
+      replicas: [{ hostId: worker }],
+    });
+    expect(
+      report.hostLoss.find((loss) => loss.excludedHostId === worker)
+        ?.schedulability
+    ).toBe("does-not-fit");
+  });
+
   it("uses effective init/sidecar peak requests plus pod overhead and limits-only defaults", () => {
     const request = (cpu: string, memory: string) => ({
       resources: { requests: { cpu, memory } },
