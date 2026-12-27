@@ -165,6 +165,7 @@ export type FleetFixture = typeof FleetFixture.Type;
 
 const FleetBlockerCode = Schema.Literals([
   "DUPLICATE_HOST_ID",
+  "DUPLICATE_HARDWARE_ID",
   "DUPLICATE_ADDRESS",
   "AMBIGUOUS_NIC",
   "AMBIGUOUS_DEFAULT_ROUTE",

@@ -198,6 +198,27 @@ describe("fleet profiles", () => {
 });
 
 describe("fleet diagnostics", () => {
+  it("does not count the same physical machine under two candidate IDs", () => {
+    const evidence = fixtureInput(ha);
+    const hardwareId = "synthetic-hardware";
+    Object.assign(requiredHost(evidence.inventory.hosts[2]), { hardwareId });
+    Object.assign(requiredHost(evidence.observed.hosts[2]), { hardwareId });
+    expect(plan(privateFixture(evidence)).quorum.targetVotingServers).toBe(3);
+
+    Object.assign(requiredHost(evidence.observed.hosts[3]), { hardwareId });
+    const report = plan(privateFixture(evidence));
+    expect(report.quorum.targetVotingServers).toBe(1);
+    expect(report.onboarding.intendedServer.hostIds).toEqual([]);
+    expect(
+      report.hosts
+        .filter((host) =>
+          host.eligibility.etcd.reasons.includes("DUPLICATE_HARDWARE_ID")
+        )
+        .map((host) => host.id)
+    ).toEqual(["candidate-a", "candidate-b"]);
+    expect(JSON.stringify(report)).not.toContain(hardwareId);
+  });
+
   it("fails closed on duplicate logical IDs and equivalent private addresses", () => {
     const evidence = fixtureInput(ha);
     const [server, agent, candidate] = evidence.inventory.hosts;

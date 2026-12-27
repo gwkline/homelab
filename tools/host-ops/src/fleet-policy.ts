@@ -20,6 +20,7 @@ interface HostContext {
   observed: ObservedHostState | undefined;
   duplicateId: boolean;
   duplicateAddress: boolean;
+  duplicateHardware: boolean;
 }
 
 const unique = <T>(values: Iterable<T>): T[] => [...new Set(values)];
@@ -78,6 +79,20 @@ const findAddressConflicts = ({ inventory, observed }: FleetFixture) => {
     [...owners.values()]
       .filter((ids) => ids.size > 1)
       .flatMap((ids) => [...ids])
+  );
+};
+
+const findHardwareConflicts = ({ inventory, observed }: FleetFixture) => {
+  const byHardware = groupBy(
+    [...inventory.hosts, ...observed.hosts],
+    (host) => host.hardwareId?.trim() ?? ""
+  );
+  byHardware.delete("");
+  return new Set(
+    [...byHardware.values()]
+      .map((hosts) => unique(hosts.map((host) => host.id)))
+      .filter((ids) => ids.length > 1)
+      .flat()
   );
 };
 
@@ -191,7 +206,13 @@ const identityAndNetworkBlockers = (
 };
 
 const readinessBlockers = (
-  { intent, observed, duplicateId, duplicateAddress }: HostContext,
+  {
+    intent,
+    observed,
+    duplicateId,
+    duplicateAddress,
+    duplicateHardware,
+  }: HostContext,
   settings: FleetSettings
 ): FleetBlockerCode[] => {
   const blockers: FleetBlockerCode[] = [];
@@ -200,6 +221,9 @@ const readinessBlockers = (
   }
   if (duplicateAddress) {
     blockers.push("DUPLICATE_ADDRESS");
+  }
+  if (duplicateHardware) {
+    blockers.push("DUPLICATE_HARDWARE_ID");
   }
   if (intent?.state !== "enabled") {
     blockers.push("UNAPPROVED_NODE");
@@ -414,6 +438,7 @@ export const inspectFleet = (
   const intents = groupBy(fixture.inventory.hosts, (host) => host.id);
   const observations = groupBy(fixture.observed.hosts, (host) => host.id);
   const addressConflicts = findAddressConflicts(fixture);
+  const hardwareConflicts = findHardwareConflicts(fixture);
   const ready = new Set<string>();
   const hosts = unique([...intents.keys(), ...observations.keys()]).map(
     (id) => {
@@ -421,6 +446,7 @@ export const inspectFleet = (
       const observed = observations.get(id) ?? [];
       const context = {
         duplicateAddress: addressConflicts.has(id),
+        duplicateHardware: hardwareConflicts.has(id),
         duplicateId: intent.length > 1 || observed.length > 1,
         id,
         intent: intent.length === 1 ? intent[0] : undefined,
