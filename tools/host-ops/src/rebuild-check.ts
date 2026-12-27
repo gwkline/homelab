@@ -114,17 +114,20 @@ const checkNodes = (rec: CheckRecorder, repoRoot: string) =>
       rec.bad("cannot list nodes");
       return;
     }
-    for (const raw of res.stdout.split(/\r?\n/u)) {
-      const trimmed = raw.trim();
-      if (trimmed.length === 0) {
-        continue;
-      }
+    const rows = res.stdout
+      .split(/\r?\n/u)
+      .map((r) => r.trim())
+      .filter((r) => r.length > 0);
+    if (rows.length === 0) {
+      rec.bad("no nodes listed");
+    }
+    for (const trimmed of rows) {
       const [name = "", ver = "", conds = ""] = trimmed.split(/\s+/u);
       if (ver === K3S_VERSION) {
         rec.ok(`node ${name} kubelet ${ver}`);
       } else {
         rec.bad(
-          `node ${name} kubelet ${ver}, pinned ${K3S_VERSION} (re-run bootstrap/bootstrap.sh)`
+          `node ${name} kubelet ${ver}, pinned ${K3S_VERSION} (see docs/k3s-upgrade-runbook.md)`
         );
       }
       if (conds.includes(",Ready=True,")) {
@@ -660,6 +663,9 @@ export const runRebuildCheck = (
     }
 
     const rec = makeRecorder();
+    if (phase === "nodes") {
+      yield* checkNodes(rec, repoRoot);
+    }
     if (phase === "cluster" || phase === "all") {
       yield* checkNodes(rec, repoRoot);
       yield* checkNodeIp(rec, repoRoot);

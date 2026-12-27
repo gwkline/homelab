@@ -206,20 +206,20 @@ Expect two Ready replicas, preferably on distinct hosts, and a PDB with minimum 
 
 Then continue with [rebuild-runbook.md](rebuild-runbook.md) section 3.2; 3.1 is the bootstrap above.
 
-## Upgrading pinned k3s / Tailscale
+## Upgrading pinned Tailscale
+
+k3s upgrades and rollback are in [k3s-upgrade-runbook.md](k3s-upgrade-runbook.md).
 
 Deliberate, never automatic. Version and installer sha256 always change together.
 
-1. Hash the installers at the new immutable tags:
+1. Hash the installer at the new immutable tag:
 
    ```sh
-   curl -fsSL https://raw.githubusercontent.com/k3s-io/k3s/<new-tag>/install.sh | sha256sum
    curl -fsSL https://raw.githubusercontent.com/tailscale/tailscale/v<new>/scripts/installer.sh | sha256sum
    ```
 
-2. Update `K3S_VERSION` + `K3S_INSTALLER_SHA256` and/or `TAILSCALE_VERSION` + `TAILSCALE_INSTALLER_SHA256` in `tools/host-ops/src/versions.ts` (env overrides allow upgrading a node before the repo change lands).
-3. Take and copy an etcd snapshot before the upgrade. Upgrade one server at a time using its original init/join invocation and `K3S_API_VIP`; ensure two peers stay online and check node readiness and etcd health before each next server. Then upgrade the agent against the VIP; check `k3s --version` and `tailscale version`.
-4. Run `node tools/host-ops/src/rebuild-check-main.ts`.
+2. Update `TAILSCALE_VERSION` + `TAILSCALE_INSTALLER_SHA256` in `tools/host-ops/src/versions.ts` (env overrides allow upgrading a node before the repo change lands).
+3. Re-run `bootstrap/bootstrap.sh` on each node, one at a time, with its original role and `K3S_API_VIP`; check `tailscale version`. A server without `--cluster-init` history (SQLite) is converted to embedded etcd by this, so read [the migration steps](#migrate-an-existing-sqlite-server) first.
 
 ## Secrets encryption and the audit log
 
