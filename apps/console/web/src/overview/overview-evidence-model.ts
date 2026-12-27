@@ -45,7 +45,7 @@ const assessedDataset = (
   dataset: OverviewDataset,
   nowMs: number
 ): OverviewDataset => {
-  const { backup, cadenceHours, restore } = dataset;
+  const { backup, cadenceHours } = dataset;
   return {
     ...dataset,
     backup: {
@@ -55,14 +55,6 @@ const assessedDataset = (
         overdue(backup.lastCompletedAt, cadenceHours, nowMs)
           ? "overdue"
           : backup.state,
-    },
-    restore: {
-      ...restore,
-      state:
-        restore.state === "verified" &&
-        overdue(restore.lastVerifiedAt, cadenceHours, nowMs)
-          ? "overdue"
-          : restore.state,
     },
   };
 };

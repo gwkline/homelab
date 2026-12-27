@@ -265,6 +265,21 @@ it.effect(
       expect(
         overdue.datasets.find(({ id }) => id === "postgres")?.backup.state
       ).toBe("overdue");
+      const daily = {
+        ...evidence,
+        datasets: evidence.datasets.map((dataset) => ({
+          ...dataset,
+          cadenceHours: 24,
+        })),
+      };
+      const drills = reduceOverviewIncidents(readings, daily, now + 86_400_000);
+      expect(drills.datasets.find(({ id }) => id === "nas")).toMatchObject({
+        backup: { state: "overdue" },
+        restore: {
+          lastVerifiedAt: "2025-12-31T00:00:00.000Z",
+          state: "verified",
+        },
+      });
       expect(deploy).toMatchObject({
         deployedRevision: null,
         lastPassOutcome: "succeeded",
