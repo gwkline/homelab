@@ -343,7 +343,7 @@ export const OAuthReadOnlyMailTransport = Layer.effect(
         }),
       getThread: (threadId) =>
         Effect.gen(function* getThread() {
-          const url = `${GMAIL_API_BASE}/threads/${encodeURIComponent(threadId)}?format=minimal`;
+          const url = `${GMAIL_API_BASE}/threads/${encodeURIComponent(threadId)}?format=metadata&metadataHeaders=Date`;
           const { body, status } = yield* gmailGet(url);
           if (status === 404) {
             return null;
