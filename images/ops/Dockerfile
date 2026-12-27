@@ -2,6 +2,7 @@ FROM oven/bun:1.5.0-slim@sha256:87bb0c95059d336a4f0eeb75385e4035a6027e7323ac0d91
 ARG TARGETARCH
 WORKDIR /src
 COPY package.json bun.lock bunfig.toml tsconfig.base.json ./
+COPY packages/domain/package.json packages/domain/
 COPY packages/process/package.json packages/process/
 COPY tools/apps-iac/package.json tools/apps-iac/
 # Bun needs the manifest of every workspace these depend on, directly or not.

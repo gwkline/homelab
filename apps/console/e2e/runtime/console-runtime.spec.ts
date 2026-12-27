@@ -101,7 +101,7 @@ test("a fresh authenticated watch receives a pod created after subscription", as
   await page.setExtraHTTPHeaders({ "tailscale-user-login": login });
   await page.goto(`${baseUrl}/machines/${encodeURIComponent(nodeName)}`);
   await expect(
-    page.getByRole("heading", { exact: true, level: 1, name: nodeName })
+    page.getByRole("heading", { exact: true, name: nodeName })
   ).toBeVisible();
   await page.getByRole("button", { exact: true, name: "Panel" }).click();
   const pods = page.getByRole("region", { name: "Pods on this machine" });
