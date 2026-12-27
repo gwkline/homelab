@@ -1,6 +1,5 @@
 # Longhorn Helm chart 1.13.1 values (tools/host-ops/src/versions.ts).
-# Configured for 2-way synchronous replication across nodes while tolerating
-# temporary single-node operation (degraded availability + soft anti-affinity).
+# 2-way synchronous replication onto operator-approved disks only.
 # local-path remains the cluster default StorageClass so existing PVCs are
 # untouched until explicitly migrated to `longhorn-replicated`.
 
@@ -24,25 +23,26 @@ defaultSettings:
   defaultDataPath: /var/lib/longhorn
   defaultDataLocality: best-effort
   defaultReplicaCount: 2
-  # Single-node degradation tolerance: volumes can be created, attached, and
-  # served when only one node is online, then automatically rebuild their
-  # second replica once another node returns.
-  replicaSoftAntiAffinity: true
+  # Default deny: a node gets a disk only after an operator approves it, either
+  # by adding one or by labelling it node.longhorn.io/create-default-disk=true.
+  # Without this every joining node enrolls its root filesystem.
+  createDefaultDiskLabeledNodes: true
+  # Two copies on one host or disk are not redundancy, so a volume that cannot
+  # get two distinct ones is refused at creation rather than run degraded.
+  replicaSoftAntiAffinity: false
+  replicaDiskSoftAntiAffinity: false
   replicaZoneSoftAntiAffinity: true
-  allowVolumeCreationWithDegradedAvailability: true
+  allowVolumeCreationWithDegradedAvailability: false
   replicaAutoBalance: best-effort
-  # Required for automatic StatefulSet failover: force-deletes a pod stuck in
-  # Terminating on a dead node so the StatefulSet controller reschedules it
-  # onto a surviving node with its replicated volume.
-  nodeDownPodDeletionPolicy: delete-both-statefulset-and-deployment-pod
+  # A partitioned node looks dead while its writer keeps running. Never force a
+  # detach automatically; an operator fences the node first.
+  nodeDownPodDeletionPolicy: do-nothing
   # Allow planned single-node maintenance/kured drains when volumes are stopped.
   nodeDrainPolicy: allow-if-replica-is-stopped
-  # Reserve 30% of the shared node root filesystem for OS, k3s, images, and logs.
-  # Thin-provisioned over-provisioning (200%, Longhorn's default) lets all
-  # stateful PVCs schedule on 60 GB node disks while storageMinimalAvailablePercentage
-  # prevents the host filesystem from filling up.
+  # Reserve 30% of an approved root filesystem for OS, k3s, images, and logs, and
+  # never schedule more than the physical space: thin provisioning is not capacity.
   storageMinimalAvailablePercentage: 15
-  storageOverProvisioningPercentage: 200
+  storageOverProvisioningPercentage: 100
   storageReservedPercentageForDefaultDisk: 30
   autoCleanupSystemGeneratedSnapshot: true
   orphanResourceAutoDeletion: "replica-data;instance"
