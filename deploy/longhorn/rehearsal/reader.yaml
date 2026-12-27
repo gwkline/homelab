@@ -1,8 +1,10 @@
-# Set ORIGIN to the writer's node so the readback rebinds somewhere else.
+# Set ORIGIN to the writer's node so the readback rebinds somewhere else. Stays
+# running because Longhorn only rebuilds a replica while the volume is attached.
 apiVersion: v1
 kind: Pod
 metadata:
   name: reader
+  namespace: longhorn-rehearsal
 spec:
   restartPolicy: Never
   automountServiceAccountToken: false
@@ -28,6 +30,7 @@ spec:
         - -ec
         - |
           (cd /replica && sha256sum -c sentinel.sha256)
+          sleep 3600
       securityContext:
         allowPrivilegeEscalation: false
         capabilities:

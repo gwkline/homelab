@@ -2,6 +2,7 @@ apiVersion: v1
 kind: Pod
 metadata:
   name: writer
+  namespace: longhorn-rehearsal
 spec:
   restartPolicy: Never
   automountServiceAccountToken: false

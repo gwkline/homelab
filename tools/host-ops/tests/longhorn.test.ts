@@ -240,6 +240,15 @@ describe("longhorn eligibility report", () => {
       { fencing: { method: "not-ready", verifiedAt: "2030-01-01T11:59:00Z" } },
       ["unsafe fencing method: not-ready"],
     ],
+    [
+      {
+        fencing: {
+          method: "storage-network-isolated",
+          verifiedAt: "2030-01-01T11:59:00Z",
+        },
+      },
+      ["unsafe fencing method: storage-network-isolated"],
+    ],
     [{ offNodeBackup: false }, ["no off-node backup"]],
     [{ restoreVerifiedAt: null }, ["restore not verified in the last 30 days"]],
     [{ singleWriter: false }, ["single writer not established"]],
@@ -365,7 +374,7 @@ describe("opt-in profile", () => {
 
   it("is not applied with the base and only targets approved disks", () => {
     expect(read("base/kustomization.yaml").resources).not.toContain(
-      "../profile"
+      "../profile/storageclass.yaml"
     );
     const storageClass = read("profile/storageclass.yaml");
     expect(storageClass.metadata.annotations).toStrictEqual({
@@ -378,11 +387,16 @@ describe("opt-in profile", () => {
   });
 
   it("rehearses only on its own claims and deletes nothing", () => {
-    const rehearsal = read("rehearsal/kustomization.yaml");
-    expect(rehearsal.namespace).toBe("longhorn-rehearsal");
-    const claims = parseAllDocuments(
-      readFileSync(path.join(LONGHORN, "rehearsal/pvcs.yaml"), "utf-8")
-    ).map((doc) => doc.toJSON().metadata.name);
+    const documents = (file: string) =>
+      parseAllDocuments(
+        readFileSync(path.join(LONGHORN, `rehearsal/${file}.yaml`), "utf-8")
+      ).map((doc) => doc.toJSON());
+    const claims = documents("pvcs").map((doc) => doc.metadata.name);
+    for (const file of ["pvcs", "writer", "reader", "rollback"]) {
+      for (const doc of documents(file)) {
+        expect(doc.metadata.namespace).toBe("longhorn-rehearsal");
+      }
+    }
     for (const file of ["writer", "reader", "rollback"]) {
       const pod = read(`rehearsal/${file}.yaml`);
       for (const { persistentVolumeClaim } of pod.spec.volumes) {

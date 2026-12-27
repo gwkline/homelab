@@ -325,9 +325,8 @@ const gateReasons = (volume: Volume, now: number): string[] => {
   }
   if (!gate.fencing) {
     reasons.push("old writer not fenced");
-  } else if (
-    !["powered-off", "storage-network-isolated"].includes(gate.fencing.method)
-  ) {
+  } else if (gate.fencing.method !== "powered-off") {
+    // An isolated node can keep writing to its own replica.
     reasons.push(`unsafe fencing method: ${gate.fencing.method}`);
   } else if (!fresh(gate.fencing.verifiedAt, now, MAX_AGE_MS)) {
     reasons.push("stale fencing evidence");

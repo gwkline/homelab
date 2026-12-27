@@ -1,4 +1,4 @@
-# Replicas land only on disks an operator has tagged homelab-approved, including
+# Applied by hand, never part of ../base. Replicas land only on disks an operator has tagged homelab-approved, including
 # on an install that enrolled root disks before default deny.
 apiVersion: storage.k8s.io/v1
 kind: StorageClass

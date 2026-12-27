@@ -30,7 +30,7 @@ Confirm:
 
 - `longhorn-manager` is Running on every node, CSI pods are Ready, and `longhorn-approved` has `RECLAIMPOLICY=Retain` and `VOLUMEBINDINGMODE=WaitForFirstConsumer`.
 - `local-path` is still `(default)`.
-- At least 2 approved nodes are Ready with tagged disks ([approving disks](../deploy/longhorn/README.md#approving-disks-opt-in)), and the [rehearsal](../deploy/longhorn/README.md#disposable-volume-rehearsal) has passed. Apply `deploy/longhorn/profile` first.
+- At least 2 approved nodes are Ready with tagged disks ([approving disks](../deploy/longhorn/README.md#approving-disks-opt-in)), and the [rehearsal](../deploy/longhorn/README.md#disposable-volume-rehearsal) has passed. Apply `deploy/longhorn/profile/storageclass.yaml` first.
 
 ## 1. Migrate `hermes` (`agents/data-hermes-0`, 20Gi)
 

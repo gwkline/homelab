@@ -44,7 +44,7 @@ kubectl apply -k deploy/longhorn/base
 - `storageOverProvisioningPercentage: 100`: thin provisioning is not counted as capacity.
 - `nodeDownPodDeletionPolicy: do-nothing`: a partitioned node looks dead while its writer keeps running, so no pod is force-deleted or volume detached automatically. The cost is that a lost node's pod stays `Terminating` until an operator fences the node (below).
 
-If Longhorn was already installed from earlier values, `helm upgrade` changes these settings, so review them first. It does **not** remove disks already enrolled; audit `kubectl -n longhorn-system get nodes.longhorn.io -o yaml` and disable scheduling on any that were not approved.
+If Longhorn was already installed from earlier values, `helm upgrade` changes these settings, so review them first. It does **not** remove disks already enrolled; audit `KUBECONFIG=~/kubeconfig-homelab kubectl -n longhorn-system get nodes.longhorn.io -o yaml` and disable scheduling on any that were not approved.
 
 ## Eligibility report
 
@@ -62,7 +62,7 @@ The snapshot schema is `Snapshot` in `tools/host-ops/src/longhorn-report.ts`; th
 - Space is budgeted once per physical host and filesystem: capacity minus actual use, the reserve (at least 15%, 30% for root and boot), Longhorn commitments to unlisted volumes (`otherCommittedBytes`, not already in `usedBytes`) and the unwritten part of existing replicas. Each copy costs size + snapshots + expansion.
 - Any unknown, or a measurement over 15 minutes old, is `blocked`.
 - Work, Photos and database volumes are refused: the first two stay local, and Postgres gets HA from its own replication.
-- Cutover and forced detach need an off-node backup, a restore verified within 30 days, a single known writer, fencing (`powered-off` or `storage-network-isolated`) verified within 15 minutes, and operator approval.
+- Cutover and forced detach need an off-node backup, a restore verified within 30 days, a single known writer, fencing (`powered-off`) verified within 15 minutes, and operator approval.
 
 Placement is greedy, so it can answer `no` where a cleverer packing exists.
 
@@ -70,31 +70,47 @@ Placement is greedy, so it can answer `no` where a cleverer packing exists.
 
 ## Approving disks (opt-in)
 
-After the report says `yes` for your snapshot, for each approved disk add it in the Longhorn UI (Node → Edit node and disks) with the tag `homelab-approved`, on a dedicated filesystem where the host has one. Then opt in to the StorageClass that uses only tagged disks:
+After the report says `yes` for your snapshot, for each approved disk add it in the Longhorn UI (Node → Edit node and disks) with the tag `homelab-approved`, on a dedicated filesystem where the host has one. Tag disks on only one Kubernetes node per physical machine: Longhorn separates replicas by node and cannot see that two nodes share hardware. Then opt in to the StorageClass that uses only tagged disks:
 
 ```sh
-kubectl apply -k deploy/longhorn/profile
+KUBECONFIG=~/kubeconfig-homelab kubectl apply -f deploy/longhorn/profile/storageclass.yaml
 ```
 
 The `longhorn` and `longhorn-replicated` classes have no disk tag and can use any enrolled disk; do not migrate onto them.
 
-To roll back, delete `StorageClass/longhorn-approved` and remove the tag. Existing volumes and their replicas are untouched.
+To roll back, delete `StorageClass/longhorn-approved`, which stops new volumes from using it and leaves existing ones in place. Keep the `homelab-approved` tags while any volume created from it remains: each keeps the disk selector and cannot rebuild a replica without matching disks.
 
 ## Disposable-volume rehearsal
 
-Needs the profile and two approved nodes. It uses only the `longhorn-rehearsal` namespace; `local-path` stays the default and no real claim is read. Set `KUBECONFIG` on every command ([AGENTS.md](../../AGENTS.md)).
+Needs the profile and two approved nodes. It uses only the `longhorn-rehearsal` namespace; `local-path` stays the default and no real claim is read.
 
-1. Write a checksummed sentinel to a `local-path` original and copy it to a replicated volume: `kubectl apply -k deploy/longhorn/rehearsal` then `kubectl -n longhorn-rehearsal wait --for=jsonpath='{.status.phase}'=Succeeded pod/writer`, and check `kubectl -n longhorn-rehearsal logs writer` says `sentinel: OK`.
-2. Verify two healthy replicas on distinct nodes: `VOL=$(kubectl -n longhorn-rehearsal get pvc replica -o jsonpath='{.spec.volumeName}')`, then `kubectl -n longhorn-system get replicas.longhorn.io -l longhornvolume=$VOL -o wide`. Stop if they share a node or disk.
-3. Simulate loss and rebind: note the writer's node, delete `pod/writer`, set `ORIGIN` in `rehearsal/reader.yaml` to that node in a temporary copy, and apply it with `-n longhorn-rehearsal`. Once it is attached elsewhere, delete only the `replicas.longhorn.io` object of `$VOL` on the origin node. `logs reader` must say `sentinel: OK`.
-4. Rejoin: wait for step 2 to show two healthy replicas on distinct nodes again.
-5. Show rollback: `kubectl apply -n longhorn-rehearsal -f deploy/longhorn/rehearsal/rollback.yaml`; its log must say `sentinel: OK` from the untouched original.
+1. Write a checksummed sentinel to a `local-path` original and copy it to a replicated volume:
+
+   ```sh
+   KUBECONFIG=~/kubeconfig-homelab kubectl apply -f deploy/longhorn/rehearsal/namespace.yaml
+   KUBECONFIG=~/kubeconfig-homelab kubectl apply -f deploy/longhorn/rehearsal/pvcs.yaml -f deploy/longhorn/rehearsal/writer.yaml
+   KUBECONFIG=~/kubeconfig-homelab kubectl -n longhorn-rehearsal wait --for=jsonpath='{.status.phase}'=Succeeded pod/writer --timeout=300s
+   KUBECONFIG=~/kubeconfig-homelab kubectl -n longhorn-rehearsal logs writer   # sentinel: OK
+   ```
+
+2. Verify two replicas on distinct nodes and disks, each with a `HEALTHY` time and no `FAILED` time. Stop otherwise.
+
+   ```sh
+   VOL=$(KUBECONFIG=~/kubeconfig-homelab kubectl -n longhorn-rehearsal get pvc replica -o jsonpath='{.spec.volumeName}')
+   KUBECONFIG=~/kubeconfig-homelab kubectl -n longhorn-system get replicas.longhorn.io -l longhornvolume=$VOL \
+     -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeID,DISK:.spec.diskID,HEALTHY:.spec.healthyAt,FAILED:.spec.failedAt
+   ```
+
+3. Simulate loss. Note the writer's node (`KUBECONFIG=~/kubeconfig-homelab kubectl -n longhorn-rehearsal get pod writer -o wide`), delete `pod/writer`, and wait for the detach: `KUBECONFIG=~/kubeconfig-homelab kubectl -n longhorn-system wait --for=jsonpath='{.status.state}'=detached volumes.longhorn.io/$VOL --timeout=300s`. Then delete one `replicas.longhorn.io` object listed in step 2: the one on the writer's node if there is one, otherwise either.
+4. Rebind and read back from the survivor: set `ORIGIN` to the writer's node in a temporary copy of `rehearsal/reader.yaml` and apply that copy. `KUBECONFIG=~/kubeconfig-homelab kubectl -n longhorn-rehearsal logs reader` must say `sentinel: OK`.
+5. Rejoin, with `reader` still running: `KUBECONFIG=~/kubeconfig-homelab kubectl -n longhorn-system wait --for=jsonpath='{.status.robustness}'=healthy volumes.longhorn.io/$VOL --timeout=600s`, then repeat step 2.
+6. Show rollback: `KUBECONFIG=~/kubeconfig-homelab kubectl apply -f deploy/longhorn/rehearsal/rollback.yaml`; `KUBECONFIG=~/kubeconfig-homelab kubectl -n longhorn-rehearsal logs rollback` must say `sentinel: OK` from the untouched original.
 
 Nothing here deletes the original. Removing the namespace and the retained `replica` PV afterwards is a separate, manual decision. This does not rehearse a real node outage or partition.
 
 ## Forced detach after node loss
 
-Only with the gate above satisfied: power the node off (or cut its storage network) and verify it, then `kubectl delete pod <pod> --grace-period=0 --force`. `NotReady` alone is not fencing.
+Only with the gate above satisfied: power the node off and verify it, then `KUBECONFIG=~/kubeconfig-homelab kubectl -n <namespace> delete pod <pod> --grace-period=0 --force`. Neither `NotReady` nor cutting the storage network is fencing: an isolated writer can keep writing to a replica on its own node.
 
 ## Recurring snapshots and offsite backups
 
