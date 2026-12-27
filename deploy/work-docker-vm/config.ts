@@ -2,7 +2,6 @@ import { Effect, FileSystem, Schema } from "effect";
 
 import { hostError } from "./error.ts";
 
-export const WORK_POD = "work-t3code-0";
 export const DESKTOP_POD = "work-t3code-desktop-0";
 export const RESERVED_PORTS = [2376, 2377, 3773, 6443];
 export const GIB = 2 ** 30;
@@ -20,7 +19,7 @@ const PrivateConfig = Schema.Struct({
   mount: Schema.String,
   node: Schema.String,
   pod_cidr: Schema.String,
-  pod_name: Schema.optionalKey(Schema.Literals([WORK_POD, DESKTOP_POD])),
+  pod_name: Schema.Literal(DESKTOP_POD),
   ports: Schema.Record(Schema.String, Schema.Int),
   server_ca: Schema.String,
   server_cert: Schema.String,
