@@ -1,0 +1,25 @@
+{
+  "name": "@homelab/model-eval",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./contract": "./src/contract.ts",
+    "./errors": "./src/errors.ts",
+    "./fake": "./src/fake.ts",
+    "./openai-loopback": "./src/openai-loopback.ts",
+    "./cases": "./src/cases.ts",
+    "./harness": "./src/harness.ts",
+    "./report": "./src/report.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "effect-tsgo tsc -p . --noEmit"
+  },
+  "dependencies": {
+    "effect": "4.2.1"
+  },
+  "devDependencies": {
+    "@effect/vitest": "4.2.1"
+  }
+}

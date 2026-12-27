@@ -530,6 +530,12 @@ it.live("TypeScript fixture suites follow what each one reads", () =>
     expect(selectFixtureSuites(["deploy/tailscale/base/acl.yaml"])).toBe(
       "deploy/policies,deploy/tailscale,tools/apps-iac"
     );
+    expect(
+      selectFixtureSuites([
+        "tools/t3code/src/cli.ts",
+        "packages/domain/src/scheduling.ts",
+      ])
+    ).toBe("deploy/policies,render,tools/apps-iac,tools/t3code");
     for (const paths of [
       null,
       [".github/workflows/ci.yaml"],
@@ -540,7 +546,7 @@ it.live("TypeScript fixture suites follow what each one reads", () =>
       ["tools/fetch-pinned/src/main.ts"],
       ["packages/unknown/src/index.ts"],
       // A fixture input that no suite lists.
-      ["tools/t3code/src/cli.ts", "packages/domain/src/index.ts"],
+      ["tools/t3code/src/cli.ts", "scripts/ci/vitest-sequencer.ts"],
     ]) {
       expect(selectFixtureSuites(paths)).toBe("all");
     }
