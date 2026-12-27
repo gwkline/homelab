@@ -30,7 +30,7 @@ const TargetHref = Schema.String.check(
 );
 const Timestamp = Schema.String.check(
   Schema.isPattern(
-    /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/u
+    /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/u
   ),
   Schema.makeFilter((value) => {
     const day = value.slice(0, 10);

@@ -114,6 +114,25 @@ describe("Machines snapshot", () => {
     });
   });
 
+  it.each(["123456", "123456789"])(
+    "accepts and preserves %s fractional second digits",
+    (fraction) => {
+      const timestamp = `2026-12-01T10:00:00.${fraction}Z`;
+      const precise = {
+        ...withHost({
+          ...worker,
+          lastSeenAt: timestamp,
+          offlineImpact: { ...worker.offlineImpact, assessedAt: timestamp },
+        }),
+        generatedAt: timestamp,
+      };
+      expect(evaluateFleetSnapshot(precise, now)).toEqual({
+        snapshot: precise,
+        status: "ok",
+      });
+    }
+  );
+
   it.each([
     null,
     { ...snapshot, schemaVersion: "2" },
