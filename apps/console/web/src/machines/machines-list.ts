@@ -7,6 +7,8 @@ import { Effect, Schema } from "effect";
 import { Mount } from "effect/ui";
 
 import type { Reading } from "../data/reading.ts";
+import { FleetNotice } from "./fleet-evidence.ts";
+import type { FleetEvidence } from "./fleet-evidence.ts";
 import { MachinesNarrowList } from "./machines-list-narrow.ts";
 import { MachinesWideTable } from "./machines-list-wide.ts";
 import type { SortColumn } from "./machines-page-def.ts";
@@ -20,7 +22,7 @@ import {
   tableStateOf,
   streamLabelOf,
 } from "./machines-page-def.ts";
-import { MachinesSummary } from "./machines-summary.ts";
+import { MachinesSummary, PendingEnrollment } from "./machines-summary.ts";
 
 export { clusterUsage } from "./machines-summary.ts";
 
@@ -36,11 +38,17 @@ const usageField = {
   memory: "memoryPercent",
 } as const;
 
+const inventoryOf = (fleet: FleetEvidence) =>
+  fleet.snapshot === null
+    ? undefined
+    : new Map(fleet.snapshot.hosts.map((host) => [host.id, host]));
+
 export const listBodyFragment = MachinesPageDef.fragment(
   (
     h,
     watch: MachinesWatch,
     reading: Reading<MachinesWatch>,
+    fleet: FleetEvidence,
     view: {
       readonly dir: "asc" | "desc";
       readonly filter: string;
@@ -57,6 +65,7 @@ export const listBodyFragment = MachinesPageDef.fragment(
     const issues = new Map(
       watch.usageIssues.map((issue) => [`${issue.name}:${issue.field}`, issue])
     );
+    const inventory = inventoryOf(fleet);
     const rows = watch.machines
       .filter((machine) => machine.name.includes(view.filter))
       .filter(
@@ -85,7 +94,7 @@ export const listBodyFragment = MachinesPageDef.fragment(
           usage.get(machine.name)?.[usageField[view.capacity]] !== undefined
         );
       })
-      .toSorted(machineOrder(view.sort, view.dir, usage));
+      .toSorted(machineOrder(view.sort, view.dir, usage, inventory));
     const pageSize = pageSizeOf(view.pageSize);
     const currentPage = currentPageOf(view.page, rows.length, pageSize);
     const canonicalPage = pageUrlValue(currentPage);
@@ -99,9 +108,11 @@ export const listBodyFragment = MachinesPageDef.fragment(
             );
 
     return h.div.class("page-body").children(
+      FleetNotice(h, fleet.notice),
       watch.lastUpdatedAt === null
         ? null
         : MachinesSummary(h, watch, usage, issues),
+      PendingEnrollment(h, fleet.snapshot?.hosts ?? [], watch.machines),
       TableStates(h, {
         loading: { columns: 4, label: "Loading machines" },
         state: tableStateOf(reading),
@@ -139,6 +150,7 @@ export const listBodyFragment = MachinesPageDef.fragment(
             MachinesNarrowList(h, {
               currentPage,
               filter: view.filter,
+              inventory,
               issues,
               pageSize,
               rows,
@@ -147,6 +159,7 @@ export const listBodyFragment = MachinesPageDef.fragment(
             }),
             MachinesWideTable(h, {
               dir: view.dir,
+              inventory,
               issues,
               rows,
               sort: view.sort,
