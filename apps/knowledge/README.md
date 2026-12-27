@@ -4,7 +4,7 @@ Hybrid retrieval library for the homelab knowledge base: ingest sources into Pos
 
 The two services compile to one Bun executable (`dist/knowledge`) in one image. Each Deployment selects its subcommand, `ingest` or `retrieval` (see `deploy/knowledge/README.md`):
 
-- **`server/ingest.ts`** (`server/ingest/`) runs the durable queue: `source_sync` jobs call `src/git/`, and `document-version` jobs call `processDocumentVersion`. `document-version` jobs come from git syncs or from `POST /v1/ingest/version`, which accepts inline content and derives the same document identity a git sync would have.
+- **`server/ingest.ts`** (`server/ingest/`) runs the durable queue: `source_sync` jobs call `src/git/`, and `document-version` jobs call `processDocumentVersion`. `document-version` jobs come from git syncs, from `POST /v1/ingest/version`, which accepts inline content and derives the same document identity a git sync would have, or from the [personal backlog](#personal-backlog).
 - **`server/retrieval.ts`** (`server/retrieval/`) serves `POST /v1/search` using the channel queries here and RRF fusion. Without `DATABASE_URL` it falls back to an in-memory store.
 
 Shared HTTP, auth, logging and store errors are in `src/`. The executable embeds the JavaScript dependencies; ingest also uses the image's `git` CLI.
@@ -27,6 +27,24 @@ DATABASE_URL=postgresql://postgres:knowledge@localhost:5432/knowledge \
 ```
 
 `src/embed/smoke.test.ts` calls a real embedding provider only when `KNOWLEDGE_EMBEDDING_SMOKE_URL` is set.
+
+## Personal backlog
+
+Notes, saved articles and loose documents enter the `personal` namespace through `POST /v1/backlog` with `{sourceId, externalId, content}` (UTF-8 text, at most 1 MiB). It needs no registration: the first item creates `sourceId` as a `file` source, and a source that already belongs to something else is refused. The backlog is the `ingest_job` table, so the worker drains it with the same retry and backoff as every other job.
+
+- An agent posts to the route. A person runs the CLI, which posts to the same route:
+
+  ```sh
+  kubectl -n agents port-forward svc/knowledge-ingest 3100 &
+  export KNOWLEDGE_INGEST_BASE_URL=http://localhost:3100 KNOWLEDGE_INGEST_TOKEN_FILE=~/.config/knowledge/token
+  bun apps/knowledge/server/main.ts backlog add --source manual notes/idea.md
+  bun apps/knowledge/server/main.ts backlog list --status dead
+  ```
+
+- `externalId` names the document within its source; the CLI uses the relative path, or the file name for a path outside the working directory. Resubmitting unchanged content returns the existing job and writes nothing. Changed content, including a return to an earlier text, is a new version, and a late retry of a replaced version is dropped (it finishes `succeeded` with no documents).
+- `GET /v1/backlog` (optionally `?status=`) returns the newest 200 items with source, submission time, status, attempts and last error. It covers every `document-version` job in `personal`, so a git source in that namespace shows up too. Those jobs are never pruned; their text is dropped once they finish.
+- A `dead` item stays listed with its error. Resubmit the file to try again.
+- Deleting the source tombstones its documents and removes its job history.
 
 ## Modules
 

@@ -28,9 +28,11 @@ import {
 } from "../../src/git/sync.ts";
 import type { GitLiveDocument } from "../../src/git/sync.ts";
 import type { Logger } from "../../src/shared/log.ts";
+import { BACKLOG_SOURCE_LABEL, latestBacklogItem } from "./backlog.ts";
 import { readGitHubBlob } from "./git-fetch.ts";
 import { syncGitSourceDocuments } from "./git-sync.ts";
 import type { GitManifestStore } from "./git-sync.ts";
+import { PERSONAL_NAMESPACE } from "./queue.ts";
 import {
   DEFAULT_SOURCE_URL_PREFIXES,
   githubSyncRepositoryUrl,
@@ -491,6 +493,21 @@ export const createPipelineHandler = (deps: PipelineDeps): JobHandler => {
         job.payload.documentVersion,
         job.jobId
       );
+      // A retry can outlive a newer submission; applying it would roll the
+      // document back.
+      if (
+        payload.source === BACKLOG_SOURCE_LABEL &&
+        payload.namespace === PERSONAL_NAMESPACE
+      ) {
+        const latest = yield* Effect.tryPromise({
+          catch: (cause) => asPipelineError("store", cause),
+          try: () =>
+            latestBacklogItem(deps.store, job.sourceId, payload.externalId),
+        });
+        if (latest !== undefined && latest.jobId !== job.jobId) {
+          return { chunksIngested: 0, documentsIngested: 0 };
+        }
+      }
       const commit = provenanceString(payload, "commitSha");
       const doc: PipelineDocument = {
         commit,
