@@ -48,13 +48,14 @@ CREATE INDEX IF NOT EXISTS model_outcome_corrections_unconsumed_idx
 -- Isolated by dedicated-personal source_id (#993); never stores raw mail,
 -- subjects, snippets, message IDs, sender domains or tokens.
 CREATE TABLE IF NOT EXISTS model_reconciliation_runs (
-    run_id text PRIMARY KEY,
+    run_id text NOT NULL,
     task_id text NOT NULL,
     source_id text NOT NULL,
     source_scope text NOT NULL CHECK (source_scope = 'dedicated-personal'),
     completed_at bigint NOT NULL CHECK (completed_at >= 0),
     mode text NOT NULL CHECK (mode IN ('dry-run', 'live')),
     data jsonb NOT NULL,
+    PRIMARY KEY (source_id, run_id),
     CHECK (data->>'runId' IS NOT DISTINCT FROM run_id),
     CHECK (data->>'taskId' IS NOT DISTINCT FROM task_id),
     CHECK (data->>'sourceId' IS NOT DISTINCT FROM source_id),

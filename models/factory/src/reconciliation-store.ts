@@ -293,7 +293,7 @@ export const makePostgresReconciliationStateStore = Effect.gen(
           const rows = yield* sql`
             INSERT INTO model_reconciliation_runs (run_id, task_id, source_id, source_scope, completed_at, mode, data)
             VALUES (${sanitized.runId}, ${sanitized.taskId}, ${sanitized.sourceId}, ${sanitized.sourceScope}, ${sanitized.completedAt}, ${sanitized.mode}, ${data}::jsonb)
-            ON CONFLICT (run_id) DO NOTHING RETURNING run_id`;
+            ON CONFLICT (source_id, run_id) DO NOTHING RETURNING run_id`;
           return rows.length === 1;
         }),
       recordCorrection: (correction) =>
@@ -467,14 +467,12 @@ export const makeInMemoryReconciliationStateStore = Effect.gen(
       publishAggregateRun: (run) =>
         Effect.gen(function* publishInMemory() {
           const sanitized = yield* assertSanitizedAggregate(run);
+          const compositeKey = `${sanitized.sourceId}:${sanitized.runId}`;
           return yield* Ref.modify(ref, (state) => {
-            if (state.runs.has(sanitized.runId)) {
+            if (state.runs.has(compositeKey)) {
               return [false, state];
             }
-            const nextRuns = new Map(state.runs).set(
-              sanitized.runId,
-              sanitized
-            );
+            const nextRuns = new Map(state.runs).set(compositeKey, sanitized);
             return [true, { ...state, runs: nextRuns }];
           });
         }),

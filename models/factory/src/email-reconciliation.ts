@@ -668,7 +668,7 @@ export const runEmailReconciliation = Effect.fn(
       const skipAudit: AggregateAuditEntry = {
         actor,
         at: now,
-        id: `audit-${runId}-overlap`,
+        id: `audit-${admittedSource.sourceId}-${runId}-overlap`,
         mode: config.mode,
         runId,
         sourceId: admittedSource.sourceId,
@@ -862,7 +862,7 @@ export const runEmailReconciliation = Effect.fn(
         yield* stateStore.appendAudit({
           actor,
           at: now,
-          id: `audit-${runId}`,
+          id: `audit-${admittedSource.sourceId}-${runId}`,
           mode: config.mode,
           runId,
           sourceId: admittedSource.sourceId,
