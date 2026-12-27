@@ -1,0 +1,61 @@
+.travel {
+  max-width: 48rem;
+  margin: 0 auto;
+  padding: var(--s4);
+  overflow-wrap: anywhere;
+}
+
+.travel h2 {
+  margin: var(--s6) 0 var(--s2);
+  font-size: var(--text-lg);
+}
+
+.travel-note,
+.travel-muted {
+  color: var(--fg-muted);
+}
+
+.travel-warning {
+  color: var(--warn);
+}
+
+.travel-form,
+.travel-list li {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.travel-list {
+  padding: 0;
+  list-style: none;
+}
+
+.travel-list li {
+  padding: var(--s4) 0;
+  border-bottom: var(--hairline) solid var(--border);
+}
+
+.travel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
+.travel .button {
+  align-self: flex-start;
+  max-width: 100%;
+  height: auto;
+  white-space: normal;
+}
+
+.travel-control {
+  width: 100%;
+  min-width: 0;
+  padding: var(--s2) var(--s3);
+  border: var(--hairline) solid var(--border-strong);
+  border-radius: var(--r-md);
+  background: var(--field);
+  color: var(--fg);
+  font: inherit;
+}
