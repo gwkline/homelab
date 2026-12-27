@@ -70,6 +70,18 @@ it.live(
     })
 );
 
+it.live("shows live Kubernetes roles without a fleet snapshot", () =>
+  Effect.gen(function* () {
+    const text = yield* renderList({
+      machineOverrides: {
+        server: { roles: ["control-plane", "observer"] },
+      },
+    });
+    assert.include(text, "control-plane, observer");
+    assert.notInclude(text, "Unregistered");
+  })
+);
+
 it.live("does not reuse stale fleet fields or hide the live list", () =>
   Effect.gen(function* () {
     const fleet = yield* publishedFleet;

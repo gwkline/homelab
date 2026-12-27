@@ -1,5 +1,6 @@
 import type { FleetSnapshotResponse } from "@homelab/api/machines";
 import { StatusDot } from "@homelab/design/Status";
+import type { Machine } from "@homelab/domain/machine";
 import type { MachineFleetHost } from "@homelab/domain/machine-fleet";
 import { AsyncResult } from "effect/reactivity";
 import type { Html } from "effect/ui/html";
@@ -58,13 +59,14 @@ export const fleetRole = (role: MachineFleetHost["actualRole"] = "unknown") =>
   roles[role];
 
 export const fleetRoleSummary = (
-  host: MachineFleetHost | undefined,
-  hasSnapshot: boolean
+  machine: Pick<Machine, "name" | "roles">,
+  inventory: ReadonlyMap<string, MachineFleetHost> | undefined
 ) => {
-  if (host === undefined) {
-    return hasSnapshot ? "Unregistered" : "Unknown";
+  if (inventory === undefined) {
+    return machine.roles.join(", ") || "Unknown";
   }
-  if (host.actualRole === "unregistered") {
+  const host = inventory.get(machine.name);
+  if (host === undefined || host.actualRole === "unregistered") {
     return "Unregistered";
   }
   const actual = fleetRole(host.actualRole);

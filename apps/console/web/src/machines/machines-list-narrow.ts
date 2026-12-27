@@ -87,11 +87,7 @@ export const MachinesNarrowList = MachinesPageDef.fragment(
             priority: 2,
           },
           {
-            cell: (machine: Machine) =>
-              fleetRoleSummary(
-                inventory?.get(machine.name),
-                inventory !== undefined
-              ),
+            cell: (machine: Machine) => fleetRoleSummary(machine, inventory),
             key: "roles",
             label: "Role",
             priority: 3,

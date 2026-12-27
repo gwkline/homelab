@@ -83,7 +83,7 @@ export const MachinesWideTable = MachinesPageDef.fragment(
             rowH.td.children(UsageCell(rowH, machine, usage, issues, "memory")),
             rowH.td.children(UsageCell(rowH, machine, usage, issues, "disk")),
             rowH.td.children(
-              fleetRoleSummary(host, inventory !== undefined),
+              fleetRoleSummary(machine, inventory),
               rowH.span
                 .class("fleet-secondary")
                 .children(

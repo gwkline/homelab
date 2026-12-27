@@ -171,7 +171,7 @@ export const machineOrder = (
 ): ((left: Machine, right: Machine) => number) => {
   const keyOf =
     column === "roles" && fleet !== undefined
-      ? (machine: Machine) => fleetRoleSummary(fleet.get(machine.name), true)
+      ? (machine: Machine) => fleetRoleSummary(machine, fleet)
       : byColumn[column];
   return (left, right) => {
     const a = keyOf(left, usage);
