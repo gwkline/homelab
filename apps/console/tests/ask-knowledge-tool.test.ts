@@ -55,6 +55,8 @@ it.effect(
           };
         }),
       configured: true,
+      health: () =>
+        Effect.succeed({ homelab: "healthy", mac: "unconfigured", ok: true }),
       listModels: () =>
         Effect.succeed({ macConfigured: false, macOnline: false, models: [] }),
     });

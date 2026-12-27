@@ -27,9 +27,9 @@ export const AskModelOption = Schema.Struct({
 });
 export type AskModelOption = typeof AskModelOption.Type;
 
-// A failed model-list probe is not necessarily an inference outage; some
-// OpenAI-compatible servers do not implement model discovery.
+// Retain discovery statuses for clients and servers on different versions.
 export const AskBackendStatus = Schema.Literals([
+  "healthy",
   "listed",
   "unreachable",
   "rejected",

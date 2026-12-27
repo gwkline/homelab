@@ -27,6 +27,7 @@ const modelList = Schema.decodeUnknownEffect(
     })
   )
 );
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const cleanIds = (ids: readonly string[]) => [
   ...new Set(ids.map((id) => id.trim()).filter((id) => id !== "")),
@@ -47,11 +48,58 @@ const discoveryFailure = (status: number): AskBackendStatus => {
   return "error";
 };
 
-export const makeBackend = (
+const checkHealth = (
+  url: URL,
+  model: string,
+  apiKey: BackendConfig["apiKey"],
+  fetcher: typeof fetch
+): Effect.Effect<AskBackendStatus> =>
+  Effect.acquireUseRelease(
+    Effect.sync(() => new AbortController()),
+    (controller) =>
+      Effect.gen(function* () {
+        const body = yield* encodeJson({
+          max_tokens: 1,
+          messages: [{ content: "ping", role: "user" }],
+          model,
+        }).pipe(Effect.orDie);
+        const response = yield* Effect.tryPromise({
+          catch: () => "inference health request failed",
+          try: () =>
+            fetcher(url, {
+              body,
+              headers: {
+                ...authHeaders(apiKey),
+                "content-type": "application/json",
+              },
+              method: "POST",
+              redirect: "manual",
+              signal: controller.signal,
+            }),
+        }).pipe(Effect.orElseSucceed(() => null));
+        if (response === null) {
+          return "unreachable" as const;
+        }
+        if (response.ok) {
+          return "healthy" as const;
+        }
+        return response.status === 401 || response.status === 403
+          ? ("rejected" as const)
+          : ("error" as const);
+      }),
+    (controller) => Effect.sync(() => controller.abort())
+  ).pipe(
+    Effect.timeoutOrElse({
+      duration: "5 seconds",
+      orElse: () => Effect.succeed("unreachable" as const),
+    })
+  );
+
+export const makeBackend = Effect.fnUntraced(function* (
   config: BackendConfig,
   source: AskModelOption["source"],
   fetcher: typeof fetch
-) => {
+) {
   const url = endpointOf(config.endpoint);
   const model = config.model.trim();
   if (!url || model === "") {
@@ -113,17 +161,28 @@ export const makeBackend = (
   const discover = probe.pipe(
     Effect.map((result) => (result.status === "listed" ? result.ids : null))
   );
-  return { config, discover, ids, model, probe, source };
-};
+  const health = yield* Effect.cachedWithTTL(
+    checkHealth(url, model, config.apiKey, fetcher),
+    "30 seconds"
+  );
+  return { config, discover, health, ids, model, source };
+});
 
-export const listBackend = (backend: ReturnType<typeof makeBackend>) =>
+type Backend = Effect.Success<ReturnType<typeof makeBackend>>;
+
+export const backendHealth = (backend: Backend) =>
+  backend?.health ?? Effect.succeed("unconfigured" as const);
+
+export const listBackend = (backend: Backend) =>
   Effect.gen(function* () {
     if (!backend) {
       return { models: [], online: false, status: "unconfigured" as const };
     }
-    const { ids: discovered, status } = yield* backend.probe;
-    const online = status === "listed";
-    const ids = [...new Set([...backend.ids, ...discovered])];
+    const [discovered, status] = yield* Effect.all(
+      [backend.discover, backend.health],
+      { concurrency: 2 }
+    );
+    const ids = [...new Set([...backend.ids, ...(discovered ?? [])])];
     const label = backend.source === "mac" ? "Mac MLX" : "Homelab";
     return {
       models: ids.map((id) => ({
@@ -131,7 +190,7 @@ export const listBackend = (backend: ReturnType<typeof makeBackend>) =>
         label: `${id} · ${label}`,
         source: backend.source,
       })),
-      online,
+      online: discovered !== null,
       status,
     };
   });

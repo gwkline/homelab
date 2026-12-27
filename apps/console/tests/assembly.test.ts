@@ -248,6 +248,12 @@ describe("the assembled console server", () => {
           Effect.gen(function* () {
             const live = yield* get("/healthz");
             assert.equal(live.status, 200);
+            const models = yield* get("/healthz/models");
+            assert.equal(models.status, 200);
+            assert.equal(
+              models.body,
+              '{"homelab":"unconfigured","mac":"unconfigured","ok":true}'
+            );
             const ready = yield* get("/readyz");
             assert.equal(ready.status, 503);
           })

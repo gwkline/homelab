@@ -87,7 +87,7 @@ it.effect(
               })
         )
       );
-      const registry = makeAskModelRegistry(
+      const registry = yield* makeAskModelRegistry(
         {
           apiKey: Redacted.make("local-key"),
           endpoint,
@@ -102,8 +102,8 @@ it.effect(
         fetcher
       );
       expect(yield* registry.listModels()).toEqual({
-        homelabStatus: "listed",
-        macStatus: "listed",
+        homelabStatus: "healthy",
+        macStatus: "healthy",
         macConfigured: true,
         macOnline: true,
         models: [
@@ -122,6 +122,7 @@ it.effect(
           { id: "new-mac", label: "new-mac · Mac MLX", source: "mac" },
         ],
       });
+      const callsAfterListing = fetcher.mock.calls.length;
       expect(yield* registry.ask(input)).toEqual({
         model: "default-local",
         reply,
@@ -144,9 +145,9 @@ it.effect(
       expect(
         yield* registry.ask(input, { model: "new-local", source: "mac" })
       ).toBeNull();
-      const posts = fetcher.mock.calls.filter(
-        ([, options]) => options?.method === "POST"
-      );
+      const posts = fetcher.mock.calls
+        .slice(callsAfterListing)
+        .filter(([, options]) => options?.method === "POST");
       expect(posts.map(([url]) => url.toString())).toEqual([
         endpoint,
         endpoint,
@@ -185,7 +186,7 @@ it.effect(
     Effect.gen(function* () {
       const started = Promise.withResolvers<AbortSignal>();
       const stalled = Promise.withResolvers<Response>();
-      const fetcher = vi
+      const discover = vi
         .fn<typeof fetch>()
         .mockImplementationOnce(() =>
           Promise.resolve(new Response(null, { status: 404 }))
@@ -202,7 +203,11 @@ it.effect(
           return stalled.promise;
         })
         .mockImplementation(() => Promise.resolve(Response.json({ data: [] })));
-      const registry = makeAskModelRegistry(
+      const fetcher: typeof fetch = (url, options) =>
+        options?.method === "POST"
+          ? Promise.resolve(new Response(null, { status: 204 }))
+          : discover(url, options);
+      const registry = yield* makeAskModelRegistry(
         { endpoint, model: "local", models: " other-local, local " },
         { endpoint: macEndpoint, model: "mac" },
         fetcher
@@ -221,8 +226,8 @@ it.effect(
         },
       ];
       expect(offline).toEqual({
-        homelabStatus: "unsupported",
-        macStatus: "unreachable",
+        homelabStatus: "healthy",
+        macStatus: "healthy",
         macConfigured: true,
         macOnline: false,
         models: [
@@ -231,8 +236,8 @@ it.effect(
         ],
       });
       expect(yield* registry.listModels()).toEqual({
-        homelabStatus: "listed",
-        macStatus: "listed",
+        homelabStatus: "healthy",
+        macStatus: "healthy",
         macConfigured: true,
         macOnline: true,
         models: [

@@ -26,44 +26,64 @@ const reading = (
   },
 });
 
-describe("Chat discovery status", () => {
-  it.each([
-    "unreachable",
-    "rejected",
-    "unsupported",
-    "error",
-    "invalid",
-  ] as const)(
-    "%s is not presented as proof inference is down and keeps the model",
+describe("Chat inference status", () => {
+  it.each(["unreachable", "rejected", "error", "invalid"] as const)(
+    "%s is presented as unavailable and keeps the model",
     (status) => {
       const state = reading(status);
-      expect(availabilityMessage(state)).toMatch(/unknown/u);
+      expect(availabilityMessage(state)).toMatch(/inference unavailable/u);
       expect(modelInventory(state, null).selected).toEqual(model);
     }
   );
   it("labels older responses with no status as unknown", () => {
     expect(availabilityMessage(reading())).toMatch(/status unknown/u);
   });
-  it("does not claim inference is healthy from a successful model list", () => {
-    expect(availabilityMessage(reading("listed"))).toBeNull();
+  it.each(["healthy", "listed", "unconfigured"] as const)(
+    "does not warn for %s",
+    (status) => {
+      expect(availabilityMessage(reading(status))).toBeNull();
+      const state = reading(status);
+      expect(
+        macStatus({
+          ...state,
+          data: {
+            macConfigured: true,
+            macOnline: true,
+            macStatus: status,
+            models: [model],
+          },
+        })
+      ).toBeNull();
+    }
+  );
+  it("keeps inference status unknown for a legacy unsupported discovery check", () => {
+    expect(availabilityMessage(reading("unsupported"))).toMatch(
+      /status unknown/u
+    );
   });
-  it("does not display stale discovery as current after Console RPC fails", () => {
+  it("does not display a stale result as current after Console RPC fails", () => {
     const state: Reading<AskModelsResult> = {
-      ...reading("listed"),
+      ...reading("healthy"),
       state: "down",
     };
     expect(availabilityMessage(state)).toMatch(/status unknown/u);
   });
-  it("labels Mac discovery rather than claiming inference is online", () => {
+  it.each([
+    ["rejected", "Mac inference check rejected"],
+    ["unreachable", "Mac inference unavailable"],
+    ["error", "Mac inference unavailable"],
+    ["invalid", "Mac inference unavailable"],
+  ] as const)("reports Mac inference status %s", (status, message) => {
     const state: Reading<AskModelsResult> = {
-      ...reading("listed"),
+      ...reading("healthy"),
       data: {
-        homelabStatus: "listed",
+        homelabStatus: "healthy",
         macConfigured: true,
         macOnline: true,
+        macStatus: status,
         models: [model],
       },
     };
-    expect(macStatus(state)).toBe("Mac model list reachable");
+    expect(macStatus(state)).toBe(message);
   });
 });

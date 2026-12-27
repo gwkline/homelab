@@ -1,11 +1,25 @@
 import { it } from "@effect/vitest";
-import { Effect } from "effect";
+import { ConfigProvider, Effect, Fiber, Layer } from "effect";
+import { HttpRouter } from "effect/http";
+import { TestClock } from "effect/testing";
 import { expect, vi } from "vitest";
 
-import { makeAskModelRegistry } from "../server/src/ask/model.ts";
+import {
+  AskModel,
+  AskModelFixture,
+  AskModelLive,
+  makeAskModelRegistry,
+} from "../server/src/ask/model.ts";
+import { modelHealthRoutes } from "../server/src/ask/rpc.ts";
+
+const configured = {
+  endpoint: "https://fixture.test/v1/chat/completions",
+  model: "fixture",
+};
+const unconfigured = { endpoint: "", model: "" };
 
 it.effect(
-  "unsupported model discovery is unknown, not an inference failure",
+  "unsupported model discovery does not hide healthy inference or the configured model",
   () =>
     Effect.gen(function* () {
       const fetcher = vi.fn<typeof fetch>().mockImplementation((_, options) => {
@@ -28,16 +42,13 @@ it.effect(
         }
         return Promise.resolve(new Response(null, { status: 404 }));
       });
-      const registry = makeAskModelRegistry(
-        {
-          endpoint: "https://fixture.test/v1/chat/completions",
-          model: "fixture",
-        },
-        { endpoint: "", model: "" },
+      const registry = yield* makeAskModelRegistry(
+        configured,
+        unconfigured,
         fetcher
       );
       const list = yield* registry.listModels();
-      expect(list.homelabStatus).toBe("unsupported");
+      expect(list.homelabStatus).toBe("healthy");
       expect(list.models.map((m) => m.id)).toEqual(["fixture"]);
       const result = yield* registry.ask({
         coverage: [],
@@ -49,51 +60,164 @@ it.effect(
       expect(result?.reply.answer).toBe("ok");
       expect(
         fetcher.mock.calls.filter(([, options]) => options?.method === "POST")
-      ).toHaveLength(1);
+      ).toHaveLength(2);
     })
 );
-it.effect(
-  "reports why the homelab model-list probe failed without discarding the configured model",
-  () =>
+it.effect.each([
+  [null, "unreachable"],
+  [401, "rejected"],
+  [403, "rejected"],
+  [404, "error"],
+  [503, "error"],
+] as const)(
+  "classifies inference response %s as %s despite successful discovery",
+  ([code, status]) =>
     Effect.gen(function* () {
-      const fetcher = vi
-        .fn<typeof fetch>()
-        .mockRejectedValueOnce(new TypeError("network failed"))
-        .mockResolvedValueOnce(new Response(null, { status: 401 }))
-        .mockResolvedValueOnce(new Response(null, { status: 404 }))
-        .mockResolvedValueOnce(new Response(null, { status: 503 }))
-        .mockResolvedValueOnce(new Response("not-json", { status: 200 }))
-        .mockResolvedValueOnce(Response.json({ data: [] }));
-      const registry = makeAskModelRegistry(
-        { endpoint: "https://chat.test/v1/chat/completions", model: "local" },
-        { endpoint: "", model: "" },
+      const fetcher = vi.fn<typeof fetch>().mockImplementation((_, options) => {
+        if (options?.method === "POST") {
+          return code === null
+            ? Promise.reject(new TypeError("network failed"))
+            : Promise.resolve(new Response(null, { status: code }));
+        }
+        return Promise.resolve(Response.json({ data: [{ id: "discovered" }] }));
+      });
+      const registry = yield* makeAskModelRegistry(
+        configured,
+        unconfigured,
         fetcher
       );
-      for (const status of [
-        "unreachable",
-        "rejected",
-        "unsupported",
-        "error",
-        "invalid",
-        "listed",
-      ] as const) {
-        const result = yield* registry.listModels();
-        expect(result.homelabStatus).toBe(status);
-        // A failed /models probe doesn't prove that /chat/completions is down.
-        expect(result.models.map((model) => model.id)).toEqual(["local"]);
-      }
+      expect(yield* registry.health()).toEqual({
+        homelab: status,
+        mac: "unconfigured",
+        ok: false,
+      });
+      const result = yield* registry.listModels();
+      expect(result.homelabStatus).toBe(status);
+      expect(result.models.map((model) => model.id)).toEqual([
+        "fixture",
+        "discovered",
+      ]);
+    })
+);
+
+it.effect(
+  "starts the health check when the live layer starts and reuses its result",
+  () =>
+    Effect.gen(function* () {
+      const started = Promise.withResolvers<null>();
+      const fetcher = vi.fn<typeof fetch>().mockImplementation(() => {
+        started.resolve(null);
+        return Promise.resolve(new Response(null, { status: 204 }));
+      });
+      const env = ConfigProvider.fromEnvRecord({
+        CONSOLE_ASK_MODEL: configured.model,
+        CONSOLE_ASK_MODEL_URL: configured.endpoint,
+        CONSOLE_ASK_MODEL_API_KEY: "fixture-key",
+      });
+      yield* Effect.acquireUseRelease(
+        Effect.sync(() => vi.stubGlobal("fetch", fetcher)),
+        () =>
+          Effect.gen(function* () {
+            const services = yield* Layer.build(
+              AskModelLive.pipe(
+                Layer.provide(Layer.succeed(ConfigProvider.ConfigProvider, env))
+              )
+            );
+            yield* Effect.promise(() => started.promise);
+            const registry = yield* AskModel.pipe(
+              Effect.provideContext(services)
+            );
+            expect(yield* registry.health()).toEqual({
+              homelab: "healthy",
+              mac: "unconfigured",
+              ok: true,
+            });
+            expect(fetcher).toHaveBeenCalledTimes(1);
+            const [url, options] = fetcher.mock.calls[0] ?? [];
+            expect(url?.toString()).toBe(configured.endpoint);
+            expect(options?.method).toBe("POST");
+            expect(new Headers(options?.headers).get("authorization")).toBe(
+              "Bearer fixture-key"
+            );
+            const body = yield* Effect.promise(() =>
+              new Response(options?.body).json()
+            );
+            expect(body).toEqual({
+              max_tokens: 1,
+              messages: [{ content: "ping", role: "user" }],
+              model: configured.model,
+            });
+          }).pipe(Effect.scoped),
+        () => Effect.sync(() => vi.unstubAllGlobals())
+      );
+    })
+);
+
+it.effect(
+  "shares pending health checks, aborts on timeout and refreshes expired results",
+  () =>
+    Effect.gen(function* () {
+      const started = Promise.withResolvers<AbortSignal>();
+      const fetcher = vi
+        .fn<typeof fetch>()
+        .mockImplementationOnce((_, options) => {
+          const signal = options?.signal;
+          if (!signal) {
+            return Promise.reject(new Error("expected an abort signal"));
+          }
+          started.resolve(signal);
+          return new Promise((_resolve, reject) =>
+            signal.addEventListener(
+              "abort",
+              () => reject(new Error("aborted")),
+              {
+                once: true,
+              }
+            )
+          );
+        })
+        .mockImplementation(() =>
+          Promise.resolve(new Response(null, { status: 204 }))
+        );
+      const registry = yield* makeAskModelRegistry(
+        unconfigured,
+        configured,
+        fetcher
+      );
+      const pending = yield* Effect.forkChild(
+        Effect.all([registry.health(), registry.health()], { concurrency: 2 })
+      );
+      const signal = yield* Effect.promise(() => started.promise);
+      yield* TestClock.adjust("5 seconds");
+      const down = { homelab: "unconfigured", mac: "unreachable", ok: false };
+      expect(yield* Fiber.join(pending)).toEqual([down, down]);
+      expect(signal.aborted).toBe(true);
+      expect(yield* registry.health()).toEqual(down);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      yield* TestClock.adjust("31 seconds");
+      expect(yield* registry.health()).toEqual({
+        homelab: "unconfigured",
+        mac: "healthy",
+        ok: true,
+      });
+      expect(fetcher).toHaveBeenCalledTimes(2);
     })
 );
 
 it.effect("has no models or route without configured backends", () =>
   Effect.gen(function* () {
     const fetcher = vi.fn<typeof fetch>();
-    const registry = makeAskModelRegistry(
+    const registry = yield* makeAskModelRegistry(
       { endpoint: "https://chat.test/v1/chat/completions", model: " " },
       { endpoint: "file:///tmp/mac", model: "mac" },
       fetcher
     );
     expect(registry.configured).toBe(false);
+    expect(yield* registry.health()).toEqual({
+      homelab: "unconfigured",
+      mac: "unconfigured",
+      ok: true,
+    });
     expect(yield* registry.listModels()).toEqual({
       homelabStatus: "unconfigured",
       macStatus: "unconfigured",
@@ -112,4 +236,33 @@ it.effect("has no models or route without configured backends", () =>
     ).toBeNull();
     expect(fetcher).not.toHaveBeenCalled();
   })
+);
+
+it.effect.each([true, false])(
+  "model health route sets status for ok=%s",
+  (ok) =>
+    Effect.gen(function* () {
+      const down = Layer.effect(
+        AskModel,
+        makeAskModelRegistry(configured, unconfigured, () =>
+          Promise.resolve(new Response(null, { status: 401 }))
+        )
+      );
+      const routes = modelHealthRoutes(ok ? AskModelFixture : down);
+      const { handler } = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          HttpRouter.toWebHandler(routes, { disableLogger: true })
+        ),
+        ({ dispose }) => Effect.promise(dispose)
+      );
+      const response = yield* Effect.promise(() =>
+        handler(new Request("http://localhost/healthz/models"))
+      );
+      expect(response.status).toBe(ok ? 200 : 503);
+      expect(yield* Effect.promise(() => response.json())).toEqual({
+        homelab: ok ? "healthy" : "rejected",
+        mac: ok ? "healthy" : "unconfigured",
+        ok,
+      });
+    }).pipe(Effect.scoped)
 );

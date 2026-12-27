@@ -1,5 +1,6 @@
 import { AskRpcs } from "@homelab/api/ask";
-import { Layer } from "effect";
+import { Effect, Layer } from "effect";
+import { HttpRouter, HttpServerResponse } from "effect/http";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 
 import type { KnowledgeSearchService } from "../knowledge/knowledge-search.ts";
@@ -7,9 +8,24 @@ import type { LogSearchService } from "../logs/log-search.ts";
 import type { MachinesState } from "../machines-state.ts";
 import type { ModelInference } from "../model-inference.ts";
 import { askHandlers } from "./ask.ts";
-import type { AskModel } from "./model.ts";
+import { AskModel } from "./model.ts";
 
-export const askRpc = <E>(
+export const modelHealthRoutes = <E>(askModel: Layer.Layer<AskModel, E>) =>
+  HttpRouter.use((router) =>
+    router.add(
+      "GET",
+      "/healthz/models",
+      Effect.flatMap(AskModel, (model) => model.health()).pipe(
+        Effect.map((health) =>
+          HttpServerResponse.jsonUnsafe(health, {
+            status: health.ok ? 200 : 503,
+          })
+        )
+      )
+    )
+  ).pipe(HttpRouter.provideRequest(askModel));
+
+const askRpc = <E>(
   dependencies: Layer.Layer<
     | MachinesState
     | KnowledgeSearchService
@@ -29,3 +45,20 @@ export const askRpc = <E>(
     Layer.provide(dependencies),
     Layer.provide(RpcSerialization.layerNdjson)
   );
+
+export const askRoutes = <E, E2>(
+  askModel: Layer.Layer<AskModel, E>,
+  dependencies: Layer.Layer<
+    MachinesState | KnowledgeSearchService | LogSearchService | ModelInference,
+    E2
+  >
+) =>
+  Layer.unwrap(
+    Effect.map(AskModel, (model) => {
+      const shared = Layer.succeed(AskModel, model);
+      return Layer.mergeAll(
+        modelHealthRoutes(shared),
+        askRpc(Layer.merge(dependencies, shared))
+      );
+    })
+  ).pipe(Layer.provide(askModel));
