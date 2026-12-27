@@ -77,6 +77,18 @@ spec:
               value: "90"
             - name: CONSOLE_MODELS_EMAIL_URL
               value: http://email-classifier.email-agent.svc.cluster.local
+            - name: CONSOLE_TRAINING_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: console-training
+                  key: database-url
+                  optional: true
+            - name: CONSOLE_TRAINING_RELEASE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: console-training-release
+                  key: token
+                  optional: true
             - name: CONSOLE_KNOWLEDGE_API_TOKEN
               valueFrom:
                 secretKeyRef:
@@ -89,6 +101,9 @@ spec:
                 optional: true
             - configMapRef:
                 name: console-ask-mac
+                optional: true
+            - configMapRef:
+                name: console-training
                 optional: true
           ports:
             - name: http

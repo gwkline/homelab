@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import type { ModelFeedbackRecord } from "@homelab/api/actions";
 import { Clock, Effect, Schema } from "effect";
 import { HttpClientRequest } from "effect/http";
@@ -15,6 +17,7 @@ export const storeEmailFeedback = Effect.fnUntraced(function* (
   if (correctLabel === predictedLabel) {
     return "invalid" as const;
   }
+  const auditId = randomUUID();
   const audit = (phase: "requested" | "succeeded" | "failed" | "unknown") =>
     Effect.flatMap(Clock.currentTimeMillis, (now) =>
       appendActionAudit(send, {
@@ -22,7 +25,7 @@ export const storeEmailFeedback = Effect.fnUntraced(function* (
         actor,
         at: new Date(now).toISOString(),
         correctLabel,
-        id,
+        id: auditId,
         modelVersion,
         phase,
       })
@@ -40,6 +43,7 @@ export const storeEmailFeedback = Effect.fnUntraced(function* (
           ...email,
           label: correctLabel,
           predicted_label: predictedLabel,
+          provenance: { actor, id, modelVersion, source: "console-operator" },
         }),
       },
       immutable: true,
@@ -52,7 +56,7 @@ export const storeEmailFeedback = Effect.fnUntraced(function* (
     send,
     Effect.result
   );
-  if (saved._tag === "Failure") {
+  if (saved._tag === "Failure" && saved.failure.code !== "conflict") {
     yield* audit(
       saved.failure.code === "unknown-outcome" ? "unknown" : "failed"
     ).pipe(Effect.ignore);
