@@ -12,8 +12,8 @@ test("Chat reports unavailable inference without hiding the model", async ({
       socket.send(
         typeof frame === "string"
           ? frame.replaceAll(
-              '"homelabStatus":"healthy"',
-              '"homelabStatus":"unreachable"'
+              '"homelabHealth":"healthy"',
+              '"homelabHealth":"unreachable"'
             )
           : frame
       )

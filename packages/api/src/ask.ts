@@ -27,9 +27,7 @@ export const AskModelOption = Schema.Struct({
 });
 export type AskModelOption = typeof AskModelOption.Type;
 
-// Retain discovery statuses for clients and servers on different versions.
 export const AskBackendStatus = Schema.Literals([
-  "healthy",
   "listed",
   "unreachable",
   "rejected",
@@ -40,10 +38,22 @@ export const AskBackendStatus = Schema.Literals([
 ]);
 export type AskBackendStatus = typeof AskBackendStatus.Type;
 
+export const AskHealthStatus = Schema.Literals([
+  "healthy",
+  "unreachable",
+  "rejected",
+  "error",
+  "invalid",
+  "unconfigured",
+]);
+export type AskHealthStatus = typeof AskHealthStatus.Type;
+
 export const AskModelsResult = Schema.Struct({
-  // Optional during rolling upgrades: an older replica does not report this.
+  // Keep discovery and inference separate for clients and servers on different versions.
+  homelabHealth: Schema.optional(AskHealthStatus),
   homelabStatus: Schema.optional(AskBackendStatus),
   macConfigured: Schema.Boolean,
+  macHealth: Schema.optional(AskHealthStatus),
   macOnline: Schema.Boolean,
   macStatus: Schema.optional(AskBackendStatus),
   models: Schema.Array(AskModelOption),

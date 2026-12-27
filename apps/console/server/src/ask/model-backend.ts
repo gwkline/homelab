@@ -1,4 +1,8 @@
-import type { AskBackendStatus, AskModelOption } from "@homelab/api/ask";
+import type {
+  AskBackendStatus,
+  AskHealthStatus,
+  AskModelOption,
+} from "@homelab/api/ask";
 import { Effect, Redacted, Schema } from "effect";
 
 export interface BackendConfig {
@@ -53,7 +57,7 @@ const checkHealth = (
   model: string,
   apiKey: BackendConfig["apiKey"],
   fetcher: typeof fetch
-): Effect.Effect<AskBackendStatus> =>
+): Effect.Effect<AskHealthStatus> =>
   Effect.acquireUseRelease(
     Effect.sync(() => new AbortController()),
     (controller) =>
@@ -165,7 +169,7 @@ export const makeBackend = Effect.fnUntraced(function* (
     checkHealth(url, model, config.apiKey, fetcher),
     "30 seconds"
   );
-  return { config, discover, health, ids, model, source };
+  return { config, discover, health, ids, model, probe, source };
 });
 
 type Backend = Effect.Success<ReturnType<typeof makeBackend>>;
@@ -176,21 +180,27 @@ export const backendHealth = (backend: Backend) =>
 export const listBackend = (backend: Backend) =>
   Effect.gen(function* () {
     if (!backend) {
-      return { models: [], online: false, status: "unconfigured" as const };
+      return {
+        health: "unconfigured" as const,
+        models: [],
+        online: false,
+        status: "unconfigured" as const,
+      };
     }
-    const [discovered, status] = yield* Effect.all(
-      [backend.discover, backend.health],
+    const [{ ids: discovered, status }, health] = yield* Effect.all(
+      [backend.probe, backend.health],
       { concurrency: 2 }
     );
-    const ids = [...new Set([...backend.ids, ...(discovered ?? [])])];
+    const ids = [...new Set([...backend.ids, ...discovered])];
     const label = backend.source === "mac" ? "Mac MLX" : "Homelab";
     return {
+      health,
       models: ids.map((id) => ({
         id,
         label: `${id} · ${label}`,
         source: backend.source,
       })),
-      online: discovered !== null,
+      online: status === "listed",
       status,
     };
   });

@@ -22,9 +22,8 @@ export const macStatus = ({ data, state }: Reading<AskModelsResult>) => {
   if (state === "down") {
     return "Mac status unknown";
   }
-  switch (data.macStatus) {
+  switch (data.macHealth) {
     case "healthy":
-    case "listed":
     case "unconfigured": {
       return null;
     }
@@ -37,7 +36,9 @@ export const macStatus = ({ data, state }: Reading<AskModelsResult>) => {
       return "Mac inference unavailable";
     }
     default: {
-      return "Mac status unknown";
+      return data.macStatus === "listed" || data.macStatus === "unconfigured"
+        ? null
+        : "Mac status unknown";
     }
   }
 };
@@ -61,8 +62,8 @@ export const availabilityMessage = (
     return "Chat status unknown — Console couldn’t check the model service.";
   }
   const label = source === "mac" ? "Mac" : "Homelab";
-  const status = source === "mac" ? data?.macStatus : data?.homelabStatus;
-  switch (status) {
+  const health = source === "mac" ? data?.macHealth : data?.homelabHealth;
+  switch (health) {
     case "unreachable": {
       return `${label} inference unavailable — Console couldn’t reach the chat endpoint.`;
     }
@@ -75,18 +76,19 @@ export const availabilityMessage = (
     case "invalid": {
       return `${label} inference unavailable — Console couldn’t verify it because the model service returned an invalid response.`;
     }
-    case "unsupported": {
-      return `${label} chat status unknown — this backend doesn’t support model discovery.`;
-    }
     case "healthy":
-    case "listed":
     case "unconfigured": {
       return null;
     }
-    default: {
-      return data === null
-        ? null
-        : `${label} chat status unknown — no inference check result is available.`;
+    case undefined: {
+      const status = source === "mac" ? data?.macStatus : data?.homelabStatus;
+      if (data === null || status === "listed" || status === "unconfigured") {
+        return null;
+      }
+      if (status === "unsupported") {
+        return `${label} chat status unknown — this backend doesn’t support model discovery.`;
+      }
+      return `${label} chat status unknown — no inference check result is available.`;
     }
   }
 };

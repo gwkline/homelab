@@ -1,6 +1,6 @@
 import type {
   AskInput,
-  AskBackendStatus,
+  AskHealthStatus,
   AskModelOption,
   AskModelsResult,
 } from "@homelab/api/ask";
@@ -37,8 +37,8 @@ interface Registry {
   ) => Effect.Effect<Answer | null>;
   readonly configured: boolean;
   readonly health: () => Effect.Effect<{
-    homelab: AskBackendStatus;
-    mac: AskBackendStatus;
+    homelab: AskHealthStatus;
+    mac: AskHealthStatus;
     ok: boolean;
   }>;
   readonly listModels: () => Effect.Effect<AskModelsResult>;
@@ -100,8 +100,10 @@ export const makeAskModelRegistry = Effect.fnUntraced(function* (
         concurrency: 2,
       }).pipe(
         Effect.map(([primary, optional]) => ({
+          homelabHealth: primary.health,
           homelabStatus: primary.status,
           macConfigured: mac !== null,
+          macHealth: optional.health,
           macOnline: optional.online,
           macStatus: optional.status,
           models: [...primary.models, ...optional.models],
@@ -202,10 +204,12 @@ export const AskModelFixture = Layer.succeed(AskModel, {
     Effect.succeed({ homelab: "healthy", mac: "healthy", ok: true }),
   listModels: () =>
     Effect.succeed({
-      homelabStatus: "healthy",
+      homelabHealth: "healthy",
+      homelabStatus: "listed",
       macConfigured: true,
+      macHealth: "healthy",
       macOnline: true,
-      macStatus: "healthy",
+      macStatus: "listed",
       models: fixtureModels,
     }),
 });

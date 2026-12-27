@@ -84,7 +84,7 @@ test("Ask keeps configured Mac selectable when inference is rejected", async ({
     server.onMessage((frame) =>
       socket.send(
         typeof frame === "string"
-          ? frame.replaceAll('"macStatus":"healthy"', '"macStatus":"rejected"')
+          ? frame.replaceAll('"macHealth":"healthy"', '"macHealth":"rejected"')
           : frame
       )
     );

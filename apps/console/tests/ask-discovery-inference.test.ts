@@ -48,7 +48,8 @@ it.effect(
         fetcher
       );
       const list = yield* registry.listModels();
-      expect(list.homelabStatus).toBe("healthy");
+      expect(list.homelabHealth).toBe("healthy");
+      expect(list.homelabStatus).toBe("unsupported");
       expect(list.models.map((m) => m.id)).toEqual(["fixture"]);
       const result = yield* registry.ask({
         coverage: [],
@@ -92,7 +93,8 @@ it.effect.each([
         ok: false,
       });
       const result = yield* registry.listModels();
-      expect(result.homelabStatus).toBe(status);
+      expect(result.homelabHealth).toBe(status);
+      expect(result.homelabStatus).toBe("listed");
       expect(result.models.map((model) => model.id)).toEqual([
         "fixture",
         "discovered",
@@ -219,7 +221,9 @@ it.effect("has no models or route without configured backends", () =>
       ok: true,
     });
     expect(yield* registry.listModels()).toEqual({
+      homelabHealth: "unconfigured",
       homelabStatus: "unconfigured",
+      macHealth: "unconfigured",
       macStatus: "unconfigured",
       macConfigured: false,
       macOnline: false,

@@ -1,4 +1,5 @@
-import type { AskModelsResult } from "@homelab/api/ask";
+import { AskModelOption, AskModelsResult } from "@homelab/api/ask";
+import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -14,23 +15,57 @@ const model = {
   source: "homelab",
 } as const;
 const reading = (
-  status?: AskModelsResult["homelabStatus"]
+  fields: Partial<AskModelsResult> = {}
 ): Reading<AskModelsResult> => ({
   asOf: null,
   state: "live",
   data: {
-    homelabStatus: status,
     macConfigured: false,
     macOnline: false,
     models: [model],
+    ...fields,
   },
 });
 
 describe("Chat inference status", () => {
+  it("decodes the model inventory on both sides of a rolling upgrade", () => {
+    const discoveryStatus = Schema.optional(
+      Schema.Literals([
+        "listed",
+        "unreachable",
+        "rejected",
+        "unsupported",
+        "invalid",
+        "error",
+        "unconfigured",
+      ])
+    );
+    const decodeLegacy = Schema.decodeUnknownSync(
+      Schema.Struct({
+        homelabStatus: discoveryStatus,
+        macConfigured: Schema.Boolean,
+        macOnline: Schema.Boolean,
+        macStatus: discoveryStatus,
+        models: Schema.Array(AskModelOption),
+      })
+    );
+    const legacy = reading({
+      homelabStatus: "unsupported",
+      macStatus: "unconfigured",
+    }).data;
+    expect(
+      decodeLegacy({
+        ...legacy,
+        homelabHealth: "healthy",
+        macHealth: "unconfigured",
+      })
+    ).toEqual(legacy);
+    expect(Schema.decodeUnknownSync(AskModelsResult)(legacy)).toEqual(legacy);
+  });
   it.each(["unreachable", "rejected", "error", "invalid"] as const)(
     "%s is presented as unavailable and keeps the model",
     (status) => {
-      const state = reading(status);
+      const state = reading({ homelabHealth: status, homelabStatus: "listed" });
       expect(availabilityMessage(state)).toMatch(/inference unavailable/u);
       expect(modelInventory(state, null).selected).toEqual(model);
     }
@@ -38,32 +73,54 @@ describe("Chat inference status", () => {
   it("labels older responses with no status as unknown", () => {
     expect(availabilityMessage(reading())).toMatch(/status unknown/u);
   });
-  it.each(["healthy", "listed", "unconfigured"] as const)(
-    "does not warn for %s",
-    (status) => {
-      expect(availabilityMessage(reading(status))).toBeNull();
-      const state = reading(status);
-      expect(
-        macStatus({
-          ...state,
-          data: {
-            macConfigured: true,
-            macOnline: true,
-            macStatus: status,
-            models: [model],
-          },
-        })
-      ).toBeNull();
+  it.each(["healthy", "unconfigured"] as const)(
+    "does not warn for %s inference despite a failed discovery",
+    (health) => {
+      const state = reading({
+        homelabHealth: health,
+        homelabStatus: "unreachable",
+        macConfigured: true,
+        macHealth: health,
+        macStatus: "unreachable",
+      });
+      expect(availabilityMessage(state)).toBeNull();
+      expect(macStatus(state)).toBeNull();
     }
   );
-  it("keeps inference status unknown for a legacy unsupported discovery check", () => {
-    expect(availabilityMessage(reading("unsupported"))).toMatch(
-      /status unknown/u
-    );
-  });
+  it.each(["listed", "unconfigured"] as const)(
+    "does not warn for legacy %s discovery",
+    (status) => {
+      const state = reading({
+        homelabStatus: status,
+        macConfigured: true,
+        macStatus: status,
+      });
+      expect(availabilityMessage(state)).toBeNull();
+      expect(macStatus(state)).toBeNull();
+    }
+  );
+  it.each([
+    "unreachable",
+    "rejected",
+    "unsupported",
+    "invalid",
+    "error",
+  ] as const)(
+    "does not confuse a legacy %s discovery result with an inference outage",
+    (status) => {
+      const state = reading({
+        homelabStatus: status,
+        macConfigured: true,
+        macStatus: status,
+      });
+      expect(availabilityMessage(state)).toMatch(/status unknown/u);
+      expect(availabilityMessage(state, "mac")).toMatch(/status unknown/u);
+      expect(macStatus(state)).toBe("Mac status unknown");
+    }
+  );
   it("does not display a stale result as current after Console RPC fails", () => {
     const state: Reading<AskModelsResult> = {
-      ...reading("healthy"),
+      ...reading({ homelabHealth: "healthy" }),
       state: "down",
     };
     expect(availabilityMessage(state)).toMatch(/status unknown/u);
@@ -74,16 +131,12 @@ describe("Chat inference status", () => {
     ["error", "Mac inference unavailable"],
     ["invalid", "Mac inference unavailable"],
   ] as const)("reports Mac inference status %s", (status, message) => {
-    const state: Reading<AskModelsResult> = {
-      ...reading("healthy"),
-      data: {
-        homelabStatus: "healthy",
-        macConfigured: true,
-        macOnline: true,
-        macStatus: status,
-        models: [model],
-      },
-    };
+    const state = reading({
+      macConfigured: true,
+      macHealth: status,
+      macOnline: true,
+      macStatus: "listed",
+    });
     expect(macStatus(state)).toBe(message);
   });
 });

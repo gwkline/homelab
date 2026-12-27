@@ -102,8 +102,10 @@ it.effect(
         fetcher
       );
       expect(yield* registry.listModels()).toEqual({
-        homelabStatus: "healthy",
-        macStatus: "healthy",
+        homelabHealth: "healthy",
+        homelabStatus: "listed",
+        macHealth: "healthy",
+        macStatus: "listed",
         macConfigured: true,
         macOnline: true,
         models: [
@@ -226,8 +228,10 @@ it.effect(
         },
       ];
       expect(offline).toEqual({
-        homelabStatus: "healthy",
-        macStatus: "healthy",
+        homelabHealth: "healthy",
+        homelabStatus: "unsupported",
+        macHealth: "healthy",
+        macStatus: "unreachable",
         macConfigured: true,
         macOnline: false,
         models: [
@@ -236,8 +240,10 @@ it.effect(
         ],
       });
       expect(yield* registry.listModels()).toEqual({
-        homelabStatus: "healthy",
-        macStatus: "healthy",
+        homelabHealth: "healthy",
+        homelabStatus: "listed",
+        macHealth: "healthy",
+        macStatus: "listed",
         macConfigured: true,
         macOnline: true,
         models: [
