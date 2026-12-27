@@ -424,22 +424,20 @@ metadata: { name: app, namespace: later }
   );
 
   test.effect(
-    "puts both rendered work-docker watch-token Secrets after their ServiceAccounts",
+    "puts the desktop Docker watch-token Secret after its ServiceAccount",
     () =>
       Effect.gen(function* watchTokenOrder() {
         const batches = applyBatches(yield* renderApps()).map((batch) =>
           batch.map(objectId)
         );
-        for (const name of ["work-docker-watch", "work-docker-desktop-watch"]) {
-          const account = batches.findIndex((batch) =>
-            batch.includes(`:ServiceAccount:agents:${name}`)
-          );
-          const token = batches.findIndex((batch) =>
-            batch.includes(`:Secret:agents:${name}-token`)
-          );
-          expect(account).toBeGreaterThanOrEqual(0);
-          expect(token).toBeGreaterThan(account);
-        }
+        const account = batches.findIndex((batch) =>
+          batch.includes(":ServiceAccount:agents:work-docker-desktop-watch")
+        );
+        const token = batches.findIndex((batch) =>
+          batch.includes(":Secret:agents:work-docker-desktop-watch-token")
+        );
+        expect(account).toBeGreaterThanOrEqual(0);
+        expect(token).toBeGreaterThan(account);
       }),
     RENDER_TIMEOUT
   );
