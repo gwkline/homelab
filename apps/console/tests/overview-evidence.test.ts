@@ -221,6 +221,30 @@ describe("Work T3 capacity", () => {
 });
 
 describe("deploy evidence", () => {
+  it("reports the restored revision after a confirmed rollback", () => {
+    const workload = (revision: string, good: string) => ({
+      metadata: {
+        annotations: {
+          "deployer.homelab/history": JSON.stringify({
+            good: { revision: good },
+          }),
+          "deployer.homelab/revision": revision,
+          "deployer.homelab/synced-revision": "b".repeat(40),
+        },
+        name: "console",
+      },
+    });
+    const restored = "a".repeat(40);
+    assert.deepEqual(
+      deployFrom([workload(restored, restored)], null).deployed,
+      [{ revision: restored, workloads: 1 }]
+    );
+    assert.deepEqual(
+      deployFrom([workload("c".repeat(40), restored)], null).deployed,
+      [{ revision: "b".repeat(40), workloads: 1 }]
+    );
+  });
+
   it("reports eligible and deployed separately, without inferring one from the other", () => {
     const deploy = deployFrom(
       [

@@ -19,13 +19,32 @@ const Pass = Schema.fromJsonString(
 const Outcome = Schema.fromJsonString(
   Schema.Struct({ state: Schema.Literals(["applied", "failed"]) })
 );
+const History = Schema.fromJsonString(
+  Schema.Struct({ good: Schema.Struct({ revision: Text }) })
+);
 const sha = /^[0-9a-f]{7,40}$/u;
 const workloadName = /^[a-z0-9-]+\/[a-z0-9-]+\/[a-z0-9.-]+$/u;
+
+// A confirmed rollback records the restored revision in the rollout history and
+// leaves the sync annotation on the revision it replaced.
+const confirmedRevision = (
+  annotations: Readonly<Record<string, string>> | undefined
+) => {
+  const history = Option.getOrNull(
+    Schema.decodeUnknownOption(History)(
+      annotations?.["deployer.homelab/history"]
+    )
+  );
+  const applied = annotations?.["deployer.homelab/revision"];
+  return applied !== undefined && history?.good.revision === applied
+    ? applied
+    : annotations?.["deployer.homelab/synced-revision"];
+};
 
 const revisionsOf = (workloads: typeof Workloads.Type) => {
   const counts = new Map<string, number>();
   for (const { metadata } of workloads) {
-    const revision = metadata.annotations?.["deployer.homelab/synced-revision"];
+    const revision = confirmedRevision(metadata.annotations);
     if (revision !== undefined && sha.test(revision)) {
       counts.set(revision, (counts.get(revision) ?? 0) + 1);
     }
