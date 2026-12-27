@@ -14,13 +14,15 @@ if (!["postgres:", "postgresql:"].includes(url.protocol) || !url.hostname ||
   process.exit(1);
 }
 const { CONSOLE_TRAINING_DATABASE_URL, ...env } = process.env;
+delete env.PGSERVICE;
+delete env.PGSERVICEFILE;
+delete env.PGHOSTADDR;
 const db = decodeURIComponent(url.pathname.slice(1));
 const user = decodeURIComponent(url.username);
 const result = spawnSync("psql", ["-XAt", "-v", "ON_ERROR_STOP=1"], {
   env: {
     ...env,
     PGHOST: url.hostname.replace(/^\[|\]$/g, ""),
-    PGHOSTADDR: "",
     PGPORT: url.port || "5432",
     PGUSER: user,
     PGDATABASE: db || user,
