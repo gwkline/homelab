@@ -20,14 +20,14 @@ Only documented sources; anything else you need is a drill finding (section 6).
 
 | Component | Version | Pinned in |
 | --- | --- | --- |
-| k3s | `v1.36.6+k3s1` | `tools/host-ops/src/versions.ts` (`K3S_VERSION`, sha256-verified installer) |
+| k3s | [version policy](k3s-upgrade-runbook.md#version-policy) | `tools/host-ops/src/versions.ts` (`K3S_VERSION`, sha256-verified installer) |
 | tailscaled | `1.104.7` | `tools/host-ops/src/versions.ts` (`TAILSCALE_VERSION`, sha256-verified installer) |
 | External Secrets Operator | chart 2.15.0 (vendored render) | `deploy/eso/base/eso.yaml` |
 | CloudNativePG | 1.30.0 | `deploy/cnpg/base` |
 | Sigstore policy-controller chart | `0.10.8` | this runbook, `tools/host-ops/src/versions.ts` |
 | Tailscale operator chart | `1.104.7` | this runbook, `tools/host-ops/src/versions.ts`, `deploy/tailscale/values.yaml` |
 
-Upgrading k3s/Tailscale: [runbook-server-cluster.md](runbook-server-cluster.md#upgrading-pinned-k3s--tailscale).
+Upgrading k3s: [k3s-upgrade-runbook.md](k3s-upgrade-runbook.md). Upgrading Tailscale: [runbook-server-cluster.md](runbook-server-cluster.md#upgrading-pinned-tailscale).
 
 ## 3. Procedure
 
@@ -172,7 +172,7 @@ It fails on any of these:
 
 - an unreachable API server;
 - a `kubectl diff` error, or drift;
-- a node under pressure or off the pinned k3s version;
+- a node under pressure or off the pinned k3s version (`--phase nodes` runs only the node checks);
 - a live API endpoint not covered by a server address in the rendered NetworkPolicies;
 - a Deployment or StatefulSet not ready (except the two cases below);
 - policy-controller unavailable;

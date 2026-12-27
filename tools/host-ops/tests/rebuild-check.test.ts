@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import { NodeFileSystem } from "@effect/platform-node";
 import { describe, expect, it } from "@effect/vitest";
 import type { CommandResult, CommandSpec } from "@homelab/process/command";
@@ -22,6 +24,7 @@ describe("rebuild-check parsers", () => {
       expect(yield* parseRebuildArgs([])).toBe("all");
       expect(yield* parseRebuildArgs(["--phase", "cluster"])).toBe("cluster");
       expect(yield* parseRebuildArgs(["--phase", "manual"])).toBe("manual");
+      expect(yield* parseRebuildArgs(["--phase", "nodes"])).toBe("nodes");
       const bad = yield* Effect.exit(parseRebuildArgs(["--phase", "bogus"]));
       expect(bad._tag).toBe("Failure");
     })
@@ -356,4 +359,79 @@ describe("runRebuildCheck", () => {
       }
     })
   );
+});
+
+const runNodesPhase = (nodes: string) => {
+  const calls: string[] = [];
+  const kubectlFake = Layer.succeed(Process)(
+    Process.of({
+      run: (spec: CommandSpec): Effect.Effect<CommandResult> => {
+        const joined = spec.args.join(" ");
+        calls.push(joined);
+        return Effect.succeed({
+          command: "kubectl",
+          exitCode: 0,
+          stderr: "",
+          stdout: joined.startsWith("get nodes") ? nodes : "ok",
+        });
+      },
+    })
+  );
+  const httpFake = Layer.succeed(HttpProbe)(
+    HttpProbe.of({
+      fetchText: () => Effect.succeed(""),
+      probeStatus: () => Effect.succeed({ ok: true, status: 200 }),
+    })
+  );
+  return runRebuildCheck("nodes", "/repo").pipe(
+    Effect.map((outcome) => ({ calls, outcome })),
+    Effect.provide(Layer.mergeAll(kubectlFake, httpFake, NodeFileSystem.layer))
+  );
+};
+
+describe("k3s drift (--phase nodes)", () => {
+  it.effect("passes on the pinned version and runs no other checks", () =>
+    Effect.gen(function* () {
+      const { calls, outcome } = yield* runNodesPhase(
+        `node1 ${K3S_VERSION} ,Ready=True,\n`
+      );
+      expect(outcome.exitCode).toBe(0);
+      expect(calls).toHaveLength(2);
+    })
+  );
+
+  it.effect("fails when any one node runs another version", () =>
+    Effect.gen(function* () {
+      const { outcome } = yield* runNodesPhase(
+        `node1 ${K3S_VERSION} ,Ready=True,\nnode2 v1.0.0+k3s1 ,Ready=True,\n`
+      );
+      expect(outcome.exitCode).toBe(1);
+      expect(outcome.stdout.join("\n")).toContain(
+        `FAIL: node node2 kubelet v1.0.0+k3s1, pinned ${K3S_VERSION}`
+      );
+    })
+  );
+
+  it.effect("fails rather than passing when no nodes are listed", () =>
+    Effect.gen(function* () {
+      const { outcome } = yield* runNodesPhase("");
+      expect(outcome.exitCode).toBe(1);
+    })
+  );
+});
+
+describe("k3s version policy", () => {
+  it("states the pinned version and its minor", () => {
+    const doc = readFileSync(
+      new URL("../../../docs/k3s-upgrade-runbook.md", import.meta.url),
+      "utf-8"
+    );
+    const value = (item: string) =>
+      new RegExp(`^\\| ${item} +\\| \`(?<value>[^\`]+)\` +\\|$`, "mu").exec(doc)
+        ?.groups?.value;
+    expect(value("Pinned version")).toBe(K3S_VERSION);
+    expect(value("Tracked minor")).toBe(
+      /^v(?<minor>\d+\.\d+)\./u.exec(K3S_VERSION)?.groups?.minor
+    );
+  });
 });

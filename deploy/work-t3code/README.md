@@ -58,6 +58,8 @@ kubectl -n work exec work-t3code-0 -- ls /data/repos
 
 ## Operations
 
+Use the [Work T3 maintenance runbook](../../docs/runbook-work-t3code-maintenance.md) to coordinate single-replica rollouts and rollbacks.
+
 ### Disk and build backpressure
 
 The work container requests 4 GiB of memory and has a 12 GiB limit. All agent sessions, local development services and package managers share that budget. Native pnpm processes can consume over 5 GiB alone; Node heap defaults are not a substitute for a whole-pod budget that leaves room for the server and other active processes. These limits remain work-only and do not grant cluster credentials or broader network access. A higher cap is not per-build isolation: inspect real native-process and cgroup peaks if memory pressure recurs.
@@ -68,5 +70,5 @@ Generated command shims serialize heavy npm/npx/pnpm/yarn/bun/uv/cargo/make/dock
 
 If startup is waiting for headroom, inspect node filesystem usage and the guard logs. Remove only verified generated artifacts after preserving dirty/unpushed source; do not clear the entire state PVC. For T3's own cleanup settings, prefer merged-only worktree cleanup with the strongest local-file protection, scoped to this project, after verifying the remote server supports the controls. Whole-worktree cleanup is not selective build-cache cleanup.
 
-- Adding a repo or rotating a token is all done in 1Password: widen the PAT's repository access, then update `token` and/or `repos`. ESO syncs within an hour. Env vars only change on a new pod: `kubectl -n work rollout restart statefulset work-t3code`.
+- Adding a repo or rotating a token is all done in 1Password: widen the PAT's repository access, then update `token` and/or `repos`. ESO syncs within an hour. Env vars only change on a new pod; coordinate any direct `kubectl -n work rollout restart statefulset work-t3code` for an approved maintenance window because direct Kubernetes mutations bypass the deployer gate.
 - Codex login: run `codex login` in the pod, then `kubectl -n work port-forward work-t3code-0 1455:1455` and open the printed URL locally. Workspace-managed ChatGPT accounts may be rejected by org policy (`token_exchange_failed`). Fallbacks: a personal account, `codex login --device-auth`, or an API key.
