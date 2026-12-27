@@ -216,7 +216,7 @@ export const tailnetCallerFrom = (
     return Caller.of({ name });
   });
 
-// An allowlisted Console user is not necessarily the owner.
+// An allowlisted Console user is not necessarily the Photos owner.
 const isNamedOwner = (
   auth: CallerAuth,
   headers: HeadersModule.Headers,

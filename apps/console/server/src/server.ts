@@ -207,7 +207,6 @@ const consoleLayer = (
   Layer.mergeAll(
     healthRoutes(fold),
     actionRoutes,
-    personalReminderInboxRoutes,
     photosRoutes(immich),
     staticRoutes,
     tailnetHandshakeAuth,
@@ -226,6 +225,7 @@ const consoleLayer = (
       Layer.mergeAll(fold, knowledgeSearch, logSearch, inference)
     ),
     toolRoutes.pipe(Layer.provide(inference)),
+    personalReminderInboxRoutes,
     modelsRpcLayer(inference)
   );
 
