@@ -31,6 +31,7 @@ import { KnowledgeSearchFixture } from "./knowledge/knowledge-search-fixture.ts"
 import { LocalDiskFixtureSource } from "./local-disk-fixture.ts";
 import { LogSearchFixture } from "./logs/log-search-fixture.ts";
 import { modelsFixture } from "./models-fixture.ts";
+import { OverviewEvidenceFixture } from "./overview-evidence-fixture.ts";
 import { fixtureImmich } from "./photos/immich-fixture.ts";
 import { consoleServer } from "./server.ts";
 
@@ -134,6 +135,7 @@ const audit: AuditEntry[] = [];
 const server = consoleServer(
   kubernetes,
   metrics,
+  OverviewEvidenceFixture,
   localDiskFixture,
   KnowledgeSearchFixture(knowledgeFixtureState),
   LogSearchFixture,
