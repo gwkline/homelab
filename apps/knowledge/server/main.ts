@@ -1,6 +1,10 @@
 import process from "node:process";
 
 switch (process.argv[2]) {
+  case "backlog": {
+    await import("./backlog-cli.ts");
+    break;
+  }
   case "backfill": {
     await import("./backfill.ts");
     break;
@@ -18,7 +22,9 @@ switch (process.argv[2]) {
     break;
   }
   default: {
-    console.error("Usage: knowledge <backfill|ingest|reconcile|retrieval>");
+    console.error(
+      "Usage: knowledge <backfill|backlog|ingest|reconcile|retrieval>"
+    );
     process.exitCode = 1;
   }
 }
