@@ -43,11 +43,12 @@ it.live(
         assert.equal(redirected.kind, "policy-denied");
         assert.equal(redirected.status, 307);
         const result = yield* adapter.generate({
-          ...request,
+          ...syntheticRequest("synthetic: json"),
           responseFormat: "json",
           maxTokens: 3,
         });
         assert.deepEqual(result.usage, { inputTokens: 4, outputTokens: 2 });
+        assert.equal(result.text, '{"color":"cobalt"}');
         assert.lengthOf(fixture.posted, 2);
         assert.include(
           fixture.posted[1]?.body,
@@ -60,6 +61,11 @@ it.live(
           assert.isUndefined(headers.cookie);
           assert.notInclude(body, "synthetic-secret");
         }
+        const plainText = yield* Effect.flip(
+          adapter.generate({ ...request, responseFormat: "json" })
+        );
+        assert.equal(plainText.kind, "malformed-response");
+        assert.notInclude(plainText.message, "cobalt-asteroid");
       })
     )
 );

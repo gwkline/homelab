@@ -49,11 +49,14 @@ const startFixture = () => {
       } else if (body.includes("synthetic: oversized")) {
         response.write("é".repeat(12_000));
       } else {
+        const content = body.includes("synthetic: json")
+          ? '{"color":"cobalt"}'
+          : "cobalt-asteroid";
         response.end(
           JSON.stringify({
             choices: [
               {
-                message: { content: "cobalt-asteroid" },
+                message: { content },
                 finish_reason: "stop",
               },
             ],

@@ -52,6 +52,10 @@ const WireResponse = Schema.fromJsonString(
   })
 );
 
+const decodeJsonCompletion = Schema.decodeEffect(
+  Schema.fromJsonString(Schema.Unknown)
+);
+
 type Destination = Effect.Success<ReturnType<typeof resolveLoopback>>;
 
 const post = (
@@ -60,7 +64,7 @@ const post = (
   body: string,
   maxOutputBytes: number
 ) =>
-  Effect.callback<Buffer | undefined, ModelAdapterError>((resume, signal) => {
+  Effect.callback<Buffer | null, ModelAdapterError>((resume, signal) => {
     const reject = (error: ModelAdapterError) => resume(Effect.fail(error));
     const networkFailure = () => reject(modelAdapterError("network"));
     const send = destination.protocol === "https:" ? httpsRequest : httpRequest;
@@ -117,7 +121,7 @@ const post = (
     request.once("error", (error) => {
       // Only retry a failed connect, never a request the server may have read.
       if ("syscall" in error && error.syscall === "connect") {
-        resume(Effect.succeed(undefined));
+        resume(Effect.succeed(null));
       } else {
         networkFailure();
       }
@@ -133,7 +137,7 @@ const postLoopback = (
   Effect.gen(function* () {
     for (const ip of destination.addresses) {
       const bytes = yield* post(destination, ip, body, maxOutputBytes);
-      if (bytes !== undefined) {
+      if (bytes !== null) {
         return bytes;
       }
     }
@@ -182,6 +186,11 @@ export const makeOpenAiLoopbackAdapter = ({
           Effect.mapError(() => modelAdapterError("malformed-response"))
         );
         const [choice] = response.choices;
+        if (request.responseFormat === "json") {
+          yield* decodeJsonCompletion(choice.message.content).pipe(
+            Effect.mapError(() => modelAdapterError("malformed-response"))
+          );
+        }
         const { finish_reason: finishReason } = choice;
         const usage =
           response.usage === undefined
