@@ -4,10 +4,9 @@ set -euo pipefail
 : "${CONSOLE_TRAINING_DATABASE_URL:?Set the read-only database connection}"
 : "${CONSOLE_TRAINING_HEALTH_URL:?Set the classifier readiness URL}"
 
-export PGDATABASE="$CONSOLE_TRAINING_DATABASE_URL"
 export PGCONNECT_TIMEOUT=5
 export PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=5000'
-if ! aggregate="$(psql -XAt -v ON_ERROR_STOP=1 2>/dev/null <<'SQL'
+if ! aggregate="$(psql -XAt -v ON_ERROR_STOP=1 "$CONSOLE_TRAINING_DATABASE_URL" 2>/dev/null <<'SQL'
 SELECT data->>'currentVersion'
 FROM model_reconciliation_runs
 WHERE task_id = 'email-classifier' AND mode = 'live'
