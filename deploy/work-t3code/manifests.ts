@@ -362,6 +362,10 @@ export const manifests = {
                     value: "/home/node/.t3/cache/uv",
                   },
                   {
+                    name: "CARGO_HOME",
+                    value: "/home/node/.t3/cache/cargo",
+                  },
+                  {
                     name: "CURSOR_API_KEY",
                     valueFrom: {
                       secretKeyRef: {
@@ -396,6 +400,7 @@ export const manifests = {
                   capabilities: {
                     drop: ["ALL"],
                   },
+                  readOnlyRootFilesystem: true,
                   runAsNonRoot: true,
                   runAsUser: 1000,
                 },
@@ -413,6 +418,10 @@ export const manifests = {
                     name: "data",
                   },
                   {
+                    mountPath: "/home/node",
+                    name: "home",
+                  },
+                  {
                     mountPath: "/home/node/.t3",
                     name: "t3state",
                   },
@@ -420,6 +429,10 @@ export const manifests = {
                     mountPath: "/secrets",
                     name: "work-github-token",
                     readOnly: true,
+                  },
+                  {
+                    mountPath: "/tmp",
+                    name: "tmp",
                   },
                 ],
               },
@@ -451,6 +464,14 @@ export const manifests = {
                 persistentVolumeClaim: {
                   claimName: "t3state-work-t3code-ssd",
                 },
+              },
+              {
+                emptyDir: {},
+                name: "home",
+              },
+              {
+                emptyDir: {},
+                name: "tmp",
               },
             ],
           },
