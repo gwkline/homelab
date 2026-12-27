@@ -6,7 +6,7 @@ import type { Html } from "effect/ui/html";
 // The usage thresholds the whole console shares: comfortable below
 // sixty percent, a warning band to eighty, danger past ninety-five.
 // Fractions, because the Meter speaks fractions of capacity.
-export const USAGE_THRESHOLDS = [
+const USAGE_THRESHOLDS = [
   { at: 0.6, status: "ok" as const },
   { at: 0.8, status: "warn" as const },
   { at: 0.95, status: "danger" as const },

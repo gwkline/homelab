@@ -34,7 +34,6 @@ interface Coverage {
   machines: readonly Pick<Machine, "name" | "ready" | "conditions">[] | null;
 }
 export interface Finding {
-  action: string;
   kind: string;
   name: string;
   detail: string;
@@ -63,7 +62,6 @@ export const appFinding = (deployment: DeploymentInventory): Finding[] => {
   }
   return [
     {
-      action: "Check app",
       detail:
         state.attention &&
         state.note &&
@@ -85,7 +83,6 @@ const jobFinding = (job: JobInventory): Finding[] => {
   }
   return [
     {
-      action: "Review run",
       detail:
         outcome === "Failed"
           ? ["Latest run failed", runFailureReason(job)]
@@ -102,9 +99,6 @@ const jobFinding = (job: JobInventory): Finding[] => {
     },
   ];
 };
-
-const countLabel = (count: number, label: string) =>
-  `${count} ${label}${count === 1 ? "" : "s"}`;
 
 const gapsOf = (
   { apps, jobs, machines }: Coverage,
@@ -146,7 +140,6 @@ export const healthOf = (
       .map((m) => {
         const detail = machineState(m);
         return {
-          action: "Check machine",
           detail,
           href: AppRoute.Machine.href({ params: { name: m.name } }),
           kind: "Machine",
@@ -158,18 +151,13 @@ export const healthOf = (
     ...runs.flatMap(jobFinding),
   ];
   const { gaps, unavailable } = gapsOf({ apps, jobs, machines }, waiting);
-  const observed = [
-    countLabel(machines?.length ?? 0, "machine"),
-    countLabel(apps?.length ?? 0, "app"),
-    countLabel(runs.length, "automation run"),
-  ];
   const title = titleOf(
     findings,
     { unavailable: unavailable.length > 0, waiting: waiting.length > 0 },
     Boolean(machines?.length || apps?.length || runs.length)
   );
   return {
-    coverage: (gaps.length ? gaps : observed).join(" · "),
+    coverage: gaps.join(" · "),
     findings: findings.toSorted(
       (a, b) => Number(a.unknown) - Number(b.unknown)
     ),

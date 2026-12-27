@@ -209,7 +209,6 @@ export const Load = MachinePageDef.fragment(
                   )
                 ),
               h.p.class("machine-claim-note").children(
-                "Several app volumes can share one disk. ",
                 h.a
                   .attr(
                     "href",

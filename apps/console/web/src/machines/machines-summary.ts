@@ -3,12 +3,13 @@ import type {
   MachineUsageIssue,
   MachinesWatch,
 } from "@homelab/api/machines";
-import { Meter } from "@homelab/design/Meter";
+import { StatusDot } from "@homelab/design/Status";
 import type { Machine } from "@homelab/domain/machine";
 import { machineState } from "@homelab/domain/machine";
 import type { Html } from "effect/ui/html";
 
-import { percentOf, USAGE_THRESHOLDS } from "./machines-usage.ts";
+import { statusDataOf } from "./machines-page-def.ts";
+import { percentOf } from "./machines-usage.ts";
 
 // Weight only observed, valid readings by the capacity they describe.
 export const clusterUsage = (
@@ -40,62 +41,58 @@ export const clusterUsage = (
   };
 };
 
+const readinessKind = (unready: readonly Machine[], total: number) => {
+  if (unready.some((machine) => statusDataOf(machine) === "danger")) {
+    return "danger";
+  }
+  return unready.length > 0 || total === 0 ? "unknown" : "ok";
+};
+
 export const MachinesSummary = <M>(
   h: Html.H<M>,
   watch: MachinesWatch,
   usage: ReadonlyMap<string, MachineUsage>,
   issues: ReadonlyMap<string, MachineUsageIssue>
 ) => {
-  const ready = watch.machines.filter((machine) => machine.ready).length;
+  const total = watch.machines.length;
   const unready = watch.machines.filter((machine) => !machine.ready);
-  const summary = ready ? "All machines ready" : "No machines observed";
   const cpu = clusterUsage(watch.machines, usage, issues, "cpu");
   const memory = clusterUsage(watch.machines, usage, issues, "memory");
   return h.ul
     .class("machines-summary")
     .attr("aria-label", "Cluster summary")
-    .attr("data-machine-count", String(watch.machines.length))
+    .attr("data-machine-count", String(total))
     .children(
-      h.li
-        .class("machines-tile")
-        .children(
-          h.span.class("stat-tile-label").children("Machines ready"),
-          h.strong
-            .class("stat-tile-number")
-            .children(`${ready} of ${watch.machines.length}`),
-          h.span
-            .class("machines-tile-detail")
-            .children(
-              unready.length === 0
-                ? summary
-                : unready.map((machine) =>
-                    h.span
-                      .key(machine.name)
-                      .children(machine.name, " · ", machineState(machine))
-                  )
-            )
-        ),
+      h.li.children(
+        StatusDot(
+          h,
+          readinessKind(unready, total),
+          `${total - unready.length} of ${total} ready`
+        )
+      ),
+      ...unready.map((machine) =>
+        h.li
+          .key(machine.name)
+          .children(machine.name, " · ", machineState(machine))
+      ),
       ...(
         [
-          ["Cluster CPU", cpu],
-          ["Cluster memory", memory],
+          ["CPU", cpu],
+          ["Memory", memory],
         ] as const
       ).map(([label, metric]) =>
         h.li
-          .class("machines-tile")
           .key(label)
           .children(
-            h.span.class("stat-tile-label").children(label),
-            Meter(h, {
-              label,
-              thresholds: USAGE_THRESHOLDS,
-              value: metric.value,
-            }),
-            h.span
-              .class("machines-tile-detail")
-              .children(
-                `${metric.covered} of ${watch.machines.length} machines observed`
-              )
+            `${label} `,
+            h.strong.children(
+              metric.value === undefined
+                ? "unavailable"
+                : `${Math.round(metric.value * 100)}%`
+            ),
+            metric.covered < total
+              ? ` (${metric.covered} of ${total} observed)`
+              : null
           )
       )
     );
