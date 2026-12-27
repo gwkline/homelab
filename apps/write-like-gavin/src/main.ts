@@ -49,13 +49,13 @@ const main = async ([
     const knowledge = createKnowledgeClient(config);
     const chat = createChatClient(config);
     const server = createRewriteServer({
+      readToken: config.readToken,
       // @effect-diagnostics-next-line asyncFunction:off
       ready: async () => {
         const checks = await Promise.all([knowledge.ready(), chat.ready()]);
         return checks.every(Boolean);
       },
       rewrite: createRewriter(config, knowledge, chat),
-      token: config.token,
     });
     server.on("error", () => {
       process.stderr.write("Could not listen for rewrite requests\n");

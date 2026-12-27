@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 
 import { Schema } from "effect";
 
@@ -11,6 +12,9 @@ export const TopK = Schema.Int.check(
 );
 export const DEFAULT_NAMESPACE = "style-corpus";
 
+const isToken = (token: string | undefined): token is string =>
+  !!token && /^[!-~]+$/u.test(token);
+
 const requiredToken = (env: NodeJS.ProcessEnv, name: string): string => {
   const file = env[`${name}_FILE`];
   let token: string | undefined;
@@ -21,10 +25,28 @@ const requiredToken = (env: NodeJS.ProcessEnv, name: string): string => {
   } catch {
     throw new Error(`Cannot read ${name}_FILE`);
   }
-  if (!token || !/^[!-~]+$/u.test(token)) {
+  if (!isToken(token)) {
     throw new Error(`Set a valid ${name} or ${name}_FILE`);
   }
   return token;
+};
+
+const rewriteTokenReader = (env: NodeJS.ProcessEnv) => {
+  const file = env["WRITE_LIKE_GAVIN_TOKEN_FILE"];
+  if (file === undefined) {
+    const token = requiredToken(env, "WRITE_LIKE_GAVIN_TOKEN");
+    return () => Promise.resolve(token);
+  }
+  // @effect-diagnostics-next-line asyncFunction:off -- Native filesystem reader
+  return async () => {
+    try {
+      const content = await readFile(file, "utf-8");
+      const token = content.trim();
+      return isToken(token) ? token : null;
+    } catch {
+      return null;
+    }
+  };
 };
 
 const number = (
@@ -88,7 +110,7 @@ export const loadConfig = (env: NodeJS.ProcessEnv = process.env) => {
     defaultTopK: number(env, "DEFAULT_TOP_K", 5, 50),
     model,
     port: number(env, "PORT", 3000, 65_535),
-    token: requiredToken(env, "WRITE_LIKE_GAVIN_TOKEN"),
+    readToken: rewriteTokenReader(env),
   };
 };
 

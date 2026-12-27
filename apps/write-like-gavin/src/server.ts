@@ -36,17 +36,27 @@ const readBody = async (request: IncomingMessage): Promise<unknown> => {
 };
 
 interface ServerDependencies {
-  token: string;
+  readToken: () => Promise<string | null>;
   ready: () => Promise<boolean>;
   rewrite: ReturnType<typeof createRewriter>;
 }
 
 export const createRewriteServer = ({
-  token,
+  readToken,
   ready,
   rewrite,
 }: ServerDependencies) => {
-  const expected = Buffer.from(`Bearer ${token}`);
+  const authorized = async ({ authorization }: IncomingMessage["headers"]) => {
+    const token = authorization ? await readToken() : null;
+    if (!token || !authorization) {
+      return false;
+    }
+    const expected = Buffer.from(`Bearer ${token}`);
+    const supplied = Buffer.from(authorization);
+    return (
+      supplied.length === expected.length && timingSafeEqual(supplied, expected)
+    );
+  };
 
   const handle = async (request: IncomingMessage, response: ServerResponse) => {
     if (request.method === "GET" && request.url === "/healthz") {
@@ -64,11 +74,7 @@ export const createRewriteServer = ({
       json(response, 404, { error: "Not found" });
       return;
     }
-    const supplied = Buffer.from(request.headers.authorization ?? "");
-    if (
-      supplied.length !== expected.length ||
-      !timingSafeEqual(supplied, expected)
-    ) {
+    if (!(await authorized(request.headers))) {
       response.setHeader("www-authenticate", "Bearer");
       json(response, 401, { error: "Unauthorized" });
       return;

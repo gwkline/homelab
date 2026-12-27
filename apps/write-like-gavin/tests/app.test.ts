@@ -81,7 +81,9 @@ const fixture = {
   },
 };
 
-const setup = async () => {
+const fixtureToken = "rewrite-fixture-token";
+
+const setup = async (tokenFile?: string) => {
   let searchResults = [fixture];
   let modelStatus = 200;
   const requests: {
@@ -172,22 +174,23 @@ const setup = async () => {
     CHAT_MODEL_BASE_URL: upstream,
     KNOWLEDGE_API_TOKEN: "knowledge-fixture-token",
     KNOWLEDGE_BASE_URL: upstream,
-    WRITE_LIKE_GAVIN_TOKEN: "rewrite-fixture-token",
+    WRITE_LIKE_GAVIN_TOKEN: fixtureToken,
+    WRITE_LIKE_GAVIN_TOKEN_FILE: tokenFile,
   });
   const knowledge = createKnowledgeClient(config);
   const chat = createChatClient(config);
   const server = await listen(
     createRewriteServer({
+      readToken: config.readToken,
       ready: async () => (await knowledge.ready()) && (await chat.ready()),
       rewrite: createRewriter(config, knowledge, chat),
-      token: config.token,
     })
   );
-  const rewrite = (body: unknown, authenticated = true) =>
+  const rewrite = (body: unknown, authenticated = true, token = fixtureToken) =>
     fetch(`${server}/v1/rewrite`, {
       body: JSON.stringify(body),
       headers: {
-        ...(authenticated ? { authorization: `Bearer ${config.token}` } : {}),
+        ...(authenticated ? { authorization: `Bearer ${token}` } : {}),
         "content-type": "application/json",
       },
       method: "POST",
@@ -279,6 +282,28 @@ describe("rewrite HTTP service", () => {
     ).toBe(400);
     expect((await rewrite({ draft: "x".repeat(70_000) })).status).toBe(413);
     expect(requests).toEqual([]);
+  });
+
+  test("accepts only the current mounted bearer and fails closed if the file is empty or missing", async () => {
+    const path = nodePath.join(await folder(), "token");
+    const initialToken = "old-fixture-token";
+    const newToken = "new-fixture-token";
+    await writeFile(path, initialToken);
+    const { requests, rewrite } = await setup(path);
+    const draft = { draft: "Thursday works for me." };
+
+    expect((await rewrite(draft, true, initialToken)).status).toBe(200);
+    await writeFile(path, `${newToken}\n`);
+    expect((await rewrite(draft, true, initialToken)).status).toBe(401);
+    expect((await rewrite(draft, true, newToken)).status).toBe(200);
+    const forwarded = requests.length;
+
+    await writeFile(path, " \n");
+    expect((await rewrite(draft, true, newToken)).status).toBe(401);
+    await rm(path);
+    expect((await rewrite(draft, true, newToken)).status).toBe(401);
+    expect((await rewrite(draft)).status).toBe(401);
+    expect(requests).toHaveLength(forwarded);
   });
 
   test("fails closed on empty or cross-namespace hits and reports model failure", async () => {

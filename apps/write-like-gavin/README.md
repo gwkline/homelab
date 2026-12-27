@@ -29,6 +29,8 @@ Run with the compiled `write-like-gavin` binary, or use `npm run start -w apps/w
 | `KNOWLEDGE_API_TOKEN` or `KNOWLEDGE_API_TOKEN_FILE` | Required for Knowledge |
 | `WRITE_LIKE_GAVIN_TOKEN` or `WRITE_LIKE_GAVIN_TOKEN_FILE` | Required for HTTP serve and A/B preparation |
 
+When `WRITE_LIKE_GAVIN_TOKEN_FILE` is set, the HTTP server reads it for each request with an Authorization header and does not fall back to the environment token if the file is empty or unreadable.
+
 ## Evaluation
 
 `npm run eval:style -w apps/knowledge` runs an offline fixture comparison over invented sent mail, iMessage and posts using the Knowledge eval rankers and production RRF. It does not exercise PostgreSQL or measure Gavin's voice.
