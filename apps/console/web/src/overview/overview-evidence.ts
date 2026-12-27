@@ -205,11 +205,10 @@ const deployPanel = <M>(h: Html.H<M>, deploy: OverviewEvidence["deploy"]) => {
             (item) => `${short(item.revision)} on ${item.workloads} workloads`
           )
           .join(", ") || "No revision recorded";
-  const behind =
-    deploy.eligible !== null &&
-    (deploy.deployed ?? []).some(
-      (item) => !deploy.eligible?.startsWith(item.revision)
-    );
+  // An unchanged app keeps the revision that last changed it, so an older one
+  // does not mean it is behind.
+  const incomplete =
+    deploy.outcome === "failed" || (deploy.deferred?.length ?? 0) > 0;
   const rows: (readonly [string, string])[] = [
     ["Deployed revision", revisions],
     [
@@ -238,7 +237,7 @@ const deployPanel = <M>(h: Html.H<M>, deploy: OverviewEvidence["deploy"]) => {
     "What changed",
     { href: AppRoute.Events.href({}), label: "View activity" },
     facts(h, rows),
-    behind || deploy.outcome === "failed"
+    incomplete
       ? h.p.children(
           "Next: check the deployer run in automations before assuming a merge is live."
         )

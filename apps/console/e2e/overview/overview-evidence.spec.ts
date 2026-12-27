@@ -183,3 +183,18 @@ test("unavailable evidence does not take the page down", async ({
   ).toBeVisible();
   await expect(page.locator(".overview-attention")).toBeVisible();
 });
+
+test("older revisions after a finished pass are not called behind", async ({
+  console,
+  page,
+}) => {
+  await page.route("**/api/overview/evidence", (route) =>
+    route.fulfill({
+      json: { ...evidence, deploy: { ...evidence.deploy, deferred: [] } },
+    })
+  );
+  await page.goto(console.url);
+  const changed = page.getByRole("region", { name: "What changed" });
+  await expect(changed).toContainText("aaaaaaa on 6 workloads");
+  await expect(changed).not.toContainText("check the deployer run");
+});
