@@ -495,10 +495,29 @@ export const createPipelineHandler = (deps: PipelineDeps): JobHandler => {
       );
       // A retry can outlive a newer submission; applying it would roll the
       // document back.
-      if (
+      const backlog =
         payload.source === BACKLOG_SOURCE_LABEL &&
-        payload.namespace === PERSONAL_NAMESPACE
-      ) {
+        payload.namespace === PERSONAL_NAMESPACE;
+      // Deleting a source leaves its running jobs, so they undo their own
+      // write.
+      const dropIfSourceDeleted = Effect.gen(function* dropDeleted() {
+        const source = yield* Effect.tryPromise({
+          catch: (cause) => asPipelineError("store", cause),
+          try: () => deps.store.getSource(job.sourceId),
+        });
+        if (source !== null) {
+          return false;
+        }
+        yield* Effect.tryPromise({
+          catch: (cause) => asPipelineError("sink", cause),
+          try: () => deps.sink.tombstoneDocument(payload.documentId),
+        });
+        return true;
+      });
+      if (backlog) {
+        if (yield* dropIfSourceDeleted) {
+          return { chunksIngested: 0, documentsIngested: 0 };
+        }
         const latest = yield* Effect.tryPromise({
           catch: (cause) => asPipelineError("store", cause),
           try: () =>
@@ -524,7 +543,7 @@ export const createPipelineHandler = (deps: PipelineDeps): JobHandler => {
         url: payload.url ?? null,
         versionId: payload.versionId,
       };
-      return yield* ingest(doc, job, {
+      const result = yield* ingest(doc, job, {
         contentHash: sha256Hex(payload.content),
         externalId: payload.externalId,
         namespace: payload.namespace,
@@ -547,6 +566,10 @@ export const createPipelineHandler = (deps: PipelineDeps): JobHandler => {
           versionId: payload.versionId,
         },
       });
+      if (backlog && (yield* dropIfSourceDeleted)) {
+        return { chunksIngested: 0, documentsIngested: 0 };
+      }
+      return result;
     });
 
   const handleDocument = (

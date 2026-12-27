@@ -168,6 +168,33 @@ it("a retry never overwrites a newer submission", async () => {
   }
 });
 
+it("a source deleted while its job runs leaves no searchable document", async () => {
+  const { app, drain, sink, store, submit } = rig();
+  const deleting = {
+    ...sink,
+    processDocumentVersion: async (
+      ...args: Parameters<typeof sink.processDocumentVersion>
+    ) => {
+      await store.deleteSource("agent-drop");
+      return await sink.processDocumentVersion(...args);
+    },
+  };
+  try {
+    await submit("alpha");
+    await drain(
+      createPipelineHandler({
+        manifests: createMemoryManifestStore(),
+        sink: deleting,
+        store,
+      })
+    );
+    const [document] = sink.documents.values();
+    assert.deepEqual(sink.tombstoned, [document?.documentId]);
+  } finally {
+    await app.dispose();
+  }
+});
+
 it("pruning keeps personal items as the audit trail", async () => {
   const { app, clock, drain, list, store, submit } = rig();
   try {
