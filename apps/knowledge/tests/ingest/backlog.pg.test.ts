@@ -114,6 +114,14 @@ it.skipIf(!hasLiveDb)(
         assert.ok(!(await has("personal", "zanzibar")));
         await submit("zanzibar travel plans");
         assert.ok(await has("personal", "zanzibar"));
+
+        await submitBacklogItem(store, {
+          content: "still queued",
+          externalId: "queued.md",
+          sourceId: "manual",
+        });
+        await store.deleteSource("manual", "personal");
+        assert.deepEqual(await store.listBacklog({ limit: 10 }), []);
       } finally {
         await runtime.dispose();
       }

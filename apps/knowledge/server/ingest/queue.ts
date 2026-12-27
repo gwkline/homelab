@@ -23,6 +23,9 @@ import type {
 export const PERSONAL_NAMESPACE = "personal";
 
 export const INGEST_TABLE = "ingest_job";
+
+/** Backlog rows are never pruned, so deleting their source removes them all. */
+const BACKLOG_JOB = `j.kind = 'document-version' AND j.namespace = '${PERSONAL_NAMESPACE}'`;
 export const SOURCE_TABLE = "ingest_source";
 export const DOCUMENT_TABLE = "ingest_document";
 export const MANIFEST_TABLE = "git_source_manifest";
@@ -329,7 +332,8 @@ export const DELETE_SOURCE_SQL = `WITH removed AS (
 ), cleared AS (
   DELETE FROM ${INGEST_TABLE} j USING removed s
   WHERE j.source_id = s.source_id AND j.namespace = s.namespace
-    AND j.status IN ('succeeded', 'dead')
+    AND (j.status IN ('succeeded', 'dead')
+      OR (${BACKLOG_JOB} AND j.status IN ('pending', 'retryable')))
 ), retired AS (
   UPDATE ${INGEST_TABLE} j
   SET status = 'dead', error = 'source deleted', finished_at = now(),
@@ -337,7 +341,7 @@ export const DELETE_SOURCE_SQL = `WITH removed AS (
     payload = payload #- '{documentVersion,content}'
   FROM removed s
   WHERE j.source_id = s.source_id AND j.namespace = s.namespace
-    AND j.status IN ('pending', 'retryable')
+    AND j.status IN ('pending', 'retryable') AND NOT (${BACKLOG_JOB})
 )
 SELECT source_id, (SELECT count(*)::int FROM tombstoned) AS documents_tombstoned
 FROM removed`;

@@ -209,6 +209,19 @@ it("pruning keeps personal items as the audit trail", async () => {
   }
 });
 
+it("deleting a source removes its queued and retryable items", async () => {
+  const { app, drain, list, store, submit } = rig();
+  try {
+    await submit("alpha");
+    await drain(() => Promise.reject(new Error("transient")));
+    await submit("beta", { externalId: "other.md" });
+    await store.deleteSource("agent-drop");
+    assert.deepEqual(await list(), []);
+  } finally {
+    await app.dispose();
+  }
+});
+
 it("refuses anonymous, blank, and non-personal-source submissions", async () => {
   const { app, list, store, submit } = rig();
   try {

@@ -361,7 +361,14 @@ export const createMemoryIngestStore = (
         if (row.sourceId !== sourceId || row.namespace !== source.namespace) {
           continue;
         }
-        if (row.status === "succeeded" || row.status === "dead") {
+        const backlog =
+          row.kind === "document-version" &&
+          row.namespace === PERSONAL_NAMESPACE;
+        if (
+          row.status === "succeeded" ||
+          row.status === "dead" ||
+          (backlog && row.status !== "running")
+        ) {
           jobs.delete(jobId);
         } else if (row.status === "pending" || row.status === "retryable") {
           row.status = "dead";
