@@ -1,6 +1,6 @@
 # Longhorn replicated storage
 
-Distributed block storage for stateful workloads (`hermes`, `t3code`), configured for 2-way synchronous replication across cluster nodes while tolerating temporary single-node operation.
+Distributed block storage for stateful workloads (`hermes`, `t3code`): 2-way synchronous replication onto operator-approved disks only. The files here stage it; they do not show that it is installed or that anything is highly available.
 
 `local-path` stays the cluster default StorageClass (`is-default-class: "false"` on both `longhorn` and `longhorn-replicated`) so existing node-bound PVCs continue working until migrated per [docs/longhorn-migration-runbook.md](../../docs/longhorn-migration-runbook.md).
 
@@ -35,14 +35,66 @@ kubectl -n longhorn-system rollout status deploy/longhorn-driver-deployer --time
 kubectl apply -k deploy/longhorn/base
 ```
 
-## Single-node degradation tolerance
+## Safe defaults
 
-The cluster scales toward ~4 machines but must still operate cleanly when temporarily down to one online node:
+`values.yaml` keeps a new install, and any newly joined node, from taking replicas by itself:
 
-- `defaultReplicaCount: 2` and `StorageClass/longhorn-replicated` (`numberOfReplicas: "2"`) replicate across two nodes whenever 2+ nodes are online.
-- `replicaSoftAntiAffinity: true` and `allowVolumeCreationWithDegradedAvailability: true` allow volumes to be created, attached, and served on a single online node (reporting `Degraded` with 1 healthy replica).
-- `replicaAutoBalance: best-effort` automatically rebuilds and rebalances the second replica once another node rejoins.
-- `nodeDownPodDeletionPolicy: delete-both-statefulset-and-deployment-pod` lets Longhorn detach volumes and force-delete StatefulSet pods stuck in `Terminating` on a dead node so they reschedule automatically onto a surviving node.
+- `createDefaultDiskLabeledNodes: true`: no node enrolls a disk until an operator does.
+- `replicaSoftAntiAffinity` and `replicaDiskSoftAntiAffinity: false`, `allowVolumeCreationWithDegradedAvailability: false`: a new volume gets two copies on distinct nodes and disks, or is not created.
+- `storageOverProvisioningPercentage: 100`: thin provisioning is not counted as capacity.
+- `nodeDownPodDeletionPolicy: do-nothing`: a partitioned node looks dead while its writer keeps running, so no pod is force-deleted or volume detached automatically. The cost is that a lost node's pod stays `Terminating` until an operator fences the node (below).
+
+If Longhorn was already installed from earlier values, `helm upgrade` changes these settings, so review them first. It does **not** remove disks already enrolled; audit `kubectl -n longhorn-system get nodes.longhorn.io -o yaml` and disable scheduling on any that were not approved.
+
+## Eligibility report
+
+Read-only: it evaluates a JSON snapshot you supply and contacts nothing.
+
+```sh
+node tools/host-ops/src/longhorn-report-main.ts deploy/longhorn/fixtures/three-hosts.json
+```
+
+It answers two questions separately, "two distinct copies now" and "rebuild after losing one host" (which needs spare room on a third host), each `yes`, `no` or `blocked`. It also lists current against intended placement, and why cutover or forced detach is refused. It exits 0 only when the first answer is `yes`.
+
+The snapshot schema is `Snapshot` in `tools/host-ops/src/longhorn-report.ts`; there is no shared fleet inventory to read yet, so write one by hand from the [fixtures](fixtures), and keep real ones out of git. Rules:
+
+- A host and its disk both need `approved: true`. `work` and `nas` storage is never eligible, and boot, root and other mounted disks only with that approval.
+- Space is budgeted once per physical host and filesystem: capacity minus actual use, the reserve (at least 15%, 30% for root and boot), Longhorn commitments to unlisted volumes (`otherCommittedBytes`, not already in `usedBytes`) and the unwritten part of existing replicas. Each copy costs size + snapshots + expansion.
+- Any unknown, or a measurement over 15 minutes old, is `blocked`.
+- Work, Photos and database volumes are refused: the first two stay local, and Postgres gets HA from its own replication.
+- Cutover and forced detach need an off-node backup, a restore verified within 30 days, a single known writer, fencing (`powered-off` or `storage-network-isolated`) verified within 15 minutes, and operator approval.
+
+Placement is greedy, so it can answer `no` where a cleverer packing exists.
+
+**The report and the manifests cannot verify** that the snapshot is true: that two node names are different physical machines, which device backs a path, that approval was given, that a backup restores, that a node is really fenced, or that disks and network survive the load. Check those on the hosts.
+
+## Approving disks (opt-in)
+
+After the report says `yes` for your snapshot, for each approved disk add it in the Longhorn UI (Node → Edit node and disks) with the tag `homelab-approved`, on a dedicated filesystem where the host has one. Then opt in to the StorageClass that uses only tagged disks:
+
+```sh
+kubectl apply -k deploy/longhorn/profile
+```
+
+The `longhorn` and `longhorn-replicated` classes have no disk tag and can use any enrolled disk; do not migrate onto them.
+
+To roll back, delete `StorageClass/longhorn-approved` and remove the tag. Existing volumes and their replicas are untouched.
+
+## Disposable-volume rehearsal
+
+Needs the profile and two approved nodes. It uses only the `longhorn-rehearsal` namespace; `local-path` stays the default and no real claim is read. Set `KUBECONFIG` on every command ([AGENTS.md](../../AGENTS.md)).
+
+1. Write a checksummed sentinel to a `local-path` original and copy it to a replicated volume: `kubectl apply -k deploy/longhorn/rehearsal` then `kubectl -n longhorn-rehearsal wait --for=jsonpath='{.status.phase}'=Succeeded pod/writer`, and check `kubectl -n longhorn-rehearsal logs writer` says `sentinel: OK`.
+2. Verify two healthy replicas on distinct nodes: `VOL=$(kubectl -n longhorn-rehearsal get pvc replica -o jsonpath='{.spec.volumeName}')`, then `kubectl -n longhorn-system get replicas.longhorn.io -l longhornvolume=$VOL -o wide`. Stop if they share a node or disk.
+3. Simulate loss and rebind: note the writer's node, delete `pod/writer`, set `ORIGIN` in `rehearsal/reader.yaml` to that node in a temporary copy, and apply it with `-n longhorn-rehearsal`. Once it is attached elsewhere, delete only the `replicas.longhorn.io` object of `$VOL` on the origin node. `logs reader` must say `sentinel: OK`.
+4. Rejoin: wait for step 2 to show two healthy replicas on distinct nodes again.
+5. Show rollback: `kubectl apply -n longhorn-rehearsal -f deploy/longhorn/rehearsal/rollback.yaml`; its log must say `sentinel: OK` from the untouched original.
+
+Nothing here deletes the original. Removing the namespace and the retained `replica` PV afterwards is a separate, manual decision. This does not rehearse a real node outage or partition.
+
+## Forced detach after node loss
+
+Only with the gate above satisfied: power the node off (or cut its storage network) and verify it, then `kubectl delete pod <pod> --grace-period=0 --force`. `NotReady` alone is not fencing.
 
 ## Recurring snapshots and offsite backups
 

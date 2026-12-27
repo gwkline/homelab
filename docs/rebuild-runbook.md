@@ -104,7 +104,7 @@ kubectl -n cnpg-system rollout status deploy/cnpg-controller-manager
 
 ### 3.5.1 Longhorn replicated storage
 
-Requires `open-iscsi` (`iscsid` active) and `nfs-common` on every node (installed by `bootstrap/bootstrap.sh`; see [deploy/longhorn/README.md](../deploy/longhorn/README.md)). Keeps `local-path` as default and adds `StorageClass/longhorn-replicated` (2 replicas, single-node degradation tolerance) plus recurring snapshots/backups:
+Requires `open-iscsi` (`iscsid` active) and `nfs-common` on every node (installed by `bootstrap/bootstrap.sh`; see [deploy/longhorn/README.md](../deploy/longhorn/README.md)). Keeps `local-path` as default and adds `StorageClass/longhorn-replicated` (2 replicas; no disk is used until an operator approves it) plus recurring snapshots/backups:
 
 ```sh
 kubectl apply -f deploy/longhorn/base/namespace.yaml

@@ -297,7 +297,7 @@ spec:
   }
 );
 
-it("configures Longhorn for 2-replica failover with single-node degradation tolerance", () => {
+it("configures Longhorn for 2-replica volumes without unsafe defaults", () => {
   const [sc] = longhorn["storageclass.yaml"];
   expect(sc.kind).toBe("StorageClass");
   expect(sc.metadata.name).toBe("longhorn-replicated");
@@ -328,12 +328,12 @@ it("configures Longhorn for 2-replica failover with single-node degradation tole
   );
   expect(values).toContain("defaultClass: false");
   expect(values).toContain("defaultReplicaCount: 2");
-  expect(values).toContain("replicaSoftAntiAffinity: true");
-  expect(values).toContain("allowVolumeCreationWithDegradedAvailability: true");
+  expect(values).toContain("replicaSoftAntiAffinity: false");
   expect(values).toContain(
-    "nodeDownPodDeletionPolicy: delete-both-statefulset-and-deployment-pod"
+    "allowVolumeCreationWithDegradedAvailability: false"
   );
-  expect(values).toContain("storageOverProvisioningPercentage: 200");
+  expect(values).toContain("nodeDownPodDeletionPolicy: do-nothing");
+  expect(values).toContain("storageOverProvisioningPercentage: 100");
   expect(values).toContain("enabled: false");
 
   const [defaultDeny, internalPolicy, webhookPolicy] = longhorn["netpol.yaml"];
