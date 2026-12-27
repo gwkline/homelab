@@ -97,15 +97,6 @@ const capacityIncidents = (
 ): OverviewIncident[] => {
   const incidents: OverviewIncident[] = [];
   if (capacity) {
-    if (capacity.lastEvictionCause) {
-      incidents.push({
-        detail: capacity.lastEvictionCause,
-        href: "#overview-work-capacity",
-        kind: "Pod eviction",
-        name: "Work T3",
-        severity: "failure",
-      });
-    }
     const warnings = [
       ...(capacity.buildMarginBytes !== null && capacity.buildMarginBytes < 0
         ? ["Shared SSD is below the build start floor"]

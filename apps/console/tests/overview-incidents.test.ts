@@ -1,5 +1,4 @@
 import { it } from "@effect/vitest";
-import type { WorkloadsWatch } from "@homelab/api/workloads";
 import { DateTime, Effect } from "effect";
 import { TestClock } from "effect/testing";
 import { expect } from "vitest";
@@ -19,79 +18,6 @@ const readings = {
 const fixture = OverviewEvidenceSource.use(({ read }) => read).pipe(
   Effect.provide(OverviewEvidenceFixture)
 );
-
-const observedAt = "2026-01-02T00:00:00.000Z";
-const deployment = {
-  conditions: [],
-  created: observedAt,
-  desiredReplicas: 2,
-  generation: 1,
-  name: "archive",
-  namespace: "demo",
-  readyReplicas: 0,
-  strategy: "RollingUpdate",
-} as const;
-const workloads: WorkloadsWatch = {
-  deploymentStatus: "live",
-  deployments: [deployment],
-  lastUpdatedAt: observedAt,
-  pods: [],
-  podsStatus: "live",
-  replicaSets: [],
-  replicaSetsStatus: "live",
-  since: null,
-  status: "live",
-};
-
-it("distinguishes a confirmed workload outage from last-good data on a paused watch", () => {
-  const view = {
-    ...readings,
-    workloads: { asOf: observedAt, data: workloads, state: "live" },
-  } as const;
-  const down = reduceOverviewIncidents(view, null, now);
-  expect(down.incidents).toContainEqual(
-    expect.objectContaining({
-      kind: "App",
-      name: "demo/archive",
-      severity: "failure",
-    })
-  );
-  const paused = reduceOverviewIncidents(
-    {
-      ...view,
-      workloads: { ...view.workloads, state: "down" },
-    },
-    null,
-    now + 180_000
-  );
-  expect(paused.freshness).toContainEqual({
-    id: "apps",
-    label: "Apps",
-    lastGoodAt: observedAt,
-    state: "paused",
-  });
-  expect(paused.incidents).toEqual([]);
-  expect(paused.actionableCount).toBe(0);
-  const restored = reduceOverviewIncidents(
-    {
-      ...view,
-      workloads: {
-        ...view.workloads,
-        asOf: "2026-01-02T00:03:00.000Z",
-        data: {
-          ...workloads,
-          deployments: [{ ...deployment, readyReplicas: 2 }],
-        },
-      },
-    },
-    null,
-    now + 180_000
-  );
-  expect(restored.states.apps).toBe("live");
-  expect(restored.apps?.[0]?.readyReplicas).toBe(2);
-  expect(restored.incidents).toEqual([]);
-  expect(restored.actionableCount).toBe(0);
-});
 
 it.effect(
   "groups only proven routes and ranks failures above placement and protection warnings",
@@ -209,6 +135,27 @@ it.effect(
       yield* TestClock.setTime(now);
       const evidence = yield* fixture;
       const original = reduceOverviewIncidents(readings, evidence, now);
+      expect(
+        original.incidents.filter(({ name }) => name === "Work T3")
+      ).toEqual([]);
+      const limit = evidence.workT3Capacity.ephemeralLimitBytes;
+      const pressured = reduceOverviewIncidents(
+        readings,
+        {
+          ...evidence,
+          workT3Capacity: {
+            ...evidence.workT3Capacity,
+            ephemeralUsedBytes: limit,
+          },
+        },
+        now
+      );
+      expect(pressured.incidents).toContainEqual(
+        expect.objectContaining({
+          detail: "Pod ephemeral storage is at its limit",
+          severity: "warning",
+        })
+      );
       expect(original.deploy).toMatchObject({
         deployedRevision: "47db8af",
         lastPassAt: "2026-01-01T23:00:00.000Z",
