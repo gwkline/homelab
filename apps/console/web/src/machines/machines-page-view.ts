@@ -5,6 +5,7 @@ import { PageLayout } from "@homelab/design/PageLayout";
 
 import { readStream } from "../data/reading.ts";
 import { AppRoute } from "../registry/routes.ts";
+import { FleetNotice, fleetEvidenceOf } from "./fleet-evidence.ts";
 import { listBodyFragment } from "./machines-list.ts";
 import { MachinesMessage, MachinesPageDef } from "./machines-page-def.ts";
 import type { SortColumn } from "./machines-page-def.ts";
@@ -174,6 +175,7 @@ export const MachinesPageView = MachinesPageDef.fragment(
     const sort: SortColumn = routeSort ?? "name";
     const dir = routeDir ?? "asc";
     const reading = readStream(h.queries.machines);
+    const fleet = fleetEvidenceOf(h.queries.fleet);
     const roles = [
       ...new Set(
         (reading.data?.machines ?? []).flatMap((machine) => machine.roles)
@@ -185,14 +187,17 @@ export const MachinesPageView = MachinesPageDef.fragment(
         : `Machines · ${capacity.toUpperCase()} readings`;
     if (reading.data === null) {
       return PageLayout(h, {
-        body: h.p.attr("role", "status").children("Connecting to the cluster…"),
+        body: h.div.children(
+          FleetNotice(h, fleet.notice),
+          h.p.attr("role", "status").children("Connecting to the cluster…")
+        ),
         layout: "collection",
         title,
       });
     }
     return PageLayout(h, {
       body: h.div.class("machines-page").children(
-        listBodyFragment(h, reading.data, reading, {
+        listBodyFragment(h, reading.data, reading, fleet, {
           capacity,
           dir,
           filter,

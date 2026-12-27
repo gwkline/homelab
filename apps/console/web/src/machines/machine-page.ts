@@ -6,6 +6,7 @@ import { Component } from "effect/ui";
 
 import { AppRoute } from "../registry/routes.ts";
 import { Facts, Conditions, Load } from "./machine-detail.ts";
+import { MachineFleetDetails } from "./machine-fleet-details.ts";
 import {
   MachineMessage,
   MachinePageDef,
@@ -29,7 +30,7 @@ const healthText = (machine: Machine) => {
   return parts.join(" · ");
 };
 const MachinePage = MachinePageDef.make({
-  init: () => ({ attentionOnly: false, hover: null }),
+  init: () => ({ attentionOnly: false, hover: null, offlinePreview: false }),
   update: {
     FilterInstances: ($, { attentionOnly }) => $.evolve({ attentionOnly }),
     HoveredChart: ($, { at, chart }) =>
@@ -41,6 +42,8 @@ const MachinePage = MachinePageDef.make({
         $.model.podSort === column && $.model.podDir === "asc" ? "desc" : "asc",
       podSort: column,
     }),
+    ToggledOfflinePreview: ($) =>
+      $.evolve({ offlinePreview: !$.model.offlinePreview }),
   },
   view: (h, model) =>
     h.section
@@ -80,6 +83,7 @@ const MachinePage = MachinePageDef.make({
                     status: sourceOf(value.status),
                   }),
               h.p.class("machine-health").children(healthText(machine)),
+              MachineFleetDetails(h, machine, value, model.offlinePreview),
               Load(
                 h,
                 h.props.machine,
