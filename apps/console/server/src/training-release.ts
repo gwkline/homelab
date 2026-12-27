@@ -13,6 +13,10 @@ import { Clock, Effect, Result, Schema } from "effect";
 
 import { readTrainingAggregate } from "./training-aggregate.ts";
 import type { AggregateLineage, AggregateRun } from "./training-aggregate.ts";
+import {
+  previousVerified,
+  verifiedServing,
+} from "./training-release-journal.ts";
 import type { TrainingServingAdapter } from "./training-serving.ts";
 
 const spec = taskSpecs["email-classifier"];
@@ -90,20 +94,6 @@ export const promotionBlock = (run: AggregateRun): string | undefined => {
   return undefined;
 };
 
-const JournalRow = Schema.Struct({ from_id: Schema.String });
-const decodeJournal = Schema.decodeUnknownEffect(Schema.Array(JournalRow));
-
-export const previousVerified = (
-  sql: Postgres["Service"]["sql"],
-  current: string
-) =>
-  sql`SELECT from_id FROM console_training_releases
-    WHERE result = 'applied' AND to_id = ${current}
-    ORDER BY at DESC, operation_id DESC LIMIT 1`.pipe(
-    Effect.flatMap(decodeJournal),
-    Effect.map((rows) => rows[0]?.from_id ?? null)
-  );
-
 // slop: execution, compensation and commit share one bounded release operation.
 export const makeTrainingRelease = Effect.fnUntraced(function* (
   { sql, transaction }: Postgres["Service"],
@@ -149,10 +139,17 @@ export const makeTrainingRelease = Effect.fnUntraced(function* (
         return "stale-evidence";
       }
       const currentRef = run.lineage.current;
+      const ready = yield* serving.readHealth;
+      if (ready === null) {
+        return "serving-unavailable";
+      }
+      const active = yield* verifiedServing(sql, currentRef, ready);
       if (
-        !currentRef ||
-        currentRef.artifactId !== change.expectedServingRunId ||
-        currentRef.modelVersion !== run.currentVersion
+        !active ||
+        active.artifactId !== change.expectedServingRunId ||
+        (change.action === "promote" &&
+          (currentRef?.artifactId !== active.artifactId ||
+            currentRef.modelVersion !== run.currentVersion))
       ) {
         return "conflict";
       }
@@ -162,29 +159,23 @@ export const makeTrainingRelease = Effect.fnUntraced(function* (
         change.action === "promote"
           ? targetRef?.artifactId !== change.runId ||
             promotionBlock(run) !== undefined
-          : change.runId !==
-            (yield* previousVerified(sql, currentRef.artifactId))
+          : change.runId !== (yield* previousVerified(sql, active.artifactId))
       ) {
         return "not-eligible";
       }
       yield* sql`SELECT id FROM model_artifacts
-        WHERE id IN (${currentRef.artifactId}, ${change.runId}) AND task_id = 'email-classifier'
+        WHERE id IN (${active.artifactId}, ${change.runId}) AND task_id = 'email-classifier'
         ORDER BY id FOR UPDATE`;
-      const current = yield* store.getArtifact(currentRef.artifactId);
+      const current = yield* store.getArtifact(active.artifactId);
       const target = yield* store.getArtifact(change.runId);
       if (
         !current ||
         !target ||
         current.stage !== "promote" ||
-        !lineageMatches(current, currentRef)
+        current.modelVersion !== ready ||
+        (current.artifactId === currentRef?.artifactId &&
+          !lineageMatches(current, currentRef))
       ) {
-        return "conflict";
-      }
-      const ready = yield* serving.readHealth;
-      if (ready === null) {
-        return "serving-unavailable";
-      }
-      if (ready !== current.modelVersion) {
         return "conflict";
       }
       const [moving, parent, stage] =

@@ -15,17 +15,12 @@ import { TrainingSource } from "../server/src/training-source.ts";
 import {
   decodeSwitch,
   encode,
+  promote,
+  rollback,
   testOutcomes,
 } from "./support/training-outcomes.ts";
 // slop: Vitest entry explicitly opts into a disposable database.
 const database = process.env.CONSOLE_TRAINING_TEST_DATABASE_URL;
-const promote: ReleaseChange = {
-  action: "promote",
-  confirmation: true,
-  expectedServingRunId: "current",
-  model: "email-classifier",
-  runId: "candidate",
-};
 it("defaults to no training source", async () => {
   const read = Effect.flatMap(TrainingSource, (source) => source.read).pipe(
     Effect.provide(TrainingSourceLive),
@@ -285,6 +280,11 @@ it.skipIf(!database)(
         )
       );
       expect(stages).toEqual([{ stage: "promote" }]);
+      expect(await production(read)).toMatchObject({
+        releases: [{ previousRunId: "current", servingRunId: "candidate" }],
+      });
+      expect(await production(change(rollback))).toBe("applied");
+      expect(version).toBe("mock-v1");
     } finally {
       server.close();
       await once(server, "close");

@@ -1,4 +1,20 @@
+import type { ReleaseChange } from "@homelab/api/training";
 import { Schema } from "effect";
+
+export const promote: ReleaseChange = {
+  action: "promote",
+  confirmation: true,
+  expectedServingRunId: "current",
+  model: "email-classifier",
+  runId: "candidate",
+};
+
+export const rollback: ReleaseChange = {
+  ...promote,
+  action: "rollback",
+  expectedServingRunId: "candidate",
+  runId: "current",
+};
 
 export const encode = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 

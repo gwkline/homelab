@@ -9,10 +9,10 @@ import { isSqlError } from "effect/sql/SqlError";
 import { readTrainingAggregate } from "./training-aggregate.ts";
 import type { AggregateLineage } from "./training-aggregate.ts";
 import {
-  makeTrainingRelease,
   previousVerified,
-  promotionBlock,
-} from "./training-release.ts";
+  verifiedServing,
+} from "./training-release-journal.ts";
+import { makeTrainingRelease, promotionBlock } from "./training-release.ts";
 import { servingAdapter } from "./training-serving.ts";
 import type { TrainingServingAdapter } from "./training-serving.ts";
 import {
@@ -21,7 +21,7 @@ import {
 } from "./training-source.ts";
 
 const toRun = (
-  lineage: AggregateLineage,
+  lineage: Pick<AggregateLineage, "artifactId" | "createdAt" | "modelVersion">,
   gate: TrainingRun["gate"]
 ): TrainingRun => ({
   dataset: "Email outcomes",
@@ -69,17 +69,20 @@ const trainingLive = (serving?: TrainingServingAdapter["Service"]) =>
         }
         const { candidate, current } = run.lineage;
         const actual = serving ? yield* serving.readHealth : null;
-        const servingId =
-          actual && current?.modelVersion === actual
-            ? current.artifactId
-            : null;
+        const active = yield* verifiedServing(sql, current, actual).pipe(
+          Effect.orElseSucceed(() => null)
+        );
+        const servingId = active?.artifactId ?? null;
         const previous =
           servingId && serving?.releaseConfigured
             ? yield* previousVerified(sql, servingId).pipe(
                 Effect.orElseSucceed(() => null)
               )
             : null;
-        const promoteReason = promotionBlock(run);
+        const promoteReason =
+          servingId && servingId !== current?.artifactId
+            ? "Waiting for reconciliation of the current serving version."
+            : promotionBlock(run);
         let releaseBlockedReason: string | undefined;
         if (freshness.status === "stale") {
           releaseBlockedReason = "Reconciliation evidence is stale.";
@@ -121,6 +124,11 @@ const trainingLive = (serving?: TrainingServingAdapter["Service"]) =>
                     promoteReason === undefined ? "passed" : "failed"
                   ),
                 ]
+              : []),
+            ...(active &&
+            active.artifactId !== current?.artifactId &&
+            active.artifactId !== candidate?.artifactId
+              ? [toRun(active, "passed")]
               : []),
           ],
           samples: [],
