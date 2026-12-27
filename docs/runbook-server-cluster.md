@@ -25,7 +25,7 @@ From bare machines to Ready k3s nodes, plus the one-time external accounts. The 
 
 1. Flash `ubuntu-24.04.x-live-server-amd64.iso` with [balenaEtcher](https://etcher.balena.io/) or `dd`.
 2. Installer: Ubuntu Server (no extras), DHCP, **use entire disk** with the default LVM layout (bootstrap grows the root volume to fill it), user `<user>`, hostname `agent-1`, `agent-2`, …, **[x] Install OpenSSH server**, no snaps.
-3. Reboot and reserve each host's LAN IP in DHCP. Set `ip` (server 1), `server-2`, `server-3`, and `api-vip` in `clusters/home/node/node.yaml` before applying the core set. Keep `cni-ip` unchanged. For a standalone server without HA addresses, repeat its reserved LAN IP in the remaining fields; do not pick unused-looking addresses on a live LAN.
+3. Reboot and reserve each host's LAN IP in DHCP. Set `ip` (server 1), `server-2`, `server-3`, and `api-vip` in `clusters/home/node/node.yaml` before applying the core set. For a standalone server without HA addresses, repeat its reserved LAN IP in the remaining fields; do not pick unused-looking addresses on a live LAN.
 
 Headless physical hosts also need `nomodeset`, or a reboot without a monitor can hang:
 
