@@ -1,4 +1,3 @@
-// Production and fixture entries share one server assembly.
 import { createServer } from "node:http";
 import nodePath from "node:path";
 
@@ -50,9 +49,10 @@ import { PodLogsRpcHandlers } from "./pod-logs-rpc.ts";
 import { reachabilityLive } from "./reachability-store.ts";
 import type { ReachabilityStore } from "./reachability-store.ts";
 import { toolRoutes } from "./tools-route.ts";
+// oxfmt-ignore
+import { personalRoutes } from "./personal/personal-route.ts";
 
 const port = Config.Number("CONSOLE_PORT").pipe(Config.withDefault(8788));
-
 // Serve built assets and route misses through the client index.
 const staticRoutes = Layer.unwrap(
   Effect.map(
@@ -111,10 +111,7 @@ const staticRoutes = Layer.unwrap(
       ).pipe(HttpRouter.provideRequest(NodeHttpServer.layerHttpServices))
   )
 );
-// The fold over both boundaries, closed so it only ever provides
-// MachinesState. It is built ONCE per server and passed to both the
-// health routes and the RPC handlers; Layer memoization means one fold
-// instance serves every consumer.
+// Layer memoization lets health routes and RPC handlers share one MachinesState.
 const foldDependencies = (
   kubernetes: Layer.Layer<
     Kubernetes,
@@ -155,7 +152,6 @@ const stateDependencies = (
     Layer.provideMerge(RpcSerialization.layerNdjson)
   );
 
-// Close dependencies before serve; route markers require the visible output union.
 const consoleLayer = (
   fold: Layer.Layer<MachinesState, Config.ConfigError | KubernetesError>,
   localDiskSource: LocalDiskSource,
@@ -199,6 +195,7 @@ const consoleLayer = (
       Layer.mergeAll(fold, knowledgeSearch, logSearch, inference)
     ),
     toolRoutes.pipe(Layer.provide(inference)),
+    personalRoutes(),
     modelsRpcLayer(inference)
   );
 

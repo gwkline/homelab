@@ -1,0 +1,7 @@
+# Synthetic documentation addresses (RFC 5737).
+data:
+  ip: 192.0.2.11
+  server-2: 192.0.2.11
+  server-3: 192.0.2.11
+  api-vip: 192.0.2.11
+  cni-ip: 10.42.0.1
