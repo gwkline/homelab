@@ -303,6 +303,7 @@
       "name": "@homelab/host-ops",
       "version": "0.1.0",
       "bin": {
+        "admin-hygiene": "./src/admin-hygiene-main.ts",
         "api-endpoint": "./src/api-endpoint-main.ts",
         "executor-auth-secret": "./src/executor-auth-secret-main.ts",
         "homelab-bootstrap": "./src/bootstrap-main.ts",
