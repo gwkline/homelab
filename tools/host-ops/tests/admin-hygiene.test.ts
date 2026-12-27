@@ -188,9 +188,14 @@ describe("admin-hygiene", () => {
     })
   );
 
-  it.effect.each(["v1.33.9", "v1.38.0", "v2.36.6"])(
-    "rejects %s and suggests a matching release",
-    (client) =>
+  it.effect.each([
+    { client: "v1.33.9", tooOld: true },
+    { client: "v0.38.0", tooOld: true },
+    { client: "v1.38.0", tooOld: false },
+    { client: "v2.35.0", tooOld: false },
+  ])(
+    "rejects $client and suggests a matching release (too old: $tooOld)",
+    ({ client, tooOld }) =>
       Effect.gen(function* () {
         yield* fixture([{ "certificate-authority-data": embeddedCA }]);
         const result = yield* run(withVersions(client));
@@ -198,8 +203,12 @@ describe("admin-hygiene", () => {
         expect(result.stdout).toContain(
           `kubectl ${client} vs k3s ${localPin}: unsupported`
         );
-        expect(result.stdout).toContain("brew upgrade kubernetes-cli");
-        expect(result.stdout).toContain("https://dl.k8s.io/release/v1.36.6/");
+        expect(result.stdout.includes("brew upgrade kubernetes-cli")).toBe(
+          tooOld
+        );
+        expect(result.stdout).toMatch(
+          /install matching kubectl from https:\/\/dl\.k8s\.io\/release\/v1\.36\.6\/bin\/\w+\/\w+\/kubectl(?:\.exe)?\n/u
+        );
       })
   );
 

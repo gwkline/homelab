@@ -118,7 +118,7 @@ kubectl get nodes
 
 Use `<server>.<tailnet>.ts.net` instead of the VIP only when there's no route to the LAN; that name targets one server, not the HA address. Bootstrap writes the tailnet DNS and IP SANs and optional LAN VIP to `/etc/rancher/k3s/config.yaml.d/10-tailnet.yaml` on each server. If the tailnet IP is missing from the serving certificate, check the host's drop-in and have the operator add the missing `tls-san` entry and verify the renewed certificate during an approved k3s maintenance window. Keep the cluster CA in the kubeconfig, remove any `insecure-skip-tls-verify` setting, and verify through the intended endpoint with `kubectl --kubeconfig ~/kubeconfig-homelab get --raw=/readyz`.
 
-Keep kubectl on the same major version and within one minor of the server. Run `brew upgrade kubernetes-cli` or install a matching release from [dl.k8s.io](https://dl.k8s.io/). This local check looks for a configured CA and checks client skew against the [repo's k3s pin](../tools/host-ops/src/versions.ts). Use `--server-version` if the deployed version differs. It does not connect to the API or verify the certificate.
+Keep kubectl on the same major version and within one minor of the server. If kubectl is too old, run `brew upgrade kubernetes-cli` or install a matching release from [dl.k8s.io](https://dl.k8s.io/). If it is too new, install a matching release instead of upgrading. This local check looks for a configured CA and checks client skew against the [repo's k3s pin](../tools/host-ops/src/versions.ts). Use `--server-version` if the deployed version differs. It does not connect to the API or verify the certificate.
 
 ```sh
 node tools/host-ops/src/admin-hygiene-main.ts --kubeconfig ~/kubeconfig-homelab

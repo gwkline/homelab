@@ -215,6 +215,13 @@ const parseVersion = (value: string, role: "client" | "server") => {
       );
 };
 
+const kubectlDownload = (release: string) => {
+  const os = process.platform === "win32" ? "windows" : process.platform;
+  const arch = process.arch === "x64" ? "amd64" : process.arch;
+  const binary = os === "windows" ? "kubectl.exe" : "kubectl";
+  return `https://dl.k8s.io/release/${release}/bin/${os}/${arch}/${binary}`;
+};
+
 export const runAdminHygiene = Effect.fnUntraced(function* (
   args: readonly string[]
 ) {
@@ -226,12 +233,16 @@ export const runAdminHygiene = Effect.fnUntraced(function* (
   const client = yield* parseVersion(clientVersion, "client");
   const inSkew =
     client.major === server.major && Math.abs(client.minor - server.minor) <= 1;
+  const clientIsOlder =
+    client.major < server.major ||
+    (client.major === server.major && client.minor < server.minor);
+  const installMatching = `install matching kubectl from ${kubectlDownload(server.release)}`;
   const version = {
     clientVersion,
     ok: inSkew,
     remediation: inSkew
       ? null
-      : `Keep kubectl within one minor version of k3s: run brew upgrade kubernetes-cli or download kubectl ${server.release} from https://dl.k8s.io/release/${server.release}/.`,
+      : `Keep kubectl within one minor version of k3s: ${clientIsOlder ? "run brew upgrade kubernetes-cli or " : ""}${installMatching}`,
     serverVersion,
   };
   const ok = tls.ok && version.ok;
