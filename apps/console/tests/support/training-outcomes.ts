@@ -1,5 +1,28 @@
 import type { ReleaseChange } from "@homelab/api/training";
-import { Schema } from "effect";
+import { Postgres } from "@homelab/pg/postgres";
+import { Effect, Schema } from "effect";
+
+export const requestedReleases = Effect.flatMap(
+  Postgres,
+  ({ sql }) =>
+    sql`SELECT actor, from_id, to_id FROM console_training_releases WHERE result = 'requested'`
+);
+
+export const pendingPromotion = {
+  actor: "synthetic-operator",
+  from_id: "current",
+  to_id: "candidate",
+};
+
+export const pendingReleaseNotice = {
+  releaseBlockedReason: "A release request is awaiting a verified outcome.",
+};
+
+export const candidateStage = Effect.flatMap(
+  Postgres,
+  ({ sql }) =>
+    sql`SELECT data->>'stage' AS stage FROM model_artifacts WHERE id = 'candidate'`
+);
 
 export const promote: ReleaseChange = {
   action: "promote",

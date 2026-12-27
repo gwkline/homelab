@@ -9,11 +9,12 @@ import type { ArtifactRecord } from "@homelab/model-factory/promote";
 import { makePostgresOutcomeStore } from "@homelab/model-factory/store";
 import { taskSpecs } from "@homelab/model-factory/tasks";
 import type { Postgres } from "@homelab/pg/postgres";
-import { Clock, Effect, Result, Schema } from "effect";
+import { Clock, Context, Effect, Result } from "effect";
 
 import { readTrainingAggregate } from "./training-aggregate.ts";
 import type { AggregateLineage, AggregateRun } from "./training-aggregate.ts";
 import {
+  pendingRelease,
   previousVerified,
   verifiedServing,
 } from "./training-release-journal.ts";
@@ -115,6 +116,9 @@ export const makeTrainingRelease = Effect.fnUntraced(function* (
       return "serving-unavailable";
     }
     const operationId = randomUUID();
+    const record = (result: ReleaseResult) =>
+      sql`UPDATE console_training_releases SET result = ${result}
+        WHERE operation_id = ${operationId}`.pipe(Effect.as(result));
     let restore: Effect.Effect<"rolled-back" | "health-failed"> | undefined;
     // oxlint-disable-next-line complexity -- Preserve transaction execution order. // slop: keep all fail-closed guards together.
     const execute = Effect.gen(function* (): Effect.fn.Return<
@@ -124,7 +128,7 @@ export const makeTrainingRelease = Effect.fnUntraced(function* (
       const locked = yield* sql<{
         locked: boolean;
       }>`SELECT pg_try_advisory_xact_lock(972, 1) AS locked`;
-      if (locked[0]?.locked !== true) {
+      if (locked[0]?.locked !== true || (yield* pendingRelease(sql))) {
         return "conflict";
       }
       const now = yield* Clock.currentTimeMillis;
@@ -215,12 +219,12 @@ export const makeTrainingRelease = Effect.fnUntraced(function* (
       if (Result.isFailure(advanced)) {
         return "not-eligible";
       }
+      // Commit the intent on another pooled connection while the release lock stays held.
       yield* sql`INSERT INTO console_training_releases
         (operation_id, actor, at, action, from_id, to_id, result)
-        VALUES (${operationId}, ${actor}, ${now}, ${change.action}, ${current.artifactId}, ${target.artifactId}, 'requested')`;
-      const record = (result: ReleaseResult) =>
-        sql`UPDATE console_training_releases SET result = ${result}
-          WHERE operation_id = ${operationId}`.pipe(Effect.as(result));
+        VALUES (${operationId}, ${actor}, ${now}, ${change.action}, ${current.artifactId}, ${target.artifactId}, 'requested')`.pipe(
+        Effect.updateContext(Context.omit(sql.transactionService))
+      );
       restore = Effect.gen(function* () {
         const reset = yield* serving.switchModel(
           target.modelVersion,
@@ -257,8 +261,12 @@ export const makeTrainingRelease = Effect.fnUntraced(function* (
       return yield* record("applied");
     });
     return yield* transaction(execute).pipe(
-      Effect.catch(
-        () => restore ?? Effect.succeed("serving-unavailable" as const)
+      Effect.catch(() =>
+        restore
+          ? restore.pipe(
+              Effect.tap((result) => record(result).pipe(Effect.ignore))
+            )
+          : Effect.succeed("serving-unavailable" as const)
       )
     );
   });

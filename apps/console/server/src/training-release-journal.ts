@@ -3,6 +3,12 @@ import { Effect, Schema } from "effect";
 
 import type { AggregateLineage } from "./training-aggregate.ts";
 
+export const pendingRelease = (sql: Postgres["Service"]["sql"]) =>
+  sql`SELECT operation_id FROM console_training_releases
+      WHERE result = 'requested' LIMIT 1`.pipe(
+    Effect.map((rows) => rows.length > 0)
+  );
+
 const JournalRow = Schema.Struct({ from_id: Schema.String });
 const decodeJournal = Schema.decodeUnknownEffect(Schema.Array(JournalRow));
 

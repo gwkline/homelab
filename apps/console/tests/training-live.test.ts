@@ -13,9 +13,13 @@ import { expect, it } from "vitest";
 import { TrainingSourceLive } from "../server/src/training-live.ts";
 import { TrainingSource } from "../server/src/training-source.ts";
 import {
+  candidateStage,
   decodeSwitch,
   encode,
+  pendingPromotion,
+  pendingReleaseNotice,
   promote,
+  requestedReleases,
   rollback,
   testOutcomes,
 } from "./support/training-outcomes.ts";
@@ -265,21 +269,17 @@ it.skipIf(!database)(
       await expect.poll(() => holdSwitch !== undefined).toBe(true);
       // slop: release the synthetic HTTP barrier even when the assertion fails.
       try {
+        expect(await db(requestedReleases)).toEqual([pendingPromotion]);
+        expect(await production(read)).toMatchObject(pendingReleaseNotice);
         expect(await production(change())).toBe("conflict");
       } finally {
         holdSwitch?.();
       }
       expect(await applying).toBe("applied");
+      expect(await db(requestedReleases)).toEqual([]);
       expect(await production(change())).toBe("conflict");
       expect(version).toBe("mock-v2");
-      const stages = await db(
-        Effect.flatMap(
-          Postgres,
-          ({ sql }) =>
-            sql`SELECT data->>'stage' AS stage FROM model_artifacts WHERE id = 'candidate'`
-        )
-      );
-      expect(stages).toEqual([{ stage: "promote" }]);
+      expect(await db(candidateStage)).toEqual([{ stage: "promote" }]);
       expect(await production(read)).toMatchObject({
         releases: [{ previousRunId: "current", servingRunId: "candidate" }],
       });
