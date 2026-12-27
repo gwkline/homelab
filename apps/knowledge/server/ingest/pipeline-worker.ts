@@ -28,9 +28,11 @@ import {
 } from "../../src/git/sync.ts";
 import type { GitLiveDocument } from "../../src/git/sync.ts";
 import type { Logger } from "../../src/shared/log.ts";
+import { BACKLOG_SOURCE_LABEL, latestBacklogItem } from "./backlog.ts";
 import { readGitHubBlob } from "./git-fetch.ts";
 import { syncGitSourceDocuments } from "./git-sync.ts";
 import type { GitManifestStore } from "./git-sync.ts";
+import { PERSONAL_NAMESPACE } from "./queue.ts";
 import {
   DEFAULT_SOURCE_URL_PREFIXES,
   githubSyncRepositoryUrl,
@@ -491,6 +493,30 @@ export const createPipelineHandler = (deps: PipelineDeps): JobHandler => {
         job.payload.documentVersion,
         job.jobId
       );
+      const backlog =
+        payload.source === BACKLOG_SOURCE_LABEL &&
+        payload.namespace === PERSONAL_NAMESPACE;
+      // Null when this job may write. A retry can outlive a newer submission,
+      // and a running job can outlive its source, whose deletion removes every
+      // row of the document.
+      const skipped = Effect.gen(function* checkBacklog() {
+        const latest = yield* Effect.tryPromise({
+          catch: (cause) => asPipelineError("store", cause),
+          try: () =>
+            latestBacklogItem(deps.store, job.sourceId, payload.externalId),
+        });
+        if (latest === undefined) {
+          yield* Effect.tryPromise({
+            catch: (cause) => asPipelineError("sink", cause),
+            try: () => deps.sink.tombstoneDocument(payload.documentId),
+          });
+          return "deleted";
+        }
+        return latest.jobId === job.jobId ? null : "replaced";
+      });
+      if (backlog && (yield* skipped) !== null) {
+        return { chunksIngested: 0, documentsIngested: 0 };
+      }
       const commit = provenanceString(payload, "commitSha");
       const doc: PipelineDocument = {
         commit,
@@ -507,7 +533,7 @@ export const createPipelineHandler = (deps: PipelineDeps): JobHandler => {
         url: payload.url ?? null,
         versionId: payload.versionId,
       };
-      return yield* ingest(doc, job, {
+      const result = yield* ingest(doc, job, {
         contentHash: sha256Hex(payload.content),
         externalId: payload.externalId,
         namespace: payload.namespace,
@@ -530,6 +556,11 @@ export const createPipelineHandler = (deps: PipelineDeps): JobHandler => {
           versionId: payload.versionId,
         },
       });
+      // Again, for a deletion that landed while this one was writing.
+      if (backlog && (yield* skipped) === "deleted") {
+        return { chunksIngested: 0, documentsIngested: 0 };
+      }
+      return result;
     });
 
   const handleDocument = (

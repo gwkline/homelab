@@ -8,7 +8,8 @@ import type { NewJobError } from "./errors.ts";
 // clone, so its shape is fixed: the operator only chooses the name, the repo
 // and the command. Every enumerated field is a literal set so a rendering
 // mistake fails to decode instead of reaching the cluster as free text.
-const OPS_IMAGE = "ghcr.io/gwkline/homelab/ops:latest";
+const OPS_IMAGE =
+  "ghcr.io/gwkline/homelab/ops@sha256:2b1362230dd7bf2d3d86d4c871d39f5a9b84260fcbd37d91f3e5efe279ca3ee7";
 
 // The clone the entrypoint changes into comes from the repo's last path
 // segment; the shell stripped through the first slash, so repo/a/b lands in
@@ -51,7 +52,10 @@ const VolumeMount = Schema.Struct({
 });
 
 const ContainerResources = Schema.Struct({
-  limits: Schema.Struct({ memory: Schema.Literals(["4Gi"]) }),
+  limits: Schema.Struct({
+    cpu: Schema.Literals(["4"]),
+    memory: Schema.Literals(["4Gi"]),
+  }),
   requests: Schema.Struct({
     cpu: Schema.Literals(["500m"]),
     memory: Schema.Literals(["1Gi"]),
@@ -155,7 +159,7 @@ const render = (request: NewJobRequest): unknown => ({
             image: OPS_IMAGE,
             name: "job",
             resources: {
-              limits: { memory: "4Gi" },
+              limits: { cpu: "4", memory: "4Gi" },
               requests: { cpu: "500m", memory: "1Gi" },
             },
             securityContext: {

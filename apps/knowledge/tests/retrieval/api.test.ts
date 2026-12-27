@@ -491,3 +491,38 @@ it("the scoped token searches and reaches exactly the source management routes",
   });
   assert.equal(stranger.status, 401);
 });
+
+it("backlog passthrough forwards submissions and the list filter", async () => {
+  const seen: string[] = [];
+  const stub = createServer((req, res) => {
+    let raw = "";
+    req.setEncoding("utf-8");
+    req.on("data", (chunk) => {
+      raw += String(chunk);
+    });
+    req.on("end", () => {
+      seen.push(`${req.method} ${req.url} ${raw}`);
+      res
+        .writeHead(200, { "content-type": "application/json" })
+        .end(JSON.stringify({ items: [] }));
+    });
+  });
+  await new Promise<void>((resolve) => stub.listen(0, "127.0.0.1", resolve));
+  const { port } = stub.address() as AddressInfo;
+  const h = harness({ ingestBaseUrl: `http://127.0.0.1:${port}` });
+  try {
+    await h.app.request("/v1/backlog", {
+      body: '{"content":"x"}',
+      headers: bearer(),
+      method: "POST",
+    });
+    await h.app.request("/v1/backlog?status=dead", { headers: bearer() });
+    assert.deepEqual(seen, [
+      'POST /v1/backlog {"content":"x"}',
+      "GET /v1/backlog?status=dead ",
+    ]);
+  } finally {
+    await h.app.dispose();
+    stub.close();
+  }
+});
