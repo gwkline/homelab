@@ -246,7 +246,10 @@ export const renderCoreRoute = Effect.fnUntraced(function* renderCoreRoute(
             },
           },
         };
-  const documents: (typeof ManifestDocuments.Type)[number][] = [routeIngress];
+  const documents: Extract<
+    (typeof ManifestDocuments.Type)[number],
+    { readonly kind: "Ingress" | "NetworkPolicy" }
+  >[] = [routeIngress];
   if (route === "console") {
     const policy = consoleManifests["networkpolicy.yaml"].find(
       (doc) => doc.metadata.name === "allow-tailscale-to-console"
