@@ -11,6 +11,7 @@ import {
   ModeSchema,
   REFUSED,
   readonlyCommand,
+  scratchEnvironment,
   ToolSchema,
 } from "./config.ts";
 import type { Config, Environment, Tool } from "./config.ts";
@@ -28,6 +29,7 @@ import {
   writeOwner,
 } from "./linux.ts";
 import type { Argument, Child, Command, Probe, Signal } from "./linux.ts";
+import { scratchUnavailable, validateScratch } from "./scratch.ts";
 
 const sleep = (seconds: number) =>
   Effect.sleep(Math.min(seconds * 1000, 2_147_483_647));
@@ -274,6 +276,23 @@ const parseTool = (
   }
 };
 
+const superviseWithScratch = Effect.fnUntraced(function* superviseWithScratch(
+  command: Command,
+  config: Config,
+  env: Environment
+) {
+  if (env.WORK_SCRATCH_DIR !== undefined) {
+    const scratch = yield* Effect.option(
+      validateScratch(env.WORK_SCRATCH_DIR, config.path)
+    );
+    if (Option.isNone(scratch)) {
+      log(scratchUnavailable);
+      return REFUSED;
+    }
+  }
+  return yield* supervise(command, config, scratchEnvironment(env));
+});
+
 export const guard = Effect.fnUntraced(function* guard(
   argv: readonly Argument[],
   env: Environment
@@ -312,6 +331,6 @@ export const guard = Effect.fnUntraced(function* guard(
     return REFUSED;
   }
   return yield* mode === "run"
-    ? supervise(command, config.value, env)
+    ? superviseWithScratch(command, config.value, env)
     : serializedBuild(command, config.value, env);
 });

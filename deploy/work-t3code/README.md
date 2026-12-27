@@ -31,6 +31,46 @@ Part of `clusters/home`; the deployer keeps the StatefulSet on the latest image.
 
 The guard's watermarks are a runtime backstop, not a capacity plan — placement must do this arithmetic first. Measured standing need on this SSD: work-t3code state ≈ 48.5 GiB (repos 14 + agent-state 11 + worktrees 14 + userdata/tools/cache ≈ 9.5) + the work docker VM image 30 GiB + the 25 GiB launch watermark ≈ **104 GiB minimum**, plus growth headroom for worktrees and the VM disk — a comfortable home is ≥ 150 GiB. One-off task artifacts (`astra-sweep-*`, `tenx-lab`, `sol-govbids-lock`; ≈ 18.5 GiB at measurement) are the reclaim buffer and may only be removed via the T3-worktree preservation rules (PR state, uncommitted work, activity checks). Rule of thumb: never place a t3code instance whose state + docker VM exceeds ~70 GiB on a disk that cannot hold state + VM + watermark + growth.
 
+### Temporary storage isolation
+
+Only non-desktop Work mounts the `scratch` subdirectory of `t3state-work-t3code-ssd` at `/tmp` and points `TMPDIR`, `TEMP` and `TMP` to the same directory under `/home/node/.t3`. Explicit `/tmp` writes, sockets and locks use that same storage. The two claims (`data-work-t3code-ssd` 60 GiB and `t3state-work-t3code-ssd` 40 GiB) share one physical ext4 SSD with the VM; use its measured capacity and free bytes, not the sum of claims. An incident sample found roughly 12.7 GiB of temporary writes that this moves off node rootfs; budget up to 16 GiB more standing use on the SSD plus the existing 25 GiB launch reserve. Nothing is copied from the old pod. The existing ephemeral limit and the shared `/data/.work-build.lock` are independent.
+
+**Activation (operator only, before merging for the approved idle window):**
+
+1. Verify there are no active sessions or writes; record the pod UID, current Git revision and signed image and take a read-only baseline as below. Do not restart an active pod for diagnosis. Verify the actual SSD UUID, capacity and mount with `findmnt --mountpoint /srv/work-docker` and `df -B1 /srv/work-docker`. Confirm ext4 project quotas are enabled and enforced on that filesystem (`quotaon -P -p /srv/work-docker`). Stop if they are not; enabling the filesystem feature or changing mount options requires a separate approved SSD maintenance window.
+2. Verify project ID 968 is unused on the SSD (`repquota -P /srv/work-docker`), and `/srv/work-docker/work-t3code/t3state/scratch` does not already exist. With host admin privileges:
+
+   ```sh
+   mount=/srv/work-docker
+   scratch=$mount/work-t3code/t3state/scratch
+   install -d -o 1000 -g 1000 -m 0700 "$scratch"
+   chattr -p 968 +P "$scratch"
+   setquota -P 968 16777216 16777216 131072 131072 "$mount"
+   lsattr -pd "$scratch"
+   repquota -P "$mount"
+   stat -f -c 'blocks=%b blockSize=%S' "$scratch" "$mount"
+   ```
+
+   Verify project 968, project inheritance, both hard limits, UID 1000 and `0700`. The scratch `statfs` capacity must be at most 16 GiB and strictly smaller than the backing filesystem. Confirm the existing volume root already matches the pod's `fsGroup: 1000` so `OnRootMismatch` does not recursively broaden scratch permissions. Do not use a rootfs fallback.
+
+3. Let the normal deployer apply the merged work StatefulSet and signed image in that idle window. Check the rollout and scratch ownership/mount identity, then repeat the same representative install/build and provider save/sync as in the baseline. Include any tools that publish output by moving it from temp: a project-quota boundary can reject cross-project renames and hard links. Confirm rootfs usage does not grow without bound, growth shows on scratch/SSD instead, the new UID stays stable with no eviction, and both HTTPS `/` and `/.well-known/t3/environment` (JSON) and an existing paired-client reconnect work. Keep paired-client identity and test details private.
+
+**Read-only telemetry:** Record the node and current UID before each measurement. For that node and UID, inspect kubelet `stats/summary`:
+
+```sh
+kubectl -n work get pod work-t3code-0 -o custom-columns=NODE:.spec.nodeName,UID:.metadata.uid
+kubectl get --raw "/api/v1/nodes/$node/proxy/stats/summary" |
+  jq --arg uid "$uid" '.pods[] | select(.podRef.uid == $uid) |
+    {containers: [.containers[] | {rootfs: .rootfs.usedBytes, logs: .logs.usedBytes}],
+     volumes: [.volume[]? | .usedBytes], ephemeral: ."ephemeral-storage".usedBytes}'
+kubectl -n work exec work-t3code-0 -- df -B1 /data /tmp
+kubectl -n work get events --field-selector "involvedObject.uid=$previous_uid,reason=Evicted"
+```
+
+Compare host `df -B1 /` (and the kubelet/containerd backing mount if separate) with the pod's `/data` free bytes. Rootfs, kubelet logs and volumes are separate measurements; PVC statistics can be absent, and deleted-open files, sample lag and expired prior-UID events limit attribution. A new pod cannot reveal the evicted pod's directory breakdown. The startup sampler is partial and not a replacement for kubelet accounting. Keep raw telemetry private; report only aggregate bytes and outcomes.
+
+**Rollback:** In an approved idle window, suspend deployment if needed to prevent another rollout. Revert this change in Git: remove the `/tmp` `t3state` subPath mount and the two scratch env entries from both manifest sources, preserving the existing ephemeral cap (including any separate cap change), claims and shared lock. Let the normal deployer apply the rollback StatefulSet and signed image, then repeat the HTTPS, JSON, paired-client, UID and eviction checks. Leave the scratch directory and its quota intact on the SSD; do not delete its contents, copy them into the container layer, or roll back the claims.
+
 ### Copy-and-switch maintenance
 
 Use an isolated checkout of merged, green main. Do not change a live PV's source or patch StatefulSet `volumeClaimTemplates`: both are immutable. Do not prune either old claim.

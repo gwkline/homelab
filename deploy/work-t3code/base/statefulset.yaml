@@ -53,6 +53,10 @@ spec:
               value: "1"
             - name: WORK_RESOURCE_SCOPE
               value: work
+            - name: WORK_SCRATCH_DIR
+              value: /home/node/.t3/scratch
+            - name: TMPDIR
+              value: /home/node/.t3/scratch
             # The interface can start while heavier build commands wait.
             - name: WORK_SERVER_START_GIB
               value: "22"
@@ -114,6 +118,9 @@ spec:
               mountPath: /data
             - name: t3state
               mountPath: /home/node/.t3
+            - name: t3state
+              mountPath: /tmp
+              subPath: scratch
             - name: work-github-token
               mountPath: /secrets
               readOnly: true

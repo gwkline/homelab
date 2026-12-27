@@ -24,9 +24,11 @@ import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 import type { InitSettings } from "./init-workspace.ts";
 import {
   decodeInitEnvironment,
+  DEFAULT_HOME_DIR,
   initialiseWorkspace,
   saveWorkspaceState,
 } from "./init-workspace.ts";
+import { reportStorage } from "./storage-diagnostics.ts";
 import { configureWorkspace, linkSkills } from "./workspace-config.ts";
 
 const inherited = {
@@ -34,6 +36,12 @@ const inherited = {
   stderr: "inherit",
   stdout: "inherit",
 } as const;
+const diagnostics = "--work-storage-diagnostics";
+const workScratch = () =>
+  process.env.WORK_RESOURCE_GUARD === "1" &&
+  process.env.WORK_RESOURCE_SCOPE === "work"
+    ? process.env.WORK_SCRATCH_DIR
+    : undefined;
 const guard = "/usr/local/bin/work-resource-guard";
 const shimDirectory = "/tmp/work-resource-guard";
 const signalNumbers: Readonly<Record<string, number | undefined>> =
@@ -130,6 +138,28 @@ const serve = Effect.fnUntraced(function* serveWorkspace(
           inherited
         )
       );
+      if (workScratch()) {
+        const [, script] = process.argv;
+        const args = script?.startsWith("/$bunfs/") || !script ? [] : [script];
+        yield* spawner
+          .exitCode(
+            ChildProcess.make(
+              "/usr/bin/nice",
+              [
+                "-n",
+                "19",
+                "/usr/bin/ionice",
+                "-c",
+                "3",
+                process.execPath,
+                ...args,
+                diagnostics,
+              ],
+              { ...inherited, forceKillAfter: "100 millis", stderr: "ignore" }
+            )
+          )
+          .pipe(Effect.timeout("1 second"), Effect.ignore, Effect.forkScoped);
+      }
       const saver =
         savesEnabled && Number.isSafeInteger(interval) && interval > 0
           ? yield* Effect.sleep(Duration.seconds(interval)).pipe(
@@ -188,7 +218,14 @@ if (
     !process.argv[1].startsWith("/$bunfs/") &&
     pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url)
 ) {
-  runMain(main, {
+  let program = main;
+  if (process.argv[2] === diagnostics) {
+    const scratch = workScratch();
+    program = scratch
+      ? reportStorage(process.env.HOME || DEFAULT_HOME_DIR, scratch)
+      : Effect.void;
+  }
+  runMain(program, {
     disableErrorReporting: true,
     teardown: (exit, onExit) => {
       if (Exit.isFailure(exit)) {

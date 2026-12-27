@@ -40,6 +40,13 @@ export type Config = typeof ConfigSchema.Type;
 export const enabled = (env: Environment): boolean =>
   env.WORK_RESOURCE_GUARD === "1" && env.WORK_RESOURCE_SCOPE === "work";
 
+export const scratchEnvironment = (env: Environment): NodeJS.ProcessEnv => {
+  const scratch = enabled(env) ? env.WORK_SCRATCH_DIR : undefined;
+  return scratch
+    ? { ...env, TEMP: scratch, TMP: scratch, TMPDIR: scratch }
+    : { ...env };
+};
+
 const positive = (env: Environment, key: string, fallback: number) => {
   const raw = env[key]?.trim().replaceAll(/(?<=\d)_(?=\d)/gu, "");
   if (raw === undefined) {
@@ -206,7 +213,7 @@ const optionTokens = (options: string): string[] | undefined => {
 
 export const buildEnvironment = (env: Environment): NodeJS.ProcessEnv => {
   const result: NodeJS.ProcessEnv = {
-    ...env,
+    ...scratchEnvironment(env),
     CARGO_BUILD_JOBS: env.CARGO_BUILD_JOBS ?? "2",
   };
   const options = env.NODE_OPTIONS ?? "";

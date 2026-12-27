@@ -315,6 +315,14 @@ export const manifests = {
                     value: "work",
                   },
                   {
+                    name: "WORK_SCRATCH_DIR",
+                    value: "/home/node/.t3/scratch",
+                  },
+                  {
+                    name: "TMPDIR",
+                    value: "/home/node/.t3/scratch",
+                  },
+                  {
                     name: "WORK_SERVER_START_GIB",
                     value: "22",
                   },
@@ -441,6 +449,11 @@ export const manifests = {
                   {
                     mountPath: "/home/node/.t3",
                     name: "t3state",
+                  },
+                  {
+                    mountPath: "/tmp",
+                    name: "t3state",
+                    subPath: "scratch",
                   },
                   {
                     mountPath: "/secrets",

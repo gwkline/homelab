@@ -1,6 +1,6 @@
 # Work resource guard
 
-`work-resource-guard` is an Effect v4 program for Linux on Node 24.22.3, with a small Linux exec launcher and util-linux `flock`. It provides **cooperative filesystem headroom backpressure**, not a hard PVC quota, security boundary, or memory limit. It never deletes workspace/source, caches, benchmarks, credentials, lock files, or other data.
+`work-resource-guard` is an Effect v4 program for Linux on Node 24.22.3, with a small Linux exec launcher and util-linux `flock`. It provides **cooperative filesystem headroom backpressure**, not a hard PVC quota, security boundary, or memory limit. It never deletes existing workspace/source, caches, benchmarks, credentials, lock files, or other data.
 
 ## Activation and wiring
 
@@ -43,6 +43,7 @@ All work threads using one filesystem must share **the same lock inode** at `WOR
 | `WORK_GUARD_POLL_SECONDS` | `2` | Headroom and lock-wait polling interval |
 | `WORK_GUARD_GRACE_SECONDS` | `5` | TERM/INT grace before KILL of managed groups |
 | `WORK_BUILD_LOCK` | `/data/.work-build.lock` | Shared flock file; parent directory must exist |
+| `WORK_SCRATCH_DIR` | unset | Non-desktop Work scratch; must already exist on the guarded SSD, be private to the runtime user, and match the `/tmp` mount |
 
 Numbers must be finite and positive, with start strictly above stop. Invalid configuration fails closed when activated. Available space is `f_bavail * f_frsize`, excluding blocks reserved for root. Stat failures refuse new work and stop running work. No filesystem size/quota is inferred from a PVC's requested capacity.
 
@@ -55,6 +56,10 @@ Numbers must be finite and positive, with start strictly above stop. Invalid con
 - **Read-only/lightweight queries:** sole version/help flags; package-manager help/view/info/list/why queries as supported; npm/pnpm `config get`; bun `pm ls`; cargo help/version/metadata/locate-project; docker help/version/info/inspect/ps/ images; and Depot help/version, bare nested command help, project/build/job lists, CI diagnose/status/summary/metrics, finite stdout logs and artifact metadata lists pass through unchanged. Depot builds, pulls/pushes, CI mutations, artifact downloads and logs with follow/file export stay guarded. Some queries can still write small caches or lockfiles. Unknown commands/global-option forms are treated as heavy. `make -n` is not exempt because recursive recipes can execute commands.
 
 ## Limits
+
+Only non-desktop Work opts into scratch isolation. The server supervisor refuses to launch unless the directory is canonical (no symlink components), owned by the runtime user with mode `0700`, writable and flock-capable, on the same non-root filesystem as `/data`, and the same inode as `/tmp`. The SSD must report a directory project quota of at most 16 GiB through `statfs`; the claim's requested capacity is not sufficient. The server, login shell and nested guarded commands use that directory for `TMPDIR`, `TEMP` and `TMP`; explicit `/tmp` writes hit the same quota. The quota rejects writes rather than deleting files. Put the quota in place before rolling out the manifest; see the [activation, rollback and verification runbook](../../deploy/work-t3code/README.md#temporary-storage-isolation).
+
+At startup a best-effort low-priority sampler reports only allocated bytes by fixed category. It scans known trees, including the live provider home copy but not the mirror under `/data`, with a per-category entry cap, a depth cap and a short deadline. These are partial observations, not kubelet accounting or a ranking of the previous pod's writers. The saver and its exclusions are unchanged.
 
 A local-path PVC on a shared ext4 filesystem is **not a filesystem quota**. This checks the entire backing filesystem's available space. The 5 GiB watermark gap is a reserve, not a guarantee: other writers and high-throughput builds can consume it between polls and during termination grace. Scheduling and descendant discovery add latency beyond the nominal two-second polling interval. The interface waits only below its 22 GiB startup watermark; heavy builds are refused below their separate 25 GiB watermark without stopping a healthy interface. Below the 20 GiB emergency floor, the whole container still stops to protect the node from unwrapped writers. Adjust capacity or configured thresholds rather than expecting deletion.
 
