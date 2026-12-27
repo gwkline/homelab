@@ -186,16 +186,15 @@ it.effect(
       const evidence = yield* fixture;
       const original = reduceOverviewIncidents(readings, evidence, now);
       expect(
-        original.incidents.filter(({ name }) => name === "Work T3")
+        original.incidents.filter(({ kind }) => kind === "Pod eviction")
       ).toEqual([]);
-      const limit = evidence.workT3Capacity.ephemeralLimitBytes;
       const pressured = reduceOverviewIncidents(
         readings,
         {
           ...evidence,
           workT3Capacity: {
             ...evidence.workT3Capacity,
-            ephemeralUsedBytes: limit,
+            ephemeralUsedBytes: evidence.workT3Capacity.ephemeralLimitBytes,
           },
         },
         now
