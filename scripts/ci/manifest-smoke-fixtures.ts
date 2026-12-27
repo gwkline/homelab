@@ -1,3 +1,5 @@
+import { sandboxJobCanaryFinalizer } from "../../deploy/policies/sandbox-job-fixtures.ts";
+
 type Probe = readonly [
   account: string,
   verb: string,
@@ -117,6 +119,8 @@ subjects:
 apiVersion: batch/v1
 kind: Job
 metadata:
+  finalizers:
+    - ${sandboxJobCanaryFinalizer}
   labels:
     app: manifest-smoke-canary
   name: manifest-smoke-canary

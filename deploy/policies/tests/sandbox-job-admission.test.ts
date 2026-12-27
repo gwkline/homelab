@@ -33,7 +33,14 @@ it("renders the sandbox Job admission policy and its enforcing binding in the ho
         apiVersion: policy.apiVersion,
         spec: expect.objectContaining({
           failurePolicy: "Fail",
-          matchConditions: policy.spec.matchConditions,
+          matchConditions: expect.arrayContaining([
+            ...policy.spec.matchConditions,
+            {
+              expression:
+                "request.operation != 'UPDATE' || object.spec.template != oldObject.spec.template",
+              name: "new-or-changed-template",
+            },
+          ]),
           matchConstraints: policy.spec.matchConstraints,
         }),
       }),

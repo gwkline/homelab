@@ -15,6 +15,15 @@ const asAgent = [
   "--as-group=system:authenticated",
 ];
 const rbacApi = "rbac.authorization.k8s.io/v1";
+export const sandboxJobCanaryFinalizer = "manifest-smoke.homelab/cleanup";
+const removeCanaryFinalizer = JSON.stringify([
+  {
+    op: "test",
+    path: "/metadata/finalizers",
+    value: [sandboxJobCanaryFinalizer],
+  },
+  { op: "remove", path: "/metadata/finalizers" },
+]);
 
 export const sandboxJobFixtureRbac = JSON.stringify({
   apiVersion: "v1",
@@ -307,16 +316,16 @@ export const sandboxJobProbes = Effect.gen(function* sandboxJobProbes() {
     },
     {
       args: [
-        "label",
+        "patch",
         "job/manifest-smoke-canary",
         "-n",
         "sandbox",
-        "admission-fixture=true",
-        "--dry-run=server",
+        "--type=json",
+        "-p",
+        removeCanaryFinalizer,
         ...asAgent,
       ],
-      denial: "can use only the default ServiceAccount",
-      id: "job-update",
+      id: "finalizer-removal",
     },
   ] satisfies readonly Probe[];
 });

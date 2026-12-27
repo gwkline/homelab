@@ -825,6 +825,11 @@ export const manifests = {
             expression: "!('system:masters' in request.userInfo.groups)",
             name: "not-break-glass",
           },
+          {
+            expression:
+              "request.operation != 'UPDATE' || object.spec.template != oldObject.spec.template",
+            name: "new-or-changed-template",
+          },
         ],
         matchConstraints: {
           resourceRules: [
