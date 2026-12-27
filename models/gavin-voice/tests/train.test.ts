@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -137,4 +138,41 @@ it("make train sweeps the successful adapter by default and skips failed trainin
   expect(tagged.status, tagged.stderr).toBe(0);
   expect(recorded("eval-args")).toContain("override");
   expect(recorded("diff-args")).toContain("override");
+});
+
+it("refuses to train when an explicit or derived eval tag already has output", (t) => {
+  const local = mkdtempSync(path.join(tmpdir(), "gavin-voice-eval-tag-"));
+  t.onTestFinished(() => rmSync(local, { force: true, recursive: true }));
+  const bin = path.join(local, "venv/bin");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(path.join(bin, "mlx_lm.lora"), "#!/bin/bash\ntouch trained\n", {
+    mode: 0o700,
+  });
+  const results = path.join(local, "evals/results-existing");
+  mkdirSync(results, { recursive: true });
+  const adapter = path.join(local, "adapter_existing");
+  for (const [tag, output] of [
+    ["v1", path.join(project, "evals/results/baseline-v1.json")],
+    ["", results],
+  ]) {
+    const result = spawnSync(
+      "make",
+      [
+        "-C",
+        project,
+        "train",
+        `GAVIN_VOICE_LOCAL=${local}`,
+        `ADAPTER=${adapter}`,
+        `TAG=${tag}`,
+        "POST_TRAIN_EVAL=1",
+      ],
+      { encoding: "utf-8", timeout: 5000 }
+    );
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain(
+      `Eval output already exists for TAG=${tag || "existing"}: ${output}`
+    );
+    expect(existsSync(path.join(local, "trained"))).toBe(false);
+    expect(existsSync(adapter)).toBe(false);
+  }
 });
