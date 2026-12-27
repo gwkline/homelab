@@ -42,6 +42,81 @@ const input = {
 } as const;
 
 it.effect(
+  "persists corrected dates on the same item and preserves owner and close guards",
+  () =>
+    withDirectory((dir) =>
+      Effect.gen(function* () {
+        const path = pathUtils.join(dir, "date-correction.json");
+        const run = fileStore(path);
+        const patch = { kind: "renewal", noticeDate: "2028-03-15" } as const;
+        const first = yield* run((store) =>
+          Effect.gen(function* () {
+            const item = yield* store.addItem(manual, {
+              ...common,
+              dedupeKey: "fixture-renewal",
+              kind: "renewal",
+              renewalDate: "2028-04-01",
+            });
+            expect(
+              (yield* Effect.flip(
+                store.updateDates({ ...manual, owner: "other" }, item.id, patch)
+              ))._tag
+            ).toBe("WrongOwnerError");
+            expect(
+              (yield* Effect.flip(
+                store.updateDates(manual, item.id, {
+                  ...patch,
+                  noticeDate: "2028-02-30",
+                })
+              ))._tag
+            ).toBe("InvalidDateError");
+            expect(
+              (yield* Effect.flip(
+                store.updateDates(manual, item.id, {
+                  kind: "warranty",
+                  expiryDate: "2028-03-15",
+                })
+              ))._tag
+            ).toBe("WrongItemKindError");
+            expect(yield* store.getItem(manual, item.id)).toEqual(item);
+            expect(
+              yield* store.updateDates(manual, item.id, { kind: "renewal" })
+            ).toEqual(item);
+            const updated = yield* store.updateDates(manual, item.id, patch);
+            expect(updated).toMatchObject({
+              details: {
+                ...patch,
+                dedupeKey: "fixture-renewal",
+                renewalDate: "2028-04-01",
+              },
+              id: item.id,
+              revision: item.revision + 1,
+            });
+            return updated;
+          })
+        );
+        yield* run((store) =>
+          Effect.gen(function* () {
+            expect(yield* store.getItem(manual, first.id)).toEqual(first);
+            const view = yield* store.evaluateView(manual, now, "UTC");
+            expect(view.proposedReminders).toEqual([
+              expect.objectContaining({
+                itemId: first.id,
+                reason: "renewal_notice",
+              }),
+            ]);
+            yield* store.closeItem(manual, first.id);
+            expect(
+              (yield* Effect.flip(store.updateDates(manual, first.id, patch)))
+                ._tag
+            ).toBe("ItemClosedError");
+          })
+        );
+      })
+    )
+);
+
+it.effect(
   "has an empty no-action view and rejects invalid or duplicate inputs",
   () =>
     withStore((store) =>

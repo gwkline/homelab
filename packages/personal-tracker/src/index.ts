@@ -30,6 +30,7 @@ export type {
   DecisionCard,
   DecisionWarning,
   EvidenceRef,
+  ItemDatePatch,
   ItemStatus,
   Money,
   PriceObservation,

@@ -18,9 +18,15 @@ import type { Persistence } from "./persistence.ts";
 import { assertPersonalScope } from "./scope.ts";
 import type { PersonalScope } from "./scope.ts";
 import { EvidenceRef } from "./types.ts";
-import type { AddItem, PriceObservation, TrackerItem } from "./types.ts";
+import type {
+  AddItem,
+  ItemDatePatch,
+  PriceObservation,
+  TrackerItem,
+} from "./types.ts";
 import {
   sameObservation,
+  updateDates,
   validateItem,
   validateObservation,
 } from "./validation.ts";
@@ -76,15 +82,17 @@ const makeStore = Effect.fnUntraced(function* (
         if (item.status === "closed") {
           return yield* new ItemClosedError();
         }
-        const updated = yield* update(item);
-        if (updated !== item) {
-          yield* persistence.save({
-            ...snapshot,
-            items: snapshot.items.map((candidate) =>
-              candidate === item ? updated : candidate
-            ),
-          });
+        const next = yield* update(item);
+        if (next === item) {
+          return item;
         }
+        const updated = { ...next, revision: item.revision + 1 };
+        yield* persistence.save({
+          ...snapshot,
+          items: snapshot.items.map((candidate) =>
+            candidate === item ? updated : candidate
+          ),
+        });
         return updated;
       })
     );
@@ -106,6 +114,7 @@ const makeStore = Effect.fnUntraced(function* (
             details,
             id: randomUUID(),
             priceObservations: [],
+            revision: 0,
             status: "open",
           };
           yield* persistence.save({
@@ -177,6 +186,14 @@ const makeStore = Effect.fnUntraced(function* (
             snoozedUntil,
             status: "snoozed",
           }))
+        )
+      ),
+    updateDates: (scope: PersonalScope, id: string, patch: ItemDatePatch) =>
+      updateItem(scope, id, (item) =>
+        updateDates(item.details, patch).pipe(
+          Effect.map((details) =>
+            details === item.details ? item : { ...item, details }
+          )
         )
       ),
   };

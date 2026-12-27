@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 
 import { CalendarDate, Instant } from "./calendar.ts";
 
@@ -27,12 +27,19 @@ const itemFields = {
   title: NonBlank,
 };
 
+const renewalDates = {
+  noticeDate: Schema.optionalKey(CalendarDate),
+  renewalDate: Schema.optionalKey(CalendarDate),
+};
+const returnDates = { returnCutoffDate: Schema.optionalKey(CalendarDate) };
+const refundDates = { expectedByDate: Schema.optionalKey(CalendarDate) };
+const warrantyDates = { expiryDate: Schema.optionalKey(CalendarDate) };
+
 export const ItemDetails = Schema.Union([
   Schema.Struct({
     ...itemFields,
+    ...renewalDates,
     kind: Schema.Literal("renewal"),
-    noticeDate: Schema.optionalKey(CalendarDate),
-    renewalDate: Schema.optionalKey(CalendarDate),
   }),
   Schema.Struct({
     ...itemFields,
@@ -41,23 +48,31 @@ export const ItemDetails = Schema.Union([
   }),
   Schema.Struct({
     ...itemFields,
+    ...returnDates,
     kind: Schema.Literal("return_cutoff"),
-    returnCutoffDate: Schema.optionalKey(CalendarDate),
   }),
   Schema.Struct({
     ...itemFields,
+    ...refundDates,
     expectedAmount: Schema.optionalKey(Money),
-    expectedByDate: Schema.optionalKey(CalendarDate),
     kind: Schema.Literal("refund"),
   }),
   Schema.Struct({
     ...itemFields,
-    expiryDate: Schema.optionalKey(CalendarDate),
+    ...warrantyDates,
     kind: Schema.Literal("warranty"),
   }),
 ]);
 export type AddItem = typeof ItemDetails.Encoded;
 export type TrackerKind = AddItem["kind"];
+
+export const ItemDatePatch = Schema.Union([
+  Schema.Struct({ ...renewalDates, kind: Schema.Literal("renewal") }),
+  Schema.Struct({ ...returnDates, kind: Schema.Literal("return_cutoff") }),
+  Schema.Struct({ ...refundDates, kind: Schema.Literal("refund") }),
+  Schema.Struct({ ...warrantyDates, kind: Schema.Literal("warranty") }),
+]);
+export type ItemDatePatch = typeof ItemDatePatch.Encoded;
 
 export const PriceObservation = Schema.Struct({
   evidenceRef: EvidenceRef,
@@ -75,6 +90,9 @@ export const TrackerItem = Schema.Struct({
   id: NonBlank,
   priceObservations: Schema.Array(PriceObservation),
   refundConfirmation: Schema.optionalKey(EvidenceRef),
+  revision: Schema.Natural.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(0))
+  ),
   snoozedUntil: Schema.optionalKey(Instant),
   status: ItemStatus,
 });

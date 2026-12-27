@@ -5,9 +5,15 @@ import {
   InvalidAmountError,
   InvalidDateError,
   InvalidInputError,
+  WrongItemKindError,
 } from "./errors.ts";
-import { ItemDetails, Money, PriceObservation } from "./types.ts";
-import type { AddItem } from "./types.ts";
+import {
+  ItemDatePatch,
+  ItemDetails,
+  Money,
+  PriceObservation,
+} from "./types.ts";
+import type { AddItem, TrackerItem } from "./types.ts";
 
 const datesFor = (input: AddItem): readonly (string | undefined)[] => {
   switch (input.kind) {
@@ -33,6 +39,31 @@ const isCalendarDate = Schema.is(CalendarDate);
 const isMoney = Schema.is(Money);
 const parseItem = Schema.decodeEffect(ItemDetails);
 const parseObservation = Schema.decodeEffect(PriceObservation);
+const parseDatePatch = Schema.decodeEffect(ItemDatePatch, {
+  onExcessProperty: "error",
+});
+
+export const updateDates = Effect.fnUntraced(function* (
+  details: TrackerItem["details"],
+  patch: ItemDatePatch
+) {
+  if (details.kind !== patch.kind) {
+    return yield* new WrongItemKindError();
+  }
+  const dates = yield* parseDatePatch(patch).pipe(
+    Effect.mapError(() => new InvalidDateError())
+  );
+  const current = new Map(Object.entries(details));
+  if (
+    Object.entries(dates).every(([key, value]) => current.get(key) === value)
+  ) {
+    return details;
+  }
+  return yield* parseItem({
+    ...details,
+    ...dates,
+  }).pipe(Effect.mapError(() => new InvalidInputError()));
+});
 
 export const validateItem = Effect.fnUntraced(function* (input: AddItem) {
   if (
