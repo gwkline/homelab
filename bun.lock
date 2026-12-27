@@ -234,6 +234,13 @@
         "@effect/vitest": "4.2.1",
       },
     },
+    "packages/personal-tasks": {
+      "name": "@homelab/personal-tasks",
+      "version": "0.1.0",
+      "dependencies": {
+        "effect": "4.2.1",
+      },
+    },
     "packages/personal-tracker": {
       "name": "@homelab/personal-tracker",
       "version": "0.1.0",
@@ -509,6 +516,8 @@
     "@homelab/model-eval": ["@homelab/model-eval@workspace:packages/model-eval"],
 
     "@homelab/model-factory": ["@homelab/model-factory@workspace:models/factory"],
+
+    "@homelab/personal-tasks": ["@homelab/personal-tasks@workspace:packages/personal-tasks"],
 
     "@homelab/personal-tracker": ["@homelab/personal-tracker@workspace:packages/personal-tracker"],
 
