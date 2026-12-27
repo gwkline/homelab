@@ -556,6 +556,42 @@ describe("read-only N-1 capacity", () => {
 });
 
 describe("homelab scheduling policy", () => {
+  it("allows existing bounded node-health NoExecute tolerations, not broader Exists rules", () => {
+    const tolerations = [
+      "node.kubernetes.io/not-ready",
+      "node.kubernetes.io/unreachable",
+    ].map((key) => ({
+      effect: "NoExecute",
+      key,
+      operator: "Exists",
+      tolerationSeconds: 30,
+    }));
+    const objects = ["console", "console-actions", "knowledge-ingest"].map(
+      (name) => deployment(name, 1, undefined, { tolerations })
+    );
+    expect(schedulingPolicyViolations(objects, [host(server)])).toEqual([]);
+    for (const broad of [
+      { effect: "NoExecute", operator: "Exists", tolerationSeconds: 30 },
+      {
+        effect: "NoSchedule",
+        key: "node.kubernetes.io/not-ready",
+        operator: "Exists",
+      },
+      {
+        effect: "NoExecute",
+        key: "node.kubernetes.io/unreachable",
+        operator: "Exists",
+      },
+    ]) {
+      expect(
+        schedulingPolicyViolations(
+          [deployment("console", 1, undefined, { tolerations: [broad] })],
+          [host(server)]
+        )
+      ).toContain(`${consoleKey}: broad toleration`);
+    }
+  });
+
   it("rejects trust leakage, wildcard tolerations, desktop pods, and preempting batch", () => {
     const current = host(worker);
     const desktopCandidate = host(newcomer);

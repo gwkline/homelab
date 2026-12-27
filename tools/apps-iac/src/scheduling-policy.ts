@@ -11,6 +11,7 @@ import type { KubeObject } from "./objects.ts";
 import {
   fitsNode,
   hasBatchBounds,
+  isNodeHealthTaint,
   matchesRequiredNodeAffinity,
   volumePlacement,
 } from "./scheduling-pod.ts";
@@ -165,10 +166,17 @@ export const schedulingPolicyViolations = (
     if (
       entries(spec["tolerations"]).some((item) => {
         const tolerance = fields(item);
+        const seconds = tolerance["tolerationSeconds"];
+        const boundedNodeHealth =
+          isNodeHealthTaint(tolerance["key"]) &&
+          tolerance["effect"] === "NoExecute" &&
+          typeof seconds === "number" &&
+          Number.isSafeInteger(seconds) &&
+          seconds > 0;
         return (
           !tolerance["key"] ||
           !tolerance["effect"] ||
-          tolerance["operator"] === "Exists"
+          (tolerance["operator"] === "Exists" && !boundedNodeHealth)
         );
       })
     ) {
