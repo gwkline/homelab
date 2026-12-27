@@ -6,13 +6,15 @@ import type { MachineUsage, MachinesWatch } from "@homelab/api/machines";
 import type { TableState } from "@homelab/design/DataTable/States";
 import type { Machine } from "@homelab/domain/machine";
 import { machineState } from "@homelab/domain/machine";
+import type { MachineFleetHost } from "@homelab/domain/machine-fleet";
 import { Order, Schema } from "effect";
 import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import type { Reading } from "../data/reading.ts";
 import { AppRoute } from "../registry/routes.ts";
-import { WatchMachines } from "./queries.ts";
+import { fleetRoleSummary } from "./fleet-evidence.ts";
+import { GetMachineFleet, WatchMachines } from "./queries.ts";
 import { MachineSavedFilter } from "./saved-filter-decode.ts";
 import { ageOf as sharedAgeOf } from "./time.ts";
 
@@ -73,6 +75,7 @@ export const MachinesPageDef = Html.component({
     savedFilters: Schema.Array(MachineSavedFilter),
   }),
   queries: {
+    fleet: { args: () => ({}), query: GetMachineFleet },
     machines: { args: () => ({}), query: WatchMachines },
   },
 });
@@ -163,9 +166,13 @@ const compareValues = (left: string | number, right: string | number): number =>
 export const machineOrder = (
   column: SortColumn,
   dir: "asc" | "desc",
-  usage: ReadonlyMap<string, MachineUsage>
+  usage: ReadonlyMap<string, MachineUsage>,
+  fleet?: ReadonlyMap<string, MachineFleetHost>
 ): ((left: Machine, right: Machine) => number) => {
-  const keyOf = byColumn[column];
+  const keyOf =
+    column === "roles" && fleet !== undefined
+      ? (machine: Machine) => fleetRoleSummary(fleet.get(machine.name), true)
+      : byColumn[column];
   return (left, right) => {
     const a = keyOf(left, usage);
     const b = keyOf(right, usage);

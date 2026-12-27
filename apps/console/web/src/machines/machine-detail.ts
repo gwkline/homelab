@@ -193,56 +193,62 @@ export const Load = MachinePageDef.fragment(
                 (at) => onHover(chart, at)
               );
             };
-            return h.div.children(
-              h.div
-                .attrs({ "aria-label": "Chart range", role: "group" })
-                .class("machine-chart-ranges")
-                .children(
-                  ...(["1h", "6h", "24h"] as const).map((item) =>
-                    h.button
-                      .attrs({
-                        "aria-pressed": range === item ? "true" : "false",
-                        type: "button",
+            return h.section
+              .attrs({ "aria-label": "Actual utilization" })
+              .children(
+                h.h2.class("panel-title").children("Actual utilization"),
+                h.div
+                  .attrs({ "aria-label": "Chart range", role: "group" })
+                  .class("machine-chart-ranges")
+                  .children(
+                    ...(["1h", "6h", "24h"] as const).map((item) =>
+                      h.button
+                        .attrs({
+                          "aria-pressed": range === item ? "true" : "false",
+                          type: "button",
+                        })
+                        .on(
+                          "click",
+                          MachineMessage.PickedRange({ range: item })
+                        )
+                        .children(item)
+                    )
+                  ),
+                h.p.class("machine-claim-note").children(
+                  h.a
+                    .attr(
+                      "href",
+                      AppRoute.Storage.href({
+                        search: { node: machine, range },
                       })
-                      .on("click", MachineMessage.PickedRange({ range: item }))
-                      .children(item)
-                  )
+                    )
+                    .children("Explore volumes")
                 ),
-              h.p.class("machine-claim-note").children(
-                h.a
-                  .attr(
-                    "href",
-                    AppRoute.Storage.href({
-                      search: { node: machine, range },
-                    })
+                h.div
+                  .class("machine-charts")
+                  .children(
+                    series(
+                      "CPU",
+                      value.cpu,
+                      value.cpuHistory,
+                      "CPU in use, percent of capacity",
+                      capacity.cores
+                    ),
+                    series(
+                      "Memory",
+                      value.memory,
+                      value.memoryHistory,
+                      "Memory in use, percent of capacity",
+                      capacity.bytes
+                    ),
+                    series(
+                      "Fullest volume",
+                      value.disk,
+                      value.diskHistory,
+                      "Fullest volume usage"
+                    )
                   )
-                  .children("Explore volumes")
-              ),
-              h.div
-                .class("machine-charts")
-                .children(
-                  series(
-                    "CPU",
-                    value.cpu,
-                    value.cpuHistory,
-                    "CPU in use, percent of capacity",
-                    capacity.cores
-                  ),
-                  series(
-                    "Memory",
-                    value.memory,
-                    value.memoryHistory,
-                    "Memory in use, percent of capacity",
-                    capacity.bytes
-                  ),
-                  series(
-                    "Fullest volume",
-                    value.disk,
-                    value.diskHistory,
-                    "Fullest volume usage"
-                  )
-                )
-            );
+              );
           },
         });
       },

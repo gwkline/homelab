@@ -1,6 +1,8 @@
 // The dev/fixture entry: the deterministic Kubernetes and metrics
 // boundaries, so the UI, its screenshots, and its tests run without a
 // cluster. Pretty logs, because a person is reading them.
+import { fileURLToPath } from "node:url";
+
 import { NodeRuntime } from "@effect/platform-node";
 import type { AuditEntry } from "@homelab/api/actions";
 import {
@@ -33,6 +35,11 @@ import { fixtureImmich } from "./photos/immich-fixture.ts";
 import { consoleServer } from "./server.ts";
 
 const { env: fixtureEnvironment } = process;
+
+// slop: the dev entry defaults the local publisher to a checked-in synthetic file.
+fixtureEnvironment.CONSOLE_FLEET_SNAPSHOT_PATH ??= fileURLToPath(
+  new URL("../../fixtures/fleet-snapshot.json", import.meta.url)
+);
 
 // The screenshot archive pins this entry's clock through
 // CONSOLE_SHOTS_NOW; nothing else sets it, and the pin is the

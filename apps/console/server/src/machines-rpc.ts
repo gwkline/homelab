@@ -1,4 +1,5 @@
 // slop: shared machine RPC module holds legacy handlers and the additive bounded log RPC
+import { NodeFileSystem } from "@effect/platform-node";
 import {
   MachineHistoryError,
   MachineLoad,
@@ -13,6 +14,7 @@ import { VictoriaMetrics } from "@homelab/victoriametrics/victoriametrics";
 import { Clock, Effect, Layer } from "effect";
 import type { Exit } from "effect";
 
+import { readFleetSnapshot } from "./fleet-snapshot.ts";
 import { MachinesState } from "./machines-state.ts";
 
 // The chart window the server slices.
@@ -70,6 +72,12 @@ const diskMetric = (
 };
 
 export const MachinesRpcHandlers = Layer.mergeAll(
+  MachinesRpcs.toLayerHandler(
+    "GetMachineFleetSnapshot",
+    Effect.succeed(() =>
+      readFleetSnapshot.pipe(Effect.provide(NodeFileSystem.layer))
+    )
+  ),
   MachinesRpcs.toLayerHandler(
     "WatchMachines",
     Effect.gen(function* () {
