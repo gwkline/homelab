@@ -401,6 +401,11 @@ it.effect(
       expect(snapUnknown.audit).toEqual([]);
       expect(snapUnknown.freshness.status).toBe("empty");
       expect(snapUnknown.lastCompletedRun).toBeNull();
+
+      // Unscoped snapshot must leave sourceId=null rather than misattributing mixed-source activity.
+      const snapUnscoped = yield* readStore.readSnapshot({ now: now + 500 });
+      expect(snapUnscoped.sourceId).toBeNull();
+      expect(snapUnscoped.runs).toHaveLength(2);
     }).pipe(Effect.provide(storeLayer));
   }
 );

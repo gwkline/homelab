@@ -505,7 +505,7 @@ export const makePostgresAggregateReadStore = Effect.gen(
             lastCompletedRun,
             runs,
             schemaVersion: 1 as const,
-            sourceId: options.sourceId ?? lastCompletedRun?.sourceId ?? null,
+            sourceId: options.sourceId ?? null,
             taskId: "email-classifier" as const,
           };
         }),
@@ -602,7 +602,7 @@ export const makeInMemoryAggregateReadStore = (
             lastCompletedRun,
             runs: sortedRuns,
             schemaVersion: 1 as const,
-            sourceId: options.sourceId ?? lastCompletedRun?.sourceId ?? null,
+            sourceId: options.sourceId ?? null,
             taskId: "email-classifier" as const,
           };
         }),
