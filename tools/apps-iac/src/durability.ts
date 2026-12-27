@@ -16,19 +16,19 @@ const knownDeploymentPins = new Set([
 // are covered by the Pooler synthesis below instead.
 const knownExternalBudgets = new Set(["kube-system/coredns"]);
 
-const fields = (value: unknown): Readonly<Record<string, unknown>> =>
+export const fields = (value: unknown): Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
     ? (value as Readonly<Record<string, unknown>>)
     : {};
-const entries = (value: unknown): readonly unknown[] =>
+export const entries = (value: unknown): readonly unknown[] =>
   Array.isArray(value) ? value : [];
-const namespace = (object: KubeObject) =>
+export const namespace = (object: KubeObject) =>
   object.metadata.namespace ?? "default";
 const name = (object: KubeObject) =>
   `${namespace(object)}/${object.metadata.name}`;
 const ref = (object: KubeObject) => `${object.kind} ${name(object)}`;
 
-const podTemplate = (object: KubeObject) => {
+export const podTemplate = (object: KubeObject) => {
   const spec = fields(object["spec"]);
   switch (object.kind) {
     case "Pod": {
