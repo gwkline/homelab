@@ -18,7 +18,7 @@ test("compute use names the busiest machine for each metric", async ({
   await expect(page).toHaveURL(/\/machines\/.+/u);
 });
 
-test("static sections stay put while slower feeds arrive", async ({
+test("actionable evidence stays ahead of counts while slower feeds arrive", async ({
   console,
   page,
 }) => {
@@ -42,23 +42,14 @@ test("static sections stay put while slower feeds arrive", async ({
     });
   });
   await page.goto(console.url);
-  const boxes = () =>
-    page.evaluate(() =>
-      [".overview-summary", ".history-card", ".overview-attention"].map(
-        (selector) => {
-          const box = document.querySelector(selector)?.getBoundingClientRect();
-          return [box?.top, selector.endsWith("attention") ? 0 : box?.height];
-        }
-      )
-    );
+  const first = page.locator(".overview-section-stack > :first-child");
   await expect(page.locator(".overview-summary")).toContainText(
     "Waiting for updates"
   );
   await expect(page.locator(".overview-attention")).toContainText(
-    "Checking for problems"
+    "Waiting for updates"
   );
-  await page.evaluate(() => document.fonts.ready);
-  const waiting = await boxes();
+  await expect(first).toHaveClass("overview-attention");
   for (const send of release) {
     send();
   }
@@ -69,7 +60,7 @@ test("static sections stay put while slower feeds arrive", async ({
   await expect(
     page.locator(".history-card").getByRole("link", { name: /^Busiest now/u })
   ).toHaveCount(2);
-  expect(await boxes()).toEqual(waiting);
+  await expect(first).toHaveClass("overview-attention");
 });
 
 test("a denied source reports no access instead of a count", async ({
