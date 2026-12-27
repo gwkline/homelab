@@ -1,7 +1,5 @@
 // @effect-diagnostics asyncFunction:off
 import { once } from "node:events";
-import { createServer } from "node:http";
-import type { IncomingMessage, ServerResponse } from "node:http";
 
 import type { ReleaseChange } from "@homelab/api/training";
 import { DEFAULT_PG_CONFIG } from "@homelab/pg/config";
@@ -14,15 +12,17 @@ import { TrainingSourceLive } from "../server/src/training-live.ts";
 import { TrainingSource } from "../server/src/training-source.ts";
 import {
   candidateStage,
-  decodeSwitch,
   encode,
+  failRollbackJournal,
   pendingPromotion,
   pendingReleaseNotice,
   promote,
   requestedReleases,
+  restoreRollbackJournal,
   rollback,
   testOutcomes,
 } from "./support/training-outcomes.ts";
+import { syntheticServing } from "./support/training-serving.ts";
 // slop: Vitest entry explicitly opts into a disposable database.
 const database = process.env.CONSOLE_TRAINING_TEST_DATABASE_URL;
 it("defaults to no training source", async () => {
@@ -40,52 +40,8 @@ it("defaults to no training source", async () => {
 it.skipIf(!database)(
   "uses production composition on Postgres and verifies serving before committing",
   async () => {
-    let version = "mock-v1";
-    let failReadback = true;
-    let holdSwitch: (() => void) | undefined;
-    const mutations: string[] = [];
-    const handleRequest = async (
-      request: IncomingMessage,
-      response: ServerResponse
-    ) => {
-      if (request.url === "/readyz") {
-        const model_version =
-          version === "mock-v2" && failReadback ? "different-v2" : version;
-        response.setHeader("content-type", "application/json");
-        response.end(encode({ model_version, ok: true }));
-        return;
-      }
-      if (
-        request.url !== "/switch" ||
-        request.headers.authorization !== "Bearer synthetic" ||
-        !request.headers["idempotency-key"]
-      ) {
-        response.writeHead(403).end();
-        return;
-      }
-      const raw = [];
-      for await (const chunk of request) {
-        raw.push(Buffer.from(chunk));
-      }
-      const { expectedVersion, targetVersion } = decodeSwitch(
-        Buffer.concat(raw).toString()
-      );
-      if (version !== expectedVersion) {
-        response.writeHead(409).end();
-        return;
-      }
-      mutations.push(targetVersion);
-      if (!failReadback && targetVersion === "mock-v2") {
-        await new Promise<void>((resolve) => {
-          holdSwitch = resolve;
-        });
-      }
-      version = targetVersion;
-      response.writeHead(204).end();
-    };
-    const server = createServer((request, response) => {
-      void handleRequest(request, response);
-    });
+    const serving = syntheticServing();
+    const { server } = serving;
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
     // slop: the test owns the synthetic Node listener and always closes it.
@@ -261,30 +217,35 @@ it.skipIf(!database)(
       expect(
         await production(change({ ...promote, confirmation: false }))
       ).toBe("confirmation-required");
+      await db(failRollbackJournal);
+      expect(await production(change())).toBe("serving-unavailable");
+      expect(await db(requestedReleases)).toEqual([pendingPromotion]);
+      await db(restoreRollbackJournal);
       expect(await production(change())).toBe("rolled-back");
-      expect(version).toBe("mock-v1");
-      expect(mutations).toEqual(["mock-v2", "mock-v1"]);
-      failReadback = false;
+      expect(await db(requestedReleases)).toEqual([]);
+      expect(serving.version).toBe("mock-v1");
+      expect(serving.mutations).toEqual(["mock-v2", "mock-v1"]);
+      serving.failReadback = false;
       const applying = production(change());
-      await expect.poll(() => holdSwitch !== undefined).toBe(true);
+      await expect.poll(() => serving.holdSwitch !== undefined).toBe(true);
       // slop: release the synthetic HTTP barrier even when the assertion fails.
       try {
         expect(await db(requestedReleases)).toEqual([pendingPromotion]);
         expect(await production(read)).toMatchObject(pendingReleaseNotice);
         expect(await production(change())).toBe("conflict");
       } finally {
-        holdSwitch?.();
+        serving.holdSwitch?.();
       }
       expect(await applying).toBe("applied");
       expect(await db(requestedReleases)).toEqual([]);
       expect(await production(change())).toBe("conflict");
-      expect(version).toBe("mock-v2");
+      expect(serving.version).toBe("mock-v2");
       expect(await db(candidateStage)).toEqual([{ stage: "promote" }]);
       expect(await production(read)).toMatchObject({
         releases: [{ previousRunId: "current", servingRunId: "candidate" }],
       });
       expect(await production(change(rollback))).toBe("applied");
-      expect(version).toBe("mock-v1");
+      expect(serving.version).toBe("mock-v1");
       expect(await production(read)).toMatchObject({
         releases: [{ previousRunId: null, servingRunId: "current" }],
       });

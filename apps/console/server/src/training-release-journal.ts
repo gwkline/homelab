@@ -2,15 +2,65 @@ import type { Postgres } from "@homelab/pg/postgres";
 import { Effect, Schema } from "effect";
 
 import type { AggregateLineage } from "./training-aggregate.ts";
+import type { TrainingServingAdapter } from "./training-serving.ts";
+
+const Pending = Schema.Struct({
+  from_version: Schema.NullOr(Schema.String),
+  operation_id: Schema.String,
+  to_version: Schema.NullOr(Schema.String),
+});
 
 export const pendingRelease = (sql: Postgres["Service"]["sql"]) =>
-  sql`SELECT operation_id FROM console_training_releases
-      WHERE result = 'requested' LIMIT 1`.pipe(
-    Effect.map((rows) => rows.length > 0)
+  sql`SELECT r.operation_id, previous.model_version AS from_version,
+      target.model_version AS to_version
+    FROM console_training_releases r
+    LEFT JOIN model_artifacts_public previous
+      ON previous.artifact_id = r.from_id AND previous.task_id = 'email-classifier'
+    LEFT JOIN model_artifacts_public target
+      ON target.artifact_id = r.to_id AND target.task_id = 'email-classifier'
+    WHERE r.result = 'requested' ORDER BY r.at, r.operation_id LIMIT 1`.pipe(
+    Effect.flatMap(Schema.decodeUnknownEffect(Schema.Array(Pending))),
+    Effect.map((rows) => rows[0] ?? null)
   );
 
-const JournalRow = Schema.Struct({ from_id: Schema.String });
-const decodeJournal = Schema.decodeUnknownEffect(Schema.Array(JournalRow));
+export const canRecoverRelease = (
+  pending: typeof Pending.Type,
+  actual: string | null
+) =>
+  actual !== null &&
+  actual === pending.from_version &&
+  pending.to_version !== null;
+
+export const recoverRelease = Effect.fnUntraced(function* (
+  sql: Postgres["Service"]["sql"],
+  serving: TrainingServingAdapter["Service"],
+  pending: typeof Pending.Type
+) {
+  const actual = pending.from_version;
+  if (
+    actual === null ||
+    pending.to_version === null ||
+    (yield* serving.readHealth) !== actual
+  ) {
+    return "conflict" as const;
+  }
+  // Replaying the compensation also fences an original switch still in flight.
+  const reset = yield* serving.switchModel(
+    pending.to_version,
+    actual,
+    `${pending.operation_id}-rollback`
+  );
+  if (reset !== "switched" || (yield* serving.readHealth) !== actual) {
+    return "health-failed" as const;
+  }
+  yield* sql`UPDATE console_training_releases SET result = 'rolled-back'
+    WHERE operation_id = ${pending.operation_id} AND result = 'requested'`;
+  return "rolled-back" as const;
+});
+
+const decodeJournal = Schema.decodeUnknownEffect(
+  Schema.Array(Schema.Struct({ from_id: Schema.String }))
+);
 
 export const previousVerified = (
   sql: Postgres["Service"]["sql"],

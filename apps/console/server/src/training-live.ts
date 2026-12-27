@@ -9,6 +9,7 @@ import { isSqlError } from "effect/sql/SqlError";
 import { readTrainingAggregate } from "./training-aggregate.ts";
 import type { AggregateLineage } from "./training-aggregate.ts";
 import {
+  canRecoverRelease,
   pendingRelease,
   previousVerified,
   verifiedServing,
@@ -89,7 +90,14 @@ const trainingLive = (serving?: TrainingServingAdapter["Service"]) =>
           releaseBlockedReason = "Reconciliation evidence is stale.";
         } else if (!serving?.releaseConfigured) {
           releaseBlockedReason = "Release controller is not configured.";
-        } else if (yield* pendingRelease(sql)) {
+        } else if (
+          yield* pendingRelease(sql).pipe(
+            Effect.map(
+              (pending) =>
+                pending !== null && !canRecoverRelease(pending, actual)
+            )
+          )
+        ) {
           releaseBlockedReason =
             "A release request is awaiting a verified outcome.";
         } else if (!actual) {

@@ -24,6 +24,22 @@ export const candidateStage = Effect.flatMap(
     sql`SELECT data->>'stage' AS stage FROM model_artifacts WHERE id = 'candidate'`
 );
 
+export const failRollbackJournal = Effect.flatMap(Postgres, ({ sql }) =>
+  Effect.all([
+    sql`CREATE FUNCTION fail_rollback_journal() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'synthetic journal failure'; END $$`,
+    sql`CREATE TRIGGER fail_rollback_journal BEFORE UPDATE ON console_training_releases
+      FOR EACH ROW WHEN (NEW.result = 'rolled-back') EXECUTE FUNCTION fail_rollback_journal()`,
+  ])
+);
+
+export const restoreRollbackJournal = Effect.flatMap(Postgres, ({ sql }) =>
+  Effect.all([
+    sql`DROP TRIGGER fail_rollback_journal ON console_training_releases`,
+    sql`DROP FUNCTION fail_rollback_journal()`,
+  ])
+);
+
 export const promote: ReleaseChange = {
   action: "promote",
   confirmation: true,

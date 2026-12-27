@@ -16,6 +16,7 @@ import type { AggregateLineage, AggregateRun } from "./training-aggregate.ts";
 import {
   pendingRelease,
   previousVerified,
+  recoverRelease,
   verifiedServing,
 } from "./training-release-journal.ts";
 import type { TrainingServingAdapter } from "./training-serving.ts";
@@ -128,8 +129,12 @@ export const makeTrainingRelease = Effect.fnUntraced(function* (
       const locked = yield* sql<{
         locked: boolean;
       }>`SELECT pg_try_advisory_xact_lock(972, 1) AS locked`;
-      if (locked[0]?.locked !== true || (yield* pendingRelease(sql))) {
+      if (locked[0]?.locked !== true) {
         return "conflict";
+      }
+      const pending = yield* pendingRelease(sql);
+      if (pending) {
+        return yield* recoverRelease(sql, serving, pending);
       }
       const now = yield* Clock.currentTimeMillis;
       const { audit, freshness, run } = yield* readTrainingAggregate(sql, now);
