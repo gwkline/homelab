@@ -16,7 +16,7 @@ export type ArchiveActor = "human" | "automation" | "unknown";
 
 export interface GmailHistoryLabelChange {
   readonly actor?: ArchiveActor;
-  readonly at: number;
+  readonly at: number | null;
   readonly labelIds: readonly string[];
   readonly messageId: string;
   readonly threadId: string;
@@ -278,8 +278,7 @@ export const OAuthReadOnlyMailTransport = Layer.effect(
       });
 
     const parseLabelChanges = (
-      raw: unknown,
-      fallbackAt: number
+      raw: unknown
     ): readonly GmailHistoryLabelChange[] => {
       if (!Array.isArray(raw)) {
         return [];
@@ -298,9 +297,11 @@ export const OAuthReadOnlyMailTransport = Layer.effect(
         if (messageId === "") {
           continue;
         }
+        // Gmail users.history.list does not provide label-transition timestamps.
+        // Never substitute message receipt time (internalDate) or fetch time.
         out.push({
           actor: "unknown",
-          at: parseEpochMs(item.message.internalDate) || fallbackAt,
+          at: null,
           labelIds: stringArray(item.labelIds),
           messageId,
           threadId,
@@ -384,7 +385,6 @@ export const OAuthReadOnlyMailTransport = Layer.effect(
               message: `Gmail historyId ${startHistoryId} expired or not found`,
             });
           }
-          const now = yield* Clock.currentTimeMillis;
           const rawHistory = Array.isArray(body.history) ? body.history : [];
           const history: GmailHistoryRecord[] = [];
           for (const entry of rawHistory) {
@@ -393,8 +393,8 @@ export const OAuthReadOnlyMailTransport = Layer.effect(
             }
             history.push({
               id: entry.id,
-              labelsAdded: parseLabelChanges(entry.labelsAdded, now),
-              labelsRemoved: parseLabelChanges(entry.labelsRemoved, now),
+              labelsAdded: parseLabelChanges(entry.labelsAdded),
+              labelsRemoved: parseLabelChanges(entry.labelsRemoved),
             });
           }
           const historyId =
@@ -627,12 +627,16 @@ export const makeGmailInboxHistory = (config: GmailHistoryConfig) =>
     ) => {
       let sawArchive = false;
       let automatedArchive = false;
+      let unprovableTiming = false;
       for (const removed of changes) {
-        if (
-          removed.messageId !== messageId ||
-          removed.at <= window.from ||
-          removed.at > window.through
-        ) {
+        if (removed.messageId !== messageId) {
+          continue;
+        }
+        if (removed.at === null) {
+          unprovableTiming = true;
+          continue;
+        }
+        if (removed.at <= window.from || removed.at > window.through) {
           continue;
         }
         if (removed.labelIds.includes("INBOX")) {
@@ -647,7 +651,7 @@ export const makeGmailInboxHistory = (config: GmailHistoryConfig) =>
           pushEvent({ at: removed.at, kind: "read" });
         }
       }
-      return { automatedArchive, sawArchive };
+      return { automatedArchive, sawArchive, unprovableTiming };
     };
 
     const collectAddedEvents = (
@@ -658,12 +662,16 @@ export const makeGmailInboxHistory = (config: GmailHistoryConfig) =>
       pushEvent: (event: InboxObservation["events"][number]) => void
     ) => {
       let restoredToInbox = false;
+      let unprovableTiming = false;
       for (const added of changes) {
-        if (
-          added.messageId !== messageId ||
-          added.at <= window.from ||
-          added.at > window.through
-        ) {
+        if (added.messageId !== messageId) {
+          continue;
+        }
+        if (added.at === null) {
+          unprovableTiming = true;
+          continue;
+        }
+        if (added.at <= window.from || added.at > window.through) {
           continue;
         }
         if (added.labelIds.includes("INBOX")) {
@@ -674,7 +682,7 @@ export const makeGmailInboxHistory = (config: GmailHistoryConfig) =>
           pushEvent({ at: added.at, kind: "unread" });
         }
       }
-      return restoredToInbox;
+      return { restoredToInbox, unprovableTiming };
     };
 
     const reconstructEvents = (
@@ -698,6 +706,7 @@ export const makeGmailInboxHistory = (config: GmailHistoryConfig) =>
       let sawArchive = false;
       let automatedArchive = false;
       let restoredToInbox = false;
+      let unprovableTiming = false;
 
       for (const record of records) {
         const removed = collectRemovedEvents(
@@ -708,16 +717,19 @@ export const makeGmailInboxHistory = (config: GmailHistoryConfig) =>
         );
         automatedArchive ||= removed.automatedArchive;
         sawArchive ||= removed.sawArchive;
-        restoredToInbox ||= collectAddedEvents(
+        unprovableTiming ||= removed.unprovableTiming;
+        const added = collectAddedEvents(
           messageId,
           window,
           record.labelsAdded ?? [],
           sawArchive,
           pushEvent
         );
+        restoredToInbox ||= added.restoredToInbox;
+        unprovableTiming ||= added.unprovableTiming;
       }
 
-      return { automatedArchive, events, restoredToInbox };
+      return { automatedArchive, events, restoredToInbox, unprovableTiming };
     };
 
     const observeDetailed = (
@@ -741,12 +753,17 @@ export const makeGmailInboxHistory = (config: GmailHistoryConfig) =>
 
         const threadId = message.threadId === "" ? null : message.threadId;
         const thread = threadId === null ? null : yield* getThread(threadId);
-        const { automatedArchive, events, restoredToInbox } = reconstructEvents(
-          prediction.messageId,
-          window,
-          thread,
-          loaded.records
-        );
+        const { automatedArchive, events, restoredToInbox, unprovableTiming } =
+          reconstructEvents(
+            prediction.messageId,
+            window,
+            thread,
+            loaded.records
+          );
+
+        if (unprovableTiming && !events.some((e) => e.kind === "reply")) {
+          return emptyDetailed("coverage-gap", loaded.latestHistoryId);
+        }
 
         const knownInitial = initialStates.get(prediction.messageId);
         const observation: InboxObservation = {
