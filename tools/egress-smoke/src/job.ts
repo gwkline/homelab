@@ -57,7 +57,8 @@ export const job = (namespace: Namespace, lanTarget: string, lanPort: string) =>
                   ].join("\n"),
                 },
               ],
-              image: "ghcr.io/gwkline/homelab/ops:latest",
+              image:
+                "ghcr.io/gwkline/homelab/ops@sha256:2b1362230dd7bf2d3d86d4c871d39f5a9b84260fcbd37d91f3e5efe279ca3ee7",
               name: "smoke",
               resources: {
                 limits: { cpu: "1", memory: "1Gi" },
