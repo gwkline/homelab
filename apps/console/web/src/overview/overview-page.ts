@@ -8,6 +8,7 @@ import { Component } from "effect/ui";
 
 import { readStream } from "../data/reading.ts";
 import type { Reading, EnvelopeLike } from "../data/reading.ts";
+import { localTimestamp } from "../data/time.ts";
 import { JobsClientLive } from "../jobs/jobs-client.ts";
 import { WatchBatch } from "../jobs/jobs-queries.ts";
 import { MachineQueries } from "../machines/queries.ts";
@@ -16,9 +17,11 @@ import {
   WorkloadsClientLive,
 } from "../workloads/workloads-queries.ts";
 import { attentionPanel } from "./overview-attention.ts";
-import { healthOf, latestRuns } from "./overview-health.ts";
+import { evidencePanels, OverviewEvidenceQuery } from "./overview-evidence.ts";
+import { healthOf, latestRuns, titleFor } from "./overview-health.ts";
 import type { Finding } from "./overview-health.ts";
 import { historyPanel } from "./overview-history-panel.ts";
+import { redundancyRisks, reduceIncidents } from "./overview-incidents.ts";
 import { OverviewDef, OverviewMessage } from "./overview-page-def.ts";
 import { listHrefs, summaryPanel } from "./overview-summary.ts";
 import type { Source, SourceState } from "./overview-summary.ts";
@@ -147,6 +150,17 @@ const observe = (
   return { apps, health, sources, states, watch };
 };
 
+const lostUpdates = (
+  readings: readonly (readonly [string, SourceState, string | null])[]
+) =>
+  readings.flatMap(([name, state, asOf]) =>
+    state === "paused" || state === "denied" || state === "unavailable"
+      ? [
+          `${name}: ${state === "denied" ? "no access" : "live updates lost"}${asOf ? `, last good ${localTimestamp(asOf)}` : ""}. This does not mean they are down.`,
+        ]
+      : []
+  );
+
 const Overview = OverviewDef.make({
   init: () => ({ hover: null, version: 1 }),
   update: {
@@ -167,6 +181,19 @@ const Overview = OverviewDef.make({
       batchReading,
       photos
     );
+    const evidence = AsyncResult.isSuccess(h.queries.evidence)
+      ? h.queries.evidence.value
+      : undefined;
+    // Only live observations may join a cause: retained ones may have recovered.
+    const workloads = states.apps === "live" ? workloadReading.data : null;
+    const incidents = reduceIncidents({
+      findings: health.findings,
+      ingresses: evidence?.exposure?.ingresses ?? [],
+      machines: states.machines === "live" ? (watch?.machines ?? []) : [],
+      routes: evidence?.routes ?? [],
+      services: evidence?.exposure?.services ?? [],
+      workloads,
+    });
     return PageLayout(h, {
       // Fixed-size sections come first so live updates only grow the page
       // below them.
@@ -175,7 +202,20 @@ const Overview = OverviewDef.make({
         historyPanel(h, watch, states.machines, model.hover, (at, chart) =>
           OverviewMessage.Hovered({ at, chart })
         ),
-        attentionPanel(h, health),
+        attentionPanel(
+          h,
+          {
+            ...health,
+            findings: incidents,
+            title: titleFor(health, incidents),
+          },
+          lostUpdates([
+            ["Machines", states.machines, reading.asOf],
+            ["Apps", states.apps, workloadReading.asOf],
+            ["Automations", states.automations, batchReading.asOf],
+          ])
+        ),
+        ...evidencePanels(h, evidence, redundancyRisks(workloads)),
         photosPanel(h, photos, photosService(apps)),
         recoveryPanel(h, photos?.recovery)
       ),
@@ -191,6 +231,7 @@ export const OverviewPageLive = Overview.pipe(
       MachineQueries,
       PhotosCapacity.layer,
       WatchBatch.layer.pipe(Layer.provide(JobsClientLive)),
+      OverviewEvidenceQuery.layer,
       WatchWorkloads.layer.pipe(Layer.provide(WorkloadsClientLive))
     )
   )

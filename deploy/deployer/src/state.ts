@@ -11,6 +11,8 @@ const timeout = "--request-timeout=10s";
 
 const State = Schema.Struct({
   checked: Schema.String,
+  deferred: Schema.optionalKey(Schema.Array(Schema.String)),
+  eligible: Schema.optionalKey(Schema.String),
   head: Schema.String,
   remaining: Schema.optionalKey(Schema.Finite),
   reset: Schema.optionalKey(Schema.Finite),

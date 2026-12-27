@@ -122,6 +122,14 @@ const gapsOf = (
   };
 };
 
+export const titleFor = (
+  health: { readonly coverage: string; readonly title: string },
+  findings: Finding[]
+) =>
+  findings.length
+    ? titleOf(findings, { unavailable: false, waiting: false }, true)
+    : health.title;
+
 export const healthOf = (
   { apps, jobs, machines }: Coverage,
   {

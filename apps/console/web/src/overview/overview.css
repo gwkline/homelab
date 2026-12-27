@@ -360,3 +360,38 @@
   background: linear-gradient(var(--border), var(--border)) center / 100%
     var(--hairline) no-repeat;
 }
+
+.overview-evidence .overview-facts {
+  display: grid;
+  gap: var(--s2);
+  margin: 0;
+}
+
+.overview-facts > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--s1) var(--s4);
+}
+
+.overview-facts dt,
+.overview-provenance {
+  color: var(--text-muted);
+}
+
+.overview-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.overview-datasets {
+  display: grid;
+  gap: var(--s4);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  list-style: none;
+  padding: 0;
+}
+
+.overview-attention details {
+  padding: 0.25rem 0.75rem;
+}

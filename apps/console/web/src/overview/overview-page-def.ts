@@ -5,6 +5,7 @@ import { Html } from "effect/ui/html";
 import { WatchBatch } from "../jobs/jobs-queries.ts";
 import { WatchMachines } from "../machines/queries.ts";
 import { WatchWorkloads } from "../workloads/workloads-queries.ts";
+import { OverviewEvidenceQuery } from "./overview-evidence.ts";
 import { PhotosCapacity } from "./photos-capacity.ts";
 
 export const OverviewMessage = UiSchema.TaggedEnum({
@@ -30,6 +31,7 @@ export const OverviewDef = Html.component({
   props: Schema.Struct({ title: Schema.String }),
   queries: {
     batch: { args: () => ({}), query: WatchBatch },
+    evidence: { args: () => ({}), query: OverviewEvidenceQuery },
     machines: { args: () => ({}), query: WatchMachines },
     photos: { args: () => ({}), query: PhotosCapacity },
     workloads: { args: () => ({}), query: WatchWorkloads },

@@ -638,6 +638,7 @@ const fullPass = (work: string, pass: PassState) =>
       true
     );
 
+    pass.eligible = sha;
     const { regular, desktop } = yield* renderDeployerBatches(cwd).pipe(
       Effect.catchTag("KustomizeError", ({ exitCode, stderr }) =>
         err(stderr).pipe(Effect.andThen(Effect.fail(new ExitCode(exitCode))))
@@ -651,12 +652,14 @@ const fullPass = (work: string, pass: PassState) =>
       regular.length === 0
         ? []
         : yield* applyBatch(regular, candidates, sha, work, cwd);
+    let desktopDeferred = false;
     const desktopResult = yield* Effect.result(
       Effect.gen(function* deployDesktop() {
         if (desktop.length === 0) {
           return [];
         }
         if (!(yield* desktopWindowOpen)) {
+          desktopDeferred = true;
           yield* deferDesktop;
           return [];
         }
@@ -686,6 +689,16 @@ const fullPass = (work: string, pass: PassState) =>
         ),
       { concurrency: "unbounded" }
     );
+    pass.deferred = [
+      ...pending.flatMap(({ name, ns }, position) =>
+        results[position] === "skipped" ? [`${ns}/${name}`] : []
+      ),
+      ...desktop.flatMap(({ kind, metadata }) =>
+        kind === "StatefulSet" && desktopDeferred
+          ? [`${metadata.namespace}/statefulset/${metadata.name}`]
+          : []
+      ),
+    ];
     if (desktopResult._tag === "Failure") {
       return yield* Effect.fail(desktopResult.failure);
     }
@@ -710,8 +723,14 @@ export const deployProgram = (work = "/tmp/deployer") =>
         : undefined;
     }
     const at = DateTime.formatIso(now);
+    // What the last pass deployed and deferred says nothing about this one.
+    const {
+      deferred: _deferred,
+      eligible: _eligible,
+      ...kept
+    } = previous ?? {};
     const pass: PassState = {
-      ...previous,
+      ...kept,
       checked: at,
       head,
       rollback,

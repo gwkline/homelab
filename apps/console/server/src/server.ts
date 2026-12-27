@@ -29,6 +29,7 @@ import { externalSecretsRpc } from "./feeds/external-secrets.ts";
 import { jobsRpc } from "./feeds/jobs/jobs-rpc.ts";
 import { servicesRpc } from "./feeds/services/services-rpc.ts";
 import { workloadsRpc } from "./feeds/workloads/workloads-rpc.ts";
+import { healthRoutes } from "./health-routes.ts";
 import { KnowledgeCorpus } from "./knowledge/knowledge-corpus.ts";
 import { knowledgeSearchRpcLayer } from "./knowledge/knowledge-search-server.ts";
 import { KnowledgeSearchLive } from "./knowledge/knowledge-search.ts";
@@ -42,9 +43,12 @@ import type { LogSearchService } from "./logs/log-search.ts";
 import { MachinesState } from "./machines-state.ts";
 import { modelsLive, modelsRpcLayer } from "./models-rpc.ts";
 import { namespacesRpc } from "./namespaces-rpc.ts";
+import { overviewEvidenceRoute } from "./overview-evidence.ts";
 import { photosRoutes } from "./photos/immich-route.ts";
 import { ImmichLive } from "./photos/immich-upstream.ts";
 import { PodLogsRpcHandlers } from "./pod-logs-rpc.ts";
+import { reachabilityLive } from "./reachability-store.ts";
+import type { ReachabilityStore } from "./reachability-store.ts";
 import { toolRoutes } from "./tools-route.ts";
 
 const port = Config.Number("CONSOLE_PORT").pipe(Config.withDefault(8788));
@@ -151,37 +155,6 @@ const stateDependencies = (
     Layer.provideMerge(RpcSerialization.layerNdjson)
   );
 
-// Probes answer without an RPC client: liveness says the process answers;
-// readiness says the fold is live and has actually produced state — a
-// fold that never connected, or that died and left ageing data behind,
-// fails the probe instead of answering ok.
-const healthRoutes = (
-  fold: Layer.Layer<MachinesState, Config.ConfigError | KubernetesError>
-) =>
-  HttpRouter.use(
-    Effect.fnUntraced(function* (router) {
-      yield* router.add("GET", "/healthz", HttpServerResponse.text("ok"));
-      yield* router.add(
-        "GET",
-        "/readyz",
-        Effect.flatMap(MachinesState, (state) =>
-          Effect.flatMap(state.machines, (watch) =>
-            Effect.succeed(
-              watch.status === "live" && watch.lastUpdatedAt !== null
-                ? HttpServerResponse.text(
-                    `ok machines=${watch.machines.length}`
-                  )
-                : HttpServerResponse.text(
-                    `fold ${watch.status} lastUpdatedAt=${watch.lastUpdatedAt ?? "never"}`
-                  ).pipe(HttpServerResponse.setStatus(503))
-            )
-          )
-        )
-      );
-    })
-    // The request marker is route-specific, so provide exactly MachinesState.
-  ).pipe(HttpRouter.provideRequest(fold));
-
 // Close dependencies before serve; route markers require the visible output union.
 const consoleLayer = (
   fold: Layer.Layer<MachinesState, Config.ConfigError | KubernetesError>,
@@ -201,12 +174,14 @@ const consoleLayer = (
   corpus: Layer.Layer<KnowledgeCorpus, Config.ConfigError>,
   actionRoutes: Layer.Layer<never, Config.ConfigError, HttpRouter.HttpRouter>,
   inference: typeof modelsLive,
-  immich: typeof ImmichLive
+  immich: typeof ImmichLive,
+  reachability: Layer.Layer<ReachabilityStore, Config.ConfigError>
 ) =>
   Layer.mergeAll(
     healthRoutes(fold),
     actionRoutes,
     photosRoutes(immich),
+    overviewEvidenceRoute(reachability).pipe(Layer.provide(dependencies)),
     staticRoutes,
     tailnetHandshakeAuth,
     services,
@@ -258,7 +233,8 @@ export const consoleServer = (
     HttpRouter.HttpRouter
   > = actionProxy,
   inference = modelsLive,
-  immich = ImmichLive
+  immich = ImmichLive,
+  reachability = reachabilityLive(metrics)
 ) =>
   Layer.unwrap(
     Effect.map(port, (listenPort) => {
@@ -283,7 +259,8 @@ export const consoleServer = (
             corpus,
             actionRoutes,
             inference,
-            immich
+            immich,
+            reachability
           )
         ),
         NodeHttpServer.layerServer(createServer, {

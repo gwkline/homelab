@@ -52,3 +52,14 @@ kubectl --kubeconfig "$HOME/kubeconfig-homelab" -n console-audit get configmaps 
 ```
 
 Read the export with `EMAIL_CLASSIFIER_FEEDBACK`, or concatenate the one-time PVC export followed by the cluster export into `$EMAIL_CLASSIFIER_HOME/data/console-feedback.jsonl`. The v4 trainer's `prep` step uses these examples for fitting, not validation or held-out datasets. For repeated identical examples the trainer keeps the last row.
+
+## Overview evidence
+
+`GET /api/overview/evidence` gathers the Overview's capacity, protected-data, deploy and Ingress placement facts with the Console's existing read access, and shares each result for 30 seconds. A source it cannot read shows as unavailable.
+
+Two facts need something outside the Console:
+
+- **Eligible commit and deferred workloads** come from the deployer's pass record. Until the deployer CronJobs run an ops image that writes them, the Overview shows them as not recorded. Point both images in `deploy/deployer/base` at that build, then run `kubectl apply -k deploy/deployer/base` ([deployer README](../deployer/README.md#applied-by-hand)).
+- **Route checks** need a reachability probe reporting to the Console. Without one, routes add nothing to incidents.
+
+Work T3's ephemeral usage is cAdvisor's `container_fs_usage_bytes`, which counts the container's writable filesystem and not `emptyDir` volumes.
