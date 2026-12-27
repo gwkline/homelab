@@ -491,7 +491,9 @@ it.each([
     const expectedExit = builds ? exitCode : 0;
     expect(child.status).toBe(expectedExit);
     expect(child.stderr).toBe(
-      expectedExit === 0 ? `err: exec -- vitest run --shard=${shard}\n` : ""
+      expectedExit === 0
+        ? `err: exec -- vitest run --no-isolate --shard=${shard}\n`
+        : ""
     );
     expect(
       child.stdout.split("\n").filter((line) => line.startsWith("> npm "))
@@ -510,7 +512,10 @@ it.each([
     }
     if (expectedExit === 0) {
       expect(child.stdout).toMatch(
-        new RegExp(`^out: exec -- vitest run --shard=${shard}$`, "mu")
+        new RegExp(
+          `^out: exec -- vitest run --no-isolate --shard=${shard}$`,
+          "mu"
+        )
       );
     } else {
       expect(child.stdout).not.toMatch(/vitest/u);

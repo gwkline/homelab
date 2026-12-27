@@ -1,5 +1,6 @@
 // @effect-diagnostics asyncFunction:off -- Promise transport fixtures and runner assertions.
-import { Effect } from "effect";
+import { Effect, Fiber } from "effect";
+import { TestClock } from "effect/testing";
 import { describe, expect, it, vi } from "vitest";
 
 import { main } from "../src/main.ts";
@@ -165,7 +166,14 @@ describe("broker delivery and logs", () => {
       .mockResolvedValueOnce(reply(200, "{}"));
     send.mockRejectedValue(new Error(`transport error at ${notifyUrl}`));
     try {
-      await expect(Effect.runPromise(main(options))).resolves.toBe(1);
+      const exitCode = Effect.runPromise(
+        Effect.gen(function* advanceRetries() {
+          const running = yield* Effect.forkChild(main(options));
+          yield* TestClock.adjust("2 seconds");
+          return yield* Fiber.join(running);
+        }).pipe(Effect.provide(TestClock.layer()))
+      );
+      await expect(exitCode).resolves.toBe(1);
       expect(send.mock.calls.map(([, request]) => request.method)).toEqual([
         "GET",
         "GET",

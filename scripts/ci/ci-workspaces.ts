@@ -828,6 +828,9 @@ const captureNpm = Effect.fnUntraced(function* captureNpm(
   );
 }, Effect.scoped);
 
+// Most of an isolated run is re-importing effect for each file.
+const vitestRun = ["exec", "--", "vitest", "run", "--no-isolate"];
+
 const testBundleBuilds = [
   ["run", "build", "-w", "apps/knowledge"],
   ["run", "build", "-w", "apps/knowledge-embedder"],
@@ -885,7 +888,7 @@ const runFullTests = Effect.fnUntraced(function* runFullTests(
   if (shard === "1/2") {
     yield* buildTestBundles(options);
   }
-  yield* npm(options, "exec", "--", "vitest", "run", `--shard=${shard}`);
+  yield* npm(options, ...vitestRun, `--shard=${shard}`);
 });
 
 const selectionSchema = Schema.fromJsonString(Schema.Array(Schema.String));
@@ -964,7 +967,7 @@ const runScoped = Effect.fnUntraced(function* runScoped(
     yield* npm(options, "test", ...native);
   }
   if (projects.length > 0) {
-    yield* npm(options, "exec", "--", "vitest", "run", ...projects);
+    yield* npm(options, ...vitestRun, ...projects);
   }
 });
 
