@@ -219,7 +219,8 @@ Deliberate, never automatic. Version and installer sha256 always change together
    ```
 
 2. Update `TAILSCALE_VERSION` + `TAILSCALE_INSTALLER_SHA256` in `tools/host-ops/src/versions.ts` (env overrides allow upgrading a node before the repo change lands).
-3. Re-run `bootstrap/bootstrap.sh` on each node, one at a time, with its original role and `K3S_API_VIP`; check `tailscale version`. A server without `--cluster-init` history (SQLite) is converted to embedded etcd by this, so read [the migration steps](#migrate-an-existing-sqlite-server) first.
+3. Bootstrap also installs the pinned k3s, so clear any [k3s drift](k3s-upgrade-runbook.md#cadence) first, and take and copy an etcd snapshot.
+4. Re-run `bootstrap/bootstrap.sh` on each node, one at a time, with its original role and `K3S_API_VIP`; ensure two peers stay online and check node readiness and etcd health before each next server. Then check `tailscale version`. A server without `--cluster-init` history (SQLite) is converted to embedded etcd by this, so read [the migration steps](#migrate-an-existing-sqlite-server) first.
 
 ## Secrets encryption and the audit log
 

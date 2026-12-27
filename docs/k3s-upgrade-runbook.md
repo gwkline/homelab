@@ -42,7 +42,7 @@ The change goes through the normal gate:
 
 ## 2. Pre-flight
 
-1. `node tools/host-ops/src/rebuild-check-main.ts` passes apart from the expected kubelet drift. Fix anything else first. [#360](https://github.com/gwkline/homelab/issues/360) tracks gaps in what this check proves.
+1. `KUBECONFIG=~/kubeconfig-homelab node tools/host-ops/src/rebuild-check-main.ts` passes apart from the expected kubelet drift. Fix anything else first. [#360](https://github.com/gwkline/homelab/issues/360) tracks gaps in what this check proves.
 2. Record the old tag (`k3s --version`) and, on **every** node, keep the old binary: `sudo cp /usr/local/bin/k3s /usr/local/bin/k3s.previous`.
 3. Find the datastore on each server. `/var/lib/rancher/k3s/server/db/etcd` means embedded etcd; `db/state.db` without it means SQLite. Back it up accordingly, and copy the backup off the host.
 
@@ -59,6 +59,7 @@ The change goes through the normal gate:
 
    ```sh
    sudo systemctl stop k3s
+   sudo rm -rf /var/lib/rancher/k3s/server.pre-upgrade   # or cp nests inside the last one
    sudo cp -a /var/lib/rancher/k3s/server /var/lib/rancher/k3s/server.pre-upgrade
    sudo tar czf ~/k3s-pre-upgrade.tgz /var/lib/rancher/k3s/server.pre-upgrade /etc/rancher/k3s
    sudo systemctl start k3s
@@ -82,11 +83,11 @@ sudo install -m 0755 "$bin" /usr/local/bin/k3s
 sudo systemctl start k3s                                # agent: k3s-agent
 ```
 
-Before the next node, confirm this one is `Ready` on the new version (`kubectl get nodes`) and, with three servers, that all etcd members are healthy ([Verify HA](runbook-server-cluster.md#verify-ha)). If the PR also changed `bootstrap/*.yaml`, install those files before starting k3s.
+Before the next node, confirm this one is `Ready` on the new version (`KUBECONFIG=~/kubeconfig-homelab kubectl get nodes`) and, with three servers, that all etcd members are healthy ([Verify HA](runbook-server-cluster.md#verify-ha)). If the PR also changed `bootstrap/*.yaml`, install those files before starting k3s.
 
 ## 4. Post-flight
 
-1. `node tools/host-ops/src/rebuild-check-main.ts` passes, including the kubelet version of every node.
+1. `KUBECONFIG=~/kubeconfig-homelab node tools/host-ops/src/rebuild-check-main.ts` passes, including the kubelet version of every node.
 2. Console smoke: open `https://console.<tailnet>.ts.net`; Machines lists every node as healthy, and the Apps and Automations pages load with current data.
 
 ## 5. Rollback
@@ -108,14 +109,16 @@ Roll back when a node will not become Ready, or the post-flight fails and cannot
    Wait until it is Ready. Then on each other server, one at a time:
 
    ```sh
-   sudo mv /var/lib/rancher/k3s/server/db /var/lib/rancher/k3s/server/db.failed-upgrade
+   sudo mv /var/lib/rancher/k3s/server/db "/var/lib/rancher/k3s/server/db.failed-upgrade.$(date +%s)"
    sudo systemctl start k3s
    ```
+
+   Node status comes from the restored snapshot and can read `Ready` before a server has rejoined, so confirm etcd health ([Verify HA](runbook-server-cluster.md#verify-ha)) before the next one.
 
    SQLite:
 
    ```sh
-   sudo mv /var/lib/rancher/k3s/server /var/lib/rancher/k3s/server.failed-upgrade
+   sudo mv /var/lib/rancher/k3s/server "/var/lib/rancher/k3s/server.failed-upgrade.$(date +%s)"
    sudo cp -a /var/lib/rancher/k3s/server.pre-upgrade /var/lib/rancher/k3s/server
    sudo systemctl start k3s
    ```
@@ -133,7 +136,7 @@ Upstream: [Rolling back K3s](https://docs.k3s.io/upgrades/roll-back).
 ./tools/host-ops/rehearsal/k3s-rollback.sh sqlite <new-tag>   # one server
 ```
 
-It fails unless every server returns to the old version, an object and a Secret made before the backup are readable, an object made after the upgrade is gone, and the API accepts writes.
+It fails unless every server returns to the old version, an object and a Secret made before the backup are readable, an object made after the upgrade is gone, the API accepts writes, and each rejoined etcd server serves an object written after the restore.
 
 It does not exercise systemd, `k3s-killall.sh`, agents, the kubelet settings, Keepalived, workloads or volume data; swapping the container image stands in for swapping the binary. It is not a test of the live cluster.
 

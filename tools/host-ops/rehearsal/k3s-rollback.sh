@@ -100,6 +100,9 @@ marker_secret() {
   [ "$(kube get secret before-upgrade -o jsonpath='{.data.marker}' | base64 -d)" = kept ]
 }
 
+# Reads through server-<i>'s own API server and etcd member.
+serves() { docker exec "$name-$1" kubectl get configmap "$2"; }
+
 backup_dir() { docker exec "$name-1" sh -c "$1"; }
 
 step "old: $mode cluster on $old"
@@ -159,7 +162,10 @@ if [ "$mode" = etcd ]; then
     docker run --rm -v "$name-data-$i:/data" --entrypoint sh "$(image "$old")" \
       -c 'rm -rf /data/server/db'
     start "$i" "$old"
-    wait_for "server-$i rejoined" node_is "$i" "$old"
+    # node status is restored from the snapshot, so only a new write proves this
+    wait_for "write with server-$i joining" kube create configmap "rejoined-$i"
+    wait_for "server-$i rejoined" serves "$i" "rejoined-$i"
+    echo "server-$i serves writes made after the restore"
   done
 else
   docker run --rm -v "$name-data-1:/data" -v "$name-backup:/backup:ro" \
