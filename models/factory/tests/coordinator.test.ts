@@ -1,6 +1,6 @@
 import { it } from "@effect/vitest";
 import { fakeLayer, fakePostgres } from "@homelab/pg/fake";
-import { Clock, Deferred, Effect, Fiber, Layer } from "effect";
+import { Clock, Deferred, Effect, Fiber, Layer, Ref } from "effect";
 import { expect } from "vitest";
 
 import {
@@ -277,18 +277,24 @@ it.effect(
       Effect.gen(function* racing() {
         const inventory = yield* WorkerInventory;
         const queue = yield* WorkerQueue;
+        const firstClaim = yield* Ref.make(true);
         return WorkerQueue.of({
           ...queue,
           claim: (worker, id) =>
-            queue
-              .claim(worker, id)
-              .pipe(
-                Effect.tap(() =>
-                  inventory
-                    .setWorkerState(worker.id, "draining")
-                    .pipe(Effect.orDie)
-                )
-              ),
+            queue.claim(worker, id).pipe(
+              Effect.tap((lease) =>
+                Effect.gen(function* drainOnFirstClaim() {
+                  if (
+                    lease !== null &&
+                    (yield* Ref.getAndSet(firstClaim, false))
+                  ) {
+                    yield* inventory
+                      .setWorkerState(worker.id, "draining")
+                      .pipe(Effect.orDie);
+                  }
+                })
+              )
+            ),
         });
       })
     ).pipe(Layer.provide(Layer.merge(InMemoryWorkerInventory, baseQueue)));
@@ -296,6 +302,7 @@ it.effect(
     return Effect.gen(function* testRevalidation() {
       const coordinator = yield* WorkerCoordinator;
       const queue = yield* WorkerQueue;
+      const inventory = yield* WorkerInventory;
       const worker = yield* enroll();
       yield* coordinator.enqueue(mlx);
       expect(
@@ -308,6 +315,14 @@ it.effect(
       });
       expect(yield* queue.isDeviceLeased(worker.physicalDeviceId)).toBe(false);
       expect(events).toEqual([]);
+      expect(yield* queue.listQueuedJobs).toEqual([mlx]);
+      yield* inventory.setWorkerState(worker.id, "active");
+      expect(
+        yield* coordinator.runNext(() => Effect.succeed("done"))
+      ).toMatchObject({
+        lease: { job: mlx },
+        value: "done",
+      });
     }).pipe(
       Effect.provide(coordinatorLayer(pauseResumeLog(events), racingQueue))
     );
@@ -363,6 +378,7 @@ it.effect(
         yield* queue.recoverDeviceLease(worker.physicalDeviceId, recovery)
       ).toBe(true);
       const legacyLease = {
+        generation: "1",
         job: mlx,
         worker: {
           backend: "mlx",
@@ -403,6 +419,19 @@ it.effect(
       );
       expect(claims.filter(Boolean)).toHaveLength(1);
       expect(yield* queue.listQueuedJobs).toHaveLength(1);
+      const lease = claims.find((claim) => claim !== null);
+      if (!lease) {
+        return yield* Effect.die("No claim");
+      }
+      yield* queue.requeue(lease);
+      expect(yield* queue.claim(first, mlx.id)).toMatchObject({
+        generation: "2",
+      });
+      expect(yield* queue.holdsLease(lease)).toBe(false);
+      expect((yield* Effect.result(queue.requeue(lease)))._tag).toBe("Failure");
+      expect(
+        (yield* Effect.result(queue.finish(lease, "succeeded")))._tag
+      ).toBe("Failure");
     }).pipe(Effect.provide(InMemoryWorkerQueue))
 );
 
@@ -420,8 +449,8 @@ it.effect(
       if (query.includes("SKIP LOCKED")) {
         return {
           _tag: "rows",
-          columns: [{ name: "data" }],
-          rows: [[JSON.stringify(mlx)]],
+          columns: [{ name: "data" }, { name: "generation" }],
+          rows: [[JSON.stringify(mlx), "1"]],
         };
       }
       const write = /INSERT|UPDATE/u.test(query);
@@ -441,7 +470,7 @@ it.effect(
       }
       const alias = { ...worker, physicalDeviceId: "fixture-device" };
       const lease = yield* queue.claim(alias);
-      expect(lease).toEqual({ worker: alias, job: mlx });
+      expect(lease).toEqual({ generation: "1", worker: alias, job: mlx });
       if (lease === null) {
         return;
       }
@@ -465,6 +494,7 @@ it.effect(
         "succeeded",
         mlx.id,
         alias.physicalDeviceId,
+        "1",
       ]);
     }).pipe(
       Effect.provide(PostgresWorkerQueue.pipe(Layer.provide(fakeLayer(fake))))

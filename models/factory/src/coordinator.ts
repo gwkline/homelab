@@ -241,7 +241,7 @@ export const WorkerCoordinatorLive = Layer.effect(
                   return;
                 }
                 if (!(yield* Ref.get(accepted))) {
-                  return yield* queue.finish(lease, "failed");
+                  return yield* queue.requeue(lease);
                 }
                 yield* requireHealthyLease(lease);
                 const resumed = yield* Effect.exit(

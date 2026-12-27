@@ -30,6 +30,7 @@ export const deviceId = (worker: Worker): string =>
   worker.physicalDeviceId ?? worker.id;
 
 export interface WorkerLease {
+  readonly generation: string;
   readonly worker: Worker;
   readonly job: WorkerJob;
 }
@@ -85,6 +86,7 @@ interface QueueShape {
     physicalDeviceId: string
   ) => Effect.Effect<boolean, QueueError>;
   readonly listQueuedJobs: Effect.Effect<readonly WorkerJob[], QueueError>;
+  readonly requeue: (lease: WorkerLease) => Effect.Effect<void, QueueError>;
   readonly recoverDeviceLease: (
     physicalDeviceId: string,
     confirmation: RecoveryConfirmation
@@ -99,6 +101,7 @@ const supports = (worker: Worker, job: WorkerJob): boolean =>
   worker.backend === job.backend && worker.memoryGb >= job.minMemoryGb;
 
 interface JobEntry {
+  readonly generation: bigint;
   readonly job: WorkerJob;
   readonly status: JobStatus;
   readonly workerId: string | null;
@@ -111,7 +114,9 @@ const matchesLease = (
   entry: JobEntry | undefined,
   lease: WorkerLease
 ): entry is JobEntry =>
-  entry?.status === "leased" && entry.workerId === deviceId(lease.worker);
+  entry?.status === "leased" &&
+  entry.workerId === deviceId(lease.worker) &&
+  entry.generation.toString() === lease.generation;
 const queuedJobs = (jobs: ReadonlyMap<string, JobEntry>) =>
   [...jobs.values()]
     .filter(({ status }) => status === "queued")
@@ -143,13 +148,16 @@ export const InMemoryWorkerQueue = Layer.effect(
                 (jobId === undefined || candidate.id === jobId) &&
                 supports(worker, candidate)
             );
-            if (job === undefined) {
+            const entry = job === undefined ? undefined : jobs.get(job.id);
+            if (entry === undefined) {
               return [null, jobs];
             }
+            const generation = entry.generation + 1n;
             return [
-              { job, worker },
-              new Map(jobs).set(job.id, {
-                job,
+              { generation: generation.toString(), job: entry.job, worker },
+              new Map(jobs).set(entry.job.id, {
+                generation,
+                job: entry.job,
                 status: "leased",
                 workerId: id,
               }),
@@ -164,6 +172,7 @@ export const InMemoryWorkerQueue = Layer.effect(
             : [
                 true,
                 new Map(jobs).set(job.id, {
+                  generation: 0n,
                   job,
                   status: "queued",
                   workerId: null,
@@ -191,6 +200,24 @@ export const InMemoryWorkerQueue = Layer.effect(
           [...jobs.values()].some((entry) => holdsDevice(entry, id))
         ),
       listQueuedJobs: Effect.map(Ref.get(ref), queuedJobs),
+      requeue: Effect.fnUntraced(function* requeue(lease) {
+        const released = yield* Ref.modify(ref, (jobs) => {
+          const entry = jobs.get(lease.job.id);
+          return matchesLease(entry, lease)
+            ? [
+                true,
+                new Map(jobs).set(lease.job.id, {
+                  ...entry,
+                  status: "queued",
+                  workerId: null,
+                }),
+              ]
+            : [false, jobs];
+        });
+        if (!released) {
+          return yield* missingLease(lease);
+        }
+      }),
       recoverDeviceLease: Effect.fnUntraced(
         function* recoverDeviceLease(id, confirmation) {
           yield* validateRecovery(confirmation);
@@ -217,6 +244,14 @@ export const InMemoryWorkerQueue = Layer.effect(
 const decodeJobs = Schema.decodeUnknownEffect(
   Schema.Array(Schema.Struct({ data: Schema.fromJsonString(WorkerJobSchema) }))
 );
+const decodeClaims = Schema.decodeUnknownEffect(
+  Schema.Array(
+    Schema.Struct({
+      data: Schema.fromJsonString(WorkerJobSchema),
+      generation: Schema.String,
+    })
+  )
+);
 
 export const PostgresWorkerQueue = Layer.effect(
   WorkerQueue,
@@ -233,7 +268,7 @@ export const PostgresWorkerQueue = Layer.effect(
               return null;
             }
             const rows = yield* sql`UPDATE model_worker_jobs
-        SET status = 'leased', worker_id = ${id}
+        SET status = 'leased', worker_id = ${id}, lease_generation = lease_generation + 1
         WHERE id = (
           SELECT j.id FROM model_worker_jobs j
           WHERE j.status = 'queued' AND j.backend = ${worker.backend} AND j.min_memory_gb <= ${worker.memoryGb}
@@ -243,9 +278,12 @@ export const PostgresWorkerQueue = Layer.effect(
           ORDER BY j.enqueued_at, j.id LIMIT 1 FOR UPDATE SKIP LOCKED
         )
         RETURNING jsonb_strip_nulls(jsonb_build_object('id', id, 'taskId', task_id, 'backend', backend,
-          'minMemoryGb', min_memory_gb, 'enqueuedAt', enqueued_at, 'dataClass', data_class))::text AS data`;
-            const [row] = yield* decodeJobs(rows);
-            return row === undefined ? null : { job: row.data, worker };
+          'minMemoryGb', min_memory_gb, 'enqueuedAt', enqueued_at, 'dataClass', data_class))::text AS data,
+          lease_generation::text AS generation`;
+            const [row] = yield* decodeClaims(rows);
+            return row === undefined
+              ? null
+              : { generation: row.generation, job: row.data, worker };
           })
         ),
       enqueue: Effect.fnUntraced(function* enqueue(input) {
@@ -259,7 +297,8 @@ export const PostgresWorkerQueue = Layer.effect(
       finish: Effect.fnUntraced(function* finish(lease, status) {
         const completed =
           yield* sql`UPDATE model_worker_jobs SET status = ${status}
-        WHERE id = ${lease.job.id} AND status = 'leased' AND worker_id = ${deviceId(lease.worker)} RETURNING id`;
+        WHERE id = ${lease.job.id} AND status = 'leased' AND worker_id = ${deviceId(lease.worker)}
+          AND lease_generation = ${lease.generation}::bigint RETURNING id`;
         if (completed.length !== 1) {
           return yield* missingLease(lease);
         }
@@ -267,7 +306,8 @@ export const PostgresWorkerQueue = Layer.effect(
       holdsLease: (lease) =>
         Effect.map(
           sql`SELECT id FROM model_worker_jobs
-        WHERE id = ${lease.job.id} AND status = 'leased' AND worker_id = ${deviceId(lease.worker)}`,
+        WHERE id = ${lease.job.id} AND status = 'leased' AND worker_id = ${deviceId(lease.worker)}
+          AND lease_generation = ${lease.generation}::bigint`,
           (rows) => rows.length === 1
         ),
       isDeviceLeased: (id) =>
@@ -283,6 +323,15 @@ export const PostgresWorkerQueue = Layer.effect(
         FROM model_worker_jobs WHERE status = 'queued' ORDER BY enqueued_at, id`,
         decodeJobs
       ).pipe(Effect.map((rows) => rows.map(({ data }) => data))),
+      requeue: Effect.fnUntraced(function* requeue(lease) {
+        const released =
+          yield* sql`UPDATE model_worker_jobs SET status = 'queued', worker_id = NULL
+        WHERE id = ${lease.job.id} AND status = 'leased' AND worker_id = ${deviceId(lease.worker)}
+          AND lease_generation = ${lease.generation}::bigint RETURNING id`;
+        if (released.length !== 1) {
+          return yield* missingLease(lease);
+        }
+      }),
       recoverDeviceLease: Effect.fnUntraced(
         function* recoverDeviceLease(id, confirmation) {
           yield* validateRecovery(confirmation);

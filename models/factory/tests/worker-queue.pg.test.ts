@@ -90,7 +90,23 @@ it.effect.skipIf(!databaseUrl)(
             expect(lease.job).toEqual(job);
             expect(yield* inSchema(queue.claim(second))).toBeNull();
             expect(yield* inSchema(queue.holdsLease(lease))).toBe(true);
-            yield* inSchema(queue.finish(lease, "resume-failed"));
+            yield* inSchema(queue.requeue(lease));
+            const replacement = yield* inSchema(
+              queue.claim(lease.worker, job.id)
+            );
+            expect(replacement).toMatchObject({ generation: "2" });
+            if (!replacement) {
+              return yield* Effect.die("No replacement claim");
+            }
+            expect(yield* inSchema(queue.holdsLease(lease))).toBe(false);
+            expect(
+              (yield* Effect.result(inSchema(queue.requeue(lease))))._tag
+            ).toBe("Failure");
+            expect(
+              (yield* Effect.result(inSchema(queue.finish(lease, "succeeded"))))
+                ._tag
+            ).toBe("Failure");
+            yield* inSchema(queue.finish(replacement, "resume-failed"));
             expect(yield* inSchema(queue.claim(second))).toBeNull();
             const confirmation = {
               confirmedJobStopped: true,
