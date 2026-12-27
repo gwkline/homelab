@@ -389,6 +389,10 @@ it("wires hermes and t3code failover readiness without changing existing PVC Sto
 
 it("sets readOnlyRootFilesystem and writable emptyDir mounts on first-party app containers", () => {
   interface ContainerCheck {
+    readonly env?: readonly {
+      readonly name: string;
+      readonly value?: string;
+    }[];
     readonly name: string;
     readonly securityContext?: { readonly readOnlyRootFilesystem?: boolean };
     readonly volumeMounts?: readonly {
@@ -497,5 +501,18 @@ it("sets readOnlyRootFilesystem and writable emptyDir mounts on first-party app 
         expect(emptyDirNames.has(mount?.name ?? "")).toBe(true);
       }
     }
+  }
+
+  for (const doc of [
+    t3code["statefulset.yaml"][0],
+    t3codeDesktop["statefulset.yaml"][0],
+    workT3code["statefulset.yaml"][0],
+    workT3codeDesktop["statefulset.yaml"][0],
+  ]) {
+    const main = podSpecOf(doc).containers?.[0];
+    expect(main?.env).toContainEqual({
+      name: "CARGO_HOME",
+      value: "/home/node/.t3/cache/cargo",
+    });
   }
 });

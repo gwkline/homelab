@@ -383,6 +383,10 @@ export const manifests = {
                     value: "/home/node/.t3/cache/uv",
                   },
                   {
+                    name: "CARGO_HOME",
+                    value: "/home/node/.t3/cache/cargo",
+                  },
+                  {
                     name: "CURSOR_API_KEY",
                     valueFrom: {
                       secretKeyRef: {

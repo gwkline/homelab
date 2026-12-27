@@ -420,6 +420,10 @@ software-development/poteto-mode
                     name: "UV_CACHE_DIR",
                     value: "/home/node/.t3/cache/uv",
                   },
+                  {
+                    name: "CARGO_HOME",
+                    value: "/home/node/.t3/cache/cargo",
+                  },
                 ],
                 image: t3codeImage,
                 name: "t3code",

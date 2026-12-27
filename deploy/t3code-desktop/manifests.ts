@@ -224,6 +224,7 @@ export const manifests = {
                     value: "/home/node/.t3/cache/npm",
                   },
                   { name: "UV_CACHE_DIR", value: "/home/node/.t3/cache/uv" },
+                  { name: "CARGO_HOME", value: "/home/node/.t3/cache/cargo" },
                 ],
                 image: "ghcr.io/gwkline/homelab/t3code:latest",
                 name: "t3code",
