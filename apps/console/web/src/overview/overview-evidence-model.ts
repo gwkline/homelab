@@ -6,23 +6,22 @@ import { DateTime, Option } from "effect";
 
 const HOUR_MS = 60 * 60 * 1000;
 const FRESHNESS_MS = 2 * 60 * 1000;
-const ageOf = (at: string | null, nowMs: number) =>
+const timeOf = (at: string | null) =>
   at === null
     ? Number.NaN
-    : nowMs -
-      Option.match(DateTime.make(at), {
+    : Option.match(DateTime.make(at), {
         onNone: () => Number.NaN,
         onSome: DateTime.toEpochMillis,
       });
 
 export const evidenceSources = (
   snapshot: OverviewEvidence | null,
-  nowMs: number,
   transportDown: boolean
-) =>
-  (snapshot?.provenance.sources ?? []).map(
+) => {
+  const serverTime = timeOf(snapshot?.provenance.generatedAt ?? null);
+  return (snapshot?.provenance.sources ?? []).map(
     ({ id, label, observedAt, status }) => {
-      const age = ageOf(observedAt, nowMs);
+      const age = serverTime - timeOf(observedAt);
       let state: typeof status | "paused" = status;
       if (status === "live" && transportDown) {
         state = "paused";
@@ -37,9 +36,10 @@ export const evidenceSources = (
       };
     }
   );
+};
 
 const overdue = (at: string | null, cadence: number | null, nowMs: number) =>
-  cadence !== null && ageOf(at, nowMs) > cadence * HOUR_MS;
+  cadence !== null && nowMs - timeOf(at) > cadence * HOUR_MS;
 
 const assessedDataset = (
   dataset: OverviewDataset,

@@ -203,7 +203,7 @@ export const reduceOverviewIncidents = (
   nowMs: number,
   { evidenceDown = false }: { readonly evidenceDown?: boolean } = {}
 ) => {
-  const published = evidenceSources(evidence, nowMs, evidenceDown);
+  const published = evidenceSources(evidence, evidenceDown);
   const live = new Set(
     published.filter(({ state }) => state === "live").map(({ id }) => id)
   );

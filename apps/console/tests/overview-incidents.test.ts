@@ -108,7 +108,19 @@ it.effect(
       yield* TestClock.setTime(now);
       const evidence = yield* fixture;
       const lastGoodAt = evidence.provenance.generatedAt;
-      const stale = reduceOverviewIncidents(readings, evidence, now + 180_000);
+      const at = (ms: number) =>
+        reduceOverviewIncidents(readings, evidence, ms);
+      expect(at(now - 180_000)).toEqual(at(now));
+      expect(at(now + 180_000)).toEqual(at(now));
+      const provenance = {
+        ...evidence.provenance,
+        generatedAt: "2026-01-02T00:03:00.000Z",
+      };
+      const stale = reduceOverviewIncidents(
+        readings,
+        { ...evidence, provenance },
+        now
+      );
       expect(stale.freshness).toContainEqual(
         expect.objectContaining({
           id: "connectivity",
