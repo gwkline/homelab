@@ -78,6 +78,7 @@ spec:
           - kube-state-metrics
           - console
           - victoriametrics
+          - work-ssd-headroom
   policyTypes: [Egress]
   egress:
     - to:

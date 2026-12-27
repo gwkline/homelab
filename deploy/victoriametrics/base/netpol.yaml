@@ -35,6 +35,9 @@ spec:
         - podSelector:
             matchLabels:
               app: console
+        - podSelector:
+            matchLabels:
+              app: work-ssd-headroom
       ports:
         - protocol: TCP
           port: 8428

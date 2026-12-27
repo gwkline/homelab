@@ -1,0 +1,138 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: work-ssd-headroom
+  namespace: agents
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: work-ssd-headroom-state
+  namespace: agents
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: work-ssd-headroom
+  namespace: agents
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [work-ssd-headroom-state]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: work-ssd-headroom
+  namespace: agents
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: work-ssd-headroom
+subjects:
+  - kind: ServiceAccount
+    name: work-ssd-headroom
+    namespace: agents
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: work-ssd-headroom-egress
+  namespace: agents
+spec:
+  podSelector:
+    matchLabels:
+      app: work-ssd-headroom
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - podSelector:
+            matchLabels:
+              app: victoriametrics
+        # kube-router filters service traffic after DNAT; constrain the port.
+        - ipBlock:
+            cidr: 10.42.0.0/16
+        - ipBlock:
+            cidr: 10.43.0.0/16
+      ports:
+        - { protocol: TCP, port: 8428 }
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              [
+                10.0.0.0/8,
+                172.16.0.0/12,
+                192.168.0.0/16,
+                169.254.0.0/16,
+                100.64.0.0/10,
+              ]
+      ports:
+        - { protocol: TCP, port: 443 }
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: work-ssd-headroom
+  namespace: agents
+spec:
+  schedule: "*/10 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 180
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 3
+  suspend: false
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 100
+      backoffLimit: 0
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            app: work-ssd-headroom
+        spec:
+          serviceAccountName: work-ssd-headroom
+          automountServiceAccountToken: true
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            fsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: monitor
+              image: ghcr.io/gwkline/homelab/ops@sha256:2b1362230dd7bf2d3d86d4c871d39f5a9b84260fcbd37d91f3e5efe279ca3ee7
+              command: [node, /monitor/monitor.cjs]
+              resources:
+                requests: { cpu: 10m, memory: 32Mi, ephemeral-storage: 16Mi }
+                limits: { memory: 96Mi, ephemeral-storage: 64Mi }
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: [ALL]
+                readOnlyRootFilesystem: true
+              volumeMounts:
+                - { name: code, mountPath: /monitor, readOnly: true }
+                - { name: notify, mountPath: /run/disk-alert, readOnly: true }
+          volumes:
+            - name: code
+              configMap:
+                name: work-ssd-headroom-code
+            - name: notify
+              secret:
+                secretName: grafana-ntfy
+                defaultMode: 0440

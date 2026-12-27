@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -25,6 +26,16 @@ import { manifests as postgres } from "../../deploy/postgres/manifests.ts";
 import { manifests as t3code } from "../../deploy/t3code/manifests.ts";
 import type { ManifestBundle } from "./manifest-schema.ts";
 import { bases, renderBase, renderManifests } from "./render-manifests.ts";
+
+it("runs the SSD alert boundary tests", () => {
+  const testFile = path.join(
+    import.meta.dirname,
+    "../../deploy/ssd-headroom/monitor.test.cjs"
+  );
+  expect(() =>
+    execFileSync(process.execPath, ["--test", testFile], { stdio: "pipe" })
+  ).not.toThrow();
+});
 
 it("registers every non-vendored deploy base for drift checks", () => {
   const deployDir = path.join(import.meta.dirname, "../../deploy");

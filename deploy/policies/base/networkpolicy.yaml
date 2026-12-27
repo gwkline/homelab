@@ -38,6 +38,7 @@ spec:
           - loki-backup
           - t3code
           - victoriametrics-backup
+          - work-ssd-headroom
   policyTypes: [Egress]
   egress:
     - to:

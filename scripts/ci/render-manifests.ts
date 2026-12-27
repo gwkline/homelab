@@ -32,6 +32,7 @@ import {
 } from "../../deploy/policies/manifests.ts";
 import { manifests as postgres } from "../../deploy/postgres/manifests.ts";
 import { manifests as retainedSecrets } from "../../deploy/retained-secrets/manifests.ts";
+import { manifests as ssdHeadroom } from "../../deploy/ssd-headroom/manifests.ts";
 import { manifests as t3codeDesktop } from "../../deploy/t3code-desktop/manifests.ts";
 import { manifests as t3code } from "../../deploy/t3code/manifests.ts";
 import { manifests as tailscale } from "../../deploy/tailscale/manifests.ts";
@@ -66,6 +67,7 @@ export const bases = {
   policies,
   postgres,
   "retained-secrets": retainedSecrets,
+  "ssd-headroom": ssdHeadroom,
   t3code,
   "t3code-desktop": t3codeDesktop,
   tailscale,
