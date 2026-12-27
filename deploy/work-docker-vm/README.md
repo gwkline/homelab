@@ -38,9 +38,32 @@ The guest starts with 4 vCPUs/8 GiB; host limits are 10 GiB MemoryMax, zero host
 3. Download Noble's cloud image, SHA256SUMS and SHA256SUMS.gpg to `<mount>/image-cache`. Verify the signature using the installed official ubuntu-cloudimage-keyring and full image SHA-256. The installer repeats these checks before making any guest disk. Resolve and pin Docker's official Noble package version/key hash; do not fabricate downloads or metadata.
 4. Generate the work-only mTLS CA/server/client through private files (0700 authority directory, private keys 0600), with serverAuth/IP SAN and clientAuth EKUs. Never put keys/tokens into git, PRs, argv, chat or logs. Store the CA signing key separately from VM files; human-managed credentials belong in 1Password, with pointers rather than values in chat. Do not create an ESO placeholder or rotate unrelated credentials.
 5. On a trusted checkout, run `bun install --frozen-lockfile` and `npm run build -w @homelab/work-docker-vm`. Copy the reviewed `deploy/work-docker-vm/dist/` bundles together to a private root-owned staging directory; the host does not need npm or `node_modules`. Run `sudo /usr/bin/node ./install.mjs /path/to/private-config.json` from that directory. Supply the verified `mount`, `uuid`, node `address`/`local_ips`, `node`/`pod_cidr`, actual matching `sources[{host,guest}]`, bounded `ports{guestPort:loopbackBridgePort}`, `cpus`, `memory_mib`, `disk_gib`, `start_gib`, `stop_gib`, unique `instance_id`, official `docker_version`/`docker_key_sha256`, server leaf paths and host-only watch API/CA/token paths. No source/auth identifiers are public inputs. The installer does not download, delete, or modify work sources, and refuses changes while the guest runs.
-6. Suspend deployment before merging endpoint/certificate consumers. Apply **only** new RBAC/token, work endpoint ConfigMap and work Docker NetworkPolicy prerequisites from the merged **clusters/home render**: the sibling endpoint's node replacement occurs after composition, not in the standalone base. Create `work-docker-client` by server-side apply through private files, never an empty Secret. Verify actual authority/hash and metadata-only RBAC before copying the token to its host-only path.
+6. Suspend deployment before merging endpoint/certificate consumers. Apply **only** new RBAC, work endpoint ConfigMap and work Docker NetworkPolicy prerequisites from the merged **clusters/home render**: the sibling endpoint's node replacement occurs after composition, not in the standalone base. Create `work-docker-client` by server-side apply through private files, never an empty Secret. Verify actual authority/hash and metadata-only RBAC, then [mint the watcher token](#watcher-token-rotation).
 7. Install merged code/private units, validate AppArmor/systemd/nft syntax and absence of a conflicting table. Enable/start dedicated network, watcher, proxy, guard timer and VM services. Do not flush global nftables/k3s rules. Confirm the guest has actually booted, installed the pinned daemon and mounted the intended RO sources.
 8. Run the current managed deployer with signed immutable images, then restore original replicas/suspension and remove exact maintenance helpers. If its in-cluster Node runtime is unavailable, execute its **original bytes** from a private Mac driver with explicit verified-CA kubectl and a scratch-only work path; do not rewrite redaction markers or debug unrelated runtime failures.
+
+## Watcher token rotation
+
+On each watcher host, use a trusted root shell and a verified operator kubeconfig authorized to request a token for that host's ServiceAccount. Set `token_path` to the exact `watch_token` path in the private watcher configuration, in a root-owned directory inaccessible to workloads and the guest. Set `account=work-docker-desktop-watch` on the desktop host.
+
+```sh
+(
+  set -eu
+  umask 077
+  kubeconfig=/path/to/verified-operator-kubeconfig
+  token_path=/path/to/configured/watch_token
+  account=work-docker-watch
+  tmp=$(mktemp "${token_path}.XXXXXX")
+  trap 'rm -f -- "$tmp"' EXIT
+  kubectl --kubeconfig "$kubeconfig" -n agents create token "$account" --duration=3600s > "$tmp"
+  test -s "$tmp"
+  mv -fT -- "$tmp" "$token_path"
+)
+```
+
+Refresh before expiry (for example, every 30 minutes for a one-hour token; the API server can grant a different lifetime). The watcher rereads the file every poll, so no restart is needed. Keep the operator kubeconfig separate from the watcher and never print the token. If it expires, API authentication fails and the watcher clears the allowed pod source set until a refresh succeeds.
+
+On existing installations, rotate each host first and verify that its watcher still admits the matching ready work pod. The repository no longer declares the legacy Secrets, but applying the manifests does not prune them. After both hosts are verified, an operator must delete `work-docker-watch-token` and `work-docker-desktop-watch-token` in `agents` if they still exist.
 
 ## Offsite disk backup and restore
 
