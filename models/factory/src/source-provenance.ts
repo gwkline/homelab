@@ -159,6 +159,21 @@ export const admitDedicatedPersonalSource = (
     );
   }
 
+  if (
+    provenance.establishedBy.trim() === "" ||
+    provenance.establishedBy.trim().toLowerCase() === "unset" ||
+    !Number.isSafeInteger(provenance.establishedAt) ||
+    provenance.establishedAt <= 0
+  ) {
+    return Effect.fail(
+      new SourceProvenanceError({
+        code: "unverified-isolation",
+        message:
+          "Refusing reconciliation: explicit operator attestation (establishedBy and positive establishedAt) is required",
+      })
+    );
+  }
+
   return Effect.succeed({
     corpusKind: "dedicated-personal-log",
     establishedAt: provenance.establishedAt,

@@ -279,6 +279,45 @@ it.effect(
       );
       expect(cliMissing._tag).toBe("Failure");
 
+      // CLI rejects omitted or unparseable attestation fields.
+      const cliMissingAttestation = yield* Effect.result(
+        runCli([
+          "--dry-run",
+          "--source-id",
+          "personal-mail-v1",
+          "--source-scope",
+          "dedicated-personal",
+          "--source-corpus",
+          "dedicated-personal-log",
+          "--source-isolation",
+          "verified-isolated",
+          "--input",
+          "/nonexistent/should-never-be-read.jsonl",
+        ]).pipe(Effect.provide(NodeServices.layer))
+      );
+      expect(cliMissingAttestation._tag).toBe("Failure");
+
+      const cliBadTimestamp = yield* Effect.result(
+        runCli([
+          "--dry-run",
+          "--source-id",
+          "personal-mail-v1",
+          "--source-scope",
+          "dedicated-personal",
+          "--source-corpus",
+          "dedicated-personal-log",
+          "--source-isolation",
+          "verified-isolated",
+          "--source-established-by",
+          "operator",
+          "--source-established-at",
+          "not-a-timestamp",
+          "--input",
+          "/nonexistent/should-never-be-read.jsonl",
+        ]).pipe(Effect.provide(NodeServices.layer))
+      );
+      expect(cliBadTimestamp._tag).toBe("Failure");
+
       // Zero fetches, zero observations, zero imported predictions, zero cursors.
       expect(transportCalls).toBe(0);
       expect(observeCalls).toBe(0);

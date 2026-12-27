@@ -33,6 +33,7 @@ import {
 } from "./reconciliation-store.ts";
 import {
   admitDedicatedPersonalSource,
+  SourceProvenanceError,
   SourceProvenanceSchema,
 } from "./source-provenance.ts";
 import type { AdmittedPersonalSource } from "./source-provenance.ts";
@@ -98,10 +99,28 @@ const resolveCliSourceProvenance = (argv: readonly string[]) =>
       return yield* admitDedicatedPersonalSource(null);
     }
 
+    const trimmedEstablishedBy = establishedBy.trim();
+    const trimmedEstablishedAt = establishedAtRaw.trim();
+    const parsedEstablishedAt = /^\d+$/u.test(trimmedEstablishedAt)
+      ? Number(trimmedEstablishedAt)
+      : Number.NaN;
+
+    if (
+      trimmedEstablishedBy === "" ||
+      !Number.isSafeInteger(parsedEstablishedAt) ||
+      parsedEstablishedAt <= 0
+    ) {
+      return yield* new SourceProvenanceError({
+        code: "unverified-isolation",
+        message:
+          "Refusing reconciliation: --source-established-by and positive integer --source-established-at are required",
+      });
+    }
+
     const decoded = yield* Schema.decodeUnknownEffect(SourceProvenanceSchema)({
       corpusKind: corpusKind === "" ? "unknown" : corpusKind,
-      establishedAt: parseOptionalInt(establishedAtRaw) ?? 0,
-      establishedBy: establishedBy === "" ? "unset" : establishedBy,
+      establishedAt: parsedEstablishedAt,
+      establishedBy: trimmedEstablishedBy,
       isolationStatus: isolationStatus === "" ? "unverified" : isolationStatus,
       scope: scope === "" ? "unknown" : scope,
       sourceId,
