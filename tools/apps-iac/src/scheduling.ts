@@ -12,6 +12,7 @@ import {
   fitsNode,
   isNodeHealthTaint,
   matchesRequiredNodeAffinity,
+  volumePlacement,
 } from "./scheduling-pod.ts";
 import type { Resources } from "./scheduling-pod.ts";
 import {
@@ -165,74 +166,24 @@ const modelWorkloads = (
       }
       const key = workloadKey(object);
       const pod = fields(template["spec"]);
-      const spec = fields(object["spec"]);
       const mapping = policy.workloads[key];
       const desired = activeReplicas(object);
-      let missingVolumeEvidence =
-        entries(spec["volumeClaimTemplates"]).length > 0;
-      let pinned = mapping?.hardRestrictions.pinnedException !== undefined;
-      const volumes = entries(pod["volumes"]).flatMap((item) => {
-        const volume = fields(item);
-        if (volume["hostPath"] !== undefined) {
-          pinned = true;
-          if (!mapping?.hardRestrictions.pinnedException) {
-            missingVolumeEvidence = true;
-          }
-        }
-        if (volume["ephemeral"] !== undefined) {
-          missingVolumeEvidence = true;
-        }
-        const name = fields(volume["persistentVolumeClaim"])["claimName"];
-        if (typeof name !== "string") {
-          return [];
-        }
-        const claim = objects.find(
-          (obj) =>
-            obj.kind === "PersistentVolumeClaim" &&
-            namespace(obj) === namespace(object) &&
-            obj.metadata.name === name
-        );
-        const binding = fields(claim?.["spec"])["volumeName"];
-        const pv =
-          typeof binding === "string" &&
-          objects.find(
-            (obj) =>
-              obj.kind === "PersistentVolume" && obj.metadata.name === binding
-          );
-        if (!pv) {
-          missingVolumeEvidence = true;
-          return [];
-        }
-        const pvSpec = fields(pv["spec"]);
-        const { required } = fields(pvSpec["nodeAffinity"]);
-        const local =
-          pvSpec["local"] !== undefined ||
-          pvSpec["hostPath"] !== undefined ||
-          pvSpec["storageClassName"] === "local-path";
-        pinned ||= local || required !== undefined;
-        if (
-          (local && required === undefined) ||
-          entries(pvSpec["accessModes"]).includes("ReadWriteOncePod") ||
-          (!local && entries(pvSpec["accessModes"]).includes("ReadWriteOnce"))
-        ) {
-          missingVolumeEvidence = true;
-        }
-        return required === undefined || typeof binding !== "string"
-          ? []
-          : [{ affinity: fields(required), name: binding }];
-      });
+      const storage = volumePlacement(
+        object,
+        pod,
+        objects,
+        mapping?.hardRestrictions.pinnedException
+      );
       return [
         {
           desired: desired ?? 1,
           key,
-          missingVolumeEvidence,
-          pinned,
           pod,
           prefersNew:
             mapping?.preferences.includes("prefer-new-capacity") ?? false,
           requests: desired === null ? null : effectivePodRequests(pod),
           rules: mapping?.hardRestrictions,
-          volumes,
+          ...storage,
         },
       ];
     });

@@ -1,6 +1,6 @@
 import { parseMemoryQuantity } from "@homelab/domain/quantity";
 
-import { entries, fields } from "./durability.ts";
+import { entries, fields, namespace } from "./durability.ts";
 import type { KubeObject } from "./objects.ts";
 import type { SchedulingHost } from "./scheduling.ts";
 
@@ -10,6 +10,68 @@ export const isNodeHealthTaint = (key: unknown) =>
 
 export type Resources = Readonly<Record<string, number>>;
 type Fields = Readonly<Record<string, unknown>>;
+
+export const volumePlacement = (
+  object: KubeObject,
+  pod: Fields,
+  objects: readonly KubeObject[],
+  pin?: string
+) => {
+  const spec = fields(object["spec"]);
+  let missingVolumeEvidence = entries(spec["volumeClaimTemplates"]).length > 0;
+  let pinned = pin !== undefined;
+  const volumes = entries(pod["volumes"]).flatMap((item) => {
+    const volume = fields(item);
+    if (volume["hostPath"] !== undefined) {
+      pinned = true;
+      if (!pin) {
+        missingVolumeEvidence = true;
+      }
+    }
+    if (volume["ephemeral"] !== undefined) {
+      missingVolumeEvidence = true;
+    }
+    const name = fields(volume["persistentVolumeClaim"])["claimName"];
+    if (typeof name !== "string") {
+      return [];
+    }
+    const claim = objects.find(
+      (obj) =>
+        obj.kind === "PersistentVolumeClaim" &&
+        namespace(obj) === namespace(object) &&
+        obj.metadata.name === name
+    );
+    const binding = fields(claim?.["spec"])["volumeName"];
+    const pv =
+      typeof binding === "string" &&
+      objects.find(
+        (obj) =>
+          obj.kind === "PersistentVolume" && obj.metadata.name === binding
+      );
+    if (!pv) {
+      missingVolumeEvidence = true;
+      return [];
+    }
+    const pvSpec = fields(pv["spec"]);
+    const { required } = fields(pvSpec["nodeAffinity"]);
+    const local =
+      pvSpec["local"] !== undefined ||
+      pvSpec["hostPath"] !== undefined ||
+      pvSpec["storageClassName"] === "local-path";
+    pinned ||= local || required !== undefined;
+    if (
+      (local && required === undefined) ||
+      entries(pvSpec["accessModes"]).includes("ReadWriteOncePod") ||
+      (!local && entries(pvSpec["accessModes"]).includes("ReadWriteOnce"))
+    ) {
+      missingVolumeEvidence = true;
+    }
+    return required === undefined || typeof binding !== "string"
+      ? []
+      : [{ affinity: fields(required), name: binding }];
+  });
+  return { missingVolumeEvidence, pinned, volumes };
+};
 
 const quantity = (key: string, raw: unknown): number => {
   if (typeof raw !== "string" && typeof raw !== "number") {

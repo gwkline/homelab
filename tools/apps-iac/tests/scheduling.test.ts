@@ -305,6 +305,12 @@ describe("read-only N-1 capacity", () => {
       work({ volumes: volumes("data") }),
       ...bundle("data", worker),
     ];
+    expect(schedulingPolicyViolations(objects, hosts)).toEqual([]);
+    expect(
+      schedulingPolicyViolations([work({ volumes: volumes("data") })], hosts)
+    ).toContain(
+      `${workKey}: placement does not exclude unapproved host ${server}`
+    );
     expect(
       analyzeClusterCapacity({ hosts, objects }).hostLoss[0]?.workloads[workKey]
         ?.outcome

@@ -8,7 +8,12 @@ import {
   podTemplate,
 } from "./durability.ts";
 import type { KubeObject } from "./objects.ts";
-import { fitsNode, hasBatchBounds } from "./scheduling-pod.ts";
+import {
+  fitsNode,
+  hasBatchBounds,
+  matchesRequiredNodeAffinity,
+  volumePlacement,
+} from "./scheduling-pod.ts";
 import type { SchedulingHost } from "./scheduling.ts";
 
 type Policy = SchedulingPolicy["workloads"][string];
@@ -177,11 +182,21 @@ export const schedulingPolicyViolations = (
         `${key}: batch needs CPU/memory requests and limits, and bounded concurrency`
       );
     }
+    const { volumes } = volumePlacement(
+      object,
+      spec,
+      objects,
+      rules.pinnedException
+    );
     for (const host of hosts) {
       if (
         !rules.outsideCluster &&
         !approvedFor(host, rules) &&
-        fitsNode(spec, host) !== false
+        fitsNode(spec, host) !== false &&
+        volumes.every(
+          ({ affinity }) =>
+            matchesRequiredNodeAffinity(affinity, host) !== false
+        )
       ) {
         violations.push(
           `${key}: placement does not exclude unapproved host ${host.intent.id}`
