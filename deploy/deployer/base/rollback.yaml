@@ -33,7 +33,7 @@ spec:
             seccompProfile: { type: RuntimeDefault }
           containers:
             - name: rollback
-              image: ghcr.io/gwkline/homelab/ops@sha256:9e2f3fdfb533913a998815baa40baaf3d13615f8c9200dcee1360a18811bb1d3
+              image: ghcr.io/gwkline/homelab/ops@sha256:2b1362230dd7bf2d3d86d4c871d39f5a9b84260fcbd37d91f3e5efe279ca3ee7
               command: ["/usr/local/lib/deployer/rollback"]
               resources:
                 requests: { cpu: 25m, memory: 32Mi }
