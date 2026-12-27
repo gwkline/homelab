@@ -22,13 +22,14 @@ import type {
   EmailReconciliationResult,
 } from "./email-reconciliation.ts";
 import {
-  GmailInboxHistoryLive,
+  makeGmailInboxHistory,
   OAuthReadOnlyMailTransport,
 } from "./gmail-history.ts";
 import { InboxHistory } from "./reconcile.ts";
 import {
   InMemoryReconciliationStateStore,
   PostgresReconciliationStateStore,
+  ReconciliationStateStore,
 } from "./reconciliation-store.ts";
 import { InMemoryOutcomeStore, PostgresOutcomeStore } from "./store.ts";
 
@@ -123,11 +124,11 @@ export const runCli = (argv: readonly string[]) =>
     const fs = yield* FileSystem.FileSystem;
     const inputJsonl =
       inputPath === undefined ? undefined : yield* fs.readFileString(inputPath);
-    const startHistoryId =
-      flagValue(argv, "--gmail-history-id") ??
-      (yield* Config.String("GMAIL_START_HISTORY_ID").pipe(
-        Config.withDefault("")
-      ));
+    const explicitHistoryFlag = flagValue(argv, "--gmail-history-id");
+    const envHistoryId = yield* Config.String("GMAIL_START_HISTORY_ID").pipe(
+      Config.withDefault("")
+    );
+    const startHistoryId = explicitHistoryFlag ?? envHistoryId;
     const config = buildCliConfig(
       argv,
       mode,
@@ -158,23 +159,30 @@ export const runCli = (argv: readonly string[]) =>
       )
     );
     const now = config.asOf ?? Date.now();
-    const historyLayer = GmailInboxHistoryLive({
-      coverage: {
-        coveredFrom: config.from ?? Math.max(0, now - 30 * 24 * 3_600_000),
-        coveredThrough: now,
-      },
-      startHistoryId,
-    }).pipe(Layer.provide(transportLayer));
-
-    const liveLayers = Layer.mergeAll(
+    const liveBaseLayers = Layer.mergeAll(
       PostgresOutcomeStore,
-      PostgresReconciliationStateStore,
-      historyLayer
+      PostgresReconciliationStateStore
     ).pipe(Layer.provide(pgLayer));
 
-    const result = yield* runEmailReconciliation(config).pipe(
-      Effect.provide(liveLayers)
-    );
+    const result = yield* Effect.gen(function* runLiveWithStoredCursor() {
+      const stateStore = yield* ReconciliationStateStore;
+      const existing = yield* stateStore.getCursor(
+        "email-classifier",
+        config.cursorKey ?? "email-classifier:default"
+      );
+      const effectiveStartHistoryId =
+        explicitHistoryFlag ?? existing?.gmailHistoryId ?? envHistoryId;
+      const historyAdapter = yield* makeGmailInboxHistory({
+        coverage: {
+          coveredFrom: config.from ?? Math.max(0, now - 30 * 24 * 3_600_000),
+          coveredThrough: now,
+        },
+        startHistoryId: effectiveStartHistoryId,
+      });
+      return yield* runEmailReconciliation(config, {
+        getLatestGmailHistoryId: historyAdapter.latestHistoryId,
+      }).pipe(Effect.provideService(InboxHistory, historyAdapter.service));
+    }).pipe(Effect.provide(Layer.mergeAll(liveBaseLayers, transportLayer)));
     yield* Console.log(formatResultLine(argv, result));
     return 0;
   });

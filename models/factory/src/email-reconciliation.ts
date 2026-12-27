@@ -94,6 +94,7 @@ export type EmailReconciliationConfig =
 export interface EmailReconciliationRuntimeOptions {
   readonly candidatePredictions?: readonly Prediction[];
   readonly frozenSamples?: readonly EvaluationSample[];
+  readonly getLatestGmailHistoryId?: () => Effect.Effect<string | null>;
   readonly restoredMessageIds?: ReadonlySet<string>;
   readonly spec?: TaskSpec;
 }
@@ -781,11 +782,15 @@ export const runEmailReconciliation = Effect.fn(
     };
 
     const aggregate = yield* assertSanitizedAggregate(rawAggregate);
+    const fetchedGmailHistoryId =
+      runtime.getLatestGmailHistoryId === undefined
+        ? null
+        : yield* runtime.getLatestGmailHistoryId();
     const nextCursor = buildNextCursor({
       cursorKey,
       existingCursor,
       finalResolved,
-      gmailHistoryId: config.gmailHistoryId,
+      gmailHistoryId: fetchedGmailHistoryId ?? config.gmailHistoryId,
       nextOffset,
       now,
       runId,
