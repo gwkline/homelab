@@ -124,11 +124,11 @@ spec:
               ephemeral-storage: 1Gi
             limits:
               memory: 32Gi
-              # 8Gi evicted the pod once browser/package caches landed in the
-              # container layer (2026-12-03). The caches are now redirected to
-              # the t3state PVC via env; the layer cap doubles as headroom
-              # for whatever still writes ephemeral.
-              ephemeral-storage: 16Gi
+              # The writable layer shares the node root, not the work SSD.
+              # Concurrent /tmp builds plus mirrored agent state exceeded 16Gi
+              # even with tool caches on the PVC. Keep a finite ceiling while
+              # isolating scratch writers (see #968).
+              ephemeral-storage: 26Gi
           startupProbe:
             httpGet:
               path: /

@@ -403,7 +403,7 @@ export const manifests = {
                 ],
                 resources: {
                   limits: {
-                    "ephemeral-storage": "16Gi",
+                    "ephemeral-storage": "26Gi",
                     memory: "32Gi",
                   },
                   requests: {
