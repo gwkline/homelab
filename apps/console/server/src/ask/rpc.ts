@@ -11,18 +11,30 @@ import { askHandlers } from "./ask.ts";
 import { AskModel } from "./model.ts";
 
 export const modelHealthRoutes = <E>(askModel: Layer.Layer<AskModel, E>) =>
-  HttpRouter.use((router) =>
-    router.add(
-      "GET",
-      "/healthz/models",
-      Effect.flatMap(AskModel, (model) => model.health()).pipe(
-        Effect.map((health) =>
-          HttpServerResponse.jsonUnsafe(health, {
-            status: health.ok ? 200 : 503,
-          })
+  HttpRouter.use(
+    Effect.fnUntraced(function* (router) {
+      yield* router.add(
+        "GET",
+        "/healthz/models",
+        Effect.flatMap(AskModel, (model) => model.health()).pipe(
+          Effect.map((health) =>
+            HttpServerResponse.jsonUnsafe(health, {
+              status: health.ok ? 200 : 503,
+            })
+          )
         )
-      )
-    )
+      );
+      // Listing models without running one, so a probe can tell them apart.
+      yield* router.add(
+        "GET",
+        "/healthz/models/discovery",
+        Effect.flatMap(AskModel, (model) => model.listModels()).pipe(
+          Effect.map(({ homelabStatus }) =>
+            HttpServerResponse.jsonUnsafe({ homelab: homelabStatus })
+          )
+        )
+      );
+    })
   ).pipe(HttpRouter.provideRequest(askModel));
 
 const askRpc = <E>(

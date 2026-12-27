@@ -30,6 +30,7 @@ import { LocalDiskFixtureSource } from "./local-disk-fixture.ts";
 import { LogSearchFixture } from "./logs/log-search-fixture.ts";
 import { modelsFixture } from "./models-fixture.ts";
 import { fixtureImmich } from "./photos/immich-fixture.ts";
+import { ReachabilityStoreFixture } from "./reachability-fixture.ts";
 import { consoleServer } from "./server.ts";
 
 const { env: fixtureEnvironment } = process;
@@ -138,7 +139,8 @@ const server = consoleServer(
     fixtureEnvironment.CONSOLE_FIXTURE_MODELS_OFFLINE === "true",
     audit
   ),
-  fixtureImmich()
+  fixtureImmich(),
+  ReachabilityStoreFixture
 ).pipe(
   clockLayer === undefined
     ? (self) => self
