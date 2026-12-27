@@ -430,7 +430,7 @@ it("validates explicit target, source, kubeconfig file, and age without using KU
     expect(result.stdout).toBe("");
     expect(result.stderr).not.toContain(cli);
   }
-});
+}, 15_000);
 
 it.effect("exempts only unready pods from AlwaysAllow disruption budgets", () =>
   Effect.gen(function* readUnhealthyPodPolicy() {

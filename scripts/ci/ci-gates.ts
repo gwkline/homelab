@@ -1218,6 +1218,8 @@ const scopeFixtures: readonly [
         "packages/knowledge-client",
         "packages/victoriametrics",
         "tools/apps-iac",
+        "tools/bootstrap-iac",
+        "tools/host-ops",
       ],
     },
   ],
