@@ -1,0 +1,95 @@
+BEGIN;
+
+-- Durable reconciliation cursors: updated strictly after batch commit.
+CREATE TABLE IF NOT EXISTS model_reconciliation_cursors (
+    task_id text NOT NULL,
+    cursor_key text NOT NULL,
+    last_predicted_at bigint NOT NULL DEFAULT 0,
+    last_prediction_id text NOT NULL DEFAULT '',
+    gmail_history_id text,
+    input_line_offset bigint NOT NULL DEFAULT 0 CHECK (input_line_offset >= 0),
+    last_run_id text NOT NULL,
+    updated_at bigint NOT NULL CHECK (updated_at >= 0),
+    PRIMARY KEY (task_id, cursor_key)
+);
+
+-- Overlap protection lease table (used alongside advisory locks).
+CREATE TABLE IF NOT EXISTS model_reconciliation_locks (
+    lock_key text PRIMARY KEY,
+    owner_run_id text NOT NULL,
+    acquired_at bigint NOT NULL CHECK (acquired_at >= 0),
+    expires_at bigint NOT NULL CHECK (expires_at >= acquired_at)
+);
+
+-- Private explicit operator corrections with provenance and idempotency.
+-- Takes precedence over automated history reconstruction during reconciliation.
+CREATE TABLE IF NOT EXISTS model_outcome_corrections (
+    id text PRIMARY KEY,
+    idempotency_key text NOT NULL UNIQUE,
+    task_id text NOT NULL,
+    message_id text NOT NULL,
+    prediction_id text REFERENCES model_predictions (id) ON DELETE CASCADE,
+    correct_label text NOT NULL CHECK (correct_label IN ('respond', 'archive', 'mark-read')),
+    actor text NOT NULL,
+    source text NOT NULL,
+    reason text NOT NULL DEFAULT '',
+    corrected_at bigint NOT NULL CHECK (corrected_at >= 0),
+    consumed_at bigint CHECK (consumed_at IS NULL OR consumed_at >= corrected_at),
+    consumed_run_id text
+);
+
+CREATE INDEX IF NOT EXISTS model_outcome_corrections_task_msg_idx
+    ON model_outcome_corrections (task_id, message_id, corrected_at DESC);
+CREATE INDEX IF NOT EXISTS model_outcome_corrections_unconsumed_idx
+    ON model_outcome_corrections (task_id, corrected_at)
+    WHERE consumed_at IS NULL;
+
+-- Sanitized aggregate run snapshots published for Console (#972).
+-- Never stores raw mail, subjects, snippets, message IDs, sender domains or tokens.
+CREATE TABLE IF NOT EXISTS model_reconciliation_runs (
+    run_id text PRIMARY KEY,
+    task_id text NOT NULL,
+    completed_at bigint NOT NULL CHECK (completed_at >= 0),
+    mode text NOT NULL CHECK (mode IN ('dry-run', 'live')),
+    data jsonb NOT NULL,
+    CHECK (data->>'runId' IS NOT DISTINCT FROM run_id),
+    CHECK (data->>'taskId' IS NOT DISTINCT FROM task_id),
+    CHECK ((data->>'completedAt')::bigint IS NOT DISTINCT FROM completed_at)
+);
+
+CREATE INDEX IF NOT EXISTS model_reconciliation_runs_task_time_idx
+    ON model_reconciliation_runs (task_id, completed_at DESC, run_id DESC);
+
+-- Sanitized operational audit log for reconciliation and shadow evaluation runs.
+CREATE TABLE IF NOT EXISTS model_reconciliation_audit (
+    id text PRIMARY KEY,
+    run_id text NOT NULL,
+    task_id text NOT NULL,
+    at bigint NOT NULL CHECK (at >= 0),
+    mode text NOT NULL CHECK (mode IN ('dry-run', 'live')),
+    status text NOT NULL CHECK (status IN ('succeeded', 'failed', 'skipped-overlap')),
+    summary text NOT NULL,
+    actor text NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS model_reconciliation_audit_task_time_idx
+    ON model_reconciliation_audit (task_id, at DESC, id DESC);
+
+-- Sanitized view of artifact lineage and stage metadata for Console read-only role.
+CREATE OR REPLACE VIEW model_artifacts_public AS
+SELECT
+    id AS artifact_id,
+    task_id,
+    model_version,
+    parent_id AS parent_artifact_id,
+    data->>'datasetDigest' AS dataset_digest,
+    data->>'specDigest' AS spec_digest,
+    data->>'gitSha' AS git_sha,
+    data->>'registryNamespace' AS registry_namespace,
+    data->>'stage' AS stage,
+    (data->>'createdAt')::bigint AS created_at,
+    (data->>'stageStartedAt')::bigint AS stage_started_at,
+    data->'metrics' AS metrics
+FROM model_artifacts;
+
+COMMIT;

@@ -3,7 +3,22 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "exports": {
+    "./aggregate-contract": "./src/aggregate-contract.ts",
+    "./email-reconciliation": "./src/email-reconciliation.ts",
+    "./eval": "./src/eval.ts",
+    "./gmail-history": "./src/gmail-history.ts",
+    "./promote": "./src/promote.ts",
+    "./reconcile": "./src/reconcile.ts",
+    "./reconciliation-store": "./src/reconciliation-store.ts",
+    "./records": "./src/records.ts",
+    "./shadow-eval": "./src/shadow-eval.ts",
+    "./specs": "./src/specs.ts",
+    "./store": "./src/store.ts",
+    "./tasks": "./src/tasks.ts"
+  },
   "scripts": {
+    "reconcile:email": "node --experimental-strip-types src/cli.ts",
     "test": "vitest run",
     "typecheck": "effect-tsgo tsc -p . --noEmit"
   },

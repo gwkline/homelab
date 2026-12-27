@@ -1,0 +1,857 @@
+// oxlint-disable max-classes-per-file -- Config error and pipeline result types belong to one operational module.
+import { Clock, Duration, Effect, Schema } from "effect";
+
+import {
+  assertSanitizedAggregate,
+  toAggregateLineage,
+} from "./aggregate-contract.ts";
+import type {
+  AggregateAuditEntry,
+  AggregateOutcomeBreakdown,
+  AggregateShadowComparison,
+  EmailAggregateRunRecord,
+} from "./aggregate-contract.ts";
+import { evaluateFrozen, evaluateRolling, hourMs } from "./eval.ts";
+import type { EvaluationSample } from "./eval.ts";
+import type { ArtifactRecord } from "./promote.ts";
+import {
+  InboxHistory,
+  ingestTriageLog,
+  newestTriagePredictions,
+  reconcileTriage,
+  respondRecallSamples,
+  triageDrift,
+} from "./reconcile.ts";
+import type { ResolvedPrediction } from "./reconcile.ts";
+import { ReconciliationStateStore } from "./reconciliation-store.ts";
+import type {
+  OutcomeCorrection,
+  ReconciliationCursor,
+} from "./reconciliation-store.ts";
+import type { Prediction } from "./records.ts";
+import {
+  evaluateEmailShadow,
+  satisfiesAutoArchiveBoundary,
+  STRICT_RESPOND_THRESHOLD,
+  toAggregateGateResults,
+} from "./shadow-eval.ts";
+import { EpochMs, NonEmpty, Probability } from "./specs.ts";
+import type { TaskSpec } from "./specs.ts";
+import { OutcomeStore } from "./store.ts";
+import { taskSpecs } from "./tasks.ts";
+
+const DEFAULT_LOCK_KEY = "email-classifier:reconcile";
+const DEFAULT_CURSOR_KEY = "email-classifier:default";
+const DEFAULT_LOCK_TTL_MS = 15 * 60 * 1000;
+const DEFAULT_BATCH_SIZE = 200;
+const DEFAULT_HORIZON_DAYS = 7;
+const DEFAULT_LOOKBACK_DAYS = 30;
+const DEFAULT_MAX_RETRIES = 2;
+const DEFAULT_RETRY_BACKOFF_MS = 100;
+
+// oxlint-disable-next-line unicorn/throw-new-error -- TaggedError is a class factory, not a constructor.
+export class ReconciliationConfigError extends Schema.TaggedError<ReconciliationConfigError>()(
+  "ReconciliationConfigError",
+  {
+    code: Schema.Literals(["opt-in-required", "invalid-config"]),
+    message: Schema.String,
+  }
+) {}
+
+export const EmailReconciliationConfigSchema = Schema.Struct({
+  actor: Schema.optionalKey(NonEmpty),
+  asOf: Schema.optionalKey(EpochMs),
+  candidateArtifactId: Schema.optionalKey(Schema.NullOr(NonEmpty)),
+  currentArtifactId: Schema.optionalKey(Schema.NullOr(NonEmpty)),
+  cursorKey: Schema.optionalKey(NonEmpty),
+  from: Schema.optionalKey(EpochMs),
+  gmailHistoryId: Schema.optionalKey(Schema.NullOr(NonEmpty)),
+  horizonDays: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ maximum: 365, minimum: 1 }))
+  ),
+  inputJsonl: Schema.optionalKey(Schema.String),
+  lockKey: Schema.optionalKey(NonEmpty),
+  lockTtlMs: Schema.optionalKey(
+    Schema.Int.check(Schema.isGreaterThanOrEqualTo(1000))
+  ),
+  maxBatchSize: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ maximum: 5000, minimum: 1 }))
+  ),
+  maxRetries: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ maximum: 10, minimum: 0 }))
+  ),
+  mode: Schema.Literals(["dry-run", "live"]),
+  optIn: Schema.Boolean,
+  retryBackoffMs: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ maximum: 60_000, minimum: 0 }))
+  ),
+  runId: Schema.optionalKey(NonEmpty),
+  thresholds: Schema.optionalKey(Schema.Array(Probability)),
+});
+export type EmailReconciliationConfig =
+  typeof EmailReconciliationConfigSchema.Type;
+
+export interface EmailReconciliationRuntimeOptions {
+  readonly candidatePredictions?: readonly Prediction[];
+  readonly frozenSamples?: readonly EvaluationSample[];
+  readonly restoredMessageIds?: ReadonlySet<string>;
+  readonly spec?: TaskSpec;
+}
+
+export interface EmailReconciliationResult {
+  readonly aggregate: EmailAggregateRunRecord | null;
+  readonly cursor: ReconciliationCursor | null;
+  readonly importedPredictions: number;
+  readonly manualCorrectionsConsumed: number;
+  readonly mode: "dry-run" | "live";
+  readonly runId: string;
+  readonly status: "succeeded" | "skipped-overlap";
+}
+
+// Parse private Mac-side predictions.jsonl lines strictly to detect
+// auto_archive: true message IDs (automation provenance / proxy counts).
+// Never logs or returns raw message content.
+export const extractAutoArchiveMessageIds = (
+  jsonl: string
+): ReadonlySet<string> => {
+  const ids = new Set<string>();
+  for (const line of jsonl.split(/\r?\n/u)) {
+    const trimmed = line.trim();
+    if (trimmed === "") {
+      continue;
+    }
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (
+        typeof parsed === "object" &&
+        parsed !== null &&
+        !Array.isArray(parsed) &&
+        (parsed as Record<string, unknown>).auto_archive === true &&
+        typeof (parsed as Record<string, unknown>).message_id === "string"
+      ) {
+        ids.add((parsed as Record<string, unknown>).message_id as string);
+      }
+    } catch {
+      // Malformed lines are validated strictly by ingestTriageLog.
+    }
+  }
+  return ids;
+};
+
+const retryWithBackoff = <A, E, R>(
+  effect: Effect.Effect<A, E, R>,
+  maxRetries: number,
+  backoffMs: number
+): Effect.Effect<A, E, R> =>
+  Effect.gen(function* retryLoop() {
+    let attempt = 0;
+    for (;;) {
+      const result = yield* Effect.result(effect);
+      if (result._tag === "Success") {
+        return result.success;
+      }
+      if (attempt >= maxRetries) {
+        return yield* Effect.fail(result.failure);
+      }
+      attempt += 1;
+      if (backoffMs > 0) {
+        yield* Effect.sleep(Duration.millis(backoffMs * attempt));
+      }
+    }
+  });
+
+const latestCorrectionFor = (
+  prediction: Prediction,
+  corrections: readonly OutcomeCorrection[]
+): OutcomeCorrection | null => {
+  let matched: OutcomeCorrection | null = null;
+  for (const correction of corrections) {
+    const matchesPrediction =
+      correction.predictionId !== null &&
+      correction.predictionId === prediction.id;
+    const matchesMessage =
+      correction.predictionId === null &&
+      correction.messageId === prediction.messageId;
+    if (!matchesPrediction && !matchesMessage) {
+      continue;
+    }
+    if (
+      matched === null ||
+      correction.correctedAt > matched.correctedAt ||
+      (correction.correctedAt === matched.correctedAt &&
+        correction.id > matched.id)
+    ) {
+      matched = correction;
+    }
+  }
+  return matched;
+};
+
+const buildOutcomeBreakdown = (params: {
+  readonly autoArchivedIds: ReadonlySet<string>;
+  readonly asOf: number;
+  readonly confirmedFromHistory: number;
+  readonly confirmedFromManualCorrection: number;
+  readonly horizonDays: number;
+  readonly pending: readonly Prediction[];
+  readonly resolved: readonly ResolvedPrediction[];
+  readonly restoredMessageIds: ReadonlySet<string>;
+}): AggregateOutcomeBreakdown => {
+  const {
+    autoArchivedIds,
+    asOf,
+    confirmedFromHistory,
+    confirmedFromManualCorrection,
+    horizonDays,
+    pending,
+    resolved,
+    restoredMessageIds,
+  } = params;
+  const horizonMs = horizonDays * 24 * hourMs;
+  let pendingInHorizon = 0;
+  let pendingUnknownHistory = 0;
+  for (const prediction of pending) {
+    if (prediction.predictedAt + horizonMs > asOf) {
+      pendingInHorizon += 1;
+    } else {
+      pendingUnknownHistory += 1;
+    }
+  }
+
+  let missingRespondScores = 0;
+  let missedReplies = 0;
+  let falseArchives = 0;
+  let inboxRestorations = 0;
+  let inboxReductionCount = 0;
+  let actualResponds = 0;
+  let scoredRespondPredictions = 0;
+
+  for (const { actual, prediction } of resolved) {
+    if (prediction.respondScore === null) {
+      missingRespondScores += 1;
+    } else {
+      scoredRespondPredictions += 1;
+    }
+    if (actual === "respond") {
+      actualResponds += 1;
+      if (prediction.predicted !== "respond") {
+        missedReplies += 1;
+      }
+    }
+    const restored = restoredMessageIds.has(prediction.messageId);
+    if (restored) {
+      inboxRestorations += 1;
+    }
+    if (
+      (prediction.predicted === "archive" && actual === "respond") ||
+      (prediction.predicted === "archive" && restored)
+    ) {
+      falseArchives += 1;
+    }
+    if (satisfiesAutoArchiveBoundary(prediction)) {
+      inboxReductionCount += 1;
+    }
+  }
+
+  const confirmedTotal = confirmedFromHistory + confirmedFromManualCorrection;
+  const eligiblePredictions = resolved.length + pending.length;
+  const proxyAutoArchived = autoArchivedIds.size;
+  const denominator = resolved.length;
+
+  return {
+    confirmedFromHistory,
+    confirmedFromManualCorrection,
+    confirmedTotal,
+    denominators: {
+      actualResponds,
+      autoArchivedProxies: proxyAutoArchived,
+      confirmedOutcomes: confirmedTotal,
+      eligiblePredictions,
+      scoredRespondPredictions,
+    },
+    falseArchives,
+    inboxReductionCount,
+    inboxReductionDenominator: denominator,
+    inboxReductionRate:
+      denominator === 0 ? null : inboxReductionCount / denominator,
+    inboxRestorations,
+    missedReplies,
+    missingRespondScores,
+    pendingInHorizon,
+    pendingUnknownHistory,
+    proxyAutoArchived,
+  };
+};
+
+const applyManualCorrections = (
+  resolved: readonly ResolvedPrediction[],
+  pending: readonly Prediction[],
+  corrections: readonly OutcomeCorrection[]
+) => {
+  const consumedCorrectionIds: string[] = [];
+  const resolvedByPredictionId = new Map<string, ResolvedPrediction>();
+  let confirmedFromHistory = 0;
+  let confirmedFromManualCorrection = 0;
+
+  for (const row of resolved) {
+    const override = latestCorrectionFor(row.prediction, corrections);
+    if (override === null) {
+      resolvedByPredictionId.set(row.prediction.id, row);
+      confirmedFromHistory += 1;
+    } else {
+      resolvedByPredictionId.set(row.prediction.id, {
+        actual: override.correctLabel,
+        observedAt: Math.max(row.observedAt, override.correctedAt),
+        prediction: row.prediction,
+      });
+      confirmedFromManualCorrection += 1;
+      if (override.consumedAt === null) {
+        consumedCorrectionIds.push(override.id);
+      }
+    }
+  }
+
+  const stillPending: Prediction[] = [];
+  for (const prediction of pending) {
+    const override = latestCorrectionFor(prediction, corrections);
+    if (override === null) {
+      stillPending.push(prediction);
+    } else {
+      resolvedByPredictionId.set(prediction.id, {
+        actual: override.correctLabel,
+        observedAt: override.correctedAt,
+        prediction,
+      });
+      confirmedFromManualCorrection += 1;
+      if (override.consumedAt === null) {
+        consumedCorrectionIds.push(override.id);
+      }
+    }
+  }
+
+  return {
+    confirmedFromHistory,
+    confirmedFromManualCorrection,
+    consumedCorrectionIds,
+    finalResolved: [...resolvedByPredictionId.values()],
+    stillPending,
+  };
+};
+
+const evaluateGatesAndShadow = (params: {
+  readonly candidateArtifact: ArtifactRecord | null;
+  readonly candidatePredictions: readonly Prediction[] | undefined;
+  readonly currentArtifact: ArtifactRecord | null;
+  readonly finalResolved: readonly ResolvedPrediction[];
+  readonly from: number;
+  readonly frozenSamples: readonly EvaluationSample[];
+  readonly horizonDays: number;
+  readonly now: number;
+  readonly restoredIds: ReadonlySet<string>;
+  readonly spec: TaskSpec;
+  readonly thresholds: readonly number[];
+}) => {
+  const {
+    candidateArtifact,
+    candidatePredictions,
+    currentArtifact,
+    finalResolved,
+    from,
+    frozenSamples,
+    horizonDays,
+    now,
+    restoredIds,
+    spec,
+    thresholds,
+  } = params;
+  if (currentArtifact === null || candidateArtifact === null) {
+    const recallSamples = respondRecallSamples(finalResolved);
+    return {
+      frozenGates: toAggregateGateResults(
+        "frozen",
+        spec.frozenGates,
+        evaluateFrozen(spec, frozenSamples, now)
+      ),
+      rollingGates: toAggregateGateResults(
+        "rolling",
+        spec.rollingGates,
+        evaluateRolling(spec, recallSamples, now)
+      ),
+      shadowComparison: null as AggregateShadowComparison | null,
+    };
+  }
+
+  const resolvedByMessage = new Map(
+    finalResolved.map((row) => [row.prediction.messageId, row])
+  );
+  const currentRows = finalResolved.filter(
+    ({ prediction }) => prediction.artifactId === currentArtifact.artifactId
+  );
+  const candidateRows: ResolvedPrediction[] =
+    candidatePredictions === undefined
+      ? finalResolved.filter(
+          ({ prediction }) =>
+            prediction.artifactId === candidateArtifact.artifactId
+        )
+      : candidatePredictions.flatMap((prediction) => {
+          const matched = resolvedByMessage.get(prediction.messageId);
+          return matched === undefined
+            ? []
+            : [
+                {
+                  actual: matched.actual,
+                  observedAt: matched.observedAt,
+                  prediction,
+                },
+              ];
+        });
+
+  const { comparison, frozenGates, rollingGates } = evaluateEmailShadow({
+    candidateArtifact,
+    candidateResolved: candidateRows,
+    currentArtifact,
+    currentResolved: currentRows,
+    frozenSamples,
+    horizonDays,
+    now,
+    restoredMessageIds: restoredIds,
+    spec,
+    thresholds,
+    window: { from, through: now },
+  });
+  return {
+    frozenGates,
+    rollingGates,
+    shadowComparison: comparison as AggregateShadowComparison | null,
+  };
+};
+
+interface ResolvedReconciliationParams {
+  readonly actor: string;
+  readonly cursorKey: string;
+  readonly from: number;
+  readonly horizonDays: number;
+  readonly lockKey: string;
+  readonly lockTtlMs: number;
+  readonly maxBatchSize: number;
+  readonly maxRetries: number;
+  readonly now: number;
+  readonly retryBackoffMs: number;
+  readonly runId: string;
+  readonly thresholds: readonly number[];
+}
+
+const resolveParams = (
+  config: EmailReconciliationConfig,
+  now: number
+): ResolvedReconciliationParams => ({
+  actor: config.actor ?? "email-reconciler",
+  cursorKey: config.cursorKey ?? DEFAULT_CURSOR_KEY,
+  from: config.from ?? Math.max(0, now - DEFAULT_LOOKBACK_DAYS * 24 * hourMs),
+  horizonDays: config.horizonDays ?? DEFAULT_HORIZON_DAYS,
+  lockKey: config.lockKey ?? DEFAULT_LOCK_KEY,
+  lockTtlMs: config.lockTtlMs ?? DEFAULT_LOCK_TTL_MS,
+  maxBatchSize: config.maxBatchSize ?? DEFAULT_BATCH_SIZE,
+  maxRetries: config.maxRetries ?? DEFAULT_MAX_RETRIES,
+  now,
+  retryBackoffMs: config.retryBackoffMs ?? DEFAULT_RETRY_BACKOFF_MS,
+  runId: config.runId ?? `email-reconcile-${now}`,
+  thresholds: [
+    ...new Set([
+      STRICT_RESPOND_THRESHOLD,
+      ...(config.thresholds ?? [0.1, 0.2, 0.5]),
+    ]),
+  ].toSorted((a, b) => a - b),
+});
+
+const sliceInputBatch = (
+  inputJsonl: string | undefined,
+  existingOffset: number,
+  maxBatchSize: number
+) => {
+  const allLines =
+    inputJsonl === undefined
+      ? []
+      : inputJsonl.split(/\r?\n/u).filter((line) => line.trim() !== "");
+  const startOffset = Math.min(existingOffset, allLines.length);
+  const batchLines = allLines.slice(startOffset, startOffset + maxBatchSize);
+  const batchJsonl = batchLines.join("\n");
+  return {
+    autoArchivedIds: extractAutoArchiveMessageIds(batchJsonl),
+    batchJsonl,
+    batchLength: batchLines.length,
+    nextOffset: startOffset + batchLines.length,
+  };
+};
+
+const loadDryRunReconcile = (
+  from: number,
+  now: number,
+  maxBatchSize: number,
+  thresholds: readonly number[]
+) =>
+  Effect.gen(function* dryRunReconcile() {
+    const store = yield* OutcomeStore;
+    const existing = newestTriagePredictions(
+      yield* store.listPredictions("email-classifier", {
+        from,
+        through: now,
+      })
+    ).slice(0, maxBatchSize);
+    const outcomes = new Map(
+      (yield* store.listOutcomes(
+        "email-classifier",
+        { from, through: now },
+        now
+      )).map((o) => [o.predictionId, o])
+    );
+    const resolved: ResolvedPrediction[] = [];
+    const pending: Prediction[] = [];
+    for (const pred of existing) {
+      const found = outcomes.get(pred.id);
+      if (
+        found !== undefined &&
+        (found.label === "respond" ||
+          found.label === "archive" ||
+          found.label === "mark-read")
+      ) {
+        resolved.push({
+          actual: found.label,
+          observedAt: found.observedAt,
+          prediction: pred,
+        });
+      } else {
+        pending.push(pred);
+      }
+    }
+    return { pending, resolved, ...triageDrift(resolved, thresholds) };
+  });
+
+const loadOptionalArtifact = (artifactId: string | null | undefined) =>
+  Effect.gen(function* loadArtifact() {
+    if (artifactId === undefined || artifactId === null) {
+      return null;
+    }
+    const store = yield* OutcomeStore;
+    return yield* store.getArtifact(artifactId);
+  });
+
+const buildNextCursor = (params: {
+  readonly cursorKey: string;
+  readonly existingCursor: ReconciliationCursor | null;
+  readonly finalResolved: readonly ResolvedPrediction[];
+  readonly gmailHistoryId: string | null | undefined;
+  readonly nextOffset: number;
+  readonly now: number;
+  readonly runId: string;
+  readonly stillPending: readonly Prediction[];
+}): ReconciliationCursor => {
+  const {
+    cursorKey,
+    existingCursor,
+    finalResolved,
+    gmailHistoryId,
+    nextOffset,
+    now,
+    runId,
+    stillPending,
+  } = params;
+  const lastPrediction = [
+    ...finalResolved.map((r) => r.prediction),
+    ...stillPending,
+  ]
+    .toSorted(
+      (a, b) => a.predictedAt - b.predictedAt || a.id.localeCompare(b.id)
+    )
+    .at(-1);
+
+  return {
+    cursorKey,
+    gmailHistoryId: gmailHistoryId ?? existingCursor?.gmailHistoryId ?? null,
+    inputLineOffset: nextOffset,
+    lastPredictedAt:
+      lastPrediction?.predictedAt ?? existingCursor?.lastPredictedAt ?? 0,
+    lastPredictionId:
+      lastPrediction?.id ?? existingCursor?.lastPredictionId ?? "",
+    lastRunId: runId,
+    taskId: "email-classifier",
+    updatedAt: now,
+  };
+};
+
+export const runEmailReconciliation = Effect.fn(
+  "ModelFactory.runEmailReconciliation"
+)(function* runEmailReconciliation(
+  rawConfig: EmailReconciliationConfig,
+  runtime: EmailReconciliationRuntimeOptions = {}
+) {
+  const config = yield* Schema.decodeUnknownEffect(
+    EmailReconciliationConfigSchema
+  )(rawConfig);
+
+  if (config.mode === "live" && !config.optIn) {
+    return yield* new ReconciliationConfigError({
+      code: "opt-in-required",
+      message:
+        "Live reconciliation requires explicit optIn=true (use mode='dry-run' for local dry runs)",
+    });
+  }
+
+  const now = config.asOf ?? (yield* Clock.currentTimeMillis);
+  const params = resolveParams(config, now);
+  if (params.from > params.now) {
+    return yield* new ReconciliationConfigError({
+      code: "invalid-config",
+      message: "Reconciliation window 'from' must be <= 'asOf'",
+    });
+  }
+
+  const {
+    actor,
+    cursorKey,
+    from,
+    horizonDays,
+    lockKey,
+    lockTtlMs,
+    maxBatchSize,
+    maxRetries,
+    retryBackoffMs,
+    runId,
+    thresholds,
+  } = params;
+  const spec = runtime.spec ?? taskSpecs["email-classifier"];
+  const restoredIds = runtime.restoredMessageIds ?? new Set<string>();
+  const frozenSamples = runtime.frozenSamples ?? [];
+
+  const stateStore = yield* ReconciliationStateStore;
+
+  const isDryRun = config.mode === "dry-run";
+  let lockAcquired = false;
+
+  if (!isDryRun) {
+    lockAcquired = yield* stateStore.acquireLock(
+      lockKey,
+      runId,
+      now,
+      lockTtlMs
+    );
+    if (!lockAcquired) {
+      const skipAudit: AggregateAuditEntry = {
+        actor,
+        at: now,
+        id: `audit-${runId}-overlap`,
+        mode: config.mode,
+        runId,
+        status: "skipped-overlap",
+        summary:
+          "Skipped reconciliation because another active run holds the lock",
+        taskId: "email-classifier",
+      };
+      yield* stateStore.appendAudit(skipAudit);
+      return {
+        aggregate: null,
+        cursor: null,
+        importedPredictions: 0,
+        manualCorrectionsConsumed: 0,
+        mode: config.mode,
+        runId,
+        status: "skipped-overlap" as const,
+      } satisfies EmailReconciliationResult;
+    }
+  }
+
+  const executePipeline = Effect.gen(function* executePipeline() {
+    const existingCursor = yield* stateStore.getCursor(
+      "email-classifier",
+      cursorKey
+    );
+
+    // Step 1: Bounded private JSONL import (never treats auto_archive as approval).
+    const { autoArchivedIds, batchJsonl, batchLength, nextOffset } =
+      sliceInputBatch(
+        config.inputJsonl,
+        existingCursor?.inputLineOffset ?? 0,
+        maxBatchSize
+      );
+
+    const importedPredictions =
+      batchLength > 0 && !isDryRun ? yield* ingestTriageLog(batchJsonl) : 0;
+
+    // Step 2: Reconcile predictions within [from, now] with retry/backoff.
+    const reconcileReport = yield* retryWithBackoff(
+      isDryRun
+        ? loadDryRunReconcile(from, now, maxBatchSize, thresholds)
+        : reconcileTriage({
+            asOf: now,
+            from,
+            thresholds,
+            windowDays: horizonDays,
+          }),
+      maxRetries,
+      retryBackoffMs
+    );
+
+    // Step 3: Apply explicit manual corrections with precedence and provenance.
+    const corrections = yield* stateStore.listCorrections("email-classifier");
+    const {
+      confirmedFromHistory,
+      confirmedFromManualCorrection,
+      consumedCorrectionIds,
+      finalResolved,
+      stillPending,
+    } = applyManualCorrections(
+      reconcileReport.resolved,
+      reconcileReport.pending,
+      corrections
+    );
+    const drift = triageDrift(finalResolved, thresholds);
+
+    // Step 4: Evaluate frozen/rolling gates and optional shadow comparison.
+    const currentArtifact = yield* loadOptionalArtifact(
+      config.currentArtifactId
+    );
+    const candidateArtifact = yield* loadOptionalArtifact(
+      config.candidateArtifactId
+    );
+
+    const { frozenGates, rollingGates, shadowComparison } =
+      evaluateGatesAndShadow({
+        candidateArtifact,
+        candidatePredictions: runtime.candidatePredictions,
+        currentArtifact,
+        finalResolved,
+        from,
+        frozenSamples,
+        horizonDays,
+        now,
+        restoredIds,
+        spec,
+        thresholds,
+      });
+
+    const outcomes = buildOutcomeBreakdown({
+      asOf: now,
+      autoArchivedIds,
+      confirmedFromHistory,
+      confirmedFromManualCorrection,
+      horizonDays,
+      pending: stillPending,
+      resolved: finalResolved,
+      restoredMessageIds: restoredIds,
+    });
+
+    const eligiblePredictions = finalResolved.length + stillPending.length;
+    const rawAggregate: EmailAggregateRunRecord = {
+      candidateVersion: candidateArtifact?.modelVersion ?? null,
+      completedAt: now,
+      coverage: {
+        confirmedCount: outcomes.confirmedTotal,
+        coverageRate:
+          eligiblePredictions === 0
+            ? null
+            : outcomes.confirmedTotal / eligiblePredictions,
+        eligiblePredictions,
+        pendingCount: stillPending.length,
+        proxyCount: outcomes.proxyAutoArchived,
+      },
+      currentVersion: currentArtifact?.modelVersion ?? null,
+      frozenGates,
+      horizonDays,
+      lineage: {
+        candidate:
+          candidateArtifact === null
+            ? null
+            : toAggregateLineage(candidateArtifact),
+        current:
+          currentArtifact === null ? null : toAggregateLineage(currentArtifact),
+      },
+      lossAvailable: false,
+      manualCorrectionsConsumed: consumedCorrectionIds.length,
+      mode: config.mode,
+      outcomes,
+      perClass: drift.perClass,
+      respondThresholds: drift.respondThresholds,
+      rollingGates,
+      runId,
+      schemaVersion: 1,
+      shadowComparison,
+      taskId: "email-classifier",
+    };
+
+    const aggregate = yield* assertSanitizedAggregate(rawAggregate);
+    const nextCursor = buildNextCursor({
+      cursorKey,
+      existingCursor,
+      finalResolved,
+      gmailHistoryId: config.gmailHistoryId,
+      nextOffset,
+      now,
+      runId,
+      stillPending,
+    });
+
+    if (isDryRun) {
+      return {
+        aggregate,
+        cursor: nextCursor,
+        importedPredictions,
+        manualCorrectionsConsumed: consumedCorrectionIds.length,
+        mode: config.mode,
+        runId,
+        status: "succeeded" as const,
+      } satisfies EmailReconciliationResult;
+    }
+
+    // Step 5: Atomic commit boundary — publish aggregate, mark corrections
+    // consumed, record audit, and advance durable cursor ONLY after commit.
+    const consumedCount = yield* stateStore.withCommitBoundary(
+      Effect.gen(function* commitRun() {
+        const consumed =
+          consumedCorrectionIds.length > 0
+            ? yield* stateStore.markCorrectionsConsumed(
+                consumedCorrectionIds,
+                runId,
+                now
+              )
+            : 0;
+        yield* stateStore.publishAggregateRun(aggregate);
+        yield* stateStore.appendAudit({
+          actor,
+          at: now,
+          id: `audit-${runId}`,
+          mode: config.mode,
+          runId,
+          status: "succeeded",
+          summary: `Reconciled ${outcomes.confirmedTotal} confirmed, ${stillPending.length} pending, ${outcomes.proxyAutoArchived} proxy`,
+          taskId: "email-classifier",
+        });
+        yield* stateStore.saveCursor(nextCursor);
+        return consumed;
+      })
+    );
+
+    return {
+      aggregate,
+      cursor: nextCursor,
+      importedPredictions,
+      manualCorrectionsConsumed: consumedCount,
+      mode: config.mode,
+      runId,
+      status: "succeeded" as const,
+    } satisfies EmailReconciliationResult;
+  });
+
+  if (!lockAcquired) {
+    return yield* executePipeline;
+  }
+
+  return yield* executePipeline.pipe(
+    Effect.ensuring(stateStore.releaseLock(lockKey, runId).pipe(Effect.ignore))
+  );
+});
+
+export const noOpDryRunHistory = Effect.succeed(
+  InboxHistory.of({
+    observe: () => Effect.succeed(null),
+  })
+);
