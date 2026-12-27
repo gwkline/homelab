@@ -176,12 +176,12 @@ It fails on any of these:
 - a live API endpoint not covered by a server address in the rendered NetworkPolicies;
 - a Deployment or StatefulSet not ready (except the two cases below);
 - policy-controller unavailable;
-- a secret store or ExternalSecret not Ready;
+- a secret store or ExternalSecret not Ready (the optional `knowledge-search-token` only warns);
 - pg-primary unhealthy;
 - no deployer success in 9 minutes;
 - a tailnet UI not answering HTTPS.
 
-Workloads pinned to a node that has not joined (the `gkline-desktop` ones) and `email-classifier`, which waits for its model, only warn here and fail the manual phase.
+Workloads pinned to a node that has not joined (the `gkline-desktop` ones) and `email-classifier`, which waits for its model, only warn here and fail the manual phase, which also fails any pinned workload that is still not ready after its node joins.
 
 It also lists live objects the repo doesn't define, as a report rather than a failure. After 3.10, `node tools/host-ops/src/rebuild-check-main.ts` (all phases) adds the checks that need the manual steps.
 
