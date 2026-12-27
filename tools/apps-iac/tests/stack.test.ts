@@ -442,15 +442,22 @@ layer(Live, { timeout: "60 seconds" })("app stack manifests", (test) => {
         expect(expected.length).toBeGreaterThan(0);
         expect(byId(classified)).toEqual(byId(expected));
 
-        const { desktop, regular } = yield* renderDeployerBatches(
+        const { desktop, regular, workT3code } = yield* renderDeployerBatches(
           fileURLToPath(repoRoot)
         );
         expect(desktop.map(({ metadata }) => metadata.name)).toEqual([
           "t3code-desktop",
         ]);
-        expect(byId([...regular, ...desktop]).map(objectId)).toEqual(
-          byId(expected).map(objectId)
-        );
+        expect(
+          workT3code.map(({ kind, metadata }) => [
+            kind,
+            metadata.namespace,
+            metadata.name,
+          ])
+        ).toEqual([["StatefulSet", "work", "work-t3code"]]);
+        expect(
+          byId([...regular, ...desktop, ...workT3code]).map(objectId)
+        ).toEqual(byId(expected).map(objectId));
 
         const ownedIds = new Set(expected.map(objectId));
         const normal = (yield* renderApps()).flat();

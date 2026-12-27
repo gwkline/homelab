@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { DateTime, Effect } from "effect";
 
 import {
   check,
@@ -15,6 +15,14 @@ import {
   statefulRollbackPods,
   stripNewlines,
 } from "./shared.ts";
+import {
+  claimWorkWindow,
+  workNamespace,
+  workStatefulSet,
+} from "./work-gate.ts";
+
+const workApprovalRequired =
+  "Work T3 rollback needs an open, unused maintenance approval.";
 
 const queueArgs = ["-n", "agents"];
 const configMap = "deployer-rollback";
@@ -94,7 +102,12 @@ const recoverStateful = Effect.fnUntraced(function* recoverStateful(
   workload: string,
   generation: string,
   id: string,
-  expectedUid: string
+  expectedUid: string,
+  beforeDelete: Effect.Effect<
+    boolean,
+    Effect.Error<ReturnType<typeof claimWorkWindow>>,
+    Effect.Services<ReturnType<typeof claimWorkWindow>>
+  >
 ) {
   const waited = yield* report(
     yield* command("kubectl", [
@@ -184,6 +197,9 @@ const recoverStateful = Effect.fnUntraced(function* recoverStateful(
       ],
       ""
     );
+    if (!(yield* beforeDelete)) {
+      return 3;
+    }
     const deleted = yield* spawn(
       "kubectl",
       [
@@ -212,13 +228,14 @@ const recoverStateful = Effect.fnUntraced(function* recoverStateful(
 });
 
 const confirmRestored = Effect.fnUntraced(function* confirmRestored(
-  queue: string,
+  queue: () => string,
   request: string,
   id: string,
   namespace: string,
   workload: string,
   expectedUid: string,
-  current: string
+  current: string,
+  beforeDelete: Parameters<typeof recoverStateful>[5]
 ) {
   const generation = yield* jqValue(["-er", ".metadata.generation"], current);
   if (workload.startsWith("statefulset/")) {
@@ -229,7 +246,8 @@ const confirmRestored = Effect.fnUntraced(function* confirmRestored(
         workload,
         generation,
         id,
-        expectedUid
+        expectedUid,
+        beforeDelete
       );
     }
     if (status === 2) {
@@ -239,10 +257,12 @@ const confirmRestored = Effect.fnUntraced(function* confirmRestored(
     }
     if (status !== 0) {
       return yield* finish(
-        queue,
+        queue(),
         id,
         "failed",
-        "The deployer could not recover pods from the old StatefulSet revision."
+        status === 3
+          ? workApprovalRequired
+          : "The deployer could not recover pods from the old StatefulSet revision."
       );
     }
   }
@@ -259,7 +279,7 @@ const confirmRestored = Effect.fnUntraced(function* confirmRestored(
   );
   if (rolled.exitCode !== 0) {
     return yield* finish(
-      queue,
+      queue(),
       id,
       "failed",
       "The restored revision did not finish rolling out."
@@ -268,7 +288,7 @@ const confirmRestored = Effect.fnUntraced(function* confirmRestored(
   const restored = yield* report(yield* getJson(namespace, workload));
   if (restored.exitCode !== 0) {
     return yield* finish(
-      queue,
+      queue(),
       id,
       "failed",
       "The workload changed before the deployer could confirm the restored revision."
@@ -279,7 +299,7 @@ const confirmRestored = Effect.fnUntraced(function* confirmRestored(
   );
   if (patch.exitCode !== 0) {
     return yield* finish(
-      queue,
+      queue(),
       id,
       "failed",
       "The workload changed before the deployer could confirm the restored revision."
@@ -299,7 +319,7 @@ const confirmRestored = Effect.fnUntraced(function* confirmRestored(
     true
   );
   yield* finish(
-    queue,
+    queue(),
     id,
     "applied",
     "The restored revision finished rolling out."
@@ -307,7 +327,7 @@ const confirmRestored = Effect.fnUntraced(function* confirmRestored(
 });
 
 export const rollbackProgram = Effect.gen(function* rollbackProgram() {
-  const queue = yield* check(
+  let queue = yield* check(
     yield* command("kubectl", [
       ...queueArgs,
       "get",
@@ -360,6 +380,23 @@ export const rollbackProgram = Effect.gen(function* rollbackProgram() {
     );
   }
   const [namespace = "", workload = ""] = target.stdout.trim().split(/\s+/u);
+  const gated = namespace === workNamespace && workload === workStatefulSet;
+  let approval: Effect.Success<ReturnType<typeof claimWorkWindow>>;
+  const authorizeWorkMutation = Effect.gen(function* authorizeWorkMutation() {
+    if (!gated) {
+      return true;
+    }
+    if (!approval) {
+      approval = yield* claimWorkWindow(queue);
+      if (approval) {
+        ({ queue } = approval);
+      }
+    }
+    return (
+      approval !== undefined &&
+      DateTime.toEpochMillis(yield* DateTime.now) < approval.end
+    );
+  });
   const schedule = yield* report(
     yield* command("kubectl", [
       ...queueArgs,
@@ -469,6 +506,9 @@ export const rollbackProgram = Effect.gen(function* rollbackProgram() {
         "Kubernetes would keep pod settings outside the recorded revision. The workload was not changed."
       );
     }
+    if (!(yield* authorizeWorkMutation)) {
+      return yield* finish(queue, id, "failed", workApprovalRequired);
+    }
     const applied = yield* report(yield* applyRollback(namespace, manifest));
     if (applied.exitCode !== 0) {
       return yield* finish(
@@ -482,13 +522,14 @@ export const rollbackProgram = Effect.gen(function* rollbackProgram() {
   }
 
   return yield* confirmRestored(
-    queue,
+    () => queue,
     request,
     id,
     namespace,
     workload,
     expectedUid,
-    current
+    current,
+    authorizeWorkMutation
   );
 });
 

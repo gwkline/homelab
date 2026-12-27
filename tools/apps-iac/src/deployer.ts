@@ -39,15 +39,21 @@ export const renderDeployerBatches = Effect.fnUntraced(
   function* renderDeployerBatches(cwd: string) {
     const regular: KubeObject[] = [];
     const desktop: KubeObject[] = [];
+    const workT3code: KubeObject[] = [];
     for (const [base, kinds] of Object.entries(deployerTargets)) {
-      const batch = base === "deploy/t3code-desktop/base" ? desktop : regular;
+      let batch = regular;
+      if (base === "deploy/t3code-desktop/base") {
+        batch = desktop;
+      } else if (base === "deploy/work-t3code/base") {
+        batch = workT3code;
+      }
       batch.push(
         ...(yield* kustomize(base, cwd)).filter(({ kind }) =>
           kinds.includes(kind)
         )
       );
     }
-    return { desktop, regular };
+    return { desktop, regular, workT3code };
   }
 );
 
