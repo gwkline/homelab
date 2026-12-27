@@ -100,7 +100,7 @@ it("queues into personal, drains, and does nothing for unchanged content", async
   }
 });
 
-it("never shares a document id with a Git path of the same name", async () => {
+it("never shares a document id with a Git path or URL item", async () => {
   const { app, drain, sink, submit } = rig();
   try {
     await submit("alpha");
@@ -110,6 +110,8 @@ it("never shares a document id with a Git path of the same name", async () => {
       document?.documentId,
       documentIdFor("personal", "agent-drop/notes/idea.md")
     );
+    // URL ids are `doc_` digests of caller-chosen parts.
+    assert.match(document?.documentId ?? "", /^backlog_[0-9a-f]{40}$/u);
   } finally {
     await app.dispose();
   }

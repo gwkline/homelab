@@ -60,8 +60,9 @@ export const submitBacklogItem = async (
       return { duplicate: true, job };
     }
   }
-  // Not the Git derivation: a Git path in `personal` may spell `corpusId`.
-  const documentId = `doc_${sha256Hex(
+  // Its own prefix: a Git path or URL item in `personal` may spell `corpusId`,
+  // and both of those derivations hash it.
+  const documentId = `backlog_${sha256Hex(
     `${PERSONAL_NAMESPACE}|${BACKLOG_SOURCE_LABEL}|${corpusId}`
   ).slice(0, 40)}`;
   const replaces =
