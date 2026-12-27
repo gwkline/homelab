@@ -1,0 +1,41 @@
+# The original claim, read-only: what rolling back returns to.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: rollback
+  namespace: longhorn-rehearsal
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    fsGroup: 1000
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: rollback
+      image: busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+      command:
+        - sh
+        - -ec
+        - |
+          (cd /original && sha256sum -c sentinel.sha256)
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: ["ALL"]
+      resources:
+        requests:
+          cpu: 10m
+          memory: 16Mi
+        limits:
+          memory: 64Mi
+      volumeMounts:
+        - name: original
+          mountPath: /original
+          readOnly: true
+  volumes:
+    - name: original
+      persistentVolumeClaim:
+        claimName: original

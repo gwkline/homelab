@@ -293,6 +293,7 @@ const manifestDriftInputs = [
 ].flatMap((base) => [`deploy/${base}/base`, `deploy/${base}/manifests.ts`]);
 const consumers: readonly (readonly [string, readonly string[]])[] = [
   ["deploy/console", [consoleWorkspace, "packages/k8s"]],
+  ["deploy/longhorn", ["scripts/ci", "tools/host-ops"]],
   ["models/email-classifier/fetch", ["apps/email-triage"]],
   ...manifestDriftInputs.map((input) => [input, ["scripts/ci"]] as const),
   ...["deploy/postgres/base", "deploy/postgres/manifests.ts"].map(
