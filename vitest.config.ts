@@ -20,6 +20,7 @@ export default defineConfig({
       "apps/hermes/vitest.config.ts",
       "apps/knowledge",
       "apps/knowledge-embedder",
+      "apps/write-like-gavin",
       "deploy/email-classifier",
       "deploy/image-policy",
       "deploy/work-docker-vm",

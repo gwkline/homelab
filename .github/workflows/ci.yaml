@@ -76,6 +76,8 @@ jobs:
           node scripts/ci/ci-workspaces.ts typecheck
       - name: Knowledge retrieval eval (deterministic subset)
         run: npm run eval -w apps/knowledge -- --json --subset
+      - name: Style retrieval eval (synthetic fixtures)
+        run: npm run eval:style -w apps/knowledge
       - name: Save TypeScript build info
         if: github.ref == 'refs/heads/main' && steps.scope.outputs.workspaces != '[]' && steps.tsbuildinfo.outputs.cache-hit != 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0

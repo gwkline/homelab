@@ -8,6 +8,7 @@
     { "path": "apps/knowledge" },
     { "path": "apps/knowledge-embedder" },
     { "path": "apps/photos" },
+    { "path": "apps/write-like-gavin" },
     { "path": "deploy/deployer" },
     { "path": "deploy/email-classifier" },
     { "path": "deploy/image-policy" },

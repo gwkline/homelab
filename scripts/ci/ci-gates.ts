@@ -1210,6 +1210,7 @@ const scopeFixtures: readonly [
       workspaces: [
         "apps/console",
         "apps/knowledge",
+        "apps/write-like-gavin",
         "deploy/deployer",
         "packages/api",
         "packages/domain",

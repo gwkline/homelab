@@ -8,6 +8,7 @@
     "apps/knowledge-embedder",
     "apps/photos",
     "apps/work-ssd-headroom",
+    "apps/write-like-gavin",
     "deploy/email-classifier",
     "deploy/image-policy",
     "deploy/work-docker-vm",

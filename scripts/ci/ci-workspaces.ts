@@ -292,11 +292,13 @@ const manifestDriftInputs = [
   "work-ssd-headroom",
   "work-t3code",
   "work-t3code-desktop",
+  "write-like-gavin",
 ].flatMap((base) => [`deploy/${base}/base`, `deploy/${base}/manifests.ts`]);
 const consumers: readonly (readonly [string, readonly string[]])[] = [
   ["deploy/console", [consoleWorkspace, "packages/k8s"]],
   ["deploy/longhorn", ["scripts/ci", "tools/host-ops"]],
   ["models/email-classifier/fetch", ["apps/email-triage"]],
+  ["apps/knowledge/server", ["apps/write-like-gavin"]],
   ...manifestDriftInputs.map((input) => [input, ["scripts/ci"]] as const),
   ...["deploy/postgres/base", "deploy/postgres/manifests.ts"].map(
     (input) => [input, ["scripts/ci", "tools/apps-iac"]] as const

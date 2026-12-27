@@ -85,6 +85,14 @@
         "effect": "4.2.1",
       },
     },
+    "apps/write-like-gavin": {
+      "name": "@homelab/write-like-gavin",
+      "version": "0.1.0",
+      "dependencies": {
+        "@homelab/domain": "workspace:*",
+        "effect": "4.2.1",
+      },
+    },
     "deploy/email-classifier": {
       "name": "@homelab/email-classifier-ops",
       "version": "0.1.0",
@@ -534,6 +542,8 @@
     "@homelab/work-docker-vm": ["@homelab/work-docker-vm@workspace:deploy/work-docker-vm"],
 
     "@homelab/work-ssd-headroom": ["@homelab/work-ssd-headroom@workspace:apps/work-ssd-headroom"],
+
+    "@homelab/write-like-gavin": ["@homelab/write-like-gavin@workspace:apps/write-like-gavin"],
 
     "@huggingface/jinja": ["@huggingface/jinja@0.5.13", "", {}, "sha512-jM17MqFily1iyT/1LD3r5w8/CZiyapVB0+7vOw48PfVtzyKsXStmHE4jVTyDAD05Tqv3un1xrS9ILUU1ugQAYQ=="],
 
