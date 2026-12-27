@@ -10,6 +10,7 @@ import {
   all,
   effectivePodRequests,
   fitsNode,
+  isNodeHealthTaint,
   matchesRequiredNodeAffinity,
 } from "./scheduling-pod.ts";
 import type { Resources } from "./scheduling-pod.ts";
@@ -236,6 +237,9 @@ const modelWorkloads = (
       ];
     });
 
+const isDown = (host: SchedulingHost) =>
+  host.ready === false || host.observed?.reachable === false;
+
 const hostAvailability = (
   host: SchedulingHost,
   excluded: string | null,
@@ -254,14 +258,11 @@ const hostAvailability = (
   ) {
     return null;
   }
-  if (
-    !recovering &&
-    (host.ready === false || host.observed.reachable === false)
-  ) {
+  if (!recovering && isDown(host)) {
     return false;
   }
   return (host.ready === true && host.observed.reachable === true) ||
-    (recovering && (host.ready === false || host.observed.reachable === false))
+    (recovering && isDown(host))
     ? true
     : null;
 };
@@ -463,11 +464,21 @@ const search = (
 const plan = (
   models: readonly Model[],
   daemons: readonly Model[],
-  hosts: readonly SchedulingHost[],
+  observedHosts: readonly SchedulingHost[],
   excluded: string | null,
   recovering: boolean,
   limit: number
 ) => {
+  const hosts = recovering
+    ? observedHosts.map((host) =>
+        isDown(host)
+          ? {
+              ...host,
+              taints: host.taints.filter(({ key }) => !isNodeHealthTaint(key)),
+            }
+          : host
+      )
+    : observedHosts;
   const headroom = new Map(
     hosts
       .filter((host) => hostAvailability(host, excluded, recovering) === true)
@@ -666,11 +677,7 @@ const scenario = (
   const recovery =
     valid &&
     placement.kind === "indeterminate" &&
-    hosts.some(
-      (host) =>
-        host.intent.id !== excluded &&
-        (host.ready === false || host.observed?.reachable === false)
-    )
+    hosts.some((host) => host.intent.id !== excluded && isDown(host))
       ? plan(models, daemons, hosts, excluded, true, limit).placement
       : undefined;
   const fit = placementFit(placement);

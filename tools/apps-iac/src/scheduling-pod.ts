@@ -4,6 +4,10 @@ import { entries, fields } from "./durability.ts";
 import type { KubeObject } from "./objects.ts";
 import type { SchedulingHost } from "./scheduling.ts";
 
+export const isNodeHealthTaint = (key: unknown) =>
+  key === "node.kubernetes.io/not-ready" ||
+  key === "node.kubernetes.io/unreachable";
+
 export type Resources = Readonly<Record<string, number>>;
 type Fields = Readonly<Record<string, unknown>>;
 

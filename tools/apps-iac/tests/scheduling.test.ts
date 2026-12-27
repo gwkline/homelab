@@ -208,6 +208,38 @@ describe("read-only N-1 capacity", () => {
     expect(report.hostLoss[1]?.recoveryPlacement).toBeUndefined();
   });
 
+  it("clears only node-health taints when simulating an offline host's recovery", () => {
+    const offline = host(worker, 1, 4096, {
+      ready: false,
+      taints: [
+        { effect: "NoSchedule", key: "node.kubernetes.io/not-ready" },
+        { effect: "NoExecute", key: "node.kubernetes.io/unreachable" },
+      ],
+    });
+    const objects = [deployment()];
+    const healthy = host(server, 1);
+    const report = analyzeClusterCapacity({
+      hosts: [healthy, offline],
+      objects,
+    });
+    expect(report.current.schedulability).toBe("does-not-fit");
+    expect(report.current.recoveryPlacement).toMatchObject({
+      kind: "witness",
+      replicas: [{ hostId: worker }, { hostId: server }],
+    });
+    const fenced = {
+      ...offline,
+      taints: [
+        ...offline.taints,
+        { effect: "NoSchedule" as const, key: "dedicated" },
+      ],
+    };
+    expect(
+      analyzeClusterCapacity({ hosts: [healthy, fenced], objects }).current
+        .recoveryPlacement
+    ).toBeUndefined();
+  });
+
   it("rejects fragmented RAM even when total requests fit total CPU and RAM", () => {
     const objects = [deployment("console", 3, { cpu: "1", memory: "2" })];
     const fragmented = [host(server, 2, 3), host(worker, 2, 3)];
