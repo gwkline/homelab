@@ -102,7 +102,8 @@ describe("rebuild-check parsers", () => {
 const checkCluster = (
   phase: "all" | "cluster" | "manual",
   workloads = "Deployment/agents/console 1 1|\n",
-  hostnames = "node1"
+  hostnames = "node1",
+  externalSecrets = "ExternalSecret/agents/github-token True\n"
 ) =>
   Effect.gen(function* checkClusterProgram() {
     const nowIso = new Date().toISOString();
@@ -204,7 +205,7 @@ const checkCluster = (
               command: "kubectl",
               exitCode: 0,
               stderr: "",
-              stdout: "ExternalSecret/agents/github-token True\n",
+              stdout: externalSecrets,
             });
           }
           if (joined.includes("pg-primary")) {
@@ -325,6 +326,23 @@ describe("runRebuildCheck", () => {
         "Deployment/agents/console 1 |\n"
       );
       expect(outcome.exitCode).toBe(1);
+    })
+  );
+
+  it.effect("only warns about the optional search token", () =>
+    Effect.gen(function* () {
+      for (const [name, exitCode] of [
+        ["knowledge-search-token", 0],
+        ["knowledge-api-token", 1],
+      ] as const) {
+        const outcome = yield* checkCluster(
+          "cluster",
+          undefined,
+          undefined,
+          `ExternalSecret/agents/${name} False\n`
+        );
+        expect(outcome.exitCode).toBe(exitCode);
+      }
     })
   );
 });

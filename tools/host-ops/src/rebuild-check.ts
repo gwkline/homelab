@@ -35,6 +35,9 @@ const AWAITS_OPERATOR: Readonly<Record<string, string>> = {
     "needs its model (deploy/email-classifier/README.md)",
 };
 
+// Its 1Password item is optional and every consumer starts without the Secret.
+const OPTIONAL_EXTERNAL_SECRET = "ExternalSecret/agents/knowledge-search-token";
+
 interface HttpsTarget {
   readonly ingress: string;
   readonly namespace: string;
@@ -472,6 +475,8 @@ const checkImageAdmissionAndEso = (rec: CheckRecorder, repoRoot: string) =>
       const [obj = "", state = ""] = trimmed.split(/\s+/u);
       if (state === "True") {
         rec.ok(`${obj} Ready`);
+      } else if (obj === OPTIONAL_EXTERNAL_SECRET) {
+        rec.warn(`${obj} not Ready: optional (docs/secrets-inventory.md)`);
       } else {
         rec.bad(`${obj} not Ready (${state || "no status"})`);
       }
