@@ -1,6 +1,7 @@
 import { TimeSeriesChart } from "@homelab/design/TimeSeriesChart";
 import { Layer } from "effect";
 import { Command, Component, Router } from "effect/ui";
+import type { Html } from "effect/ui/html";
 
 import { readQuery } from "../data/reading.ts";
 import { AppRoute } from "../registry/routes.ts";
@@ -21,6 +22,17 @@ import {
 } from "./local-disk-projections.ts";
 import { spaceMap } from "./space-map.ts";
 import { formatBytes } from "./storage-number-format.ts";
+
+// The summary already says enough for an available or unconfigured inventory.
+const stateLine = <M>(
+  h: Html.H<M>,
+  state: keyof typeof localDiskStateText | "available" | "unconfigured"
+) =>
+  state === "available" || state === "unconfigured"
+    ? null
+    : h.p
+        .attrs({ role: state === "failed" ? "alert" : "status" })
+        .children(localDiskStateText[state]);
 
 const Page = Def.make({
   init: () => ({ hoverAt: null }),
@@ -70,7 +82,6 @@ const Page = Def.make({
           h.section
             .class("storage-local-disk-content")
             .children(
-              h.h2.children("Host storage details"),
               h.p
                 .attrs({ role: reading.state === "down" ? "alert" : "status" })
                 .children(
@@ -113,16 +124,13 @@ const Page = Def.make({
             : localDiskSummary[inventory.state]
         ),
         h.section.class("storage-local-disk-content").children(
-          h.h2.children("Host storage details"),
-          h.p
-            .attrs({ role: inventory.state === "failed" ? "alert" : "status" })
-            .children(localDiskStateText[inventory.state]),
+          stateLine(h, inventory.state),
           h.details.children(
             h.summary.children("Scope and limits"),
             h.p.children(
               inventory.state === "unconfigured"
-                ? "No host paths are scanned. Physical SSD identity is unsupported. Enabling scans would require reviewed roots, mount boundaries, bounded scans and safe Git object handling."
-                : "Host filesystems can include application data. Adding these readings to volume usage would double count space. Physical SSD identity is unsupported."
+                ? "No host paths are scanned. Physical SSD identity is unsupported."
+                : "Host readings can include app volume data, so don’t add the two. Physical SSD identity is unsupported."
             )
           ),
           inventory.observedAt === null
@@ -155,9 +163,7 @@ const Page = Def.make({
                 .attrs({ "aria-label": "Directory and worktree size history" })
                 .children(
                   h.h3.children("Directory and Git worktree sizes"),
-                  h.p.children(
-                    "Sizes count file lengths and exclude shared Git objects. These files already occupy space on the host."
-                  ),
+                  h.p.children("File sizes, excluding shared Git objects."),
                   h.div.class("storage-sort").children(
                     h.button
                       .attrs({
@@ -260,7 +266,7 @@ const Page = Def.make({
                               .children("Close directory detail")
                           ),
                           h.p.children(
-                            `Observed file size: ${measurementValue(selected)}. This does not measure Git common objects or allocated blocks.`
+                            `Observed file size: ${measurementValue(selected)}. Excludes Git common objects and allocated blocks.`
                           ),
                           TimeSeriesChart(h, {
                             format: formatBytes,

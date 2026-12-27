@@ -21,7 +21,6 @@ import { volumeLink } from "./volume-link.ts";
 const growthCaption = (
   entries: readonly { bytes: number; missing: boolean }[],
   range: string,
-  node: string | undefined,
   unavailable: string | undefined
 ) => {
   if (!entries.length) {
@@ -36,7 +35,7 @@ const growthCaption = (
     return `No volumes have enough history to compare over ${range}.`;
   }
   const growing = entries.filter((entry) => entry.bytes > 0).length;
-  return `${growing} of ${measured} grew over ${range}${missing ? ` · ${missing} without comparison` : ""}${node ? "" : " · Largest increase per volume"}`;
+  return `${growing} of ${measured} grew over ${range}${missing ? ` · ${missing} without comparison` : ""}`;
 };
 
 const usedBytesOf = (sample: StorageObservation | undefined) => {
@@ -102,7 +101,7 @@ const usedEntriesOf = (
   const caption =
     collapsedCount === 0
       ? undefined
-      : `${collapsedCount} shared-disk volumes grouped to avoid double counting · Select for volumes or history`;
+      : `${collapsedCount} shared-disk volumes grouped`;
   return { caption, entries };
 };
 
@@ -134,7 +133,6 @@ const growthEntriesOf = (
   const caption = growthCaption(
     entries,
     range,
-    node,
     ready ? undefined : trendMessageOf(current, status)
   );
   return { caption, entries };

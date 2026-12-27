@@ -12,10 +12,9 @@ export const DeployerSchedule = WorkloadsPageDef.fragment((h) => {
       : "Deployer status unavailable.";
   const label = schedule
     ? `${schedule.paused ? "Paused" : "Scheduled"} · ${schedule.active ? "Sync in progress" : "No sync in progress"}${reading.state === "down" ? " · Last known status" : ""}`
-    : empty;
+    : undefined;
   return h.section.children(
-    h.h2.children("Deployer"),
-    h.p.attr("role", "status").children(label),
+    h.p.attr("role", "status").children(label ? `Deployer: ${label}` : empty),
     reading.data?.queuePending
       ? h.p.children("A rollback is pending. Resume after it finishes.")
       : null,

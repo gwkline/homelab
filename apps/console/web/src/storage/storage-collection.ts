@@ -21,7 +21,7 @@ import { VolumeRows } from "./volume-rows.ts";
 const Page = StoragePageDef;
 
 const stateMessage: Record<StorageSnapshot["state"], string> = {
-  available: "Checks every 30 seconds",
+  available: "",
   denied: "Metrics access denied",
   empty: "Metrics answered, but no observed volume series were returned.",
   failed: "Metrics response failed validation.",
@@ -58,7 +58,12 @@ export const StorageStatus = Page.fragment(
       note =
         transport === "down"
           ? `Stale snapshot · last query ${localTimestamp(snapshot.queriedAt)}`
-          : `${stateMessage[snapshot.state]} · queried ${localTimestamp(snapshot.queriedAt)}`;
+          : [
+              stateMessage[snapshot.state],
+              `Updated ${localTimestamp(snapshot.queriedAt)}`,
+            ]
+              .filter(Boolean)
+              .join(" · ");
       if (
         snapshot.state === "denied" ||
         snapshot.state === "unavailable" ||
@@ -126,17 +131,20 @@ export const StorageCollection = Page.fragment(
       ["namespace", "Namespace"],
       ["claim", "Volume name"],
     ] as const;
-    const trendMessage = trendMessageOf(trends, trendStatus);
+    const comparisonsCurrent =
+      trendStatus !== "down" && trends?.state === "available";
     return h.div.class("storage-results").children(
-      h.p
-        .attrs({
-          role:
-            trends?.state === "denied" || trends?.state === "failed"
-              ? "alert"
-              : "status",
-        })
-        .class("storage-freshness")
-        .children(trendMessage),
+      comparisonsCurrent
+        ? null
+        : h.p
+            .attrs({
+              role:
+                trends?.state === "denied" || trends?.state === "failed"
+                  ? "alert"
+                  : "status",
+            })
+            .class("storage-freshness")
+            .children(trendMessageOf(trends, trendStatus)),
       h.div.class("storage-insight-controls", "storage-sort").children(
         h.label.children(
           "Sort by",

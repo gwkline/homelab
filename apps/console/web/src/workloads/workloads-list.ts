@@ -54,7 +54,15 @@ export const WorkloadsList = <M>(
         .attrs({ "aria-label": "Apps" })
         .children(
           ...sorted.map((group) => {
-            const { displayName, description } = workloadService(group);
+            const { displayName } = workloadService(group);
+            const needsContext =
+              search.sort === "namespace" ||
+              group.name.startsWith("ts-") ||
+              groups.some(
+                (other) =>
+                  other !== group &&
+                  workloadService(other).displayName === displayName
+              );
             return h.li
               .key(identity(group))
               .children(
@@ -64,12 +72,13 @@ export const WorkloadsList = <M>(
                     h.a
                       .attrs({ href: linkTo(group, search) })
                       .children(displayName),
-                    description ? h.span.children(description) : null,
-                    h.span.children(
-                      displayName === group.name
-                        ? group.namespace
-                        : `${group.namespace} · ${group.name}`
-                    )
+                    needsContext
+                      ? h.span.children(
+                          displayName === group.name
+                            ? group.namespace
+                            : `${group.namespace} · ${group.name}`
+                        )
+                      : null
                   ),
                 ReadinessLine(h, group),
                 actionsFor(group)

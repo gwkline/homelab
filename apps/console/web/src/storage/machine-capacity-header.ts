@@ -68,9 +68,7 @@ export const MachineCapacityHeader = StoragePageDef.fragment(
         ? null
         : h.p
             .class("storage-machine-note")
-            .children(
-              `${sharedCount} ${sharedCount === 1 ? "volume reports" : "volumes report"} shared disk capacity. Each estimated disk is counted once.`
-            )
+            .children(`${sharedCount} on shared disks, counted once`)
     );
   }
 );

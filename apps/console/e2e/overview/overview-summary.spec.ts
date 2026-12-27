@@ -101,8 +101,8 @@ test("the Apps tile opens only the apps to check", async ({
   await expect(tile).toContainText("2 to check");
   await tile.click();
   await expect(page).toHaveURL(/attention%3Donly/u);
-  await expect(page.locator("#main")).toContainText("knowledge-ingest");
-  await expect(page.locator("#main")).toContainText("knowledge-embedder");
+  await expect(page.locator("#main")).toContainText("Knowledge Ingest");
+  await expect(page.locator("#main")).toContainText("Knowledge Embedder");
   const apps = page.getByRole("list", { exact: true, name: "Apps" });
   await expect(
     apps.getByRole("link", { exact: true, name: "crashy" })

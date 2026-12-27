@@ -58,9 +58,7 @@ const statusOf = (reading: Reading<LogSearchResult>, submitted: boolean) => {
       ? "No matching logs. Try clearing a filter."
       : `Showing ${length} log ${length === 1 ? "entry" : "entries"} · Newest first`;
   }
-  return submitted
-    ? "Searching logs…"
-    : "Choose filters or search all available logs.";
+  return submitted ? "Searching logs…" : "";
 };
 
 const Results = Page.fragment((h, entries: readonly LogSearchEntry[]) =>
@@ -130,7 +128,7 @@ const Content = Page.make({
         h.p
           .class("log-search-description")
           .children(
-            "Search the last hour of logs in agents and sandbox. Log text is case-sensitive. Up to 100 entries."
+            "Last hour of agents and sandbox · Case-sensitive · Up to 100 entries"
           ),
         h.form
           .attrs({ "aria-label": "Log search", autocomplete: "off" })
@@ -176,11 +174,7 @@ const Content = Page.make({
             label: model.live ? "Pause live feed" : "Start live feed",
             onClick: Message.LiveToggled(),
           }),
-          h.span.children(
-            model.live
-              ? "Refreshing submitted filters every 10 seconds"
-              : "Live feed paused"
-          )
+          model.live ? h.span.children("Refreshing every 10 seconds") : null
         ),
         h.p
           .attrs({ role: failed ? "alert" : "status" })

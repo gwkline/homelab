@@ -301,12 +301,6 @@
   border-top: var(--hairline) solid var(--border);
 }
 
-.activity-objects-label {
-  color: var(--fg-muted);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
-}
-
 .activity-object-chip {
   display: inline-flex;
   align-items: center;
@@ -391,6 +385,10 @@
   gap: var(--s2) var(--s3);
   align-items: center;
   min-width: 0;
+}
+
+.event-severity {
+  min-width: 6rem;
 }
 
 .event-reason {
@@ -609,6 +607,14 @@
     align-self: center;
   }
 
+  .events-row > :empty {
+    display: none;
+  }
+
+  .event-severity {
+    min-width: 0;
+  }
+
   .event-reason {
     flex: 1 1 auto;
     min-width: 0;
@@ -625,4 +631,10 @@
   .event-inspect-btn {
     align-self: center;
   }
+}
+
+.workspace-links[aria-label="Activity views"] {
+  display: flex;
+  gap: var(--s4);
+  margin-block-end: var(--s3);
 }

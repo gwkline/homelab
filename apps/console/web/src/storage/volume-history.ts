@@ -100,9 +100,7 @@ const VolumeCapacity = Page.fragment(
             )
         : h.p.children("Not enough current data to estimate growth."),
       trend?.daysToFull !== null && trend?.daysToFull !== undefined
-        ? h.p.children(
-            "Estimate assumes the same growth rate and uses reported filesystem free space, which may be shared."
-          )
+        ? h.p.children("Assumes steady growth; free space may be shared.")
         : null,
       selectedBackup && pvc.data
         ? h.p.children(
@@ -125,6 +123,7 @@ const VolumeCapacity = Page.fragment(
 const VolumeSource = Page.fragment(
   (
     h,
+    namespace: string,
     machine: string | null | undefined,
     sample: StorageObservation | undefined
   ) =>
@@ -136,7 +135,13 @@ const VolumeSource = Page.fragment(
             })
             .children(machine)
         : "Highest reported usage across machines",
-      sample ? ` · ${snapshotTime(sample.lastObservedAt)}` : null
+      sample ? ` · ${snapshotTime(sample.lastObservedAt)}` : null,
+      " · ",
+      h.a
+        .attrs({
+          href: AppRoute.Namespace.href({ params: { namespace } }),
+        })
+        .children(`Namespace: ${namespace}`)
     )
 );
 
@@ -239,7 +244,7 @@ export const VolumeHistory = Page.fragment(
                 .onMount(focusVolume({}))
                 .children(`${namespace}/${claim}`),
               volume
-                ? VolumeSource(h, machine, sample)
+                ? VolumeSource(h, namespace, machine, sample)
                 : h.p.children(
                     "No current filesystem readings for this volume."
                   )

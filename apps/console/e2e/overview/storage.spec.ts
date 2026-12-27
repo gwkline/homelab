@@ -18,9 +18,7 @@ test("Closing history finds the growth tile after its machine changes", async ({
     .getByRole("region", { name: "Space by app volume" })
     .getByRole("link", { name: /console-data/u });
   await expect(
-    page.getByRole("status").filter({
-      hasText: /Change in space used over 6h|Some changes are unavailable/u,
-    })
+    page.getByRole("link", { name: /over 6h, samples/u }).first()
   ).toBeVisible();
   await page.getByRole("button", { name: "Close detail" }).click();
   await expect(tile).toHaveAttribute("href", /node=server/u);
@@ -59,7 +57,7 @@ test("Storage navigation, URL state, responsive views, themes and accessibility"
   ).toBeVisible();
   await expect(
     page.getByText(/Several can share one physical disk/u)
-  ).toBeVisible();
+  ).toHaveCount(0);
   await expect(
     page
       .getByRole("region", { exact: true, name: "server" })
@@ -74,16 +72,8 @@ test("Storage navigation, URL state, responsive views, themes and accessibility"
     page.getByText("Host storage isn't connected", { exact: true })
   ).toBeVisible();
   await page.getByText("Host storage isn't connected", { exact: true }).click();
-  await expect(
-    page.getByRole("heading", { name: "Host storage details" })
-  ).toBeVisible();
-  await expect(
-    page.getByText(/Unconfigured · no host paths scanned/u)
-  ).toBeVisible();
   await page.getByText("Scope and limits", { exact: true }).click();
-  await expect(
-    page.getByText(/Physical SSD identity is unsupported/u)
-  ).toBeVisible();
+  await expect(page.getByText(/No host paths are scanned/u)).toBeVisible();
   const table = page.getByRole("table", {
     name: /^Application volumes on /u,
   });

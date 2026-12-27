@@ -220,22 +220,14 @@ test("Storage groups duplicate usage without hiding distinct volume usage", asyn
   ).toBeVisible();
   await expect(map.getByRole("link", { name: /cache-data/u })).toBeVisible();
   await expect(map.getByRole("link", { name: /cache-shared/u })).toBeVisible();
-  await expect(
-    page.getByText(
-      "2 volumes report shared disk capacity. Each estimated disk is counted once."
-    )
-  ).toBeVisible();
-  await expect(
-    page.getByText(
-      "3 volumes report shared disk capacity. Each estimated disk is counted once."
-    )
-  ).toBeVisible();
+  await expect(page.getByText("2 on shared disks, counted once")).toBeVisible();
+  await expect(page.getByText("3 on shared disks, counted once")).toBeVisible();
   const table = page.getByRole("table", { name: /^Application volumes on /u });
   await expect(
     table
       .getByRole("row", { name: /console-data/u })
       .getByText("Shared disk", { exact: true })
-  ).toHaveCount(2);
+  ).toHaveCount(1);
   await expect(
     table
       .getByRole("row", { name: /console-distinct/u })
@@ -267,7 +259,7 @@ test("Storage groups duplicate usage without hiding distinct volume usage", asyn
   const card = page
     .locator(".storage-card")
     .filter({ hasText: "agents/console-data" });
-  await expect(card.getByText("Shared disk", { exact: true })).toHaveCount(2);
+  await expect(card.getByText("Shared disk", { exact: true })).toHaveCount(1);
   await expect(
     page.locator(".storage-machine .storage-table-wrap").first()
   ).toBeHidden();
