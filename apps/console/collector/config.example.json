@@ -5,9 +5,9 @@
     "chat-discovery": "https://console.<tailnet>.ts.net",
     "chat-inference": "https://console.<tailnet>.ts.net",
     "executor-health": "https://executor.<tailnet>.ts.net",
-    "t3code-environment": "https://t3code.<tailnet>.ts.net",
-    "t3code-desktop-environment": "https://t3code-desktop.<tailnet>.ts.net",
-    "work-t3code-environment": "https://work-t3code.<tailnet>.ts.net",
-    "work-t3code-desktop-environment": "https://work-t3code-desktop.<tailnet>.ts.net"
+    "t3code-environment": "https://t3code-0.<tailnet>.ts.net",
+    "t3code-desktop-environment": "https://t3code-desktop-0.<tailnet>.ts.net",
+    "work-t3code-environment": "https://work-t3code-0.<tailnet>.ts.net",
+    "work-t3code-desktop-environment": "https://work-t3code-desktop-0.<tailnet>.ts.net"
   }
 }
