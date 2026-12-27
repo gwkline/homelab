@@ -102,4 +102,17 @@ describe("fleet evidence schemas", () => {
       expect(isTimestamp(invalid)).toBe(false);
     }
   });
+
+  it.each(["2026-07-01T13:00:00.123456Z", "2026-07-01T13:00:00.123456789Z"])(
+    "preserves the original precision in evidence timestamp %s",
+    (observedAt) => {
+      const decoded = Result.getOrThrow(
+        decodeObservation({
+          hosts: [{ ...observation, observedAt }],
+          schemaVersion: "1",
+        })
+      );
+      expect(decoded.hosts[0]?.observedAt).toBe(observedAt);
+    }
+  );
 });
