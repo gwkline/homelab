@@ -14,6 +14,7 @@ import {
 } from "effect/http";
 
 import { kubeTransport } from "./action-kube-transport.ts";
+import { callerAuth, callerFrom } from "./auth/caller.ts";
 import { CronJobs, datasetsFrom, Jobs } from "./overview-datasets.ts";
 import { deployFrom, PassConfig, Workloads } from "./overview-deploy.ts";
 import {
@@ -137,23 +138,29 @@ const gather = Effect.gen(function* () {
 
 const evidenceRoute = Layer.unwrap(
   Effect.gen(function* () {
+    const auth = yield* callerAuth;
     // Shared by every open page, so tabs do not multiply cluster reads.
     const context = yield* Effect.context<Effect.Services<typeof gather>>();
     const cached = yield* Effect.cachedWithTTL(
       Effect.provide(gather, context),
       "30 seconds"
     );
+    const respond = cached.pipe(
+      Effect.map((evidence) =>
+        HttpServerResponse.jsonUnsafe(evidence, {
+          headers: { "cache-control": "private, no-store" },
+        })
+      ),
+      Effect.orElseSucceed(() => HttpServerResponse.empty({ status: 503 }))
+    );
     return HttpRouter.use((router) =>
-      router.add(
-        "GET",
-        overviewEvidencePath,
-        cached.pipe(
-          Effect.map((evidence) =>
-            HttpServerResponse.jsonUnsafe(evidence, {
-              headers: { "cache-control": "private, no-store" },
-            })
-          ),
-          Effect.orElseSucceed(() => HttpServerResponse.empty({ status: 503 }))
+      router.add("GET", overviewEvidencePath, (request) =>
+        callerFrom(auth, request.headers).pipe(
+          Effect.matchEffect({
+            onFailure: () =>
+              Effect.succeed(HttpServerResponse.empty({ status: 403 })),
+            onSuccess: () => respond,
+          })
         )
       )
     );

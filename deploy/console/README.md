@@ -55,7 +55,7 @@ Read the export with `EMAIL_CLASSIFIER_FEEDBACK`, or concatenate the one-time PV
 
 ## Overview evidence
 
-`GET /api/overview/evidence` gathers the Overview's capacity, protected-data, deploy and Ingress placement facts with the Console's existing read access, and shares each result for 30 seconds. A source it cannot read shows as unavailable.
+`GET /api/overview/evidence` gathers the Overview's capacity, protected-data, deploy and Ingress placement facts with the Console's existing read access, and shares each result for 30 seconds. It needs a tool token or an allowlisted same-origin tailnet login. A source it cannot read shows as unavailable.
 
 Two facts need something outside the Console:
 
