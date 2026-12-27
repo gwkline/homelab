@@ -203,6 +203,32 @@ describe("offline preview", () => {
     { name: server.id, ready: true },
   ];
 
+  it("withdraws expired survivor claims even when the snapshot was just published", () => {
+    const raw = {
+      ...snapshot,
+      generatedAt: "2026-12-01T10:01:00Z",
+      hosts: [worker, server],
+    };
+    expect(evaluateFleetSnapshot(raw, now + 60_000)).toEqual({
+      snapshot: raw,
+      status: "ok",
+    });
+    const result = evaluateFleetSnapshot(raw, now + 60_001);
+    expect(result.status).toBe("ok");
+    const hosts = result.snapshot?.hosts ?? [];
+    const host = hosts.find(({ id }) => id === worker.id);
+    expect(host).toBeDefined();
+    if (host === undefined) {
+      return;
+    }
+    const impact = simulateOfflineImpact(host, hosts, live);
+    expect(impact.confirmedSurvivors).toEqual([]);
+    expect(impact.unknowns).toContainEqual(
+      expect.objectContaining({ name: "Stale offline assessment" })
+    );
+    expect(impact.assessedAt).toBe(generatedAt);
+  });
+
   it("shows the worker-only mode as single-server risk and preserves co-location", () => {
     const result = simulateOfflineImpact(worker, [worker, server], live);
     expect(result).toEqual(worker.offlineImpact);

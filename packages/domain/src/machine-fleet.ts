@@ -156,6 +156,37 @@ const decodeSnapshot = Schema.decodeUnknownResult(MachineFleetSnapshot, {
   onExcessProperty: "error",
 });
 
+const expired = (timestamp: string, maxAgeSeconds: number, nowMs: number) =>
+  nowMs - DateTime.toEpochMillis(DateTime.makeUnsafe(timestamp)) >
+  maxAgeSeconds * 1000;
+
+const withoutExpiredSurvivors = (
+  host: MachineFleetHost,
+  maxAgeSeconds: number,
+  nowMs: number
+): MachineFleetHost => {
+  const { offlineImpact } = host;
+  if (!expired(offlineImpact.assessedAt, maxAgeSeconds, nowMs)) {
+    return host;
+  }
+  return {
+    ...host,
+    offlineImpact: {
+      ...offlineImpact,
+      confirmedSurvivors: [],
+      unknowns: [
+        ...offlineImpact.unknowns,
+        {
+          kind: "unknown",
+          name: "Stale offline assessment",
+          reason:
+            "The assessment timestamp is older than the published age limit. Previously reported survivors are not confirmed.",
+        },
+      ],
+    },
+  };
+};
+
 export const evaluateFleetSnapshot = (
   raw: unknown,
   nowMs: number
@@ -167,13 +198,18 @@ export const evaluateFleetSnapshot = (
     return { snapshot: null, status: "malformed" };
   }
   const snapshot = result.success;
-  const publishedMs = DateTime.toEpochMillis(
-    DateTime.makeUnsafe(snapshot.generatedAt)
-  );
+  const { generatedAt, hosts, maxAgeSeconds } = snapshot;
+  if (expired(generatedAt, maxAgeSeconds, nowMs)) {
+    return { snapshot, status: "stale" };
+  }
   return {
-    snapshot,
-    status:
-      nowMs - publishedMs > snapshot.maxAgeSeconds * 1000 ? "stale" : "ok",
+    snapshot: {
+      ...snapshot,
+      hosts: hosts.map((host) =>
+        withoutExpiredSurvivors(host, maxAgeSeconds, nowMs)
+      ),
+    },
+    status: "ok",
   };
 };
 
