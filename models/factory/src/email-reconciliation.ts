@@ -473,7 +473,9 @@ const sliceInputBatch = (
     inputJsonl === undefined
       ? []
       : inputJsonl.split(/\r?\n/u).filter((line) => line.trim() !== "");
-  const startOffset = Math.min(existingOffset, allLines.length);
+  // If the file was rotated/replaced with fewer lines than the previous offset,
+  // restart from 0 (ingestTriageLog is idempotent on prediction.id).
+  const startOffset = existingOffset > allLines.length ? 0 : existingOffset;
   const batchLines = allLines.slice(startOffset, startOffset + maxBatchSize);
   const batchJsonl = batchLines.join("\n");
   return {

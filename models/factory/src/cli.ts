@@ -4,6 +4,9 @@
 // Default mode is local no-network dry-run (--dry-run).
 // Live mode requires BOTH --live AND MODEL_FACTORY_OPT_IN=true plus explicit
 // DATABASE_URL and read-only Gmail OAuth credentials.
+import { createHash } from "node:crypto";
+import path from "node:path";
+
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import { layerConfig as postgresLayerConfig } from "@homelab/pg/live";
 import { Config, Console, Effect, FileSystem, Layer, Schema } from "effect";
@@ -51,6 +54,7 @@ const buildCliConfig = (
   argv: readonly string[],
   mode: "dry-run" | "live",
   optIn: boolean,
+  inputPath: string | undefined,
   inputJsonl: string | undefined,
   startHistoryId: string
 ): EmailReconciliationConfig => {
@@ -60,12 +64,19 @@ const buildCliConfig = (
   const from = parseOptionalInt(flagValue(argv, "--from"));
   const currentArtifactId = flagValue(argv, "--current-artifact-id");
   const candidateArtifactId = flagValue(argv, "--candidate-artifact-id");
+  const explicitCursorKey = flagValue(argv, "--cursor-key");
+  const cursorKey =
+    explicitCursorKey ??
+    (inputPath === undefined
+      ? undefined
+      : `email-classifier:input:${createHash("sha256").update(path.resolve(inputPath)).digest("hex").slice(0, 12)}`);
   const runId = flagValue(argv, "--run-id");
 
   return {
     ...(asOf === undefined ? {} : { asOf }),
     ...(candidateArtifactId === undefined ? {} : { candidateArtifactId }),
     ...(currentArtifactId === undefined ? {} : { currentArtifactId }),
+    ...(cursorKey === undefined ? {} : { cursorKey }),
     ...(from === undefined ? {} : { from }),
     ...(startHistoryId === "" ? {} : { gmailHistoryId: startHistoryId }),
     ...(horizonDays === undefined ? {} : { horizonDays }),
@@ -121,6 +132,7 @@ export const runCli = (argv: readonly string[]) =>
       argv,
       mode,
       optIn,
+      inputPath,
       inputJsonl,
       startHistoryId
     );
