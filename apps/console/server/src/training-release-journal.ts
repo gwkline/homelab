@@ -10,9 +10,11 @@ export const previousVerified = (
   sql: Postgres["Service"]["sql"],
   current: string
 ) =>
-  sql`SELECT from_id FROM console_training_releases
-    WHERE result = 'applied' AND to_id = ${current}
-    ORDER BY at DESC, operation_id DESC LIMIT 1`.pipe(
+  sql`SELECT r.from_id FROM console_training_releases r
+    JOIN model_artifacts_public a ON a.artifact_id = r.from_id
+    WHERE r.result = 'applied' AND r.action = 'promote' AND r.to_id = ${current}
+      AND a.task_id = 'email-classifier' AND a.stage = 'promote'
+    ORDER BY r.at DESC, r.operation_id DESC LIMIT 1`.pipe(
     Effect.flatMap(decodeJournal),
     Effect.map((rows) => rows[0]?.from_id ?? null)
   );

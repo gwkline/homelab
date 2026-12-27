@@ -285,6 +285,9 @@ it.skipIf(!database)(
       });
       expect(await production(change(rollback))).toBe("applied");
       expect(version).toBe("mock-v1");
+      expect(await production(read)).toMatchObject({
+        releases: [{ previousRunId: null, servingRunId: "current" }],
+      });
     } finally {
       server.close();
       await once(server, "close");
