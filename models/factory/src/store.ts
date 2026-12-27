@@ -120,15 +120,6 @@ export const makePostgresOutcomeStore = Effect.gen(
           Effect.flatMap(decodePredictions),
           Effect.map(contents)
         ),
-      recordDraftEdit: (edit) =>
-        encodeEdit(edit).pipe(
-          Effect.flatMap(
-            (data) =>
-              sql`INSERT INTO model_draft_edits (id, data) VALUES (${edit.id}, ${data}::jsonb)
-          ON CONFLICT (id) DO NOTHING RETURNING id`
-          ),
-          Effect.map((rows) => rows.length === 1)
-        ),
       overrideOutcome: (outcome) =>
         encodeOutcome(outcome).pipe(
           Effect.flatMap(
@@ -137,6 +128,15 @@ export const makePostgresOutcomeStore = Effect.gen(
           ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data`
           ),
           Effect.asVoid
+        ),
+      recordDraftEdit: (edit) =>
+        encodeEdit(edit).pipe(
+          Effect.flatMap(
+            (data) =>
+              sql`INSERT INTO model_draft_edits (id, data) VALUES (${edit.id}, ${data}::jsonb)
+          ON CONFLICT (id) DO NOTHING RETURNING id`
+          ),
+          Effect.map((rows) => rows.length === 1)
         ),
       recordOutcome: (outcome) =>
         encodeOutcome(outcome).pipe(
@@ -272,6 +272,18 @@ export const makeInMemoryOutcomeStore = Effect.gen(
               )
           )
         ),
+      overrideOutcome: Effect.fnUntraced(function* overrideOutcome(input) {
+        const record = yield* Schema.decodeUnknownEffect(OutcomeSchema)(input);
+        const { predictions } = yield* Ref.get(ref);
+        yield* ensure(
+          record.predictionId,
+          predictions.has(record.predictionId)
+        );
+        yield* Ref.update(ref, (state) => ({
+          ...state,
+          outcomes: put(state.outcomes, record.predictionId, record),
+        }));
+      }),
       recordDraftEdit: Effect.fnUntraced(function* recordDraftEdit(input) {
         const record =
           yield* Schema.decodeUnknownEffect(DraftEditSchema)(input);
@@ -285,18 +297,6 @@ export const makeInMemoryOutcomeStore = Effect.gen(
             ? [false, state]
             : [true, { ...state, edits: put(state.edits, record.id, record) }]
         );
-      }),
-      overrideOutcome: Effect.fnUntraced(function* overrideOutcome(input) {
-        const record = yield* Schema.decodeUnknownEffect(OutcomeSchema)(input);
-        const { predictions } = yield* Ref.get(ref);
-        yield* ensure(
-          record.predictionId,
-          predictions.has(record.predictionId)
-        );
-        yield* Ref.update(ref, (state) => ({
-          ...state,
-          outcomes: put(state.outcomes, record.predictionId, record),
-        }));
       }),
       recordOutcome: Effect.fnUntraced(function* recordOutcome(input) {
         const record = yield* Schema.decodeUnknownEffect(OutcomeSchema)(input);

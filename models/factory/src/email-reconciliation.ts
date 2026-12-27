@@ -1,4 +1,6 @@
 // oxlint-disable max-classes-per-file -- Config error and pipeline result types belong to one operational module.
+import { randomBytes } from "node:crypto";
+
 import { Clock, Duration, Effect, Schema } from "effect";
 
 import {
@@ -595,6 +597,9 @@ const buildNextCursor = (params: {
   };
 };
 
+const nextLockOwner = (runId: string): string =>
+  `${runId}:${randomBytes(12).toString("hex")}`;
+
 export const runEmailReconciliation = Effect.fn(
   "ModelFactory.runEmailReconciliation"
 )(function* runEmailReconciliation(
@@ -642,7 +647,7 @@ export const runEmailReconciliation = Effect.fn(
   const stateStore = yield* ReconciliationStateStore;
 
   const isDryRun = config.mode === "dry-run";
-  const lockOwner = `${runId}:${crypto.randomUUID()}`;
+  const lockOwner = nextLockOwner(runId);
   let lockAcquired = false;
 
   if (!isDryRun) {
