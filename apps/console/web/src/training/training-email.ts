@@ -28,13 +28,8 @@ export const LabelQueue = (
   const open = queue.filter((item) => !model.labeled.includes(item.id));
   return h.section.attrs({ "aria-labelledby": "training-queue" }).children(
     h.h2.attrs({ id: "training-queue" }).children("Low-confidence emails"),
-    h.p
-      .class("muted")
-      .children(
-        "Review an email to classify it again, then correct the label if it is wrong. Only corrections are saved."
-      ),
     open.length === 0
-      ? h.p.children("No emails are waiting for a label.")
+      ? h.p.children("No emails to review.")
       : h.ul.class("training-queue").children(
           open.map(({ confidence, id, predictedLabel, ...email }) =>
             h.li.key(id).children(
@@ -90,11 +85,6 @@ const Feedback = (
   }
   return h.div.class("training-feedback").children(
     h.h3.children("Was this wrong?"),
-    h.p
-      .class("muted")
-      .children(
-        "Flagging saves the email text and corrected label for training."
-      ),
     h.div.class("training-actions").children(
       Choice(h, {
         choices: [
@@ -169,9 +159,6 @@ export const EmailPlayground = (
     h.h2
       .attrs({ id: "training-email", tabindex: "-1" })
       .children("Classify an email"),
-    h.p
-      .class("muted")
-      .children("Try an email without sending it or changing your inbox."),
     h.form
       .class("training-stack")
       .on("submit", () => Messages.Classify(), { preventDefault: true })

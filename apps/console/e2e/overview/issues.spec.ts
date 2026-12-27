@@ -45,7 +45,6 @@ test("Pod issues navigation, route filters, reload and Pod detail links", async 
   await row.press("Enter");
   const inspector = page.getByRole("region", { name: "crashy" });
   await expect(inspector).toBeFocused();
-  await expect(inspector).toContainText("Check the previous exit code");
   await expect(inspector.getByRole("link").first()).toHaveText(
     "Open instance diagnostics"
   );

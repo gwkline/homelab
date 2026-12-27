@@ -77,7 +77,7 @@ it.live("shows albums, then one album's photos under its name", () =>
     const list = yield* render({ search: { view: "albums" } });
     assert.include(list, "Family");
     assert.include(list, "5 items");
-    assert.include(list, "Empty");
+    assert.include(list, "0 items");
     const one = yield* render({
       search: { album: fixtureId("album", 1) },
     });

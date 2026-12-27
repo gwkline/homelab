@@ -164,11 +164,7 @@ test("missing and denied pod details stay distinct from a healthy absence", asyn
     page.getByRole("link", { name: "Back to namespace pods" })
   ).toHaveAttribute("href", "/pods?namespace=sandbox");
   await page.goto(`${deniedConsole.url}/pods/sandbox/panel`);
-  await expect(
-    page.getByText(
-      "Pod detail is unavailable because the watch has no current pod record."
-    )
-  ).toBeVisible();
+  await expect(page.getByText("Pod details are unavailable.")).toBeVisible();
   await expect(
     page.getByRole("heading", { exact: true, name: "panel" })
   ).toBeVisible();
