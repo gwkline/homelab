@@ -1,6 +1,7 @@
+import { it } from "@effect/vitest";
 import { AskModelOption, AskModelsResult } from "@homelab/api/ask";
-import { Schema } from "effect";
-import { describe, expect, it } from "vitest";
+import { Effect, Schema } from "effect";
+import { describe, expect } from "vitest";
 
 import {
   availabilityMessage,
@@ -28,40 +29,46 @@ const reading = (
 });
 
 describe("Chat inference status", () => {
-  it("decodes the model inventory on both sides of a rolling upgrade", () => {
-    const discoveryStatus = Schema.optional(
-      Schema.Literals([
-        "listed",
-        "unreachable",
-        "rejected",
-        "unsupported",
-        "invalid",
-        "error",
-        "unconfigured",
-      ])
-    );
-    const decodeLegacy = Schema.decodeUnknownSync(
-      Schema.Struct({
-        homelabStatus: discoveryStatus,
-        macConfigured: Schema.Boolean,
-        macOnline: Schema.Boolean,
-        macStatus: discoveryStatus,
-        models: Schema.Array(AskModelOption),
+  it.effect(
+    "decodes the model inventory on both sides of a rolling upgrade",
+    () =>
+      Effect.gen(function* () {
+        const discoveryStatus = Schema.optional(
+          Schema.Literals([
+            "listed",
+            "unreachable",
+            "rejected",
+            "unsupported",
+            "invalid",
+            "error",
+            "unconfigured",
+          ])
+        );
+        const decodeLegacy = Schema.decodeUnknownEffect(
+          Schema.Struct({
+            homelabStatus: discoveryStatus,
+            macConfigured: Schema.Boolean,
+            macOnline: Schema.Boolean,
+            macStatus: discoveryStatus,
+            models: Schema.Array(AskModelOption),
+          })
+        );
+        const legacy = reading({
+          homelabStatus: "unsupported",
+          macStatus: "unconfigured",
+        }).data;
+        expect(
+          yield* decodeLegacy({
+            ...legacy,
+            homelabHealth: "healthy",
+            macHealth: "unconfigured",
+          })
+        ).toEqual(legacy);
+        expect(
+          yield* Schema.decodeUnknownEffect(AskModelsResult)(legacy)
+        ).toEqual(legacy);
       })
-    );
-    const legacy = reading({
-      homelabStatus: "unsupported",
-      macStatus: "unconfigured",
-    }).data;
-    expect(
-      decodeLegacy({
-        ...legacy,
-        homelabHealth: "healthy",
-        macHealth: "unconfigured",
-      })
-    ).toEqual(legacy);
-    expect(Schema.decodeUnknownSync(AskModelsResult)(legacy)).toEqual(legacy);
-  });
+  );
   it.each(["unreachable", "rejected", "error", "invalid"] as const)(
     "%s is presented as unavailable and keeps the model",
     (status) => {

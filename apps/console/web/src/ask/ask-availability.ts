@@ -80,7 +80,7 @@ export const availabilityMessage = (
     case "unconfigured": {
       return null;
     }
-    case undefined: {
+    default: {
       const status = source === "mac" ? data?.macStatus : data?.homelabStatus;
       if (data === null || status === "listed" || status === "unconfigured") {
         return null;

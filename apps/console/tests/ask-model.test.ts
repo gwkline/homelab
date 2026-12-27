@@ -64,7 +64,6 @@ it.effect(
       });
     })
 );
-
 it.effect(
   "routes default, configured and discovered models to their own backends",
   () =>
@@ -181,7 +180,6 @@ it.effect(
       ]);
     })
 );
-
 it.effect(
   "retains configured models on timeout and unsupported discovery, and falls back on an empty successful list",
   () =>
@@ -205,11 +203,10 @@ it.effect(
           return stalled.promise;
         })
         .mockImplementation(() => Promise.resolve(Response.json({ data: [] })));
+      const choices = [{ message: { content: "pong" } }];
       const fetcher: typeof fetch = (url, options) =>
         options?.method === "POST"
-          ? Promise.resolve(
-              Response.json({ choices: [{ message: { content: "pong" } }] })
-            )
+          ? Promise.resolve(Response.json({ choices }))
           : discover(url, options);
       const registry = yield* makeAskModelRegistry(
         { endpoint, model: "local", models: " other-local, local " },
@@ -255,7 +252,6 @@ it.effect(
       });
     })
 );
-
 it.effect("rejects malformed replies and invalid configuration", () =>
   Effect.gen(function* () {
     const fetcher = vi
