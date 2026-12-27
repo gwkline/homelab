@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Personal desk</title>
+  </head>
+  <body>
+    <main class="personal-desk">
+      <a href="/">← Console</a>
+      <h1>Personal desk</h1>
+      <p id="access" role="status" aria-live="polite">Checking access…</p>
+      <section id="desk" hidden aria-labelledby="new-heading">
+        <p class="notice">
+          Manual only. Items stay in this tab and disappear when it closes or
+          reloads. Nothing is synced or sent.
+        </p>
+        <h2 id="new-heading">Add an item</h2>
+        <form id="item-form">
+          <label for="title">Title</label>
+          <input
+            id="title"
+            name="title"
+            maxlength="160"
+            required
+            autocomplete="off"
+          />
+          <label for="kind">Kind</label>
+          <select id="kind" name="kind">
+            <option>Decision</option>
+            <option>Commitment</option>
+            <option>Deadline</option>
+            <option>Delegated</option>
+          </select>
+          <label for="status">Status</label>
+          <select id="status" name="status">
+            <option>Open</option>
+            <option>Waiting</option>
+            <option>Done</option>
+          </select>
+          <label for="due">Due date (optional)</label>
+          <input id="due" name="due" type="date" />
+          <button class="button button--primary button--sm" type="submit">
+            Add item
+          </button>
+        </form>
+        <h2>Your items</h2>
+        <p id="empty">No items in this tab yet.</p>
+        <ul id="items" aria-live="polite"></ul>
+      </section>
+    </main>
+    <script type="module" src="/src/personal/manual-desk.ts"></script>
+  </body>
+</html>

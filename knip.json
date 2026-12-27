@@ -25,6 +25,8 @@
         "e2e/runtime/*.ts",
         "e2e/parity/*.ts",
         "e2e/overview/*.ts",
+        "e2e/personal/*.ts",
+        "web/src/personal/*.ts",
         "server/src/feeds/**/*.test.ts"
       ],
       "ignoreBinaries": ["vite"],

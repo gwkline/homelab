@@ -1,4 +1,3 @@
-// Production and fixture entries share one server assembly.
 import { createServer } from "node:http";
 import nodePath from "node:path";
 
@@ -42,6 +41,7 @@ import type { LogSearchService } from "./logs/log-search.ts";
 import { MachinesState } from "./machines-state.ts";
 import { modelsLive, modelsRpcLayer } from "./models-rpc.ts";
 import { namespacesRpc } from "./namespaces-rpc.ts";
+import { personalDeskRoutes } from "./personal/desk-route.ts";
 import { photosRoutes } from "./photos/immich-route.ts";
 import { ImmichLive } from "./photos/immich-upstream.ts";
 import { PodLogsRpcHandlers } from "./pod-logs-rpc.ts";
@@ -182,7 +182,6 @@ const healthRoutes = (
     // The request marker is route-specific, so provide exactly MachinesState.
   ).pipe(HttpRouter.provideRequest(fold));
 
-// Close dependencies before serve; route markers require the visible output union.
 const consoleLayer = (
   fold: Layer.Layer<MachinesState, Config.ConfigError | KubernetesError>,
   localDiskSource: LocalDiskSource,
@@ -207,6 +206,7 @@ const consoleLayer = (
     healthRoutes(fold),
     actionRoutes,
     photosRoutes(immich),
+    personalDeskRoutes,
     staticRoutes,
     tailnetHandshakeAuth,
     services,

@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./personal-scope": "./src/personal-scope.ts",
     "./machine": "./src/machine.ts",
     "./pod": "./src/pod.ts",
     "./quantity": "./src/quantity.ts",
