@@ -810,7 +810,10 @@ export const runEmailReconciliation = Effect.fn(
       cursorKey,
       existingCursor,
       finalResolved,
-      gmailHistoryId: fetchedGmailHistoryId ?? config.gmailHistoryId,
+      gmailHistoryId:
+        fetchedGmailHistoryId ??
+        existingCursor?.gmailHistoryId ??
+        config.gmailHistoryId,
       nextOffset,
       now,
       runId,
