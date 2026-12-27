@@ -6,6 +6,7 @@ import type {
 import { StatusDot } from "@homelab/design/Status";
 import type { Machine } from "@homelab/domain/machine";
 import { machineState } from "@homelab/domain/machine";
+import type { MachineFleetHost } from "@homelab/domain/machine-fleet";
 import type { Html } from "effect/ui/html";
 
 import { statusDataOf } from "./machines-page-def.ts";
@@ -46,6 +47,25 @@ const readinessKind = (unready: readonly Machine[], total: number) => {
     return "danger";
   }
   return unready.length > 0 || total === 0 ? "unknown" : "ok";
+};
+
+export const PendingEnrollment = <M>(
+  h: Html.H<M>,
+  hosts: readonly MachineFleetHost[],
+  machines: readonly Machine[]
+) => {
+  const registered = new Set(machines.map(({ name }) => name));
+  const pending = hosts.filter(
+    ({ enrollment, id }) => enrollment === "pending" && !registered.has(id)
+  );
+  return pending.length === 0
+    ? null
+    : h.p
+        .class("fleet-notice")
+        .children(
+          StatusDot(h, "info", "Pending enrollment"),
+          `: ${pending.map(({ id }) => id).join(", ")}`
+        );
 };
 
 export const MachinesSummary = <M>(

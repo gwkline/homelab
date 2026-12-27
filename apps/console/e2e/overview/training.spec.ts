@@ -10,6 +10,7 @@ test("an operator labels, classifies and drafts from Training", async ({
   console,
   page,
 }, testInfo) => {
+  test.skip(aggregateMode, "Uses the original Training fixture");
   await page.setExtraHTTPHeaders(operator);
   await page.setViewportSize({ height: 900, width: 1280 });
   await page.goto(`${console.url}/training`);
@@ -61,6 +62,7 @@ test("an operator confirms promotion and rollback", async ({
   console,
   page,
 }) => {
+  test.skip(aggregateMode, "Uses the original Training fixture");
   await page.setExtraHTTPHeaders(operator);
   await page.goto(`${console.url}/training`);
   await page.getByRole("button", { name: "Promote fixture-v5" }).click();
@@ -80,6 +82,7 @@ test("a viewer sees Training without release or feedback controls", async ({
   console,
   page,
 }) => {
+  test.skip(aggregateMode, "Uses the original Training fixture");
   await page.setExtraHTTPHeaders(viewer);
   await page.setViewportSize({ height: 844, width: 390 });
   await page.goto(`${console.url}/training`);
@@ -94,4 +97,43 @@ test("a viewer sees Training without release or feedback controls", async ({
   expect(
     await page.locator("body").evaluate((body) => body.scrollWidth)
   ).toBeLessThanOrEqual(390);
+});
+
+// slop: Playwright selects the synthetic production composition at the test entry.
+const aggregateMode = process.env.CONSOLE_TRAINING_ENABLED === "true";
+
+test("aggregate outcomes show a matched window without invented loss", async ({
+  console,
+  page,
+}, testInfo) => {
+  test.skip(!aggregateMode, "Requires a seeded synthetic Training database");
+  await page.setExtraHTTPHeaders(operator);
+  const capture = async (width: number, height: number, name: string) => {
+    await page.setViewportSize({ height, width });
+    await page.goto(`${console.url}/training`);
+    await expect(
+      page.getByRole("table", { name: "Current vs candidate" })
+    ).toBeVisible();
+    await expect(
+      page.getByText("Manual corrections consumed: 2")
+    ).toBeVisible();
+    await expect(
+      page.getByText("No training loss was reported for reconciliation.")
+    ).toBeVisible();
+    await expect(
+      page.getByText("Release controller is not configured.")
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Promote/u })).toHaveCount(
+      0
+    );
+    expect(
+      await page.locator("body").evaluate((body) => body.scrollWidth)
+    ).toBeLessThanOrEqual(width);
+    await page.screenshot({
+      fullPage: true,
+      path: testInfo.outputPath(`training-${name}.png`),
+    });
+  };
+  await capture(1280, 900, "desktop");
+  await capture(390, 844, "mobile");
 });

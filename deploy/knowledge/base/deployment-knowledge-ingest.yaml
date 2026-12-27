@@ -16,106 +16,104 @@ spec:
         app: knowledge-ingest
     spec:
       automountServiceAccountToken: false
-      tolerations:
-        - key: node.kubernetes.io/not-ready
-          operator: Exists
-          effect: NoExecute
-          tolerationSeconds: 30
-        - key: node.kubernetes.io/unreachable
-          operator: Exists
-          effect: NoExecute
-          tolerationSeconds: 30
-      securityContext:
-        seccompProfile:
-          type: RuntimeDefault
       containers:
-        - name: knowledge-ingest
-          image: ghcr.io/gwkline/homelab/knowledge:latest
-          command: ["/usr/local/bin/knowledge", "ingest"]
+        - command:
+            - /usr/local/bin/knowledge
+            - ingest
           env:
             - name: KNOWLEDGE_INGEST_DATABASE_URL
               valueFrom:
                 secretKeyRef:
-                  name: knowledge-db
                   key: databaseUrl
-            # The github-token PAT, for private git sources; used for clone/fetch only.
+                  name: knowledge-db
             - name: GIT_SOURCE_TOKEN_FILE
               value: /secrets-github/token
             - name: KNOWLEDGE_INGEST_TOKEN_FILE
               value: /secrets/token
             - name: KNOWLEDGE_INGEST_CLAIM_BATCH
               value: "1"
-            # Semantic search: the in-cluster embedder sidecar. The model
-            # string is the tag stored on every chunk this service embeds
-            # and must match the sidecar's served model exactly.
             - name: KNOWLEDGE_EMBEDDING_PROVIDER
               value: openai
             - name: KNOWLEDGE_EMBEDDING_BASE_URL
               value: http://knowledge-embedder.agents.svc.cluster.local:8080
             - name: KNOWLEDGE_EMBEDDING_MODEL
               value: BAAI/bge-small-en-v1.5
-            # The sidecar is CPU-bound and single-session: concurrent fp32
-            # batches overlap on it for seconds, and their arenas together
-            # OOM it. One in-flight batch of 8 keeps the peak transient
-            # bounded (attention scores scale batch x heads x seq^2 — a
-            # batch of nine ~500-token chunks measured 1.4GiB RSS locally);
-            # the re-embed backfill drains through the same knobs.
             - name: KNOWLEDGE_EMBEDDING_CONCURRENCY
               value: "1"
             - name: KNOWLEDGE_EMBEDDING_BATCH_SIZE
               value: "8"
             - name: TMPDIR
               value: /tmp/git-cache
-          securityContext:
-            runAsNonRoot: true
-            runAsUser: 1000
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: [ALL]
-          ports:
-            - containerPort: 3100
-              name: http
-          resources:
-            requests:
-              cpu: 50m
-              memory: 128Mi
-            limits:
-              memory: 512Mi
-          volumeMounts:
-            - name: knowledge-token
-              mountPath: /secrets
-              readOnly: true
-            - name: github-token
-              mountPath: /secrets-github
-              readOnly: true
-            - name: git-cache
-              mountPath: /tmp/git-cache
-          readinessProbe:
-            httpGet:
-              path: /readyz
-              port: http
-            periodSeconds: 5
-            timeoutSeconds: 3
+          image: ghcr.io/gwkline/homelab/knowledge:latest
           livenessProbe:
+            periodSeconds: 30
             httpGet:
               path: /healthz
               port: http
-            periodSeconds: 30
+          name: knowledge-ingest
+          ports:
+            - containerPort: 3100
+              name: http
+          readinessProbe:
+            periodSeconds: 5
+            timeoutSeconds: 3
+            httpGet:
+              path: /readyz
+              port: http
+          resources:
+            limits:
+              memory: 512Mi
+            requests:
+              cpu: 50m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 1000
+          volumeMounts:
+            - mountPath: /secrets
+              name: knowledge-token
+              readOnly: true
+            - mountPath: /secrets-github
+              name: github-token
+              readOnly: true
+            - mountPath: /tmp
+              name: tmp
+            - mountPath: /tmp/git-cache
+              name: git-cache
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      tolerations:
+        - effect: NoExecute
+          key: node.kubernetes.io/not-ready
+          operator: Exists
+          tolerationSeconds: 30
+        - effect: NoExecute
+          key: node.kubernetes.io/unreachable
+          operator: Exists
+          tolerationSeconds: 30
       volumes:
         - name: knowledge-token
           secret:
-            secretName: knowledge-api-token
             items:
               - key: token
                 path: token
+            secretName: knowledge-api-token
         - name: github-token
           secret:
-            secretName: github-token
             items:
               - key: token
                 path: token
-        # Blobless bare clones; past the limit the pod is evicted and the
-        # cache rebuilt, rather than filling the node's disk.
-        - name: git-cache
-          emptyDir:
+            secretName: github-token
+        - emptyDir:
+            medium: Memory
+            sizeLimit: 64Mi
+          name: tmp
+        - emptyDir:
             sizeLimit: 2Gi
+          name: git-cache

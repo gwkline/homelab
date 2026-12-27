@@ -23,6 +23,11 @@ test("root opens the live overview and capacity links preserve machine sort", as
   await expect
     .poll(() => websocketUrls)
     .toContain(`${console.url.replace(/^http/u, "ws")}/rpc`);
+  await expect
+    .poll(() =>
+      websocketUrls.filter((url) => url.endsWith("/rpc/overview-evidence"))
+    )
+    .toEqual([`${console.url.replace(/^http/u, "ws")}/rpc/overview-evidence`]);
   expect(websocketUrls).not.toContain(
     `${console.url.replace(/^http/u, "ws")}/rpc/services`
   );

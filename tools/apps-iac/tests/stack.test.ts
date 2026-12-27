@@ -424,22 +424,22 @@ metadata: { name: app, namespace: later }
   );
 
   test.effect(
-    "puts both rendered work-docker watch-token Secrets after their ServiceAccounts",
+    "renders only the desktop Docker watcher ServiceAccount without static tokens",
     () =>
-      Effect.gen(function* watchTokenOrder() {
-        const batches = applyBatches(yield* renderApps()).map((batch) =>
-          batch.map(objectId)
+      Effect.gen(function* watchServiceAccounts() {
+        const objects: readonly KubeObject[] = (yield* renderApps()).flat();
+        const ids = objects.map(objectId);
+        expect(ids).toContain(
+          ":ServiceAccount:agents:work-docker-desktop-watch"
         );
-        for (const name of ["work-docker-watch", "work-docker-desktop-watch"]) {
-          const account = batches.findIndex((batch) =>
-            batch.includes(`:ServiceAccount:agents:${name}`)
-          );
-          const token = batches.findIndex((batch) =>
-            batch.includes(`:Secret:agents:${name}-token`)
-          );
-          expect(account).toBeGreaterThanOrEqual(0);
-          expect(token).toBeGreaterThan(account);
-        }
+        expect(ids).not.toContain(":ServiceAccount:agents:work-docker-watch");
+        expect(
+          objects.filter(
+            (object) =>
+              object.kind === "Secret" &&
+              object["type"] === "kubernetes.io/service-account-token"
+          )
+        ).toEqual([]);
       }),
     RENDER_TIMEOUT
   );

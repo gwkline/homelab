@@ -286,27 +286,6 @@ export const manifests = {
               {
                 env: [
                   {
-                    name: "DOCKER_VM_HOST",
-                    valueFrom: {
-                      configMapKeyRef: {
-                        key: "host",
-                        name: "work-docker-endpoint",
-                      },
-                    },
-                  },
-                  {
-                    name: "DOCKER_HOST",
-                    value: "tcp://$(DOCKER_VM_HOST):2376",
-                  },
-                  {
-                    name: "DOCKER_TLS_VERIFY",
-                    value: "1",
-                  },
-                  {
-                    name: "DOCKER_CERT_PATH",
-                    value: "/docker-client",
-                  },
-                  {
                     name: "WORK_RESOURCE_GUARD",
                     value: "1",
                   },
@@ -383,6 +362,10 @@ export const manifests = {
                     value: "/home/node/.t3/cache/uv",
                   },
                   {
+                    name: "CARGO_HOME",
+                    value: "/home/node/.t3/cache/cargo",
+                  },
+                  {
                     name: "CURSOR_API_KEY",
                     valueFrom: {
                       secretKeyRef: {
@@ -417,6 +400,7 @@ export const manifests = {
                   capabilities: {
                     drop: ["ALL"],
                   },
+                  readOnlyRootFilesystem: true,
                   runAsNonRoot: true,
                   runAsUser: 1000,
                 },
@@ -430,13 +414,12 @@ export const manifests = {
                 },
                 volumeMounts: [
                   {
-                    mountPath: "/docker-client",
-                    name: "docker-client",
-                    readOnly: true,
-                  },
-                  {
                     mountPath: "/data",
                     name: "data",
+                  },
+                  {
+                    mountPath: "/home/node",
+                    name: "home",
                   },
                   {
                     mountPath: "/home/node/.t3",
@@ -446,6 +429,10 @@ export const manifests = {
                     mountPath: "/secrets",
                     name: "work-github-token",
                     readOnly: true,
+                  },
+                  {
+                    mountPath: "/tmp",
+                    name: "tmp",
                   },
                 ],
               },
@@ -459,13 +446,6 @@ export const manifests = {
             },
             terminationGracePeriodSeconds: 60,
             volumes: [
-              {
-                name: "docker-client",
-                secret: {
-                  defaultMode: 288,
-                  secretName: "work-docker-client",
-                },
-              },
               {
                 name: "work-github-token",
                 secret: {
@@ -484,6 +464,14 @@ export const manifests = {
                 persistentVolumeClaim: {
                   claimName: "t3state-work-t3code-ssd",
                 },
+              },
+              {
+                emptyDir: {},
+                name: "home",
+              },
+              {
+                emptyDir: {},
+                name: "tmp",
               },
             ],
           },

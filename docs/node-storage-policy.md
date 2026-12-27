@@ -8,6 +8,10 @@ Work data, personal data, container images and system logs currently share the n
 - Install `bootstrap/journald.conf` to bound persistent system journals to 512 MiB, with a 25 GiB free-space preference, a 64 MiB journal-file bound and a 14-day retention ceiling. This does not control kubelet container logs, Loki data, syslog files, package caches or worktree output. Journal retention is not a filesystem quota and cannot reclaim space held by other writers.
 - For heavy development, provision a larger dedicated work volume or use an explicitly approved remote build/export destination. Preserve both work claims, Git refs/dirty/untracked/ignored files, benchmark results, authentication and T3 continuity during migration; retain the original copy until restore verification. Do not relocate employer data to a personal/cloud destination without approval.
 
+## Replicated storage
+
+A node's disks take Longhorn replicas only after explicit approval, and Work SSDs and NAS originals never do ([deploy/longhorn/README.md](../deploy/longhorn/README.md)).
+
 ## Existing-node activation
 
 Do not rerun the entire bootstrap merely to activate storage settings: it can upgrade k3s/Tailscale and perform other changes. Prepare a maintenance window instead.

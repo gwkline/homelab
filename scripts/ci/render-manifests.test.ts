@@ -14,7 +14,11 @@ import { NodeServices } from "@effect/platform-node";
 import { expect, it } from "@effect/vitest";
 import { Effect } from "effect";
 
+import { manifests as consoleManifests } from "../../deploy/console/manifests.ts";
+import { manifests as emailClassifier } from "../../deploy/email-classifier/manifests.ts";
+import { manifests as emailTriage } from "../../deploy/email-triage/manifests.ts";
 import { manifests as hermes } from "../../deploy/hermes/manifests.ts";
+import { manifests as knowledge } from "../../deploy/knowledge/manifests.ts";
 import { manifests as longhorn } from "../../deploy/longhorn/manifests.ts";
 import {
   canaryNodeImage,
@@ -22,7 +26,10 @@ import {
   manifests as policies,
 } from "../../deploy/policies/manifests.ts";
 import { manifests as postgres } from "../../deploy/postgres/manifests.ts";
+import { manifests as t3codeDesktop } from "../../deploy/t3code-desktop/manifests.ts";
 import { manifests as t3code } from "../../deploy/t3code/manifests.ts";
+import { manifests as workT3codeDesktop } from "../../deploy/work-t3code-desktop/manifests.ts";
+import { manifests as workT3code } from "../../deploy/work-t3code/manifests.ts";
 import type { ManifestBundle } from "./manifest-schema.ts";
 import { bases, renderBase, renderManifests } from "./render-manifests.ts";
 
@@ -297,7 +304,7 @@ spec:
   }
 );
 
-it("configures Longhorn for 2-replica failover with single-node degradation tolerance", () => {
+it("configures Longhorn for 2-replica volumes without unsafe defaults", () => {
   const [sc] = longhorn["storageclass.yaml"];
   expect(sc.kind).toBe("StorageClass");
   expect(sc.metadata.name).toBe("longhorn-replicated");
@@ -328,12 +335,12 @@ it("configures Longhorn for 2-replica failover with single-node degradation tole
   );
   expect(values).toContain("defaultClass: false");
   expect(values).toContain("defaultReplicaCount: 2");
-  expect(values).toContain("replicaSoftAntiAffinity: true");
-  expect(values).toContain("allowVolumeCreationWithDegradedAvailability: true");
+  expect(values).toContain("replicaSoftAntiAffinity: false");
   expect(values).toContain(
-    "nodeDownPodDeletionPolicy: delete-both-statefulset-and-deployment-pod"
+    "allowVolumeCreationWithDegradedAvailability: false"
   );
-  expect(values).toContain("storageOverProvisioningPercentage: 200");
+  expect(values).toContain("nodeDownPodDeletionPolicy: do-nothing");
+  expect(values).toContain("storageOverProvisioningPercentage: 100");
   expect(values).toContain("enabled: false");
 
   const [defaultDeny, internalPolicy, webhookPolicy] = longhorn["netpol.yaml"];
@@ -378,4 +385,134 @@ it("wires hermes and t3code failover readiness without changing existing PVC Sto
 
   const [t3state] = t3code["t3state-pvc.yaml"];
   expect("storageClassName" in t3state.spec).toBe(false);
+});
+
+it("sets readOnlyRootFilesystem and writable emptyDir mounts on first-party app containers", () => {
+  interface ContainerCheck {
+    readonly env?: readonly {
+      readonly name: string;
+      readonly value?: string;
+    }[];
+    readonly name: string;
+    readonly securityContext?: { readonly readOnlyRootFilesystem?: boolean };
+    readonly volumeMounts?: readonly {
+      readonly mountPath: string;
+      readonly name: string;
+    }[];
+  }
+  interface PodSpecCheck {
+    readonly containers?: readonly ContainerCheck[];
+    readonly initContainers?: readonly ContainerCheck[];
+    readonly volumes?: readonly {
+      readonly emptyDir?: Record<string, unknown>;
+      readonly name: string;
+    }[];
+  }
+
+  const podSpecOf = (doc: Record<string, unknown>): PodSpecCheck => {
+    const spec = doc.spec as Record<string, unknown>;
+    const template = (
+      doc.kind === "CronJob"
+        ? (
+            (spec.jobTemplate as Record<string, unknown>).spec as Record<
+              string,
+              unknown
+            >
+          ).template
+        : spec.template
+    ) as Record<string, unknown>;
+    return template.spec as PodSpecCheck;
+  };
+
+  const workloads: readonly {
+    readonly doc: Record<string, unknown>;
+    readonly requiredEmptyDirs: Readonly<Record<string, readonly string[]>>;
+  }[] = [
+    { doc: consoleManifests["deployment.yaml"][0], requiredEmptyDirs: {} },
+    {
+      doc: emailClassifier["deployment.yaml"][0],
+      requiredEmptyDirs: { api: ["/tmp"], gateway: ["/tmp"] },
+    },
+    {
+      doc: emailTriage["cronjob.yaml"][0],
+      requiredEmptyDirs: { triage: ["/tmp"] },
+    },
+    {
+      doc: hermes["statefulset.yaml"][0],
+      requiredEmptyDirs: { hermes: ["/tmp"], "skills-sync": ["/tmp"] },
+    },
+    {
+      doc: knowledge["deployment-knowledge-embedder.yaml"][0],
+      requiredEmptyDirs: { "knowledge-embedder": ["/tmp"] },
+    },
+    {
+      doc: knowledge["deployment-knowledge-ingest.yaml"][0],
+      requiredEmptyDirs: { "knowledge-ingest": ["/tmp", "/tmp/git-cache"] },
+    },
+    {
+      doc: knowledge["deployment-knowledge-retrieval.yaml"][0],
+      requiredEmptyDirs: { "knowledge-retrieval": ["/tmp"] },
+    },
+    {
+      doc: knowledge["cronjob-knowledge-reconcile.yaml"][0],
+      requiredEmptyDirs: {},
+    },
+    {
+      doc: t3code["statefulset.yaml"][0],
+      requiredEmptyDirs: {
+        "skills-sync": ["/tmp"],
+        t3code: ["/home/node", "/tmp"],
+      },
+    },
+    {
+      doc: t3codeDesktop["statefulset.yaml"][0],
+      requiredEmptyDirs: { t3code: ["/home/node", "/tmp"] },
+    },
+    {
+      doc: workT3code["statefulset.yaml"][0],
+      requiredEmptyDirs: { "work-t3code": ["/home/node", "/tmp"] },
+    },
+    {
+      doc: workT3codeDesktop["statefulset.yaml"][0],
+      requiredEmptyDirs: { "work-t3code": ["/home/node", "/tmp"] },
+    },
+  ];
+
+  for (const { doc, requiredEmptyDirs } of workloads) {
+    const podSpec = podSpecOf(doc);
+    const emptyDirNames = new Set(
+      (podSpec.volumes ?? [])
+        .filter((volume) => volume.emptyDir !== undefined)
+        .map((volume) => volume.name)
+    );
+    const allContainers = [
+      ...(podSpec.initContainers ?? []),
+      ...(podSpec.containers ?? []),
+    ];
+    expect(allContainers.length).toBeGreaterThan(0);
+    for (const container of allContainers) {
+      expect(container.securityContext?.readOnlyRootFilesystem).toBe(true);
+      const expectedPaths = requiredEmptyDirs[container.name] ?? [];
+      for (const mountPath of expectedPaths) {
+        const mount = (container.volumeMounts ?? []).find(
+          (entry) => entry.mountPath === mountPath
+        );
+        expect(mount).toBeDefined();
+        expect(emptyDirNames.has(mount?.name ?? "")).toBe(true);
+      }
+    }
+  }
+
+  for (const doc of [
+    t3code["statefulset.yaml"][0],
+    t3codeDesktop["statefulset.yaml"][0],
+    workT3code["statefulset.yaml"][0],
+    workT3codeDesktop["statefulset.yaml"][0],
+  ]) {
+    const main = podSpecOf(doc).containers?.[0];
+    expect(main?.env).toContainEqual({
+      name: "CARGO_HOME",
+      value: "/home/node/.t3/cache/cargo",
+    });
+  }
 });
