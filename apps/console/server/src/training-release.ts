@@ -134,7 +134,11 @@ export const makeTrainingRelease = Effect.fnUntraced(function* (
       }
       const pending = yield* pendingRelease(sql);
       if (pending) {
-        return yield* recoverRelease(sql, serving, pending);
+        return change.action === "rollback" &&
+          change.runId === pending.from_id &&
+          change.expectedServingRunId === pending.from_id
+          ? yield* recoverRelease(sql, serving, pending)
+          : "conflict";
       }
       const now = yield* Clock.currentTimeMillis;
       const { audit, freshness, run } = yield* readTrainingAggregate(sql, now);

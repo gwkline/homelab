@@ -75,29 +75,34 @@ const trainingLive = (serving?: TrainingServingAdapter["Service"]) =>
           Effect.orElseSucceed(() => null)
         );
         const servingId = active?.artifactId ?? null;
-        const previous =
-          servingId && serving?.releaseConfigured
-            ? yield* previousVerified(sql, servingId).pipe(
-                Effect.orElseSucceed(() => null)
-              )
-            : null;
-        const promoteReason =
-          servingId && servingId !== current?.artifactId
-            ? "Waiting for reconciliation of the current serving version."
-            : promotionBlock(run);
+        const pending = serving?.releaseConfigured
+          ? yield* pendingRelease(sql)
+          : null;
+        const recoverable =
+          pending !== null &&
+          pending.from_id === servingId &&
+          canRecoverRelease(pending, actual);
+        let previous = null;
+        if (recoverable) {
+          previous = servingId;
+        } else if (servingId && serving?.releaseConfigured) {
+          previous = yield* previousVerified(sql, servingId).pipe(
+            Effect.orElseSucceed(() => null)
+          );
+        }
+        let promoteReason = promotionBlock(run);
+        if (recoverable) {
+          promoteReason = "Resolve the pending release before promoting.";
+        } else if (servingId && servingId !== current?.artifactId) {
+          promoteReason =
+            "Waiting for reconciliation of the current serving version.";
+        }
         let releaseBlockedReason: string | undefined;
-        if (freshness.status === "stale") {
+        if (freshness.status === "stale" && !recoverable) {
           releaseBlockedReason = "Reconciliation evidence is stale.";
         } else if (!serving?.releaseConfigured) {
           releaseBlockedReason = "Release controller is not configured.";
-        } else if (
-          yield* pendingRelease(sql).pipe(
-            Effect.map(
-              (pending) =>
-                pending !== null && !canRecoverRelease(pending, actual)
-            )
-          )
-        ) {
+        } else if (pending && !recoverable) {
           releaseBlockedReason =
             "A release request is awaiting a verified outcome.";
         } else if (!actual) {

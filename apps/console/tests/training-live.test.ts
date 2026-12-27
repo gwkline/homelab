@@ -221,11 +221,26 @@ it.skipIf(!database)(
       expect(await production(change())).toBe("serving-unavailable");
       expect(await db(requestedReleases)).toEqual([pendingPromotion]);
       await db(restoreRollbackJournal);
-      expect(await production(change())).toBe("rolled-back");
+      await publish(completedAt, 5);
+      expect(await production(read)).toMatchObject({
+        promotionBlockedReason: "Resolve the pending release before promoting.",
+        releases: [{ previousRunId: "current", servingRunId: "current" }],
+      });
+      expect(await production(read)).not.toHaveProperty("releaseBlockedReason");
+      expect(await production(change())).toBe("conflict");
+      expect(
+        await production(
+          change({
+            ...rollback,
+            expectedServingRunId: "current",
+          })
+        )
+      ).toBe("rolled-back");
       expect(await db(requestedReleases)).toEqual([]);
       expect(serving.version).toBe("mock-v1");
       expect(serving.mutations).toEqual(["mock-v2", "mock-v1"]);
       serving.failReadback = false;
+      await publish(completedAt, 65);
       const applying = production(change());
       await expect.poll(() => serving.holdSwitch !== undefined).toBe(true);
       // slop: release the synthetic HTTP barrier even when the assertion fails.

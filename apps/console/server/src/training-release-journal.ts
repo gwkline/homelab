@@ -5,13 +5,14 @@ import type { AggregateLineage } from "./training-aggregate.ts";
 import type { TrainingServingAdapter } from "./training-serving.ts";
 
 const Pending = Schema.Struct({
+  from_id: Schema.String,
   from_version: Schema.NullOr(Schema.String),
   operation_id: Schema.String,
   to_version: Schema.NullOr(Schema.String),
 });
 
 export const pendingRelease = (sql: Postgres["Service"]["sql"]) =>
-  sql`SELECT r.operation_id, previous.model_version AS from_version,
+  sql`SELECT r.operation_id, r.from_id, previous.model_version AS from_version,
       target.model_version AS to_version
     FROM console_training_releases r
     LEFT JOIN model_artifacts_public previous
