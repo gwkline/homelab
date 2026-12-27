@@ -1,11 +1,16 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const webRoot = fileURLToPath(new URL("../web", import.meta.url));
+
 export const makeViteConfig = () => ({
   build: {
     manifest: true,
     outDir: "dist",
     rollupOptions: {
       input: {
-        index: "web/index.html",
-        personalDesk: "web/personal-desk.html",
+        index: path.join(webRoot, "index.html"),
+        personalDesk: path.join(webRoot, "personal-desk.html"),
       },
     },
   },
