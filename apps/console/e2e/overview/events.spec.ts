@@ -33,6 +33,10 @@ test("Events timeline filters and links to current Pod issues", async ({
   await expect(
     inspector.getByRole("link", { name: "Current instance issues" })
   ).toHaveAttribute("href", /\/issues\?filter=crashy&namespace=sandbox/u);
+  await expect(inspector.getByRole("link", { name: "Live logs" })).toHaveCount(
+    0
+  );
+  await expect(page.getByText("1 report", { exact: true })).toHaveCount(0);
   await inspector
     .getByRole("link", { name: "Current instance issues" })
     .click();

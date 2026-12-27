@@ -1,14 +1,3 @@
-.workloads-scope {
-  color: var(--fg-muted);
-  max-width: 78rem;
-  line-height: 1.55;
-}
-.workloads-scope summary {
-  cursor: pointer;
-}
-.workloads-scope p {
-  margin-block: 0.5rem 0;
-}
 .workloads-controls {
   display: flex;
   flex-wrap: wrap;
@@ -42,8 +31,7 @@
 .app-identity span,
 .app-outcome,
 .app-instances span,
-.app-diagnostics dt,
-.workloads-scope {
+.app-diagnostics dt {
   color: var(--fg-muted);
   font-size: var(--text-sm);
 }
@@ -194,8 +182,7 @@
 .app-instances .instance-links a[aria-label] {
   color: var(--accent);
 }
-.app-diagnostics,
-.workloads-scope {
+.app-diagnostics {
   margin-top: var(--s4);
 }
 .app-diagnostics summary {

@@ -5,13 +5,11 @@ import type { AppRoute } from "../registry/routes.ts";
 import { formatBytes } from "./storage-number-format.ts";
 
 export const localDiskStateText = {
-  available: "Filesystem observations available.",
   empty:
     "Source answered, but no filesystem or directory measurements were observed.",
   failed: "Filesystem usage response could not be read.",
   partial: "Some filesystem or directory observations are incomplete.",
   unavailable: "Filesystem usage source unavailable.",
-  unconfigured: "Unconfigured · no host paths scanned.",
 } as const;
 
 export const localDiskSummary = {

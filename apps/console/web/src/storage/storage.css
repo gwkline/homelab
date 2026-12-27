@@ -177,18 +177,6 @@
   outline: calc(var(--hairline) + var(--hairline)) solid var(--accent);
   outline-offset: var(--s1);
 }
-.storage-namespace-link {
-  display: block;
-  margin-top: var(--s1);
-  font-size: var(--text-xs);
-  font-weight: 400;
-}
-.storage-observed-at {
-  width: 8rem;
-  font-size: var(--text-sm);
-  font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
-}
 .storage-sort {
   display: flex;
   flex-wrap: wrap;
@@ -400,12 +388,6 @@
   .storage-card h4 {
     margin: 0 0 var(--s1);
     font-size: var(--text-md);
-    overflow-wrap: anywhere;
-  }
-  .storage-card-scope {
-    margin: 0 0 var(--s2);
-    color: var(--fg-muted);
-    font-size: var(--text-sm);
     overflow-wrap: anywhere;
   }
   .storage-card dl {

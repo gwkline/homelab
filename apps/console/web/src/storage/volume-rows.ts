@@ -4,10 +4,9 @@ import type {
   StorageVolume,
 } from "@homelab/api/storage";
 
-import { AppRoute } from "../registry/routes.ts";
 import type { SharedDisk } from "./shared-disk.ts";
 import { volumeKey } from "./shared-disk.ts";
-import { observedAtOf, utilizationLabel, valueOf } from "./storage-format.ts";
+import { utilizationLabel, valueOf } from "./storage-format.ts";
 import {
   observationOf,
   StoragePageDef,
@@ -46,13 +45,7 @@ export const VolumeRows = Page.fragment(
         props.selectedClaim === volume.claim &&
         (props.selectedNode === undefined || props.node === props.selectedNode);
       const key = volumeKey(volume);
-      const sharedLabel = () =>
-        h.span.class("storage-shared-disk").children("Shared disk");
       return {
-        capacity: [
-          valueOf(observation?.capacity ?? { _tag: "missing" }, "capacity"),
-          props.sharedDisks.has(key) ? sharedLabel() : null,
-        ],
         free: valueOf(
           observation?.available ?? { _tag: "missing" },
           "free space"
@@ -61,34 +54,30 @@ export const VolumeRows = Page.fragment(
         observation,
         selected,
         used: [
-          valueOf(observation?.used ?? { _tag: "missing" }, "used"),
-          props.duplicateUsageByVolume.has(key) ? sharedLabel() : null,
+          `${valueOf(observation?.used ?? { _tag: "missing" }, "used")} of ${valueOf(observation?.capacity ?? { _tag: "missing" }, "capacity")}`,
+          props.sharedDisks.has(key) || props.duplicateUsageByVolume.has(key)
+            ? h.span.class("storage-shared-disk").children("Shared disk")
+            : null,
         ],
       };
     };
     const desktop = props.volumes.map((volume) => {
-      const { capacity, free, href, observation, selected, used } =
-        cellsFor(volume);
+      const { free, href, observation, selected, used } = cellsFor(volume);
       const percent =
         observation === undefined ? undefined : utilizationOf(observation);
       return h.tr
         .key(`${volume.namespace}/${volume.claim}`)
         .attrs({ "aria-selected": selected ? "true" : undefined })
         .children(
-          h.th.attrs({ scope: "row" }).children(
-            h.a.attrs({ href }).children(`${volume.namespace}/${volume.claim}`),
-            h.a
-              .class("storage-namespace-link")
-              .attrs({
-                href: AppRoute.Namespace.href({
-                  params: { namespace: volume.namespace },
-                }),
-              })
-              .children("Namespace")
-          ),
+          h.th
+            .attrs({ scope: "row" })
+            .children(
+              h.a
+                .attrs({ href })
+                .children(`${volume.namespace}/${volume.claim}`)
+            ),
           h.td.class("storage-number", "storage-free").children(free),
           h.td.class("storage-number").children(used),
-          h.td.class("storage-number").children(capacity),
           h.td.children(
             h.div.class("storage-utilization").children(
               percent === undefined
@@ -108,17 +97,11 @@ export const VolumeRows = Page.fragment(
               trends: props.trends,
               volume,
             })
-          ),
-          h.td
-            .class("storage-observed-at")
-            .children(
-              observedAtOf(observation?.lastObservedAt ?? { _tag: "missing" })
-            )
+          )
         );
     });
     const mobile = props.volumes.map((volume) => {
-      const { capacity, free, href, observation, selected, used } =
-        cellsFor(volume);
+      const { free, href, observation, selected, used } = cellsFor(volume);
       const percent =
         observation === undefined ? undefined : utilizationOf(observation);
       return h.article
@@ -128,15 +111,6 @@ export const VolumeRows = Page.fragment(
         .children(
           h.h4.children(
             h.a.attrs({ href }).children(`${volume.namespace}/${volume.claim}`)
-          ),
-          h.p.class("storage-card-scope").children(
-            h.a
-              .attrs({
-                href: AppRoute.Namespace.href({
-                  params: { namespace: volume.namespace },
-                }),
-              })
-              .children(`Namespace: ${volume.namespace}`)
           ),
           h.div.class("storage-utilization").children(
             percent === undefined
@@ -153,8 +127,6 @@ export const VolumeRows = Page.fragment(
             h.dd.class("storage-free").children(free),
             h.dt.children("Used"),
             h.dd.children(used),
-            h.dt.children("Capacity"),
-            h.dd.children(capacity),
             h.dt.children(`Change · ${props.range}`),
             h.dd.children(
               Growth(h, {
@@ -163,10 +135,6 @@ export const VolumeRows = Page.fragment(
                 trends: props.trends,
                 volume,
               })
-            ),
-            h.dt.children("Observed"),
-            h.dd.children(
-              observedAtOf(observation?.lastObservedAt ?? { _tag: "missing" })
             )
           )
         );
@@ -194,10 +162,8 @@ export const VolumeRows = Page.fragment(
                       "Volume",
                       "Free",
                       "Used",
-                      "Capacity",
                       "% used",
                       `Change · ${props.range}`,
-                      "Sample time",
                     ] as const
                   ).map((label) => h.th.attrs({ scope: "col" }).children(label))
                 )

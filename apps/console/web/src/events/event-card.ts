@@ -81,7 +81,7 @@ export const EventCard = EventsPageDef.fragment(
     const observedAt = event.lastObservedAt ?? event.firstObservedAt;
     const localTime = observedLocalTime(observedAt);
     const isWarning = event.type === "Warning";
-    const repeated = isWarning && event.count !== null && event.count > 1;
+    const repeated = event.count !== null && event.count > 1;
     const label = reasonLabel(event.reason);
     return h.article
       .key(event.uid)
@@ -92,7 +92,9 @@ export const EventCard = EventsPageDef.fragment(
       .class("events-card")
       .children(
         h.div.class("events-row").children(
-          StatusBadge(h, isWarning ? "warn" : "neutral", event.type),
+          h.span
+            .class("event-severity")
+            .children(isWarning ? StatusBadge(h, "warn", event.type) : null),
           h.strong.class("event-reason").children(label),
           h.div
             .class("event-subject")
@@ -115,13 +117,11 @@ export const EventCard = EventsPageDef.fragment(
             .children(localTime),
           h.span
             .class(
-              repeated ? "events-count events-count-repeated" : "events-count"
+              isWarning && repeated
+                ? "events-count events-count-repeated"
+                : "events-count"
             )
-            .children(
-              event.count === null
-                ? "—"
-                : `${event.count} report${event.count === 1 ? "" : "s"}`
-            )
+            .children(repeated ? `${event.count} reports` : null)
         ),
         h.button
           .class("event-inspect-btn")

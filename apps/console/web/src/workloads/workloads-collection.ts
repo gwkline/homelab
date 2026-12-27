@@ -75,15 +75,7 @@ export const collection = Page.fragment(
       body: h.div.children(
         tools.panels,
         DeployerSchedule(h),
-        WorkloadsList(h, sorted, groups, search, tools.rowActions),
-        h.details
-          .class("workloads-scope")
-          .children(
-            h.summary.children("About this list"),
-            h.p.children(
-              "Apps report ready instances against their target. Where no target is reported, we count containers in active pods. Completed and failed pods are excluded. Readiness does not test whether you can reach an app."
-            )
-          )
+        WorkloadsList(h, sorted, groups, search, tools.rowActions)
       ),
       layout: "collection",
       notice: status

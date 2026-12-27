@@ -175,7 +175,6 @@ const HotSubjects = EventsPageDef.fragment(
       .class("activity-objects")
       .attrs({ "aria-label": "Filter by object", role: "group" })
       .children(
-        h.span.class("activity-objects-label").children("Objects"),
         ...subjects.map((subject) => {
           const isActive =
             search.involved === subject.involved &&
@@ -255,7 +254,9 @@ export const ActivityStrip = EventsPageDef.fragment(
               .attrs({ "aria-live": "polite", role: "status" })
               .class("events-freshness")
               .children(
-                `${statusPrefix}${displayedCount} of ${totalCount} events`
+                displayedCount === totalCount
+                  ? `${statusPrefix}${quantity(totalCount, "event")}`
+                  : `${statusPrefix}${displayedCount} of ${totalCount} events`
               )
           )
         ),

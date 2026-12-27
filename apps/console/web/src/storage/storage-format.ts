@@ -21,19 +21,6 @@ export const valueOf = (value: StorageValue, name: string): string => {
   return `No ${name} sample`;
 };
 
-export const observedAtOf = (value: StorageValue): string => {
-  if (value._tag === "missing") {
-    return "Observation time unavailable";
-  }
-  if (value._tag === "failed" || value.value <= 0) {
-    return "Observation timestamp invalid";
-  }
-  const at = new Date(value.value * 1000);
-  return Number.isFinite(at.getTime())
-    ? `${at.toISOString().replace("T", " ").slice(0, 19)} UTC`
-    : "Observation timestamp invalid";
-};
-
 export const utilizationLabel = (
   observation: StorageObservation | undefined
 ): string => {

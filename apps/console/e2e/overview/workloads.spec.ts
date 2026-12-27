@@ -15,13 +15,9 @@ test("observed workload groups filter, scope, sort and link to scoped member pod
   await expect(
     page.getByRole("list", { exact: true, name: "Apps" })
   ).toBeVisible();
-  await expect(
-    page.getByText("About this list", { exact: true })
-  ).toBeVisible();
-  await page.getByText("About this list", { exact: true }).click();
-  await expect(
-    page.getByText(/Completed and failed pods are excluded/u)
-  ).toBeVisible();
+  await expect(page.getByText("About this list")).toHaveCount(0);
+  await expect(page.getByText(/Prepare documents for search/u)).toHaveCount(0);
+  await expect(page.getByText("agents · knowledge-embedder")).toHaveCount(0);
   const completedJob = page
     .locator(".app-list > li")
     .filter({ hasText: /done-job/u });

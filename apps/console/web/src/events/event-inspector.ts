@@ -60,9 +60,7 @@ export const EventInspector = EventsPageDef.fragment(
             StatusBadge(h, isWarning ? "warn" : "neutral", event.type),
             h.span.class("event-inspector-reports").children(reportSummary)
           ),
-        h.p
-          .class("event-inspector-summary")
-          .children(`${subjectContext(event)} · ${event.involvedName}`),
+        h.p.class("event-inspector-summary").children(subjectContext(event)),
         h.div.class("event-inspector-actions").children(
           objectHref
             ? h.a
@@ -83,11 +81,7 @@ export const EventInspector = EventsPageDef.fragment(
                   }),
                 })
                 .children("Current instance issues")
-            : null,
-          h.a
-            .class("button", "button-ghost", "button-sm")
-            .attrs({ href: AppRoute.Logs.href() })
-            .children("Live logs")
+            : null
         ),
         h.div.class("event-inspector-section").children(
           KeyValueGrid(h, {
@@ -105,15 +99,9 @@ export const EventInspector = EventsPageDef.fragment(
                 term: "Reason",
                 value: event.reason,
               },
-              {
-                term: "Event namespace",
-                value: event.namespace,
-              },
-              {
-                term: "Reports",
-                value:
-                  event.count === null ? "Not reported" : String(event.count),
-              },
+              ...(event.namespace === namespace
+                ? []
+                : [{ term: "Event namespace", value: event.namespace }]),
               {
                 term: "First observed",
                 value: observedLocalTime(event.firstObservedAt),

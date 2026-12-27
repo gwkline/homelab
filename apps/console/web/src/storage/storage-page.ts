@@ -244,11 +244,6 @@ const StoragePage = StoragePageDef.make({
             h.p.attr("role", "status").children("Loading host storage status…"),
         }),
         h.h2.attrs({ id: "storage-volumes" }).children("Application volumes"),
-        h.p
-          .class("storage-freshness")
-          .children(
-            "Space reported by app volumes, not total machine storage. Several can share one physical disk."
-          ),
         StorageFilters(h, route, snapshot),
         snapshot === null
           ? null

@@ -82,6 +82,11 @@ export const spaceMap = <M>(
     });
   }
   const boxes = partition(visible.map((item) => item.bytes));
+  const caption =
+    options?.caption ??
+    (ranked.length < entries.length
+      ? `${ranked.length} of ${entries.length} sized by usage`
+      : undefined);
   return h.section
     .class("space-map")
     .attrs({ "aria-label": subject })
@@ -91,10 +96,7 @@ export const spaceMap = <M>(
         .children(
           h.h2.children(subject),
           options?.controls,
-          h.p.children(
-            options?.caption ??
-              `${ranked.length} of ${entries.length} sized by usage · Select for history`
-          )
+          caption ? h.p.children(caption) : null
         ),
       ranked.length
         ? h.div.class("space-map-body").children(
