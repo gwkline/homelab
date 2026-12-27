@@ -153,6 +153,27 @@ export const manifests = {
         policyTypes: ["Egress"],
       },
     },
+    {
+      apiVersion: "networking.k8s.io/v1",
+      kind: "NetworkPolicy",
+      metadata: { name: `allow-to-${name}`, namespace },
+      spec: {
+        ingress: [
+          {
+            from: [
+              {
+                podSelector: {
+                  matchLabels: { "write-like-gavin-client": "true" },
+                },
+              },
+            ],
+            ports: [tcp(3000)],
+          },
+        ],
+        podSelector: app(name),
+        policyTypes: ["Ingress"],
+      },
+    },
     dependencyIngress("knowledge-retrieval", 3000),
     dependencyIngress("chat-model", 8080),
   ],
