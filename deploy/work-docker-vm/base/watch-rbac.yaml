@@ -29,13 +29,3 @@ subjects:
   - kind: ServiceAccount
     name: work-docker-watch
     namespace: agents
----
-# A host-only, metadata-only authority. No token is mounted in work or guest.
-apiVersion: v1
-kind: Secret
-metadata:
-  name: work-docker-watch-token
-  namespace: agents
-  annotations:
-    kubernetes.io/service-account.name: work-docker-watch
-type: kubernetes.io/service-account-token
