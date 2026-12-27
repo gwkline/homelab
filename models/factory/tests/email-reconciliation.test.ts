@@ -254,7 +254,7 @@ it.effect(
       expect(rerun.manualCorrectionsConsumed).toBe(0);
 
       // Overlap protection: when another run holds the lock, new run skips safely.
-      const lockKey = "email-classifier:reconcile:personal-mail-v1";
+      const lockKey = "personal-mail-v1:email-classifier:reconcile";
       expect(
         yield* stateStore.acquireLock(lockKey, "other-run", now, 60_000)
       ).toBe(true);

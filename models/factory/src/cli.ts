@@ -16,6 +16,7 @@ import {
   noOpDryRunHistory,
   ReconciliationConfigError,
   runEmailReconciliation,
+  scopeKeyForSource,
 } from "./email-reconciliation.ts";
 import type {
   EmailReconciliationConfig,
@@ -252,8 +253,10 @@ export const runCli = (argv: readonly string[]) =>
       const stateStore = yield* ReconciliationStateStore;
       const existing = yield* stateStore.getCursor(
         "email-classifier",
-        config.cursorKey ??
-          `email-classifier:default:${admittedSource.sourceId}`
+        scopeKeyForSource(
+          config.cursorKey ?? "email-classifier:default",
+          admittedSource.sourceId
+        )
       );
       const effectiveStartHistoryId =
         explicitHistoryFlag ?? existing?.gmailHistoryId ?? envHistoryId;

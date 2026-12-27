@@ -449,16 +449,24 @@ interface ResolvedReconciliationParams {
   readonly thresholds: readonly number[];
 }
 
+export const scopeKeyForSource = (key: string, sourceId: string): string => {
+  const segments = key.split(":");
+  return segments.includes(sourceId) ? key : `${sourceId}:${key}`;
+};
+
 const resolveParams = (
   config: EmailReconciliationConfig,
   sourceId: string,
   now: number
 ): ResolvedReconciliationParams => ({
   actor: config.actor ?? "email-reconciler",
-  cursorKey: config.cursorKey ?? `${DEFAULT_CURSOR_KEY}:${sourceId}`,
+  cursorKey: scopeKeyForSource(
+    config.cursorKey ?? DEFAULT_CURSOR_KEY,
+    sourceId
+  ),
   from: config.from ?? Math.max(0, now - DEFAULT_LOOKBACK_DAYS * 24 * hourMs),
   horizonDays: config.horizonDays ?? DEFAULT_HORIZON_DAYS,
-  lockKey: config.lockKey ?? `${DEFAULT_LOCK_KEY}:${sourceId}`,
+  lockKey: scopeKeyForSource(config.lockKey ?? DEFAULT_LOCK_KEY, sourceId),
   lockTtlMs: config.lockTtlMs ?? DEFAULT_LOCK_TTL_MS,
   maxBatchSize: config.maxBatchSize ?? DEFAULT_BATCH_SIZE,
   maxRetries: config.maxRetries ?? DEFAULT_MAX_RETRIES,
