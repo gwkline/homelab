@@ -22,6 +22,7 @@
     { "path": "packages/k8s" },
     { "path": "packages/knowledge-client" },
     { "path": "packages/model-eval" },
+    { "path": "packages/personal-tracker" },
     { "path": "packages/pg" },
     { "path": "packages/process" },
     { "path": "packages/telemetry" },
