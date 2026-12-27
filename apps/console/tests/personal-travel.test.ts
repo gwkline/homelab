@@ -142,5 +142,11 @@ it.effect("reviews a proposal by hand from a private empty page", () =>
     assert.include(root.text(), "Due 2030-02-24");
     yield* press("Cancel commitment: Check passport");
     assert.include(root.text(), "Check passport: Cancelled");
+
+    // The earlier pick is still drafted when its evidence is revoked.
+    yield* press("Revoke: doc:passport-a");
+    yield* press("Propose commitment: Check passport");
+    assert.include(root.text(), "Check passport: Proposed");
+    assert.include(root.text(), "Evidence: none");
   }).pipe(Effect.provide(TestHost.layer()))
 );

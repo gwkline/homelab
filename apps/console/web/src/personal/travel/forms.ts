@@ -73,7 +73,12 @@ const suggestion = (h: View, model: TravelModel, item: ChecklistItem) => {
   const { trip } = model.travel;
   const current = activeCommitment(model.travel, item.id);
   const field = `evidence.${item.id}`;
-  const picked = draft(model, field);
+  const usable = model.travel.references.filter(
+    (reference) => !reference.revoked
+  );
+  // A revoked pick has left the list, so it must not be submitted either.
+  const picked =
+    usable.find((reference) => reference.id === draft(model, field))?.id ?? "";
   const when =
     trip === null
       ? `${item.leadDays} days before departure`
@@ -92,15 +97,13 @@ const suggestion = (h: View, model: TravelModel, item: ChecklistItem) => {
             { field, label: `Evidence for ${item.title}`, value: picked },
             [
               ["", "No evidence"],
-              ...model.travel.references
-                .filter((reference) => !reference.revoked)
-                .map(
-                  (reference) =>
-                    [
-                      reference.id,
-                      `${reference.group}: ${reference.ref}`,
-                    ] as const
-                ),
+              ...usable.map(
+                (reference) =>
+                  [
+                    reference.id,
+                    `${reference.group}: ${reference.ref}`,
+                  ] as const
+              ),
             ]
           ),
           Button(h, {
