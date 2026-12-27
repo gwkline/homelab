@@ -411,7 +411,8 @@ const checkNetwork = (
   const cidrs = ["10.43.0.1", ...rendered].map((ip) => `${ip}/32`);
   if (
     network.appliedPolicyCidrs === "unknown" ||
-    !sameSet(network.appliedPolicyCidrs, cidrs)
+    network.appliedPolicyCidrs.length === 0 ||
+    !network.appliedPolicyCidrs.every((policy) => sameSet(policy, cidrs))
   ) {
     add("API_POLICY_NOT_NARROW");
   }

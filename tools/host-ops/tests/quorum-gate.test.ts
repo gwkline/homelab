@@ -294,7 +294,7 @@ const cases: readonly Case[] = [
   {
     change: ({ evidence }) => {
       evidence.servers[1].tlsSans = [];
-      evidence.network.appliedPolicyCidrs = ["192.0.2.0/24"];
+      evidence.network.appliedPolicyCidrs = [["192.0.2.0/24"]];
       evidence.network.vipHolders = ["server-1", "server-2"];
       evidence.remoteFallback.offLan = false;
     },
@@ -443,6 +443,20 @@ describe("quorum gate", () => {
       "FAILOVER_UNTESTED",
       "VIP_NOT_SERVING",
     ]);
+  });
+
+  it("checks every API egress policy on its own", () => {
+    const { report } = run(({ evidence }) => {
+      evidence.network.appliedPolicyCidrs[1] = [
+        "10.43.0.1/32",
+        "192.0.2.11/32",
+      ];
+    });
+    expect(codes(report)).toStrictEqual(["API_POLICY_NOT_NARROW"]);
+    const none = run(({ evidence }) => {
+      evidence.network.appliedPolicyCidrs = [];
+    });
+    expect(codes(none.report)).toStrictEqual(["API_POLICY_NOT_NARROW"]);
   });
 
   it("cannot spawn processes, write files or reach the network", () => {

@@ -93,7 +93,10 @@
       "failoverTest": "untested",
       "l2": [],
       "apiEndpoints": ["192.0.2.11"],
-      "appliedPolicyCidrs": ["10.43.0.1/32", "192.0.2.11/32"]
+      "appliedPolicyCidrs": [
+        ["10.43.0.1/32", "192.0.2.11/32"],
+        ["10.43.0.1/32", "192.0.2.11/32"]
+      ]
     },
     "dns": {
       "readyReplicas": 1,

@@ -128,7 +128,11 @@ export const ServerTransitionEvidence = Schema.Struct({
   }),
   network: Schema.Struct({
     apiEndpoints: KnownStrings,
-    appliedPolicyCidrs: KnownStrings,
+    // One list per policy, so a stale policy cannot hide behind an updated one.
+    appliedPolicyCidrs: Schema.Union([
+      Schema.Array(Schema.Array(Schema.String)),
+      Unknown,
+    ]),
     failoverTest: TestResult,
     l2: Schema.Array(
       Schema.Struct({

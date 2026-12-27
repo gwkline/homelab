@@ -135,7 +135,7 @@ For real hardware, keep `--inventory`, `--observed` and `--evidence` JSON files 
 | Server | `k3s --version`, `sudo k3s secrets-encrypt status`, critical flags from `/etc/rancher/k3s/` and the unit, certificate SANs. `identityRef` and `clusterCaRef` are private aliases you assign after comparing host and public CA identity. |
 | Hardware | Always-on approval, wired NIC and reservation, independent boot, SSD suitability and measured etcd WAL fsync p99 (10 ms or less, the [etcd guidance](https://etcd.io/docs/v3.5/faq/#what-does-the-etcd-warning-apply-entries-took-too-long-mean)) under representative load. |
 | Membership | `etcdctl member list` and `endpoint health --cluster` with `--command-timeout=5s` ([Verify HA](#verify-ha)), including learners. |
-| Network | Reserved addresses, VIP excluded from DHCP and unused, same segment with VRRP allowed, `kubernetes` EndpointSlice addresses, applied `homelab.gwkline.io/kube-api-egress=true` CIDRs, VIP holder and `/readyz`. |
+| Network | Reserved addresses, VIP excluded from DHCP and unused, same segment with VRRP allowed, `kubernetes` EndpointSlice addresses, the applied CIDRs of every `homelab.gwkline.io/kube-api-egress=true` policy (one list per policy), VIP holder and `/readyz`. |
 | DNS | Ready CoreDNS replicas and the number of hosts they run on. |
 | Recovery | Verified, protected off-host backup of datastore, server token, encryption config, k3s config and unit; a passed restore rehearsal; separate workload volume protection. |
 | Remote fallback | A passed off-LAN API test ([#975](https://github.com/gwkline/homelab/issues/975)). A working LAN VIP is not this test, and a VIP that answers for one server is not HA. |
