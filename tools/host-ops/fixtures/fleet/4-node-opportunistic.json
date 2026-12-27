@@ -1,0 +1,196 @@
+{
+  "inventory": {
+    "schemaVersion": "1",
+    "hosts": [
+      {
+        "id": "server-1",
+        "membership": "existing",
+        "state": "enabled",
+        "availability": "always-on",
+        "approvedRoles": ["control-plane-server"],
+        "workloadTrustBoundaries": ["general", "nas-local"],
+        "expectedK3sRole": "server",
+        "filesystems": [],
+        "pinnedExceptions": ["nas"],
+        "addressRef": "server-reservation",
+        "nicRef": "server-wired"
+      },
+      {
+        "id": "agent-1",
+        "membership": "existing",
+        "state": "enabled",
+        "availability": "intermittent",
+        "approvedRoles": ["worker", "model-jobs"],
+        "workloadTrustBoundaries": ["general", "work-t3"],
+        "expectedK3sRole": "worker",
+        "filesystems": [
+          {
+            "filesystemId": "desktop-local",
+            "approvedUse": "storage"
+          }
+        ],
+        "pinnedExceptions": ["work-t3", "desktop-only-docker", "gpu"],
+        "addressRef": "agent-reservation",
+        "nicRef": "agent-wired"
+      },
+      {
+        "id": "candidate-a",
+        "membership": "candidate",
+        "state": "enabled",
+        "availability": "intermittent",
+        "approvedRoles": ["worker", "isolated-work", "storage", "model-jobs"],
+        "workloadTrustBoundaries": ["general", "isolated-synthetic"],
+        "expectedK3sRole": "worker",
+        "filesystems": [
+          {
+            "filesystemId": "workspace-disk",
+            "approvedUse": "storage"
+          }
+        ],
+        "pinnedExceptions": [],
+        "addressRef": "candidate-a-reservation",
+        "nicRef": "candidate-a-wired"
+      },
+      {
+        "id": "candidate-b",
+        "membership": "candidate",
+        "state": "pending",
+        "availability": "unknown",
+        "approvedRoles": [],
+        "workloadTrustBoundaries": ["untrusted"],
+        "expectedK3sRole": "worker",
+        "filesystems": [],
+        "pinnedExceptions": []
+      }
+    ]
+  },
+  "observed": {
+    "schemaVersion": "1",
+    "hosts": [
+      {
+        "id": "server-1",
+        "observedAt": "2026-07-01T12:00:00Z",
+        "reachable": true,
+        "network": {
+          "connectionType": "ethernet",
+          "dhcpReservation": "verified",
+          "nicCount": 1,
+          "defaultRouteCount": 1,
+          "addressRef": "server-reservation",
+          "nicRef": "server-wired"
+        },
+        "k3s": {
+          "role": "server",
+          "version": "v1.36.6+k3s1"
+        },
+        "allocatable": {
+          "cpuCores": 4,
+          "memoryBytes": 17179869184
+        },
+        "gpu": {
+          "installed": false,
+          "allocatableDevices": 0,
+          "pluginReady": false
+        },
+        "filesystems": [],
+        "timeSync": "synced"
+      },
+      {
+        "id": "agent-1",
+        "observedAt": "2026-07-01T12:00:00Z",
+        "reachable": false,
+        "network": {
+          "connectionType": "unknown",
+          "dhcpReservation": "unknown",
+          "nicCount": "unknown",
+          "defaultRouteCount": "unknown"
+        },
+        "k3s": {
+          "role": "worker",
+          "version": "unknown"
+        },
+        "allocatable": {
+          "cpuCores": null,
+          "memoryBytes": "unknown"
+        },
+        "gpu": {
+          "installed": "unknown",
+          "allocatableDevices": "unknown",
+          "pluginReady": "unknown"
+        },
+        "filesystems": [
+          {
+            "filesystemId": "desktop-local",
+            "approvedUse": "storage",
+            "mountStatus": "unknown",
+            "freeBytes": "unknown",
+            "localVolumeTies": ["pinned-data"]
+          }
+        ],
+        "timeSync": "unknown"
+      },
+      {
+        "id": "candidate-a",
+        "observedAt": "2026-07-01T12:00:00Z",
+        "reachable": true,
+        "network": {
+          "connectionType": "ethernet",
+          "dhcpReservation": "verified",
+          "nicCount": 1,
+          "defaultRouteCount": 1,
+          "addressRef": "candidate-a-reservation",
+          "nicRef": "candidate-a-wired"
+        },
+        "k3s": {
+          "role": "none",
+          "version": "none"
+        },
+        "allocatable": {
+          "cpuCores": 8,
+          "memoryBytes": 34359738368
+        },
+        "gpu": {
+          "installed": true,
+          "allocatableDevices": 0,
+          "pluginReady": false
+        },
+        "filesystems": [
+          {
+            "filesystemId": "workspace-disk",
+            "approvedUse": "storage",
+            "mountStatus": "mounted",
+            "freeBytes": 68719476736,
+            "localVolumeTies": []
+          }
+        ],
+        "timeSync": "synced"
+      },
+      {
+        "id": "candidate-b",
+        "observedAt": "2026-07-01T12:00:00Z",
+        "reachable": "unknown",
+        "network": {
+          "connectionType": "unknown",
+          "dhcpReservation": "unknown",
+          "nicCount": "unknown",
+          "defaultRouteCount": "unknown"
+        },
+        "k3s": {
+          "role": "none",
+          "version": "none"
+        },
+        "allocatable": {
+          "cpuCores": "unknown",
+          "memoryBytes": "unknown"
+        },
+        "gpu": {
+          "installed": "unknown",
+          "allocatableDevices": "unknown",
+          "pluginReady": "unknown"
+        },
+        "filesystems": [],
+        "timeSync": "unknown"
+      }
+    ]
+  }
+}

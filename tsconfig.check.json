@@ -23,6 +23,7 @@
     { "path": "packages/knowledge-client" },
     { "path": "packages/model-eval" },
     { "path": "packages/personal-tasks" },
+    { "path": "packages/personal-tracker" },
     { "path": "packages/pg" },
     { "path": "packages/process" },
     { "path": "packages/telemetry" },

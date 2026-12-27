@@ -22,6 +22,35 @@ const normalize = (text: string) =>
 const sha = "3".repeat(40);
 const old = "1".repeat(40);
 const commits = ["5".repeat(40), "4".repeat(40), sha, "2".repeat(40), old];
+const workWindow = "deployer.homelab/work-t3code-maintenance-window";
+const workConsumed = "deployer.homelab/work-t3code-maintenance-consumed";
+const workApproval = (scenario: string) => {
+  const window = JSON.stringify({
+    ...(scenario.endsWith("-break-glass")
+      ? { breakGlass: true, reason: "fixture" }
+      : {}),
+    expiresAt: scenario.endsWith("-expired")
+      ? "2026-01-01T08:30:00Z"
+      : "2026-01-01T09:30:00Z",
+    id: "fixture-approval",
+    startsAt: scenario.endsWith("-expired")
+      ? "2026-01-01T08:00:00Z"
+      : "2026-01-01T08:30:00Z",
+  });
+  return {
+    ...(scenario.endsWith("-approved") ||
+    scenario.endsWith("-break-glass") ||
+    scenario.endsWith("-expired") ||
+    scenario.endsWith("-consumed") ||
+    scenario.endsWith("-conflict") ||
+    scenario.endsWith("-startup")
+      ? { [workWindow]: window }
+      : {}),
+    ...(scenario.endsWith("-consumed")
+      ? { [workConsumed]: '["fixture-approval","another-approval"]' }
+      : {}),
+  };
+};
 
 const e2eRuns = (scenario: string) => {
   if (scenario === "e2e-invalid") {
@@ -402,7 +431,9 @@ export const fakeCommand = (
     );
   const image = "ghcr.io/gwkline/homelab/";
   const id = "aaaa0000-1111-2222-3333-444444444444";
-  const stateful = scenario.startsWith("stateful");
+  const workDeploy = scenario.startsWith("work-deploy-");
+  const workRollback = scenario.startsWith("work-rollback-");
+  const stateful = workRollback || scenario.startsWith("stateful");
   const kind = stateful ? "StatefulSet" : "Deployment";
   const revision = "deployer.homelab/revision";
   const history = "deployer.homelab/history";
@@ -411,7 +442,9 @@ export const fakeCommand = (
   const shape = {
     apiVersion: "apps/v1",
     kind,
-    metadata: { namespace: "agents", name: "app" },
+    metadata: workRollback
+      ? { namespace: "work", name: "work-t3code" }
+      : { namespace: "agents", name: "app" },
     spec: { replicas: 3 },
   };
   const template = (name: string) => ({
@@ -458,6 +491,59 @@ export const fakeCommand = (
     },
     spec: { ...live.spec, template: previous.template },
     status: { observedGeneration: 12, updateRevision: "restored" },
+  };
+  const workContainer = {
+    name: "app",
+    image: `${image}worker@sha256:${"3".repeat(64)}`,
+    imagePullPolicy: "IfNotPresent",
+  };
+  const work = {
+    ...live,
+    kind: "StatefulSet",
+    metadata: { ...live.metadata, name: "work-t3code", namespace: "work" },
+    spec: {
+      replicas: 1,
+      template: { metadata: {}, spec: { containers: [workContainer] } },
+    },
+  };
+  const workBefore = {
+    ...work,
+    spec: {
+      ...work.spec,
+      template: {
+        metadata: {
+          annotations: { "kubectl.kubernetes.io/restartedAt": "restart" },
+        },
+        spec: {
+          containers: [
+            {
+              ...workContainer,
+              ...(scenario.endsWith("-unchanged") ||
+              scenario.endsWith("-security")
+                ? {}
+                : { image: `${image}worker@sha256:${"1".repeat(64)}` }),
+              ...(scenario.endsWith("-security")
+                ? {
+                    securityContext: { readOnlyRootFilesystem: true },
+                    volumeMounts: [{ name: "tmp", mountPath: "/tmp" }],
+                  }
+                : {}),
+            },
+          ],
+        },
+      },
+    },
+  };
+  const queueFixture = {
+    data: {
+      outcome: "{}",
+      request: JSON.stringify({
+        app: { ...shape.metadata, kind, uid: "app-uid" },
+        id,
+        previous,
+      }),
+    },
+    metadata: { annotations: workApproval(scenario), resourceVersion: "12" },
   };
   const count = (fragment: string) =>
     existsSync(trace)
@@ -518,10 +604,14 @@ export const fakeCommand = (
             );
           } else if (
             resource === "deploy/t3code-desktop/base" &&
-            scenario.startsWith("desktop-")
+            (scenario.startsWith("desktop-") || workDeploy)
           ) {
             stdout(
               `apiVersion: apps/v1\nkind: StatefulSet\nmetadata:\n  name: t3code-desktop\n  namespace: agents\nspec:\n  template:\n    spec:\n      containers:\n      - name: app\n        image: ${image}worker:latest\n`
+            );
+          } else if (resource === "deploy/work-t3code/base" && workDeploy) {
+            stdout(
+              `apiVersion: apps/v1\nkind: StatefulSet\nmetadata:\n  name: work-t3code\n  namespace: work\nspec:\n  template:\n    spec:\n      containers:\n      - name: app\n        image: ${image}worker:latest\n`
             );
           }
           break;
@@ -544,7 +634,13 @@ export const fakeCommand = (
           break;
         }
         case "apply": {
-          if (!ns) {
+          if (
+            workDeploy &&
+            ns === "work" &&
+            args.includes("--dry-run=server")
+          ) {
+            json(work);
+          } else if (!ns) {
             stop(99, "unexpected kubectl apply in deployer\n");
           } else if (
             args.includes("--dry-run=server") &&
@@ -589,6 +685,8 @@ export const fakeCommand = (
                 },
               },
             });
+          } else if (resource === "configmap" && (workDeploy || workRollback)) {
+            json(queueFixture);
           } else if (resource === "configmap") {
             const app = {
               namespace: "agents",
@@ -697,7 +795,13 @@ export const fakeCommand = (
                 ],
               },
             });
-          } else if (scenario.startsWith("desktop-")) {
+          } else if (workDeploy && resource === "statefulset/work-t3code") {
+            if (scenario.endsWith("-unreadable")) {
+              stdout("{");
+            } else {
+              json(count('"reconcile","workT3code"') > 0 ? work : workBefore);
+            }
+          } else if (scenario.startsWith("desktop-") || workDeploy) {
             json(
               resource === "statefulset/t3code-desktop"
                 ? {
@@ -709,7 +813,11 @@ export const fakeCommand = (
             );
           } else {
             json(
-              foundApply > 1 || scenario === "already-applied" ? restored : live
+              foundApply > 1 ||
+                scenario === "already-applied" ||
+                scenario === "work-rollback-resumed"
+                ? restored
+                : live
             );
           }
           break;
@@ -728,7 +836,10 @@ export const fakeCommand = (
         case "rollout": {
           if (
             scenario === "rollout-failed" ||
-            scenario.startsWith("stalled-")
+            scenario.startsWith("stalled-") ||
+            (scenario.endsWith("-startup") &&
+              resource === "status" &&
+              args.includes("statefulset/work-t3code"))
           ) {
             stop(1, "fixture: rollout failed\n");
           }
@@ -737,7 +848,17 @@ export const fakeCommand = (
         }
         case "patch": {
           if (resource === "configmap" && args.includes("agents")) {
-            stdout("fixture: patched configmap\n");
+            if (flag("-p").includes(workConsumed)) {
+              if (scenario.endsWith("-conflict")) {
+                stop(1, "fixture: conflicting claim\n");
+              }
+              json({
+                ...queueFixture,
+                metadata: { ...queueFixture.metadata, resourceVersion: "13" },
+              });
+            } else {
+              stdout("fixture: patched configmap\n");
+            }
             break;
           }
           if (scenario === "patch-denied") {

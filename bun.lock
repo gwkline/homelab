@@ -234,6 +234,16 @@
         "effect": "4.2.1",
       },
     },
+    "packages/personal-tracker": {
+      "name": "@homelab/personal-tracker",
+      "version": "0.1.0",
+      "dependencies": {
+        "effect": "4.2.1",
+      },
+      "devDependencies": {
+        "@effect/vitest": "4.2.1",
+      },
+    },
     "packages/pg": {
       "name": "@homelab/pg",
       "version": "0.1.0",
@@ -321,8 +331,10 @@
       "name": "@homelab/host-ops",
       "version": "0.1.0",
       "bin": {
+        "admin-hygiene": "./src/admin-hygiene-main.ts",
         "api-endpoint": "./src/api-endpoint-main.ts",
         "executor-auth-secret": "./src/executor-auth-secret-main.ts",
+        "fleet": "./src/fleet-main.ts",
         "homelab-bootstrap": "./src/bootstrap-main.ts",
         "onepassword-sa": "./src/onepassword-sa-main.ts",
         "quorum-gate": "./src/quorum-gate-main.ts",
@@ -331,6 +343,7 @@
       },
       "dependencies": {
         "@effect/platform-node": "4.2.1",
+        "@homelab/domain": "0.1.0",
         "@homelab/process": "0.1.0",
         "effect": "4.2.1",
         "yaml": "2.9.1",
@@ -498,6 +511,8 @@
     "@homelab/model-factory": ["@homelab/model-factory@workspace:models/factory"],
 
     "@homelab/personal-tasks": ["@homelab/personal-tasks@workspace:packages/personal-tasks"],
+
+    "@homelab/personal-tracker": ["@homelab/personal-tracker@workspace:packages/personal-tracker"],
 
     "@homelab/pg": ["@homelab/pg@workspace:packages/pg"],
 

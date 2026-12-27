@@ -31,6 +31,7 @@ export default defineConfig({
       "packages/knowledge-client",
       "packages/model-eval",
       "packages/personal-tasks",
+      "packages/personal-tracker",
       "packages/pg",
       "packages/process",
       "packages/telemetry",

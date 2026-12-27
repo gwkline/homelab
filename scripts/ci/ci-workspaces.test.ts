@@ -533,9 +533,15 @@ it.live("TypeScript fixture suites follow what each one reads", () =>
     expect(
       selectFixtureSuites([
         "tools/t3code/src/cli.ts",
+        "packages/domain/src/index.ts",
+      ])
+    ).toBe("apps/shared,deploy/policies,render,tools/apps-iac,tools/t3code");
+    expect(
+      selectFixtureSuites([
+        "tools/t3code/src/cli.ts",
         "packages/domain/src/scheduling.ts",
       ])
-    ).toBe("deploy/policies,render,tools/apps-iac,tools/t3code");
+    ).toBe("apps/shared,deploy/policies,render,tools/apps-iac,tools/t3code");
     for (const paths of [
       null,
       [".github/workflows/ci.yaml"],
