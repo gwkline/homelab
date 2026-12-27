@@ -117,3 +117,36 @@ it("reports a first run without comparison and fails clearly for unreadable inpu
   expect(delivery.status).not.toBe(0);
   expect(delivery.stderr).toContain("Briefing command exited with status 7");
 });
+
+it.for([
+  { priorJudge: {}, currentJudge: {}, missing: "email, text, blog" },
+  {
+    priorJudge: { email: 4, text: 4, blog: 4 },
+    currentJudge: { email: 4 },
+    missing: "text, blog",
+  },
+])(
+  "flags missing judge scores for $missing even when perplexity is clean",
+  ({ priorJudge, currentJudge, missing }, t) => {
+    const { dir, run } = setup(t);
+    for (const [tag, judge] of [
+      ["prior", priorJudge],
+      ["candidate", currentJudge],
+    ]) {
+      writeFileSync(
+        path.join(dir, `baseline-${tag}.json`),
+        JSON.stringify({
+          tag,
+          judge: { ft: judge },
+          perplexity: { ft: { email: 10, text: 10, blog: 10, overall: 10 } },
+        })
+      );
+    }
+    const result = run(["--tag", "candidate"]);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain(
+      `**INCOMPLETE:** missing judge scores for ${missing}`
+    );
+    expect(result.stdout).not.toContain("No regressions");
+  }
+);

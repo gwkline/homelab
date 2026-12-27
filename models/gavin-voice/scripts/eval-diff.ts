@@ -91,10 +91,26 @@ const renderSummary = (
   pplThreshold: number
 ) => {
   const regressions: string[] = [];
+  const missingJudge: string[] = [];
+  let hasJudge = false;
   let compared = 0;
   const row = (kind: "judge" | "perplexity", channel: string) => {
-    const before = metric(field(previous?.data, kind, "ft", channel));
-    const after = metric(field(current.data, kind, "ft", channel));
+    const score = (data: unknown) => {
+      const raw = field(data, kind, "ft", channel);
+      const value = metric(raw);
+      return kind === "judge" &&
+        (typeof raw === "boolean" || !Number.isFinite(value?.number))
+        ? undefined
+        : value;
+    };
+    const before = score(previous?.data);
+    const after = score(current.data);
+    if (kind === "judge") {
+      hasJudge ||= after !== undefined;
+      if (before && !after) {
+        missingJudge.push(channel);
+      }
+    }
     let change = "—";
     if (before && after) {
       compared += 1;
@@ -110,17 +126,31 @@ const renderSummary = (
     }
     return `| ${kind} | ${channel} | ${before?.text ?? "—"} | ${after?.text ?? "—"} | ${change} |`;
   };
+  const judgeRows = CHANNELS.map((channel) => row("judge", channel));
+  const pplRows = [...CHANNELS, "overall"].map((channel) =>
+    row("perplexity", channel)
+  );
+  const missing = hasJudge ? missingJudge : CHANNELS;
+  const verdict: string[] = [];
+  if (missing.length > 0) {
+    verdict.push(
+      `**INCOMPLETE:** missing judge scores for ${missing.join(", ")}`
+    );
+  }
+  if (regressions.length > 0) {
+    verdict.push("**REGRESSION**", ...regressions.map((item) => `- ${item}`));
+  } else if (missing.length === 0) {
+    verdict.push(compared > 0 ? "No regressions" : "No comparable metrics");
+  }
   return [
     `# gavin-voice eval — ${current.tag} vs ${previous?.tag ?? "no prior baseline"}`,
     "",
     "| Metric | Channel | Prior | Current | Delta |",
     "|---|---|---:|---:|---:|",
-    ...CHANNELS.map((channel) => row("judge", channel)),
-    ...[...CHANNELS, "overall"].map((channel) => row("perplexity", channel)),
+    ...judgeRows,
+    ...pplRows,
     "",
-    ...(regressions.length > 0
-      ? ["**REGRESSION**", ...regressions.map((item) => `- ${item}`)]
-      : [compared > 0 ? "No regressions" : "No comparable metrics"]),
+    ...verdict,
   ].join("\n");
 };
 
