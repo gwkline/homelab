@@ -1,9 +1,11 @@
 import { fileURLToPath } from "node:url";
 
+import type { UserConfig } from "vite";
+
 const page = (name: string) =>
   fileURLToPath(new URL(`../web/${name}`, import.meta.url));
 
-export const makeViteConfig = () => ({
+export const makeViteConfig = (): UserConfig => ({
   build: {
     manifest: true,
     outDir: "dist",
@@ -11,6 +13,27 @@ export const makeViteConfig = () => ({
       input: {
         index: page("index.html"),
         personalTravel: page("personal-travel.html"),
+      },
+      output: {
+        assetFileNames: "assets/[hash][extname]",
+        chunkFileNames: "assets/[hash].js",
+        codeSplitting: {
+          groups: [
+            // Keep shared startup code separate from dependencies only used by lazy routes.
+            {
+              minShareCount: 2,
+              name: "initial",
+              priority: 10,
+              tags: ["$initial"],
+            },
+            {
+              includeDependenciesRecursively: false,
+              minShareCount: 2,
+              name: "shared",
+            },
+          ],
+        },
+        entryFileNames: "assets/[hash].js",
       },
     },
   },

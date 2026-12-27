@@ -18,9 +18,12 @@ import {
 } from "../../src/git/sync.ts";
 import { bearerTokenMatches } from "../../src/shared/auth-token.ts";
 import type { Logger } from "../../src/shared/log.ts";
+import { submitBacklogItem } from "./backlog.ts";
 import type { IngestConfig } from "./config.ts";
 import type { ApiErrorCodeSchema } from "./contract.ts";
 import {
+  BacklogRequestSchema,
+  BacklogResponseSchema,
   DeleteSourceResponseSchema,
   IngestRequestSchema,
   IngestVersionRequestSchema,
@@ -29,13 +32,18 @@ import {
   SourcesResponseSchema,
 } from "./contract.ts";
 import { DEFAULT_MAX_CONTENT_BYTES, sha256Hex } from "./pipeline-worker.ts";
+import { PERSONAL_NAMESPACE } from "./queue.ts";
 import { isAllowedSourceUrl } from "./source-url.ts";
 import type {
   IngestJobRecord,
   IngestRequestInput,
   IngestStore,
 } from "./store.ts";
-import { SourceNotFoundError, StoreUnavailableError } from "./store.ts";
+import {
+  JobStateSchema,
+  SourceNotFoundError,
+  StoreUnavailableError,
+} from "./store.ts";
 
 type ApiErrorCode = typeof ApiErrorCodeSchema.Type;
 
@@ -102,6 +110,7 @@ const storeFailure = (
     : apiError("internal_error", "unexpected server error", runId);
 
 const READY_TIMEOUT_MS = 2000;
+const BACKLOG_LIST_LIMIT = 200;
 
 /** Normalize a validated body into the storage input (nullish → null). */
 const ingestInputFromBody = (
@@ -302,6 +311,16 @@ const IngestGroup = HttpApiGroup.make("ingestion").add(
     error: apiErrors,
     payload: IngestVersionRequestSchema,
     success: [IngestAccepted, IngestDuplicate],
+  }),
+  HttpApiEndpoint.post("submitBacklog", "/v1/backlog", {
+    error: apiErrors,
+    payload: BacklogRequestSchema,
+    success: [IngestAccepted, IngestDuplicate],
+  }),
+  HttpApiEndpoint.get("listBacklog", "/v1/backlog", {
+    error: apiErrors,
+    query: { status: Schema.optional(JobStateSchema) },
+    success: BacklogResponseSchema,
   }),
   HttpApiEndpoint.get("getSyncJob", "/v1/sync-jobs/:jobId", {
     error: apiErrors,
@@ -537,6 +556,67 @@ export const ingestRoutes = (deps: AppDeps) => {
             status: job.status,
           });
           return yield* jobResponse(job, duplicate ? 200 : 202, duplicate);
+        })
+      )
+      .handleRaw("submitBacklog", ({ request }) =>
+        Effect.gen(function* backlogRequest() {
+          yield* authorize(request, config.token);
+          const body = yield* decodeJsonBody(request, BacklogRequestSchema);
+          if (body.externalId.trim() === "") {
+            return yield* Effect.fail(
+              apiError("invalid_request", "externalId must not be blank")
+            );
+          }
+          if (
+            Buffer.byteLength(body.content, "utf-8") > DEFAULT_MAX_CONTENT_BYTES
+          ) {
+            return yield* Effect.fail(
+              apiError(
+                "invalid_request",
+                `content is over the ${DEFAULT_MAX_CONTENT_BYTES} byte cap`
+              )
+            );
+          }
+          const source = yield* Effect.tryPromise({
+            catch: (cause) => storeFailure(cause, null),
+            try: () => store.getSource(body.sourceId),
+          });
+          if (
+            source !== null &&
+            (source.namespace !== PERSONAL_NAMESPACE || source.kind !== "file")
+          ) {
+            return yield* Effect.fail(
+              apiError(
+                "invalid_request",
+                `source ${body.sourceId} is not a personal backlog source`
+              )
+            );
+          }
+          const { duplicate, job } = yield* Effect.tryPromise({
+            catch: (cause) => storeFailure(cause, null),
+            try: () => submitBacklogItem(store, body),
+          });
+          logger.info("backlog item accepted", {
+            duplicate,
+            jobId: job.jobId,
+            sourceId: job.sourceId,
+            status: job.status,
+          });
+          return yield* jobResponse(job, duplicate ? 200 : 202, duplicate);
+        })
+      )
+      .handle("listBacklog", ({ query, request }) =>
+        Effect.gen(function* backlogList() {
+          yield* authorize(request, config.token);
+          const items = yield* Effect.tryPromise({
+            catch: (cause) => storeFailure(cause, null),
+            try: () =>
+              store.listBacklog({
+                limit: BACKLOG_LIST_LIMIT,
+                ...(query.status === undefined ? {} : { status: query.status }),
+              }),
+          });
+          return jsonResponse(200, { items });
         })
       )
       .handle("getSyncJob", ({ params, request }) =>
