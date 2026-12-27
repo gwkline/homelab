@@ -198,6 +198,31 @@ describe("fleet profiles", () => {
 });
 
 describe("fleet diagnostics", () => {
+  it("does not verify or deduplicate blank addresses without reservation aliases", () => {
+    const evidence = fixtureInput(ha);
+    for (const index of [2, 3]) {
+      const declared = requiredHost(evidence.inventory.hosts[index]);
+      delete declared.addressRef;
+      declared.privateAddress = " \t ";
+      Object.assign(requiredHost(evidence.observed.hosts[index]), {
+        network: {
+          connectionType: "ethernet",
+          defaultRouteCount: 1,
+          dhcpReservation: "verified",
+          nicCount: 1,
+          nicRef: declared.nicRef,
+          privateAddress: " ",
+        },
+      });
+    }
+    const report = plan(privateFixture(evidence));
+    expect(report.quorum.targetVotingServers).toBe(1);
+    for (const host of report.hosts.slice(2)) {
+      expect(host.eligibility.etcd.reasons).toContain("UNVERIFIED_NETWORK");
+      expect(host.blockers).not.toContain("DUPLICATE_ADDRESS");
+    }
+  });
+
   it("does not count the same physical machine under two candidate IDs", () => {
     const evidence = fixtureInput(ha);
     const hardwareId = "synthetic-hardware";

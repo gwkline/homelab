@@ -57,11 +57,10 @@ const addressKey = (address: string): string => {
 const findAddressConflicts = ({ inventory, observed }: FleetFixture) => {
   const owners = new Map<string, Set<string>>();
   const add = (id: string, addressRef?: string, privateAddress?: string) => {
+    const address = privateAddress?.trim();
     const keys = [
       ...(addressRef === undefined ? [] : [`ref:${addressRef}`]),
-      ...(privateAddress === undefined
-        ? []
-        : [`private:${addressKey(privateAddress)}`]),
+      ...(address ? [`private:${addressKey(address)}`] : []),
     ];
     for (const key of keys) {
       const ids = owners.get(key) ?? new Set<string>();
@@ -166,6 +165,11 @@ const summarizeFilesystems = (
   });
 };
 
+const hasAddress = (
+  addressRef: string | undefined,
+  privateAddress: string | undefined
+): boolean => addressRef !== undefined || Boolean(privateAddress?.trim());
+
 const identityAndNetworkBlockers = (
   intent: DeclaredHostIntent | undefined,
   observed: ObservedHostState
@@ -181,11 +185,9 @@ const identityAndNetworkBlockers = (
   if (
     network.connectionType !== "ethernet" ||
     network.dhcpReservation !== "verified" ||
-    (network.addressRef === undefined &&
-      network.privateAddress === undefined) ||
+    !hasAddress(network.addressRef, network.privateAddress) ||
     (intent?.membership === "candidate" &&
-      intent.addressRef === undefined &&
-      intent.privateAddress === undefined)
+      !hasAddress(intent.addressRef, intent.privateAddress))
   ) {
     blockers.push("UNVERIFIED_NETWORK");
   }
@@ -194,7 +196,7 @@ const identityAndNetworkBlockers = (
     (!expectedMatches(intent.addressRef, network.addressRef) ||
       !expectedMatches(intent.nicRef, network.nicRef) ||
       !expectedMatches(
-        intent.privateAddress,
+        intent.privateAddress?.trim() || undefined,
         network.privateAddress,
         addressKey
       ) ||
