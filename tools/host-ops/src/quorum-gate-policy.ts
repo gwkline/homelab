@@ -793,12 +793,12 @@ const FIXED_STEPS: Partial<Record<Phase | Path, string>> = {
 };
 
 const BLOCKED_STEPS: Partial<Record<Phase, string>> = {
-  "three-members-unverified":
-    "Clear the listed reasons, then re-run this gate.",
   "single-etcd-member":
     "Keep the first server serving and start no join until every reason is cleared.",
   "standalone-sqlite":
     "Clear every reason with both new servers prepared before touching the first.",
+  "three-members-unverified":
+    "Clear the listed reasons, then re-run this gate.",
   "two-member-interim":
     "Keep both members online, clear the reasons, and finish the third join in this attended window.",
 };
