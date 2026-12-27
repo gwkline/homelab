@@ -35,7 +35,7 @@ Notes, saved articles and loose documents enter the `personal` namespace through
 - An agent posts to the route. A person runs the CLI, which posts to the same route:
 
   ```sh
-  kubectl -n agents port-forward svc/knowledge-ingest 3100 &
+  KUBECONFIG=~/kubeconfig-homelab kubectl -n agents port-forward svc/knowledge-ingest 3100 &
   export KNOWLEDGE_INGEST_BASE_URL=http://localhost:3100 KNOWLEDGE_INGEST_TOKEN_FILE=~/.config/knowledge/token
   bun apps/knowledge/server/main.ts backlog add --source manual notes/idea.md
   bun apps/knowledge/server/main.ts backlog list --status dead
