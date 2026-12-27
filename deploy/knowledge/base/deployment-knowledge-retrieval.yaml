@@ -14,41 +14,20 @@ spec:
         app: knowledge-retrieval
     spec:
       automountServiceAccountToken: false
-      tolerations:
-        - key: node.kubernetes.io/not-ready
-          operator: Exists
-          effect: NoExecute
-          tolerationSeconds: 30
-        - key: node.kubernetes.io/unreachable
-          operator: Exists
-          effect: NoExecute
-          tolerationSeconds: 30
-      topologySpreadConstraints:
-        - maxSkew: 1
-          topologyKey: kubernetes.io/hostname
-          whenUnsatisfiable: ScheduleAnyway
-          labelSelector:
-            matchLabels:
-              app: knowledge-retrieval
-      securityContext:
-        seccompProfile:
-          type: RuntimeDefault
       containers:
-        - name: knowledge-retrieval
-          image: ghcr.io/gwkline/homelab/knowledge:latest
-          command: ["/usr/local/bin/knowledge", "retrieval"]
+        - command:
+            - /usr/local/bin/knowledge
+            - retrieval
           env:
             - name: KNOWLEDGE_RETRIEVAL_DATABASE_URL
               valueFrom:
                 secretKeyRef:
-                  name: knowledge-db
                   key: databaseUrl
-            # Leave room for a rolling-update surge pod under knowledge_owner's 20-connection limit.
+                  name: knowledge-db
             - name: KNOWLEDGE_PG_POOL_MAX
               value: "5"
             - name: KNOWLEDGE_RETRIEVAL_TOKEN_FILE
               value: /secrets/token
-            # Read-only token: /v1/search only. Absent until provisioned.
             - name: KNOWLEDGE_RETRIEVAL_SEARCH_NAMESPACE
               value: personal
             - name: KNOWLEDGE_RETRIEVAL_SEARCH_TOKEN_FILE
@@ -57,61 +36,86 @@ spec:
               value: http://knowledge-ingest.agents.svc.cluster.local:3100
             - name: KNOWLEDGE_INGEST_TOKEN_FILE
               value: /secrets/token
-            # Semantic search: the same embedder sidecar and model string as
-            # ingest, so query vectors and document vectors share one space.
             - name: KNOWLEDGE_EMBEDDING_PROVIDER
               value: openai
             - name: KNOWLEDGE_EMBEDDING_BASE_URL
               value: http://knowledge-embedder.agents.svc.cluster.local:8080
             - name: KNOWLEDGE_EMBEDDING_MODEL
               value: BAAI/bge-small-en-v1.5
-          securityContext:
-            runAsNonRoot: true
-            runAsUser: 1000
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: [ALL]
-          ports:
-            - containerPort: 3000
-              name: http
-          resources:
-            requests:
-              cpu: 50m
-              memory: 128Mi
-            limits:
-              memory: 512Mi
-          volumeMounts:
-            - name: knowledge-token
-              mountPath: /secrets
-              readOnly: true
-            - name: knowledge-search-token
-              mountPath: /secrets-search
-              readOnly: true
+          image: ghcr.io/gwkline/homelab/knowledge:latest
           livenessProbe:
+            periodSeconds: 30
             httpGet:
               path: /healthz
               port: http
-            periodSeconds: 30
+          name: knowledge-retrieval
+          ports:
+            - containerPort: 3000
+              name: http
           readinessProbe:
-            # Unauthenticated; checks the database and schema version, so the
-            # pod leaves the Service while Postgres is down.
+            failureThreshold: 3
+            periodSeconds: 5
+            timeoutSeconds: 3
             httpGet:
               path: /readyz
               port: http
-            periodSeconds: 5
-            timeoutSeconds: 3
-            failureThreshold: 3
+          resources:
+            limits:
+              memory: 512Mi
+            requests:
+              cpu: 50m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 1000
+          volumeMounts:
+            - mountPath: /secrets
+              name: knowledge-token
+              readOnly: true
+            - mountPath: /secrets-search
+              name: knowledge-search-token
+              readOnly: true
+            - mountPath: /tmp
+              name: tmp
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      tolerations:
+        - effect: NoExecute
+          key: node.kubernetes.io/not-ready
+          operator: Exists
+          tolerationSeconds: 30
+        - effect: NoExecute
+          key: node.kubernetes.io/unreachable
+          operator: Exists
+          tolerationSeconds: 30
+      topologySpreadConstraints:
+        - labelSelector:
+            matchLabels:
+              app: knowledge-retrieval
+          maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
       volumes:
         - name: knowledge-token
           secret:
-            secretName: knowledge-api-token
             items:
               - key: token
                 path: token
+            secretName: knowledge-api-token
         - name: knowledge-search-token
           secret:
-            secretName: knowledge-search-token
-            optional: true
             items:
               - key: token
                 path: token
+            optional: true
+            secretName: knowledge-search-token
+        - emptyDir:
+            medium: Memory
+            sizeLimit: 64Mi
+          name: tmp
