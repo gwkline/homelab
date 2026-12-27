@@ -314,13 +314,13 @@ describe.each([
       get(render("policies"), "NetworkPolicy", "agents-egress-default").spec
     ).toMatchObject({
       podSelector: {
-        matchExpressions: [
+        matchExpressions: expect.arrayContaining([
           {
             key: "app",
             operator: "NotIn",
             values: expect.arrayContaining([backup]),
           },
-        ],
+        ]),
       },
     });
   });

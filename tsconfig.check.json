@@ -3,6 +3,7 @@
   "references": [
     { "path": "apps/console" },
     { "path": "apps/email-triage" },
+    { "path": "apps/work-ssd-headroom" },
     { "path": "apps/hermes" },
     { "path": "apps/knowledge" },
     { "path": "apps/knowledge-embedder" },

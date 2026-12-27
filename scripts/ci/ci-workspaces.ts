@@ -199,6 +199,7 @@ export const homeRenderBases = [
   "tailscale",
   "victoriametrics",
   "work-docker-vm",
+  "work-ssd-headroom",
   "work-t3code",
   "work-t3code-desktop",
 ].map((app) => `deploy/${app}/base`);
@@ -288,6 +289,7 @@ const manifestDriftInputs = [
   "tailscale",
   "victoriametrics",
   "work-docker-vm",
+  "work-ssd-headroom",
   "work-t3code",
   "work-t3code-desktop",
 ].flatMap((base) => [`deploy/${base}/base`, `deploy/${base}/manifests.ts`]);

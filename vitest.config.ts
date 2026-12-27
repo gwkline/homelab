@@ -16,6 +16,7 @@ export default defineConfig({
         },
       },
       "apps/email-triage",
+      "apps/work-ssd-headroom",
       "apps/hermes/vitest.config.ts",
       "apps/knowledge",
       "apps/knowledge-embedder",
