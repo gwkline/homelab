@@ -29,13 +29,3 @@ subjects:
   - kind: ServiceAccount
     name: work-docker-desktop-watch
     namespace: agents
----
-# Only the desktop node's host watcher receives this metadata-only token.
-apiVersion: v1
-kind: Secret
-metadata:
-  name: work-docker-desktop-watch-token
-  namespace: agents
-  annotations:
-    kubernetes.io/service-account.name: work-docker-desktop-watch
-type: kubernetes.io/service-account-token
