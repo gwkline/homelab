@@ -129,8 +129,7 @@ export const redundancyRisks = (
       : [];
   });
 
-// The Tailscale operator names an Ingress proxy pod ts-<ingress>-<suffix>-0,
-// and the replicas of a shared ProxyGroup <group>-<ordinal>.
+// Proxy pods are ts-<ingress>-<suffix>-0, or <ProxyGroup>-<ordinal> if shared.
 const proxiesOf = (
   ingress: string,
   group: string | undefined,
@@ -166,9 +165,10 @@ const routesOn = (
       .flatMap(({ pods }) => pods);
     const backendDown =
       backends.length > 0 && backends.every((pod) => pod.nodeName === node);
-    // One surviving replica keeps the route reachable.
+    // Only a replica placed on a live machine keeps the route reachable.
     const proxyDown =
-      proxies.length > 0 && proxies.every((pod) => pod.nodeName === node);
+      proxies.some((pod) => pod.nodeName === node) &&
+      proxies.every((pod) => !pod.nodeName || down.has(pod.nodeName));
     if (!backendDown && !proxyDown) {
       return [];
     }

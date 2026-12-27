@@ -22,7 +22,7 @@ const machine = (
   ready,
 });
 
-const pod = (namespace: string, name: string, nodeName: string) => ({
+const pod = (namespace: string, name: string, nodeName: string | null) => ({
   name,
   namespace,
   nodeName,
@@ -102,7 +102,7 @@ describe("incident reduction", () => {
   });
 
   it("strands a shared proxy only when no replica survives elsewhere", () => {
-    const shared = (second: string) =>
+    const shared = (second: string | null) =>
       reduceIncidents({
         ...outage,
         ingresses: [
@@ -122,6 +122,7 @@ describe("incident reduction", () => {
         },
       })[0]?.affected.map((item) => item.name);
     assert.deepEqual(shared("desk"), ["agents/web"]);
+    assert.deepEqual(shared(null), ["agents/web"]);
     assert.deepEqual(shared("server"), []);
   });
 
