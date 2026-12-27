@@ -114,9 +114,10 @@ const rig = (chunks = 3): Rig => {
       ...(overrides.fetchImpl === undefined
         ? {}
         : { fetchImpl: overrides.fetchImpl }),
-      ...(overrides.gitReadBlob === undefined
-        ? {}
-        : { gitReadBlob: overrides.gitReadBlob }),
+      // The default reader clones from github.com.
+      gitReadBlob:
+        overrides.gitReadBlob ??
+        (() => Promise.reject(new Error("no network in tests"))),
       ...(overrides.gitSync === undefined
         ? {}
         : { gitSync: overrides.gitSync }),
