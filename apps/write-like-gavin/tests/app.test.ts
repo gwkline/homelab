@@ -306,6 +306,18 @@ describe("rewrite HTTP service", () => {
     expect(requests).toHaveLength(forwarded);
   });
 
+  test("reports not ready when the mounted bearer is missing or empty", async () => {
+    const path = nodePath.join(await folder(), "token");
+    const { server } = await setup(path);
+    const ready = () => fetch(`${server}/readyz`);
+
+    expect((await ready()).status).toBe(503);
+    await writeFile(path, " \n");
+    expect((await ready()).status).toBe(503);
+    await writeFile(path, fixtureToken);
+    expect((await ready()).status).toBe(200);
+  });
+
   test("fails closed on empty or cross-namespace hits and reports model failure", async () => {
     const { requests, rewrite, server, setModelStatus, setResults } =
       await setup();

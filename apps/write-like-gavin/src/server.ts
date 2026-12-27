@@ -64,7 +64,7 @@ export const createRewriteServer = ({
       return;
     }
     if (request.method === "GET" && request.url === "/readyz") {
-      const available = await ready();
+      const available = Boolean(await readToken()) && (await ready());
       json(response, available ? 200 : 503, {
         status: available ? "ok" : "unavailable",
       });
