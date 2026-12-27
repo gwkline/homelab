@@ -882,7 +882,9 @@ const runFullTests = Effect.fnUntraced(function* runFullTests(
       message: "Invalid CI_VITEST_SHARD",
     });
   }
-  yield* buildTestBundles(options);
+  if (shard === "1/2") {
+    yield* buildTestBundles(options);
+  }
   yield* npm(options, "exec", "--", "vitest", "run", `--shard=${shard}`);
 });
 

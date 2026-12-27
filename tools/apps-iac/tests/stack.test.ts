@@ -1,14 +1,12 @@
 import { fileURLToPath } from "node:url";
 
 import { Providers } from "@alchemy.run/kubernetes";
-import { NodeServices } from "@effect/platform-node";
 import { assert, expect, it, layer } from "@effect/vitest";
 import { Process } from "@homelab/process";
-import { ProcessLive } from "@homelab/process/live";
 import { collection } from "alchemy/Provider";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import { Stack } from "alchemy/Stack";
-import { ConfigProvider, Effect, Layer, Schema } from "effect";
+import { ConfigProvider, Effect, Schema } from "effect";
 
 import { onlyKindsConfig } from "../src/config.ts";
 import { deployerTargets, isDeployerTarget } from "../src/deployer-boundary.ts";
@@ -31,12 +29,8 @@ import {
 import type { KubeObject } from "../src/objects.ts";
 import { postgresModule } from "../src/postgres.ts";
 import { applyBatches, apps, renderApps } from "../src/stack.ts";
-import { PrewarmedKustomizeCache } from "./kustomize-cache.ts";
+import { RenderFixtures as Live, renderOptions } from "./kustomize-cache.ts";
 
-const Live = PrewarmedKustomizeCache.pipe(
-  Layer.provide(ProcessLive),
-  Layer.provideMerge(NodeServices.layer)
-);
 const RENDER_TIMEOUT = 60_000;
 const byId = (objects: readonly KubeObject[]) =>
   objects.toSorted((left, right) =>
@@ -216,7 +210,7 @@ const deployerNeeds = ({ apiVersion, kind }: KubeObject) => ({
       : ["get", "create", "patch"],
 });
 
-layer(Live, { timeout: "60 seconds" })("app stack manifests", (test) => {
+layer(Live, renderOptions)("app stack manifests", (test) => {
   test.effect(
     "registers Postgres with stable identities and retain policy, without the operator",
     () =>

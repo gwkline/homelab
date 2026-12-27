@@ -2,8 +2,10 @@ import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { inspect } from "node:util";
 
-import { Effect, Redacted, Result, Schema, Tracer } from "effect";
-import { afterEach, expect, it, vi } from "vitest";
+import { it } from "@effect/vitest";
+import { Effect, Fiber, Redacted, Result, Schema, Tracer } from "effect";
+import { TestClock } from "effect/testing";
+import { afterEach, expect, vi } from "vitest";
 
 import * as clientModule from "../../src/personal/transport/client.ts";
 import { openSyntheticIngestion } from "../../src/personal/transport/index.ts";
@@ -402,42 +404,69 @@ it("reports a refused loopback connection as an unavailable gateway", async () =
   expect(transport.snapshot().cursor).toBe(0);
 });
 
-it.each([
+it.effect.each([
   [429, true],
   [429, false],
   [503, true],
 ] as const)(
   "honors HTTP %i Retry-After and the retry cap (recovers: %s)",
-  async (status, recovers) => {
+  Effect.fnUntraced(function* retryAfter([status, recovers]) {
+    const clock = yield* TestClock.testClockWith(Effect.succeed);
     const times: number[] = [];
     const cursors: (number | undefined)[] = [];
-    const gateway = await fakeGateway((request, response, { cursor }) => {
-      times.push(performance.now());
-      if (request.url === "/v2/session") {
-        return json(response, session(1));
-      }
-      cursors.push(cursor);
-      if (cursors.length === 1 || !recovers) {
-        response.setHeader("retry-after", "1");
-        return json(response, null, status);
-      }
-      return json(response, page(1));
+    const gateway = yield* Effect.promise(() =>
+      fakeGateway((request, response, { cursor }) => {
+        times.push(clock.currentTimeMillisUnsafe());
+        if (request.url === "/v2/session") {
+          return json(response, session(1));
+        }
+        cursors.push(cursor);
+        if (cursors.length === 1 || !recovers) {
+          response.setHeader("retry-after", "1");
+          return json(response, null, status);
+        }
+        return json(response, page(1));
+      })
+    );
+    const fixtureOptions = options(gateway.origin);
+    const transport = yield* openSyntheticIngestion(approval, {
+      ...fixtureOptions,
+      limits: {
+        ...fixtureOptions.limits,
+        maxRetries: 1,
+        maxRetryDelayMs: 1500,
+        minRequestIntervalMs: 50,
+      },
     });
-    const transport = await open(gateway.origin, {
-      maxRetries: 1,
-      maxRetryDelayMs: 1500,
-      minRequestIntervalMs: 50,
-    });
+    const pending = yield* transport.sync.pipe(Effect.result, Effect.forkChild);
+    for (const delay of [50, 1000]) {
+      yield* Effect.promise(() =>
+        vi.waitFor(
+          () => {
+            const { timestamp, sleeps } = clock.stateUnsafe();
+            expect(sleeps.some(([end]) => end - timestamp === delay)).toBe(
+              true
+            );
+          },
+          { interval: 1 }
+        )
+      );
+      yield* clock.adjust(delay);
+    }
+    const result = yield* Fiber.join(pending);
     if (recovers) {
-      expect(await run(transport.sync)).toEqual({ itemCount: 1, pageCount: 1 });
+      expect(result).toEqual(Result.succeed({ itemCount: 1, pageCount: 1 }));
     } else {
-      await expectFailure(transport.sync, "RateLimited");
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "PersonalIngestionError", reason: "RateLimited" },
+      });
     }
     expect(cursors).toEqual([0, 0]);
     expect((times[1] ?? 0) - (times[0] ?? 0)).toBeGreaterThanOrEqual(35);
     expect((times[2] ?? 0) - (times[1] ?? 0)).toBeGreaterThanOrEqual(950);
     expect(transport.snapshot().cursor).toBe(recovers ? 1 : 0);
-  }
+  })
 );
 
 it("does not retry earlier than a Retry-After outside the allowed wait", async () => {
