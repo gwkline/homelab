@@ -374,6 +374,25 @@ it("never accepts or echoes private session fields, and reports only fixed safet
   expect(runCli(...args).status).toBe(1);
 });
 
+it("resolves relative input paths from the npm caller's INIT_CWD", (t) => {
+  const caller = mkdtempSync(path.join(tmpdir(), "maintenance-caller-"));
+  t.onTestFinished(() => rmSync(caller, { force: true, recursive: true }));
+  const file = "evidence.json";
+  writeFileSync(path.join(caller, file), JSON.stringify(base));
+  const result = spawnSync(
+    process.execPath,
+    [cli, ...optionsFor(base), "--evidence", file, "--format", "json"],
+    {
+      cwd: path.dirname(cli),
+      encoding: "utf-8",
+      env: { ...process.env, INIT_CWD: caller },
+    }
+  );
+  expect(result.stderr).toBe("");
+  expect(result.status).toBe(0);
+  expect(JSON.parse(result.stdout)).toMatchObject({ verdict: "safe" });
+});
+
 it("validates explicit target, source, kubeconfig file, and age without using KUBECONFIG fallback", () => {
   for (const args of [
     optionsFor(base),

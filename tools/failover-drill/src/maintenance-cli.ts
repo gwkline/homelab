@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { accessSync, constants, readFileSync, statSync } from "node:fs";
+import nodePath from "node:path";
 import { parseArgs } from "node:util";
 
 import { NodeServices } from "@effect/platform-node";
@@ -54,6 +55,11 @@ const readArgs = (args: readonly string[]) => {
     return null;
   }
 };
+
+const callerPath = (file: string) =>
+  file === "" || nodePath.isAbsolute(file)
+    ? file
+    : nodePath.resolve(process.env.INIT_CWD || process.cwd(), file);
 
 const readableFile = (path: string) => {
   try {
@@ -115,21 +121,22 @@ const run = Effect.fnUntraced(function* run(args: readonly string[]) {
   let snapshot: Evidence | null = null;
   let evaluatedAt = now;
   if (kubeconfig !== undefined) {
-    if (!readableFile(kubeconfig)) {
+    const file = callerPath(kubeconfig);
+    if (!readableFile(file)) {
       return yield* fail(
         2,
         "An explicit readable kubeconfig file is required."
       );
     }
     snapshot = yield* collectKubernetesEvidence(
-      kubeconfig,
+      file,
       target,
       phase,
       new Date().toISOString()
     ).pipe(Effect.provide(processLayer));
     evaluatedAt = values.now ?? new Date().toISOString();
   } else if (evidence !== undefined) {
-    snapshot = readEvidence(evidence);
+    snapshot = readEvidence(callerPath(evidence));
   }
   if (!snapshot) {
     return yield* fail(
