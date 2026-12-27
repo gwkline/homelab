@@ -302,16 +302,17 @@ const scanSanitized = (
   }
   if (typeof value === "object" && value !== null) {
     for (const [key, entry] of Object.entries(value)) {
-      if (FORBIDDEN_KEYS.has(key)) {
+      const nextPath = path === "" ? key : `${path}.${key}`;
+      const isAllowedWindowFrom =
+        nextPath === "shadowComparison.window.from" &&
+        typeof entry === "number";
+      if (FORBIDDEN_KEYS.has(key) && !isAllowedWindowFrom) {
         return new AggregateSanitizationError({
-          field: path === "" ? key : `${path}.${key}`,
+          field: nextPath,
           reason: `Forbidden private field "${key}" is not allowed in aggregate telemetry`,
         });
       }
-      const violation = scanSanitized(
-        entry,
-        path === "" ? key : `${path}.${key}`
-      );
+      const violation = scanSanitized(entry, nextPath);
       if (violation !== null) {
         return violation;
       }

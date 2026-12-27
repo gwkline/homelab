@@ -2,6 +2,7 @@ import { it } from "@effect/vitest";
 import { Effect } from "effect";
 import { expect } from "vitest";
 
+import { assertSanitizedAggregate } from "../src/aggregate-contract.ts";
 import { hourMs } from "../src/eval.ts";
 import type { EvaluationSample } from "../src/eval.ts";
 import type { ArtifactRecord } from "../src/promote.ts";
@@ -118,6 +119,60 @@ it("passes paired shadow comparison on matched eligible rows when frozen, rollin
       ({ threshold }) => threshold === STRICT_RESPOND_THRESHOLD
     )
   ).toBe(true);
+
+  // Aggregate sanitization must allow shadowComparison.window.from numeric timestamp.
+  const sanitized = Effect.runSync(
+    Effect.result(
+      assertSanitizedAggregate({
+        candidateVersion: candidateArtifact.modelVersion,
+        completedAt: now,
+        coverage: {
+          confirmedCount: 120,
+          coverageRate: 1,
+          eligiblePredictions: 120,
+          pendingCount: 0,
+          proxyCount: 0,
+        },
+        currentVersion: currentArtifact.modelVersion,
+        frozenGates: result.frozenGates,
+        horizonDays: 7,
+        lineage: { candidate: null, current: null },
+        lossAvailable: false,
+        manualCorrectionsConsumed: 0,
+        mode: "live",
+        outcomes: {
+          confirmedFromHistory: 120,
+          confirmedFromManualCorrection: 0,
+          confirmedTotal: 120,
+          denominators: {
+            actualResponds: 120,
+            autoArchivedProxies: 0,
+            confirmedOutcomes: 120,
+            eligiblePredictions: 120,
+            scoredRespondPredictions: 118,
+          },
+          falseArchives: 0,
+          inboxReductionCount: 0,
+          inboxReductionDenominator: 120,
+          inboxReductionRate: 0,
+          inboxRestorations: 0,
+          missedReplies: 0,
+          missingRespondScores: 2,
+          pendingInHorizon: 0,
+          pendingUnknownHistory: 0,
+          proxyAutoArchived: 0,
+        },
+        perClass: result.comparison.candidate.perClass,
+        respondThresholds: result.comparison.candidate.respondThresholds,
+        rollingGates: result.rollingGates,
+        runId: "shadow-sanitize-1",
+        schemaVersion: 1,
+        shadowComparison: result.comparison,
+        taskId: "email-classifier",
+      })
+    )
+  );
+  expect(sanitized._tag).toBe("Success");
 });
 
 it("rejects holdout leakage and blocks promotion on insufficient samples", () => {
