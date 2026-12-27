@@ -52,6 +52,9 @@ eval:
 ## Evaluate the primary holdout and compare the saved aggregates to the latest baseline.
 eval-sweep:
 	@test -n "$(TAG)" || { echo "eval-sweep requires TAG=<adapter version>" >&2; exit 2; }
+ifeq ($(origin ADAPTER),file)
+	@echo "eval-sweep requires an explicit ADAPTER=<path>" >&2; exit 2
+endif
 	GAVIN_VOICE_LOCAL="$(GAVIN_VOICE_LOCAL)" "$(PY)" "$(MAKEFILE_DIR)evals/eval.py" \
 	  --adapter "$(ADAPTER)" --tag "$(TAG)" --skip-base --commit $(EVAL_ARGS)
 	node "$(MAKEFILE_DIR)scripts/eval-diff.ts" --tag "$(TAG)" \

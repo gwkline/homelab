@@ -176,3 +176,17 @@ it("refuses to train when an explicit or derived eval tag already has output", (
     expect(existsSync(adapter)).toBe(false);
   }
 });
+
+it("make eval-sweep rejects an omitted adapter instead of using the default", () => {
+  const env = { ...process.env };
+  delete env.ADAPTER;
+  const result = spawnSync("make", ["-C", project, "eval-sweep", "TAG=v99"], {
+    encoding: "utf-8",
+    env,
+    timeout: 5000,
+  });
+  expect(result.status).not.toBe(0);
+  expect(result.stderr).toContain(
+    "eval-sweep requires an explicit ADAPTER=<path>"
+  );
+});
