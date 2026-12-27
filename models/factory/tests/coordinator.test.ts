@@ -1,6 +1,6 @@
 import { it } from "@effect/vitest";
 import { fakeLayer, fakePostgres } from "@homelab/pg/fake";
-import { Deferred, Effect, Fiber, Layer } from "effect";
+import { Clock, Deferred, Effect, Fiber, Layer } from "effect";
 import { expect } from "vitest";
 
 import {
@@ -14,6 +14,8 @@ import {
   workers,
 } from "../src/coordinator.ts";
 import type { WorkerJob } from "../src/coordinator.ts";
+import { InMemoryWorkerInventory, WorkerInventory } from "../src/workers.ts";
+import type { EnrolledWorker } from "../src/workers.ts";
 
 const mlx: WorkerJob = {
   id: "mlx",
@@ -30,15 +32,53 @@ const cuda: WorkerJob = {
   enqueuedAt: 2,
 };
 
-const coordinatorLayer = (serving: ServingController["Service"]) =>
+const coordinatorLayer = (
+  serving: ServingController["Service"],
+  queue = InMemoryWorkerQueue
+) =>
   WorkerCoordinatorLive.pipe(
-    Layer.provide(
-      Layer.merge(
-        InMemoryWorkerQueue,
+    Layer.provideMerge(
+      Layer.mergeAll(
+        queue,
+        InMemoryWorkerInventory,
         Layer.succeed(ServingController, serving)
       )
     )
   );
+
+const enroll = (overrides: Partial<EnrolledWorker> = {}) =>
+  Effect.gen(function* enrollFixture() {
+    const inventory = yield* WorkerInventory;
+    return yield* inventory.upsertWorker({
+      acceleratorKind: "local-mlx",
+      activeJobs: 0,
+      approved: true,
+      freeMemoryGb: 36,
+      gpuOccupied: false,
+      heartbeatAt: yield* Clock.currentTimeMillis,
+      hostId: "fixture-host",
+      hostKind: "standalone",
+      id: "macbook-m3-36gb",
+      maxConcurrency: 1,
+      memoryType: "unified-memory",
+      online: true,
+      permittedTasks: ["gavin-voice"],
+      physicalDeviceId: "macbook-m3-36gb",
+      provider: "local",
+      reservedMemoryGb: 0,
+      runtime: "mlx",
+      servingHandoff: "available",
+      state: "active",
+      totalMemoryGb: 36,
+      ...overrides,
+    });
+  });
+
+const recovery = {
+  confirmedJobStopped: true,
+  confirmedServingHealthy: true,
+  reason: "Fixture job stopped and serving recovered",
+} as const;
 
 const pauseResumeLog = (events: string[]) => ({
   pause: (id: string) =>
@@ -58,10 +98,21 @@ it.effect(
     return Effect.gen(function* testMatching() {
       const coordinator = yield* WorkerCoordinator;
       const unsupported = yield* Effect.result(
-        coordinator.enqueue({ ...cuda, minMemoryGb: 9 })
+        coordinator.enqueue({ ...cuda, id: "too-large", minMemoryGb: 9 })
       );
-      expect(unsupported._tag).toBe("Failure");
+      expect(unsupported._tag).toBe("Success");
       expect(yield* coordinator.runNext(() => Effect.void)).toBeNull();
+      yield* enroll();
+      yield* enroll({
+        acceleratorKind: "local-cuda",
+        freeMemoryGb: 8,
+        id: "homelab-3060ti-8gb",
+        memoryType: "dedicated-vram",
+        permittedTasks: ["email-classifier"],
+        physicalDeviceId: "homelab-3060ti-8gb",
+        runtime: "cuda",
+        totalMemoryGb: 8,
+      });
       expect(yield* coordinator.enqueue(mlx)).toBe(true);
       expect(yield* coordinator.enqueue(mlx)).toBe(false);
       expect(yield* coordinator.enqueue(cuda)).toBe(true);
@@ -106,6 +157,7 @@ it.effect(
     return Effect.gen(function* testInterruption() {
       const coordinator = yield* WorkerCoordinator;
       const started = yield* Deferred.make<boolean>();
+      yield* enroll();
       yield* coordinator.enqueue(mlx);
       yield* coordinator.enqueue({ ...mlx, id: "second" });
       const running = yield* coordinator
@@ -133,6 +185,8 @@ it.effect(
     const events: string[] = [];
     return Effect.gen(function* testPauseResumeErrors() {
       const coordinator = yield* WorkerCoordinator;
+      const queue = yield* WorkerQueue;
+      const worker = yield* enroll();
       yield* coordinator.enqueue(mlx);
       yield* coordinator.enqueue({ ...mlx, id: "second" });
       const exit = yield* Effect.exit(
@@ -145,6 +199,19 @@ it.effect(
       expect(exit._tag).toBe("Failure");
       expect(events).toEqual(["pause failed", "resume failed"]);
       expect(yield* coordinator.runNext(() => Effect.void)).toBeNull();
+      expect(yield* queue.isDeviceLeased(worker.physicalDeviceId)).toBe(true);
+      expect(
+        (yield* Effect.result(
+          queue.recoverDeviceLease(worker.physicalDeviceId, {
+            ...recovery,
+            reason: " ",
+          })
+        ))._tag
+      ).toBe("Failure");
+      expect(
+        yield* queue.recoverDeviceLease(worker.physicalDeviceId, recovery)
+      ).toBe(true);
+      expect(yield* queue.isDeviceLeased(worker.physicalDeviceId)).toBe(false);
     }).pipe(
       Effect.provide(
         coordinatorLayer({
@@ -168,6 +235,175 @@ it.effect(
       )
     );
   }
+);
+
+it.effect(
+  "keeps unapproved and drained workers out until explicitly enabled",
+  () =>
+    Effect.gen(function* testEnrollment() {
+      const coordinator = yield* WorkerCoordinator;
+      const inventory = yield* WorkerInventory;
+      yield* coordinator.enqueue(mlx);
+      expect(yield* coordinator.inspectDispatch).toEqual([
+        { candidates: [], jobId: mlx.id },
+      ]);
+      const worker = yield* enroll({ approved: false });
+      expect(yield* coordinator.inspectDispatch).toMatchObject([
+        { candidates: [{ reasons: ["UNAPPROVED"] }] },
+      ]);
+      yield* inventory.upsertWorker({ ...worker, approved: true });
+      yield* inventory.setWorkerState(worker.id, "draining");
+      expect(
+        yield* coordinator.runNextWithDiagnostics(() =>
+          Effect.die("unexpected dispatch")
+        )
+      ).toMatchObject({
+        diagnostics: [{ candidates: [{ reasons: ["DRAINING"] }] }],
+        result: null,
+      });
+      yield* inventory.setWorkerState(worker.id, "active");
+      expect(
+        yield* coordinator.runNext(() => Effect.succeed("done"))
+      ).toMatchObject({ value: "done" });
+    }).pipe(Effect.provide(coordinatorLayer(pauseResumeLog([]))))
+);
+
+it.effect(
+  "rechecks enrollment after claim without touching serving if it changed",
+  () => {
+    const baseQueue = InMemoryWorkerQueue;
+    const racingQueue = Layer.effect(
+      WorkerQueue,
+      Effect.gen(function* racing() {
+        const inventory = yield* WorkerInventory;
+        const queue = yield* WorkerQueue;
+        return WorkerQueue.of({
+          ...queue,
+          claim: (worker, id) =>
+            queue
+              .claim(worker, id)
+              .pipe(
+                Effect.tap(() =>
+                  inventory
+                    .setWorkerState(worker.id, "draining")
+                    .pipe(Effect.orDie)
+                )
+              ),
+        });
+      })
+    ).pipe(Layer.provide(Layer.merge(InMemoryWorkerInventory, baseQueue)));
+    const events: string[] = [];
+    return Effect.gen(function* testRevalidation() {
+      const coordinator = yield* WorkerCoordinator;
+      const queue = yield* WorkerQueue;
+      const worker = yield* enroll();
+      yield* coordinator.enqueue(mlx);
+      expect(
+        yield* coordinator.runNextWithDiagnostics(() =>
+          Effect.die("unexpected dispatch")
+        )
+      ).toMatchObject({
+        diagnostics: [{ candidates: [{ reasons: ["DRAINING"] }] }],
+        result: null,
+      });
+      expect(yield* queue.isDeviceLeased(worker.physicalDeviceId)).toBe(false);
+      expect(events).toEqual([]);
+    }).pipe(
+      Effect.provide(coordinatorLayer(pauseResumeLog(events), racingQueue))
+    );
+  }
+);
+
+it.effect(
+  "does not release an offline worker's lease or accept a late finish after recovery",
+  () => {
+    const events: string[] = [];
+    return Effect.gen(function* testLostWorker() {
+      const coordinator = yield* WorkerCoordinator;
+      const inventory = yield* WorkerInventory;
+      const queue = yield* WorkerQueue;
+      const worker = yield* enroll({ physicalDeviceId: "fixture-device" });
+      yield* enroll({
+        id: "other-alias",
+        physicalDeviceId: worker.physicalDeviceId,
+      });
+      yield* coordinator.enqueue(mlx);
+      yield* coordinator.enqueue({ ...mlx, id: "second" });
+      const started = yield* Deferred.make<string>();
+      const resultMayReturn = yield* Deferred.make<boolean>();
+      const running = yield* coordinator
+        .runNext(({ worker: selected }) =>
+          Deferred.succeed(started, selected.id).pipe(
+            Effect.andThen(Deferred.await(resultMayReturn)),
+            Effect.as("late result")
+          )
+        )
+        .pipe(Effect.result, Effect.forkChild);
+      expect(yield* Deferred.await(started)).toBe(worker.id);
+      yield* inventory.recordHeartbeat(worker.id, { ...worker, online: false });
+      expect(yield* coordinator.inspectDispatch).toMatchObject([
+        {
+          candidates: [
+            { reasons: ["OFFLINE", "DEVICE_LEASED"] },
+            { reasons: ["DEVICE_LEASED"] },
+          ],
+        },
+      ]);
+      expect(
+        yield* coordinator.runNext(() => Effect.die("double dispatch"))
+      ).toBeNull();
+      yield* Deferred.succeed(resultMayReturn, true);
+      expect(yield* Fiber.join(running)).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "WorkerError" },
+      });
+      expect(yield* queue.isDeviceLeased(worker.physicalDeviceId)).toBe(true);
+      expect(events).toEqual(["pause:fixture-device"]);
+      expect(
+        yield* queue.recoverDeviceLease(worker.physicalDeviceId, recovery)
+      ).toBe(true);
+      const legacyLease = {
+        job: mlx,
+        worker: {
+          backend: "mlx",
+          id: worker.id,
+          memoryGb: 36,
+          physicalDeviceId: worker.physicalDeviceId,
+        },
+      } as const;
+      expect(
+        yield* Effect.result(queue.finish(legacyLease, "succeeded"))
+      ).toMatchObject({ _tag: "Failure", failure: { _tag: "WorkerError" } });
+      expect(
+        yield* coordinator.runNext(() => Effect.succeed("recovered"))
+      ).toMatchObject({
+        lease: { worker: { id: "other-alias" } },
+        value: "recovered",
+      });
+    }).pipe(Effect.provide(coordinatorLayer(pauseResumeLog(events))));
+  }
+);
+
+it.effect(
+  "allows only one concurrent physical-device claim across two aliases",
+  () =>
+    Effect.gen(function* testConcurrentAliases() {
+      const queue = yield* WorkerQueue;
+      const [worker] = workers;
+      if (!worker) {
+        return yield* Effect.die("Missing fixture");
+      }
+      yield* queue.enqueue(mlx);
+      yield* queue.enqueue({ ...mlx, id: "other" });
+      const first = { ...worker, physicalDeviceId: "fixture-device" };
+      const second = { ...first, id: "other-alias" };
+      const claims = yield* Effect.all(
+        [queue.claim(first), queue.claim(second)],
+        { concurrency: 2 }
+      );
+      expect(claims.filter(Boolean)).toHaveLength(1);
+      expect(yield* queue.listQueuedJobs).toHaveLength(1);
+    }).pipe(Effect.provide(InMemoryWorkerQueue))
 );
 
 it.effect(
@@ -203,8 +439,9 @@ it.effect(
       if (worker === undefined) {
         return;
       }
-      const lease = yield* queue.claim(worker);
-      expect(lease).toEqual({ worker, job: mlx });
+      const alias = { ...worker, physicalDeviceId: "fixture-device" };
+      const lease = yield* queue.claim(alias);
+      expect(lease).toEqual({ worker: alias, job: mlx });
       if (lease === null) {
         return;
       }
@@ -215,16 +452,19 @@ it.effect(
           ({ text }) => /^\s*(?<command>\w+)/u.exec(text)?.groups?.command
         )
       ).toEqual(["INSERT", "BEGIN", "SELECT", "UPDATE", "COMMIT", "UPDATE"]);
+      expect(statements[2]?.parameters).toEqual([
+        "model-factory:fixture-device",
+      ]);
       expect(statements[3]?.parameters).toEqual([
-        worker.id,
+        alias.physicalDeviceId,
         worker.backend,
         Buffer.from([0, 0, 0, worker.memoryGb]).toString("utf-8"),
-        worker.id,
+        alias.physicalDeviceId,
       ]);
       expect(statements[5]?.parameters).toEqual([
         "succeeded",
         mlx.id,
-        worker.id,
+        alias.physicalDeviceId,
       ]);
     }).pipe(
       Effect.provide(PostgresWorkerQueue.pipe(Layer.provide(fakeLayer(fake))))
