@@ -160,14 +160,14 @@ export const createClient = (
       if (result._tag === "Success") {
         const response = result.success;
         if ("bytes" in response && response.bytes !== undefined) {
-          const bytes = response.bytes;
+          const { bytes } = response;
           return yield* Effect.try({
             catch: () => failure("MalformedResponse"),
             try: () => new TextDecoder("utf-8", { fatal: true }).decode(bytes),
           });
         }
         const reason = responseFailure(response.status, path === "/v2/session");
-        const retryAfter = response.retryAfter ?? null;
+        const { retryAfter } = response;
         if (
           reason === "RateLimited" ||
           (response.status === 503 && retryAfter !== null)

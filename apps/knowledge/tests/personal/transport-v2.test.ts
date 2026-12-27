@@ -324,7 +324,7 @@ it.each([
           return response.end(
             Buffer.from(
               JSON.stringify(
-                page(3, [{ ...record(3), content: "fixture-\u00ff" }])
+                page(3, [{ ...record(3), content: "fixture-\u00FF" }])
               ),
               "latin1"
             )
