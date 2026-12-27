@@ -8,6 +8,7 @@
     "test": "npm run build && vitest run --no-isolate",
     "eval": "node --experimental-strip-types eval/run-eval.ts",
     "eval:real": "node --experimental-strip-types eval/real-eval.ts",
+    "eval:style": "node --experimental-strip-types eval/run-style-eval.ts",
     "typecheck": "tsc -p . --noEmit"
   },
   "dependencies": {

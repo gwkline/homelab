@@ -1,0 +1,96 @@
+import { readFileSync } from "node:fs";
+
+import { Schema } from "effect";
+
+export const Namespace = Schema.String.check(
+  Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,63}$/u)
+);
+export const TopK = Schema.Int.check(
+  Schema.isGreaterThanOrEqualTo(1),
+  Schema.isLessThanOrEqualTo(50)
+);
+export const DEFAULT_NAMESPACE = "style-corpus";
+
+const requiredToken = (env: NodeJS.ProcessEnv, name: string): string => {
+  const file = env[`${name}_FILE`];
+  let token: string | undefined;
+  try {
+    token = (
+      env[name] ?? (file ? readFileSync(file, "utf-8") : undefined)
+    )?.trim();
+  } catch {
+    throw new Error(`Cannot read ${name}_FILE`);
+  }
+  if (!token || !/^[!-~]+$/u.test(token)) {
+    throw new Error(`Set a valid ${name} or ${name}_FILE`);
+  }
+  return token;
+};
+
+const number = (
+  env: NodeJS.ProcessEnv,
+  name: string,
+  fallback: number,
+  max: number
+): number => {
+  const value = env[name] === undefined ? fallback : Number(env[name]);
+  if (!Number.isInteger(value) || value < 1 || value > max) {
+    throw new Error(`Invalid ${name}`);
+  }
+  return value;
+};
+
+const origin = (input: string, name: string): string => {
+  const url = URL.parse(input);
+  if (
+    !url ||
+    (url.protocol !== "http:" && url.protocol !== "https:") ||
+    url.username ||
+    url.password ||
+    url.pathname !== "/" ||
+    url.search ||
+    url.hash
+  ) {
+    throw new Error(`Invalid ${name}: expected an HTTP(S) origin`);
+  }
+  return url.origin;
+};
+
+export const loadKnowledgeConfig = (env: NodeJS.ProcessEnv = process.env) => {
+  const namespace = env["STYLE_CORPUS_NAMESPACE"] ?? DEFAULT_NAMESPACE;
+  if (!Schema.is(Namespace)(namespace)) {
+    throw new Error("Invalid STYLE_CORPUS_NAMESPACE");
+  }
+  return {
+    knowledgeBaseUrl: origin(
+      env["KNOWLEDGE_BASE_URL"] ??
+        "http://knowledge-retrieval-http.agents.svc:3000",
+      "KNOWLEDGE_BASE_URL"
+    ),
+    knowledgeToken: requiredToken(env, "KNOWLEDGE_API_TOKEN"),
+    namespace,
+    timeoutMs: number(env, "REQUEST_TIMEOUT_MS", 15_000, 300_000),
+  };
+};
+
+export const loadConfig = (env: NodeJS.ProcessEnv = process.env) => {
+  const model = (env["CHAT_MODEL_NAME"] ?? "gavin-voice").trim();
+  if (!model) {
+    throw new Error("Invalid CHAT_MODEL_NAME");
+  }
+  return {
+    ...loadKnowledgeConfig(env),
+    chatBaseUrl: origin(
+      env["CHAT_MODEL_BASE_URL"] ??
+        "http://chat-model.agents.svc.cluster.local:8080",
+      "CHAT_MODEL_BASE_URL"
+    ),
+    defaultTopK: number(env, "DEFAULT_TOP_K", 5, 50),
+    model,
+    port: number(env, "PORT", 3000, 65_535),
+    token: requiredToken(env, "WRITE_LIKE_GAVIN_TOKEN"),
+  };
+};
+
+export type KnowledgeConfig = ReturnType<typeof loadKnowledgeConfig>;
+export type AppConfig = ReturnType<typeof loadConfig>;

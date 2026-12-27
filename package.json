@@ -7,6 +7,7 @@
     "apps/knowledge",
     "apps/knowledge-embedder",
     "apps/photos",
+    "apps/write-like-gavin",
     "deploy/email-classifier",
     "deploy/image-policy",
     "deploy/work-docker-vm",
