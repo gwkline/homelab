@@ -33,16 +33,6 @@ const watchRbac = (name: string, podName: string) =>
       roleRef: { apiGroup: rbacApi, kind: "Role", name },
       subjects: [{ kind: "ServiceAccount", name, namespace: "agents" }],
     },
-    {
-      apiVersion: "v1",
-      kind: "Secret",
-      metadata: {
-        annotations: { "kubernetes.io/service-account.name": name },
-        name: `${name}-token`,
-        namespace: "agents",
-      },
-      type: "kubernetes.io/service-account-token",
-    },
   ] as const;
 
 const egress = (cidr: string, ports: readonly number[]) => ({
