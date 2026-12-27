@@ -62,9 +62,7 @@ export const historyPanel = <M>(
           h.div.children(
             h.h2.attr("id", "history-title").children("Compute use · 6 hours")
           ),
-          h.p.children(
-            `${percent(scale.min)}–${percent(scale.max)} · Weighted by machine capacity`
-          )
+          h.p.children(`${percent(scale.min)}–${percent(scale.max)}`)
         ),
       h.div.class("history-grid").children(
         series.map(({ label, history, key }) => {

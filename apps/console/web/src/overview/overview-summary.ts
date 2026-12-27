@@ -49,7 +49,7 @@ const tile = <M>(h: Html.H<M>, source: Source) => {
       ? `${shown - findings.length} of ${shown} ${unit[label]}`
       : emptyValue[label];
   }
-  let detail = "Nothing to fix";
+  let detail = "";
   if (state !== "live") {
     detail = gapCopy[state];
   } else if (first) {
@@ -57,8 +57,6 @@ const tile = <M>(h: Html.H<M>, source: Source) => {
       findings.length === 1
         ? `${first.name} · ${first.detail}`
         : `${findings.length} to check · ${first.name}`;
-  } else if (!total) {
-    detail = "Nothing to check";
   }
   return h.li.key(label).children(
     h.a

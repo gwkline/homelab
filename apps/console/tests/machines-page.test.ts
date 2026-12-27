@@ -63,6 +63,8 @@ describe("the page-test harness", () => {
       // The honest absence: the fixture world carries no metric
       // readings, so the page says so rather than showing zeroes.
       assert.include(text, "Metrics unavailable");
+      assert.include(text, "CPU unavailable (0 of 5 observed)");
+      assert.notInclude(text, "Check host storage");
 
       // The bar SP-19 names: a page test in under a second.
       assert.ok(
@@ -99,6 +101,7 @@ describe("the page-test harness", () => {
         assert.include(text, "Metrics unavailable");
         assert.include(text, "last successful readings as of");
         assert.include(text, "42%");
+        assert.include(text, "CPU 42% (1 of 5 observed)");
       })
   );
 });

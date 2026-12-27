@@ -110,7 +110,6 @@ export const recoveryFindings = (
     return detail
       ? [
           {
-            action: "See backup history",
             detail,
             href: "#recovery-heading",
             kind: "Photos",
@@ -145,7 +144,6 @@ export const recoveryPanel = <M>(
   }
   return panel.children(
     title,
-    h.p.children("Operator reports · Recent backup attempts, oldest first"),
     copyRow(h, "Local", reading.local),
     copyRow(h, "Offsite", reading.offsite)
   );

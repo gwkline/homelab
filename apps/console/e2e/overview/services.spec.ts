@@ -15,11 +15,8 @@ test("service inventory is namespace-aware, searchable, sortable and scoped to o
   await page.getByText("Filter", { exact: true }).click();
   await expect(page.getByRole("table", { name: "Services" })).toBeVisible();
   await expect(
-    page.getByRole("row", { name: /panel agents ClusterIP/u })
-  ).toContainText("10.96.0.20");
-  await expect(
-    page.getByRole("row", { name: /panel agents ClusterIP/u })
-  ).toContainText("80/TCP → 8080");
+    page.getByRole("columnheader", { name: /Addresses|Ports/u })
+  ).toHaveCount(0);
 
   await expect(
     page.getByRole("row", { name: /panel agents ClusterIP/u })
@@ -51,6 +48,9 @@ test("service inventory is namespace-aware, searchable, sortable and scoped to o
 
   await page.goto(`${console.url}/services/agents/panel`);
   await expect(page.getByRole("heading", { name: "panel" })).toBeVisible();
+  const facts = page.locator(".service-facts").first();
+  await expect(facts).toContainText("10.96.0.20");
+  await expect(facts).toContainText("80/TCP → 8080");
   await expect(
     page.getByRole("heading", { name: "Matching instances" })
   ).toBeVisible();

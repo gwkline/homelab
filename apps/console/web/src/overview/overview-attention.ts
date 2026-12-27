@@ -49,7 +49,6 @@ export const attentionPanel = <M>(
                         h.strong.children(item.name),
                         h.span.children(item.kind, " · ", item.detail)
                       ),
-                    h.span.class("finding-action").children(item.action),
                     Icon(h, { name: "chevronRight" })
                   )
               )
