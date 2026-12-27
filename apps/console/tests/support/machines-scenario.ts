@@ -4,6 +4,7 @@
 // own mapper — so a page test renders exactly what the live fold
 // would. Test support, not shipped code.
 import type {
+  FleetSnapshotResponse,
   MachineLoad,
   MachineUsage,
   MachinesWatch,
@@ -28,6 +29,7 @@ import type { MachinesClient } from "../../web/src/client.ts";
 // world carries per-machine readings, never zeroes), and the status
 // the scenario's flags name.
 interface MachineScenarioOptions {
+  readonly fleet?: FleetSnapshotResponse;
   readonly load?: MachineLoad;
   readonly machineOverrides?: Readonly<Record<string, Partial<Machine>>>;
   readonly pods?: PodsWatch;
@@ -105,6 +107,15 @@ export const machinesClientOf = (
     // marked cast at the adapter edge.
     // slop: the fake serves the plain call shape pages use
     return {
+      GetMachineFleetSnapshot: () =>
+        Effect.succeed(
+          options.fleet ?? {
+            checkedAt: watch.lastUpdatedAt,
+            message: null,
+            snapshot: null,
+            status: "unconfigured",
+          }
+        ),
       GetMachineLoad: () =>
         Effect.succeed(
           options.load ?? {
