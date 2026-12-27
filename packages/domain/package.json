@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     "./machine": "./src/machine.ts",
+    "./fleet": "./src/fleet.ts",
     "./pod": "./src/pod.ts",
     "./quantity": "./src/quantity.ts",
     "./series": "./src/series.ts",
