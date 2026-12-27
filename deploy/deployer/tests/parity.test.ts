@@ -516,3 +516,111 @@ for (const [scenario, time, expected] of [
     });
   });
 }
+
+const workFixtureTime = Date.parse("2026-01-01T09:00:00Z");
+
+for (const [scenario, expected] of [
+  ["unchanged", "healthy"],
+  ["image", "deferred"],
+  ["security", "deferred"],
+  ["expired", "deferred"],
+  ["unreadable", "deferred"],
+  ["consumed", "deferred"],
+  ["conflict", "deferred"],
+  ["approved", "healthy"],
+  ["startup", "reconciled"],
+] as const) {
+  test(`Work T3 deploy gate: ${scenario}`, (t) => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "deployer-work-"));
+    t.after(() => rmSync(tmp, { recursive: true, force: true }));
+    return runInProcess(
+      tmp,
+      `work-deploy-${scenario}`,
+      "deploy",
+      t.signal,
+      workFixtureTime
+    ).then(({ status, stderr, stdout, trace }) => {
+      assert.equal(status, scenario === "startup" ? 1 : 0, stderr);
+      assert.match(trace, /"reconcile","regular"[^\n]+Deployment/u);
+      assert.match(trace, /"reconcile","desktop"[^\n]+t3code-desktop/u);
+      assert.match(trace, /"checkout","-q","3{40}"/u);
+      assert.match(trace, /"apply"[^\n]*"--dry-run=server"[^\n]*sha256:3{64}/u);
+      const patchState = trace
+        .split("\n")
+        .filter(
+          (line) =>
+            line.includes('"patch","configmap"') &&
+            line.includes("deployer.homelab/pass")
+        );
+      assert.ok(patchState.at(-1)?.includes(expected), trace);
+      const applied = scenario === "approved" || scenario === "startup";
+      assert.equal(trace.includes('"reconcile","workT3code"'), applied, trace);
+      const healthPatch = /"patch","statefulset\/work-t3code"/u;
+      if (applied) {
+        const claimedAt = trace.indexOf("work-t3code-maintenance-consumed");
+        assert.ok(
+          claimedAt !== -1 &&
+            claimedAt < trace.indexOf('"reconcile","workT3code"'),
+          trace
+        );
+        assert.ok(patchState.at(-2)?.includes("reconciled"), trace);
+      }
+      if (expected === "deferred") {
+        assert.match(stdout, /deferring work\/statefulset\/work-t3code/u);
+        assert.doesNotMatch(
+          trace,
+          /"rollout","status","statefulset\/work-t3code"/u
+        );
+      }
+      assert.equal(healthPatch.test(trace), expected === "healthy", trace);
+    });
+  });
+}
+
+for (const [scenario, allowed] of [
+  ["missing", false],
+  ["consumed", false],
+  ["resumed", false],
+  ["approved", true],
+  ["break-glass", true],
+] as const) {
+  test(`Work T3 rollback gate: ${scenario}`, (t) => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "rollback-work-"));
+    t.after(() => rmSync(tmp, { recursive: true, force: true }));
+    return runInProcess(
+      tmp,
+      `work-rollback-${scenario}`,
+      "rollback",
+      t.signal,
+      workFixtureTime
+    ).then(({ status, stderr, trace }) => {
+      assert.equal(status, allowed ? 0 : 1, stderr);
+      const realApply = trace
+        .split("\n")
+        .find(
+          (line) =>
+            line.includes('"work","apply"') &&
+            !line.includes("--dry-run=server")
+        );
+      assert.equal(realApply !== undefined, allowed, trace);
+      if (allowed) {
+        assert.ok(
+          realApply &&
+            trace.indexOf("work-t3code-maintenance-consumed") <
+              trace.indexOf(realApply),
+          trace
+        );
+        assert.match(trace, /"rollout","status","statefulset\/work-t3code"/u);
+      } else {
+        assert.match(
+          trace,
+          /Work T3 rollback needs an open, unused maintenance approval/u
+        );
+        assert.doesNotMatch(
+          trace,
+          /"delete"|"patch","statefulset\/work-t3code"/u
+        );
+      }
+    });
+  });
+}

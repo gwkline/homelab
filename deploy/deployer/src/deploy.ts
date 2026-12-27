@@ -31,8 +31,21 @@ import {
   spawn,
   stripNewlines,
 } from "./shared.ts";
-import { passState, remoteHead, skipPass, writePassState } from "./state.ts";
+import {
+  passState,
+  remoteHead,
+  skipPass,
+  stateKubeOptions,
+  writePassState,
+} from "./state.ts";
 import type { PassState } from "./state.ts";
+import {
+  claimWorkWindow,
+  readWorkQueue,
+  unchangedWork,
+  workNamespace,
+  workStatefulSet,
+} from "./work-gate.ts";
 
 const repo = "gwkline/homelab";
 const depth = 100;
@@ -498,15 +511,11 @@ const syncWorkload = Effect.fnUntraced(function* syncWorkload(
   return false;
 });
 
-const applyBatch = Effect.fnUntraced(function* applyBatch(
+const pinnedManifests = Effect.fnUntraced(function* pinnedManifests(
   objects: readonly KubeObject[],
   candidates: readonly string[],
-  sha: string,
-  work: string,
-  cwd: string,
-  window?: Effect.Effect<boolean>
+  sha: string
 ) {
-  const fs = yield* FileSystem;
   const pins: Record<string, string> = {};
   for (const imageRepo of yield* deployerImageRepos(objects)) {
     const image = imageRepo.slice("ghcr.io/".length);
@@ -516,12 +525,24 @@ const applyBatch = Effect.fnUntraced(function* applyBatch(
     pins[imageRepo] = `${imageRepo}@${digest}`;
   }
 
-  const pinned = path.join(work, "pinned.json");
   const digests = yield* Schema.decodeEffect(ImageDigests)(pins);
-  const decorated = yield* deployerObjects(
+  return yield* deployerObjects(
     sha,
     yield* pinDeployerImages(objects, digests)
   );
+});
+
+const applyBatch = Effect.fnUntraced(function* applyBatch(
+  objects: readonly KubeObject[],
+  candidates: readonly string[],
+  sha: string,
+  work: string,
+  cwd: string,
+  window?: Effect.Effect<boolean>
+) {
+  const fs = yield* FileSystem;
+  const pinned = path.join(work, "pinned.json");
+  const decorated = yield* pinnedManifests(objects, candidates, sha);
   const keepLive = (object: KubeObject) => withLiveRevision(object, cwd);
   const manifests = yield* Effect.all(decorated.map(keepLive));
   yield* fs.writeFileString(
@@ -550,6 +571,100 @@ const applyBatch = Effect.fnUntraced(function* applyBatch(
   if (onlyLegacy) {
     yield* out(`${short(sha)}: no changes\n`);
   }
+  return workloads(manifests);
+});
+
+const applyWork = Effect.fnUntraced(function* applyWork(
+  objects: readonly KubeObject[],
+  candidates: readonly string[],
+  sha: string,
+  work: string,
+  cwd: string,
+  pass: PassState
+) {
+  if (objects.length === 0) {
+    return [];
+  }
+  const manifests = yield* pinnedManifests(objects, candidates, sha);
+  const [manifest] = manifests;
+  if (
+    manifests.length !== 1 ||
+    !manifest ||
+    manifest.kind !== "StatefulSet" ||
+    manifest.metadata.namespace !== workNamespace ||
+    `statefulset/${manifest.metadata.name}` !== workStatefulSet
+  ) {
+    return yield* fail("unexpected manifest in the Work T3 deployer batch");
+  }
+  const live = yield* command(
+    "kubectl",
+    ["-n", workNamespace, "get", workStatefulSet, "-o", "json"],
+    { cwd }
+  );
+  // Compare server-defaulted templates, including admission and SSA pruning,
+  // rather than comparing the rendered YAML directly with a live template.
+  const projected = yield* command(
+    "kubectl",
+    [
+      "-n",
+      workNamespace,
+      "apply",
+      ...ssa,
+      "--dry-run=server",
+      "-f",
+      "-",
+      "-o",
+      "json",
+    ],
+    { cwd, stdin: yield* encodePinned(manifest) }
+  );
+  const unchanged =
+    live.exitCode === 0 && projected.exitCode === 0
+      ? yield* unchangedWork(live.stdout, projected.stdout)
+      : undefined;
+  if (unchanged) {
+    // Do not apply or retire old field ownership without approval: retirement
+    // can prune fields that the projected alchemy apply still retains.
+    pass.workT3code = "reconciled";
+    return unchanged.revision
+      ? [
+          {
+            name: workStatefulSet,
+            ns: workNamespace,
+            revision: unchanged.revision,
+          },
+        ]
+      : [];
+  }
+
+  if (projected.exitCode !== 0) {
+    pass.workT3code = "deferred";
+    yield* out(
+      `deferring ${workNamespace}/${workStatefulSet}: server-side dry run failed\n`
+    );
+    return [];
+  }
+  const options = yield* stateKubeOptions(process.env);
+  const queue = yield* readWorkQueue(options);
+  const approval =
+    queue.exitCode === 0
+      ? yield* claimWorkWindow(queue.stdout, options)
+      : undefined;
+  if (
+    !approval ||
+    DateTime.toEpochMillis(yield* DateTime.now) >= approval.end
+  ) {
+    pass.workT3code = "deferred";
+    yield* out(
+      `deferring ${workNamespace}/${workStatefulSet}: pod template changed or could not be verified; no open, unused maintenance approval\n`
+    );
+    return [];
+  }
+
+  const reconcileBatch = yield* DeployerReconciler;
+  yield* reconcileBatch(manifests, work, "workT3code", false);
+  pass.workT3code = "reconciled";
+  yield* writePassState(pass);
   return workloads(manifests);
 });
 
@@ -638,7 +753,9 @@ const fullPass = (work: string, pass: PassState) =>
       true
     );
 
-    const { regular, desktop } = yield* renderDeployerBatches(cwd).pipe(
+    const { regular, desktop, workT3code } = yield* renderDeployerBatches(
+      cwd
+    ).pipe(
       Effect.catchTag("KustomizeError", ({ exitCode, stderr }) =>
         err(stderr).pipe(Effect.andThen(Effect.fail(new ExitCode(exitCode))))
       )
@@ -673,11 +790,28 @@ const fullPass = (work: string, pass: PassState) =>
     if (desktopResult._tag === "Success") {
       pending.push(...desktopResult.success);
     }
+    const workResult = yield* Effect.result(
+      applyWork(workT3code, candidates, sha, work, cwd, pass)
+    );
+    if (workResult._tag === "Success") {
+      pending.push(...workResult.success);
+    }
 
     const results = yield* Effect.forEach(
       pending,
       ({ name, ns, revision }) =>
         syncWorkload(ns, name, revision, cwd).pipe(
+          Effect.tap((healthy) =>
+            Effect.sync(() => {
+              if (
+                healthy === true &&
+                ns === workNamespace &&
+                name === workStatefulSet
+              ) {
+                pass.workT3code = "healthy";
+              }
+            })
+          ),
           Effect.catch((error) =>
             error instanceof ExitCode
               ? Effect.succeed(false)
@@ -689,6 +823,9 @@ const fullPass = (work: string, pass: PassState) =>
     if (desktopResult._tag === "Failure") {
       return yield* Effect.fail(desktopResult.failure);
     }
+    if (workResult._tag === "Failure") {
+      return yield* Effect.fail(workResult.failure);
+    }
     if (results.includes(false)) {
       return yield* Effect.fail(new ExitCode(1));
     }
@@ -698,9 +835,9 @@ const fullPass = (work: string, pass: PassState) =>
 export const deployProgram = (work = "/tmp/deployer") =>
   Effect.gen(function* guardedDeploy() {
     const head = yield* remoteHead;
-    const { previous, rollback } = yield* passState;
+    const { previous, rollback, window } = yield* passState;
     const now = yield* DateTime.now;
-    if (previous && skipPass(previous, head, rollback, now)) {
+    if (previous && skipPass(previous, head, rollback, now, window)) {
       yield* out(
         `main @ ${short(head)}: last check ${previous.status}; not due again yet\n`
       );
@@ -711,12 +848,16 @@ export const deployProgram = (work = "/tmp/deployer") =>
     }
     const at = DateTime.formatIso(now);
     const pass: PassState = {
-      ...previous,
       checked: at,
       head,
+      ...(previous?.remaining === undefined
+        ? {}
+        : { remaining: previous.remaining }),
+      ...(previous?.reset === undefined ? {} : { reset: previous.reset }),
       rollback,
       seen: previous?.head === head ? previous.seen : at,
       status: "failed",
+      ...(window === undefined ? {} : { window }),
     };
     yield* writePassState(pass);
     yield* fullPass(work, pass).pipe(Effect.ensuring(writePassState(pass)));
