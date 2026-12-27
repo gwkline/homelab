@@ -19,6 +19,7 @@
     "./machines": "./src/machines.ts",
     "./models": "./src/models.ts",
     "./overview-evidence": "./src/overview-evidence.ts",
+    "./personal": "./src/personal.ts",
     "./photos": "./src/photos.ts",
     "./pod-logs": "./src/pod-logs.ts",
     "./services": "./src/services.ts",
