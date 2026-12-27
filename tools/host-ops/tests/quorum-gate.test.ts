@@ -399,6 +399,12 @@ describe("quorum gate", () => {
     expect(runQuorumGate(["apply"], ROOT).exitCode).toBe(2);
   });
 
+  it("names the homelab kubeconfig on verified-cluster checks", () => {
+    for (const check of run().report.operatorChecks) {
+      expect(check).toContain("KUBECONFIG=~/kubeconfig-homelab ");
+    }
+  });
+
   it("cannot spawn processes, write files or reach the network", () => {
     const source = path.resolve(import.meta.dirname, "../src");
     for (const file of readdirSync(source).filter((name) =>

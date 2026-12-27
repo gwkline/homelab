@@ -651,8 +651,8 @@ const PHASE_GUIDANCE: Readonly<
   },
   "ha-verified": {
     checks: [
-      "kubectl --request-timeout=5s get --raw=/readyz through the VIP and the remote fallback.",
-      "node tools/host-ops/src/rebuild-check-main.ts --phase cluster",
+      "KUBECONFIG=~/kubeconfig-homelab kubectl --request-timeout=5s get --raw=/readyz through the VIP and the remote fallback.",
+      "KUBECONFIG=~/kubeconfig-homelab node tools/host-ops/src/rebuild-check-main.ts --phase cluster",
     ],
     forbidden: ["Do not disrupt a second server while one is down."],
     rollback:
