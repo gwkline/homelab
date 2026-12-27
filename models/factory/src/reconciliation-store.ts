@@ -167,7 +167,6 @@ export const makePostgresReconciliationStateStore = Effect.gen(
                 acquired_at = EXCLUDED.acquired_at,
                 expires_at = EXCLUDED.expires_at
             WHERE model_reconciliation_locks.expires_at <= ${now}
-               OR model_reconciliation_locks.owner_run_id = ${ownerRunId}
             RETURNING lock_key`;
           return rows.length === 1;
         }),
@@ -375,11 +374,7 @@ export const makeInMemoryReconciliationStateStore = Effect.gen(
       acquireLock: (lockKey, ownerRunId, now, ttlMs) =>
         Ref.modify(ref, (state) => {
           const existing = state.locks.get(lockKey);
-          if (
-            existing !== undefined &&
-            existing.expiresAt > now &&
-            existing.ownerRunId !== ownerRunId
-          ) {
+          if (existing !== undefined && existing.expiresAt > now) {
             return [false, state];
           }
           const nextLocks = new Map(state.locks).set(lockKey, {

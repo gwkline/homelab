@@ -642,12 +642,13 @@ export const runEmailReconciliation = Effect.fn(
   const stateStore = yield* ReconciliationStateStore;
 
   const isDryRun = config.mode === "dry-run";
+  const lockOwner = `${runId}:${crypto.randomUUID()}`;
   let lockAcquired = false;
 
   if (!isDryRun) {
     lockAcquired = yield* stateStore.acquireLock(
       lockKey,
-      runId,
+      lockOwner,
       now,
       lockTtlMs
     );
@@ -872,7 +873,9 @@ export const runEmailReconciliation = Effect.fn(
   }
 
   return yield* executePipeline.pipe(
-    Effect.ensuring(stateStore.releaseLock(lockKey, runId).pipe(Effect.ignore))
+    Effect.ensuring(
+      stateStore.releaseLock(lockKey, lockOwner).pipe(Effect.ignore)
+    )
   );
 });
 
