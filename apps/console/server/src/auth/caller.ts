@@ -216,8 +216,8 @@ export const tailnetCallerFrom = (
     return Caller.of({ name });
   });
 
-// An allowlisted Console user is not necessarily the Photos owner.
-export const isPhotosOwner = (
+// An allowlisted Console user is not necessarily the owner.
+const isNamedOwner = (
   auth: CallerAuth,
   headers: HeadersModule.Headers,
   owner: string
@@ -238,3 +238,7 @@ export const isPhotosOwner = (
     }),
     Effect.catchTag("Unauthorized", () => Effect.succeed(false))
   );
+
+// Both boundaries require a unique allowlisted same-origin owner.
+export const isPhotosOwner = isNamedOwner;
+export const isPersonalOwner = isNamedOwner;

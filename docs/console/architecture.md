@@ -78,6 +78,10 @@ Ports live where the new code lives (`apps/knowledge`, `packages/*`). Shared dom
 - Entry points are `main.ts` (production), `dev.ts` (fixture mode); shared assembly in `server.ts` beside them.
 - Fixture mode serves an in-memory Immich library on `/photos`. Like the live route it answers only the Photos owner: set `CONSOLE_PHOTOS_OWNER=fixture`.
 
+### Personal reminder inbox
+
+The inbox API is disabled by default. For an approved local rehearsal, set `CONSOLE_PERSONAL_OWNER` to the unique named Console user and `CONSOLE_PERSONAL_REMINDERS_ENABLED=true` in a trusted, same-origin Console setup. Unset the enable flag (or set it to `false`) to disable inbox reads and acknowledgments again. The assembled Console has an empty in-memory inbox and no event source, primary provider, or dispatcher; the delivery and restart rehearsals use synthetic events and an explicitly reloaded outbox snapshot in tests, not durable production records.
+
 ## Conventions the gates check
 
 - Decode with `Schema` at every boundary; `JSON.parse` and `decodeUnknownSync` only inside `decode.ts` boundary helpers.

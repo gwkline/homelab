@@ -42,6 +42,7 @@ import type { LogSearchService } from "./logs/log-search.ts";
 import { MachinesState } from "./machines-state.ts";
 import { modelsLive, modelsRpcLayer } from "./models-rpc.ts";
 import { namespacesRpc } from "./namespaces-rpc.ts";
+import { personalReminderInboxRoutes } from "./personal/reminder-inbox-route.ts";
 import { photosRoutes } from "./photos/immich-route.ts";
 import { ImmichLive } from "./photos/immich-upstream.ts";
 import { PodLogsRpcHandlers } from "./pod-logs-rpc.ts";
@@ -206,6 +207,7 @@ const consoleLayer = (
   Layer.mergeAll(
     healthRoutes(fold),
     actionRoutes,
+    personalReminderInboxRoutes,
     photosRoutes(immich),
     staticRoutes,
     tailnetHandshakeAuth,
@@ -227,9 +229,7 @@ const consoleLayer = (
     modelsRpcLayer(inference)
   );
 
-// The whole server. SIGTERM interrupts the launch fiber (NodeRuntime
-// closes the scope); the HTTP layer's finalizer then waits out its
-// grace period, sends WebSocket close frames, and ends connections.
+// SIGTERM closes the runtime scope and triggers graceful HTTP shutdown.
 export const consoleServer = (
   kubernetes: Layer.Layer<
     Kubernetes,
