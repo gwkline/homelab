@@ -61,7 +61,7 @@ RUN apt-get update \
 
 ENV RUSTUP_HOME=/usr/local/rustup \
     CARGO_HOME=/usr/local/cargo \
-    PATH=/usr/local/cargo/bin:${PATH}
+    PATH=/usr/local/cargo/bin:/home/node/.t3/cache/cargo/bin:${PATH}
 # Read-only cluster inspection; the pod's ServiceAccount only gets get/list.
 RUN --mount=type=bind,from=t3code-tools,source=/fetch-pinned.mjs,target=/tmp/fetch-pinned.mjs \
   node --use-env-proxy --use-system-ca /tmp/fetch-pinned.mjs install rust gh kubectl
