@@ -316,6 +316,7 @@
         "executor-auth-secret": "./src/executor-auth-secret-main.ts",
         "homelab-bootstrap": "./src/bootstrap-main.ts",
         "onepassword-sa": "./src/onepassword-sa-main.ts",
+        "quorum-gate": "./src/quorum-gate-main.ts",
         "rebuild-check": "./src/rebuild-check-main.ts",
         "recovery-drill": "./src/recovery-drill-main.ts",
       },
