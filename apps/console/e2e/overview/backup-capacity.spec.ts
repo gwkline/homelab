@@ -2,8 +2,17 @@ import { expect } from "playwright/test";
 import type { Page } from "playwright/test";
 
 import { test } from "../parity/harness.ts";
+import { checkOverviewEvidence } from "./overview-evidence-assertions.ts";
 
 const at = "2026-12-20T02:30:00.000Z";
+
+for (const width of [390, 1280]) {
+  test(`Overview evidence is actionable, read-only and keyboard-readable at ${width}`, ({
+    console,
+    page,
+  }, info) => checkOverviewEvidence(page, console, info, width));
+}
+
 const cron = { name: "pg-backup", namespace: "database", uid: "fixture-cron" };
 const claim = { ...cron, uid: "fixture-claim" };
 interface FixtureAction {
