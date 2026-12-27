@@ -6,7 +6,31 @@ set -euo pipefail
 
 export PGCONNECT_TIMEOUT=5
 export PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=5000'
-if ! aggregate="$(psql -XAt -v ON_ERROR_STOP=1 "$CONSOLE_TRAINING_DATABASE_URL" 2>/dev/null <<'SQL'
+if ! aggregate="$(node --input-type=module -e '
+import { spawnSync } from "node:child_process";
+const url = new URL(process.env.CONSOLE_TRAINING_DATABASE_URL);
+if (!["postgres:", "postgresql:"].includes(url.protocol) || !url.hostname ||
+    url.hash || [...url.searchParams.keys()].some((key) => key !== "sslmode")) {
+  process.exit(1);
+}
+const { CONSOLE_TRAINING_DATABASE_URL, ...env } = process.env;
+const db = decodeURIComponent(url.pathname.slice(1));
+const user = decodeURIComponent(url.username);
+const result = spawnSync("psql", ["-XAt", "-v", "ON_ERROR_STOP=1"], {
+  env: {
+    ...env,
+    PGHOST: url.hostname.replace(/^\[|\]$/g, ""),
+    PGHOSTADDR: "",
+    PGPORT: url.port || "5432",
+    PGUSER: user,
+    PGDATABASE: db || user,
+    PGPASSWORD: decodeURIComponent(url.password),
+    PGSSLMODE: url.searchParams.get("sslmode") || "prefer",
+  },
+  stdio: "inherit",
+});
+process.exit(result.status ?? 1);
+' 2>/dev/null <<'SQL'
 SELECT data->>'currentVersion'
 FROM model_reconciliation_runs
 WHERE task_id = 'email-classifier' AND mode = 'live'

@@ -55,7 +55,7 @@ Read the export with `EMAIL_CLASSIFIER_FEEDBACK`, or concatenate the one-time PV
 
 ## Email Training activation
 
-Training is off unless the optional `console-training` ConfigMap supplies `CONSOLE_TRAINING_ENABLED=true` and the `console-training` Secret supplies `database-url`. Apply the model factory outcome, reconciliation, and role migrations from #971 before enabling. Provision the URL through an approved ExternalSecret using the aggregate-only reader role. Restrict egress to the approved database and classifier readiness endpoint. Run `bash deploy/console/training-smoke.sh` with the read-only URL and `CONSOLE_TRAINING_HEALTH_URL` set; the smoke performs only SELECT and GET.
+Training is off unless the optional `console-training` ConfigMap supplies `CONSOLE_TRAINING_ENABLED=true` and the `console-training` Secret supplies `database-url`. Apply the model factory outcome, reconciliation, and role migrations from #971 before enabling. Provision the URL through an approved ExternalSecret using the aggregate-only reader role. Restrict egress to the approved database and classifier readiness endpoint. Run `bash deploy/console/training-smoke.sh` with the read-only URL and `CONSOLE_TRAINING_HEALTH_URL` set; the smoke performs only SELECT and GET. It requires Node and accepts a single-host Postgres URL with optional `sslmode`.
 
 Release requires separate operator approval. Apply `training-releases.sql` as the database owner, grant the dedicated release role to the Console DB login, and supply the controller URL and release bearer token using the optional ConfigMap and `console-training-release` Secret. Without either setting the page is read-only for releases. `CONSOLE_TRAINING_HEALTH_URL` overrides the default classifier `/readyz` endpoint.
 
