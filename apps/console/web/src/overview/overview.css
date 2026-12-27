@@ -109,7 +109,7 @@
 .overview-attention p:empty {
   margin: 0;
 }
-.overview-attention ul {
+.overview-attention > div > ul {
   list-style: none;
   padding: 0;
   margin: 0;
@@ -117,38 +117,33 @@
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 23rem), 1fr));
   gap: var(--s2) var(--s4);
 }
-.overview-attention li a {
+.incident-row {
   display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: var(--s2);
-  padding: var(--s3) var(--s2);
+  gap: var(--s3);
+  padding: var(--s3);
   font-size: var(--text-sm);
   text-decoration: none;
   color: var(--fg);
-  border-radius: var(--r-md);
-}
-.overview-attention li a {
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: var(--s3);
-  padding-inline: var(--s3);
   background: var(--surface);
   border: var(--hairline) solid var(--border);
   border-radius: var(--r-lg);
 }
-.overview-attention li a[data-unknown="true"] {
+.incident-row[data-unknown="true"] {
   padding-block: var(--s2);
 }
-.overview-attention li a[data-unknown="true"]:not(:hover, :focus-visible) {
+.incident-row[data-unknown="true"]:not(:hover, :focus-visible) {
   background: transparent;
   border-color: transparent;
 }
-.overview-attention li a .finding-copy strong {
+.incident-row .finding-copy strong {
   color: var(--fg);
 }
-.overview-attention li a[data-unknown="true"] .finding-copy {
+.incident-row[data-unknown="true"] .finding-copy {
   gap: 0;
 }
-.overview-attention li a[data-unknown="true"] strong {
+.incident-row[data-unknown="true"] strong {
   font-weight: 500;
 }
 .finding-copy {
@@ -166,13 +161,145 @@
 .overview-attention [data-unknown="false"] svg:first-child {
   color: var(--warn);
 }
-.overview-attention li a:is(:hover, :focus-visible) .finding-copy strong,
-.overview-attention li a:is(:hover, :focus-visible) svg:last-child {
+.incident-row:is(a, summary):is(:hover, :focus-visible) .finding-copy strong,
+.incident-row:is(a, summary):is(:hover, :focus-visible) svg:last-child {
   color: var(--accent);
 }
-.overview-attention li a:hover {
+.incident-row:is(a, summary):hover {
   background: var(--surface-muted);
 }
+
+.overview-attention .overview-panel-heading,
+.incident-links,
+.incident-route-count {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+}
+.incident-route-count {
+  color: var(--fg-muted);
+}
+.incident-disclosure summary {
+  cursor: pointer;
+  list-style: none;
+}
+.incident-disclosure summary::-webkit-details-marker {
+  display: none;
+}
+.incident-disclosure[open] .incident-route-count svg {
+  rotate: 180deg;
+}
+.incident-routes {
+  display: grid;
+  gap: var(--s2);
+  list-style: none;
+  padding: var(--s3);
+  margin: 0;
+}
+.incident-routes li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s2);
+  font-size: var(--text-sm);
+}
+.incident-last-seen {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+.incident-detail-link {
+  display: inline-block;
+  margin: 0 var(--s3) var(--s3);
+  font-size: var(--text-sm);
+}
+
+.overview-evidence-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+  align-items: start;
+  gap: var(--s3);
+}
+.overview-evidence-panel {
+  overflow-wrap: anywhere;
+}
+.overview-evidence-panel .overview-panel-heading {
+  flex-wrap: wrap;
+}
+.evidence-muted,
+.evidence-metrics dt,
+.evidence-protection-fields dt {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+.evidence-metrics,
+.evidence-protection-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: var(--s2) var(--s3);
+  margin: var(--s3) 0 0;
+}
+.evidence-metrics dd,
+.evidence-protection-fields dd {
+  margin: var(--s1) 0 0;
+  font-variant-numeric: tabular-nums;
+}
+.evidence-eviction {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.evidence-eviction svg {
+  flex: none;
+  color: var(--warn);
+}
+.evidence-list {
+  display: grid;
+  margin: var(--s3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.evidence-list > li {
+  padding-block: var(--s2);
+  border-top: var(--hairline) solid var(--border);
+}
+.evidence-dataset {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: var(--s2);
+}
+.evidence-dataset h3,
+.evidence-dataset p,
+.evidence-dataset dl,
+.evidence-deploy-list h3 {
+  margin: 0;
+}
+.evidence-dataset h3,
+.evidence-deploy-list h3 {
+  font-size: var(--text-sm);
+}
+.evidence-protection-fields dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s2);
+  font-size: var(--text-sm);
+}
+.evidence-freshness li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s2);
+  font-size: var(--text-sm);
+}
+.evidence-deploy-list {
+  margin-top: var(--s3);
+}
+.evidence-deploy-list ul {
+  margin-block: var(--s1) 0;
+  padding-inline-start: var(--s4);
+}
+
 .capacity-track {
   height: 0.45rem;
   border-radius: var(--r-full);
