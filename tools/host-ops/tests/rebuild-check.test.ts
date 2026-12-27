@@ -319,6 +319,17 @@ describe("runRebuildCheck", () => {
     })
   );
 
+  it.effect("fails an unready pinned workload after its node joins", () =>
+    Effect.gen(function* () {
+      const outcome = yield* checkCluster(
+        "manual",
+        awaiting.split("\n")[0],
+        "node1 gkline-desktop"
+      );
+      expect(outcome.exitCode).toBe(1);
+    })
+  );
+
   it.effect("fails any other workload that is not ready", () =>
     Effect.gen(function* () {
       const outcome = yield* checkCluster(

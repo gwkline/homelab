@@ -316,6 +316,9 @@ interface UnreadyWorkload {
   // Why a human step has to happen first; empty when nothing excuses it.
   readonly awaits: string;
   readonly label: string;
+  // Depends on a human step, so the manual phase confirms it even once the
+  // step looks done.
+  readonly manual: boolean;
 }
 
 const listWorkloads = (repoRoot: string) =>
@@ -369,6 +372,7 @@ const listWorkloads = (repoRoot: string) =>
             ? `node ${host} has not joined`
             : (AWAITS_OPERATOR[name] ?? ""),
         label,
+        manual: host.length > 0 || name in AWAITS_OPERATOR,
       })
     );
     return { notReady, total: rows.length };
@@ -403,11 +407,9 @@ const checkDeferredWorkloads = (rec: CheckRecorder, repoRoot: string) =>
       rec.bad("cannot list workloads");
       return;
     }
-    const deferred = workloads.notReady.filter(
-      ({ awaits }) => awaits.length > 0
-    );
+    const deferred = workloads.notReady.filter(({ manual }) => manual);
     for (const { awaits, label } of deferred) {
-      rec.bad(`${label} not ready: ${awaits}`);
+      rec.bad(`${label} not ready${awaits.length > 0 ? `: ${awaits}` : ""}`);
     }
     if (deferred.length === 0) {
       rec.ok("none");
