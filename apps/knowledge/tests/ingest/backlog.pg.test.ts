@@ -12,6 +12,7 @@ import { sqlQuery } from "../../server/postgres.ts";
 import { PgRetrievalStore } from "../../server/retrieval/pg-store.ts";
 import { resolveEmbeddingWorkerConfig } from "../../src/embed/engine.ts";
 import { createFakeEmbeddingProvider } from "../../src/embed/providers.ts";
+import { documentIdFor } from "../../src/git/sync.ts";
 import { makeTestSql, migrateDatabase } from "../live-fixtures.ts";
 import { hasLiveDb, withFreshDatabase } from "../retrieval/live-db.ts";
 import { makeWorkerConfig, noopLogger } from "./helpers.ts";
@@ -44,6 +45,10 @@ it.skipIf(!hasLiveDb)(
           });
           return [...found.bm25, ...found.vector].map((c) => c.chunk.text);
         };
+        const has = async (namespace: string, term: string) => {
+          const texts = await search(namespace, term);
+          return texts.some((text) => text.includes(term));
+        };
         const submit = async (content: string) => {
           const result = await submitBacklogItem(store, {
             content,
@@ -59,19 +64,33 @@ it.skipIf(!hasLiveDb)(
           return result;
         };
 
+        // A Git path spelling the backlog item's corpus id must not block it.
+        await sink.processDocumentVersion({
+          commit: null,
+          content: "git copy",
+          documentId: documentIdFor("personal", "manual/diary.md"),
+          externalId: "manual/diary.md",
+          format: "markdown",
+          namespace: "personal",
+          source: "git",
+          title: null,
+          url: null,
+          versionId: "git-diary-v1",
+        });
+
         const first = await submit("zanzibar travel plans");
         assert.equal((await store.getJob(first.job.jobId))?.error, null);
         assert.equal((await submit("zanzibar travel plans")).duplicate, true);
         for (const namespace of ["default", "homelab-docs"]) {
           assert.deepEqual(await search(namespace, "zanzibar"), []);
         }
-        assert.ok((await search("personal", "zanzibar")).length > 0);
+        assert.ok(await has("personal", "zanzibar"));
 
         await submit("reykjavik travel plans");
         await submit("zanzibar travel plans");
         const live = await search("personal", "travel");
         assert.ok(live.length > 0);
-        assert.ok(live.every((text) => text.includes("zanzibar")));
+        assert.ok(live.every((text) => !text.includes("reykjavik")));
 
         await Effect.runPromise(
           query(
@@ -92,9 +111,9 @@ it.skipIf(!hasLiveDb)(
           (await store.deleteSource("manual", "personal")).documentsTombstoned,
           1
         );
-        assert.deepEqual(await search("personal", "zanzibar"), []);
+        assert.ok(!(await has("personal", "zanzibar")));
         await submit("zanzibar travel plans");
-        assert.ok((await search("personal", "zanzibar")).length > 0);
+        assert.ok(await has("personal", "zanzibar"));
       } finally {
         await runtime.dispose();
       }

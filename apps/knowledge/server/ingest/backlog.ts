@@ -8,7 +8,7 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
 
-import { classifyContent, documentIdFor } from "../../src/git/sync.ts";
+import { classifyContent } from "../../src/git/sync.ts";
 import { PERSONAL_NAMESPACE } from "./queue.ts";
 import type { BacklogItem, EnqueueResult, IngestStore } from "./store.ts";
 
@@ -60,7 +60,10 @@ export const submitBacklogItem = async (
       return { duplicate: true, job };
     }
   }
-  const documentId = documentIdFor(PERSONAL_NAMESPACE, corpusId);
+  // Not the Git derivation: a Git path in `personal` may spell `corpusId`.
+  const documentId = `doc_${sha256Hex(
+    `${PERSONAL_NAMESPACE}|${BACKLOG_SOURCE_LABEL}|${corpusId}`
+  ).slice(0, 40)}`;
   const replaces =
     latest === undefined ? "" : `-after-${sha256Hex(latest.jobId).slice(0, 8)}`;
   return await store.enqueueDocumentVersion(

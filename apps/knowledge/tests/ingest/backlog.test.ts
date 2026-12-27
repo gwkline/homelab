@@ -17,6 +17,7 @@ import {
 } from "../../server/ingest/pipeline-worker.ts";
 import type { BacklogItem } from "../../server/ingest/store.ts";
 import { runWorkerCycle } from "../../server/ingest/worker.ts";
+import { documentIdFor } from "../../src/git/sync.ts";
 import {
   bearer,
   createHarness,
@@ -94,6 +95,21 @@ it("queues into personal, drains, and does nothing for unchanged content", async
     assert.equal(items[0].sourceId, "agent-drop");
     assert.ok(items[0].submittedAt);
     assert.equal((await store.getSource("agent-drop"))?.kind, "file");
+  } finally {
+    await app.dispose();
+  }
+});
+
+it("never shares a document id with a Git path of the same name", async () => {
+  const { app, drain, sink, submit } = rig();
+  try {
+    await submit("alpha");
+    await drain();
+    const [document] = sink.documents.values();
+    assert.notEqual(
+      document?.documentId,
+      documentIdFor("personal", "agent-drop/notes/idea.md")
+    );
   } finally {
     await app.dispose();
   }
