@@ -217,14 +217,18 @@ export const tailnetCallerFrom = (
   });
 
 // An allowlisted Console user is not necessarily the Photos owner.
-export const isPhotosOwner = (
+const isNamedOwner = (
   auth: CallerAuth,
   headers: HeadersModule.Headers,
   owner: string
 ) =>
-  tailnetCallerFrom(auth, headers).pipe(
+  Effect.suspend(() =>
+    auth.authDir.trim() === "" || owner.trim() === ""
+      ? new Unauthorized({ reason: "owner access is not configured" })
+      : tailnetCallerFrom(auth, headers)
+  ).pipe(
     Effect.map(({ name }) => {
-      if (owner === "" || name !== owner) {
+      if (name !== owner) {
         return false;
       }
       const matches = readPairs(path.join(auth.authDir, "users")).filter(
@@ -238,3 +242,7 @@ export const isPhotosOwner = (
     }),
     Effect.catchTag("Unauthorized", () => Effect.succeed(false))
   );
+
+// Both boundaries require a unique allowlisted same-origin owner.
+export const isPhotosOwner = isNamedOwner;
+export const isPersonalOwner = isNamedOwner;
