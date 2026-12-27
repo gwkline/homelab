@@ -700,6 +700,7 @@ software-development/poteto-mode
                   capabilities: {
                     drop: ["ALL"],
                   },
+                  readOnlyRootFilesystem: true,
                   runAsNonRoot: true,
                   runAsUser: 1000,
                 },
@@ -717,6 +718,10 @@ software-development/poteto-mode
                     mountPath: "/secrets",
                     name: "github-token",
                     readOnly: true,
+                  },
+                  {
+                    mountPath: "/tmp",
+                    name: "tmp",
                   },
                 ],
               },
@@ -785,6 +790,7 @@ exit 0
                   capabilities: {
                     drop: ["ALL"],
                   },
+                  readOnlyRootFilesystem: true,
                   runAsNonRoot: true,
                   runAsUser: 1000,
                 },
@@ -797,6 +803,10 @@ exit 0
                     mountPath: "/secrets",
                     name: "github-token",
                     readOnly: true,
+                  },
+                  {
+                    mountPath: "/tmp",
+                    name: "skills-sync-tmp",
                   },
                 ],
               },
@@ -837,6 +847,16 @@ exit 0
                   name: "hermes-cluster-guide",
                 },
                 name: "guide",
+              },
+              {
+                emptyDir: {
+                  sizeLimit: "256Mi",
+                },
+                name: "skills-sync-tmp",
+              },
+              {
+                emptyDir: {},
+                name: "tmp",
               },
             ],
           },
