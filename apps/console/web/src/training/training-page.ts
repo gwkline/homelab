@@ -228,9 +228,6 @@ const Page = TrainingPageDef.make({
           };
     return PageLayout(h, {
       body: h.div.class("training-page").children(
-        h.p.children(
-          "Compare model runs, correct wrong predictions and decide what serves."
-        ),
         training.state === "down"
           ? h.p
               .attrs({ role: "status" })
@@ -240,9 +237,7 @@ const Page = TrainingPageDef.make({
           ? h.p.attrs({ role: "status" }).children("Loading training data…")
           : null,
         data?._tag === "unconfigured"
-          ? h.p.children(
-              "No training run source is connected, so runs, scorecards and the labeling queue are not shown. You can still correct predictions below."
-            )
+          ? h.p.children("No training run source connected.")
           : null,
         data?._tag === "available"
           ? TrainingRuns(h, data, model, training.data?.releaseAllowed === true)

@@ -75,7 +75,9 @@ export const Albums = <M>(h: Html.H<M>, albums: readonly PhotoAlbum[]) =>
               })
               .children(
                 album.coverId === null
-                  ? h.span.class("photos-album-empty").children("Empty")
+                  ? h.span
+                      .class("photos-album-placeholder")
+                      .attrs({ "aria-hidden": "true" })
                   : h.img.class("photos-image").attrs({
                       alt: "",
                       loading: "lazy",
