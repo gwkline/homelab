@@ -1601,7 +1601,7 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
             secretKey: "users",
           },
         ],
-        refreshInterval: "1h",
+        refreshInterval: "24h",
         secretStoreRef: {
           kind: "ClusterSecretStore",
           name: "onepassword",
@@ -1634,7 +1634,7 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
             secretKey: "tokens",
           },
         ],
-        refreshInterval: "1h",
+        refreshInterval: "24h",
         secretStoreRef: {
           kind: "ClusterSecretStore",
           name: "onepassword",

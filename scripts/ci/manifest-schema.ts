@@ -852,30 +852,37 @@ export const externalSecret = (
   name: string,
   namespace: string,
   item: string,
-  keys: readonly string[]
-): typeof ExternalSecret.Type => ({
-  apiVersion: "external-secrets.io/v1",
-  kind: "ExternalSecret",
-  metadata: { name, namespace },
-  spec: {
-    data: keys.map((key) => ({
-      remoteRef: { key: `${item}/${key}` },
-      secretKey: key,
-    })),
-    refreshInterval: "1h",
-    secretStoreRef: { kind: "ClusterSecretStore", name: "onepassword" },
-    target: {
-      creationPolicy: "Owner",
-      name,
-      template: {
-        data: Object.fromEntries(
-          keys.map((key) => [key, `{{ .${key} | trim }}`])
-        ),
-        engineVersion: "v2",
+  keys: readonly (string | readonly [secretKey: string, field: string])[]
+): typeof ExternalSecret.Type => {
+  const data = keys.map((entry) => {
+    const [secretKey, field] =
+      typeof entry === "string" ? [entry, entry] : entry;
+    return { remoteRef: { key: `${item}/${field}` }, secretKey };
+  });
+  return {
+    apiVersion: "external-secrets.io/v1",
+    kind: "ExternalSecret",
+    metadata: { name, namespace },
+    spec: {
+      data,
+      refreshInterval: "24h",
+      secretStoreRef: { kind: "ClusterSecretStore", name: "onepassword" },
+      target: {
+        creationPolicy: "Owner",
+        name,
+        template: {
+          data: Object.fromEntries(
+            data.map(({ secretKey }) => [
+              secretKey,
+              `{{ .${secretKey} | trim }}`,
+            ])
+          ),
+          engineVersion: "v2",
+        },
       },
     },
-  },
-});
+  };
+};
 
 export const tailnetIngress = (
   name: string,

@@ -16,17 +16,21 @@ const app = { app: name };
 const b2Secret = "nas-backup-b2";
 const resticSecret = "nas-backup-restic";
 
-const storedSecret = (secret: string, item: string, keys: readonly string[]) =>
+const storedSecret = (
+  secret: string,
+  item: string,
+  fields: readonly (readonly [secretKey: string, field: string])[]
+) =>
   ({
     apiVersion: "external-secrets.io/v1",
     kind: "ExternalSecret",
     metadata: { name: secret, namespace },
     spec: {
-      data: keys.map((key) => ({
-        remoteRef: { key: `${item}/${key}` },
-        secretKey: key,
+      data: fields.map(([secretKey, field]) => ({
+        remoteRef: { key: `${item}/${field}` },
+        secretKey,
       })),
-      refreshInterval: "1h",
+      refreshInterval: "24h",
       secretStoreRef: { kind: "ClusterSecretStore", name: "onepassword" },
       target: { creationPolicy: "Owner", name: secret },
     },
@@ -144,8 +148,11 @@ const resticJob = (
 
 export const manifests = {
   "externalsecret.yaml": [
-    storedSecret(b2Secret, "backblaze-b2", ["keyID", "appKey"]),
-    storedSecret(resticSecret, "restic-nas-password", ["password"]),
+    storedSecret(b2Secret, "backblaze-b2", [
+      ["keyID", "key_id"],
+      ["appKey", "secret_key"],
+    ]),
+    storedSecret(resticSecret, "restic-nas", [["password", "password"]]),
   ],
   "jobs.yaml": [
     resticJob(

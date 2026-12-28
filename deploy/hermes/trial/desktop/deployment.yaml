@@ -93,12 +93,6 @@ spec:
                   name: hermes-homelab-github
                   key: token
                   optional: true
-            - name: DEFAULT_DISCORD_BOT_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: hermes-discord
-                  key: DISCORD_BOT_TOKEN
-                  optional: true
             - name: HOMELAB_PHOTON_PROJECT_ID
               valueFrom:
                 secretKeyRef:

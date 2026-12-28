@@ -83,10 +83,21 @@ it("stops before bootstrap on an absent or substitute mount", () => {
     throw new Error("Missing desktop pod template");
   }
   const [{ args, env }] = template.spec.initContainers;
-  expect(env).toHaveLength(12);
+  expect(env).toHaveLength(11);
   for (const {
     valueFrom: { secretKeyRef },
   } of env) {
+    if (secretKeyRef.name === "hermes-console-api") {
+      expect(secretKeyRef).toMatchObject({ key: "token", optional: true });
+      expect(
+        resources.some(
+          (entry) =>
+            entry.kind === "ExternalSecret" &&
+            entry.metadata.name === secretKeyRef.name
+        )
+      ).toBe(false);
+      continue;
+    }
     expect(resource("ExternalSecret", secretKeyRef.name).spec).toMatchObject({
       data: expect.arrayContaining([
         expect.objectContaining({ secretKey: secretKeyRef.key }),
