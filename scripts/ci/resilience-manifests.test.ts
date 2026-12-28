@@ -125,6 +125,11 @@ it("alerts on every scheduled backup and drill, without alerting on the suspende
       {
         name: "backup-resilience",
         rules: expect.arrayContaining([
+          expect.objectContaining({
+            alert: "BackupMetricsSourceDown",
+            expr: 'min(up{job="kube-state-metrics"}) != 1 or absent(up{job="kube-state-metrics"})',
+            for: "5m",
+          }),
           expect.objectContaining({ alert: "LatestBackupJobFailed" }),
         ]),
       },
@@ -141,6 +146,10 @@ it("alerts on every scheduled backup and drill, without alerting on the suspende
         expect(rules).not.toContain(selector);
       } else {
         expect(rules).toContain(selector);
+        const schedule = `{namespace="${cron.metadata.namespace}",${selector}}`;
+        expect(rules).toContain(
+          `or absent(kube_cronjob_created${schedule})\n          and on () (up{job="kube-state-metrics"} == 1)`
+        );
       }
     }
   }
@@ -236,6 +245,9 @@ it("only alerts on active Photos schedules and always monitors the Work VM drill
   const staleWork = stale.find((rule) => rule.expr.includes(work));
   expect(staleWork?.expr).toContain(
     `> 129600 or absent(kube_cronjob_created${work})`
+  );
+  expect(staleWork?.expr).toContain(
+    'and on () (up{job="kube-state-metrics"} == 1)'
   );
   expect(staleWork?.expr).not.toContain("spec_suspend");
 

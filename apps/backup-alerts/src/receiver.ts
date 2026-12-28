@@ -1,0 +1,226 @@
+// @effect-diagnostics asyncFunction:off -- Node HTTP adapter and body stream
+import { createServer } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
+
+import {
+  backupSchedules,
+  photosBackupSchedules,
+} from "../../../deploy/victoriametrics/backup-schedules.ts";
+
+const outage = "BackupMetricsSourceDown";
+const stale = "BackupScheduleStale";
+const failed = "LatestBackupJobFailed";
+const causes = [outage, stale, failed] as const;
+type Cause = (typeof causes)[number];
+
+const knownSchedules = new Set(
+  [...backupSchedules, ...photosBackupSchedules].map(
+    ([namespace, cronjob]) => `${namespace}/${cronjob}`
+  )
+);
+
+const descriptions = {
+  [failed]:
+    "Backup jobs failed since their last success. Inspect the latest Jobs:",
+  [outage]:
+    "Backup schedule metrics unavailable. Check kube-state-metrics and its scrape.",
+  [stale]:
+    "Backup schedules missing or overdue. Check CronJob presence and last successful run:",
+};
+
+const record = (value: unknown): Record<string, unknown> | undefined =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+
+interface Alert {
+  readonly cause: Cause;
+  readonly key: string;
+  readonly ends: number;
+}
+
+const decode = (value: unknown): Alert[] | undefined => {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const alerts: Alert[] = [];
+  for (const entry of value) {
+    const alert = record(entry);
+    const labels = record(alert?.labels);
+    if (!labels || typeof labels.alertname !== "string") {
+      return undefined;
+    }
+    const cause = causes.find((name) => name === labels.alertname);
+    if (!cause) {
+      continue;
+    }
+    const schedule =
+      typeof labels.namespace === "string" && typeof labels.cronjob === "string"
+        ? `${labels.namespace}/${labels.cronjob}`
+        : "";
+    const key = cause === outage ? "kube-state-metrics" : schedule;
+    if (cause !== outage && !knownSchedules.has(key)) {
+      continue;
+    }
+    const ends =
+      typeof alert?.endsAt === "string" ? Date.parse(alert.endsAt) : Number.NaN;
+    if (!Number.isFinite(ends)) {
+      return undefined;
+    }
+    alerts.push({ cause, ends, key });
+  }
+  return alerts;
+};
+
+interface ReceiverOptions {
+  readonly send: ((message: string) => Promise<boolean>) | undefined;
+  readonly reminderMs: number;
+  readonly now?: () => number;
+}
+
+const json = (response: ServerResponse, status: number, body: object) => {
+  response.writeHead(status, { "content-type": "application/json" });
+  response.end(JSON.stringify(body));
+};
+
+const readAlerts = async (request: IncomingMessage) => {
+  let body = "";
+  request.setEncoding("utf-8");
+  for await (const chunk of request) {
+    body += String(chunk);
+    if (body.length > 65_536) {
+      return null;
+    }
+  }
+  return decode(JSON.parse(body));
+};
+
+export const createReceiver = ({
+  send,
+  reminderMs,
+  now = Date.now,
+}: ReceiverOptions) => {
+  const incidents = causes.map((cause) => ({
+    active: new Map<string, number>(),
+    cause,
+    delivered: new Set<string>(),
+    failed: false,
+    lastSent: 0,
+  }));
+  let acceptedAt: string | null = null;
+  let busy = false;
+  const unhealthy = () =>
+    !send || incidents.some((incident) => incident.failed);
+
+  const delivery = () => {
+    if (!send) {
+      return "disabled";
+    }
+    if (unhealthy()) {
+      return "fail";
+    }
+    return acceptedAt ? "pass" : "unknown";
+  };
+
+  const reconcile = async (
+    alerts: readonly Alert[],
+    publish: NonNullable<ReceiverOptions["send"]>
+  ) => {
+    const time = now();
+    for (const { cause, key, ends } of alerts) {
+      const incident = incidents.find((candidate) => candidate.cause === cause);
+      if (ends > time) {
+        incident?.active.set(key, ends);
+      } else {
+        incident?.active.delete(key);
+      }
+    }
+    const sourceDown = incidents.some(
+      ({ active, cause }) =>
+        cause === outage && [...active.values()].some((ends) => ends > time)
+    );
+    await Promise.all(
+      incidents.map(async (incident) => {
+        if (incident.cause === stale && sourceDown) {
+          return;
+        }
+        const keys = [...incident.active]
+          .filter(([, ends]) => ends > time)
+          .map(([key]) => key)
+          .toSorted();
+        // An expired lease is not evidence that a backup recovered.
+        const recovered =
+          incident.active.size === 0 && incident.delivered.size > 0;
+        const changed = keys.some((key) => !incident.delivered.has(key));
+        const due =
+          keys.length > 0 &&
+          (changed || time - incident.lastSent >= reminderMs);
+        if (!recovered && !due) {
+          return;
+        }
+        const description = descriptions[incident.cause];
+        const activeMessage =
+          incident.cause === outage
+            ? description
+            : `${description} ${keys.join(", ")}.`;
+        const message = recovered
+          ? `Backup alert cleared: ${incident.cause} (${[...incident.delivered].join(", ")}).`
+          : activeMessage;
+        incident.failed = !(await publish(message).catch(() => false));
+        if (!incident.failed) {
+          acceptedAt = new Date(now()).toISOString();
+          incident.lastSent = time;
+          incident.delivered = new Set(keys);
+        }
+      })
+    );
+  };
+
+  const handle = async (request: IncomingMessage, response: ServerResponse) => {
+    if (request.method === "GET" && request.url === "/healthz") {
+      const degraded = unhealthy();
+      json(response, degraded ? 503 : 200, {
+        acceptedAt,
+        delivery: delivery(),
+      });
+      return;
+    }
+    if (
+      request.method !== "POST" ||
+      (request.url !== "/api/v2/alerts" && request.url !== "/api/v1/alerts")
+    ) {
+      json(response, 404, {});
+      return;
+    }
+    const alerts = await readAlerts(request).catch(() => null);
+    if (!alerts) {
+      json(response, 400, { error: "invalid alert batch" });
+      return;
+    }
+    if (!send || busy) {
+      json(response, 503, { error: "delivery unavailable" });
+      return;
+    }
+    if (alerts.length === 0) {
+      json(response, unhealthy() ? 503 : 200, {});
+      return;
+    }
+    busy = true;
+    try {
+      await reconcile(alerts, send);
+    } finally {
+      busy = false;
+    }
+    json(response, unhealthy() ? 503 : 200, {});
+  };
+  const serve = async (request: IncomingMessage, response: ServerResponse) => {
+    try {
+      await handle(request, response);
+    } catch {
+      json(response, 500, {});
+    }
+  };
+  return createServer({ requestTimeout: 10_000 }, (request, response) => {
+    void serve(request, response);
+  });
+};

@@ -294,6 +294,11 @@ const manifestDriftInputs = [
   "write-like-gavin",
 ].flatMap((base) => [`deploy/${base}/base`, `deploy/${base}/manifests.ts`]);
 const consumers: readonly (readonly [string, readonly string[]])[] = [
+  ["deploy/nas-backup/schedules.ts", ["apps/backup-alerts", "scripts/ci"]],
+  [
+    "deploy/victoriametrics/backup-schedules.ts",
+    ["apps/backup-alerts", "scripts/ci"],
+  ],
   ["deploy/console", [consoleWorkspace, "packages/k8s"]],
   ["deploy/longhorn", ["scripts/ci", "tools/host-ops"]],
   ["models/email-classifier/fetch", ["apps/email-triage"]],

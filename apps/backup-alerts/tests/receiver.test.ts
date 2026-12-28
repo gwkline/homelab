@@ -1,0 +1,307 @@
+// @effect-diagnostics asyncFunction:off -- loopback HTTP fixtures
+import { createServer } from "node:http";
+import type { Server } from "node:http";
+
+import { afterEach, expect, it } from "vitest";
+
+import { backupSchedules } from "../../../deploy/victoriametrics/backup-schedules.ts";
+import { preflight } from "../src/preflight.ts";
+import { createReceiver } from "../src/receiver.ts";
+import { createSender, destination } from "../src/transport.ts";
+
+const servers: Server[] = [];
+const listen = (server: Server) => {
+  servers.push(server);
+  const { promise, reject, resolve } = Promise.withResolvers<string>();
+  server.once("error", reject);
+  server.listen(0, "127.0.0.1", () => {
+    const address = server.address();
+    if (!address || typeof address === "string") {
+      reject(new Error("missing test server address"));
+      return;
+    }
+    resolve(`http://127.0.0.1:${address.port}`);
+  });
+  return promise;
+};
+afterEach(async () => {
+  await Promise.all(
+    servers.splice(0).map((server) => {
+      const { promise, resolve } = Promise.withResolvers<null>();
+      server.close(() => {
+        resolve(null);
+      });
+      server.closeAllConnections();
+      return promise;
+    })
+  );
+});
+
+const start = Date.parse("2026-01-01T00:00:00Z");
+const stale = "BackupScheduleStale";
+const failed = "LatestBackupJobFailed";
+const missing = "backup/nas-restore-drill";
+const failure = "database/pg-backup";
+
+const alert = (
+  alertname: string,
+  schedule: string,
+  expires = start + 3_600_000
+) => {
+  const [namespace, cronjob] = schedule.split("/");
+  return {
+    annotations: { summary: "untrusted secret and private-backup-id" },
+    endsAt: new Date(expires).toISOString(),
+    generatorURL: "https://example.invalid/private-backup-id",
+    labels: {
+      alertname,
+      cronjob,
+      namespace,
+      severity: "untrusted secret",
+      pvc: "private-backup-id",
+    },
+    startsAt: new Date(start - 60_000).toISOString(),
+  };
+};
+const fixture = async ({ enabled = true, status = 204 } = {}) => {
+  const sent: string[] = [];
+  let time = start;
+  let brokerStatus = status;
+  const broker = await listen(
+    createServer((request, response) => {
+      let content = "";
+      request.setEncoding("utf-8");
+      request.on("data", (part: string) => {
+        content += part;
+      });
+      request.on("end", () => {
+        sent.push(content);
+        response.writeHead(brokerStatus).end("private broker response");
+      });
+    })
+  );
+  const receiver = await listen(
+    createReceiver({
+      now: () => time,
+      reminderMs: 60_000,
+      send: enabled
+        ? createSender(new URL(`${broker}/synthetic-topic`), 0)
+        : undefined,
+    })
+  );
+  return {
+    advance: (ms: number) => {
+      time += ms;
+    },
+    health: () => fetch(`${receiver}/healthz`),
+    post: (body: unknown, version = 2) =>
+      fetch(`${receiver}/api/v${version}/alerts`, {
+        body: JSON.stringify(body),
+        method: "POST",
+      }),
+    receiver,
+    sent,
+    setBrokerStatus: (value: number) => {
+      brokerStatus = value;
+    },
+  };
+};
+
+it("relays one sanitized missing-schedule incident when a required schedule disappears", async () => {
+  const { post, sent } = await fixture();
+  const present = new Set(backupSchedules.map(([ns, name]) => `${ns}/${name}`));
+  present.delete(missing);
+  const alerts = backupSchedules
+    .map(([ns, name]) => `${ns}/${name}`)
+    .filter((schedule) => !present.has(schedule))
+    .map((schedule) => alert(stale, schedule));
+  expect((await post(alerts)).ok).toBe(true);
+  expect((await post(alerts, 1)).ok).toBe(true);
+  expect(sent).toEqual([
+    "Backup schedules missing or overdue. Check CronJob presence and last successful run: backup/nas-restore-drill.",
+  ]);
+});
+
+it("sends one failure and one explicit recovery; an expired lease alone is not recovery", async () => {
+  const { advance, post, sent } = await fixture();
+  expect((await post([alert(failed, failure, start + 1000)])).ok).toBe(true);
+  advance(1000);
+  expect((await post([alert(stale, "unknown/private-backup-id")])).ok).toBe(
+    true
+  );
+  expect(sent).toHaveLength(1);
+  const resolved = [alert(failed, failure, start + 1000)];
+  expect((await post(resolved)).ok).toBe(true);
+  expect((await post(resolved)).ok).toBe(true);
+  expect(sent).toEqual([
+    "Backup jobs failed since their last success. Inspect the latest Jobs: database/pg-backup.",
+    "Backup alert cleared: LatestBackupJobFailed (database/pg-backup).",
+  ]);
+});
+
+it("groups a source outage without sending a fleet of missing-schedule alerts", async () => {
+  const { post, sent } = await fixture();
+  expect(
+    (await post([alert("BackupMetricsSourceDown", "private/id")])).ok
+  ).toBe(true);
+  expect((await post([alert(stale, missing), alert(stale, failure)])).ok).toBe(
+    true
+  );
+  expect(sent).toEqual([
+    "Backup schedule metrics unavailable. Check kube-state-metrics and its scrape.",
+  ]);
+});
+
+it("groups schedules in the same cause and rate-limits repeat reminders", async () => {
+  const { advance, post, sent } = await fixture();
+  const alerts = [alert(stale, failure), alert(stale, missing)];
+  expect((await post(alerts)).ok).toBe(true);
+  advance(59_999);
+  expect((await post(alerts)).ok).toBe(true);
+  expect(sent).toHaveLength(1);
+  advance(1);
+  expect((await post(alerts)).ok).toBe(true);
+  expect(sent).toHaveLength(2);
+  expect(sent[1]).toBe(sent[0]);
+  expect(sent[0]).toContain("backup/nas-restore-drill, database/pg-backup");
+});
+
+it("retries a failing destination only twice and keeps readiness degraded until acceptance", async () => {
+  const { health, post, sent, setBrokerStatus } = await fixture({
+    status: 500,
+  });
+  const alerts = [alert(stale, missing)];
+  expect((await health()).status).toBe(200);
+  expect((await post(alerts)).status).toBe(503);
+  expect(sent).toHaveLength(3);
+  const degraded = await health();
+  expect(degraded.status).toBe(503);
+  await expect(degraded.json()).resolves.toEqual({
+    acceptedAt: null,
+    delivery: "fail",
+  });
+  setBrokerStatus(204);
+  expect((await post(alerts)).ok).toBe(true);
+  expect(sent).toHaveLength(4);
+  const recovered = await health();
+  expect(recovered.status).toBe(200);
+  await expect(recovered.json()).resolves.toEqual({
+    acceptedAt: new Date(start).toISOString(),
+    delivery: "pass",
+  });
+});
+
+it("fails requests and readiness without the destination, without attempting a send", async () => {
+  const { health, post, sent } = await fixture({ enabled: false });
+  expect((await post([alert(stale, missing)])).status).toBe(503);
+  const disabled = await health();
+  expect(disabled.status).toBe(503);
+  await expect(disabled.json()).resolves.toEqual({
+    acceptedAt: null,
+    delivery: "disabled",
+  });
+  expect(sent).toEqual([]);
+  expect(destination()).toBeUndefined();
+  expect(destination("http://example.invalid/canary")).toBeUndefined();
+  expect(destination("https://example.invalid/canary")?.protocol).toBe(
+    "https:"
+  );
+});
+
+it("sends nothing for intentionally inactive pilots, unknown schedules, non-backup alerts, or malformed requests", async () => {
+  const { post, sent, receiver } = await fixture();
+  const optInFixture = [
+    { active: false, schedule: "photos/photos-backup" },
+    { active: false, schedule: "photos/photos-restore-drill" },
+  ];
+  expect(
+    (
+      await post(
+        optInFixture
+          .filter(({ active }) => active)
+          .map(({ schedule }) => alert(stale, schedule))
+      )
+    ).ok
+  ).toBe(true);
+  expect(
+    (
+      await post([
+        alert("WorkSsdHeadroomLow", failure),
+        alert(failed, "work/private-backup-id"),
+      ])
+    ).ok
+  ).toBe(true);
+  expect(
+    (
+      await post([
+        {
+          labels: {
+            alertname: stale,
+            namespace: "backup",
+            cronjob: "nas-restore-drill",
+          },
+        },
+      ])
+    ).status
+  ).toBe(400);
+  expect((await fetch(`${receiver}/other`)).status).toBe(404);
+  expect(sent).toEqual([]);
+});
+
+it("preflights missing, unknown, and intentionally disabled separately without inferring receipt", () => {
+  const configured = {
+    evaluator: { args: ["-notifier.url=http://127.0.0.1:9093"], ready: true },
+    metrics: { cronjobSamplesFresh: true, sourceUp: true },
+    receiver: { acceptedAt: new Date(start).toISOString(), delivery: "pass" },
+    route: {
+      receiverPresent: true,
+      secretKeyRef: { key: "url", name: "grafana-ntfy" },
+    },
+    rules: {
+      configMapPresent: true,
+      names: [stale, failed, "BackupMetricsSourceDown"],
+    },
+    schedules: {
+      [failure]: "active",
+      [missing]: "missing",
+      "photos/photos-backup": "suspended",
+    },
+  };
+  expect(preflight(configured)).toMatchObject({
+    destinationAcceptance: "pass",
+    expectedSchedules: { [failure]: "pass", [missing]: "fail" },
+    freshInput: "pass",
+    humanReceipt: "unknown",
+    liveEvaluator: "pass",
+    notificationRoute: "pass",
+    optInSuspendedSchedules: {
+      "photos/photos-backup": "disabled",
+      "photos/photos-restore-drill": "unknown",
+    },
+    rulePresence: "pass",
+  });
+  expect(
+    preflight({ ...configured, humanReceiptConfirmed: true }).humanReceipt
+  ).toBe("pass");
+  expect(
+    preflight({ evaluator: { args: ["-notifier.blackhole"], ready: true } })
+  ).toMatchObject({
+    destinationAcceptance: "disabled",
+    freshInput: "unknown",
+    humanReceipt: "unknown",
+    liveEvaluator: "disabled",
+    notificationRoute: "disabled",
+    rulePresence: "unknown",
+  });
+  expect(
+    preflight({
+      metrics: { sourceUp: false },
+      receiver: { acceptedAt: new Date(start).toISOString(), delivery: "fail" },
+      rules: { configMapPresent: false },
+    })
+  ).toMatchObject({
+    destinationAcceptance: "fail",
+    freshInput: "fail",
+    rulePresence: "fail",
+  });
+});
