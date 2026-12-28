@@ -3,12 +3,12 @@ import { createHash } from "node:crypto";
 import { readFile, readdir, lstat } from "node:fs/promises";
 import nodePath from "node:path";
 
-import { Schema } from "effect";
+import { Data, Effect, Schema } from "effect";
 
 import type { KnowledgeConfig } from "./config.ts";
 import type {
-  createKnowledgeClient,
   IngestVersionRequest,
+  KnowledgeOperations,
 } from "./knowledge-client.ts";
 
 const NonBlank = Schema.NonEmptyString.check(
@@ -103,11 +103,15 @@ export const ingestRequest = (
   };
 };
 
-export const ingestCorpus = async (
+class IngestCorpusError extends Data.TaggedError("IngestCorpusError")<{
+  readonly message: string;
+}> {}
+
+export const ingestCorpus = Effect.fnUntraced(function* ingestCorpus(
   config: KnowledgeConfig,
-  knowledge: Pick<ReturnType<typeof createKnowledgeClient>, "ingest">,
+  knowledge: Pick<KnowledgeOperations, "ingest">,
   records: StyleRecord[]
-) => {
+) {
   const requests = records.map((record) =>
     ingestRequest(config.namespace, record)
   );
@@ -115,20 +119,21 @@ export const ingestCorpus = async (
     new Set(requests.map((request) => request.externalId)).size !==
     requests.length
   ) {
-    throw new Error("Duplicate style corpus identity");
+    return yield* new IngestCorpusError({
+      message: "Duplicate style corpus identity",
+    });
   }
   let duplicate = 0;
   const jobIds: string[] = [];
   for (const request of requests) {
-    // oxlint-disable-next-line no-await-in-loop -- submit one durable version at a time
-    const job = await knowledge.ingest(request);
+    const job = yield* knowledge.ingest(request);
     if (
       job.namespace !== request.namespace ||
       job.sourceId !== request.sourceId
     ) {
-      throw new Error(
-        "Knowledge returned a job for a different corpus or source"
-      );
+      return yield* new IngestCorpusError({
+        message: "Knowledge returned a job for a different corpus or source",
+      });
     }
     duplicate += Number(job.duplicate === true);
     jobIds.push(job.jobId);
@@ -139,4 +144,4 @@ export const ingestCorpus = async (
     jobIds,
     total: jobIds.length,
   };
-};
+});
