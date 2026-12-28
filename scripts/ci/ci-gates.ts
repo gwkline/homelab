@@ -503,13 +503,6 @@ const checkProblems = (job: Job | undefined) => {
   if (scope <= installIndex || scope >= checkIndex) {
     problems.push(checkScopeOrderProblem);
   }
-  if (
-    steps.find((step) => step.uses?.startsWith("actions/checkout@"))?.with?.[
-      "fetch-depth"
-    ] !== 0
-  ) {
-    problems.push(checkHistoryProblem);
-  }
   return [
     ...problems,
     ...typecheckCacheProblems(steps, checkIndex),
@@ -1108,12 +1101,47 @@ const imageProblems = ({ jobs = {} }: Workflow) => {
   ];
 };
 
+const mainHistoryCondition = "github.ref == 'refs/heads/main'";
+const mainHistoryFetch = 'git fetch --no-tags --unshallow origin "$GITHUB_SHA"';
+const historyProblems = {
+  changes: "changes must fetch history for the scope comparison",
+  check: checkHistoryProblem,
+  tests: "tests must fetch history for the main scope comparison",
+} as const;
+
+const historyCheckoutMatches = (
+  job: Job | undefined,
+  jobName: keyof typeof historyProblems
+) => {
+  const [checkout, fetch] = job?.steps ?? [];
+  const mainDepth = `${mainHistoryCondition} && 1 || 0`;
+  const depth =
+    jobName === "tests"
+      ? `\${{ github.event_name == 'pull_request' && 2 || (${mainDepth}) }}`
+      : `\${{ ${mainDepth} }}`;
+  return (
+    checkout !== undefined &&
+    checkout === checkoutStep(job) &&
+    checkout.with?.["fetch-depth"] === depth &&
+    checkout.with?.["persist-credentials"] === false &&
+    checkout.with?.ref === undefined &&
+    checkout.if === undefined &&
+    checkout["continue-on-error"] === undefined &&
+    fetch?.if === mainHistoryCondition &&
+    fetch.run === mainHistoryFetch &&
+    fetch["continue-on-error"] === undefined
+  );
+};
+
 const scopeSelectionProblems = (workflow: Workflow) => {
   const problems = [];
-  for (const jobName of ["changes", ...coreJobs]) {
+  for (const jobName of ["changes", "check", "tests"] as const) {
     const job = workflow.jobs?.[jobName];
     if (job?.permissions?.actions !== "read") {
       problems.push(`${jobName} must request actions: read for main scoping`);
+    }
+    if (!historyCheckoutMatches(job, jobName)) {
+      problems.push(historyProblems[jobName]);
     }
     const steps = job?.steps ?? [];
     // `changes` delays every later job, so it runs on Bun without Node setup.
@@ -1191,9 +1219,6 @@ const changesScopeProblems = (
     ) {
       problems.push(`changes sparse checkout must include ${path}`);
     }
-  }
-  if (checkout?.["fetch-depth"] !== 0) {
-    problems.push("changes must fetch history for the scope comparison");
   }
   const imageScope = changes?.steps?.find((step) => step.id === "diff");
   if (
@@ -2227,6 +2252,15 @@ const checkWorkflowFixtures = (
     missingScopeOutput,
     "changes must export the photos_runtime scope output",
   ]);
+  for (const name of ["changes", "check", "tests"] as const) {
+    const withoutHistoryFetch = structuredClone(workflow);
+    const steps = stepsOf(withoutHistoryFetch, name);
+    steps.splice(
+      steps.findIndex((step) => step.run === mainHistoryFetch),
+      1
+    );
+    fixtures.push([withoutHistoryFetch, historyProblems[name]]);
+  }
   const missingScopeManifest = structuredClone(workflow);
   const sparse = needed(
     checkoutStep(jobOf(missingScopeManifest, "changes"))?.with,
