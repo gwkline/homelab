@@ -86,8 +86,16 @@ jobs:
             apps/**/tsconfig.tsbuildinfo
             packages/*/tsconfig.tsbuildinfo
           key: ${{ steps.tsbuildinfo.outputs.cache-primary-key }}
+      - name: Install pinned tools for render fixtures
+        if: steps.scope.outputs.photos != 'false'
+        run: |
+          node tools/fetch-pinned/src/main.ts install ci-tools --bindir "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Photos fixtures
+        if: steps.scope.outputs.photos != 'false'
+        run: node scripts/ci/lanes.ts photos-fixtures
 
-  console-gallery:
+  console:
     needs: [changes]
     if: needs.changes.outputs.console != 'false'
     runs-on: ubuntu-latest
@@ -107,24 +115,6 @@ jobs:
       - name: Console Gallery keyboard and axe
         run: npx playwright test --config apps/console/e2e/overview/playwright.config.ts apps/console/e2e/overview/data-primitives.spec.ts apps/console/e2e/overview/primitives-a11y.spec.ts
 
-  console-perf:
-    needs: [changes]
-    if: needs.changes.outputs.console != 'false'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 24
-      - run: ./scripts/ci/install-bun.sh
-      - run: bun install --frozen-lockfile --ignore-scripts
-      # The perf checks launch Playwright's default headless Chromium.
-      - run: npx playwright install --only-shell chromium
       # apps/console is deliberately not an npm workspace (the
       # symlinked-link resolution broke on these runners), so the perf
       # command runs from the app directory, resolving the hoisted
@@ -269,6 +259,12 @@ jobs:
           VERIFY_HISTORY_SCAN: "true"
           # `check` runs it in `npm run lint` on every run.
           VERIFY_TS_SLOP: "false"
+      - name: Build skills-sync
+        if: steps.scope.outputs.shell_fixtures != 'false'
+        run: npm --prefix tools/skills run build
+      - name: Skills-sync checks and shell fixture tests
+        if: steps.scope.outputs.shell_fixtures != 'false'
+        run: node scripts/ci/lanes.ts shell-fixtures
 
   typescript-fixtures:
     needs: [changes]
@@ -294,29 +290,6 @@ jobs:
         env:
           CI_FIXTURE_SUITES: ${{ needs.changes.outputs.fixture_suites }}
         run: node scripts/ci/lanes.ts typescript-fixtures
-
-  photos-fixtures:
-    needs: [changes]
-    if: needs.changes.outputs.photos != 'false'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 24
-      - run: ./scripts/ci/install-bun.sh
-      - run: bun install --frozen-lockfile --ignore-scripts
-      - name: Install pinned tools for render fixtures
-        run: |
-          node tools/fetch-pinned/src/main.ts install ci-tools --bindir "$RUNNER_TEMP/bin"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - name: Photos fixtures
-        run: node scripts/ci/lanes.ts photos-fixtures
 
   photos-runtime-smoke:
     needs: [changes]
@@ -354,32 +327,6 @@ jobs:
         timeout-minutes: 12
         run: node deploy/photos/tests/runtime.ts
 
-  shell-fixtures:
-    needs: [changes]
-    if: needs.changes.outputs.shell_fixtures != 'false'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 24
-      - run: ./scripts/ci/install-bun.sh
-      # Manifest fixtures import the lockfile-pinned YAML parser.
-      - run: bun install --frozen-lockfile --ignore-scripts
-      - name: Install pinned linters
-        run: |
-          node tools/fetch-pinned/src/main.ts install ci-tools --bindir "$RUNNER_TEMP/bin"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - name: Build skills-sync
-        run: npm --prefix tools/skills run build
-      - name: Skills-sync checks and shell fixture tests
-        run: node scripts/ci/lanes.ts shell-fixtures
-
   # Optional checks and images whose build inputs changed. Image inputs are
   # the Dockerfile, its context inputs and the shared context rules.
   # On main the diff starts at the
@@ -399,9 +346,7 @@ jobs:
       knowledge_postgres: ${{ steps.scope.outputs.knowledge_postgres }}
       typescript_fixtures: ${{ steps.scope.outputs.typescript_fixtures }}
       fixture_suites: ${{ steps.scope.outputs.fixture_suites }}
-      photos: ${{ steps.scope.outputs.photos }}
       photos_runtime: ${{ steps.scope.outputs.photos_runtime }}
-      shell_fixtures: ${{ steps.scope.outputs.shell_fixtures }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -500,19 +445,16 @@ jobs:
       [
         changes,
         check,
-        console-gallery,
-        console-perf,
+        console,
         unit-tests,
         unit-tests-shard-2,
         knowledge-postgres,
         validate,
-        shell-fixtures,
         typescript-fixtures,
-        photos-fixtures,
         photos-runtime-smoke,
       ]
     if: >-
-      always() && !cancelled() && needs.changes.result == 'success' && needs.check.result == 'success' && (needs.console-gallery.result == 'success' || needs.console-gallery.result == 'skipped') && (needs.console-perf.result == 'success' || needs.console-perf.result == 'skipped') && needs.unit-tests.result == 'success' && (needs.unit-tests-shard-2.result == 'success' || needs.unit-tests-shard-2.result == 'skipped') && needs.validate.result == 'success' && (needs.shell-fixtures.result == 'success' || needs.shell-fixtures.result == 'skipped') && (needs.typescript-fixtures.result == 'success' || needs.typescript-fixtures.result == 'skipped') && (needs.photos-fixtures.result == 'success' || needs.photos-fixtures.result == 'skipped') && (needs.photos-runtime-smoke.result == 'success' || needs.photos-runtime-smoke.result == 'skipped') && (needs.knowledge-postgres.result == 'success' || needs.knowledge-postgres.result == 'skipped') && needs.changes.outputs.images != '[]' && (github.event_name == 'pull_request' || github.ref != 'refs/heads/main')
+      always() && !cancelled() && needs.changes.result == 'success' && needs.check.result == 'success' && (needs.console.result == 'success' || needs.console.result == 'skipped') && needs.unit-tests.result == 'success' && (needs.unit-tests-shard-2.result == 'success' || needs.unit-tests-shard-2.result == 'skipped') && needs.validate.result == 'success' && (needs.typescript-fixtures.result == 'success' || needs.typescript-fixtures.result == 'skipped') && (needs.photos-runtime-smoke.result == 'success' || needs.photos-runtime-smoke.result == 'skipped') && (needs.knowledge-postgres.result == 'success' || needs.knowledge-postgres.result == 'skipped') && needs.changes.outputs.images != '[]' && (github.event_name == 'pull_request' || github.ref != 'refs/heads/main')
     name: build ${{ matrix.image.name }}
     strategy:
       matrix:
@@ -621,19 +563,16 @@ jobs:
         changes,
         stage,
         check,
-        console-gallery,
-        console-perf,
+        console,
         unit-tests,
         unit-tests-shard-2,
         knowledge-postgres,
         validate,
-        shell-fixtures,
         typescript-fixtures,
-        photos-fixtures,
         photos-runtime-smoke,
       ]
     if: >-
-      always() && !cancelled() && needs.changes.result == 'success' && needs.check.result == 'success' && (needs.console-gallery.result == 'success' || needs.console-gallery.result == 'skipped') && (needs.console-perf.result == 'success' || needs.console-perf.result == 'skipped') && needs.unit-tests.result == 'success' && (needs.unit-tests-shard-2.result == 'success' || needs.unit-tests-shard-2.result == 'skipped') && needs.validate.result == 'success' && (needs.shell-fixtures.result == 'success' || needs.shell-fixtures.result == 'skipped') && (needs.typescript-fixtures.result == 'success' || needs.typescript-fixtures.result == 'skipped') && (needs.photos-fixtures.result == 'success' || needs.photos-fixtures.result == 'skipped') && (needs.photos-runtime-smoke.result == 'success' || needs.photos-runtime-smoke.result == 'skipped') && (needs.knowledge-postgres.result == 'success' || needs.knowledge-postgres.result == 'skipped') && needs.changes.outputs.images != '[]' && (needs.stage.result == 'success' || needs.stage.result == 'failure') && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+      always() && !cancelled() && needs.changes.result == 'success' && needs.check.result == 'success' && (needs.console.result == 'success' || needs.console.result == 'skipped') && needs.unit-tests.result == 'success' && (needs.unit-tests-shard-2.result == 'success' || needs.unit-tests-shard-2.result == 'skipped') && needs.validate.result == 'success' && (needs.typescript-fixtures.result == 'success' || needs.typescript-fixtures.result == 'skipped') && (needs.photos-runtime-smoke.result == 'success' || needs.photos-runtime-smoke.result == 'skipped') && (needs.knowledge-postgres.result == 'success' || needs.knowledge-postgres.result == 'skipped') && needs.changes.outputs.images != '[]' && (needs.stage.result == 'success' || needs.stage.result == 'failure') && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     name: publish
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -672,21 +611,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/ci/publish.ts
 
-  # The single required status check: green only when every job above
-  # succeeded or was legitimately skipped.
+  # PR branch protection requires this status; the deployer uses the workflow
+  # conclusion on main, where a failed job already fails the run.
   ci:
-    if: always()
+    if: always() && github.event_name == 'pull_request'
     needs:
       - check
-      - console-gallery
-      - console-perf
+      - console
       - unit-tests
       - unit-tests-shard-2
       - knowledge-postgres
       - validate
-      - shell-fixtures
       - typescript-fixtures
-      - photos-fixtures
       - photos-runtime-smoke
       - changes
       - renovate
@@ -699,15 +635,12 @@ jobs:
       - name: Require Console and repository checks
         run: |
           test "${{ needs.check.result }}" = success
-          test "${{ needs.console-gallery.result }}" = success || test "${{ needs.console-gallery.result }}" = skipped
-          test "${{ needs.console-perf.result }}" = success || test "${{ needs.console-perf.result }}" = skipped
+          test "${{ needs.console.result }}" = success || test "${{ needs.console.result }}" = skipped
           test "${{ needs.unit-tests.result }}" = success
           test "${{ needs.unit-tests-shard-2.result }}" = success || test "${{ needs.unit-tests-shard-2.result }}" = skipped
           test "${{ needs.knowledge-postgres.result }}" = success || test "${{ needs.knowledge-postgres.result }}" = skipped
           test "${{ needs.validate.result }}" = success
-          test "${{ needs.shell-fixtures.result }}" = success || test "${{ needs.shell-fixtures.result }}" = skipped
           test "${{ needs.typescript-fixtures.result }}" = success || test "${{ needs.typescript-fixtures.result }}" = skipped
-          test "${{ needs.photos-fixtures.result }}" = success || test "${{ needs.photos-fixtures.result }}" = skipped
           test "${{ needs.photos-runtime-smoke.result }}" = success || test "${{ needs.photos-runtime-smoke.result }}" = skipped
           test "${{ needs.changes.result }}" = success
           test "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = false
