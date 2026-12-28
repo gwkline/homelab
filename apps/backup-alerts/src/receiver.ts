@@ -153,6 +153,10 @@ export const createReceiver = ({
     }
     await Promise.all(
       incidents.map(async (incident) => {
+        if (incident.active.size === 0 && incident.delivered.size === 0) {
+          incident.failed = false;
+          return;
+        }
         if (incident.cause === stale && sourceDown) {
           return;
         }

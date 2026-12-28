@@ -210,6 +210,21 @@ it("retries a failing destination only twice and keeps readiness degraded until 
   });
 });
 
+it("drops a failed first delivery when the unseen incident resolves", async () => {
+  const { health, post, sent, setBrokerStatus } = await fixture({
+    status: 500,
+  });
+  expect((await post([alert(stale, missing)])).status).toBe(503);
+  expect((await health()).status).toBe(503);
+  setBrokerStatus(204);
+  expect((await post([alert(stale, missing, start)])).status).toBe(200);
+  expect(sent).toHaveLength(3);
+  expect((await post([alert(failed, failure)])).status).toBe(200);
+  await expect((await health()).json()).resolves.toMatchObject({
+    delivery: "pass",
+  });
+});
+
 it("fails requests and readiness without the destination, without attempting a send", async () => {
   const { health, post, sent } = await fixture({ enabled: false });
   expect((await post([alert(stale, missing)])).status).toBe(503);
