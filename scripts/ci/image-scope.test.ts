@@ -30,7 +30,12 @@ it.effect(
       "e".repeat(40),
       "f".repeat(40),
     ] as const;
-    const run = (title: string) => ({ displayTitle: title });
+    const run = (displayTitle: string) => ({
+      conclusion: "success",
+      displayTitle,
+      status: "completed",
+      updatedAt: "2026-06-01T00:00:00Z",
+    });
     const exec = (command: string, args: string[]) => {
       if (command === "git") {
         return Effect.succeed(
@@ -39,14 +44,19 @@ it.effect(
             : [head, failed, released, cutoff, legacy].join("\n")
         );
       }
-      expect(args).toContain("--status");
-      expect(args).toContain("success");
+      expect(args).not.toContain("--status");
       expect(args).toContain("release.yaml");
       return Effect.succeed(
         JSON.stringify([
           run(`release ${unrelated}`),
           run(`release ${head}`),
           run("ignored CI run"),
+          run(`release ${failed}`),
+          {
+            ...run(`release ${failed}`),
+            conclusion: "failure",
+            updatedAt: "2026-06-01T01:00:00Z",
+          },
           run(`release ${released}`),
         ])
       );

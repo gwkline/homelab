@@ -28,8 +28,15 @@ const lockfile = "bun.lock";
 const releaseWorkflow = ".github/workflows/release.yaml";
 const releaseTitle = /^release (?<sha>[a-f0-9]{40})$/u;
 const commitSha = /^[a-f0-9]{40}$/u;
-const successfulReleaseRuns = Schema.fromJsonString(
-  Schema.Array(Schema.Struct({ displayTitle: Schema.String }))
+const releaseRuns = Schema.fromJsonString(
+  Schema.Array(
+    Schema.Struct({
+      conclusion: Schema.String,
+      displayTitle: Schema.String,
+      status: Schema.String,
+      updatedAt: Schema.String,
+    })
+  )
 );
 const successfulCiRuns = Schema.fromJsonString(
   Schema.Array(Schema.Struct({ event: Schema.String, headSha: Schema.String }))
@@ -388,25 +395,35 @@ export const resolveReleaseBase = Effect.fnUntraced(
           workflow,
           "--branch",
           "main",
-          "--status",
-          "success",
+          ...(workflowEvent
+            ? ["--event", workflowEvent]
+            : ["--status", "success"]),
           "--limit",
           "100",
           "--json",
           fields,
-          ...(workflowEvent ? ["--event", workflowEvent] : []),
         ],
         { cwd }
       );
-    const releases = yield* Schema.decodeEffect(successfulReleaseRuns)(
-      yield* githubRuns("release.yaml", "displayTitle", "workflow_run")
+    const releases = yield* Schema.decodeEffect(releaseRuns)(
+      yield* githubRuns(
+        "release.yaml",
+        "displayTitle,status,conclusion,updatedAt",
+        "workflow_run"
+      )
     );
-    const successful = new Set(
-      releases.flatMap(({ displayTitle }) => {
-        const sha = releaseTitle.exec(displayTitle)?.groups?.sha;
-        return sha ? [sha] : [];
-      })
-    );
+    const successful = new Map<string, boolean>();
+    for (const run of releases.toSorted((a, b) =>
+      b.updatedAt.localeCompare(a.updatedAt)
+    )) {
+      const sha = releaseTitle.exec(run.displayTitle)?.groups?.sha;
+      if (sha && !successful.has(sha)) {
+        successful.set(
+          sha,
+          run.status === "completed" && run.conclusion === "success"
+        );
+      }
+    }
     const lineage = (yield* git("rev-list", "--first-parent", "HEAD"))
       .trim()
       .split("\n");
@@ -418,7 +435,7 @@ export const resolveReleaseBase = Effect.fnUntraced(
     }
     const base = lineage
       .slice(1, cutoverIndex + 1)
-      .find((sha) => successful.has(sha));
+      .find((sha) => successful.get(sha));
     if (base) {
       return base;
     }
