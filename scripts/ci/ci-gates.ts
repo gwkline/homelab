@@ -30,6 +30,7 @@ const stepSchema = Schema.Struct({
   run: mutableOptional(Schema.String),
   uses: Schema.optional(Schema.String),
   with: Schema.optional(dictionary),
+  "working-directory": Schema.optional(Schema.String),
 });
 const jobSchema = Schema.Struct({
   "continue-on-error": Schema.optional(Schema.Unknown),
@@ -132,16 +133,17 @@ const kustomizedDirs = Effect.fnUntraced(function* kustomizedDirs(
   return directories;
 });
 
-const required = new Map([
-  [
-    "Typecheck (including Console)",
-    "node scripts/ci/ci-workspaces.ts typecheck",
-  ],
-]);
-
+const installPinnedTools =
+  'node tools/fetch-pinned/src/main.ts install ci-tools --bindir "$RUNNER_TEMP/bin"';
+const addToolsToPath = 'echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"';
+const photosOutput = `\${{ steps.scope.outputs.photos }}`;
 const checkQualityName = "Lint (including Console)";
 const checkQualityRun = [
   "pids=()",
+  'if [[ "$CI_PHOTOS" != false ]]; then',
+  `  ${installPinnedTools} & pids+=("$!")`,
+  `  ${addToolsToPath}`,
+  "fi",
   'npm run lint & pids+=("$!")',
   'npx oxfmt --check . & pids+=("$!")',
   'npm run eval -w apps/knowledge -- --json --subset & pids+=("$!")',
@@ -156,6 +158,7 @@ const checkQualityStep = (workflow: Workflow) =>
   workflow.jobs?.check?.steps?.find((step) => step.name === checkQualityName);
 const runsQualityChecks = (step: Step | undefined) =>
   step?.run?.trim() === checkQualityRun &&
+  step.env?.CI_PHOTOS === photosOutput &&
   !Object.hasOwn(step, "if") &&
   !Object.hasOwn(step, "continue-on-error");
 
@@ -269,9 +272,6 @@ const optionalScopeCondition = (name: string, flag: string) =>
     : changesScopeCondition(flag);
 const coreJobs = ["check", "unit-tests", "validate"];
 const pinnedToolJobs = new Set(["validate", tsFixturesJob]);
-const installPinnedTools =
-  'node tools/fetch-pinned/src/main.ts install ci-tools --bindir "$RUNNER_TEMP/bin"';
-const addToolsToPath = 'echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"';
 const validateScopeRun = [
   `${installPinnedTools} &`,
   "tools_pid=$!",
@@ -309,11 +309,18 @@ const fixtureCommands: Readonly<Record<string, readonly string[]>> = {
 const fixtureCommandProblems = (jobName: string, steps: readonly Step[]) => {
   const problems = [];
   const commands = steps.flatMap((step) => step.run?.split("\n") ?? []);
+  const laneInvocation = `node scripts/ci/lanes.ts ${jobName}`;
   if (
     (jobName === tsFixturesJob ||
       jobName === "shell-fixtures" ||
       jobName === "photos-fixtures") &&
-    commands.includes(`node scripts/ci/lanes.ts ${jobName}`)
+    commands.some((line) => {
+      const command = line.trim();
+      return (
+        command === laneInvocation ||
+        (jobName === "photos-fixtures" && command === `${laneInvocation} &`)
+      );
+    })
   ) {
     commands.push(...fixtureLaneCommands(jobName));
   }
@@ -329,9 +336,6 @@ const fixtureCommandProblems = (jobName: string, steps: readonly Step[]) => {
   }
   return problems;
 };
-
-const hasWorkspaceScope = (step: Step | undefined) =>
-  step?.if === workspaceScope && step.env?.CI_WORKSPACES === workspaceOutput;
 
 const installConditionMatches = (
   job: string,
@@ -424,30 +428,55 @@ const verifyDependencies = (
 const scopedFixtureStep = (step: Step | undefined, condition: string) =>
   step?.if === condition && !Object.hasOwn(step, "continue-on-error");
 
+const typecheckName = "Typecheck (including Console)";
+const typecheckScope = `${workspaceScope} || ${photosFixtureScope}`;
+const typecheckRun = [
+  "photos_pid=",
+  'if [[ "$CI_PHOTOS" != false ]]; then',
+  `  ${photosFixtureStep} &`,
+  "  photos_pid=$!",
+  "fi",
+  "status=0",
+  `if [[ "$CI_WORKSPACES" != '[]' ]]; then`,
+  "  # Restored outputs may be newer than this checkout; still compare input contents.",
+  "  (find apps packages -name node_modules -prune -o -name tsconfig.tsbuildinfo -exec touch -t 200001010000 {} + &&",
+  "    node scripts/ci/ci-workspaces.ts typecheck) || status=$?",
+  "fi",
+  'if [[ -n "$photos_pid" ]]; then',
+  '  wait "$photos_pid" || status=$?',
+  "fi",
+  'exit "$status"',
+].join("\n");
+const runsTypecheckAndPhotos = (step: Step | undefined) =>
+  step?.run?.trim() === typecheckRun &&
+  scopedFixtureStep(step, typecheckScope) &&
+  step.env?.CI_PHOTOS === photosOutput &&
+  step.env?.CI_WORKSPACES === workspaceOutput;
+
 const photosFixtureProblems = (job: Job | undefined) => {
   const steps = job?.steps ?? [];
   const { checkIndex, installIndex, problems } = verifyDependencies(
     "check",
     steps,
     photosFixtureStep,
-    (step) => step.run === photosFixtureStep
+    (step) => step.name === typecheckName
   );
   const scopeIndex = steps.findIndex((step) => step.id === "scope");
   if (
     !steps
       .slice(Math.max(installIndex, scopeIndex) + 1, Math.max(0, checkIndex))
-      .some((step) => installsPinnedTools(step, photosFixtureScope))
+      .some((step) => step.name === checkQualityName && runsQualityChecks(step))
   ) {
     problems.push(
       `check must install scoped pinned tools after bun install and before ${photosFixtureStep}`
     );
   }
   if (
-    !scopedFixtureStep(steps[checkIndex], photosFixtureScope) ||
+    !runsTypecheckAndPhotos(steps[checkIndex]) ||
     Object.hasOwn(job ?? {}, "continue-on-error")
   ) {
     problems.push(
-      "Photos fixtures in check must use Photos scope and fail on error"
+      `${typecheckName} and Photos fixtures in check must use their respective scope and fail on error`
     );
   }
   return [...problems, ...fixtureCommandProblems("photos-fixtures", steps)];
@@ -539,44 +568,53 @@ const validateProblems = (workflow: Workflow) => {
   return [...problems, ...fixtureDependencyProblems(workflow, steps)];
 };
 
-const browserGatePresent = (
-  steps: readonly Step[],
-  install: string,
-  name: string,
+const consoleSetupName = "Install Chromium and build Console web assets";
+const galleryName = "Console Gallery keyboard and axe";
+const consolePerfName = "Console budgets and production smoke";
+const chromiumInstall = "npx playwright install --only-shell chromium";
+const consoleSetupRun = [
+  `${chromiumInstall} &`,
+  "chromium_pid=$!",
+  "(cd apps/console && npx vite build) &",
+  "build_pid=$!",
+  "status=0",
+  'wait "$chromium_pid" || status=$?',
+  'wait "$build_pid" || status=$?',
+  'exit "$status"',
+].join("\n");
+const requiredConsoleStep = (
+  step: Step | undefined,
   command: string,
-  condition?: string
-) => {
-  const browserIndex = steps.findIndex(
-    (step) => step.run === install && step.if === condition
-  );
-  return (
-    browserIndex !== -1 &&
-    steps
-      .slice(browserIndex + 1)
-      .some(
-        (step) =>
-          step.name === name &&
-          step.if === condition &&
-          String(step.run).includes(command)
-      )
-  );
-};
+  directory?: string
+) =>
+  step?.run?.trim() === command &&
+  step["working-directory"] === directory &&
+  !Object.hasOwn(step, "if") &&
+  !Object.hasOwn(step, "continue-on-error");
 
 const galleryGateProblems = (workflow: Workflow) => {
-  const problems = [];
-  const galleryName = "Console Gallery keyboard and axe";
-  const perfName = "Console production build, budgets, and production smoke";
   const browserSteps = workflow.jobs?.console?.steps ?? [];
   const check = workflow.jobs?.check?.steps ?? [];
-  const chromium = "npx playwright install --only-shell chromium";
-  if (browserSteps.filter((step) => step.run === chromium).length !== 1) {
-    problems.push("console must install headless Chromium once");
-  }
+  const { checkIndex, problems } = verifyDependencies(
+    "console",
+    browserSteps,
+    consoleSetupName,
+    (step) => step.name === consoleSetupName
+  );
+  const setup = browserSteps[checkIndex];
   if (
-    !browserGatePresent(
-      browserSteps,
-      chromium,
-      galleryName,
+    !requiredConsoleStep(setup, consoleSetupRun) ||
+    browserSteps.filter((step) => step.run?.includes(chromiumInstall))
+      .length !== 1
+  ) {
+    problems.push(
+      "console must install headless Chromium once and wait for it and the web build"
+    );
+  }
+  const afterSetup = browserSteps.slice(checkIndex + 1);
+  if (
+    !requiredConsoleStep(
+      afterSetup.find((step) => step.name === galleryName),
       "npx playwright test --config apps/console/e2e/overview/playwright.config.ts apps/console/e2e/overview/data-primitives.spec.ts apps/console/e2e/overview/primitives-a11y.spec.ts"
     ) ||
     check.some((step) => step.name === galleryName)
@@ -586,13 +624,12 @@ const galleryGateProblems = (workflow: Workflow) => {
     );
   }
   if (
-    !browserGatePresent(
-      browserSteps,
-      chromium,
-      perfName,
-      "vite build && npm run perf"
+    !requiredConsoleStep(
+      afterSetup.find((step) => step.name === consolePerfName),
+      "npm run perf",
+      "apps/console"
     ) ||
-    check.some((step) => step.name === perfName)
+    check.some((step) => step.name === consolePerfName)
   ) {
     problems.push(
       "Console production gate must run after scoped Chromium installation in console, not check"
@@ -1151,7 +1188,6 @@ export const workflowProblems = (
   workspaces: readonly string[]
 ): string[] => {
   const problems = [];
-  const steps = workflow.jobs?.check?.steps ?? [];
   const quality = checkQualityStep(workflow);
   if (!quality) {
     problems.push(`missing required step: ${checkQualityName}`);
@@ -1159,19 +1195,6 @@ export const workflowProblems = (
     problems.push(
       "check must run lint, format and both retrieval evals and fail on any error"
     );
-  }
-  for (const [name, command] of required) {
-    const step = steps.find((candidate) => candidate.name === name);
-    if (!step) {
-      problems.push(`missing required step: ${name}`);
-    } else if (!String(step.run).includes(command)) {
-      problems.push(`${name} does not run ${command}`);
-    } else if (
-      name === "Typecheck (including Console)" &&
-      !hasWorkspaceScope(step)
-    ) {
-      problems.push(`${name} must use the selected workspaces`);
-    }
   }
   problems.push(
     ...scopedJobProblems(workflow, scopeInputsFor(workspaces)),
@@ -1273,7 +1296,7 @@ const missingGalleryAxeFixture = (workflow: Workflow) => {
   const copy = structuredClone(workflow);
   const gallery = jobOf(copy, "console");
   gallery.steps = (gallery.steps ?? []).filter(
-    (step) => step.name !== "Console Gallery keyboard and axe"
+    (step) => step.name !== galleryName
   );
   return copy;
 };
@@ -1685,32 +1708,74 @@ const unlintedSlopFixtures = (workflow: Workflow) =>
 
 const scopedFixtureStepFixtures = (workflow: Workflow) => {
   const fixtures: [Workflow, string][] = [];
-  for (const [job, command, message] of [
+  for (const [command, message] of [
     [
-      "check",
-      photosFixtureStep,
-      "Photos fixtures in check must use Photos scope",
-    ],
-    [
-      "validate",
       skillsBuild,
       "Shell fixtures in validate must run after scoped skills-sync build",
     ],
     [
-      "validate",
       shellFixtureStep,
       "Shell fixtures in validate must run after scoped skills-sync build",
     ],
   ] as const) {
     for (const field of ["if", "continue-on-error"] as const) {
       const copy = structuredClone(workflow);
-      const step = stepOf(copy, job, (candidate) => candidate.run === command);
+      const step = stepOf(
+        copy,
+        "validate",
+        (candidate) => candidate.run === command
+      );
       step[field] = field === "if" ? "false" : true;
       fixtures.push([copy, message]);
     }
   }
+  for (const field of ["if", "continue-on-error"] as const) {
+    const copy = structuredClone(workflow);
+    const step = stepOf(
+      copy,
+      "check",
+      (candidate) => candidate.name === typecheckName
+    );
+    step[field] = field === "if" ? workspaceScope : true;
+    fixtures.push([
+      copy,
+      "Photos fixtures in check must use their respective scope and fail on error",
+    ]);
+  }
   return fixtures;
 };
+
+const parallelStepFixtures = (workflow: Workflow): [Workflow, string][] =>
+  (
+    [
+      [
+        "console",
+        consoleSetupName,
+        'wait "$build_pid" || status=$?',
+        'wait "$build_pid" || true',
+        "console must install headless Chromium once",
+      ],
+      [
+        "console",
+        consoleSetupName,
+        chromiumInstall,
+        "npx playwright install --no-shell chromium",
+        "console must install headless Chromium once",
+      ],
+      [
+        "check",
+        typecheckName,
+        'wait "$photos_pid" || status=$?',
+        'wait "$photos_pid" || true',
+        "Photos fixtures in check must use their respective scope and fail on error",
+      ],
+    ] as const
+  ).map(([job, name, before, after, message]) => {
+    const copy = structuredClone(workflow);
+    const step = stepOf(copy, job, (candidate) => candidate.name === name);
+    step.run = String(step.run).replace(before, after);
+    return [copy, message];
+  });
 
 const checkWorkflowFixtures = (
   workflow: Workflow,
@@ -1777,21 +1842,10 @@ const checkWorkflowFixtures = (
       "publish must require knowledge-postgres to succeed",
     ],
     [missingGalleryAxeFixture(workflow), "Console Gallery keyboard and axe"],
-  ];
-  const missingHeadlessShell = structuredClone(workflow);
-  stepOf(
-    missingHeadlessShell,
-    "console",
-    (step) => step.run === "npx playwright install --only-shell chromium"
-  ).run = "npx playwright install --no-shell chromium";
-  fixtures.push(
-    [
-      missingHeadlessShell,
-      "Console production gate must run after scoped Chromium installation in console, not check",
-    ],
+    ...parallelStepFixtures(workflow),
     ...verifyEnvFixtures(workflow),
-    ...unlintedSlopFixtures(workflow)
-  );
+    ...unlintedSlopFixtures(workflow),
+  ];
   const missingScopedFixtures = structuredClone(workflow);
   const scopedUnit = stepOf(
     missingScopedFixtures,
@@ -1892,16 +1946,16 @@ const checkWorkflowFixtures = (
   stepOf(
     missingPhotosRunner,
     "check",
-    (step) => step.run === photosFixtureStep
+    (step) => step.name === typecheckName
   ).run = "npm test -w apps/photos";
   fixtures.push([
     missingPhotosRunner,
-    `check must install dependencies before ${photosFixtureStep}`,
+    "Photos fixtures in check must use their respective scope and fail on error",
   ]);
   const earlyPhotosRunner = structuredClone(workflow);
   const photosSteps = stepsOf(earlyPhotosRunner, "check");
   const photosRunnerIndex = photosSteps.findIndex(
-    (step) => step.run === photosFixtureStep
+    (step) => step.name === typecheckName
   );
   const photosToolsIndex = photosSteps.findIndex((step) =>
     String(step.run).includes(installPinnedTools)
