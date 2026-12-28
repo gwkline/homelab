@@ -133,17 +133,40 @@ const kustomizedDirs = Effect.fnUntraced(function* kustomizedDirs(
 });
 
 const required = new Map([
-  ["Lint (including Console)", "npm run lint"],
-  ["Format check", "oxfmt --check ."],
   [
     "Typecheck (including Console)",
     "node scripts/ci/ci-workspaces.ts typecheck",
   ],
 ]);
 
+const checkQualityName = "Lint (including Console)";
+const checkQualityRun = [
+  "pids=()",
+  'npm run lint & pids+=("$!")',
+  'npx oxfmt --check . & pids+=("$!")',
+  'npm run eval -w apps/knowledge -- --json --subset & pids+=("$!")',
+  'npm run eval:style -w apps/knowledge & pids+=("$!")',
+  "status=0",
+  `for pid in "\${pids[@]}"; do`,
+  '  wait "$pid" || status=$?',
+  "done",
+  'exit "$status"',
+].join("\n");
+const checkQualityStep = (workflow: Workflow) =>
+  workflow.jobs?.check?.steps?.find((step) => step.name === checkQualityName);
+const runsQualityChecks = (step: Step | undefined) =>
+  step?.run?.trim() === checkQualityRun &&
+  !Object.hasOwn(step, "if") &&
+  !Object.hasOwn(step, "continue-on-error");
+
 const tsFixturesJob = "typescript-fixtures";
 const knowledgePostgresJob = "knowledge-postgres";
 const tsFixturesName = "TypeScript fixture tests";
+const tsFixtureRun = "node scripts/ci/lanes.ts typescript-fixtures";
+const affectedTsFixtures = "steps.scope.outputs.typescript_fixtures != 'false'";
+const scopedTsFixtures = `steps.scope.outputs.workspaces != 'all' && ${affectedTsFixtures}`;
+const fullTsFixturesJobScope =
+  "!cancelled() && needs.unit-tests.outputs.typescript_fixtures_full == 'true'";
 const sharedFixture = "apps/shared/tests/work-resource-guard.test.ts";
 const sharedFixtureRunner = "node_modules/.bin/vitest run --project shared";
 const migratedVitestFixtures = [[sharedFixtureRunner, sharedFixture]] as const;
@@ -201,14 +224,16 @@ const skillsBuild = "npm --prefix tools/skills run build";
 
 const tsFixtureProblems = (step: Step | undefined) => {
   const problems = tsFixtureCommandProblems(tsFixtureCommands);
-  if (step?.run !== "node scripts/ci/lanes.ts typescript-fixtures") {
+  if (step?.run !== tsFixtureRun) {
     problems.push(`${tsFixturesName} must run the TypeScript fixture lanes`);
   }
   if (
     step?.env?.CI_FIXTURE_SUITES !==
-    `\${{ needs.changes.outputs.fixture_suites }}`
+    `\${{ needs.unit-tests.outputs.fixture_suites }}`
   ) {
-    problems.push(`${tsFixturesName} must run the suites selected by changes`);
+    problems.push(
+      `${tsFixturesName} must run the suites selected by unit-tests`
+    );
   }
   if (step && Object.hasOwn(step, "continue-on-error")) {
     problems.push(
@@ -239,10 +264,30 @@ const optionalScopes = {
   "unit-tests-shard-2": "unit_tests_shard_2",
 };
 const optionalJobs = Object.keys(optionalScopes);
+const changesScopeFlags = Object.entries(optionalScopes)
+  .filter(([name]) => name !== tsFixturesJob)
+  .map(([, flag]) => flag);
+const optionalScopeRoute = (name: string, flag: string) =>
+  name === tsFixturesJob
+    ? { condition: fullTsFixturesJobScope, upstream: "unit-tests" }
+    : {
+        condition: `needs.changes.outputs.${flag} != 'false'`,
+        upstream: "changes",
+      };
 const coreJobs = ["check", "unit-tests", "validate"];
 const pinnedToolJobs = new Set(["validate", tsFixturesJob]);
 const installPinnedTools =
   'node tools/fetch-pinned/src/main.ts install ci-tools --bindir "$RUNNER_TEMP/bin"';
+const addToolsToPath = 'echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"';
+const validateScopeRun = [
+  `${installPinnedTools} &`,
+  "tools_pid=$!",
+  "status=0",
+  "node scripts/ci/ci-workspaces.ts scope || status=$?",
+  'wait "$tools_pid" || status=$?',
+  addToolsToPath,
+  'exit "$status"',
+].join("\n");
 const fixtureCommands: Readonly<Record<string, readonly string[]>> = {
   [knowledgePostgresJob]: ["npm test -w apps/knowledge"],
   "photos-fixtures": [
@@ -324,7 +369,7 @@ const installsPinnedTools = (step: Step, condition?: string) => {
     step.if === condition &&
     !Object.hasOwn(step, "continue-on-error") &&
     lines.has(installPinnedTools) &&
-    lines.has('echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"')
+    lines.has(addToolsToPath)
   );
 };
 
@@ -366,8 +411,15 @@ const verifyDependencies = (
     pinnedToolJobs.has(job) &&
     installIndex !== -1 &&
     !steps
-      .slice(installIndex + 1, Math.max(0, checkIndex))
-      .some((step) => installsPinnedTools(step))
+      .slice(
+        installIndex + 1,
+        Math.max(0, checkIndex + (job === "validate" ? 1 : 0))
+      )
+      .some((step) =>
+        job === "validate"
+          ? step.id === "scope" && step.run?.trim() === validateScopeRun
+          : installsPinnedTools(step)
+      )
   ) {
     problems.push(
       `${job} must install pinned tools after bun install and before ${check}`
@@ -458,17 +510,11 @@ const fixtureDependencyProblems = (
   ];
 };
 
-const slopSkipProblems = (workflow: Workflow, verify: Step | undefined) => {
-  const lint = workflow.jobs?.check?.steps?.find(
-    (step) => step.name === "Lint (including Console)"
-  );
-  return verify?.env?.VERIFY_TS_SLOP === "false" &&
-    (lint?.run !== "npm run lint" ||
-      Object.hasOwn(lint, "if") ||
-      Object.hasOwn(lint, "continue-on-error"))
+const slopSkipProblems = (workflow: Workflow, verify: Step | undefined) =>
+  verify?.env?.VERIFY_TS_SLOP === "false" &&
+  !runsQualityChecks(checkQualityStep(workflow))
     ? ["validate may skip anti-slop only while check lints always"]
     : [];
-};
 
 const validateProblems = (workflow: Workflow) => {
   const job = workflow.jobs?.validate;
@@ -620,24 +666,71 @@ const kindSeparationProblems = ({ jobs = {} }: Workflow) =>
     .filter((job) => jobs[job] || dependencyList(jobs.ci?.needs).includes(job))
     .map((job) => `${job} must stay outside the required ci workflow`);
 
-const unitGateProblems = (workflow: Workflow) => {
+const unitTestCommand = "node scripts/ci/ci-workspaces.ts test";
+const scopedUnitRun = [
+  "fixture_pid=",
+  'if [[ "$CI_WORKSPACES" != all && "$CI_TYPESCRIPT_FIXTURES" != false ]]; then',
+  `  ${tsFixtureRun} &`,
+  "  fixture_pid=$!",
+  "fi",
+  "status=0",
+  `${unitTestCommand} || status=$?`,
+  'if [[ -n "$fixture_pid" ]]; then',
+  '  wait "$fixture_pid" || status=$?',
+  "fi",
+  'exit "$status"',
+].join("\n");
+const scopedUnitEnvironment = {
+  CI_FIXTURE_SUITES: `\${{ steps.scope.outputs.fixture_suites }}`,
+  CI_TYPESCRIPT_FIXTURES: `\${{ steps.scope.outputs.typescript_fixtures }}`,
+  CI_VITEST_SHARD: `\${{ ${fullSuiteScope} && '1/2' || '' }}`,
+  CI_WORKSPACES: workspaceOutput,
+};
+const scopedUnitStepMatches = (step: Step | undefined) =>
+  step?.run?.trim() === scopedUnitRun &&
+  scopedFixtureStep(step, `${workspaceScope} || ${affectedTsFixtures}`) &&
+  Object.entries(scopedUnitEnvironment).every(
+    ([name, value]) => step.env?.[name] === value
+  );
+
+const scopedUnitProblems = (unitJob: Job | undefined) => {
   const problems = [];
-  const testCommand = "node scripts/ci/ci-workspaces.ts test";
-  const unitStep = workflow.jobs?.["unit-tests"]?.steps?.find(
+  const steps = unitJob?.steps ?? [];
+  const unitIndex = steps.findIndex(
     (step) => step.name === "Unit tests (including Console)"
   );
-  if (
-    unitStep?.run !== testCommand ||
-    !hasWorkspaceScope(unitStep) ||
-    unitStep.env?.CI_VITEST_SHARD !== `\${{ ${fullSuiteScope} && '1/2' || '' }}`
-  ) {
+  if (!scopedUnitStepMatches(steps[unitIndex])) {
     problems.push("missing required step: Unit tests (including Console)");
   }
+  const scopeIndex = steps.findIndex((step) => step.id === "scope");
+  if (
+    scopeIndex === -1 ||
+    !steps
+      .slice(scopeIndex + 1, Math.max(0, unitIndex))
+      .some((step) => installsPinnedTools(step, scopedTsFixtures))
+  ) {
+    problems.push(
+      "unit-tests must install pinned tools before scoped TypeScript fixtures"
+    );
+  }
+  if (
+    unitJob?.outputs?.typescript_fixtures_full !==
+      `\${{ ${fullSuiteScope} && ${affectedTsFixtures} }}` ||
+    unitJob.outputs?.fixture_suites !==
+      `\${{ steps.scope.outputs.fixture_suites }}`
+  ) {
+    problems.push("unit-tests must export the full TypeScript fixture scope");
+  }
+  return problems;
+};
+
+const unitGateProblems = (workflow: Workflow) => {
+  const problems = scopedUnitProblems(workflow.jobs?.["unit-tests"]);
   const shardStep = workflow.jobs?.["unit-tests-shard-2"]?.steps?.find(
     (step) => step.name === "Unit tests (Vitest shard 2/2)"
   );
   if (
-    shardStep?.run !== testCommand ||
+    shardStep?.run !== unitTestCommand ||
     Object.hasOwn(shardStep, "if") ||
     shardStep.env?.CI_WORKSPACES !== "all" ||
     shardStep.env?.CI_VITEST_SHARD !== "2/2"
@@ -845,8 +938,12 @@ const scopeSelectionProblems = (workflow: Workflow) => {
     );
     problems.push(...selection.problems);
     const scopeStep = steps[selection.checkIndex];
+    const scopeRun =
+      jobName === "validate"
+        ? validateScopeRun
+        : `${runtime} scripts/ci/ci-workspaces.ts scope`;
     if (
-      scopeStep?.run !== `${runtime} scripts/ci/ci-workspaces.ts scope` ||
+      scopeStep?.run?.trim() !== scopeRun ||
       Object.hasOwn(scopeStep, "if") ||
       scopeStep["continue-on-error"] ||
       scopeStep.env?.GH_TOKEN !== `\${{ github.token }}` ||
@@ -902,10 +999,7 @@ const changesScopeProblems = (
   ) {
     problems.push("changes must run image scope against the selected base");
   }
-  for (const flag of new Set([
-    ...Object.values(optionalScopes),
-    "fixture_suites",
-  ])) {
+  for (const flag of changesScopeFlags) {
     if (changes?.outputs?.[flag] !== `\${{ steps.scope.outputs.${flag} }}`) {
       problems.push(`changes must export the ${flag} scope output`);
     }
@@ -947,9 +1041,9 @@ const optionalJobProblems = (workflow: Workflow) => {
   const problems = [];
   for (const [jobName, flag] of Object.entries(optionalScopes)) {
     const job = workflow.jobs?.[jobName];
-    const condition = `needs.changes.outputs.${flag} != 'false'`;
-    if (!Array.isArray(job?.needs) || String(job.needs) !== "changes") {
-      problems.push(`${jobName} must depend only on changes`);
+    const { upstream, condition } = optionalScopeRoute(jobName, flag);
+    if (!Array.isArray(job?.needs) || String(job.needs) !== upstream) {
+      problems.push(`${jobName} must depend only on ${upstream}`);
     }
     if (job?.if !== condition) {
       problems.push(`${jobName} must use ${condition} at job level`);
@@ -1073,6 +1167,14 @@ export const workflowProblems = (
 ): string[] => {
   const problems = [];
   const steps = workflow.jobs?.check?.steps ?? [];
+  const quality = checkQualityStep(workflow);
+  if (!quality) {
+    problems.push(`missing required step: ${checkQualityName}`);
+  } else if (!runsQualityChecks(quality)) {
+    problems.push(
+      "check must run lint, format and both retrieval evals and fail on any error"
+    );
+  }
   for (const [name, command] of required) {
     const step = steps.find((candidate) => candidate.name === name);
     if (!step) {
@@ -1683,7 +1785,7 @@ const checkWorkflowFixtures = (
     ],
     [
       changedTypeScriptFixtures(workflow, (step) => ({ ...step, env: {} })),
-      "TypeScript fixture tests must run the suites selected by changes",
+      "TypeScript fixture tests must run the suites selected by unit-tests",
     ],
     [
       missingKnowledgeSuccessRequirementFixture(workflow),
@@ -1705,13 +1807,52 @@ const checkWorkflowFixtures = (
     ...verifyEnvFixtures(workflow),
     ...unlintedSlopFixtures(workflow)
   );
+  const missingScopedFixtures = structuredClone(workflow);
+  const scopedUnit = stepOf(
+    missingScopedFixtures,
+    "unit-tests",
+    (step) => step.name === "Unit tests (including Console)"
+  );
+  scopedUnit.if = workspaceScope;
+  fixtures.push([missingScopedFixtures, "Unit tests (including Console)"]);
+  const unpinnedScopedFixtures = structuredClone(workflow);
+  stepOf(
+    unpinnedScopedFixtures,
+    "unit-tests",
+    (step) => step.if === scopedTsFixtures
+  ).if = false;
+  fixtures.push([
+    unpinnedScopedFixtures,
+    "unit-tests must install pinned tools before scoped TypeScript fixtures",
+  ]);
+  const missingFullFixtureScope = structuredClone(workflow);
+  delete jobOf(missingFullFixtureScope, "unit-tests").outputs
+    ?.typescript_fixtures_full;
+  fixtures.push([
+    missingFullFixtureScope,
+    "unit-tests must export the full TypeScript fixture scope",
+  ]);
+  const uncheckedQualityFailure = structuredClone(workflow);
+  const checkQuality = needed(
+    checkQualityStep(uncheckedQualityFailure),
+    "quality checks"
+  );
+  checkQuality.run = String(checkQuality.run).replace(
+    'exit "$status"',
+    "exit 0"
+  );
+  fixtures.push([
+    uncheckedQualityFailure,
+    "check must run lint, format and both retrieval evals and fail on any error",
+  ]);
   for (const [name, flag] of Object.entries(optionalScopes)) {
+    const { upstream, condition } = optionalScopeRoute(name, flag);
     const unscoped = structuredClone(workflow);
     delete jobOf(unscoped, name).if;
-    fixtures.push([unscoped, `${name} must use needs.changes.outputs.${flag}`]);
+    fixtures.push([unscoped, `${name} must use ${condition}`]);
     const independent = structuredClone(workflow);
     delete jobOf(independent, name).needs;
-    fixtures.push([independent, `${name} must depend only on changes`]);
+    fixtures.push([independent, `${name} must depend only on ${upstream}`]);
     for (const downstream of ["ci", "build", "publish"]) {
       const missing = structuredClone(workflow);
       jobOf(missing, downstream).needs = depsOf(missing, downstream).filter(
