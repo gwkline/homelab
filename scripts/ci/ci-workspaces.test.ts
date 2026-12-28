@@ -38,6 +38,7 @@ it.live(
         knowledgePostgres: false,
         photos: false,
         photosRuntime: false,
+        renovate: false,
         shellFixtures: false,
         typescriptFixtures: false,
         workspaces: [],
@@ -48,6 +49,7 @@ it.live(
         knowledgePostgres: false,
         photos: false,
         photosRuntime: false,
+        renovate: false,
         shellFixtures: false,
         typescriptFixtures: true,
         workspaces: ["apps/console", "packages/fixtures"],
@@ -63,7 +65,10 @@ it.live(
         "scripts/ci/ci-workspaces.ts",
         "scripts/ci/gate-cli.ts",
       ]) {
-        expect(scopeForPaths([input])).toStrictEqual(scopeForPaths(null));
+        expect(scopeForPaths([input])).toStrictEqual({
+          ...scopeForPaths(null),
+          renovate: false,
+        });
       }
       expect(
         scopeForPaths(["models/email-classifier/fetch/export-gmail.ts"])
@@ -439,6 +444,7 @@ it.live(
           "knowledge_postgres=true",
           "photos=true",
           "photos_runtime=true",
+          "renovate=true",
           "typescript_fixtures=true",
           "fixture_suites=all",
           "shell_fixtures=true",
@@ -451,6 +457,17 @@ it.live(
         cwd,
         env: { CI_WORKSPACES: "[]" },
       });
+      yield* runWorkspaceGate(repo, "scope", {
+        cwd,
+        env: {
+          GITHUB_EVENT_NAME: "pull_request",
+          GITHUB_OUTPUT: output,
+          PR_BASE: "0".repeat(40),
+        },
+      });
+      expect(
+        readFileSync(output, "utf-8").match(/^renovate=true$/gmu)
+      ).toHaveLength(2);
       const invalid = yield* Effect.result(
         runWorkspaceGate(repo, "typecheck", {
           cwd,
@@ -798,6 +815,7 @@ it.live.each([
     },
     "all",
   ],
+  ["the Renovate config", { "renovate.json": "{}\n" }, []],
 ] as const)(
   "changes, unit-tests and validate agree on the scope of %s",
   ([, change, expected]) =>
@@ -870,10 +888,15 @@ it.live.each([
       const selection = outputs[0]?.match(/^workspaces=(?<value>.*)$/mu)?.groups
         ?.value;
       expect(selection).toBe(
-        expected === "all" ? "all" : `["${expected.join('","')}"]`
+        expected === "all"
+          ? "all"
+          : `[${expected.map((workspace) => `"${workspace}"`).join(",")}]`
       );
       expect(outputs[0]).toContain(
         `unit_tests_shard_2=${expected === "all"}\n`
+      );
+      expect(outputs[0]).toContain(
+        `renovate=${Object.hasOwn(change, "renovate.json")}\n`
       );
     }).pipe(Effect.provide(NodeServices.layer)),
   { timeout: 30_000 }

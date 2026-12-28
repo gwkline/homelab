@@ -39,6 +39,7 @@ jobs:
           persist-credentials: false
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        id: setup-node
         with:
           node-version: 24
       - run: ./scripts/ci/install-bun.sh
@@ -88,6 +89,42 @@ jobs:
             apps/**/tsconfig.tsbuildinfo
             packages/*/tsconfig.tsbuildinfo
           key: ${{ steps.tsbuildinfo.outputs.cache-primary-key }}
+      # renovate.json changed: validate it, then list every dependency the
+      # managers extract and the update each would get.
+      - name: Read Renovate version
+        if: steps.scope.outputs.renovate == 'true'
+        run: |
+          version=$(node -p 'require("./.github/renovate-cli/package.json").dependencies.renovate')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
+          printf 'RENOVATE_VERSION=%s\n' "$version" >> "$GITHUB_ENV"
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: renovate-cli-cache
+        if: steps.scope.outputs.renovate == 'true'
+        with:
+          path: ${{ runner.temp }}/renovate-cli
+          key: renovate-cli-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-${{ env.RENOVATE_VERSION }}-${{ hashFiles('.github/renovate-cli/package-lock.json') }}
+      - name: Install Renovate CLI
+        if: steps.scope.outputs.renovate == 'true' && steps.renovate-cli-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/renovate-cli"
+          cp .github/renovate-cli/package*.json "$RUNNER_TEMP/renovate-cli/"
+          npm ci --prefix "$RUNNER_TEMP/renovate-cli" --no-audit --no-fund
+      - run: '"$RUNNER_TEMP/renovate-cli/node_modules/.bin/renovate-config-validator" --strict'
+        if: steps.scope.outputs.renovate == 'true'
+      - name: Dry run
+        if: steps.scope.outputs.renovate == 'true'
+        env:
+          # Read-only token for GitHub release and tag lookups.
+          GITHUB_COM_TOKEN: ${{ github.token }}
+          LOG_LEVEL: warn
+        run: |
+          "$RUNNER_TEMP/renovate-cli/node_modules/.bin/renovate" \
+            --platform=local --dry-run=lookup --onboarding=false \
+            --report-type=file --report-path="${RUNNER_TEMP}/renovate.json"
+          jq -r '.repositories[].packageFiles | to_entries[] | .key as $m | .value[] | .packageFile as $f
+            | .deps[] | select(.skipReason == null)
+            | [$m, $f, .depName, (.currentValue // .currentDigest // "-"), ([.updates[]? | .newValue // .newDigest] | join(" ") | if . == "" then "-" else . end)]
+            | @tsv' "${RUNNER_TEMP}/renovate.json" | sort | column -t -s "$(printf '\t')"
 
   console:
     needs: [changes]
@@ -344,7 +381,6 @@ jobs:
       actions: read
     outputs:
       images: ${{ steps.diff.outputs.images }}
-      renovate: ${{ steps.diff.outputs.renovate }}
       console: ${{ steps.scope.outputs.console }}
       unit_tests_shard_2: ${{ steps.scope.outputs.unit_tests_shard_2 }}
       knowledge_postgres: ${{ steps.scope.outputs.knowledge_postgres }}
@@ -391,54 +427,6 @@ jobs:
         env:
           BASE: ${{ steps.scope.outputs.base }}
         run: bun scripts/ci/image-scope.ts --github-output "$BASE"
-
-  # renovate.json changed: validate it, then list every dependency the
-  # managers extract and the update each would get.
-  renovate:
-    needs: [changes]
-    if: needs.changes.outputs.renovate == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        id: setup-node
-        with:
-          node-version: 24
-      - name: Read Renovate version
-        run: |
-          version=$(node -p 'require("./.github/renovate-cli/package.json").dependencies.renovate')
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
-          printf 'RENOVATE_VERSION=%s\n' "$version" >> "$GITHUB_ENV"
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        id: renovate-cli-cache
-        with:
-          path: ${{ runner.temp }}/renovate-cli
-          key: renovate-cli-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-${{ env.RENOVATE_VERSION }}-${{ hashFiles('.github/renovate-cli/package-lock.json') }}
-      - name: Install Renovate CLI
-        if: steps.renovate-cli-cache.outputs.cache-hit != 'true'
-        run: |
-          mkdir -p "$RUNNER_TEMP/renovate-cli"
-          cp .github/renovate-cli/package*.json "$RUNNER_TEMP/renovate-cli/"
-          npm ci --prefix "$RUNNER_TEMP/renovate-cli" --no-audit --no-fund
-      - run: '"$RUNNER_TEMP/renovate-cli/node_modules/.bin/renovate-config-validator" --strict'
-      - name: Dry run
-        env:
-          # Read-only token for GitHub release and tag lookups.
-          GITHUB_COM_TOKEN: ${{ github.token }}
-          LOG_LEVEL: warn
-        run: |
-          "$RUNNER_TEMP/renovate-cli/node_modules/.bin/renovate" \
-            --platform=local --dry-run=lookup --onboarding=false \
-            --report-type=file --report-path="${RUNNER_TEMP}/renovate.json"
-          jq -r '.repositories[].packageFiles | to_entries[] | .key as $m | .value[] | .packageFile as $f
-            | .deps[] | select(.skipReason == null)
-            | [$m, $f, .depName, (.currentValue // .currentDigest // "-"), ([.updates[]? | .newValue // .newDigest] | join(" ") | if . == "" then "-" else . end)]
-            | @tsv' "${RUNNER_TEMP}/renovate.json" | sort | column -t -s "$(printf '\t')"
 
   # Pull requests and branch runs: build and smoke-test with no registry
   # credential. Reads main's build cache and never writes it.
@@ -624,7 +612,6 @@ jobs:
       - validate
       - photos-runtime-smoke
       - changes
-      - renovate
       - build
       - stage
       - publish

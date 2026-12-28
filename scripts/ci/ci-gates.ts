@@ -55,6 +55,7 @@ type WorkspaceSelector = (paths: readonly string[] | null) => {
   readonly knowledgePostgres: boolean;
   readonly photos: boolean;
   readonly photosRuntime: boolean;
+  readonly renovate: boolean;
   readonly shellFixtures: boolean;
   readonly typescriptFixtures: boolean;
   readonly workspaces: "all" | readonly string[];
@@ -228,6 +229,9 @@ const installFor = (job: string) =>
     ? `${frozenInstall} --production --filter ./apps/photos`
     : frozenInstall;
 const installsDependencies = /\b(?:bun install|bun ci|npm ci|npm install)\b/u;
+const renovateInstall =
+  'npm ci --prefix "$RUNNER_TEMP/renovate-cli" --no-audit --no-fund';
+const renovateScope = "steps.scope.outputs.renovate == 'true'";
 const optionalScopes = {
   console: "console",
   [knowledgePostgresJob]: "knowledge_postgres",
@@ -366,8 +370,15 @@ const verifyDependencies = (
     problems.push(`${job} must set up Node before installing dependencies`);
   }
   if (
-    steps.filter((step) => installsDependencies.test(String(step.run)))
-      .length !== 1
+    steps.filter((step) =>
+      step.run
+        ?.split("\n")
+        .some(
+          (line) =>
+            installsDependencies.test(line) &&
+            !(job === "check" && line === renovateInstall)
+        )
+    ).length !== 1
   ) {
     problems.push(`${job} must use one dependency install for its checks`);
   }
@@ -389,6 +400,47 @@ const verifyDependencies = (
 
 const scopedFixtureStep = (step: Step | undefined, condition: string) =>
   step?.if === condition && !Object.hasOwn(step, "continue-on-error");
+
+const renovateValidator =
+  '"$RUNNER_TEMP/renovate-cli/node_modules/.bin/renovate-config-validator" --strict';
+const renovateProblem =
+  "check must run scoped Renovate validation and dry run after setup";
+const cachesRenovateCli = (step: Step) =>
+  step.id === "renovate-cli-cache" &&
+  scopedFixtureStep(step, renovateScope) &&
+  step.uses?.startsWith("actions/cache@") &&
+  step.with?.path === `\${{ runner.temp }}/renovate-cli` &&
+  String(step.with?.key).includes(
+    `\${{ steps.setup-node.outputs.node-version }}-\${{ env.RENOVATE_VERSION }}-\${{ hashFiles('.github/renovate-cli/package-lock.json') }}`
+  );
+const installsRenovateCli = (step: Step) =>
+  scopedFixtureStep(
+    step,
+    `${renovateScope} && steps.renovate-cli-cache.outputs.cache-hit != 'true'`
+  ) && step.run?.split("\n").includes(renovateInstall);
+
+const renovateStepProblems = (steps: readonly Step[]) => {
+  const required = [
+    (step: Step) => step.uses === setupNode && step.id === "setup-node",
+    (step: Step) => step.id === "scope",
+    (step: Step) =>
+      step.name === "Read Renovate version" &&
+      scopedFixtureStep(step, renovateScope) &&
+      step.run?.includes(".github/renovate-cli/package.json"),
+    cachesRenovateCli,
+    installsRenovateCli,
+    (step: Step) =>
+      step.run === renovateValidator && scopedFixtureStep(step, renovateScope),
+    (step: Step) =>
+      step.name === "Dry run" &&
+      scopedFixtureStep(step, renovateScope) &&
+      step.run?.includes("--platform=local --dry-run=lookup"),
+  ];
+  const indexes = required.map((match) => steps.findIndex(match));
+  return indexes.every((index, i) => index > (indexes[i - 1] ?? -1))
+    ? []
+    : [renovateProblem];
+};
 
 const typecheckName = "Typecheck (including Console)";
 const typecheckRun = [
@@ -576,6 +628,15 @@ const kindJobs = [
 
 const dependencyList = (needs: Job["needs"]): readonly string[] =>
   typeof needs === "string" ? [needs] : (needs ?? []);
+
+const renovateProblems = ({ jobs = {} }: Workflow) => [
+  ...renovateStepProblems(jobs.check?.steps ?? []),
+  ...(jobs.renovate ||
+  Object.hasOwn(jobs.changes?.outputs ?? {}, "renovate") ||
+  dependencyList(jobs.ci?.needs).includes("renovate")
+    ? ["Renovate must not be a standalone CI job"]
+    : []),
+];
 
 const checkoutStep = (job: Job | undefined) =>
   job?.steps?.find((step) => String(step.uses).startsWith("actions/checkout@"));
@@ -1151,6 +1212,7 @@ export const workflowProblems = (
   problems.push(
     ...scopedJobProblems(workflow, scopeInputsFor(workspaces)),
     ...typecheckProblems(workflow.jobs?.check),
+    ...renovateProblems(workflow),
     ...unitGateProblems(workflow),
     ...gateProblems(workflow),
     ...galleryGateProblems(workflow),
@@ -1250,6 +1312,7 @@ const emptyScope: ReturnType<WorkspaceSelector> = {
   knowledgePostgres: false,
   photos: false,
   photosRuntime: false,
+  renovate: false,
   shellFixtures: false,
   typescriptFixtures: false,
   workspaces: [],
@@ -1260,6 +1323,7 @@ const fullScope: typeof emptyScope = {
   knowledgePostgres: true,
   photos: true,
   photosRuntime: true,
+  renovate: false,
   shellFixtures: true,
   typescriptFixtures: true,
   workspaces: "all",
@@ -1273,7 +1337,7 @@ const scopeFixtures: readonly [
   readonly string[] | null,
   Partial<typeof emptyScope>,
 ][] = [
-  [null, fullScope],
+  [null, { ...fullScope, renovate: true }],
   [[], {}],
   [
     ["packages/design/src/panel.ts"],
@@ -1467,7 +1531,7 @@ const scopeFixtures: readonly [
       workspaces: ["tools/fetch-pinned"],
     },
   ],
-  [["renovate.json"], { workspaces: ["tools/fetch-pinned"] }],
+  [["renovate.json"], { renovate: true, workspaces: ["tools/fetch-pinned"] }],
   [
     ["scripts/ci/manifest-smoke.ts"],
     { console: false, workspaces: ["scripts/ci"] },
@@ -1812,6 +1876,20 @@ const checkWorkflowFixtures = (
     ...verifyEnvFixtures(workflow),
     ...unlintedSlopFixtures(workflow),
   ];
+  for (const name of [
+    "Read Renovate version",
+    "Install Renovate CLI",
+    "Dry run",
+  ]) {
+    const unscoped = structuredClone(workflow);
+    delete stepOf(unscoped, "check", (step) => step.name === name).if;
+    fixtures.push([unscoped, renovateProblem]);
+  }
+  const optionalRenovate = structuredClone(workflow);
+  stepOf(optionalRenovate, "check", (step) => step.run === renovateValidator)[
+    "continue-on-error"
+  ] = true;
+  fixtures.push([optionalRenovate, renovateProblem]);
   const missingScopedFixtures = structuredClone(workflow);
   const scopedUnit = stepOf(
     missingScopedFixtures,
