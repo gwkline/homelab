@@ -236,13 +236,12 @@ const optionalScopes = {
   console: "console",
   [knowledgePostgresJob]: "knowledge_postgres",
   "photos-runtime-smoke": "photos_runtime",
-  "unit-tests-shard-2": "unit_tests_shard_2",
 };
 const optionalJobs = Object.keys(optionalScopes);
 const changesScopeFlags = Object.values(optionalScopes);
 const changesScopeCondition = (flag: string) =>
   `needs.changes.outputs.${flag} != 'false'`;
-const coreJobs = ["check", "unit-tests", "validate"];
+const coreJobs = ["check", "tests", "validate"];
 const validateScopeRun = [
   `${installPinnedTools} &`,
   "tools_pid=$!",
@@ -693,7 +692,19 @@ const knowledgeEvalCommands = [
 const unitStepName = "Unit tests (including Console)";
 const unitStepProblem = `${unitStepName} must run scoped tests and fixtures, always run Knowledge evals, and fail on error`;
 const unitToolsProblem =
-  "unit-tests must install pinned tools before Photos and TypeScript fixtures";
+  "tests must install pinned tools before Photos and TypeScript fixtures";
+const classifierDependenciesProblem =
+  "tests must install classifier proxy dependencies before full and classifier-scoped runs";
+const classifierWorkspaceScope = `contains(steps.scope.outputs.workspaces, '"deploy/email-classifier"')`;
+const classifierScope = `${fullSuiteScope} || ${classifierWorkspaceScope}`;
+const classifierInstallRun = [
+  'python3 -m venv "$RUNNER_TEMP/classifier-test"',
+  '"$RUNNER_TEMP/classifier-test/bin/python3" -m pip install -r deploy/email-classifier/requirements-test.txt',
+  'echo "$RUNNER_TEMP/classifier-test/bin" >> "$GITHUB_PATH"',
+].join("\n");
+const installsClassifierDependencies = (step: Step) =>
+  scopedFixtureStep(step, classifierScope) &&
+  step.run?.trim() === classifierInstallRun;
 const scopedUnitRun = [
   "pids=()",
   ...knowledgeEvalCommands.map((command) => `${command} & pids+=("$!")`),
@@ -715,7 +726,6 @@ const scopedUnitEnvironment = {
   CI_FIXTURE_SUITES: `\${{ steps.scope.outputs.fixture_suites }}`,
   CI_PHOTOS: photosOutput,
   CI_TYPESCRIPT_FIXTURES: `\${{ steps.scope.outputs.typescript_fixtures }}`,
-  CI_VITEST_SHARD: `\${{ ${fullSuiteScope} && '1/2' || '' }}`,
   CI_WORKSPACES: workspaceOutput,
 };
 const scopedUnitStepMatches = (step: Step | undefined) =>
@@ -733,7 +743,7 @@ const scopedUnitProblems = (unitJob: Job | undefined) => {
     installIndex,
     problems,
   } = verifyDependencies(
-    "unit-tests",
+    "tests",
     steps,
     unitStepName,
     (step) => step.name === unitStepName
@@ -745,13 +755,20 @@ const scopedUnitProblems = (unitJob: Job | undefined) => {
     problems.push(unitStepProblem);
   }
   const scopeIndex = steps.findIndex((step) => step.id === "scope");
+  const scopedSetup =
+    scopeIndex === -1
+      ? []
+      : steps.slice(
+          Math.max(installIndex, scopeIndex) + 1,
+          Math.max(0, unitIndex)
+        );
   if (
-    scopeIndex === -1 ||
-    !steps
-      .slice(Math.max(installIndex, scopeIndex) + 1, Math.max(0, unitIndex))
-      .some((step) => installsPinnedTools(step, fixtureToolsScope))
+    !scopedSetup.some((step) => installsPinnedTools(step, fixtureToolsScope))
   ) {
     problems.push(unitToolsProblem);
+  }
+  if (!scopedSetup.some(installsClassifierDependencies)) {
+    problems.push(classifierDependenciesProblem);
   }
   return [
     ...problems,
@@ -759,24 +776,6 @@ const scopedUnitProblems = (unitJob: Job | undefined) => {
     ...fixtureCommandProblems(tsFixturesLane, steps),
     ...fixtureCommandProblems("photos-fixtures", steps),
   ];
-};
-
-const unitGateProblems = (workflow: Workflow) => {
-  const problems = scopedUnitProblems(workflow.jobs?.["unit-tests"]);
-  const shardStep = workflow.jobs?.["unit-tests-shard-2"]?.steps?.find(
-    (step) => step.name === "Unit tests (Vitest shard 2/2)"
-  );
-  if (
-    shardStep?.run !== unitTestCommand ||
-    Object.hasOwn(shardStep, "if") ||
-    shardStep.env?.CI_WORKSPACES !== "all" ||
-    shardStep.env?.CI_VITEST_SHARD !== "2/2"
-  ) {
-    problems.push(
-      "missing required full-suite step: Unit tests (Vitest shard 2/2)"
-    );
-  }
-  return problems;
 };
 
 const stageCondition =
@@ -1105,13 +1104,7 @@ const scopedJobProblems = (
     ...changesScopeProblems(workflow.jobs?.changes, scopeInputs),
     ...optionalJobProblems(workflow),
   ];
-  for (const jobName of [
-    "check",
-    "unit-tests",
-    "console",
-    "unit-tests-shard-2",
-    knowledgePostgresJob,
-  ]) {
+  for (const jobName of ["check", "tests", "console", knowledgePostgresJob]) {
     const steps = workflow.jobs?.[jobName]?.steps ?? [];
     if (
       !steps.some(
@@ -1213,7 +1206,7 @@ export const workflowProblems = (
     ...scopedJobProblems(workflow, scopeInputsFor(workspaces)),
     ...typecheckProblems(workflow.jobs?.check),
     ...renovateProblems(workflow),
-    ...unitGateProblems(workflow),
+    ...scopedUnitProblems(workflow.jobs?.tests),
     ...gateProblems(workflow),
     ...galleryGateProblems(workflow),
     ...stagedImageProblems(workflow),
@@ -1241,7 +1234,7 @@ const stepOf = (
 ) => needed(stepsOf(workflow, name).find(predicate), `${name} step`);
 const missingUnitFixture = (workflow: Workflow) => {
   const copy = structuredClone(workflow);
-  const job = jobOf(copy, "unit-tests");
+  const job = jobOf(copy, "tests");
   job.steps = (job.steps ?? []).filter((step) => step.name !== unitStepName);
   return copy;
 };
@@ -1249,7 +1242,7 @@ const missingUnitFixture = (workflow: Workflow) => {
 const missingUnitDependencyFixture = (workflow: Workflow) => {
   const copy = structuredClone(workflow);
   jobOf(copy, "publish").needs = depsOf(copy, "publish").filter(
-    (job) => job !== "unit-tests"
+    (job) => job !== "tests"
   );
   return copy;
 };
@@ -1764,21 +1757,21 @@ const parallelStepFixtures = (workflow: Workflow): [Workflow, string][] =>
         "console must install headless Chromium once",
       ],
       [
-        "unit-tests",
+        "tests",
         unitStepName,
         'wait "$pid" || status=$?',
         'wait "$pid" || true',
         unitStepProblem,
       ],
       [
-        "unit-tests",
+        "tests",
         unitStepName,
         `${unitTestCommand} || status=$?`,
         `${unitTestCommand} & pids+=("$!")`,
         unitStepProblem,
       ],
       [
-        "unit-tests",
+        "tests",
         unitStepName,
         `${tsFixtureRun} || status=$?`,
         `${tsFixtureRun} & pids+=("$!")`,
@@ -1800,7 +1793,7 @@ const movedUnitStepFixtures = (workflow: Workflow): [Workflow, string][] =>
     const copy = structuredClone(workflow);
     const step = stepOf(
       copy,
-      "unit-tests",
+      "tests",
       (candidate) => candidate.name === unitStepName
     );
     step.run = String(step.run).replace(command, replacement);
@@ -1827,10 +1820,19 @@ const typeScriptUnitFixtures = (workflow: Workflow): [Workflow, string][] => {
   ];
   return changes.map((change) => {
     const copy = structuredClone(workflow);
-    change(stepOf(copy, "unit-tests", (step) => step.name === unitStepName));
+    change(stepOf(copy, "tests", (step) => step.name === unitStepName));
     return [copy, unitStepProblem];
   });
 };
+
+const classifierDependencyFixtures = (
+  workflow: Workflow
+): [Workflow, string][] =>
+  [fullSuiteScope, classifierWorkspaceScope].map((condition) => {
+    const copy = structuredClone(workflow);
+    stepOf(copy, "tests", installsClassifierDependencies).if = condition;
+    return [copy, classifierDependenciesProblem];
+  });
 
 const checkWorkflowFixtures = (
   workflow: Workflow,
@@ -1860,10 +1862,7 @@ const checkWorkflowFixtures = (
   }
   const fixtures: [Workflow, string][] = [
     [missingUnitFixture(workflow), "Unit tests (including Console)"],
-    [
-      missingUnitDependencyFixture(workflow),
-      "publish must depend on unit-tests",
-    ],
+    [missingUnitDependencyFixture(workflow), "publish must depend on tests"],
     [lateInstallFixture(workflow), "install dependencies before verify.sh"],
     [missingNodeFixture(workflow), "set up pinned Node 24"],
     ...typeScriptUnitFixtures(workflow),
@@ -1875,6 +1874,7 @@ const checkWorkflowFixtures = (
     ...parallelStepFixtures(workflow),
     ...verifyEnvFixtures(workflow),
     ...unlintedSlopFixtures(workflow),
+    ...classifierDependencyFixtures(workflow),
   ];
   for (const name of [
     "Read Renovate version",
@@ -1893,7 +1893,7 @@ const checkWorkflowFixtures = (
   const missingScopedFixtures = structuredClone(workflow);
   const scopedUnit = stepOf(
     missingScopedFixtures,
-    "unit-tests",
+    "tests",
     (step) => step.name === unitStepName
   );
   scopedUnit.if = workspaceScope;
@@ -1901,7 +1901,7 @@ const checkWorkflowFixtures = (
   const unpinnedScopedFixtures = structuredClone(workflow);
   stepOf(
     unpinnedScopedFixtures,
-    "unit-tests",
+    "tests",
     (step) => step.if === fixtureToolsScope
   ).if = false;
   fixtures.push([unpinnedScopedFixtures, unitToolsProblem]);
@@ -1970,7 +1970,7 @@ const checkWorkflowFixtures = (
     "photos-runtime-smoke must install dependencies before node deploy/photos/tests/runtime.ts",
   ]);
   const earlyPhotosRunner = structuredClone(workflow);
-  const photosSteps = stepsOf(earlyPhotosRunner, "unit-tests");
+  const photosSteps = stepsOf(earlyPhotosRunner, "tests");
   const photosRunnerIndex = photosSteps.findIndex(
     (step) => step.name === unitStepName
   );
@@ -2043,10 +2043,10 @@ const checkWorkflowFixtures = (
     fixtures.push([serialized, `${name} must start independently`]);
   }
   const missingScopeOutput = structuredClone(workflow);
-  delete jobOf(missingScopeOutput, "changes").outputs?.unit_tests_shard_2;
+  delete jobOf(missingScopeOutput, "changes").outputs?.photos_runtime;
   fixtures.push([
     missingScopeOutput,
-    "changes must export the unit_tests_shard_2 scope output",
+    "changes must export the photos_runtime scope output",
   ]);
   const missingScopeManifest = structuredClone(workflow);
   const sparse = needed(
